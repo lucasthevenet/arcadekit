@@ -3,6 +3,9 @@ title: "Save and resume a match"
 topics: [save]
 ---
 
+Stack checkpoint format 2 stores instance IDs, parent relationships, layer status and the event tags handled by each parent. When restoring a dynamic child, the resolver must supply the same handlers. Bump the parent version when their meaning changes. A hosted child is marked disconnected. Give the parent a `restoreChild` resolver for dynamic bindings and return a local replacement from `onExit`. A missing recovery binding fails with `Session.InvalidCheckpoint`. Loading never starts matchmaking. Replay format 3 records committed tree edits and confirmed inputs. Create new saves and recordings for this alpha.
+
+
 Both single-scene sessions and composed matches expose `checkpoint`. The result is a JSON string. `Session.restore` takes the original game definition and that string. It returns a fresh scoped session or match, ready for the next tick.
 
 ```ts
@@ -30,7 +33,7 @@ In a browser, use `yield* handle.checkpoint` and `yield* BrowserHost.restore(scr
 - A composed checkpoint keeps layer order, parallel ownership, local activity, cover rules, the match tick, the seed for future scenes and the instance and transition counters. Each scene keeps its own tick, random state, props, prepared data, model and optional world, including Rapier snapshots.
 - Capture reads the last committed stack. A pending transition, queued action, ticket, transition notification or outstanding policy stays with its original runtime. Wait for any required confirmations before saving. Restore starts with clean queues and emits no past events.
 - Restore validates the whole stack before running resource hooks. It skips `init` and prepared data loaders. It reacquires `Scene.resources`, resource-only `Scene.prepare` hooks and view assets in scene order. Failure or interruption releases everything acquired for that attempt.
-- Treat checkpoints as trusted data for a compatible game build. `Session.InvalidCheckpoint` covers incompatible or malformed data. The game name, initial scene, registered names and versions must match. Set `version` in `Simulation.make` (default 1) and bump it when changing the meaning of routes or other game rules. Scene versions cover individual models and worlds.
+- Treat checkpoints as trusted data for a compatible game build. `Session.InvalidCheckpoint` covers incompatible or malformed data. The game name, initial scene, registered names and versions must match. Set `version` on the root scene (default 1) and bump it when changing the meaning of child transitions or other game rules. Scene versions cover individual models and worlds.
 
 ## Store progress across releases
 

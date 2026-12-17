@@ -56,4 +56,6 @@ A position contains `tick`, `state`, `hash` and a JSON `checkpoint`. A single-sc
 
 Run `pnpm run test:replay` to replay a Node Rapier recording in Chromium and verify browser keyboard input in Node. This checks the installed builds on the same machine.
 
-Replay format 2 stores deterministic player slots alongside player actions. Playback, verification, seeking and branching use the recorded sender. Retry counters, deadlines and connection generations stay outside the simulation. Earlier recordings require their original runtime.
+When a hosted child reports events, replay stores the confirmed snapshot the parent saw alongside those events. Offline verification can run the parent’s handlers without joining a session, even if the child has no live recovery handler.
+
+Replay format 3 stores deterministic player slots alongside player actions. Playback, verification, seeking and branching use the recorded sender. Retry counters, deadlines and connection generations stay outside the simulation. Earlier recordings require their original runtime.

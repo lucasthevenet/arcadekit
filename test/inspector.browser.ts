@@ -123,7 +123,7 @@ export function lifecycle() {
     const closed = yield* Effect.flip(inspector.recording)
     return {
       start: tape.initial.tick, pending: tape.initial.pending,
-      sleeping: point.state.scenes[0]?.status, end: verified.checkpoint === checkpoint,
+      sleeping: point.state.scenes.find(s => s.name === "Lobby")?.status, end: verified.checkpoint === checkpoint,
       branch: (yield* branch.checkpoint) === checkpoint, closed: closed._tag
     }
   })))
@@ -131,7 +131,7 @@ export function lifecycle() {
 
 export function broken() {
   return Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-    const scene = Scene.define({ name: "Broken", clock: Tick.fixed(60), model: Schema.Number }).logic({
+    const scene = Scene.define({ name: "Broken", clock: Tick.fixed(60), model: Schema.Number }).make({
       init: () => 0, step: ({ tick }) => tick === 1 ? Infinity : tick
     })
     const game = Simulation.fromScene(scene)

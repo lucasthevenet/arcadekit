@@ -14,7 +14,7 @@ Each cup costs two clay and requires a reusable mold. Fire one cup, then try to 
 
 Press **Reset**, then **+2 clay** twice. Now try **Fire 1 cup**. Both stacks would still contain clay, leaving no slot for the cup. **Fire 2 cups** succeeds because it empties the last stack and puts the cups in its place.
 
-Define the layout once and give each player, chest or merchant a separate state. Inventory edits return an Effect `Result` synchronously, so a scene can check the outcome in `decide` and commit it in `evolve`. The original slots stay intact on success and failure.
+Define the layout once and give each player, chest or merchant a separate state. Inventory edits return an Effect `Result` synchronously, so a scene can check the outcome and commit the new pack in `update.Craft`. The original slots stay intact on success and failure.
 
 <Code code={pottery} lang="ts" title="pottery.ts" />
 
@@ -32,16 +32,15 @@ class Craft extends Action.make("Craft", {
 
 const Workshop = Scene.define({
   name: "Workshop", clock: Tick.fixed(30), model: Pack.schema, actions: [Craft]
-}).logic({
+}).make({
   init: () => Pack.initial({ Clay: 4, Mold: 1 }),
-  decide: {
-    Craft: ({ model }, { recipe, batches }) =>
-      Result.match(Pottery.craft(model, recipe, batches), {
-        onSuccess: pack => [new Crafted({ pack })],
-        onFailure: reason => new Blocked({ reason })
+  update: {
+    Craft: ($, { recipe, batches }) =>
+      Result.match(Pottery.craft($.model, recipe, batches), {
+        onSuccess: pack => $.set(pack).emit(new Crafted({ pack })),
+        onFailure: reason => $.reject(new Blocked({ reason }))
       })
-  },
-  evolve: { Crafted: (_, event) => event.pack }
+  }
 })
 
 const turn = Workshop.step(Workshop.initial({}), {

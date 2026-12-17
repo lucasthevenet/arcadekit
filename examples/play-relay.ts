@@ -1,7 +1,7 @@
 import { Console, Effect } from "effect"
-import { Session, Scene } from "arcadekit"
+import { Session } from "arcadekit"
 import { Boost, Race } from "./race.ts"
-import { Continue, Lobby, Pause, Relay, Results, ReturnHome, Start } from "./relay.ts"
+import { Continue, PauseRun, Relay, WindRelay, ReturnHome, Start } from "./relay.ts"
 
 const play = Effect.gen(function*() {
   const match = yield* Session.open(Relay, {})
@@ -12,18 +12,18 @@ const play = Effect.gen(function*() {
   })
 
   yield* show
-  yield* match.send(Lobby, new Start({ runId: "practice" }))
+  yield* match.send(WindRelay, new Start({ runId: "practice" }))
   yield* match.step()
   yield* show
 
   for (let tick = 1; tick <= 100; tick++) {
     if (tick === 1 || tick === 31) yield* match.send(Race, new Boost())
-    if (tick === 12) yield* match.transition(Scene.push(Pause, {}))
+    if (tick === 12) yield* match.send(WindRelay, new PauseRun())
     const { current } = (yield* match.step()).state
     if (current.name === "Pause") {
       yield* show
       for (let i = 0; i < 19; i++) yield* match.step()
-      yield* match.send(Pause, new Continue())
+      yield* match.send(WindRelay, new Continue())
       yield* match.step()
       yield* show
     } else if (current.name === "Results") {
@@ -32,7 +32,7 @@ const play = Effect.gen(function*() {
       break
     }
   }
-  yield* match.send(Results, new ReturnHome())
+  yield* match.send(WindRelay, new ReturnHome())
   yield* match.step()
   yield* show
 })

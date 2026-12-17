@@ -14,15 +14,15 @@ export const landing = Effect.gen(function*() {
     name: "Landing", clock: Tick.fixed(60), world: World.define(physics),
     model: Schema.Struct({ crossed: Schema.Boolean, landed: Schema.Boolean }),
     events: [Physics2D.Contact]
-  }).logic({
+  }).make({
     init({ world }) {
       world.spawn(Body.prefab, Body.at(floor, { x: 0, y: -0.25 }))
       world.spawn(Body.prefab, Body.at(gate, { x: 0, y: 2.5 }))
       world.spawn(Body.prefab, Body.at(ball, { x: 0, y: 5 }))
       return { crossed: false, landed: false }
     },
-    evolve: {
-      Contact(model, { phase, sensor }) {
+    update: {
+      Contact({ model }, { phase, sensor }) {
         if (phase !== "begin") return model
         return sensor ? { ...model, crossed: true } : { ...model, landed: true }
       }

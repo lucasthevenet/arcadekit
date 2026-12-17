@@ -22,17 +22,15 @@ const Sprint = Scene.define({
   name: "Sprint", clock: Tick.fixed(60),
   prepared: Schema.Struct({ course: Course }),
   model: Schema.Struct({ x: Schema.Int })
-}).logic({
+}).make({
   init: $ => ({ x: $.prepared.course.start }),
   step: $ => $.evolve({ x: x => x + $.prepared.course.speed })
 })
 
-const Circuit = Simulation.make({ name: "Circuit", scenes: [Sprint], initial: Sprint }).pipe(
-  Simulation.withPreparation(Scene.prepare(Sprint, Effect.gen(function*() {
-    const course = yield* Asset.acquire(Art.course)
-    return { course }
-  })))
-)
+const Circuit = Simulation.fromScene(Sprint, Scene.prepare(Sprint, Effect.gen(function*() {
+  const course = yield* Asset.acquire(Art.course)
+  return { course }
+})))
 ```
 
 A scene with `prepared` needs one data preparation. Its callback can read validated `props`. The engine checks the result against the type side of the schema, freezes it and passes it to `init`, ticks and views. Checkpoints encode that data so restore works offline. Keep it small and JSON-compatible. For a story or a standalone scene, supply a fixture with `Sprint.initial({}, { prepared: { course: { start: 0, speed: 2 } } })`. `Story.start`, `Story.make`, `Simulation.fromScene` and `Canvas.scene` accept the same options.

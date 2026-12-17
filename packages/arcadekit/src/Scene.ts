@@ -37,7 +37,7 @@ export type Prepared<D extends Spec> = D extends { prepared: Schema.Constraint }
 export type InitialArgs<D extends Spec> = D extends { prepared: Schema.Constraint }
   ? [options: { readonly prepared: Prepared<D>; readonly seed?: number }]
   : [options?: { readonly seed?: number; readonly prepared?: never }]
-export type Model<D extends Spec> = D["model"]["Type"]
+export type Model<D extends Spec> = D["model"] extends typeof EmptyModel ? {} : D["model"]["Type"]
 export type InputLayout<D extends Spec> = D extends { input: Input.Layout } ? D["input"] : Record<string, never>
 export type Controls<D extends Spec> = D extends { input: Input.Layout } ? Input.State<D["input"]> : Record<string, never>
 export type Actions<D extends Spec> = D extends { actions: readonly Action.Any[] } ? D["actions"][number] : never
@@ -89,47 +89,28 @@ export interface Scheduler<D extends Spec> {
 
 export interface Write<D extends Spec> extends Read<D, World.Write<D>>, Scheduler<D> {}
 
-/**
- * Context passed to the synchronous tick handler. Return a new model with `set`, apply a patch with `evolve` or emit a declared fact with `record`.
- *
- * @category Models
- * @since 1.0.0-alpha.0
- */
-export interface Step<D extends Spec> extends Write<D> {
-  readonly set: (model: Model<D>) => Next<D>
-  readonly evolve: (patch: Patch<Model<D>>) => Next<D>
-  readonly record: (fact: Fact<D>) => Next<D>
-}
-
-type Decision<A extends Action.Any> = ReadonlyArray<A["events"][number]["Type"]> | A["rejects"][number]["Type"]
-
-export type Rules<D extends Spec> = {
-  readonly init: (ctx: {
-    readonly props: Props<D>
-    readonly prepared: Prepared<D>
-    readonly world: World.Write<D>
-  } & Scheduler<D>) => Next<D>
-  readonly step?: (ctx: Step<D>) => Next<D>
-  readonly invariants?: Readonly<Record<string, (model: Model<D>, world: World.Read<D>) => boolean>>
-} & ([Actions<D>] extends [never] ? { readonly decide?: never } : {
-  readonly decide: { readonly [A in Actions<D> as A["tag"]]: (ctx: Read<D> & (A extends { readonly source: "player" } ? { readonly player: Player.Seat } : {}), action: A["Type"]) => Decision<A> }
-}) & ([Events<D>] extends [never] ? { readonly evolve?: never } : {
-  readonly evolve: { readonly [E in Events<D> as E["tag"]]: (model: Model<D>, event: E["Type"], ctx: Write<D>) => Next<D> }
-})
+export type Initialize<D extends Spec> = (ctx: {
+  readonly props: Props<D>
+  readonly prepared: Prepared<D>
+  readonly world: World.Write<D>
+} & Scheduler<D>) => Next<D>
 
 export type Definition = Omit<Spec, "model" | "clock"> & Partial<Pick<Spec, "clock" | "model">>
 export type Resolved<D extends Definition> = D &
   (D extends { model: Schema.Constraint } ? {} : { readonly model: typeof EmptyModel }) &
   (D extends { clock: Tick.Fixed } ? {} : { readonly clock: Tick.Fixed; readonly inherited: true })
 
-export interface Result<D extends Spec, F extends Fact<D> = Fact<D>> {
-  readonly set: (model: Next<D>) => Result<D, F>
-  readonly evolve: (patch: Patch<Model<D>>) => Result<D, F>
+/** Every method carries dependencies of earlier requests through the rest of the chain. */
+type Chained<D extends Spec, F extends Fact<D>, R> = Result<D, F, R> & Requires<R>
+
+export interface Result<D extends Spec, F extends Fact<D> = Fact<D>, R = never> {
+  readonly set: (model: Next<D>) => Chained<D, F, R>
+  readonly evolve: (patch: Patch<Model<D>>) => Chained<D, F, R>
   readonly run: <const C extends readonly (Move | Request<SystemIntent<D> | void, never, unknown>)[]>(
     ...requests: C
-  ) => Result<D, F> & Requires<CommandServices<C[number]>>
-  readonly emit: (...facts: readonly F[]) => Result<D, F>
-  readonly write: (change: (world: World.Write<D>) => undefined) => Result<D, F>
+  ) => Chained<D, F, R | CommandServices<C[number]>>
+  readonly emit: (...facts: readonly F[]) => Chained<D, F, R>
+  readonly write: (change: (world: World.Write<D>) => undefined) => Chained<D, F, R>
 }
 
 export type Update<D extends Spec, A extends Actions<D>> = Read<D> & Scheduler<D>
@@ -146,9 +127,9 @@ export interface FrameContext<D extends Spec> extends Write<D>, Result<D> {}
 type Inputs<D extends Spec> = D extends { world: World.Plan; events: readonly Event.Any[] } ? D["events"][number] : never
 type Updates<D extends Spec> = {
   readonly [A in Actions<D> as A["tag"]]: ($: Update<D, A>, action: A["Type"]) =>
-    Next<D> | Result<D, A["events"][number]["Type"] & Fact<D>> | Refused<A>
+    Next<D> | Result<D, A["events"][number]["Type"] & Fact<D>, unknown> | Refused<A>
 } & {
-  readonly [F in Inputs<D> as F["tag"]]?: ($: FrameContext<D>, event: F["Type"]) => Next<D> | Result<D>
+  readonly [F in Inputs<D> as F["tag"]]?: ($: FrameContext<D>, event: F["Type"]) => Next<D> | Result<D, Fact<D>, unknown>
 }
 
 export interface Requires<R> { readonly "~arcadekit/Requires": R }
@@ -163,12 +144,14 @@ type ProgramServices<P> =
   | (P extends { subscriptions: (...a: never[]) => readonly (Subscription<unknown, infer R> | false | undefined)[] } ? R : never)
 type Built<D extends Spec, P> = Scene<D & ([ProgramServices<P>] extends [never] ? {} : Requires<ProgramServices<P>>)> & Presentation<P>
 export type Program<D extends Spec> = {
+  /** A host-specific presentation. Headless sessions never acquire it. */
   readonly view?: unknown
+  /** Keep keyed streams alive for this instance while their keys remain selected. */
   readonly subscriptions?: (state: State<D>) => readonly (Subscription<SystemIntent<D>, unknown> | false | undefined)[]
-  readonly step?: ($: FrameContext<D>) => Next<D> | Result<D>
-  readonly invariants?: Rules<D>["invariants"]
+  readonly step?: ($: FrameContext<D>) => Next<D> | Result<D, Fact<D>, unknown>
+  readonly invariants?: Readonly<Record<string, (model: Model<D>, world: World.Read<D>) => boolean>>
 } & ([Actions<D>] extends [never] ? { readonly update?: Updates<D> } : { readonly update: Updates<D> })
-  & (D["model"] extends typeof EmptyModel ? { readonly init?: Rules<D>["init"] } : { readonly init: Rules<D>["init"] })
+  & (D["model"] extends typeof EmptyModel ? { readonly init?: Initialize<D> } : { readonly init: Initialize<D> })
 
 const EmptyModel = Schema.Record(Schema.String, Schema.Never)
 
@@ -234,7 +217,7 @@ export interface Scene<D extends Spec> {
 export { InvalidAction, InvalidCheckpoint, InvariantViolation } from "./internal/errors.js"
 
 /**
- * Define the protocol of a scene before writing its rules. Call `.logic` to get a reusable scene, then `.initial` for each independent playthrough.
+ * Define the protocol of a scene before writing its rules. Call `.make` to get a reusable scene, then `.initial` for each independent playthrough.
  *
  * Keep the handlers synchronous. The same inputs, seed and tick count must produce the same state on every host.
  *
@@ -247,7 +230,7 @@ export { InvalidAction, InvalidCheckpoint, InvariantViolation } from "./internal
  *   name: "Counter",
  *   clock: Tick.fixed(60),
  *   model: Schema.Int
- * }).logic({
+ * }).make({
  *   init: () => 0,
  *   step: $ => $.set($.model + 1)
  * })
@@ -279,24 +262,19 @@ export function define<const S extends Definition>(spec: S) {
   function make<const P extends Program<D>>(program: P): Built<D, P>
   function make(input: Program<D>): unknown {
     const program = input as Program<D> & Partial<Layout>
-    if (spec.model && !program.init) throw new TypeError("A model requires init")
+    if (spec.model && spec.model !== EmptyModel && !program.init) throw new TypeError("A model requires init")
     if (!spec.clock && (program.step || spec.world)) throw new TypeError("A fixed clock is required for step or world")
     const rules = { ...program, init: program.init ?? (() => ({})) }
     const initial = program.initial
-    const resolved = !spec.clock && initial ? Object.freeze({ ...definition, clock: initial.scene.spec.clock }) : definition
-    const scene = { ...compile<D>(resolved as D, rules as unknown as Rules<D>, program),
+    const resolved = !spec.clock && initial && !initial.session ? Object.freeze({ ...definition, clock: initial.scene.spec.clock }) : definition
+    const scene = { ...compile<D>(resolved as D, rules as Program<D> & { init: Initialize<D> }),
       ...(program.view !== undefined && { view: program.view }),
       ...(program.subscriptions && { subscriptions: program.subscriptions }) }
     if (!initial) return Object.freeze(scene)
     const children = Object.freeze([...new Set([initial.scene, ...program.children ?? []])])
     return Object.freeze({ ...scene, tree: Object.freeze({ initial, children, restoreChild: program.restoreChild }) })
   }
-  return {
-    make,
-    logic(rules: Rules<D>): Scene<D> {
-      return Object.freeze(compile<D>(definition, rules))
-    }
-  }
+  return { make }
 }
 
 /** Common identity of heterogeneous scenes. Each exported builder retains the concrete spec. */
@@ -324,7 +302,7 @@ export interface Mount<S extends Any = Any> {
   readonly session?: Effect.Effect<unknown, unknown, unknown>
   readonly onExit?: () => Move
   readonly props: unknown
-  readonly onEmit?: Readonly<Record<string, (context: never, event: never) => unknown>>
+  readonly onEmit?: Readonly<Record<string, (context: never, event: never, state: never) => unknown>>
 }
 
 export type Command = Move | Request<{ readonly _tag: string } | void, never, unknown>
@@ -336,7 +314,7 @@ export const cancelPending = () => ({ _tag: "CancelPending" } as const)
 
 type Handlers<S extends Any, D extends Spec> = {
   readonly onEmit?: { readonly [K in Fact<S["spec"]>["_tag"]]?:
-    ($: FrameContext<D>, event: Extract<Fact<S["spec"]>, { readonly _tag: K }>) => Result<D> | Next<D> | Move }
+    ($: FrameContext<D>, event: Extract<Fact<S["spec"]>, { readonly _tag: K }>, state: State<S["spec"]>) => Result<D, Fact<D>, unknown> | Next<D> | Move | undefined }
 }
 
 export function child<S extends Any, D extends Spec = Spec>(scene: S, options: Handlers<S, D> & {
@@ -415,9 +393,17 @@ export function replace(target: Any | Mount, props?: unknown) {
  * @category Transitions
  * @since 1.0.0-alpha.0
  */
-export const push = <S extends Any>(
-  scene: S, props: Props<NoInfer<S>["spec"]>, options: { readonly below?: Below } = {}
-) => ({ _tag: "Push", scene, props, below: options.below ?? "pause" } as const)
+export function push<S extends Any, M extends Mount<S>>(
+  child: Mount<S> & M, options?: { readonly below?: Below }
+): Requires<Services<M>> & { readonly _tag: "Push"; readonly scene: S; readonly props: Props<S["spec"]>; readonly binding: Mount<S>; readonly below: Below }
+export function push<S extends Any>(
+  scene: S, props: Props<NoInfer<S>["spec"]>, options?: { readonly below?: Below }
+): { readonly _tag: "Push"; readonly scene: S; readonly props: Props<S["spec"]>; readonly below: Below }
+export function push(target: Any | Mount, props: unknown = {}, options: { readonly below?: Below } = {}) {
+  return "props" in target
+    ? { _tag: "Push" as const, ...target, binding: target, below: (props as typeof options).below ?? "pause" }
+    : { _tag: "Push" as const, scene: target, props, below: options.below ?? "pause" }
+}
 
 /**
  * Remove the foreground layer and restore the previous layer's activity. The root layer cannot be popped.
@@ -433,8 +419,14 @@ export const pop = () => ({ _tag: "Pop" } as const)
  * @category Transitions
  * @since 1.0.0-alpha.0
  */
-export const parallel = <S extends Any>(scene: S, props: Props<NoInfer<S>["spec"]>) =>
-  ({ _tag: "Parallel", scene, props } as const)
+export function parallel<S extends Any, M extends Mount<S>>(child: Mount<S> & M):
+  Requires<Services<M>> & { readonly _tag: "Parallel"; readonly scene: S; readonly props: Props<S["spec"]>; readonly binding: Mount<S> }
+export function parallel<S extends Any>(scene: S, props: Props<NoInfer<S>["spec"]>):
+  { readonly _tag: "Parallel"; readonly scene: S; readonly props: Props<S["spec"]> }
+export function parallel(target: Any | Mount, props?: unknown) {
+  return "props" in target ? { _tag: "Parallel" as const, ...target, binding: target }
+    : { _tag: "Parallel" as const, scene: target, props }
+}
 
 /**
  * Suspend simulation for this scene while keeping its last frame visible.

@@ -51,45 +51,38 @@ export function validTarget(m: Model, r: typeof Spells.request.Type) {
 export const Skybloom = Scene.define({
   name: "Skybloom", clock: Tick.fixed(60), model,
   actions: [Cast, Cancel, Reset], events: [Pulsed]
-}).logic({
+}).make({
   init: initial,
-  decide: {
-    Cast({ model }, { request }) {
-      const { failure } = Spells.status(model.spells, request._tag)
-      if (failure) return new Blocked({ reason: failure })
-      if (!validTarget(model, request)) return new InvalidTarget()
-      return [new Started({ request })]
+  update: {
+    Cast($, { request }) {
+      const { failure } = Spells.status($.model.spells, request._tag)
+      if (failure) return $.reject(new Blocked({ reason: failure }))
+      if (!validTarget($.model, request)) return $.reject(new InvalidTarget())
+      const spells = Result.getOrThrow(Spells.cast($.model.spells, request))
+      return $.evolve({ spells }).emit(new Started({ request }))
     },
-    Cancel({ model }) {
-      const result = Spells.cancel(model.spells)
-      return Result.isFailure(result) ? new Blocked({ reason: result.failure }) : [new Interrupted()]
+    Cancel($) {
+      const result = Spells.cancel($.model.spells)
+      return Result.isFailure(result) ? $.reject(new Blocked({ reason: result.failure }))
+        : $.evolve({ spells: result.success }).emit(new Interrupted())
     },
-    Reset: () => [new Restarted()]
-  },
-  evolve: {
-    Started: (m, { request }) => ({ ...m, spells: Result.getOrThrow(Spells.cast(m.spells, request)) }),
-    Interrupted: m => ({ ...m, spells: Result.getOrThrow(Spells.cancel(m.spells)) }),
-    Restarted: initial,
-    Pulsed(m, { pulse: { request } }, { tick }) {
-      if (request._tag === "Bloom") return { ...m, bloomedAt: tick }
-      if (!validTarget(m, request)) return m
-      const trees: [...Model["trees"]] = [...m.trees]
-      const current = trees[request.target]
-      const growth = ([1, 2, 3, 3] as const)[current.growth]
-      trees[request.target] = request._tag === "Rain" ? { ...current, wateredAt: tick } :
-        { ...current, growth, grewAt: tick }
-      return { ...m, trees }
-    }
+    Reset: $ => $.set(initial()).emit(new Restarted())
   },
   step($) {
     const { state, pulse } = Spells.step($.model.spells)
     if (!pulse) return state === $.model.spells ? $.model : $.evolve({ spells: state })
-    const before = $.model.trees
-    $.record(new Pulsed({ pulse }))
-    // A canceled beam can be started again on a partly grown tree. Only new growth earns light.
-    const earned = pulse.request._tag === "Sunbeam" &&
-      $.model.trees[pulse.request.target].growth > before[pulse.request.target].growth
-    return $.evolve({ spells: earned ? Spells.gain(state, "light", 1) : state })
+    const output = $.emit(new Pulsed({ pulse }))
+    const { request } = pulse
+    if (request._tag === "Bloom") return output.evolve({ spells: state, bloomedAt: $.tick })
+    if (!validTarget($.model, request)) return output.evolve({ spells: state })
+    const trees: [...Model["trees"]] = [...$.model.trees]
+    const current = trees[request.target]
+    const growth = ([1, 2, 3, 3] as const)[current.growth]
+    trees[request.target] = request._tag === "Rain" ? { ...current, wateredAt: $.tick } :
+      { ...current, growth, grewAt: $.tick }
+    // A restarted beam only earns light for new growth.
+    const earned = trees[request.target].growth > current.growth
+    return output.evolve({ trees, spells: earned ? Spells.gain(state, "light", 1) : state })
   },
   invariants: {
     "Light tracks growth until Bloom spends it": m => {

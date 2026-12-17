@@ -16,6 +16,7 @@ const mounted = BrowserHost.mountEffect(
   Canvas.game(Relay).withAssets({ Lobby: { hero: Art.car } }).make({
     size: [400, 100],
     views: {
+      WindRelay: { view: () => [] },
       Lobby: {
         view(h, frame) {
           // @ts-expect-error undeclared asset

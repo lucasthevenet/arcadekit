@@ -81,26 +81,22 @@ const initial = (): Model => ({
 
 export const Meadow = Scene.define({
   name: "PollenPatrol", clock, model, actions: [Select, Weather, Pause, Advance, Reset]
-}).logic({
+}).make({
   init: initial,
-  decide: {
-    Weather: ({ model }) => [Sky.matches(model.sky, "Wet") ? new Sunshine() : new Shower()],
-    Select: (_, { flower }) => [new Selected({ flower })],
-    Pause: () => [new Paused()],
-    Advance: ({ model }) => model.paused ? [new Advanced()] : [],
-    Reset: () => [new Restarted()]
-  },
-  evolve: {
-    Shower: (m, e) => ({ ...m, sky: Sky.send(m.sky, e).state }),
-    Sunshine: (m, e) => ({ ...m, sky: Sky.send(m.sky, e).state }),
-    Selected(m, { flower }) {
-      // A new destination cancels gathering, but never drops a load or interrupts delivery.
-      const bee = m.bee.active === "Gather" && flower !== m.flower ? Bee.initial(m.bee.board) : m.bee
-      return { ...m, bee, flower }
+  update: {
+    Weather($) {
+      const event = Sky.matches($.model.sky, "Wet") ? new Sunshine() : new Shower()
+      return $.evolve({ sky: sky => Sky.send(sky, event).state }).emit(event)
     },
-    Paused: m => ({ ...m, paused: !m.paused }),
-    Advanced: m => ({ ...m, advance: true }),
-    Restarted: initial
+    Select($, { flower }) {
+      const m = $.model
+      // A new destination cancels gathering without dropping a load.
+      const bee = m.bee.active === "Gather" && flower !== m.flower ? Bee.initial(m.bee.board) : m.bee
+      return $.evolve({ bee, flower }).emit(new Selected({ flower }))
+    },
+    Pause: $ => $.evolve({ paused: b => !b }).emit(new Paused()),
+    Advance: $ => $.model.paused ? $.evolve({ advance: true }).emit(new Advanced()) : $.model,
+    Reset: $ => $.set(initial()).emit(new Restarted())
   },
   step({ model: m }) {
     if (m.paused && !m.advance) return m

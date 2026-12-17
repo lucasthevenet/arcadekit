@@ -88,14 +88,15 @@ it.effect("hosted children have a single driver and replay confirmed facts witho
     const App = Scene.define({ name: "Hosted" }).make({
       initial: Scene.child(Level, {
         session: Effect.sync(() => { joins++; return remote }),
-        onEmit: { Done: ($, { score }) => $.run(Scene.replace(Results, { score })) },
-        onExit: () => Scene.replace(Menu, {})
+        onEmit: { Done: ($, { score }, child) => $.run(Scene.replace(Results, { score: score + child.model })) }
       }),
       children: [Results, Menu]
     })
     const game = Simulation.fromScene(App)
     const app = yield* Session.open(game, {})
     const recorder = yield* Replay.record(app)
+    // This binding has no recovery handler. Only offline replay can restore it.
+    assert.equal((yield* Effect.flip(Session.restore(game, yield* app.checkpoint)))._tag, "InvalidCheckpoint")
     yield* app.step()
     assert.equal(yield* remote.read(s => s.tick), 0)
     yield* remote.send(new Finish())
@@ -103,11 +104,32 @@ it.effect("hosted children have a single driver and replay confirmed facts witho
     yield* TestClock.adjust(1)
     assert.equal((yield* app.step()).state.current.name, "Results")
     const tape = yield* Replay.decode(Replay.encode(yield* recorder.stop))
-    assert.equal((yield* Replay.verify(game, tape)).state.current.name, "Results")
+    const replayed = yield* Replay.verify(game, tape)
+    assert.equal(replayed.state.current.name, "Results")
+    assert.deepEqual(replayed.state.current.state.props, { score: 1 })
     assert.equal(joins, 1)
     const unavailable = Scene.define({ name: "Unavailable" }).make({
       initial: Scene.child(Level, { session: Effect.fail("NoSeat" as const) })
     })
     const reason: "NoSeat" = yield* Effect.flip(Session.open(unavailable, {}))
     assert.equal(reason, "NoSeat")
+  })))
+
+it.effect("cold restore refuses to silently drop a dynamic child's event handlers", () =>
+  Effect.scoped(Effect.gen(function*() {
+    const Root = Scene.define({ name: "Root", clock: Tick.fixed(30), actions: [Resume] }).make({
+      initial: Scene.child(Menu, { props: {} }),
+      children: [Level],
+      update: {
+        Resume: $ => $.run(Scene.replace(Scene.child(Level, {
+          props: {},
+          onEmit: { Done: () => Scene.replace(Menu, {}) }
+        })))
+      }
+    })
+    const game = Simulation.fromScene(Root)
+    const app = yield* Session.open(game, {})
+    yield* app.send(Root, new Resume())
+    assert.equal((yield* app.step()).state.current.name, "Level")
+    assert.equal((yield* Effect.flip(Session.restore(game, yield* app.checkpoint)))._tag, "InvalidCheckpoint")
   })))

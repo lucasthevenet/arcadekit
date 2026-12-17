@@ -7,10 +7,11 @@ export class Turn extends Action.make("Turn", { events: [Turned] }) {}
 export const Current = Scene.define({
   name: "LittleCurrent", clock: Tick.fixed(30), input: { dive: Input.axis() }, actions: [Turn],
   model: Schema.Struct({ x: Schema.Finite, y: Schema.Finite, direction: Schema.Int, turns: Schema.Int })
-}).logic({
+}).make({
   init: () => ({ x: 330, y: 208, direction: 1, turns: 0 }),
-  decide: { Turn: () => [new Turned()] },
-  evolve: { Turned: m => ({ ...m, direction: -m.direction, turns: m.turns + 1 }) },
+  update: {
+    Turn: $ => $.evolve({ direction: d => -d, turns: n => n + 1 }).emit(new Turned())
+  },
   step: $ => $.evolve({
     x: x => Scalar.wrap(x + $.model.direction * 2, 0, 800),
     y: y => Scalar.clamp(y + $.input.dive * 4, 60, 334)

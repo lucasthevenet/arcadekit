@@ -130,7 +130,7 @@ test("a system reads typed borrowed rows after motion and restores a graph with 
   const world = World.define({ components: [Local, Leaf], systems: [scan, move], relations: [Parent] })
   const scene = Scene.define({
     name: "Transform", clock: Tick.fixed(60), world, model: Schema.Struct({})
-  }).logic({
+  }).make({
     init({ world }) {
       const root = world.spawn(Joint, { local: local() })
       const end = world.spawn(Part, { local: local({ x: 3 }) })

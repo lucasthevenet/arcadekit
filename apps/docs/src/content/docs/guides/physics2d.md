@@ -27,7 +27,7 @@ const run = Effect.scoped(Effect.gen(function*() {
   const scene = Scene.define({
     name: "Drop", clock: Tick.fixed(60), world: World.define(physics),
     model: Schema.Struct({})
-  }).logic({
+  }).make({
     init({ world }) {
       const floor = Body.fixed({ shape: Shape.box(12, 0.5) })
       const ball = Body.dynamic({ shape: Shape.circle(0.25), ccd: true })
@@ -63,7 +63,7 @@ const level = World.define({
 - Set `Body.Velocity` for a dynamic or velocity-controlled kinematic body. Add to `Body.Impulse` for a one-shot linear or angular impulse on a dynamic body. A direct edit to `Body.Pose` teleports the body. Keep player control in `Phase.intent` or `Phase.motion` and leave position integration to Rapier.
 - `Phase.physics` synchronizes membership and component changes, consumes impulses once, advances equal substeps, then writes pose and velocity back to the ECS. Replacing `Body.Config` rebuilds the native body. Changes after physics reach the solver on the next tick.
 - In `Phase.contacts`, declare `read: { physics: physics.frame }` and inspect `$.resources.physics.contacts`. Each record carries `a`, `b`, `phase`, `sensor` and a zero-based `substep`. Resolve a reference with `world.resolve(a)`. A removed body can be absent by the time its `end` arrives. Events are ordered by substep and entity pair. A persisting pair produces one `stay` per tick. A short overlap can produce both `begin` and `end` in one tick.
-- To send contacts through scene handlers, routes and policies, set `events: true` on the physics config, declare `events: [Physics2D.Contact]` on the scene and implement `evolve.Contact`. For busy worlds, the default frame-only mode lets a system emit just the gameplay facts it needs.
+- To send contacts through scene handlers, parent bindings and policies, set `events: true` on the physics config, declare `events: [Physics2D.Contact]` on the scene and implement `update.Contact`. For busy worlds, the default frame-only mode lets a system emit just the gameplay facts it needs.
 
 ## Filtering and queries
 

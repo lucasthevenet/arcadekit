@@ -4,7 +4,7 @@ Import `Scene`, `Tick`, `Input`, `Action`, `Event` and `Rejection` from `arcadek
 
 ## Declare the scene
 
-`Scene.define(spec).logic(rules)` produces a reusable scene. Define it once and create an independent state for each run. For steering alone, start with `input`, `init` and `step`. Add actions and their outcomes when the player can make a discrete request.
+`Scene.define(spec).make(program)` produces a reusable scene. Define it once and create an independent state for each run. For steering alone, start with `input`, `init` and `step`. Add actions and their outcomes when the player can make a discrete request.
 
 | Field in `spec` | Purpose |
 | --- | --- |
@@ -17,7 +17,7 @@ Import `Scene`, `Tick`, `Input`, `Action`, `Event` and `Rejection` from `arcadek
 | `world` | An optional [ECS world plan](./worlds.md) |
 | `version` | A compatibility boundary for [checkpoints](./persistence.md) |
 
-In `rules.init(ctx)`, return a fresh model. Use `ctx.props`, `ctx.prepared`, seeded randomness and the writable world as needed. A direct call to `scene.initial(props, options)` starts at tick zero. Pass `{}` for absent props. Options can include `seed` and must include `prepared` when its schema is declared.
+In `program.init(ctx)`, return a fresh model. Use `ctx.props`, `ctx.prepared`, seeded randomness and the writable world as needed. A direct call to `scene.initial(props, options)` starts at tick zero. Pass `{}` for absent props. Options can include `seed` and must include `prepared` when its schema is declared.
 
 The [course model](./modeling.md) belongs to a single run. The harbor passes the course ID on entry. Both the solo campaign and an online match use this definition.
 
@@ -43,13 +43,13 @@ Read [A first scene](https://arcadekit.dev/guides/scene/).
 
 Declare message classes by extending the corresponding factory. Use stable, distinct tags. Supply a record of Effect schema fields for a payload. Register the classes and send instances.
 
-| Declaration | Handler in `rules` |
+| Declaration | Handler in `make` |
 | --- | --- |
-| `Event.make(tag, fields)` | `evolve[tag](model, event, ctx)` returns the next model. Apply the outcome already decided. |
-| `Rejection.make(tag, fields)` | A decision returns a refusal to the caller. It has no evolution handler. |
-| `Action.make(tag, { input, events, rejects })` | `decide[tag](ctx, action)` reads the current state and returns an array of declared events or one declared rejection. |
+| `Event.make(tag, fields)` | Emit a fact with `$.emit(event)` for a parent, policy or observer. |
+| `Rejection.make(tag, fields)` | Return `$.reject(reason)` to discard the current action's edits. |
+| `Action.make(tag, { input, events, rejects })` | Implement `update[tag]($, action)` synchronously. Use `Action.player` for an authenticated request. |
 
-Omit unused fields. The action's `input` describes its payload. The scene's `input` describes held controls. A decision returning `[]` accepts a request without emitting a fact. When a request is illegal, return its declared reason so callers can distinguish it from an accepted no-op.
+Omit unused fields. The action's `input` describes its payload. The scene's `input` describes held controls. Returning `$.model` accepts a request without a change. Chain `.set`, `.evolve`, `.emit` and `.run` as needed.
 
 At external boundaries, validate unknown actions with `yield* scene.decodeAction(value)`. A valid payload still needs authorization and a gameplay decision.
 
@@ -83,45 +83,40 @@ Read [Decisions and facts](https://arcadekit.dev/guides/actions/).
 `scene.step(previous, { input, actions })` advances one tick. Keep each returned `frame.state` for the next call.
 
 1. The scene samples the controls. Omitted axes are zero and omitted buttons are false. `ctx.tick` is the tick being simulated and `ctx.dt` is its duration in seconds.
-2. Due timers run in key order, followed by external actions in submission order. Each accepted event is applied immediately. The next decision observes the updated model. A refusal produces a receipt and the tick continues.
-3. The optional `rules.step(ctx)` handles continuous changes. In an ECS world this hook runs after the gameplay systems. See [world phases](./worlds.md) for ordering with other systems.
+2. Due timers run in key order, followed by external actions in submission order. Each accepted result is applied immediately. The next action sees its model. A refusal produces a receipt and the tick continues.
+3. The optional `program.step(ctx)` handles continuous changes. In an ECS world this hook runs after the gameplay systems. See [world phases](./worlds.md) for ordering with other systems.
 4. The scene validates the final model and named `invariants` before publishing. Each invariant reads the model and world and returns a boolean. A failed check leaves the previous snapshot intact.
 
-In `step`, return the existing model, a replacement or the result of `ctx.evolve(patch)`. A patch maps fields to values or updater functions. Treat nested data as immutable. To emit a declared fact, `ctx.record(event)` applies its handler immediately and returns the resulting model. Returning a stale model after recording can overwrite that change.
+In `step`, return the existing model, a replacement or the result of `ctx.evolve(patch)`. A patch maps fields to values or updater functions. Treat nested data as immutable. Use `.emit(event)` for a declared fact. Model changes are explicit.
 
 Use `frame.events` for ordered facts, `frame.receipts` for external actions and `frame.scheduled` for timer keys and their receipts. Narrow a receipt by `_tag` to read `events` on `Accepted` or `reason` on `Rejected`.
 
-On the last light, record `BeaconLit` before `RunEnded`. A second request in that tick sees the finished run. On the deadline, the scheduled fog action sets `finishedAt` before the lamp decision runs. That decision can rely on the model without checking the deadline again.
+On the last light, emit `BeaconLit` before `RunEnded`. A second request in that tick sees the finished run. On the deadline, the scheduled fog action sets `finishedAt` before the lamp update runs. That update can rely on the model without checking the deadline again.
 
 ```ts
 // src/run/Run.ts, continuing the scene above
-export const Run = race.logic({
+export const Run = race.make({
   init(ctx) {
     ctx.after("fog", fogTick, new CloseCourse())
     return { x: 40, lit: 0, finishedAt: null }
   },
-  decide: {
-    LightBeacon({ props: { course }, model, tick }) {
+  update: {
+    LightBeacon($) {
+      const { props: { course }, model, tick } = $
       const target = lampTarget(course, model)
-      if (!target) return new RunClosed()
-      if (!target.inReach) return new OutOfReach({ targetX: target.x })
+      if (!target) return $.reject(new RunClosed())
+      if (!target.inReach) return $.reject(new OutOfReach({ targetX: target.x }))
       const index = model.lit
-      const lit = new BeaconLit({ index })
-      return index + 1 === beacons[course].length
-        ? [lit, new RunEnded({ course, ticks: tick, cleared: true })]
-        : [lit]
+      const lit = $.evolve({ lit: index + 1 }).emit(new BeaconLit({ index }))
+      if (index + 1 !== beacons[course].length) return lit
+      $.cancel("fog")
+      return lit.evolve({ finishedAt: tick }).emit(new RunEnded({ course, ticks: tick, cleared: true }))
     },
-    CloseCourse({ props, model, tick }) {
-      return tick === fogTick && model.finishedAt === null
-        ? [new RunEnded({ course: props.course, ticks: tick, cleared: false })]
-        : []
-    }
-  },
-  evolve: {
-    BeaconLit: (m, event) => ({ ...m, lit: event.index + 1 }),
-    RunEnded(m, event, ctx) {
-      ctx.cancel("fog")
-      return { ...m, finishedAt: event.ticks }
+    CloseCourse($) {
+      if ($.tick !== fogTick || $.model.finishedAt !== null) return $.model
+      return $.evolve({ finishedAt: $.tick }).emit(
+        new RunEnded({ course: $.props.course, ticks: $.tick, cleared: false })
+      )
     }
   },
   step(ctx) {

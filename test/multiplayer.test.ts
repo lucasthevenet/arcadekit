@@ -257,13 +257,13 @@ it.effect("late thrust rewinds ECS columns, solver bytes and contact history in 
     const scene = Scene.define({
       name: "Bounce", clock: Tick.fixed(60), world: World.define(engine),
       input: { thrust: Input.axis() }, events: [Physics2D.Contact], model: Schema.Int
-    }).logic({
+    }).make({
       init({ world }) {
         world.spawn(Body.prefab, Body.at(floor, { x: 0, y: -0.25 }))
         world.spawn(Body.prefab, Body.at(ball, { x: 0, y: 0.34 }))
         return 0
       },
-      evolve: { Contact: (n, e) => e.phase === "begin" ? n + 1 : n },
+      update: { Contact: ({ model: n }, e) => e.phase === "begin" ? n + 1 : n },
       step({ model, world, input }) {
         if (input.thrust !== 0) {
           for (const { entity, body } of world.rows(balls)) {
@@ -361,10 +361,9 @@ it.effect("prepared scenes, command codecs and custom prediction work across a j
     const Counter = Scene.define({
       name: "Counter", model: Schema.Int, prepared: Schema.Int, clock: Tick.fixed(30),
       input: { total: Input.axis() }, actions: [Add]
-    }).logic({
+    }).make({
       init: ({ prepared }) => prepared,
-      decide: { Add: (_, { amount }) => [new Added({ amount })] },
-      evolve: { Added: (model, { amount }) => model + amount },
+      update: { Add: ($, { amount }) => $.set($.model + amount).emit(new Added({ amount })) },
       step: $ => $.set($.model + $.input.total * 10)
     })
     const rules = Multiplayer.bind(Multiplayer.define(Simulation.fromScene(Counter, { prepared: 10, seed: 7 }), {

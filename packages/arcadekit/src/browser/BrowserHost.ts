@@ -194,6 +194,11 @@ function start<D extends Scene.Spec, E, R, H, N, F, S extends Scene.Any, I exten
  * @category Lifecycle
  * @since 1.0.0-alpha.0
  */
+export function run<D extends Scene.Spec, E, R>(
+  screen: Scene.Scene<D> & { readonly tree?: never; readonly view: (canvas: HTMLCanvasElement) =>
+    Game.View<Session.Managed<Session.Session<NoInfer<D>>>, E, R> } & ([] extends Scene.InitialArgs<D> ? unknown : never),
+  props: Scene.Props<D>, canvas: HTMLCanvasElement, options?: Options
+): Effect.Effect<void, E | Simulation.TickFailed, R | Scene.Services<D>>
 export function run<T extends Scene.Tree, E, R>(
   screen: T & { readonly view: (canvas: HTMLCanvasElement) => Game.View<Session.Managed<Session.Match<Scene.Members<NoInfer<T>>>, never>, E, R> },
   props: Scene.Props<T["spec"]>, canvas: HTMLCanvasElement, options?: Options
@@ -202,10 +207,13 @@ export function run<D extends Scene.Spec, E, R, H, N, F, S extends Scene.Any = n
   screen: Surface<D, S, I, E, R, P, H, N, F>, props: Initial<D, S, I>, canvas: HTMLCanvasElement, options?: Options
 ): Effect.Effect<void, CanvasUnavailable | RuntimeError | P | E | F, R>
 export function run<D extends Scene.Spec, E, R, H, N, F, S extends Scene.Any, I extends S, P>(
-  screen: Surface<D, S, I, E, R, P, H, N, F> | (Scene.Tree & { readonly view: (canvas: HTMLCanvasElement) => Game.View<unknown, E, R> }),
+  screen: Surface<D, S, I, E, R, P, H, N, F> | (Scene.Any & { readonly view: unknown }),
   props: Initial<D, S, I>, canvas: HTMLCanvasElement, options?: Options
 ): unknown {
-  if ("tree" in screen) return Game.play(screen.view(canvas), Session.start(screen, props as never, options))
+  if ("spec" in screen) {
+    const acquire = Session.start(screen as unknown as Scene.Scene<Scene.Spec>, props as never, options)
+    return Game.play((screen.view as (canvas: HTMLCanvasElement) => Game.View<unknown, E, R>)(canvas), acquire)
+  }
   return Effect.scoped(Effect.flatMap(mountEffect(screen, props, canvas, options), handle => handle.awaitExit))
 }
 

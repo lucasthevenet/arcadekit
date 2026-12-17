@@ -8,11 +8,11 @@ Run these checks from the [workspace root](../README.md) after installing depend
 
 ## `pnpm run example:relay`
 
-The [relay example](play-relay.ts) starts in a lobby, pauses the race for 20 match ticks, reaches results at match tick 97 and returns to the lobby. The race itself still takes 76 ticks.
+The [root scene](relay.ts) handles Start, PauseRun, Continue and ReturnHome directly. Race emits Finished for the parent and score policy. The [relay example](play-relay.ts) starts in a lobby, pauses the race for 20 match ticks, reaches results at match tick 97 and returns to the lobby. The race itself still takes 76 ticks.
 
 ## `pnpm run example:save`
 
-The [save example](play-save.ts) closes a paused match, restores both scenes in a new scope and saves the result as a second revision.
+The [save example](play-save.ts) closes a paused match, restores the parent and its paused child stack in a new scope and saves the result as a second revision.
 
 ## `pnpm run example:replay`
 
@@ -104,7 +104,7 @@ The [inspector example](inspector.ts) builds a self-contained `dist/inspector.ht
 
 ## `pnpm run example:commands`
 
-[Trail Radio](commands.ts) builds `dist/commands.html`. Change routes to cancel a forecast or disconnect a simulated radio feed.
+[Trail Radio](commands.ts) owns a forecast command and a keyed subscription. The example builds `dist/commands.html`. Change routes to cancel a forecast or disconnect a simulated radio feed.
 
 ## `pnpm run example:plugins`
 
@@ -117,6 +117,14 @@ The [inspector example](inspector.ts) builds a self-contained `dist/inspector.ht
 ## `pnpm run example:outbox`
 
 [Parcel Pier](outbox.ts) builds `dist/outbox.html`. Simulate a lost reply and recover the same delivery after a reload.
+
+## `pnpm run example:pong`
+
+[Lumen Court](pong.ts) builds `dist/pong.html`. Turn the paddle with a click, tap or Space. Turn updates the model directly.
+
+## `pnpm run example:rally`
+
+[Slipstream](rally.ts) builds `dist/rally.html`. Boost during matchmaking, cancel a search or connection, then join, leave and reconnect. The root owns one party and view while the track switches between local practice and a hosted match.
 
 ## `pnpm run example:server`
 

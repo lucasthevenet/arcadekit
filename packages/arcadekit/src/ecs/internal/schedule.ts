@@ -57,9 +57,9 @@ export function schedule(
         }
       }
     },
-    execute(draft: Draft, frame: Frame, decide: () => void, gameplay: () => void) {
+    execute(draft: Draft, frame: Frame, update: () => void, gameplay: () => void) {
       for (const group of phases) {
-        if (group.phase === Phase.decisions) decide()
+        if (group.phase === Phase.decisions) update()
         for (const system of group.systems) {
           if (frame.tick % (system.spec.every ?? 1)) continue
           if (system.spec.when) {

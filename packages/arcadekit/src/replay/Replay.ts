@@ -1,3 +1,4 @@
+import { Composition } from "../Composition.js"
 import * as Effect from "effect/Effect"
 import type * as Scope from "effect/Scope"
 import * as Simulation from "../Simulation.js"
@@ -73,7 +74,7 @@ export function branch<G extends Program>(
       if (!scene?.spec.prepared || !prepare) return yield* Effect.fail(invalid(new TypeError(`Unexpected fixture for ${name}`)))
       hooks.push({ scene, phase: "data", run: ({ props }) => Effect.sync(() => prepare(props)) })
     }
-    const offline = new Simulation.Composition(game.definition, [], hooks)
+    const offline = new Composition(game.definition, [], hooks)
     return (yield* Session.restore(offline, point.checkpoint).pipe(Effect.provideService(Offline, true), Effect.mapError(invalid))) as Branch<G>
   })
 }

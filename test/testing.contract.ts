@@ -15,7 +15,7 @@ const checking = Property.check(Track, {}, {
 })
 const prepared = Scene.define({
   name: "level", clock: Tick.fixed(60), prepared: Schema.String, model: Schema.String
-}).logic({ init: $ => $.prepared })
+}).make({ init: $ => $.prepared })
 Property.check(prepared, {}, { prepared: "map" })
 const devices = Devices.make(Track.spec.input, { bindings: { mint: Input.keys("KeyA", "KeyD") }, onPress: { Space: "go" } })
 const sample = devices.at(1, d => d.key("KeyD", true)).sample()

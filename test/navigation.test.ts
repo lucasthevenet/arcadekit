@@ -194,7 +194,7 @@ it.effect("a scene can branch and resume an in-flight search stored as an ECS re
   const route = Resource.make("Route", Nav.searchSchema, () => Nav.start(map, Vec2.zero, p(0, 2)))
   const scene = Scene.define({
     name: "Patrol", clock: Tick.fixed(60), world: World.define({ components: [], resources: [route] }), model: Schema.Struct({})
-  }).logic({
+  }).make({
     init: () => ({}),
     step({ world, model }) {
       world.setResource(route, Nav.advance(world.resource(route), 2))

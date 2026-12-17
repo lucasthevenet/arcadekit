@@ -3,7 +3,7 @@ import { declaration, type Declaration, type Fields, type Named } from "./intern
 export type Any = Named<"Rejection">
 
 /**
- * Define an expected refusal that a decision handler can return to the
+ * Define an expected refusal that an update handler can return to the
  * sender. Include any details needed to explain the refusal in the UI.
  *
  * @example

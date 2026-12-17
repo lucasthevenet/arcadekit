@@ -8,7 +8,7 @@ import {
   type Composition, type Snapshot, Superseded, TransitionFailed, type TransitionTicket
 } from "../Composition.js"
 import * as Scene from "../Scene.js"
-import { checkpoint, type Start } from "./checkpoint.js"
+import { checkpoint, handlerTags, type Start } from "./checkpoint.js"
 import { Closed } from "./errors.js"
 import { initialize, layer, walk, plan, type Slot, type Stack, type Participant, type Layers } from "./layers.js"
 import { commands, Offline } from "./commands.js"
@@ -153,16 +153,17 @@ export function transitions<S extends Scene.Any, I extends S, E, R, P>(
         const ready = Deferred.makeUnsafe<void, Failure<P>>()
         const committed = Deferred.makeUnsafe<void, Failure<P>>()
         const load = Effect.gen(function*() {
-          if (!parent && move._tag !== "Pop" && !scenes.includes(move.scene as S)) {
+          if (move._tag !== "Pop" && !(parent && Scene.isTree(parent.scene) ? parent.scene.tree.children : scenes).includes(move.scene as S)) {
             throw new TypeError("Transition target is not registered in this game")
           }
           const base = parent ? parent.children : stack
           if (!base) throw new TypeError("The scene has no child stack")
           const next = plan<S, Slot<S>>(base, move)
           if (!("install" in next)) return next
+          const layout = parent && Scene.isTree(parent.scene) ? parent.scene.tree : undefined
+          const resolve = layout?.restoreChild?.[next.scene.spec.name]
           const binding = "binding" in move ? move.binding as Scene.Mount :
-            parent && Scene.isTree(parent.scene) && parent.scene.tree.initial.scene === next.scene
-              ? parent.scene.tree.initial : undefined
+            resolve?.(next.props as never) ?? (layout?.initial.scene === next.scene ? layout.initial : undefined)
           return next.install(yield* enter(next.scene, next.props, scope, parent?.id, binding))
         }).pipe(Effect.interruptible, Effect.onError(cause => Scope.close(scope, Exit.failCause(cause))))
 
@@ -228,8 +229,11 @@ export function transitions<S extends Scene.Any, I extends S, E, R, P>(
         function copy(groups: Stack<S>): Layers<Participant<S>> {
           return groups.map(group => ({
             below: group.below,
-            members: group.members.map(({ slot: { id, scene, state, external, children }, status }) => ({
-              slot: { id, scene, state, ...(external && { external }), ...(children && { children: copy(children) }) }, status
+            members: group.members.map(({ slot: { id, scene, state, external, children, binding }, status }) => ({
+              slot: {
+                id, scene, state, ...(binding?.onEmit && { handlers: handlerTags(binding)! }),
+                ...(external && { external }), ...(children && { children: copy(children) })
+              }, status
             }))
           }))
         }

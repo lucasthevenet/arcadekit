@@ -198,7 +198,7 @@ it.effect("ECS actors keep separate timers and typed targets in checkpoint and d
   const actors = Query.make({ read: { powers } })
   const flight = Scene.define({
     name: "Formation", clock: Tick.fixed(60), model: Schema.Int, world: World.define({ components: [powers] })
-  }).logic({
+  }).make({
     init({ world }) {
       world.spawn(player, { powers: use(Kit.initial(), land) })
       world.spawn(player, { powers: Kit.initial() })

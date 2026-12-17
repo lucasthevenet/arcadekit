@@ -23,7 +23,7 @@ const Rink = Scene.define({
   clock: Tick.fixed(60),
   input: { steer: Input.axis() },
   model: Schema.Struct({ x: Schema.Finite })
-}).logic({
+}).make({
   init: () => ({ x: 160 }),
   step: $ => $.evolve({ x: x => x + $.input.steer * 120 * $.dt })
 })
@@ -115,9 +115,13 @@ For local debugging, import `Inspector` from `arcadekit/inspector` and run `yiel
 
 Open **Profile** to select a slow tick and inspect its ECS systems, display frames, memory and network counters. Supply `collisions.project` to draw Rapier geometry in screen coordinates. For a headless session, use `const profiler = yield* Profiler.attach(session)` and `yield* profiler.snapshot` from the same package. `Profiler.traffic()` measures successful transport packets without storing payloads. See the [profiling guide](https://github.com/lucasthevenet/arcadekit/blob/main/apps/docs/src/content/docs/guides/profiling.md) and [Peg Drop](https://github.com/lucasthevenet/arcadekit/blob/main/examples/profiling-view.ts).
 
-Write an application as an Effect. Use `Simulation.fromScene` and `Simulation.make` for reusable definitions. `Session.open` and `Session.restore` expose manual stepping. `Session.start` owns its clock. Use `Game.play(view, acquire)` for a single session. `Game.viewport(view)` mounts once and replaces sessions with `show(acquire)`. A failed or interrupted join leaves practice running. See [Lumen Court](https://github.com/lucasthevenet/arcadekit/blob/main/examples/pong.ts) and [Slipstream](https://github.com/lucasthevenet/arcadekit/blob/main/examples/rally.ts).
+A game is a root scene. Use `Scene.define(spec).make({ init, update, step })` to define it. Return a new model from an update, or chain `$.evolve(patch).emit(fact)`. Return `$.reject(reason)` for a refusal. A navigation action can just return `$.run(Scene.replace(child))`.
 
-Use `Multiplayer.define` from `arcadekit/multiplayer` with `maxPlayers`, sampled `input` and `controls`. Supply the ordered roster at match startup or use `Multiplayer.bind` for manual peers. Declare requests once with `Action.player`. The decision receives `player.slot`. `session.player.send(action)` returns a typed ticket for the confirmed acceptance or rejection. Expiration and closure fail the wait. Only the authority runs policies.
+Use `initial: Scene.child(scene, { props })` to start a local child. Bind its observable outcomes with `onEmit`. A hosted child supplies a scoped `session` Effect. A failed join leaves the current child playable. See [Wind Relay](https://github.com/lucasthevenet/arcadekit/blob/main/examples/relay.ts) and [Slipstream](https://github.com/lucasthevenet/arcadekit/blob/main/examples/rally.ts).
+
+`Session.open` and `Session.restore` give you a manual driver. `Session.start` drives ticks automatically. `Simulation.fromScene` builds a reusable definition for policies and preparation. `BrowserHost.run(root, props, canvas)` mounts a root with a declared view. `Game.play` and `Game.viewport` support custom hosts.
+
+Use `Multiplayer.define` from `arcadekit/multiplayer` with `maxPlayers`, sampled `input` and `controls`. Supply the ordered roster at match startup or use `Multiplayer.bind` for manual peers. Declare requests once with `Action.player`. The update receives `player.slot`. `session.player.send(action)` returns a typed ticket for the confirmed acceptance or rejection. Expiration and closure fail the wait. Only the authority runs policies.
 
 Use `ServerHost.start` from `arcadekit/server` for a dedicated fixed-tick authority, or `ServerHost.open` for manual steps. `Transport` from `arcadekit/transport` supports bounded WebSocket and in-memory connections. Run `server.serve(player, connection)` per peer. On each player's device, `ClientHost.join(definition, assignment)` acquires the connection, validates the snapshot and drives prediction within `maxPrediction`. `read` and `changes` select confirmed state. Use `client.prediction` for network observations. [Rally Bay](https://github.com/lucasthevenet/arcadekit/blob/main/examples/server-node.ts) shows two browsers sharing one Node host.
 

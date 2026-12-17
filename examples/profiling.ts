@@ -47,27 +47,27 @@ export const pegDrop = Effect.gen(function*() {
   return Scene.define({
     name: "PegDrop", clock: Tick.fixed(60), world, actions: [Drop], events: [Scored],
     model: Schema.Struct({ score: Schema.Int, landed: Schema.Int })
-  }).logic({
+  }).make({
     init({ world }) {
       for (const x of [0, 11.2]) world.spawn(Body.prefab, Body.at(wall, { x, y: 4 }))
       for (const point of pegs) world.spawn(Body.prefab, Body.at(peg, point))
       for (let i = 1; i < 7; i++) world.spawn(Body.prefab, Body.at(divider, { x: i * 1.6, y: 7.8 }))
       return { score: 0, landed: 0 }
     },
-    decide: {
-      Drop: ({ world }, { x, burst }) => world.count(marbles) >= 80 ? [] : [new Released({ x, burst })]
-    },
-    evolve: {
-      Released(model, { x, burst }, { world, tick, random }) {
-        const count = Math.min(burst ? 20 : 1, 80 - world.count(marbles))
-        for (let i = 0; i < count; i++) {
-          const at = burst ? .6 + (i % 10) * 1.1 + random() * .14 : Math.max(.4, Math.min(10.8, x))
-          const y = i < 10 ? .91 : .3
-          world.spawn(Marble, { ...Body.at(ball, { x: at, y, vx: random() * 2 - 1 }), born: { tick } })
-        }
-        return model
+    update: {
+      Drop($, { x, burst }) {
+        const { random, tick } = $
+        const count = Math.min(burst ? 20 : 1, 80 - $.world.count(marbles))
+        if (count <= 0) return $.model
+        return $.write(world => {
+          for (let i = 0; i < count; i++) {
+            const at = burst ? .6 + (i % 10) * 1.1 + random() * .14 : Math.max(.4, Math.min(10.8, x))
+            const y = i < 10 ? .91 : .3
+            world.spawn(Marble, { ...Body.at(ball, { x: at, y, vx: random() * 2 - 1 }), born: { tick } })
+          }
+        }).emit(new Released({ x, burst }))
       },
-      Scored: (model, { points }) => ({ score: model.score + points, landed: model.landed + 1 })
+      Scored: ($, { points }) => $.evolve({ score: n => n + points, landed: n => n + 1 })
     }
   })
 })

@@ -130,7 +130,7 @@ it.live("spawn bindings survive ECS restore and unloading never removes a recycl
   const scene = Scene.define({
     name: "Vault", clock: Tick.fixed(60), world: World.define({ components: [points] }),
     prepared: things.schema, model: Schema.Struct({ links: Level.linksSchema })
-  }).logic({
+  }).make({
     init: ({ world, prepared }) => ({
       links: Level.spawn(prepared, { Gem: s => world.spawn(gem, s.props), Start: () => undefined })
     }),

@@ -3,7 +3,7 @@ title: "Schedule actions and split random streams"
 topics: [core]
 ---
 
-The `init`, `evolve` and `step` handlers can schedule typed scene actions. Delays are positive integer simulation ticks. Pausing the scene pauses its timers.
+The `init`, `update` and `step` handlers can schedule typed scene actions. Delays are positive integer simulation ticks. Pausing the scene pauses its timers.
 
 ```ts
 import { Schema } from "effect"
@@ -13,17 +13,17 @@ class Grew extends Event.make("Grew") {}
 class Grow extends Action.make("Grow", { events: [Grew] }) {}
 const Garden = Scene.define({
   name: "Garden", clock: Tick.fixed(30), model: Schema.Int, actions: [Grow]
-}).logic({
+}).make({
   init($) {
     $.after("first", 1, new Grow())
     $.every("season", 30, new Grow())
     return 0
   },
-  decide: { Grow: () => [new Grew()] },
-  evolve: {
-    Grew(count, _, $) {
+  update: {
+    Grow($) {
+      const count = $.model
       if (count >= 5) $.cancel("season")
-      return count + 1 + Math.floor($.random.for("growth")() * 2)
+      return $.set(count + 1 + Math.floor($.random.for("growth")() * 2)).emit(new Grew())
     }
   }
 })

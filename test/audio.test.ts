@@ -141,10 +141,9 @@ it.live("a confirmed cue is delivered once per fact even for reused event object
   const bell = new Bell()
   const Round = Scene.define({
     name: "Round", clock: Tick.fixed(60), model: Schema.Struct({}), events: [Bell]
-  }).logic({
+  }).make({
     init: () => ({}),
-    step: $ => { $.record(bell); return $.record(bell) },
-    evolve: { Bell: m => m }
+    step: $ => $.emit(bell, bell)
   })
   const cue = Audio.on(Round, Bell, { clip: sound, delivery: "confirmed" })
   const game = Simulation.fromScene(Round).pipe(Simulation.withPolicy(cue), Simulation.withPolicy(cue))

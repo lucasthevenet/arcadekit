@@ -1,4 +1,4 @@
-/** Describe the inputs to a decision and the events or rejections it can produce. */
+/** Describe the inputs to an update and the events or rejections it can produce. */
 export * as Action from "./Action.js"
 /** Submit player-authorized requests to a local or remote session. */
 export * as Player from "./Player.js"
@@ -21,4 +21,3 @@ export * as Session from "./Session.js"
 /** Run an Effect when a match confirms an event. Use durable delivery for results that must survive a restart. */
 export * as Policy from "./Policy.js"
 /** Choose a scene transition in response to an event from a specific scene. */
-export * as Route from "./Route.js"

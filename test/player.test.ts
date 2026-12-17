@@ -11,13 +11,13 @@ class Boost extends Action.player("Boost", { events: [Scored], rejects: [Empty] 
 class Reset extends Action.make("Reset") {}
 const Arena = Scene.define({
   name: "Arena", clock: Tick.fixed(20), model: Schema.Array(Schema.Int), actions: [Boost, Reset]
-}).logic({
+}).make({
   init: () => [],
-  decide: {
-    Boost: ({ model, player }) => model.includes(player.slot) ? new Empty() : [new Scored(player)],
-    Reset: () => []
-  },
-  evolve: { Scored: (model, event) => [...model, event.slot] }
+  update: {
+    Boost: $ => $.model.includes($.player.slot) ? $.reject(new Empty())
+      : $.set([...$.model, $.player.slot]).emit(new Scored($.player)),
+    Reset: $ => $.model
+  }
 })
 const arena = Simulation.fromScene(Arena)
 const online = Multiplayer.bind(Multiplayer.define(arena, { maxPlayers: 2, input: {} }), ["red", "blue"])

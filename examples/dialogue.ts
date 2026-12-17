@@ -91,51 +91,47 @@ export class Restart extends Action.make("Restart", { events: [Restarted] }) {}
 
 export const Ferry = Scene.define({
   name: "LastFerry", clock: Tick.fixed(30), model, actions: [Answer, Signal, Restart]
-}).logic({
+}).make({
   init: start,
-  decide: {
-    Answer({ model }, { reply }) {
+  update: {
+    Answer($, { reply }) {
+      const { model } = $
       const response = Radio.respond(model.radio, reply, context(model))
-      if (Result.isFailure(response)) return new RadioBlocked({ reason: response.failure })
-      const answered = new Answered({ reply })
+      if (Result.isFailure(response)) return $.reject(new RadioBlocked({ reason: response.failure }))
+      const answered = $.evolve({ radio: response.success }).emit(new Answered({ reply }))
       // A rejected journal edit leaves the conversation at the original line.
       const accept = (quest: typeof Log.id.Type) => Result.match(Log.accept(model.log, quest), {
-        onFailure: reason => new QuestBlocked({ reason }),
-        onSuccess: () => [answered, new Accepted({ quest })]
+        onFailure: reason => $.reject(new QuestBlocked({ reason })),
+        onSuccess: log => answered.evolve({ log }).emit(new Accepted({ quest }))
       })
       const claim = (quest: typeof Log.id.Type) => Result.match(Log.claim(model.log, quest), {
-        onFailure: reason => new QuestBlocked({ reason }),
-        onSuccess: () => [answered, new Claimed({ quest })]
+        onFailure: reason => $.reject(new QuestBlocked({ reason })),
+        onSuccess: log => answered.evolve({ log, badges: n => n + 1 }).emit(new Claimed({ quest }))
       })
       switch (reply.choice) {
         case "help": return accept("Beacons")
         case "bell": return claim("Beacons")
         case "village": case "cove": return accept("Crossing")
         case "dock": return claim("Crossing")
-        default: return [answered]
+        default: return answered
       }
     },
-    Signal({ model }, { lamp }) {
+    Signal($, { lamp }) {
+      const { model } = $
       const lighting = Log.status(model.log, "Beacons") === "Active"
       const path = route(model)
       if (!lighting) {
-        if (!path || Log.status(model.log, "Crossing") !== "Active") return new WaitForOrders()
+        if (!path || Log.status(model.log, "Crossing") !== "Active") return $.reject(new WaitForOrders())
         const expected = path[signals(model)]!
-        if (lamp !== expected) return new WrongSignal({ expected })
+        if (lamp !== expected) return $.reject(new WrongSignal({ expected }))
       }
       const target = lighting ? { quest: "Beacons", objective: lamp } as const :
         { quest: "Crossing", objective: "signals" } as const
       const result = Log.advance(model.log, target)
-      return Result.isFailure(result) ? new QuestBlocked({ reason: result.failure }) : [new Flashed({ lamp, target })]
+      return Result.isFailure(result) ? $.reject(new QuestBlocked({ reason: result.failure }))
+        : $.evolve({ log: result.success }).emit(new Flashed({ lamp, target }))
     },
-    Restart: () => [new Restarted()]
-  },
-  evolve: {
-    Answered: (m, { reply }) => ({ ...m, radio: Result.getOrThrow(Radio.respond(m.radio, reply, context(m))) }),
-    Accepted: (m, { quest }) => ({ ...m, log: Result.getOrThrow(Log.accept(m.log, quest)) }),
-    Flashed: (m, { target }) => ({ ...m, log: Result.getOrThrow(Log.advance(m.log, target)) }),
-    Claimed: (m, { quest }) => ({ ...m, log: Result.getOrThrow(Log.claim(m.log, quest)), badges: m.badges + 1 }),
-    Restarted: start
+    Restart: $ => $.set(start()).emit(new Restarted())
   },
   invariants: {
     "One badge per claimed quest": m => m.badges === Log.ids.filter(k => Log.status(m.log, k) === "Completed").length

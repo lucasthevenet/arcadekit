@@ -87,40 +87,31 @@ export function blocked(m: Model, to: number) {
 
 export const ReefRunner = Scene.define({
   name: "ReefRunner", model, clock: Tick.fixed(30), actions: [Move, Train, Respec, Restart]
-}).logic({
+}).make({
   init: initial,
-  decide: {
-    Move({ model }, { to }) {
+  update: {
+    Move($, { to }) {
+      const { model } = $
       const reason = blocked(model, to)
-      if (reason) return reason
-      const moved = new Moved({ to })
-      // Players choose a destination. The scene determines the catch and the XP award.
+      if (reason) return $.reject(reason)
+      const moved = $.evolve({ position: to, moves: n => n + 1 }).emit(new Moved({ to }))
       const cells = model.remaining.filter(i => dx(i, to) + dy(i, to) <= model.diver.ranks.Magnet)
-      if (!cells.length) return [moved]
+      if (!cells.length) return moved
       const gain = Diver.gain(model.diver, xp(cells))
-      return [moved, new Collected({ cells }),
-        ...gain.levels.map(level => new LeveledUp({ level })),
-        ...gain.unlocks.map(reward => new Unlocked({ reward }))]
+      return moved.evolve({ remaining: rest => rest.filter(i => !cells.includes(i)), diver: gain.state })
+        .emit(new Collected({ cells }),
+          ...gain.levels.map(level => new LeveledUp({ level })),
+          ...gain.unlocks.map(reward => new Unlocked({ reward })))
     },
-    Train({ model }, { skill }) {
-      if (won(model)) return new Finished()
-      const result = Diver.train(model.diver, skill)
-      return Result.isFailure(result) ? new Blocked({ reason: result.failure }) : [new Trained({ skill })]
+    Train($, { skill }) {
+      if (won($.model)) return $.reject(new Finished())
+      const result = Diver.train($.model.diver, skill)
+      return Result.isFailure(result) ? $.reject(new Blocked({ reason: result.failure }))
+        : $.evolve({ diver: result.success }).emit(new Trained({ skill }))
     },
-    Respec: ({ model }) => won(model) ? new Finished() : [new Reassigned()],
-    Restart: () => [new Restarted()]
-  },
-  evolve: {
-    Moved: (m, { to }) => ({ ...m, position: to, moves: m.moves + 1 }),
-    Collected: (m, { cells }) => ({
-      ...m, remaining: m.remaining.filter(i => !cells.includes(i)),
-      diver: Diver.gain(m.diver, xp(cells)).state
-    }),
-    LeveledUp: m => m,
-    Unlocked: m => m,
-    Trained: (m, { skill }) => ({ ...m, diver: Result.getOrThrow(Diver.train(m.diver, skill)) }),
-    Reassigned: m => ({ ...m, diver: Diver.respec(m.diver) }),
-    Restarted: initial
+    Respec: $ => won($.model) ? $.reject(new Finished())
+      : $.evolve({ diver: Diver.respec($.model.diver) }).emit(new Reassigned()),
+    Restart: $ => $.set(initial()).emit(new Restarted())
   },
   invariants: {
     "Every pearl pays once": m => m.diver.xp === Math.min(Diver.maxXp, xp(pearls) - xp(m.remaining)),

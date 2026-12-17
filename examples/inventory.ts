@@ -61,40 +61,42 @@ export class Deliver extends Action.make("Deliver", {
 export class Reset extends Action.make("Reset", { events: [Restarted] }) {}
 
 const blocked = (reason: typeof Satchel.failure.Type) => new Blocked({ reason })
-const change = (result: ReturnType<typeof Satchel.add>) =>
-  Result.match(result, { onFailure: blocked, onSuccess: bag => [new BagChanged({ bag })] })
 
 export const Moonbrew = Scene.define({
   name: "Moonbrew", clock: Tick.fixed(30), model, actions: [Gather, Move, ReturnItem, Brew, Deliver, Reset]
-}).logic({
+}).make({
   init: initial,
-  decide: {
-    Gather: ({ model }, { item }) => change(Satchel.add(model.bag, { [item]: 1 })),
-    Move: ({ model }, { from, to, one }) => change(Satchel.move(model.bag, from, to, one ? 1 : undefined)),
-    ReturnItem({ model }, { slot }) {
-      const stack = model.bag.slots[slot]
-      if (stack && Schema.is(Book.recipe)(stack.item)) return new KeepPotion()
-      return change(Satchel.discard(model.bag, slot, 1))
+  update: {
+    Gather($, { item }) {
+      const result = Satchel.add($.model.bag, { [item]: 1 })
+      return Result.isFailure(result) ? $.reject(blocked(result.failure))
+        : $.evolve({ bag: result.success }).emit(new BagChanged({ bag: result.success }))
     },
-    Brew({ model }, { recipe }) {
-      if (complete(model, recipe) || ready(model, recipe)) return new AlreadyBrewed()
-      const made = Book.craft(model.bag, recipe, orders[recipe].batches)
-      return Result.match(made, { onFailure: blocked, onSuccess: bag => [new Brewed({ recipe, bag })] })
+    Move($, { from, to, one }) {
+      const result = Satchel.move($.model.bag, from, to, one ? 1 : undefined)
+      return Result.isFailure(result) ? $.reject(blocked(result.failure))
+        : $.evolve({ bag: result.success }).emit(new BagChanged({ bag: result.success }))
     },
-    Deliver({ model }, { recipe }) {
-      const sent = Satchel.transfer(model.bag, model.delivered, { [recipe]: orders[recipe].batches })
-      return Result.match(sent, {
-        onFailure: blocked,
-        onSuccess: ({ source, target }) => [new Delivered({ recipe, bag: source, delivered: target })]
-      })
+    ReturnItem($, { slot }) {
+      const stack = $.model.bag.slots[slot]
+      if (stack && Schema.is(Book.recipe)(stack.item)) return $.reject(new KeepPotion())
+      const result = Satchel.discard($.model.bag, slot, 1)
+      return Result.isFailure(result) ? $.reject(blocked(result.failure))
+        : $.evolve({ bag: result.success }).emit(new BagChanged({ bag: result.success }))
     },
-    Reset: () => [new Restarted()]
-  },
-  evolve: {
-    BagChanged: (model, { bag }) => ({ ...model, bag }),
-    Brewed: (model, { bag }) => ({ ...model, bag }),
-    Delivered: (_, { bag, delivered }) => ({ bag, delivered }),
-    Restarted: initial
+    Brew($, { recipe }) {
+      if (complete($.model, recipe) || ready($.model, recipe)) return $.reject(new AlreadyBrewed())
+      const made = Book.craft($.model.bag, recipe, orders[recipe].batches)
+      return Result.isFailure(made) ? $.reject(blocked(made.failure))
+        : $.evolve({ bag: made.success }).emit(new Brewed({ recipe, bag: made.success }))
+    },
+    Deliver($, { recipe }) {
+      const sent = Satchel.transfer($.model.bag, $.model.delivered, { [recipe]: orders[recipe].batches })
+      if (Result.isFailure(sent)) return $.reject(blocked(sent.failure))
+      const { source: bag, target: delivered } = sent.success
+      return $.set({ bag, delivered }).emit(new Delivered({ recipe, bag, delivered }))
+    },
+    Reset: $ => $.set(initial()).emit(new Restarted())
   },
   invariants: {
     "Each order is paid at most once": m => sequence.every(id =>

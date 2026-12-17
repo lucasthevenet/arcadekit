@@ -1,67 +1,40 @@
 import assert from "node:assert/strict"
 import { test } from "vitest"
-import { Deferred, Effect, Fiber, Layer } from "effect"
+import { Deferred, Effect, Fiber } from "effect"
 import { Game } from "arcadekit"
-import { Arena, Online, Rally, Solo } from "./rally-fixture.ts"
-import type { ArenaSession } from "./rally-fixture.ts"
 
-test("the solo app needs only a local provider", async () => {
-  const Local = Layer.succeed(Arena, {
-    view: () => Effect.void,
-    practice: Effect.succeed({ score: Effect.succeed(0), awaitExit: Effect.void })
-  })
-  const run: Effect.Effect<void> = Solo.pipe(Effect.provide(Local))
+// The viewport remains available to custom hosts without a Scene or network dependency.
+test("a custom host can drive a single scoped player", async () => {
+  let mounted = false
+  const view: Game.View<{ score: number }> = () => Effect.sync(() => { mounted = true })
+  const run = Game.play(view, Effect.succeed({ score: 0, awaitExit: Effect.void }))
   await Effect.runPromise(run)
+  assert.equal(mounted, true)
 })
 
-test("cancel, fail a join, finish, disconnect and queue again with one party", async () => {
+test("a failed custom viewport replacement leaves the current player active", async () => {
   const events: string[] = []
-  let foreground!: () => ArenaSession | undefined
-  let count = 0
-  const session = <E>(label: string, exit: Effect.Effect<void, E>) => Effect.acquireRelease(
-    Effect.sync(() => {
-      events.push("prepare " + label)
-      return { score: Effect.succeed(label === "practice" ? 0 : 1), awaitExit: exit }
-    }),
-    () => Effect.sync(() => { events.push("close " + label) })
+  const session = (name: string) => Effect.acquireRelease(
+    Effect.sync(() => { events.push("open " + name); return name }),
+    () => Effect.sync(() => { events.push("close " + name) })
   )
-
-  const Local = Layer.succeed(Arena, {
-    view: current => Effect.sync(() => { foreground = current }),
-    practice: session("practice", Effect.never)
-  })
-  const Network = Layer.succeed(Online, {
-    openParty: Effect.acquireRelease(
-      Effect.sync(() => { events.push("open party"); return { id: "p" } }),
-      () => Effect.sync(() => { events.push("close party") })
-    ),
-    next: party => Effect.sync(() => {
-      assert.equal(party.id, "p")
-      return count < 4 ? "Doubles" as const : "Quit" as const
-    }),
-    find: () => Effect.gen(function*() {
-      assert.equal(yield* Effect.orDie(foreground()!.score), 0)
-      count++
-      yield* Effect.addFinalizer(() => Effect.sync(() => { events.push("release search") }))
-      return count === 1 ? undefined : { seat: "a" }
-    }),
-    join: () => Effect.gen(function*() {
-      assert.equal(yield* Effect.orDie(foreground()!.score), 0)
-      const ready = yield* session("match", count === 4 ? Effect.fail("Disconnected" as const) : Effect.void)
-      if (count === 2) return yield* Effect.fail("JoinFailed" as const)
-      return ready
-    }),
-    notify: problem => Effect.sync(() => { events.push(problem) })
-  })
-  const run: Effect.Effect<void, "Offline"> = Rally.pipe(Effect.provide(Layer.merge(Local, Network)))
-  await Effect.runPromise(run)
+  let current!: () => string | undefined
+  const view: Game.View<string> = read => Effect.sync(() => { current = read })
+  await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+    const screen = yield* Game.viewport(view)
+    yield* screen.show(session("local"))
+    const failed = Effect.andThen(session("failed"), Effect.fail("bad snapshot"))
+    assert.equal(yield* Effect.flip(screen.show(failed)), "bad snapshot")
+    assert.equal(current(), "local")
+    yield* screen.show(session("joined"))
+    assert.equal(current(), "joined")
+    yield* screen.show(session("fresh"))
+    assert.equal(current(), "fresh")
+  })))
+  assert.equal(current(), undefined)
   assert.deepEqual(events, [
-    "open party", "prepare practice",
-    "release search",
-    "release search", "prepare match", "close match", "JoinFailed",
-    "release search", "prepare match", "close practice", "prepare practice", "close match",
-    "release search", "prepare match", "close practice", "prepare practice", "close match", "Disconnected",
-    "close practice", "close party"
+    "open local", "open failed", "close failed", "open joined", "close local",
+    "open fresh", "close joined", "close fresh"
   ])
 })
 

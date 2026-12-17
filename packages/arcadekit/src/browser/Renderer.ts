@@ -1,3 +1,4 @@
+import { Composition } from "../Composition.js"
 import * as Data from "effect/Data"
 import * as Effect from "effect/Effect"
 import type * as Scope from "effect/Scope"
@@ -58,7 +59,8 @@ export interface Screen<D extends Scene.Spec, E, R, H, N, F> extends View<D, H, 
 }
 
 export type ScenePanel<D extends Scene.Spec, S extends Scene.Any, H, N, Extra = unknown> =
-  Panel<D, H, N, Extra> & {
+  Pick<Panel<D, H, N, Extra>, "view"> & Input.Profile<Scene.InputLayout<D>,
+    Scene.Intent<D> | Scene.Intent<Extract<S, Scene.Tree>["spec"]>> & {
     readonly onTransition?: Readonly<Record<string, Scene.Transition<S>>> | readonly Input.Trigger<Scene.Transition<S>>[]
   }
 
@@ -75,10 +77,10 @@ export interface Layout<S extends Scene.Any, H, N, A extends Sources<S> = {}> {
 }
 
 export interface Stage<S extends Scene.Any, I extends S, E, R, P, H, N, F> extends Layout<S, H, N> {
-  readonly game: Simulation.Composition<S, I, E, R, P>
+  readonly game: Composition<S, I, E, R, P>
   readonly adapter: Adapter<H, N, F>
   readonly bind?: () => {
-    readonly game: Simulation.Composition<S, I, E, R, P>
+    readonly game: Composition<S, I, E, R, P>
     readonly assets: ReadonlyMap<number, unknown>
   }
 }
@@ -115,7 +117,7 @@ export interface Composed<S extends Scene.Any, I extends S, E, R, P, H, N, F> {
 }
 
 export interface Builder<H, N, F> {
-  game<S extends Scene.Any, I extends S, E, R, P>(program: Simulation.Composition<S, I, E, R, P>): Composed<S, I, E, R, P, H, N, F>
+  game<S extends Scene.Any, I extends S, E, R, P>(program: Composition<S, I, E, R, P>): Composed<S, I, E, R, P, H, N, F>
   game<D extends Scene.Spec, E, R>(program: Simulation.Simulation<D, E, R>): Single<D, E, R, H, N, F>
   scene<D extends Scene.Spec>(definition: Scene.Scene<D>, ...args: Scene.InitialArgs<D>): Single<D, never, Scene.Services<D>, H, N, F>
 }
@@ -139,7 +141,7 @@ export function define<H, N, F>(adapter: Adapter<H, N, F>): Builder<H, N, F> {
   }
 
   function composed<S extends Scene.Any, I extends S, E, R, P>(
-    game: Simulation.Composition<S, I, E, R, P>
+    game: Composition<S, I, E, R, P>
   ): Composed<S, I, E, R, P, H, N, F> {
     return {
       make(layout) {
@@ -161,7 +163,7 @@ export function define<H, N, F>(adapter: Adapter<H, N, F>): Builder<H, N, F> {
             assets.set(id, values)
           })))
           return {
-            game: new Simulation.Composition<S, I, E, R | Asset.Store | Scope.Scope, P | Asset.LoadError>(
+            game: new Composition<S, I, E, R | Asset.Store | Scope.Scope, P | Asset.LoadError>(
               game.definition, game.policies, [...game.preparations, ...hooks]
             ),
             assets
@@ -176,12 +178,12 @@ export function define<H, N, F>(adapter: Adapter<H, N, F>): Builder<H, N, F> {
     }
   }
 
-  function game<S extends Scene.Any, I extends S, E, R, P>(program: Simulation.Composition<S, I, E, R, P>): Composed<S, I, E, R, P, H, N, F>
+  function game<S extends Scene.Any, I extends S, E, R, P>(program: Composition<S, I, E, R, P>): Composed<S, I, E, R, P, H, N, F>
   function game<D extends Scene.Spec, E, R>(program: Simulation.Simulation<D, E, R>): Single<D, E, R, H, N, F>
   function game<D extends Scene.Spec, S extends Scene.Any, I extends S, E, R, P>(
-    program: Simulation.Simulation<D, E, R> | Simulation.Composition<S, I, E, R, P>
+    program: Simulation.Simulation<D, E, R> | Composition<S, I, E, R, P>
   ) {
-    return program instanceof Simulation.Composition ? composed(program) : single(program)
+    return program instanceof Composition ? composed(program) : single(program)
   }
 
   return {

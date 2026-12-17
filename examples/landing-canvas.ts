@@ -1,25 +1,28 @@
 import { Effect, Schema } from "effect"
-import { Simulation, Route, Scene, Tick } from "arcadekit"
+import { Simulation, Scene, Tick } from "arcadekit"
 import { BrowserHost, Canvas } from "arcadekit/browser"
 import { Query } from "arcadekit/ecs"
-import { Body, Physics2D } from "arcadekit/physics/2d"
+import { Body } from "arcadekit/physics/2d"
 import { Rapier2D } from "@arcadekit/rapier/2d"
 import { landing, settings } from "./landing.ts"
 
 const Result = Scene.define({
   name: "Result", clock: Tick.fixed(60), props: Schema.Struct({ ticks: Schema.Int }), model: Schema.Struct({})
-}).logic({ init: () => ({}) })
+}).make({ init: () => ({}) })
 const visible = Query.make({ read: { pose: Body.Pose, body: Body.Config } })
 
 export const drop = Effect.gen(function*() {
   const { scene } = yield* landing
-  return Simulation.make({
-    name: "Drop", initial: scene, scenes: [scene, Result],
-    routes: [Route.on(scene, Physics2D.Contact, (event, state) =>
-      event.phase === "begin" && !event.sensor
-        ? Scene.replace(Result, { ticks: state.tick }) : undefined
-    )]
-  })
+  return Simulation.fromScene(Scene.define({ name: "Drop" }).make({
+    initial: Scene.child(scene, {
+      props: {},
+      onEmit: {
+        Contact: ($, event, state) => event.phase === "begin" && !event.sensor
+          ? $.run(Scene.replace(Result, { ticks: state.tick })) : undefined
+      }
+    }),
+    children: [Result]
+  }))
 })
 
 /** Run with Effect.runFork(play(canvas)). Interrupt the fiber to release the host and solver. */
@@ -29,6 +32,7 @@ export function play(canvas: HTMLCanvasElement) {
     const screen = Canvas.game(game).make({
       size: [480, 320],
       views: {
+        Drop: { view: () => [] },
         Landing: {
           view(h, f) {
             const gate = f.model.crossed ? "#78ebcc" : "#90a7c1"

@@ -6,13 +6,12 @@ class Drew extends Event.make("Drew", { stream: Schema.String }) {}
 class Draw extends Action.make("Draw", { input: { stream: Schema.String }, events: [Drew] }) {}
 const scene = Scene.define({
   name: "Timers", clock: Tick.fixed(60), model: Schema.Finite, actions: [Draw]
-}).logic({
+}).make({
   init($) {
     for (let i = 0; i < 512; i++) $.every(String(i), 12 + i % 60, new Draw({ stream: String(i % 16) }))
     return 0
   },
-  decide: { Draw: (_, { stream }) => [new Drew({ stream })] },
-  evolve: { Drew: (m, e, $) => m + $.random.for(e.stream)() }
+  update: { Draw: ($, { stream }) => $.set($.model + $.random.for(stream)()).emit(new Drew({ stream })) }
 })
 let s = scene.initial({})
 for (let i = 0; i < 120; i++) s = scene.step(s).state

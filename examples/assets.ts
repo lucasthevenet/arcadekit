@@ -23,7 +23,7 @@ export const Sprint = Scene.define({
   name: "Sprint", clock: Tick.fixed(60),
   prepared: Schema.Struct({ course: Course }),
   model: Schema.Struct({ x: Schema.Int })
-}).logic({
+}).make({
   init: $ => ({ x: $.prepared.course.start }),
   step: $ => {
     const { speed, finish } = $.prepared.course
@@ -31,9 +31,7 @@ export const Sprint = Scene.define({
   }
 })
 
-export const Circuit = Simulation.make({ name: "Circuit", scenes: [Sprint], initial: Sprint }).pipe(
-  Simulation.withPreparation(Scene.prepare(Sprint, Effect.gen(function*() {
-    const course = yield* Asset.acquire(Art.course)
-    return { course }
-  })))
-)
+export const Circuit = Simulation.fromScene(Sprint, Scene.prepare(Sprint, Effect.gen(function*() {
+  const course = yield* Asset.acquire(Art.course)
+  return { course }
+})))

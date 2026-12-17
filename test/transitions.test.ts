@@ -1,9 +1,9 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Cause, Context, Deferred, Effect } from "effect"
-import { Simulation, Session, Route, Scene } from "arcadekit"
+import { Simulation, Session, Scene } from "arcadekit"
 import { Race } from "../examples/race.ts"
-import { Lobby, Pause, Relay, Results, RunRequested, Start } from "../examples/relay.ts"
+import { Lobby, Pause, Relay, Results, Start, WindRelay } from "../examples/relay.ts"
 
 class Log extends Context.Service<Log, { write: (line: string) => void }>()("test/Log") {}
 
@@ -56,13 +56,13 @@ it.effect("a failed routed load cleans up, preserves the old scene and can be re
     }))
     const match = yield* Session.open(Relay.pipe(Simulation.withPreparation(prepare)), {})
     const lobby = yield* match.read(s => s.current.id)
-    yield* match.send(Lobby, new Start({ runId: "bad" }))
+    yield* match.send(WindRelay, new Start({ runId: "bad" }))
     const state = (yield* match.step()).state
     assert.ok(state.lastTransition instanceof Session.TransitionFailed)
     assert.deepEqual(Cause.squash(state.lastTransition.cause), failure)
     assert.equal(state.current.id, lobby)
     assert.equal(cleaned, 1)
-    yield* match.send(Lobby, new Start({ runId: "fixed" }))
+    yield* match.send(WindRelay, new Start({ runId: "fixed" }))
     const next = (yield* match.step()).state
     assert.equal(next.current.name, "Race")
     assert.equal(next.lastTransition?._tag, "Applied")
@@ -96,7 +96,7 @@ it.effect("superseding a load interrupts its work and a late completion cannot s
     const now = (yield* match.step()).state
     assert.equal(now.current.name, "Pause")
     assert.equal(now.lastTransition?.key, third.key)
-    assert.deepEqual(now.scenes.map(s => s.name), ["Lobby", "Pause"])
+    assert.deepEqual(now.scenes.map(s => s.name), ["WindRelay", "Lobby", "Pause"])
   }), 3000)
 
 it.effect("a prepared but uncommitted scene closes when replaced and input order wins route conflicts", () =>
@@ -107,8 +107,8 @@ it.effect("a prepared but uncommitted scene closes when replaced and input order
     const match = yield* Session.open(game, {})
     const old = yield* match.transition(Scene.replace(Race, { runId: "old" }))
     yield* old.awaitReady
-    yield* match.send(Lobby, new Start({ runId: "first" }))
-    yield* match.send(Lobby, new Start({ runId: "second" }))
+    yield* match.send(WindRelay, new Start({ runId: "first" }))
+    yield* match.send(WindRelay, new Start({ runId: "second" }))
     const now = (yield* match.step()).state
     assert.deepEqual(now.current.state.props, { runId: "first" })
     assert.ok((yield* Effect.flip(old.awaitCommitted)) instanceof Session.Superseded)
@@ -152,14 +152,15 @@ it.effect("bad props, an unknown destination, duplicate instances and an invalid
     ]) {
       const ticket = yield* match.transition(move)
       assert.ok((yield* Effect.flip(ticket.awaitReady)) instanceof Session.TransitionFailed)
-      assert.equal((yield* match.step()).state.current.id, 1)
+      assert.equal((yield* match.step()).state.current.id, 2)
       assert.ok((yield* Effect.flip(ticket.awaitCommitted)) instanceof Session.TransitionFailed)
     }
-    const dynamic = Simulation.make({ name: "Dynamic", scenes: [Lobby], initial: Lobby, routes: [
-      Route.on(Lobby, RunRequested, () => Scene.replace(Race, { runId: "unknown" })) as never
-    ] })
+    const dynamic = Scene.define({ name: "Dynamic", actions: [Start] }).make({
+      initial: Scene.child(Lobby, { props: {} }),
+      update: { Start: $ => $.run(Scene.replace(Race, { runId: "unknown" })) }
+    })
     const bad = yield* Session.open(dynamic, {})
-    yield* bad.send(Lobby, new Start({ runId: "test" }))
+    yield* bad.send(dynamic, new Start({ runId: "test" }))
     assert.ok((yield* bad.step()).state.lastTransition instanceof Session.TransitionFailed)
   }), 3000)
 

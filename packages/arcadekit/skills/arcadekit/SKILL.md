@@ -9,7 +9,7 @@ A scene advances one fixed tick at a time. It consumes the previous state, sampl
 
 Start with the player's goal and one interaction they can perform. In an existing game, trace that interaction through the current scene, host and tests. Keep the project's conventions and the requested game design.
 
-For a new game, start with one `Scene.define(...).logic(...)` and a `Story` that exercises the interaction. For a playable Canvas prototype, bind controls and draw it with `Canvas.scene(scene)` and `BrowserHost`. Add a scene stack, an entity world or persistence when the game needs them.
+For a new game, start with one `Scene.define(...).make(...)` and a `Story` that exercises the interaction. For a playable Canvas prototype, bind controls and draw it with `Canvas.scene(scene)` and `BrowserHost`. Add a scene stack, an entity world or persistence when the game needs them.
 
 ## Workflow
 
@@ -33,8 +33,8 @@ For more specific requirements, see the following references.
 | What the player needs | Where it belongs |
 | --- | --- |
 | Continuous control such as steering or braking | A named `Input.axis()` or `Input.button()` sampled each tick. Bind devices in the host. |
-| A discrete request that can succeed or fail | An `Action`. The scene's `decide[tag]` returns events on success or a declared `Rejection`. |
-| An outcome other rules or policies need to observe | An `Event` and an `evolve[tag]` handler. Later decisions in the tick see the updated model. |
+| A discrete request that can succeed or fail | Declare one action and implement its tag in `update`. Return the new model or `$.reject(reason)`. |
+| An outcome other rules or policies need to observe | Chain `.emit(event)` after changing the model. For navigation alone return `$.run(Scene.replace(child))`. |
 | Motion, collisions or progress over time | The scene's `step` or a system in an ECS world. |
 | A prompt when an action becomes available | A pure eligibility check shared by the decision and view. |
 | A sound or notification once a result is final | A policy reacting to the confirmed event. |
