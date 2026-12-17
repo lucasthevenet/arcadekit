@@ -42,7 +42,7 @@ const Duel = Multiplayer.define(Game.fromScene(Field), {
   intent: ({ command }) => command === "pause" ? new Pause() : new Resume()
 })
 
-const period = 50
+const period = 1000 / Field.spec.clock.hz
 
 /** A server for player "a" behind a test link that moves one tick per simulation tick. */
 function match(network: TestNetwork.Options, maxPrediction = 24) {
