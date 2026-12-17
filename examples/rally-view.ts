@@ -2,7 +2,7 @@ import { Effect, Fiber, Layer } from "effect"
 import { ClientHost } from "arcadekit/client"
 import { ServerHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
-import { Boost, Lobby, Matchmaking, OnlineArena, Party, type Playlist, Rally } from "./rally.ts"
+import { Boost, Lobby, Matchmaking, OnlineArena, Party, Rally } from "./rally.ts"
 import { track } from "./rally-track.ts"
 
 const canvas = document.querySelector("canvas")!
@@ -25,14 +25,14 @@ function display(stage: "practice" | "search" | "join" | "race" | "ended") {
 
 // Search owns only its reservation. Each join starts a fresh in-memory authority and two clients.
 let sequence = 0
-function reservation(party: string, playlist: Playlist) {
+function reservation(party: string, badSnapshot: boolean) {
   const assignment = { match: "race-" + ++sequence, players: [party, "pacer"], player: party }
   const connect = Effect.gen(function*() {
     display("join")
     status.textContent = "Connecting to the circuit…"
     yield* Effect.sleep(650)
     const [client, remote] = yield* Transport.pair()
-    if (playlist === "bad-snapshot") {
+    if (badSnapshot) {
       yield* remote.send("bad snapshot")
       return client
     }
@@ -71,7 +71,8 @@ const services = Layer.mergeAll(
     )
   }),
   Layer.succeed(Matchmaking, {
-    find: (party, playlist) => Effect.gen(function*() {
+    find: party => Effect.gen(function*() {
+      const simulation = scenario.value
       display("search")
       status.textContent = "Searching. Keep boosting while you wait."
       const found = yield* Effect.raceFirst(Effect.as(Effect.sleep(1400), true), Effect.as(clicked(cancel), false))
@@ -79,8 +80,8 @@ const services = Layer.mergeAll(
         status.textContent = "Search canceled. Practice continues."
         return undefined
       }
-      if (playlist === "queue-error") return yield* Effect.fail("QueueFailed" as const)
-      return reservation(party.id, playlist)
+      if (simulation === "queue-error") return yield* Effect.fail("QueueFailed" as const)
+      return reservation(party.id, simulation === "bad-snapshot")
     })
   }),
   Layer.succeed(Lobby, {
@@ -89,7 +90,7 @@ const services = Layer.mergeAll(
       display("practice")
       yield* clicked(play)
       canvas.focus()
-      return scenario.value as Playlist
+      return "race" as const
     }),
     notify: problem => Effect.sync(() => {
       status.textContent = problem === "QueueFailed" ? "Queue unavailable. Practice continues."

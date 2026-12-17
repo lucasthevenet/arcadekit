@@ -3,7 +3,6 @@ import { Action, Event, Game, type Player, Scene, Session, Simulation, Tick } fr
 import { ClientHost } from "arcadekit/client"
 import { Multiplayer } from "arcadekit/multiplayer"
 
-
 class Boosted extends Event.make("Boosted", { slot: Schema.Int }) {}
 export class Boost extends Action.player("Boost", { events: [Boosted] }) {}
 
@@ -34,7 +33,7 @@ export type Gameplay = Pick<Session.Session<D>, "read" | "stop"> & {
   readonly player: Player.Player<D, Multiplayer.InvalidPacket, Multiplayer.Expired>
 }
 type Group = { readonly id: string }
-export type Playlist = "race" | "queue-error" | "bad-snapshot"
+type Playlist = "race"
 type Assignment = ClientHost.Assignment<string, ClientHost.JoinError | Simulation.TickFailed>
 export class Party extends Context.Service<Party, {
   readonly open: Effect.Effect<Group, never, Scope.Scope>
