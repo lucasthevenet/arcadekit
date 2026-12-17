@@ -242,7 +242,7 @@ export { InvalidAction, InvalidCheckpoint, InvariantViolation } from "./internal
  * @category Constructors
  * @since 1.0.0-alpha.0
  */
-export function define<const S extends Definition>(spec: S) {
+export function define<const S extends Definition & { readonly children?: () => Bindings }>(spec: S) {
   type D = Resolved<S> extends Spec ? Resolved<S> : never
   const definition = Object.freeze({
     model: EmptyModel,
@@ -259,20 +259,29 @@ export function define<const S extends Definition>(spec: S) {
   ): Built<D, P> & Tree<I | C[number]> & {
     readonly "~arcadekit/Failure": EntryError<P extends { initial: infer M } ? M : never> | EntryError<I>
   }
-  function logic<const P extends Program<D>>(program: P): Built<D, P>
+  function logic<const P extends Program<D>>(program: P): Built<D, P> & (
+    S extends { readonly children: () => infer C extends Bindings }
+      ? Tree<C[keyof C]["scene"]> & { readonly bindings: C }
+      : {}
+  )
   function logic(input: Program<D>): unknown {
     const program = input as Program<D> & Partial<Layout>
     if (spec.model && spec.model !== EmptyModel && !program.init) throw new TypeError("A model requires init")
     if (!spec.clock && (program.step || spec.world)) throw new TypeError("A fixed clock is required for step or world")
     const rules = { ...program, init: program.init ?? (() => ({})) }
-    const initial = program.initial
+    const bindings = spec.children?.()
+    if (bindings && (program.initial || Object.keys(bindings).length !== 1)) {
+      throw new TypeError("Expected one named child and no manual stack")
+    }
+    const initial = bindings ? Object.values(bindings)[0] : program.initial
     const resolved = !spec.clock && initial && !initial.session ? Object.freeze({ ...definition, clock: initial.scene.spec.clock }) : definition
     const scene = { ...compile<D>(resolved as D, rules as Program<D> & { init: Initialize<D> }),
       ...(program.view !== undefined && { view: program.view }),
       ...(program.subscriptions && { subscriptions: program.subscriptions }) }
     if (!initial) return Object.freeze(scene)
     const children = Object.freeze([...new Set([initial.scene, ...program.children ?? []])])
-    return Object.freeze({ ...scene, tree: Object.freeze({ initial, children, restoreChild: program.restoreChild }) })
+    return Object.freeze({ ...scene, ...(bindings && { bindings: Object.freeze({ ...bindings }) }),
+      tree: Object.freeze({ initial, children, restoreChild: program.restoreChild }) })
   }
   return { spec: definition, logic }
 }
@@ -305,11 +314,31 @@ export interface Mount<S extends Any = Any> {
   readonly onEmit?: Readonly<Record<string, (context: never, event: never, state: never) => unknown>>
 }
 
+/** A local child and pure commands for switching its session in the current parent.
+ * @category Models
+ * @since 1.0.0-alpha.0
+ */
+export interface Child<S extends Any = Any> extends Mount<S> {
+  readonly join: <E, R>(session: Effect.Effect<Hosted<S["spec"]>, E, R>) => ReplaceChild<S> & Requires<R>
+  readonly cancelJoin: () => { readonly _tag: "CancelPending"; readonly target: Mount<S> }
+  readonly leave: () => ReplaceChild<S>
+}
+
+interface ReplaceChild<S extends Any> {
+  readonly _tag: "Replace"
+  readonly target: Mount<S>
+  readonly scene: S
+  readonly props: Props<S["spec"]>
+  readonly binding: Mount<S>
+}
+
+type Bindings = Readonly<Record<string, Mount & { readonly leave: () => Move }>>
+
 export type Command = Move | Request<{ readonly _tag: string } | void, never, unknown>
-export type Move = Transition<Any>
+export type Move = (Transition<Any>
   | { readonly _tag: "Replace" | "Parallel"; readonly scene: Any; readonly props: unknown }
   | { readonly _tag: "Push"; readonly scene: Any; readonly props: unknown; readonly below: Below }
-  | { readonly _tag: "CancelPending" }
+  | { readonly _tag: "CancelPending" }) & { readonly target?: Mount }
 export const cancelPending = () => ({ _tag: "CancelPending" } as const)
 
 type Handlers<S extends Any, D extends Spec> = {
@@ -320,7 +349,7 @@ type Handlers<S extends Any, D extends Spec> = {
 export function child<S extends Any, D extends Spec = Spec>(scene: S, options: Handlers<S, D> & {
   readonly props: Props<S["spec"]>
   readonly session?: never
-}): Mount<S>
+}): Child<S>
 export function child<S extends Any, R, E, D extends Spec = Spec>(scene: S, options: Handlers<S, D> & {
   readonly session: Effect.Effect<Hosted<NoInfer<S>["spec"]>, E, R>
   readonly props?: never
@@ -328,10 +357,23 @@ export function child<S extends Any, R, E, D extends Spec = Spec>(scene: S, opti
 }): Mount<S> & Requires<R> & { readonly "~arcadekit/Failure": E }
 export function child(scene: Any, options: object) {
   if (("session" in options) === ("props" in options)) throw new TypeError("Expected either props or a session")
-  return Object.freeze({ scene, props: undefined, ...options }) as Mount
+  if ("session" in options) return Object.freeze({ scene, props: undefined, ...options }) as Mount
+  // A descriptor never captures a running session. The owner resolves the
+  // target when committing the frame, even when two roots share this value.
+  const local: Mount = Object.freeze({
+    scene, props: undefined, ...options,
+    join: (session: Effect.Effect<unknown, unknown, unknown>) => ({
+      ...replace({ ...local, session, onExit: leave }), target: local
+    }),
+    cancelJoin: () => ({ _tag: "CancelPending", target: local }),
+    leave
+  })
+  function leave(): Move { return { ...replace(local), target: local } }
+  return local
 }
 
 export interface Tree<S extends Any = Any> extends Any {
+  readonly bindings?: Readonly<Record<string, Mount<S>>>
   readonly tree: { readonly initial: Mount<S>; readonly children: readonly S[]; readonly restoreChild?: Layout["restoreChild"] }
 }
 

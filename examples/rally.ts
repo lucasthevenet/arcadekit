@@ -48,7 +48,7 @@ export class Play extends Action.make("Play", { input: { playlist: Schema.Litera
 export class CancelSearch extends Action.make("CancelSearch") {}
 export class Leave extends Action.make("Leave") {}
 
-const joinRace = (playlist: Playlist) => Effect.gen(function*() {
+const matchmake = (playlist: Playlist) => Effect.gen(function*() {
   const party = yield* Party
   const lobby = yield* Lobby
   const queue = yield* Matchmaking
@@ -57,22 +57,17 @@ const joinRace = (playlist: Playlist) => Effect.gen(function*() {
   return { ...match, awaitExit: match.awaitExit.pipe(Effect.tapError(lobby.notify)) }
 })
 
-const practice = Scene.child(Arena, { props: { map: "training" } })
-const race = (playlist: Playlist) => Scene.child(Arena, {
-  session: joinRace(playlist),
-  onExit: () => Scene.replace(practice)
-})
-
-const spec = { name: "Rally", actions: [Play, CancelSearch, Leave] } as const
+const arena = Scene.child(Arena, { props: { map: "training" } })
 export type RallySession = Session.Managed<Session.Match<typeof Rally | typeof Arena>, never>
 
-export const Rally = Scene.define(spec).logic({
-  initial: practice,
-  restoreChild: { Slipstream: ({ map }: Scene.Props<typeof Arena.spec>) => map === "training" ? practice : race("race") },
+export const Rally = Scene.define({
+  name: "Rally", actions: [Play, CancelSearch, Leave],
+  children: () => ({ arena })
+}).logic({
   update: {
-    Play: ($, { playlist }) => $.run(Scene.replace(race(playlist))),
-    CancelSearch: $ => $.run(Scene.cancelPending()),
-    Leave: $ => $.run(Scene.replace(practice))
+    Play: ($, { playlist }) => $.run(arena.join(matchmake(playlist))),
+    CancelSearch: $ => $.run(arena.cancelJoin()),
+    Leave: $ => $.run(arena.leave())
   },
   view: track
 })

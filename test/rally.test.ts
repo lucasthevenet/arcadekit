@@ -1,12 +1,12 @@
 import assert from "node:assert/strict"
 import { it } from "@effect/vitest"
-import { Effect, Fiber, Layer } from "effect"
+import { Deferred, Effect, Fiber, Layer } from "effect"
 import { TestClock } from "effect/testing"
 import { Replay } from "arcadekit/replay"
 import { ServerHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
-import { Game, Session, Simulation } from "arcadekit"
-import { Arena, Play, Leave, Boost, type RallySession, Lobby, Matchmaking, OnlineArena, Party, Rally } from "../examples/rally.ts"
+import { Game, Session, Scene, Simulation } from "arcadekit"
+import { Arena, Play, CancelSearch, Leave, Boost, type RallySession, Lobby, Matchmaking, OnlineArena, Party, Rally } from "../examples/rally.ts"
 
 it.effect("the public Rally program releases searches before connecting and owns one view and party", () =>
   Effect.gen(function*() {
@@ -84,3 +84,78 @@ it.effect("the public Rally program releases searches before connecting and owns
     assert.deepEqual(counts, { party: 1, view: 1, search: 3, link: 3, server: 3 })
     assert.deepEqual(active, { party: 0, view: 0, search: 0, link: 0, server: 0 })
   }))
+
+it.effect("a save during search keeps practice and abandons the request", () =>
+  Effect.scoped(Effect.gen(function*() {
+    let calls = 0
+    let releases = 0
+    const services = Layer.mergeAll(
+      Layer.succeed(Party, { id: "a" }),
+      Layer.succeed(Lobby, { notify: () => Effect.void }),
+      Layer.succeed(Matchmaking, { find: () => Effect.acquireRelease(
+        Effect.sync(() => ++calls),
+        () => Effect.sync(() => { releases++ })
+      ).pipe(Effect.andThen(Effect.never)) })
+    )
+    const first = yield* Session.open(Rally, {}).pipe(Effect.provide(services))
+    const second = yield* Session.open(Rally, {}).pipe(Effect.provide(services))
+    for (const game of [first, second]) {
+      yield* game.send(Rally, new Play({ playlist: "race" }))
+      yield* game.step()
+    }
+    const before = yield* first.read(s => s.current)
+    yield* first.player(Arena).send(new Boost())
+    const frame = (yield* first.step()).state
+    assert.equal(frame.current.id, before.id)
+    assert.notEqual(frame.pending, undefined)
+    yield* second.send(Rally, new CancelSearch())
+    assert.equal((yield* second.step()).state.pending, undefined)
+    assert.equal(releases, 1)
+    const saved = yield* first.checkpoint
+    const restored = yield* Session.restore(Rally, saved).pipe(Effect.provide(services))
+    assert.equal(yield* restored.checkpoint, saved)
+    assert.equal((yield* restored.step()).state.pending, undefined)
+    assert.equal(calls, 2)
+    yield* first.stop
+    assert.equal(releases, 2)
+  })))
+
+it.effect("only a committed join can replace practice, even when both maps have identical props", () =>
+  Effect.scoped(Effect.gen(function*() {
+    const arena = Scene.child(Arena, { props: { map: "training" } })
+    const attempts: Deferred.Deferred<void, "Failed">[] = []
+    const join = Effect.gen(function*() {
+      const gate = yield* Deferred.make<void, "Failed">()
+      attempts.push(gate)
+      yield* Deferred.await(gate)
+      return yield* Session.open(Arena, { map: "training" })
+    })
+    const Root = Scene.define({
+      name: "Root", actions: [Play, CancelSearch], children: () => ({ arena })
+    }).logic({
+      update: {
+        Play: $ => $.run(arena.join(join)),
+        CancelSearch: $ => $.run(arena.cancelJoin())
+      }
+    })
+    const game = yield* Session.open(Root, {})
+    const initial = yield* game.read(s => s.current)
+    const start = Effect.andThen(game.send(Root, new Play({ playlist: "race" })), game.step())
+    yield* start
+    yield* Deferred.fail(attempts[0]!, "Failed")
+    yield* Effect.yieldNow
+    assert.equal((yield* game.step()).state.lastTransition?._tag, "TransitionFailed")
+    yield* start
+    yield* Deferred.succeed(attempts[1]!, undefined)
+    yield* Effect.yieldNow
+    yield* game.send(Root, new CancelSearch())
+    assert.equal((yield* game.step()).state.current.id, initial.id)
+    yield* start
+    yield* Deferred.succeed(attempts[2]!, undefined)
+    yield* Effect.yieldNow
+    assert.ok((yield* game.step()).state.current.hosted)
+    assert.equal(yield* Effect.isFailure(game.player(Arena, { instance: initial.id }).send(new Boost())), true)
+    const restored = yield* Session.restore(Root, yield* game.checkpoint)
+    assert.equal(yield* restored.read(s => s.current.hosted), undefined)
+    assert.equal(attempts.length, 3)
+  })))

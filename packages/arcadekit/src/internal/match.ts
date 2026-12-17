@@ -9,7 +9,7 @@ import {
 import { local } from "./dispatch.js"
 import type { Ticket } from "../Action.js"
 import type { Options } from "../Session.js"
-import type * as Scene from "../Scene.js"
+import * as Scene from "../Scene.js"
 import type { Start } from "./checkpoint.js"
 import { Closed, InputFull, PolicyBusy } from "./errors.js"
 import { bubble, inspect, walk, simulate, type Frame, type Slot } from "./layers.js"
@@ -161,6 +161,10 @@ export function openMatch<S extends Scene.Any, I extends S, E, R, P>(
       }
       for (const { slot, frame } of frames) {
         const command = frame.commands?.find(c => "_tag" in c)
+        if (command?.target && (!Scene.isTree(slot.scene) ||
+            !Object.values(slot.scene.bindings ?? {}).includes(command.target))) {
+          return yield* match.fail(tick + 1, new TypeError("The command targets an unbound child"))
+        }
         if (command?._tag === "CancelPending") yield* tree.cancel(slot)
         else if (command) yield* tree.request(command as Scene.Transition<S>, slot)
       }
