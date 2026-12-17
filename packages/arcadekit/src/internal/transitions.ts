@@ -10,7 +10,7 @@ import {
 import * as Scene from "../Scene.js"
 import { checkpoint, handlerTags, type Start } from "./checkpoint.js"
 import { Closed } from "./errors.js"
-import { initialize, layer, walk, plan, type Slot, type Stack, type Participant, type Layers } from "./layers.js"
+import { children, initialize, layer, walk, plan, type Slot, type Stack, type Participant, type Layers } from "./layers.js"
 import { commands, Offline } from "./commands.js"
 import { inbox } from "./runtime.js"
 import { freeze } from "./data.js"
@@ -20,6 +20,8 @@ type Failure<P> = Closed | Superseded | TransitionFailed<P>
 
 interface Loading<S extends Scene.Any, P> {
   readonly key: number
+  readonly owner?: Slot<S>
+  readonly target?: Slot<S>
   readonly move: Scene.Transition<S>
   readonly scope: Scope.Closeable
   readonly fiber: Fiber.Fiber<Stack<S>, P>
@@ -43,7 +45,8 @@ export function transitions<S extends Scene.Any, I extends S, E, R, P>(
     const { seed } = start
     let lastId = "layers" in start ? start.lastId : 0
     let lastKey = "layers" in start ? start.lastKey : 0
-    const loads = new Map<Slot<S> | undefined, Loading<S, P>>()
+    const loads = new Map<Slot<S> | number | undefined, Loading<S, P>>()
+    let edited = false
     let applied: Scene.Transition<S> | undefined
     let last: Snapshot<S, P>["lastTransition"]
 
@@ -93,7 +96,8 @@ export function transitions<S extends Scene.Any, I extends S, E, R, P>(
           ...(parentId !== undefined && { parentId }), ...(binding && { binding }) })
         if (Scene.isTree(scene)) {
           const first = scene.tree.initial
-          slot.children = [layer(yield* enter(first.scene as S, first.props, yield* Scope.fork(scope), id, first))]
+          if (first) slot.children = [layer(yield* enter(first.scene as S, first.props, yield* Scope.fork(scope), id, first))]
+          else yield* reconcile(slot, state)
         }
         return slot
       }).pipe(Scope.provide(scope), Effect.provideContext(context))
@@ -109,6 +113,7 @@ export function transitions<S extends Scene.Any, I extends S, E, R, P>(
             const binding = "binding" in fallback ? fallback.binding as Scene.Mount : undefined
             if (binding?.session) throw new TypeError("A restored session must recover locally")
             const slot = yield* enter(fallback.scene as S, fallback.props, scope, saved.parentId, binding)
+            if (saved.bound) { slot.bound = saved.bound; slot.source = saved.source! }
             return { slot, status }
           }
           const { children, ...identity } = saved
@@ -135,7 +140,7 @@ export function transitions<S extends Scene.Any, I extends S, E, R, P>(
       })
     }
 
-    function cancel(parent?: Slot<S>) {
+    function cancel(parent?: Slot<S> | number) {
       const old = loads.get(parent)
       if (!old) return Effect.void
       loads.delete(parent)
@@ -145,14 +150,66 @@ export function transitions<S extends Scene.Any, I extends S, E, R, P>(
       return Effect.asVoid(retire(old.scope, Exit.fail(reason), old.fiber))
     }
 
-    function request(move: Scene.Transition<S>, parent?: Slot<S>): Effect.Effect<TransitionTicket<P>> {
+    // Keep siblings in declaration order. A different key replaces just that
+    // member, even when several bindings use the same scene definition.
+    function reconcile(parent: Slot<S>, state: { readonly tick: number }): Effect.Effect<void, P> {
       return Effect.gen(function*() {
-        yield* cancel(parent)
+        if (!Scene.isTree(parent.scene) || !parent.scene.bindings) return
+        const active = children(parent.scene, state)
+        const old = parent.children?.[0]?.members ?? []
+        const next: Array<{ slot: Slot<S>; status: Scene.Status }> = []
+        for (const [name, binding] of active) {
+          const key = binding.key ?? ""
+          const retained = old.find(({ slot }) => slot.bound?.name === name &&
+            slot.bound.key === key && slot.scene === binding.scene)
+          if (retained) {
+            retained.slot.source = binding
+            if (!retained.slot.external) retained.slot.binding = binding
+            next.push(retained)
+          } else {
+            const child = yield* enter(binding.scene as S, binding.props, yield* Scope.fork(parent.scope), parent.id, binding)
+            child.bound = { name, key }
+            child.source = binding
+            next.push({ slot: child, status: "active" })
+          }
+        }
+        if (next.length === old.length && next.every((entry, i) => entry === old[i])) return
+        edited = true
+        parent.children = next.length ? [{ below: "continue", members: next }] : []
+        for (const member of old) {
+          if (next.includes(member)) continue
+          for (const { slot } of walk([layer(member.slot)]).reverse()) {
+            slot.commands?.detach()
+            slot.input.close()
+            yield* cancel(slot.id)
+            yield* cancel(slot)
+          }
+          yield* retire(member.slot.scope, Exit.void)
+        }
+      })
+    }
+
+    function request(move: Scene.Transition<S>, parent?: Slot<S>, target?: Slot<S>): Effect.Effect<TransitionTicket<P>> {
+      return Effect.gen(function*() {
+        const address = target?.id ?? parent
+        yield* cancel(address)
         const key = ++lastKey
         const scope = yield* Scope.fork(parent?.scope ?? owner)
         const ready = Deferred.makeUnsafe<void, Failure<P>>()
         const committed = Deferred.makeUnsafe<void, Failure<P>>()
         const load = Effect.gen(function*() {
+          if (target && parent) {
+            if (move._tag !== "Replace" || !("binding" in move) || move.scene !== target.scene) {
+              throw new TypeError("Invalid child command")
+            }
+            const child = yield* enter(move.scene as S, move.props, scope, parent.id, move.binding as Scene.Mount)
+            child.bound = target.bound!
+            child.source = target.source!
+            return [layer(child)]
+          }
+          if (parent && Scene.isTree(parent.scene) && parent.scene.bindings) {
+            throw new TypeError("Address a named child with its binding")
+          }
           if (move._tag !== "Pop" && !(parent && Scene.isTree(parent.scene) ? parent.scene.tree.children : scenes).includes(move.scene as S)) {
             throw new TypeError("Transition target is not registered in this game")
           }
@@ -163,12 +220,12 @@ export function transitions<S extends Scene.Any, I extends S, E, R, P>(
           const layout = parent && Scene.isTree(parent.scene) ? parent.scene.tree : undefined
           const resolve = layout?.restoreChild?.[next.scene.spec.name]
           const binding = "binding" in move ? move.binding as Scene.Mount :
-            resolve?.(next.props as never) ?? (layout?.initial.scene === next.scene ? layout.initial : undefined)
+            resolve?.(next.props as never) ?? (layout?.initial?.scene === next.scene ? layout.initial : undefined)
           return next.install(yield* enter(next.scene, next.props, scope, parent?.id, binding))
         }).pipe(Effect.interruptible, Effect.onError(cause => Scope.close(scope, Exit.failCause(cause))))
 
         const fiber = yield* Effect.forkIn(load, owner, { startImmediately: true })
-        loads.set(parent, { key, move, scope, fiber, ready, committed })
+        loads.set(address, { key, move, scope, fiber, ready, committed, ...(parent && { owner: parent }), ...(target && { target }) })
         fiber.addObserver(result => {
           if (Exit.isSuccess(result)) Deferred.doneUnsafe(ready, Effect.void)
           else Deferred.doneUnsafe(ready, Effect.fail(new TransitionFailed({ key, cause: result.cause })))
@@ -182,26 +239,32 @@ export function transitions<S extends Scene.Any, I extends S, E, R, P>(
     function commit(): Effect.Effect<void> {
       applied = undefined
       const work: Effect.Effect<void>[] = []
-      for (const [parent, candidate] of [...loads]) {
+      for (const [address, candidate] of [...loads]) {
+        const { owner: parent, target } = candidate
         const result = candidate.fiber.pollUnsafe()
-        if (!result || !loads.has(parent)) continue
-        loads.delete(parent)
+        if (!result || !loads.has(address)) continue
+        loads.delete(address)
         if (Exit.isFailure(result)) {
           const failure = new TransitionFailed({ key: candidate.key, cause: result.cause })
           last = failure
           work.push(Effect.sync(() => reject(candidate, failure)))
           continue
         }
-        const previous = parent?.children ?? stack
+        const previous = target ? [layer(target)] : parent?.children ?? stack
         applied = candidate.move
-        if (parent) parent.children = result.value
+        if (parent && target) {
+          const replacement = result.value[0]!.members[0]!
+          parent.children = parent.children!.map(group => ({
+            ...group, members: group.members.map(m => m.slot === target ? replacement : m)
+          }))
+        } else if (parent) parent.children = result.value
         else stack = result.value
         const retained = new Set(walk(result.value).map(m => m.slot.scope))
         last = Object.freeze({ _tag: "Applied", key: candidate.key })
         const removed = walk(previous).filter(m => !retained.has(m.slot.scope)).reverse()
         for (const { slot } of removed) {
           slot.commands?.detach()
-          work.push(cancel(slot))
+          work.push(cancel(slot.id), cancel(slot))
         }
         work.push(Effect.gen(function*() {
           Deferred.doneUnsafe(candidate.committed, Effect.void)
@@ -217,7 +280,11 @@ export function transitions<S extends Scene.Any, I extends S, E, R, P>(
 
     return {
       get stack() { return stack },
-      loading: (slot: Slot<S>) => loads.has(slot),
+      loading: (slot: Slot<S>) => loads.has(slot) || loads.has(slot.id),
+      pendingFor: (id: number) => loads.get(id)?.key,
+      begin: () => { edited = false },
+      get edited() { return edited },
+      reconcile,
       get pending() { return loads.values().next().value?.key },
       cancel,
       get last() { return last },
@@ -229,9 +296,9 @@ export function transitions<S extends Scene.Any, I extends S, E, R, P>(
         function copy(groups: Stack<S>): Layers<Participant<S>> {
           return groups.map(group => ({
             below: group.below,
-            members: group.members.map(({ slot: { id, scene, state, external, children, binding }, status }) => ({
+            members: group.members.map(({ slot: { id, scene, state, external, children, binding, bound }, status }) => ({
               slot: {
-                id, scene, state, ...(binding?.onEmit && { handlers: handlerTags(binding)! }),
+                id, scene, state, ...(bound && { bound }), ...(binding?.onEmit && { handlers: handlerTags(binding)! }),
                 ...(external && { external }), ...(children && { children: copy(children) })
               }, status
             }))

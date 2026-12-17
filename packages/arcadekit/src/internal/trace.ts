@@ -34,6 +34,7 @@ export interface Commit {
   readonly incoming?: readonly { readonly slot: Participant<Scene.Any>; readonly events: Frame["events"] }[]
   readonly applied?: Scene.Transition<Scene.Any> | undefined
   readonly pending?: number | undefined
+  readonly edited?: boolean
   readonly failed?: boolean
 }
 

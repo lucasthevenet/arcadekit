@@ -39,7 +39,7 @@ export function openMatch<S extends Scene.Any, I extends S, E, R, P>(
 
     function snapshot(): Snapshot<S, P> {
       return Object.freeze({
-        tick, ...inspect(tree.stack),
+        tick, ...inspect(tree.stack, tree.pendingFor),
         pending: tree.pending, lastTransition: tree.last
       })
     }
@@ -147,26 +147,34 @@ export function openMatch<S extends Scene.Any, I extends S, E, R, P>(
         return yield* match.fail(tick + 1, cause)
       }
       const { frames, jobs, incoming } = staged
+      tree.begin()
       for (const { slot } of live) {
         if (!slot.link) continue
         const consumed = incoming.find(f => f.slot === slot)
         if (consumed) slot.link.facts.splice(0, consumed.events.length)
         if (!slot.link.ended) continue
         const parent = live.find(m => m.slot.id === slot.parentId)?.slot
-        if (!parent || tree.loading(parent) || frames.find(f => f.slot === parent)?.frame.commands?.some(c => "_tag" in c)) continue
+        if (!parent || tree.loading(slot.bound ? slot : parent) ||
+            frames.find(f => f.slot === parent)?.frame.commands?.some(c => "_tag" in c && (!slot.bound || c.target === slot.source))) continue
         slot.link.ended = false
         const recovery = slot.binding?.onExit?.()
         if (!recovery || recovery._tag === "CancelPending") return yield* match.fail(tick + 1, new Closed())
-        yield* tree.request(recovery as Scene.Transition<S>, parent)
+        yield* tree.request(recovery as Scene.Transition<S>, parent, slot.bound ? slot : undefined)
       }
       for (const { slot, frame } of frames) {
-        const command = frame.commands?.find(c => "_tag" in c)
-        if (command?.target && (!Scene.isTree(slot.scene) ||
-            !Object.values(slot.scene.bindings ?? {}).includes(command.target))) {
-          return yield* match.fail(tick + 1, new TypeError("The command targets an unbound child"))
+        for (const command of frame.commands ?? []) {
+          if (!("_tag" in command)) continue
+          const target = command.target && slot.children?.[0]?.members.find(m => m.slot.source === command.target)?.slot
+          if (command.target && !target) return yield* match.fail(tick + 1, new TypeError("The command targets an unbound child"))
+          if (command._tag === "CancelPending") yield* tree.cancel(target?.id ?? slot)
+          else yield* tree.request(command as Scene.Transition<S>, slot, target)
+          if (!target) break
         }
-        if (command?._tag === "CancelPending") yield* tree.cancel(slot)
-        else if (command) yield* tree.request(command as Scene.Transition<S>, slot)
+      }
+      for (const { slot, frame } of frames) {
+        if (!Scene.isTree(slot.scene) || !slot.scene.bindings) continue
+        const edit = yield* Effect.exit(tree.reconcile(slot, frame.state))
+        if (Exit.isFailure(edit)) return yield* match.fail(tick + 1, edit.cause)
       }
       if (match.closed) {
         tree.close()
@@ -179,7 +187,7 @@ export function openMatch<S extends Scene.Any, I extends S, E, R, P>(
       const finish = tree.commit()
       state = snapshot()
       if (commits.active) commits.publish({
-        tick, frames, incoming, applied: tree.applied, pending: tree.pending,
+        tick, frames, incoming, applied: tree.applied, edited: tree.edited, pending: tree.pending,
         failed: tree.last?._tag === "TransitionFailed" && tree.last !== previousTransition
       })
       observers.publish(state, () => {
