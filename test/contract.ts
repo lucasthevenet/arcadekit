@@ -76,3 +76,15 @@ export type Narrowed = Check<Equal<Extract<Receipt, { _tag: "Accepted" }>["event
 new Change()
 // @ts-expect-error another scene's action
 Story.start(Race, { runId: "one" }).send(new Change({ value: 0 }))
+
+const solo = Session.start(Race, { runId: "type" })
+const auto = Session.start(Ranked, { runId: "type" }, { input: Effect.fail("device" as const) })
+export type ManagedChecks = [
+  Check<Equal<Effect.Services<typeof solo>, Scope.Scope>>,
+  Check<Equal<Effect.Services<typeof auto>, Scope.Scope | Scores>>,
+  Check<Equal<Effect.Error<Effect.Success<typeof auto>["awaitExit"]>, Unavailable | Simulation.TickFailed | "device">>
+]
+// @ts-expect-error required props on direct scenes
+Session.open(Race, {})
+// @ts-expect-error the managed handle cannot be manually stepped
+Effect.map(solo, handle => handle.step())

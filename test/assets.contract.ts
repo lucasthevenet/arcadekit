@@ -76,3 +76,8 @@ Effect.runPromise(Effect.scoped(open))
 Effect.runPromise(acquire.pipe(Effect.provide(Asset.layer())))
 // @ts-expect-error only registered scenes may declare assets
 Canvas.game(Relay).withAssets({ Sprint: Art })
+
+// @ts-expect-error direct scene shorthand cannot omit prepared data
+Session.start(Sprint, {})
+// @ts-expect-error manual openings require prepared data too
+Session.open(Sprint, {})
