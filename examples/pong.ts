@@ -1,8 +1,7 @@
 import { Schema } from "effect"
-import { Action, Event, Game, Scene, Session, Tick } from "arcadekit"
+import { Action, Game, Scene, Session, Tick } from "arcadekit"
 
-class Turned extends Event.make("Turned") {}
-export class Turn extends Action.player("Turn", { events: [Turned] }) {}
+export class Turn extends Action.player("Turn") {}
 const serve = { x: 400, y: 180, dx: 5, dy: 3 }
 
 export const PongSimulation = Scene.define({
@@ -11,10 +10,9 @@ export const PongSimulation = Scene.define({
     x: Schema.Finite, y: Schema.Finite, dx: Schema.Finite, dy: Schema.Finite,
     left: Schema.Finite, right: Schema.Finite, direction: Schema.Int, you: Schema.Int, cpu: Schema.Int
   })
-}).logic({
+}).make({
   init: () => ({ ...serve, left: 180, right: 180, direction: 1, you: 0, cpu: 0 }),
-  decide: { Turn: () => [new Turned()] },
-  evolve: { Turned: m => ({ ...m, direction: -m.direction }) },
+  update: { Turn: $ => $.evolve({ direction: direction => -direction }) },
   step: $ => {
     const m = $.model
     const clamp = (v: number) => Math.max(52, Math.min(308, v))

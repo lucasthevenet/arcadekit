@@ -88,3 +88,15 @@ export type ManagedChecks = [
 Session.open(Race, {})
 // @ts-expect-error the managed handle cannot be manually stepped
 Effect.map(solo, handle => handle.step())
+
+type Program = Scene.Program<D>
+// @ts-expect-error Boost cannot report a finish directly
+export const wrongOutput: Program["update"]["Boost"] = $ => $.emit(new Finished({ ticks: 42 }))
+// @ts-expect-error Boost is a system action
+export const noSender: Program["update"]["Boost"] = $ => $.player
+// @ts-expect-error actions are exhaustive
+export const missingUpdate: Program["update"] = {}
+// @ts-expect-error update cannot suspend
+export const asyncUpdate: Program["update"]["Boost"] = async $ => $.model
+// @ts-expect-error models require an initializer
+counter.spec.model && Scene.define({ name: "Missing", model: Schema.Int }).make({})

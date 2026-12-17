@@ -118,6 +118,16 @@ export function begin<A>(tick: number, previous: Timing<A> | number, validate: (
       every: (key: string, ticks: number, action: A) => schedule(key, ticks, action, ticks),
       cancel(key: string) { check(); return edit().delete(name(key)) }
     },
+    savepoint() {
+      const before = current
+      const streamsBefore = cursors && new Map(cursors)
+      const timersBefore = queue && new Map(queue)
+      return () => {
+        current = before
+        cursors = streamsBefore
+        queue = timersBefore
+      }
+    },
     finish(): Timing<A> {
       return {
         randomSeed, randomState: current,
