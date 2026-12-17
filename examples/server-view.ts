@@ -1,5 +1,5 @@
-import { Effect } from "effect"
-import { Multiplayer } from "arcadekit/multiplayer"
+import { Effect, Stream } from "effect"
+import { ClientHost } from "arcadekit/client"
 import { ServerHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
 import { Court, human, Rally, type Player } from "./server.ts"
@@ -21,12 +21,12 @@ const connect = Effect.gen(function*() {
     const link = yield* Transport.connect(url)
     const player = yield* link.receive
     if (player !== "coral" && player !== "blue") return yield* Effect.fail("full" as const)
-    return { link, player, lead: 8 } as const
+    return { link, player } as const
   }
   const server = yield* ServerHost.start(Rally, {}, { match: "practice", seed: 17, confirmationDelay: 1 })
   const [link, remote] = yield* Transport.pair()
   yield* Effect.forkScoped(server.serve("coral", remote))
-  return { link, player: "coral", lead: 2 } as const
+  return { link, player: "coral" } as const
 })
 
 function controls(signal: AbortSignal) {
@@ -75,33 +75,27 @@ function controls(signal: AbortSignal) {
     aim = Math.max(-1, Math.min(1, aim + (Number(down) - Number(up)) * .12))
     const input = { active: true, aim, start: serve }
     serve = false
-    return { input }
+    return input
   }
 }
 
 const play = Effect.scoped(Effect.gen(function*() {
-  const { link, player, lead } = yield* connect
-  const client = yield* Multiplayer.client(Rally, player, yield* link.receive)
+  const { link, player } = yield* connect
   const listeners = new AbortController()
   yield* Effect.addFinalizer(() => Effect.sync(() => {
     listeners.abort()
     start.onclick = null
     start.disabled = true
   }))
-  const sample = controls(listeners.signal)
+  // Predict at the measured lead so the local paddle stays responsive between server updates.
+  const client = yield* ClientHost.start(Rally, player, link, { input: Effect.sync(controls(listeners.signal)) })
   el("link").textContent = endpoint ? "WebSocket" : "In memory"
   el("link").dataset.ready = "true"
   if (endpoint) el("tip").textContent = "Open a second tab for two players."
 
-  while (true) {
-    // Pace inputs from confirmed frames. Keep the local paddle responsive between server updates.
-    const { confirmed, predicted } = yield* client.read(s => s)
-    for (let tick = predicted.tick; tick < confirmed.tick + lead; tick++) {
-      const next = yield* client.step(sample())
-      yield* link.send(next.packet)
-    }
+  yield* Effect.forkScoped(Stream.runForEach(client.changes(s => s), ({ confirmed, predicted }) => Effect.sync(() => {
     const m = confirmed.model
-    const local = yield* client.read(s => s.predicted.model)
+    const local = predicted.model
     draw(local, player)
     const label = (id: Player) => {
       if (player === id) return "You"
@@ -118,8 +112,8 @@ const play = Effect.scoped(Effect.gen(function*() {
     start.disabled = local.playing
     start.textContent = local.playing ? "Rally · " + local.rally : won ? "Play again" : "Serve"
     output.value = "30 Hz · Tick " + confirmed.tick
-    yield* client.receive(yield* link.receive)
-  }
+  })))
+  yield* client.awaitExit
 }))
 
 const fiber = Effect.runFork(play.pipe(Effect.catch(error => Effect.sync(() => {

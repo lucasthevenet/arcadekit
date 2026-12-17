@@ -104,8 +104,9 @@ function game(link: Transport.Connection, view: Lobby, you: string) {
     while (true) {
       const { confirmed, predicted } = yield* session.read(state => state)
       if (client && !confirmed.model.winner) {
-        for (let t = predicted.tick; t < confirmed.tick + (endpoint ? 8 : 3); t++) {
-          const step = yield* client.step({ input: { trim } })
+        const lead = yield* client.lead
+        for (let t = predicted.tick; t < confirmed.tick + lead; t++) {
+          const step = yield* client.step({ trim })
           trim = false
           yield* link.send(step.packet)
         }

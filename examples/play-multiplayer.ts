@@ -11,8 +11,9 @@ await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
   // Delay Mint's first input by three ticks. Both players can keep moving.
   let delayed = ""
   for (let tick = 1; tick <= 4; tick++) {
-    const a = yield* coral.step({ input: { move: 1 } })
-    const b = yield* mint.step({ input: { move: 1 }, commands: tick === 1 ? ["dash"] : [] })
+    if (tick === 1) yield* mint.send("dash")
+    const a = yield* coral.step({ move: 1 })
+    const b = yield* mint.step({ move: 1 })
     yield* host.receive("coral", a.packet)
     if (tick === 1) delayed = b.packet
     else yield* host.receive("mint", b.packet)

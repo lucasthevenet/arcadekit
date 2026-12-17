@@ -18,7 +18,7 @@ await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
     const start = performance.now()
     for (const { client, link } of clients) {
       const aim = Math.sin(tick / (client.player === "blue" ? 20 : 12))
-      const result = yield* client.step({ input: { start: tick % 60 === 1, active: true, aim } })
+      const result = yield* client.step({ start: tick % 60 === 1, active: true, aim })
       yield* link.send(result.packet)
     }
     while ((yield* host.stats).peers.some(p => p.received < tick)) yield* Effect.yieldNow

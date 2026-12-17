@@ -112,7 +112,7 @@ const run = Effect.scoped(Effect.gen(function*() {
       if (player && input) {
         sent = Math.max(sent, tick)
         const sample = input.sample()
-        while (sent < tick + lead) yield* player.send(++sent, { input: sample })
+        while (sent < tick + lead) yield* player.send(++sent, sample)
       }
       yield* client.next
     }
