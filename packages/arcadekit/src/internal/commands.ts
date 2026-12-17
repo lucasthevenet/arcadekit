@@ -1,11 +1,13 @@
 import * as Exit from "effect/Exit"
-import type * as Context from "effect/Context"
+import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Scope from "effect/Scope"
 import * as Command from "../commands/Command.js"
 import type { Subscription } from "../commands/Subscription.js"
 import type * as Scene from "../Scene.js"
 import type { Frame, State } from "./layers.js"
+
+export const Offline = Context.Reference<boolean>("arcadekit/Offline", { defaultValue: () => false })
 
 type Reply = { readonly _tag: string }
 type Feeds = (state: never) => readonly (Subscription<Reply, unknown> | false | undefined)[]
@@ -14,6 +16,7 @@ type Feeds = (state: never) => readonly (Subscription<Reply, unknown> | false | 
  * caller's step fiber. Pure simulation, playback and prediction have no owner. */
 export function commands(scene: Scene.Any, receive: (message: unknown) => void) {
   return Effect.gen(function*() {
+    const offline = yield* Offline
     const scope = yield* Scope.fork(yield* Effect.scope)
     const context = (yield* Effect.context<never>()) as Context.Context<unknown>
     const feeds = scene.subscriptions as Feeds | undefined
@@ -27,6 +30,7 @@ export function commands(scene: Scene.Any, receive: (message: unknown) => void) 
       receive(message)
     }
     function commit(state: State, frame?: Frame) {
+      if (offline) return Effect.void
       const requests = frame?.commands?.filter(c => c instanceof Command.Request)
       if (!feeds && !requests?.length && !failure) return Effect.void
       return Effect.gen(function*() {

@@ -9,7 +9,7 @@ import {
 import * as Scene from "../Scene.js"
 import { checkpoint, type Start } from "./checkpoint.js"
 import { Closed } from "./errors.js"
-import { initialize, layer, walk, plan, type Slot, type Stack } from "./layers.js"
+import { initialize, layer, walk, plan, type Slot, type Stack, type Participant, type Layers } from "./layers.js"
 import { commands } from "./commands.js"
 import { inbox } from "./runtime.js"
 import { freeze } from "./data.js"
@@ -78,16 +78,22 @@ export function transitions<S extends Scene.Any, I extends S, E, R, P>(
       }).pipe(Scope.provide(scope), Effect.provideContext(context))
     }
 
-    let stack: Stack<S>
-    if ("layers" in start) {
-      stack = yield* Effect.forEach(start.layers, group => Effect.gen(function*() {
-        const members = yield* Effect.forEach(group.members, ({ status, scene, state, id }) => Effect.gen(function*() {
-          const scope = yield* Scope.fork(owner)
-          const slot = yield* acquire({ scene, state, id, scope, input: inbox(inputLimit) }).pipe(Scope.provide(scope))
+    function hydrate(groups: Layers<Participant<S>>, parent: Scope.Closeable): Effect.Effect<Stack<S>, P, R> {
+      return Effect.forEach(groups, group => Effect.gen(function*() {
+        const members = yield* Effect.forEach(group.members, ({ status, slot: saved }) => Effect.gen(function*() {
+          const scope = yield* Scope.fork(parent)
+          const { children, ...identity } = saved
+          const slot = yield* acquire({ ...identity, scope, input: inbox(inputLimit) }).pipe(Scope.provide(scope))
+          if (children) slot.children = yield* hydrate(children, scope)
           return { slot, status }
         }))
         return { below: group.below, members }
       }))
+    }
+
+    let stack: Stack<S>
+    if ("layers" in start) {
+      stack = yield* hydrate(start.layers, owner)
     } else {
       stack = [layer(yield* enter(initial, start.props, yield* Scope.fork(owner)))]
     }
@@ -189,10 +195,15 @@ export function transitions<S extends Scene.Any, I extends S, E, R, P>(
       capture(tick: number) {
         // Do not retain mutable slots, scopes or inboxes in a historical snapshot.
         const counters = { tick, seed, lastId, lastKey }
-        const saved = stack.map(group => ({
-          below: group.below,
-          members: group.members.map(({ slot: { id, scene, state }, status }) => ({ slot: { id, scene, state }, status }))
-        }))
+        function copy(groups: Stack<S>): Layers<Participant<S>> {
+          return groups.map(group => ({
+            below: group.below,
+            members: group.members.map(({ slot: { id, scene, state, children }, status }) => ({
+              slot: { id, scene, state, ...(children && { children: copy(children) }) }, status
+            }))
+          }))
+        }
+        const saved = copy(stack)
         return () => checkpoint(game.definition, saved, counters)
       },
       request,

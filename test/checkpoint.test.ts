@@ -124,7 +124,7 @@ it.effect("all members validate before leasing resources and a failed restore un
     const [base, top] = data.layers
     const [menu] = top.members
     for (const patch of [
-      { format: 2 }, { game: "wrong" }, { version: 2 }, { initial: "Race" }, { scenes: data.scenes.slice(1) },
+      { format: 1 }, { game: "wrong" }, { version: 2 }, { initial: "Race" }, { scenes: data.scenes.slice(1) },
       { layers: [] }, { layers: [base, base] }, { tick: 0 }, { lastId: 2 }, { lastKey: 0 }, { seed: -1 },
       { tick: Number.MAX_SAFE_INTEGER + 1 }, { typo: true }, { layers: [base, { ...top, below: "hidden" }] },
       ...[{ id: 2 }, { name: "missing" }, { status: "hidden" }, { checkpoint: "bad" },

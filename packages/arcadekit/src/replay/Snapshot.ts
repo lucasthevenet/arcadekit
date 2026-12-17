@@ -5,7 +5,7 @@ export type { Difference } from "./values.js"
 // Match checkpoints embed scene checkpoints as strings. Expand them only at the known envelope boundary.
 function data(checkpoint: string): Values.Json {
   const parsed = JSON.parse(checkpoint)
-  if (parsed?.format === 1 && typeof parsed.game === "string") {
+  if (parsed?.format === 2 && typeof parsed.game === "string") {
     for (const layer of parsed.layers) {
       for (const member of layer.members) member.checkpoint = JSON.parse(member.checkpoint)
     }

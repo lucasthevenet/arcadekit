@@ -32,6 +32,8 @@ const move = Schema.Union([
 const boundary = Schema.Struct({
   lastId: number, lastKey: number,
   pending: Schema.Boolean, failed: Schema.Boolean,
+  tree: Schema.optionalKey(Schema.String),
+  requested: Schema.optionalKey(Schema.Array(Schema.Struct({ owner: number, move }))),
   route: Schema.optionalKey(move), applied: Schema.optionalKey(move)
 })
 const tick = Schema.Struct({
@@ -40,7 +42,7 @@ const tick = Schema.Struct({
   checkpoint: Schema.optionalKey(Schema.String)
 })
 const format = Schema.Struct({
-  format: Schema.Literal(2),
+  format: Schema.Literal(3),
   random: Schema.Literal("lcg32/1"),
   build: Schema.optionalKey(Schema.String),
   worlds: Schema.Literals(["hash", "full"]),
