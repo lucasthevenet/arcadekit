@@ -7,6 +7,7 @@ browserTest("lighting", async open => {
   page.on("console", m => { if (m.type() === "error") errors.push(m.text()) })
   const state = label => page.waitForFunction(label => document.querySelector("output").value === label, label)
   await state("Day · Full detail")
+  assert.doesNotMatch(await page.locator("#ui").textContent(), /Loading/)
   const read = () => page.evaluate(() => {
     const gl = document.querySelector("canvas").getContext("webgl2")
     const pixel = new Uint8Array(4)

@@ -2,7 +2,7 @@ import { standalone } from "./standalone.mjs"
 
 await standalone("dominoes", "Domino Run", `<main>
   <div class="brand"><i></i> Arcadekit &nbsp;/&nbsp; Rapier 3D</div>
-  <div id="ui">Loading…</div>
+  <div id="ui"></div>
   <canvas width="1080" height="540" aria-label="A winding row of colored dominoes. Press Space to start and R to reset."></canvas>
   <footer>Tap the board to tip the first tile. With the board focused, press Space to start or R to reset.</footer>
 </main>`, `
@@ -19,6 +19,7 @@ await standalone("dominoes", "Domino Run", `<main>
   #push { color: white; background: #116653; border-color: #116653; min-width: 145px }
   #push:hover:enabled { background: #0a5040 }
   #push:disabled { background: #d7e9e0; border-color: transparent; color: #1c6552; cursor: default }
+  #ui:empty::before { content: "Loading…" }
   #ui, .controls { display: contents }
   section { padding: 18px 28px; gap: 48px; grid-row: 4; border-radius: 0 0 18px 18px; background: white; box-shadow: 0 4px 18px #17384e0a }
   canvas { grid-row: 3; border-radius: 18px 18px 0 0; display: block; width: 100%; height: auto; background: #113546; cursor: pointer }
