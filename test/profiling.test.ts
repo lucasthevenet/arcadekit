@@ -191,7 +191,7 @@ it.live("server counters follow real wire traffic and only the corrected predict
     const client = yield* Multiplayer.client(Race, "coral", initial)
     yield* server.advance
     assert.deepEqual((yield* profile.snapshot).ticks, [])
-    const { packet } = yield* client.step({ input: { move: 1 } })
+    const { packet } = yield* client.step({ move: 1 })
     yield* link.send(packet)
     while (!(yield* server.stats).peers[0]?.received) yield* Effect.yieldNow
     yield* server.advance

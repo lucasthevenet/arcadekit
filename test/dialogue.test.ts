@@ -210,17 +210,16 @@ it.effect("a late question retracts a predicted quest reward before the confirme
     const rules = Multiplayer.define(Game.fromScene(Ferry).pipe(Game.withPolicy(policy)), {
       players: ["first", "second"], input: {}, hashInterval: 1,
       command: Schema.Union([Radio.reply, Schema.Literals(lamps)]),
-      batch: ({ order, players }) => ({
-        actions: order.flatMap(p => players[p].commands.map(c =>
-          typeof c === "string" ? new Signal({ lamp: c }) : answer(c)))
-      })
+      intent: ({ command }) => typeof command === "string" ? new Signal({ lamp: command }) : answer(command)
     })
     const host = yield* Multiplayer.host(rules, {}, { match: "pier" })
     const snapshot = yield* host.snapshot
     const first = yield* Multiplayer.client(rules, "first", snapshot)
     const second = yield* Multiplayer.client(rules, "second", snapshot)
-    const ask = yield* first.step({ commands: [{ node: "welcome", turn: 0, choice: "ask" }] })
-    const light = yield* second.step({ commands: [help, ...lamps, bell] })
+    yield* first.send({ node: "welcome", turn: 0, choice: "ask" })
+    const ask = yield* first.step()
+    for (const command of [help, ...lamps, bell]) yield* second.send(command)
+    const light = yield* second.step()
     yield* host.receive("second", light.packet)
     yield* host.step()
     assert.equal(yield* host.read(s => s.predicted.model.badges), 1)
@@ -232,9 +231,11 @@ it.effect("a late question retracts a predicted quest reward before the confirme
     yield* second.receive(packet)
     assert.deepEqual(rewards, [])
     assert.equal(yield* second.read(s => s.predicted.model.radio.node), "passengers")
-    const retry = yield* second.step({ commands: [
+    const answers = [
       { node: "passengers", turn: 1, choice: null }, { ...help, turn: 2 }, ...lamps, { ...bell, turn: 3 }
-    ] })
+    ] as const
+    for (const command of answers) yield* second.send(command)
+    const retry = yield* second.step()
     yield* host.receive("second", retry.packet)
     yield* host.step()
     const confirmed = yield* host.confirm()

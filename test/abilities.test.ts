@@ -265,10 +265,7 @@ it.effect("a late cancellation rolls back predicted growth and light for the hos
     const rules = Multiplayer.define(Game.fromScene(Skybloom), {
       players: ["keeper", "wind"], input: {}, hashInterval: 1,
       command: Schema.Union([Spells.request, Schema.TaggedStruct("Cancel", {})]),
-      batch: ({ order, players }) => ({
-        actions: order.flatMap(p => players[p].commands.map(request =>
-          request._tag === "Cancel" ? new Cancel() : new Cast({ request })))
-      })
+      intent: ({ command }) => command._tag === "Cancel" ? new Cancel() : new Cast({ request: command })
     })
     const host = yield* Multiplayer.host(rules, {}, { match: "garden" })
     const snapshot = yield* host.snapshot
@@ -279,7 +276,8 @@ it.effect("a late cancellation rolls back predicted growth and light for the hos
       const commands: Array<typeof Spells.request.Type> = tick === 1 ? [{ _tag: "Rain", target: 0 }] :
         tick === 37 ? [{ _tag: "Sunbeam", target: 0 }] : []
       reference = Skybloom.step(reference, { actions: commands.map(request => new Cast({ request })) }).state
-      yield* host.receive("keeper", (yield* keeper.step({ commands })).packet)
+      for (const command of commands) yield* keeper.send(command)
+      yield* host.receive("keeper", (yield* keeper.step()).packet)
       yield* host.step()
       const packet = yield* host.confirm()
       yield* keeper.receive(packet)
@@ -289,7 +287,8 @@ it.effect("a late cancellation rolls back predicted growth and light for the hos
     for (let tick = 61; tick <= 70; tick++) {
       const cancel = tick === 64
       reference = Skybloom.step(reference, { actions: cancel ? [new Cancel()] : [] }).state
-      const { packet } = yield* wind.step({ commands: cancel ? [{ _tag: "Cancel" }] : [] })
+      if (cancel) yield* wind.send({ _tag: "Cancel" })
+      const { packet } = yield* wind.step()
       if (cancel) delayed = packet
       yield* keeper.step()
       yield* host.step()

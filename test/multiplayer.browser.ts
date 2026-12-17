@@ -14,8 +14,8 @@ export function play(player: "coral" | "mint") {
     for (let round = 0; round < 15; round++) {
       const packets: string[] = []
       for (let i = 0; i < 4; i++) {
-        const input = { move: (round + i) % 2 === 0 ? 1 : -1 }
-        const step = yield* client.step({ input, commands: i === 0 ? ["dash"] : [] })
+        if (i === 0) yield* client.send("dash")
+        const step = yield* client.step({ move: (round + i) % 2 === 0 ? 1 : -1 })
         packets.push(step.packet)
       }
       const frames = yield* Effect.promise(async () => {

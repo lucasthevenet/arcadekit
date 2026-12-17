@@ -222,19 +222,19 @@ it.effect("late multiplayer crafting rolls back a competing brew without spendin
   Effect.gen(function*() {
     const rules = Multiplayer.define(Game.fromScene(Moonbrew), {
       players: ["first", "second"], input: {}, command: Orders.recipe, hashInterval: 1,
-      batch: ({ order, players }) => ({
-        actions: order.flatMap(player => players[player].commands.map(recipe => new Brew({ recipe })))
-      })
+      intent: ({ command }) => new Brew({ recipe: command })
     })
     const host = yield* Multiplayer.host(rules, {}, { match: "shop" })
     const snapshot = yield* host.snapshot
     const first = yield* Multiplayer.client(rules, "first", snapshot)
     const second = yield* Multiplayer.client(rules, "second", snapshot)
-    const early = yield* second.step({ commands: ["Dew"] })
+    yield* second.send("Dew")
+    const early = yield* second.step()
     yield* host.receive("second", early.packet)
     yield* host.step()
     assert.equal(yield* host.read(s => Satchel.count(s.predicted.model.bag, "Dew")), 1)
-    const late = yield* host.receive("first", (yield* first.step({ commands: ["Rose"] })).packet)
+    yield* first.send("Rose")
+    const late = yield* host.receive("first", (yield* first.step()).packet)
     assert.deepEqual(late.rollback, { from: 1, through: 1 })
     const packet = yield* host.confirm()
     yield* first.receive(packet)

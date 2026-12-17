@@ -147,7 +147,9 @@ it.effect("sampled input and one-shot commands can feed a predicting client and 
     })
     const frames = []
     for (let tick = 0; tick < 5; tick++) {
-      frames.push(yield* client.step(reader.sample([pad(0.5, true)])))
+      const { input, commands } = reader.sample([pad(0.5, true)])
+      for (const command of commands) yield* client.send(command)
+      frames.push(yield* client.step(input))
       yield* host.step()
     }
     for (const frame of frames) yield* host.receive("mint", frame.packet)

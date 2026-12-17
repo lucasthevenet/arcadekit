@@ -169,7 +169,7 @@ it.effect("spectators receive exactly the committed timeline and cannot inject p
     }
     assert.equal(yield* viewer.checkpoint, yield* server.checkpoint)
     const fake = yield* Multiplayer.client(Race, "coral", start)
-    yield* link.send((yield* fake.step({ input: { move: 1 } })).packet)
+    yield* link.send((yield* fake.step({ move: 1 })).packet)
     const rejected = yield* Effect.flip(Fiber.join(task))
     assert.ok(rejected instanceof ServerHost.SpectatorRejected && rejected.reason === "input")
     assert.equal((yield* server.stats).spectators, 0)
@@ -197,7 +197,8 @@ it.effect("rejoining during play waits out buffered commands and resumes on the 
     assert.equal((yield* Effect.flip(owner.serve(duplicate)))._tag, "RoomFailure")
     assert.equal((yield* Effect.flip(ignored.receive)).reason, "closed")
     yield* first.send((yield* client.step()).packet)
-    yield* first.send((yield* client.step({ commands: ["dash"] })).packet)
+    yield* client.send("dash")
+    yield* first.send((yield* client.step()).packet)
     yield* TestClock.adjust(17)
     yield* owner.disconnect
     yield* Fiber.join(running)
@@ -209,7 +210,7 @@ it.effect("rejoining during play waits out buffered commands and resumes on the 
     assert.equal(returned.match, client.match)
     assert.equal(yield* returned.read(s => s.confirmed.tick), 2)
     assert.ok((yield* returned.read(s => s.confirmed.model.coral)) >= 6)
-    yield* second.send((yield* returned.step({ input: { move: 1 } })).packet)
+    yield* second.send((yield* returned.step({ move: 1 })).packet)
     yield* TestClock.adjust(17)
     yield* returned.receive(yield* second.receive)
     for (let i = 0; i < 3; i++) yield* mirror.receive(yield* seats.receive)
@@ -238,7 +239,8 @@ it.effect("host policy failure closes the room, releases the roster and reaches 
     const [link, remote] = yield* Transport.pair()
     yield* Effect.forkScoped(owner.serve(remote))
     const client = yield* Multiplayer.client(rules, "coral", yield* link.receive)
-    yield* link.send((yield* client.step({ commands: ["dash"] })).packet)
+    yield* client.send("dash")
+    yield* link.send((yield* client.step()).packet)
     yield* TestClock.adjust(20)
     assert.equal(yield* Effect.flip(other.awaitEnd), "service down")
     assert.deepEqual(yield* rooms.list, [])
@@ -284,7 +286,7 @@ it.effect("idle reservations wake at their deadline and preempt a later invitati
 it.effect("larger teams balance by roster order, protect reserved seats and transfer leadership", () =>
   Effect.gen(function*() {
     const rules = Multiplayer.define(Race.game, {
-      players: ["a", "b", "c", "d"], input: {}, batch: () => ({})
+      players: ["a", "b", "c", "d"], input: {}
     })
     const guests = yield* SessionAuth.guests()
     const rooms = yield* Rooms.open(rules, {}, {
