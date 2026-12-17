@@ -9,7 +9,7 @@ import { ArenaLogic as Arena, RallyLogic as Rally, type Lobby, type Matchmaking,
 import { WebPong } from "../examples/pong-court.ts"
 import { WebRally } from "../examples/rally-track.ts"
 import { PongLogic as Pong } from "../examples/pong.ts"
-import { BrowserHost } from "arcadekit/browser"
+import { Browser, BrowserHost } from "arcadekit/browser"
 
 type Check<T extends true> = T
 type Equal<X, Y> = [X, Y] extends [Y, X] ? true : false
@@ -114,9 +114,9 @@ const local = BrowserHost.run(WebPong, {}, surface)
 export type RootServices = [
   Check<Equal<Effect.Services<typeof rally>, Scope.Scope | Party | Lobby | Matchmaking>>,
   Check<Equal<Effect.Services<typeof hosted>, Party | Lobby | Matchmaking>>,
-  Check<Equal<Effect.Error<typeof hosted>, Simulation.TickFailed | Session.Closed>>,
+  Check<Equal<Effect.Error<typeof hosted>, BrowserHost.RuntimeError | Browser.ViewportError | BrowserHost.CanvasUnavailable>>,
   Check<Equal<Effect.Services<typeof local>, never>>,
-  Check<Equal<Effect.Error<typeof local>, Simulation.TickFailed | Session.Closed>>
+  Check<Equal<Effect.Error<typeof local>, BrowserHost.RuntimeError | Browser.ViewportError | BrowserHost.CanvasUnavailable>>
 ]
 // @ts-expect-error local props and an independent session are mutually exclusive
 Scene.child(Arena, { props: { map: "training" }, session: Effect.never })

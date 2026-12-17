@@ -1,7 +1,7 @@
 import { expect, test } from "vitest"
 import { Effect, Exit, Schema, Scope } from "effect"
 import { Action, Scene, Session } from "arcadekit"
-import { Browser, BrowserHost } from "arcadekit/browser"
+import { Browser, BrowserHost, Canvas, Renderer } from "arcadekit/browser"
 
 class Boost extends Action.player("Boost") {}
 class Join extends Action.make("Join") {}
@@ -10,13 +10,17 @@ class Cancel extends Action.make("Cancel") {}
 const Arena = Scene.define({
   name: "Arena", actions: [Boost], model: Schema.Int
 }).logic({ init: () => 0, update: { Boost: $ => $.set($.model + 1) } })
+const Board = Canvas.scene(Arena).make({
+  size: [100, 40], onPress: { Space: new Boost() },
+  view: (h, state) => h.paint("board", ctx => {
+    ctx.fillStyle = "red"
+    ctx.fillRect(0, 0, 10, 10)
+    ctx.canvas.dataset.tick = String(state.tick)
+  })
+})
 const WebArena = Browser.scene(Arena).make({
   view: (h, model) => h.section(
-    h.viewport((ctx, state) => {
-      ctx.fillStyle = "red"
-      ctx.fillRect(0, 0, 10, 10)
-      ctx.canvas.dataset.tick = String(state.tick)
-    }, { size: [100, 40], onPress: { Space: new Boost() } }),
+    h.viewport(Board),
     h.button.on("click", new Boost()).children("Boost " + model)
   )
 })
@@ -81,6 +85,83 @@ test("the HTML tree can be removed for ten ticks during a single search", async 
   } finally {
     await run(Scope.close(owner, Exit.void))
     expect(target.childElementCount).toBe(0)
+    target.remove()
+  }
+})
+
+test("two cameras draw the same tick, one handles input, and changing a view preserves the game", async () => {
+  let starts = 0
+  let releases = 0
+  const Game = Scene.define({ name: "Board", model: Schema.Int, actions: [Boost] }).logic({
+    init: () => { starts++; return 0 },
+    update: { Boost: $ => $.set($.model + 1) }
+  })
+  const camera = (name: string) => Canvas.scene(Game).make({
+    size: [120, 60],
+    onPress: { Space: new Boost() },
+    view: (h, f) => h.paint("board", ctx => {
+      ctx.canvas.dataset.camera = name
+      ctx.canvas.dataset.frame = f.tick + "/" + f.model
+    })
+  })
+  const side = camera("side"), top = camera("top")
+  const onMount = ({ canvas, resize }: Browser.Surface<typeof Game.spec>) => Effect.gen(function*() {
+    resize([150, 60])
+    canvas.dataset.resized = "yes"
+    yield* Effect.addFinalizer(() => Effect.sync(() => { releases++ }))
+  })
+  const Screen = Browser.scene(Game).make({
+    view: (h, n) => h.main(
+      h.viewport(n === 0 ? side : top, { label: "Board", onMount }),
+      h.viewport(top, { key: "mini", label: "Overview", input: false }),
+      h.button.on("click", new Boost()).children(String(n))
+    )
+  })
+  const target = document.body.appendChild(document.createElement("div"))
+  const owner = Scope.makeUnsafe()
+  try {
+    const game = await Effect.runPromise(Scope.provide(BrowserHost.mountEffect(Screen, {}, target), owner))
+    const cameras = () => Array.from(target.querySelectorAll("canvas"))
+    await expect.poll(() => cameras().map(c => c.dataset.camera)).toEqual(["side", "top"])
+    const [first, mini] = cameras()
+    expect(first!.width).toBe(150)
+    expect(mini!.tabIndex).toBe(-1)
+    const key = () => new KeyboardEvent("keydown", { code: "Space" })
+    mini!.dispatchEvent(key())
+    first!.dispatchEvent(key())
+    await expect.poll(() => target.querySelector("button")?.textContent).toBe("1")
+    await expect.poll(() => cameras().map(c => c.dataset.camera)).toEqual(["top", "top"])
+    expect(cameras()[0]).not.toBe(first)
+    expect(cameras()[1]).toBe(mini)
+    expect(cameras()[0]!.dataset.frame).toBe(mini!.dataset.frame)
+    expect(releases).toBe(1)
+    first!.dispatchEvent(key())
+    target.querySelector("button")!.click()
+    await expect.poll(() => target.querySelector("button")?.textContent).toBe("2")
+    expect(await Effect.runPromise(game.read(s => s.model))).toBe(2)
+    expect(starts).toBe(1)
+    await Effect.runPromise(game.stop)
+    expect(releases).toBe(2)
+    expect(target.childElementCount).toBe(0)
+  } finally {
+    await Effect.runPromise(Scope.close(owner, Exit.void))
+    target.remove()
+  }
+})
+
+test("device acquisition failures reach the browser runner and release the tree", async () => {
+  const target = document.body.appendChild(document.createElement("div"))
+  const failure = new Error("device unavailable")
+  const broken = Renderer.define<null, never, Error>({
+    draw: null, open: () => Effect.fail(failure)
+  }).scene(Arena).make({ size: [100, 50], view: () => [] })
+  const Screen = Browser.scene(Arena).make({ view: h => h.viewport(broken) })
+  try {
+    const error = await Effect.runPromise(Effect.flip(BrowserHost.run(Screen, {}, target)))
+    expect(error).toBeInstanceOf(Browser.ViewportError)
+    expect(error).toMatchObject({ scene: "Arena", cause: failure })
+    expect(target.childElementCount).toBe(0)
+  } finally {
     target.remove()
   }
 })

@@ -3,6 +3,8 @@ import type * as Browser from "./Browser.js"
 import * as Presentation from "../ui/Presentation.js"
 import * as Effect from "effect/Effect"
 import * as Fiber from "effect/Fiber"
+import { surfaces, Surfaces, type ViewportError } from "./viewport.js"
+import { drive, animationFrame } from "./loop.js"
 import * as Layer from "effect/Layer"
 import * as Exit from "effect/Exit"
 import * as Scope from "effect/Scope"
@@ -11,14 +13,14 @@ import * as Session from "../Session.js"
 import * as Game from "../Game.js"
 import type * as Input from "../Input.js"
 import { attach as devices } from "./devices.js"
-import type * as Scene from "../Scene.js"
+import * as Scene from "../Scene.js"
 import * as Tick from "../Tick.js"
 import { CanvasUnavailable } from "./Canvas.js"
 import * as Renderer from "./Renderer.js"
 import { composed, single, type Start } from "./drivers.js"
-import { Host, type Controlled } from "./controls.js"
+import type { Controlled } from "./controls.js"
 import type { Settings } from "./profiles.js"
-import { Trace, type Sample, type Source } from "../internal/trace.js"
+import type { Source } from "../internal/trace.js"
 
 export { CanvasUnavailable }
 export type Options = Tick.Options & Session.Options
@@ -39,17 +41,16 @@ export type MatchHandle<S extends Scene.Any, E, P> =
     readonly awaitExit: Effect.Effect<void, E | RuntimeError>
   }
 
+type WebServices<R> = Exclude<R, Scope.Scope | Html.Host | Presentation.Frames | Surfaces>
+type WebError = RuntimeError | ViewportError
+export type WebHandle<L extends Scene.Any> = Controlled & Session.Managed<
+  L extends Scene.Tree ? Session.Match<Scene.Members<L>> : Session.Session<L["spec"]>, WebError
+>
+
 type Surface<D extends Scene.Spec, S extends Scene.Any, I extends S, E, R, P, H, N, F> =
   Renderer.Screen<D, E, R, H, N, F> | Renderer.Stage<S, I, E, R, P, H, N, F>
 type Initial<D extends Scene.Spec, S extends Scene.Any, I extends S> =
   [S] extends [never] ? Scene.Props<D> : Scene.Props<I["spec"]>
-
-function animationFrame(win: Window) {
-  return Effect.callback<number>(resume => {
-    const id = win.requestAnimationFrame(time => resume(Effect.succeed(time)))
-    return Effect.sync(() => win.cancelAnimationFrame(id))
-  })
-}
 
 /**
  * Mount a screen in the caller's scope and return a handle for inspecting, resizing or controlling it. The host owns the clock and advances the simulation on animation frames.
@@ -57,18 +58,21 @@ function animationFrame(win: Window) {
  * @category Lifecycle
  * @since 1.0.0-alpha.0
  */
+export function mountEffect<L extends Scene.Any, R>(
+  screen: Browser.Screen<L, R>, props: Scene.Props<NoInfer<L>["spec"]>, target: Element, options?: Options
+): Effect.Effect<WebHandle<L>, CanvasUnavailable | Session.Closed | Scene.EntryError<L>,
+  Scope.Scope | Presentation.Services<L> | WebServices<R>>
 export function mountEffect<
   D extends Scene.Spec, E, R, H, N, F, S extends Scene.Any = never, I extends S = never, P = never
 >(
   screen: Surface<D, S, I, E, R, P, H, N, F>, props: Initial<D, S, I>, canvas: HTMLCanvasElement, options?: Options
 ): Effect.Effect<[S] extends [never] ? Handle<D, E> : MatchHandle<S, E, P>, CanvasUnavailable | P | F, Scope.Scope | R>
 export function mountEffect<D extends Scene.Spec, E, R, H, N, F, S extends Scene.Any, I extends S, P>(
-  screen: Surface<D, S, I, E, R, P, H, N, F>,
-  props: Scene.Props<D> | Scene.Props<I["spec"]>,
-  canvas: HTMLCanvasElement,
-  options: Options = {}
-) {
-  return start(screen, { props }, canvas, options)
+  screen: Surface<D, S, I, E, R, P, H, N, F> | Browser.Screen<Scene.Any, R>,
+  props: Initial<D, S, I>, target: Element, options: Options = {}
+): unknown {
+  if ("logic" in screen) return startWeb(screen, props as never, target, options)
+  return start(screen, { props }, target as HTMLCanvasElement, options)
 }
 
 /**
@@ -111,92 +115,80 @@ function start<D extends Scene.Spec, E, R, H, N, F, S extends Scene.Any, I exten
       return { driver, device }
     }).pipe(Scope.provide(lifetime), Effect.onError(cause => Scope.close(lifetime, Exit.failCause(cause))))
     const { session, clock, draw } = driver
-    let paused = false
-    let requested = 0
-    let preview: Sample | undefined
-    let observer: (() => void) | undefined
-    const control: Controlled[typeof Host] = {
-      canvas,
-      get size() { return size },
-      afterDraw(callback) {
-        observer = callback
-        return () => { if (observer === callback) observer = undefined }
-      },
-      get paused() { return paused },
-      get closed() { return lifetime.state._tag === "Closed" },
-      hold(sample) {
-        if (!paused) driver.controls.suspend(true)
-        paused = true
-        requested = 0
-        preview = sample
-      },
-      step() {
-        if (paused && !preview) requested++
-      },
-      resume() {
-        if (!paused) return
-        driver.controls.suspend(false)
-        paused = false
-        requested = 0
-        preview = undefined
-      }
-    }
-    const next = animationFrame(win)
-    function present(timing: ReturnType<typeof clock.advance>, time: number) {
-      const probe = session[Trace].probe
-      if (!probe) return draw(device, timing, time, size)
-      const start = probe.now()
-      draw(device, timing, time, size)
-      probe.draw(paused ? undefined : time, probe.now() - start, timing)
-    }
-    const frame = Effect.gen(function*() {
-      const time = yield* next
-      if (canvas.ownerDocument.hidden) {
-        session[Trace].probe?.idle()
-        return
-      }
-      if (paused) {
-        if (requested > 0) {
-          requested--
-          yield* driver.tick
-          present({ steps: 1, alpha: 1, dropped: 0, backlog: 0 }, time)
-        } else {
-          draw(device, { steps: 0, alpha: 1, dropped: 0, backlog: 0 }, time, size, preview)
-        }
-      } else {
-        const timing = clock.advance(time)
-        for (let i = 0; i < timing.steps && !paused; i++) yield* driver.tick
-        present(timing, time)
-      }
-      observer?.()
-    })
-    const loop = yield* Effect.forkScoped(
-      Effect.raceFirst(Effect.forever(frame), session.awaitExit).pipe(
-        Effect.onExit(exit => Scope.close(lifetime, exit))
-      ),
-      { startImmediately: true }
-    )
+    const running = yield* drive(win, canvas.ownerDocument, lifetime, session, clock, driver.tick,
+      paused => driver.controls.suspend(paused), () => ({ canvas, size }),
+      (timing, time, preview) => draw(device, timing, time, size, preview))
     return {
       ...driver.handle,
-      [Host]: control,
+      ...running,
       resize: (next: Renderer.Size) => Effect.sync(() => {
         if (lifetime.state._tag === "Closed") return
         Renderer.checkSize(next)
         device.resize(next)
         size = next
-      }),
-      stop: Effect.andThen(session.stop, Effect.asVoid(Fiber.await(loop))),
-      awaitExit: Fiber.join(loop)
+      })
     }
   })
 }
 
-/** Mount the presentation for an existing game. Closing this scope leaves the session running. */
+function connect<L extends Scene.Any, R>(
+  screen: Browser.Screen<L, R>, session: Presentation.Live<NoInfer<L>>, target: Element,
+  registry: ReturnType<typeof surfaces>, mode: "drive" | "observe"
+) {
+  return Presentation.attach(screen.logic, session, (props, onEmit) =>
+    HtmlHost.mountEffect(screen.component, props, target, { onEmit, head: false }).pipe(
+      Effect.provideService(Surfaces, registry.service)
+    ), mode)
+}
+
+function startWeb<L extends Scene.Any, R>(
+  screen: Browser.Screen<L, R>, props: Scene.Props<L["spec"]>, target: Element, options: Options
+) {
+  return Effect.gen(function*() {
+    const win = target.ownerDocument.defaultView
+    if (!win) return yield* Effect.fail(new CanvasUnavailable())
+    const lifetime = yield* Scope.fork(yield* Effect.scope)
+    const clock = Tick.driver(screen.logic.spec.clock, options)
+    const registry = surfaces(() => clock.reset(), options.inputCapacity)
+    const { session, frames } = yield* Effect.gen(function*() {
+      // Session.open resolves a tree or leaf at runtime. Both publish a frame with a state.
+      const session = yield* Session.open(screen.logic as unknown as Scene.Scene<Scene.Spec>, props as never, options)
+      const frames = yield* connect(screen, session as unknown as Presentation.Live<L>, target, registry, "drive")
+      return { session, frames }
+    }).pipe(Scope.provide(lifetime), Effect.onError(cause => Scope.close(lifetime, Exit.failCause(cause))))
+    const { step, ...handle } = session
+    const tick = Effect.gen(function*() {
+      const input = yield* registry.sample(frames, Scene.isTree(screen.logic))
+      const result = yield* step(input as never)
+      frames.publish(result.state)
+    })
+    const running = yield* drive(win, target.ownerDocument, lifetime,
+      { ...handle, awaitExit: Effect.raceFirst(session.awaitExit, registry.failure) },
+      clock, tick, registry.suspend, registry.primary,
+      (timing, time, preview) => registry.draw(frames, timing, time, preview))
+    return { ...handle, ...running }
+  })
+}
+
+/** Attach to a caller-owned clock. Observe committed frames and forward discrete commands. */
 export function attach<L extends Scene.Any, R>(
   screen: Browser.Screen<L, R>, session: Presentation.Live<NoInfer<L>>, target: Element
 ) {
-  return Presentation.attach(screen.logic, session, (props, onEmit) =>
-    HtmlHost.mountEffect(screen.component, props, target, { onEmit, head: false }))
+  return Effect.gen(function*() {
+    const win = target.ownerDocument.defaultView
+    if (!win) return yield* Effect.fail(new CanvasUnavailable())
+    const registry = surfaces(() => {})
+    const frames = yield* connect(screen, session, target, registry, "observe")
+    const next = animationFrame(win)
+    const repaint = Effect.gen(function*() {
+      const time = yield* next
+      if (target.ownerDocument.hidden) return
+      yield* registry.sample(frames, Scene.isTree(screen.logic))
+      registry.draw(frames, { alpha: 1, steps: 0, dropped: 0, backlog: 0 }, time)
+    })
+    const fiber = yield* Effect.forkScoped(Effect.raceFirst(Effect.forever(repaint), registry.failure))
+    return { awaitExit: Fiber.join(fiber) }
+  })
 }
 
 /**
@@ -206,9 +198,9 @@ export function attach<L extends Scene.Any, R>(
  * @since 1.0.0-alpha.0
  */
 export function run<L extends Scene.Any, R>(
-  screen: Browser.Screen<L, R>, props: Scene.Props<NoInfer<L>["spec"]>, target: Element
-): Effect.Effect<void, Session.Closed | Simulation.TickFailed | Scene.EntryError<L>,
-  Presentation.Services<L> | Exclude<R, Scope.Scope | Html.Host | Presentation.Frames>>
+  screen: Browser.Screen<L, R>, props: Scene.Props<NoInfer<L>["spec"]>, target: Element, options?: Options
+): Effect.Effect<void, WebError | CanvasUnavailable | Scene.EntryError<L>,
+  Presentation.Services<L> | WebServices<R>>
 export function run<D extends Scene.Spec, E, R, H, N, F, S extends Scene.Any = never, I extends S = never, P = never>(
   screen: Surface<D, S, I, E, R, P, H, N, F>, props: Initial<D, S, I>, canvas: HTMLCanvasElement, options?: Options
 ): Effect.Effect<void, CanvasUnavailable | RuntimeError | P | E | F, R>
@@ -216,7 +208,9 @@ export function run<D extends Scene.Spec, E, R, H, N, F, S extends Scene.Any, I 
   screen: Surface<D, S, I, E, R, P, H, N, F> | Browser.Screen<Scene.Any, R>,
   props: Initial<D, S, I>, target: Element, options?: Options
 ): unknown {
-  if ("logic" in screen) return Presentation.run(screen.logic, props as never, live => attach(screen, live, target))
+  if ("logic" in screen) return Effect.scoped(Effect.flatMap(
+    startWeb(screen, props as never, target, options ?? {}), handle => handle.awaitExit
+  ))
   const canvas = target as HTMLCanvasElement
   return Effect.scoped(Effect.flatMap(mountEffect(screen, props, canvas, options), handle => handle.awaitExit))
 }
