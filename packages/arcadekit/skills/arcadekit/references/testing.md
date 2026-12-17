@@ -124,7 +124,7 @@ it("holding right steers continuously and tapping Space sends one request", () =
 | Policies and services | Open the actual game inside an Effect scope with test services. Send, step and check the receipt. Wait for the service's own acknowledgement before asserting the side effect. A pure scene story never starts policies. |
 | Browser | Focus the canvas, hold and release a control, try a fast tap, blur while moving, resize, win or lose and restart. Unmount, remount and check one press causes one action. |
 | Cleanup | Use `Leaks.check` from `arcadekit/testing` with explicit resource trackers or counters. Check them after finalizers finish, including interrupted loads. |
-| Multiplayer | Use `TestNetwork.pair` for delayed, duplicated or lost packets. Advance its clock independently of the simulation. Compare confirmed states after corrections. |
+| Multiplayer | Use `TestNetwork.pair` for delayed, duplicated or lost packets and `link.shape` to change them mid-test. Advance its clock independently of the simulation. Compare confirmed states after corrections and check that each command ticket settles once. |
 
 For local diagnosis, mount `Inspector` from `arcadekit/inspector` on a scoped handle to pause and inspect a tick. Use `Profiler` to distinguish simulation cost from display cost. Keep diagnostic mounts in development builds.
 

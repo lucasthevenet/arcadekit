@@ -26,7 +26,7 @@ For more specific requirements, see the following references.
 
 - [Worlds and physics](./references/worlds.md) covers entities, systems, maps, pathfinding, collisions and Rapier.
 - [Saves and replay](./references/persistence.md) covers checkpoints, profile migrations, recording, verification and durable results.
-- [Multiplayer](./references/multiplayer.md) covers local seats, prediction, rollback, dedicated servers and per-player views.
+- [Multiplayer](./references/multiplayer.md) covers local seats, prediction, rollback, command tickets, server and client hosts, and per-player views.
 
 ## Choose a building block
 

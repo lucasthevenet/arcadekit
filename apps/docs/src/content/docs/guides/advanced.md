@@ -75,6 +75,26 @@ Both endpoints implement `Transport.Connection`. `advance(n)` advances only the 
 
 The default link is immediate, reliable and ordered. Enable faults to test protocols that handle them. `link.partition(true)` discards packets in transit and new traffic until `link.partition(false)`. Already delivered packets remain readable. Inspect `link.upstream` and `link.downstream` for delivery, loss and queue counts. [Network tests](../../../../../../test/test-network.test.ts) exercise an authority and replica through a scoped link and a 600-tick run with faults.
 
+Call `link.shape(settings)` to change the faults partway through a test. It takes the fault settings, `upstream` and `downstream` that `pair` takes, and applies them to new traffic in both directions. Settings that you omit return to their defaults. Packets already in flight keep their delivery tick. Invalid settings throw a `RangeError` before either direction changes.
+
+```ts
+import { Effect } from "effect"
+import { TestNetwork } from "arcadekit/testing"
+
+const arrivals = await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+  const link = yield* TestNetwork.pair({ latency: 2 })
+  yield* link.client.send("before")
+  link.shape({ latency: 6 })
+  yield* link.client.send("after")
+  link.advance(2)
+  const early = yield* link.server.drain // ["before"]
+  link.advance(4)
+  return [early, yield* link.server.drain] // [["before"], ["after"]]
+})))
+```
+
+The [client host tests](../../../../../../test/client-host.test.ts) raise the latency in the middle of a match and check that the prediction lead follows it up and back down.
+
 ## Check resource lifetimes
 
 `Leaks.check` opens a child scope and checks resources **after** finalizers finish, including on failure or interruption. It preserves the original failure alongside any `ResourceLeak`. Pass named Effect counters to check for growth relative to a baseline outside the child scope.

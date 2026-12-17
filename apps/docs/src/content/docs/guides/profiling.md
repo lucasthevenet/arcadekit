@@ -54,13 +54,12 @@ Simulation time sums synchronous scene steps. A tick excludes asynchronous polic
 
 ## Measure a transport
 
-`ServerHost` counts traffic automatically. On a client, wrap the `Transport.Connection` that the game actually uses. A meter can aggregate several connections.
+`ServerHost` counts traffic automatically. On a client, wrap the `Transport.Connection` that the game actually uses before you pass it to `ClientHost`. A meter can aggregate several connections.
 
 ```ts
 const traffic = Profiler.traffic()
-const link = traffic.wrap(connection)
+const client = yield* ClientHost.start(Race, "coral", traffic.wrap(connection))
 const profiler = yield* Profiler.attach(client, { network: traffic.read })
-yield* link.send(packet)
 const counters = (yield* profiler.snapshot).network
 ```
 
