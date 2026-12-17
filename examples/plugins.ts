@@ -29,6 +29,6 @@ export const Kite = Plugin.define({
 export function festival(strength: number) {
   const plan = Plugin.assemble([Kite, breeze(strength)], { require: ["replay"] })
   const scene = Scene.define({ name: "Festival", clock: Tick.fixed(60), model: Schema.Struct({}), world: plan.world })
-    .make({ init: () => ({}) })
+    .logic({ init: () => ({}) })
   return { plan, scene }
 }

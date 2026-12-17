@@ -14,7 +14,7 @@ const zero = { gravity: { x: 0, y: 0 } }
 const plain = { clock: Tick.fixed(60), name: "Physics", model: Schema.Struct({}) }
 
 function arena(physics: Physics2D.Integration, ...bodies: ReturnType<typeof Body.at>[]) {
-  return Scene.define({ ...plain, world: World.define(physics) }).make({
+  return Scene.define({ ...plain, world: World.define(physics) }).logic({
     init({ world }) {
       for (const b of bodies) world.spawn(Body.prefab, b)
       return {}
@@ -70,7 +70,7 @@ it.effect("a sensor admits the ball, a solid stops it and mid-contact restore pr
 it.effect("a sleeping Rapier world resumes mid-contact on a new engine with the same future solver bytes", () => Effect.gen(function*() {
   const play = (saved?: string) => Effect.scoped(Effect.gen(function*() {
     const { scene } = yield* landing
-    const game = Scene.define({ name: "Drop" }).make({
+    const game = Scene.define({ name: "Drop" }).logic({
       initial: Scene.child(scene, { props: {} }), children: [Pause]
     })
     const match = saved ? yield* Session.restore(game, saved) : yield* Session.open(game, {})
@@ -173,7 +173,7 @@ it.effect("direct component writes reach the solver, impulses last one tick and 
       for (const c of resources.physics.contacts) seen.push(c.phase)
     })
     const world = World.define({ ...physics, systems: [sense, ...physics.systems, move] })
-    const scene = Scene.define({ ...plain, world }).make({
+    const scene = Scene.define({ ...plain, world }).logic({
       init({ world }) {
         const box = Body.dynamic({ shape: Shape.box(1, 1), lockRotation: true })
         world.spawn(Body.prefab, Body.at(box, { x: 0, y: 0 }))
@@ -201,7 +201,7 @@ it.effect("despawn, slot reuse and shape changes retire contacts without transfe
     const unit = Body.dynamic({ shape: Shape.circle(0.2) })
     const at = { x: 0, y: 0 }
     const world = World.define(physics)
-    const scene = Scene.define({ ...plain, world }).make({
+    const scene = Scene.define({ ...plain, world }).logic({
       init({ world }) {
         world.spawn(Body.prefab, Body.at(sensor, at))
         world.spawn(Body.prefab, Body.at(unit, at))
@@ -244,7 +244,7 @@ it.effect("a failed solver input or later system cannot advance the last publish
       if (input.fail) throw new Error("After physics")
     })
     const world = World.define({ ...physics, systems: [edit, ...physics.systems, fail] })
-    const scene = Scene.define({ ...plain, world, input }).make({
+    const scene = Scene.define({ ...plain, world, input }).logic({
       init({ world }) {
         world.spawn(Body.prefab, Body.at(Body.dynamic({ shape: Shape.circle(1) }), { x: 0, y: 0, vx: 3 }))
         world.spawn(Body.prefab, Body.at(Body.fixed({ shape: Shape.circle(1) }), { x: 10, y: 0 }))

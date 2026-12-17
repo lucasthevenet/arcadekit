@@ -20,7 +20,7 @@ export const Court = Scene.define({
   input: {
     coral: Input.axis(), blue: Input.axis(), left: Input.button(), right: Input.button()
   }
-}).make({
+}).logic({
   init: () => ({
     coral: fresh(), blue: fresh(), playing: false, serveAt: 0, x: 400, y: 200, dx: 0, dy: 0, rally: 0
   }),

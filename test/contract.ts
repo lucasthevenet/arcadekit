@@ -52,7 +52,7 @@ step.evolve({ fuel: 88 })
 step.emit(new Boost())
 
 const empty = Scene.define({ name: "Empty", clock: Tick.fixed(60), model: Schema.Struct({}) })
-empty.make({ init: () => ({}), step: () => ({}) })
+empty.logic({ init: () => ({}), step: () => ({}) })
 // @ts-expect-error even an empty model must reject promises
 empty.make({ init: () => ({}), step: async () => ({}) })
 // @ts-expect-error even an empty model must reject effects
@@ -65,7 +65,7 @@ Policy.on(Race, Changed)
 const counter = Scene.define({
   name: "Counter", model: Schema.Struct({ value: Schema.Int }),
   actions: [Change, Boost], clock: Tick.fixed(30)
-}).make({
+}).logic({
   init: () => ({ value: 0 }),
   update: {
     Change: ($, { value }) => $.set({ value }).emit(new Changed({ value })),
@@ -103,7 +103,7 @@ export const missingUpdate: Program["update"] = {}
 // @ts-expect-error update cannot suspend
 export const asyncUpdate: Program["update"]["Boost"] = async $ => $.model
 // @ts-expect-error models require an initializer
-counter.spec.model && Scene.define({ name: "Missing", model: Schema.Int }).make({})
+counter.spec.model && Scene.define({ name: "Missing", model: Schema.Int }).logic({})
 
 declare const surface: HTMLCanvasElement
 const rally = Session.open(Rally, {})

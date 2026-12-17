@@ -47,7 +47,7 @@ export const pegDrop = Effect.gen(function*() {
   return Scene.define({
     name: "PegDrop", clock: Tick.fixed(60), world, actions: [Drop], events: [Scored],
     model: Schema.Struct({ score: Schema.Int, landed: Schema.Int })
-  }).make({
+  }).logic({
     init({ world }) {
       for (const x of [0, 11.2]) world.spawn(Body.prefab, Body.at(wall, { x, y: 4 }))
       for (const point of pegs) world.spawn(Body.prefab, Body.at(peg, point))

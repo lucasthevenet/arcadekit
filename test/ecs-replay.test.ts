@@ -18,7 +18,7 @@ const Scatter = System.define("Scatter", {
 })
 const world = World.define({ components: [Point, Score], resources: [Rounds], systems: [Scatter] })
 const blank = { name: "Scouts", clock: Tick.fixed(60), model: Schema.Struct({}) }
-const scouts = Scene.define({ ...blank, world }).make({
+const scouts = Scene.define({ ...blank, world }).logic({
   init({ world }) {
     for (let i = 0; i < 5; i++) world.spawn(Scout, { point: { x: i, y: i }, score: i + 2 })
     return {}
@@ -76,9 +76,9 @@ test("restore rejects malformed rows, slot references, unknown keys and incompat
   }
   const changed = Scene.define({ ...blank, world: World.define({
     version: 2, components: [Point, Score], resources: [Rounds], systems: [Scatter]
-  }) }).make({ init: () => ({}) })
+  }) }).logic({ init: () => ({}) })
   assert.ok(Effect.runSync(Effect.flip(changed.restore(save))) instanceof Scene.InvalidCheckpoint)
-  const plain = Scene.define(blank).make({ init: () => ({}) })
+  const plain = Scene.define(blank).logic({ init: () => ({}) })
   assert.ok(Effect.runSync(Effect.flip(plain.restore(save))) instanceof Scene.InvalidCheckpoint)
   assert.ok(Effect.runSync(Effect.flip(scouts.restore(plain.checkpoint(plain.initial({}))))) instanceof Scene.InvalidCheckpoint)
 })

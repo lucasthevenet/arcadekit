@@ -12,7 +12,7 @@ export const Course = Scene.define({
   name: "WindwardCup", clock: Tick.fixed(30),
   model: Schema.Struct({ red: boat, blue: boat, winner: Schema.Literals(["", "red", "blue", "tie"]) }),
   input: { red: Input.button(), blue: Input.button() }
-}).make({
+}).logic({
   init: () => ({ red: fresh(), blue: fresh(), winner: "" as const }),
   step({ model, input, tick }) {
     if (model.winner || tick < countdown) return model

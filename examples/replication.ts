@@ -43,7 +43,7 @@ export const Reef = Scene.define({
   input: {
     ax: axis(), ay: axis(), pointA: button(), bx: axis(), by: axis(), pointB: button()
   }
-}).make({
+}).logic({
   init($) {
     const offset = () => Math.floor($.random() * 17) - 8
     return {

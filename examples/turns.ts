@@ -53,7 +53,7 @@ function apply(m: Model, choice: Choice, result: Result.Result.Success<ReturnTyp
   return { ...m, turns: Result.getOrThrow(Draft.submit(ordered, choice)).state, picks, scores, left }
 }
 
-export const Orchard = Scene.define({ name: "OrchardDraft", clock: Tick.fixed(1), model, actions: [Choose] }).make({
+export const Orchard = Scene.define({ name: "OrchardDraft", clock: Tick.fixed(1), model, actions: [Choose] }).logic({
   init: start,
   update: {
     Choose($, { choice }) {

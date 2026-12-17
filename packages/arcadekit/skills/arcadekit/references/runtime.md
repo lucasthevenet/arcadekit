@@ -74,7 +74,7 @@ const run = (props: Scene.Props<typeof Run.spec>) => Scene.child(Run, {
 })
 export const Root = Scene.define({
   name: "BeaconRun", actions: [Depart, PauseRun, Resume, Home]
-}).make({
+}).logic({
   initial: harbor, children: [Run, Pause, Results], restoreChild: { Run: run },
   update: {
     Depart: ($, { course }) => $.run(Scene.replace(run({ course }))),

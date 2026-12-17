@@ -30,7 +30,7 @@ const race = (playlist: Playlist) => Scene.child(Arena, {
   onExit: () => Scene.replace(practice)
 })
 
-const Rally = Scene.define({ name: "Rally", actions: [Play, CancelSearch, Leave] }).make({
+const Rally = Scene.define({ name: "Rally", actions: [Play, CancelSearch, Leave] }).logic({
   initial: practice,
   restoreChild: { Slipstream: ({ map }: Scene.Props<typeof Arena.spec>) =>
     map === "training" ? practice : race("race") },

@@ -44,7 +44,7 @@ const Course = World.define({
 
 const Demo = Scene.define({
   name: "Demo", clock: Tick.fixed(60), world: Course, model: Schema.Struct({})
-}).make({
+}).logic({
   init({ world }) {
     world.spawn(Courier, {
       position: { x: 32, y: 18 }, velocity: { x: 1, y: 0 }

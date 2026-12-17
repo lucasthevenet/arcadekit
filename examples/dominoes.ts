@@ -51,7 +51,7 @@ export const dominoes = Effect.gen(function*() {
   const scene = Scene.define({
     name: "DominoRun", clock: Tick.fixed(60), world, actions: [Push, Restart],
     model: Schema.Struct({ running: Schema.Boolean, elapsed: Schema.Int, fallen: Schema.Int, impacts: Schema.Int })
-  }).make({
+  }).logic({
     init({ world }) {
       world.spawn(Body.prefab, Body.at(floor, Vec3.make(0, -board.y / 2, 0)))
       start.forEach((pose, index) => {

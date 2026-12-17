@@ -27,7 +27,7 @@ const run = Effect.scoped(Effect.gen(function*() {
   const scene = Scene.define({
     name: "Drop", clock: Tick.fixed(60), world: World.define(physics),
     model: Schema.Struct({})
-  }).make({
+  }).logic({
     init({ world }) {
       const floor = Body.fixed({ shape: Shape.box(12, 0.5) })
       const ball = Body.dynamic({ shape: Shape.circle(0.25), ccd: true })

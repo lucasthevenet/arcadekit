@@ -38,7 +38,7 @@ export const Survey = Scene.define({
     ...config, elapsed: Schema.Int, cursor: Vec2.schema, hits: Schema.Array(Schema.Int),
     closest: Schema.Int, distance: Schema.Finite
   })
-}).make({
+}).logic({
   init({ world }) {
     for (const [x, y, radius] of systems) {
       const center = world.spawn(Center, { local: local({ x, y }) })

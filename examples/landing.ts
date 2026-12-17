@@ -14,7 +14,7 @@ export const landing = Effect.gen(function*() {
     name: "Landing", clock: Tick.fixed(60), world: World.define(physics),
     model: Schema.Struct({ crossed: Schema.Boolean, landed: Schema.Boolean }),
     events: [Physics2D.Contact]
-  }).make({
+  }).logic({
     init({ world }) {
       world.spawn(Body.prefab, Body.at(floor, { x: 0, y: -0.25 }))
       world.spawn(Body.prefab, Body.at(gate, { x: 0, y: 2.5 }))

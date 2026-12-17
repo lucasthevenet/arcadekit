@@ -61,7 +61,7 @@ it.effect("push keeps the original instance, freezes gameplay and pop restores i
     assert.equal(active.state.model.distance, 14)
   }), 3000)
 
-const Layers = Simulation.fromScene(Scene.define({ name: "Layers" }).make({
+const Layers = Simulation.fromScene(Scene.define({ name: "Layers" }).logic({
   initial: Scene.child(Lobby, { props: {} }), children: [Rink, Pause, Race]
 }))
 
@@ -113,10 +113,10 @@ it.effect("match-owned policies continue after their source has exited", () =>
 it.effect("a failure in one sibling commits no tickets, events or policies from another", () =>
   Effect.gen(function*() {
     const broken = Scene.define({ name: "Broken", clock: Tick.fixed(60), model: Schema.Struct({}) })
-      .make({ init: () => ({}), step: () => { throw new Error("broken") } })
+      .logic({ init: () => ({}), step: () => { throw new Error("broken") } })
     let published = false
     const policy = Policy.on(Requests, RunRequested).make(() => Effect.sync(() => { published = true }))
-    const game = Simulation.fromScene(Scene.define({ name: "Atomic" }).make({
+    const game = Simulation.fromScene(Scene.define({ name: "Atomic" }).logic({
       initial: Scene.child(Requests, { props: {} }), children: [broken]
     })).pipe(Simulation.withPolicy(policy))
     const match = yield* Session.open(game, {})
@@ -136,7 +136,7 @@ it.effect("a failure in one sibling commits no tickets, events or policies from 
   }), 3000)
 
 it("invalid topology and duplicate names fail early", () => {
-  assert.throws(() => Simulation.fromScene(Scene.define({ name: "Lobby" }).make({ initial: Scene.child(Lobby, { props: {} }) })), /Duplicate scene/)
-  const slow = Scene.define({ name: "Slow", model: Schema.Struct({}), clock: Tick.fixed(30) }).make({ init: () => ({}) })
-  assert.throws(() => Simulation.fromScene(Scene.define({ name: "a" }).make({ initial: Scene.child(Lobby, { props: {} }), children: [slow] })), /tick rate/)
+  assert.throws(() => Simulation.fromScene(Scene.define({ name: "Lobby" }).logic({ initial: Scene.child(Lobby, { props: {} }) })), /Duplicate scene/)
+  const slow = Scene.define({ name: "Slow", model: Schema.Struct({}), clock: Tick.fixed(30) }).logic({ init: () => ({}) })
+  assert.throws(() => Simulation.fromScene(Scene.define({ name: "a" }).logic({ initial: Scene.child(Lobby, { props: {} }), children: [slow] })), /tick rate/)
 })

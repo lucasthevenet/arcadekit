@@ -6,7 +6,7 @@ import { Visibility } from "arcadekit/quality"
 
 export const Survey = Scene.define({
   name: "StarCensus", clock: Tick.fixed(30), model: Schema.Struct({ phase: Schema.Finite })
-}).make({
+}).logic({
   init: () => ({ phase: 0 }),
   step: $ => $.evolve({ phase: p => p + $.dt })
 })

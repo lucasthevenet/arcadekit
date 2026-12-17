@@ -18,7 +18,7 @@ export const rounds = 12
 export const cells = 12
 export const Starfall = Scene.define({
   name: "Starfall", clock: Tick.fixed(30), model, actions: [Rise, Dawn, Catch, Paint]
-}).make({
+}).logic({
   init($) {
     $.every("stars", period, new Rise())
     $.after("dawn", period * rounds, new Dawn())

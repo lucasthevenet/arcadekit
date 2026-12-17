@@ -6,7 +6,7 @@ class Drew extends Event.make("Drew", { stream: Schema.String }) {}
 class Draw extends Action.make("Draw", { input: { stream: Schema.String }, events: [Drew] }) {}
 const scene = Scene.define({
   name: "Timers", clock: Tick.fixed(60), model: Schema.Finite, actions: [Draw]
-}).make({
+}).logic({
   init($) {
     for (let i = 0; i < 512; i++) $.every(String(i), 12 + i % 60, new Draw({ stream: String(i % 16) }))
     return 0

@@ -49,7 +49,7 @@ const initial = () => depart(chart, destination, 2, false)
 
 export const Harbor = Scene.define({
   name: "HarborPilot", clock: Tick.fixed(60), model, actions: [Edit, Toggle, Reset, Budget]
-}).make({
+}).logic({
   init: initial,
   update: {
     Edit($, { x, y, tool }) {

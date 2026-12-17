@@ -7,12 +7,12 @@ export class PauseRun extends Action.make("PauseRun") {}
 export class Continue extends Action.make("Continue") {}
 export class ReturnHome extends Action.make("ReturnHome") {}
 
-export const Lobby = Scene.define({ name: "Lobby" }).make({})
-export const Pause = Scene.define({ name: "Pause" }).make({})
+export const Lobby = Scene.define({ name: "Lobby" }).logic({})
+export const Pause = Scene.define({ name: "Pause" }).logic({})
 export const Results = Scene.define({
   name: "Results",
   props: Schema.Struct({ runId: Schema.String, ticks: Schema.Int })
-}).make({})
+}).logic({})
 
 const lobby = Scene.child(Lobby, { props: {} })
 const run = ({ runId }: Scene.Props<typeof Race.spec>) => Scene.child(Race, {
@@ -24,7 +24,7 @@ const run = ({ runId }: Scene.Props<typeof Race.spec>) => Scene.child(Race, {
 
 export const WindRelay = Scene.define({
   name: "WindRelay", actions: [Start, PauseRun, Continue, ReturnHome]
-}).make({
+}).logic({
   initial: lobby,
   children: [Race, Pause, Results],
   restoreChild: { Race: run },

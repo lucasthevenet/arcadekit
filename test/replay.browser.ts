@@ -8,7 +8,7 @@ import { Pause } from "../examples/relay.ts"
 import { Screen } from "../examples/rink.ts"
 
 export const drop = Effect.map(landing, ({ scene }) =>
-  Simulation.fromScene(Scene.define({ name: "Fall" }).make({
+  Simulation.fromScene(Scene.define({ name: "Fall" }).logic({
     initial: Scene.child(scene, { props: {} }), children: [Pause]
   })))
 

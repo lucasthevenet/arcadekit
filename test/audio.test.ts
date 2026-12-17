@@ -141,7 +141,7 @@ it.live("a confirmed cue is delivered once per fact even for reused event object
   const bell = new Bell()
   const Round = Scene.define({
     name: "Round", clock: Tick.fixed(60), model: Schema.Struct({}), events: [Bell]
-  }).make({
+  }).logic({
     init: () => ({}),
     step: $ => $.emit(bell, bell)
   })

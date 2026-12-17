@@ -8,12 +8,12 @@ import { landing, settings } from "./landing.ts"
 
 const Result = Scene.define({
   name: "Result", clock: Tick.fixed(60), props: Schema.Struct({ ticks: Schema.Int }), model: Schema.Struct({})
-}).make({ init: () => ({}) })
+}).logic({ init: () => ({}) })
 const visible = Query.make({ read: { pose: Body.Pose, body: Body.Config } })
 
 export const drop = Effect.gen(function*() {
   const { scene } = yield* landing
-  return Simulation.fromScene(Scene.define({ name: "Drop" }).make({
+  return Simulation.fromScene(Scene.define({ name: "Drop" }).logic({
     initial: Scene.child(scene, {
       props: {},
       onEmit: {

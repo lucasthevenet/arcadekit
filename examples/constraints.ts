@@ -29,7 +29,7 @@ export const bellWalk = Effect.gen(function*() {
   const world = World.define({ ...physics, systems: [walk, ...physics.systems] })
   return Scene.define({
     name: "BellWalk", world, input, clock: Tick.fixed(60), model: Schema.Int, events: [Physics2D.Contact]
-  }).make({
+  }).logic({
     init({ world }) {
       for (const [from, to, top] of platforms) {
         const block = Body.fixed({ shape: Shape.box(to - from, 1), groups: Groups.make(1) })

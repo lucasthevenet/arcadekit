@@ -33,7 +33,7 @@ const RaceDef = Scene.define({
   events: [Finished]
 })
 
-export const Race = RaceDef.make({
+export const Race = RaceDef.logic({
   init: () => ({
     distance: 0, charges: 2, readyAt: 0, finished: false
   }),

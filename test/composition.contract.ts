@@ -90,7 +90,7 @@ Effect.map(mounted, handle => handle.step())
 // @ts-expect-error restoring on a canvas still gives the host exclusive control over ticks
 Effect.map(resumed, handle => handle.step())
 
-const rinkGame = Simulation.fromScene(Scene.define({ name: "Rinks" }).make({
+const rinkGame = Simulation.fromScene(Scene.define({ name: "Rinks" }).logic({
   initial: Scene.child(Rink, { props: {} }), children: [Race]
 }))
 const rink = Session.open(rinkGame, {})

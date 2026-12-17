@@ -155,7 +155,7 @@ it.effect("bad props, an unknown destination, duplicate instances and an invalid
       assert.equal((yield* match.step()).state.current.id, 2)
       assert.ok((yield* Effect.flip(ticket.awaitCommitted)) instanceof Session.TransitionFailed)
     }
-    const dynamic = Scene.define({ name: "Dynamic", actions: [Start] }).make({
+    const dynamic = Scene.define({ name: "Dynamic", actions: [Start] }).logic({
       initial: Scene.child(Lobby, { props: {} }),
       update: { Start: $ => $.run(Scene.replace(Race, { runId: "unknown" })) }
     })

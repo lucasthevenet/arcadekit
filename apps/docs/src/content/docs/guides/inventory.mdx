@@ -32,7 +32,7 @@ class Craft extends Action.make("Craft", {
 
 const Workshop = Scene.define({
   name: "Workshop", clock: Tick.fixed(30), model: Pack.schema, actions: [Craft]
-}).make({
+}).logic({
   init: () => Pack.initial({ Clay: 4, Mold: 1 }),
   update: {
     Craft: ($, { recipe, batches }) =>

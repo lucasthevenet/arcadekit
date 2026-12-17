@@ -10,7 +10,7 @@ class Add extends Action.player("Add", { input: { n: Schema.Int }, events: [Adde
 
 const Counter = Scene.define({
   name: "Counter", model: Schema.Struct({ n: Schema.Int }), clock: Tick.fixed(10), actions: [Clear, Add]
-}).make({
+}).logic({
   init: () => ({ n: 0 }),
   update: {
     Clear: $ => $.set({ n: 0 }),
@@ -43,7 +43,7 @@ it("applies each accepted plan once and rolls back the rejected handler's schedu
 })
 
 it("keeps destructured update methods bound to their own result", () => {
-  const scene = Scene.define({ name: "Branches", model: Schema.Int, actions: [Add] }).make({
+  const scene = Scene.define({ name: "Branches", model: Schema.Int, actions: [Add] }).logic({
     init: () => 0,
     update: {
       Add: ({ set }, { n }) => {
@@ -59,13 +59,13 @@ it("keeps destructured update methods bound to their own result", () => {
 })
 
 it("allows a stateless scene with no identity handlers", () => {
-  const Empty = Scene.define({ name: "Empty" }).make({})
+  const Empty = Scene.define({ name: "Empty" }).logic({})
   assert.deepEqual(Empty.step(Empty.initial({})).state.model, {})
 })
 
 it("checks update output at the JavaScript boundary", () => {
   for (const handler of [() => Effect.void, () => Promise.resolve(2), ($: Scene.Update<typeof Counter.spec, typeof Add>) => $.emit(new Added({ n: 2 }))]) {
-    const scene = Scene.define({ name: "Invalid", actions: [Clear] }).make({ update: { Clear: handler as never } })
+    const scene = Scene.define({ name: "Invalid", actions: [Clear] }).logic({ update: { Clear: handler as never } })
     assert.throws(() => scene.step(scene.initial({}), { actions: [new Clear()] }), /synchronous|Undeclared/)
   }
 })

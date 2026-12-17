@@ -11,7 +11,7 @@ export const Pong = Scene.define({
     x: Schema.Finite, y: Schema.Finite, dx: Schema.Finite, dy: Schema.Finite,
     left: Schema.Finite, right: Schema.Finite, direction: Schema.Int, you: Schema.Int, cpu: Schema.Int
   })
-}).make({
+}).logic({
   init: () => ({ ...serve, left: 180, right: 180, direction: 1, you: 0, cpu: 0 }),
   update: { Turn: $ => $.evolve({ direction: direction => -direction }) },
   step: $ => {

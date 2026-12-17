@@ -26,7 +26,7 @@ const run = Effect.gen(function*() {
   const scene = Scene.define({
     name: "Tumble", clock: Tick.fixed(60), world: World.define(physics),
     model: Schema.Struct({})
-  }).make({
+  }).logic({
     init({ world }) {
       const floor = Body.fixed({ shape: Shape.box(10, 0.5, 10) })
       const crate = Body.dynamic({ shape: Shape.box(1, 1, 1), friction: 0.7, ccd: true })

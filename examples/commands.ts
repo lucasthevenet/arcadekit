@@ -33,7 +33,7 @@ export const Radio = Scene.define({
     route: Schema.Literals(routes), weather: Schema.String, listening: Schema.Boolean, pulse: Schema.Int
   }),
   actions: [Tune, Listen, Report, Pulse]
-}).make({
+}).logic({
   init: () => ({ route: "Ridge" as const, weather: "", listening: true, pulse: 0 }),
   update: {
     Tune: ($, { route }) => $.evolve({ route, weather: "Tuning…" }).run(

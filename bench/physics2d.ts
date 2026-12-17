@@ -24,7 +24,7 @@ export const benchmark = Effect.scoped(Effect.gen(function*() {
   const world = World.define({ ...physics, systems: [push, ...physics.systems] })
   const scene = Scene.define({
     name: "Stack", clock: Tick.fixed(60), model: Schema.Struct({}), world
-  }).make({
+  }).logic({
     init({ world }) {
       const floor = Body.fixed({ shape: Shape.box(200, 1) })
       const ball = Body.dynamic({ shape: Shape.circle(0.4), restitution: 0.15, canSleep: false })

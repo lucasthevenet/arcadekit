@@ -71,7 +71,7 @@ function normalize<D extends Scene.Spec, E, R>(source: Direct<D> | Simulation<D,
  *
  * const Counter = Scene.define({
  *   name: "Counter", clock: Tick.fixed(60), model: Schema.Int
- * }).make({ init: () => 0, step: $ => $.set($.model + 1) })
+ * }).logic({ init: () => 0, step: $ => $.set($.model + 1) })
  *
  * export const first = Effect.scoped(Effect.gen(function*() {
  *   const session = yield* Session.open(Counter, {})

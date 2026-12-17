@@ -19,7 +19,7 @@ const Rink = Scene.define({
   clock: Tick.fixed(60),
   input: { steer: Input.axis() },
   model: Schema.Struct({ x: Schema.Finite })
-}).make({
+}).logic({
   init: () => ({ x: 160 }),
   step: $ => $.evolve({
     x: x => Math.max(8, Math.min(312, x + $.input.steer * 120 * $.dt))

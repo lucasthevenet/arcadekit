@@ -81,7 +81,7 @@ const initial = (): Model => ({
 
 export const Meadow = Scene.define({
   name: "PollenPatrol", clock, model, actions: [Select, Weather, Pause, Advance, Reset]
-}).make({
+}).logic({
   init: initial,
   update: {
     Weather($) {
