@@ -133,11 +133,13 @@
     "test:soak": "pnpm run build:physics && vitest run --project validation --mode soak test/production.validation.mjs"
   },
   "devDependencies": {
+    "@arcadekit/native": "workspace:*",
     "@arcadekit/pixi": "workspace:*",
     "@arcadekit/rapier": "workspace:*",
     "@arcadekit/three": "workspace:*",
     "@arcadekit/vgpu": "workspace:*",
     "@changesets/cli": "3.2.0",
+    "@effect/ui-native": "4.2.1",
     "@effect/vitest": "4.2.1",
     "@types/node": "^24.19.5",
     "@types/three": "0.187.0",

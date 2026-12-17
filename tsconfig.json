@@ -17,6 +17,7 @@
   "files": [],
   "references": [
     { "path": "packages/arcadekit" },
+    { "path": "packages/native" },
     { "path": "packages/pixi" },
     { "path": "packages/rapier" },
     { "path": "packages/three" },

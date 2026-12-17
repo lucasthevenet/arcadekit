@@ -9,3 +9,10 @@ allowBuilds:
   workerd: true
   '@vgpu/adapter-node': false
   webgpu: false
+
+# Workspace tests provide a Fabric UIManager double. Device apps install React Native.
+packageExtensions:
+  '@effect/ui-native@4.2.1':
+    peerDependenciesMeta:
+      react-native:
+        optional: true

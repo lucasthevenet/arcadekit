@@ -4,10 +4,15 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+packageExtensionsChecksum: sha256-aIX2mOedRpy7Y360sN0NbyngU+JxaIpU6nC+ju07W78=
+
 importers:
 
   .:
     devDependencies:
+      '@arcadekit/native':
+        specifier: workspace:*
+        version: link:packages/native
       '@arcadekit/pixi':
         specifier: workspace:*
         version: link:packages/pixi
@@ -23,6 +28,9 @@ importers:
       '@changesets/cli':
         specifier: 3.2.0
         version: 3.2.0
+      '@effect/ui-native':
+        specifier: 4.2.1
+        version: 4.2.1(effect@4.2.1)(vite@8.4.3(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1))
       '@effect/vitest':
         specifier: 4.2.1
         version: 4.2.1(effect@4.2.1)(vitest@5.1.2)
@@ -149,6 +157,18 @@ importers:
       '@fontsource/jersey-10':
         specifier: 5.3.1
         version: 5.3.1
+      effect:
+        specifier: 4.2.1
+        version: 4.2.1
+
+  packages/native:
+    devDependencies:
+      '@effect/ui-native':
+        specifier: 4.2.1
+        version: 4.2.1(effect@4.2.1)(vite@8.4.3(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1))
+      arcadekit:
+        specifier: workspace:*
+        version: link:../arcadekit
       effect:
         specifier: 4.2.1
         version: 4.2.1
@@ -767,6 +787,27 @@ packages:
     resolution: {integrity: sha512-zZY9r3Maefehz3ZmauZNrczJyXpHO+hp4/lqhKw5nvEZ3DG0aelVuoFV0vCUna2+DfeKCR1LUWKfbcYqYd3bnw==}
     peerDependencies:
       effect: ^4.2.1
+
+  '@effect/ui-native@4.2.1':
+    resolution: {integrity: sha512-OHSdYXEf2GU9WR8HJCCMU3twyC3GmD5eONSV/K62ik4GCfPKamoho0xheXtBMdpPKTvcf2RNDSLFAij9G9nwkw==}
+    peerDependencies:
+      effect: ^4.2.1
+      flow-remove-types: ^2.343.0
+      react-native: '>=0.83.0'
+      react-native-macos: '>=0.83.0'
+      sucrase: ^3.35.1
+      vite: ^8.0.0
+    peerDependenciesMeta:
+      flow-remove-types:
+        optional: true
+      react-native:
+        optional: true
+      react-native-macos:
+        optional: true
+      sucrase:
+        optional: true
+      vite:
+        optional: true
 
   '@effect/vitest@4.2.1':
     resolution: {integrity: sha512-7F/u/v1xbegPssiyTjGUzpFe2U0V/+jJ4I0KgPPjdc4HNHb35fDPJBWd57Ok8GdT2EDF9n8DIa6EHMcFCCFQfg==}
@@ -4202,6 +4243,12 @@ snapshots:
     dependencies:
       '@cloudflare/workers-types': 5.20261211.1
       effect: 4.2.1
+
+  '@effect/ui-native@4.2.1(effect@4.2.1)(vite@8.4.3(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1))':
+    dependencies:
+      effect: 4.2.1
+    optionalDependencies:
+      vite: 8.4.3(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1)
 
   '@effect/vitest@4.2.1(effect@4.2.1)(vitest@5.1.2)':
     dependencies:

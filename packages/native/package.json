@@ -1,0 +1,30 @@
+{
+  "name": "@arcadekit/native",
+  "version": "1.0.0-alpha.2",
+  "description": "Effect UI Native scene host for ArcadeKit",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/lucasthevenet/arcadekit.git",
+    "directory": "packages/native"
+  },
+  "publishConfig": { "access": "public" },
+  "sideEffects": false,
+  "files": ["dist"],
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" },
+    "./Native": { "types": "./dist/Native.d.ts", "import": "./dist/Native.js" }
+  },
+  "scripts": { "build": "tsc -b", "prepack": "pnpm run build" },
+  "peerDependencies": {
+    "@effect/ui-native": "^4.2.1",
+    "arcadekit": "1.0.0-alpha.2",
+    "effect": "^4.2.1"
+  },
+  "devDependencies": {
+    "@effect/ui-native": "4.2.1",
+    "arcadekit": "workspace:*",
+    "effect": "4.2.1"
+  }
+}
