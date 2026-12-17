@@ -17,7 +17,7 @@ import type { Bound } from "./definition.js"
 import { Conflict, Desync, Expired, InvalidPacket, NothingToConfirm, WindowExceeded } from "./errors.js"
 import { lead } from "./lead.js"
 import { timeline, type Prediction, type State, type Update } from "./timeline.js"
-import { checkMatch, protocol, same, sameCommand, type Authority, type Choice, type Command } from "./wire.js"
+import { checkMatch, protocol, same, sameCommand, type Authority, type Choice, type Command, type Queued } from "./wire.js"
 
 export { bind, define, type Bound, type Definition, type Rules, type Protocol } from "./definition.js"
 export { Conflict, Desync, Expired, InvalidPacket, NothingToConfirm, WindowExceeded } from "./errors.js"
@@ -214,14 +214,12 @@ export function host<D extends Scene.Spec, P extends string, L extends Input.Lay
         const floor = Math.max(confirmed + 1, barriers[seat]!)
         const stale = tick <= confirmed || tick <= barriers[seat]!
         const at = Math.max(tick, floor)
-        const fresh: Command<Player.Intent<D>>[] = []
+        const fresh: Queued<Player.Intent<D>>[] = []
         let cursor = accepted[seat]!
         for (const command of commands) {
           if (command.id <= cursor) continue
-          if (command.until !== undefined && at > command.until) {
-            // An overtaking retry cannot retire a still-deliverable id or any later one.
-            if (floor <= command.until) break
-          } else fresh.push(command)
+          // A retry's packet tick can overtake a deadline while a legal tick is still open.
+          if (command.until === undefined || floor <= command.until) fresh.push(command)
           cursor = command.id
         }
         const result = stale && !fresh.length

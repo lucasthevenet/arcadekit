@@ -8,7 +8,8 @@ import { Multiplayer } from "arcadekit/multiplayer"
 import { ClientHost } from "arcadekit/client"
 import { ServerHost } from "arcadekit/server"
 import { TestNetwork } from "arcadekit/testing"
-import { human, Rally, Serve } from "../examples/server.ts"
+import { serveInput } from "../examples/server-input.ts"
+import { human, Rally } from "../examples/server.ts"
 
 class Paused extends Event.make("Paused") {}
 class Resumed extends Event.make("Resumed") {}
@@ -84,14 +85,15 @@ it.effect("a single Serve press at join survives the server example's network wa
     yield* Effect.forkScoped(Effect.forever(Effect.andThen(Effect.sleep(33), Effect.sync(() => link.advance()))),
       { startImmediately: true })
     yield* Effect.forkScoped(server.serve("coral", link.server), { startImmediately: true })
-    // Mirror examples/server-view.ts and press Serve once immediately after join.
+    const serve = yield* serveInput
+    serve.press() // Exactly one click while the snapshot is still crossing the link.
     const join = yield* Effect.forkChild(Effect.gen(function*() {
       const client = yield* ClientHost.join(Rally.definition, {
         match: "court", players: Rally.players, player: "coral", connect: Effect.succeed(link.client)
       }, {
         input: Effect.succeed({ active: true, aim: 0 })
       })
-      const ticket = yield* client.player.send(new Serve())
+      const ticket = yield* serve.next(client.player)
       return yield* ticket.awaitConfirmed
     }), { startImmediately: true })
     yield* TestClock.adjust(1000)
@@ -130,4 +132,67 @@ it.effect("a fresh ClientHost may not execute a resume ahead of an accepted paus
     yield* server.advance
     assert.equal((yield* resume.awaitConfirmed).action._tag, "Resume")
     assert.equal(yield* server.read(s => s.confirmed.model), false)
+  }))
+
+it.effect("identical actions in different seat generations cannot settle one another's tickets", () =>
+  Effect.gen(function*() {
+    const { host, client } = yield* setup
+    const old = yield* client.player.send(new Pause())
+    const stale = yield* client.step()
+    yield* client.stop
+    const next = yield* Multiplayer.client(Match, "a", yield* host.snapshot("a"))
+    const live = yield* next.player.send(new Pause())
+    assert.equal(live.id, old.id)
+    const waiter = yield* Effect.forkChild(live.awaitConfirmed, { startImmediately: true })
+    const input = yield* next.step()
+    assert.equal((yield* host.receive("a", stale.packet))._tag, "Stale")
+    assert.equal((yield* host.step()).frame.receipts.length, 0)
+    yield* next.receive(yield* host.confirm())
+    assert.equal(waiter.pollUnsafe(), undefined)
+    yield* host.receive("a", input.packet)
+    yield* host.step()
+    yield* next.receive(yield* host.confirm())
+    assert.equal((yield* Fiber.join(waiter)).tick, 2)
+  }))
+
+it.effect("a retry cannot schedule Pause behind an earlier packet's deadline-bound Resume", () =>
+  Effect.gen(function*() {
+    const { host, client } = yield* setup
+    const pause = yield* client.player.send(new Pause())
+    const resume = yield* client.player.send(new Resume(), { within: 1 })
+    const one = yield* client.step()
+    const two = yield* client.step()
+    yield* host.receive("a", two.packet)
+    yield* host.receive("a", one.packet)
+    for (let i = 0; i < 2; i++) {
+      yield* host.step()
+      yield* client.receive(yield* host.confirm())
+    }
+    assert.ok((yield* pause.awaitConfirmed).tick <= (yield* resume.awaitConfirmed).tick)
+    assert.equal(yield* host.read(s => s.confirmed.model), false)
+  }))
+
+it.effect("a single retry spans predicted and future ticks without backdating sampled input", () =>
+  Effect.gen(function*() {
+    const { host, client } = yield* setup
+    const first = yield* client.player.send(new Pause(), { within: 1 })
+    yield* client.step()
+    const second = yield* client.player.send(new Resume(), { within: 1 })
+    yield* client.step()
+    const third = yield* client.player.send(new Pause())
+    const packet = (yield* client.step()).packet
+    yield* host.step()
+    const update = yield* host.receive("a", packet)
+    assert.deepEqual(update.rollback, { from: 1, through: 1 })
+    assert.equal((yield* host.receive("a", packet))._tag, "Duplicate")
+    assert.deepEqual(yield* host.read(s => s.missing), ["a"])
+    for (const ticket of [first, second, third]) {
+      const tick = ticket.id
+      if (tick > 1) yield* host.step()
+      const frame = yield* host.confirm()
+      assert.equal(JSON.parse(frame).players[0].commands.length, 1)
+      yield* client.receive(frame)
+      assert.equal((yield* ticket.awaitConfirmed).tick, tick)
+    }
+    assert.equal(yield* client.checkpoint, yield* host.checkpoint)
   }))

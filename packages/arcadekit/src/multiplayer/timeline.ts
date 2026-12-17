@@ -7,7 +7,7 @@ import { measured, type Probe } from "../internal/trace.js"
 import { hash } from "../replay/Snapshot.js"
 import type { Bound } from "./definition.js"
 import { Conflict, Desync, NothingToConfirm, WindowExceeded } from "./errors.js"
-import { type Authority, type Choice, type Command, type protocol, same, sameInput } from "./wire.js"
+import { type Authority, type Choice, type Command, type Queued, type protocol, same, sameInput } from "./wire.js"
 
 export interface Rollback {
   /** Inclusive range of ticks that were simulated again. */
@@ -112,32 +112,52 @@ export function timeline<D extends Scene.Spec, P extends string, L extends Input
   }
 
   /**
-   * Add a player's late input or commands to an open tick: queue them for a future tick, or correct a prediction.
-   * A matching input still pins that player against later corrections.
+   * Pin the sampled controls to their packet tick. A retry can cross one or more command
+   * deadlines ahead of confirmation. Walk backwards so every request and its predecessors
+   * fit their last legal ticks in send order. Stage the whole packet before committing edits.
    */
-  function contribute(tick: number, player: P, input: Input.State<L> | undefined, commands: readonly Command<C>[]) {
-    const index = tick - base.state.tick - 1
-    const old = pending[index]
-    if (!old) {
-      const batch = queued.get(tick)
-      const contribution = merge(tick, player, batch?.get(player), input, commands)
-      if (!contribution) return update("Duplicate")
-      queued.set(tick, new Map(batch).set(player, contribution))
-      return update("Buffered")
+  function contribute(tick: number, player: P, input: Input.State<L> | undefined, commands: readonly Queued<C>[]) {
+    const groups = new Map<number, Command<C>[]>()
+    if (input) groups.set(tick, [])
+    let at = tick
+    for (let i = commands.length - 1; i >= 0; i--) {
+      const command = commands[i]!
+      at = Math.min(at, command.until ?? at)
+      const group = groups.get(at)
+      if (group) group.push(command)
+      else groups.set(at, [command])
     }
-    const contribution = merge(tick, player, old.received.get(player), input, commands)
-    if (!contribution) return update("Duplicate")
-    const received = new Map(old.received).set(player, contribution)
-    if (!commands.length && sameInput(old.choices[order.indexOf(player)]!.input, contribution.input!)) {
-      pending[index] = { ...old, received, missing: Object.freeze(old.missing.filter(id => id !== player)) }
-      return update("Applied")
+
+    const staged = new Map<number, Received>()
+    let from = pending.length
+    for (const [target, group] of groups) {
+      const index = target - base.state.tick - 1
+      const old = pending[index]
+      const batch = old?.received ?? queued.get(target)
+      const change = merge(target, player, batch?.get(player), target === tick ? input : undefined, group.reverse())
+      if (!change) continue
+      const received = new Map(batch).set(player, change)
+      // A matching sample pins this player without forcing a resimulation.
+      if (old && !commands.length && sameInput(old.choices[order.indexOf(player)]!.input, input!)) {
+        pending[index] = { ...old, received, missing: Object.freeze(old.missing.filter(id => id !== player)) }
+        return update("Applied")
+      }
+      staged.set(target, received)
+      from = Math.min(from, index)
     }
-    const replacement = pending.slice(0, index)
-    for (let i = index; i < pending.length; i++) {
-      replacement.push(simulate(replacement.at(-1) ?? base, i === index ? received : pending[i]!.received))
+    if (!staged.size) return update("Duplicate")
+    const through = tip().state.tick
+    const rollback = from < pending.length ? { from: base.state.tick + from + 1, through } : undefined
+    if (rollback) {
+      const replacement = pending.slice(0, from)
+      for (let i = from; i < pending.length; i++) {
+        const step = pending[i]!
+        replacement.push(simulate(replacement.at(-1) ?? base, staged.get(step.state.tick) ?? step.received))
+      }
+      pending = replacement
     }
-    pending = replacement
-    return update("Applied", { from: tick, through: tip().state.tick })
+    for (const [target, batch] of staged) if (target > through) queued.set(target, batch)
+    return rollback ? update("Applied", rollback) : update("Buffered")
   }
 
   function append(received?: Received): Prediction<D, P> {
