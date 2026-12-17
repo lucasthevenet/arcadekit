@@ -8,7 +8,7 @@ import {
   bubble, decide, initialize, inspect, layer, walk, plan, simulate, type Frame, type Layers, type Participant
 } from "../internal/layers.js"
 import { propCodec, type Reaction } from "../internal/simulation.js"
-import { evidence, requested, route } from "./evidence.js"
+import { decodeFact, evidence, requested, route } from "./evidence.js"
 import {
   Diverged, InvalidReplay, SimulationFailed, validateAnchor, type Boundary, type Move, type Recording, type Tick
 } from "./format.js"
@@ -128,12 +128,20 @@ export function play<G extends Program>(
         tick++
         if (item.tick !== tick || !!item.boundary !== !!game) throw new TypeError("Invalid replay timeline")
         const reactions = new Map<number, Reaction[]>()
-        const active = walk(stack, true).filter(m => m.status === "active")
+        const participants = walk(stack, true).filter(m => m.status === "active")
+        const active = participants.filter(m => !m.slot.external)
         if (active.length !== item.frames.length) throw new TypeError("Wrong active scene count")
         frames = []
         let routed: Scene.Transition<Scene.Any> | undefined
-        for (const [i, { slot }] of active.entries()) {
-          const expected = item.frames[i]!
+        const incoming = new Map(item.boundary?.incoming?.map(source => [source.id, source.events]))
+        for (const { slot } of participants) {
+          if (slot.external) {
+            const events = incoming.get(slot.id)
+            if (events) bubble(slot, { events: events.map(e => decodeFact(slot.scene, e)) }, reactions)
+            incoming.delete(slot.id)
+            continue
+          }
+          const expected = item.frames[frames.length]!
           const { scene, id } = slot
           const { name } = scene.spec
           if (id !== expected.id || name !== expected.name) throw new TypeError("Wrong scene instance or order")
@@ -153,6 +161,7 @@ export function play<G extends Program>(
           frames.push(Object.freeze({ name, id, frame }))
         }
 
+        if (incoming.size) throw new TypeError("Unrecognized hosted source")
         if (game && item.boundary) {
           const b = item.boundary
           mismatch(tick, { route: b.route ?? null }, { route: routed ? route(routed) : null })
@@ -172,7 +181,7 @@ export function play<G extends Program>(
             for (const { slot } of walk(next.layers)) {
               const old = prior.get(slot.id)
               if (!old) {
-                if (slot.state.tick !== 0) throw new TypeError("Non-initial child")
+                if (!slot.external && slot.state.tick !== 0) throw new TypeError("Non-initial child")
                 continue
               }
               if (old.scene !== slot.scene || old.parentId !== slot.parentId) throw new TypeError("Changed identity")

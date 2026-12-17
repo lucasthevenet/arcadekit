@@ -24,6 +24,7 @@ const envelope = Schema.Struct({
       name: Schema.String,
       id: positive,
       status: Schema.Literals(["active", "paused", "sleeping"]),
+      disconnected: Schema.optionalKey(Schema.Literal(true)),
       checkpoint: Schema.String
     }))
   }))
@@ -58,7 +59,8 @@ export function checkpoint<S extends Scene.Any, I extends S>(
         ...(owner !== undefined && { owner }), below,
         members: members.map(({ slot, status }) => ({
           name: slot.scene.spec.name, id: slot.id, status,
-          checkpoint: slot.scene.checkpoint(slot.state as never)
+          ...(slot.external && { disconnected: true as const }),
+          checkpoint: slot.scene.checkpoint((slot.external ?? slot.state) as never)
         })) as [EncodedStack["layers"][number]["members"][number], ...EncodedStack["layers"][number]["members"][number][]]
       })
       for (const { slot } of members) if (slot.children) encode(slot.children, slot.id)
@@ -129,7 +131,7 @@ export function restore<S extends Scene.Any, I extends S>(
       const members = yield* Effect.forEach(group.members, member => Effect.gen(function*() {
         const scene = scenes.get(member.name)!
         const state = yield* scene.restore(member.checkpoint)
-        if (state.tick > tick || (!parent && member.id !== 1 && state.tick === tick)) {
+        if ((!member.disconnected && state.tick > tick) || (!parent && member.id !== 1 && state.tick === tick)) {
           return yield* Effect.fail(new InvalidCheckpoint({ cause: new RangeError("Scene ahead of match") }))
         }
         const binding = yield* Effect.try({
@@ -140,12 +142,13 @@ export function restore<S extends Scene.Any, I extends S>(
             const resolve = tree.restoreChild && Object.hasOwn(tree.restoreChild, member.name) && tree.restoreChild[member.name]
             const binding = (resolve ? resolve(props) : undefined) ??
               (tree.initial.scene === scene ? tree.initial : undefined)
+            if (member.disconnected && (!binding?.session || !binding.onExit)) throw new TypeError("No recovery for hosted child")
             if (binding && binding.scene !== scene) throw new TypeError("Incorrect restored binding")
             return binding
           },
           catch: cause => new InvalidCheckpoint({ cause })
         })
-        const slot: Participant<S> = { scene, id: member.id, state, ...(parent && { parentId: parent.id }), ...(binding && { binding }) }
+        const slot: Participant<S> = { scene, id: member.id, state, ...(member.disconnected && { external: state }), ...(parent && { parentId: parent.id }), ...(binding && { binding }) }
         slots.set(slot.id, slot)
         return { slot, status: member.status }
       }))

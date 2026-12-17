@@ -121,7 +121,7 @@ export function composed<S extends Scene.Any, I extends S, E, R, P, H, N, F>(
       const sample = yield* controls.sample
       const focus = current.current
       for (const command of sample.commands) {
-        if ("action" in command) yield* session.send(focus.scene as S, command.action)
+        if ("action" in command) yield* session.send(focus.scene as S, command.action, { instance: focus.id })
         else yield* session.transition(command.transition)
       }
       const result = yield* session.step({ [focus.name]: sample.input } as Session.Inputs<S>)

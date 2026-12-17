@@ -81,6 +81,16 @@ export function openMatch<S extends Scene.Any, I extends S, E, R, P>(
         if (targets.length !== 1 || target?.status !== "active") {
           return Effect.fail(new Inactive({ scene: scene.spec.name }))
         }
+        if (target.slot.link) {
+          const remote = target.slot.link.handle.player
+          return remote.send(action as never).pipe(
+            Effect.map(ticket => ({
+              awaitConfirmed: ticket.awaitConfirmed.pipe(Effect.mapError(() => new Closed()))
+            } as Ticket<Outcome>)),
+            Effect.mapError(error => error instanceof InputFull ? error : new Closed())
+          )
+        }
+        if (target.slot.external) return Effect.fail(new Closed())
         return target.slot.input.enqueue((bindings.get(scene) ?? local<S["spec"]>(scene))(action, playerOnly)) as Effect.Effect<Ticket<Outcome>, InputFull>
       }))
     }
@@ -89,11 +99,20 @@ export function openMatch<S extends Scene.Any, I extends S, E, R, P>(
     function stage(inputs: Readonly<Record<string, unknown>>) {
       const frames: Staged<S>[] = []
       const jobs: Effect.Effect<void, E, R>[] = []
+      const incoming: { slot: Slot<S>; events: Frame["events"] }[] = []
       let eventIndex = 0
       let move: Scene.Transition<S> | undefined
       const reactions = new Map<number, Reaction[]>()
       for (const { slot, status } of walk(tree.stack, true)) {
         if (status !== "active") continue
+        if (slot.external) {
+          if (slot.link?.facts.length) {
+            const facts = { slot, events: slot.link.facts.slice() }
+            bubble(slot, facts, reactions)
+            incoming.push(facts)
+          }
+          continue
+        }
         const name = slot.scene.spec.name
         const frame = simulate(slot, slot.input.actions, Object.hasOwn(inputs, name) ? inputs[name] : {}, commits.probe, reactions.get(slot.id))
         bubble(slot, frame, reactions)
@@ -109,20 +128,39 @@ export function openMatch<S extends Scene.Any, I extends S, E, R, P>(
           }
         }
       }
-      return { frames, jobs, move }
+      return { frames, jobs, move, incoming }
     }
 
     const step: Match<S, E, P>["step"] = (inputs = {}) => lock.withPermit(Effect.uninterruptible(Effect.gen(function*() {
       if (match.closed) return yield* Effect.fail(new Closed())
       if (match.busy) return yield* Effect.fail(new PolicyBusy())
+      const live = walk(tree.stack)
+      for (const { slot } of live) {
+        const link = slot.link
+        if (!link) continue
+        const state = yield* Effect.result(link.handle.read(state => state))
+        if (state._tag === "Success") slot.state = state.success
+      }
       let staged: ReturnType<typeof stage>
       try {
         staged = stage(inputs)
       } catch (cause) {
         return yield* match.fail(tick + 1, cause)
       }
-      const { frames, jobs, move } = staged
+      const { frames, jobs, move, incoming } = staged
       if (move) yield* tree.request(move)
+      for (const { slot } of live) {
+        if (!slot.link) continue
+        const consumed = incoming.find(f => f.slot === slot)
+        if (consumed) slot.link.facts.splice(0, consumed.events.length)
+        if (!slot.link.ended) continue
+        const parent = live.find(m => m.slot.id === slot.parentId)?.slot
+        if (!parent || tree.loading(parent) || frames.find(f => f.slot === parent)?.frame.commands?.some(c => "_tag" in c)) continue
+        slot.link.ended = false
+        const recovery = slot.binding?.onExit?.()
+        if (!recovery || recovery._tag === "CancelPending") return yield* match.fail(tick + 1, new Closed())
+        yield* tree.request(recovery as Scene.Transition<S>, parent)
+      }
       for (const { slot, frame } of frames) {
         const command = frame.commands?.find(c => "_tag" in c)
         if (command?._tag === "CancelPending") yield* tree.cancel(slot)
@@ -139,7 +177,7 @@ export function openMatch<S extends Scene.Any, I extends S, E, R, P>(
       const finish = tree.commit()
       state = snapshot()
       if (commits.active) commits.publish({
-        tick, frames, route: move, applied: tree.applied, pending: tree.pending,
+        tick, frames, incoming, route: move, applied: tree.applied, pending: tree.pending,
         failed: tree.last?._tag === "TransitionFailed" && tree.last !== previousTransition
       })
       observers.publish(state, () => {
@@ -170,7 +208,10 @@ export function openMatch<S extends Scene.Any, I extends S, E, R, P>(
 
     return {
       transition, step, send,
-      player: (scene, options) => ({ slot: 0, send: action => send(scene, action, options, true) }),
+      player: (scene, options) => {
+        const target = walk(tree.stack).find(m => m.slot.scene === scene && (!options || options.instance === m.slot.id))
+        return { slot: target?.slot.link?.handle.player.slot ?? 0, send: action => send(scene, action, options, true) }
+      },
       read: <A>(select: (s: Snapshot<S, P>) => A) =>
         Effect.suspend(() => match.closed ? Effect.fail(new Closed()) : Effect.succeed(select(state))),
       changes: observers.changes,

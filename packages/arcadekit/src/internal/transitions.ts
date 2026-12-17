@@ -1,3 +1,4 @@
+import * as Stream from "effect/Stream"
 import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
@@ -10,7 +11,7 @@ import * as Scene from "../Scene.js"
 import { checkpoint, type Start } from "./checkpoint.js"
 import { Closed } from "./errors.js"
 import { initialize, layer, walk, plan, type Slot, type Stack, type Participant, type Layers } from "./layers.js"
-import { commands } from "./commands.js"
+import { commands, Offline } from "./commands.js"
 import { inbox } from "./runtime.js"
 import { freeze } from "./data.js"
 import { propCodec } from "./simulation.js"
@@ -36,6 +37,7 @@ export function transitions<S extends Scene.Any, I extends S, E, R, P>(
   game: Composition<S, I, E, R, P>, start: Start<S, I>, inputLimit: number, owner: Scope.Closeable
 ) {
   return Effect.gen(function*() {
+    const offline = yield* Offline
     const context = yield* Effect.context<R>()
     const { initial, scenes } = game.definition
     const { seed } = start
@@ -58,6 +60,25 @@ export function transitions<S extends Scene.Any, I extends S, E, R, P>(
     function enter(scene: S, rawProps: unknown, scope: Scope.Closeable, parentId?: number, binding?: Scene.Mount): Effect.Effect<Slot<S>, P> {
       return Effect.gen(function*() {
         const id = ++lastId
+        if (binding?.session) {
+          if (offline) throw new TypeError("A replay cannot acquire a hosted child")
+          const handle = yield* binding.session as Effect.Effect<Scene.Hosted<Scene.Spec>, P, R>
+          const state = yield* handle.read(state => state).pipe(Effect.orDie)
+          // Require a snapshot of this exact scene before publishing the new player.
+          yield* scene.restore(scene.checkpoint(state as never)).pipe(Effect.orDie)
+          const link: NonNullable<Slot<S>["link"]> = { handle, facts: [], ended: false }
+          if (binding.onEmit) {
+            yield* Effect.forkScoped(handle.events.pipe(
+              Stream.runForEach(({ event }) => Effect.sync(() => { link.facts.push(event) })),
+              Effect.catch(() => Effect.sync(() => { link.ended = true }))
+            ), { startImmediately: true })
+          }
+          yield* Effect.forkScoped(Effect.andThen(Effect.exit(handle.awaitExit), Effect.sync(() => {
+            link.ended = true
+          })), { startImmediately: true })
+          return { scene, id, state, external: state, link, scope, input: inbox(inputLimit), binding,
+            ...(parentId !== undefined && { parentId }) } as Slot<S>
+        }
         let props = rawProps
         let prepared: unknown
         if (scene.spec.prepared) {
@@ -82,6 +103,14 @@ export function transitions<S extends Scene.Any, I extends S, E, R, P>(
       return Effect.forEach(groups, group => Effect.gen(function*() {
         const members = yield* Effect.forEach(group.members, ({ status, slot: saved }) => Effect.gen(function*() {
           const scope = yield* Scope.fork(parent)
+          if (saved.external && !offline) {
+            const fallback = saved.binding?.onExit?.()
+            if (fallback?._tag !== "Replace") throw new TypeError("Expected a local replacement on restore")
+            const binding = "binding" in fallback ? fallback.binding as Scene.Mount : undefined
+            if (binding?.session) throw new TypeError("A restored session must recover locally")
+            const slot = yield* enter(fallback.scene as S, fallback.props, scope, saved.parentId, binding)
+            return { slot, status }
+          }
           const { children, ...identity } = saved
           const slot = yield* acquire({ ...identity, scope, input: inbox(inputLimit) }).pipe(Scope.provide(scope))
           if (children) slot.children = yield* hydrate(children, scope)
@@ -135,7 +164,7 @@ export function transitions<S extends Scene.Any, I extends S, E, R, P>(
             parent && Scene.isTree(parent.scene) && parent.scene.tree.initial.scene === next.scene
               ? parent.scene.tree.initial : undefined
           return next.install(yield* enter(next.scene, next.props, scope, parent?.id, binding))
-        }).pipe(Effect.onError(cause => Scope.close(scope, Exit.failCause(cause))))
+        }).pipe(Effect.interruptible, Effect.onError(cause => Scope.close(scope, Exit.failCause(cause))))
 
         const fiber = yield* Effect.forkIn(load, owner, { startImmediately: true })
         loads.set(parent, { key, move, scope, fiber, ready, committed })
@@ -187,6 +216,7 @@ export function transitions<S extends Scene.Any, I extends S, E, R, P>(
 
     return {
       get stack() { return stack },
+      loading: (slot: Slot<S>) => loads.has(slot),
       get pending() { return loads.values().next().value?.key },
       cancel,
       get last() { return last },
@@ -198,8 +228,8 @@ export function transitions<S extends Scene.Any, I extends S, E, R, P>(
         function copy(groups: Stack<S>): Layers<Participant<S>> {
           return groups.map(group => ({
             below: group.below,
-            members: group.members.map(({ slot: { id, scene, state, children }, status }) => ({
-              slot: { id, scene, state, ...(children && { children: copy(children) }) }, status
+            members: group.members.map(({ slot: { id, scene, state, external, children }, status }) => ({
+              slot: { id, scene, state, ...(external && { external }), ...(children && { children: copy(children) }) }, status
             }))
           }))
         }

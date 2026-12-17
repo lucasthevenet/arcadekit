@@ -24,12 +24,19 @@ export interface Participant<S extends Scene.Any> {
   readonly id: number
   readonly scene: S
   state: State
+  /** Keep only the validated entry snapshot in local evidence. */
+  readonly external?: State
   readonly binding?: Scene.Mount
   readonly parentId?: number
   children?: Layers<Participant<S>>
 }
 
 export interface Slot<S extends Scene.Any> extends Participant<S> {
+  readonly link?: {
+    readonly handle: Scene.Hosted<Scene.Spec>
+    readonly facts: { readonly _tag: string }[]
+    ended: boolean
+  }
   children?: Stack<S>
   readonly commands?: import("./commands.js").Commands
   readonly scope: Scope.Closeable
@@ -98,7 +105,7 @@ export function walk<T extends Participant<Scene.Any>>(stack: Layers<T>, postord
   return result
 }
 
-export function bubble(slot: Participant<Scene.Any>, frame: Frame, pending: Map<number, Reaction[]>) {
+export function bubble(slot: Participant<Scene.Any>, frame: Pick<Frame, "events">, pending: Map<number, Reaction[]>) {
   const bindings = slot.binding?.onEmit
   if (!bindings || slot.parentId === undefined) return
   for (const fact of frame.events) {
@@ -114,7 +121,7 @@ export function inspect<S extends Scene.Any>(stack: Layers<Participant<S>>) {
   let current = stack.at(-1)!.members[0]!.slot
   while (current.children?.length) current = current.children.at(-1)!.members[0]!.slot
   const scenes = walk(stack).map(({ slot, status }) =>
-    Object.freeze({ id: slot.id, ...(slot.parentId !== undefined && { parentId: slot.parentId }), scene: slot.scene, name: slot.scene.spec.name, state: slot.state, status }) as Instance<S>
+    Object.freeze({ id: slot.id, ...(slot.parentId !== undefined && { parentId: slot.parentId }), scene: slot.scene, name: slot.scene.spec.name, ...(slot.external && { hosted: true }), state: slot.state, status }) as Instance<S>
   )
   return { current: scenes.find(s => s.id === current.id)!, scenes: Object.freeze(scenes) }
 }

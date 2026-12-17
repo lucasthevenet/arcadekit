@@ -125,7 +125,9 @@ export type Resolved<D extends Definition> = D &
 export interface Result<D extends Spec, F extends Fact<D> = Fact<D>> {
   readonly set: (model: Next<D>) => Result<D, F>
   readonly evolve: (patch: Patch<Model<D>>) => Result<D, F>
-  readonly run: <R = never>(...requests: readonly (Move | Request<SystemIntent<D> | void, never, R>)[]) => Result<D, F> & Requires<R>
+  readonly run: <const C extends readonly (Move | Request<SystemIntent<D> | void, never, unknown>)[]>(
+    ...requests: C
+  ) => Result<D, F> & Requires<CommandServices<C[number]>>
   readonly emit: (...facts: readonly F[]) => Result<D, F>
   readonly write: (change: (world: World.Write<D>) => undefined) => Result<D, F>
 }
@@ -152,12 +154,16 @@ type Updates<D extends Spec> = {
 export interface Requires<R> { readonly "~arcadekit/Requires": R }
 export type Services<D> = D extends Requires<infer R> ? Exclude<R, import("effect/Scope").Scope> : never
 type Returned<T> = T extends (...args: never[]) => infer O ? O : never
+type CommandServices<C> = C extends Request<unknown, never, infer R> ? R : Services<C>
+type Presentation<P> = P extends { readonly view: infer V } ? { readonly view: V } : {}
 type ProgramServices<P> =
+  | (P extends { initial: infer M } ? Services<M> : never)
   | (P extends { update: infer U } ? Services<Returned<U[keyof U]>> : never)
   | (P extends { step: infer F } ? Services<Returned<F>> : never)
   | (P extends { subscriptions: (...a: never[]) => readonly (Subscription<unknown, infer R> | false | undefined)[] } ? R : never)
-type Built<D extends Spec, P> = Scene<D & ([ProgramServices<P>] extends [never] ? {} : Requires<ProgramServices<P>>)>
+type Built<D extends Spec, P> = Scene<D & ([ProgramServices<P>] extends [never] ? {} : Requires<ProgramServices<P>>)> & Presentation<P>
 export type Program<D extends Spec> = {
+  readonly view?: unknown
   readonly subscriptions?: (state: State<D>) => readonly (Subscription<SystemIntent<D>, unknown> | false | undefined)[]
   readonly step?: ($: FrameContext<D>) => Next<D> | Result<D>
   readonly invariants?: Rules<D>["invariants"]
@@ -265,9 +271,11 @@ export function define<const S extends Definition>(spec: S) {
     ...(spec.events && { events: Object.freeze([...spec.events]) }),
     ...(spec.input && { input: Object.freeze({ ...spec.input }) })
   }) as D
-  function make<I extends Any, const C extends readonly Any[] = []>(
-    program: Program<D> & { readonly initial: Mount<I>; readonly children?: C; readonly restoreChild?: Resolvers<I | C[number]> }
-  ): Scene<D> & Tree<I | C[number]>
+  function make<I extends Any, const P extends Program<D>, const C extends readonly Any[] = []>(
+    program: P & { readonly initial: Mount<I>; readonly children?: C; readonly restoreChild?: Resolvers<I | C[number]> }
+  ): Built<D, P> & Tree<I | C[number]> & {
+    readonly "~arcadekit/Failure": EntryError<P extends { initial: infer M } ? M : never> | EntryError<I>
+  }
   function make<const P extends Program<D>>(program: P): Built<D, P>
   function make(input: Program<D>): unknown {
     const program = input as Program<D> & Partial<Layout>
@@ -277,6 +285,7 @@ export function define<const S extends Definition>(spec: S) {
     const initial = program.initial
     const resolved = !spec.clock && initial ? Object.freeze({ ...definition, clock: initial.scene.spec.clock }) : definition
     const scene = { ...compile<D>(resolved as D, rules as unknown as Rules<D>, program),
+      ...(program.view !== undefined && { view: program.view }),
       ...(program.subscriptions && { subscriptions: program.subscriptions }) }
     if (!initial) return Object.freeze(scene)
     const children = Object.freeze([...new Set([initial.scene, ...program.children ?? []])])
@@ -301,9 +310,19 @@ export interface Any {
   readonly restore: (checkpoint: string) => Effect.Effect<{ readonly tick: number }, InvalidCheckpoint>
 }
 
+/** A scoped simulation driven independently of the local tree. */
+export interface Hosted<D extends Spec> {
+  readonly player: Player.Player<D, unknown, unknown>
+  readonly read: <A>(select: (state: State<D>) => A) => Effect.Effect<A, import("./internal/errors.js").Closed>
+  readonly events: import("effect/Stream").Stream<{ readonly event: Fact<D> }, unknown>
+  readonly awaitExit: Effect.Effect<void, unknown>
+}
+
 /** The parent supplies bindings. Reusing a child never shares its running instance. */
 export interface Mount<S extends Any = Any> {
   readonly scene: S
+  readonly session?: Effect.Effect<unknown, unknown, unknown>
+  readonly onExit?: () => Move
   readonly props: unknown
   readonly onEmit?: Readonly<Record<string, (context: never, event: never) => unknown>>
 }
@@ -315,12 +334,23 @@ export type Move = Transition<Any>
   | { readonly _tag: "CancelPending" }
 export const cancelPending = () => ({ _tag: "CancelPending" } as const)
 
-export function child<S extends Any, D extends Spec = Spec>(scene: S, options: {
-  readonly props: Props<S["spec"]>
+type Handlers<S extends Any, D extends Spec> = {
   readonly onEmit?: { readonly [K in Fact<S["spec"]>["_tag"]]?:
     ($: FrameContext<D>, event: Extract<Fact<S["spec"]>, { readonly _tag: K }>) => Result<D> | Next<D> | Move }
-}): Mount<S> {
-  return Object.freeze({ scene, ...options }) as Mount<S>
+}
+
+export function child<S extends Any, D extends Spec = Spec>(scene: S, options: Handlers<S, D> & {
+  readonly props: Props<S["spec"]>
+  readonly session?: never
+}): Mount<S>
+export function child<S extends Any, R, E, D extends Spec = Spec>(scene: S, options: Handlers<S, D> & {
+  readonly session: Effect.Effect<Hosted<NoInfer<S>["spec"]>, E, R>
+  readonly props?: never
+  readonly onExit?: () => Move
+}): Mount<S> & Requires<R> & { readonly "~arcadekit/Failure": E }
+export function child(scene: Any, options: object) {
+  if (("session" in options) === ("props" in options)) throw new TypeError("Expected either props or a session")
+  return Object.freeze({ scene, props: undefined, ...options }) as Mount
 }
 
 export interface Tree<S extends Any = Any> extends Any {
@@ -332,6 +362,7 @@ export function isTree(scene: Any): scene is Tree {
 }
 
 type Descendants<S> = S extends Tree<infer N> ? S | Descendants<N> : S
+export type EntryError<T> = T extends { readonly "~arcadekit/Failure": infer E } ? E : never
 export type TreeServices<T extends Tree> = Services<Members<T>["spec"]>
 export type Members<T extends Tree> = T | Descendants<T["tree"]["children"][number]>
 
@@ -371,7 +402,7 @@ export type Transition<S extends Any> =
  * @category Transitions
  * @since 1.0.0-alpha.0
  */
-export function replace<S extends Any>(child: Mount<S>): { readonly _tag: "Replace"; readonly scene: S; readonly props: Props<S["spec"]>; readonly binding: Mount<S> }
+export function replace<S extends Any, M extends Mount<S>>(child: Mount<S> & M): Requires<Services<M>> & { readonly _tag: "Replace"; readonly scene: S; readonly props: Props<S["spec"]>; readonly binding: Mount<S> }
 export function replace<S extends Any>(scene: S, props: Props<NoInfer<S>["spec"]>): { readonly _tag: "Replace"; readonly scene: S; readonly props: Props<S["spec"]> }
 export function replace(target: Any | Mount, props?: unknown) {
   return "props" in target ? { _tag: "Replace" as const, ...target, binding: target }

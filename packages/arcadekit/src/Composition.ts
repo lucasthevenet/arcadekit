@@ -104,6 +104,7 @@ export interface TransitionTicket<P> {
 export type Instance<S extends Scene.Any> = S extends Scene.Any ? {
   readonly id: number
   readonly parentId?: number
+  readonly hosted?: true
   readonly scene: S
   readonly name: S["spec"]["name"]
   readonly status: Scene.Status

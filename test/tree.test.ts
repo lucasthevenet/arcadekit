@@ -1,3 +1,4 @@
+import { TestClock } from "effect/testing"
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
@@ -78,4 +79,35 @@ it.effect("nested overlays survive cold restore and replay retains child callbac
     assert.equal((yield* Replay.verify(program, recording)).checkpoint, yield* live.checkpoint)
     const branch = yield* Replay.branch(program, recording, 1)
     assert.equal(yield* branch.checkpoint, saved)
+  })))
+
+it.effect("hosted children have a single driver and replay confirmed facts without a new acquisition", () =>
+  Effect.scoped(Effect.gen(function*() {
+    const remote = yield* Session.open(Level, {})
+    let joins = 0
+    const App = Scene.define({ name: "Hosted" }).make({
+      initial: Scene.child(Level, {
+        session: Effect.sync(() => { joins++; return remote }),
+        onEmit: { Done: ($, { score }) => $.run(Scene.replace(Results, { score })) },
+        onExit: () => Scene.replace(Menu, {})
+      }),
+      children: [Results, Menu]
+    })
+    const game = Simulation.fromScene(App)
+    const app = yield* Session.open(game, {})
+    const recorder = yield* Replay.record(app)
+    yield* app.step()
+    assert.equal(yield* remote.read(s => s.tick), 0)
+    yield* remote.send(new Finish())
+    yield* remote.step()
+    yield* TestClock.adjust(1)
+    assert.equal((yield* app.step()).state.current.name, "Results")
+    const tape = yield* Replay.decode(Replay.encode(yield* recorder.stop))
+    assert.equal((yield* Replay.verify(game, tape)).state.current.name, "Results")
+    assert.equal(joins, 1)
+    const unavailable = Scene.define({ name: "Unavailable" }).make({
+      initial: Scene.child(Level, { session: Effect.fail("NoSeat" as const) })
+    })
+    const reason: "NoSeat" = yield* Effect.flip(Session.open(unavailable, {}))
+    assert.equal(reason, "NoSeat")
   })))
