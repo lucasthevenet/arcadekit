@@ -12,6 +12,8 @@ export * as Rejection from "./Rejection.js"
 export * as Scene from "./Scene.js"
 /** Choose a fixed simulation rate and convert elapsed time into whole steps and an interpolation fraction. */
 export * as Tick from "./Tick.js"
+/** Mount a view and switch the scoped session it displays. */
+export * as Game from "./Game.js"
 /** Compose immutable scenes, deterministic routes, preparation and policies. */
 export * as Simulation from "./Simulation.js"
 /** Open, restore or automatically drive a scoped execution of a simulation. */
