@@ -1,3 +1,6 @@
+import { BrowserHost as HtmlHost, type Html } from "effect/ui/html"
+import type * as Browser from "./Browser.js"
+import * as Presentation from "../ui/Presentation.js"
 import * as Effect from "effect/Effect"
 import * as Fiber from "effect/Fiber"
 import * as Layer from "effect/Layer"
@@ -7,7 +10,7 @@ import * as Simulation from "../Simulation.js"
 import * as Session from "../Session.js"
 import * as Game from "../Game.js"
 import type * as Input from "../Input.js"
-import { attach } from "./devices.js"
+import { attach as devices } from "./devices.js"
 import type * as Scene from "../Scene.js"
 import * as Tick from "../Tick.js"
 import { CanvasUnavailable } from "./Canvas.js"
@@ -188,12 +191,24 @@ function start<D extends Scene.Spec, E, R, H, N, F, S extends Scene.Any, I exten
   })
 }
 
+/** Mount the presentation for an existing game. Closing this scope leaves the session running. */
+export function attach<L extends Scene.Any, R>(
+  screen: Browser.Screen<L, R>, session: Presentation.Live<NoInfer<L>>, target: Element
+) {
+  return Presentation.attach(screen.logic, session, (props, onEmit) =>
+    HtmlHost.mountEffect(screen.component, props, target, { onEmit, head: false }))
+}
+
 /**
  * Keep the screen mounted until interruption or failure. Use this form to handle errors from the animation loop and policies in the calling Effect.
  *
  * @category Lifecycle
  * @since 1.0.0-alpha.0
  */
+export function run<L extends Scene.Any, R>(
+  screen: Browser.Screen<L, R>, props: Scene.Props<NoInfer<L>["spec"]>, target: Element
+): Effect.Effect<void, Session.Closed | Simulation.TickFailed | Scene.EntryError<L>,
+  Presentation.Services<L> | Exclude<R, Scope.Scope | Html.Host | Presentation.Frames>>
 export function run<D extends Scene.Spec, E, R>(
   screen: Scene.Scene<D> & { readonly tree?: never; readonly view: (canvas: HTMLCanvasElement) =>
     Game.View<Session.Managed<Session.Session<NoInfer<D>>>, E, R> } & ([] extends Scene.InitialArgs<D> ? unknown : never),
@@ -207,9 +222,11 @@ export function run<D extends Scene.Spec, E, R, H, N, F, S extends Scene.Any = n
   screen: Surface<D, S, I, E, R, P, H, N, F>, props: Initial<D, S, I>, canvas: HTMLCanvasElement, options?: Options
 ): Effect.Effect<void, CanvasUnavailable | RuntimeError | P | E | F, R>
 export function run<D extends Scene.Spec, E, R, H, N, F, S extends Scene.Any, I extends S, P>(
-  screen: Surface<D, S, I, E, R, P, H, N, F> | (Scene.Any & { readonly view: unknown }),
-  props: Initial<D, S, I>, canvas: HTMLCanvasElement, options?: Options
+  screen: Surface<D, S, I, E, R, P, H, N, F> | (Scene.Any & { readonly view: unknown }) | Browser.Screen<Scene.Any, R>,
+  props: Initial<D, S, I>, target: Element, options?: Options
 ): unknown {
+  if ("logic" in screen) return Presentation.run(screen.logic, props as never, live => attach(screen, live, target))
+  const canvas = target as HTMLCanvasElement
   if ("spec" in screen) {
     const acquire = Session.start(screen as unknown as Scene.Scene<Scene.Spec>, props as never, options)
     return Game.play((screen.view as (canvas: HTMLCanvasElement) => Game.View<unknown, E, R>)(canvas), acquire)
@@ -258,7 +275,7 @@ export function view<S, const L extends Input.Layout, const A = never, E = never
     const win = canvas.ownerDocument.defaultView
     if (!win) return yield* Effect.fail(new CanvasUnavailable())
     const draw = yield* options.mount
-    const controls = yield* attach(canvas, options.layout, options, options.inputCapacity ?? 256, () => {})
+    const controls = yield* devices(canvas, options.layout, options, options.inputCapacity ?? 256, () => {})
     const next = animationFrame(win)
     let owner: S | undefined
     const frame = Effect.gen(function*() {

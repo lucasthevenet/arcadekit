@@ -12,3 +12,6 @@ export * as Retained from "./retained.js"
 export * as WebAudio from "./WebAudio.js"
 /** Acquire a WebGL surface and handle the lifetime of its graphics context. */
 export * as WebGL from "./webgl.js"
+
+/** Complete game logic with an HTML view and a scoped viewport. */
+export * as Browser from "./Browser.js"
