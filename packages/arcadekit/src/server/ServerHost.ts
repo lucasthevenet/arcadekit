@@ -1,4 +1,3 @@
-import * as Clock from "effect/Clock"
 import * as Data from "effect/Data"
 import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
@@ -9,7 +8,8 @@ import type * as Scope from "effect/Scope"
 import * as Game from "../Game.js"
 import type * as Input from "../Input.js"
 import type * as Scene from "../Scene.js"
-import * as Tick from "../Tick.js"
+import type * as Tick from "../Tick.js"
+import { drive } from "../internal/drive.js"
 import { capacity } from "../internal/runtime.js"
 import { Trace } from "../internal/trace.js"
 import * as Multiplayer from "../multiplayer/Multiplayer.js"
@@ -238,9 +238,10 @@ function make<D extends Scene.Spec, P extends string, L extends Input.Layout, C,
     })
 
     const running = driver === undefined ? host.awaitExit : Effect.raceFirst(host.awaitExit,
-      drive(definition.game.scene.spec.clock, driver, advance, count => { droppedSteps += count }).pipe(
-        Effect.catchTag("Closed", () => host.awaitExit)
-      ))
+      drive(definition.game.scene.spec.clock, driver,
+        advance.pipe(Effect.as(true), Effect.catchTag("PolicyBusy", () => Effect.succeed(false))),
+        count => { droppedSteps += count }
+      ).pipe(Effect.catchTag("Closed", () => host.awaitExit)))
     const loop = yield* Effect.forkScoped(running.pipe(Effect.ensuring(close)), { startImmediately: true })
     const handle: Handle<D, P, E> = {
       match: host.match, [Trace]: trace, read: host.read, changes: host.changes, frames: host.frames,
@@ -250,26 +251,6 @@ function make<D extends Scene.Spec, P extends string, L extends Input.Layout, C,
       awaitExit: Fiber.join(loop)
     }
     return { handle, advance }
-  })
-}
-
-function drive(clock: Tick.Fixed, options: Tick.Options, advance: Effect.Effect<void, AdvanceError>,
-  dropped: (count: number) => void) {
-  return Effect.gen(function*() {
-    const driver = Tick.driver(clock, options)
-    const start = yield* Clock.currentTimeNanos
-    driver.advance(0)
-    let wait = 1000 / clock.hz
-    while (true) {
-      yield* Effect.sleep(Math.max(1, Math.ceil(wait)))
-      const timing = driver.advance(Number((yield* Clock.currentTimeNanos) - start) / 1e6)
-      dropped(timing.dropped)
-      for (let i = 0; i < timing.steps; i++) {
-        const busy = yield* advance.pipe(Effect.as(false), Effect.catchTag("PolicyBusy", () => Effect.succeed(true)))
-        if (busy) break
-      }
-      wait = (1 - timing.alpha) * 1000 / clock.hz
-    }
   })
 }
 
