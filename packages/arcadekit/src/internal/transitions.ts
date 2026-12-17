@@ -10,6 +10,7 @@ import * as Scene from "../Scene.js"
 import { checkpoint, type Start } from "./checkpoint.js"
 import { Closed } from "./errors.js"
 import { initialize, layer, walk, plan, type Slot, type Stack } from "./layers.js"
+import { commands } from "./commands.js"
 import { inbox } from "./runtime.js"
 import { freeze } from "./data.js"
 import { propCodec } from "./simulation.js"
@@ -49,7 +50,8 @@ export function transitions<S extends Scene.Any, I extends S, E, R, P>(
         for (const hook of game.preparations) {
           if (hook.scene === slot.scene && hook.phase === "resources") yield* hook.run(slot.state as never, slot.id)
         }
-        return slot
+        const owner = yield* commands(slot.scene, slot.input.deliver)
+        return Object.assign(slot, { commands: owner })
       })
     }
 
@@ -161,7 +163,10 @@ export function transitions<S extends Scene.Any, I extends S, E, R, P>(
         const retained = new Set(walk(result.value).map(m => m.slot.scope))
         last = Object.freeze({ _tag: "Applied", key: candidate.key })
         const removed = walk(previous).filter(m => !retained.has(m.slot.scope)).reverse()
-        for (const { slot } of removed) work.push(cancel(slot))
+        for (const { slot } of removed) {
+          slot.commands?.detach()
+          work.push(cancel(slot))
+        }
         work.push(Effect.gen(function*() {
           Deferred.doneUnsafe(candidate.committed, Effect.void)
           if (!retained.has(candidate.scope)) yield* retire(candidate.scope, Exit.void)

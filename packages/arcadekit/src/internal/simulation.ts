@@ -203,7 +203,7 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Rules<D>, pr
       const tick = previous.tick + 1
       const sampled = Input.sample(input, batch.input) as Scene.Controls<D>
       const timing = Timing.begin<Scene.Intent<D>>(tick, previous, verifyAction)
-      const commands: Scene.Move[] = []
+      const commands: Scene.Command[] = []
       const facts: Scene.Fact<D>[] = []
       const receipts: Scene.Receipt<Scene.Actions<D>>[] = []
       const scheduled: Array<Scene.Frame<D>["scheduled"][number]> = []

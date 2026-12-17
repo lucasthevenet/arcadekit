@@ -1,3 +1,4 @@
+import { commands } from "./internal/commands.js"
 import type { Ticket } from "./Action.js"
 import type * as Player from "./Player.js"
 import { local } from "./internal/dispatch.js"
@@ -83,7 +84,7 @@ function normalize<D extends Scene.Spec, E, R>(source: Direct<D> | Simulation<D,
  */
 export function open<T extends Scene.Tree>(
   game: T, props: Scene.Props<T["spec"]>, options?: Options
-): Effect.Effect<Match<Scene.Members<T>>, never, Scope.Scope>
+): Effect.Effect<Match<Scene.Members<T>>, never, Scope.Scope | Scene.TreeServices<T>>
 export function open<S extends Scene.Any, I extends S, E, R, P>(
   game: Composition<S, I, E, R, P>, props: Scene.Props<I["spec"]>, options?: Options
 ): Effect.Effect<Match<S, E, P>, P, R | Scope.Scope>
@@ -92,7 +93,7 @@ export function open<D extends Scene.Spec, E, R>(
 ): Effect.Effect<Session<D, E>, never, R | Scope.Scope>
 export function open<D extends Scene.Spec>(
   game: Direct<D>, props: Scene.Props<D>, options?: Options
-): Effect.Effect<Session<D>, never, Scope.Scope>
+): Effect.Effect<Session<D>, never, Scope.Scope | Scene.Services<D>>
 export function open<S extends Scene.Any, I extends S, D extends Scene.Spec, E, R, P>(
   game: Composition<S, I, E, R, P> | Simulation<D, E, R> | Direct<D>,
   props: Scene.Props<I["spec"]> | Scene.Props<D>,
@@ -107,7 +108,7 @@ export function open<S extends Scene.Any, I extends S, D extends Scene.Spec, E, 
 /** Start a fresh scoped runtime from committed simulation data, without re-running init or replaying effects. */
 export function restore<T extends Scene.Tree>(
   game: T, checkpoint: string, options?: RestoreOptions
-): Effect.Effect<Match<Scene.Members<T>>, InvalidCheckpoint, Scope.Scope>
+): Effect.Effect<Match<Scene.Members<T>>, InvalidCheckpoint, Scope.Scope | Scene.TreeServices<T>>
 export function restore<S extends Scene.Any, I extends S, E, R, P>(
   game: Composition<S, I, E, R, P>, checkpoint: string, options?: RestoreOptions
 ): Effect.Effect<Match<S, E, P>, InvalidCheckpoint | P, R | Scope.Scope>
@@ -116,7 +117,7 @@ export function restore<D extends Scene.Spec, E, R>(
 ): Effect.Effect<Session<D, E>, InvalidCheckpoint, R | Scope.Scope>
 export function restore<D extends Scene.Spec>(
   game: Direct<D>, checkpoint: string, options?: RestoreOptions
-): Effect.Effect<Session<D>, InvalidCheckpoint, Scope.Scope>
+): Effect.Effect<Session<D>, InvalidCheckpoint, Scope.Scope | Scene.Services<D>>
 export function restore<S extends Scene.Any, I extends S, D extends Scene.Spec, E, R, P>(
   game: Composition<S, I, E, R, P> | Simulation<D, E, R> | Direct<D>, checkpoint: string, options: RestoreOptions = {}
 ) {
@@ -140,7 +141,12 @@ function openScene<D extends Scene.Spec, E, R>(
     const state = "state" in start ? start.state : scene.initial(start.props, ...initial)
     const bind = local(scene)
     const input = inbox<Scene.Dispatch<D>, Outcome<D>>(capacity(options.inputCapacity ?? 256))
-    const confirmed = yield* confirmation(scene, policies, state, options, input.close)
+    const owner = yield* commands(scene, action => input.deliver(action as Scene.Intent<D>))
+    const confirmed = yield* confirmation(scene, policies, state, options, () => {
+      owner.detach()
+      input.close()
+    }, owner.close)
+    yield* owner.commit(state)
     const { match, observers, commits } = confirmed
 
     function send<A extends Scene.Intent<D>>(action: A, playerOnly = false) {
@@ -164,7 +170,10 @@ function openScene<D extends Scene.Spec, E, R>(
         }
         confirmed.publish(frame)
         input.commit(frame.receipts)
-        return Effect.succeed(frame)
+        return Effect.matchCauseEffect(owner.commit(frame.state, frame), {
+          onFailure: cause => match.fail(frame.state.tick, cause),
+          onSuccess: () => Effect.succeed(frame)
+        })
       })
 
     return {
@@ -201,7 +210,7 @@ export type Managed<H extends Lifetime, F = never> = Omit<H, "step" | "awaitExit
 /** Run a scene or composition at its fixed rate until stopped, failed or released by its scope. */
 export function start<T extends Scene.Tree, F = never, A = never>(
   game: T, props: Scene.Props<T["spec"]>, options?: StartOptions<Inputs<Scene.Members<T>>, F, A>
-): Effect.Effect<Managed<Match<Scene.Members<T>>, F>, never, Scope.Scope | A>
+): Effect.Effect<Managed<Match<Scene.Members<T>>, F>, never, Scope.Scope | Scene.TreeServices<T> | A>
 export function start<S extends Scene.Any, I extends S, E, R, P, F = never, A = never>(
   game: Composition<S, I, E, R, P>, props: Scene.Props<I["spec"]>, options?: StartOptions<Inputs<S>, F, A>
 ): Effect.Effect<Managed<Match<S, E, P>, F>, P, Scope.Scope | R | A>
@@ -210,7 +219,7 @@ export function start<D extends Scene.Spec, E, R, F = never, A = never>(
 ): Effect.Effect<Managed<Session<D, E>, F>, never, Scope.Scope | R | A>
 export function start<D extends Scene.Spec, F = never, A = never>(
   game: Direct<D>, props: Scene.Props<D>, options?: StartOptions<Partial<Scene.Controls<D>>, F, A>
-): Effect.Effect<Managed<Session<D>, F>, never, Scope.Scope | A>
+): Effect.Effect<Managed<Session<D>, F>, never, Scope.Scope | Scene.Services<D> | A>
 export function start<S extends Scene.Any, I extends S, D extends Scene.Spec, E, R, P, F, A>(
   game: Composition<S, I, E, R, P> | Simulation<D, E, R> | Direct<D>,
   props: Scene.Props<I["spec"]> | Scene.Props<D>,

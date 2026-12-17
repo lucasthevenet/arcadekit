@@ -12,7 +12,7 @@ export interface State {
 }
 
 export interface Frame {
-  readonly commands?: readonly Scene.Move[]
+  readonly commands?: readonly Scene.Command[]
   readonly state: State
   readonly input: Readonly<Record<string, number | boolean>>
   readonly events: readonly { readonly _tag: string }[]
@@ -31,6 +31,7 @@ export interface Participant<S extends Scene.Any> {
 
 export interface Slot<S extends Scene.Any> extends Participant<S> {
   children?: Stack<S>
+  readonly commands?: import("./commands.js").Commands
   readonly scope: Scope.Closeable
   readonly input: ReturnType<typeof inbox<unknown, unknown>>
 }

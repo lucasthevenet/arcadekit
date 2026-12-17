@@ -13,6 +13,7 @@ export interface Cursor<D extends Scene.Spec> {
   at(tick: number): this
   expect(model: Partial<Scene.Model<D>>): this
   emitted(event: Scene.Fact<D>): this
+  requested(name: string): this
   rejected(reason: Scene.Refusal<D>): this
   expectNoEvents(): this
   done(): void
@@ -46,6 +47,7 @@ export function start<D extends Scene.Spec>(
   let state = scene.initial(props, ...options)
   const pending: Scene.Intent<D>[] = []
   const events: Scene.Fact<D>[] = []
+  const requests: string[] = []
   const refusals: Scene.Refusal<D>[] = []
 
   function fail(message: string): never {
@@ -72,6 +74,7 @@ export function start<D extends Scene.Spec>(
         pending.length = 0
         state = frame.state
         events.push(...frame.events)
+        for (const request of frame.commands ?? []) requests.push("_tag" in request ? request._tag : request.name)
         for (const receipt of frame.receipts) {
           if (receipt._tag === "Rejected") refusals.push(receipt.reason)
         }
@@ -97,6 +100,11 @@ export function start<D extends Scene.Spec>(
       events.shift()
       return this
     },
+    requested(name) {
+      compare("command", requests[0], name)
+      requests.shift()
+      return this
+    },
     rejected(reason) {
       compare("rejection", refusals[0], reason)
       refusals.shift()
@@ -109,6 +117,7 @@ export function start<D extends Scene.Spec>(
     done() {
       this.expectNoEvents()
       if (refusals.length) fail(`unacknowledged rejections ${JSON.stringify(refusals)}`)
+      if (requests.length) fail("unacknowledged commands")
       if (pending.length) fail(`unprocessed actions ${JSON.stringify(pending)}`)
     }
   }

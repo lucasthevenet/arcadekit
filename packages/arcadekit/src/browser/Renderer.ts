@@ -117,7 +117,7 @@ export interface Composed<S extends Scene.Any, I extends S, E, R, P, H, N, F> {
 export interface Builder<H, N, F> {
   game<S extends Scene.Any, I extends S, E, R, P>(program: Simulation.Composition<S, I, E, R, P>): Composed<S, I, E, R, P, H, N, F>
   game<D extends Scene.Spec, E, R>(program: Simulation.Simulation<D, E, R>): Single<D, E, R, H, N, F>
-  scene<D extends Scene.Spec>(definition: Scene.Scene<D>, ...args: Scene.InitialArgs<D>): Single<D, never, never, H, N, F>
+  scene<D extends Scene.Spec>(definition: Scene.Scene<D>, ...args: Scene.InitialArgs<D>): Single<D, never, Scene.Services<D>, H, N, F>
 }
 
 /** Supply the drawing vocabulary and a scoped surface. The host owns the only frame loop. */
