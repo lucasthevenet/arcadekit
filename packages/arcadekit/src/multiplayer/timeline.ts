@@ -142,7 +142,6 @@ export function timeline<D extends Scene.Spec, P extends string, L extends Input
     return update("Applied", { from: tick, through: tip().state.tick })
   }
 
-  /** Predict the next tick from the data queued for it, or from the given data. */
   function append(received?: Received): Prediction<D, P> {
     const tick = next()
     check(tick)
@@ -207,7 +206,6 @@ export function timeline<D extends Scene.Spec, P extends string, L extends Input
   return {
     get base() { return base },
     prediction: () => ({ lead: tip().state.tick - base.state.tick, rollbacks }),
-    /** The last open tick that holds data from this player. */
     pendingThrough(player: P) {
       let through = pending.findLast(step => step.received.has(player))?.state.tick ?? base.state.tick
       for (const [tick, batch] of queued) if (tick > through && batch.has(player)) through = tick

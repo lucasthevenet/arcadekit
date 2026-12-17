@@ -87,7 +87,6 @@ const play = Effect.scoped(Effect.gen(function*() {
     start.onclick = null
     start.disabled = true
   }))
-  // Predict at the measured lead so the local paddle stays responsive between server updates.
   const client = yield* ClientHost.start(Rally, player, link, { input: Effect.sync(controls(listeners.signal)) })
   el("link").textContent = endpoint ? "WebSocket" : "In memory"
   el("link").dataset.ready = "true"

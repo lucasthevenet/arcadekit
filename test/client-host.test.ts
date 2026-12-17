@@ -42,7 +42,6 @@ const Duel = Multiplayer.define(Game.fromScene(Field), {
   intent: ({ command }) => command === "pause" ? new Pause() : new Resume()
 })
 
-// One simulation tick, and one link tick.
 const period = 50
 
 /** A server for player "a" behind a test link that moves one tick per simulation tick. */
