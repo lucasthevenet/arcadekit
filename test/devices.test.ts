@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "vitest"
-import { Game, Input } from "arcadekit"
+import { Session, Input } from "arcadekit"
 import { Devices } from "arcadekit/testing"
 
 test("scheduled events run in order on absolute ticks, including taps between samples and repeats", () => {
@@ -63,6 +63,6 @@ test("pad snapshots copy mutable inputs, support multiple slots and require rele
 
 test("virtual keyboards preserve input overflow and focus-loss semantics", () => {
   const devices = Devices.make({}, { onPress: { Space: "jump" } }, { inputCapacity: 1 })
-  assert.throws(() => devices.tap("Space").tap("Space").sample(), Game.InputFull)
+  assert.throws(() => devices.tap("Space").tap("Space").sample(), Session.InputFull)
   assert.deepEqual(devices.tap("Space").blur().sample().commands, [])
 })

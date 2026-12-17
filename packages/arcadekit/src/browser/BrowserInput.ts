@@ -1,6 +1,6 @@
 import * as Effect from "effect/Effect"
 import type * as Scope from "effect/Scope"
-import type { Closed, InputFull } from "../Game.js"
+import type { Closed, InputFull } from "../Session.js"
 import type * as Input from "../Input.js"
 import { CanvasUnavailable } from "./Canvas.js"
 import { attach } from "./devices.js"

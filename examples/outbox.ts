@@ -1,5 +1,5 @@
 import { Effect, Schema } from "effect"
-import { Game, Policy } from "arcadekit"
+import { Simulation, Policy } from "arcadekit"
 import { Outbox } from "arcadekit/outbox"
 import { Finished, Race } from "./race.ts"
 
@@ -17,6 +17,6 @@ export function harbor(store: Outbox.Store, clock: Effect.Effect<number> | undef
   // A second namespace stands in for a remote service with a unique key constraint.
   const ledger = Outbox.make(store, { ...contract, name: "stamps" })
   const record = Policy.durable(queue).on(Race, Finished, ({ props, event }) => parcel(props.runId, event.ticks))
-  const game = Game.fromScene(Race).pipe(Game.withPolicy(record))
+  const game = Simulation.fromScene(Race).pipe(Simulation.withPolicy(record))
   return { game, queue, ledger }
 }

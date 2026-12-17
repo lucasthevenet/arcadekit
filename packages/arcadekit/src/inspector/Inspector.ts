@@ -96,7 +96,7 @@ function attach(source: Source, options: Options): Handle {
   }
 }
 
-/** Observe a running Game or BrowserHost in a local, scoped overlay. No connection or server is needed. */
+/** Observe a running session or browser host in a local, scoped overlay. No connection or server is needed. */
 export function mount(source: Source, options: Options = {}): Effect.Effect<Handle, Unavailable, Scope.Scope> {
   return Effect.acquireRelease(
     Effect.try({ try: () => attach(source, options), catch: cause => new Unavailable({ cause }) }),

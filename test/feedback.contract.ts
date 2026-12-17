@@ -1,6 +1,6 @@
 import { Context, Effect, Schema, type Scope } from "effect"
 import { Html } from "effect/ui/html"
-import { Game, Scene } from "arcadekit"
+import { Simulation, Session, Scene } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Audio } from "arcadekit/audio"
 import { WebAudio } from "arcadekit/browser"
@@ -13,10 +13,10 @@ import { Lobby, RunRequested, Start } from "../examples/relay.ts"
 type Check<T extends true> = T
 type Equal<X, Y> = [X, Y] extends [Y, X] ? true : false
 class Log extends Context.Service<Log, { log: (value: number) => void }>()("HUD/Log") {}
-const opening = Game.open(Practice, { runId: "practice" })
+const opening = Session.open(Practice, { runId: "practice" })
 declare const match: Effect.Success<typeof opening>
-declare const session: Game.Session<typeof Race.spec>
-declare const menu: Game.Session<typeof Lobby.spec>
+declare const session: Session.Session<typeof Race.spec>
+declare const menu: Session.Session<typeof Lobby.spec>
 declare const element: HTMLElement
 
 const shot = Audio.play(Cues.boost)
@@ -70,7 +70,7 @@ Audio.on(Race, Finished, { clip: Cues.finish, delivery: "predicted" })
 // @ts-expect-error the cue must belong to a declared event
 Audio.on(Race, RunRequested, { clip: Cues.finish })
 // @ts-expect-error this composition does not include Lobby
-Practice.pipe(Game.withPolicy(Audio.on(Lobby, RunRequested, { clip: Cues.boost })))
+Practice.pipe(Simulation.withPolicy(Audio.on(Lobby, RunRequested, { clip: Cues.boost })))
 // @ts-expect-error no device or store was supplied
 Effect.runPromise(Effect.scoped(shot))
 // @ts-expect-error the match is closed over its registered scenes

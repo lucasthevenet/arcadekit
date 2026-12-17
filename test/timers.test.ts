@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Action, Event, Game, Rejection, Scene, Tick } from "arcadekit"
+import { Action, Event, Simulation, Session, Rejection, Scene, Tick } from "arcadekit"
 import { Replay } from "arcadekit/replay"
 import { Multiplayer } from "arcadekit/multiplayer"
 import { Catch, Paint, Starfall, period, rounds } from "../examples/timers.ts"
@@ -53,8 +53,8 @@ it("one-shot and recurring timers run in key order before player actions and res
 
 it.effect("scheduled actions are replay evidence and never consume an input ticket", () =>
   Effect.gen(function*() {
-    const program = Game.fromScene(Counter)
-    const session = yield* Game.open(program, {})
+    const program = Simulation.fromScene(Counter)
+    const session = yield* Session.open(program, {})
     const recorder = yield* Replay.record(session, { checkpointInterval: 2 })
     yield* session.step()
     const t = yield* session.send(add(3))
@@ -147,7 +147,7 @@ it("every star is catchable once across different skies and the last timer stops
 
 it.effect("a late multiplayer action replays the same scheduled star and stream cursor", () =>
   Effect.gen(function*() {
-    const rules = Multiplayer.define(Game.fromScene(Starfall), {
+    const rules = Multiplayer.define(Simulation.fromScene(Starfall), {
       players: ["P"], input: {}
     })
     const host = yield* Multiplayer.host(rules, {}, { match: "sky" })

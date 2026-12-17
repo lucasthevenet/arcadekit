@@ -2,7 +2,7 @@ import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
 import * as Fiber from "effect/Fiber"
 import type * as Scope from "effect/Scope"
-import type * as Game from "../Game.js"
+import type * as Session from "../Session.js"
 import type * as Input from "../Input.js"
 import type * as Scene from "../Scene.js"
 import type * as Tick from "../Tick.js"
@@ -18,19 +18,19 @@ export interface Options<L extends Input.Layout> extends Multiplayer.Options {
 }
 
 export type Error = Transport.Failure | Multiplayer.InputError | Multiplayer.Desync
-export type JoinError = Multiplayer.InvalidPacket | Game.InvalidCheckpoint | Transport.Failure
+export type JoinError = Multiplayer.InvalidPacket | Session.InvalidCheckpoint | Transport.Failure
 
 export interface Handle<D extends Scene.Spec, P extends string>
   extends Omit<Multiplayer.Session<D, P>, "awaitExit"> {
   readonly player: Multiplayer.RemotePlayer<D, P>
   /** The measured lead `advance` holds between the predicted and the confirmed tick. */
-  readonly lead: Effect.Effect<number, Game.Closed>
+  readonly lead: Effect.Effect<number, Session.Closed>
   readonly awaitExit: Effect.Effect<void, Error>
 }
 
 export interface Manual<D extends Scene.Spec, P extends string> extends Handle<D, P> {
   /** Drive one fixed tick: predict zero, one or two ticks to hold the lead and send their packets. */
-  readonly advance: Effect.Effect<void, Error | Game.Closed>
+  readonly advance: Effect.Effect<void, Error | Session.Closed>
 }
 
 function make<D extends Scene.Spec, P extends string, L extends Input.Layout, E, R>(

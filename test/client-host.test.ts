@@ -3,7 +3,7 @@ import { it } from "@effect/vitest"
 import { Effect, Fiber, Schema, Stream } from "effect"
 import type { Scope } from "effect"
 import { TestClock } from "effect/testing"
-import { Action, Event, Game, Input, Rejection, Scene, Tick } from "arcadekit"
+import { Action, Event, Simulation, Session, Input, Rejection, Scene, Tick } from "arcadekit"
 import { ClientHost } from "arcadekit/client"
 import { Multiplayer } from "arcadekit/multiplayer"
 import { ServerHost } from "arcadekit/server"
@@ -34,7 +34,7 @@ const Field = Scene.define({
 })
 
 const input = { move: Input.axis() }
-const Duel = Multiplayer.define(Game.fromScene(Field), {
+const Duel = Multiplayer.define(Simulation.fromScene(Field), {
   players: ["a", "b"],
   input,
   controls: ({ players }) => ({ a: players.a.move, b: players.b.move })
@@ -211,8 +211,8 @@ it.effect("a closed link fails pending tickets with Closed and the client with t
     yield* TestClock.adjust(period)
     yield* link.server.close
     yield* TestClock.adjust(period)
-    assert.ok((yield* Effect.flip(ticket.awaitConfirmed)) instanceof Game.Closed)
+    assert.ok((yield* Effect.flip(ticket.awaitConfirmed)) instanceof Session.Closed)
     const failure = yield* Effect.flip(client.awaitExit)
     assert.ok(failure._tag === "TransportFailure" && failure.reason === "closed")
-    assert.ok((yield* Effect.flip(client.player.send(new Resume()))) instanceof Game.Closed)
+    assert.ok((yield* Effect.flip(client.player.send(new Resume()))) instanceof Session.Closed)
   }), 10_000)

@@ -1,5 +1,5 @@
 import { Effect, type Scope } from "effect"
-import { Game, Policy, Scene } from "arcadekit"
+import { Simulation, Session, Policy, Scene } from "arcadekit"
 import { BrowserHost } from "arcadekit/browser"
 import { Replay } from "arcadekit/replay"
 import { Boost, Finished, Race } from "../examples/race.ts"
@@ -10,7 +10,7 @@ import { Rink } from "../examples/rink.ts"
 declare const tape: Replay.Recording
 declare const screen: BrowserHost.MatchHandle<typeof Relay.definition.scenes[number], never, never>
 const recording = Replay.record(screen)
-const game = Game.fromScene(Race).pipe(Game.withPolicy(Policy.on(Race, Finished).make(() => Effect.asVoid(Scores))))
+const game = Simulation.fromScene(Race).pipe(Simulation.withPolicy(Policy.on(Race, Finished).make(() => Effect.asVoid(Scores))))
 const result = Replay.verify(game, tape)
 const branch = Replay.branch(game, tape, 3)
 const point = Replay.seek(Relay, tape, 0)
@@ -21,7 +21,7 @@ export type Checks = [
   Check<Equal<Effect.Error<typeof result>, Replay.Error>>,
   Check<Equal<Effect.Services<typeof result>, never>>,
   Check<Equal<Effect.Services<typeof branch>, Scope.Scope>>,
-  Check<Equal<Effect.Success<typeof branch>, Game.Session<typeof Race.spec>>>,
+  Check<Equal<Effect.Success<typeof branch>, Session.Session<typeof Race.spec>>>,
   Check<Equal<Effect.Success<typeof result>["state"], Scene.State<typeof Race.spec>>>
 ]
 Effect.map(point, ({ state }) => {

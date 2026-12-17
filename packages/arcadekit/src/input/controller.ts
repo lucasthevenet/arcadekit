@@ -35,7 +35,7 @@ export interface Controller<L extends Layout, C> {
   readonly pointer: (pointer: Pointer) => void
   readonly wheel: (x: number, y: number) => void
   readonly clear: () => void
-  /** Advance once per simulation tick. Throws Game.InputFull on command overflow. */
+  /** Advance once per simulation tick. Throws Session.InputFull on command overflow. */
   readonly sample: (pads?: readonly (GamepadState | null)[]) => Frame<L, C>
 }
 

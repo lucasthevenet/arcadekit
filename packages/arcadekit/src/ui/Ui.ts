@@ -8,7 +8,7 @@ import * as Scope from "effect/Scope"
 import * as Stream from "effect/Stream"
 import type { Component, View } from "effect/ui"
 import { BrowserHost, type Html } from "effect/ui/html"
-import * as Game from "../Game.js"
+import * as Session from "../Session.js"
 import type * as Scene from "../Scene.js"
 
 interface Selection<D extends Scene.Spec, Props> {
@@ -64,11 +64,11 @@ export function overlay<
 
 export interface Handle {
   readonly stop: Effect.Effect<void>
-  readonly awaitExit: Effect.Effect<void, Game.Closed | Game.InputFull>
+  readonly awaitExit: Effect.Effect<void, Session.Closed | Session.InputFull>
 }
 
-type Single<D extends Scene.Spec> = Pick<Game.Session<D>, "scene" | "changes" | "send">
-type Match<S extends Scene.Any, P> = Pick<Game.Match<S, never, P>, "changes" | "send" | "transition">
+type Single<D extends Scene.Spec> = Pick<Session.Session<D>, "scene" | "changes" | "send">
+type Match<S extends Scene.Any, P> = Pick<Session.Match<S, never, P>, "changes" | "send" | "transition">
 interface Current<D extends Scene.Spec> {
   readonly id: number
   readonly state: Scene.State<D>
@@ -87,12 +87,12 @@ export function mount<S extends Scene.Any, P, D extends Scene.Spec, Props, Targe
 ) {
   const { scene } = hud
   if ("scene" in handle && handle.scene !== scene) throw new TypeError("Overlay belongs to a different scene")
-  const snapshots: Stream.Stream<Current<D> | undefined, Game.Closed> = "scene" in handle
+  const snapshots: Stream.Stream<Current<D> | undefined, Session.Closed> = "scene" in handle
     ? handle.changes(state => ({ id: 0, state }))
     : handle.changes(s => s.scenes.find(item => item.scene === scene && item.status === "active") as Current<D> | undefined)
   const run = Effect.scoped(Effect.gen(function*() {
     const owner = yield* Effect.scope
-    const queue = yield* Queue.dropping<{ id: number; action: Scene.Intent<D> }, Game.InputFull>(64)
+    const queue = yield* Queue.dropping<{ id: number; action: Scene.Intent<D> }, Session.InputFull>(64)
     yield* Effect.addFinalizer(() => Queue.shutdown(queue))
     let current: { id: number; scope: Scope.Closeable; props: Props; update: (props: Props) => void } | undefined
     const equals = hud.equals ?? Equal.equals
@@ -115,7 +115,7 @@ export function mount<S extends Scene.Any, P, D extends Scene.Spec, Props, Targe
       const id = next.id
       const send = (action: Scene.Intent<D>) => {
         if (scope.state._tag === "Closed") return
-        if (!Queue.offerUnsafe(queue, { id, action })) Queue.failCauseUnsafe(queue, Cause.fail(new Game.InputFull()))
+        if (!Queue.offerUnsafe(queue, { id, action })) Queue.failCauseUnsafe(queue, Cause.fail(new Session.InputFull()))
       }
       const update = yield* hud.mount(target, props, send, id).pipe(Scope.provide(scope))
       current = { id, scope, props, update }
@@ -125,7 +125,7 @@ export function mount<S extends Scene.Any, P, D extends Scene.Spec, Props, Targe
       if ("scene" in handle) yield* handle.send(action)
       else {
         // The snapshot can already be stale by the time we take the match lock.
-        const send = handle.send as Game.Match<Scene.Scene<D>>["send"]
+        const send = handle.send as Session.Match<Scene.Scene<D>>["send"]
         yield* send(scene, action, { instance: id }).pipe(Effect.catchTag("Inactive", () => Effect.void))
       }
     }))

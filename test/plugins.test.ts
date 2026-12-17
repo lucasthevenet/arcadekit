@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { it } from "@effect/vitest"
 import { Context, Effect, Layer } from "effect"
-import { Game } from "arcadekit"
+import { Simulation, Session } from "arcadekit"
 import { Plugin } from "arcadekit/plugins"
 import { Replay } from "arcadekit/replay"
 import { breeze, festival, Height, Kite } from "../examples/plugins.ts"
@@ -57,16 +57,16 @@ it.effect("Layer requirements flow through the graph and partial startup release
 }))
 it.effect("replay verifies identical plugins and rejects changed simulation configuration", () => Effect.gen(function*() {
   const { scene, plan } = festival(2)
-  const game = Game.fromScene(scene)
+  const game = Simulation.fromScene(scene)
   yield* Effect.scoped(Effect.gen(function*() {
-    const session = yield* Game.open(game, {})
+    const session = yield* Session.open(game, {})
     const recorder = yield* Replay.record(session, { build: plan.build })
     for (let i = 0; i < 40; i++) yield* session.step()
     const tape = yield* recorder.stop
     const result = yield* Replay.verify(game, tape, { build: plan.build })
     assert.equal(result.tick, 40)
     const changed = festival(3)
-    const mismatch = yield* Effect.flip(Replay.verify(Game.fromScene(changed.scene), tape, { build: changed.plan.build }))
+    const mismatch = yield* Effect.flip(Replay.verify(Simulation.fromScene(changed.scene), tape, { build: changed.plan.build }))
     assert.equal(mismatch._tag, "InvalidReplay")
     yield* Effect.flip(changed.scene.restore(result.checkpoint))
   }))

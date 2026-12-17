@@ -6,7 +6,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { spawnSync } from "node:child_process"
 import { Effect, Fiber, Latch, Schema } from "effect"
-import { Game } from "arcadekit"
+import { Session } from "arcadekit"
 import { Outbox, SQLite } from "arcadekit/outbox"
 import { contract, crossing, harbor, parcel } from "../examples/outbox.ts"
 
@@ -14,7 +14,7 @@ const item = parcel(crossing, 100)
 it.live("confirmation stores a complete result, with immutable idempotency across replays", () =>
   Effect.gen(function*() {
     const { game, queue } = harbor(Outbox.memory())
-    const race = yield* Game.open(game, { runId: crossing })
+    const race = yield* Session.open(game, { runId: crossing })
     for (let i = 0; i < 99; i++) yield* race.step()
     assert.equal(yield* queue.read(crossing), undefined)
     yield* race.step()

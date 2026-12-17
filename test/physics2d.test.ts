@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Effect, Option, Schema } from "effect"
-import { Game, Input, Scene, Tick } from "arcadekit"
+import { Simulation, Session, Input, Scene, Tick } from "arcadekit"
 import { Entity, Phase, Query, System, World } from "arcadekit/ecs"
 import { Body, Groups, Physics2D, Shape } from "arcadekit/physics/2d"
 import { Rapier2D } from "@arcadekit/rapier/2d"
@@ -70,8 +70,8 @@ it.effect("a sensor admits the ball, a solid stops it and mid-contact restore pr
 it.effect("a sleeping Rapier world resumes mid-contact on a new engine with the same future solver bytes", () => Effect.gen(function*() {
   const play = (saved?: string) => Effect.scoped(Effect.gen(function*() {
     const { scene } = yield* landing
-    const game = Game.make({ name: "Drop", initial: scene, scenes: [scene, Pause] })
-    const match = saved ? yield* Game.restore(game, saved) : yield* Game.open(game, {})
+    const game = Simulation.make({ name: "Drop", initial: scene, scenes: [scene, Pause] })
+    const match = saved ? yield* Session.restore(game, saved) : yield* Session.open(game, {})
     if (!saved) {
       for (let i = 0; i < 41; i++) yield* match.step()
       yield* match.transition(Scene.push(Pause, {}, { below: "sleep" }))
@@ -314,7 +314,7 @@ it.effect("invalid dimensions, collision groups, settings and undeclared contact
 it.effect("a physical contact routes a match after the sensor has updated the scene model", () =>
   Effect.scoped(Effect.gen(function*() {
     const game = yield* drop
-    const match = yield* Game.open(game, {})
+    const match = yield* Session.open(game, {})
     for (let i = 0; i < 45; i++) yield* match.step()
     const during = yield* match.read(s => s.current)
     assert.equal(during.name, "Landing")

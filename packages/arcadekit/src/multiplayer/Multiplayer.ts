@@ -4,7 +4,7 @@ import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
 import type * as Scope from "effect/Scope"
 import * as Stream from "effect/Stream"
-import type * as Game from "../Game.js"
+import type * as Runtime from "../Session.js"
 import type * as Input from "../Input.js"
 import type * as Policy from "../Policy.js"
 import type * as Scene from "../Scene.js"
@@ -48,9 +48,9 @@ export interface Session<D extends Scene.Spec, P extends string, E = never> exte
   readonly read: <A>(select: (state: State<D, P>) => A) => Effect.Effect<A, Closed>
   readonly changes: <A>(select: (state: State<D, P>) => A) => Stream.Stream<A, Closed>
   /** Confirmed facts only. Corrections never send compensating events. */
-  readonly events: Stream.Stream<Game.Confirmed<D>, Closed | Game.Lagged>
+  readonly events: Stream.Stream<Runtime.Confirmed<D>, Closed | Runtime.Lagged>
   /** All final frames in tick order, including rejected actions and ticks with no facts. */
-  readonly frames: Stream.Stream<Scene.Frame<D>, Closed | Game.Lagged>
+  readonly frames: Stream.Stream<Scene.Frame<D>, Closed | Runtime.Lagged>
   /** Committed scene checkpoint for saves. Use a host snapshot to join the network session. */
   readonly checkpoint: Effect.Effect<string>
   readonly stop: Effect.Effect<void>
@@ -275,7 +275,7 @@ interface Entry<D extends Scene.Spec, C> {
 /** Join a trusted host snapshot. Client simulation never acquires or runs authority policies. */
 function connect<D extends Scene.Spec, P extends string, L extends Input.Layout, E, R>(
   rules: Definition<D, P, L, E, R>, player: NoInfer<P> | null, snapshot: string, options: Options = {}
-): Effect.Effect<Client<D, P, L>, InvalidPacket | Game.InvalidCheckpoint, Scope.Scope> {
+): Effect.Effect<Client<D, P, L>, InvalidPacket | Runtime.InvalidCheckpoint, Scope.Scope> {
   type C = Player.Intent<D>
   return Effect.gen(function*() {
     const wire = protocol(rules)
@@ -427,7 +427,7 @@ export function client<D extends Scene.Spec, P extends string, L extends Input.L
 /** Follow confirmed frames without a local input channel or a prediction driver. */
 export function spectator<D extends Scene.Spec, P extends string, L extends Input.Layout, E, R>(
   rules: Definition<D, P, L, E, R>, snapshot: string, options: Options = {}
-): Effect.Effect<Spectator<D, P>, InvalidPacket | Game.InvalidCheckpoint, Scope.Scope> {
+): Effect.Effect<Spectator<D, P>, InvalidPacket | Runtime.InvalidCheckpoint, Scope.Scope> {
   // The local player is only used when predicting inputs. Drop that capability entirely.
   return Effect.map(connect(rules, null, snapshot, options),
     ({ player: _, step: __, lead: ___, ...viewer }) => viewer)

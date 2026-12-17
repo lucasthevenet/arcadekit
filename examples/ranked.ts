@@ -1,5 +1,5 @@
 import { Context, Effect, Schema } from "effect"
-import { Game, Policy } from "arcadekit"
+import { Simulation, Policy } from "arcadekit"
 import { Finished, Race } from "./race.ts"
 
 export class Unavailable extends Schema.TaggedError<Unavailable>()(
@@ -26,4 +26,4 @@ const SubmitResult = Policy.on(Race, Finished, {
   })
 )
 
-export const Ranked = Game.fromScene(Race).pipe(Game.withPolicy(SubmitResult))
+export const Ranked = Simulation.fromScene(Race).pipe(Simulation.withPolicy(SubmitResult))

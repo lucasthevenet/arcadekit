@@ -1,11 +1,11 @@
 import { Effect } from "effect"
-import { Game } from "arcadekit"
+import { Session } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Art, Circuit, Sprint } from "./assets.ts"
 
 const play = Effect.gen(function*() {
   yield* Asset.prefetch([Art.course])
-  const match = yield* Game.open(Circuit, {})
+  const match = yield* Session.open(Circuit, {})
   const start = yield* match.read(s => s.current.state)
   console.log("Starting", start.prepared.course.name, "at", start.model.x)
   console.log("Assets in use", (yield* Asset.stats).leases)

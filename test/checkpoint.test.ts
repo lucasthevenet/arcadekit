@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Deferred, Effect, Fiber, Schema, Stream } from "effect"
-import { Game, Policy, Scene, Tick } from "arcadekit"
+import { Simulation, Session, Policy, Scene, Tick } from "arcadekit"
 import { Boost, Race } from "../examples/race.ts"
 import { Continue, Lobby, Pause, Relay, Results, RunRequested, Start } from "../examples/relay.ts"
 import { Rink } from "../examples/rink.ts"
@@ -14,8 +14,8 @@ it.effect("a restored stack and uninterrupted play agree across nested covers, p
       init: $ => ({ roll: $.random() }),
       step: $ => $.set({ roll: $.random() })
     })
-    const game = Game.make({ name: "Layers", initial: Dice, scenes: [Dice, Rink, Race, Pause, Lobby] })
-    const live = yield* Game.open(game, {}, { seed: 0xfeed })
+    const game = Simulation.make({ name: "Layers", initial: Dice, scenes: [Dice, Rink, Race, Pause, Lobby] })
+    const live = yield* Session.open(game, {}, { seed: 0xfeed })
     for (const move of [
       Scene.parallel(Rink, {}), Scene.pause(Dice), Scene.push(Race, { runId: "r" }),
       Scene.push(Pause, {}, { below: "sleep" }), Scene.parallel(Lobby, {}), Scene.stop(Lobby)
@@ -24,7 +24,7 @@ it.effect("a restored stack and uninterrupted play agree across nested covers, p
       yield* live.step({ Rink: { steer: 1 } })
     }
     const saved = yield* live.checkpoint
-    const copy = yield* Game.restore(game, saved)
+    const copy = yield* Session.restore(game, saved)
     assert.equal(yield* copy.checkpoint, saved)
     const statuses = copy.read(s => s.scenes.map(v => v.status))
     assert.deepEqual(yield* statuses, ["sleeping", "sleeping", "sleeping", "active"])
@@ -50,23 +50,23 @@ it.effect("checkpoints keep the committed tick, exclude pending work and never r
   Effect.gen(function*() {
     const delivered = yield* Deferred.make<void>()
     const confirmations: Policy.Confirmation[] = []
-    const game = Game.make({ name: "Pending", initial: Lobby, scenes: [Lobby, Race, Pause] }).pipe(
-      Game.withPreparation(Scene.resources(Race, () => Effect.never)),
-      Game.withPolicy(Policy.on(Lobby, RunRequested).make(({ confirmation }) => Effect.gen(function*() {
+    const game = Simulation.make({ name: "Pending", initial: Lobby, scenes: [Lobby, Race, Pause] }).pipe(
+      Simulation.withPreparation(Scene.resources(Race, () => Effect.never)),
+      Simulation.withPolicy(Policy.on(Lobby, RunRequested).make(({ confirmation }) => Effect.gen(function*() {
         confirmations.push(confirmation)
         yield* Deferred.succeed(delivered, undefined)
       })))
     )
-    const match = yield* Game.open(game, {})
+    const match = yield* Session.open(game, {})
     yield* match.send(Lobby, new Start({ runId: "old" }))
     yield* match.step()
     yield* Deferred.await(delivered)
     const pending = yield* match.transition(Scene.push(Race, { runId: "loading" }))
     const queued = yield* match.send(Lobby, new Start({ runId: "pending" }))
-    const restored = yield* Game.restore(game, yield* match.checkpoint)
+    const restored = yield* Session.restore(game, yield* match.checkpoint)
     yield* match.stop
-    assert.ok((yield* Effect.flip(queued.awaitConfirmed)) instanceof Game.Closed)
-    assert.ok((yield* Effect.flip(pending.awaitCommitted)) instanceof Game.Closed)
+    assert.ok((yield* Effect.flip(queued.awaitConfirmed)) instanceof Session.Closed)
+    assert.ok((yield* Effect.flip(pending.awaitCommitted)) instanceof Session.Closed)
     assert.equal(yield* restored.read(s => s.pending), undefined)
     const events = yield* Effect.forkChild(Stream.runCollect(restored.events), { startImmediately: true })
     assert.deepEqual((yield* restored.step()).frames[0]!.frame.receipts, [])
@@ -82,24 +82,24 @@ it.effect("checkpoints keep the committed tick, exclude pending work and never r
 
 it.effect("a single-scene session restores its props, clock and state with a new input queue", () =>
   Effect.gen(function*() {
-    const game = Game.fromScene(Race)
-    const live = yield* Game.open(game, { runId: "saved" }, { seed: 42 })
+    const game = Simulation.fromScene(Race)
+    const live = yield* Session.open(game, { runId: "saved" }, { seed: 42 })
     yield* live.send(new Boost())
     yield* live.step()
     const json = yield* live.checkpoint
-    const copy = yield* Game.restore(game, json, { inputCapacity: 1 })
+    const copy = yield* Session.restore(game, json, { inputCapacity: 1 })
     assert.equal(yield* copy.checkpoint, json)
     yield* copy.send(new Boost())
-    assert.ok((yield* Effect.flip(copy.send(new Boost()))) instanceof Game.InputFull)
+    assert.ok((yield* Effect.flip(copy.send(new Boost()))) instanceof Session.InputFull)
     yield* live.send(new Boost())
     assert.deepEqual(yield* copy.step(), yield* live.step())
-    assert.ok((yield* Effect.flip(Game.restore(Relay, json))) instanceof Game.InvalidCheckpoint)
-    assert.ok((yield* Effect.flip(Game.restore(Game.fromScene(Rink), json))) instanceof Scene.InvalidCheckpoint)
+    assert.ok((yield* Effect.flip(Session.restore(Relay, json))) instanceof Session.InvalidCheckpoint)
+    assert.ok((yield* Effect.flip(Session.restore(Simulation.fromScene(Rink), json))) instanceof Scene.InvalidCheckpoint)
   }), 4000)
 
 it.effect("all members validate before leasing resources and a failed restore unwinds every owner", () =>
   Effect.gen(function*() {
-    const match = yield* Game.open(Relay, {})
+    const match = yield* Session.open(Relay, {})
     yield* match.send(Lobby, new Start({ runId: "one" }))
     yield* match.step()
     yield* match.transition(Scene.push(Pause, {}))
@@ -113,12 +113,12 @@ it.effect("all members validate before leasing resources and a failed restore un
       () => Effect.sync(() => { log.push("close " + id) })
     )
     const game = Relay.pipe(
-      Game.withPreparation(Scene.resources(Race, (state, id) => {
+      Simulation.withPreparation(Scene.resources(Race, (state, id) => {
         assert.equal(state.tick, 1)
         assert.equal(state.props.runId, "one")
         return acquire(id)
       })),
-      Game.withPreparation(Scene.resources(Pause, (_, id) => Effect.andThen(acquire(id), Effect.fail("offline" as const))))
+      Simulation.withPreparation(Scene.resources(Pause, (_, id) => Effect.andThen(acquire(id), Effect.fail("offline" as const))))
     )
     const data = JSON.parse(saved)
     const [base, top] = data.layers
@@ -132,29 +132,29 @@ it.effect("all members validate before leasing resources and a failed restore un
           ...JSON.parse(menu.checkpoint), version: 3
         }) }].map(fields => ({ layers: [base, { ...top, members: [{ ...menu, ...fields }] }] }))
     ]) {
-      assert.ok((yield* Effect.flip(Game.restore(game, JSON.stringify({ ...data, ...patch })))) instanceof Game.InvalidCheckpoint)
+      assert.ok((yield* Effect.flip(Session.restore(game, JSON.stringify({ ...data, ...patch })))) instanceof Session.InvalidCheckpoint)
     }
-    assert.ok((yield* Effect.flip(Game.restore(game, "{"))) instanceof Game.InvalidCheckpoint)
+    assert.ok((yield* Effect.flip(Session.restore(game, "{"))) instanceof Session.InvalidCheckpoint)
     assert.deepEqual(log, [])
-    assert.equal(yield* Effect.flip(Game.restore(game, saved)), "offline")
+    assert.equal(yield* Effect.flip(Session.restore(game, saved)), "offline")
     assert.deepEqual(log, ["open 2", "open 3", "close 3", "close 2"])
-    assert.throws(() => Game.make({ ...Relay.definition, version: 0 }), /version/)
-    const upgraded = Game.make({ ...Relay.definition, version: 2 })
-    assert.ok((yield* Effect.flip(Game.restore(upgraded, saved))) instanceof Game.InvalidCheckpoint)
+    assert.throws(() => Simulation.make({ ...Relay.definition, version: 0 }), /version/)
+    const upgraded = Simulation.make({ ...Relay.definition, version: 2 })
+    assert.ok((yield* Effect.flip(Session.restore(upgraded, saved))) instanceof Session.InvalidCheckpoint)
   }), 4000)
 
 it.effect("interrupting restore releases even a suspended resource acquisition", () =>
   Effect.gen(function*() {
-    const match = yield* Game.open(Relay, {})
+    const match = yield* Session.open(Relay, {})
     const saved = yield* match.checkpoint
     const ready = yield* Deferred.make<void>()
     let closed = 0
-    const game = Relay.pipe(Game.withPreparation(Scene.resources(Lobby, () => Effect.gen(function*() {
+    const game = Relay.pipe(Simulation.withPreparation(Scene.resources(Lobby, () => Effect.gen(function*() {
       yield* Effect.addFinalizer(() => Effect.sync(() => { closed++ }))
       yield* Deferred.succeed(ready, undefined)
       yield* Effect.never
     }))))
-    const pending = yield* Effect.forkChild(Game.restore(game, saved))
+    const pending = yield* Effect.forkChild(Session.restore(game, saved))
     yield* Deferred.await(ready)
     yield* Fiber.interrupt(pending)
     assert.equal(closed, 1)
@@ -162,7 +162,7 @@ it.effect("interrupting restore releases even a suspended resource acquisition",
 
 it.effect("the saved pause menu still routes through to the same results as uninterrupted play", () =>
   Effect.gen(function*() {
-    const match = yield* Game.open(Relay, {})
+    const match = yield* Session.open(Relay, {})
     yield* match.send(Lobby, new Start({ runId: "relay" }))
     yield* match.step()
     yield* match.send(Race, new Boost())
@@ -170,8 +170,8 @@ it.effect("the saved pause menu still routes through to the same results as unin
     yield* match.step()
     const saved = yield* match.checkpoint
     yield* match.stop
-    const copy = yield* Game.restore(Relay, saved)
-    assert.ok((yield* Effect.flip(copy.send(Race, new Boost()))) instanceof Game.Inactive)
+    const copy = yield* Session.restore(Relay, saved)
+    assert.ok((yield* Effect.flip(copy.send(Race, new Boost()))) instanceof Session.Inactive)
     yield* copy.send(Pause, new Continue())
     yield* copy.step()
     for (let i = 2; i <= 76; i++) {

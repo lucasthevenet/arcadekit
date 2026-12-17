@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { Game, Input, Scene, Tick } from "arcadekit"
+import { Simulation, Input, Scene, Tick } from "arcadekit"
 import { Multiplayer } from "arcadekit/multiplayer"
 import { Interest, Replica } from "arcadekit/replication"
 
@@ -79,7 +79,7 @@ export const Reef = Scene.define({
   }
 })
 
-export const Expedition = Multiplayer.define(Game.fromScene(Reef), {
+export const Expedition = Multiplayer.define(Simulation.fromScene(Reef), {
   players: pilots, input: { x: axis(), y: axis(), point: button() },
   predict: () => ({}),
   controls: ({ players: { amber: a, aqua: b } }) =>

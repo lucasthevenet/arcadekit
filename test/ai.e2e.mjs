@@ -2,14 +2,14 @@ import { strict as assert } from "node:assert"
 import { build } from "esbuild"
 import { buildExample, test } from "./example-browser.mjs"
 import { Effect } from "effect"
-import { Game } from "arcadekit"
+import { Simulation, Session } from "arcadekit"
 import { Replay } from "arcadekit/replay"
 import { flowers, height, Meadow, Select, Weather, width } from "../examples/ai.ts"
 
 test("the garden simulation matches Node for 610 ticks and reacts to pointer and touch", async ({ browser }) => {
   // The bee takes shelter with nectar, then finishes its delivery and changes destination.
   const run = await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-    const session = yield* Game.open(Game.fromScene(Meadow), {})
+    const session = yield* Session.open(Simulation.fromScene(Meadow), {})
     const recorder = yield* Replay.record(session, { checkpointInterval: 30 })
     const checkpoints = []
     for (let tick = 1; tick <= 610; tick++) {
@@ -33,12 +33,12 @@ test("the garden simulation matches Node for 610 ticks and reacts to pointer and
   const bundle = await build({
     stdin: {
       contents: `import { Effect } from "effect"
-        import { Game } from "arcadekit"
+        import { Simulation, Session } from "arcadekit"
         import { Replay } from "arcadekit/replay"
         import { Meadow } from "./examples/ai.ts"
         export const verify = json => Effect.runPromise(Effect.gen(function*() {
           const tape = yield* Replay.decode(json)
-          const game = Game.fromScene(Meadow)
+          const game = Simulation.fromScene(Meadow)
           const gather = yield* Replay.seek(game, tape, 78)
           const shower = yield* Replay.seek(game, tape, 388)
           const final = yield* Replay.verify(game, tape)

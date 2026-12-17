@@ -2,13 +2,13 @@ import { strict as assert } from "node:assert"
 import { build } from "esbuild"
 import { buildExample, test } from "./example-browser.mjs"
 import { Effect } from "effect"
-import { Game } from "arcadekit"
+import { Simulation, Session } from "arcadekit"
 import { Replay } from "arcadekit/replay"
 import { Answer, Ferry, Signal } from "../examples/dialogue.ts"
 
 test("The Last Ferry preserves dialogue choices across replay and reload", async ({ browser }) => {
   const run = await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-    const game = yield* Game.open(Game.fromScene(Ferry), {})
+    const game = yield* Session.open(Simulation.fromScene(Ferry), {})
     const recorder = yield* Replay.record(game, { checkpointInterval: 4 })
     const say = (node, turn, choice) => new Answer({ reply: { node, turn, choice } })
     const flash = lamp => new Signal({ lamp })
@@ -33,12 +33,12 @@ test("The Last Ferry preserves dialogue choices across replay and reload", async
   const bundle = await build({
     stdin: {
       contents: `import { Effect } from "effect"
-        import { Game } from "arcadekit"
+        import { Simulation, Session } from "arcadekit"
         import { Replay } from "arcadekit/replay"
         import { Ferry } from "./examples/dialogue.ts"
         export const verify = json => Effect.runPromise(Effect.gen(function*() {
           const tape = yield* Replay.decode(json)
-          const game = Game.fromScene(Ferry)
+          const game = Simulation.fromScene(Ferry)
           const lights = yield* Replay.seek(game, tape, 5)
           const crossing = yield* Replay.seek(game, tape, 13)
           const end = yield* Replay.verify(game, tape)

@@ -1,5 +1,5 @@
 import { Deferred, Effect, Exit, Schema, Scope } from "effect"
-import { Game, Scene, Tick } from "arcadekit"
+import { Simulation, Session, Scene, Tick } from "arcadekit"
 import { BrowserHost } from "arcadekit/browser"
 import { Inspector, Profiler } from "arcadekit/inspector"
 import { Replay } from "arcadekit/replay"
@@ -80,8 +80,8 @@ export async function relay() {
 
 export async function couriers() {
   const scope = Scope.makeUnsafe()
-  const game = Game.fromScene(Couriers)
-  const session = await Effect.runPromise(Game.open(game, {}).pipe(Scope.provide(scope)))
+  const game = Simulation.fromScene(Couriers)
+  const session = await Effect.runPromise(Session.open(game, {}).pipe(Scope.provide(scope)))
   const tool = await Effect.runPromise(Inspector.mount(session, { open: true, maxTicks: 3 }).pipe(Scope.provide(scope)))
   await Effect.runPromise(Effect.gen(function*() {
     yield* session.send(new Dispatch({ parcel: "<img src=x onerror=alert(1)>", speed: 1 }))
@@ -101,8 +101,8 @@ export async function couriers() {
 export function lifecycle() {
   return Effect.runPromise(Effect.scoped(Effect.gen(function*() {
     const gate = yield* Deferred.make<void>()
-    const game = Relay.pipe(Game.withPreparation(Scene.resources(Pause, () => Deferred.await(gate))))
-    const match = yield* Game.open(game, {})
+    const game = Relay.pipe(Simulation.withPreparation(Scene.resources(Pause, () => Deferred.await(gate))))
+    const match = yield* Session.open(game, {})
     const inspector = yield* Inspector.mount(match, { maxTicks: 2 })
     const load = yield* match.transition(Scene.push(Pause, {}, { below: "sleep" }))
     yield* match.step()
@@ -134,8 +134,8 @@ export function broken() {
     const scene = Scene.define({ name: "Broken", clock: Tick.fixed(60), model: Schema.Number }).logic({
       init: () => 0, step: ({ tick }) => tick === 1 ? Infinity : tick
     })
-    const game = Game.fromScene(scene)
-    const session = yield* Game.open(game, {})
+    const game = Simulation.fromScene(scene)
+    const session = yield* Session.open(game, {})
     const invalid = yield* Effect.flip(Inspector.mount(session, { maxTicks: 0 }))
     const inspector = yield* Inspector.mount(session, { maxTicks: 1 })
     yield* session.step()
@@ -149,7 +149,7 @@ export function broken() {
 
 export function exclusive() {
   return Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-    const game = yield* Game.open(Game.fromScene(Couriers), {})
+    const game = yield* Session.open(Simulation.fromScene(Couriers), {})
     const profiler = yield* Profiler.attach(game)
     const error = yield* Effect.flip(Inspector.mount(game))
     const panel = yield* Inspector.mount(game, { profile: false, tab: "profile", open: true })

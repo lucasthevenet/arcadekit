@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Deferred, Effect, Option, Result, Schema } from "effect"
-import { Game, Policy } from "arcadekit"
+import { Simulation, Policy } from "arcadekit"
 import { Dialogue } from "arcadekit/dialogue"
 import { Multiplayer } from "arcadekit/multiplayer"
 import { Quest } from "arcadekit/quests"
@@ -207,7 +207,7 @@ it.effect("a late question retracts a predicted quest reward before the confirme
       rewards.push(event.quest)
       yield* Deferred.succeed(paid, undefined)
     }))
-    const rules = Multiplayer.define(Game.fromScene(Ferry).pipe(Game.withPolicy(policy)), {
+    const rules = Multiplayer.define(Simulation.fromScene(Ferry).pipe(Simulation.withPolicy(policy)), {
       players: ["first", "second"], input: {}, hashInterval: 1
     })
     const host = yield* Multiplayer.host(rules, {}, { match: "pier" })

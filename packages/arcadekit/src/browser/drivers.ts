@@ -1,5 +1,5 @@
 import * as Effect from "effect/Effect"
-import * as Game from "../Game.js"
+import * as Session from "../Session.js"
 import * as Input from "../Input.js"
 import type * as Scene from "../Scene.js"
 import * as Tick from "../Tick.js"
@@ -8,7 +8,7 @@ import { attach, devices } from "./devices.js"
 import { profiles, type Settings, type Command } from "./profiles.js"
 import { Trace, type Sample } from "../internal/trace.js"
 
-type Options = Tick.Options & Game.Options
+type Options = Tick.Options & Session.Options
 export type Start<Props> = { readonly props: Props } | { readonly checkpoint: string }
 type Timing = ReturnType<ReturnType<typeof Tick.driver>["advance"]>
 
@@ -39,8 +39,8 @@ export function single<D extends Scene.Spec, E, R, H, N, F>(
     const clock = Tick.driver(screen.game.scene.spec.clock, options)
     const assets = screen.load ? yield* screen.load : undefined
     const session = "checkpoint" in start
-      ? yield* Game.restore(screen.game, start.checkpoint, options)
-      : yield* Game.open(screen.game, start.props, options)
+      ? yield* Session.restore(screen.game, start.checkpoint, options)
+      : yield* Session.open(screen.game, start.props, options)
     let current = yield* session.read(s => s).pipe(Effect.orDie)
     let previous = current
     const controls = yield* attach<Scene.InputLayout<D>, Scene.Intent<D>>(
@@ -78,13 +78,13 @@ export function composed<S extends Scene.Any, I extends S, E, R, P, H, N, F>(
     const binding = screen.bind?.()
     const game = binding?.game ?? screen.game
     const session = "checkpoint" in start
-      ? yield* Game.restore(game, start.checkpoint, options)
-      : yield* Game.open(game, start.props, options)
+      ? yield* Session.restore(game, start.checkpoint, options)
+      : yield* Session.open(game, start.props, options)
     let current = yield* session.read(s => s).pipe(Effect.orDie)
     let previous = current
 
     // Layout maps each registered name to a panel typed for that scene's spec.
-    const panel = (instance: Game.Instance<S>): Renderer.ScenePanel<S["spec"], S, H, N> =>
+    const panel = (instance: Session.Instance<S>): Renderer.ScenePanel<S["spec"], S, H, N> =>
       screen.views[instance.name as keyof typeof screen.views] as Renderer.ScenePanel<S["spec"], S, H, N>
     type L = Scene.InputLayout<S["spec"]>
     type A = Scene.Intent<S["spec"]>
@@ -124,7 +124,7 @@ export function composed<S extends Scene.Any, I extends S, E, R, P, H, N, F>(
         if ("action" in command) yield* session.send(focus.scene as S, command.action)
         else yield* session.transition(command.transition)
       }
-      const result = yield* session.step({ [focus.name]: sample.input } as Game.Inputs<S>)
+      const result = yield* session.step({ [focus.name]: sample.input } as Session.Inputs<S>)
       previous = current
       current = result.state
       if (focus.id !== current.current.id || focus.status !== current.current.status) controls.bind(foreground())
@@ -136,7 +136,7 @@ export function composed<S extends Scene.Any, I extends S, E, R, P, H, N, F>(
         const batches: Renderer.Batch<N>[] = []
         // A historical view may only borrow resources from instances still owned by the host.
         const shown = preview && preview.scenes.every(p => current.scenes.some(s => s.id === p.id)) ? preview : current
-        for (const entry of shown.scenes as readonly Game.Instance<S>[]) {
+        for (const entry of shown.scenes as readonly Session.Instance<S>[]) {
           if (entry.status === "sleeping") continue
           const prior = previous.scenes.find(s => s.id === entry.id)
           const from = !preview && entry.status === "active" && prior?.status === "active" ? prior.state : entry.state

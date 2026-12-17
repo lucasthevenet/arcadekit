@@ -1,6 +1,7 @@
 import * as Effect from "effect/Effect"
 import type * as Scope from "effect/Scope"
-import * as Game from "../Game.js"
+import * as Simulation from "../Simulation.js"
+import * as Session from "../Session.js"
 import type * as Scene from "../Scene.js"
 import { Diverged, InvalidReplay, type Recording, type Tick } from "./format.js"
 import { play, type Compatibility, type Error, type Program } from "./playback.js"
@@ -24,12 +25,12 @@ export type Position<G extends Program> = {
   readonly state: Scene.State<S["spec"]>
   readonly frame: Scene.Frame<S["spec"]> | undefined
 } : {
-  readonly state: Pick<Game.Snapshot<Scenes<G>>, "tick" | "scenes" | "current" | "pending">
-  readonly frames: Game.MatchFrame<Scenes<G>, never>["frames"]
+  readonly state: Pick<Session.Snapshot<Scenes<G>>, "tick" | "scenes" | "current" | "pending">
+  readonly frames: Session.MatchFrame<Scenes<G>, never>["frames"]
 })
 
 export type Branch<G extends Program> = G extends { readonly scene: infer S extends Scene.Any }
-  ? Game.Session<S["spec"]> : Game.Match<Scenes<G>>
+  ? Session.Session<S["spec"]> : Session.Match<Scenes<G>>
 
 type Prepared<G> = Extract<Scenes<G>, { readonly spec: { readonly prepared: NonNullable<Scene.Spec["prepared"]> } }>
 export type BranchOptions<G extends Program> = Compatibility & {
@@ -61,8 +62,8 @@ export function branch<G extends Program>(
     const point = yield* seek(game, recording, tick, options)
     const invalid = (cause: unknown) => new InvalidReplay({ tick, cause })
     if ("scene" in game) {
-      const offline = Game.fromScene(game.scene as Scene.Scene<Scene.Spec>)
-      return (yield* Game.restore(offline, point.checkpoint).pipe(Effect.mapError(invalid))) as Branch<G>
+      const offline = Simulation.fromScene(game.scene as Scene.Scene<Scene.Spec>)
+      return (yield* Session.restore(offline, point.checkpoint).pipe(Effect.mapError(invalid))) as Branch<G>
     }
     const fixtures: Readonly<Record<string, ((props: never) => unknown) | undefined>> = options.prepare ?? {}
     const hooks: Scene.Preparation<Scene.Any, never, never>[] = []
@@ -71,8 +72,8 @@ export function branch<G extends Program>(
       if (!scene?.spec.prepared || !prepare) return yield* Effect.fail(invalid(new TypeError(`Unexpected fixture for ${name}`)))
       hooks.push({ scene, phase: "data", run: ({ props }) => Effect.sync(() => prepare(props)) })
     }
-    const offline = new Game.Composition(game.definition, [], hooks)
-    return (yield* Game.restore(offline, point.checkpoint).pipe(Effect.mapError(invalid))) as Branch<G>
+    const offline = new Simulation.Composition(game.definition, [], hooks)
+    return (yield* Session.restore(offline, point.checkpoint).pipe(Effect.mapError(invalid))) as Branch<G>
   })
 }
 

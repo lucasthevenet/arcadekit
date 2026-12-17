@@ -1,19 +1,19 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Deferred, Effect, Fiber, Schema, Stream } from "effect"
-import { Game, Policy, Scene, Tick } from "arcadekit"
+import { Simulation, Session, Policy, Scene, Tick } from "arcadekit"
 import { Boost, Boosted, CoolingDown, Race } from "../examples/race.ts"
 import { Ranked, Scores, Unavailable } from "../examples/ranked.ts"
 
 const props = { runId: "local" }
-const base = Game.fromScene(Race)
+const base = Simulation.fromScene(Race)
 
 it.effect("enqueue is bounded and each ticket confirms the corresponding outcome", () =>
   Effect.gen(function*() {
-    const session = yield* Game.open(base, props, { inputCapacity: 2 })
+    const session = yield* Session.open(base, props, { inputCapacity: 2 })
     const a = yield* session.send(new Boost())
     const b = yield* session.send(new Boost())
-    assert.ok((yield* Effect.flip(session.send(new Boost()))) instanceof Game.InputFull)
+    assert.ok((yield* Effect.flip(session.send(new Boost()))) instanceof Session.InputFull)
     assert.equal(yield* session.read(s => s.tick), 0)
     const frame = yield* session.step()
     assert.equal(yield* a.awaitConfirmed, frame.receipts[0])
@@ -25,17 +25,17 @@ it.effect("enqueue is bounded and each ticket confirms the corresponding outcome
     yield* session.stop
     yield* session.stop
     yield* session.awaitExit
-    assert.ok((yield* Effect.flip(pending.awaitConfirmed)) instanceof Game.Closed)
-    assert.ok((yield* Effect.flip(session.step())) instanceof Game.Closed)
-    assert.ok((yield* Effect.flip(session.send(new Boost()))) instanceof Game.Closed)
-    assert.ok((yield* Effect.flip(session.read(s => s.tick))) instanceof Game.Closed)
+    assert.ok((yield* Effect.flip(pending.awaitConfirmed)) instanceof Session.Closed)
+    assert.ok((yield* Effect.flip(session.step())) instanceof Session.Closed)
+    assert.ok((yield* Effect.flip(session.send(new Boost()))) instanceof Session.Closed)
+    assert.ok((yield* Effect.flip(session.read(s => s.tick))) instanceof Session.Closed)
   }), 3000)
 
 it.effect("policies obtain services from the caller and publish the finish once", () =>
   Effect.gen(function*() {
     const output: unknown[] = []
     const done = yield* Deferred.make<void>()
-    const session = yield* Game.open(Ranked, props).pipe(Effect.provideService(Scores, {
+    const session = yield* Session.open(Ranked, props).pipe(Effect.provideService(Scores, {
       submit: result => Effect.gen(function*() {
         output.push(result)
         yield* Deferred.succeed(done, undefined)
@@ -65,8 +65,8 @@ it.effect("a slow policy never suspends the tick and a full queue leaves the nex
       order.push(`b${tick}`)
       if (tick === 31) yield* Deferred.succeed(processed, undefined)
     }))
-    const game = base.pipe(Game.withPolicy(first), Game.withPolicy(second))
-    const session = yield* Game.open(game, props, { policyCapacity: 1 })
+    const game = base.pipe(Simulation.withPolicy(first), Simulation.withPolicy(second))
+    const session = yield* Session.open(game, props, { policyCapacity: 1 })
     const one = yield* session.send(new Boost())
     yield* session.step()
     yield* Deferred.await(started)
@@ -75,7 +75,7 @@ it.effect("a slow policy never suspends the tick and a full queue leaves the nex
     yield* session.send(new Boost())
     yield* session.step()
     const three = yield* session.send(new Boost())
-    assert.ok((yield* Effect.flip(session.step())) instanceof Game.PolicyBusy)
+    assert.ok((yield* Effect.flip(session.step())) instanceof Session.PolicyBusy)
     assert.equal(yield* session.read(s => s.tick), 31)
     yield* Deferred.succeed(release, undefined)
     yield* Deferred.await(processed)
@@ -92,7 +92,7 @@ it.effect("scope exit interrupts running work and closes pending tickets", () =>
       Effect.andThen(Deferred.succeed(started, undefined), Effect.never).pipe(
         Effect.ensuring(Effect.sync(() => { released = true }))
       ))
-    const session = yield* Game.open(base.pipe(Game.withPolicy(block)), props)
+    const session = yield* Session.open(base.pipe(Simulation.withPolicy(block)), props)
     yield* session.send(new Boost())
     yield* session.step()
     yield* Deferred.await(started)
@@ -101,18 +101,18 @@ it.effect("scope exit interrupts running work and closes pending tickets", () =>
   }))
   assert.ok(released)
   yield* session.awaitExit
-  assert.ok(Effect.runSync(Effect.flip(ticket.awaitConfirmed)) instanceof Game.Closed)
+  assert.ok(Effect.runSync(Effect.flip(ticket.awaitConfirmed)) instanceof Session.Closed)
 }))
 
 it.effect("policy errors propagate to awaitExit and stop accepting input", () =>
   Effect.gen(function*() {
     const error = new Unavailable({ reason: "offline" })
-    const session = yield* Game.open(Ranked, props).pipe(Effect.provideService(Scores, {
+    const session = yield* Session.open(Ranked, props).pipe(Effect.provideService(Scores, {
       submit: () => Effect.fail(error)
     }))
     for (let i = 0; i < 100; i++) yield* session.step()
     assert.equal(yield* Effect.flip(session.awaitExit), error)
-    assert.ok((yield* Effect.flip(session.step())) instanceof Game.Closed)
+    assert.ok((yield* Effect.flip(session.step())) instanceof Session.Closed)
   }), 3000)
 
 it.effect("a broken invariant stops the session with the previous checkpoint", () =>
@@ -124,10 +124,10 @@ it.effect("a broken invariant stops the session with the previous checkpoint", (
       step: $ => $.evolve({ x: n => n + 1 }),
       invariants: { AtOrigin: m => m.x === 0 }
     })
-    const session = yield* Game.open(Game.fromScene(broken), {})
+    const session = yield* Session.open(Simulation.fromScene(broken), {})
     const start = yield* session.checkpoint
     const error = yield* Effect.flip(session.step())
-    assert.ok(error instanceof Game.TickFailed)
+    assert.ok(error instanceof Simulation.TickFailed)
     assert.equal(error.tick, 1)
     assert.ok(error.cause instanceof Scene.InvariantViolation)
     assert.equal(error.cause.rule, "AtOrigin")
@@ -137,7 +137,7 @@ it.effect("a broken invariant stops the session with the previous checkpoint", (
 
 it.effect("state streams start immediately, coalesce updates and end on stop", () =>
   Effect.gen(function*() {
-    const session = yield* Game.open(base, props)
+    const session = yield* Session.open(base, props)
     const seen = yield* Effect.forkChild(
       Stream.runCollect(session.changes(s => s.model.charges)), { startImmediately: true }
     )
@@ -148,12 +148,12 @@ it.effect("state streams start immediately, coalesce updates and end on stop", (
     yield* session.stop
     assert.deepEqual(yield* Fiber.join(seen), [2, 1])
     const error = yield* Effect.flip(Stream.runDrain(session.events))
-    assert.ok(error instanceof Game.Closed)
+    assert.ok(error instanceof Session.Closed)
   }), 3000)
 
 it.effect("independent event subscribers see facts from their own subscription time", () =>
   Effect.gen(function*() {
-    const session = yield* Game.open(base, props, { eventCapacity: 2 })
+    const session = yield* Session.open(base, props, { eventCapacity: 2 })
     const log = yield* Effect.forkChild(Stream.runCollect(session.events), { startImmediately: true })
     const hold = yield* Deferred.make<void>()
     const entered = yield* Deferred.make<void>()
@@ -179,7 +179,7 @@ it.effect("independent event subscribers see facts from their own subscription t
 
 it.effect("an event stream reports lag at the exact missing cursor and the match continues", () =>
   Effect.gen(function*() {
-    const session = yield* Game.open(base, props, { eventCapacity: 1 })
+    const session = yield* Session.open(base, props, { eventCapacity: 1 })
     const seen: string[] = []
     const reader = yield* Effect.forkChild(Effect.flip(Stream.runForEach(session.events, item =>
       Effect.sync(() => { seen.push(item.event._tag) })
@@ -188,7 +188,7 @@ it.effect("an event stream reports lag at the exact missing cursor and the match
     yield* session.send(new Boost())
     yield* session.step()
     const error = yield* Fiber.join(reader)
-    assert.ok(error instanceof Game.Lagged)
+    assert.ok(error instanceof Session.Lagged)
     assert.deepEqual([error.tick, error.index], [98, 1])
     assert.deepEqual(seen, ["Boosted"])
     assert.equal((yield* session.step()).state.tick, 99)

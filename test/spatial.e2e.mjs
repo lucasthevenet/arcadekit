@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert"
 import { build } from "esbuild"
 import { buildExample, test } from "./example-browser.mjs"
 import { Effect } from "effect"
-import { Game } from "arcadekit"
+import { Simulation, Session } from "arcadekit"
 import * as math from "arcadekit/math"
 import { Replay } from "arcadekit/replay"
 import { Configure, Survey } from "../examples/spatial.ts"
@@ -18,7 +18,7 @@ test("Orbit Survey matches Node for 100 ticks and 1000 poses", async ({ browser 
   }
 
   const run = await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-    const session = yield* Game.open(Game.fromScene(Survey), {})
+    const session = yield* Session.open(Simulation.fromScene(Survey), {})
     const recorder = yield* Replay.record(session, { checkpointInterval: 25 })
     for (let i = 0; i < 100; i++) {
       if (i === 50) yield* session.send(new Configure({ paused: false, mode: "bvh", radius: 220 }))
@@ -30,13 +30,13 @@ test("Orbit Survey matches Node for 100 ticks and 1000 poses", async ({ browser 
   const bundle = await build({
     stdin: {
       contents: `import { Effect } from "effect"
-        import { Game } from "arcadekit"
+        import { Simulation, Session } from "arcadekit"
         import { Replay } from "arcadekit/replay"
         import { Survey } from "./examples/spatial.ts"
         export { Vec3, Quat, Mat4 } from "arcadekit/math"
         export const verify = json => Effect.runPromise(Effect.gen(function*() {
           const tape = yield* Replay.decode(json)
-          const result = yield* Replay.verify(Game.fromScene(Survey), tape)
+          const result = yield* Replay.verify(Simulation.fromScene(Survey), tape)
           return result.checkpoint
         }))`,
       resolveDir: process.cwd()

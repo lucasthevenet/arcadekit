@@ -1,11 +1,11 @@
 import { Console, Effect } from "effect"
-import { Game } from "arcadekit"
+import { Simulation, Session } from "arcadekit"
 import { Replay } from "arcadekit/replay"
 import { Boost, Race } from "./race.ts"
 
-const game = Game.fromScene(Race)
+const game = Simulation.fromScene(Race)
 
-function run(session: Game.Session<typeof Race.spec>, firstBoost: number) {
+function run(session: Session.Session<typeof Race.spec>, firstBoost: number) {
   return Effect.gen(function*() {
     const recorder = yield* Replay.record(session, { checkpointInterval: 15 })
     for (let tick = 1; tick <= 100; tick++) {
@@ -17,7 +17,7 @@ function run(session: Game.Session<typeof Race.spec>, firstBoost: number) {
 }
 
 const play = Effect.gen(function*() {
-  const live = yield* Game.open(game, { runId: "practice" }, { seed: 9 })
+  const live = yield* Session.open(game, { runId: "practice" }, { seed: 9 })
   const json = Replay.encode(yield* run(live, 1))
   yield* live.stop
 

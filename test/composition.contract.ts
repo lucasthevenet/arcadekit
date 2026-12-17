@@ -1,5 +1,5 @@
 import { Effect, type Scope } from "effect"
-import { Game, Policy, Route, Scene } from "arcadekit"
+import { Simulation, Session, Policy, Route, Scene } from "arcadekit"
 import { BrowserHost, Canvas } from "arcadekit/browser"
 import { RelayScreen } from "../examples/relay-canvas.ts"
 import { Boost, Finished, Race } from "../examples/race.ts"
@@ -13,25 +13,25 @@ const submit = Policy.on(Race, Finished).make(({ event, props }) => Effect.gen(f
   const scores = yield* Scores
   yield* scores.submit({ runId: props.runId, ticks: event.ticks, key: props.runId })
 }))
-const program = Relay.pipe(Game.withPolicy(submit), Game.withPreparation(prepare))
-const opening = Game.open(program, {})
-const restoring = Game.restore(program, "json")
+const program = Relay.pipe(Simulation.withPolicy(submit), Simulation.withPreparation(prepare))
+const opening = Session.open(program, {})
+const restoring = Session.restore(program, "json")
 type Check<T extends true> = T
 type Equal<X, Y> = [X, Y] extends [Y, X] ? true : false
 export type Checks = [
   Check<Equal<Effect.Services<typeof opening>, Scope.Scope | Scores>>,
   Check<Equal<Effect.Error<typeof opening>, "no run">>,
   Check<Equal<Effect.Services<typeof restoring>, Scope.Scope | Scores>>,
-  Check<Equal<Effect.Error<typeof restoring>, Game.InvalidCheckpoint | "no run">>,
+  Check<Equal<Effect.Error<typeof restoring>, Session.InvalidCheckpoint | "no run">>,
   Check<Equal<Effect.Success<typeof restoring>, Effect.Success<typeof opening>>>,
-  Check<Equal<Effect.Error<Effect.Success<typeof opening>["awaitExit"]>, Game.TickFailed | Unavailable>>
+  Check<Equal<Effect.Error<Effect.Success<typeof opening>["awaitExit"]>, Simulation.TickFailed | Unavailable>>
 ]
 
 declare const match: Effect.Success<typeof opening>
 // @ts-expect-error restored games retain the original seed
-Game.restore(program, "json", { seed: 5 })
+Session.restore(program, "json", { seed: 5 })
 // @ts-expect-error checkpoints must be serialized
-Game.restore(program, { runId: "wrong" })
+Session.restore(program, { runId: "wrong" })
 match.transition(Scene.replace(Race, { runId: "1" }))
 match.transition(Scene.pop())
 match.send(Race, new Boost())
@@ -52,21 +52,21 @@ Scene.push(Results, { runId: "3" })
 // @ts-expect-error unregistered destination
 match.transition(Scene.push(Rink, {}))
 // @ts-expect-error unregistered initial scene
-Game.make({ name: "oops", scenes: [Race], initial: Pause })
+Simulation.make({ name: "oops", scenes: [Race], initial: Pause })
 // @ts-expect-error wrong initial props
-Game.open(Relay, { runId: "race" })
+Session.open(Relay, { runId: "race" })
 // @ts-expect-error cannot route another scene's event
 Route.on(Lobby, Finished, () => Scene.pop())
 // @ts-expect-error only synchronous plans
 Route.on(Lobby, RunRequested, async () => Scene.pop())
 // @ts-expect-error invalid route destination
-Game.make({ name: "oops", scenes: [Lobby], initial: Lobby, routes: [Route.on(Lobby, RunRequested, () => Scene.replace(Race, { runId: "a" }))] })
+Simulation.make({ name: "oops", scenes: [Lobby], initial: Lobby, routes: [Route.on(Lobby, RunRequested, () => Scene.replace(Race, { runId: "a" }))] })
 // @ts-expect-error invalid route source
-Game.make({ name: "oops", scenes: [Race], initial: Race, routes: [Route.on(Lobby, RunRequested, () => Scene.pop())] })
+Simulation.make({ name: "oops", scenes: [Race], initial: Race, routes: [Route.on(Lobby, RunRequested, () => Scene.pop())] })
 // @ts-expect-error policy belongs to a scene outside this game
-Game.make({ name: "lobby", scenes: [Lobby], initial: Lobby }).pipe(Game.withPolicy(submit))
+Simulation.make({ name: "lobby", scenes: [Lobby], initial: Lobby }).pipe(Simulation.withPolicy(submit))
 // @ts-expect-error preparation belongs to a scene outside this game
-Relay.pipe(Game.withPreparation(Scene.prepare(Rink, Effect.void)))
+Relay.pipe(Simulation.withPreparation(Scene.prepare(Rink, Effect.void)))
 // @ts-expect-error missing services
 Effect.runPromise(Effect.scoped(opening))
 
@@ -79,7 +79,7 @@ const resumed = BrowserHost.restore(screen, "json", canvas)
 export type BrowserChecks = [
   Check<Equal<Effect.Services<typeof resumed>, Scores | Scope.Scope>>,
   Check<Equal<Effect.Success<typeof resumed>, Effect.Success<typeof mounted>>>,
-  Check<Equal<Effect.Error<typeof resumed>, Game.InvalidCheckpoint | BrowserHost.CanvasUnavailable | "no run">>,
+  Check<Equal<Effect.Error<typeof resumed>, Session.InvalidCheckpoint | BrowserHost.CanvasUnavailable | "no run">>,
   Check<Equal<Effect.Services<typeof mounted>, Scores | Scope.Scope>>,
   Check<Equal<Effect.Error<typeof mounted>, BrowserHost.CanvasUnavailable | "no run">>
 ]
@@ -94,8 +94,8 @@ Effect.map(mounted, handle => handle.step())
 // @ts-expect-error restoring on a canvas still gives the host exclusive control over ticks
 Effect.map(resumed, handle => handle.step())
 
-const rinkGame = Game.make({ name: "Rinks", initial: Rink, scenes: [Rink, Race] })
-const rink = Game.open(rinkGame, {})
+const rinkGame = Simulation.make({ name: "Rinks", initial: Rink, scenes: [Rink, Race] })
+const rink = Session.open(rinkGame, {})
 Effect.map(rink, handle => handle.step({ Rink: { steer: 0.8 } }))
 // @ts-expect-error input must match the selected scene's layout
 Effect.map(rink, handle => handle.step({ Rink: { steer: false } }))

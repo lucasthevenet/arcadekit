@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Action, Event, Game, Rejection, Scene, Tick } from "arcadekit"
+import { Action, Event, Simulation, Session, Rejection, Scene, Tick } from "arcadekit"
 import { Multiplayer } from "arcadekit/multiplayer"
 import { Replay } from "arcadekit/replay"
 
@@ -19,12 +19,12 @@ const Arena = Scene.define({
   },
   evolve: { Scored: (model, event) => [...model, event.slot] }
 })
-const arena = Game.fromScene(Arena)
+const arena = Simulation.fromScene(Arena)
 const online = Multiplayer.define(arena, { players: ["red", "blue"], input: {} })
 
 it.effect("local and online player handles use the same declarations and sender-aware replay", () =>
   Effect.gen(function*() {
-    const local = yield* Game.open(arena, {})
+    const local = yield* Session.open(arena, {})
     const zero = yield* local.player.send(new Boost())
     yield* local.step()
     assert.equal((yield* zero.awaitConfirmed).player.slot, 0)

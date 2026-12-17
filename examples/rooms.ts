@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { Game, Input, Scene, Tick } from "arcadekit"
+import { Simulation, Input, Scene, Tick } from "arcadekit"
 import { Multiplayer } from "arcadekit/multiplayer"
 
 const boat = Schema.Struct({ distance: Schema.Int, speed: Schema.Int, next: Schema.Int })
@@ -27,7 +27,7 @@ export const Course = Scene.define({
   }
 })
 
-export const Cup = Multiplayer.define(Game.fromScene(Course), {
+export const Cup = Multiplayer.define(Simulation.fromScene(Course), {
   players: ["red", "blue"], build: "cup-1", input: { trim: Input.button() }, predict: () => ({}),
   controls: ({ players }) => ({ red: players.red.trim, blue: players.blue.trim })
 })
