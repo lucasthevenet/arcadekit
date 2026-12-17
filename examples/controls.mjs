@@ -1,8 +1,11 @@
 import { standalone } from "./standalone.mjs"
 
 /** Shared responsive shell for hands-on API examples. */
-export async function controls(name, title, { body, hint, ink = "#fff5e1", paper = "#101625", accent = "#a4f2cb", css = "", define }) {
-  await standalone(name, title, `<main><header><h1>${title}</h1><output></output></header>
+export async function controls(name, title, {
+  body, hint, header = `<header><h1>${title}</h1><output></output></header>`,
+  ink = "#fff5e1", paper = "#101625", accent = "#a4f2cb", css = "", define
+}) {
+  await standalone(name, title, `<main>${header}
 ${body}<p>${hint}</p></main>`, `
 :root{--accent:${accent};--paper:${paper};--ink:${ink}}
 body{background:var(--paper);color:var(--ink);font:16px/1.5 system-ui}

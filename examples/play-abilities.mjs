@@ -14,13 +14,13 @@ const art = {
     <circle cx="32" cy="32" r="10" fill="#ffcf58" stroke="#ad513d" stroke-width="3"/>
     <circle cx="29" cy="29" r="3.8" fill="#fff8ba"/>`
 }
-const icon = name => `<svg viewBox="0 0 64 64" aria-hidden="true">${art[name]}</svg>`
 const bundle = await build({
   stdin: {
     contents: `import { Effect } from "effect"
       import { play } from "./examples/abilities-canvas.ts"
-      Effect.runFork(play.pipe(Effect.tapError(error =>
-        Effect.sync(() => { document.getElementById("hint").textContent = error.message }))))`,
+      const game = Effect.runFork(play.pipe(Effect.tapError(error =>
+        Effect.sync(() => { document.getElementById("ui").textContent = error.message }))))
+      window.addEventListener("pagehide", () => game.interruptUnsafe(), { once: true })`,
     resolveDir: process.cwd()
   },
   bundle: true, minify: true, write: false
@@ -58,10 +58,13 @@ button:disabled{cursor:default}
 .pips{gap:3px}
 .pips i{height:16px;width:10px;background:#e2e6d9;border-radius:3px}
 .pips i.lit{background:linear-gradient(#ffdf60,#ffac26);box-shadow:inset 0 -2px #e39b2c}
-#game{overflow:hidden;border-radius:26px;box-shadow:0 12px 32px #28574b1a,0 2px 4px #28574b12;background:#fffef9}
-.stage{position:relative}
+main{display:grid;grid-template-columns:minmax(0,1fr);--radius:26px}
+#ui,.hud{display:contents}
+canvas,.islands{grid-area:2/1;border-radius:var(--radius) var(--radius) 0 0}
+.message,.spells{background:#fffef9}
+.spells{border-radius:0 0 var(--radius) var(--radius);box-shadow:0 12px 32px #28574b1a,0 2px 4px #28574b12}
 canvas{display:block;width:100%;height:auto;aspect-ratio:1080/456;object-fit:cover;object-position:50% 40%;background:#77c3e3}
-.islands{position:absolute;inset:0;display:flex}
+.islands{z-index:1;display:flex;overflow:hidden}
 .islands button{height:100%;width:33.333%;padding:0;background:transparent;border:0}
 .islands button:focus-visible{outline:3px dashed #ffffdc;outline-offset:-7px}
 .message{justify-content:center;min-height:67px;gap:18px;font-weight:650;padding:10px 15px;text-align:center}
@@ -115,7 +118,7 @@ footer kbd:nth-of-type(3){margin-left:11px}
   .meter{font-size:14px;padding:0 9px 0 5px;gap:4px}
   .meter svg{width:25px}
   .pips{display:none}
-  #game{border-radius:19px}
+  main{--radius:19px}
   canvas{aspect-ratio:1080/650}
   .message{min-height:75px;font-size:15px;padding:12px;gap:8px}
   .spells{display:grid;grid-template-columns:repeat(3,1fr);padding:0 12px 17px;gap:8px}
@@ -133,44 +136,17 @@ footer kbd:nth-of-type(3){margin-left:11px}
   .spell small{font-size:11px}
 }
 </style>
-<main>
-  <header>
-    <div class="logo">
-      <svg aria-hidden="true" viewBox="0 0 60 60">
-        <path fill="#efab3c" d="M26 3Q27 16 38 17Q28 18 26 31Q24 18 14 17Q24 16 26 3"/>
+<svg width="0" height="0" aria-hidden="true" style="position:absolute"><defs>
+  <g id="iconLogo"><path fill="#efab3c" d="M26 3Q27 16 38 17Q28 18 26 31Q24 18 14 17Q24 16 26 3"/>
         <path fill="#268267" d="M28 53Q1 53 3 26Q30 26 28 53"/>
         <path fill="#76ba59" d="M30 53Q27 21 57 15Q62 47 30 53"/>
-        <path fill="none" d="M13 36L29 53L48 28" stroke="#e6f6e1" stroke-width="3" stroke-linecap="round"/>
-      </svg><h1>Skybloom</h1>
-    </div>
-    <div class="stats">
-      <div class="meter" aria-label="Sunlight">${icon("Sunbeam")}<span>Sunlight</span>
-        <div class="pips">${Array.from({length:9},(_,i) => `<i id="pip${i}"></i>`).join("")}</div>
-        <span><span id="light">0</span> / 9</span>
-      </div>
-      <button id="reset" title="Restart (R)" aria-label="Restart">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5V11H10M4 11A8 8 0 1 1 6 18" stroke="currentColor" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-      </button>
-    </div>
-  </header>
-  <div id="game">
-    <div class="stage">
-      <canvas width="2160" height="1300" aria-label="Three floating islands. Select an island and cast a spell."></canvas>
-      <div class="islands">${[0,1,2].map(i => `<button id="island${i}"></button>`).join("")}</div>
-    </div>
-    <div class="message">
-      <span id="hint" role="status">Preparing the garden…</span>
-      <button id="cancel" hidden>Cancel</button>
-      <button id="again" hidden>Play again</button>
-    </div>
-    <div class="spells">${Object.entries(art).map(([id],i) => `
-      <button class="spell" id="${id}" disabled>
-        ${icon(id)}
-        <span><strong>${id}</strong><small id="${id}State"></small></span>
-        <kbd>${i+1}</kbd>
-      </button>`).join("")}
-    </div>
-  </div>
+        <path fill="none" d="M13 36L29 53L48 28" stroke="#e6f6e1" stroke-width="3" stroke-linecap="round"/></g>
+  <g id="iconReset"><path d="M4 5V11H10M4 11A8 8 0 1 1 6 18" stroke="currentColor" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></g>
+  ${Object.entries(art).map(([id, paths]) => `<g id="icon${id}">${paths}</g>`).join("")}
+</defs></svg>
+<main>
+  <div id="ui"></div>
+  <canvas width="2160" height="1300" aria-label="Three floating islands. Select an island and cast a spell."></canvas>
   <footer><span>Tap an island to aim. Grow all three trees to unlock Bloom.</span>
     <span class="key"><kbd>←</kbd><kbd>→</kbd> Aim <kbd>1</kbd>–<kbd>3</kbd> Cast</span></footer>
 </main>
