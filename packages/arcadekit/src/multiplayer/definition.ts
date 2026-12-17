@@ -80,8 +80,9 @@ export function define<D extends Scene.Spec, E, R, const L extends Input.Layout>
 
 /** Freeze a roster for manual peers, rooms or projections. Seat indices are deterministic. */
 export function bind<D extends Scene.Spec, const P extends string, L extends Input.Layout, E, R>(
-  definition: Definition<D, L, E, R>, roster: readonly P[]
+  source: Definition<D, L, E, R> | Bound<D, string, L, E, R>, roster: readonly P[]
 ): Bound<D, P, L, E, R> {
+  const definition = "definition" in source ? source.definition : source
   const players = Object.freeze([...roster])
   if (players.length > definition.maxPlayers || !players.length || players.some(p => typeof p !== "string" || !p.trim()) ||
       new Set(players).size !== players.length) {

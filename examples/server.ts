@@ -85,7 +85,7 @@ export const Rally = Multiplayer.bind(Multiplayer.define(Simulation.fromScene(Co
   // The model holds a target briefly, then hands an idle paddle to the computer.
   predict: () => ({}),
   controls: ({ seats: [coral, blue] }) => ({
-    coral: coral!.aim, blue: blue!.aim, left: coral!.active, right: blue!.active
+    coral: coral!.aim, blue: blue?.aim ?? 0, left: coral!.active, right: blue?.active ?? false
   })
 }), ["coral", "blue"])
 export type Player = typeof Rally.players[number]

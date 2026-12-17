@@ -83,7 +83,7 @@ export const Expedition = Multiplayer.bind(Multiplayer.define(Simulation.fromSce
   maxPlayers: 2, input: { x: axis(), y: axis(), point: button() },
   predict: () => ({}),
   controls: ({ seats: [a, b] }) =>
-    ({ ax: a!.x, ay: a!.y, pointA: a!.point, bx: b!.x, by: b!.y, pointB: b!.point })
+    ({ ax: a!.x, ay: a!.y, pointA: a!.point, bx: b?.x ?? 0, by: b?.y ?? 0, pointB: b?.point ?? false })
 }), pilots)
 
 export const survey = Replica.project(Expedition, ChartView, {

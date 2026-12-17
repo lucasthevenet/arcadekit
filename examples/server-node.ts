@@ -37,7 +37,7 @@ export const listen = (http: Server) => Effect.gen(function*() {
     assigned.add(player)
     run(Effect.scoped(Effect.gen(function*() {
       const link = yield* Transport.webSocket(socket, { maxPacketBytes: 65_536, capacity: 24 })
-      yield* link.send(player)
+      yield* link.send(JSON.stringify({ match: server.match, player }))
       yield* server.serve(player, link)
     })).pipe(
       Effect.catch(error => error._tag === "TransportFailure" && error.reason === "closed"

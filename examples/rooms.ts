@@ -29,7 +29,7 @@ export const Course = Scene.define({
 
 export const Cup = Multiplayer.bind(Multiplayer.define(Simulation.fromScene(Course), {
   maxPlayers: 2, build: "cup-1", input: { trim: Input.button() }, predict: () => ({}),
-  controls: ({ seats }) => ({ red: seats[0]!.trim, blue: seats[1]!.trim })
+  controls: ({ seats }) => ({ red: seats[0]!.trim, blue: seats[1]?.trim ?? false })
 }), ["red", "blue"])
 export type Boat = typeof Cup.players[number]
 export type State = Scene.State<typeof Course.spec>

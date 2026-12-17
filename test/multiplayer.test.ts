@@ -182,7 +182,7 @@ it.effect("window limits, invalid wire values, spoofed senders, stale sessions a
     assert.ok((yield* bad("invalid")) instanceof Multiplayer.InvalidPacket)
     assert.ok((yield* bad(JSON.stringify({ ...JSON.parse(snapshot), match: "other" }))) instanceof Multiplayer.InvalidPacket)
     const wrong = Multiplayer.bind(Multiplayer.define(Race.simulation, { ...Race.definition, build: "v2" }), Race.players)
-    assert.ok((yield* Effect.flip(Multiplayer.client(wrong, "mint", snapshot))) instanceof Multiplayer.InvalidPacket)
+    assert.ok((yield* Effect.flip(Multiplayer.client(wrong, "mint", snapshot, { maxPrediction: 2 }))) instanceof Multiplayer.InvalidPacket)
     assert.ok((yield* Effect.flip(client.step({ move: 2 }))) instanceof Multiplayer.InvalidPacket)
     const { packet } = yield* client.step({ move: 1 })
     const data = JSON.parse(packet)

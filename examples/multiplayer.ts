@@ -40,5 +40,5 @@ export const Track = Scene.define({
 export const Race = Multiplayer.bind(Multiplayer.define(Simulation.fromScene(Track), {
   maxPlayers: 2,
   input: { move: Input.axis() },
-  controls: ({ seats }) => ({ coral: seats[0]!.move, mint: seats[1]!.move })
+  controls: ({ seats }) => ({ coral: seats[0]!.move, mint: seats[1]?.move ?? 0 })
 }), ["coral", "mint"])

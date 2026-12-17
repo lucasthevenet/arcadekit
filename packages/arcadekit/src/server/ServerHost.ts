@@ -90,7 +90,7 @@ function make<D extends Scene.Spec, P extends string, L extends Input.Layout, E,
   return Effect.gen(function*() {
     const definition = yield* Effect.try({
       try() {
-        if (options.players) return Multiplayer.bind("definition" in source ? source.definition : source, options.players)
+        if (options.players) return Multiplayer.bind(source, options.players)
         if ("players" in source) return source
         throw new TypeError("Supply the match roster")
       },
