@@ -20,7 +20,7 @@ const opening = Replica.player(contract, Race, "mint", link)
 declare const player: Effect.Success<typeof opening>
 const watch = Replica.spectator(contract, link)
 declare const spectator: Effect.Success<typeof watch>
-player.send(12, { input: { move: 1 }, commands: ["dash"] })
+player.send(12, { move: 1 }, ["dash"])
 ServerHost.open(Race, {}, { match: "test", replication: plan })
 type Equal<A, B> = [A, B] extends [B, A] ? true : false
 type Check<A extends true> = A
@@ -36,9 +36,9 @@ spectator.send(1)
 // @ts-expect-error Only declared slots can send inputs
 Replica.player(contract, Race, "orange", link)
 // @ts-expect-error The client preserves command types
-player.send(1, { commands: ["jump"] })
+player.send(1, {}, ["jump"])
 // @ts-expect-error The client preserves input types
-player.send(2, { input: { move: false } })
+player.send(2, { move: false })
 // @ts-expect-error A projection cannot be installed on a different game
 ServerHost.open(Rally, {}, { match: "test", replication: plan })
 // @ts-expect-error A private schema requires a private projection
