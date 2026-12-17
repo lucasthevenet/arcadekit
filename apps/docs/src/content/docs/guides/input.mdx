@@ -84,7 +84,7 @@ console.log(seats.read(input, "coral").move) // 1
 
 Pass `seats.layout` as a scene's `input` and use `seats.read($.input, player)` in its rules. The layout uses flat names like `"mint.move"`. [Gate Rush](../../../../../../examples/input.ts) combines local seats with shared pointer controls. The DOM-free controller accepts virtual key, pointer and wheel events and an optional array of gamepads at `sample(pads)`.
 
-For your own tick loop, open a scoped reader from `arcadekit/browser`. With the [multiplayer race](../../../../../../examples/multiplayer.ts), the sample is already a client submission.
+For your own tick loop, open a scoped reader from `arcadekit/browser`. With the [multiplayer race](../../../../../../examples/multiplayer.ts), step with the sample's controls and send each of its commands.
 
 ```ts
 import { BrowserInput } from "arcadekit/browser"
@@ -95,7 +95,9 @@ const reader = yield* BrowserInput.open(canvas, OnlineRace.input, {
   triggers: [Input.press(Input.gamepad("South"), "dash")]
 })
 // Once per local prediction tick
-const frame = yield* client.step(yield* reader.sample)
+const { input, commands } = yield* reader.sample
+for (const command of commands) yield* client.send(command)
+const frame = yield* client.step(input)
 ```
 
 `BrowserHost` already owns a reader. Only open a separate one for a canvas you drive yourself. Run `pnpm run test:input` for the Chromium checks, including touch cancellation, simulated gamepads and scope cleanup.
