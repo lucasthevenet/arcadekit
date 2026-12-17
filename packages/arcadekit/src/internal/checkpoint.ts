@@ -144,11 +144,15 @@ export function restore<S extends Scene.Any, I extends S>(
       })
       const members = yield* Effect.forEach(group.members, (member, index) => Effect.gen(function*() {
         const source = member.bound && active?.get(member.bound.name)
-        const scene = source ? source.scene as S : scenes.get(member.name)
+        // A bound parent's own push/pop stack is only known once that parent
+        // has been restored. Resolve descendants in their owner's namespace.
+        const scene = source ? source.scene as S
+          : parent && Scene.isTree(parent.scene)
+          ? parent.scene.tree.children.find(child => child.spec.name === member.name) as S | undefined
+          : scenes.get(member.name)
         if (!scene || scene.spec.name !== member.name || !!member.bound !== !!active ||
             (active && (!source || member.status !== "active" || member.bound?.key !== (source.key ?? "") ||
-              Array.from(active.values())[index] !== source)) ||
-            (!active && parent && Scene.isTree(parent.scene) && !parent.scene.tree.children.includes(scene))) {
+              Array.from(active.values())[index] !== source))) {
           return yield* Effect.fail(new InvalidCheckpoint({ cause: new TypeError("Invalid child binding") }))
         }
         const state = yield* scene.restore(member.checkpoint)

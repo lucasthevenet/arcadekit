@@ -141,3 +141,7 @@ bound.logic({ initial: training })
 bound.logic({ children: () => ({ training }) })
 // @ts-expect-error Recovery is derived from the definition.
 bound.logic({ restoreChild: {} })
+// @ts-expect-error The scene with this resource hook is not a member of Rally.
+Simulation.fromScene(Rally).pipe(Simulation.withPreparation(Scene.resources(Pong, () => Effect.void)))
+// @ts-expect-error Policies can only observe the root and its own children.
+Simulation.fromScene(Rally).pipe(Simulation.withPolicy(Policy.on(Race, Finished).make(() => Effect.void)))
