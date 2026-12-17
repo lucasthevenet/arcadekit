@@ -2,20 +2,22 @@ import { Input, type Scene } from "arcadekit"
 import { Browser, Canvas } from "arcadekit/browser"
 import { ArenaLogic, Boost, CancelSearch, Leave, Play, RallyLogic } from "./rally.ts"
 
-const Track = Canvas.scene(ArenaLogic).make({
+const track = (rivals: boolean) => Canvas.scene(ArenaLogic).make({
   size: [800, 360],
   onPress: { Space: new Boost() },
   triggers: [Input.press(Input.mouse(), new Boost()), Input.press(Input.touch(), new Boost())],
-  view: (h, frame) => h.paint("draw", ctx => draw(ctx, frame))
+  view: (h, frame) => h.paint("draw", ctx => draw(ctx, frame, rivals))
 })
 
-export const WebArena = Browser.scene(ArenaLogic).make({
-  view: (h, model) => h.div(
+const TrainingGround = track(false)
+const RaceCircuit = track(true)
+
+const ArenaHud = Browser.scene(ArenaLogic).make({
+  view: (h, model) => h.div.class("hud").children(
     h.header(
       h.div(h.small("Rally  /  One shared track"), h.h1("Slipstream")),
       h.output(h.props.map === "training" ? "Solo · Training" : "Match · Circuit")
     ),
-    h.viewport(Track, { label: "Slipstream. Tap or press Space to boost the mint racer." }),
     h.footer(
       h.p("Tap the track or press Space to boost the mint racer."),
       h.strong.attrs({ id: "score" }).children(model.boosts + " boosts")
@@ -27,7 +29,12 @@ export const WebRally = Browser.scene(RallyLogic).make({
   view: h => {
     const { arena } = h.children
     return h.div(
-      arena(WebArena),
+      h.div.class("arena").children(
+        arena(arena.hosted ? RaceCircuit : TrainingGround, {
+          label: "Slipstream. Tap or press Space to boost the mint racer."
+        }),
+        arena(ArenaHud)
+      ),
       arena.pending
         ? h.button.attrs({ id: "cancel" }).on("click", new CancelSearch()).children("Cancel search")
         : arena.hosted
@@ -37,10 +44,9 @@ export const WebRally = Browser.scene(RallyLogic).make({
   }
 })
 
-function draw(ctx: CanvasRenderingContext2D, { model, props, tick }: Scene.State<typeof ArenaLogic.spec>) {
+function draw(ctx: CanvasRenderingContext2D, { model, props, tick }: Scene.State<typeof ArenaLogic.spec>, live: boolean) {
   ctx.canvas.dataset.map = props.map
   ctx.canvas.dataset.tick = String(tick)
-  const live = props.map === "circuit"
   const sky = ctx.createLinearGradient(0, 0, 0, 196)
   sky.addColorStop(0, live ? "#292358" : "#103957")
   sky.addColorStop(1, live ? "#ff9389" : "#80d5d1")

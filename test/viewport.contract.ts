@@ -37,3 +37,19 @@ Browser.scene(RallyLogic).make({
   // @ts-expect-error A bound child is a different instance from its parent.
   view: h => h.viewport(board)
 })
+
+const court = Canvas.scene(PongLogic).make({ size: [100, 100], view: () => [] })
+const rally = Browser.scene(RallyLogic).make({
+  view: h => {
+    // @ts-expect-error Wrong renderer for the arena.
+    h.children.arena(court)
+    return h.children.arena(board, { onMount: ({ send }) => {
+      send(new Boost())
+      // @ts-expect-error Viewport controls use the child action set.
+      send(new Play({ playlist: "race" }))
+      return Effect.void
+    } })
+  }
+})
+const race = BrowserHost.run(rally, {}, root)
+export type ChildAssets = Check<Asset.Store extends Effect.Services<typeof race> ? true : false>
