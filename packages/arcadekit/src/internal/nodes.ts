@@ -1,3 +1,4 @@
+import { sameScene, type Settings } from "./settings.js"
 import type * as Scope from "effect/Scope"
 import type { Instance } from "../Composition.js"
 import type { Reaction } from "./simulation.js"
@@ -37,6 +38,7 @@ export interface Participant<S extends Scene.Any> {
 }
 
 export interface Slot<S extends Scene.Any> extends Participant<S> {
+  readonly settings: Settings
   readonly link?: {
     readonly handle: Scene.Hosted<Scene.Spec>
     readonly facts: { readonly _tag: string }[]
@@ -111,7 +113,7 @@ export function children(scene: Scene.Any, state: State) {
       if (!binding) continue
       if (!name || unique.has(binding)) throw new TypeError("Expected a distinct named child binding")
       const sceneName = binding.scene.spec.name
-      if (sceneName === scene.spec.name || (names.has(sceneName) && names.get(sceneName) !== binding.scene)) {
+      if (sceneName === scene.spec.name || (names.has(sceneName) && !sameScene(names.get(sceneName)!, binding.scene))) {
         throw new TypeError("Duplicate scene " + sceneName)
       }
       names.set(sceneName, binding.scene)

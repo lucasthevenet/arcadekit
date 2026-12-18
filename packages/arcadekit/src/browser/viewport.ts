@@ -1,3 +1,4 @@
+import { sameScene } from "../internal/settings.js"
 import { Cause, Context, Data, Deferred, Effect, type Scope } from "effect"
 import { Mount, type View } from "effect/ui"
 import type { Html } from "effect/ui/html"
@@ -140,7 +141,7 @@ export function viewport<D extends Scene.Spec, M>(
   h: View.WithTags<M, Presentation.Snapshot, Html.Elements>, snapshot: Presentation.Snapshot
 ): Place<D, M> {
   return (renderer, options = {}) => {
-    if (renderer.game.scene !== snapshot.logic) throw new TypeError("The viewport belongs to another scene")
+    if (!sameScene(renderer.game.scene, snapshot.logic)) throw new TypeError("The viewport belongs to another scene")
     const { id } = snapshot
     const name = snapshot.logic.spec.name
     const interactive = options.input ?? !!(renderer.bindings || renderer.onPress || renderer.triggers)

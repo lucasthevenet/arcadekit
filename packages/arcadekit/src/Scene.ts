@@ -1,3 +1,6 @@
+import type { Pipeable } from "effect/Pipeable"
+import type * as Policy from "./Policy.js"
+import { configure, sameScene } from "./internal/settings.js"
 import type { Request } from "./commands/Command.js"
 import type { Subscription } from "./commands/Subscription.js"
 import type * as Effect from "effect/Effect"
@@ -203,7 +206,7 @@ export interface Frame<D extends Spec> {
   readonly scheduled: ReadonlyArray<{ readonly key: string; readonly receipt: Receipt<Actions<D>> }>
 }
 
-export interface Scene<D extends Spec> {
+export interface Scene<D extends Spec> extends Pipeable {
   readonly spec: D
   readonly initial: (props: Props<D>, ...options: InitialArgs<D>) => State<D>
   /** Bind a local intent to slot zero for direct simulation and test batches. */
@@ -282,7 +285,7 @@ export function define<const S extends Definition, const C extends Bindings = ne
 }
 
 /** Common identity of heterogeneous scenes. Each exported builder retains the concrete spec. */
-export interface Any {
+export interface Any extends Pipeable {
   readonly subscriptions?: (state: never) => readonly unknown[]
   readonly spec: Spec
   readonly initial: (...args: never[]) => unknown
@@ -387,16 +390,17 @@ export function isTree(scene: Any): scene is Tree {
 }
 
 type Descendants<S> = S extends Tree<infer C> ? S | Descendants<C> : S
-export type TreeServices<T extends Tree> = Services<Members<T>["spec"]>
-export type Members<T extends Tree> = T | Descendants<T>
+export type TreeServices<T extends Tree> = Requirements<T>
+type Original<T> = T extends Configuration<infer S extends Any, unknown, unknown, unknown, unknown> ? S : T
+export type Members<T extends Tree> = T | Descendants<T> | Original<Descendants<T>>
 /** Active children play normally. Paused children stay visible without local ticks or input.
  * Sleeping children are also hidden. Descendants inherit these restrictions.
  */
 export type Status = "active" | "paused" | "sleeping"
 
-export interface Preparation<S extends Any, E, R> {
+export interface Preparation<S extends Any, E, R, Phase extends "data" | "resources" = "data" | "resources"> {
   readonly scene: S
-  readonly phase: "data" | "resources"
+  readonly phase: Phase
   readonly run: (input: never, instance: number) => Effect.Effect<unknown, E, R>
 }
 
@@ -409,9 +413,9 @@ type PreparationResult<D extends Spec> = D extends { prepared: Schema.Constraint
 export function prepare<S extends Any, A extends PreparationResult<NoInfer<S>["spec"]>, E, R>(
   scene: S,
   acquire: Effect.Effect<A, E, R> | ((input: PreparationInput<S["spec"]>) => Effect.Effect<A, E, R>)
-): Preparation<S, E, R> {
+): Preparation<S, E, R, S["spec"] extends { prepared: Schema.Constraint } ? "data" : "resources"> {
   return {
-    scene, phase: scene.spec.prepared ? "data" : "resources",
+    scene, phase: (scene.spec.prepared ? "data" : "resources") as S["spec"] extends { prepared: Schema.Constraint } ? "data" : "resources",
     run: typeof acquire === "function" ? acquire : () => acquire
   }
 }
@@ -420,6 +424,52 @@ export function prepare<S extends Any, A extends PreparationResult<NoInfer<S>["s
 export function resources<S extends Any, E, R>(
   scene: S,
   acquire: (state: State<S["spec"]>, instance: number) => Effect.Effect<unknown, E, R>
-): Preparation<S, E, R> {
+): Preparation<S, E, R, "resources"> {
   return { scene, phase: "resources", run: acquire }
+}
+
+// Configuration is covariant in its dependencies. Keep the original scene type
+// so piping another operator combines (rather than intersects) its requirements.
+declare const Config: unique symbol
+export interface Configuration<S, E, P, R, Ready> {
+  readonly [Config]: { readonly source: S; readonly error: E; readonly preparation: P; readonly services: R; readonly ready: Ready }
+}
+type Settings<S> = S extends Configuration<unknown, unknown, unknown, unknown, unknown>
+  ? S[typeof Config] : { source: S; error: never; preparation: never; services: never; ready: never }
+type Configured<S, E, P, R, Ready = never> = Settings<S>["source"] & Configuration<Settings<S>["source"],
+  Settings<S>["error"] | E, Settings<S>["preparation"] | P, Settings<S>["services"] | R, Settings<S>["ready"] | Ready>
+
+export type All<S extends Any> = S extends Tree ? Members<S> : S
+export type Requirements<S extends Any> = Services<All<S>["spec"]> | Settings<All<S>>["services"]
+export type Failure<S extends Any> = Settings<All<S>>["error"]
+export type LoadError<S extends Any> = Settings<All<S>>["preparation"]
+export type Runnable<S extends Any> = S["spec"] extends { prepared: Schema.Constraint }
+  ? [Settings<S>["ready"]] extends [never] ? never : S
+  : S
+
+/** Install a confirmed policy on this scene or one of its descendants. */
+export function withPolicy<D extends Spec, E, R>(policy: Policy.Policy<D, E, R>) {
+  return <S extends Any>(scene: S & ([D] extends [All<S>["spec"]] ? unknown : never)): Configured<S, E, never, R> => {
+    if (!isTree(scene) && !sameScene(scene, policy.scene)) throw new TypeError("Policy belongs to a different scene")
+    return configure(scene, { policy }) as Configured<S, E, never, R>
+  }
+}
+
+/** Install a data loader or an instance-scoped resource hook. */
+export function withPreparation<T extends Any, P, R, K extends "data" | "resources">(hook: Preparation<T, P, R, K>) {
+  type Installed<S extends Any> = Configured<S, never, P, R,
+    K extends "data" ? T["spec"] extends S["spec"] ? "loader" : never : never>
+  return <S extends Any>(scene: S & ([T["spec"]] extends [All<S>["spec"]] ? unknown : never)): Installed<S> => {
+    if (!isTree(scene) && !sameScene(scene, hook.scene)) throw new TypeError("Preparation belongs to a different scene")
+    return configure(scene, { hook }) as Installed<S>
+  }
+}
+
+/** Supply prepared data for a deterministic fixture or a replicated scene. */
+export function withPrepared<const A>(prepared: A) {
+  return <S extends Any>(scene: S & (S["spec"] extends { prepared: Schema.Constraint }
+    ? [A] extends [Prepared<S["spec"]>] ? unknown : never : never)): Configured<S, never, never, never, "fixture"> => {
+    if (!scene.spec.prepared) throw new TypeError("This scene has no prepared data")
+    return configure(scene, { prepared }) as Configured<S, never, never, never, "fixture">
+  }
 }
