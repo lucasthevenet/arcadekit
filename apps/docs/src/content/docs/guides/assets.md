@@ -57,7 +57,7 @@ const play = (canvas: HTMLCanvasElement) =>
   BrowserHost.run(screen, {}, canvas).pipe(Effect.provide(Asset.layer({ retries: 2 })))
 ```
 
-Provide the layer around the entire game or host so the store outlives its leases. The browser waits for the incoming view's assets before switching. A paused or sleeping scene keeps its leases. A failed transition releases its candidate resources. The headless game loads only the course. Run the [Canvas example](../../../../../../examples/assets-canvas.ts) on localhost or HTTPS with `Effect.runFork(play(canvas))` and press Space to restart.
+Provide the layer around the entire game or host so the store outlives its leases. The browser waits for the incoming view's assets before switching. A paused or sleeping scene keeps its leases. If a child fails to load, the runtime releases the resources acquired for the new children and keeps the previous children installed. The headless game loads only the course. Run the [Canvas example](../../../../../../examples/assets-canvas.ts) on localhost or HTTPS with `Effect.runFork(play(canvas))` and press Space to restart.
 
 ## Loading and lifetime
 

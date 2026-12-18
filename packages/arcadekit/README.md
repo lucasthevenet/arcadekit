@@ -115,9 +115,21 @@ For local debugging, import `Inspector` from `arcadekit/inspector` and run `yiel
 
 Open **Profile** to select a slow tick and inspect its ECS systems, display frames, memory and network counters. Supply `collisions.project` to draw Rapier geometry in screen coordinates. For a headless session, use `const profiler = yield* Profiler.attach(session)` and `yield* profiler.snapshot` from the same package. `Profiler.traffic()` measures successful transport packets without storing payloads. See the [profiling guide](https://github.com/lucasthevenet/arcadekit/blob/main/apps/docs/src/content/docs/guides/profiling.md) and [Peg Drop](https://github.com/lucasthevenet/arcadekit/blob/main/examples/profiling-view.ts).
 
-A game is a root scene. Use `Scene.define(spec).logic({ init, update, step })` to define it. Return a new model from an update, or chain `$.evolve(patch).emit(fact)`. Return `$.reject(reason)` for a refusal. A navigation action can just return `$.run(Scene.replace(child))`.
+A game is a root scene. Use `Scene.define(spec).logic({ init, update, step })` to define it. Return a new model from an update, or chain `$.evolve(patch).emit(fact)`. Return `$.reject(reason)` for a refusal. A pause action can return `$.evolve({ paused: true })`. The parent selects its children from the model.
 
-Declare a persistent child once with `const arena = Scene.child(ArenaLogic, { props: { map: "training" } })` and `children: () => ({ arena })` on the definition. The parent can return `$.run(arena.join(matchmake(playlist)))`, `$.run(arena.cancelJoin())` or `$.run(arena.leave())`. Practice stays playable during the search. See [Slipstream](https://github.com/lucasthevenet/arcadekit/blob/main/examples/rally.ts) for the complete flow and [Wind Relay](https://github.com/lucasthevenet/arcadekit/blob/main/examples/relay.ts) for manual push and pop layers.
+```ts
+children: ({ model }) => ({
+  race: Scene.child(Race, {
+    props: { runId: model.runId }, key: model.runId,
+    status: model.paused ? "paused" : "active"
+  }),
+  pause: model.paused && Scene.child(Pause, { props: {} })
+})
+```
+
+The same name, scene and key keep the race alive. Pausing freezes it under the menu. A sleeping child is hidden too. The runtime uses the same declaration to restore each child and its `onEmit` handlers.
+
+Declare a persistent child once with `const arena = Scene.child(ArenaLogic, { props: { map: "training" } })` and `children: () => ({ arena })` on the definition. The parent can return `$.run(arena.join(matchmake(playlist)))`, `$.run(arena.cancelJoin())` or `$.run(arena.leave())`. Practice stays playable during the search. See [Slipstream](https://github.com/lucasthevenet/arcadekit/blob/main/examples/rally.ts) for the complete flow and [Wind Relay](https://github.com/lucasthevenet/arcadekit/blob/main/examples/relay.ts) for a lobby, a pausable race and results.
 
 `Session.open` and `Session.restore` give you a manual driver. `Session.start` drives ticks automatically. `Simulation.fromScene` builds a reusable definition for policies and preparation.
 

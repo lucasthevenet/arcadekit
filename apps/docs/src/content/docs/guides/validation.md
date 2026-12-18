@@ -6,4 +6,4 @@ Open [Production validation in GitHub Actions](https://github.com/lucasthevenet/
 
 For local reproduction, run `pnpm run test:production` for a short check or `pnpm run test:soak` for a minute per target. The [validation guide](../../../../../../VALIDATION.md) covers browser installation, thresholds and longer trials.
 
-This alpha supports local scene stacks and networked single-scene simulations.
+This alpha supports local scene trees and networked single-scene simulations.

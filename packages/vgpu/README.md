@@ -14,7 +14,7 @@ const screen = Vgpu.configure({ background: 0x20233f }).scene(Rink).make({
 const run = BrowserHost.run(screen, {}, canvas)
 ```
 
-Use `Vgpu.game(game)` for scene stacks. The browser host owns the game clock. The adapter submits a single vgpu frame with the visible panels in order. Each panel has its own set of unique keys.
+Use `Vgpu.game(game)` to draw the visible children of a scene tree in declaration order. The browser host owns the game clock. The adapter submits a single vgpu frame with the visible panels in order. Each panel has its own set of unique keys.
 
 - `h.rect`, `h.circle` and `h.sprite` use logical pixels. Circles use their center. Rectangles and sprites use their top-left corner, with rotation in radians about their center. Use `withAssets` to load bitmaps and `frame: [x, y, width, height]` for an atlas region.
 - `h.batch(key, image, count, write)` writes into a reusable instance buffer. Pass `null` for colored rectangles. Each callback receives a reset scratch row and its index. Set `x`, `y`, `width`, `height`, `tint`, `alpha` and `rotation` directly. Do not hold onto the row.

@@ -23,7 +23,7 @@ const devices = Layer.merge(Asset.layer(), WebAudio.layer({ maxVoices: 32 }))
 
 Provide `devices` around the whole host. Call `yield* WebAudio.unlockOn(canvas.ownerDocument)` during setup to resume audio inside a pointer, click or keyboard gesture. Alternatively run `Audio.unlock` directly in the gesture handler. A suspended device rejects playback with `AudioError` and reason `"suspended"`. `Audio.prepare` can fetch and decode a clip while suspended. Use `WebAudio.layer({ context })` to share an existing `AudioContext`. The owner of a supplied context closes it.
 
-`Audio.on` runs as a confirmed, match-owned policy. Each cue uses the match tick and event index to ignore duplicate delivery within that match. Policies also receive the originating scene instance in `confirmation.instance`. Fetch and playback run independently of other policies. A cue can finish across scene replacement. It logs a load or playback failure by default, or calls its `onError` callback. Preparing a required sound during scene entry makes a failure block that transition.
+`Audio.on` runs as a confirmed, match-owned policy. Each cue uses the match tick and event index to ignore duplicate delivery within that match. Policies also receive the originating scene instance in `confirmation.instance`. Fetch and playback run independently of other policies. A cue can finish across scene replacement. It logs a load or playback failure by default, or calls its `onError` callback. Preparing a required sound during scene entry keeps the current children in place if loading fails.
 
 | API | Behavior |
 | --- | --- |

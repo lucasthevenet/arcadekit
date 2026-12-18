@@ -31,7 +31,7 @@ update: {
 }
 ```
 
-The next action sees the updated model. `$.emit` preserves fact order and leaves the model alone. An action that only changes a child can return `$.run(Scene.pop())`. Its acceptance has an empty event list. Return `$.reject(reason)` to discard the action's staged changes. After the actions, `step` advances the world. The runtime validates the model and invariants before publishing the tick.
+The next action sees the updated model. `$.emit` preserves fact order and leaves the model alone. A resume action can return `$.evolve({ paused: false })` and let the parent’s `children` declaration remove the menu. Its acceptance has an empty event list. Return `$.reject(reason)` to discard the action's staged changes. After the actions, `step` advances the world. The runtime validates the model and invariants before publishing the tick.
 
 Use `scene.decodeAction(unknown)` at input boundaries. It checks the tag and rejects unexpected fields. Use `scene.checkpoint(state)` and `yield* scene.restore(json)` to replay from a validated snapshot. Checkpoints contain the scene name, version, frequency, props, tick, model and random state. They exclude pending actions, live services and policy work. Bump the scene version when changing the meaning of saved data.
 

@@ -21,7 +21,7 @@ export class Simulation<D extends Scene.Spec, E = never, R = never> extends Pipe
 }
 
 /**
- * Describe a single-scene simulation. Install policies on this definition before opening a session.
+ * Describe a simulation for a scene or a scene tree. Install policies on this definition before opening a session.
  *
  * @category Constructors
  * @since 1.0.0-alpha.0

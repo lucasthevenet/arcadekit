@@ -64,7 +64,7 @@ yield* Effect.scoped(Effect.gen(function*() {
 yield* handle.input.reset
 ```
 
-Changes belong to one mount. A patch updates named bindings, with `null` clearing one. Supplying `triggers`, `onPress` or `onTransition` replaces that list or table. `reset` restores the original profile. For a stage, use `handle.input(Race)` to configure that panel, even while another scene is in front.
+Changes belong to one mount. A patch updates named bindings, with `null` clearing one. Supplying `triggers` or `onPress` replaces that list or table. A shortcut can send an action handled by the focused scene or its nearest ancestor that declares it. `reset` restores the original profile. For a stage, use `handle.input(Race)` to configure that panel, even while another scene is in front.
 
 A context takes over controls for its Effect scope. Closing it restores the previous mapping, including changes made to the base while the context was open. The simulation keeps ticking. Pass `{ blockBelow: false }` as the second argument to keep lower bindings and triggers. Higher bindings override matching control names and both trigger lists run, top first.
 

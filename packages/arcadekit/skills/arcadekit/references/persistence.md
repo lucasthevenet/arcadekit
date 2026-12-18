@@ -13,9 +13,9 @@ Choose the data by what should survive.
 
 Use `scene.checkpoint(state)` to serialize a snapshot and `yield* scene.restore(json)` to validate and resume it. Compare the next tick of the restored run with uninterrupted play using the same input batch.
 
-For a session or composed match, capture `yield* handle.checkpoint`. Resume in a fresh scope with `yield* Session.restore(game, json)` or `yield* BrowserHost.restore(screen, json, canvas)`. Restore the whole composition to preserve stack order, instance IDs and local scene clocks.
+For a session or composed match, capture `yield* handle.checkpoint`. Resume in a fresh scope with `yield* Session.restore(game, json)` or `yield* BrowserHost.restore(screen, json, canvas)`. Restore the whole composition to preserve child order, status, instance IDs and local scene clocks. The parent’s `children` declaration rebuilds the bindings and event handlers.
 
-- A checkpoint captures committed state including seeded streams, future timers, prepared data and world snapshots. Queued requests, pending transitions and unfinished policies stay with the old runtime. Wait for required confirmations before capture.
+- A checkpoint captures committed state including seeded streams, future timers, prepared data and world snapshots. Queued requests, in-flight loaders and unfinished policies stay with the original runtime. A restored model may cause a new load. Hosted children return to their declared local sessions. Wait for required confirmations before capture.
 - Restore validates the snapshot and skips initialization and data preparation. Live resources and view assets are acquired again. Keep any physics engine alive for the full restored session.
 - Treat checkpoints as trusted, build-compatible data. Use stable names and bump the relevant scene, world or game version for incompatible changes. Handle an incompatible checkpoint explicitly, preserving recoverable progress.
 

@@ -3,38 +3,43 @@ title: "Save and resume a match"
 topics: [save]
 ---
 
-Stack checkpoint format 2 stores instance IDs, parent relationships, layer status and the event tags handled by each parent. For [bound children](/guides/composition/), it also saves the binding name and key. The runtime resolves these against the restored parent. A pending search is abandoned and practice keeps its progress. A hosted child recovers into a fresh local session, even if both sessions used the same props. Loading never starts matchmaking.
+A composed save records the named children that were running, including paused and sleeping instances. Restore reads the parent state and calls the same [children declaration](/guides/composition/) to recover the bindings and their event handlers. In Wind Relay, a restored race can still report `Finished` to its parent.
 
-For manual stacks, give the parent a `restoreChild` resolver for dynamic bindings and return a local replacement from a hosted child's `onExit`. Supply the same handlers and bump the parent version when their meaning changes. Missing recovery bindings fail with `Session.InvalidCheckpoint`. Replay format 3 records committed tree edits and confirmed inputs. Create new saves and recordings for this alpha.
+This alpha uses **composed checkpoint format 3** and **replay format 4**. Create new composed saves and recordings. The standalone scene checkpoint format is unchanged.
 
 Both single-scene sessions and composed matches expose `checkpoint`. The result is a JSON string. `Session.restore` takes the original game definition and that string. It returns a fresh scoped session or match, ready for the next tick.
 
 ```ts
 import { Effect } from "effect"
-import { Session, Scene } from "arcadekit"
-import { Continue, Pause, Relay } from "./examples/relay.ts"
+import { Session } from "arcadekit"
+import { Continue, PauseRun, Relay, Start, WindRelay } from "./examples/relay.ts"
 
 const saved = await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
   const match = yield* Session.open(Relay, {}, { seed: 123 })
-  const menu = yield* match.transition(Scene.push(Pause, {}))
-  yield* menu.awaitReady
+  yield* match.send(WindRelay, new Start({ runId: "practice" }))
+  yield* match.step()
+  yield* match.send(WindRelay, new PauseRun())
   yield* match.step()
   return yield* match.checkpoint
 })))
 
 const resume = Effect.gen(function*() {
   const match = yield* Session.restore(Relay, saved)
-  yield* match.send(Pause, new Continue())
-  return (yield* match.step()).state.current.name // Lobby
+  yield* match.send(WindRelay, new Continue())
+  return (yield* match.step()).state.current.name
 })
+
+await Effect.runPromise(Effect.scoped(resume)) // "Race"
 ```
 
 In a browser, use `yield* handle.checkpoint` and `yield* BrowserHost.restore(screen, saved, canvas)`. The host draws the restored state immediately. Keyboard input, interpolation and wall-clock timing start fresh.
 
-- A composed checkpoint keeps layer order, parallel ownership, local activity, cover rules, the match tick, the seed for future scenes and the instance and transition counters. Each scene keeps its own tick, random state, props, prepared data, model and optional world, including Rapier snapshots.
-- Capture reads the last committed stack. A pending transition, queued action, ticket, transition notification or outstanding policy stays with its original runtime. Wait for any required confirmations before saving. Restore starts with clean queues and emits no past events.
-- Restore validates the whole stack before running resource hooks. It skips `init` and prepared data loaders. It reacquires `Scene.resources`, resource-only `Scene.prepare` hooks and view assets in scene order. Failure or interruption releases everything acquired for that attempt.
-- Treat checkpoints as trusted data for a compatible game build. `Session.InvalidCheckpoint` covers incompatible or malformed data. The game name, initial scene, registered names and versions must match. Set `version` on the root scene (default 1) and bump it when changing the meaning of child transitions or other game rules. Scene versions cover individual models and worlds.
+- A composed checkpoint keeps the tree in declaration order, each binding name and key, local activity, instance IDs, the match tick, seed and counters. Each scene keeps its own tick, random state, props, prepared data, model and optional world, including Rapier snapshots.
+- During a load the parent can already describe its next children. The save also retains the earlier parent state that selected the installed children. Restore recovers those children first. A later tick can prepare the pending selection again.
+- Queued actions, tickets, live effects and outstanding policies stay with the original runtime. Wait for required confirmations before saving. Restore starts with clean queues and emits no past events.
+- A pending join leaves the local run intact. A hosted child returns to a fresh local session using the declared props. Restore never starts matchmaking.
+- Restore validates the tree before running resource hooks. For saved local instances it skips `init` and data preparation, then reacquires `Scene.resources`, resource-only `Scene.prepare` hooks and view assets. Failure or interruption releases resources for that attempt.
+- Use trusted checkpoints from a compatible build. Missing children, changed keys, incompatible versions and missing event handlers fail with `Session.InvalidCheckpoint`. Bump the root `version` (default 1) when changing the meaning of child selection or event handlers. Scene versions cover individual models and worlds.
 
 ## Store progress across releases
 

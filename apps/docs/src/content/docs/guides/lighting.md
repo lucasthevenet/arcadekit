@@ -3,7 +3,7 @@ title: "Three.js lighting and render passes"
 topics: [three]
 ---
 
-The Three.js package exports `RenderGraph` alongside `Three`. A pass writes to its own target. The named output writes to the current drawing surface. The adapter renders the entire scene stack into a scene pass, so a shader can process overlays along with the world.
+The Three.js package exports `RenderGraph` alongside `Three`. A pass writes to its own target. The named output writes to the current drawing surface. The adapter renders all visible scenes into a scene pass, so a shader can process overlays along with the world.
 
 ```ts
 import { RenderGraph, Three } from "@arcadekit/three"

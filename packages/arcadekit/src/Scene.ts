@@ -217,7 +217,10 @@ export interface Scene<D extends Spec> {
 export { InvalidAction, InvalidCheckpoint, InvariantViolation } from "./internal/errors.js"
 
 /**
- * Define the protocol of a scene before writing its rules. Call `.logic` to get a reusable scene, then `.initial` for each independent playthrough.
+ * Define the contract of a scene and call `.logic` to supply its behavior.
+ * For a tree, declare `children` here and run the root with `Session.open` or `Session.start`.
+ * Each child is selected from the parent model and props. Restore uses the same declaration.
+ * For a single scene, `.initial` and `.step` also work directly.
  *
  * Keep the handlers synchronous. The same inputs, seed and tick count must produce the same state on every host.
  *
@@ -331,6 +334,34 @@ type Handlers<S extends Any, D extends Spec> = {
     ($: FrameContext<D>, event: Extract<Fact<S["spec"]>, { readonly _tag: K }>, state: State<S["spec"]>) => Result<D, Fact<D>, unknown> | Next<D> | undefined }
 }
 
+/**
+ * Bind a child to a name returned by its parent's `children` function. Keeping
+ * the name, scene and key preserves the instance. Change the key for new initial
+ * props or return `false` to remove it. Child facts reach `onEmit` before the
+ * parent finishes the tick.
+ *
+ * @example
+ * ```ts
+ * import { Schema } from "effect"
+ * import { Action, Scene } from "arcadekit"
+ *
+ * class TogglePause extends Action.make("TogglePause") {}
+ * const Track = Scene.define({ name: "Track" }).logic({})
+ * const Menu = Scene.define({ name: "Menu" }).logic({})
+ * const Game = Scene.define({
+ *   name: "Racer", model: Schema.Boolean, actions: [TogglePause],
+ *   children: ({ model: paused }) => ({
+ *     track: Scene.child(Track, { props: {}, status: paused ? "paused" : "active" }),
+ *     menu: paused && Scene.child(Menu, { props: {} })
+ *   })
+ * }).logic({
+ *   init: () => false,
+ *   update: { TogglePause: $ => $.set(!$.model) }
+ * })
+ * ```
+ *
+ * @category Constructors
+ */
 export function child<S extends Any, D extends Spec = Spec>(scene: S, options: Handlers<S, D> & {
   readonly props: Props<S["spec"]>
   readonly key?: string
@@ -358,6 +389,9 @@ export function isTree(scene: Any): scene is Tree {
 type Descendants<S> = S extends Tree<infer C> ? S | Descendants<C> : S
 export type TreeServices<T extends Tree> = Services<Members<T>["spec"]>
 export type Members<T extends Tree> = T | Descendants<T>
+/** Active children play normally. Paused children stay visible without local ticks or input.
+ * Sleeping children are also hidden. Descendants inherit these restrictions.
+ */
 export type Status = "active" | "paused" | "sleeping"
 
 export interface Preparation<S extends Any, E, R> {
