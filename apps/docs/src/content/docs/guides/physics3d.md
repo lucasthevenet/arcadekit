@@ -14,19 +14,18 @@ pnpm add @dimforge/rapier3d-compat@0.21.0
 [Domino Run](../../../../../../examples/dominoes.ts) runs headlessly. Its [Three.js board](../../../../../../examples/dominoes-three.ts) draws the tiles. Its [HTML view](../../../../../../examples/dominoes-view.ts) uses Effect UI for the buttons and counters. Both use the same scene logic.
 
 ```ts
-const Controls = Browser.scene(scene).make({
+const DominoRun = Browser.scene(scene).make({
   view: (h, model) => h.section(
+    h.viewport(Board, { label: "Domino Run" }),
     h.button.disabled(model.running).on("click", new Push()).children("Push first tile"),
     h.button.on("click", new Restart()).children("Reset"),
     h.output(String(model.fallen))
   )
 })
-const game = yield* BrowserHost.mountEffect(Board, {}, canvas)
-yield* BrowserHost.attach(Controls, game, panel)
-yield* game.awaitExit
+yield* BrowserHost.run(DominoRun, {}, panel)
 ```
 
-The board drives the clock. Attaching the controls observes committed state and sends actions to that same session. A camera toggle lives in an ordinary Effect UI component and stays out of physics recordings.
+The browser host advances the simulation once per fixed tick. The Three.js viewport draws the tiles, and the HTML controls observe the same session. A timer overlays the canvas with CSS and lets pointer events reach the board. A camera toggle lives in an ordinary Effect UI component and stays out of physics recordings.
 
 ```ts
 import { Effect, Option, Schema } from "effect"

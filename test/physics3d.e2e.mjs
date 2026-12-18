@@ -52,9 +52,13 @@ test("the domino chain matches 300 Rapier ticks and renders in Three", async ({ 
   page.setDefaultTimeout(10000)
   const button = name => page.getByRole("button", { name })
   const checkLayout = async () => {
-    const header = await page.locator("header").boundingBox()
+    assert.equal(await page.locator("#ui canvas").count(), 1)
+    const header = await page.locator("#ui header").boundingBox()
     const board = await page.locator("canvas").boundingBox()
     assert.ok(header.y + header.height <= board.y, "the controls belong above the board")
+    const timer = await page.locator("#time").boundingBox()
+    assert.ok(timer.y >= board.y && timer.y + timer.height <= board.y + board.height)
+    assert.equal(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.tagName, timer), "CANVAS")
     assert.doesNotMatch(await page.locator("#ui").textContent(), /Loading/)
   }
   await button("Push first tile").waitFor()
@@ -88,5 +92,6 @@ test("the domino chain matches 300 Rapier ticks and renders in Three", async ({ 
   assert.ok(await board.evaluate(canvas => canvas === document.querySelector("canvas")))
   await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pagehide")))
   await page.waitForFunction(() => !document.querySelector("#ui button"))
+  assert.equal(await page.locator("canvas").count(), 0)
   assert.deepEqual(errors, [])
 })

@@ -3,11 +3,10 @@ import { standalone } from "./standalone.mjs"
 await standalone("dominoes", "Domino Run", `<main>
   <div class="brand"><i></i> Arcadekit &nbsp;/&nbsp; Rapier 3D</div>
   <div id="ui"></div>
-  <canvas width="1080" height="540" aria-label="A winding row of colored dominoes. Press Space to start and R to reset."></canvas>
   <footer>Tap the board to tip the first tile. With the board focused, press Space to start or R to reset.</footer>
 </main>`, `
   body { background: #f6f4ef; color: #172e38; font: 16px/1.4 system-ui,sans-serif }
-  main { display: grid; grid-template-columns: minmax(0, 1fr); width: min(94vw,1000px); margin: clamp(20px,4.5vh,56px) auto }
+  main { width: min(94vw,1000px); margin: clamp(20px,4.5vh,56px) auto }
   header, nav, .brand, section, .counter { display: flex; align-items: center; gap: 10px }
   .brand, small { font: 600 12px/1.5 ui-monospace,monospace; letter-spacing: .11em; text-transform: uppercase; color: #50616b }
   .brand i { background: #ec5f38; height: 16px; width: 7px; border-radius: 2px; transform: skew(-22deg); box-shadow: 10px 0 #f0aa2b,20px 0 #28a792; margin: 0 22px 0 4px }
@@ -20,9 +19,11 @@ await standalone("dominoes", "Domino Run", `<main>
   #push:hover:enabled { background: #0a5040 }
   #push:disabled { background: #d7e9e0; border-color: transparent; color: #1c6552; cursor: default }
   #ui:empty::before { content: "Loading…" }
-  #ui, .controls { display: contents }
-  section { padding: 18px 28px; gap: 48px; grid-row: 4; border-radius: 0 0 18px 18px; background: white; box-shadow: 0 4px 18px #17384e0a }
-  canvas { grid-row: 3; border-radius: 18px 18px 0 0; display: block; width: 100%; height: auto; background: #113546; cursor: pointer }
+  .table { position: relative }
+  .timer { position: absolute; top: 4%; right: 2%; border-radius: 7px; padding: 6px 11px;
+    color: #f6f4ef; background: #092735dc; font: 600 15px ui-monospace, monospace; pointer-events: none }
+  section { padding: 18px 28px; gap: 48px; border-radius: 0 0 18px 18px; background: white; box-shadow: 0 4px 18px #17384e0a }
+  canvas { border-radius: 18px 18px 0 0; display: block; width: 100%; height: auto; background: #113546; cursor: pointer }
   canvas:focus-visible { outline-offset: -3px; outline: 3px solid #4ac7ac }
   section > div:first-child { flex: 1 }
   section > div:last-child { min-width: 110px }
@@ -34,6 +35,7 @@ await standalone("dominoes", "Domino Run", `<main>
   #progress { width: 0; height: 100%; background: #1aa78d }
   footer { font-size: 15px; margin-top: 16px }
   @media(max-width:700px) {
+    .timer { font-size: 12px; padding: 3px 7px }
     nav { width: 100% }
     button { flex: 1; padding: 11px 4px; font-size: 14px }
     #push { flex: 1.4; min-width: 0 }
