@@ -26,6 +26,8 @@ export interface Participant<S extends Scene.Any> {
   state: State
   /** Keep only the validated entry snapshot in local evidence. */
   readonly external?: State
+  /** Parent snapshot selecting the installed children while a different selection loads. */
+  selection?: State
   source?: Scene.Mount
   binding?: Scene.Mount
   bound?: { readonly name: string; readonly key: string }

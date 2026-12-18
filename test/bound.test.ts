@@ -174,3 +174,51 @@ it.effect("status preserves a subtree, suppresses input and survives save and re
     const replay = yield* Replay.verify(Simulation.fromScene(App), yield* recording.stop)
     assert.equal(replay.checkpoint, yield* session.checkpoint)
   })))
+
+it.effect("a pending selection can be saved, interrupted, retried by key and verified without loading", () =>
+  Effect.scoped(Effect.gen(function*() {
+    const gate = yield* Deferred.make<void>()
+    const entered: string[] = []
+    const released: string[] = []
+    const Course = Scene.define({ name: "Course", props: Schema.Struct({ key: Schema.String }) }).logic({})
+    const App = Scene.define({
+      name: "App", model: Schema.Struct({ key: Schema.NullOr(Schema.String) }), actions: [Select],
+      children: ({ model: { key } }) => ({
+        track: key === null && Scene.child(Track, { props: {} }),
+        course: key !== null && Scene.child(Course, { key, props: { key } })
+      })
+    }).logic({ init: () => ({ key: null }), update: { Select: ($, { key }) => $.set({ key }) } })
+    const game = Simulation.fromScene(App).pipe(
+      Simulation.withPreparation(Scene.resources(Course, ({ props: { key } }) => Effect.gen(function*() {
+        entered.push(key)
+        yield* Effect.addFinalizer(() => Effect.sync(() => { released.push(key) }))
+        if (key === "bad") return yield* Effect.fail("unavailable")
+        yield* Deferred.await(gate)
+      })))
+    )
+    const session = yield* Session.open(game, {})
+    const recording = yield* Replay.record(session)
+    const select = (key: string | null) => Effect.andThen(session.send(App, new Select({ key })), session.step())
+    const old = (yield* select("slow")).state
+    assert.ok(old.pending)
+    assert.equal(old.current.name, "Track")
+    yield* session.player(Track).send(new Tap())
+    assert.equal((yield* session.step()).state.current.state.model, 1)
+    const saved = yield* session.checkpoint
+    const copy = yield* Session.restore(game, saved)
+    assert.equal(yield* copy.checkpoint, saved)
+    yield* copy.stop
+    assert.equal((yield* select("bad")).state.lastTransition?._tag, "TransitionFailed")
+    assert.equal((yield* session.step()).state.current.id, old.current.id)
+    assert.deepEqual(entered, ["slow", "bad"])
+    assert.deepEqual(released, ["slow", "bad"])
+    yield* select("retry")
+    yield* Deferred.succeed(gate, undefined)
+    yield* Effect.yieldNow
+    const next = (yield* session.step()).state
+    assert.equal(next.current.name, "Course")
+    assert.equal(next.current.state.tick, 0)
+    const tape = yield* recording.stop
+    assert.equal((yield* Replay.verify(game, tape)).checkpoint, yield* session.checkpoint)
+    assert.deepEqual(entered, ["slow", "bad", "retry"])
+  })))

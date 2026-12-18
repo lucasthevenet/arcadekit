@@ -70,18 +70,26 @@ export function composed<S extends Scene.Any, I extends S, E, R, P, H, N, F>(
     type L = Scene.InputLayout<S["spec"]>
     type A = Scene.Intent<S["spec"]>
     type T = Scene.Transition<S>
-    const mappings = new Map(game.definition.scenes.map(scene => {
+    // Conditional children need no up-front registry. An inactive panel can
+    // still be configured before its scene enters the tree for the first time.
+    const mappings = new Map<S, ReturnType<typeof profiles<L, A, Command<A, T>, T>>>()
+    function mappingFor(scene: S) {
+      const existing = mappings.get(scene)
+      if (existing) return existing
+      if (!Object.hasOwn(screen.views, scene.spec.name)) throw new TypeError("Missing view for " + scene.spec.name)
       const view = screen.views[scene.spec.name as keyof typeof screen.views] as Renderer.ScenePanel<S["spec"], S, H, N>
       const install = (next: Input.Controller<L, Command<A, T>>) => {
         if (current.current.status === "active" && current.current.scene === scene) controls.bind(next)
       }
-      return [scene, profiles<L, A, Command<A, T>, T>(
+      const mapping = profiles<L, A, Command<A, T>, T>(
         (scene.spec.input ?? {}) as L, view, options.inputCapacity ?? 256, install,
         action => ({ action }), transition => ({ transition })
-      )]
-    }))
+      )
+      mappings.set(scene, mapping)
+      return mapping
+    }
     const idle = Input.controller({} as L, {})
-    const foreground = () => current.current.status === "active" ? mappings.get(current.current.scene as S)!.controller : idle
+    const foreground = () => current.current.status === "active" ? mappingFor(current.current.scene as S).controller : idle
     const controls = yield* Effect.acquireRelease(
       Effect.sync(() => devices(canvas, foreground(), () => {
         clock.reset()
@@ -94,8 +102,7 @@ export function composed<S extends Scene.Any, I extends S, E, R, P, H, N, F>(
       })
     )
     function input<U extends S>(scene: U) {
-      const mapping = mappings.get(scene)
-      if (!mapping) throw new TypeError("Expected a registered scene")
+      const mapping = mappingFor(scene)
       return mapping.settings as Settings<Scene.InputLayout<U["spec"]>, Scene.Intent<U["spec"]>, T>
     }
     const tick = Effect.gen(function*() {

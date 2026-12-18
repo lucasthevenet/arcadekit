@@ -50,7 +50,7 @@ export function withPolicy<D extends Scene.Spec, E, R>(policy: Policy.Policy<D, 
       ? Scene.Scene<D> extends S ? unknown : never : unknown)
   ): Installed<G, E, R> => {
     if (game instanceof Composition) {
-      return new Composition(game.definition, [...game.policies, policy], game.preparations) as Installed<G, E, R>
+      return new Composition(game.definition, [...game.policies, policy], game.preparations, game.prepareView) as Installed<G, E, R>
     }
     if (game.scene !== policy.scene) throw new TypeError("Policy belongs to a different scene")
     return new Simulation(game.scene, [...game.policies, policy], ...game.initialization) as Installed<G, E, R>

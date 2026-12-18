@@ -198,7 +198,7 @@ export function play<G extends Program>(
             // did not change. A closure retained from an older tick is stale.
             for (const { slot } of walk(stack)) {
               if (!Scene.isTree(slot.scene) || !slot.scene.bindings || slot.external) continue
-              const bindings = children(slot.scene, slot.state)
+              const bindings = children(slot.scene, slot.selection ?? slot.state)
               const active = slot.children?.[0]?.members ?? []
               if (bindings.size !== active.length) throw new TypeError("Missing child edit")
               for (const member of active) {

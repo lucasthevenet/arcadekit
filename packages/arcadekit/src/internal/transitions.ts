@@ -45,6 +45,15 @@ export function transitions<S extends Scene.Any, I extends S, E, R, P>(
     const { seed } = start
     let lastId = "layers" in start ? start.lastId : 0
     let lastKey = "layers" in start ? start.lastKey : 0
+    type Selection = ReturnType<typeof children>
+    interface Change {
+      readonly key: number
+      readonly desired: Selection
+      readonly scopes: Scope.Closeable[]
+      readonly fiber: Fiber.Fiber<Map<string, Slot<S>>, P>
+    }
+    const changes = new Map<Slot<S>, Change>()
+    const failed = new WeakMap<Slot<S>, Selection>()
     const loads = new Map<Slot<S> | number | undefined, Loading<S, P>>()
     let edited = false
     let applied: Scene.Transition<S> | undefined
@@ -55,6 +64,7 @@ export function transitions<S extends Scene.Any, I extends S, E, R, P>(
         for (const hook of game.preparations) {
           if (hook.scene === slot.scene && hook.phase === "resources") yield* hook.run(slot.state as never, slot.id)
         }
+        if (game.prepareView) yield* game.prepareView(slot.scene.spec.name, slot.id)
         const owner = yield* commands(slot.scene, slot.input.deliver)
         return Object.assign(slot, { commands: owner })
       })
@@ -97,7 +107,7 @@ export function transitions<S extends Scene.Any, I extends S, E, R, P>(
         if (Scene.isTree(scene)) {
           const first = scene.tree.initial
           if (first) slot.children = [layer(yield* enter(first.scene as S, first.props, yield* Scope.fork(scope), id, first))]
-          else yield* reconcile(slot, state)
+          else yield* reconcile(slot, state, true)
         }
         return slot
       }).pipe(Scope.provide(scope), Effect.provideContext(context))
@@ -140,9 +150,17 @@ export function transitions<S extends Scene.Any, I extends S, E, R, P>(
       })
     }
 
+    function discard(parent: Slot<S>) {
+      const change = changes.get(parent)
+      if (!change) return Effect.void
+      changes.delete(parent)
+      change.fiber.interruptUnsafe()
+      return Effect.forEach(change.scopes, scope => retire(scope, Exit.void, change.fiber), { discard: true })
+    }
+
     function cancel(parent?: Slot<S> | number) {
       const old = loads.get(parent)
-      if (!old) return Effect.void
+      if (!old) return typeof parent === "object" ? discard(parent) : Effect.void
       loads.delete(parent)
       const reason = new Superseded({ key: old.key })
       reject(old, reason)
@@ -150,31 +168,83 @@ export function transitions<S extends Scene.Any, I extends S, E, R, P>(
       return Effect.asVoid(retire(old.scope, Exit.fail(reason), old.fiber))
     }
 
-    // Keep siblings in declaration order. A different key replaces just that
-    // member, even when several bindings use the same scene definition.
-    function reconcile(parent: Slot<S>, state: { readonly tick: number }): Effect.Effect<void, P> {
+    function same(a: Selection, b: Selection) {
+      return a.size === b.size && [...a].every(([name, binding]) => {
+        const next = b.get(name)
+        return next?.scene === binding.scene && (next.key ?? "") === (binding.key ?? "")
+      })
+    }
+
+    // Initial entry waits for the whole tree. Later edits prepare only new children
+    // and publish the complete selection together at a tick boundary.
+    function reconcile(parent: Slot<S>, state: { readonly tick: number }, initial = false): Effect.Effect<void, P> {
       return Effect.gen(function*() {
-        if (!Scene.isTree(parent.scene) || !parent.scene.bindings) return
         const active = children(parent.scene, state)
         const old = parent.children?.[0]?.members ?? []
-        const next: Array<{ slot: Slot<S>; status: Scene.Status }> = []
+        const retained = new Map<string, Slot<S>>()
+        const fresh = new Map<string, Scene.Mount>()
         for (const [name, binding] of active) {
-          const key = binding.key ?? ""
-          const retained = old.find(({ slot }) => slot.bound?.name === name &&
-            slot.bound.key === key && slot.scene === binding.scene)
-          if (retained) {
-            retained.slot.source = binding
-            if (!retained.slot.external) retained.slot.binding = binding
-            next.push(retained.status === (binding.status ?? "active") ? retained : { slot: retained.slot, status: binding.status ?? "active" })
-          } else {
-            const child = yield* enter(binding.scene as S, binding.props, yield* Scope.fork(parent.scope), parent.id, binding)
-            child.bound = { name, key }
-            child.source = binding
-            next.push({ slot: child, status: binding.status ?? "active" })
-          }
+          const member = old.find(({ slot }) => slot.bound?.name === name &&
+            slot.bound.key === (binding.key ?? "") && slot.scene === binding.scene)
+          if (member) retained.set(name, member.slot)
+          else fresh.set(name, binding)
         }
-        if (next.length === old.length && next.every((entry, i) => entry === old[i])) return
-        edited = true
+        const load = (scopes: Scope.Closeable[]) => Effect.gen(function*() {
+          const ready = new Map<string, Slot<S>>()
+          for (const [name, binding] of fresh) {
+            const scope = yield* Scope.fork(parent.scope)
+            scopes.push(scope)
+            const child = yield* enter(binding.scene as S, binding.props, scope, parent.id, binding)
+            child.bound = { name, key: binding.key ?? "" }
+            ready.set(name, child)
+          }
+          return ready
+        })
+        let ready: Map<string, Slot<S>> | undefined
+        let change = changes.get(parent)
+        if (change && !same(change.desired, active)) {
+          yield* discard(parent)
+          change = undefined
+        }
+        const previous = failed.get(parent)
+        if (previous && same(previous, active)) return
+        failed.delete(parent)
+        if (initial) ready = yield* load([])
+        else if (fresh.size) {
+          if (!change) {
+            const scopes: Scope.Closeable[] = []
+            const fiber = yield* Effect.forkIn(Effect.interruptible(load(scopes)), owner, { startImmediately: true })
+            change = { key: ++lastKey, desired: active, scopes, fiber }
+            changes.set(parent, change)
+            parent.selection ??= parent.state
+            edited = true
+          }
+          const result = change.fiber.pollUnsafe()
+          if (!result) return
+          if (Exit.isFailure(result)) {
+            last = new TransitionFailed({ key: change.key, cause: result.cause })
+            failed.set(parent, active)
+            yield* discard(parent)
+            return
+          }
+          ready = result.value
+          changes.delete(parent)
+          last = Object.freeze({ _tag: "Applied", key: change.key })
+        }
+
+        const next = [...active].map(([name, binding]) => {
+          const slot = retained.get(name) ?? ready!.get(name)!
+          slot.source = binding
+          if (!slot.external) slot.binding = binding
+          return { slot, status: binding.status ?? "active" }
+        })
+        if (parent.selection) {
+          delete parent.selection
+          edited = true
+        }
+        if (next.length === old.length && next.every(({ slot, status }, i) =>
+          old[i]!.slot === slot && old[i]!.status === status)) return
+        if (!initial) edited = true
         parent.children = next.length ? [{ below: "continue", members: next }] : []
         for (const member of old) {
           if (next.some(item => item.slot === member.slot)) continue
@@ -285,7 +355,7 @@ export function transitions<S extends Scene.Any, I extends S, E, R, P>(
       begin: () => { edited = false },
       get edited() { return edited },
       reconcile,
-      get pending() { return loads.values().next().value?.key },
+      get pending() { return loads.values().next().value?.key ?? changes.values().next().value?.key },
       cancel,
       get last() { return last },
       get applied() { return applied },
@@ -296,9 +366,9 @@ export function transitions<S extends Scene.Any, I extends S, E, R, P>(
         function copy(groups: Stack<S>): Layers<Participant<S>> {
           return groups.map(group => ({
             below: group.below,
-            members: group.members.map(({ slot: { id, scene, state, external, children, binding, bound }, status }) => ({
+            members: group.members.map(({ slot: { id, scene, state, external, children, binding, bound, selection }, status }) => ({
               slot: {
-                id, scene, state, ...(bound && { bound }), ...(binding?.onEmit && { handlers: handlerTags(binding)! }),
+                id, scene, state, ...(selection && { selection }), ...(bound && { bound }), ...(binding?.onEmit && { handlers: handlerTags(binding)! }),
                 ...(external && { external }), ...(children && { children: copy(children) })
               }, status
             }))

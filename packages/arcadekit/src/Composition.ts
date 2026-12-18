@@ -27,7 +27,9 @@ export class Composition<S extends Scene.Any, I extends S, E = never, R = never,
   constructor(
     readonly definition: Definition<S, I>,
     readonly policies: readonly BoundPolicy<S, E, R>[] = [],
-    readonly preparations: readonly Scene.Preparation<S, P, R>[] = []
+    readonly preparations: readonly Scene.Preparation<S, P, R>[] = [],
+    /** A renderer can acquire assets when a conditional child first enters. */
+    readonly prepareView?: (name: string, id: number) => Effect.Effect<void, P, R>
   ) {
     super()
     // Bound children are selected from live parent state. Their membership is
@@ -84,7 +86,7 @@ export function withPreparation<T extends Scene.Any, P, R>(preparation: Scene.Pr
   ): Composition<S, I, E, R | R0, P | P0> =>
     new Composition<S, I, E, R | R0, P | P0>(game.definition, game.policies, [
       ...game.preparations, preparation as Scene.Preparation<T & S, P, R>
-    ])
+    ], game.prepareView)
 }
 
 export class Inactive extends Data.TaggedError("Inactive")<{ readonly scene: string }> {}

@@ -28,6 +28,7 @@ const envelope = Schema.Struct({
       status: Schema.Literals(["active", "paused", "sleeping"]),
       handlers: Schema.optionalKey(Schema.Array(Schema.String)),
       disconnected: Schema.optionalKey(Schema.Literal(true)),
+      selection: Schema.optionalKey(Schema.String),
       checkpoint: Schema.String
     }))
   }))
@@ -68,6 +69,7 @@ export function checkpoint<S extends Scene.Any, I extends S>(
           name: slot.scene.spec.name, id: slot.id, status, ...(slot.bound && { bound: slot.bound }),
           handlers: slot.handlers ?? handlerTags(slot.binding),
           ...(slot.external && { disconnected: true as const }),
+          ...(slot.selection && { selection: slot.scene.checkpoint(slot.selection as never) }),
           checkpoint: slot.scene.checkpoint((slot.external ?? slot.state) as never)
         })) as [EncodedStack["layers"][number]["members"][number], ...EncodedStack["layers"][number]["members"][number][]]
       })
@@ -138,7 +140,7 @@ export function restore<S extends Scene.Any, I extends S>(
           if (!Scene.isTree(parent.scene)) throw new TypeError("Invalid parent")
           if (!parent.scene.bindings) return undefined
           if (parent.children || group.below !== "continue") throw new TypeError("Invalid child group")
-          return children(parent.scene, parent.state)
+          return children(parent.scene, parent.selection ?? parent.state)
         },
         catch: cause => new InvalidCheckpoint({ cause })
       })
@@ -184,6 +186,15 @@ export function restore<S extends Scene.Any, I extends S>(
           catch: cause => new InvalidCheckpoint({ cause })
         })
         const slot: Participant<S> = { scene, id: member.id, state, ...(source && { source, bound: member.bound! }), ...(member.disconnected && { external: state }), ...(parent && { parentId: parent.id }), ...(binding && { binding }) }
+        if (member.selection !== undefined) {
+          if (!Scene.isTree(scene) || !scene.bindings || member.disconnected) {
+            return yield* Effect.fail(new InvalidCheckpoint({ cause: new TypeError("Unexpected child selection") }))
+          }
+          slot.selection = yield* scene.restore(member.selection)
+          if (slot.selection.tick > state.tick) {
+            return yield* Effect.fail(new InvalidCheckpoint({ cause: new TypeError("Child selection ahead of parent") }))
+          }
+        }
         slots.set(slot.id, slot)
         return { slot, status: member.status }
       }))
@@ -196,7 +207,7 @@ export function restore<S extends Scene.Any, I extends S>(
         for (const slot of slots.values()) {
           if (!Scene.isTree(slot.scene) || slot.external) continue
           if (slot.scene.bindings) {
-            const expected = children(slot.scene, slot.state).size
+            const expected = children(slot.scene, slot.selection ?? slot.state).size
             if (expected === (slot.children?.[0]?.members.length ?? 0)) continue
           } else if (slot.children?.length) continue
           throw new TypeError("Missing child stack")
