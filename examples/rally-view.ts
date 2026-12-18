@@ -1,4 +1,6 @@
-import { Effect, Fiber, Layer } from "effect"
+import { Deferred, Effect, Layer, Schema } from "effect"
+import { UiSchema } from "effect/ui"
+import { BrowserHost as HtmlHost, Html, HtmlHead } from "effect/ui/html"
 import { ClientHost } from "arcadekit/client"
 import { ServerHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
@@ -6,98 +8,129 @@ import { BrowserHost } from "arcadekit/browser"
 import { Boost, Lobby, Matchmaking, OnlineArena, Party } from "./rally.ts"
 import { WebRally } from "./rally-track.ts"
 
-const target = document.getElementById("game")!
-const status = document.querySelector<HTMLElement>("#status")!
-const scenario = document.querySelector<HTMLSelectElement>("#scenario")!
-const button = (name: string) => document.querySelector<HTMLButtonElement>("#" + name)!
-const drop = button("drop")
-
-// The test server controls are outside the game and never send gameplay actions.
-function display(stage: "practice" | "search" | "join" | "race" | "ended") {
-  document.body.dataset.stage = stage
-  drop.hidden = stage !== "race"
-  scenario.disabled = stage !== "practice"
-}
-display("practice")
-
-const clicked = (el: HTMLButtonElement) => Effect.callback<void>(resume => {
-  el.onclick = () => resume(Effect.void)
-  return Effect.sync(() => { el.onclick = null })
+// The test server sits outside WebRally. Its controls never send gameplay actions.
+const Stage = Schema.Literals(["practice", "search", "join", "race", "ended"])
+const Message = UiSchema.TaggedEnum({
+  Scenario: { value: Schema.String }, Status: { stage: Stage, text: Schema.String },
+  Party: { id: Schema.NullOr(Schema.String) }, Disconnect: {}, End: {}
 })
-// Search owns only its reservation. Each join starts a fresh in-memory authority and two clients.
-let sequence = 0
-function reservation(party: string, badSnapshot: boolean) {
-  const assignment = { match: "race-" + ++sequence, players: [party, "pacer"], player: party }
-  const connect = Effect.gen(function*() {
-    display("join")
-    yield* Effect.addFinalizer(() => Effect.sync(() => {
-      display("practice")
-      status.textContent = "Back in practice. Your party is still here."
-    }))
-    status.textContent = "Connecting to the circuit…"
-    yield* Effect.sleep(650)
-    const [client, remote] = yield* Transport.pair()
-    if (badSnapshot) {
-      yield* remote.send("bad snapshot")
-      return client
+const ServerPanel = Html.component({
+  name: "ServerPanel",
+  model: Schema.Struct({ stage: Stage, text: Schema.String, scenario: Schema.String, party: Schema.NullOr(Schema.String) }),
+  message: Message, events: Schema.Literals(["disconnect", "end"])
+}).make({
+  init: () => ({ stage: "practice", text: "Practice while the queue finds a rival.", scenario: "race", party: null }),
+  update: {
+    Scenario: ($, { value }) => $.evolve({ scenario: value }),
+    Status: ($, { stage, text }) => $.evolve({ stage, text }),
+    Party: ($, { id }) => $.evolve({ party: id }),
+    Disconnect: $ => $.emit("disconnect"),
+    End: $ => $.emit("end")
+  },
+  head: ({ model }) => [
+    HtmlHead.bodyData("data-stage", model.stage),
+    ...(model.party ? [HtmlHead.bodyData("data-party", model.party)] : [])
+  ],
+  view: (h, m) => {
+    const option = (value: string, label: string) => h.option.attr("value", value).selected(m.scenario === value).children(label)
+    return h.div(
+      h.section.attr("aria-label", "Matchmaking").children(
+        h.label("Connection ",
+          h.select.attrs({ id: "scenario", "aria-label": "Connection scenario" }).disabled(m.stage !== "practice")
+            .on("change", ({ value }) => Message.Scenario({ value })).children(
+              option("race", "Local server"), option("queue-error", "Queue unavailable"), option("bad-snapshot", "Invalid snapshot")
+            )
+        ),
+        h.button.attrs({ id: "drop", hidden: m.stage === "race" ? undefined : "" })
+          .on("click", Message.Disconnect()).children("Disconnect"),
+        h.button.attr("id", "end").disabled(m.stage === "ended").on("click", Message.End()).children("End run")
+      ),
+      h.p.attrs({ role: "status", id: "status" }).children(m.text)
+    )
+  }
+})
+
+const demo = Effect.scoped(Effect.gen(function*() {
+  const end = yield* Deferred.make<void>()
+  let disconnect: Deferred.Deferred<void> | undefined
+  const panel = yield* HtmlHost.mountEffect(ServerPanel, {}, document.getElementById("server")!, {
+    onEmit: event => {
+      const signal = event === "end" ? end : disconnect
+      if (signal) Deferred.doneUnsafe(signal, Effect.void)
     }
-
-    const server = yield* ServerHost.start(OnlineArena, { map: "circuit" }, assignment)
-    const [bot, other] = yield* Transport.pair()
-    yield* Effect.forkScoped(server.serve("pacer", other))
-    const rival = yield* ClientHost.join(OnlineArena, {
-      ...assignment, player: "pacer", connect: Effect.succeed(bot)
-    })
-    yield* Effect.forkScoped(Effect.forever(Effect.gen(function*() {
-      yield* Effect.sleep(750)
-      const ticket = yield* rival.player.send(new Boost())
-      yield* ticket.awaitConfirmed
-    })))
-    yield* Effect.forkScoped(server.serve(party, remote))
-    yield* Effect.forkScoped(Effect.andThen(clicked(drop), remote.close))
-    display("race")
-    status.textContent = "Racing a second client on a local server."
-    return client
   })
-  return { ...assignment, connect }
-}
+  const display = (stage: typeof Stage.Type, text: string) => panel.send(Message.Status({ stage, text }))
 
-const services = Layer.mergeAll(
-  Layer.effect(Party, Effect.acquireRelease(
-    Effect.sync(() => {
-      document.body.dataset.party = "mint"
-      return { id: "mint" }
-    }),
-    () => Effect.sync(() => { delete document.body.dataset.party })
-  )),
-  Layer.succeed(Matchmaking, {
-    find: party => Effect.gen(function*() {
-      const simulation = scenario.value
-      display("search")
+  // Search owns only its reservation. Each join gets a fresh authority and two clients.
+  let sequence = 0
+  function reservation(party: string, badSnapshot: boolean) {
+    const assignment = { match: "race-" + ++sequence, players: [party, "pacer"], player: party }
+    const connect = Effect.gen(function*() {
+      display("join", "Connecting to the circuit…")
       yield* Effect.addFinalizer(() => Effect.sync(() => {
-        display("practice")
-        status.textContent = "Search canceled. Practice continues."
+        disconnect = undefined
+        display("practice", "Back in practice. Your party is still here.")
       }))
-      status.textContent = "Searching. Keep boosting while you wait."
-      yield* Effect.sleep(1400)
-      if (simulation === "queue-error") return yield* Effect.fail("QueueFailed" as const)
-      return reservation(party.id, simulation === "bad-snapshot")
-    })
-  }),
-  Layer.succeed(Lobby, {
-    notify: problem => Effect.sync(() => {
-      status.textContent = problem === "QueueFailed" ? "Queue unavailable. Practice continues."
-        : problem._tag === "InvalidPacket" ? "Snapshot rejected. Practice continues."
-        : "Connection lost. Back in practice."
-    })
-  })
-)
+      yield* Effect.sleep(650)
+      const [client, remote] = yield* Transport.pair()
+      if (badSnapshot) {
+        yield* remote.send("bad snapshot")
+        return client
+      }
 
-const run = Effect.runFork(Effect.raceFirst(BrowserHost.run(WebRally, {}, target).pipe(Effect.provide(services)), clicked(button("end"))).pipe(
-  Effect.ensuring(Effect.sync(() => {
-    display("ended")
-    button("end").disabled = true
-    status.textContent = "Run ended. Reload to play again."
-  }))
-))
-window.addEventListener("pagehide", () => Effect.runFork(Fiber.interrupt(run)), { once: true })
+      const server = yield* ServerHost.start(OnlineArena, { map: "circuit" }, assignment)
+      const [bot, other] = yield* Transport.pair()
+      yield* Effect.forkScoped(server.serve("pacer", other))
+      const rival = yield* ClientHost.join(OnlineArena, {
+        ...assignment, player: "pacer", connect: Effect.succeed(bot)
+      })
+      yield* Effect.forkScoped(Effect.forever(Effect.gen(function*() {
+        yield* Effect.sleep(750)
+        const ticket = yield* rival.player.send(new Boost())
+        yield* ticket.awaitConfirmed
+      })))
+      yield* Effect.forkScoped(server.serve(party, remote))
+      disconnect = yield* Deferred.make<void>()
+      yield* Effect.forkScoped(Effect.andThen(Deferred.await(disconnect), remote.close))
+      display("race", "Racing a second client on a local server.")
+      return client
+    })
+    return { ...assignment, connect }
+  }
+
+  const services = Layer.mergeAll(
+    Layer.effect(Party, Effect.acquireRelease(
+      Effect.sync(() => {
+        panel.send(Message.Party({ id: "mint" }))
+        return { id: "mint" }
+      }),
+      () => Effect.sync(() => panel.send(Message.Party({ id: null })))
+    )),
+    Layer.succeed(Matchmaking, {
+      find: party => Effect.gen(function*() {
+        const simulation = panel.model()?.scenario
+        display("search", "Searching. Keep boosting while you wait.")
+        yield* Effect.addFinalizer(() => Effect.sync(() => display("practice", "Search canceled. Practice continues.")))
+        yield* Effect.sleep(1400)
+        if (simulation === "queue-error") return yield* Effect.fail("QueueFailed" as const)
+        return reservation(party.id, simulation === "bad-snapshot")
+      })
+    }),
+    Layer.succeed(Lobby, {
+      notify: problem => Effect.sync(() => display("practice",
+        problem === "QueueFailed" ? "Queue unavailable. Practice continues."
+          : problem._tag === "InvalidPacket" ? "Snapshot rejected. Practice continues."
+          : "Connection lost. Back in practice."
+      ))
+    })
+  )
+
+  const game = BrowserHost.run(WebRally, {}, document.getElementById("game")!).pipe(Effect.provide(services))
+  const result = yield* Effect.result(Effect.raceFirst(game, Deferred.await(end)))
+  display("ended", result._tag === "Success" ? "Run ended. Reload to play again." : "Connection failed. Reload to try again.")
+  // The panel outlives this run and still displays its final status.
+  yield* Effect.never
+}))
+
+const run = Effect.runFork(demo)
+window.addEventListener("pagehide", () => run.interruptUnsafe(), { once: true })

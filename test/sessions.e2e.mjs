@@ -75,7 +75,13 @@ browserTest("rally", async open => {
   }
   await page.click("#end")
   await stage("ended")
+  assert.equal(await page.locator("#end").isDisabled(), true)
+  assert.equal(await page.locator("#scenario").isDisabled(), true)
+  assert.match(await page.textContent("#status"), /Run ended/)
   assert.equal(await page.getAttribute("body", "data-party"), null)
   assert.equal(await page.locator("canvas").count(), 0)
   assert.equal(await page.locator("#game button").count(), 0)
+  await page.evaluate(() => window.dispatchEvent(new Event("pagehide")))
+  await page.locator("#scenario").waitFor({ state: "detached" })
+  assert.equal(await page.getAttribute("body", "data-stage"), null)
 })
