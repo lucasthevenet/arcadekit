@@ -6,7 +6,7 @@ import { Asset } from "arcadekit/assets"
 import { Audio } from "arcadekit/audio"
 import { WebAudio } from "arcadekit/browser"
 import { Boost, Boosted, Finished, Race } from "../examples/race.ts"
-import { Relay } from "../examples/relay.ts"
+import { Relay, Start, WindRelay } from "../examples/relay.ts"
 
 const withAudio = <E>(
   program: Effect.Effect<void, E, Scope.Scope | Asset.Store | Audio.Mixer>,
@@ -170,9 +170,8 @@ it.live("a scene loop ends on replacement while a match-owned finish cue lives t
       Simulation.withPreparation(Scene.resources(Race, () => Audio.play(sound, { loop: true, bus: "music" })))
     )
     const match = yield* Session.open(game, {})
-    const enter = yield* match.transition(Scene.replace(Race, { runId: "one" }))
-    yield* enter.awaitReady
-    yield* match.step()
+    yield* match.send(WindRelay, new Start({ runId: "one" }))
+    while ((yield* match.step()).state.pending) yield* Effect.sleep(1)
     assert.equal((yield* Audio.stats).buses.music?.voices, 1)
     for (let i = 0; i < 100; i++) yield* match.step()
     assert.equal(yield* match.read(s => s.current.name), "Results")
@@ -293,9 +292,8 @@ it.live("policy confirmations match event positions across a scene replacement",
     const received = yield* Deferred.make<Policy.Confirmation>()
     const policy = Policy.on(Race, Boosted).make(({ confirmation }) => Deferred.succeed(received, confirmation))
     const match = yield* Session.open(Relay.pipe(Simulation.withPolicy(policy)), {})
-    const enter = yield* match.transition(Scene.replace(Race, { runId: "two" }))
+    yield* match.send(WindRelay, new Start({ runId: "two" }))
     yield* match.step()
-    yield* enter.awaitCommitted
     const instance = yield* match.read(s => s.current.id)
     yield* match.send(Race, new Boost())
     yield* match.step()

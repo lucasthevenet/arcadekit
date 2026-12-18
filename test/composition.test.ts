@@ -4,7 +4,7 @@ import { it } from "@effect/vitest"
 import { Deferred, Effect, Fiber, Schema, Stream } from "effect"
 import { Simulation, Session, Policy, Scene, Tick } from "arcadekit"
 import { Boost, Finished, Race } from "../examples/race.ts"
-import { Continue, Lobby, Pause, Relay, ReturnHome, Start, WindRelay } from "../examples/relay.ts"
+import { Continue, Lobby, Pause, PauseRun, Relay, ReturnHome, Start, WindRelay } from "../examples/relay.ts"
 import { Rink } from "../examples/rink.ts"
 
 it.effect("parent actions need no events and Race facts remain observable", () =>
@@ -37,17 +37,15 @@ it.effect("parent actions need no events and Race facts remain observable", () =
     ])
   }), 3000)
 
-it.effect("push keeps the original instance, freezes gameplay and pop restores it without an extra tick", () =>
+it.effect("Pausing keeps the original instance and resuming restores it without an extra tick", () =>
   Effect.gen(function*() {
     const match = yield* Session.open(Relay, {})
-    yield* match.transition(Scene.replace(Race, { runId: "r" }))
+    yield* match.send(WindRelay, new Start({ runId: "r" }))
     const race = (yield* match.step()).state.current
     yield* match.send(Race, new Boost())
-    const push = yield* match.transition(Scene.push(Pause, {}))
-    yield* push.awaitReady
+    yield* match.send(WindRelay, new PauseRun())
     assert.equal(yield* match.read(s => s.current.name), "Race")
     const paused = (yield* match.step()).state
-    yield* push.awaitCommitted
     assert.deepEqual(paused.scenes.map(s => [s.name, s.status]), [["WindRelay", "active"], ["Race", "paused"], ["Pause", "active"]])
     assert.ok((yield* Effect.flip(match.send(Race, new Boost()))) instanceof Session.Inactive)
     for (let i = 0; i < 12; i++) yield* match.step()

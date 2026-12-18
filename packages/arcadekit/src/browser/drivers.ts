@@ -103,7 +103,7 @@ export function composed<S extends Scene.Any, I extends S, E, R, P, H, N, F>(
     )
     function input<U extends S>(scene: U) {
       const mapping = mappingFor(scene)
-      return mapping.settings as Settings<Scene.InputLayout<U["spec"]>, Scene.Intent<U["spec"]>, T>
+      return mapping.settings as Settings<Scene.InputLayout<U["spec"]>, Scene.Intent<U["spec"]> | Scene.Intent<Extract<S, Scene.Tree>["spec"]>, T>
     }
     const tick = Effect.gen(function*() {
       const sample = yield* controls.sample

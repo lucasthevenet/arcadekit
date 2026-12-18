@@ -36,7 +36,7 @@ export type Handle<D extends Scene.Spec, E> =
 
 export type MatchHandle<S extends Scene.Any, E, P> =
   Omit<Session.Match<S, E, P>, "step" | "awaitExit"> & Controlled & {
-    readonly input: <T extends S>(scene: T) => Settings<Scene.InputLayout<T["spec"]>, Scene.Intent<T["spec"]>, Scene.Transition<S>>
+    readonly input: <T extends S>(scene: T) => Settings<Scene.InputLayout<T["spec"]>, Scene.Intent<T["spec"]> | Scene.Intent<Extract<S, Scene.Tree>["spec"]>, Scene.Transition<S>>
     readonly resize: (size: Renderer.Size) => Effect.Effect<void>
     readonly awaitExit: Effect.Effect<void, E | RuntimeError>
   }

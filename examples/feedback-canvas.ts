@@ -1,18 +1,17 @@
 import { Effect, Layer } from "effect"
-import { Scene } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { BrowserHost, Canvas, WebAudio } from "arcadekit/browser"
 import { Ui } from "arcadekit/ui"
-import { Practice } from "./cues.ts"
+import { Practice, Restart } from "./cues.ts"
 import { Hud } from "./hud.ts"
-import { Boost, Race } from "./race.ts"
+import { Boost } from "./race.ts"
 
 const screen = Canvas.game(Practice).make({
   size: [480, 136],
   views: {
+    Training: { view: () => [] },
     Race: {
-      onPress: { Space: new Boost() },
-      onTransition: { KeyR: Scene.replace(Race, { runId: "practice" }) },
+      onPress: { Space: new Boost(), KeyR: new Restart() },
       view: (h, f) => [
         h.rect("surface", { x: 0, y: 0, width: 480, height: 136, fill: "#102a43" }),
         h.text("title", { x: 24, y: 35, font: "bold 21px system-ui", fill: "#fff", value: "Wind Relay" }),

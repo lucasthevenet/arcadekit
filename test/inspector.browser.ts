@@ -5,7 +5,7 @@ import { Inspector, Profiler } from "arcadekit/inspector"
 import { Replay } from "arcadekit/replay"
 import { Couriers, Dispatch } from "../examples/couriers.ts"
 import { RelayScreen } from "../examples/relay-canvas.ts"
-import { Pause, Relay } from "../examples/relay.ts"
+import { Continue, Pause, PauseRun, Relay, WindRelay } from "../examples/relay.ts"
 import { Screen } from "../examples/rink.ts"
 
 // Only BrowserHost uses this clock. The overlay still receives real DOM input and interval callbacks.
@@ -104,12 +104,12 @@ export function lifecycle() {
     const game = Relay.pipe(Simulation.withPreparation(Scene.resources(Pause, () => Deferred.await(gate))))
     const match = yield* Session.open(game, {})
     const inspector = yield* Inspector.mount(match, { maxTicks: 2 })
-    const load = yield* match.transition(Scene.push(Pause, {}, { below: "sleep" }))
+    yield* match.send(WindRelay, new PauseRun())
     yield* match.step()
     yield* Deferred.succeed(gate, undefined)
-    yield* load.awaitReady
+    yield* Effect.yieldNow
     yield* match.step()
-    yield* match.transition(Scene.pop())
+    yield* match.send(WindRelay, new Continue())
     yield* match.step()
     const tape = yield* inspector.recording
     const verified = yield* Replay.verify(game, tape)

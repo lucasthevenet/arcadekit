@@ -1,9 +1,8 @@
 import { Effect } from "effect"
-import { Scene } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { BrowserHost } from "arcadekit/browser"
 import { Three } from "@arcadekit/three"
-import { Circuit, Sprint } from "./assets.ts"
+import { Circuit, Restart } from "./assets.ts"
 
 export const screen = Three.configure({ background: 0x246b7a, antialias: true, pixelRatio: 2 })
   .game(Circuit)
@@ -11,7 +10,7 @@ export const screen = Three.configure({ background: 0x246b7a, antialias: true, p
     size: [480, 200],
     views: {
       Sprint: {
-        onTransition: { Space: Scene.replace(Sprint, {}) },
+        onPress: { Space: new Restart() },
         view(h, f) {
           const toWorld = (pixel: number) => pixel / 50 - 4.8
           const x = toWorld(f.lerp(m => m.x) + 24)

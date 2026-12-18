@@ -1,8 +1,7 @@
 import { Effect } from "effect"
-import { Scene } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { BrowserHost, Canvas } from "arcadekit/browser"
-import { Art, Circuit, Sprint } from "./assets.ts"
+import { Art, Circuit, Restart } from "./assets.ts"
 
 export const screen = Canvas.game(Circuit).withAssets({
   Sprint: { car: Art.car }
@@ -10,7 +9,7 @@ export const screen = Canvas.game(Circuit).withAssets({
   size: [480, 160],
   views: {
     Sprint: {
-      onTransition: { Space: Scene.replace(Sprint, {}) },
+      onPress: { Space: new Restart() },
       view(h, frame) {
         const { name, finish } = frame.prepared.course
         const done = frame.model.x === finish

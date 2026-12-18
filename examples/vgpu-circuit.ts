@@ -1,10 +1,9 @@
 import { Effect } from "effect"
 import { prepareShader } from "@vgpu/wgsl/prepare"
-import { Scene } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { BrowserHost } from "arcadekit/browser"
 import { Vgpu } from "@arcadekit/vgpu"
-import { Art, Circuit, Sprint } from "./assets.ts"
+import { Art, Circuit, Restart } from "./assets.ts"
 
 // Prepare once outside the view. A production build can import a precompiled WGSL module.
 const coast = prepareShader(`
@@ -39,7 +38,7 @@ export const screen = Vgpu.configure({ pixelRatio: 2, scaleMode: "nearest" })
     size: [480, 200],
     views: {
       Sprint: {
-        onTransition: { Space: Scene.replace(Sprint, {}) },
+        onPress: { Space: new Restart() },
         view(h, f) {
           const { start, finish } = f.prepared.course
           const x = f.lerp(m => m.x)

@@ -4,7 +4,7 @@ import { Effect } from "effect"
 import { Simulation, Session, Scene } from "arcadekit"
 import { Select, Ui } from "arcadekit/ui"
 import { Boost, Race } from "../examples/race.ts"
-import { Pause, Relay } from "../examples/relay.ts"
+import { Continue, PauseRun, Relay, Start, WindRelay } from "../examples/relay.ts"
 
 const props = Select.struct({ charges: (m: Scene.Model<typeof Race.spec>) => m.charges })
 function panel() {
@@ -47,21 +47,19 @@ it.effect("HUD follows active instances and ignores old controls after pause and
     const match = yield* Session.open(Relay, {})
     const { hud, log, buttons } = panel()
     const handle = yield* Ui.mount(match, hud, "HUD")
-    const move = (transition: Scene.Transition<(typeof Relay.definition.scenes)[number]>) => Effect.gen(function*() {
-      const ticket = yield* match.transition(transition)
-      yield* ticket.awaitReady
+    const move = (action: Scene.Intent<typeof WindRelay.spec>) => Effect.gen(function*() {
+      yield* match.send(WindRelay, action)
       yield* match.step()
-      yield* ticket.awaitCommitted
       yield* Effect.yieldNow
     })
     yield* Effect.yieldNow
     assert.deepEqual([...log], [])
-    yield* move(Scene.replace(Race, { runId: "one" }))
+    yield* move(new Start({ runId: "one" }))
     const id = yield* match.read(s => s.current.id)
-    yield* move(Scene.push(Pause, {}))
+    yield* move(new PauseRun())
     assert.equal(log.at(-1), "closed")
-    yield* move(Scene.pop())
-    yield* move(Scene.replace(Race, { runId: "two" }))
+    yield* move(new Continue())
+    yield* move(new Start({ runId: "two" }))
     assert.equal(buttons.length, 3)
     buttons[0]!()
     buttons[1]!()

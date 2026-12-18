@@ -1,8 +1,8 @@
 import { Effect, Option, Schema } from "effect"
-import { Session, Scene } from "arcadekit"
+import { Session } from "arcadekit"
 import { BrowserHost } from "arcadekit/browser"
 import { IndexedDB, Save } from "arcadekit/save"
-import { Pause, Relay, Start, WindRelay } from "../examples/relay.ts"
+import { PauseRun, Relay, Start, WindRelay } from "../examples/relay.ts"
 import { RelayScreen } from "../examples/relay-canvas.ts"
 
 const database = "arcadekit-save-test"
@@ -15,7 +15,7 @@ export function create() {
     const match = yield* Session.open(Relay, {})
     yield* match.send(WindRelay, new Start({ runId: "browser" }))
     yield* match.step()
-    yield* match.transition(Scene.push(Pause, {}))
+    yield* match.send(WindRelay, new PauseRun())
     yield* match.step()
     return yield* resume.write({ slot, value: yield* match.checkpoint, expectedRevision: 0 })
   })).pipe(Effect.provide(store)))

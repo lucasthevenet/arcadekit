@@ -6,7 +6,7 @@ import { Game, Simulation, Session, Input, Scene } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Profiler } from "arcadekit/inspector"
 import { RelayScreen } from "../examples/relay-canvas.ts"
-import { Lobby, Pause } from "../examples/relay.ts"
+import { Continue, Lobby, Pause, PauseRun } from "../examples/relay.ts"
 import { Boost, Race } from "../examples/race.ts"
 import { mount, Screen, Rink } from "../examples/rink.ts"
 
@@ -178,17 +178,19 @@ it.live("contexts isolate mounts, unwind out of order, clear held keys and prese
   b.assertReleased()
 }))
 
-it.live("a stage supports chord transitions, action triggers and scoped bindings for an inactive panel", () => Effect.gen(function*() {
+it.live("a stage supports parent actions on chords, action triggers and scoped bindings for an inactive panel", () => Effect.gen(function*() {
   const s = surface()
   yield* Effect.scoped(Effect.gen(function*() {
     const handle = yield* BrowserHost.mountEffect(RelayScreen, {}, s.canvas)
     const advance = (time: number) => Effect.promise(() => s.advance(time))
     yield* handle.input(Race).rebind({
       onPress: {},
-      triggers: [Input.press(Input.key("KeyB"), new Boost())],
-      onTransition: [Input.press(Input.chord(Input.key("ShiftLeft"), Input.key("KeyP")), Scene.push(Pause, {}))]
+      triggers: [
+        Input.press(Input.key("KeyB"), new Boost()),
+        Input.press(Input.chord(Input.key("ShiftLeft"), Input.key("KeyP")), new PauseRun())
+      ]
     })
-    yield* handle.input(Pause).context({ onTransition: { Escape: Scene.pop() } })
+    yield* handle.input(Pause).context({ onPress: { Escape: new Continue() } })
     yield* advance(0)
     s.key("Enter")
     yield* advance(17)
