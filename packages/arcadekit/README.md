@@ -67,7 +67,7 @@ Import `Camera2D`, `Camera3D` and `Viewport` from `arcadekit/camera` for bounded
 
 `Canvas.draw` supports atlas sprites, bitmap text, nine-slice panels, path masks, filters, parallax and tilemaps from `Level.Grid`. [Cloud Cart](https://github.com/lucasthevenet/arcadekit/blob/main/examples/sprites-view.ts) demonstrates the drawing API.
 
-The [Lantern Hill](https://github.com/lucasthevenet/arcadekit/blob/main/examples/lighting.ts) example uses `RenderGraph` from `@arcadekit/three` for shadows, level of detail and post-processing.
+The [Lantern Hill](https://github.com/lucasthevenet/arcadekit/blob/main/examples/lighting-three.ts) example uses `RenderGraph` from `@arcadekit/three` for shadows, level of detail and post-processing.
 
 `Particles` and `Trail` from `arcadekit/particles` run bounded visual effects independently of game randomness. See [Night Bloom](https://github.com/lucasthevenet/arcadekit/blob/main/examples/particles.ts) for burst, continuous and trail settings.
 

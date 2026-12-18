@@ -1,5 +1,5 @@
 import { RenderGraph, Three } from "@arcadekit/three"
-import { glow } from "../examples/lighting.ts"
+import { glow } from "../examples/lighting-three.ts"
 Three.configure({ shadows: true, graph: glow })
 // @ts-expect-error unknown output
 RenderGraph.define({ main: { kind: "scene" } }, "missing")

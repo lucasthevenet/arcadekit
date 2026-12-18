@@ -88,7 +88,7 @@ The [inspector example](inspector.ts) builds a self-contained `dist/inspector.ht
 
 ## `pnpm run example:lighting`
 
-[Lantern Hill](lighting.ts) builds `dist/lighting.html`. Watch a windmill at sunset and pull back to lower its detail.
+[Lantern Hill](lighting.ts) builds `dist/lighting.html`. The [Effect UI controls](lighting-view.ts) change the lighting and camera distance of a [Three.js windmill](lighting-three.ts).
 
 ## `pnpm run example:particles`
 
@@ -160,7 +160,7 @@ The [physics example](play-physics.ts) restores a falling ball halfway through a
 
 ## `pnpm run example:physics3d`
 
-[Domino Run](dominoes.ts) builds a self-contained `dist/dominoes.html`. Tap the board to tip the first of 57 tiles, switch cameras and watch the collision count. With the board focused, Space starts the chain and R resets it.
+[Domino Run](dominoes.ts) builds a self-contained `dist/dominoes.html`. The [Three.js board](dominoes-three.ts) and [Effect UI controls](dominoes-view.ts) share one game. Tap the board to tip the first of 57 tiles, switch cameras and watch the collision count. With the board focused, Space starts the chain and R resets it.
 
 ## `pnpm run example:assets`
 
