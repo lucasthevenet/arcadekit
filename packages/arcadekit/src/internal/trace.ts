@@ -31,6 +31,7 @@ export function measured<A, B, F extends object>(
 export interface Commit {
   readonly tick: number
   readonly frames: readonly { readonly slot: Participant<Scene.Any>; readonly frame: Frame }[]
+  readonly incoming?: readonly { readonly slot: Participant<Scene.Any>; readonly events: Frame["events"] }[]
   readonly route?: Scene.Transition<Scene.Any> | undefined
   readonly applied?: Scene.Transition<Scene.Any> | undefined
   readonly pending?: number | undefined

@@ -2,27 +2,20 @@ import { Effect, Fiber, Layer } from "effect"
 import { ClientHost } from "arcadekit/client"
 import { ServerHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
+import { BrowserHost } from "arcadekit/browser"
 import { Boost, Lobby, Matchmaking, OnlineArena, Party, Rally } from "./rally.ts"
-import { track } from "./rally-track.ts"
+import { display } from "./rally-track.ts"
 
 const canvas = document.querySelector("canvas")!
 const status = document.querySelector<HTMLElement>("#status")!
 const scenario = document.querySelector<HTMLSelectElement>("#scenario")!
 const button = (name: string) => document.querySelector<HTMLButtonElement>("#" + name)!
-const play = button("play"), cancel = button("cancel"), leave = button("leave"), drop = button("drop")
+const drop = button("drop")
 
 const clicked = (el: HTMLButtonElement) => Effect.callback<void>(resume => {
   el.onclick = () => resume(Effect.void)
   return Effect.sync(() => { el.onclick = null })
 })
-function display(stage: "practice" | "search" | "join" | "race" | "ended") {
-  play.hidden = stage !== "practice"
-  cancel.hidden = stage !== "search"
-  leave.hidden = drop.hidden = stage !== "race"
-  scenario.disabled = stage !== "practice"
-  document.body.dataset.stage = stage
-}
-
 // Search owns only its reservation. Each join starts a fresh in-memory authority and two clients.
 let sequence = 0
 function reservation(party: string, badSnapshot: boolean) {
@@ -50,48 +43,30 @@ function reservation(party: string, badSnapshot: boolean) {
     })))
     yield* Effect.forkScoped(server.serve(party, remote))
     yield* Effect.forkScoped(Effect.andThen(clicked(drop), remote.close))
-    display("race")
-    status.textContent = "Racing a second client on a local server."
-    yield* Effect.addFinalizer(() => Effect.sync(() => {
-      status.textContent = "Back in practice. Your party is still here."
-    }))
     return client
   })
   return { ...assignment, connect }
 }
 
 const services = Layer.mergeAll(
-  Layer.succeed(Party, {
-    open: Effect.acquireRelease(
-      Effect.sync(() => {
-        document.body.dataset.party = "mint"
-        return { id: "mint" }
-      }),
-      () => Effect.sync(() => { delete document.body.dataset.party })
-    )
-  }),
+  Layer.effect(Party, Effect.acquireRelease(
+    Effect.sync(() => {
+      document.body.dataset.party = "mint"
+      return { id: "mint" }
+    }),
+    () => Effect.sync(() => { delete document.body.dataset.party })
+  )),
   Layer.succeed(Matchmaking, {
     find: party => Effect.gen(function*() {
       const simulation = scenario.value
       display("search")
       status.textContent = "Searching. Keep boosting while you wait."
-      const found = yield* Effect.raceFirst(Effect.as(Effect.sleep(1400), true), Effect.as(clicked(cancel), false))
-      if (!found) {
-        status.textContent = "Search canceled. Practice continues."
-        return undefined
-      }
+      yield* Effect.sleep(1400)
       if (simulation === "queue-error") return yield* Effect.fail("QueueFailed" as const)
       return reservation(party.id, simulation === "bad-snapshot")
     })
   }),
   Layer.succeed(Lobby, {
-    view: track(canvas, leave),
-    awaitPlay: Effect.gen(function*() {
-      display("practice")
-      yield* clicked(play)
-      canvas.focus()
-      return "race" as const
-    }),
     notify: problem => Effect.sync(() => {
       status.textContent = problem === "QueueFailed" ? "Queue unavailable. Practice continues."
         : problem._tag === "InvalidPacket" ? "Snapshot rejected. Practice continues."
@@ -100,7 +75,7 @@ const services = Layer.mergeAll(
   })
 )
 
-const run = Effect.runFork(Effect.raceFirst(Rally.pipe(Effect.provide(services)), clicked(button("end"))).pipe(
+const run = Effect.runFork(Effect.raceFirst(BrowserHost.run(Rally, {}, canvas).pipe(Effect.provide(services)), clicked(button("end"))).pipe(
   Effect.ensuring(Effect.sync(() => {
     display("ended")
     button("end").disabled = true

@@ -63,6 +63,7 @@ export function route(move: Scene.Transition<Scene.Any>): Move {
   const { spec } = move.scene
   const name = spec.name
   if (!("props" in move)) return { _tag: move._tag, name }
+  if ("binding" in move && (move.binding as Scene.Mount).session) return { _tag: "Replace", name, props: null }
   const props = json(Schema.encodeUnknownSync(propCodec(spec).schema, strict)(move.props))
   return move._tag === "Push" ? { _tag: move._tag, name, props, below: move.below } : { _tag: move._tag, name, props }
 }
@@ -87,12 +88,23 @@ export function requested(frames: readonly { slot: { id: number }; frame: LiveFr
   })
 }
 
+function eventSchema(scene: Scene.Any, tag: string) {
+  return declaration([...(scene.spec.events ?? []), ...(scene.spec.actions ?? []).flatMap(a => a.events)], { _tag: tag })
+}
+
+export function decodeFact(scene: Scene.Any, fact: Schema.JsonObject) {
+  return Schema.decodeUnknownSync(eventSchema(scene, String(fact._tag)), strict)(fact) as Message
+}
+
 export function boundary(commit: Commit, stack: EncodedStack): Boundary {
   const { lastId, lastKey } = stack
   const tree = stack.layers.some(l => l.owner !== undefined)
   const moves = requested(commit.frames)
   return {
     lastId, lastKey, pending: commit.pending !== undefined, failed: !!commit.failed,
+    ...(commit.incoming?.length && { incoming: commit.incoming.map(({ slot, events }) => ({
+      id: slot.id, events: events.map(e => encode(eventSchema(slot.scene, e._tag), e))
+    })) }),
     ...(commit.route && { route: route(commit.route) }),
     ...(moves.length && { requested: moves }),
     ...(commit.applied && (tree ? { tree: JSON.stringify(stack) } : { applied: installed(commit.applied, stack) }))

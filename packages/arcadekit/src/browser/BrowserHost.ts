@@ -5,7 +5,7 @@ import * as Exit from "effect/Exit"
 import * as Scope from "effect/Scope"
 import * as Simulation from "../Simulation.js"
 import * as Session from "../Session.js"
-import type * as Game from "../Game.js"
+import * as Game from "../Game.js"
 import type * as Input from "../Input.js"
 import { attach } from "./devices.js"
 import type * as Scene from "../Scene.js"
@@ -194,9 +194,18 @@ function start<D extends Scene.Spec, E, R, H, N, F, S extends Scene.Any, I exten
  * @category Lifecycle
  * @since 1.0.0-alpha.0
  */
+export function run<T extends Scene.Tree, E, R>(
+  screen: T & { readonly view: (canvas: HTMLCanvasElement) => Game.View<Session.Managed<Session.Match<Scene.Members<NoInfer<T>>>, never>, E, R> },
+  props: Scene.Props<T["spec"]>, canvas: HTMLCanvasElement, options?: Options
+): Effect.Effect<void, E | Simulation.TickFailed | Scene.EntryError<T>, R | Scene.TreeServices<T>>
 export function run<D extends Scene.Spec, E, R, H, N, F, S extends Scene.Any = never, I extends S = never, P = never>(
   screen: Surface<D, S, I, E, R, P, H, N, F>, props: Initial<D, S, I>, canvas: HTMLCanvasElement, options?: Options
-) {
+): Effect.Effect<void, CanvasUnavailable | RuntimeError | P | E | F, R>
+export function run<D extends Scene.Spec, E, R, H, N, F, S extends Scene.Any, I extends S, P>(
+  screen: Surface<D, S, I, E, R, P, H, N, F> | (Scene.Tree & { readonly view: (canvas: HTMLCanvasElement) => Game.View<unknown, E, R> }),
+  props: Initial<D, S, I>, canvas: HTMLCanvasElement, options?: Options
+): unknown {
+  if ("tree" in screen) return Game.play(screen.view(canvas), Session.start(screen, props as never, options))
   return Effect.scoped(Effect.flatMap(mountEffect(screen, props, canvas, options), handle => handle.awaitExit))
 }
 

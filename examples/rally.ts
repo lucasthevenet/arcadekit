@@ -1,5 +1,6 @@
 import { Context, Effect, Schema, type Scope } from "effect"
-import { Action, Event, Game, type Player, Scene, Session, Simulation, Tick } from "arcadekit"
+import { Action, Event, Scene, type Session, Simulation, Tick } from "arcadekit"
+import { track } from "./rally-track.ts"
 import { ClientHost } from "arcadekit/client"
 import { Multiplayer } from "arcadekit/multiplayer"
 
@@ -13,13 +14,16 @@ export const Arena = Scene.define({
     distance: Schema.Finite, speed: Schema.Finite, boosts: Schema.Int,
     rival: Schema.Finite, rivalSpeed: Schema.Finite
   })
-}).logic({
+}).make({
   init: () => ({ distance: 0, speed: 0, boosts: 0, rival: 0, rivalSpeed: 0 }),
-  decide: { Boost: ({ player }) => [new Boosted(player)] },
-  evolve: {
-    Boosted: (m, { slot }) => slot === 0
-      ? { ...m, speed: Math.min(7, m.speed + 2), boosts: m.boosts + 1 }
-      : { ...m, rivalSpeed: Math.min(7, m.rivalSpeed + 2) }
+  update: {
+    Boost: $ => {
+      const { model: m, player } = $
+      return $.set(player.slot === 0
+        ? { ...m, speed: Math.min(7, m.speed + 2), boosts: m.boosts + 1 }
+        : { ...m, rivalSpeed: Math.min(7, m.rivalSpeed + 2) }
+      ).emit(new Boosted(player))
+    }
   },
   step: ({ model: m }) => ({
     ...m, distance: m.distance + 1 + m.speed, speed: m.speed * 0.96,
@@ -28,50 +32,47 @@ export const Arena = Scene.define({
 })
 
 export const OnlineArena = Multiplayer.define(Simulation.fromScene(Arena), { maxPlayers: 2, input: {} })
-type D = typeof Arena.spec
-export type Gameplay = Pick<Session.Session<D>, "read" | "stop"> & {
-  readonly player: Player.Player<D, Multiplayer.InvalidPacket, Multiplayer.Expired>
-}
 type Group = { readonly id: string }
 type Playlist = "race"
 type Assignment = ClientHost.Assignment<string, ClientHost.JoinError | Simulation.TickFailed>
-export class Party extends Context.Service<Party, {
-  readonly open: Effect.Effect<Group, never, Scope.Scope>
-}>()("Rally/Party") {}
+export class Party extends Context.Service<Party, Group>()("Rally/Party") {}
 export class Matchmaking extends Context.Service<Matchmaking, {
   readonly find: (party: Group, playlist: Playlist) =>
-    Effect.Effect<Assignment | undefined, "QueueFailed", Scope.Scope>
+    Effect.Effect<Assignment, "QueueFailed", Scope.Scope>
 }>()("Rally/Matchmaking") {}
 export class Lobby extends Context.Service<Lobby, {
-  readonly view: Game.View<Gameplay, "Unavailable">
-  readonly awaitPlay: Effect.Effect<Playlist>
-  readonly notify: (problem: "QueueFailed" | ClientHost.JoinError | ClientHost.Error) => Effect.Effect<void>
+  readonly notify: (problem: "QueueFailed" | ClientHost.JoinError | ClientHost.Error | Simulation.TickFailed) => Effect.Effect<void>
 }>()("Rally/Lobby") {}
 
-export const Rally = Effect.gen(function*() {
-  const party = yield* (yield* Party).open
+export class Play extends Action.make("Play", { input: { playlist: Schema.Literal("race") } }) {}
+export class CancelSearch extends Action.make("CancelSearch") {}
+export class Leave extends Action.make("Leave") {}
+
+const joinRace = (playlist: Playlist) => Effect.gen(function*() {
+  const party = yield* Party
   const lobby = yield* Lobby
   const queue = yield* Matchmaking
-  const screen = yield* Game.viewport(lobby.view)
-  const practice = Session.start(Arena, { map: "training" })
+  const assignment = yield* Effect.scoped(queue.find(party, playlist)).pipe(Effect.tapError(lobby.notify))
+  const match = yield* ClientHost.join(OnlineArena, assignment).pipe(Effect.tapError(lobby.notify))
+  return { ...match, awaitExit: match.awaitExit.pipe(Effect.tapError(lobby.notify)) }
+})
 
-  yield* screen.show(practice)
-  while (true) {
-    const playlist = yield* lobby.awaitPlay
-    const search = yield* Effect.result(Effect.scoped(queue.find(party, playlist)))
-    if (search._tag === "Failure") {
-      yield* lobby.notify(search.failure)
-      continue
-    }
-    if (search.success === undefined) continue
+const practice = Scene.child(Arena, { props: { map: "training" } })
+const race = (playlist: Playlist) => Scene.child(Arena, {
+  session: joinRace(playlist),
+  onExit: () => Scene.replace(practice)
+})
 
-    const joined = yield* Effect.result(screen.show(ClientHost.join(OnlineArena, search.success)))
-    if (joined._tag === "Failure") {
-      yield* lobby.notify(joined.failure)
-      continue
-    }
-    const exit = yield* Effect.result(joined.success.awaitExit)
-    yield* screen.show(practice)
-    if (exit._tag === "Failure") yield* lobby.notify(exit.failure)
-  }
-}).pipe(Effect.scoped)
+const spec = { name: "Rally", actions: [Play, CancelSearch, Leave] } as const
+export type RallySession = Session.Managed<Session.Match<typeof Rally | typeof Arena>, never>
+
+export const Rally = Scene.define(spec).make({
+  initial: practice,
+  restoreChild: { Slipstream: ({ map }: Scene.Props<typeof Arena.spec>) => map === "training" ? practice : race("race") },
+  update: {
+    Play: ($, { playlist }) => $.run(Scene.replace(race(playlist))),
+    CancelSearch: $ => $.run(Scene.cancelPending()),
+    Leave: $ => $.run(Scene.replace(practice))
+  },
+  view: track
+})

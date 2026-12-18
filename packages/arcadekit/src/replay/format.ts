@@ -32,6 +32,7 @@ const move = Schema.Union([
 const boundary = Schema.Struct({
   lastId: number, lastKey: number,
   pending: Schema.Boolean, failed: Schema.Boolean,
+  incoming: Schema.optionalKey(Schema.Array(Schema.Struct({ id: number, events: Schema.Array(Schema.JsonObject) }))),
   tree: Schema.optionalKey(Schema.String),
   requested: Schema.optionalKey(Schema.Array(Schema.Struct({ owner: number, move }))),
   route: Schema.optionalKey(move), applied: Schema.optionalKey(move)

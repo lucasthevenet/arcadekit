@@ -1,10 +1,20 @@
 import { Effect } from "effect"
-import { type Scene, Input } from "arcadekit"
+import { type Game, type Scene, Input } from "arcadekit"
 import { BrowserHost, Canvas } from "arcadekit/browser"
-import { type Arena, Boost, type Gameplay } from "./rally.ts"
+import { Arena, Boost, CancelSearch, Leave, Play, Rally, type RallySession } from "./rally.ts"
 
-// The renderer and input listeners live in the viewport, across every practice run and match.
-export function track(canvas: HTMLCanvasElement, leave: HTMLButtonElement) {
+export function display(stage: "practice" | "search" | "join" | "race" | "ended") {
+  const button = (name: string) => document.querySelector<HTMLButtonElement>("#" + name)!
+  button("play").hidden = stage !== "practice"
+  button("cancel").hidden = stage !== "search" && stage !== "join"
+  button("leave").hidden = button("drop").hidden = stage !== "race"
+  document.querySelector<HTMLSelectElement>("#scenario")!.disabled = stage !== "practice"
+  document.body.dataset.stage = stage
+}
+
+// One device, with actions addressed to the instance that received input.
+export function track(canvas: HTMLCanvasElement): Game.View<RallySession, Canvas.CanvasUnavailable> {
+  const status = document.querySelector<HTMLElement>("#status")!
   const score = document.querySelector<HTMLElement>("#score")!
   const mode = document.querySelector<HTMLElement>("#mode")!
   const view = BrowserHost.view(canvas, {
@@ -15,26 +25,40 @@ export function track(canvas: HTMLCanvasElement, leave: HTMLButtonElement) {
       const ctx = canvas.getContext("2d")
       if (!ctx) return yield* Effect.fail(new Canvas.CanvasUnavailable())
       canvas.focus()
-      let previous: Gameplay | undefined
-      let instance = 0
-      let leaving: Gameplay | undefined
-      yield* Effect.acquireRelease(
-        Effect.sync(() => { leave.onclick = () => { leaving = previous } }),
-        () => Effect.sync(() => { leave.onclick = null })
-      )
-      return (live: Gameplay, { commands }: BrowserHost.ViewFrame<{}, Boost>) => Effect.gen(function*() {
-        if (previous !== live) {
-          previous = live
-          canvas.dataset.instance = String(++instance)
+      let previous: number | undefined
+      let root: RallySession | undefined
+      for (const [id, action] of [
+        ["play", new Play({ playlist: "race" })], ["cancel", new CancelSearch()], ["leave", new Leave()]
+      ] as const) {
+        const button = document.querySelector<HTMLButtonElement>("#" + id)!
+        yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            button.onclick = () => {
+              if (!root) return
+              canvas.focus()
+              if (id === "cancel") status.textContent = "Search canceled. Practice continues."
+              if (id === "leave") status.textContent = "Back in practice. Your party is still here."
+              Effect.runFork(Effect.ignore(root.send(Rally, action)))
+            }
+          }),
+          () => Effect.sync(() => { button.onclick = null })
+        )
+      }
+      return (live: RallySession, { commands }: BrowserHost.ViewFrame<{}, Boost>) => Effect.gen(function*() {
+        root = live
+        const { current, pending } = yield* live.read(s => s)
+        if (current.name !== "Slipstream") return
+        const { state, id } = current
+        const online = !!current.hosted
+        if (previous !== id) {
+          previous = id
+          canvas.dataset.instance = String(id)
+          if (online) status.textContent = "Racing a second client on a local server."
+        } else {
+          const player = live.player(Arena, { instance: id })
+          for (const action of commands) yield* Effect.ignore(player.send(action))
         }
-        for (const action of commands) yield* Effect.ignore(live.player.send(action))
-        const state = yield* live.read(s => s)
-        const online = state.props.map === "circuit"
-        if (leaving === live && online) {
-          leaving = undefined
-          yield* live.stop
-          return
-        }
+        if (pending === undefined) display(online ? "race" : "practice")
         draw(ctx, state)
         mode.textContent = online ? "Match · Circuit" : "Solo · Training"
         score.textContent = state.model.boosts + " boosts"
@@ -43,7 +67,7 @@ export function track(canvas: HTMLCanvasElement, leave: HTMLButtonElement) {
       })
     })
   })
-  return (current: () => Gameplay | undefined) => view(current).pipe(Effect.mapError(() => "Unavailable" as const))
+  return view
 }
 
 function draw(ctx: CanvasRenderingContext2D, { model, props }: Scene.State<typeof Arena.spec>) {
