@@ -29,8 +29,8 @@ const screen = Vgpu.scene(Race).withAssets({ car: Art.car }).make({
 })
 // @ts-expect-error the scene requires props
 BrowserHost.mountEffect(screen, {}, canvas)
-// @ts-expect-error only registered panels may declare assets
-Vgpu.game(Circuit).withAssets({ Race: Art })
+// @ts-expect-error manifests contain asset references
+Vgpu.scene(Circuit).withAssets({ Race: Art })
 const mount = BrowserHost.mountEffect(screen, { runId: "local" }, canvas)
 type Check<T extends true> = T
 type Equal<X, Y> = [X, Y] extends [Y, X] ? true : false

@@ -291,16 +291,9 @@ export function configure(settings: Settings = {}): Builder {
 
 const defaults = configure()
 /**
- * Start a PixiJS view for a single scene with the default settings. Call `make` to supply the screen size, input bindings and view.
+ * Start a PixiJS view for a scene or scene tree with the default settings. Call `make` to supply the screen size, input bindings and view.
  *
  * @category Constructors
  * @since 1.0.0-alpha.0
  */
 export const scene: Builder["scene"] = defaults.scene
-/**
- * Build a PixiJS screen for a game or composition. A composition supplies a separate panel for each scene on the same surface.
- *
- * @category Constructors
- * @since 1.0.0-alpha.0
- */
-export const game: Builder["game"] = defaults.game

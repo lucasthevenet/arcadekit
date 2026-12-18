@@ -1,5 +1,5 @@
 import { Effect, Schema } from "effect"
-import { Action, Simulation, Scene, Tick } from "arcadekit"
+import { Action, Scene, Tick } from "arcadekit"
 import { Asset, Manifest } from "arcadekit/assets"
 
 const Course = Schema.Struct({
@@ -33,7 +33,7 @@ export const Sprint = Scene.define({
   }
 })
 
-export const Circuit = Simulation.fromScene(Sprint, Scene.prepare(Sprint, Effect.gen(function*() {
+export const Circuit = Sprint.pipe(Scene.withPreparation(Scene.prepare(Sprint, Effect.gen(function*() {
   const course = yield* Asset.acquire(Art.course)
   return { course }
-})))
+}))))

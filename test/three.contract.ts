@@ -21,9 +21,9 @@ declare const canvas: HTMLCanvasElement
 // @ts-expect-error race requires a runId
 BrowserHost.mountEffect(view, {}, canvas)
 // @ts-expect-error a prepared scene needs an initial fixture
-Three.scene(Sprint)
-// @ts-expect-error assets only belong to registered scenes
-Three.game(Circuit).withAssets({ Race: { car: Art.car } })
+Three.scene(Sprint).make({ size: [1, 1], view: () => [] })
+// @ts-expect-error manifests contain asset references
+Three.scene(Circuit).withAssets({ Race: { car: Art.car } })
 
 const mount = BrowserHost.mountEffect(view, { runId: "local" }, canvas)
 type Check<T extends true> = T

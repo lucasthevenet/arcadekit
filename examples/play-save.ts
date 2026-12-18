@@ -2,13 +2,13 @@ import { Console, Effect, Option, Schema } from "effect"
 import { Session } from "arcadekit"
 import { Save } from "arcadekit/save"
 import { Boost, Race } from "./race.ts"
-import { Continue, PauseRun, Relay, WindRelay, Start } from "./relay.ts"
+import { Continue, PauseRun, WindRelay, Start } from "./relay.ts"
 
 const Run = Save.define("run", { version: 1, schema: Schema.String })
 const slot = "practice"
 
 const pause = Effect.gen(function*() {
-  const match = yield* Session.open(Relay, {})
+  const match = yield* Session.open(WindRelay, {})
   yield* match.send(WindRelay, new Start({ runId: "practice" }))
   yield* match.step()
   yield* match.send(Race, new Boost())
@@ -19,7 +19,7 @@ const pause = Effect.gen(function*() {
 
 const resume = Effect.gen(function*() {
   const saved = Option.getOrThrow(yield* Run.read(slot))
-  const match = yield* Session.restore(Relay, saved.value)
+  const match = yield* Session.restore(WindRelay, saved.value)
   const scenes = yield* match.read(s => s.scenes.map(scene => `${scene.name} (${scene.status})`))
   yield* Console.log("Restored", scenes.join(" + "))
   yield* match.send(WindRelay, new Continue())

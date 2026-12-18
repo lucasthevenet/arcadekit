@@ -141,7 +141,7 @@ export function viewport<D extends Scene.Spec, M>(
   h: View.WithTags<M, Presentation.Snapshot, Html.Elements>, snapshot: Presentation.Snapshot
 ): Place<D, M> {
   return (renderer, options = {}) => {
-    if (!sameScene(renderer.game.scene, snapshot.logic)) throw new TypeError("The viewport belongs to another scene")
+    if (!sameScene(renderer.scene, snapshot.logic)) throw new TypeError("The viewport belongs to another scene")
     const { id } = snapshot
     const name = snapshot.logic.spec.name
     const interactive = options.input ?? !!(renderer.bindings || renderer.onPress || renderer.triggers)
@@ -152,7 +152,7 @@ export function viewport<D extends Scene.Spec, M>(
       yield* Effect.scoped(Effect.gen(function*() {
         const device = yield* renderer.open(canvas)
         const controls = interactive ? yield* attach<Scene.InputLayout<D>, Scene.Intent<D>>(
-          canvas, (renderer.game.scene.spec.input ?? {}) as Scene.InputLayout<D>, renderer, registry.capacity, registry.reset
+          canvas, (renderer.scene.spec.input ?? {}) as Scene.InputLayout<D>, renderer, registry.capacity, registry.reset
         ) : undefined
         let size = renderer.size
         yield* registry.add({

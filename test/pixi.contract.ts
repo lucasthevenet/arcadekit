@@ -14,9 +14,9 @@ Pixi.scene(Rink).make({
   }
 })
 
-Pixi.game(Circuit).withAssets({ Sprint: Art }).make({
+Pixi.scene(Circuit).withAssets(Art).make({
   size: [320, 180],
-  views: { Sprint: { view(h, f) {
+  view(h, f) {
     // @ts-expect-error prepared course data is not an image
     h.sprite("bad", f.assets.course)
     // @ts-expect-error renderer-specific vocabulary
@@ -24,5 +24,5 @@ Pixi.game(Circuit).withAssets({ Sprint: Art }).make({
     // @ts-expect-error a frame is a rectangle
     h.sprite("short", f.assets.car, { frame: [0, 1] })
     return h.container("track", h.sprite("car", f.assets.car, { x: f.lerp(m => m.x) }))
-  } } }
+  }
 })

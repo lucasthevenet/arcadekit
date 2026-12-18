@@ -1,7 +1,7 @@
 import { Requests, RunRequested } from "./requests.ts"
 import { Context, Effect, Schema, type Scope } from "effect"
 import { Html } from "effect/ui/html"
-import { Simulation, Session } from "arcadekit"
+import { Scene, Session } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Audio } from "arcadekit/audio"
 import { WebAudio } from "arcadekit/browser"
@@ -71,7 +71,7 @@ Audio.on(Race, Finished, { clip: Cues.finish, delivery: "predicted" })
 // @ts-expect-error the cue must belong to a declared event
 Audio.on(Race, RunRequested, { clip: Cues.finish })
 // @ts-expect-error this composition does not include Lobby
-Practice.pipe(Simulation.withPolicy(Audio.on(Requests, RunRequested, { clip: Cues.boost })))
+Practice.pipe(Scene.withPolicy(Audio.on(Requests, RunRequested, { clip: Cues.boost })))
 // @ts-expect-error no device or store was supplied
 Effect.runPromise(Effect.scoped(shot))
 // @ts-expect-error the match is closed over its registered scenes

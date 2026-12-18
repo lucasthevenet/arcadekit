@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { Action, Simulation, Scene } from "arcadekit"
+import { Action, Scene } from "arcadekit"
 import { Race } from "./race.ts"
 
 export class Start extends Action.make("Start", { input: { runId: Schema.String } }) {}
@@ -49,5 +49,3 @@ export const WindRelay = Scene.define({
     ReturnHome: $ => $.set(home())
   }
 })
-
-export const Relay = Simulation.fromScene(WindRelay)
