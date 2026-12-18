@@ -1,5 +1,15 @@
 # @arcadekit/rapier
 
+## 1.0.0-alpha.3
+
+### Patch Changes
+
+- Updated dependencies [2bbe38c]
+- Updated dependencies [6c63e02]
+- Updated dependencies [80bec34]
+- Updated dependencies [a186079]
+  - arcadekit@1.0.0-alpha.3
+
 ## 1.0.0-alpha.2
 
 ### Patch Changes
