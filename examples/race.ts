@@ -33,33 +33,27 @@ const RaceDef = Scene.define({
   events: [Finished]
 })
 
-export const Race = RaceDef.logic({
+export const Race = RaceDef.make({
   init: () => ({
     distance: 0, charges: 2, readyAt: 0, finished: false
   }),
 
-  decide: {
-    Boost: ({ model: m, tick }) => {
-      if (m.finished) return new RaceOver()
-      if (m.charges === 0) return new Empty()
-      if (tick < m.readyAt)
-        return new CoolingDown({ remaining: m.readyAt - tick })
-      return [new Boosted({ readyAt: tick + 30 })]
+  update: {
+    Boost: $ => {
+      const { model: m, tick } = $
+      if (m.finished) return $.reject(new RaceOver())
+      if (m.charges === 0) return $.reject(new Empty())
+      if (tick < m.readyAt) return $.reject(new CoolingDown({ remaining: m.readyAt - tick }))
+      const readyAt = tick + 30
+      return $.evolve({ charges: n => n - 1, readyAt, distance: n => n + 12 })
+        .emit(new Boosted({ readyAt }))
     }
-  },
-
-  evolve: {
-    Boosted: (m, e) => ({
-      ...m, charges: m.charges - 1,
-      readyAt: e.readyAt, distance: m.distance + 12
-    }),
-    Finished: m => ({ ...m, distance: 100, finished: true })
   },
 
   step: $ => {
     if ($.model.finished) return $.model
     if ($.model.distance + 1 >= 100)
-      return $.record(new Finished({ ticks: $.tick }))
+      return $.evolve({ distance: 100, finished: true }).emit(new Finished({ ticks: $.tick }))
     return $.evolve({ distance: n => n + 1 })
   },
 

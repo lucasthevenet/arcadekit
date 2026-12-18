@@ -1,10 +1,10 @@
 import type * as Effect from "effect/Effect"
-import type * as Schema from "effect/Schema"
+import * as Schema from "effect/Schema"
 import type * as Player from "./Player.js"
 import type * as Action from "./Action.js"
 import type * as Event from "./Event.js"
 import type * as Input from "./Input.js"
-import type * as Tick from "./Tick.js"
+import * as Tick from "./Tick.js"
 import type { InvalidAction, InvalidCheckpoint } from "./internal/errors.js"
 import type * as World from "./internal/world.js"
 import { compile } from "./internal/simulation.js"
@@ -114,6 +114,46 @@ export type Rules<D extends Spec> = {
   readonly evolve: { readonly [E in Events<D> as E["tag"]]: (model: Model<D>, event: E["Type"], ctx: Write<D>) => Next<D> }
 })
 
+export type Definition = Omit<Spec, "model" | "clock"> & Partial<Pick<Spec, "clock" | "model">>
+export type Resolved<D extends Definition> = D &
+  (D extends { model: Schema.Constraint } ? {} : { readonly model: typeof EmptyModel }) &
+  (D extends { clock: Tick.Fixed } ? {} : { readonly clock: Tick.Fixed; readonly inherited: true })
+
+export interface Result<D extends Spec, F extends Fact<D> = Fact<D>> {
+  readonly set: (model: Next<D>) => Result<D, F>
+  readonly evolve: (patch: Patch<Model<D>>) => Result<D, F>
+  readonly emit: (...facts: readonly F[]) => Result<D, F>
+  readonly write: (change: (world: World.Write<D>) => undefined) => Result<D, F>
+}
+
+export type Update<D extends Spec, A extends Actions<D>> = Read<D> & Scheduler<D>
+  & Result<D, A["events"][number]["Type"] & Fact<D>>
+  & (A extends { source: "player" } ? { readonly player: Player.Seat } : {})
+  & { readonly reject: (reason: A["rejects"][number]["Type"]) => Refused<A> }
+
+export interface Refused<A extends Action.Any> {
+  readonly _tag: "Refused"
+  readonly reason: A["rejects"][number]["Type"]
+}
+
+export interface FrameContext<D extends Spec> extends Write<D>, Result<D> {}
+type Inputs<D extends Spec> = D extends { world: World.Plan; events: readonly Event.Any[] } ? D["events"][number] : never
+type Updates<D extends Spec> = {
+  readonly [A in Actions<D> as A["tag"]]: ($: Update<D, A>, action: A["Type"]) =>
+    Next<D> | Result<D, A["events"][number]["Type"] & Fact<D>> | Refused<A>
+} & {
+  readonly [F in Inputs<D> as F["tag"]]?: ($: FrameContext<D>, event: F["Type"]) => Next<D> | Result<D>
+}
+
+export type Program<D extends Spec> = {
+  readonly step?: ($: FrameContext<D>) => Next<D> | Result<D>
+  readonly invariants?: Rules<D>["invariants"]
+} & ([Actions<D>] extends [never] ? { readonly update?: Updates<D> } : { readonly update: Updates<D> })
+  & (D["model"] extends typeof EmptyModel ? { readonly init?: Rules<D>["init"] } : { readonly init: Rules<D>["init"] })
+
+const EmptyModel = Schema.Record(Schema.String, Schema.Never)
+
+
 /**
  * A committed simulation snapshot. Pass it to `scene.step` to compute the next frame or to `scene.checkpoint` to serialize it.
  *
@@ -199,15 +239,24 @@ export { InvalidAction, InvalidCheckpoint, InvariantViolation } from "./internal
  * @category Constructors
  * @since 1.0.0-alpha.0
  */
-export function define<const D extends Spec>(spec: D) {
+export function define<const S extends Definition>(spec: S) {
+  type D = Resolved<S> extends Spec ? Resolved<S> : never
   const definition = Object.freeze({
+    model: EmptyModel,
+    clock: Tick.fixed(60),
+    ...(!spec.clock && { inherited: true }),
     ...spec,
-    clock: Object.freeze({ ...spec.clock }),
+    ...(spec.clock && { clock: Object.freeze({ ...spec.clock }) }),
     ...(spec.actions && { actions: Object.freeze([...spec.actions]) }),
     ...(spec.events && { events: Object.freeze([...spec.events]) }),
     ...(spec.input && { input: Object.freeze({ ...spec.input }) })
-  })
+  }) as D
   return {
+    make(program: Program<D>): Scene<D> {
+      if (spec.model && !program.init) throw new TypeError("A model requires init")
+      const rules = { ...program, init: program.init ?? (() => ({})) }
+      return Object.freeze(compile<D>(definition, rules as unknown as Rules<D>, program))
+    },
     logic(rules: Rules<D>): Scene<D> {
       return Object.freeze(compile<D>(definition, rules))
     }

@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import * as Input from "../Input.js"
 import type * as Scene from "../Scene.js"
+import * as Update from "./update.js"
 import * as Timing from "./timing.js"
 import { freeze } from "./data.js"
 import { InvalidAction, InvalidCheckpoint, InvariantViolation } from "./errors.js"
@@ -57,7 +58,7 @@ export function propCodec(spec: Scene.Spec) {
   return { schema, check: Schema.decodeUnknownSync(Schema.toType(schema), strict) }
 }
 
-export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Rules<D>): Scene.Scene<D> {
+export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Rules<D>, program?: Scene.Program<D>): Scene.Scene<D> {
   const { name, version = 1, clock, actions = [], events = [], input = {} } = spec
   if (!name.trim() || !Number.isSafeInteger(version) || version < 1) throw new TypeError("Invalid scene name or version")
   const actionTypes = registry("Action", actions)
@@ -68,9 +69,13 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Rules<D>): S
   world?.validate(input, allEvents)
   const { init, step } = rules
   const folds = { ...rules.evolve } as Folds<D>
-  const decisions = (rules.decide ?? {}) as Decisions<D>
+  const decisions = (program?.update ?? rules.decide ?? {}) as Decisions<D>
   const checks = Object.entries(rules.invariants ?? {})
-  for (const tag of eventTypes.keys()) handler(folds, tag)
+  if (!program) for (const tag of eventTypes.keys()) handler(folds, tag)
+  else for (const tag of Object.keys(decisions)) {
+    if (world && actionTypes.has(tag) && eventTypes.has(tag)) throw new TypeError("Ambiguous action and system event " + tag)
+    if (!actionTypes.has(tag) && !(world && eventTypes.has(tag))) throw new TypeError("Unknown update " + tag)
+  }
 
   const routes = new Map(actions.map(a => [a.tag, {
     player: a.source === "player",
@@ -203,10 +208,31 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Rules<D>): S
       const writer = tx?.writer as World.Write<D>
       let model = previous.model
 
+      function context() {
+        return { ...Update.result(model), ...timing.api, props, prepared, tick, input: sampled, dt: clock.dt, world: writer }
+      }
+
+      function accept(value: unknown, allowed = eventTypes) {
+        sync(value)
+        const plan = Update.unpack<Scene.Model<D>>(value)
+        sync(plan.model)
+        for (const fact of plan.events) {
+          if (!allowed.get(tagOf(fact))?.check(fact)) throw new TypeError("Undeclared outcome or invalid event " + tagOf(fact))
+          facts.push(freeze(fact) as Scene.Fact<D>)
+        }
+        model = Update.apply<D>(plan, writer)
+        return plan.events
+      }
+
       const record = (event: Message) => {
         const tag = tagOf(event)
         if (!eventTypes.get(tag)?.check(event)) throw new TypeError(`Invalid event ${tag}`)
         const fact = freeze(event) as Scene.Fact<D>
+        if (program) {
+          facts.push(fact)
+          if (Object.hasOwn(decisions, tag)) accept(handler(decisions, tag)(context() as unknown as Scene.Read<D>, fact))
+          return model as Scene.Next<D>
+        }
         const next = handler(folds, tag)(model, fact, {
           ...timing.api, props, prepared, model, tick, input: sampled, dt: clock.dt, world: writer
         })
@@ -225,6 +251,18 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Rules<D>): S
           throw new TypeError(`Invalid sender for ${tag}`)
         }
         const origin = sender ? { player: Object.freeze({ slot: sender.slot }) } : {}
+        if (program) {
+          const rollback = timing.savepoint()
+          const ctx = { ...context(), world: reader, ...origin, reject: Update.reject }
+          const value = route.decide(ctx, freeze(action))
+          if (Update.refused(value)) {
+            rollback()
+            if (!route.rejects.get(tagOf(value.reason))?.check(value.reason)) throw new TypeError("Undeclared refusal for " + tag)
+            return freeze({ _tag: "Rejected", tick, action, ...origin, reason: value.reason }) as Scene.Receipt<Scene.Actions<D>>
+          }
+          const events = accept(value, route.events)
+          return freeze({ _tag: "Accepted", tick, action, ...origin, events }) as Scene.Receipt<Scene.Actions<D>>
+        }
         const result = route.decide({ props, prepared, model, tick, input: sampled, dt: clock.dt, world: reader, ...origin }, freeze(action))
         sync(result)
         if (Array.isArray(result)) {
@@ -248,7 +286,9 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Rules<D>): S
       }
 
       function gameplay() {
-        if (step) {
+        if (program?.step) {
+          accept(program.step(context() as unknown as Scene.FrameContext<D>))
+        } else if (step) {
           model = step({
             get model() { return model },
             props, prepared, tick, dt: clock.dt, input: sampled, ...timing.api, world: writer,

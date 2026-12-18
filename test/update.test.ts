@@ -1,0 +1,56 @@
+import { strict as assert } from "node:assert"
+import { it } from "@effect/vitest"
+import { Effect, Schema } from "effect"
+import { Action, Event, Rejection, Scene, Tick } from "arcadekit"
+
+class Added extends Event.make("Added", { n: Schema.Int }) {}
+class Bad extends Rejection.make("Bad") {}
+class Clear extends Action.make("Clear") {}
+class Add extends Action.player("Add", { input: { n: Schema.Int }, events: [Added], rejects: [Bad] }) {}
+
+const Counter = Scene.define({
+  name: "Counter", model: Schema.Struct({ n: Schema.Int }), clock: Tick.fixed(10), actions: [Clear, Add]
+}).make({
+  init: () => ({ n: 0 }),
+  update: {
+    Clear: $ => $.set({ n: 0 }),
+    Add: ($, { n }) => {
+      if (n < 0) {
+        $.random()
+        $.random.for("die")()
+        $.after("discard", 1, new Clear())
+        return $.reject(new Bad())
+      }
+      return $.evolve({ n: value => value + n }).evolve({ n: value => value + $.player.slot })
+        .emit(new Added({ n }))
+    }
+  }
+})
+
+it("applies each accepted plan once and rolls back the rejected handler's scheduler", () => {
+  const start = Counter.initial({})
+  const add = (n: number) => ({ player: { slot: 1 }, action: new Add({ n }) })
+  const frame = Counter.step(start, { actions: [add(1), add(-1), add(2)] })
+  assert.deepEqual(frame.state.model, { n: 5 })
+  assert.equal(frame.state.randomState, start.randomState)
+  assert.deepEqual(frame.state.timers, [])
+  assert.deepEqual(frame.state.streams, [])
+  assert.deepEqual(frame.events, [new Added({ n: 1 }), new Added({ n: 2 })])
+  assert.deepEqual(frame.receipts.map(r => r._tag), ["Accepted", "Rejected", "Accepted"])
+  const cleared = Counter.step(frame.state, { actions: [new Clear()] })
+  assert.equal(cleared.state.model.n, 0)
+  assert.deepEqual(cleared.events, [])
+})
+
+it("allows a stateless scene with no identity handlers", () => {
+  const Empty = Scene.define({ name: "Empty" }).make({})
+  assert.deepEqual(Empty.step(Empty.initial({})).state.model, {})
+})
+
+it("checks update output at the JavaScript boundary", () => {
+  for (const handler of [() => Effect.void, () => Promise.resolve(2), ($: Scene.Update<typeof Counter.spec, typeof Add>) => $.emit(new Added({ n: 2 }))]) {
+    const scene = Scene.define({ name: "Invalid", actions: [Clear] }).make({ update: { Clear: handler as never } })
+    assert.throws(() => scene.step(scene.initial({}), { actions: [new Clear()] }), /synchronous|Undeclared/)
+  }
+})
+
