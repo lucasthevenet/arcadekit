@@ -1,13 +1,35 @@
 import { RenderGraph, Three } from "@arcadekit/three"
+import { Color } from "three"
 import { Mill } from "./lighting.ts"
 
-export const glow = RenderGraph.define({
-  display: { kind: "shader", inputs: { picture: "world", halo: "blur" },
-    fragment: `vec4 shade(vec2 uv) {
-      vec3 c = texture2D(picture,uv).rgb + 0.72 * texture2D(halo,uv).rgb;
-      return vec4(c * (1.1 - 0.7 * dot(uv-0.5,uv-0.5)), 1.);
-    }` },
-  blur: { kind: "shader", scale: .25, inputs: { sourceMap: "world" },
+// Compare distances in world units, even when the projection or clip planes change.
+export const outline = (options: { ink: Three.Vec3; threshold: number }) =>
+  ({ color, depth }: RenderGraph.Panel) => RenderGraph.shader({
+    uniforms: {
+      picture: color, depthMap: depth, ink: options.ink, threshold: options.threshold,
+      inverseProjection: ({ camera }) => camera.projectionMatrixInverse
+    },
+    fragment: `float distanceAt(vec2 uv) {
+      float z = texture2D(depthMap, uv).r;
+      vec4 p = inverseProjection * vec4(uv * 2. - 1., z * 2. - 1., 1.);
+      return -p.z / p.w;
+    }
+    vec4 shade(vec2 uv) {
+      vec4 c = texture2D(picture, uv);
+      vec2 px = 1. / resolution;
+      float farthest = max(
+        max(distanceAt(uv + vec2(px.x, 0.)), distanceAt(uv - vec2(px.x, 0.))),
+        max(distanceAt(uv + vec2(0., px.y)), distanceAt(uv - vec2(0., px.y)))
+      );
+      float edge = step(threshold, farthest - distanceAt(uv));
+      return vec4(mix(c.rgb, ink * c.a, edge), c.a);
+    }`
+  })
+
+// Both passes read the same picture. Only the halo runs at quarter resolution.
+export function bloom<S extends RenderGraph.Scope>(picture: RenderGraph.Color<S>) {
+  const halo = RenderGraph.shader({
+    scale: .25, uniforms: { sourceMap: picture },
     fragment: `vec4 shade(vec2 uv) {
       vec3 light = vec3(0.);
       for(int i=-2;i<=2;i++) for(int j=-2;j<=2;j++){
@@ -15,9 +37,20 @@ export const glow = RenderGraph.define({
         light += max(c-0.55,vec3(0.));
       }
       return vec4(light/25.,1.);
-    }` },
-  world: { kind: "scene" }
-}, "display")
+    }`
+  })
+  return RenderGraph.shader({
+    uniforms: { picture, halo },
+    fragment: `vec4 shade(vec2 uv) {
+      vec4 pixel = texture2D(picture, uv);
+      vec3 c = pixel.rgb + 0.72 * texture2D(halo, uv).rgb;
+      return vec4(c * (1.1 - 0.7 * dot(uv-0.5,uv-0.5)), pixel.a);
+    }`
+  })
+}
+
+const world = RenderGraph.panel()
+export const glow = world.pipe(outline({ ink: [0.05, 0.05, 0.2], threshold: 0.5 }), bloom)
 
 export const detail = (distance: number) => Three.lod(distance, [[0, "Full"], [10, "Low"]] as const)
 export function hill(h: Three.Draw, angle: number, night: boolean, distance: number): Three.Node[] {
@@ -27,7 +60,7 @@ export function hill(h: Three.Draw, angle: number, night: boolean, distance: num
   const box = (key: string, position: Three.Vec3, scale: Three.Vec3, color: number) =>
     h.box(key, { position, scale, lit: true, color, castShadow: true, receiveShadow: true })
   return [
-    h.camera("eye", { fov: 54, position: [distance * .36, distance * .43, distance * .78], lookAt: [0, 1.03, 0] }),
+    h.camera("eye", { panel: world, fov: 54, position: [distance * .36, distance * .43, distance * .78], lookAt: [0, 1.03, 0] }),
     h.ambientLight("sky", { color: night ? 0x91aeff : 0xfff5dd, intensity: night ? .95 : 1.7 }),
     h.directionalLight("sun", { position: [-3, 5, 2], color: night ? 0x6fa8fd : 0xffe0a6,
       intensity: night ? 1.2 : 3, castShadow: true, shadowBias: -.0006, shadowSize: 512 }),
@@ -56,11 +89,10 @@ export function hill(h: Three.Draw, angle: number, night: boolean, distance: num
 }
 
 export function island(read: () => { readonly night: boolean; readonly distance: number }) {
+  const night = new Color(0x111834), day = new Color(0x87c4d9)
   return Three.configure({
     graph: glow, shadows: true, preserveDrawingBuffer: true,
-    beforeRender(_scene, _camera, renderer) {
-      renderer.setClearColor(read().night ? 0x111834 : 0x87c4d9)
-    }
+    beforeRender(scene) { scene.background = read().night ? night : day }
   }).scene(Mill).make({
     size: [768, 432],
     view(h) {

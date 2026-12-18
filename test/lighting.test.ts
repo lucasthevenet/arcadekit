@@ -1,47 +1,51 @@
 import { test } from "vitest"
 import assert from "node:assert/strict"
-import * as T from "three"
 import { RenderGraph, Three } from "@arcadekit/three"
-import { detail, glow } from "../examples/lighting-three.ts"
+import { bloom, detail, glow } from "../examples/lighting-three.ts"
 
-test("passes sort and share targets, even with forward references", () => {
-  assert.deepEqual(glow.order, ["world", "blur", "display"])
-  assert.ok(Object.isFrozen(glow.passes["display"]))
-  const frag = (id: string): RenderGraph.Pass => ({ kind: "shader", inputs: { x: id }, fragment: "" })
-  const plan = (p: Record<string, RenderGraph.Pass>) => RenderGraph.define(p, "a")
-  assert.throws(() => plan({ a: frag("b"), b: frag("a") }), /Cyclic/)
-  assert.throws(() => plan({ a: frag("b") }), /Unknown/)
-  assert.throws(() => plan({ a: { kind: "scene" }, b: { kind: "scene" } }), /Unreachable/)
-  assert.throws(() => plan({ a: { kind: "scene", scale: .5 } }), /Invalid/)
+test("graphs compose by reference without running uniforms during configuration", () => {
+  const world = RenderGraph.panel()
+  let draws = 0
+  const uniforms = { picture: world.color, gain: () => ++draws }
+  const image = RenderGraph.shader({ uniforms, fragment: "" })
+  uniforms.picture = RenderGraph.panel().color
+  const final = RenderGraph.shader({ uniforms: { image, z: world.depth }, fragment: "" })
+  assert.ok([world, world.color, world.depth, image, final].every(Object.isFrozen))
+  Three.configure({ graph: final.pipe(bloom) })
+  Three.configure({ graph: RenderGraph.surface().pipe(bloom) })
+  Three.configure({ graph: glow })
+  assert.equal(draws, 0)
 })
-test("target lifetime, resizing and renderer restoration after failure", () => {
-  const graph = RenderGraph.open(glow)
-  let current: T.WebGLRenderTarget | null = null
-  const calls: string[] = []
-  let size = 128
-  const renderer = {
-    autoClear: true, clear() {}, getDrawingBufferSize(v: T.Vector2) { return v.set(size, size) },
-    getRenderTarget: () => current, setRenderTarget: (t: T.WebGLRenderTarget | null) => { current = t },
-    render: () => { calls.push(current?.texture.name ?? "canvas") }
-  } as unknown as T.WebGLRenderer
-  const scene = () => calls.push(current!.texture.name)
-  graph.render(renderer, scene, 0)
-  assert.deepEqual(calls, ["world", "blur", "canvas"])
-  const quarter = graph.target("blur")!
-  assert.equal(quarter.width, 32)
-  size = 320
-  graph.render(renderer, scene, 1)
-  assert.equal(quarter.width, 80)
-  assert.throws(() => graph.render(renderer, () => { throw new Error("bad scene") }, 2), /bad scene/)
-  assert.equal(current, null)
-  assert.equal(renderer.autoClear, true)
-  let disposed = 0
-  quarter.addEventListener("dispose", () => disposed++)
-  graph.dispose()
-  graph.dispose()
-  assert.equal(disposed, 1)
-  assert.throws(() => graph.render(renderer, scene, 3), /disposed/)
+
+test("a shader needs one unambiguous source and valid uniform names", () => {
+  const a = RenderGraph.panel(), b = RenderGraph.panel()
+  const picture = a.color.pipe(bloom)
+  const shader = (uniforms: Record<string, RenderGraph.Uniform<"panel">>) =>
+    RenderGraph.shader({ uniforms, fragment: "" })
+  assert.throws(() => shader({ gain: 1 }), /image/)
+  assert.throws(() => shader({ picture, depthMap: b.depth }), /one source/)
+  assert.throws(() => RenderGraph.shader({
+    uniforms: { picture, surface: RenderGraph.surface() }, fragment: ""
+  }), /one source/)
+  for (const key of ["time", "resolution", "vUv", "gl_FragCoord", "bad key", "1", "__proto__"]) {
+    assert.throws(() => shader({ picture, [key]: 1 }), /uniform/)
+  }
 })
+
+test("only intermediate images may change scale or use HDR", () => {
+  const picture = RenderGraph.surface({ scale: .5, hdr: true })
+  const pass = (scale: number, hdr = false) =>
+    RenderGraph.shader({ uniforms: { picture }, fragment: "", scale, hdr })
+  for (const scale of [0, -1, Infinity, NaN]) {
+    assert.throws(() => RenderGraph.panel({ scale }), RangeError)
+    assert.throws(() => pass(scale), RangeError)
+  }
+  for (const graph of [picture, pass(.25), pass(1, true)]) {
+    assert.throws(() => Three.configure({ graph }), /output shader/)
+  }
+  Three.configure({ graph: pass(.25, true).pipe(bloom) })
+})
+
 test("distance thresholds are inclusive and ordered", () => {
   assert.equal(detail(9.9), "Full")
   assert.equal(detail(10), "Low")
