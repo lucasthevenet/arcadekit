@@ -145,3 +145,26 @@ Canvas.scene(Race).make({
     }) : null
   }
 })
+
+const gameView = Canvas.scene(Race).make({ view: () => null })
+Canvas.scene(WindRelay).make({
+  view: (h, model) => {
+    // @ts-expect-error Canvas has no parent drawing wrapper
+    void h.draw
+    // @ts-expect-error parent helpers follow the same model convention
+    void h.model
+    // @ts-expect-error only declared names are available
+    void h.children.track
+    // @ts-expect-error a race view cannot occupy the lobby
+    h.children.lobby(gameView)
+    // @ts-expect-error shortcuts target actions belonging to the parent or child
+    h.children.lobby(Canvas.scene(Lobby).make({ view: () => null }), { onPress: { Enter: new Boost() } })
+    const race = h.children.race
+    return [
+      race.active && race.status === "active" ? race(gameView) : null,
+      race.hosted || race.pending ? h.text("online", {
+        x: 0, y: h.tick, font: "12px sans-serif", fill: "white", value: model._tag
+      }) : null
+    ]
+  }
+})

@@ -1,3 +1,4 @@
+import { childState, type ChildState, type Bindings } from "../internal/children.js"
 import { sameScene } from "../internal/settings.js"
 import { Context, Effect, Queue, Schema, Stream, type Scope } from "effect"
 import type { Kind, TypeLambda } from "effect/HKT"
@@ -29,13 +30,8 @@ export interface Screen<K, L extends Scene.Any, R, V extends View.Elements = Vie
   readonly component: Component.Component<string, Snapshot, null, Message, Input, R, V>
 }
 
-type Bindings<L> = L extends { readonly bindings: (s: never) => infer C } ? C : {}
 interface NoPlacement extends TypeLambda { readonly type: unknown }
-type Child<K, L extends Scene.Any, M, C extends TypeLambda> = Kind<C, never, never, M, L["spec"]> & {
-  readonly pending: boolean
-  readonly hosted: boolean
-  readonly active: boolean
-  readonly status: Scene.Status | undefined
+type Child<K, L extends Scene.Any, M, C extends TypeLambda> = Kind<C, never, never, M, L["spec"]> & ChildState & {
   <R>(child: Screen<K, L, R>): View.Child<M, R> | null
 }
 
@@ -89,7 +85,7 @@ export function host<F extends TypeLambda, C extends TypeLambda = NoPlacement>()
                   if (!("kind" in child) || !("logic" in child) || child.kind !== kind || !sameScene(child.logic, bound.logic)) throw new TypeError("Wrong child view for " + name)
                   return (child as Screen<K, Scene.Any, unknown>).component(h, { key: String(bound.id), props: bound, onEmit: event => event })
                 }
-                return Object.assign(place, { pending: !!bound?.pending, hosted: !!bound?.hosted, active: !!bound, status: bound?.status })
+                return Object.assign(place, childState(bound))
               }
             })
             const helper = Object.create(h, {

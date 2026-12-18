@@ -27,7 +27,11 @@ const race = Canvas.scene(Race).make({ view: h => {
 } })
 const mounted = BrowserHost.mountEffect(
   Canvas.scene(WindRelay).make({
-    size: [400, 100], view: h => [h.children.lobby(lobby), h.children.race(race)]
+    size: [400, 100], view: (h, model) => [
+      h.rect("sky", { x: 0, y: 0, width: h.size[0], height: h.size[1], fill: "#fff" }),
+      model._tag === "Lobby" ? h.children.lobby(lobby) : null,
+      h.children.race(race)
+    ]
   }),
   {}, document.createElement("canvas")
 )

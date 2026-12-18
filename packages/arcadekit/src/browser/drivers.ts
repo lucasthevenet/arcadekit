@@ -46,21 +46,22 @@ export function single<D extends Scene.Spec, E, R, H, N, F>(
     return {
       clock, tick, session, controls,
       handle: { scene, player, read, changes, events, send, checkpoint, input: controls.input, [Trace]: session[Trace] },
-      draw(device: Renderer.Device<N>, timing: Timing, now: number, size: Renderer.Size, preview?: Sample) {
+      draw: Effect.fnUntraced(function*(device: Renderer.Device<N>, timing: Timing, now: number, size: Renderer.Size, preview?: Sample) {
         const shown = preview ? preview.scenes[0]!.state as Scene.State<D> : current
         const frame = interpolate(shown, preview ? shown : previous, timing, size)
         device.present([batch(0, screen, screen.adapter.draw, frame, assets)], 0, now)
-      }
+      })
     }
   })
 }
 
 export function composed<S extends Scene.Any, I extends S, E, R, P, H, N, F>(
-  screen: Renderer.Stage<S, I, E, R, P, H, N, F>, start: Start<Scene.Props<I["spec"]>>, canvas: HTMLCanvasElement, options: Options
+  screen: Renderer.Stage<S, I, E, R, P, H, N, F>, start: Start<Scene.Props<I["spec"]>>, canvas: HTMLCanvasElement,
+  options: Options, size: () => Renderer.Size
 ) {
   return Effect.gen(function*() {
     const clock = Tick.driver(screen.scene.spec.clock, options)
-    const binding = bind(screen)
+    const binding = bind(screen, size)
     const session = yield* openMatch<S, I, E, R, P>(screen.scene, start, options, binding.prepare)
     let current = yield* session.read(s => s).pipe(Effect.orDie)
     let previous = current
@@ -73,7 +74,7 @@ export function composed<S extends Scene.Any, I extends S, E, R, P, H, N, F>(
       if (existing) return existing
       const install = (next: Input.Controller<L, A>) => {
         const focus = current.current
-        if (focus.status === "active" && sameScene(focus.scene, scene)) controls.bind(next)
+        if (focus.status === "active" && sameScene(focus.scene, scene)) installController(next)
       }
       const mapping = profiles<L, A, A>(
         (scene.spec.input ?? {}) as L, {}, options.inputCapacity ?? 256, install, action => action
@@ -89,8 +90,14 @@ export function composed<S extends Scene.Any, I extends S, E, R, P, H, N, F>(
       mapping.setDefaults(binding.profile(focus.id))
       return mapping.controller
     }
+    let installed = foreground()
+    function installController(next: Input.Controller<L, A>, reset = false) {
+      if (!reset && next === installed) return
+      controls.bind(next)
+      installed = next
+    }
     const controls = yield* Effect.acquireRelease(
-      Effect.sync(() => devices(canvas, foreground(), () => {
+      Effect.sync(() => devices(canvas, installed, () => {
         clock.reset()
         session[Trace].probe?.idle()
         previous = current
@@ -119,22 +126,23 @@ export function composed<S extends Scene.Any, I extends S, E, R, P, H, N, F>(
       const result = yield* session.step(inputs as Session.Inputs<S>)
       previous = current
       current = result.state
-      if (focus.id !== current.current.id || focus.status !== current.current.status) controls.bind(foreground())
+      if (focus.id !== current.current.id || focus.status !== current.current.status) installController(foreground(), true)
     })
     const { read, changes, events, send, checkpoint } = session
     return {
       clock, tick, session, controls, handle: { read, changes, events, send, checkpoint, input, [Trace]: session[Trace] },
-      draw(device: Renderer.Device<N>, timing: Timing, now: number, size: Renderer.Size, preview?: Sample) {
+      draw: Effect.fnUntraced(function*(device: Renderer.Device<N>, timing: Timing, now: number, size: Renderer.Size, preview?: Sample) {
         const batches: Renderer.Batch<N>[] = []
         // A historical view may only borrow resources from instances still owned by the host.
         const shown = preview && preview.scenes.every(p => current.scenes.some(s => s.id === p.id)) ? preview : current
-        binding.paint(shown.scenes as readonly Session.Instance<S>[], batches, entry => {
+        yield* binding.paint(shown.scenes as readonly Session.Instance<S>[], batches, !!preview, entry => {
           const prior = previous.scenes.find(s => s.id === entry.id)
           const from = !preview && entry.status === "active" && prior?.status === "active" ? prior.state : entry.state
           return interpolate<S["spec"]>(entry.state, from, timing, size)
         })
+        if (!preview) installController(foreground())
         device.present(batches, shown.current.id, now)
-      }
+      })
     }
   })
 }

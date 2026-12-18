@@ -72,9 +72,27 @@ it.live("all GPU hosts paint two instances of one scene in placement order on th
       return h.rect("tile", { x: props.x, y: 0, width: 24, height: 48, fill: 0x0088ff })
     } })
     const size = [48, 48] as const
-    const pixiScreen = Pixi.scene(Pair).make({ size, view: h => [h.children.right(pixi), h.children.left(pixi)] })
-    const threeScreen = Three.scene(Pair).make({ size, view: h => [h.children.right(three), h.children.left(three)] })
-    const gpuScreen = Vgpu.scene(Pair).make({ size, view: h => [h.children.right(gpu), h.children.left(gpu)] })
+    const pixiScreen = Pixi.scene(Pair).make({
+      size, view: h => [
+        h.children.right(pixi),
+        h.rect("divider", { x: 24, y: 0, width: 1, height: 48, fill: 0xffffff }),
+        h.children.left(pixi)
+      ]
+    })
+    const threeScreen = Three.scene(Pair).make({
+      size, view: h => [
+        h.children.right(three),
+        h.group("divider", h.camera("eye", { projection: "orthographic", height: 48 })),
+        h.children.left(three)
+      ]
+    })
+    const gpuScreen = Vgpu.scene(Pair).make({
+      size, view: h => [
+        h.children.right(gpu),
+        h.rect("divider", { x: 24, y: 0, width: 1, height: 48, fill: 0xffffff }),
+        h.children.left(gpu)
+      ]
+    })
     const target = () => document.body.appendChild(document.createElement("canvas"))
     for (const mount of [
       BrowserHost.mountEffect(pixiScreen, {}, target()),
