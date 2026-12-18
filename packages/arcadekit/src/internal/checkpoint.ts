@@ -153,10 +153,14 @@ export function restore<S extends Scene.Any, I extends S>(
             const resolve = tree.restoreChild && Object.hasOwn(tree.restoreChild, member.name) && tree.restoreChild[member.name]
             const binding = (resolve ? resolve(props) : undefined) ??
               (tree.initial.scene === scene ? tree.initial : undefined)
-            if (!!member.disconnected !== !!binding?.session ||
+            // A saved hosted instance has no live connection. Match by the
+            // declaring parent, never by guessing the mode from its map props.
+            const bound = parent.scene.bindings && binding === tree.initial
+            if ((!bound && !!member.disconnected !== !!binding?.session) ||
                 JSON.stringify(handlerTags(binding) ?? []) !== JSON.stringify(member.handlers ?? [])) {
               throw new TypeError("Missing or incompatible child binding")
             }
+            if (member.disconnected && bound) return { ...binding, onExit: () => Scene.replace(tree.initial) }
             if (member.disconnected && !offline && !binding?.onExit) throw new TypeError("No recovery for hosted child")
             if (binding && binding.scene !== scene) throw new TypeError("Incorrect restored binding")
             return binding

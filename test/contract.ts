@@ -120,3 +120,9 @@ export type RootServices = [
 Scene.child(Arena, { props: { map: "training" }, session: Effect.never })
 // @ts-expect-error a hosted child needs a player, confirmed observations and state of the chosen scene
 Scene.child(Arena, { session: Session.open(Pong, {}) })
+
+const training = Scene.child(Arena, { props: { map: "training" } })
+// @ts-expect-error Joining requires a session for this exact arena
+training.join(Session.open(Race, { runId: "wrong" }))
+// @ts-expect-error A child requires the declared map
+Scene.child(Arena, { props: { map: "missing" } })
