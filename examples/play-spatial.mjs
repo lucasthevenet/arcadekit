@@ -5,7 +5,8 @@ const bundle = await build({
   stdin: {
     contents: `import { Effect } from "effect"
       import { play } from "./examples/spatial-canvas.ts"
-      Effect.runFork(play)`,
+      const game = Effect.runFork(play)
+      window.addEventListener("pagehide", () => game.interruptUnsafe(), { once: true })`,
     resolveDir: process.cwd()
   },
   bundle: true, minify: true, write: false
@@ -56,22 +57,7 @@ await writeFile("dist/spatial.html", `<!doctype html>
 </style>
 <main>
   <div class="brand">Arcadekit &nbsp;/&nbsp; Spatial queries</div>
-  <header>
-    <h1>Orbit survey</h1>
-    <nav aria-label="Survey controls">
-      <div>
-        <button id="grid" aria-pressed="true">Grid</button>
-        <button id="bvh" aria-pressed="false" title="Bounding volume hierarchy">BVH</button>
-      </div>
-      <button id="pause">Pause</button>
-    </nav>
-  </header>
-  <canvas aria-label="Five planets, each with eight satellites and four moons"></canvas>
-  <section>
-    <div><small>In range</small><strong><span id="count">0</span> / 60</strong></div>
-    <div><small>Nearest · distance</small><strong id="near">—</strong></div>
-    <label><small>Radius</small><input id="radius" type="range" min="25" max="300" value="125"><output for="radius" id="range">125</output></label>
-  </section>
+  <div id="ui"></div>
   <aside>Click or drag to scan. Gold marks the nearest object in range. Pause the orbits and switch indexes to compare results.</aside>
 </main>
 <script>${bundle.outputFiles[0].text}</script>

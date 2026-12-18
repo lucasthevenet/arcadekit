@@ -3,6 +3,31 @@ title: "Compose scenes"
 topics: [core, browser]
 ---
 
+## Bind children to a scene
+
+Use a child binding for gameplay that must keep running while its view is hidden or detached. [Slipstream](/guides/game/) uses one persistent arena. A parent can also select a child from its model.
+
+```ts
+const Campaign = Scene.define({
+  name: "Campaign",
+  clock: Race.spec.clock,
+  model: Schema.Struct({ runId: Schema.NullOr(Schema.String) }),
+  children: ({ model }) => ({
+    race: model.runId === null ? undefined : Scene.child(Race, {
+      key: model.runId, props: { runId: model.runId }
+    })
+  })
+})
+```
+
+The runtime keeps an instance while its binding name, scene and key stay the same. Change the key to start a new run. Return `false`, `null` or `undefined` to remove it. Restore evaluates the same declaration against the saved parent state. There is no separate list of scenes or recovery callback for these children.
+
+In a browser view, `h.children.race(WebRace)` places the existing run or returns `null` when absent. Place a matching renderer directly with `h.children.race(Track)`. Both can appear together as in [Rally](/guides/game/#place-the-arena-in-a-view). Use `h.children.race.active` to check presence. A temporary tooltip or menu can be an ordinary Effect UI component.
+
+## Push and pop layers
+
+Use a manual stack when covering and revealing layers must pause, hide or resume their simulations. A single parent uses one composition model.
+
 [Wind Relay](../../../../../../examples/relay.ts) is a root scene. The lobby, race, pause menu and results screen are its children. The parent handles navigation. Race reports a finish, which can also trigger scoring or audio when Race runs alone.
 
 ```ts
@@ -41,7 +66,7 @@ The initial child belongs to the parent automatically. List other reachable defi
 
 ## Child lifetimes
 
-Each parent owns a stack. `Scene.replace` retires the foreground layer. `Scene.push` covers it and `Scene.pop` reveals the same instances. The default is to pause covered scenes. Use `{ below: "sleep" }` to hide them or `{ below: "continue" }` to keep updating. `Scene.parallel` adds a sibling to the current layer. Control one member with `Scene.pause`, `Scene.sleep`, `Scene.resume` or `Scene.stop`.
+A manual stack belongs to its parent. `Scene.replace` retires the foreground layer. `Scene.push` covers it and `Scene.pop` reveals the same instances. The default is to pause covered scenes. Use `{ below: "sleep" }` to hide them or `{ below: "continue" }` to keep updating. `Scene.parallel` adds a sibling to the current layer. Control one member with `Scene.pause`, `Scene.sleep`, `Scene.resume` or `Scene.stop`.
 
 The runtime updates children before parents so a parent can act on a fact in the same tick. `snapshot.scenes` lists the root and descendants in draw order. Use `parentId` to identify the owner, `current` for the focused child and `match.send(scene, action, { instance })` to target one specific generation. Give scenes unique names. Local children share a fixed tick rate.
 

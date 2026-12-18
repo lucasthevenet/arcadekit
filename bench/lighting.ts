@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { RenderGraph } from "@arcadekit/three"
-import { glow } from "../examples/lighting.ts"
+import { glow } from "../examples/lighting-three.ts"
 const start = performance.now()
 for (let i = 0; i < 10000; i++) {
   const plan = RenderGraph.define(glow.passes, glow.output)

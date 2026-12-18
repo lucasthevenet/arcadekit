@@ -1,12 +1,33 @@
-import { Effect, Stream } from "effect"
-import { BrowserHost, Canvas } from "arcadekit/browser"
+import { Effect, Schema } from "effect"
+import { UiSchema } from "effect/ui"
+import { Html } from "effect/ui/html"
+import { Browser, BrowserHost, Canvas } from "arcadekit/browser"
 import { Vec2 } from "arcadekit/math"
 import { Nav } from "arcadekit/navigation"
 import { arrived, Budget, chart, Edit, Harbor, port, Reset, Toggle } from "./navigation.ts"
 import { boat, buoy, cell, flag, height, paint, terrain, width } from "./harbor-art.ts"
 
+const Tool = Schema.Literals(["buoy", "flag"])
+const Message = UiSchema.TaggedEnum({ Choose: { tool: Tool } })
+const Picker = Html.component({
+  name: "MapTool", model: Tool, message: Message, events: Tool
+}).make({
+  init: () => "buoy",
+  update: { Choose: ($, { tool }) => $.set(tool).emit(tool) },
+  view: (h, tool) => {
+    const button = (id: Edit["tool"], title: string, path: string) =>
+      h.button.attrs({ id, "aria-pressed": tool === id ? "true" : "false" })
+        .on("click", Message.Choose({ tool: id })).children(
+          h.svg.attrs({ viewBox: "0 0 24 24", "aria-hidden": "true" }).children(h.path.attr("d", path)), title
+        )
+    return h.div.class("controls").attrs({ role: "group", "aria-label": "Map tool" }).children(
+      button("buoy", "Place buoy", "m6 16 4-10h4l4 10M9 11h6M12 6V3M2 19q2-2 5 0t5 0t5 0t5 0"),
+      button("flag", "Move flag", "M5 21V3l15 5-15 6")
+    )
+  }
+})
+
 export const play = Effect.scoped(Effect.gen(function*() {
-  const canvas = document.querySelector("canvas")!
   const sea = paint(width, height, terrain)
   const marker = paint(50, 50, buoy), target = paint(60, 60, flag)
   const fleet = Array.from({ length: 8 }, (_, i) => paint(70, 70, c => boat(c, i * Math.PI / 4)))
@@ -67,65 +88,76 @@ export const play = Effect.scoped(Effect.gen(function*() {
       return nodes
     }
   })
-  const host = yield* BrowserHost.mountEffect(screen, {}, canvas)
-  const el = (id: string) => document.getElementById(id)!
-  const sail = document.querySelector<HTMLButtonElement>("#sail")!
-  const slider = document.querySelector<HTMLInputElement>("#budget")!
-  const listeners = new AbortController()
-  const { signal } = listeners
-  yield* Effect.addFinalizer(() => Effect.sync(() => listeners.abort()))
-  const send = (action: Edit | Toggle | Reset | Budget) => Effect.runSync(host.send(action))
-  const choose = (value: typeof tool) => {
-    tool = value
-    el("buoy").setAttribute("aria-pressed", String(tool === "buoy"))
-    el("flag").setAttribute("aria-pressed", String(tool === "flag"))
-    el("hint").textContent = tool === "buoy" ? "Tap water to add or remove a buoy." : "Tap open water to move the finish flag."
-  }
-  el("buoy").addEventListener("click", () => choose("buoy"), { signal })
-  el("flag").addEventListener("click", () => choose("flag"), { signal })
-  sail.addEventListener("click", () => send(new Toggle()), { signal })
-  el("reset").addEventListener("click", () => {
-    choose("buoy")
-    cursor = undefined
-    send(new Reset())
-  }, { signal })
-  slider.addEventListener("input", () => send(new Budget({ budget: slider.valueAsNumber })), { signal })
-
-  function pointer(e: MouseEvent) {
-    const rect = canvas.getBoundingClientRect()
-    return Vec2.make(Math.floor((e.clientX - rect.left) * chart.width / rect.width),
-      Math.floor((e.clientY - rect.top) * chart.height / rect.height))
-  }
-  canvas.addEventListener("pointermove", e => { cursor = pointer(e) }, { signal })
-  canvas.addEventListener("pointerleave", () => { cursor = undefined }, { signal })
-  canvas.addEventListener("click", e => send(new Edit({ ...pointer(e), tool })), { signal })
-  canvas.addEventListener("keydown", e => {
-    const deltas: Record<string, readonly [number, number]> = {
-      ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0]
+  let revision = 0
+  // Picking follows the canvas lifetime, even if the game keeps running.
+  const pick = ({ canvas, send }: Browser.Surface<typeof Harbor.spec>) => Effect.gen(function*() {
+    const listeners = new AbortController()
+    const { signal } = listeners
+    yield* Effect.addFinalizer(() => Effect.sync(() => listeners.abort()))
+    function pointer(e: MouseEvent) {
+      const rect = canvas.getBoundingClientRect()
+      return Vec2.make(Math.floor((e.clientX - rect.left) * chart.width / rect.width),
+        Math.floor((e.clientY - rect.top) * chart.height / rect.height))
     }
-    const d = deltas[e.code]
-    if (d) {
-      e.preventDefault()
-      const p = cursor ?? port
-      cursor = Vec2.make(Math.max(0, Math.min(chart.width - 1, p.x + d[0])),
-        Math.max(0, Math.min(chart.height - 1, p.y + d[1])))
-    } else if (e.code === "Enter" && cursor && !e.repeat) send(new Edit({ ...cursor, tool }))
-  }, { signal })
-
-  yield* Effect.forkScoped(host.changes(s => s.model).pipe(Stream.runForEach(m => Effect.sync(() => {
-    const blocked = m.route._tag === "Unreachable"
-    const status = blocked ? "No route" : m.route._tag === "Searching" ? "Plotting…" : arrived(m) ? "Arrived"
-      : m.sailing ? "Underway" : m.next ? "Paused" : "Ready"
-    const label = (id: string, text: string) => {
-      if (el(id).textContent !== text) el(id).textContent = text
+    canvas.addEventListener("pointermove", e => { cursor = pointer(e) }, { signal })
+    canvas.addEventListener("pointerleave", () => { cursor = undefined }, { signal })
+    canvas.addEventListener("click", e => send(new Edit({ ...pointer(e), tool })), { signal })
+    canvas.addEventListener("keydown", e => {
+      const deltas: Record<string, readonly [number, number]> = {
+        ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0]
+      }
+      const d = deltas[e.code]
+      if (d) {
+        e.preventDefault()
+        const p = cursor ?? port
+        cursor = Vec2.make(Math.max(0, Math.min(chart.width - 1, p.x + d[0])),
+          Math.max(0, Math.min(chart.height - 1, p.y + d[1])))
+      } else if (e.code === "Enter" && cursor && !e.repeat) send(new Edit({ ...cursor, tool }))
+    }, { signal })
+  })
+  const Controls = Browser.scene(Harbor).make({
+    view: (h, m) => {
+      const blocked = m.route._tag === "Unreachable"
+      const status = blocked ? "No route" : m.route._tag === "Searching" ? "Plotting…" : arrived(m) ? "Arrived"
+        : m.sailing ? "Underway" : m.next ? "Paused" : "Ready"
+      const sail = blocked ? "No route" : arrived(m) ? "Sail again" : m.sailing ? "Pause" : m.next ? "Resume" : "Set sail"
+      return h.div(
+        h.header(
+          h.h1("Harbor Pilot"),
+          h.nav.attr("aria-label", "Boat controls").children(
+            h.button.attr("id", "reset").on("click", () => {
+              tool = "buoy"
+              cursor = undefined
+              revision++
+              return new Reset()
+            }).children(
+              h.svg.attrs({ viewBox: "0 0 24 24", "aria-hidden": "true" }).children(h.path.attr("d", "M3 4v6h6 M3 10a9 9 0 1 1 2 8")),
+              "Reset"
+            ),
+            h.button.attr("id", "sail").disabled(blocked).on("click", new Toggle()).children(sail)
+          )
+        ),
+        h.viewport(screen, {
+          label: "Harbor map. Use the arrow keys and Enter to edit. Space toggles sailing and R resets.",
+          onMount: pick
+        }),
+        h.section(
+          Picker(h, { key: String(revision), onEmit: next => { tool = next } }),
+          h.div.class("metric").children(h.small("Status"), h.strong.attrs({ id: "status", "aria-live": "polite" }).children(status)),
+          h.div.class("metric").children(h.small("Route cost"),
+            h.strong.attr("id", "cost").children(m.route._tag === "Found" ? m.route.cost.toFixed(1) : "—")),
+          h.div.class("metric").children(h.small("Explored"), h.strong.attr("id", "expanded").children(String(m.route.expanded))),
+          h.div.class("metric").children(
+            h.small.attr("id", "budget-label").children("Cells per tick"),
+            h.label(
+              h.input.attrs({ id: "budget", type: "range", min: "1", max: "8", "aria-labelledby": "budget-label" })
+                .value(String(m.budget)).on("input", ({ value }) => new Budget({ budget: Number(value) })),
+              h.output.attrs({ id: "value", for: "budget" }).children(String(m.budget))
+            )
+          )
+        )
+      )
     }
-    sail.disabled = blocked
-    label("sail", blocked ? "No route" : arrived(m) ? "Sail again" : m.sailing ? "Pause" : m.next ? "Resume" : "Set sail")
-    label("status", status)
-    label("cost", m.route._tag === "Found" ? m.route.cost.toFixed(1) : "—")
-    label("expanded", String(m.route.expanded))
-    label("value", String(m.budget))
-    if (slider.valueAsNumber !== m.budget) slider.valueAsNumber = m.budget
-  }))))
-  yield* host.awaitExit
+  })
+  yield* BrowserHost.run(Controls, {}, document.getElementById("ui")!)
 }))

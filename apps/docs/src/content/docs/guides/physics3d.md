@@ -11,7 +11,21 @@ Add the 3D solver to your project.
 pnpm add @dimforge/rapier3d-compat@0.21.0
 ```
 
-The simulation can run headlessly. [Domino Run](../../../../../../examples/dominoes-three.ts) adds a Three.js view to the same scene.
+[Domino Run](../../../../../../examples/dominoes.ts) runs headlessly. Its [Three.js board](../../../../../../examples/dominoes-three.ts) draws the tiles. Its [HTML view](../../../../../../examples/dominoes-view.ts) uses Effect UI for the buttons and counters. Both use the same scene logic.
+
+```ts
+const DominoRun = Browser.scene(scene).make({
+  view: (h, model) => h.section(
+    h.viewport(Board, { label: "Domino Run" }),
+    h.button.disabled(model.running).on("click", new Push()).children("Push first tile"),
+    h.button.on("click", new Restart()).children("Reset"),
+    h.output(String(model.fallen))
+  )
+})
+yield* BrowserHost.run(DominoRun, {}, panel)
+```
+
+The browser host advances the simulation once per fixed tick. The Three.js viewport draws the tiles, and the HTML controls observe the same session. A timer overlays the canvas with CSS and lets pointer events reach the board. A camera toggle lives in an ordinary Effect UI component and stays out of physics recordings.
 
 ```ts
 import { Effect, Option, Schema } from "effect"

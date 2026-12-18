@@ -4,8 +4,9 @@ import { build } from "esbuild"
 const bundle = await build({
   stdin: {
     contents: `import { Effect } from "effect"
-      import { play } from "./examples/input.ts"
-      Effect.runFork(play)`,
+      import { play } from "./examples/input-canvas.ts"
+      const game = Effect.runFork(play)
+      window.addEventListener("pagehide", () => game.interruptUnsafe(), { once: true })`,
     resolveDir: process.cwd()
   },
   bundle: true, minify: true, write: false
@@ -21,7 +22,7 @@ await writeFile("dist/input.html", `<!doctype html>
   * { box-sizing: border-box }
   body { margin: 0; background: #080e1b; color: #f1f5ff; font: 16px/1.5 system-ui, sans-serif }
   main { width: min(94vw, 960px); margin: clamp(18px, 5vh, 64px) auto }
-  header, .controls, section, article, .brand, aside { display: flex; align-items: center; gap: 12px }
+  header, section, article, .brand, aside { display: flex; align-items: center; gap: 12px }
   .brand, #status, kbd, strong { font: bold 13px/1.2 ui-monospace, monospace; letter-spacing: .06em }
   .brand, #status { text-transform: uppercase; color: #a6b2cd }
   .brand::before { content: ""; width: 24px; height: 11px; transform: skew(-22deg);
@@ -54,32 +55,13 @@ await writeFile("dist/input.html", `<!doctype html>
     article { font-size: 14px; gap: 6px }
     strong { font-size: 22px }
     #status { font-size: 11px }
-    .controls { gap: 8px }
     button { padding: 9px 12px; font-size: 14px }
     #toggle { min-width: 95px }
   }
 </style>
 <main>
   <div class="brand">Arcadekit &nbsp;/&nbsp; Local multiplayer</div>
-  <header>
-    <h1>Gate <em>Rush</em></h1>
-    <div class="controls">
-      <button id="swap">Swap keys</button>
-      <button id="toggle">Start run</button>
-    </div>
-  </header>
-  <section>
-    <article><strong id="coral">00</strong> Coral</article>
-    <div id="status" aria-live="polite">12 gates</div>
-    <article><strong id="mint">00</strong> Mint</article>
-  </section>
-  <div class="track"><div id="progress"></div></div>
-  <canvas aria-label="Gate Rush. Coral on the left, Mint on the right. Steer through the glowing gaps."></canvas>
-  <aside>
-    <span><kbd id="left">A D</kbd> Coral</span>
-    <span><kbd>Space</kbd> Start / pause</span>
-    <span><kbd id="right">← →</kbd> Mint</span>
-  </aside>
+  <div id="ui"></div>
   <p>Line up your ship with each glowing gap to score. Steer with the keys above, drag in either lane,
     or use the left stick on each gamepad. Both players can steer at once on a touchscreen.</p>
 </main>

@@ -1,19 +1,16 @@
 import { mkdir, writeFile } from "node:fs/promises"
 import { build } from "esbuild"
-import { flowers, width } from "./ai.ts"
 
 const bundle = await build({
   stdin: {
     contents: `import { Effect } from "effect"
       import { play } from "./examples/ai-canvas.ts"
-      Effect.runFork(play)`,
+      const game = Effect.runFork(play)
+      window.addEventListener("pagehide", () => game.interruptUnsafe(), { once: true })`,
     resolveDir: process.cwd()
   },
   bundle: true, minify: true, write: false
 })
-
-const sun = '<svg class="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.5"/><path d="M12 1v3M12 20v3M1 12h3M20 12h3M4 4l2 2M18 18l2 2M20 4l-2 2M6 18l-2 2"/></svg>'
-const rain = '<svg class="rain" viewBox="0 0 24 24"><path d="M6 15a4.5 4.5 0 1 1 .3-9 6 6 0 0 1 11 1.5A4 4 0 1 1 18 15ZM7 18l-1 3M13 18l-1 3M19 18l-1 3"/></svg>'
 
 await mkdir("dist", { recursive: true })
 await writeFile("dist/ai.html", `<!doctype html>
@@ -39,10 +36,7 @@ await writeFile("dist/ai.html", `<!doctype html>
   #weather { background: #ffca49; min-width: 152px; border-color: #efbd3e }
   #pause { background: #244938; color: #fff; min-width: 120px; border-color: #244938 }
   .icon { width: 46px; padding: 0 }
-  #weather .sun, #skyBadge .rain, .wet #weather .rain, .wet #skyBadge .sun, #resumeIcon, .paused #pauseIcon { display: none }
-  .wet #weather .sun, .wet #skyBadge .rain, .paused #resumeIcon { display: block }
-  article { background: #fffef9; border-radius: 24px; box-shadow: 0 6px 18px #5643170b; overflow: hidden }
-  .field { position: relative; overflow: hidden; background: #97dfec }
+  .field { position: relative; overflow: hidden; border-radius: 24px 24px 0 0 }
   canvas { display: block; width: 100%; height: auto; touch-action: manipulation }
   button:focus-visible, canvas:focus-visible { outline: 3px solid #bc5620; outline-offset: -3px }
   .pill { position: absolute; top: 19px; border-radius: 24px; padding: 9px 16px; background: #fffdf2f5;
@@ -90,7 +84,6 @@ await writeFile("dist/ai.html", `<!doctype html>
     #weather { flex: 1.26 }
     .icon { width: 40px }
     button { min-height: 41px }
-    article { border-radius: 16px }
     .pill { top: 8px; padding: 4px 10px; font-size: 12px; gap: 5px }
     #skyBadge { left: 8px }
     #jar { right: 8px }
@@ -111,42 +104,21 @@ await writeFile("dist/ai.html", `<!doctype html>
     li i { width: 18px; height: 18px }
     li { font-size: 13px }
   }
+  main { display: grid; grid-template-columns: minmax(0,1fr) }
+  #ui, .hud { display: contents }
+  canvas { grid-area: 3 / 1 }
+  section { grid-row: 4 }
+  .field { grid-area: 3 / 1; z-index: 1; pointer-events: none }
+  .field button { pointer-events: auto }
+  canvas { background: #97dfec; border-radius: 24px 24px 0 0 }
+  section { background: #fffef9; border-radius: 0 0 24px 24px; box-shadow: 0 6px 18px #5643170b }
 </style>
 <main id="game">
   <div class="brand">
     <svg viewBox="0 0 29 26" aria-hidden="true"><path d="M1 4 7 1l6 3v7l-6 3-6-3Z" fill="#f6ac12"/><path d="M15 4 21 1l6 3v7l-6 3-6-3Z" fill="#ffcf40"/><path d="M8 15 14 12l6 3v7l-6 3-6-3Z" fill="#d27c29"/></svg>
     Arcadekit &nbsp;/&nbsp; Agent AI
   </div>
-  <header>
-    <h1>Pollen Patrol</h1>
-    <nav aria-label="Game controls">
-      <button id="weather">${rain}${sun}<span id="weatherLabel">Make it rain</span></button>
-      <button id="pause"><svg id="pauseIcon" viewBox="0 0 20 20"><path d="M6 4v12M14 4v12" stroke-width="4"/></svg><svg id="resumeIcon" viewBox="0 0 20 20"><path d="M5 3v14l12-7Z" fill="currentColor"/></svg><span id="pauseLabel">Pause</span></button>
-      <button id="advance" class="icon" title="Advance one tick while paused" aria-label="Step one tick" disabled><svg viewBox="0 0 24 24"><path d="M5 5v14l10-7ZM19 4v16"/></svg></button>
-      <button id="reset" class="icon" title="Reset" aria-label="Reset"><svg viewBox="0 0 24 24"><path d="M3 4v6h6 M3 10a9 9 0 1 1 2 8"/></svg></button>
-    </nav>
-  </header>
-  <article>
-    <div class="field">
-      <canvas width="2080" height="912" aria-label="Choose a flower with 1, 2 or 3. R changes the weather. Space pauses and N advances one tick."></canvas>
-      <div class="pill" id="skyBadge">${sun}${rain}<span id="sky">Sunny</span></div>
-      <div class="pill" id="jar">
-        <svg viewBox="0 0 24 24" stroke="#ad5717" stroke-width="1.5"><rect x="4" y="6" width="16" height="16" rx="5" fill="#ffb527"/><rect x="4" y="2" width="16" height="5" rx="2" fill="#e18027"/><path d="M5 9h14v4q-3-4-5 1t-4-1-5 1" fill="#fff1a0" stroke="none"/></svg>
-        Honey <span id="honey">0</span>
-      </div>
-      ${["Poppy", "Aster", "Marigold"].map((title, i) => `<button class="bloom" id="flower${i}" style="left:${flowers[i].x * 100 / width}%" aria-label="Flower ${i + 1}, ${title}" aria-pressed="${i === 0}"><i>${i + 1}</i><span>${title}</span></button>`).join("")}
-    </div>
-    <section>
-      <div class="branches">
-        <h2>Bee priorities</h2>
-        <ol><li id="shelter"><i>1</i>Shelter</li><li id="deliver"><i>2</i>Deliver</li><li id="forage" class="active"><i>3</i>Forage</li></ol>
-      </div>
-      <dl>
-        <div><dt>Current task</dt><dd id="task" aria-live="polite">Flying to flower 1</dd></div>
-        <div id="time"><dt>Task time</dt><dd><span id="elapsed">0</span> <span id="unit">ticks</span></dd></div>
-      </dl>
-    </section>
-  </article>
+  <div id="ui"></div>
   <footer>
     <span>Pick a flower for the bee. Make it rain to send it home.</span>
     <kbd>1–3</kbd><b>Flower</b><kbd>R</kbd><b>Rain</b><kbd>Space</kbd><b>Pause</b>

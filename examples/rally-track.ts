@@ -1,77 +1,52 @@
-import { Effect } from "effect"
-import { type Game, type Scene, Input } from "arcadekit"
-import { BrowserHost, Canvas } from "arcadekit/browser"
-import { Arena, Boost, CancelSearch, Leave, Play, Rally, type RallySession } from "./rally.ts"
+import { Input, type Scene } from "arcadekit"
+import { Browser, Canvas } from "arcadekit/browser"
+import { ArenaLogic, Boost, CancelSearch, Leave, Play, RallyLogic } from "./rally.ts"
 
-export function display(stage: "practice" | "search" | "join" | "race" | "ended") {
-  const button = (name: string) => document.querySelector<HTMLButtonElement>("#" + name)!
-  button("play").hidden = stage !== "practice"
-  button("cancel").hidden = stage !== "search" && stage !== "join"
-  button("leave").hidden = button("drop").hidden = stage !== "race"
-  document.querySelector<HTMLSelectElement>("#scenario")!.disabled = stage !== "practice"
-  document.body.dataset.stage = stage
-}
+const track = (rivals: boolean) => Canvas.scene(ArenaLogic).make({
+  size: [800, 360],
+  onPress: { Space: new Boost() },
+  triggers: [Input.press(Input.mouse(), new Boost()), Input.press(Input.touch(), new Boost())],
+  view: (h, frame) => h.paint("draw", ctx => draw(ctx, frame, rivals))
+})
 
-// One device, with actions addressed to the instance that received input.
-export function track(canvas: HTMLCanvasElement): Game.View<RallySession, Canvas.CanvasUnavailable> {
-  const status = document.querySelector<HTMLElement>("#status")!
-  const score = document.querySelector<HTMLElement>("#score")!
-  const mode = document.querySelector<HTMLElement>("#mode")!
-  const view = BrowserHost.view(canvas, {
-    layout: {},
-    onPress: { Space: new Boost() },
-    triggers: [Input.press(Input.mouse(), new Boost()), Input.press(Input.touch(), new Boost())],
-    mount: Effect.gen(function*() {
-      const ctx = canvas.getContext("2d")
-      if (!ctx) return yield* Effect.fail(new Canvas.CanvasUnavailable())
-      canvas.focus()
-      let previous: number | undefined
-      let root: RallySession | undefined
-      for (const [id, action] of [
-        ["play", new Play({ playlist: "race" })], ["cancel", new CancelSearch()], ["leave", new Leave()]
-      ] as const) {
-        const button = document.querySelector<HTMLButtonElement>("#" + id)!
-        yield* Effect.acquireRelease(
-          Effect.sync(() => {
-            button.onclick = () => {
-              if (!root) return
-              canvas.focus()
-              if (id === "cancel") status.textContent = "Search canceled. Practice continues."
-              if (id === "leave") status.textContent = "Back in practice. Your party is still here."
-              Effect.runFork(Effect.ignore(root.send(Rally, action)))
-            }
-          }),
-          () => Effect.sync(() => { button.onclick = null })
-        )
-      }
-      return (live: RallySession, { commands }: BrowserHost.ViewFrame<{}, Boost>) => Effect.gen(function*() {
-        root = live
-        const { current, pending } = yield* live.read(s => s)
-        if (current.name !== "Slipstream") return
-        const { state, id } = current
-        const online = !!current.hosted
-        if (previous !== id) {
-          previous = id
-          canvas.dataset.instance = String(id)
-          if (online) status.textContent = "Racing a second client on a local server."
-        } else {
-          const player = live.player(Arena, { instance: id })
-          for (const action of commands) yield* Effect.ignore(player.send(action))
-        }
-        if (pending === undefined) display(online ? "race" : "practice")
-        draw(ctx, state)
-        mode.textContent = online ? "Match · Circuit" : "Solo · Training"
-        score.textContent = state.model.boosts + " boosts"
-        canvas.dataset.tick = String(state.tick)
-        canvas.dataset.map = state.props.map
-      })
-    })
-  })
-  return view
-}
+const TrainingGround = track(false)
+const RaceCircuit = track(true)
 
-function draw(ctx: CanvasRenderingContext2D, { model, props }: Scene.State<typeof Arena.spec>) {
-  const live = props.map === "circuit"
+const ArenaHud = Browser.scene(ArenaLogic).make({
+  view: (h, model) => h.div.class("hud").children(
+    h.header(
+      h.div(h.small("Rally  /  One shared track"), h.h1("Slipstream")),
+      h.output(h.props.map === "training" ? "Solo · Training" : "Match · Circuit")
+    ),
+    h.footer(
+      h.p("Tap the track or press Space to boost the mint racer."),
+      h.strong.attrs({ id: "score" }).children(model.boosts + " boosts")
+    )
+  )
+})
+
+export const WebRally = Browser.scene(RallyLogic).make({
+  view: h => {
+    const { arena } = h.children
+    return h.div(
+      h.div.class("arena").children(
+        arena(arena.hosted ? RaceCircuit : TrainingGround, {
+          label: "Slipstream. Tap or press Space to boost the mint racer."
+        }),
+        arena(ArenaHud)
+      ),
+      arena.pending
+        ? h.button.attrs({ id: "cancel" }).on("click", new CancelSearch()).children("Cancel search")
+        : arena.hosted
+        ? h.button.attrs({ id: "leave" }).on("click", new Leave()).children("Leave match")
+        : h.button.attrs({ id: "play" }).on("click", new Play({ playlist: "race" })).children("Find match")
+    )
+  }
+})
+
+function draw(ctx: CanvasRenderingContext2D, { model, props, tick }: Scene.State<typeof ArenaLogic.spec>, live: boolean) {
+  ctx.canvas.dataset.map = props.map
+  ctx.canvas.dataset.tick = String(tick)
   const sky = ctx.createLinearGradient(0, 0, 0, 196)
   sky.addColorStop(0, live ? "#292358" : "#103957")
   sky.addColorStop(1, live ? "#ff9389" : "#80d5d1")

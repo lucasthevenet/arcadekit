@@ -1,3 +1,4 @@
+import { batch, interpolate } from "./drawing.js"
 import * as Effect from "effect/Effect"
 import * as Session from "../Session.js"
 import * as Input from "../Input.js"
@@ -11,26 +12,6 @@ import { Trace, type Sample } from "../internal/trace.js"
 type Options = Tick.Options & Session.Options
 export type Start<Props> = { readonly props: Props } | { readonly checkpoint: string }
 type Timing = ReturnType<ReturnType<typeof Tick.driver>["advance"]>
-
-function interpolate<D extends Scene.Spec>(
-  state: Scene.State<D>, previous: Scene.State<D>, timing: Timing, size: Renderer.Size
-): Renderer.Frame<D> {
-  const { alpha, dropped, backlog } = timing
-  return {
-    ...state, size, alpha, dropped, backlog,
-    lerp: read => {
-      const start = read(previous.model)
-      return start + alpha * (read(state.model) - start)
-    }
-  }
-}
-
-function batch<D extends Scene.Spec, H, N>(
-  id: number, panel: Renderer.Panel<D, H, N>, draw: H, frame: Renderer.Frame<D>, assets: unknown
-): Renderer.Batch<N> {
-  const output = panel.view(draw, assets ? Object.assign(frame, { assets }) : frame)
-  return { id, nodes: Array.isArray(output) ? output : [output as N] }
-}
 
 export function single<D extends Scene.Spec, E, R, H, N, F>(
   screen: Renderer.Screen<D, E, R, H, N, F>, start: Start<Scene.Props<D>>, canvas: HTMLCanvasElement, options: Options

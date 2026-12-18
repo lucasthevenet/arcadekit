@@ -3,53 +3,126 @@ title: "Run a match"
 topics: [core]
 ---
 
-Use a root scene for the application. Its scope can span a party, a search and several matches. A `Simulation` describes reusable rules. A `Session` owns one execution and its clock, queues and resources. `Game` connects a view to that execution.
+A root scene can own a party, a search and several matches. Define its contract with `Scene.define`, write behavior with `.logic` and pass that logic to a session or a presentation. The rules run headlessly. A browser view uses Effect UI for layout and controls and a viewport for drawing the world.
 
 ## Play one session
 
-[Play Lumen Court](/play/pong/) or read its [scene](../../../../../../examples/pong.ts) and [view](../../../../../../examples/pong-view.ts). A solo application only needs a view and a local session.
+[Play Lumen Court](/play/pong/). The [Pong module](../../../../../../examples/pong.ts) exports the contract and the compiled `PongLogic`. Its [browser view](../../../../../../examples/pong-court.ts) adds the court, input and score. The [entry point](../../../../../../examples/pong-view.ts) owns both lifetimes.
 
 ```ts
-import { Game, Session } from "arcadekit"
-import { Pong, type Court } from "./examples/pong.ts"
+import { Effect } from "effect"
+import { BrowserHost } from "arcadekit/browser"
+import { WebPong } from "./examples/pong-court.ts"
 
-export const solo = <E, R>(view: Game.View<Court, E, R>) =>
-  Game.play(view, Session.start(Pong, {}))
+const game = document.getElementById("game")!
+const running = Effect.runFork(BrowserHost.run(WebPong, {}, game))
 ```
 
-`Game.play` mounts the view, opens the session, waits for `awaitExit` and releases both. Its Effect preserves the exit value, failures and service requirements. `Session.start` samples `options.input` at the fixed tick rate. A slow policy retains the pending sample. Sampling, simulation and policy failures reach `awaitExit`. This handle has no `step`.
+Interrupt the fiber to release the session and remove the UI. If the game must keep running between displays, start it in an outer scope with `Session.start(PongLogic, {})`. Call `yield* BrowserHost.attach(WebPong, session, game)` in the display scope. Closing that scope releases the canvas and its listeners. The session keeps its clock and progress. An attachment forwards discrete actions and exposes `awaitExit` for display failures. The caller supplies any continuous inputs to its own clock. Use `BrowserHost.run` or `BrowserHost.mountEffect` to sample held controls automatically.
 
 ## Keep practice playable while joining
 
-[Play Slipstream](/play/rally/) and try canceling a search, selecting a bad snapshot, leaving a match and disconnecting. The [application](../../../../../../examples/rally.ts) gets its party, lobby and matchmaking services from [the browser layer](../../../../../../examples/rally-view.ts). Its practice run keeps accepting boosts until the client validates its first snapshot.
+[Play Slipstream](/play/rally/). Boost during matchmaking, cancel while connecting, try a bad snapshot and leave a race. The [application](../../../../../../examples/rally.ts) binds a local arena once. The party, lobby and matchmaking services come from [the browser layer](../../../../../../examples/rally-view.ts).
 
 ```ts
-const practice = Scene.child(Arena, { props: { map: "training" } })
-const race = (playlist: Playlist) => Scene.child(Arena, {
-  session: joinRace(playlist),
-  onExit: () => Scene.replace(practice)
+const arena = Scene.child(ArenaLogic, { props: { map: "training" } })
+
+const Rally = Scene.define({
+  name: "Rally", clock: Tick.fixed(30),
+  actions: [Play, CancelSearch, Leave],
+  children: () => ({ arena })
 })
 
-const Rally = Scene.define({ name: "Rally", actions: [Play, CancelSearch, Leave] }).logic({
-  initial: practice,
-  restoreChild: { Slipstream: ({ map }: Scene.Props<typeof Arena.spec>) =>
-    map === "training" ? practice : race("race") },
+const RallyLogic = Rally.logic({
   update: {
-    Play: ($, { playlist }) => $.run(Scene.replace(race(playlist))),
-    CancelSearch: $ => $.run(Scene.cancelPending()),
-    Leave: $ => $.run(Scene.replace(practice))
-  },
-  view: track
+    Play: ($, { playlist }) => $.run(arena.join(matchmake(playlist))),
+    CancelSearch: $ => $.run(arena.cancelJoin()),
+    Leave: $ => $.run(arena.leave())
+  }
 })
-
-const play = BrowserHost.run(Rally, {}, canvas)
 ```
 
-The browser mounts the view once. The child owns the scoped `joinRace` Effect. It finishes and releases the matchmaking search before acquiring the client with `ClientHost.join`. A failed or cancelled load leaves the practice instance intact. A successful join publishes the validated child on a tick boundary. The client drives its own clock and the parent reads confirmed state.
+Each running parent owns its arena and pending join. The scoped `matchmake` Effect releases the search before acquiring a client with `ClientHost.join`. A failed or cancelled join leaves the same practice instance playable. Once the client validates its first snapshot, the parent installs it at a tick boundary. Only the client advances its online clock. The viewport forwards player actions such as Boost. For continuous network controls, supply the sampler to `ClientHost.join` so it runs once per predicted tick. Leaving or disconnecting starts fresh practice. Restoring a save never starts a search or reconnects.
 
-An independent disconnect runs `onExit` once. Leaving explicitly replaces the online child and releases its scope. Live restore resolves the saved binding and takes its local fallback without reconnecting. Replay verifies the local tree offline. Record the authoritative simulation separately for detailed match playback.
+## Place the arena in a view
 
-For custom hosts, `Game.viewport(view)` mounts a view once and lets an Effect replace the session with `screen.show(acquire)`.
+In [Rally](../../../../../../examples/rally-track.ts), the parent places two views of the same bound child. The track renders on a canvas and the scoreboard uses HTML. Both target the live arena. Only the search and leave buttons send actions to the parent.
+
+```ts
+import { Browser, BrowserHost, Canvas } from "arcadekit/browser"
+
+const track = (rivals: boolean) => Canvas.scene(ArenaLogic).make({
+  size: [800, 360],
+  onPress: { Space: new Boost() },
+  view: (h, frame) => h.paint("track", ctx => draw(ctx, frame, rivals))
+})
+
+const TrainingGround = track(false)
+const RaceCircuit = track(true)
+
+const ArenaHud = Browser.scene(ArenaLogic).make({
+  view: (h, model) => h.button.on("click", new Boost()).children(`Boost · ${model.boosts}`)
+})
+
+const WebRally = Browser.scene(RallyLogic).make({
+  view: h => {
+    const { arena } = h.children
+    return h.main(
+      arena(arena.hosted ? RaceCircuit : TrainingGround, { label: "Track" }),
+      arena(ArenaHud),
+      arena.pending
+        ? h.button.on("click", new CancelSearch()).children("Cancel search")
+        : arena.hosted
+        ? h.button.on("click", new Leave()).children("Leave match")
+        : h.button.on("click", new Play({ playlist: "race" })).children("Find match")
+    )
+  }
+})
+
+const play = BrowserHost.run(WebRally, {}, element).pipe(Effect.provide(services))
+```
+
+Define renderer screens outside `view`. A pending search keeps the training canvas mounted. Once the hosted arena takes over, the browser releases the old canvas and mounts the circuit. Removing both views leaves the arena running. Its [child binding](/guides/composition/) controls its lifetime. Use `Session.open(RallyLogic, {})` with the same services to drive the tree headlessly.
+
+## Draw the current scene alongside HTML
+
+Use `h.viewport(Board)` to draw **this scene**. Use `h.children.arena(Board)` to draw **that child**. Build each renderer with the same logic as the instance it draws. Both forms use the same placement options.
+
+[Domino Run](../../../../../../examples/dominoes-view.ts) lays out its [Three.js board](../../../../../../examples/dominoes-three.ts), timer and controls in one browser view. A positioned HTML overlay can use `pointer-events: none` on read-only text so clicks reach the board.
+
+```ts
+const DominoRun = Browser.scene(scene).make({
+  view: (h, model) => h.main(
+    h.div.class("table").children(
+      h.viewport(Board, { label: "Domino Run" }),
+      h.output.class("timer").children(String(model.fallen))
+    ),
+    h.button.disabled(model.running).on("click", new Push()).children("Push first tile")
+  )
+})
+
+const play = BrowserHost.run(DominoRun, {}, element)
+```
+
+The host ticks the local game once per simulation step and draws all its canvases from committed frames. Swapping a renderer replaces its canvas while preserving the current game. An ordinary Effect UI component can hold a local preference such as the camera angle in [Lantern Hill](../../../../../../examples/lighting-view.ts).
+
+## Show multiple cameras
+
+[Star Census](../../../../../../examples/quality-view.ts) draws the same sky twice. The overview keeps its resolution when the main camera reduces its rendering cost.
+
+```ts
+const WebSurvey = Browser.scene(Survey).make({
+  view: h => h.main(
+    h.viewport(sky, { label: "Star field" }),
+    h.viewport(overview, { label: "Visible region", input: false })
+  )
+})
+```
+
+- Give repeated placements of the same renderer distinct `key` values. A stable instance, renderer, input mode and key keep the canvas mounted.
+- A renderer with `bindings`, `onPress` or `triggers` takes input by default. One viewport per instance can own these controls. Set `input: false` on secondary views. Two instances of the same logic can each have controls.
+- Use `onMount` for work tied to a canvas, such as [picking](../../../../../../examples/ai-canvas.ts) or [rebinding controls](../../../../../../examples/input-canvas.ts). It receives `{ canvas, send, input, resize }` and returns a scoped Effect. `input` is available on interactive surfaces. Register cleanup with `Effect.addFinalizer`.
+- Provide renderer services such as the asset store to the browser host. `BrowserHost.run` and the mounted handle's `awaitExit` report `Browser.ViewportError` with the scene name and underlying cause when a viewport fails.
 
 ## Drive a session manually
 
@@ -84,6 +157,10 @@ The caller drives a headless session. `BrowserHost.mountEffect` drives a manual 
 One match-owned worker runs policies in fact order and then registration order. Its default queue holds 64 frames. Confirmation means the simulation committed the action. A policy can still be running or fail later. Wait for any required acknowledgment before leaving the scope. The queue is in memory. For persistent results see [durable results and delivery](/guides/outbox/).
 
 ## Migrate the alpha API
+
+Change `Scene.define(spec).make(program)` to `Scene.define(spec).logic(program)`. Move the inline view to `Browser.scene(logic).make({ view })` and pass the completed screen and a container element to `BrowserHost.run`.
+
+Replace `h.viewport(draw, options)` with a renderer built by `Canvas.scene(logic).make`. Move shortcuts and bindings into that renderer. For direct Canvas drawing, return `h.paint("board", ctx => draw(ctx, frame))` from its view. Replace a separately mounted board and attached controls with one browser scene containing `h.viewport(Board)` and the HTML controls.
 
 Move definition constructors and modifiers to `Simulation`, including `fromScene`, `withPolicy` and `withPreparation`. Move `open`, `restore`, runtime handles and lifecycle errors to `Session`. Use `Simulation.TickFailed` for tick errors and `Action.Ticket` for confirmation. Direct scene shorthand works for scenes without required prepared data. Use `Simulation.fromScene(scene, { prepared })` when initialization needs it.
 

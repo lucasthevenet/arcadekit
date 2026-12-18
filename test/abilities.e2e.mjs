@@ -88,6 +88,9 @@ test("Skybloom casts, cooldowns and replay agree across runtimes", async ({ brow
   await page.locator("#reset").click()
   await light(page, 0)
   await page.locator('#island0[aria-pressed="true"]').waitFor()
+  await page.evaluate(() => window.dispatchEvent(new Event("pagehide")))
+  await page.locator("#island0").waitFor({ state: "detached" })
+  await page.keyboard.press("1")
   await page.close()
 
   const phone = await open(390, true)

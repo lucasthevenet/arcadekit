@@ -1,6 +1,5 @@
 import { Context, Effect, Schema, type Scope } from "effect"
 import { Action, Event, Scene, type Session, Simulation, Tick } from "arcadekit"
-import { track } from "./rally-track.ts"
 import { ClientHost } from "arcadekit/client"
 import { Multiplayer } from "arcadekit/multiplayer"
 
@@ -14,7 +13,9 @@ export const Arena = Scene.define({
     distance: Schema.Finite, speed: Schema.Finite, boosts: Schema.Int,
     rival: Schema.Finite, rivalSpeed: Schema.Finite
   })
-}).logic({
+})
+
+export const ArenaLogic = Arena.logic({
   init: () => ({ distance: 0, speed: 0, boosts: 0, rival: 0, rivalSpeed: 0 }),
   update: {
     Boost: $ => {
@@ -31,7 +32,7 @@ export const Arena = Scene.define({
   })
 })
 
-export const OnlineArena = Multiplayer.define(Simulation.fromScene(Arena), { maxPlayers: 2, input: {} })
+export const OnlineArena = Multiplayer.define(Simulation.fromScene(ArenaLogic), { maxPlayers: 2, input: {} })
 type Group = { readonly id: string }
 type Playlist = "race"
 type Assignment = ClientHost.Assignment<string, ClientHost.JoinError | Simulation.TickFailed>
@@ -57,17 +58,18 @@ const matchmake = (playlist: Playlist) => Effect.gen(function*() {
   return { ...match, awaitExit: match.awaitExit.pipe(Effect.tapError(lobby.notify)) }
 })
 
-const arena = Scene.child(Arena, { props: { map: "training" } })
-export type RallySession = Session.Managed<Session.Match<typeof Rally | typeof Arena>, never>
+const arena = Scene.child(ArenaLogic, { props: { map: "training" } })
+export type RallySession = Session.Managed<Session.Match<typeof RallyLogic | typeof ArenaLogic>, never>
 
 export const Rally = Scene.define({
   name: "Rally", clock: Tick.fixed(30), actions: [Play, CancelSearch, Leave],
   children: () => ({ arena })
-}).logic({
+})
+
+export const RallyLogic = Rally.logic({
   update: {
     Play: ($, { playlist }) => $.run(arena.join(matchmake(playlist))),
     CancelSearch: $ => $.run(arena.cancelJoin()),
     Leave: $ => $.run(arena.leave())
-  },
-  view: track
+  }
 })

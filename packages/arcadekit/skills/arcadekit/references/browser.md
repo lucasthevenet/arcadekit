@@ -1,5 +1,13 @@
 # Browser input, drawing and cleanup
 
+Complete scene logic with `Browser.scene(logic).make({ view: (h, model) => ... })`. Use Effect UI for HTML and actions. Build a renderer once with `Canvas.scene(logic).make({ size, view })` or another adapter such as Three. Place the screen with `h.viewport(Board)`. For immediate Canvas drawing return `h.paint("board", ctx => draw(ctx, frame))` from the Canvas view.
+
+Place a bound child's renderer and HUD as siblings with `h.children.arena(Track)` and `h.children.arena(ArenaHud)`. Both must use the arena's compiled logic. Changing the renderer replaces its canvas. Changing the child binding controls the lifetime of the game instance. Keep one interactive viewport per instance. Use `{ input: false }` for other cameras, and provide distinct keys when repeating a renderer. Use `onMount: ({ canvas, input, send, resize }) => ...` for scoped listeners and picking.
+
+Start the browser scene with `BrowserHost.run(screen, props, element)` or use `BrowserHost.mountEffect` to get its handle. With a caller-owned session, use `BrowserHost.attach(screen, session, element)` in a child scope. The attachment forwards discrete actions. The external driver samples held controls. Observe `awaitExit` for failures.
+
+## Custom rendering loops
+
 For a replaceable foreground, use `BrowserHost.view(canvas, options)` with `Game.viewport`. Mount the renderer in `options.mount` and draw the published session on each frame. Input switches at a repaint and clears old edges. `Session.start` and `ClientHost.join` each own their clock. Keep tick calls out of this rendering loop.
 
 ## Connect the scene to a screen

@@ -67,7 +67,7 @@ Import `Camera2D`, `Camera3D` and `Viewport` from `arcadekit/camera` for bounded
 
 `Canvas.draw` supports atlas sprites, bitmap text, nine-slice panels, path masks, filters, parallax and tilemaps from `Level.Grid`. [Cloud Cart](https://github.com/lucasthevenet/arcadekit/blob/main/examples/sprites-view.ts) demonstrates the drawing API.
 
-The [Lantern Hill](https://github.com/lucasthevenet/arcadekit/blob/main/examples/lighting.ts) example uses `RenderGraph` from `@arcadekit/three` for shadows, level of detail and post-processing.
+The [Lantern Hill](https://github.com/lucasthevenet/arcadekit/blob/main/examples/lighting-three.ts) example uses `RenderGraph` from `@arcadekit/three` for shadows, level of detail and post-processing.
 
 `Particles` and `Trail` from `arcadekit/particles` run bounded visual effects independently of game randomness. See [Night Bloom](https://github.com/lucasthevenet/arcadekit/blob/main/examples/particles.ts) for burst, continuous and trail settings.
 
@@ -117,9 +117,13 @@ Open **Profile** to select a slow tick and inspect its ECS systems, display fram
 
 A game is a root scene. Use `Scene.define(spec).logic({ init, update, step })` to define it. Return a new model from an update, or chain `$.evolve(patch).emit(fact)`. Return `$.reject(reason)` for a refusal. A navigation action can just return `$.run(Scene.replace(child))`.
 
-Use `initial: Scene.child(scene, { props })` to start a local child. Bind its observable outcomes with `onEmit`. A hosted child supplies a scoped `session` Effect. A failed join leaves the current child playable. See [Wind Relay](https://github.com/lucasthevenet/arcadekit/blob/main/examples/relay.ts) and [Slipstream](https://github.com/lucasthevenet/arcadekit/blob/main/examples/rally.ts).
+Declare a persistent child once with `const arena = Scene.child(ArenaLogic, { props: { map: "training" } })` and `children: () => ({ arena })` on the definition. The parent can return `$.run(arena.join(matchmake(playlist)))`, `$.run(arena.cancelJoin())` or `$.run(arena.leave())`. Practice stays playable during the search. See [Slipstream](https://github.com/lucasthevenet/arcadekit/blob/main/examples/rally.ts) for the complete flow and [Wind Relay](https://github.com/lucasthevenet/arcadekit/blob/main/examples/relay.ts) for manual push and pop layers.
 
-`Session.open` and `Session.restore` give you a manual driver. `Session.start` drives ticks automatically. `Simulation.fromScene` builds a reusable definition for policies and preparation. `BrowserHost.run(root, props, canvas)` mounts a root with a declared view. `Game.play` and `Game.viewport` support custom hosts.
+`Session.open` and `Session.restore` give you a manual driver. `Session.start` drives ticks automatically. `Simulation.fromScene` builds a reusable definition for policies and preparation.
+
+Import `Browser` and `BrowserHost` from `arcadekit/browser`. Complete a view with `Browser.scene(logic).make({ view })`. Place a matching Canvas or Three.js screen with `h.viewport(Board)` alongside Effect UI elements. For a bound child, use `h.children.arena(Track)` and `h.children.arena(ArenaHud)` as in [Rally](https://github.com/lucasthevenet/arcadekit/blob/main/examples/rally-track.ts). Multiple views share one game. Use `{ input: false }` on a secondary camera.
+
+`BrowserHost.run(screen, props, element)` owns the session, renderer resources and input. Use `BrowserHost.mountEffect` for a scoped handle or `BrowserHost.attach(screen, session, element)` when the caller owns the clock and supplies continuous inputs.
 
 Use `Multiplayer.define` from `arcadekit/multiplayer` with `maxPlayers`, sampled `input` and `controls`. Supply the ordered roster at match startup or use `Multiplayer.bind` for manual peers. Declare requests once with `Action.player`. The update receives `player.slot`. `session.player.send(action)` returns a typed ticket for the confirmed acceptance or rejection. Expiration and closure fail the wait. Only the authority runs policies.
 

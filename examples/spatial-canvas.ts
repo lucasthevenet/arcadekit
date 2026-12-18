@@ -1,6 +1,5 @@
-import { Effect, Stream } from "effect"
 import { Input } from "arcadekit"
-import { BrowserHost, Canvas } from "arcadekit/browser"
+import { Browser, BrowserHost, Canvas } from "arcadekit/browser"
 import { Configure, Select, Survey, positions, size, systems } from "./spatial.ts"
 
 const stars = Array.from({ length: 235 }, (_, i) => ({
@@ -65,33 +64,37 @@ export const screen = Canvas.scene(Survey).make({
   }
 })
 
-export const play = Effect.scoped(Effect.gen(function*() {
-  const canvas = document.querySelector("canvas")!
-  const host = yield* BrowserHost.mountEffect(screen, {}, canvas)
-  const el = (id: string) => document.getElementById(id)!
-  const slider = document.querySelector<HTMLInputElement>("#radius")!
-  const listeners = new AbortController()
-  const signal = listeners.signal
-  yield* Effect.addFinalizer(() => Effect.sync(() => listeners.abort()))
-  let paused = false
-  let mode: "grid" | "bvh" = "grid"
-  function update() {
-    Effect.runSync(host.send(new Configure({ paused, mode, radius: slider.valueAsNumber })))
+const Controls = Browser.scene(Survey).make({
+  view: (h, m) => {
+    const configure = (mode = m.mode, paused = m.paused, radius = m.radius) =>
+      new Configure({ mode, paused, radius })
+    return h.div(
+      h.header(
+        h.h1("Orbit survey"),
+        h.nav.attr("aria-label", "Survey controls").children(
+          h.div(
+            h.button.attrs({ id: "grid", "aria-pressed": m.mode === "grid" ? "true" : "false" })
+              .on("click", configure("grid")).children("Grid"),
+            h.button.attrs({ id: "bvh", "aria-pressed": m.mode === "bvh" ? "true" : "false", title: "Bounding volume hierarchy" })
+              .on("click", configure("bvh")).children("BVH")
+          ),
+          h.button.attr("id", "pause").on("click", configure(m.mode, !m.paused)).children(m.paused ? "Resume" : "Pause")
+        )
+      ),
+      h.viewport(screen, { label: "Five planets, each with eight satellites and four moons" }),
+      h.section(
+        h.div(h.small("In range"), h.strong(h.span.attr("id", "count").children(String(m.hits.length)), " / 60")),
+        h.div(h.small("Nearest · distance"), h.strong.attr("id", "near").children(
+          m.closest < 0 ? "—" : "#" + m.closest + " · " + m.distance.toFixed(1)
+        )),
+        h.label(h.small("Radius"),
+          h.input.attrs({ id: "radius", type: "range", min: "25", max: "300" }).value(String(m.radius))
+            .on("input", ({ value }) => configure(m.mode, m.paused, Number(value))),
+          h.output.attrs({ for: "radius", id: "range" }).children(String(m.radius))
+        )
+      )
+    )
   }
-  for (const name of ["grid", "bvh"] as const) {
-    el(name).addEventListener("click", () => { mode = name; update() }, { signal })
-  }
-  el("pause").addEventListener("click", () => { paused = !paused; update() }, { signal })
-  slider.addEventListener("input", update, { signal })
-  const label = (id: string, text: string) => {
-    if (el(id).textContent !== text) el(id).textContent = text
-  }
-  yield* Effect.forkScoped(host.changes(s => s.model).pipe(Stream.runForEach(m => Effect.sync(() => {
-    label("pause", m.paused ? "Resume" : "Pause")
-    label("count", String(m.hits.length))
-    label("near", m.closest < 0 ? "—" : "#" + m.closest + " · " + m.distance.toFixed(1))
-    label("range", String(m.radius))
-    for (const name of ["grid", "bvh"]) el(name).setAttribute("aria-pressed", String(m.mode === name))
-  }))))
-  yield* host.awaitExit
-}))
+})
+
+export const play = BrowserHost.run(Controls, {}, document.getElementById("ui")!)

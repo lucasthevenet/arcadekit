@@ -2,6 +2,20 @@
 
 Run these checks from the [workspace root](../README.md) after installing dependencies. Choose the script for the example you want to check. Browser builds write to the root `dist/` directory. For network testing, see the service commands for Rally Bay, Windward Cup and Lantern Reef below.
 
+## Pair a renderer with HTML controls
+
+Start with [Domino Run](dominoes-view.ts) for Three.js or [Orbit Survey](spatial-canvas.ts) for Canvas. Both place a renderer inside an Effect UI layout with `h.viewport(board)`. Pass that browser scene and a container to `BrowserHost.run`. The board, HUD and buttons share one running game.
+
+| Task | Example |
+| --- | --- |
+| Put a renderer and HTML on the same child | [Training and online tracks in Rally](rally-track.ts) |
+| Draw one simulation with two cameras | [Sky and overview in Star Census](quality-view.ts) |
+| Keep a display setting out of the replay | [Camera zoom in Alpine Post](level-canvas.ts) |
+| Use the same actions for clicks and keyboard shortcuts | [Spells in Skybloom](abilities-canvas.ts) |
+| Rebind controls during a game | [Keyboard picker in Gate Rush](input-canvas.ts) |
+| Read a live score from a transport | [Scoreboard in Peg Drop](profiling-view.ts) |
+| Operate a test server independently of the game | [Server panel in Rally](rally-view.ts) |
+
 ## `pnpm run example`
 
 [The console example](play.ts) queues boosts at ticks 1, 2 and 31. The middle boost is refused. The runner finishes at tick 76, and a score service prints the result. No graphics or external services are required.
@@ -88,7 +102,7 @@ The [inspector example](inspector.ts) builds a self-contained `dist/inspector.ht
 
 ## `pnpm run example:lighting`
 
-[Lantern Hill](lighting.ts) builds `dist/lighting.html`. Watch a windmill at sunset and pull back to lower its detail.
+[Lantern Hill](lighting.ts) builds `dist/lighting.html`. The [Effect UI controls](lighting-view.ts) change the lighting and camera distance of a [Three.js windmill](lighting-three.ts).
 
 ## `pnpm run example:particles`
 
@@ -96,7 +110,7 @@ The [inspector example](inspector.ts) builds a self-contained `dist/inspector.ht
 
 ## `pnpm run example:quality`
 
-[Star Census](quality.ts) builds `dist/quality.html`. Pan across a star field and simulate rendering costs to exercise adaptive resolution.
+[Star Census](quality.ts) builds `dist/quality.html`. Pan across a star field and simulate rendering costs. The main canvas adapts its resolution while the [second camera](quality-view.ts) tracks the visible region at a fixed resolution.
 
 ## `pnpm run example:accessibility`
 
@@ -120,11 +134,11 @@ The [inspector example](inspector.ts) builds a self-contained `dist/inspector.ht
 
 ## `pnpm run example:pong`
 
-[Lumen Court](pong.ts) builds `dist/pong.html`. Turn the paddle with a click, tap or Space. Turn updates the model directly.
+[Lumen Court](pong.ts) builds `dist/pong.html`. Turn the paddle with a click, tap or Space. The [browser view](pong-court.ts) draws the court and displays the score. The Turn action updates the model directly.
 
 ## `pnpm run example:rally`
 
-[Slipstream](rally.ts) builds `dist/rally.html`. Boost during matchmaking, cancel a search or connection, then join, leave and reconnect. The root owns one party and view while the track switches between local practice and a hosted match.
+[Slipstream](rally.ts) builds `dist/rally.html`. Boost during matchmaking, cancel a search or connection, then join, leave and reconnect. The root binds one arena. Its [browser view](rally-track.ts) places that child as it switches between local practice and a hosted match. The [entry point](rally-view.ts) provides the party, matchmaking and a local test server.
 
 ## `pnpm run example:server`
 
@@ -160,7 +174,7 @@ The [physics example](play-physics.ts) restores a falling ball halfway through a
 
 ## `pnpm run example:physics3d`
 
-[Domino Run](dominoes.ts) builds a self-contained `dist/dominoes.html`. Tap the board to tip the first of 57 tiles, switch cameras and watch the collision count. With the board focused, Space starts the chain and R resets it.
+[Domino Run](dominoes.ts) builds a self-contained `dist/dominoes.html`. The [Three.js board](dominoes-three.ts) and [Effect UI controls](dominoes-view.ts) share one game. Tap the board to tip the first of 57 tiles, switch cameras and watch the collision count. With the board focused, Space starts the chain and R resets it.
 
 ## `pnpm run example:assets`
 

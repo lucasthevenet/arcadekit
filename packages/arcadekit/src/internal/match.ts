@@ -1,3 +1,4 @@
+import { instanceInputs, type Samples } from "./inputs.js"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Scope from "effect/Scope"
@@ -97,7 +98,7 @@ export function openMatch<S extends Scene.Any, I extends S, E, R, P>(
     }
 
     // Stage every scene first. A broken sibling or handler cannot publish a partial tick.
-    function stage(inputs: Readonly<Record<string, unknown>>) {
+    function stage(inputs: Samples) {
       const frames: Staged<S>[] = []
       const jobs: Effect.Effect<void, E, R>[] = []
       const incoming: { slot: Slot<S>; events: Frame["events"] }[] = []
@@ -114,7 +115,8 @@ export function openMatch<S extends Scene.Any, I extends S, E, R, P>(
           continue
         }
         const name = slot.scene.spec.name
-        const frame = simulate(slot, slot.input.actions, Object.hasOwn(inputs, name) ? inputs[name] : {}, commits.probe, reactions.get(slot.id))
+        const input = inputs[instanceInputs]?.get(slot.id) ?? (Object.hasOwn(inputs, name) ? inputs[name] : {})
+        const frame = simulate(slot, slot.input.actions, input, commits.probe, reactions.get(slot.id))
         bubble(slot, frame, reactions)
         frames.push({ slot, frame })
         for (const event of frame.events) {

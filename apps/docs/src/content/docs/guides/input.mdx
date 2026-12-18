@@ -82,7 +82,7 @@ const { input } = controller.sample()
 console.log(seats.read(input, "coral").move) // 1
 ```
 
-Pass `seats.layout` as a scene's `input` and use `seats.read($.input, player)` in its rules. The layout uses flat names like `"mint.move"`. [Gate Rush](../../../../../../examples/input.ts) combines local seats with shared pointer controls. The DOM-free controller accepts virtual key, pointer and wheel events and an optional array of gamepads at `sample(pads)`.
+Pass `seats.layout` as a scene's `input` and use `seats.read($.input, player)` in its rules. The layout uses flat names like `"mint.move"`. [Gate Rush](../../../../../../examples/input.ts) combines local seats with [shared pointer controls and a keyboard picker](../../../../../../examples/input-canvas.ts). The DOM-free controller accepts virtual key, pointer and wheel events and an optional array of gamepads at `sample(pads)`.
 
 For your own tick loop, open a scoped reader from `arcadekit/browser`. With the [multiplayer race](../../../../../../examples/multiplayer.ts), step with the sample's controls and send each of its commands.
 

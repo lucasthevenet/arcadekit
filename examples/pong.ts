@@ -1,6 +1,5 @@
 import { Schema } from "effect"
-import { courtView } from "./pong-court.ts"
-import { Action, Scene, type Session, Tick } from "arcadekit"
+import { Action, Scene, Tick } from "arcadekit"
 
 export class Turn extends Action.player("Turn") {}
 const serve = { x: 400, y: 180, dx: 5, dy: 3 }
@@ -11,7 +10,9 @@ export const Pong = Scene.define({
     x: Schema.Finite, y: Schema.Finite, dx: Schema.Finite, dy: Schema.Finite,
     left: Schema.Finite, right: Schema.Finite, direction: Schema.Int, you: Schema.Int, cpu: Schema.Int
   })
-}).logic({
+})
+
+export const PongLogic = Pong.logic({
   init: () => ({ ...serve, left: 180, right: 180, direction: 1, you: 0, cpu: 0 }),
   update: { Turn: $ => $.evolve({ direction: direction => -direction }) },
   step: $ => {
@@ -34,8 +35,5 @@ export const Pong = Scene.define({
     return x < 0 || x > 800
       ? { ...moved, ...serve, dx: x < 0 ? 5 : -5, you: m.you + Number(x > 800), cpu: m.cpu + Number(x < 0) }
       : moved
-  },
-  view: courtView
+  }
 })
-
-export type Court = Session.Managed<Session.Session<typeof Pong.spec>>

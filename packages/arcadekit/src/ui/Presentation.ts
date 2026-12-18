@@ -29,7 +29,8 @@ export interface Screen<K, L extends Scene.Any, R, V extends View.Elements = Vie
 }
 
 type Bindings<L> = L extends { readonly bindings: (s: never) => infer C } ? C : {}
-type Child<K, L extends Scene.Any, M> = {
+interface NoPlacement extends TypeLambda { readonly type: unknown }
+type Child<K, L extends Scene.Any, M, C extends TypeLambda> = Kind<C, never, never, M, L["spec"]> & {
   readonly pending: boolean
   readonly hosted: boolean
   readonly active: boolean
@@ -37,19 +38,21 @@ type Child<K, L extends Scene.Any, M> = {
 }
 
 /** The vocabulary comes from the host. Only child placement and world drawing belong to ArcadeKit. */
-export type Helper<K, V extends View.Elements, F extends TypeLambda, L extends Scene.Any> =
+export type Helper<K, V extends View.Elements, F extends TypeLambda, L extends Scene.Any, C extends TypeLambda = NoPlacement> =
   View.WithTags<Scene.Intent<L["spec"]>, Scene.Props<L["spec"]>, V> & {
     readonly children: {
-      readonly [N in keyof Bindings<L>]-?: Child<K, Extract<Bindings<L>[N], Scene.Mount>["scene"], Scene.Intent<L["spec"]>>
+      readonly [N in keyof Bindings<L>]-?: Child<K, Extract<Bindings<L>[N], Scene.Mount>["scene"], Scene.Intent<L["spec"]>, C>
     }
     readonly viewport: Kind<F, never, never, never, L["spec"]>
   }
 
 /** Build a platform's scene constructor from its Effect UI component and viewport. */
-export function host<F extends TypeLambda>() {
+export function host<F extends TypeLambda, C extends TypeLambda = NoPlacement>() {
   return <const K extends string, V extends View.Elements>(
     kind: K, component: Component.Define<V>,
-    viewport: (h: View.WithTags<Message, Snapshot, V>, snapshot: Snapshot) => unknown
+    viewport: (h: View.WithTags<Message, Snapshot, V>, snapshot: Snapshot) => unknown,
+    placeRenderer?: (h: View.WithTags<Message, Snapshot, V>, snapshot: Snapshot) =>
+      (renderer: never, options?: never) => unknown
   ) => <L extends Scene.Any>(logic: L) => {
     const actions = logic.spec.actions ?? []
     if (actions.some(a => a.tag === "@arcadekit/dispatch")) throw new TypeError("Reserved action tag")
@@ -63,7 +66,7 @@ export function host<F extends TypeLambda>() {
     })
     return {
       make<A extends View.Content<Scene.Intent<L["spec"]>, any>>(options: {
-        readonly view: (h: Helper<K, V, F, L>, model: Scene.Model<L["spec"]>) => A
+        readonly view: (h: Helper<K, V, F, L, C>, model: Scene.Model<L["spec"]>) => A
       }): Screen<K, L, View.Requirements<A>, V> {
         const ui = component(control).make({
           view: h => {
@@ -74,10 +77,15 @@ export function host<F extends TypeLambda>() {
               get(_, name) {
                 if (typeof name !== "string") return undefined
                 const bound = snapshot.children.get(name)
-                const place = (child: Screen<K, Scene.Any, unknown>) => {
+                const place = (child: Screen<K, Scene.Any, unknown> | object, options?: unknown) => {
                   if (!bound) return null
-                  if (child.kind !== kind || child.logic !== bound.logic) throw new TypeError("Wrong child view for " + name)
-                  return child.component(h, { key: String(bound.id), props: bound, onEmit: event => event })
+                  // The same typed host operation can target the bound instance instead of the parent.
+                  if (!("component" in child)) {
+                    if (!placeRenderer) throw new TypeError("Wrong child view for " + name)
+                    return placeRenderer(h, bound)(child as never, options as never)
+                  }
+                  if (!("kind" in child) || !("logic" in child) || child.kind !== kind || child.logic !== bound.logic) throw new TypeError("Wrong child view for " + name)
+                  return (child as Screen<K, Scene.Any, unknown>).component(h, { key: String(bound.id), props: bound, onEmit: event => event })
                 }
                 return Object.assign(place, { pending: !!bound?.pending, hosted: !!bound?.hosted, active: !!bound })
               }
@@ -85,7 +93,7 @@ export function host<F extends TypeLambda>() {
             const helper = Object.create(h, {
               props: { value: state.props }, children: { value: children },
               viewport: { value: viewport(h, snapshot) }
-            }) as Helper<K, V, F, L>
+            }) as Helper<K, V, F, L, C>
             return options.view(helper, state.model) as View.Content<Message, View.Requirements<A>>
           }
         })
@@ -135,10 +143,12 @@ function project(logic: Scene.Any, value: unknown) {
 export function attach<L extends Scene.Any, R, E>(
   logic: L, session: Live<NoInfer<L>>,
   mount: (initial: Snapshot, send: (event: Input) => void) =>
-    Effect.Effect<Pick<Renderer.Root<unknown, never, Snapshot>, "setProps">, E, R>
+    Effect.Effect<Pick<Renderer.Root<unknown, never, Snapshot>, "setProps">, E, R>,
+  publication: "observe" | "drive" = "observe"
 ) {
   return Effect.gen(function*() {
     const live = session as Leaf | Tree
+    if ("scene" in live && live.scene !== logic) throw new TypeError("The session belongs to another scene")
     const input = yield* Queue.dropping<Input>(256)
     let active = true
     yield* Effect.addFinalizer(() => {
@@ -155,8 +165,7 @@ export function attach<L extends Scene.Any, R, E>(
       read: id => current.flat.get(id)?.state,
       send: (id, action) => send({ _tag: "@arcadekit/dispatch", id, action })
     }))
-    const dispatch = Effect.gen(function*() {
-      const event = yield* Queue.take(input)
+    const dispatch = (event: Input) => Effect.gen(function*() {
       const target = current.flat.get(event.id)
       if (!target) return
       const action = yield* target.logic.decodeAction(event.action) as Effect.Effect<Message, Scene.InvalidAction>
@@ -173,15 +182,26 @@ export function attach<L extends Scene.Any, R, E>(
       }
     })
     // FIFO for UI events. A retired ID cannot deliver to its replacement.
-    yield* Effect.forkScoped(Effect.forever(Effect.catch(dispatch, error =>
+    yield* Effect.forkScoped(Effect.forever(Effect.catch(Effect.flatMap(Queue.take(input), dispatch), error =>
       error._tag === "Inactive" || error._tag === "Closed" ? Effect.void : Effect.logWarning(error))), { startImmediately: true })
-    yield* Effect.forkScoped((live as Leaf).changes(s => s).pipe(
-      Stream.runForEach(s => Effect.sync(() => {
-        current = project(logic, s)
-        root.setProps(current.root)
-      })),
+    // A browser driving its own clock publishes synchronously before drawing.
+    // An independently running session publishes through its observation stream.
+    let previous = current
+    const publish = (value: unknown) => {
+      previous = current
+      current = project(logic, value)
+      root.setProps(current.root)
+    }
+    if (publication === "observe") yield* Effect.forkScoped((live as Leaf).changes(s => s).pipe(
+      Stream.runForEach(s => Effect.sync(() => publish(s))),
       Effect.catchTag("Closed", () => Effect.void)
     ), { startImmediately: true })
+    return {
+      publish,
+      current: (id: number) => current.flat.get(id)?.state,
+      previous: (id: number) => previous.flat.get(id)?.state,
+      dispatch: (id: number, action: unknown) => dispatch({ _tag: "@arcadekit/dispatch", id, action })
+    }
   })
 }
 

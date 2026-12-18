@@ -56,6 +56,9 @@ browserTest("profiling", async open => {
   await byId("collisions").click()
   await byId("close").click()
   assert.equal(await lines.count(), 0)
+  await page.evaluate(() => window.dispatchEvent(new Event("pagehide")))
+  await page.locator("#burst").waitFor({ state: "detached" })
+  assert.equal(await page.locator("#score").count(), 0)
   await page.close()
 
   const phone = await open(385, true)

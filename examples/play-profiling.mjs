@@ -3,21 +3,7 @@ import { standalone } from "./standalone.mjs"
 await standalone("profiling", "Peg Drop", `
 <main>
   <article>
-    <header>
-      <div>
-        <div class="label"><i></i> ARCADEKIT <b>/</b> PROFILING</div>
-        <h1>Peg <em>Drop</em></h1>
-      </div>
-      <div class="score"><span>LIVE SCORE</span><output id="score">000000</output></div>
-    </header>
-    <div class="board"><canvas tabindex="0" aria-label="Pegboard. Tap to drop a marble or press space for a burst."></canvas></div>
-    <section>
-      <div><strong>Tap the board to drop a marble.</strong>
-        <p id="hint">Aim for the gold slot. Press <kbd>Space</kbd> for a burst.</p>
-      </div>
-      <button id="burst" disabled><svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true">
-       <circle cx="6" cy="8" r="4"/><circle cx="17" cy="6" r="4"/><circle cx="13" cy="17" r="4"/></svg>Burst ×20</button>
-    </section>
+    <div id="ui"></div>
     <footer>Open <b>Profile</b> and select a bar to pause on that tick. Toggle <b>Collisions</b> to see the solver outlines.</footer>
   </article>
 </main>`, `
