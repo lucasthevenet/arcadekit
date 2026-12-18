@@ -8,7 +8,7 @@ import {
 } from "../Composition.js"
 import * as Scene from "../Scene.js"
 import { checkpoint, handlerTags, type Start } from "./checkpoint.js"
-import { children, initialize, node, walk, type Slot, type Tree, type Participant, type Nodes } from "./nodes.js"
+import { children, initialize, node, walk, type Slot, type Tree, type Participant, type Nodes, type State } from "./nodes.js"
 import { commands, Offline, Fixtures } from "./commands.js"
 import { inbox } from "./runtime.js"
 import { empty, prepare, resources, settings, type Settings } from "./settings.js"
@@ -21,8 +21,21 @@ interface Loading<S extends Scene.Any, P> {
   readonly fiber: Fiber.Fiber<Slot<S>, P>
 }
 
+export interface ViewChild {
+  readonly status: Scene.Status
+  readonly hosted: boolean
+  readonly pending: boolean
+}
+
+/** The proposed parent frame, including siblings that have yet to enter. */
+export interface ViewParent {
+  readonly id: number
+  readonly state: State
+  readonly children: ReadonlyMap<string, ViewChild>
+}
+
 /** The host can lease presentation assets in the instance scope, before it becomes visible. */
-export type PrepareView<S, P, R> = (scene: S, id: number, parentId?: number, name?: string) =>
+export type PrepareView<S, P, R> = (scene: S, id: number, parent?: ViewParent, name?: string) =>
   Effect.Effect<void, P, R | Scope.Scope>
 
 /** Resolve named children and install ready instances at tick boundaries. */
@@ -51,18 +64,37 @@ export function sceneTree<S extends Scene.Any, I extends S, R, P>(
     let edited = false
     let last: Snapshot<S, P>["lastTransition"]
 
-    function acquire(slot: Slot<S>) {
+    function selection(parent: Participant<S>, state: State, target?: Slot<S>, hosted = false): ViewParent | undefined {
+      if (!prepareView) return
+      const children = new Map<string, ViewChild>()
+      for (const { slot, status } of parent.children ?? []) {
+        // Restore always re-enters the local binding. Only a live replacement can be hosted.
+        children.set(slot.bound!.name, { status, hosted: slot === target ? hosted : !!target && !!slot.external,
+          pending: slot !== target && loads.has(slot.id) })
+      }
+      return { id: parent.id, state, children }
+    }
+
+    function acquire(slot: Slot<S>, parent?: ViewParent) {
       return Effect.gen(function*() {
         if (!offline) yield* resources(slot.scene, slot.settings, slot.state, slot.id) as Effect.Effect<void, P, R>
-        if (prepareView) yield* prepareView(slot.scene, slot.id, slot.parentId, slot.bound?.name)
+        if (prepareView) yield* prepareView(slot.scene, slot.id, parent, slot.bound?.name)
         const owner = yield* commands(slot.scene, slot.input.deliver)
         return Object.assign(slot, { commands: owner })
       })
     }
 
-    function enter(scene: S, rawProps: unknown, scope: Scope.Closeable, inherited: Settings, parentId?: number, binding?: Scene.Mount,
-      bound?: Participant<S>["bound"], session?: Effect.Effect<unknown, unknown, unknown>): Effect.Effect<Slot<S>, P> {
+    interface Origin {
+      readonly parentId: number
+      readonly binding: Scene.Mount
+      readonly bound: NonNullable<Participant<S>["bound"]>
+      readonly view: ViewParent | undefined
+      readonly session?: Effect.Effect<unknown, unknown, unknown>
+    }
+    function enter(scene: S, rawProps: unknown, scope: Scope.Closeable, inherited: Settings,
+      origin?: Origin): Effect.Effect<Slot<S>, P> {
       return Effect.gen(function*() {
+        const { parentId, binding, bound, view, session } = origin ?? {}
         const id = ++lastId
         const config = offline ? inherited : settings(scene, inherited)
         if (session && binding) {
@@ -81,7 +113,7 @@ export function sceneTree<S extends Scene.Any, I extends S, R, P>(
           yield* Effect.forkScoped(Effect.andThen(Effect.exit(handle.awaitExit), Effect.sync(() => {
             link.ended = true
           })), { startImmediately: true })
-          if (prepareView) yield* prepareView(scene, id, parentId, bound?.name)
+          if (prepareView) yield* prepareView(scene, id, view, bound?.name)
           return { scene, id, settings: config, state, external: state, link, scope, input: inbox(inputLimit), binding, bound,
             ...(parentId !== undefined && { parentId }) } as Slot<S>
         }
@@ -96,24 +128,26 @@ export function sceneTree<S extends Scene.Any, I extends S, R, P>(
         if (!scene.spec.inherited && scene.spec.clock.hz !== initial.spec.clock.hz) throw new TypeError("Conflicting child clock")
         const { state } = initialize(scene, rawProps, id, { seed, prepared })
         const slot = yield* acquire({ scene, id, state, settings: config, scope, input: inbox(inputLimit),
-          ...(parentId !== undefined && { parentId }), ...(binding && { binding }), ...(bound && { bound }) })
+          ...(parentId !== undefined && { parentId }), ...(binding && { binding }), ...(bound && { bound }) }, view)
         if (Scene.isTree(scene)) yield* reconcile(slot, state, true)
         return slot
       }).pipe(Scope.provide(scope), Effect.provideContext(context))
     }
 
-    function hydrate(nodes: Nodes<Participant<S>>, parent: Scope.Closeable, inherited: Settings): Effect.Effect<Tree<S>, P, R> {
+    function hydrate(nodes: Nodes<Participant<S>>, parent: Scope.Closeable, inherited: Settings, view?: ViewParent): Effect.Effect<Tree<S>, P, R> {
       return Effect.forEach(nodes, ({ status, slot: saved }) => Effect.gen(function*() {
         const scope = yield* Scope.fork(parent)
         if (saved.external && !offline) {
           const local = saved.binding!
-          const slot = yield* enter(local.scene as S, local.props, scope, inherited, saved.parentId, local, saved.bound)
+          const slot = yield* enter(local.scene as S, local.props, scope, inherited, {
+            parentId: saved.parentId!, binding: local, bound: saved.bound!, view
+          })
           return { slot, status }
         }
         const { children, ...identity } = saved
         const config = offline ? inherited : settings(identity.scene, inherited)
-        const slot = yield* acquire({ ...identity, scope, settings: config, input: inbox(inputLimit) }).pipe(Scope.provide(scope))
-        if (children) slot.children = yield* hydrate(children, scope, config)
+        const slot = yield* acquire({ ...identity, scope, settings: config, input: inbox(inputLimit) }, view).pipe(Scope.provide(scope))
+        if (children) slot.children = yield* hydrate(children, scope, config, selection(saved, saved.selection ?? saved.state))
         return { slot, status }
       }))
     }
@@ -168,10 +202,19 @@ export function sceneTree<S extends Scene.Any, I extends S, R, P>(
         }
         const load = (scopes: Scope.Closeable[]) => Effect.gen(function*() {
           const ready = new Map<string, Slot<S>>()
+          const view: ViewParent | undefined = prepareView && {
+            id: parent.id, state,
+            children: new Map([...active].map(([name, binding]) => {
+              const slot = retained.get(name)
+              return [name, { status: binding.status ?? "active", hosted: !!slot?.external, pending: !!slot && loads.has(slot.id) }]
+            }))
+          }
           for (const [name, binding] of fresh) {
             const scope = yield* Scope.fork(parent.scope)
             scopes.push(scope)
-            const child = yield* enter(binding.scene as S, binding.props, scope, parent.settings, parent.id, binding, { name, key: binding.key ?? "" })
+            const child = yield* enter(binding.scene as S, binding.props, scope, parent.settings, {
+              parentId: parent.id, binding, bound: { name, key: binding.key ?? "" }, view
+            })
             ready.set(name, child)
           }
           return ready
@@ -234,12 +277,15 @@ export function sceneTree<S extends Scene.Any, I extends S, R, P>(
 
     // A hosted session can only take over an existing named child. A leave or
     // disconnect prepares the local binding selected by the parent.
-    function request(parent: Slot<S>, target: Slot<S>, session?: Effect.Effect<unknown, unknown, unknown>) {
+    function request(parent: Slot<S>, target: Slot<S>, session?: Effect.Effect<unknown, unknown, unknown>, state = parent.state) {
       return Effect.gen(function*() {
         yield* cancel(target.id)
         const scope = yield* Scope.fork(parent.scope)
         const binding = target.binding!
-        const load = enter(target.scene, binding.props, scope, parent.settings, parent.id, binding, target.bound, session).pipe(
+        const view = selection(parent, state, target, !!session)
+        const load = enter(target.scene, binding.props, scope, parent.settings, {
+          parentId: parent.id, binding, bound: target.bound!, view, ...(session && { session })
+        }).pipe(
           Effect.interruptible, Effect.onError(cause => Scope.close(scope, Exit.failCause(cause)))
         )
         const fiber = yield* Effect.forkIn(load, owner, { startImmediately: true })

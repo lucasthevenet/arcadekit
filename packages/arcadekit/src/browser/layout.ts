@@ -1,4 +1,5 @@
 import * as Effect from "effect/Effect"
+import type { ViewParent } from "../internal/tree.js"
 import type { Instance } from "../Composition.js"
 import type * as Scene from "../Scene.js"
 import type * as Input from "../Input.js"
@@ -27,7 +28,6 @@ export function bind<S extends Scene.Any, I extends S, E, R, P, H, N, F>(
     readonly profile: Profile
     readonly children: ReadonlyMap<string, Plan>
   }
-  const plans: Plan[] = []
   function compile(part: Part, controls?: Profile): Plan {
     const children = new Map<string, Plan>()
     const profile = controls ? {
@@ -37,7 +37,6 @@ export function bind<S extends Scene.Any, I extends S, E, R, P, H, N, F>(
       triggers: [...part.triggers ?? [], ...controls.triggers ?? []]
     } : { ...part }
     const plan = { part, profile, children }
-    plans.push(plan)
     for (const layer of part.layers ?? []) {
       if (layer._tag === "Child") children.set(layer.name, compile(layer.child, layer.controls))
     }
@@ -47,8 +46,8 @@ export function bind<S extends Scene.Any, I extends S, E, R, P, H, N, F>(
   const root = compile(screen as unknown as Part)
   const active = new Map<number, { plan: Plan; assets: unknown; ids: number[] }>()
   let layerId = 0
-  const prepare = (scene: S, id: number, parentId?: number, name?: string) => Effect.gen(function*() {
-    const plan = parentId === undefined ? root : active.get(parentId)?.plan.children.get(name!)
+  const prepare = (scene: S, id: number, parent?: ViewParent, name?: string) => Effect.gen(function*() {
+    const plan = parent === undefined ? root : active.get(parent.id)?.plan.children.get(name!)
     if (!plan) return // A logic-only subtree can run without presentation.
     if (!sameScene(plan.part.scene, scene)) throw new TypeError("Wrong scene for child " + name)
     const assets = plan.part.load ? yield* plan.part.load : undefined
@@ -58,14 +57,8 @@ export function bind<S extends Scene.Any, I extends S, E, R, P, H, N, F>(
     yield* Effect.addFinalizer(() => Effect.sync(() => { active.delete(id) }))
     active.set(id, { plan, assets, ids })
   })
-  const unbound = new Map<S, Profile>()
-  function profile(scene: S, id?: number): Profile {
-    const plan = id === undefined
-      ? plans.find(p => sameScene(p.part.scene, scene))
-      : active.get(id)?.plan
-    if (plan) return plan.profile
-    if (!unbound.has(scene)) unbound.set(scene, {})
-    return unbound.get(scene)!
+  function profile(id: number): Profile {
+    return active.get(id)?.plan.profile ?? {}
   }
 
   function paint(scenes: readonly Instance<S>[], batches: Renderer.Batch<N>[], frame: (entry: Instance<S>) => Renderer.Frame<D>) {

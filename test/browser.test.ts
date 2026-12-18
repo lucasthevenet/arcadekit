@@ -232,6 +232,10 @@ it.live("a stage supports parent actions on chords, action triggers and scoped b
     yield* advance(68)
     assert.equal(yield* handle.read(s => s.current.name), "Race")
     assert.equal(s.key("KeyB"), true)
+    yield* handle.input(Race).reset
+    assert.equal(s.key("KeyB"), false)
+    assert.equal(s.key("Space"), true)
+    assert.equal(s.key("KeyP"), true)
   }))
   s.assertReleased()
 }))

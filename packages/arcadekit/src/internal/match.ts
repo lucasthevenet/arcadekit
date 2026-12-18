@@ -164,7 +164,7 @@ export function openMatch<S extends Scene.Any, I extends S, E, R, P>(
             owner: slot.id, child: target.bound!.name, instance: target.id, command: command._tag
           })
           if (command._tag === "CancelJoin") yield* tree.cancel(target.id)
-          else yield* tree.request(slot, target, command._tag === "Join" ? command.session : undefined)
+          else yield* tree.request(slot, target, command._tag === "Join" ? command.session : undefined, frame.state)
         }
       }
       for (const { slot, frame } of frames) {
