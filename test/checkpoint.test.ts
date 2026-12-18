@@ -2,12 +2,12 @@ import { Requests, RunRequested, Start as RequestRun } from "./requests.ts"
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Deferred, Effect, Fiber, Schema, Stream } from "effect"
-import { Simulation, Session, Policy, Scene, Tick } from "arcadekit"
+import { Action, Simulation, Session, Policy, Scene, Tick } from "arcadekit"
 import { Boost, Race } from "../examples/race.ts"
 import { Continue, Lobby, Pause, PauseRun, Relay, Results, Start, WindRelay } from "../examples/relay.ts"
 import { Rink } from "../examples/rink.ts"
 
-it.effect("a restored stack and uninterrupted play agree across nested covers, parallel scenes and new instances", () =>
+it.effect("a restored tree and uninterrupted play agree across nested covers, parallel scenes and new instances", () =>
   Effect.gen(function*() {
     const Dice = Scene.define({
       name: "Dice", clock: Tick.fixed(60), model: Schema.Struct({ roll: Schema.NumberFromString })
@@ -15,36 +15,46 @@ it.effect("a restored stack and uninterrupted play agree across nested covers, p
       init: $ => ({ roll: $.random() }),
       step: $ => $.set({ roll: $.random() })
     })
-    const game = Simulation.fromScene(Scene.define({ name: "Layers" }).logic({
-      initial: Scene.child(Dice, { props: {} }), children: [Rink, Race, Pause, Lobby]
-    }))
-    const live = yield* Session.open(game, {}, { seed: 0xfeed })
-    for (const move of [
-      Scene.parallel(Rink, {}), Scene.pause(Dice), Scene.push(Race, { runId: "r" }),
-      Scene.push(Pause, {}, { below: "sleep" }), Scene.parallel(Lobby, {}), Scene.stop(Lobby)
-    ]) {
-      yield* live.transition(move)
+    const Mode = Schema.Literals(["split", "racing", "paused", "lobby", "restart"])
+    class Select extends Action.make("Select", { input: { mode: Mode } }) {}
+    const Root = Scene.define({
+      name: "Layers", model: Mode, actions: [Select],
+      children: ({ model }) => ({
+        dice: Scene.child(Dice, { props: {}, key: model === "restart" ? "next" : "first",
+          status: model === "paused" ? "sleeping" : model === "racing" ? "paused" : "active" }),
+        rink: model !== "restart" && Scene.child(Rink, {
+          props: {}, status: model === "paused" ? "sleeping" : model === "racing" ? "paused" : "active"
+        }),
+        race: (model === "paused" || model === "racing") && Scene.child(Race, {
+          props: { runId: "r" }, status: model === "paused" ? "sleeping" : "active"
+        }),
+        pause: model === "paused" && Scene.child(Pause, { props: {} }),
+        lobby: model === "lobby" && Scene.child(Lobby, { props: {} })
+      })
+    }).logic({ init: () => "split", update: { Select: ($, { mode }) => $.set(mode) } })
+    const live = yield* Session.open(Root, {}, { seed: 0xfeed })
+    for (const mode of ["racing", "paused"] as const) {
+      yield* live.send(Root, new Select({ mode }))
       yield* live.step({ Rink: { steer: 1 } })
     }
     const saved = yield* live.checkpoint
-    const copy = yield* Session.restore(game, saved)
+    const copy = yield* Session.restore(Root, saved)
     assert.equal(yield* copy.checkpoint, saved)
     const statuses = copy.read(s => s.scenes.filter(v => v.parentId).map(v => v.status))
     assert.deepEqual(yield* statuses, ["sleeping", "sleeping", "sleeping", "active"])
-    for (const move of [
-      Scene.pop(), Scene.pop(), Scene.resume(Dice), Scene.push(Lobby, {}, { below: "continue" }),
-      Scene.pop(), Scene.replace(Dice, {})
-    ]) {
-      const a = yield* live.transition(move)
-      const b = yield* copy.transition(move)
-      assert.equal(b.key, a.key)
+    for (const mode of ["racing", "split", "lobby", "split", "restart"] as const) {
+      yield* live.send(Root, new Select({ mode }))
+      yield* copy.send(Root, new Select({ mode }))
       const next = yield* live.step({ Rink: { steer: -1 } })
       const replay = yield* copy.step({ Rink: { steer: -1 } })
-      assert.deepEqual(replay, next)
+      // Load diagnostics are local to each session. The committed simulation must agree.
+      assert.deepEqual(replay.frames, next.frames)
+      assert.deepEqual(replay.state.scenes, next.state.scenes)
+      assert.equal(replay.state.current.id, next.state.current.id)
+      assert.equal(replay.state.pending, next.state.pending)
       assert.equal(yield* copy.checkpoint, yield* live.checkpoint)
-      if (b.key === 7) assert.deepEqual(yield* statuses, ["paused", "paused", "active"])
-      if (b.key === 8) assert.deepEqual(yield* statuses, ["paused", "active"])
-      if (b.key === 10) assert.equal(replay.state.current.id, 7)
+      if (mode === "racing") assert.deepEqual(yield* statuses, ["paused", "paused", "active"])
+      if (mode === "lobby") assert.equal(replay.state.current.id, 6)
     }
     assert.deepEqual(yield* copy.read(s => s.current.state), Dice.initial({}, { seed: 0xfeed }))
   }), 4000)
@@ -53,9 +63,18 @@ it.effect("checkpoints keep the committed tick, exclude pending work and never r
   Effect.gen(function*() {
     const delivered = yield* Deferred.make<void>()
     const confirmations: Policy.Confirmation[] = []
-    const game = Simulation.fromScene(Scene.define({ name: "Pending" }).logic({
-      initial: Scene.child(Requests, { props: {} }), children: [Race, Pause]
-    })).pipe(
+    const Pending = Scene.define({
+      name: "Pending", model: Schema.Literals(["home", "loading", "paused"]), actions: [Start, PauseRun],
+      children: ({ model }) => ({
+        requests: Scene.child(Requests, { props: {} }),
+        race: model === "loading" && Scene.child(Race, { props: { runId: "loading" } }),
+        pause: model === "paused" && Scene.child(Pause, { props: {} })
+      })
+    }).logic({
+      init: () => "home",
+      update: { Start: $ => $.set("loading"), PauseRun: $ => $.set("paused") }
+    })
+    const game = Simulation.fromScene(Pending).pipe(
       Simulation.withPreparation(Scene.resources(Race, () => Effect.never)),
       Simulation.withPolicy(Policy.on(Requests, RunRequested).make(({ confirmation }) => Effect.gen(function*() {
         confirmations.push(confirmation)
@@ -64,21 +83,22 @@ it.effect("checkpoints keep the committed tick, exclude pending work and never r
     )
     const match = yield* Session.open(game, {})
     yield* match.send(Requests, new RequestRun({ runId: "old" }))
+    yield* match.send(Pending, new Start({ runId: "loading" }))
     yield* match.step()
     yield* Deferred.await(delivered)
-    const pending = yield* match.transition(Scene.push(Race, { runId: "loading" }))
+    const pending = yield* match.read(s => s.pending)
+    assert.ok(pending)
     const queued = yield* match.send(Requests, new RequestRun({ runId: "pending" }))
     const restored = yield* Session.restore(game, yield* match.checkpoint)
     yield* match.stop
     assert.ok((yield* Effect.flip(queued.awaitConfirmed)) instanceof Session.Closed)
-    assert.ok((yield* Effect.flip(pending.awaitCommitted)) instanceof Session.Closed)
     assert.equal(yield* restored.read(s => s.pending), undefined)
     const events = yield* Effect.forkChild(Stream.runCollect(restored.events), { startImmediately: true })
     assert.deepEqual((yield* restored.step()).frames[0]!.frame.receipts, [])
     yield* restored.send(Requests, new RequestRun({ runId: "new" }))
-    const next = yield* restored.transition(Scene.push(Pause, {}))
-    assert.equal(next.key, pending.key + 1)
-    assert.equal((yield* restored.step()).state.current.id, 4)
+    assert.equal(yield* restored.read(s => s.pending), pending + 1)
+    yield* restored.send(Pending, new PauseRun())
+    assert.equal((yield* restored.step()).state.current.name, "Pause")
     while (confirmations.length < 2) yield* Effect.yieldNow
     yield* restored.stop
     assert.deepEqual(confirmations, [{ instance: 2, tick: 1, index: 0 }, { instance: 2, tick: 3, index: 0 }])
@@ -126,16 +146,16 @@ it.effect("all members validate before leasing resources and a failed restore un
       Simulation.withPreparation(Scene.resources(Pause, (_, id) => Effect.andThen(acquire(id), Effect.fail("offline" as const))))
     )
     const data = JSON.parse(saved)
-    const [root, base] = data.layers
-    const [race, menu] = base.members
+    const [root, race, menu] = data.nodes
     for (const patch of [
-      { format: 1 }, { game: "wrong" }, { version: 2 }, { initial: "Race" }, { scenes: data.scenes.slice(1) },
-      { layers: [] }, { layers: [base, base] }, { tick: 0 }, { lastId: 2 }, { lastKey: -1 }, { seed: -1 },
-      { tick: Number.MAX_SAFE_INTEGER + 1 }, { typo: true }, { layers: [root, { ...base, below: "hidden" }] },
-      ...[{ id: 3 }, { name: "missing" }, { status: "hidden" }, { checkpoint: "bad" },
+      { format: 2 }, { game: "wrong" }, { version: 2 }, { initial: "Race" }, { scenes: [] },
+      { nodes: [] }, { nodes: [root, root] }, { tick: 0 }, { lastId: 2 }, { lastKey: -1 }, { seed: -1 },
+      { tick: Number.MAX_SAFE_INTEGER + 1 }, { typo: true }, { nodes: [root, menu, race] },
+      ...[{ id: 3 }, { parentId: 2 }, { bound: { name: "pause", key: "wrong" } },
+        { name: "missing" }, { status: "hidden" }, { checkpoint: "bad" },
         { checkpoint: Lobby.checkpoint(Lobby.initial({})) }, { checkpoint: JSON.stringify({
           ...JSON.parse(menu.checkpoint), version: 3
-        }) }].map(fields => ({ layers: [root, { ...base, members: [race, { ...menu, ...fields }] }] }))
+        }) }].map(fields => ({ nodes: [root, race, { ...menu, ...fields }] }))
     ]) {
       assert.ok((yield* Effect.flip(Session.restore(game, JSON.stringify({ ...data, ...patch })))) instanceof Session.InvalidCheckpoint)
     }

@@ -108,7 +108,7 @@ type Chained<D extends Spec, F extends Fact<D>, R> = Result<D, F, R> & Requires<
 export interface Result<D extends Spec, F extends Fact<D> = Fact<D>, R = never> {
   readonly set: (model: Next<D>) => Chained<D, F, R>
   readonly evolve: (patch: Patch<Model<D>>) => Chained<D, F, R>
-  readonly run: <const C extends readonly (Move | Request<SystemIntent<D> | void, never, unknown>)[]>(
+  readonly run: <const C extends readonly (ChildCommand | Request<SystemIntent<D> | void, never, unknown>)[]>(
     ...requests: C
   ) => Chained<D, F, R | CommandServices<C[number]>>
   readonly emit: (...facts: readonly F[]) => Chained<D, F, R>
@@ -137,9 +137,9 @@ type Updates<D extends Spec> = {
 export interface Requires<R> { readonly "~arcadekit/Requires": R }
 export type Services<D> = D extends Requires<infer R> ? Exclude<R, import("effect/Scope").Scope> : never
 type Returned<T> = T extends (...args: never[]) => infer O ? O : never
-type CommandServices<C> = C extends Request<unknown, never, infer R> ? R : Services<C>
+type CommandServices<C> = C extends Request<unknown, never, infer R> ? R :
+  C extends { readonly session: Effect.Effect<unknown, unknown, infer R> } ? R : never
 type ProgramServices<P> =
-  | (P extends { initial: infer M } ? Services<M> : never)
   | (P extends { update: infer U } ? Services<Returned<U[keyof U]>> : never)
   | (P extends { step: infer F } ? Services<Returned<F>> : never)
   | (P extends { subscriptions: (...a: never[]) => readonly (Subscription<unknown, infer R> | false | undefined)[] } ? R : never)
@@ -155,7 +155,6 @@ export type Program<D extends Spec> = {
   & (D["model"] extends typeof EmptyModel ? { readonly init?: Initialize<D> } : { readonly init: Initialize<D> })
 
 const EmptyModel = Schema.Record(Schema.String, Schema.Never)
-
 
 /**
  * A committed simulation snapshot. Pass it to `scene.step` to compute the next frame or to `scene.checkpoint` to serialize it.
@@ -259,43 +258,22 @@ export function define<const S extends Definition, const C extends Bindings = ne
     ...(spec.events && { events: Object.freeze([...spec.events]) }),
     ...(spec.input && { input: Object.freeze({ ...spec.input }) })
   }) as unknown as D
-  function logic<I extends Any, const P extends Program<D>, const Stack extends readonly Any[] = []>(
-    program: P & {
-      readonly initial: [C] extends [never] ? Mount<I> : never
-      readonly children?: Stack
-      readonly restoreChild?: Resolvers<I | Stack[number]>
-    }
-  ): Built<D, P> & Tree<I | Stack[number]> & {
-    readonly "~arcadekit/Failure": EntryError<P extends { initial: infer M } ? M : never> | EntryError<I>
-  }
-  function logic<const P extends Program<D>>(program: P & {
-    readonly initial?: never
-    readonly children?: never
-    readonly restoreChild?: never
-  }): Built<D, P> & (
+  function logic<const P extends Program<D>>(program: P & Record<Exclude<keyof P, keyof Program<D>>, never>): Built<D, P> & (
     [C] extends [never] ? {} : Tree<Extract<C[keyof C], Mount>["scene"]> & {
       readonly bindings: (state: Pick<State<D>, "props" | "model">) => C
     }
   )
-  function logic(input: Program<D>): unknown {
-    const program = input as Program<D> & Partial<Layout>
+  function logic(program: Program<D>): unknown {
+    if ("initial" in program || "children" in program || "restoreChild" in program) {
+      throw new TypeError("Declare children on Scene.define")
+    }
     if (program.view !== undefined) throw new TypeError("Complete the scene with a platform host")
     if (spec.model && spec.model !== EmptyModel && !program.init) throw new TypeError("A model requires init")
     if (!spec.clock && (program.step || spec.world)) throw new TypeError("A fixed clock is required for step or world")
     const rules = { ...program, init: program.init ?? (() => ({})) }
-    const initial = program.initial
-    if (!initial && (program.children || program.restoreChild)) throw new TypeError("Declare bound children on Scene.define")
-    if (spec.children && initial) throw new TypeError("A bound scene cannot also have a manual stack")
-    const resolved = !spec.clock && initial && !initial.session ? Object.freeze({ ...definition, clock: initial.scene.spec.clock }) : definition
-    const scene = { ...compile<D>(resolved as D, rules as Program<D> & { init: Initialize<D> }),
+    const scene = { ...compile<D>(definition, rules as Program<D> & { init: Initialize<D> }),
       ...(program.subscriptions && { subscriptions: program.subscriptions }) }
-    if (spec.children) {
-      return Object.freeze({ ...scene, bindings: spec.children, tree: Object.freeze({ children: Object.freeze([]) }) })
-    }
-    if (!initial) return Object.freeze(scene)
-    const children = Object.freeze([...new Set([initial.scene, ...program.children ?? []])])
-    return Object.freeze({ ...scene,
-      tree: Object.freeze({ initial, children, restoreChild: program.restoreChild }) })
+    return Object.freeze(spec.children ? { ...scene, bindings: spec.children } : scene)
   }
   return { spec: definition, logic }
 }
@@ -325,10 +303,8 @@ export interface Mount<S extends Any = Any> {
   readonly key?: string
   /** Paused children stay visible. Sleeping children also suspend presentation. */
   readonly status?: Status
-  readonly session?: Effect.Effect<unknown, unknown, unknown>
-  readonly onExit?: () => Move
   readonly props: unknown
-  readonly onEmit?: Readonly<Record<string, (context: never, event: never, state: never) => unknown>>
+  readonly onEmit?: Readonly<Partial<Record<string, (context: never, event: never, state: never) => unknown>>>
 }
 
 /** A local child and pure commands for switching its session in the current parent.
@@ -336,31 +312,23 @@ export interface Mount<S extends Any = Any> {
  * @since 1.0.0-alpha.0
  */
 export interface Child<S extends Any = Any> extends Mount<S> {
-  readonly join: <E, R>(session: Effect.Effect<Hosted<S["spec"]>, E, R>) => ReplaceChild<S> & Requires<R>
-  readonly cancelJoin: () => { readonly _tag: "CancelPending"; readonly target: Mount<S> }
-  readonly leave: () => ReplaceChild<S>
+  readonly join: <E, R>(session: Effect.Effect<Hosted<S["spec"]>, E, R>) => { readonly _tag: "Join"; readonly target: Mount<S>; readonly session: Effect.Effect<Hosted<S["spec"]>, E, R> }
+  readonly cancelJoin: () => { readonly _tag: "CancelJoin"; readonly target: Mount<S> }
+  readonly leave: () => { readonly _tag: "Leave"; readonly target: Mount<S> }
 }
 
-interface ReplaceChild<S extends Any> {
-  readonly _tag: "Replace"
-  readonly target: Mount<S>
-  readonly scene: S
-  readonly props: Props<S["spec"]>
-  readonly binding: Mount<S>
-}
+type ChildCommand = {
+  readonly target: Mount
+} & ({ readonly _tag: "Join"; readonly session: Effect.Effect<unknown, unknown, unknown> }
+  | { readonly _tag: "CancelJoin" | "Leave" })
 
-type Bindings = Readonly<Record<string, (Mount & { readonly leave: () => Move }) | false | null | undefined>>
+type Bindings = Readonly<Record<string, (Mount & { readonly leave: () => ChildCommand }) | false | null | undefined>>
 
-export type Command = Move | Request<{ readonly _tag: string } | void, never, unknown>
-export type Move = (Transition<Any>
-  | { readonly _tag: "Replace" | "Parallel"; readonly scene: Any; readonly props: unknown }
-  | { readonly _tag: "Push"; readonly scene: Any; readonly props: unknown; readonly below: Below }
-  | { readonly _tag: "CancelPending" }) & { readonly target?: Mount }
-export const cancelPending = () => ({ _tag: "CancelPending" } as const)
+export type Command = ChildCommand | Request<{ readonly _tag: string } | void, never, unknown>
 
 type Handlers<S extends Any, D extends Spec> = {
   readonly onEmit?: { readonly [K in Fact<S["spec"]>["_tag"]]?:
-    ($: FrameContext<D>, event: Extract<Fact<S["spec"]>, { readonly _tag: K }>, state: State<S["spec"]>) => Result<D, Fact<D>, unknown> | Next<D> | Move | undefined }
+    ($: FrameContext<D>, event: Extract<Fact<S["spec"]>, { readonly _tag: K }>, state: State<S["spec"]>) => Result<D, Fact<D>, unknown> | Next<D> | undefined }
 }
 
 export function child<S extends Any, D extends Spec = Spec>(scene: S, options: Handlers<S, D> & {
@@ -368,156 +336,29 @@ export function child<S extends Any, D extends Spec = Spec>(scene: S, options: H
   readonly key?: string
   /** Paused children stay visible. Sleeping children also suspend presentation. */
   readonly status?: Status
-  readonly session?: never
-}): Child<S>
-export function child<S extends Any, R, E, D extends Spec = Spec>(scene: S, options: Handlers<S, D> & {
-  readonly session: Effect.Effect<Hosted<NoInfer<S>["spec"]>, E, R>
-  readonly props?: never
-  readonly onExit?: () => Move
-}): Mount<S> & Requires<R> & { readonly "~arcadekit/Failure": E }
-export function child(scene: Any, options: object) {
-  if (("session" in options) === ("props" in options)) throw new TypeError("Expected either props or a session")
-  if ("session" in options) return Object.freeze({ scene, props: undefined, ...options }) as Mount
-  // A descriptor never captures a running session. The owner resolves the
-  // target when committing the frame, even when two roots share this value.
-  const local: Mount = Object.freeze({
-    scene, props: undefined, ...options,
-    join: (session: Effect.Effect<unknown, unknown, unknown>) => ({
-      ...replace({ ...local, session, onExit: leave }), target: local
-    }),
-    cancelJoin: () => ({ _tag: "CancelPending", target: local }),
-    leave
-  })
-  function leave(): Move { return { ...replace(local), target: local } }
-  return local
+}): Child<S> {
+  if (!("props" in options) || "session" in options) throw new TypeError("A child needs local props")
+  const local: Child<S> = {
+    scene, ...options,
+    join: session => ({ _tag: "Join", target: local, session }),
+    cancelJoin: () => ({ _tag: "CancelJoin", target: local }),
+    leave: () => ({ _tag: "Leave", target: local })
+  }
+  return Object.freeze(local)
 }
 
 export interface Tree<S extends Any = Any> extends Any {
-  readonly bindings?: (state: never) => Bindings
-  readonly tree: { readonly initial?: Mount<S>; readonly children: readonly S[]; readonly restoreChild?: Layout["restoreChild"] }
+  readonly bindings: (state: never) => Readonly<Record<string, Mount<S> | false | null | undefined>>
 }
 
 export function isTree(scene: Any): scene is Tree {
-  return "tree" in scene
+  return "bindings" in scene
 }
 
-type Descendants<S> = S extends Tree<infer N> ? S | Descendants<N> : S
-export type EntryError<T> = T extends { readonly "~arcadekit/Failure": infer E } ? E : never
+type Descendants<S> = S extends Tree<infer C> ? S | Descendants<C> : S
 export type TreeServices<T extends Tree> = Services<Members<T>["spec"]>
-export type Members<T extends Tree> = T | Descendants<T["tree"]["children"][number]>
-
-type Resolvers<S extends Any> = {
-  readonly [T in S as T["spec"]["name"]]?: (props: Props<T["spec"]>) => Mount<T>
-}
-
-export interface Layout {
-  /** Rebuild dynamic event bindings from decoded child props on cold restore. */
-  readonly restoreChild?: Readonly<Record<string, (props: never) => Mount>>
-  readonly initial: Mount
-  /** Additional definitions reached through dynamic transitions, for restore and typed session access. */
-  readonly children?: readonly Any[]
-}
-
-
-export type Below = "pause" | "sleep" | "continue"
+export type Members<T extends Tree> = T | Descendants<T>
 export type Status = "active" | "paused" | "sleeping"
-
-export type Transition<S extends Any> =
-  | { readonly _tag: "Pop" }
-  | { readonly _tag: "Pause" | "Sleep" | "Resume" | "Stop"; readonly scene: S }
-  | (S extends Any ? {
-    readonly _tag: "Replace" | "Parallel"
-    readonly scene: S
-    readonly props: Props<S["spec"]>
-  } | {
-    readonly _tag: "Push"
-    readonly scene: S
-    readonly props: Props<S["spec"]>
-    readonly below: Below
-  } : never)
-
-/**
- * Replace the foreground layer, including any parallel scenes it owns.
- *
- * @category Transitions
- * @since 1.0.0-alpha.0
- */
-export function replace<S extends Any, M extends Mount<S>>(child: Mount<S> & M): Requires<Services<M>> & { readonly _tag: "Replace"; readonly scene: S; readonly props: Props<S["spec"]>; readonly binding: Mount<S> }
-export function replace<S extends Any>(scene: S, props: Props<NoInfer<S>["spec"]>): { readonly _tag: "Replace"; readonly scene: S; readonly props: Props<S["spec"]> }
-export function replace(target: Any | Mount, props?: unknown) {
-  return "props" in target ? { _tag: "Replace" as const, ...target, binding: target }
-    : { _tag: "Replace" as const, scene: target, props }
-}
-
-/**
- * Place a new scene on top of the foreground layer. The layer underneath pauses by default. Pass `{ below: "sleep" }` to hide it, or `{ below: "continue" }` to keep it running.
- *
- * @category Transitions
- * @since 1.0.0-alpha.0
- */
-export function push<S extends Any, M extends Mount<S>>(
-  child: Mount<S> & M, options?: { readonly below?: Below }
-): Requires<Services<M>> & { readonly _tag: "Push"; readonly scene: S; readonly props: Props<S["spec"]>; readonly binding: Mount<S>; readonly below: Below }
-export function push<S extends Any>(
-  scene: S, props: Props<NoInfer<S>["spec"]>, options?: { readonly below?: Below }
-): { readonly _tag: "Push"; readonly scene: S; readonly props: Props<S["spec"]>; readonly below: Below }
-export function push(target: Any | Mount, props: unknown = {}, options: { readonly below?: Below } = {}) {
-  return "props" in target
-    ? { _tag: "Push" as const, ...target, binding: target, below: (props as typeof options).below ?? "pause" }
-    : { _tag: "Push" as const, scene: target, props, below: options.below ?? "pause" }
-}
-
-/**
- * Remove the foreground layer and restore the previous layer's activity. The root layer cannot be popped.
- *
- * @category Transitions
- * @since 1.0.0-alpha.0
- */
-export const pop = () => ({ _tag: "Pop" } as const)
-
-/**
- * Attach a sibling scene, such as a HUD, to the foreground layer.
- *
- * @category Transitions
- * @since 1.0.0-alpha.0
- */
-export function parallel<S extends Any, M extends Mount<S>>(child: Mount<S> & M):
-  Requires<Services<M>> & { readonly _tag: "Parallel"; readonly scene: S; readonly props: Props<S["spec"]>; readonly binding: Mount<S> }
-export function parallel<S extends Any>(scene: S, props: Props<NoInfer<S>["spec"]>):
-  { readonly _tag: "Parallel"; readonly scene: S; readonly props: Props<S["spec"]> }
-export function parallel(target: Any | Mount, props?: unknown) {
-  return "props" in target ? { _tag: "Parallel" as const, ...target, binding: target }
-    : { _tag: "Parallel" as const, scene: target, props }
-}
-
-/**
- * Suspend simulation for this scene while keeping its last frame visible.
- *
- * @category Transitions
- * @since 1.0.0-alpha.0
- */
-export const pause = <S extends Any>(scene: S) => ({ _tag: "Pause", scene } as const)
-/**
- * Suspend this scene and omit it from rendering.
- *
- * @category Transitions
- * @since 1.0.0-alpha.0
- */
-export const sleep = <S extends Any>(scene: S) => ({ _tag: "Sleep", scene } as const)
-/**
- * Reactivate a paused or sleeping scene.
- *
- * @category Transitions
- * @since 1.0.0-alpha.0
- */
-export const resume = <S extends Any>(scene: S) => ({ _tag: "Resume", scene } as const)
-/**
- * Remove a sibling or a whole layer. Use the match handle to stop the last layer.
- *
- * @category Transitions
- * @since 1.0.0-alpha.0
- */
-export const stop = <S extends Any>(scene: S) => ({ _tag: "Stop", scene } as const)
 
 export interface Preparation<S extends Any, E, R> {
   readonly scene: S

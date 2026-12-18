@@ -14,10 +14,10 @@ export { record, type Options, type Recorder } from "./record.js"
 export type { Compatibility, Error, Program }
 export {
   decode, encode, Diverged, InvalidReplay, RecordingError, SimulationFailed,
-  type Boundary, type Frame, type Move, type Recording, type Tick
+  type Boundary, type Frame, type Recording, type Tick
 } from "./format.js"
 
-type Scenes<G> = G extends { readonly definition: { readonly scenes: readonly (infer S extends Scene.Any)[] } } ? S : never
+type Scenes<G> = G extends Composition<infer S, infer _I, infer _E, infer _R, infer _P> ? S : never
 
 export type Position<G extends Program> = {
   readonly tick: number
@@ -72,7 +72,7 @@ export function branch<G extends Program>(
     for (const [name, prepare] of Object.entries(fixtures)) {
       // A conditional scene may first become active on this alternate timeline.
       // Use only the target of its data hook. Never call a live loader here.
-      const scene = game.definition.scenes.find(s => s.spec.name === name)
+      const scene = (game.definition.initial.spec.name === name ? game.definition.initial : undefined)
         ?? (game instanceof Composition
           ? game.preparations.find(hook => hook.phase === "data" && hook.scene.spec.name === name)?.scene
           : undefined)

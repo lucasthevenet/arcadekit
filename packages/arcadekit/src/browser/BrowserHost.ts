@@ -36,7 +36,7 @@ export type Handle<D extends Scene.Spec, E> =
 
 export type MatchHandle<S extends Scene.Any, E, P> =
   Omit<Session.Match<S, E, P>, "step" | "awaitExit"> & Controlled & {
-    readonly input: <T extends S>(scene: T) => Settings<Scene.InputLayout<T["spec"]>, Scene.Intent<T["spec"]> | Scene.Intent<Extract<S, Scene.Tree>["spec"]>, Scene.Transition<S>>
+    readonly input: <T extends S>(scene: T) => Settings<Scene.InputLayout<T["spec"]>, Scene.Intent<T["spec"]> | Scene.Intent<Extract<S, Scene.Tree>["spec"]>>
     readonly resize: (size: Renderer.Size) => Effect.Effect<void>
     readonly awaitExit: Effect.Effect<void, E | RuntimeError>
   }
@@ -60,7 +60,7 @@ type Initial<D extends Scene.Spec, S extends Scene.Any, I extends S> =
  */
 export function mountEffect<L extends Scene.Any, R>(
   screen: Browser.Screen<L, R>, props: Scene.Props<NoInfer<L>["spec"]>, target: Element, options?: Options
-): Effect.Effect<WebHandle<L>, CanvasUnavailable | Session.Closed | Scene.EntryError<L>,
+): Effect.Effect<WebHandle<L>, CanvasUnavailable | Session.Closed,
   Scope.Scope | Presentation.Services<L> | WebServices<R>>
 export function mountEffect<
   D extends Scene.Spec, E, R, H, N, F, S extends Scene.Any = never, I extends S = never, P = never
@@ -199,7 +199,7 @@ export function attach<L extends Scene.Any, R>(
  */
 export function run<L extends Scene.Any, R>(
   screen: Browser.Screen<L, R>, props: Scene.Props<NoInfer<L>["spec"]>, target: Element, options?: Options
-): Effect.Effect<void, WebError | CanvasUnavailable | Scene.EntryError<L>,
+): Effect.Effect<void, WebError | CanvasUnavailable,
   Presentation.Services<L> | WebServices<R>>
 export function run<D extends Scene.Spec, E, R, H, N, F, S extends Scene.Any = never, I extends S = never, P = never>(
   screen: Surface<D, S, I, E, R, P, H, N, F>, props: Initial<D, S, I>, canvas: HTMLCanvasElement, options?: Options

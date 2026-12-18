@@ -71,9 +71,7 @@ export interface Screen<D extends Scene.Spec, E, R, H, N, F> extends View<D, H, 
 
 export type ScenePanel<D extends Scene.Spec, S extends Scene.Any, H, N, Extra = unknown> =
   Pick<Panel<D, H, N, Extra>, "view"> & Input.Profile<Scene.InputLayout<D>,
-    Scene.Intent<D> | Scene.Intent<Extract<S, Scene.Tree>["spec"]>> & {
-    readonly onTransition?: Readonly<Record<string, Scene.Transition<S>>> | readonly Input.Trigger<Scene.Transition<S>>[]
-  }
+    Scene.Intent<D> | Scene.Intent<Extract<S, Scene.Tree>["spec"]>>
 
 export type Sources<S extends Scene.Any> = Partial<Record<S["spec"]["name"], Manifest.Entries>>
 type Registered<S extends Scene.Any, A> = A & Record<Exclude<keyof A, S["spec"]["name"]>, never>
@@ -106,10 +104,7 @@ function validate<S extends Scene.Any, H, N>(scenes: readonly S[], layout: Layou
   if (!Number.isFinite(duration) || duration < 0) throw new RangeError("Expected a nonnegative crossfade duration")
   for (const scene of scenes) {
     if (!Object.hasOwn(layout.views, scene.spec.name)) throw new TypeError(`Missing view for ${scene.spec.name}`)
-    const panel = layout.views[scene.spec.name as keyof typeof layout.views] as ScenePanel<S["spec"], S, H, N>
-    for (const code of Array.isArray(panel.onTransition) ? [] : Object.keys(panel.onTransition ?? {})) {
-      if (Object.hasOwn(panel.onPress ?? {}, code)) throw new TypeError(`Conflicting key binding ${code}`)
-    }
+
   }
 }
 
@@ -164,7 +159,7 @@ export function define<H, N, F>(adapter: Adapter<H, N, F>): Builder<H, N, F> {
   ): Composed<S, I, E, R, P, H, N, F> {
     return {
       make(layout) {
-        validate(game.definition.scenes, layout)
+        validate([game.definition.initial], layout)
         return { ...layout, game, adapter }
       },
       withAssets(sources) {
@@ -190,7 +185,7 @@ export function define<H, N, F>(adapter: Adapter<H, N, F>): Builder<H, N, F> {
         }
         return { make(layout) {
           const view = layout as Layout<S, H, N>
-          validate(game.definition.scenes, view)
+          validate([game.definition.initial], view)
           return { ...view, game, adapter, bind }
         } }
       }

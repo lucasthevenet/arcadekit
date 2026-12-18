@@ -276,10 +276,7 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
         for (const react of (batch as ReactionBatch).reactions ?? []) {
           const result = react(context())
           if (result === undefined) continue
-          if (result && typeof result === "object" && "_tag" in result &&
-            ["Push", "Pop", "Replace", "Parallel", "Stop", "Pause", "Resume", "Sleep", "CancelPending"].includes(String(result._tag))) {
-            commands.push(result as Scene.Move)
-          } else accept(result)
+          accept(result)
         }
         const state = commit(props, prepared, model, tick, timing.finish(), tx?.finish())
         return Object.freeze({ state, ...(commands.length && { commands: Object.freeze(commands) }), input: sampled, events: Object.freeze(facts), scheduled: Object.freeze(scheduled), receipts: Object.freeze(receipts) })

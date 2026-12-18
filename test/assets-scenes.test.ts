@@ -4,7 +4,7 @@ import { Cause, Effect, Exit, Schema } from "effect"
 import { Simulation, Session, Scene, Tick } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Story } from "arcadekit/testing"
-import { Lobby, Pause } from "../examples/relay.ts"
+import { Lobby, Pause, PauseRun, ReturnHome, Start } from "../examples/relay.ts"
 
 const Track = Schema.Struct({ speed: Schema.NumberFromString })
 const Race = Scene.define({
@@ -21,11 +21,24 @@ const prepare = Scene.prepare(Race, ({ props }) => Effect.gen(function*() {
   assert.ok(Object.isFrozen(props))
   return { track: yield* Asset.acquire(track) }
 }))
-const program = Simulation.fromScene(Scene.define({ name: "Race" }).logic({
-  initial: Scene.child(Lobby, { props: {} }), children: [Race, Pause]
-})).pipe(
-  Simulation.withPreparation(prepare)
-)
+const Root = Scene.define({
+  name: "Race", model: Schema.String, actions: [Start, PauseRun, ReturnHome],
+  children: ({ model }) => ({
+    lobby: model === "home" && Scene.child(Lobby, { props: {} }),
+    pause: model === "pause" && Scene.child(Pause, { props: {} }),
+    race: model !== "home" && model !== "pause" && Scene.child(Race, {
+      key: model, props: { start: model === "invalid" ? "bad" as never : 4 }
+    })
+  })
+}).logic({
+  init: () => "home",
+  update: {
+    Start: ($, { runId }) => $.set(runId),
+    PauseRun: $ => $.set("pause"),
+    ReturnHome: $ => $.set("home")
+  }
+})
+const program = Simulation.fromScene(Root).pipe(Simulation.withPreparation(prepare))
 
 it.live("prepared input is validated before init, shared across ticks, encoded and restored without a fetch", () =>
   Effect.gen(function*() {
@@ -73,7 +86,7 @@ it.live("headless stories and single-scene games can supply explicit typed fixtu
     assert.throws(() => Race.initial({ start: 1 }, { prepared: { track: { speed: "4" } } } as never))
   }), 4000)
 
-it.live("failed preparation preserves the lobby, retry commits on a boundary and pop releases the lease", () =>
+it.live("failed preparation preserves the lobby, retry commits on a boundary and exit releases the lease", () =>
   Effect.gen(function*() {
     let calls = 0
     const store = yield* Asset.make({ maxEntries: 0, fetch: async () => {
@@ -81,29 +94,32 @@ it.live("failed preparation preserves the lobby, retry commits on a boundary and
       return new Response(calls === 1 ? '{"speed":null}' : '{"speed":"5"}')
     } })
     const match = yield* Session.open(program, {}).pipe(Effect.provideService(Asset.Store, store))
-    const invalid = yield* match.transition(Scene.push(Race, { start: "bad" } as never))
-    assert.ok((yield* Effect.flip(invalid.awaitReady)) instanceof Session.TransitionFailed)
+    const select = (runId: string) => Effect.gen(function*() {
+      yield* match.send(Root, new Start({ runId }))
+      let snapshot = (yield* match.step()).state
+      while (snapshot.pending) {
+        assert.equal(snapshot.current.name, "Lobby")
+        yield* Effect.sleep(1)
+        snapshot = (yield* match.step()).state
+      }
+      return snapshot
+    })
+    assert.ok((yield* select("invalid")).lastTransition instanceof Session.TransitionFailed)
     assert.equal(calls, 0)
-    const move = Scene.push(Race, { start: 4 })
-    const first = yield* match.transition(move)
-    const failed = yield* Effect.flip(first.awaitReady)
+    const failed = (yield* select("first")).lastTransition
     assert.ok(failed instanceof Session.TransitionFailed)
     const error = Cause.squash(failed.cause)
     assert.ok(error instanceof Asset.LoadError)
     assert.equal(error.stage, "decode")
     assert.equal((yield* match.step()).state.current.name, "Lobby")
     assert.equal((yield* store.stats).leases, 0)
-    const retry = yield* match.transition(move)
-    yield* retry.awaitReady
-    assert.equal(yield* match.read(s => s.current.name), "Lobby")
-    const current = (yield* match.step()).state.current
-    yield* retry.awaitCommitted
+    assert.equal(calls, 1)
+    const current = (yield* select("retry")).current
     assert.equal(current.name, "Circuit")
     assert.deepEqual(current.state.model, { position: 20 })
     assert.equal((yield* store.stats).leases, 1)
-    const back = yield* match.transition(Scene.pop())
+    yield* match.send(Root, new ReturnHome())
     yield* match.step()
-    yield* back.awaitCommitted
     assert.equal((yield* store.stats).resident, 0)
   }), 4000)
 
@@ -115,13 +131,14 @@ it.live("superseding a pending scene cancels its last download and leaves the ol
       signal.addEventListener("abort", () => reject(signal.reason), { once: true })
     }) })
     const match = yield* Session.open(program, {}).pipe(Effect.provideService(Asset.Store, store))
-    const move = yield* match.transition(Scene.replace(Race, { start: 0 }))
+    yield* match.send(Root, new Start({ runId: "loading" }))
+    assert.ok((yield* match.step()).state.pending)
     while (!signals.length) yield* Effect.yieldNow
-    assert.equal((yield* match.step()).state.current.state.tick, 1)
-    const pause = yield* match.transition(Scene.push(Pause, {}))
-    assert.ok((yield* Effect.flip(move.awaitReady)) instanceof Session.Superseded)
-    assert.equal((yield* match.step()).state.current.name, "Pause")
-    yield* pause.awaitCommitted
+    assert.equal((yield* match.step()).state.current.state.tick, 2)
+    yield* match.send(Root, new PauseRun())
+    const paused = (yield* match.step()).state
+    assert.equal(paused.current.name, "Pause")
+    assert.equal(paused.pending, undefined)
     while ((yield* store.stats).loading) yield* Effect.yieldNow
     assert.equal(signals[0]!.aborted, true)
   }), 4000)

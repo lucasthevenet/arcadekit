@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
-import { Effect, Stream } from "effect"
+import { Effect, Schema, Stream } from "effect"
 import { Action, Scene, Session } from "arcadekit"
 import { Command, Subscription } from "arcadekit/commands"
 import { Story } from "arcadekit/testing"
@@ -31,9 +31,13 @@ it.effect("a child owns subscriptions and pending commands until replacement", (
       subscriptions: () => [Subscription.make("feed", Stream.unwrap(Effect.as(active, Stream.never)))]
     })
     const Empty = Scene.define({ name: "Empty" }).logic({})
-    const Parent = Scene.define({ name: "Parent", actions: [Hide] }).logic({
-      initial: Scene.child(Page, { props: {} }), children: [Empty],
-      update: { Hide: $ => $.run(Scene.replace(Empty, {})) }
+    const Parent = Scene.define({
+      name: "Parent", actions: [Hide], model: Schema.Boolean,
+      children: ({ model }) => ({
+        page: !model && Scene.child(Page, { props: {} }), empty: model && Scene.child(Empty, { props: {} })
+      })
+    }).logic({
+      init: () => false, update: { Hide: $ => $.set(true) }
     })
     const session = yield* Session.open(Parent, {})
     yield* session.send(Page, new Load())

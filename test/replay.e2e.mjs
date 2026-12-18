@@ -2,21 +2,22 @@ import { strict as assert } from "node:assert"
 import { build } from "esbuild"
 import { test } from "./example-browser.mjs"
 import { Effect } from "effect"
-import { Simulation, Session, Scene } from "arcadekit"
+import { Simulation, Session } from "arcadekit"
 import { Rapier2D } from "@arcadekit/rapier/2d"
 import { Replay, Snapshot } from "arcadekit/replay"
 import { settings } from "../examples/landing.ts"
-import { Pause } from "../examples/relay.ts"
+import { Continue, PauseRun } from "../examples/relay.ts"
 import { Rink } from "../examples/rink.ts"
-import { drop } from "./replay.browser.ts"
+import { pausedLanding } from "./paused-landing.ts"
 
 test("Node and Chromium exchange Rapier and keyboard recordings", async ({ browser }) => {
   const physics = await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-    const match = yield* Session.open(yield* drop, {})
+    const game = yield* pausedLanding
+    const match = yield* Session.open(game, {})
     const recorder = yield* Replay.record(match, { checkpointInterval: 15 })
     for (let i = 1; i <= 75; i++) {
-      if (i === 42) yield* match.transition(Scene.push(Pause, {}, { below: "sleep" }))
-      if (i === 47) yield* match.transition(Scene.pop())
+      if (i === 42) yield* match.send(game, new PauseRun())
+      if (i === 47) yield* match.send(game, new Continue())
       yield* match.step()
     }
     return { json: Replay.encode(yield* recorder.stop), hash: Snapshot.hash(yield* match.checkpoint) }

@@ -36,7 +36,7 @@ it.effect("a conditional child survives unchanged keys and restores and replays 
     const restored = yield* Session.restore(Menu, checkpoint)
     assert.equal(yield* restored.checkpoint, checkpoint)
     const forged = JSON.parse(checkpoint)
-    forged.layers[1].members[0].bound.key = "b"
+    forged.nodes[1].bound.key = "b"
     assert.equal(yield* Effect.isFailure(Session.restore(Menu, JSON.stringify(forged))), true)
     const next = (yield* select("b")).state.current
     assert.notEqual(next.id, a.id)
@@ -69,6 +69,12 @@ it.effect("two bindings of one scene can join independently and retain their inp
     const pending = (yield* match.step()).state.scenes
     assert.ok(pending[1]!.pending && pending[2]!.pending)
     assert.notEqual(pending[1]!.pending, pending[2]!.pending)
+    const searching = yield* tape.snapshot
+    const first = yield* Replay.verify(Simulation.fromScene(game), searching)
+    assert.equal(first.state.pending, pending[1]!.pending)
+    assert.deepEqual(searching.ticks[0]!.boundary!.requested!.map(r => [r.child, r.instance]), [
+      ["left", initial[1]!.id], ["right", id]
+    ])
     yield* Deferred.succeed(ready, undefined)
     yield* Effect.yieldNow
     const joined = (yield* match.step()).state.scenes
@@ -163,7 +169,7 @@ it.effect("status preserves a subtree, suppresses input and survives save and re
     const copy = yield* Session.restore(App, saved)
     assert.equal(yield* copy.checkpoint, saved)
     const tampered = JSON.parse(saved)
-    tampered.layers[1].members[0].status = "active"
+    tampered.nodes[1].status = "active"
     assert.ok(yield* Effect.isFailure(Session.restore(App, JSON.stringify(tampered))))
     yield* copy.send(App, new SetStatus({ status: "active" }))
     yield* copy.step()

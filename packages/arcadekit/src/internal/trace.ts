@@ -1,5 +1,5 @@
 import type * as Scene from "../Scene.js"
-import type { Frame, Participant } from "./layers.js"
+import type { Frame, Participant } from "./nodes.js"
 
 /** Private synchronous tap at publication. Replay encoding stays in the optional subpath. */
 export const Trace = Symbol("arcadekit/Trace")
@@ -28,11 +28,18 @@ export function measured<A, B, F extends object>(
   return frame
 }
 
+export interface ChildRequest {
+  readonly owner: number
+  readonly child: string
+  readonly instance: number
+  readonly command: "Join" | "Leave" | "CancelJoin"
+}
+
 export interface Commit {
+  readonly requested?: readonly ChildRequest[]
   readonly tick: number
   readonly frames: readonly { readonly slot: Participant<Scene.Any>; readonly frame: Frame }[]
   readonly incoming?: readonly { readonly slot: Participant<Scene.Any>; readonly events: Frame["events"] }[]
-  readonly applied?: Scene.Transition<Scene.Any> | undefined
   readonly pending?: number | undefined
   readonly edited?: boolean
   readonly failed?: boolean

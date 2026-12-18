@@ -7,7 +7,8 @@ import { Body, Groups, Physics2D, Shape } from "arcadekit/physics/2d"
 import { Rapier2D } from "@arcadekit/rapier/2d"
 import { landing, settings } from "../examples/landing.ts"
 import { drop } from "../examples/landing-canvas.ts"
-import { Pause } from "../examples/relay.ts"
+import { pausedLanding } from "./paused-landing.ts"
+import { Continue, PauseRun } from "../examples/relay.ts"
 
 const inspect = Query.make({ read: Body.parts })
 const zero = { gravity: { x: 0, y: 0 } }
@@ -69,18 +70,15 @@ it.effect("a sensor admits the ball, a solid stops it and mid-contact restore pr
 
 it.effect("a sleeping Rapier world resumes mid-contact on a new engine with the same future solver bytes", () => Effect.gen(function*() {
   const play = (saved?: string) => Effect.scoped(Effect.gen(function*() {
-    const { scene } = yield* landing
-    const game = Scene.define({ name: "Drop" }).logic({
-      initial: Scene.child(scene, { props: {} }), children: [Pause]
-    })
+    const game = yield* pausedLanding
     const match = saved ? yield* Session.restore(game, saved) : yield* Session.open(game, {})
     if (!saved) {
       for (let i = 0; i < 41; i++) yield* match.step()
-      yield* match.transition(Scene.push(Pause, {}, { below: "sleep" }))
+      yield* match.send(game, new PauseRun())
       yield* match.step()
     }
     const paused = yield* match.checkpoint
-    yield* match.transition(Scene.pop())
+    yield* match.send(game, new Continue())
     yield* match.step()
     for (let i = 42; i < 65; i++) yield* match.step()
     assert.deepEqual(yield* match.read(s => s.current.state.model), { crossed: true, landed: true })

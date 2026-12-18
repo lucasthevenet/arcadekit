@@ -1,6 +1,6 @@
 import * as Effect from "effect/Effect"
 import type * as Scope from "effect/Scope"
-import type { EncodedStack } from "../internal/checkpoint.js"
+import type { EncodedTree } from "../internal/checkpoint.js"
 import { freeze } from "../internal/data.js"
 import { Trace, type Commit, type Source } from "../internal/trace.js"
 import { boundary, evidence } from "./evidence.js"
@@ -27,12 +27,12 @@ export function encodeTick(
   commit: Commit, checkpoint: string, match: boolean, worlds: Recording["worlds"], includeCheckpoint: boolean
 ): Tick {
   // Reuse the encoded world for retained instances. Only a retired source needs a separate checkpoint.
-  const stack: EncodedStack | undefined = match ? JSON.parse(checkpoint) : undefined
-  const states = stack && new Map(stack.layers.flatMap(l => l.members.map(m => [m.id, m.checkpoint] as const)))
+  const tree: EncodedTree | undefined = match ? JSON.parse(checkpoint) : undefined
+  const states = tree && new Map(tree.nodes.map(m => [m.id, m.checkpoint] as const))
   const frames = commit.frames.map(({ slot, frame }) => evidence(slot, frame, worlds, states ? states.get(slot.id) : checkpoint))
   return freeze({
     tick: commit.tick, frames, hash: Snapshot.hash(checkpoint),
-    ...(stack && { boundary: boundary(commit, stack) }),
+    ...(tree && { boundary: boundary(commit, tree) }),
     ...(includeCheckpoint && { checkpoint })
   })
 }
@@ -46,7 +46,7 @@ function start(source: Source, options: Options) {
   const live = source[Trace]
   const checkpoint = live.checkpoint()
   const data = JSON.parse(checkpoint)
-  const match = "layers" in data
+  const match = "nodes" in data
   const pending = live.pending()
   let initial: Recording["initial"] = {
     tick: data.tick, checkpoint, hash: Snapshot.hash(checkpoint), ...(pending !== undefined && { pending })
@@ -61,7 +61,7 @@ function start(source: Source, options: Options) {
         const anchor = ticks[checkpointInterval - 1]!
         initial = {
           tick: anchor.tick, hash: anchor.hash, checkpoint: anchor.checkpoint!,
-          ...(anchor.boundary?.pending && { pending: anchor.boundary.lastKey })
+          ...(anchor.boundary?.pending && { pending: anchor.boundary.pending })
         }
         ticks.splice(0, checkpointInterval)
       }
@@ -74,7 +74,7 @@ function start(source: Source, options: Options) {
 
   const detach = live.subscribe(capture)
   const snapshot = Effect.suspend<Recording, RecordingError, never>(() => failure ? Effect.fail(failure) : Effect.succeed(freeze({
-    format: 3, random: "lcg32/1", worlds, ...(build === undefined ? {} : { build }),
+    format: 4, random: "lcg32/1", worlds, ...(build === undefined ? {} : { build }),
     initial, ticks: ticks.slice(), endTick: ticks.at(-1)?.tick ?? initial.tick
   })))
   return { detach, snapshot, stop: Effect.andThen(Effect.sync(detach), snapshot) }

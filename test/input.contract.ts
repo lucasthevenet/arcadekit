@@ -1,10 +1,10 @@
 import { Effect } from "effect"
-import { Input, Scene } from "arcadekit"
+import { Input } from "arcadekit"
 import { BrowserHost, BrowserInput, Canvas } from "arcadekit/browser"
 import { Multiplayer } from "arcadekit/multiplayer"
 import { Dash, Race as Network } from "../examples/multiplayer.ts"
 import { Boost, Race } from "../examples/race.ts"
-import { Continue, Pause } from "../examples/relay.ts"
+import { Continue, Pause, PauseRun, WindRelay } from "../examples/relay.ts"
 import { RelayScreen } from "../examples/relay-canvas.ts"
 import { Screen } from "../examples/rink.ts"
 
@@ -49,8 +49,10 @@ Effect.gen(function*() {
   yield* host.input.context({ bindings: { move: Input.pointer("y") } })
   const stage = yield* BrowserHost.mountEffect(RelayScreen, {}, canvas)
   yield* stage.input(Race).context({
-    triggers: [Input.press(Input.gamepad("South"), new Boost())],
-    onTransition: [Input.press(Input.key("Escape"), Scene.push(Pause, {}))]
+    triggers: [Input.press(Input.gamepad("South"), new Boost())]
+  })
+  yield* stage.input(WindRelay).context({
+    triggers: [Input.press(Input.key("Escape"), new PauseRun())]
   })
   // @ts-expect-error cannot send race actions to Pause
   yield* stage.input(Pause).rebind({ onPress: { Space: new Boost() } })

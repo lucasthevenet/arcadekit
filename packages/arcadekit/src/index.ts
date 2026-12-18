@@ -20,4 +20,3 @@ export * as Simulation from "./Simulation.js"
 export * as Session from "./Session.js"
 /** Run an Effect when a match confirms an event. Use durable delivery for results that must survive a restart. */
 export * as Policy from "./Policy.js"
-/** Choose a scene transition in response to an event from a specific scene. */

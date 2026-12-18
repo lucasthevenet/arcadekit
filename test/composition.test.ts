@@ -1,8 +1,8 @@
 import { Requests, RunRequested, Start as RequestRun } from "./requests.ts"
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
-import { Deferred, Effect, Fiber, Schema, Stream } from "effect"
-import { Simulation, Session, Policy, Scene, Tick } from "arcadekit"
+import { Cause, Deferred, Effect, Fiber, Schema, Stream } from "effect"
+import { Action, Simulation, Session, Policy, Scene, Tick } from "arcadekit"
 import { Boost, Finished, Race } from "../examples/race.ts"
 import { Continue, Lobby, Pause, PauseRun, Relay, ReturnHome, Start, WindRelay } from "../examples/relay.ts"
 import { Rink } from "../examples/rink.ts"
@@ -59,36 +59,40 @@ it.effect("Pausing keeps the original instance and resuming restores it without 
     assert.equal(active.state.model.distance, 14)
   }), 3000)
 
-const Layers = Simulation.fromScene(Scene.define({ name: "Layers" }).logic({
-  initial: Scene.child(Lobby, { props: {} }), children: [Rink, Pause, Race]
-}))
+const Mode = Schema.Literals(["solo", "split", "hidden", "covered", "focused", "overlay"])
+class Select extends Action.make("Select", { input: { mode: Mode } }) {}
+const Layers = Scene.define({
+  name: "Layers", model: Mode, actions: [Select],
+  children: ({ model }) => ({
+    lobby: Scene.child(Lobby, { props: {}, status: model === "covered" ? "sleeping" : model === "focused" ? "paused" : "active" }),
+    rink: model !== "solo" && model !== "overlay" && Scene.child(Rink, {
+      props: {}, status: model === "hidden" || model === "covered" ? "sleeping" : "active"
+    }),
+    pause: (model === "covered" || model === "overlay") && Scene.child(Pause, { props: {} })
+  })
+}).logic({
+  init: () => "solo",
+  update: { Select: ($, { mode }) => $.set(mode) }
+})
 
 it.effect("parallel scenes sample their own controls and preserve local visibility across overlays", () =>
   Effect.gen(function*() {
     const match = yield* Session.open(Layers, {})
-    yield* match.transition(Scene.parallel(Rink, {}))
-    yield* match.step()
+    const select = (mode: typeof Mode.Type) => Effect.andThen(match.send(Layers, new Select({ mode })), match.step())
+    yield* select("split")
     const first = yield* match.step({ Rink: { steer: 1 } })
     assert.equal(first.frames.length, 3)
     assert.deepEqual(first.state.scenes[2]!.state.model, { x: 162 })
-    yield* match.transition(Scene.sleep(Rink))
-    yield* match.step()
-    yield* match.transition(Scene.push(Pause, {}, { below: "sleep" }))
-    const covered = (yield* match.step()).state
+    yield* select("hidden")
+    const covered = (yield* select("covered")).state
     assert.deepEqual(covered.scenes.map(s => s.status), ["active", "sleeping", "sleeping", "active"])
-    yield* match.transition(Scene.pop())
-    assert.deepEqual((yield* match.step()).state.scenes.map(s => s.status), ["active", "active", "sleeping"])
-    yield* match.transition(Scene.resume(Rink))
-    yield* match.step()
-    yield* match.transition(Scene.pause(Lobby))
-    yield* match.step()
+    assert.deepEqual((yield* select("hidden")).state.scenes.map(s => s.status), ["active", "active", "sleeping"])
+    const split = (yield* select("split")).state
+    assert.equal(split.current.id, first.state.current.id)
+    yield* select("focused")
     assert.deepEqual((yield* match.step()).frames.map(s => s.name), ["Rink", "Layers"])
-    yield* match.transition(Scene.stop(Rink))
-    assert.equal((yield* match.step()).state.scenes.length, 2)
-    yield* match.transition(Scene.resume(Lobby))
-    yield* match.step()
-    yield* match.transition(Scene.push(Pause, {}, { below: "continue" }))
-    yield* match.step()
+    assert.equal((yield* select("solo")).state.scenes.length, 2)
+    yield* select("overlay")
     assert.equal((yield* match.step()).frames.length, 3)
   }), 3000)
 
@@ -114,18 +118,17 @@ it.effect("a failure in one sibling commits no tickets, events or policies from 
       .logic({ init: () => ({}), step: () => { throw new Error("broken") } })
     let published = false
     const policy = Policy.on(Requests, RunRequested).make(() => Effect.sync(() => { published = true }))
-    const game = Simulation.fromScene(Scene.define({ name: "Atomic" }).logic({
-      initial: Scene.child(Requests, { props: {} }), children: [broken]
-    })).pipe(Simulation.withPolicy(policy))
+    const game = Simulation.fromScene(Scene.define({
+      name: "Atomic",
+      children: () => ({ requests: Scene.child(Requests, { props: {} }), broken: Scene.child(broken, { props: {} }) })
+    }).logic({})).pipe(Simulation.withPolicy(policy))
     const match = yield* Session.open(game, {})
-    yield* match.transition(Scene.parallel(broken, {}))
-    yield* match.step()
     const events = yield* Effect.forkChild(Stream.runCollect(match.events), { startImmediately: true })
     const prior = yield* match.checkpoint
     const ticket = yield* match.send(Requests, new RequestRun({ runId: "a" }))
     const failed = yield* Effect.flip(match.step())
     assert.ok(failed instanceof Simulation.TickFailed)
-    assert.equal(failed.tick, 2)
+    assert.equal(failed.tick, 1)
     assert.equal(yield* Effect.flip(match.awaitExit), failed)
     assert.ok((yield* Effect.flip(ticket.awaitConfirmed)) instanceof Session.Closed)
     assert.deepEqual(yield* Fiber.join(events), [])
@@ -133,8 +136,13 @@ it.effect("a failure in one sibling commits no tickets, events or policies from 
     assert.equal(yield* match.checkpoint, prior)
   }), 3000)
 
-it("invalid topology and duplicate names fail early", () => {
-  assert.throws(() => Simulation.fromScene(Scene.define({ name: "Lobby" }).logic({ initial: Scene.child(Lobby, { props: {} }) })), /Duplicate scene/)
-  const slow = Scene.define({ name: "Slow", model: Schema.Struct({}), clock: Tick.fixed(30) }).logic({ init: () => ({}) })
-  assert.throws(() => Simulation.fromScene(Scene.define({ name: "a" }).logic({ initial: Scene.child(Lobby, { props: {} }), children: [slow] })), /tick rate/)
-})
+it.effect("invalid topology and duplicate names fail at entry", () =>
+  Effect.gen(function*() {
+    const slow = Scene.define({ name: "Slow", model: Schema.Struct({}), clock: Tick.fixed(30) }).logic({ init: () => ({}) })
+    const duplicate = Scene.define({ name: "Lobby", children: () => ({ lobby: Scene.child(Lobby, { props: {} }) }) }).logic({})
+    const badClock = Scene.define({ name: "Root", children: () => ({ slow: Scene.child(slow, { props: {} }) }) }).logic({})
+    const a = yield* Effect.exit(Session.open(duplicate, {}))
+    const b = yield* Effect.exit(Session.open(badClock, {}))
+    assert.ok(a._tag === "Failure" && /Duplicate scene/.test(String(Cause.squash(a.cause))))
+    assert.ok(b._tag === "Failure" && /Conflicting child clock/.test(String(Cause.squash(b.cause))))
+  }))

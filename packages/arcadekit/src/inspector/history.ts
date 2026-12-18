@@ -57,17 +57,16 @@ function collect(entry: Entry): Item[] {
     }
     for (const event of frame.events) result.push({ ...source, kind: "Event", name: event._tag, value: event })
   }
-  const move = commit.applied ?? commit.frames.flatMap(f => f.frame.commands ?? []).find(c => "_tag" in c)
+  const move = commit.frames.flatMap(f => f.frame.commands ?? []).find(c => "_tag" in c)
   if (move || commit.failed || commit.edited) {
-    const scene = move && "scene" in move ? move.scene.spec.name : entry.sample.name
+    const scene = move && "target" in move ? move.target.scene.spec.name : entry.sample.name
     result.push({
       tick, scene, kind: commit.failed ? "Failed" : "Transition",
       name: move?._tag ?? (commit.failed ? "Load failed" : "Children"),
       value: {
-        status: commit.failed ? "Failed" : commit.applied || !commit.pending ? "Applied" : "Pending",
+        status: commit.failed ? "Failed" : !commit.pending ? "Applied" : "Pending",
         ...(commit.edited && { scenes: entry.sample.scenes.map(({ id, name, status }) => ({ id, name, status })) }),
-        ...(move && "props" in move && { props: move.props }),
-        ...(move && "below" in move && { below: move.below })
+        ...(move && "target" in move && { key: move.target.key })
       }
     })
   }
@@ -121,7 +120,7 @@ export function recording(entries: readonly Entry[], build?: string): Recording 
       return encodeTick(commit!, sample.checkpoint(), match, "hash", (index + 1) % 60 === 0)
     })
     return freeze({
-      format: 3, random: "lcg32/1", worlds: "hash", ...(build === undefined ? {} : { build }),
+      format: 4, random: "lcg32/1", worlds: "hash", ...(build === undefined ? {} : { build }),
       initial: {
         tick: start.tick, checkpoint, hash: hash(checkpoint),
         ...(start.pending === undefined ? {} : { pending: start.pending })

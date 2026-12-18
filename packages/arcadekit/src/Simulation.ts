@@ -29,11 +29,11 @@ export class Simulation<D extends Scene.Spec, E = never, R = never> extends Pipe
 export function fromScene<S extends Scene.Any, P, R>(
   scene: S, preparation: Scene.Preparation<NoInfer<S>, P, R>
 ): Composition<S, S, never, R | Scene.Services<S["spec"]>, P>
-export function fromScene<T extends Scene.Tree>(scene: T): Composition<Scene.Members<T>, T, never, Scene.TreeServices<T>, Scene.EntryError<T>>
+export function fromScene<T extends Scene.Tree>(scene: T): Composition<Scene.Members<T>, T, never, Scene.TreeServices<T>>
 export function fromScene<D extends Scene.Spec>(scene: Scene.Scene<D>, ...options: Scene.InitialArgs<D>): Simulation<D, never, Scene.Services<D>>
 export function fromScene<D extends Scene.Spec>(scene: Scene.Scene<D>, ...options: Scene.InitialArgs<D> | [Scene.Preparation<Scene.Any, unknown, unknown>]): unknown {
   if (options[0] && "phase" in options[0]) {
-    return new Composition({ name: scene.spec.name, scenes: [scene], initial: scene }, [], [options[0]])
+    return new Composition({ name: scene.spec.name, initial: scene }, [], [options[0]])
   }
   if (Scene.isTree(scene)) return compose(scene)
   return new Simulation(scene, [], ...options as Scene.InitialArgs<D>)
@@ -46,7 +46,7 @@ type Installed<G, E, R> =
 
 export function withPolicy<D extends Scene.Spec, E, R>(policy: Policy.Policy<D, E, R>) {
   return <G extends Simulation<D, unknown, unknown> | Composition<Scene.Any, Scene.Any, unknown, unknown, unknown>>(
-    game: G & (G extends { readonly definition: { readonly scenes: readonly (infer S)[] } }
+    game: G & (G extends Composition<infer S, infer _I, infer _E, infer _R, infer _P>
       ? Scene.Scene<D> extends S ? unknown : never : unknown)
   ): Installed<G, E, R> => {
     if (game instanceof Composition) {
