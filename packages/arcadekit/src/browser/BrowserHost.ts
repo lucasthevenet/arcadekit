@@ -104,12 +104,12 @@ function start<D extends Scene.Spec, E, R, H, N, F, S extends Scene.Any, I exten
     const lifetime = yield* Scope.fork(yield* Effect.scope)
     let size = screen.size
     const { driver, device } = yield* Effect.gen(function*() {
-      const fade = "layers" in screen ? screen.crossfadeMs ?? 0 : 0
+      const fade = "tree" in screen ? screen.crossfadeMs ?? 0 : 0
       const device = yield* screen.adapter.open(canvas, size, fade)
-      const driver = "layers" in screen
-        ? yield* composed(screen, source as Start<Scene.Props<I["spec"]>>, canvas, options)
+      const driver = "tree" in screen
+        ? yield* composed(screen, source as Start<Scene.Props<I["spec"]>>, canvas, options, () => size)
         : yield* single(screen, source as Start<Scene.Props<D>>, canvas, options)
-      driver.draw(device, { steps: 0, alpha: 0, dropped: 0, backlog: 0 }, 0, size)
+      yield* driver.draw(device, { steps: 0, alpha: 0, dropped: 0, backlog: 0 }, 0, size)
       return { driver, device }
     }).pipe(Scope.provide(lifetime), Effect.onError(cause => Scope.close(lifetime, Exit.failCause(cause))))
     const { session, clock, draw } = driver
@@ -163,7 +163,7 @@ function startWeb<L extends Scene.Any, R>(
     const running = yield* drive(win, target.ownerDocument, lifetime,
       { ...handle, awaitExit: Effect.raceFirst(session.awaitExit, registry.failure) },
       clock, tick, registry.suspend, registry.primary,
-      (timing, time, preview) => registry.draw(frames, timing, time, preview))
+      (timing, time, preview) => Effect.sync(() => registry.draw(frames, timing, time, preview)))
     return { ...handle, ...running }
   })
 }

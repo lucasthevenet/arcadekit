@@ -1,3 +1,4 @@
+import type { Bindings as BindingsOf, ChildState, placement } from "../internal/children.js"
 import { batch } from "./drawing.js"
 import * as Data from "effect/Data"
 import * as Effect from "effect/Effect"
@@ -44,8 +45,8 @@ export type Bindings<D extends Scene.Spec> = Input.Bindings<Scene.InputLayout<D>
 export type Controls<D extends Scene.Spec> = Input.Profile<Scene.InputLayout<D>, Scene.Intent<D>>
 
 /** The model is passed separately. All other state belongs to this instance's view helper. */
-export type Helper<D extends Scene.Spec, H, Extra = unknown> =
-  (H extends null ? {} : H) & Omit<Frame<D>, "model"> & Extra & { readonly children: {} }
+export type Helper<D extends Scene.Spec, H, Extra = unknown, C = {}> =
+  (H extends null ? {} : H) & Omit<Frame<D>, "model"> & Extra & { readonly children: C }
 
 export type Content<N> = N | null | readonly (N | null)[]
 
@@ -82,27 +83,26 @@ export interface Screen<D extends Scene.Spec, E, R, H, N, F> extends View<D, H, 
 
 /** The returned order is the paint order. A missing or sleeping child draws nothing. */
 export interface Placement<R, P> {
-  readonly _tag: "Child" | "Draw"
+  readonly [placement]: true
   readonly _assets?: { readonly services: R; readonly error: P }
 }
 
-type BindingsOf<L> = L extends { readonly bindings: (state: never) => infer C } ? C : never
 type Target<C> = Extract<C, Scene.Mount>["scene"]["spec"]
-type Output = Placement<unknown, unknown> | readonly Placement<unknown, unknown>[]
+type Output<N> = Content<N | Placement<unknown, unknown>>
 type Item<A> = A extends readonly (infer T)[] ? T : A
-type Services<A> = Item<A> extends Placement<infer R, unknown> ? R : never
-type Failure<A> = Item<A> extends Placement<unknown, infer P> ? P : never
+type Needs<T> = T extends Placement<infer R, unknown> ? R : never
+type Fails<T> = T extends Placement<unknown, infer P> ? P : never
+type Services<A> = Needs<Item<A>>
+type Failure<A> = Fails<Item<A>>
 
-export interface Layout<L extends Scene.Any, H, N, Extra = unknown> {
-  readonly children: {
-    readonly [K in keyof BindingsOf<L>]-?: <R, P>(
+type Children<L extends Scene.Any, H, N> = {
+  readonly [K in keyof BindingsOf<L>]-?: ChildState & {
+    <R, P>(
       child: Part<Target<BindingsOf<L>[K]>, H, N, R, P>,
       controls?: Input.Profile<Scene.InputLayout<Target<BindingsOf<L>[K]>>,
         Scene.Intent<Target<BindingsOf<L>[K]>> | Scene.Intent<L["spec"]>>
-    ) => Placement<R, P>
+    ): Placement<R, P> | null
   }
-  /** Paint the parent's own frame before, between or after children. */
-  readonly draw: (view: Panel<L["spec"], H, N, Extra>["view"]) => Placement<never, never>
 }
 
 export interface Stage<S extends Scene.Any, I extends S, E, R, P, H, N, F> extends Controls<I["spec"]> {
@@ -110,7 +110,7 @@ export interface Stage<S extends Scene.Any, I extends S, E, R, P, H, N, F> exten
   readonly adapter: Adapter<H, N, F>
   readonly size: Size
   readonly crossfadeMs?: number
-  readonly layers: readonly Placement<unknown, unknown>[]
+  readonly tree: true
   readonly _match?: { readonly scene: S; readonly failure: E; readonly services: R; readonly preparation: P }
 }
 
@@ -122,17 +122,20 @@ type Sized<L extends Scene.Any, H, N, F, R, P> = L extends Scene.Tree
   ? Stage<Scene.Members<L>, L, Scene.Failure<L>, Scene.Requirements<L> | R, Scene.LoadError<L> | P, H, N, F>
   : Screen<L["spec"], Scene.Failure<L>, Scene.Requirements<L> | R, H, N, F | P | Scene.LoadError<L>>
 
-type Definition<L extends Scene.Any, H, N, Extra, A extends Output> = L extends Scene.Tree
-  ? Controls<L["spec"]> & { readonly view: (h: Layout<L, H, N, Extra>) => A; readonly crossfadeMs?: number }
+type Definition<L extends Scene.Any, H, N, Extra, A> = L extends Scene.Tree
+  ? Controls<L["spec"]> & {
+    readonly view: (h: Helper<L["spec"], H, Extra, Children<L, H, N>>, model: Scene.Model<L["spec"]>) => A
+    readonly crossfadeMs?: number
+  }
   : Panel<L["spec"], H, N, Extra>
 
 type Result<L extends Scene.Any, H, N, R, P, A> = Part<L["spec"], H, N, R | Services<A>, P | Failure<A>>
 
 export interface Make<L extends Scene.Any, H, N, F, Extra = unknown, R = never, P = never> {
-  make<A extends Output = Placement<never, never>>(
+  make<A extends Output<N> = never>(
     panel: Definition<L, H, N, Extra, A> & { readonly size: Size } & ([Scene.Runnable<L>] extends [never] ? never : unknown)
   ): Sized<L, H, N, F, R | Services<A>, P | Failure<A>> & Result<L, H, N, R, P, A>
-  make<A extends Output = Placement<never, never>>(
+  make<A extends Output<N> = never>(
     panel: Definition<L, H, N, Extra, A>
   ): Result<L, H, N, R, P, A>
 }
@@ -144,27 +147,6 @@ export interface Builder<H, N, F> {
   }
 }
 
-// Compile only presentation structure here. Instances, frames and leases belong to the host.
-function layout<H, N>(adapter: Adapter<H, N, unknown>, view: (h: unknown) => Output) {
-  const children = new Proxy({}, {
-    get: (_, name) => (child: Part<Scene.Spec, H, N, unknown, unknown>, controls?: unknown) => {
-      if (child.adapter.draw !== adapter.draw) throw new TypeError("A child must use its parent's renderer")
-      return { _tag: "Child", name, child, controls }
-    }
-  })
-  const output = view({ children, draw: (view: unknown) => ({ _tag: "Draw", view }) })
-  const layers: readonly (Placement<unknown, unknown> & { readonly name?: string })[] = Array.isArray(output) ? output : [output]
-  const names = new Set<string>()
-  for (const layer of layers) {
-    if (layer._tag === "Child") {
-      if (!layer.name) throw new TypeError("Expected a child binding")
-      if (names.has(layer.name)) throw new TypeError("Duplicate child placement " + layer.name)
-      names.add(layer.name)
-    }
-  }
-  return Object.freeze([...layers])
-}
-
 /** Supply the drawing vocabulary and a scoped surface. The host owns the only frame loop. */
 export function define<H, N, F>(adapter: Adapter<H, N, F>): Builder<H, N, F> {
   function scene<L extends Scene.Any>(scene: L) {
@@ -174,9 +156,7 @@ export function define<H, N, F>(adapter: Adapter<H, N, F>): Builder<H, N, F> {
         if (size) checkSize(size)
         if (!Number.isFinite(crossfadeMs) || crossfadeMs < 0) throw new RangeError("Expected a nonnegative crossfade duration")
         const part = { ...panel, scene, adapter, ...(load && { load }) }
-        if (Scene.isTree(scene)) {
-          return { ...part, layers: layout(adapter, panel.view as unknown as (h: unknown) => Output) }
-        }
+        if (Scene.isTree(scene)) return { ...part, tree: true }
         if (!size) return part
         return {
           ...part,

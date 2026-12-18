@@ -34,8 +34,11 @@ export interface ViewParent {
   readonly children: ReadonlyMap<string, ViewChild>
 }
 
+/** Selection tracks the installed children while a different binding is loading. */
+export type ViewSlot<S extends Scene.Any> = Readonly<Pick<Participant<S>, "scene" | "id" | "bound" | "selection">>
+
 /** The host can lease presentation assets in the instance scope, before it becomes visible. */
-export type PrepareView<S, P, R> = (scene: S, id: number, parent?: ViewParent, name?: string) =>
+export type PrepareView<S extends Scene.Any, P, R> = (slot: ViewSlot<S>, parent?: ViewParent) =>
   Effect.Effect<void, P, R | Scope.Scope>
 
 /** Resolve named children and install ready instances at tick boundaries. */
@@ -78,7 +81,7 @@ export function sceneTree<S extends Scene.Any, I extends S, R, P>(
     function acquire(slot: Slot<S>, parent?: ViewParent) {
       return Effect.gen(function*() {
         if (!offline) yield* resources(slot.scene, slot.settings, slot.state, slot.id) as Effect.Effect<void, P, R>
-        if (prepareView) yield* prepareView(slot.scene, slot.id, parent, slot.bound?.name)
+        if (prepareView) yield* prepareView(slot, parent)
         const owner = yield* commands(slot.scene, slot.input.deliver)
         return Object.assign(slot, { commands: owner })
       })
@@ -113,9 +116,10 @@ export function sceneTree<S extends Scene.Any, I extends S, R, P>(
           yield* Effect.forkScoped(Effect.andThen(Effect.exit(handle.awaitExit), Effect.sync(() => {
             link.ended = true
           })), { startImmediately: true })
-          if (prepareView) yield* prepareView(scene, id, view, bound?.name)
-          return { scene, id, settings: config, state, external: state, link, scope, input: inbox(inputLimit), binding, bound,
+          const slot = { scene, id, settings: config, state, external: state, link, scope, input: inbox(inputLimit), binding, bound,
             ...(parentId !== undefined && { parentId }) } as Slot<S>
+          if (prepareView) yield* prepareView(slot, view)
+          return slot
         }
         let prepared: unknown
         if (scene.spec.prepared) {

@@ -4,6 +4,7 @@ import { Vgpu } from "@arcadekit/vgpu"
 import { Asset } from "arcadekit/assets"
 import { BrowserHost, Renderer } from "arcadekit/browser"
 import { Art, Circuit } from "../examples/assets.ts"
+import { WindRelay } from "../examples/relay.ts"
 import { Race } from "../examples/race.ts"
 
 declare const shader: ShaderSource
@@ -26,6 +27,12 @@ const screen = Vgpu.scene(Race).withAssets({ car: Art.car }).make({
       h.batch("cars", h.assets.car, 50, (out, i) => { out.x = h.lerp(m => m.distance) + i })
     ]
   }
+})
+Vgpu.scene(WindRelay).make({
+  view: (h, model) => [
+    h.draw("sky", options, { tick: h.tick }),
+    model._tag === "Racing" ? h.children.race(screen) : null
+  ]
 })
 // @ts-expect-error the scene requires props
 BrowserHost.mountEffect(screen, {}, canvas)

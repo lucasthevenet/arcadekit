@@ -17,12 +17,12 @@ type Clock = ReturnType<typeof Tick.driver>
 export type Timing = ReturnType<Clock["advance"]>
 
 /** The browser advances one clock, then paints every active presentation of that tick. */
-export function drive<E, F>(
+export function drive<E, F, R>(
   win: Window, document: Document, lifetime: Scope.Closeable,
   session: Source & { readonly awaitExit: Effect.Effect<void, E>; readonly stop: Effect.Effect<void> },
   clock: Clock, tick: Effect.Effect<void, F>, suspend: (paused: boolean) => void,
   surface: () => { readonly canvas: HTMLCanvasElement; readonly size: Renderer.Size },
-  draw: (timing: Timing, time: number, preview?: Sample) => void
+  draw: (timing: Timing, time: number, preview?: Sample) => Effect.Effect<void, never, R>
 ) {
   return Effect.gen(function*() {
     let paused = false
@@ -56,12 +56,11 @@ export function drive<E, F>(
       }
     }
     const next = animationFrame(win)
-    function present(timing: ReturnType<typeof clock.advance>, time: number) {
+    function* present(timing: ReturnType<typeof clock.advance>, time: number) {
       const probe = session[Trace].probe
-      if (!probe) return draw(timing, time)
-      const start = probe.now()
-      draw(timing, time)
-      probe.draw(paused ? undefined : time, probe.now() - start, timing)
+      const start = probe?.now() ?? 0
+      yield* draw(timing, time)
+      if (probe) probe.draw(paused ? undefined : time, probe.now() - start, timing)
     }
     const frame = Effect.gen(function*() {
       const time = yield* next
@@ -74,14 +73,14 @@ export function drive<E, F>(
         if (requested > 0) {
           requested--
           yield* tick
-          present({ steps: 1, alpha: 1, dropped: 0, backlog: 0 }, time)
+          yield* present({ steps: 1, alpha: 1, dropped: 0, backlog: 0 }, time)
         } else {
-          draw({ steps: 0, alpha: 1, dropped: 0, backlog: 0 }, time, preview)
+          yield* draw({ steps: 0, alpha: 1, dropped: 0, backlog: 0 }, time, preview)
         }
       } else {
         const timing = clock.advance(time)
         for (let i = 0; i < timing.steps && !paused; i++) yield* tick
-        present(timing, time)
+        yield* present(timing, time)
       }
       observer?.()
     })

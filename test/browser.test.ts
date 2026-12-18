@@ -6,7 +6,7 @@ import { Action, Game, Session, Input, Scene } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Profiler } from "arcadekit/inspector"
 import { RelayScreen } from "../examples/relay-canvas.ts"
-import { Continue, Lobby, Pause, PauseRun } from "../examples/relay.ts"
+import { Continue, Lobby, Pause, PauseRun, Start, WindRelay } from "../examples/relay.ts"
 import { Boost, Race } from "../examples/race.ts"
 import { mount, Screen, Rink } from "../examples/rink.ts"
 
@@ -405,7 +405,7 @@ it.live("nested placements share one surface, preserve draw order and distinguis
     const pair = Canvas.scene(Pair).make({
       view: h => [
         h.children.right(right),
-        h.draw(draw => draw.circle("dot", { x: draw.tick, y: 0, radius: 1, fill: "green" })),
+        h.circle("dot", { x: h.tick, y: 0, radius: 1, fill: "green" }),
         h.children.left(left)
       ]
     })
@@ -526,6 +526,159 @@ it.live("view assets are isolated per mount and remain leased until a replacemen
   a.assertReleased()
   b.assertReleased()
 }))
+
+it.live("a live view swap keeps the same child, its input and the previous picture until ready", () =>
+  Effect.scoped(Effect.gen(function*() {
+    const s = surface()
+    const Shell = Scene.define({
+      name: "Shell", model: Schema.Int, actions: [Restart],
+      children: () => ({ rink: Scene.child(Rink, { props: {} }) })
+    }).logic({ init: () => 0, update: { Restart: $ => $.set($.model + 1) } })
+    const requests: { signal: AbortSignal; done: (value: Response) => void }[] = []
+    const store = yield* Asset.make({ maxEntries: 0, fetch: (_, { signal }) => new Promise<Response>((done, reject) => {
+      requests.push({ signal, done })
+      signal.addEventListener("abort", () => reject(new Error("cancelled")))
+    }) })
+    const alternate = Canvas.scene(Rink).withAssets({ label: Asset.text("label") }).make({
+      bindings: { steer: Input.keys("KeyA", "KeyD") },
+      view: h => h.circle("puck", { x: Number(h.assets.label), y: 0, radius: 1, fill: "#fff" })
+    })
+    let views = 0
+    const screen = Canvas.scene(Shell).make({
+      size: [320, 180], view: (h, model) => {
+        views++
+        assert.equal(h.children.rink.active, true)
+        assert.equal(h.children.rink.status, "active")
+        return [
+          h.circle("before", { x: model, y: 0, radius: 1, fill: "red" }),
+          model === 4 ? null : h.children.rink(model % 2 ? alternate : Screen, {
+            onPress: { KeyR: new Restart() }
+          }),
+          h.circle("after", { x: -1, y: 0, radius: 1, fill: "blue" })
+        ]
+      }
+    })
+    const game = yield* Session.open(Shell, {})
+    yield* game.step()
+    assert.equal(views, 0)
+    const host = yield* BrowserHost.mountEffect(screen, {}, s.canvas).pipe(Effect.provideService(Asset.Store, store))
+    const id = yield* host.read(s => s.current.id)
+    const advance = (time: number) => Effect.promise(() => s.advance(time))
+    const change = (time: number) => Effect.andThen(host.send(Shell, new Restart()), advance(time))
+    yield* advance(0)
+    assert.equal(s.key("ArrowRight"), true)
+    yield* change(17)
+    while (requests.length < 1) yield* Effect.yieldNow
+    assert.equal(s.key("KeyD"), false)
+    assert.deepEqual(s.positions.slice(-3), [1, 160.04, -1])
+    yield* change(34)
+    while (!requests[0]!.signal.aborted) yield* Effect.yieldNow
+    assert.equal((yield* store.stats).leases, 0)
+    yield* change(51)
+    while (requests.length < 2) yield* Effect.yieldNow
+    requests[1]!.done(new Response("42"))
+    while ((yield* store.stats).loading) yield* Effect.yieldNow
+    yield* Effect.yieldNow
+    yield* advance(68)
+    assert.deepEqual(s.positions.slice(-3), [3, 42, -1])
+    assert.equal(s.key("KeyD"), true)
+    assert.equal(s.key("ArrowRight"), false)
+    // New but equivalent controls each frame must not clear the held key.
+    const focused = yield* host.read(s => s.current)
+    assert.equal(focused.state.tick, 4)
+    if (focused.name === "Rink") assert.equal(focused.state.model.x, 168)
+    assert.equal(yield* host.read(s => s.current.id), id)
+    assert.equal((yield* store.stats).leases, 1)
+    yield* change(85)
+    assert.deepEqual(s.positions.slice(-2), [4, -1])
+    assert.equal(s.key("KeyD"), false)
+    assert.equal((yield* store.stats).leases, 0)
+    assert.equal(yield* host.read(s => s.current.id), id)
+    yield* host.stop
+    s.assertReleased()
+  })).pipe(Effect.timeout("3 seconds")))
+
+it.live("duplicate placements are rejected on mount before the surface starts", () => Effect.gen(function*() {
+  const s = surface()
+  const menu = Canvas.scene(Lobby).make({ view: () => null })
+  const screen = Canvas.scene(WindRelay).make({
+    size: [80, 40], view: h => [h.children.lobby(menu), h.children.lobby(menu)]
+  })
+  const result = yield* Effect.exit(Effect.scoped(BrowserHost.mountEffect(screen, {}, s.canvas)))
+  assert.ok(Exit.isFailure(result))
+  assert.match(String(result.cause), /Duplicate child placement lobby/)
+  s.assertReleased()
+}))
+
+it.live("a failed candidate leaves the previous placement and its shortcuts playable", () =>
+  Effect.scoped(Effect.gen(function*() {
+    const s = surface()
+    const menu = Canvas.scene(Lobby).make({
+      view: h => h.circle("menu", { x: 12, y: 0, radius: 1, fill: "#fff" })
+    })
+    const game = Canvas.scene(Race).withAssets({ label: Asset.text("bad") }).make({
+      view: () => { throw new Error("An unready view cannot paint") }
+    })
+    const screen = Canvas.scene(WindRelay).make({
+      size: [80, 40],
+      view: (h, model) => model._tag === "Lobby"
+        ? h.children.lobby(menu, { onPress: { Enter: new Start({ runId: "run" }) } })
+        : h.children.race(game)
+    })
+    const store = yield* Asset.make({ fetch: async () => new Response(null, { status: 404 }) })
+    const host = yield* BrowserHost.mountEffect(screen, {}, s.canvas).pipe(Effect.provideService(Asset.Store, store))
+    yield* Effect.promise(() => s.advance(0))
+    assert.equal(s.key("Enter"), true)
+    yield* Effect.promise(() => s.advance(17))
+    let time = 17
+    while (yield* host.read(s => s.pending !== undefined)) yield* Effect.promise(() => s.advance(time += 17))
+    assert.equal(yield* host.read(s => s.lastTransition?._tag), "TransitionFailed")
+    assert.equal(yield* host.read(s => s.current.name), "Lobby")
+    assert.equal(s.positions.at(-1), 12)
+    assert.equal(s.key("Enter"), true)
+    assert.equal((yield* store.stats).leases, 0)
+  })).pipe(Effect.timeout("3 seconds")))
+
+it.live("graphical parents see the pending and hosted states of a join and restore the local view", () =>
+  Effect.scoped(Effect.gen(function*() {
+    const s = surface()
+    const ready = yield* Deferred.make<void>()
+    const arena = Scene.child(Rink, { props: {} })
+    const App = Scene.define({
+      name: "Arena", actions: [Restart], children: () => ({ arena })
+    }).logic({
+      update: { Restart: $ => $.run(arena.join(Effect.andThen(Deferred.await(ready), Session.open(Rink, {})))) }
+    })
+    const online = Canvas.scene(Rink).withAssets({ banner: Asset.text("banner") }).make({
+      view: h => h.circle("banner", { x: Number(h.assets.banner), y: 0, radius: 1, fill: "#fff" })
+    })
+    const screen = Canvas.scene(App).make({
+      size: [320, 180], view: h => [
+        h.children.arena(h.children.arena.hosted ? online : Screen),
+        h.children.arena.pending ? h.circle("wait", { x: 2, y: 0, radius: 1, fill: "#fff" }) : null
+      ]
+    })
+    const store = yield* Asset.make({ fetch: async () => new Response("90") })
+    const host = yield* BrowserHost.mountEffect(screen, {}, s.canvas).pipe(Effect.provideService(Asset.Store, store))
+    assert.equal((yield* store.stats).leases, 0)
+    yield* Effect.promise(() => s.advance(0))
+    yield* host.send(App, new Restart())
+    yield* Effect.promise(() => s.advance(17))
+    assert.deepEqual(s.positions.slice(-2), [160, 2])
+    yield* Deferred.succeed(ready, undefined)
+    while (!(yield* store.stats).resident) yield* Effect.yieldNow
+    yield* Effect.yieldNow
+    yield* Effect.promise(() => s.advance(34))
+    assert.equal(yield* host.read(s => s.current.hosted), true)
+    assert.equal(s.positions.at(-1), 90)
+    const checkpoint = yield* host.checkpoint
+    yield* host.stop
+    const local = yield* BrowserHost.restore(screen, checkpoint, s.canvas).pipe(Effect.provideService(Asset.Store, store))
+    assert.equal(s.positions.at(-1), 160)
+    assert.equal((yield* store.stats).leases, 0)
+    yield* local.stop
+    s.assertReleased()
+  })).pipe(Effect.timeout("3 seconds")))
 
 it.live("a custom renderer shares the host clock, with a single scene's assets and resize", () => Effect.gen(function*() {
   const s = surface()
