@@ -31,7 +31,7 @@ export interface Policy<D extends Scene.Spec, E = never, R = never> {
 
 /**
  * Subscribe to a confirmed fact on the authority. The policy type carries the
- * handler's errors and service requirements. Attach it with `Simulation.withPolicy`.
+ * handler's errors and service requirements. Attach it with `Scene.withPolicy`.
  *
  * @example
  * ```ts

@@ -2,14 +2,14 @@ import { Requests, RunRequested, Start as RequestRun } from "./requests.ts"
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Cause, Deferred, Effect, Fiber, Schema, Stream } from "effect"
-import { Action, Simulation, Session, Policy, Scene, Tick } from "arcadekit"
+import { Action, Session, Policy, Scene, Tick } from "arcadekit"
 import { Boost, Finished, Race } from "../examples/race.ts"
-import { Continue, Lobby, Pause, PauseRun, Relay, ReturnHome, Start, WindRelay } from "../examples/relay.ts"
+import { Continue, Lobby, Pause, PauseRun, ReturnHome, Start, WindRelay } from "../examples/relay.ts"
 import { Rink } from "../examples/rink.ts"
 
 it.effect("parent actions need no events and Race facts remain observable", () =>
   Effect.gen(function*() {
-    const match = yield* Session.open(Relay, {})
+    const match = yield* Session.open(WindRelay, {})
     const reader = yield* Effect.forkChild(Stream.runCollect(match.events), { startImmediately: true })
     const ticket = yield* match.send(WindRelay, new Start({ runId: "r7" }))
     const frame = yield* match.step()
@@ -39,7 +39,7 @@ it.effect("parent actions need no events and Race facts remain observable", () =
 
 it.effect("Pausing keeps the original instance and resuming restores it without an extra tick", () =>
   Effect.gen(function*() {
-    const match = yield* Session.open(Relay, {})
+    const match = yield* Session.open(WindRelay, {})
     yield* match.send(WindRelay, new Start({ runId: "r" }))
     const race = (yield* match.step()).state.current
     yield* match.send(Race, new Boost())
@@ -104,7 +104,7 @@ it.effect("match-owned policies continue after their source has exited", () =>
       yield* Deferred.await(gate)
       yield* Deferred.succeed(result, event.ticks)
     }))
-    const match = yield* Session.open(Relay.pipe(Simulation.withPolicy(submit)), {})
+    const match = yield* Session.open(WindRelay.pipe(Scene.withPolicy(submit)), {})
     yield* match.send(WindRelay, new Start({ runId: "ranked" }))
     for (let t = 0; t < 101; t++) yield* match.step()
     assert.equal(yield* match.read(s => s.current.name), "Results")
@@ -118,16 +118,16 @@ it.effect("a failure in one sibling commits no tickets, events or policies from 
       .logic({ init: () => ({}), step: () => { throw new Error("broken") } })
     let published = false
     const policy = Policy.on(Requests, RunRequested).make(() => Effect.sync(() => { published = true }))
-    const game = Simulation.fromScene(Scene.define({
+    const game = Scene.define({
       name: "Atomic",
       children: () => ({ requests: Scene.child(Requests, { props: {} }), broken: Scene.child(broken, { props: {} }) })
-    }).logic({})).pipe(Simulation.withPolicy(policy))
+    }).logic({}).pipe(Scene.withPolicy(policy))
     const match = yield* Session.open(game, {})
     const events = yield* Effect.forkChild(Stream.runCollect(match.events), { startImmediately: true })
     const prior = yield* match.checkpoint
     const ticket = yield* match.send(Requests, new RequestRun({ runId: "a" }))
     const failed = yield* Effect.flip(match.step())
-    assert.ok(failed instanceof Simulation.TickFailed)
+    assert.ok(failed instanceof Session.TickFailed)
     assert.equal(failed.tick, 1)
     assert.equal(yield* Effect.flip(match.awaitExit), failed)
     assert.ok((yield* Effect.flip(ticket.awaitConfirmed)) instanceof Session.Closed)

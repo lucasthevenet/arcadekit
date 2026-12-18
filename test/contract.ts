@@ -1,6 +1,6 @@
 // Compile-only consumer. Every expected error must still be diagnosed by tsc.
 import { Effect, Schema, type Scope } from "effect"
-import { Action, Event, Simulation, Session, Policy, Scene, Tick } from "arcadekit"
+import { Action, Event, Session, Policy, Scene, Tick } from "arcadekit"
 import { Story } from "arcadekit/testing"
 import { Boost, Finished, Race } from "../examples/race.ts"
 import { Ranked, Scores, type Unavailable } from "../examples/ranked.ts"
@@ -19,7 +19,7 @@ const session = Session.open(Ranked, { runId: "type" })
 const story = Story.make(Race, { runId: "type" })
 export type Checks = [
   Check<Equal<Effect.Services<typeof session>, Scores | Scope.Scope>>,
-  Check<Equal<Effect.Error<Effect.Success<typeof session>["awaitExit"]>, Unavailable | Simulation.TickFailed>>,
+  Check<Equal<Effect.Error<Effect.Success<typeof session>["awaitExit"]>, Unavailable | Session.TickFailed>>,
   Check<Equal<Effect.Services<typeof story>, Scope.Scope>>,
   Check<Equal<keyof Scene.Model<D>, "distance" | "charges" | "readyAt" | "finished">>
 ]
@@ -88,7 +88,7 @@ const auto = Session.start(Ranked, { runId: "type" }, { input: Effect.fail("devi
 export type ManagedChecks = [
   Check<Equal<Effect.Services<typeof solo>, Scope.Scope>>,
   Check<Equal<Effect.Services<typeof auto>, Scope.Scope | Scores>>,
-  Check<Equal<Effect.Error<Effect.Success<typeof auto>["awaitExit"]>, Unavailable | Simulation.TickFailed | "device">>
+  Check<Equal<Effect.Error<Effect.Success<typeof auto>["awaitExit"]>, Unavailable | Session.TickFailed | "device">>
 ]
 // @ts-expect-error required props on direct scenes
 Session.open(Race, {})
@@ -142,6 +142,6 @@ bound.logic({ children: () => ({ training }) })
 // @ts-expect-error Recovery is derived from the definition.
 bound.logic({ restoreChild: {} })
 // @ts-expect-error The scene with this resource hook is not a member of Rally.
-Simulation.fromScene(Rally).pipe(Simulation.withPreparation(Scene.resources(Pong, () => Effect.void)))
+Rally.pipe(Scene.withPreparation(Scene.resources(Pong, () => Effect.void)))
 // @ts-expect-error Policies can only observe the root and its own children.
-Simulation.fromScene(Rally).pipe(Simulation.withPolicy(Policy.on(Race, Finished).make(() => Effect.void)))
+Rally.pipe(Scene.withPolicy(Policy.on(Race, Finished).make(() => Effect.void)))

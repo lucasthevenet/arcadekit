@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Effect, Option, Schema } from "effect"
-import { Simulation, Input, Scene, Tick } from "arcadekit"
+import { Input, Scene, Tick } from "arcadekit"
 import { Entity, Phase, Query, System, World } from "arcadekit/ecs"
 import { Quat, Vec3 } from "arcadekit/math"
 import { Multiplayer } from "arcadekit/multiplayer"
@@ -319,7 +319,7 @@ it.effect("invalid 3D shapes, body options, engine settings and undeclared event
 it.effect("a late push rewinds the 3D host and client to the same solver, poses and contact history", () =>
   Effect.scoped(Effect.gen(function*() {
     const { scene } = yield* dominoes
-    const rules = Multiplayer.bind(Multiplayer.define(Simulation.fromScene(scene), {
+    const rules = Multiplayer.bind(Multiplayer.define(scene, {
       maxPlayers: 2, input: {}, hashInterval: 1
     }), ["red", "blue"])
     const host = yield* Multiplayer.host(rules, {}, { match: "domino", seed: 41, maxPrediction: 40 })

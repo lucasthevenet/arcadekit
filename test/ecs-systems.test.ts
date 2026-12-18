@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Effect, Option, Schema } from "effect"
-import { Simulation, Session, Input, Scene, Tick } from "arcadekit"
+import { Session, Input, Scene, Tick } from "arcadekit"
 import { Component, Field, Phase, Prefab, Query, Resource, System, World } from "arcadekit/ecs"
 import { Delivered, Drift, Frozen, Movers, Position, Velocity } from "../examples/couriers.ts"
 
@@ -132,9 +132,9 @@ it.effect("a throwing kernel leaves no partial updates and the session keeps its
   assert.throws(() => scene.step(initial), /simulated failure/)
   assert.equal(scene.checkpoint(initial), saved)
   yield* Effect.scoped(Effect.gen(function*() {
-    const match = yield* Session.open(Simulation.fromScene(scene), {})
+    const match = yield* Session.open(scene, {})
     const error = yield* Effect.flip(match.step())
-    assert.ok(error instanceof Simulation.TickFailed)
+    assert.ok(error instanceof Session.TickFailed)
     assert.equal(yield* match.checkpoint, saved)
     assert.equal(yield* Effect.flip(match.awaitExit), error)
   }))

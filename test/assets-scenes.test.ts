@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Cause, Effect, Exit, Schema } from "effect"
-import { Simulation, Session, Scene, Tick } from "arcadekit"
+import { Session, Scene, Tick } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Story } from "arcadekit/testing"
 import { Lobby, Pause, PauseRun, ReturnHome, Start } from "../examples/relay.ts"
@@ -38,7 +38,7 @@ const Root = Scene.define({
     ReturnHome: $ => $.set("home")
   }
 })
-const program = Simulation.fromScene(Root).pipe(Simulation.withPreparation(prepare))
+const program = Root.pipe(Scene.withPreparation(prepare))
 
 it.live("prepared input is validated before init, shared across ticks, encoded and restored without a fetch", () =>
   Effect.gen(function*() {
@@ -47,12 +47,12 @@ it.live("prepared input is validated before init, shared across ticks, encoded a
       requests++
       return new Response('{"speed":"9"}')
     }, maxEntries: 0 })
-    const game = Simulation.fromScene(Race, prepare)
+    const game = Race.pipe(Scene.withPreparation(prepare))
     const match = yield* Session.open(game, { start: 2 }).pipe(Effect.provideService(Asset.Store, store))
-    const initial = yield* match.read(s => s.current.state)
+    const initial = yield* match.read(s => s)
     assert.equal(initial.model.position, 18)
     assert.ok(Object.isFrozen(initial.prepared.track))
-    const state = (yield* match.step()).state.current.state
+    const state = (yield* match.step()).state
     assert.equal(state.prepared, initial.prepared)
     assert.equal(state.model.position, 27)
     assert.equal((yield* store.stats).leases, 1)
@@ -65,7 +65,7 @@ it.live("prepared input is validated before init, shared across ticks, encoded a
     assert.ok(Object.isFrozen(restored.prepared.track))
     assert.deepEqual(Race.step(restored), Race.step(state))
     const resumed = yield* Session.restore(game, stack).pipe(Effect.provideService(Asset.Store, store))
-    assert.deepEqual((yield* resumed.step()).state.current.state, Race.step(state).state)
+    assert.deepEqual((yield* resumed.step()).state, Race.step(state).state)
     assert.equal((yield* store.stats).leases, 0)
     assert.equal(requests, 1)
     for (const prepared of [undefined, { track: { speed: 9 } }, { track: { speed: "1", extra: true } }]) {
@@ -80,7 +80,7 @@ it.live("headless stories and single-scene games can supply explicit typed fixtu
     const options = { prepared: { track: { speed: 4 } }, seed: 21 }
     const story = yield* Story.make(Race, { start: 3 }, options)
     story.expect({ position: 12 }).step(2).expect({ position: 20 })
-    const session = yield* Session.open(Simulation.fromScene(Race, options), { start: 3 })
+    const session = yield* Session.open(Race.pipe(Scene.withPrepared(options.prepared)), { start: 3 }, { seed: options.seed })
     yield* session.step()
     assert.deepEqual((yield* session.step()).state, story.state)
     assert.throws(() => Race.initial({ start: 1 }, { prepared: { track: { speed: "4" } } } as never))
@@ -145,15 +145,17 @@ it.live("superseding a pending scene cancels its last download and leaves the ol
 
 it.live("invalid preparation configuration or output fails entry and cleans up resources", () =>
   Effect.gen(function*() {
-    const game = Simulation.fromScene(Race, Scene.resources(Race, () => Effect.void))
+    const game = Race.pipe(Scene.withPreparation(Scene.resources(Race, () => Effect.void)))
     let closed = 0
     const invalid = Scene.prepare(Race, Effect.gen(function*() {
       yield* Effect.addFinalizer(() => Effect.sync(() => { closed++ }))
       return { track: { speed: 42 }, extra: true }
     }))
-    const one = game.pipe(Simulation.withPreparation(invalid))
-    const two = one.pipe(Simulation.withPreparation(invalid))
-    for (const definition of [game, one, two]) {
+    const one = game.pipe(Scene.withPreparation(invalid))
+    const two = one.pipe(Scene.withPreparation(invalid))
+    // @ts-expect-error Resources alone cannot supply the required prepared data.
+    assert.ok(Exit.isFailure(yield* Effect.exit(Session.open(game, { start: 1 }))))
+    for (const definition of [one, two]) {
       assert.ok(Exit.isFailure(yield* Effect.exit(Session.open(definition, { start: 1 }))))
     }
     assert.equal(closed, 1)

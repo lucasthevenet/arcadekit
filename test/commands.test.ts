@@ -1,7 +1,7 @@
 import { it } from "@effect/vitest"
 import assert from "node:assert/strict"
 import { Effect, Latch, Schema, Stream } from "effect"
-import { Action, Simulation, Session, Scene } from "arcadekit"
+import { Action, Session, Scene } from "arcadekit"
 import { Command, Subscription } from "arcadekit/commands"
 import { Rink } from "../examples/rink.ts"
 import { forecast, Forecast, type Route } from "../examples/commands.ts"
@@ -98,7 +98,7 @@ it.live("scene replacement retires the previous owner even for the same scene ty
     name: "Root", actions: [Reset], model: Schema.Int, clock: Rink.spec.clock,
     children: ({ model }) => ({ rink: Scene.child(Rink, { props: {}, key: String(model) }) })
   }).logic({ init: () => 0, update: { Reset: $ => $.set($.model + 1) } })
-  const game = Simulation.fromScene(Root).pipe(Simulation.withPreparation(Scene.resources(Rink, () => Effect.gen(function*() {
+  const game = Root.pipe(Scene.withPreparation(Scene.resources(Rink, () => Effect.gen(function*() {
     const owner = yield* Command.open<number>(() => {})
     owners.push(owner)
     yield* owner.run(Command.make("wait", Effect.never))

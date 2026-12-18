@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert"
 import { readFileSync } from "node:fs"
 import { it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Simulation, Scene, Tick } from "arcadekit"
+import { Scene, Tick } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Component, Prefab, Query, World } from "arcadekit/ecs"
 import { Level, Partition, Region } from "arcadekit/level"
@@ -189,7 +189,7 @@ it("Alpine Post waits at inactive boundaries, ignores stale loads and clears a s
 it.effect("a late authority frame rolls back across region activation and matches a mid-load reconnect", () =>
   Effect.gen(function*() {
     // The host owns the dispatcher seat and announces each loaded chunk.
-    const rules = Multiplayer.bind(Multiplayer.define(Simulation.fromScene(Alpine), {
+    const rules = Multiplayer.bind(Multiplayer.define(Alpine, {
       maxPlayers: 2, input: {}, hashInterval: 1
     }), ["dispatcher", "driver"])
     const host = yield* Multiplayer.host(rules, {}, { match: "alpine", maxPrediction: 32 })

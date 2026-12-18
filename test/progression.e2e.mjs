@@ -2,13 +2,13 @@ import { strict as assert } from "node:assert"
 import { build } from "esbuild"
 import { buildExample, test } from "./example-browser.mjs"
 import { Effect } from "effect"
-import { Simulation, Session } from "arcadekit"
+import { Session } from "arcadekit"
 import { Replay } from "arcadekit/replay"
 import { Move, ReefRunner, Respec, Train } from "../examples/progression.ts"
 
 test("Reef Runner progression and replay agree across runtimes", async ({ browser }) => {
   const run = await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-    const game = yield* Session.open(Simulation.fromScene(ReefRunner), {})
+    const game = yield* Session.open(ReefRunner, {})
     const recorder = yield* Replay.record(game, { checkpointInterval: 4 })
     const move = to => new Move({ to })
     const tank = new Train({ skill: "Tank" })
@@ -36,12 +36,12 @@ test("Reef Runner progression and replay agree across runtimes", async ({ browse
   const bundle = await build({
     stdin: {
       contents: `import { Effect } from "effect"
-        import { Simulation, Session } from "arcadekit"
+        import { Session } from "arcadekit"
         import { Replay } from "arcadekit/replay"
         import { ReefRunner } from "./examples/progression.ts"
         export const verify = json => Effect.runPromise(Effect.gen(function*() {
           const tape = yield* Replay.decode(json)
-          const game = Simulation.fromScene(ReefRunner)
+          const game = ReefRunner
           const reset = yield* Replay.seek(game, tape, 5)
           const upgraded = yield* Replay.seek(game, tape, 14)
           const end = yield* Replay.verify(game, tape)

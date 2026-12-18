@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Deferred, Effect, Option, Result, Schema } from "effect"
-import { Simulation, Policy } from "arcadekit"
+import { Policy, Scene } from "arcadekit"
 import { Multiplayer } from "arcadekit/multiplayer"
 import { Progression } from "arcadekit/progression"
 import { Save } from "arcadekit/save"
@@ -238,7 +238,7 @@ it.effect("a competing upgrade rolls back predicted movement and XP before confi
       paid.push(event.level)
       if (paid.length === 2) yield* Deferred.succeed(done, undefined)
     }))
-    const rules = Multiplayer.bind(Multiplayer.define(Simulation.fromScene(ReefRunner).pipe(Simulation.withPolicy(rewards)), {
+    const rules = Multiplayer.bind(Multiplayer.define(ReefRunner.pipe(Scene.withPolicy(rewards)), {
       maxPlayers: 2, input: {}, hashInterval: 1
     }), ["first", "second"])
     const host = yield* Multiplayer.host(rules, {}, { match: "reef" })

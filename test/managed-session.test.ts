@@ -2,8 +2,8 @@ import assert from "node:assert/strict"
 import { it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
 import { TestClock } from "effect/testing"
-import { Action, Event, Input, Policy, Scene, Session, Simulation, Tick } from "arcadekit"
-import { PauseRun, Relay, Start, WindRelay } from "../examples/relay.ts"
+import { Action, Event, Input, Policy, Scene, Session, Tick } from "arcadekit"
+import { PauseRun, Start, WindRelay } from "../examples/relay.ts"
 
 class Moved extends Event.make("Moved") {}
 class Move extends Action.player("Move", { events: [Moved] }) {}
@@ -19,7 +19,7 @@ const Arena = Scene.define({
 it.effect("direct scenes, definitions and restored runs agree across clock owners", () =>
   Effect.gen(function*() {
     const manual = yield* Session.open(Arena, {}, { seed: 123 })
-    const auto = yield* Session.start(Simulation.fromScene(Arena), {}, {
+    const auto = yield* Session.start(Arena, {}, {
       seed: 123, input: Effect.succeed({ x: 0.25 })
     })
     assert.ok(!("step" in auto))
@@ -43,7 +43,7 @@ it.effect("sampler, policy and tick failures terminate the driver and close pend
     const auto = yield* Session.start(Arena, {}, { input: Effect.fail("disconnected") })
     const pending = yield* auto.player.send(new Move())
     const policy = Policy.on(Arena, Moved).make(() => Effect.fail("offline"))
-    const ranked = yield* Session.start(Simulation.fromScene(Arena).pipe(Simulation.withPolicy(policy)), {})
+    const ranked = yield* Session.start(Arena.pipe(Scene.withPolicy(policy)), {})
     yield* ranked.player.send(new Move())
     const crash = Scene.define({ name: "Crash", clock: Tick.fixed(20), model: Schema.Int })
       .logic({ init: () => 0, step: () => { throw Error("crash") } })
@@ -52,12 +52,12 @@ it.effect("sampler, policy and tick failures terminate the driver and close pend
     assert.equal(yield* Effect.flip(auto.awaitExit), "disconnected")
     assert.ok((yield* Effect.flip(pending.awaitConfirmed)) instanceof Session.Closed)
     assert.equal(yield* Effect.flip(ranked.awaitExit), "offline")
-    assert.ok((yield* Effect.flip(broken.awaitExit)) instanceof Simulation.TickFailed)
+    assert.ok((yield* Effect.flip(broken.awaitExit)) instanceof Session.TickFailed)
   }))
 
 it.effect("managed compositions keep scene routing, pause and restore on tick boundaries", () =>
   Effect.gen(function*() {
-    const session = yield* Session.start(Relay, {})
+    const session = yield* Session.start(WindRelay, {})
     yield* session.send(WindRelay, new Start({ runId: "1" }))
     yield* TestClock.adjust(17)
     assert.equal(yield* session.read(s => s.current.name), "Race")
@@ -66,7 +66,7 @@ it.effect("managed compositions keep scene routing, pause and restore on tick bo
     const paused = yield* session.read(s => s.scenes[1]!.state.tick)
     yield* TestClock.adjust(50)
     assert.equal(yield* session.read(s => s.scenes[1]!.state.tick), paused)
-    const restored = yield* Session.restore(Relay, yield* session.checkpoint)
+    const restored = yield* Session.restore(WindRelay, yield* session.checkpoint)
     assert.equal(yield* restored.read(s => s.current.name), "Pause")
   }))
 

@@ -2,6 +2,7 @@ import { it } from "@effect/vitest"
 import { Deferred, Effect, Schema } from "effect"
 import { strict as assert } from "node:assert"
 import { Policy, Scene, Session } from "arcadekit"
+import { Replay } from "arcadekit/replay"
 import { Requests, RunRequested, Start } from "./requests.ts"
 
 const Board = Scene.define({
@@ -22,9 +23,15 @@ it.effect("a prepared leaf keeps its handle and reacquires only resources on res
       )))
     )
     const session = yield* Session.open(Ready, { n: 4 })
+    const rec = yield* Replay.record(session)
     const step = yield* session.step()
     assert.equal(step.state.model, 8)
     const saved = yield* session.checkpoint
+    const tape = yield* rec.stop
+    assert.equal((yield* Replay.verify(Ready, tape)).checkpoint, saved)
+    const branch = yield* Replay.branch(Ready, tape, 0)
+    yield* branch.step()
+    assert.equal(yield* branch.checkpoint, saved)
     yield* session.stop
     const restored = yield* Session.restore(Ready, saved)
     assert.equal(yield* restored.checkpoint, saved)

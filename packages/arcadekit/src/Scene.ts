@@ -444,8 +444,12 @@ export type Requirements<S extends Any> = Services<All<S>["spec"]> | Settings<Al
 export type Failure<S extends Any> = Settings<All<S>>["error"]
 export type LoadError<S extends Any> = Settings<All<S>>["preparation"]
 export type Runnable<S extends Any> = S["spec"] extends { prepared: Schema.Constraint }
-  ? [Settings<S>["ready"]] extends [never] ? never : S
+  ? [Extract<Settings<S>["ready"], "fixture" | "loader">] extends [never] ? never : S
   : S
+
+/** Replication requires a single scene with synchronous initialization. */
+export type Replicable<S extends Any> = S extends Tree ? never
+  : "hook" extends Settings<S>["ready"] ? never : Runnable<S>
 
 /** Install a confirmed policy on this scene or one of its descendants. */
 export function withPolicy<D extends Spec, E, R>(policy: Policy.Policy<D, E, R>) {
@@ -458,7 +462,7 @@ export function withPolicy<D extends Spec, E, R>(policy: Policy.Policy<D, E, R>)
 /** Install a data loader or an instance-scoped resource hook. */
 export function withPreparation<T extends Any, P, R, K extends "data" | "resources">(hook: Preparation<T, P, R, K>) {
   type Installed<S extends Any> = Configured<S, never, P, R,
-    K extends "data" ? T["spec"] extends S["spec"] ? "loader" : never : never>
+    "hook" | (K extends "data" ? T["spec"] extends S["spec"] ? "loader" : never : never)>
   return <S extends Any>(scene: S & ([T["spec"]] extends [All<S>["spec"]] ? unknown : never)): Installed<S> => {
     if (!isTree(scene) && !sameScene(scene, hook.scene)) throw new TypeError("Preparation belongs to a different scene")
     return configure(scene, { hook }) as Installed<S>

@@ -2,7 +2,6 @@ import * as Data from "effect/Data"
 import type * as Effect from "effect/Effect"
 import type * as Scope from "effect/Scope"
 import type * as Stream from "effect/Stream"
-import type * as Simulation from "../Simulation.js"
 import type * as Session from "../Session.js"
 import type * as Scene from "../Scene.js"
 import type * as Tick from "../Tick.js"
@@ -70,7 +69,7 @@ export interface Member<P extends string, T extends string, E> {
   readonly setReady: (ready: boolean) => Effect.Effect<void, Failure>
   readonly invite: (options?: Invitation<T>) => Effect.Effect<string, Failure>
   readonly revoke: (code: string) => Effect.Effect<boolean, Failure>
-  readonly start: Effect.Effect<void, Failure | Multiplayer.InvalidPacket | Simulation.TickFailed>
+  readonly start: Effect.Effect<void, Failure | Multiplayer.InvalidPacket | Session.TickFailed>
   /** Run a single gameplay connection. Its end reserves this seat for the reconnect window. */
   readonly serve: (connection: Transport.Connection) => Effect.Effect<void, Failure | ServerHost.PeerError>
   readonly disconnect: Effect.Effect<void>

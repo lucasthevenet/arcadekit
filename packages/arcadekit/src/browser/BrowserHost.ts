@@ -8,7 +8,6 @@ import { drive, animationFrame } from "./loop.js"
 import * as Layer from "effect/Layer"
 import * as Exit from "effect/Exit"
 import * as Scope from "effect/Scope"
-import * as Simulation from "../Simulation.js"
 import * as Session from "../Session.js"
 import * as Game from "../Game.js"
 import type * as Input from "../Input.js"
@@ -25,7 +24,7 @@ import type { Source } from "../internal/trace.js"
 export { CanvasUnavailable }
 export type Options = Tick.Options & Session.Options
 export type RestoreOptions = Tick.Options & Session.RestoreOptions
-export type RuntimeError = Simulation.TickFailed | Session.InputFull | Session.PolicyBusy | Session.Closed | Session.Inactive
+export type RuntimeError = Session.TickFailed | Session.InputFull | Session.PolicyBusy | Session.Closed | Session.Inactive
 
 export type Handle<D extends Scene.Spec, E> =
   Pick<Session.Session<D, E>, "scene" | "player" | "read" | "changes" | "events" | "send" | "checkpoint" | "stop"> & Source & Controlled & {

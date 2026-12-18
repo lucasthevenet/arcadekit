@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { it } from "@effect/vitest"
 import { Effect, Exit, Fiber, Scope, Stream } from "effect"
 import { TestClock } from "effect/testing"
-import { Simulation, Policy } from "arcadekit"
+import { Policy, Scene } from "arcadekit"
 import { Multiplayer } from "arcadekit/multiplayer"
 import { Rooms, SessionAuth } from "arcadekit/rooms"
 import { ServerHost } from "arcadekit/server"
@@ -229,7 +229,7 @@ it.effect("host policy failure closes the room, releases the roster and reaches 
     const guests = yield* SessionAuth.guests()
     const a = yield* guests.issue("Alba"), b = yield* guests.issue("Bea")
     const policy = Policy.on(Track, Dashed).make(() => Effect.fail("service down"))
-    const rules = Multiplayer.bind(Multiplayer.define(Race.simulation.pipe(Simulation.withPolicy(policy)), Race.definition), Race.players)
+    const rules = Multiplayer.bind(Multiplayer.define(Race.scene.pipe(Scene.withPolicy(policy)), Race.definition), Race.players)
     const rooms = yield* Rooms.open(rules, {}, { teams, authenticate: guests.authenticate })
     const owner = yield* rooms.create(a.credential)
     const other = yield* rooms.join(b.credential, owner.room)
@@ -285,7 +285,7 @@ it.effect("idle reservations wake at their deadline and preempt a later invitati
 
 it.effect("larger teams balance by roster order, protect reserved seats and transfer leadership", () =>
   Effect.gen(function*() {
-    const rules = Multiplayer.bind(Multiplayer.define(Race.simulation, {
+    const rules = Multiplayer.bind(Multiplayer.define(Race.scene, {
       maxPlayers: 4, input: {}
     }), ["a", "b", "c", "d"])
     const guests = yield* SessionAuth.guests()

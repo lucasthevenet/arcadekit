@@ -1,10 +1,10 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Effect } from "effect"
-import { Simulation, Session, Scene } from "arcadekit"
+import { Session, Scene } from "arcadekit"
 import { Select, Ui } from "arcadekit/ui"
 import { Boost, Race } from "../examples/race.ts"
-import { Continue, PauseRun, Relay, Start, WindRelay } from "../examples/relay.ts"
+import { Continue, PauseRun, Start, WindRelay } from "../examples/relay.ts"
 
 const props = Select.struct({ charges: (m: Scene.Model<typeof Race.spec>) => m.charges })
 function panel() {
@@ -24,7 +24,7 @@ function panel() {
 
 it.effect("HUD selects props, preserves the mount while racing, sends intents and closes with the session", () =>
   Effect.gen(function*() {
-    const session = yield* Session.open(Simulation.fromScene(Race), { runId: "local" })
+    const session = yield* Session.open(Race, { runId: "local" })
     const { hud, log, buttons } = panel()
     const handle = yield* Ui.mount(session, hud, "HUD")
     yield* Effect.yieldNow
@@ -44,7 +44,7 @@ it.effect("HUD selects props, preserves the mount while racing, sends intents an
 
 it.effect("HUD follows active instances and ignores old controls after pause and replacement", () =>
   Effect.gen(function*() {
-    const match = yield* Session.open(Relay, {})
+    const match = yield* Session.open(WindRelay, {})
     const { hud, log, buttons } = panel()
     const handle = yield* Ui.mount(match, hud, "HUD")
     const move = (action: Scene.Intent<typeof WindRelay.spec>) => Effect.gen(function*() {
@@ -78,7 +78,7 @@ it.effect("HUD follows active instances and ignores old controls after pause and
 
 it.effect("input overflow fails the overlay independently of the session", () =>
   Effect.gen(function*() {
-    const session = yield* Session.open(Simulation.fromScene(Race), { runId: "local" }, { inputCapacity: 1 })
+    const session = yield* Session.open(Race, { runId: "local" }, { inputCapacity: 1 })
     const { hud, log, buttons } = panel()
     const handle = yield* Ui.mount(session, hud, "HUD")
     yield* Effect.yieldNow

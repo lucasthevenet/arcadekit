@@ -22,7 +22,7 @@ export interface Compatibility {
 export type Error = Diverged | InvalidReplay | SimulationFailed
 type Slot = Participant<Scene.Any>
 type Game = Definition<Scene.Any, Scene.Any>
-export type Program = { readonly scene: Scene.Any } | { readonly definition: Game }
+export type Program = Scene.Any
 
 function mismatch(tick: number, expected: Values.Json | undefined, actual: Values.Json | undefined, scene?: string) {
   const diff = Values.diff(expected, actual)
@@ -75,16 +75,18 @@ export function play<G extends Program>(
       tick = anchor.tick
       validateAnchor(anchor)
       let checkpoint = anchor.checkpoint
-      const game = "definition" in program ? program.definition : undefined
+      const game: Game | undefined = Scene.isTree(program)
+        ? { initial: program, name: program.spec.name, version: program.spec.version ?? 1 }
+        : undefined
       let roots: Nodes<Slot>
       let seed = 0
       let lastId = 0
       let lastKey = 0
-      if ("scene" in program) {
-        const state = yield* program.scene.restore(checkpoint).pipe(Effect.mapError(invalid))
-        roots = [node({ id: 0, scene: program.scene, state })]
+      if (!game) {
+        const state = yield* program.restore(checkpoint).pipe(Effect.mapError(invalid))
+        roots = [node({ id: 0, scene: program, state })]
       } else {
-        const saved = yield* Checkpoint.restore(program.definition, checkpoint).pipe(Effect.mapError(invalid))
+        const saved = yield* Checkpoint.restore(game, checkpoint).pipe(Effect.mapError(invalid))
         seed = saved.seed
         lastId = saved.lastId
         lastKey = saved.lastKey

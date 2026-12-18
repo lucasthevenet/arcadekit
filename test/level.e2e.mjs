@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert"
 import { build } from "esbuild"
 import { buildExample, test } from "./example-browser.mjs"
 import { Effect } from "effect"
-import { Simulation, Session } from "arcadekit"
+import { Session } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Region } from "arcadekit/level"
 import { Replay } from "arcadekit/replay"
@@ -12,7 +12,7 @@ import { sources } from "../examples/level-sources.mjs"
 test("Alpine Post restores streamed maps and matches 1840 ticks", async ({ browser }) => {
   // Cross every boundary twice. Evict old maps and restore pending changes during replay.
   const run = await Effect.runPromise(Effect.gen(function*() {
-    const session = yield* Session.open(Simulation.fromScene(Alpine), {})
+    const session = yield* Session.open(Alpine, {})
     const recorder = yield* Replay.record(session, { checkpointInterval: 40 })
     const maps = catalog(sources)
     const checkpoints = []
@@ -45,12 +45,12 @@ test("Alpine Post restores streamed maps and matches 1840 ticks", async ({ brows
   const bundle = await build({
     stdin: {
       contents: `import { Effect } from "effect"
-        import { Simulation, Session } from "arcadekit"
+        import { Session } from "arcadekit"
         import { Replay } from "arcadekit/replay"
         import { Alpine } from "./examples/level.ts"
         export const verify = json => Effect.runPromise(Effect.gen(function*() {
           const tape = yield* Replay.decode(json)
-          const game = Simulation.fromScene(Alpine)
+          const game = Alpine
           const first = yield* Replay.seek(game, tape, 65)
           const last = yield* Replay.seek(game, tape, 865)
           const end = yield* Replay.verify(game, tape)

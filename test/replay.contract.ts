@@ -1,19 +1,19 @@
 import { Effect, type Scope } from "effect"
-import { Simulation, Session, Policy, Scene } from "arcadekit"
+import { Session, Policy, Scene } from "arcadekit"
 import { BrowserHost } from "arcadekit/browser"
 import { Replay } from "arcadekit/replay"
 import { Boost, Finished, Race } from "../examples/race.ts"
-import { Lobby, PauseRun, Relay, WindRelay } from "../examples/relay.ts"
+import { Lobby, PauseRun, WindRelay } from "../examples/relay.ts"
 import { Scores } from "../examples/ranked.ts"
 import { Rink } from "../examples/rink.ts"
 
 declare const tape: Replay.Recording
 declare const screen: BrowserHost.MatchHandle<Scene.Members<typeof WindRelay>, never, never>
 const recording = Replay.record(screen)
-const game = Simulation.fromScene(Race).pipe(Simulation.withPolicy(Policy.on(Race, Finished).make(() => Effect.asVoid(Scores))))
+const game = Race.pipe(Scene.withPolicy(Policy.on(Race, Finished).make(() => Effect.asVoid(Scores))))
 const result = Replay.verify(game, tape)
 const branch = Replay.branch(game, tape, 3)
-const point = Replay.seek(Relay, tape, 0)
+const point = Replay.seek(WindRelay, tape, 0)
 type Check<T extends true> = T
 type Equal<X, Y> = [X, Y] extends [Y, X] ? true : false
 export type Checks = [
@@ -29,7 +29,7 @@ Effect.map(point, ({ state }) => {
   // @ts-expect-error only a race has distance
   return state.current.state.model.distance
 })
-Effect.map(Replay.branch(Relay, tape, 1), match => {
+Effect.map(Replay.branch(WindRelay, tape, 1), match => {
   match.send(WindRelay, new PauseRun())
   // @ts-expect-error branches retain the registered scenes
   match.send(Rink, new PauseRun())
@@ -43,4 +43,4 @@ Effect.map(result, value => value.send(new Boost()))
 // @ts-expect-error live handles are required to monitor committed ticks
 Replay.record(game)
 // @ts-expect-error only scenes declaring prepared data can accept branch fixtures
-Replay.branch(Relay, tape, 0, { prepare: { Lobby: () => ({}) } })
+Replay.branch(WindRelay, tape, 0, { prepare: { Lobby: () => ({}) } })

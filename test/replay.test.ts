@@ -1,20 +1,20 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Deferred, Effect, Schema } from "effect"
-import { Action, Event, Simulation, Session, Input, Policy, Scene, Tick } from "arcadekit"
+import { Action, Event, Session, Input, Policy, Scene, Tick } from "arcadekit"
 import { Replay, Snapshot } from "arcadekit/replay"
 import { Couriers, Dispatch, Packages } from "../examples/couriers.ts"
 import { Boost, Boosted, CoolingDown, Finished, Race } from "../examples/race.ts"
-import { Continue, Lobby, Pause, PauseRun, Relay, Start } from "../examples/relay.ts"
+import { Continue, Lobby, Pause, PauseRun, Start, WindRelay } from "../examples/relay.ts"
 import { Rink } from "../examples/rink.ts"
 
-const practice = Simulation.fromScene(Race)
+const practice = Race
 
 it.effect("record, encode, verify and seek preserve ordered facts, rejections, inputs and policy isolation", () =>
   Effect.gen(function*() {
     let published = 0
     const finished = yield* Deferred.make<void>()
-    const game = practice.pipe(Simulation.withPolicy(Policy.on(Race, Finished).make(() => Effect.gen(function*() {
+    const game = practice.pipe(Scene.withPolicy(Policy.on(Race, Finished).make(() => Effect.gen(function*() {
       published++
       yield* Deferred.succeed(finished, undefined)
     }))))
@@ -56,13 +56,13 @@ it.effect("record, encode, verify and seek preserve ordered facts, rejections, i
     assert.ok((yield* Effect.flip(Replay.verify(game, tape))) instanceof Replay.InvalidReplay)
     assert.ok((yield* Effect.flip(Replay.verify(game, tape, { build: "other" }))) instanceof Replay.InvalidReplay)
     assert.ok((yield* Effect.flip(Replay.seek(game, tape, 77, options))) instanceof Replay.InvalidReplay)
-    assert.ok((yield* Effect.flip(Replay.verify(Simulation.fromScene(Rink), tape, options))) instanceof Replay.InvalidReplay)
+    assert.ok((yield* Effect.flip(Replay.verify(Rink, tape, options))) instanceof Replay.InvalidReplay)
   }), 5000)
 
 class Jumped extends Event.make("Jumped", { amount: Schema.NumberFromString }) {}
 class Jump extends Action.make("Jump", { input: { amount: Schema.NumberFromString }, events: [Jumped] }) {}
 function jumper(change: "model" | "event" | "throw" | "none" = "none") {
-  return Simulation.fromScene(Scene.define({
+  return Scene.define({
     name: "Jumper", clock: Tick.fixed(60), actions: [Jump], model: Schema.Struct({ x: Schema.Finite }),
     input: { move: Input.axis(), jump: Input.button() }
   }).logic({
@@ -73,7 +73,7 @@ function jumper(change: "model" | "event" | "throw" | "none" = "none") {
       const extra = change === "model" && $.tick === 4 ? 1 : 0
       return $.set({ x: $.model.x + $.random() + $.input.move + Number($.input.jump) + extra })
     }
-  }))
+  })
 }
 
 it.effect("the first divergence names the field and tick even when later checkpoints match their own hashes", () =>
@@ -113,7 +113,7 @@ it.effect("the first divergence names the field and tick even when later checkpo
 
 it.effect("a bounded recorder rotates whole intervals, owns immutable snapshots and detaches on scope close", () =>
   Effect.gen(function*() {
-    const game = Simulation.fromScene(Rink)
+    const game = Rink
     const live = yield* Session.open(game, {})
     for (let i = 0; i < 5; i++) yield* live.step()
     const recorder = yield* Effect.scoped(Effect.gen(function*() {
@@ -159,7 +159,7 @@ it.effect("composed playback checks declared children, active siblings, sleeping
       }
     })
     const root = tree(true)
-    const game = Simulation.fromScene(root)
+    const game = root
     const live = yield* Session.open(game, {}, { seed: 99 })
     const recorder = yield* Replay.record(live, { checkpointInterval: 3 })
     yield* live.send(root, new Start({ runId: "game" }))
@@ -184,7 +184,7 @@ it.effect("composed playback checks declared children, active siblings, sleeping
     yield* branch.step()
     yield* branch.step({ Rink: { steer: -0.5 } })
     assert.equal(yield* branch.checkpoint, end.checkpoint)
-    const wrong = Simulation.fromScene(tree(false))
+    const wrong = tree(false)
     const mismatch = yield* Effect.flip(Replay.verify(wrong, tape))
     assert.ok(mismatch instanceof Replay.Diverged)
     assert.equal(mismatch.tick, 1)
@@ -213,14 +213,14 @@ it.effect("async preparations replay at the recorded boundary without I/O, inclu
       init: () => -1,
       update: { Start: ($, { runId }) => $.set(runId === "bad" ? 0 : runId === "stale" ? 1 : 2) }
     })
-    const game = Simulation.fromScene(Loading).pipe(
-      Simulation.withPreparation(Scene.prepare(Course, ({ props }) => Effect.gen(function*() {
+    const game = Loading.pipe(
+      Scene.withPreparation(Scene.prepare(Course, ({ props }) => Effect.gen(function*() {
         requests++
         if (props.index === 0) return yield* Effect.fail("unavailable")
         yield* Deferred.await(gate)
         return { speed: 5 }
       }))),
-      Simulation.withPreparation(Scene.resources(Course, () => Effect.sync(() => { resources++ })))
+      Scene.withPreparation(Scene.resources(Course, () => Effect.sync(() => { resources++ })))
     )
     const live = yield* Session.open(game, {})
     const recorder = yield* Replay.record(live)
@@ -293,14 +293,14 @@ it.effect("failed ticks and queued actions never enter the recording, and captur
     const recorder = yield* Replay.record(live)
     for (let i = 1; i <= 3; i++) yield* live.step()
     yield* live.send(new Jump({ amount: 8 }))
-    assert.ok((yield* Effect.flip(live.step())) instanceof Simulation.TickFailed)
+    assert.ok((yield* Effect.flip(live.step())) instanceof Session.TickFailed)
     const tape = yield* recorder.stop
     assert.equal(tape.endTick, 3)
     assert.equal((yield* Replay.verify(jumper(), tape)).checkpoint, yield* live.checkpoint)
 
     const broken = Scene.define({ name: "Broken", clock: Tick.fixed(60), model: Schema.Struct({ x: Schema.Number }) })
       .logic({ init: () => ({ x: 0 }), step: () => ({ x: Infinity }) })
-    const match = yield* Session.open(Simulation.fromScene(broken), {})
+    const match = yield* Session.open(broken, {})
     const bad = yield* Replay.record(match)
     assert.equal((yield* match.step()).state.model.x, Infinity)
     assert.equal((yield* Effect.flip(bad.stop)).tick, 1)
@@ -309,7 +309,7 @@ it.effect("failed ticks and queued actions never enter the recording, and captur
 
 it.effect("snapshot and recording comparisons use canonical field order and identify the earliest differing input", () =>
   Effect.gen(function*() {
-    const game = Simulation.fromScene(Rink)
+    const game = Rink
     const original = yield* Session.open(game, {})
     const other = yield* Session.open(game, {})
     const a = yield* Replay.record(original, { checkpointInterval: 2 })
@@ -332,7 +332,7 @@ it.effect("snapshot and recording comparisons use canonical field order and iden
     assert.equal(Snapshot.diff(left, reordered), undefined)
     assert.deepEqual(Snapshot.diff(left, right), { path: ["model", "x"], expected: 158, actual: 162 })
 
-    const m = yield* Session.open(Relay, {})
+    const m = yield* Session.open(WindRelay, {})
     const stack = yield* m.checkpoint
     const data = JSON.parse(stack)
     const member = data.nodes[0]
@@ -343,7 +343,7 @@ it.effect("snapshot and recording comparisons use canonical field order and iden
 
 it.effect("full world tracing pinpoints an individual ECS field and replays through entity retirement", () =>
   Effect.gen(function*() {
-    const game = Simulation.fromScene(Couriers)
+    const game = Couriers
     const live = yield* Session.open(game, {})
     const recorder = yield* Replay.record(live, { worlds: "full", checkpointInterval: 3 })
     const compact = yield* Replay.record(live)

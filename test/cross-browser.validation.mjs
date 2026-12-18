@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { build } from "esbuild"
 import { Effect } from "effect"
-import { Simulation } from "arcadekit"
+
 import { Replay, Snapshot } from "arcadekit/replay"
 import { Rink } from "../examples/rink.ts"
 import { tabletop } from "./production.browser.ts"
@@ -33,7 +33,7 @@ matrix({
 
     const recording = await page.evaluate(() => checks.record())
     const tape = await Effect.runPromise(Replay.decode(recording.json))
-    const end = await Effect.runPromise(Replay.verify(Simulation.fromScene(Rink), tape))
+    const end = await Effect.runPromise(Replay.verify(Rink, tape))
     assert.equal(end.checkpoint, recording.checkpoint)
     assert.ok(end.state.model.x >= 180)
     const board = await page.evaluate(() => checks.tabletop())

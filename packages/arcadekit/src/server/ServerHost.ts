@@ -5,7 +5,6 @@ import * as Fiber from "effect/Fiber"
 import * as Queue from "effect/Queue"
 import * as Semaphore from "effect/Semaphore"
 import type * as Scope from "effect/Scope"
-import * as Simulation from "../Simulation.js"
 import * as Session from "../Session.js"
 import type * as Input from "../Input.js"
 import type * as Scene from "../Scene.js"
@@ -252,7 +251,7 @@ function make<D extends Scene.Spec, P extends string, L extends Input.Layout, E,
     })
 
     const running = driver === undefined ? host.awaitExit : Effect.raceFirst(host.awaitExit,
-      drive(definition.simulation.scene.spec.clock, driver,
+      drive(definition.scene.spec.clock, driver,
         advance.pipe(Effect.as(true), Effect.catchTag("PolicyBusy", () => Effect.succeed(false))),
         count => { droppedSteps += count }
       ).pipe(Effect.catchTag("Closed", () => host.awaitExit)))
@@ -271,25 +270,25 @@ function make<D extends Scene.Spec, P extends string, L extends Input.Layout, E,
 /** Open a manually driven authority for deterministic tests or a shared server clock. */
 export function open<D extends Scene.Spec, const P extends string, L extends Input.Layout, E, R>(
   definition: Multiplayer.Definition<D, L, E, R>, props: Scene.Props<NoInfer<D>>, options: Options<NoInfer<D>, NoInfer<P>> & { readonly players: readonly P[] }
-): Effect.Effect<Manual<D, P, E>, Multiplayer.InvalidPacket | Simulation.TickFailed, R | Scope.Scope>
+): Effect.Effect<Manual<D, P, E>, Multiplayer.InvalidPacket | Session.TickFailed, R | Scope.Scope>
 export function open<D extends Scene.Spec, P extends string, L extends Input.Layout, E, R>(
   definition: Multiplayer.Bound<D, P, L, E, R>, props: Scene.Props<NoInfer<D>>, options: Options<NoInfer<D>, NoInfer<P>>
-): Effect.Effect<Manual<D, P, E>, Multiplayer.InvalidPacket | Simulation.TickFailed, R | Scope.Scope>
+): Effect.Effect<Manual<D, P, E>, Multiplayer.InvalidPacket | Session.TickFailed, R | Scope.Scope>
 export function open<D extends Scene.Spec, P extends string, L extends Input.Layout, E, R>(
   definition: Multiplayer.Bound<D, P, L, E, R> | Multiplayer.Definition<D, L, E, R>, props: Scene.Props<NoInfer<D>>, options: Options<D, P> & { readonly players?: readonly P[] }
-): Effect.Effect<Manual<D, P, E>, Multiplayer.InvalidPacket | Simulation.TickFailed, R | Scope.Scope> {
+): Effect.Effect<Manual<D, P, E>, Multiplayer.InvalidPacket | Session.TickFailed, R | Scope.Scope> {
   return Effect.map(make(definition, props, options), ({ handle, advance }) => ({ ...handle, advance }))
 }
 
 /** Run the authority at the scene's fixed rate until stopped or its scope closes. */
 export function start<D extends Scene.Spec, const P extends string, L extends Input.Layout, E, R>(
   definition: Multiplayer.Definition<D, L, E, R>, props: Scene.Props<NoInfer<D>>, options: Options<NoInfer<D>, NoInfer<P>> & { readonly players: readonly P[] } & Tick.Options
-): Effect.Effect<Handle<D, P, E>, Multiplayer.InvalidPacket | Simulation.TickFailed, R | Scope.Scope>
+): Effect.Effect<Handle<D, P, E>, Multiplayer.InvalidPacket | Session.TickFailed, R | Scope.Scope>
 export function start<D extends Scene.Spec, P extends string, L extends Input.Layout, E, R>(
   definition: Multiplayer.Bound<D, P, L, E, R>, props: Scene.Props<NoInfer<D>>, options: Options<NoInfer<D>, NoInfer<P>> & Tick.Options
-): Effect.Effect<Handle<D, P, E>, Multiplayer.InvalidPacket | Simulation.TickFailed, R | Scope.Scope>
+): Effect.Effect<Handle<D, P, E>, Multiplayer.InvalidPacket | Session.TickFailed, R | Scope.Scope>
 export function start<D extends Scene.Spec, P extends string, L extends Input.Layout, E, R>(
   definition: Multiplayer.Bound<D, P, L, E, R> | Multiplayer.Definition<D, L, E, R>, props: Scene.Props<NoInfer<D>>, options: Options<D, P> & { readonly players?: readonly P[] } & Tick.Options
-): Effect.Effect<Handle<D, P, E>, Multiplayer.InvalidPacket | Simulation.TickFailed, R | Scope.Scope> {
+): Effect.Effect<Handle<D, P, E>, Multiplayer.InvalidPacket | Session.TickFailed, R | Scope.Scope> {
   return Effect.map(make(definition, props, options, options), ({ handle }) => handle)
 }

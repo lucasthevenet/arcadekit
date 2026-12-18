@@ -1,5 +1,5 @@
 import { Context, Effect, Schema, type Scope } from "effect"
-import { Action, Event, Scene, type Session, Simulation, Tick } from "arcadekit"
+import { Action, Event, Scene, type Session, Tick } from "arcadekit"
 import { ClientHost } from "arcadekit/client"
 import { Multiplayer } from "arcadekit/multiplayer"
 
@@ -32,17 +32,17 @@ export const ArenaLogic = Arena.logic({
   })
 })
 
-export const OnlineArena = Multiplayer.define(Simulation.fromScene(ArenaLogic), { maxPlayers: 2, input: {} })
+export const OnlineArena = Multiplayer.define(ArenaLogic, { maxPlayers: 2, input: {} })
 type Group = { readonly id: string }
 type Playlist = "race"
-type Assignment = ClientHost.Assignment<string, ClientHost.JoinError | Simulation.TickFailed>
+type Assignment = ClientHost.Assignment<string, ClientHost.JoinError | Session.TickFailed>
 export class Party extends Context.Service<Party, Group>()("Rally/Party") {}
 export class Matchmaking extends Context.Service<Matchmaking, {
   readonly find: (party: Group, playlist: Playlist) =>
     Effect.Effect<Assignment, "QueueFailed", Scope.Scope>
 }>()("Rally/Matchmaking") {}
 export class Lobby extends Context.Service<Lobby, {
-  readonly notify: (problem: "QueueFailed" | ClientHost.JoinError | ClientHost.Error | Simulation.TickFailed) => Effect.Effect<void>
+  readonly notify: (problem: "QueueFailed" | ClientHost.JoinError | ClientHost.Error | Session.TickFailed) => Effect.Effect<void>
 }>()("Rally/Lobby") {}
 
 export class Play extends Action.make("Play", { input: { playlist: Schema.Literal("race") } }) {}

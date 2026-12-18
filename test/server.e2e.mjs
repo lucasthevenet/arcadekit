@@ -82,7 +82,7 @@ test("the live server enforces capacity and replays shared frames", async ({ bro
     assert.ok(shared.length >= 30)
     for (const t of shared) assert.equal(a.get(t), b.get(t))
     const [tape, checkpoint] = Effect.runSync(Effect.all([recording.stop, host.checkpoint]))
-    const verified = await Effect.runPromise(Replay.verify(Rally.simulation, tape))
+    const verified = await Effect.runPromise(Replay.verify(Rally.scene, tape))
     assert.equal(verified.checkpoint, checkpoint)
     await right.page.close()
     await left.page.waitForFunction(() => document.querySelector("#right").textContent === "CPU")
