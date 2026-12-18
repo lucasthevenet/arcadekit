@@ -168,22 +168,22 @@ export function define<H, N, F>(adapter: Adapter<H, N, F>): Builder<H, N, F> {
         return { ...layout, game, adapter }
       },
       withAssets(sources) {
-        const entries = Object.keys(sources).map(name => {
-          const scene = game.definition.scenes.find(scene => scene.spec.name === name)
-          if (!scene) throw new TypeError(`Unregistered asset view ${name}`)
+        const entries = new Map(Object.keys(sources).map(name => {
           const refs: Manifest.Entries | undefined = sources[name as S["spec"]["name"]]
-          return { scene, refs: Object.freeze({ ...refs }) }
-        })
+          return [name, Object.freeze({ ...refs })] as const
+        }))
         function bind() {
           const assets = new Map<number, unknown>()
-          const hooks = entries.map(({ scene, refs }) => Scene.resources(scene, (_, id) => Effect.gen(function*() {
+          const load = (name: string, id: number) => Effect.gen(function*() {
+            const refs = entries.get(name)
+            if (!refs) return
             const values = yield* Asset.load(refs)
             yield* Effect.addFinalizer(() => Effect.sync(() => { assets.delete(id) }))
             assets.set(id, values)
-          })))
+          })
           return {
             game: new Composition<S, I, E, R | Asset.Store | Scope.Scope, P | Asset.LoadError>(
-              game.definition, game.policies, [...game.preparations, ...hooks]
+              game.definition, game.policies, game.preparations, load
             ),
             assets
           }

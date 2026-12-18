@@ -149,6 +149,7 @@ export function openMatch<S extends Scene.Any, I extends S, E, R, P>(
         return yield* match.fail(tick + 1, cause)
       }
       const { frames, jobs, incoming } = staged
+      const previousTransition = tree.last
       tree.begin()
       for (const { slot } of live) {
         if (!slot.link) continue
@@ -185,7 +186,6 @@ export function openMatch<S extends Scene.Any, I extends S, E, R, P>(
       // No yields between committing the first scene and exposing the complete tick.
       tick++
       for (const { slot, frame } of frames) slot.state = frame.state
-      const previousTransition = tree.last
       const finish = tree.commit()
       state = snapshot()
       if (commits.active) commits.publish({
