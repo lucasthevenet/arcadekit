@@ -12,9 +12,10 @@ import type { Options } from "../Session.js"
 import type * as Scene from "../Scene.js"
 import type { Start } from "./checkpoint.js"
 import { Closed, InputFull, PolicyBusy } from "./errors.js"
-import { decide, inspect, members, simulate, type Frame, type Slot } from "./layers.js"
+import { bubble, decide, inspect, walk, simulate, type Frame, type Slot } from "./layers.js"
 import { observations } from "./observations.js"
 import { capacity, runtime } from "./runtime.js"
+import type { Reaction } from "./simulation.js"
 import { transitions } from "./transitions.js"
 import { trace, Trace } from "./trace.js"
 
@@ -74,11 +75,12 @@ export function openMatch<S extends Scene.Any, I extends S, E, R, P>(
       type Outcome = Scene.Receipt<Extract<Scene.Actions<T["spec"]>, { readonly tag: A["_tag"] }>>
       return lock.withPermit(Effect.suspend<Ticket<Outcome>, Closed | Inactive | InputFull, never>(() => {
         if (match.closed) return Effect.fail(new Closed())
-        const target = members(tree.stack).find(m => m.slot.scene === scene)
-        if (target?.status !== "active" || (options && options.instance !== target.slot.id)) {
+        const targets = walk(tree.stack).filter(m => m.slot.scene === scene && (!options || options.instance === m.slot.id))
+        const target = targets[0]
+        if (targets.length !== 1 || target?.status !== "active") {
           return Effect.fail(new Inactive({ scene: scene.spec.name }))
         }
-        return target.slot.input.enqueue(bindings.get(scene)!(action, playerOnly)) as Effect.Effect<Ticket<Outcome>, InputFull>
+        return target.slot.input.enqueue((bindings.get(scene) ?? local<S["spec"]>(scene))(action, playerOnly)) as Effect.Effect<Ticket<Outcome>, InputFull>
       }))
     }
 
@@ -88,10 +90,12 @@ export function openMatch<S extends Scene.Any, I extends S, E, R, P>(
       const jobs: Effect.Effect<void, E, R>[] = []
       let eventIndex = 0
       let move: Scene.Transition<S> | undefined
-      for (const { slot, status } of members(tree.stack)) {
+      const reactions = new Map<number, Reaction[]>()
+      for (const { slot, status } of walk(tree.stack, true)) {
         if (status !== "active") continue
         const name = slot.scene.spec.name
-        const frame = simulate(slot, slot.input.actions, Object.hasOwn(inputs, name) ? inputs[name] : {}, commits.probe)
+        const frame = simulate(slot, slot.input.actions, Object.hasOwn(inputs, name) ? inputs[name] : {}, commits.probe, reactions.get(slot.id))
+        bubble(slot, frame, reactions)
         frames.push({ slot, frame })
         for (const event of frame.events) {
           if (!move) move = decide(game.definition.routes, slot.scene, event, frame)
@@ -118,6 +122,11 @@ export function openMatch<S extends Scene.Any, I extends S, E, R, P>(
       }
       const { frames, jobs, move } = staged
       if (move) yield* tree.request(move)
+      for (const { slot, frame } of frames) {
+        const command = frame.commands?.[0]
+        if (command?._tag === "CancelPending") yield* tree.cancel(slot)
+        else if (command) yield* tree.request(command as Scene.Transition<S>, slot)
+      }
       if (match.closed) {
         tree.close()
         return yield* Effect.fail(new Closed())

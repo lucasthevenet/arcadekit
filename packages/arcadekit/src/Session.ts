@@ -8,10 +8,10 @@ import type * as Tick from "./Tick.js"
 import { Simulation } from "./Simulation.js"
 import type * as Scope from "effect/Scope"
 import type * as Stream from "effect/Stream"
-import type * as Scene from "./Scene.js"
+import * as Scene from "./Scene.js"
 import { restore as restoreStack } from "./internal/checkpoint.js"
 import { openMatch } from "./internal/match.js"
-import { Composition, type Inputs, type Match } from "./Composition.js"
+import { compose, Composition, type Inputs, type Match } from "./Composition.js"
 import { capacity, inbox } from "./internal/runtime.js"
 import { confirmation } from "./internal/confirmation.js"
 import { Closed, InputFull, InvalidCheckpoint, Lagged, PolicyBusy, TickFailed } from "./internal/errors.js"
@@ -81,6 +81,9 @@ function normalize<D extends Scene.Spec, E, R>(source: Direct<D> | Simulation<D,
  * @category Lifecycle
  * @since 1.0.0-alpha.0
  */
+export function open<T extends Scene.Tree>(
+  game: T, props: Scene.Props<T["spec"]>, options?: Options
+): Effect.Effect<Match<Scene.Members<T>>, never, Scope.Scope>
 export function open<S extends Scene.Any, I extends S, E, R, P>(
   game: Composition<S, I, E, R, P>, props: Scene.Props<I["spec"]>, options?: Options
 ): Effect.Effect<Match<S, E, P>, P, R | Scope.Scope>
@@ -95,12 +98,16 @@ export function open<S extends Scene.Any, I extends S, D extends Scene.Spec, E, 
   props: Scene.Props<I["spec"]> | Scene.Props<D>,
   options: Options = {}
 ) {
+  if (!(game instanceof Composition || game instanceof Simulation) && Scene.isTree(game)) game = compose(game) as unknown as Composition<S, I, E, R, P>
   return game instanceof Composition
     ? openMatch(game, { props: props as Scene.Props<I["spec"]>, seed: options.seed ?? 0 }, options)
     : openScene(normalize(game), { props: props as Scene.Props<D> }, options)
 }
 
 /** Start a fresh scoped runtime from committed simulation data, without re-running init or replaying effects. */
+export function restore<T extends Scene.Tree>(
+  game: T, checkpoint: string, options?: RestoreOptions
+): Effect.Effect<Match<Scene.Members<T>>, InvalidCheckpoint, Scope.Scope>
 export function restore<S extends Scene.Any, I extends S, E, R, P>(
   game: Composition<S, I, E, R, P>, checkpoint: string, options?: RestoreOptions
 ): Effect.Effect<Match<S, E, P>, InvalidCheckpoint | P, R | Scope.Scope>
@@ -113,6 +120,7 @@ export function restore<D extends Scene.Spec>(
 export function restore<S extends Scene.Any, I extends S, D extends Scene.Spec, E, R, P>(
   game: Composition<S, I, E, R, P> | Simulation<D, E, R> | Direct<D>, checkpoint: string, options: RestoreOptions = {}
 ) {
+  if (!(game instanceof Composition || game instanceof Simulation) && Scene.isTree(game)) game = compose(game) as unknown as Composition<S, I, E, R, P>
   if (game instanceof Composition) {
     return Effect.flatMap(restoreStack(game.definition, checkpoint), start => openMatch(game, start, options))
   }
@@ -191,6 +199,9 @@ export type Managed<H extends Lifetime, F = never> = Omit<H, "step" | "awaitExit
 }
 
 /** Run a scene or composition at its fixed rate until stopped, failed or released by its scope. */
+export function start<T extends Scene.Tree, F = never, A = never>(
+  game: T, props: Scene.Props<T["spec"]>, options?: StartOptions<Inputs<Scene.Members<T>>, F, A>
+): Effect.Effect<Managed<Match<Scene.Members<T>>, F>, never, Scope.Scope | A>
 export function start<S extends Scene.Any, I extends S, E, R, P, F = never, A = never>(
   game: Composition<S, I, E, R, P>, props: Scene.Props<I["spec"]>, options?: StartOptions<Inputs<S>, F, A>
 ): Effect.Effect<Managed<Match<S, E, P>, F>, P, Scope.Scope | R | A>
@@ -205,6 +216,7 @@ export function start<S extends Scene.Any, I extends S, D extends Scene.Spec, E,
   props: Scene.Props<I["spec"]> | Scene.Props<D>,
   options: StartOptions<Inputs<S> | Partial<Scene.Controls<D>>, F, A> = {}
 ) {
+  if (!(game instanceof Composition || game instanceof Simulation) && Scene.isTree(game)) game = compose(game) as unknown as Composition<S, I, E, R, P>
   if (game instanceof Composition) {
     return Effect.flatMap(open(game, props as Scene.Props<I["spec"]>, options), session =>
       manage(session, game.definition.initial.spec.clock, options as StartOptions<Inputs<S>, F, A>))

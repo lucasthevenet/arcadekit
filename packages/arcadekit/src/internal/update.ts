@@ -5,22 +5,24 @@ type Tag = { readonly _tag: string }
 const marker = Symbol("Scene.Update")
 
 /** A returned plan has no side effects until its enclosing handler succeeds. */
-export function result<M>(model: M, events: readonly Tag[] = [], writes: readonly ((world: never) => void)[] = []): Plan<M> {
+export function result<M>(model: M, events: readonly Tag[] = [], writes: readonly ((world: never) => void)[] = [], commands: readonly Scene.Move[] = []): Plan<M> {
   return {
     [marker]: true,
     model,
     events,
     writes,
-    set(next: M): Plan<M> { return result(next, events, writes) },
+    commands,
+    run(...moves: Scene.Move[]): Plan<M> { return result(model, events, writes, [...commands, ...moves]) },
+    set(next: M): Plan<M> { return result(next, events, writes, commands) },
     evolve(patch: Record<string, unknown>): Plan<M> {
       const entries = Object.entries(patch).map(([key, change]) => {
         const previous = (model as Record<string, unknown>)[key]
         return [key, typeof change === "function" ? change(previous) : change]
       })
-      return result({ ...model, ...Object.fromEntries(entries) }, events, writes)
+      return result({ ...model, ...Object.fromEntries(entries) }, events, writes, commands)
     },
-    emit(...facts: Tag[]): Plan<M> { return result(model, [...events, ...facts], writes) },
-    write(change: (world: never) => void): Plan<M> { return result(model, events, [...writes, change]) }
+    emit(...facts: Tag[]): Plan<M> { return result(model, [...events, ...facts], writes, commands) },
+    write(change: (world: never) => void): Plan<M> { return result(model, events, [...writes, change], commands) }
   }
 }
 
@@ -28,6 +30,8 @@ interface Plan<M> {
   readonly [marker]: true
   readonly model: M
   readonly events: readonly Tag[]
+  readonly commands: readonly Scene.Move[]
+  run(...moves: Scene.Move[]): Plan<M>
   readonly writes: readonly ((world: never) => void)[]
   set(next: M): Plan<M>
   evolve(patch: Record<string, unknown>): Plan<M>
