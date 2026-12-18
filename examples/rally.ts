@@ -61,7 +61,7 @@ const arena = Scene.child(Arena, { props: { map: "training" } })
 export type RallySession = Session.Managed<Session.Match<typeof Rally | typeof Arena>, never>
 
 export const Rally = Scene.define({
-  name: "Rally", actions: [Play, CancelSearch, Leave],
+  name: "Rally", clock: Tick.fixed(30), actions: [Play, CancelSearch, Leave],
   children: () => ({ arena })
 }).logic({
   update: {

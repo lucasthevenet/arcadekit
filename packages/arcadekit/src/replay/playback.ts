@@ -5,7 +5,7 @@ import * as Input from "../Input.js"
 import * as Scene from "../Scene.js"
 import * as Stack from "../internal/checkpoint.js"
 import {
-  bubble, initialize, inspect, layer, walk, plan, simulate, type Frame, type Layers, type Participant
+  bubble, children, initialize, inspect, layer, walk, plan, simulate, type Frame, type Layers, type Participant
 } from "../internal/layers.js"
 import { propCodec, type Reaction } from "../internal/simulation.js"
 import { decodeFact, evidence, requested } from "./evidence.js"
@@ -185,11 +185,32 @@ export function play<G extends Program>(
                 if (!slot.external && slot.state.tick !== 0) throw new TypeError("Non-initial child")
                 continue
               }
-              if (old.scene !== slot.scene || old.parentId !== slot.parentId) throw new TypeError("Changed identity")
+              if (old.scene !== slot.scene || old.parentId !== slot.parentId ||
+                  old.bound?.name !== slot.bound?.name || old.bound?.key !== slot.bound?.key) {
+                throw new TypeError("Changed identity")
+              }
               mismatch(tick, slot.scene.checkpoint(slot.state as never), old.scene.checkpoint(old.state as never))
             }
             stack = next.layers
-          } else stack = apply(game, stack, b, tick, seed)
+          } else {
+            stack = apply(game, stack, b, tick, seed)
+            // Rebuild closures using the new parent model even when membership
+            // did not change. A closure retained from an older tick is stale.
+            for (const { slot } of walk(stack)) {
+              if (!Scene.isTree(slot.scene) || !slot.scene.bindings || slot.external) continue
+              const bindings = children(slot.scene, slot.state)
+              const active = slot.children?.[0]?.members ?? []
+              if (bindings.size !== active.length) throw new TypeError("Missing child edit")
+              for (const member of active) {
+                const child = member.slot
+                const binding = bindings.get(child.bound!.name)
+                if (!binding || binding.scene !== child.scene || (binding.key ?? "") !== child.bound!.key) {
+                  throw new TypeError("Missing child replacement")
+                }
+                child.binding = binding
+              }
+            }
+          }
           lastId = b.lastId
           lastKey = b.lastKey
           pending = b.pending ? lastKey : undefined

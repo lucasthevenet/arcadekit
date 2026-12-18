@@ -242,7 +242,11 @@ export { InvalidAction, InvalidCheckpoint, InvariantViolation } from "./internal
  * @category Constructors
  * @since 1.0.0-alpha.0
  */
-export function define<const S extends Definition & { readonly children?: () => Bindings }>(spec: S) {
+export function define<const S extends Definition, const C extends Bindings = never>(
+  spec: { readonly [K in keyof S]: S[K] } & {
+    readonly children?: (state: { readonly model: Model<Resolved<S>>; readonly props: Props<Resolved<S>> }) => C
+  }
+) {
   type D = Resolved<S> extends Spec ? Resolved<S> : never
   const definition = Object.freeze({
     model: EmptyModel,
@@ -253,34 +257,34 @@ export function define<const S extends Definition & { readonly children?: () => 
     ...(spec.actions && { actions: Object.freeze([...spec.actions]) }),
     ...(spec.events && { events: Object.freeze([...spec.events]) }),
     ...(spec.input && { input: Object.freeze({ ...spec.input }) })
-  }) as D
+  }) as unknown as D
   function logic<I extends Any, const P extends Program<D>, const C extends readonly Any[] = []>(
     program: P & { readonly initial: Mount<I>; readonly children?: C; readonly restoreChild?: Resolvers<I | C[number]> }
   ): Built<D, P> & Tree<I | C[number]> & {
     readonly "~arcadekit/Failure": EntryError<P extends { initial: infer M } ? M : never> | EntryError<I>
   }
   function logic<const P extends Program<D>>(program: P): Built<D, P> & (
-    S extends { readonly children: () => infer C extends Bindings }
-      ? Tree<C[keyof C]["scene"]> & { readonly bindings: C }
-      : {}
+    [C] extends [never] ? {} : Tree<Extract<C[keyof C], Mount>["scene"]> & {
+      readonly bindings: (state: Pick<State<D>, "props" | "model">) => C
+    }
   )
   function logic(input: Program<D>): unknown {
     const program = input as Program<D> & Partial<Layout>
     if (spec.model && spec.model !== EmptyModel && !program.init) throw new TypeError("A model requires init")
     if (!spec.clock && (program.step || spec.world)) throw new TypeError("A fixed clock is required for step or world")
     const rules = { ...program, init: program.init ?? (() => ({})) }
-    const bindings = spec.children?.()
-    if (bindings && (program.initial || Object.keys(bindings).length !== 1)) {
-      throw new TypeError("Expected one named child and no manual stack")
-    }
-    const initial = bindings ? Object.values(bindings)[0] : program.initial
+    const initial = program.initial
+    if (spec.children && initial) throw new TypeError("A bound scene cannot also have a manual stack")
     const resolved = !spec.clock && initial && !initial.session ? Object.freeze({ ...definition, clock: initial.scene.spec.clock }) : definition
     const scene = { ...compile<D>(resolved as D, rules as Program<D> & { init: Initialize<D> }),
       ...(program.view !== undefined && { view: program.view }),
       ...(program.subscriptions && { subscriptions: program.subscriptions }) }
+    if (spec.children) {
+      return Object.freeze({ ...scene, bindings: spec.children, tree: Object.freeze({ children: Object.freeze([]) }) })
+    }
     if (!initial) return Object.freeze(scene)
     const children = Object.freeze([...new Set([initial.scene, ...program.children ?? []])])
-    return Object.freeze({ ...scene, ...(bindings && { bindings: Object.freeze({ ...bindings }) }),
+    return Object.freeze({ ...scene,
       tree: Object.freeze({ initial, children, restoreChild: program.restoreChild }) })
   }
   return { spec: definition, logic }
@@ -308,6 +312,7 @@ export interface Hosted<D extends Spec> {
 /** The parent supplies bindings. Reusing a child never shares its running instance. */
 export interface Mount<S extends Any = Any> {
   readonly scene: S
+  readonly key?: string
   readonly session?: Effect.Effect<unknown, unknown, unknown>
   readonly onExit?: () => Move
   readonly props: unknown
@@ -332,7 +337,7 @@ interface ReplaceChild<S extends Any> {
   readonly binding: Mount<S>
 }
 
-type Bindings = Readonly<Record<string, Mount & { readonly leave: () => Move }>>
+type Bindings = Readonly<Record<string, (Mount & { readonly leave: () => Move }) | false | null | undefined>>
 
 export type Command = Move | Request<{ readonly _tag: string } | void, never, unknown>
 export type Move = (Transition<Any>
@@ -348,6 +353,7 @@ type Handlers<S extends Any, D extends Spec> = {
 
 export function child<S extends Any, D extends Spec = Spec>(scene: S, options: Handlers<S, D> & {
   readonly props: Props<S["spec"]>
+  readonly key?: string
   readonly session?: never
 }): Child<S>
 export function child<S extends Any, R, E, D extends Spec = Spec>(scene: S, options: Handlers<S, D> & {
@@ -373,8 +379,8 @@ export function child(scene: Any, options: object) {
 }
 
 export interface Tree<S extends Any = Any> extends Any {
-  readonly bindings?: Readonly<Record<string, Mount<S>>>
-  readonly tree: { readonly initial: Mount<S>; readonly children: readonly S[]; readonly restoreChild?: Layout["restoreChild"] }
+  readonly bindings?: (state: never) => Bindings
+  readonly tree: { readonly initial?: Mount<S>; readonly children: readonly S[]; readonly restoreChild?: Layout["restoreChild"] }
 }
 
 export function isTree(scene: Any): scene is Tree {

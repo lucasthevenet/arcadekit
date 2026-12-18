@@ -1,7 +1,7 @@
 import type * as Scope from "effect/Scope"
 import type { Instance } from "../Composition.js"
 import type { Reaction } from "./simulation.js"
-import type * as Scene from "../Scene.js"
+import * as Scene from "../Scene.js"
 import type { inbox } from "./runtime.js"
 import { measured, type Probe } from "./trace.js"
 
@@ -26,7 +26,9 @@ export interface Participant<S extends Scene.Any> {
   state: State
   /** Keep only the validated entry snapshot in local evidence. */
   readonly external?: State
-  readonly binding?: Scene.Mount
+  source?: Scene.Mount
+  binding?: Scene.Mount
+  bound?: { readonly name: string; readonly key: string }
   /** Data-only copy of the parent binding for deferred checkpoints. */
   readonly handlers?: readonly string[]
   readonly parentId?: number
@@ -119,11 +121,28 @@ export function bubble(slot: Participant<Scene.Any>, frame: Pick<Frame, "events"
   }
 }
 
-export function inspect<S extends Scene.Any>(stack: Layers<Participant<S>>) {
+/** The sole resolver used for entry, reconciliation and checkpoint validation. */
+export function children(scene: Scene.Any, state: State) {
+  const active = new Map<string, Scene.Mount>()
+  if (Scene.isTree(scene) && scene.bindings) {
+    const unique = new Set<Scene.Mount>()
+    for (const [name, binding] of Object.entries(scene.bindings(state as never))) {
+      if (!binding) continue
+      if (!name || unique.has(binding)) throw new TypeError("Expected a distinct named child binding")
+      unique.add(binding)
+      active.set(name, binding)
+    }
+  }
+  return active
+}
+
+export function inspect<S extends Scene.Any>(stack: Layers<Participant<S>>, pending?: (id: number) => number | undefined) {
   let current = stack.at(-1)!.members[0]!.slot
   while (current.children?.length) current = current.children.at(-1)!.members[0]!.slot
   const scenes = walk(stack).map(({ slot, status }) =>
-    Object.freeze({ id: slot.id, ...(slot.parentId !== undefined && { parentId: slot.parentId }), scene: slot.scene, name: slot.scene.spec.name, ...(slot.external && { hosted: true }), state: slot.state, status }) as Instance<S>
+    Object.freeze({ id: slot.id, ...(slot.parentId !== undefined && { parentId: slot.parentId }), scene: slot.scene,
+      ...(slot.bound && { childName: slot.bound.name }), ...(pending?.(slot.id) && { pending: pending(slot.id) }),
+      name: slot.scene.spec.name, ...(slot.external && { hosted: true }), state: slot.state, status }) as Instance<S>
   )
   return { current: scenes.find(s => s.id === current.id)!, scenes: Object.freeze(scenes) }
 }

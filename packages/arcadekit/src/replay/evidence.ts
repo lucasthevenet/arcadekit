@@ -82,9 +82,13 @@ function installed(move: Scene.Transition<Scene.Any>, stack: EncodedStack): Move
 
 export function requested(frames: readonly { slot: { id: number }; frame: LiveFrame }[]) {
   return frames.flatMap(({ slot, frame }) => {
-    const move = frame.commands?.find(c => "_tag" in c)
-    if (!move || move._tag === "CancelPending") return []
-    return [{ owner: slot.id, move: route(move as Scene.Transition<Scene.Any>) }]
+    const requests = []
+    for (const move of frame.commands ?? []) {
+      if (!("_tag" in move)) continue
+      if (move._tag !== "CancelPending") requests.push({ owner: slot.id, move: route(move as Scene.Transition<Scene.Any>) })
+      if (!move.target) break
+    }
+    return requests
   })
 }
 
@@ -107,6 +111,7 @@ export function boundary(commit: Commit, stack: EncodedStack): Boundary {
       events: events.map(e => encode(eventSchema(slot.scene, e._tag), e))
     })) }),
     ...(moves.length && { requested: moves }),
-    ...(commit.applied && (tree ? { tree: JSON.stringify(stack) } : { applied: installed(commit.applied, stack) }))
+    ...(commit.edited || (commit.applied && tree) ? { tree: JSON.stringify(stack) }
+      : commit.applied && { applied: installed(commit.applied, stack) })
   }
 }

@@ -46,7 +46,7 @@ export function compose<T extends Scene.Tree>(root: T): Composition<Scene.Member
     if (scenes.has(scene)) return
     scenes.add(scene)
     if (Scene.isTree(scene)) {
-      if (scene.tree.initial.session) independent.add(scene.tree.initial.scene)
+      if (scene.tree.initial?.session) independent.add(scene.tree.initial.scene)
       scene.tree.children.forEach(register)
     }
   }
@@ -99,6 +99,9 @@ export type Instance<S extends Scene.Any> = S extends Scene.Any ? {
   readonly id: number
   readonly parentId?: number
   readonly hosted?: true
+  /** Stable name in the parent's children declaration, independent of the instance ID. */
+  readonly childName?: string
+  readonly pending?: number
   readonly scene: S
   readonly name: S["spec"]["name"]
   readonly status: Scene.Status
