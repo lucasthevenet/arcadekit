@@ -1,6 +1,6 @@
 import { expect, test } from "vitest"
 import { Effect, Exit, Schema, Scope } from "effect"
-import { Action, Scene, Session } from "arcadekit"
+import { Action, Input, Scene, Session, Tick } from "arcadekit"
 import { Browser, BrowserHost, Canvas, Renderer } from "arcadekit/browser"
 
 class Boost extends Action.player("Boost") {}
@@ -163,5 +163,50 @@ test("device acquisition failures reach the browser runner and release the tree"
     expect(target.childElementCount).toBe(0)
   } finally {
     target.remove()
+  }
+})
+
+test("two placements of the same child logic isolate held controls and player commands by instance", async () => {
+  const Driver = Scene.define({
+    name: "Driver", clock: Tick.fixed(60), input: { steer: Input.axis() }, actions: [Boost],
+    model: Schema.Struct({ x: Schema.Int, boosts: Schema.Int })
+  }).logic({
+    init: () => ({ x: 0, boosts: 0 }),
+    step: $ => $.evolve({ x: x => x + $.input.steer }),
+    update: { Boost: $ => $.evolve({ boosts: n => n + 1 }) }
+  })
+  const Race = Scene.define({
+    name: "Race", clock: Tick.fixed(60), children: () => ({
+      left: Scene.child(Driver, { props: {} }), right: Scene.child(Driver, { props: {} })
+    })
+  }).logic({})
+  const Lane = Canvas.scene(Driver).make({
+    size: [150, 80],
+    bindings: { steer: Input.keys("ArrowLeft", "ArrowRight") },
+    onPress: { Space: new Boost() },
+    view: (h, f) => h.paint("lane", ctx => {
+      ctx.canvas.dataset.x = String(f.model.x)
+      ctx.canvas.dataset.boosts = String(f.model.boosts)
+    })
+  })
+  const WebRace = Browser.scene(Race).make({
+    view: h => h.div(h.children.left(Lane, { label: "Left" }), h.children.right(Lane, { label: "Right" }))
+  })
+  const root = document.body.appendChild(document.createElement("div"))
+  const owner = Scope.makeUnsafe()
+  try {
+    await Effect.runPromise(Scope.provide(BrowserHost.mountEffect(WebRace, {}, root), owner))
+    await expect.poll(() => root.querySelectorAll("canvas[data-x]").length).toBe(2)
+    const [left, right] = Array.from(root.querySelectorAll("canvas"))
+    expect(left!.dataset.instance).not.toEqual(right!.dataset.instance)
+    left!.dispatchEvent(new KeyboardEvent("keydown", { code: "ArrowRight" }))
+    right!.dispatchEvent(new KeyboardEvent("keydown", { code: "Space" }))
+    await expect.poll(() => Number(left!.dataset.x)).toBeGreaterThan(1)
+    await expect.poll(() => right!.dataset.boosts).toBe("1")
+    expect(right!.dataset.x).toBe("0")
+    expect(left!.dataset.boosts).toBe("0")
+  } finally {
+    await Effect.runPromise(Scope.close(owner, Exit.void))
+    root.remove()
   }
 })

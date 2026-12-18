@@ -3,6 +3,7 @@ import { Mount, type View } from "effect/ui"
 import type { Html } from "effect/ui/html"
 import type * as Scene from "../Scene.js"
 import type * as Session from "../Session.js"
+import { instanceInputs } from "../internal/inputs.js"
 import type { Sample } from "../internal/trace.js"
 import * as Presentation from "../ui/Presentation.js"
 import { attach } from "./devices.js"
@@ -80,7 +81,7 @@ export function surfaces(reset: () => void, capacity = 256) {
       for (const entry of entries) entry.controls?.suspend(value)
     },
     sample: (frames: Frames, tree: boolean) => Effect.gen(function*() {
-      const inputs: Record<string, unknown> = Object.create(null)
+      const inputs = new Map<number, unknown>()
       for (const entry of entries) {
         if (!entry.controls || !frames.current(entry.id)) continue
         const sample = yield* entry.controls.sample
@@ -91,9 +92,9 @@ export function surfaces(reset: () => void, capacity = 256) {
           )
         }
         if (!tree) return sample.input
-        inputs[entry.name] = sample.input
+        inputs.set(entry.id, sample.input)
       }
-      return inputs
+      return tree ? { [instanceInputs]: inputs } : {}
     }),
     draw: (frames: Frames, timing: Timing, time: number, preview?: Sample) => {
       for (const entry of entries) {

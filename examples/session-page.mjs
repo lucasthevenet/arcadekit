@@ -8,6 +8,7 @@ ${controls}
 :root{color-scheme:dark;font:16px system-ui,sans-serif;background:#0c1121;color:#f3f6ff}
 body{min-height:100dvh;display:grid;place-items:center;background:radial-gradient(ellipse at top,#233156,transparent 65%)}
 main{width:min(880px,94vw);padding:clamp(8px,3vw,32px) 0}
+.arena{display:grid;grid-template-columns:minmax(0,1fr)}.arena .hud{display:contents}.arena canvas{grid-row:2}
 header,footer,section{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 h1{font-size:clamp(32px,6vw,54px);letter-spacing:-.06em;line-height:1.1}
 small,output,strong{font:700 13px ui-monospace,monospace;letter-spacing:.08em;text-transform:uppercase}

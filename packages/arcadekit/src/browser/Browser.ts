@@ -11,9 +11,13 @@ interface Viewport extends TypeLambda {
   readonly type: this["Target"] extends infer D extends Scene.Spec ? Place<D, Scene.Intent<D>> : never
 }
 
+interface ChildViewport extends TypeLambda {
+  readonly type: this["Target"] extends infer D extends Scene.Spec ? Place<D, this["Out1"]> : never
+}
+
 /**
  * Complete a scene with HTML and scoped renderer views of the same committed state.
  * @category Constructors
  * @since 1.0.0-alpha.0
  */
-export const scene = Presentation.host<Viewport>()("browser", Html.component, viewport)
+export const scene = Presentation.host<Viewport, ChildViewport>()("browser", Html.component, viewport, viewport)

@@ -29,7 +29,8 @@ export interface Screen<K, L extends Scene.Any, R, V extends View.Elements = Vie
 }
 
 type Bindings<L> = L extends { readonly bindings: (s: never) => infer C } ? C : {}
-type Child<K, L extends Scene.Any, M> = {
+interface NoPlacement extends TypeLambda { readonly type: unknown }
+type Child<K, L extends Scene.Any, M, C extends TypeLambda> = Kind<C, never, never, M, L["spec"]> & {
   readonly pending: boolean
   readonly hosted: boolean
   readonly active: boolean
@@ -37,19 +38,21 @@ type Child<K, L extends Scene.Any, M> = {
 }
 
 /** The vocabulary comes from the host. Only child placement and world drawing belong to ArcadeKit. */
-export type Helper<K, V extends View.Elements, F extends TypeLambda, L extends Scene.Any> =
+export type Helper<K, V extends View.Elements, F extends TypeLambda, L extends Scene.Any, C extends TypeLambda = NoPlacement> =
   View.WithTags<Scene.Intent<L["spec"]>, Scene.Props<L["spec"]>, V> & {
     readonly children: {
-      readonly [N in keyof Bindings<L>]-?: Child<K, Extract<Bindings<L>[N], Scene.Mount>["scene"], Scene.Intent<L["spec"]>>
+      readonly [N in keyof Bindings<L>]-?: Child<K, Extract<Bindings<L>[N], Scene.Mount>["scene"], Scene.Intent<L["spec"]>, C>
     }
     readonly viewport: Kind<F, never, never, never, L["spec"]>
   }
 
 /** Build a platform's scene constructor from its Effect UI component and viewport. */
-export function host<F extends TypeLambda>() {
+export function host<F extends TypeLambda, C extends TypeLambda = NoPlacement>() {
   return <const K extends string, V extends View.Elements>(
     kind: K, component: Component.Define<V>,
-    viewport: (h: View.WithTags<Message, Snapshot, V>, snapshot: Snapshot) => unknown
+    viewport: (h: View.WithTags<Message, Snapshot, V>, snapshot: Snapshot) => unknown,
+    placeRenderer?: (h: View.WithTags<Message, Snapshot, V>, snapshot: Snapshot) =>
+      (renderer: never, options?: never) => unknown
   ) => <L extends Scene.Any>(logic: L) => {
     const actions = logic.spec.actions ?? []
     if (actions.some(a => a.tag === "@arcadekit/dispatch")) throw new TypeError("Reserved action tag")
@@ -63,7 +66,7 @@ export function host<F extends TypeLambda>() {
     })
     return {
       make<A extends View.Content<Scene.Intent<L["spec"]>, any>>(options: {
-        readonly view: (h: Helper<K, V, F, L>, model: Scene.Model<L["spec"]>) => A
+        readonly view: (h: Helper<K, V, F, L, C>, model: Scene.Model<L["spec"]>) => A
       }): Screen<K, L, View.Requirements<A>, V> {
         const ui = component(control).make({
           view: h => {
@@ -74,10 +77,15 @@ export function host<F extends TypeLambda>() {
               get(_, name) {
                 if (typeof name !== "string") return undefined
                 const bound = snapshot.children.get(name)
-                const place = (child: Screen<K, Scene.Any, unknown>) => {
+                const place = (child: Screen<K, Scene.Any, unknown> | object, options?: unknown) => {
                   if (!bound) return null
-                  if (child.kind !== kind || child.logic !== bound.logic) throw new TypeError("Wrong child view for " + name)
-                  return child.component(h, { key: String(bound.id), props: bound, onEmit: event => event })
+                  // The same typed host operation can target the bound instance instead of the parent.
+                  if (!("component" in child)) {
+                    if (!placeRenderer) throw new TypeError("Wrong child view for " + name)
+                    return placeRenderer(h, bound)(child as never, options as never)
+                  }
+                  if (!("kind" in child) || !("logic" in child) || child.kind !== kind || child.logic !== bound.logic) throw new TypeError("Wrong child view for " + name)
+                  return (child as Screen<K, Scene.Any, unknown>).component(h, { key: String(bound.id), props: bound, onEmit: event => event })
                 }
                 return Object.assign(place, { pending: !!bound?.pending, hosted: !!bound?.hosted, active: !!bound })
               }
@@ -85,7 +93,7 @@ export function host<F extends TypeLambda>() {
             const helper = Object.create(h, {
               props: { value: state.props }, children: { value: children },
               viewport: { value: viewport(h, snapshot) }
-            }) as Helper<K, V, F, L>
+            }) as Helper<K, V, F, L, C>
             return options.view(helper, state.model) as View.Content<Message, View.Requirements<A>>
           }
         })
