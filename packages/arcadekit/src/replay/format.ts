@@ -6,9 +6,10 @@ import * as Snapshot from "./Snapshot.js"
 
 const number = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 const hash = Schema.String.check(Schema.isPattern(/^[0-9a-f]{16}$/))
+const player = Schema.optionalKey(Schema.Struct({ slot: number }))
 const receipt = Schema.Union([
-  Schema.TaggedStruct("Accepted", { action: Schema.JsonObject, events: Schema.Array(Schema.JsonObject) }),
-  Schema.TaggedStruct("Rejected", { action: Schema.JsonObject, reason: Schema.JsonObject })
+  Schema.TaggedStruct("Accepted", { player, action: Schema.JsonObject, events: Schema.Array(Schema.JsonObject) }),
+  Schema.TaggedStruct("Rejected", { player, action: Schema.JsonObject, reason: Schema.JsonObject })
 ])
 const frame = Schema.Struct({
   name: Schema.String, id: number,
@@ -39,7 +40,7 @@ const tick = Schema.Struct({
   checkpoint: Schema.optionalKey(Schema.String)
 })
 const format = Schema.Struct({
-  format: Schema.Literal(1),
+  format: Schema.Literal(2),
   random: Schema.Literal("lcg32/1"),
   build: Schema.optionalKey(Schema.String),
   worlds: Schema.Literals(["hash", "full"]),

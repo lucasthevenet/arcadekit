@@ -12,7 +12,7 @@ class Miss extends Rejection.make("Miss") {}
 class Rise extends Action.make("Rise", { events: [Appeared] }) {}
 class Dawn extends Action.make("Dawn", { events: [Finished] }) {}
 export class Catch extends Action.make("Catch", { input: { cell: Schema.Int }, events: [Caught], rejects: [Miss] }) {}
-export class Paint extends Action.make("Paint", { events: [Painted] }) {}
+export class Paint extends Action.player("Paint", { events: [Painted] }) {}
 export const period = 36
 export const rounds = 12
 export const cells = 12

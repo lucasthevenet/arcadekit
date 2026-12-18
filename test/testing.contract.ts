@@ -6,7 +6,7 @@ import { Track, Dash } from "../examples/multiplayer.ts"
 import { Boost, Race } from "../examples/race.ts"
 
 const options = {
-  action: Arbitrary.Constant(new Dash({ player: "coral" })),
+  action: Arbitrary.Constant(new Dash()),
   input: Arbitrary.Constant({ mint: 1 })
 }
 const batch = Property.batch(Track, options)

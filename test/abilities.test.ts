@@ -239,7 +239,7 @@ it("restarting a partly completed channel awards light only for new growth", () 
   const beam = new Cast({ request: { _tag: "Sunbeam", target: 1 } })
   let state = Skybloom.initial({})
   const step = (...actions: Array<Cast | Cancel>) => {
-    const frame = Skybloom.step(state, { actions })
+    const frame = Skybloom.step(state, { actions: actions.map(Skybloom.local) })
     state = frame.state
     return frame.receipts.map(r => r._tag === "Accepted" ? r.events[0]!._tag :
       r.reason._tag === "Blocked" ? r.reason.reason._tag : r.reason._tag)
@@ -263,20 +263,18 @@ it("restarting a partly completed channel awards light only for new growth", () 
 it.effect("a late cancellation rolls back predicted growth and light for the host and both players", () =>
   Effect.gen(function*() {
     const rules = Multiplayer.define(Game.fromScene(Skybloom), {
-      players: ["keeper", "wind"], input: {}, hashInterval: 1,
-      command: Schema.Union([Spells.request, Schema.TaggedStruct("Cancel", {})]),
-      intent: ({ command }) => command._tag === "Cancel" ? new Cancel() : new Cast({ request: command })
+      players: ["keeper", "wind"], input: {}, hashInterval: 1
     })
     const host = yield* Multiplayer.host(rules, {}, { match: "garden" })
-    const snapshot = yield* host.snapshot
+    const snapshot = yield* host.snapshot("keeper")
     const keeper = yield* Multiplayer.client(rules, "keeper", snapshot)
-    const wind = yield* Multiplayer.client(rules, "wind", snapshot)
+    const wind = yield* Multiplayer.client(rules, "wind", yield* host.snapshot("wind"))
     let reference = Skybloom.initial({})
     for (let tick = 1; tick <= 60; tick++) {
       const commands: Array<typeof Spells.request.Type> = tick === 1 ? [{ _tag: "Rain", target: 0 }] :
         tick === 37 ? [{ _tag: "Sunbeam", target: 0 }] : []
-      reference = Skybloom.step(reference, { actions: commands.map(request => new Cast({ request })) }).state
-      for (const command of commands) yield* keeper.send(command)
+      reference = Skybloom.step(reference, { actions: commands.map(request => Skybloom.local(new Cast({ request }))) }).state
+      for (const command of commands) yield* keeper.player.send(new Cast({ request: command }))
       yield* host.receive("keeper", (yield* keeper.step()).packet)
       yield* host.step()
       const packet = yield* host.confirm()
@@ -286,8 +284,8 @@ it.effect("a late cancellation rolls back predicted growth and light for the hos
     let delayed
     for (let tick = 61; tick <= 70; tick++) {
       const cancel = tick === 64
-      reference = Skybloom.step(reference, { actions: cancel ? [new Cancel()] : [] }).state
-      if (cancel) yield* wind.send({ _tag: "Cancel" })
+      reference = Skybloom.step(reference, { actions: cancel ? [{ player: { slot: 1 }, action: new Cancel() }] : [] }).state
+      if (cancel) yield* wind.player.send(new Cancel())
       const { packet } = yield* wind.step()
       if (cancel) delayed = packet
       yield* keeper.step()

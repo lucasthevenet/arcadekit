@@ -19,7 +19,7 @@ it.effect("arbitraries follow the scene's action classes, legal controls and sup
     for (const batch of scenario.batches) {
       assert.deepEqual(Input.sample(Track.spec.input, batch.input), { ...batch.input })
       counts.add(batch.actions!.length)
-      for (const action of batch.actions!) assert.ok(action instanceof Dash)
+      for (const action of batch.actions!) assert.ok(action.action instanceof Dash && action.player.slot === 0)
     }
     const end = yield* Property.run(Track, {}, scenario, { checkpointEvery: 4 })
     assert.equal(end.tick, 16)

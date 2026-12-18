@@ -12,8 +12,8 @@ import { TestNetwork } from "arcadekit/testing"
 class Paused extends Event.make("Paused") {}
 class Resumed extends Event.make("Resumed") {}
 class AlreadyPaused extends Rejection.make("AlreadyPaused") {}
-class Pause extends Action.make("Pause", { events: [Paused], rejects: [AlreadyPaused] }) {}
-class Resume extends Action.make("Resume", { events: [Resumed] }) {}
+class Pause extends Action.player("Pause", { events: [Paused], rejects: [AlreadyPaused] }) {}
+class Resume extends Action.player("Resume", { events: [Resumed] }) {}
 
 const Field = Scene.define({
   name: "Field", clock: Tick.fixed(20),
@@ -37,9 +37,7 @@ const input = { move: Input.axis() }
 const Duel = Multiplayer.define(Game.fromScene(Field), {
   players: ["a", "b"],
   input,
-  controls: ({ players }) => ({ a: players.a.move, b: players.b.move }),
-  command: Schema.Literals(["pause", "resume"]),
-  intent: ({ command }) => command === "pause" ? new Pause() : new Resume()
+  controls: ({ players }) => ({ a: players.a.move, b: players.b.move })
 })
 
 const period = 1000 / Field.spec.clock.hz
@@ -82,7 +80,7 @@ it.effect("a command sent right after joining is accepted once over a slow link"
   Effect.gen(function*() {
     const { link, server, frames, options } = yield* match({ latency: 5 })
     const client = yield* join(ClientHost.start(Duel, "a", link.client, options))
-    const ticket = yield* client.send("pause")
+    const ticket = yield* client.player.send(new Pause())
     yield* TestClock.adjust(2000)
     const receipt = yield* ticket.awaitConfirmed
     assert.ok(receipt._tag === "Accepted")
@@ -96,10 +94,10 @@ it.effect("a rejected command resolves with its typed reason and is never applie
   Effect.gen(function*() {
     const { link, frames, options } = yield* match({ latency: 5 })
     const client = yield* join(ClientHost.start(Duel, "a", link.client, options))
-    const first = yield* client.send("pause")
+    const first = yield* client.player.send(new Pause())
     yield* TestClock.adjust(1000)
     assert.equal((yield* first.awaitConfirmed)._tag, "Accepted")
-    const second = yield* client.send("pause")
+    const second = yield* client.player.send(new Pause())
     yield* TestClock.adjust(2000)
     const refusal = yield* second.awaitConfirmed
     assert.ok(refusal._tag === "Rejected" && refusal.reason instanceof AlreadyPaused)
@@ -114,7 +112,7 @@ it.effect("lost, duplicated and reordered packets still confirm every command on
     link.shape({ latency: 3, jitter: 2, duplicate: 0.3, reorder: true, upstream: { loss: 0.3 } })
     const tickets = []
     for (let i = 0; i < 12; i++) {
-      tickets.push(yield* client.send(i % 2 ? "resume" : "pause"))
+      tickets.push(yield* client.player.send(i % 2 ? new Resume() : new Pause()))
       yield* TestClock.adjust(period * (i % 3))
     }
     yield* TestClock.adjust(3000)
@@ -165,10 +163,10 @@ it.effect("after a render stall the client sends small bursts, regains its lead 
     const ahead = client.read(s => s.predicted.tick - s.confirmed.tick)
     assert.ok((yield* ahead) >= lead - 2)
 
-    const before = yield* client.send("pause")
+    const before = yield* client.player.send(new Pause())
     yield* tick
     yield* TestClock.adjust(1500)
-    const during = yield* client.send("resume")
+    const during = yield* client.player.send(new Resume())
     yield* TestClock.adjust(1500)
     assert.equal(yield* ahead, 0)
     assert.equal(yield* client.lead, lead)
@@ -192,8 +190,8 @@ it.effect("a round trip beyond maxPrediction caps the lead and lets the host pre
     const exit = yield* Effect.forkChild(client.awaitExit, { startImmediately: true })
     yield* TestClock.adjust(2000)
     assert.equal(yield* client.lead, 6)
-    const durable = yield* client.send("pause")
-    const urgent = yield* client.send("resume", { within: 2 })
+    const durable = yield* client.player.send(new Pause())
+    const urgent = yield* client.player.send(new Resume(), { within: 2 })
     const rollbacks = yield* client.read(s => s.rollbacks)
     yield* TestClock.adjust(3000)
     assert.equal(exit.pollUnsafe(), undefined, "advance never exceeds the window")
@@ -209,12 +207,12 @@ it.effect("a closed link fails pending tickets with Closed and the client with t
   Effect.gen(function*() {
     const { link, options } = yield* match({ latency: 5 })
     const client = yield* join(ClientHost.start(Duel, "a", link.client, options))
-    const ticket = yield* client.send("pause")
+    const ticket = yield* client.player.send(new Pause())
     yield* TestClock.adjust(period)
     yield* link.server.close
     yield* TestClock.adjust(period)
     assert.ok((yield* Effect.flip(ticket.awaitConfirmed)) instanceof Game.Closed)
     const failure = yield* Effect.flip(client.awaitExit)
     assert.ok(failure._tag === "TransportFailure" && failure.reason === "closed")
-    assert.ok((yield* Effect.flip(client.send("resume"))) instanceof Game.Closed)
+    assert.ok((yield* Effect.flip(client.player.send(new Resume()))) instanceof Game.Closed)
   }), 10_000)

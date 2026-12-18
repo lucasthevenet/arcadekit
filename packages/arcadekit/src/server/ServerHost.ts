@@ -80,8 +80,8 @@ interface Peer<D extends Scene.Spec> {
   sent: number
 }
 
-function make<D extends Scene.Spec, P extends string, L extends Input.Layout, C, E, R>(
-  definition: Multiplayer.Definition<D, P, L, C, E, R>, props: Scene.Props<D>, options: Options<D, P>,
+function make<D extends Scene.Spec, P extends string, L extends Input.Layout, E, R>(
+  definition: Multiplayer.Definition<D, P, L, E, R>, props: Scene.Props<D>, options: Options<D, P>,
   driver?: Tick.Options
 ) {
   return Effect.gen(function*() {
@@ -132,10 +132,11 @@ function make<D extends Scene.Spec, P extends string, L extends Input.Layout, C,
       if (replication) {
         const state = yield* host.read(s => s.confirmed)
         const seat = typeof player === "symbol" ? null : player
+        const generation = seat === null ? 0 : yield* host.admit(seat)
         const accepted = seat === null ? 0 : yield* host.accepted(seat)
         publisher = yield* Effect.try({
           try() {
-            const encoder = replication.open(host.match, seat, accepted)
+            const encoder = replication.open(host.match, seat, accepted, generation)
             const snapshot = encoder.snapshot(state)
             if (snapshot === undefined) throw new ReplicationFailure({ reason: "projection" })
             Queue.offerUnsafe(outgoing, snapshot)
@@ -143,7 +144,7 @@ function make<D extends Scene.Spec, P extends string, L extends Input.Layout, C,
           },
           catch: failed
         })
-      } else Queue.offerUnsafe(outgoing, yield* host.snapshot)
+      } else Queue.offerUnsafe(outgoing, yield* host.snapshot(typeof player === "symbol" ? undefined : player))
       const peer: Peer<D> = {
         outgoing, publisher, inputs: 0, controls: 0, received: 0, sent: 0,
         stop: Deferred.makeUnsafe(), done: Deferred.makeUnsafe()
@@ -257,15 +258,15 @@ function make<D extends Scene.Spec, P extends string, L extends Input.Layout, C,
 }
 
 /** Open a manually driven authority for deterministic tests or a shared server clock. */
-export function open<D extends Scene.Spec, P extends string, L extends Input.Layout, C, E, R>(
-  definition: Multiplayer.Definition<D, P, L, C, E, R>, props: Scene.Props<NoInfer<D>>, options: Options<NoInfer<D>, NoInfer<P>>
+export function open<D extends Scene.Spec, P extends string, L extends Input.Layout, E, R>(
+  definition: Multiplayer.Definition<D, P, L, E, R>, props: Scene.Props<NoInfer<D>>, options: Options<NoInfer<D>, NoInfer<P>>
 ): Effect.Effect<Manual<D, P, E>, Multiplayer.InvalidPacket | Game.TickFailed, R | Scope.Scope> {
   return Effect.map(make(definition, props, options), ({ handle, advance }) => ({ ...handle, advance }))
 }
 
 /** Run the authority at the scene's fixed rate until stopped or its scope closes. */
-export function start<D extends Scene.Spec, P extends string, L extends Input.Layout, C, E, R>(
-  definition: Multiplayer.Definition<D, P, L, C, E, R>, props: Scene.Props<NoInfer<D>>, options: Options<NoInfer<D>, NoInfer<P>> & Tick.Options
+export function start<D extends Scene.Spec, P extends string, L extends Input.Layout, E, R>(
+  definition: Multiplayer.Definition<D, P, L, E, R>, props: Scene.Props<NoInfer<D>>, options: Options<NoInfer<D>, NoInfer<P>> & Tick.Options
 ): Effect.Effect<Handle<D, P, E>, Multiplayer.InvalidPacket | Game.TickFailed, R | Scope.Scope> {
   return Effect.map(make(definition, props, options, options), ({ handle }) => handle)
 }

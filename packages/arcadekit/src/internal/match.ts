@@ -6,7 +6,9 @@ import {
   type Composition, Inactive, type Match, type MatchEvent,
   type MatchFrame, type Snapshot
 } from "../Composition.js"
-import type { Options, Ticket } from "../Game.js"
+import { local } from "./dispatch.js"
+import type { Ticket } from "../Action.js"
+import type { Options } from "../Game.js"
 import type * as Scene from "../Scene.js"
 import type { Start } from "./checkpoint.js"
 import { Closed, InputFull, PolicyBusy } from "./errors.js"
@@ -65,8 +67,9 @@ export function openMatch<S extends Scene.Any, I extends S, E, R, P>(
       return ticket
     })))
 
+    const bindings = new Map(game.definition.scenes.map(scene => [scene, local<S["spec"]>(scene)]))
     function send<T extends S, A extends Scene.Intent<T["spec"]>>(
-      scene: T, action: A, options?: { readonly instance: number }
+      scene: T, action: A, options?: { readonly instance: number }, playerOnly = false
     ) {
       type Outcome = Scene.Receipt<Extract<Scene.Actions<T["spec"]>, { readonly tag: A["_tag"] }>>
       return lock.withPermit(Effect.suspend<Ticket<Outcome>, Closed | Inactive | InputFull, never>(() => {
@@ -75,7 +78,7 @@ export function openMatch<S extends Scene.Any, I extends S, E, R, P>(
         if (target?.status !== "active" || (options && options.instance !== target.slot.id)) {
           return Effect.fail(new Inactive({ scene: scene.spec.name }))
         }
-        return target.slot.input.enqueue(action) as Effect.Effect<Ticket<Outcome>, InputFull>
+        return target.slot.input.enqueue(bindings.get(scene)!(action, playerOnly)) as Effect.Effect<Ticket<Outcome>, InputFull>
       }))
     }
 
@@ -149,6 +152,7 @@ export function openMatch<S extends Scene.Any, I extends S, E, R, P>(
 
     return {
       transition, step, send,
+      player: (scene, options) => ({ slot: 0, send: action => send(scene, action, options, true) }),
       read: <A>(select: (s: Snapshot<S, P>) => A) =>
         Effect.suspend(() => match.closed ? Effect.fail(new Closed()) : Effect.succeed(select(state))),
       changes: observers.changes,

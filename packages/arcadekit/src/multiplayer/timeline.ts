@@ -1,3 +1,4 @@
+import type * as Player from "../Player.js"
 import type * as Input from "../Input.js"
 import type * as Scene from "../Scene.js"
 import { TickFailed } from "../internal/errors.js"
@@ -41,10 +42,11 @@ export interface Contribution<L extends Input.Layout, C> {
 }
 
 /** The committed point, a bounded replaceable suffix and data queued for later ticks. Edits stage before publishing. */
-export function timeline<D extends Scene.Spec, P extends string, L extends Input.Layout, C, E, R>(
-  rules: Definition<D, P, L, C, E, R>, wire: ReturnType<typeof protocol<D, P, L, C, E, R>>,
-  initial: Scene.State<D>, previous: readonly Choice<L, C>[], limit: number, probe: () => Probe | undefined
+export function timeline<D extends Scene.Spec, P extends string, L extends Input.Layout, E, R>(
+  rules: Definition<D, P, L, E, R>, wire: ReturnType<typeof protocol<P, L, Player.Intent<D>>>,
+  initial: Scene.State<D>, previous: readonly Choice<L, Player.Intent<D>>[], limit: number, probe: () => Probe | undefined
 ) {
+  type C = Player.Intent<D>
   type Point = { readonly state: Scene.State<D>; readonly choices: readonly Choice<L, C>[] }
   type Received = ReadonlyMap<P, Contribution<L, C>>
   type Step = Point & Prediction<D, P> & { readonly received: Received }
@@ -79,11 +81,8 @@ export function timeline<D extends Scene.Spec, P extends string, L extends Input
       const input = rules.controls({ tick, state, order, players })
       sync(input)
       // Roster order, then send order: receipt i belongs to the i-th command of this tick.
-      const actions = order.flatMap((player, i) => choices[i]!.commands.map(({ value: command }) => {
-        const action = rules.intent!({ tick, state, player, command })
-        sync(action)
-        return action
-      }))
+      const actions = choices.flatMap(({ commands }, slot) =>
+        commands.map(({ value: action }) => ({ action, player: { slot } })))
       const batch = { input, actions }
       const meter = probe()
       const frame = meter ? measured(meter, scene.step, state, batch) : scene.step(state, batch)

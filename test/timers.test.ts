@@ -137,7 +137,7 @@ it("every star is catchable once across different skies and the last timer stops
     const frame = Starfall.step(plain, { actions })
     if (actions.length) assert.equal(frame.receipts[1]!._tag, "Rejected")
     plain = frame.state
-    colored = Starfall.step(colored, { actions: [new Paint(), ...actions] }).state
+    colored = Starfall.step(colored, { actions: [Starfall.local(new Paint()), ...actions] }).state
   }
   assert.deepEqual(plain.timers, [])
   assert.equal(plain.model.finished, true)
@@ -148,17 +148,16 @@ it("every star is catchable once across different skies and the last timer stops
 it.effect("a late multiplayer action replays the same scheduled star and stream cursor", () =>
   Effect.gen(function*() {
     const rules = Multiplayer.define(Game.fromScene(Starfall), {
-      players: ["P"], input: {}, command: Schema.Boolean,
-      intent: () => new Paint()
+      players: ["P"], input: {}
     })
     const host = yield* Multiplayer.host(rules, {}, { match: "sky" })
-    const client = yield* Multiplayer.client(rules, "P", yield* host.snapshot)
+    const client = yield* Multiplayer.client(rules, "P", yield* host.snapshot("P"))
     for (let i = 1; i < period - 1; i++) {
       yield* host.receive("P", (yield* client.step()).packet)
       yield* host.step()
       yield* client.receive(yield* host.confirm())
     }
-    yield* client.send(true)
+    yield* client.player.send(new Paint())
     const late = yield* client.step()
     yield* host.step()
     yield* client.step()

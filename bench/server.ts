@@ -3,7 +3,7 @@ import { Effect } from "effect"
 import { Multiplayer } from "arcadekit/multiplayer"
 import { ServerHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
-import { Rally } from "../examples/server.ts"
+import { Rally, Serve } from "../examples/server.ts"
 
 await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
   const host = yield* ServerHost.open(Rally, {}, { match: "bench", seed: 17 })
@@ -17,8 +17,9 @@ await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
   for (let tick = 1; tick <= ticks + warmup; tick++) {
     const start = performance.now()
     for (const { client, link } of clients) {
-      const aim = Math.sin(tick / (client.player === "blue" ? 20 : 12))
-      const result = yield* client.step({ start: tick % 60 === 1, active: true, aim })
+      const aim = Math.sin(tick / (client.player.id === "blue" ? 20 : 12))
+      if (tick % 60 === 1) yield* client.player.send(new Serve())
+      const result = yield* client.step({ active: true, aim })
       yield* link.send(result.packet)
     }
     while ((yield* host.stats).peers.some(p => p.received < tick)) yield* Effect.yieldNow

@@ -65,11 +65,11 @@ class NeedFins extends Rejection.make("NeedFins") {}
 class Locked extends Rejection.make("Locked") {}
 class Blocked extends Rejection.make("Blocked", { reason: Diver.failure }) {}
 
-export class Move extends Action.make("Move", {
+export class Move extends Action.player("Move", {
   input: { to: cell }, events: [Moved, Collected, LeveledUp, Unlocked],
   rejects: [Finished, OutOfAir, Unreachable, NeedFins, Locked]
 }) {}
-export class Train extends Action.make("Train", {
+export class Train extends Action.player("Train", {
   input: { skill: Diver.skill }, events: [Trained], rejects: [Finished, Blocked]
 }) {}
 export class Respec extends Action.make("Respec", { events: [Reassigned], rejects: [Finished] }) {}

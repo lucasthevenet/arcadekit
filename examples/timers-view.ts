@@ -28,7 +28,7 @@ function frame(now: number) {
   if (running) {
     const { steps } = driver.advance(now)
     for (let i = 0; i < steps && running; i++) {
-      state = Starfall.step(state, { actions: actions.splice(0) }).state
+      state = Starfall.step(state, { actions: actions.splice(0).map(Starfall.local) }).state
       if (state.model.finished) running = false
     }
     if (steps) render()

@@ -1,8 +1,11 @@
+import type * as Effect from "effect/Effect"
+import type { Closed } from "./internal/errors.js"
 import type * as Event from "./Event.js"
 import type * as Rejection from "./Rejection.js"
 import { declaration, type Fields, type Named } from "./internal/protocol.js"
 
 export interface Any extends Named<"Action"> {
+  readonly source?: "player"
   readonly events: readonly Event.Any[]
   readonly rejects: readonly Rejection.Any[]
 }
@@ -39,4 +42,19 @@ export function make<
     events: Object.freeze([...(spec.events ?? [])]) as unknown as E,
     rejects: Object.freeze([...(spec.rejects ?? [])]) as unknown as R
   })
+}
+
+/** Declare a request that a player may submit. The runtime supplies the sender to decide. */
+export function player<
+  const T extends string,
+  const F extends Fields = {},
+  const E extends readonly Event.Any[] = readonly [],
+  const R extends readonly Rejection.Any[] = readonly []
+>(tag: T, spec: { readonly input?: F; readonly events?: E; readonly rejects?: R } = {}) {
+  return Object.assign(make<T, F, E, R>(tag, spec), { source: "player" as const })
+}
+
+/** One confirmed decision. A rejection is a result, while losing the session fails the wait. */
+export interface Ticket<A, E = never> {
+  readonly awaitConfirmed: Effect.Effect<A, Closed | E>
 }

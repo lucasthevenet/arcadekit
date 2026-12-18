@@ -20,22 +20,21 @@ export interface Options<L extends Input.Layout> extends Multiplayer.Options {
 export type Error = Transport.Failure | Multiplayer.InputError | Multiplayer.Desync
 export type JoinError = Multiplayer.InvalidPacket | Game.InvalidCheckpoint | Transport.Failure
 
-export interface Handle<D extends Scene.Spec, P extends string, L extends Input.Layout, C>
+export interface Handle<D extends Scene.Spec, P extends string>
   extends Omit<Multiplayer.Session<D, P>, "awaitExit"> {
-  readonly player: P
-  readonly send: Multiplayer.Client<D, P, L, C>["send"]
+  readonly player: Multiplayer.RemotePlayer<D, P>
   /** The measured lead `advance` holds between the predicted and the confirmed tick. */
   readonly lead: Effect.Effect<number, Game.Closed>
   readonly awaitExit: Effect.Effect<void, Error>
 }
 
-export interface Manual<D extends Scene.Spec, P extends string, L extends Input.Layout, C> extends Handle<D, P, L, C> {
+export interface Manual<D extends Scene.Spec, P extends string> extends Handle<D, P> {
   /** Drive one fixed tick: predict zero, one or two ticks to hold the lead and send their packets. */
   readonly advance: Effect.Effect<void, Error | Game.Closed>
 }
 
-function make<D extends Scene.Spec, P extends string, L extends Input.Layout, C, E, R>(
-  definition: Multiplayer.Definition<D, P, L, C, E, R>, player: P, connection: Transport.Connection,
+function make<D extends Scene.Spec, P extends string, L extends Input.Layout, E, R>(
+  definition: Multiplayer.Definition<D, P, L, E, R>, player: P, connection: Transport.Connection,
   options: Options<L>, driver?: Tick.Options
 ) {
   return Effect.gen(function*() {
@@ -66,10 +65,10 @@ function make<D extends Scene.Spec, P extends string, L extends Input.Layout, C,
       Effect.catchTag("Closed", () => client.awaitExit),
       Effect.ensuring(Effect.andThen(client.stop, connection.close))
     ), { startImmediately: true })
-    const handle: Handle<D, P, L, C> = {
+    const handle: Handle<D, P> = {
       match: client.match, [Trace]: client[Trace], read: client.read, changes: client.changes,
       frames: client.frames, events: client.events, checkpoint: client.checkpoint,
-      player, send: client.send, lead: client.lead,
+      player: client.player, lead: client.lead,
       stop: Effect.andThen(client.stop, Effect.asVoid(Fiber.await(loop))),
       awaitExit: Fiber.join(loop)
     }
@@ -78,17 +77,17 @@ function make<D extends Scene.Spec, P extends string, L extends Input.Layout, C,
 }
 
 /** Join over a connection and drive predictions manually, for tests or a shared render clock. Owns the connection. */
-export function open<D extends Scene.Spec, P extends string, L extends Input.Layout, C, E, R>(
-  definition: Multiplayer.Definition<D, P, L, C, E, R>, player: NoInfer<P>, connection: Transport.Connection,
+export function open<D extends Scene.Spec, P extends string, L extends Input.Layout, E, R>(
+  definition: Multiplayer.Definition<D, P, L, E, R>, player: NoInfer<P>, connection: Transport.Connection,
   options: Options<NoInfer<L>> = {}
-): Effect.Effect<Manual<D, P, L, C>, JoinError, Scope.Scope> {
+): Effect.Effect<Manual<D, P>, JoinError, Scope.Scope> {
   return Effect.map(make(definition, player, connection, options), ({ handle, advance }) => ({ ...handle, advance }))
 }
 
 /** Join and predict at the scene's fixed rate until stopped or its scope closes. Owns the connection. */
-export function start<D extends Scene.Spec, P extends string, L extends Input.Layout, C, E, R>(
-  definition: Multiplayer.Definition<D, P, L, C, E, R>, player: NoInfer<P>, connection: Transport.Connection,
+export function start<D extends Scene.Spec, P extends string, L extends Input.Layout, E, R>(
+  definition: Multiplayer.Definition<D, P, L, E, R>, player: NoInfer<P>, connection: Transport.Connection,
   options: Options<NoInfer<L>> & Tick.Options = {}
-): Effect.Effect<Handle<D, P, L, C>, JoinError, Scope.Scope> {
+): Effect.Effect<Handle<D, P>, JoinError, Scope.Scope> {
   return Effect.map(make(definition, player, connection, options, options), ({ handle }) => handle)
 }

@@ -4,7 +4,7 @@ import { Effect } from "effect"
 import { Game, Input } from "arcadekit"
 import { Multiplayer } from "arcadekit/multiplayer"
 import { Replay } from "arcadekit/replay"
-import { Race } from "../examples/multiplayer.ts"
+import { Dash, Race } from "../examples/multiplayer.ts"
 
 const layout = { move: Input.axis(), boost: Input.button() }
 const pad = (x: number, pressed = false): Input.GamepadState => ({
@@ -139,16 +139,16 @@ it("local seats sample separate keyboards, analog triggers and pad slots into on
 it.effect("sampled input and one-shot commands can feed a predicting client and replay headlessly", () =>
   Effect.gen(function*() {
     const host = yield* Multiplayer.host(Race, {}, { match: "controllers" })
-    const client = yield* Multiplayer.client(Race, "mint", yield* host.snapshot)
+    const client = yield* Multiplayer.client(Race, "mint", yield* host.snapshot("mint"))
     const recorder = yield* Replay.record(host)
     const reader = Input.controller(Race.input, {
       bindings: { move: Input.gamepadAxis(0) },
-      triggers: [Input.press(Input.gamepad("South"), "dash")]
+      triggers: [Input.press(Input.gamepad("South"), new Dash())]
     })
     const frames = []
     for (let tick = 0; tick < 5; tick++) {
       const { input, commands } = reader.sample([pad(0.5, true)])
-      for (const command of commands) yield* client.send(command)
+      for (const command of commands) yield* client.player.send(command)
       frames.push(yield* client.step(input))
       yield* host.step()
     }

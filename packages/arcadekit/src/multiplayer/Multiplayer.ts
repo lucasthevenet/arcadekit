@@ -1,3 +1,5 @@
+import type * as Action from "../Action.js"
+import type * as Player from "../Player.js"
 import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
 import type * as Scope from "effect/Scope"
@@ -15,9 +17,9 @@ import type { Definition } from "./definition.js"
 import { Conflict, Desync, Expired, InvalidPacket, NothingToConfirm, WindowExceeded } from "./errors.js"
 import { lead } from "./lead.js"
 import { timeline, type Prediction, type State, type Update } from "./timeline.js"
-import { checkMatch, protocol, same, type Authority, type Choice, type Command } from "./wire.js"
+import { checkMatch, protocol, same, sameCommand, type Authority, type Choice, type Command } from "./wire.js"
 
-export { define, type Definition, type Rules } from "./definition.js"
+export { define, type Definition, type Rules, type Protocol } from "./definition.js"
 export { Conflict, Desync, Expired, InvalidPacket, NothingToConfirm, WindowExceeded } from "./errors.js"
 export type { Prediction, Rollback, State, Update } from "./timeline.js"
 
@@ -62,8 +64,10 @@ export interface Host<D extends Scene.Spec, P extends string, E = never> extends
   readonly step: () => Effect.Effect<Prediction<D, P>, StepError>
   /** Commit the oldest prediction and return the frame to broadcast to every client. */
   readonly confirm: () => Effect.Effect<string, ConfirmError>
-  /** Join or reconnect from the latest confirmation, including the last controls and command ids of each player. */
-  readonly snapshot: Effect.Effect<string, Closed | InvalidPacket>
+  /** Issue a new admission for this seat. A spectator snapshot never displaces a player. */
+  readonly snapshot: (player?: P) => Effect.Effect<string, Closed | InvalidPacket>
+  /** Rotate the input generation when a projected client connects without a checkpoint. */
+  readonly admit: (player: P) => Effect.Effect<number, Closed | InvalidPacket>
   /** Wait until all inputs and commands already accepted for this player have been confirmed. */
   readonly awaitInputs: (player: P) => Effect.Effect<void, Closed>
   /** The highest command id accepted from this player, including commands that are not confirmed yet. */
@@ -75,16 +79,19 @@ export interface Spectator<D extends Scene.Spec, P extends string> extends Sessi
   readonly receive: (packet: string) => Effect.Effect<Update, InputError | Desync>
 }
 
-export interface Ticket<D extends Scene.Spec> extends Game.Ticket<Scene.Receipt<Scene.Actions<D>>, Expired> {
-  /** Stable for the match. The authority applies each id at most once. */
+export interface Ticket<A> extends Action.Ticket<A, Expired> {
   readonly id: number
 }
 
-export interface Client<D extends Scene.Spec, P extends string, L extends Input.Layout, C> extends Spectator<D, P> {
-  readonly player: P
-  /** Queue a command. It rides every input packet until a confirmed frame contains it. `within` counts ticks. */
-  readonly send: (command: C, options?: { readonly within?: number }) =>
-    Effect.Effect<Ticket<D>, Closed | InputFull | InvalidPacket>
+export interface RemotePlayer<D extends Scene.Spec, P extends string> extends Player.Player<D, InvalidPacket, Expired> {
+  readonly id: P
+  /** Submit a discrete action. The optional deadline starts with its first predicted tick. */
+  readonly send: <A extends Player.Intent<D>>(action: A, options?: { readonly within?: number }) =>
+    Effect.Effect<Ticket<Player.Receipt<D, A>>, Closed | InputFull | InvalidPacket>
+}
+
+export interface Client<D extends Scene.Spec, P extends string, L extends Input.Layout> extends Spectator<D, P> {
+  readonly player: RemotePlayer<D, P>
   /** Predict one tick with this control sample. Send the packet to the host. */
   readonly step: (input?: Partial<Input.State<L>>) =>
     Effect.Effect<Prediction<D, P> & { readonly packet: string }, StepError | InvalidPacket>
@@ -98,9 +105,9 @@ const inputError = (cause: unknown) => cause instanceof Conflict ? cause : clien
 const confirmError = (cause: unknown) =>
   cause instanceof PolicyBusy || cause instanceof NothingToConfirm ? cause : invalid(cause)
 
-function start<D extends Scene.Spec, P extends string, L extends Input.Layout, C, E, R, E0 = never, R0 = never>(
-  rules: Definition<D, P, L, C, E, R>, wire: ReturnType<typeof protocol<D, P, L, C, E, R>>,
-  initial: Scene.State<D>, previous: readonly Choice<L, C>[], match: string,
+function start<D extends Scene.Spec, P extends string, L extends Input.Layout, E, R, E0 = never, R0 = never>(
+  rules: Definition<D, P, L, E, R>, wire: ReturnType<typeof protocol<P, L, Player.Intent<D>>>,
+  initial: Scene.State<D>, previous: readonly Choice<L, Player.Intent<D>>[], match: string,
   policies: readonly Policy.Policy<D, E0, R0>[], options: Options, clear: () => void
 ) {
   return Effect.gen(function*() {
@@ -151,8 +158,8 @@ function start<D extends Scene.Spec, P extends string, L extends Input.Layout, C
 }
 
 /** Open the authority. Prediction and confirmation are separate so the host controls its latency budget. */
-export function host<D extends Scene.Spec, P extends string, L extends Input.Layout, C, E, R>(
-  rules: Definition<D, P, L, C, E, R>, props: Scene.Props<NoInfer<D>>, options: HostOptions
+export function host<D extends Scene.Spec, P extends string, L extends Input.Layout, E, R>(
+  rules: Definition<D, P, L, E, R>, props: Scene.Props<NoInfer<D>>, options: HostOptions
 ): Effect.Effect<Host<D, P, E>, InvalidPacket | TickFailed, Scope.Scope | R> {
   return Effect.gen(function*() {
     const { match, seed } = options
@@ -173,9 +180,20 @@ export function host<D extends Scene.Spec, P extends string, L extends Input.Lay
     // Per roster seat: the last command id accepted, and the newest input tick heard, stale packets included.
     const accepted = order.map(() => 0)
     const heard = order.map(() => 0)
+    const generations = order.map(() => 0)
+    const barriers = order.map(() => 0)
+    function admit(player: P) {
+      const seat = order.indexOf(player)
+      if (seat < 0) throw new TypeError("Unknown player")
+      // A new connection can submit immediately, but may not overwrite or pass pending work.
+      barriers[seat] = history.pendingThrough(player)
+      heard[seat] = 0
+      return generations[seat] = generations[seat]! + 1
+    }
 
     return {
       ...session,
+      admit: player => operation(() => admit(player), invalid),
       accepted: (player: P) => open(() => accepted[order.indexOf(player)]!),
       awaitInputs: (player: P) => Effect.suspend(() => {
         const through = history.pendingThrough(player)
@@ -187,18 +205,29 @@ export function host<D extends Scene.Spec, P extends string, L extends Input.Lay
         )
       }),
       receive: (player: P, packet: string) => operation(() => {
-        const { tick, input, commands } = wire.receiveInput(match, player, packet)
-        history.check(tick)
+        const { tick, input, commands, generation } = wire.receiveInput(match, player, packet)
         const seat = order.indexOf(player)
+        if (generation !== generations[seat]) return history.update("Stale")
+        history.check(tick)
         const confirmed = history.base.state.tick
         // A late command applies at the earliest open tick. Its deadline only gets further out of reach.
-        const stale = tick <= confirmed
-        const at = stale ? confirmed + 1 : tick
-        const fresh = commands.filter(c => c.id > accepted[seat]! && (c.until === undefined || at <= c.until))
+        const floor = Math.max(confirmed + 1, barriers[seat]!)
+        const stale = tick <= confirmed || tick <= barriers[seat]!
+        const at = Math.max(tick, floor)
+        const fresh: Command<Player.Intent<D>>[] = []
+        let cursor = accepted[seat]!
+        for (const command of commands) {
+          if (command.id <= cursor) continue
+          if (command.until !== undefined && at > command.until) {
+            // An overtaking retry cannot retire a still-deliverable id or any later one.
+            if (floor <= command.until) break
+          } else fresh.push(command)
+          cursor = command.id
+        }
         const result = stale && !fresh.length
           ? history.update("Stale")
           : history.contribute(at, player, stale ? undefined : input, fresh)
-        accepted[seat] = Math.max(accepted[seat]!, commands.at(-1)?.id ?? 0)
+        accepted[seat] = cursor
         heard[seat] = Math.max(heard[seat]!, tick)
         if (result._tag === "Applied") refresh()
         return result
@@ -218,11 +247,14 @@ export function host<D extends Scene.Spec, P extends string, L extends Input.Lay
         refresh([frame])
         return packet
       }, confirmError),
-      snapshot: Effect.try({
+      snapshot: player => Effect.try({
         try: () => {
           if (live.closed) throw new Closed()
           const { state, choices } = history.base
-          return wire.snapshot(match, scene.checkpoint(state), choices, accepted)
+          const checkpoint = scene.checkpoint(state)
+          return player === undefined
+            ? wire.snapshot(match, checkpoint, choices, null, 0, 0)
+            : wire.snapshot(match, checkpoint, choices, player, admit(player), accepted[order.indexOf(player)]!)
         },
         catch: cause => cause instanceof Closed ? cause : invalid(cause)
       })
@@ -241,9 +273,10 @@ interface Entry<D extends Scene.Spec, C> {
 }
 
 /** Join a trusted host snapshot. Client simulation never acquires or runs authority policies. */
-export function client<D extends Scene.Spec, P extends string, L extends Input.Layout, C, E, R>(
-  rules: Definition<D, P, L, C, E, R>, player: NoInfer<P>, snapshot: string, options: Options = {}
-): Effect.Effect<Client<D, P, L, C>, InvalidPacket | Game.InvalidCheckpoint, Scope.Scope> {
+function connect<D extends Scene.Spec, P extends string, L extends Input.Layout, E, R>(
+  rules: Definition<D, P, L, E, R>, player: NoInfer<P> | null, snapshot: string, options: Options = {}
+): Effect.Effect<Client<D, P, L>, InvalidPacket | Game.InvalidCheckpoint, Scope.Scope> {
+  type C = Player.Intent<D>
   return Effect.gen(function*() {
     const wire = protocol(rules)
     const joined = yield* Effect.try({ try: () => wire.join(player, snapshot), catch: invalid })
@@ -251,7 +284,7 @@ export function client<D extends Scene.Spec, P extends string, L extends Input.L
     const initial = yield* rules.game.scene.restore(joined.checkpoint)
     const room = capacity(options.commandCapacity ?? 32)
     const measure = lead(rules.game.scene.spec.clock.hz, capacity(options.maxPrediction ?? 12))
-    const seat = rules.players.indexOf(player)
+    const seat = player === null ? -1 : rules.players.indexOf(player)
     const buffered = new Map<number, Authority<L, C>>()
     // Commands not confirmed yet, in id order. The authority hands out the floor so ids never repeat a match.
     const outbox = new Map<number, Entry<D, C>>()
@@ -271,8 +304,9 @@ export function client<D extends Scene.Spec, P extends string, L extends Input.L
       for (const [frame, data] of run.entries()) {
         let index = 0
         for (const [j, choice] of data.players.entries()) {
-          for (const { id } of choice.commands) {
-            const entry = j === seat ? outbox.get(id) : undefined
+          for (const command of choice.commands) {
+            const entry = j === seat && command.generation === joined.generation ? outbox.get(command.id) : undefined
+            if (entry && !sameCommand(entry.command, command)) throw new TypeError("Receipt mismatch")
             if (entry) resolved.push({ entry, frame, index })
             index++
           }
@@ -285,7 +319,7 @@ export function client<D extends Scene.Spec, P extends string, L extends Input.L
     }
 
     function send(value: C, { within }: { readonly within?: number } = {}) {
-      return Effect.suspend((): Effect.Effect<Ticket<D>, Closed | InputFull | InvalidPacket> => {
+      return Effect.suspend((): Effect.Effect<Ticket<Scene.Receipt<Scene.Actions<D>>>, Closed | InputFull | InvalidPacket> => {
         if (within !== undefined && (!Number.isSafeInteger(within) || within < 1)) {
           throw new RangeError("Expected a deadline of at least one tick")
         }
@@ -293,9 +327,9 @@ export function client<D extends Scene.Spec, P extends string, L extends Input.L
         if (outbox.size >= room) return Effect.fail(new InputFull())
         let command: Command<C>
         try {
-          command = wire.command(cursor + 1, value)
+          command = wire.command(joined.generation, cursor + 1, value)
           const queue = [...Array.from(outbox.values(), entry => entry.command), command]
-          if (!wire.fits(match, player, queue)) throw new RangeError("Unconfirmed commands exceed one packet")
+          if (!wire.fits(match, player!, queue)) throw new RangeError("Unconfirmed commands exceed one packet")
         } catch (cause) {
           return Effect.fail(invalid(cause))
         }
@@ -307,20 +341,22 @@ export function client<D extends Scene.Spec, P extends string, L extends Input.L
     }
 
     return {
-      ...session, player,
+      ...session,
+      // The queue uses the scene union. A matching generation, id and encoded action
+      // are checked before resolving each ticket with its corresponding receipt.
+      player: { id: player!, slot: seat, send: send as RemotePlayer<D, P>["send"] },
       lead: open(() => measure.value),
-      send,
       step: (input: Partial<Input.State<L>> = {}) => operation(() => {
         const tick = history.next()
         history.check(tick)
         const entries = Array.from(outbox.values())
         const deadline = (entry: Entry<D, C>) =>
           entry.until ?? (entry.within === undefined ? undefined : tick + entry.within - 1)
-        const sent = wire.submit(match, player, tick, input, entries.map(entry =>
+        const sent = wire.submit(match, player!, joined.generation, tick, input, entries.map(entry =>
           ({ ...entry.command, until: deadline(entry) })))
         const placed = entries.filter(entry => entry.at === undefined)
         const local = { input: sent.input, commands: placed.map(entry => entry.command) }
-        const prediction = history.append(new Map([[player, local]]))
+        const prediction = history.append(new Map([[player!, local]]))
         for (const entry of placed) {
           entry.until = deadline(entry)
           entry.at = tick
@@ -352,7 +388,7 @@ export function client<D extends Scene.Spec, P extends string, L extends Input.L
         const { resolved, expired, missed } = settle(run)
         let staged: ReturnType<typeof history.reconcile>
         try {
-          staged = history.reconcile(run, player, missed.map(entry => entry.command))
+          staged = history.reconcile(run, player ?? undefined, missed.map(entry => entry.command))
         } catch (cause) {
           // A bad future packet must not poison the gap forever. The sender can retransmit the run.
           for (const item of run) buffered.delete(item.tick)
@@ -381,11 +417,18 @@ export function client<D extends Scene.Spec, P extends string, L extends Input.L
   })
 }
 
+/** Join using a fresh snapshot issued for this player. */
+export function client<D extends Scene.Spec, P extends string, L extends Input.Layout, E, R>(
+  rules: Definition<D, P, L, E, R>, player: NoInfer<P>, snapshot: string, options: Options = {}
+) {
+  return connect(rules, player, snapshot, options)
+}
+
 /** Follow confirmed frames without a local input channel or a prediction driver. */
-export function spectator<D extends Scene.Spec, P extends string, L extends Input.Layout, C, E, R>(
-  rules: Definition<D, P, L, C, E, R>, snapshot: string, options: Options = {}
+export function spectator<D extends Scene.Spec, P extends string, L extends Input.Layout, E, R>(
+  rules: Definition<D, P, L, E, R>, snapshot: string, options: Options = {}
 ): Effect.Effect<Spectator<D, P>, InvalidPacket | Game.InvalidCheckpoint, Scope.Scope> {
   // The local player is only used when predicting inputs. Drop that capability entirely.
-  return Effect.map(client(rules, rules.players[0]!, snapshot, options),
-    ({ player: _, step: __, send: ___, lead: ____, ...viewer }) => viewer)
+  return Effect.map(connect(rules, null, snapshot, options),
+    ({ player: _, step: __, lead: ___, ...viewer }) => viewer)
 }

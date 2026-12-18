@@ -3,7 +3,9 @@ import * as Data from "effect/Data"
 import type * as Effect from "effect/Effect"
 import * as Pipeable from "effect/Pipeable"
 import type * as Stream from "effect/Stream"
-import type { Closed, InputFull, Lagged, PolicyBusy, TickFailed, Ticket } from "./Game.js"
+import type { Ticket } from "./Action.js"
+import type * as Player from "./Player.js"
+import type { Closed, InputFull, Lagged, PolicyBusy, TickFailed } from "./Game.js"
 import type * as Route from "./Route.js"
 import type * as Scene from "./Scene.js"
 import type { Confirmation } from "./Policy.js"
@@ -124,6 +126,7 @@ export type MatchEvent<S extends Scene.Any> = S extends Scene.Any ? {
 } : never
 
 export interface Match<S extends Scene.Any, E = never, P = never> extends Source {
+  readonly player: <T extends S>(scene: T, options?: { readonly instance: number }) => Player.Player<T["spec"], Inactive>
   readonly send: <T extends S, A extends Scene.Intent<T["spec"]>>(
     scene: T, action: A, options?: { readonly instance: number }
   ) => Effect.Effect<Ticket<Scene.Receipt<Extract<Scene.Actions<T["spec"]>, { readonly tag: A["_tag"] }>>>, Closed | Inactive | InputFull>

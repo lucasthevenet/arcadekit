@@ -2,7 +2,7 @@ import { Effect } from "effect"
 import { Input, Scene } from "arcadekit"
 import { BrowserHost, BrowserInput, Canvas } from "arcadekit/browser"
 import { Multiplayer } from "arcadekit/multiplayer"
-import { Race as Network } from "../examples/multiplayer.ts"
+import { Dash, Race as Network } from "../examples/multiplayer.ts"
 import { Boost, Race } from "../examples/race.ts"
 import { Continue, Pause } from "../examples/relay.ts"
 import { RelayScreen } from "../examples/relay-canvas.ts"
@@ -58,11 +58,11 @@ Effect.gen(function*() {
   stage.input(Screen.game.scene)
   const reader = yield* BrowserInput.open(canvas, Network.input, {
     bindings: { move: Input.pointer("x") },
-    triggers: [Input.press(Input.any(Input.mouse(), Input.touch()), "dash")]
+    triggers: [Input.press(Input.any(Input.mouse(), Input.touch()), new Dash())]
   })
   const client = yield* Multiplayer.client(Network, "mint", "")
   const { input, commands } = yield* reader.sample
-  for (const command of commands) yield* client.send(command)
+  for (const command of commands) yield* client.player.send(command)
   yield* client.step(input)
   // @ts-expect-error the reader preserves literal command types
   yield* reader.context({ onPress: { KeyA: "walk" } })

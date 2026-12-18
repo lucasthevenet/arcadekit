@@ -244,7 +244,7 @@ it.effect("corrupt ticks, unknown actions and mismatched checkpoints report type
     const json = Replay.encode(yield* recorder.stop)
     const raw = JSON.parse(json)
     for (const bad of [
-      "{", { ...raw, version: 5 }, { ...raw, format: 2 }, { ...raw, random: "unknown" },
+      "{", { ...raw, version: 5 }, { ...raw, format: 1 }, { ...raw, random: "unknown" },
       { ...raw, endTick: 99 }, { ...raw, ticks: raw.ticks.slice(1) }, { ...raw, ticks: raw.ticks.toReversed() },
       { ...raw, initial: { ...raw.initial, checkpoint: "null" } },
       { ...raw, ticks: [raw.ticks[0], { ...raw.ticks[1], checkpoint: raw.initial.checkpoint }] }

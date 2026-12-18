@@ -91,7 +91,10 @@ export function serve<D extends Scene.Spec>(scene: Scene.Scene<D>, port: Port, o
             ...[{ seed: data.seed, prepared: codec.decodePrepared?.(data.prepared) }] as Scene.InitialArgs<D>)
       } else if (data.kind === "step" && state) {
         if (!Array.isArray(data.actions)) throw new TypeError("Invalid actions")
-        const actions = data.actions.map((raw: unknown) => Effect.runSync(scene.decodeAction(raw)))
+        const actions = data.actions.map(({ action, player }: { action: unknown; player?: { slot: number } }) => {
+          const decoded = Effect.runSync(scene.decodeAction(action))
+          return player ? { action: decoded, player } : decoded
+        })
         const frame = scene.step(state, { actions, input: data.input })
         next = frame.state
         events = frame.events
@@ -210,7 +213,9 @@ export function open<D extends Scene.Spec>(
       initial, stop,
       step: (batch = {}, buffer) => request(() => ({
         kind: "step", buffer, input: Input.sample(scene.spec.input ?? {}, batch.input ?? {}),
-        actions: (batch.actions ?? []).map(a => codec.actions.get(a._tag)!(a))
+        actions: (batch.actions ?? []).map(a => "_tag" in a
+          ? { action: codec.actions.get(a._tag)!(a) }
+          : { player: a.player, action: codec.actions.get(a.action._tag)!(a.action) })
       }), buffer ? [buffer] : []).pipe(Effect.flatMap(frame)),
       checkpoint: request(() => ({ kind: "checkpoint" })).pipe(Effect.flatMap(data => {
         const value = (data as { checkpoint?: unknown }).checkpoint

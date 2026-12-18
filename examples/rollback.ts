@@ -2,7 +2,7 @@ import { Effect } from "effect"
 import { Tick } from "arcadekit"
 import { Inspector, Profiler } from "arcadekit/inspector"
 import { Multiplayer } from "arcadekit/multiplayer"
-import { Race, Track } from "./multiplayer.ts"
+import { Dash, Race, Track } from "./multiplayer.ts"
 import { draw } from "./rollback-track.ts"
 
 const nextFrame = Effect.callback<number>(resume => {
@@ -14,9 +14,9 @@ const nextFrame = Effect.callback<number>(resume => {
 export const play = Effect.scoped(Effect.gen(function*() {
   const options = { maxPrediction: 24 }
   const host = yield* Multiplayer.host(Race, {}, { ...options, match: "demo", seed: 17 })
-  const start = yield* host.snapshot
+  const start = yield* host.snapshot("coral")
   const coral = yield* Multiplayer.client(Race, "coral", start, options)
-  const mint = yield* Multiplayer.client(Race, "mint", start, options)
+  const mint = yield* Multiplayer.client(Race, "mint", yield* host.snapshot("mint"), options)
   const clock = Tick.driver(Track.spec.clock)
   const queue: Array<{ coral: string; mint: string; sentAt: number }> = []
   const traffic = Profiler.traffic()
@@ -83,9 +83,9 @@ export const play = Effect.scoped(Effect.gen(function*() {
   const advance = Effect.gen(function*() {
     tick++
     const speed = held.has("KeyA") ? 0.125 : held.has("KeyD") ? 1 : 0.625
-    if (dash) yield* coral.send("dash")
+    if (dash) yield* coral.player.send(new Dash())
     dash = false
-    if (tick % 145 === 45) yield* mint.send("dash")
+    if (tick % 145 === 45) yield* mint.player.send(new Dash())
     const a = yield* coral.step({ move: speed })
     const b = yield* mint.step({ move: tick % 120 < 60 ? 0.5 : 1 })
     traffic.packet("sent", a.packet)

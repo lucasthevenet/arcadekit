@@ -264,7 +264,7 @@ it("retargeting mid-gather cancels that wait and carrying keeps its load through
   for (let i = 0; i < 120; i++) state = Meadow.step(state).state
   assert.equal(state.model.bee.active, "Carry")
   assert.equal(state.model.bee.board.nectar, 1)
-  state = Meadow.step(state, { actions: [new Weather(), new Select({ flower: 2 })] }).state
+  state = Meadow.step(state, { actions: [Meadow.local(new Weather()), new Select({ flower: 2 })] }).state
   assert.equal(state.model.bee.active, "Shelter")
   for (let i = 0; i < 239; i++) state = Meadow.step(state).state
   assert.equal(state.model.sky.value, "Drizzle")
@@ -279,11 +279,10 @@ it("retargeting mid-gather cancels that wait and carrying keeps its load through
 it.effect("late rain rolls a predicted harvest back and matches an in-order scene and client", () =>
   Effect.gen(function*() {
     const rules = Multiplayer.define(Game.fromScene(Meadow), {
-      players: ["keeper"], input: {}, command: Schema.Literal("rain"),
-      intent: () => new Weather()
+      players: ["keeper"], input: {}
     })
     const host = yield* Multiplayer.host(rules, {}, { match: "pollination" })
-    const client = yield* Multiplayer.client(rules, "keeper", yield* host.snapshot)
+    const client = yield* Multiplayer.client(rules, "keeper", yield* host.snapshot("keeper"))
     let expected = Meadow.initial({})
     for (let i = 0; i < 104; i++) {
       yield* host.receive("keeper", (yield* client.step()).packet)
@@ -294,10 +293,10 @@ it.effect("late rain rolls a predicted harvest back and matches an in-order scen
     assert.equal(expected.model.bee.active, "Gather")
     const packets: string[] = []
     for (let i = 0; i < 8; i++) {
-      if (i === 0) yield* client.send("rain")
+      if (i === 0) yield* client.player.send(new Weather())
       packets.push((yield* client.step()).packet)
       yield* host.step()
-      expected = Meadow.step(expected, { actions: i === 0 ? [new Weather()] : [] }).state
+      expected = Meadow.step(expected, { actions: i === 0 ? [Meadow.local(new Weather())] : [] }).state
     }
     assert.equal(yield* host.read(s => s.predicted.model.bee.active), "Carry")
     const correction = yield* host.receive("keeper", packets[0]!)

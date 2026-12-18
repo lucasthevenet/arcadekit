@@ -81,10 +81,10 @@ class RadioBlocked extends Rejection.make("RadioBlocked", { reason: Radio.failur
 class QuestBlocked extends Rejection.make("QuestBlocked", { reason: Log.failure }) {}
 class WaitForOrders extends Rejection.make("WaitForOrders") {}
 class WrongSignal extends Rejection.make("WrongSignal", { expected: lamp }) {}
-export class Answer extends Action.make("Answer", {
+export class Answer extends Action.player("Answer", {
   input: { reply: Radio.reply }, events: [Answered, Accepted, Claimed], rejects: [RadioBlocked, QuestBlocked]
 }) {}
-export class Signal extends Action.make("Signal", {
+export class Signal extends Action.player("Signal", {
   input: { lamp }, events: [Flashed], rejects: [QuestBlocked, WaitForOrders, WrongSignal]
 }) {}
 export class Restart extends Action.make("Restart", { events: [Restarted] }) {}

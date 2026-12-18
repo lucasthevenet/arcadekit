@@ -2,7 +2,6 @@ import * as Effect from "effect/Effect"
 import * as Semaphore from "effect/Semaphore"
 import type * as Scope from "effect/Scope"
 import type * as Input from "../Input.js"
-import type * as Scene from "../Scene.js"
 import { capacity } from "../internal/runtime.js"
 import type * as Multiplayer from "../multiplayer/Multiplayer.js"
 import { protocol } from "../multiplayer/wire.js"
@@ -82,7 +81,7 @@ function connect<S, V, O>(contract: Contract<S, V, O>, link: Transport.Connectio
       get stats() { return { full, delta, resync, bytes } },
       next, sample: tick => decoder.sample(tick)!, close: link.close
     }
-    return { client, send, accepted: decoder.accepted }
+    return { client, send, accepted: decoder.accepted, generation: decoder.generation }
   })
 }
 
@@ -96,8 +95,7 @@ export function spectator<S, V, O>(contract: Contract<S, V, O>, link: Transport.
 /** Pass a multiplayer definition or just its public input metadata. No scene code runs here. */
 export function player<S, V, O, P extends string, L extends Input.Layout, C = never>(
   contract: Contract<S, V, O>,
-  rules: Pick<Multiplayer.Definition<Scene.Spec, P, L, C, never, never>,
-    "players" | "input" | "command" | "signature" | "hashInterval">,
+  rules: Multiplayer.Protocol<P, L, C>,
   player: NoInfer<P>, link: Transport.Connection, options: Options = {}
 ): Effect.Effect<Player<S, V, O, L, C>, Error, Scope.Scope> {
   return Effect.gen(function*() {
@@ -109,8 +107,8 @@ export function player<S, V, O, P extends string, L extends Input.Layout, C = ne
     let cursor = opened.accepted
     const encode = (tick: number, input: Partial<Input.State<L>>, commands: readonly C[]) => Effect.try({
       try() {
-        const queue = commands.map((value, i) => ({ ...wire.command(cursor + i + 1, value), until: undefined }))
-        const { packet } = wire.submit(client.latest.match, player, tick, input, queue)
+        const queue = commands.map((value, i) => ({ ...wire.command(opened.generation, cursor + i + 1, value), until: undefined }))
+        const { packet } = wire.submit(client.latest.match, player, opened.generation, tick, input, queue)
         cursor += queue.length
         return packet
       },
