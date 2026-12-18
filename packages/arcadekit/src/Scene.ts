@@ -54,7 +54,9 @@ export type Fact<D extends Spec> = Events<D>["Type"]
 export type Refusal<D extends Spec> = Actions<D>["rejects"][number]["Type"]
 
 /** Even a model with no fields must reject promises and suspended work. */
-export type Next<D extends Spec> = Model<D> & { readonly then?: never; readonly [Effect.TypeId]?: never }
+export type Next<D extends Spec> = (unknown extends Model<D>
+  ? Readonly<Record<string, unknown>> | string | number | boolean | readonly unknown[]
+  : Model<D>) & { readonly then?: never; readonly [Effect.TypeId]?: never }
 type Patch<M> = { readonly [K in keyof M]?: M[K] | ((value: M[K]) => M[K]) }
 
 export interface Read<D extends Spec, W = World.Read<D>> {

@@ -3,7 +3,7 @@ import { it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
 import { TestClock } from "effect/testing"
 import { Action, Event, Input, Policy, Scene, Session, Simulation, Tick } from "arcadekit"
-import { Pause, Relay, Start, WindRelay } from "../examples/relay.ts"
+import { PauseRun, Relay, Start, WindRelay } from "../examples/relay.ts"
 
 class Moved extends Event.make("Moved") {}
 class Move extends Action.player("Move", { events: [Moved] }) {}
@@ -61,7 +61,7 @@ it.effect("managed compositions keep scene routing, pause and restore on tick bo
     yield* session.send(WindRelay, new Start({ runId: "1" }))
     yield* TestClock.adjust(17)
     assert.equal(yield* session.read(s => s.current.name), "Race")
-    yield* session.transition(Scene.push(Pause, {}))
+    yield* session.send(WindRelay, new PauseRun())
     yield* TestClock.adjust(34)
     const paused = yield* session.read(s => s.scenes[1]!.state.tick)
     yield* TestClock.adjust(50)

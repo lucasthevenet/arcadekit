@@ -14,25 +14,39 @@ export const Results = Scene.define({
   props: Schema.Struct({ runId: Schema.String, ticks: Schema.Int })
 }).logic({})
 
-const lobby = Scene.child(Lobby, { props: {} })
-const run = ({ runId }: Scene.Props<typeof Race.spec>) => Scene.child(Race, {
-  props: { runId },
-  onEmit: {
-    Finished: ($, { ticks }) => $.run(Scene.replace(Results, { runId, ticks }))
-  }
-})
+const Model = Schema.Union([
+  Schema.TaggedStruct("Lobby", { paused: Schema.Boolean }),
+  Schema.TaggedStruct("Racing", { runId: Schema.String, paused: Schema.Boolean }),
+  Schema.TaggedStruct("Results", { runId: Schema.String, ticks: Schema.Int })
+])
+const home = () => ({ _tag: "Lobby", paused: false } as const)
 
 export const WindRelay = Scene.define({
-  name: "WindRelay", actions: [Start, PauseRun, Continue, ReturnHome]
+  name: "WindRelay", model: Model, clock: Race.spec.clock,
+  actions: [Start, PauseRun, Continue, ReturnHome],
+  children: ({ model }) => ({
+    lobby: model._tag === "Lobby" && Scene.child(Lobby, {
+      props: {}, status: model.paused ? "sleeping" : "active"
+    }),
+    race: model._tag === "Racing" && Scene.child(Race, {
+      key: model.runId, props: { runId: model.runId },
+      status: model.paused ? "paused" : "active",
+      onEmit: {
+        Finished: ($, { ticks }) => $.set({ _tag: "Results", runId: model.runId, ticks })
+      }
+    }),
+    pause: model._tag !== "Results" && model.paused && Scene.child(Pause, { props: {} }),
+    results: model._tag === "Results" && Scene.child(Results, {
+      props: { runId: model.runId, ticks: model.ticks }
+    })
+  })
 }).logic({
-  initial: lobby,
-  children: [Race, Pause, Results],
-  restoreChild: { Race: run },
+  init: home,
   update: {
-    Start: ($, { runId }) => $.run(Scene.replace(run({ runId }))),
-    PauseRun: $ => $.run(Scene.push(Pause, {})),
-    Continue: $ => $.run(Scene.pop()),
-    ReturnHome: $ => $.run(Scene.replace(lobby))
+    Start: ($, { runId }) => $.set({ _tag: "Racing", runId, paused: false }),
+    PauseRun: $ => $.model._tag === "Results" ? $.model : $.set({ ...$.model, paused: true }),
+    Continue: $ => $.model._tag === "Results" ? $.model : $.set({ ...$.model, paused: false }),
+    ReturnHome: $ => $.set(home())
   }
 })
 

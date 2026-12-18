@@ -4,7 +4,7 @@ import { it } from "@effect/vitest"
 import { Deferred, Effect, Fiber, Schema, Stream } from "effect"
 import { Simulation, Session, Policy, Scene, Tick } from "arcadekit"
 import { Boost, Race } from "../examples/race.ts"
-import { Continue, Lobby, Pause, Relay, Results, Start, WindRelay } from "../examples/relay.ts"
+import { Continue, Lobby, Pause, PauseRun, Relay, Results, Start, WindRelay } from "../examples/relay.ts"
 import { Rink } from "../examples/rink.ts"
 
 it.effect("a restored stack and uninterrupted play agree across nested covers, parallel scenes and new instances", () =>
@@ -107,7 +107,7 @@ it.effect("all members validate before leasing resources and a failed restore un
     const match = yield* Session.open(Relay, {})
     yield* match.send(WindRelay, new Start({ runId: "one" }))
     yield* match.step()
-    yield* match.transition(Scene.push(Pause, {}))
+    yield* match.send(WindRelay, new PauseRun())
     yield* match.step()
     const saved = yield* match.checkpoint
     yield* match.stop
@@ -126,16 +126,16 @@ it.effect("all members validate before leasing resources and a failed restore un
       Simulation.withPreparation(Scene.resources(Pause, (_, id) => Effect.andThen(acquire(id), Effect.fail("offline" as const))))
     )
     const data = JSON.parse(saved)
-    const [root, base, top] = data.layers
-    const [menu] = top.members
+    const [root, base] = data.layers
+    const [race, menu] = base.members
     for (const patch of [
       { format: 1 }, { game: "wrong" }, { version: 2 }, { initial: "Race" }, { scenes: data.scenes.slice(1) },
       { layers: [] }, { layers: [base, base] }, { tick: 0 }, { lastId: 2 }, { lastKey: -1 }, { seed: -1 },
-      { tick: Number.MAX_SAFE_INTEGER + 1 }, { typo: true }, { layers: [root, base, { ...top, below: "hidden" }] },
+      { tick: Number.MAX_SAFE_INTEGER + 1 }, { typo: true }, { layers: [root, { ...base, below: "hidden" }] },
       ...[{ id: 3 }, { name: "missing" }, { status: "hidden" }, { checkpoint: "bad" },
         { checkpoint: Lobby.checkpoint(Lobby.initial({})) }, { checkpoint: JSON.stringify({
           ...JSON.parse(menu.checkpoint), version: 3
-        }) }].map(fields => ({ layers: [root, base, { ...top, members: [{ ...menu, ...fields }] }] }))
+        }) }].map(fields => ({ layers: [root, { ...base, members: [race, { ...menu, ...fields }] }] }))
     ]) {
       assert.ok((yield* Effect.flip(Session.restore(game, JSON.stringify({ ...data, ...patch })))) instanceof Session.InvalidCheckpoint)
     }
@@ -144,9 +144,9 @@ it.effect("all members validate before leasing resources and a failed restore un
     assert.equal(yield* Effect.flip(Session.restore(game, saved)), "offline")
     assert.deepEqual(log, ["open 3", "open 4", "close 4", "close 3"])
     assert.throws(() => Scene.define({ name: "WindRelay", version: 0 }).logic({}), /version/)
-    const upgraded = Scene.define({ name: "WindRelay", version: 2 }).logic({
-      initial: Scene.child(Lobby, { props: {} }), children: WindRelay.tree.children
-    })
+    const upgraded = Scene.define({
+      name: "WindRelay", version: 2, children: () => ({ lobby: Scene.child(Lobby, { props: {} }) })
+    }).logic({})
     assert.ok((yield* Effect.flip(Session.restore(upgraded, saved))) instanceof Session.InvalidCheckpoint)
   }), 4000)
 
@@ -173,7 +173,7 @@ it.effect("the saved pause menu still routes through to the same results as unin
     yield* match.send(WindRelay, new Start({ runId: "relay" }))
     yield* match.step()
     yield* match.send(Race, new Boost())
-    yield* match.transition(Scene.push(Pause, {}))
+    yield* match.send(WindRelay, new PauseRun())
     yield* match.step()
     const saved = yield* match.checkpoint
     yield* match.stop

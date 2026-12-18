@@ -1,4 +1,5 @@
-import { Simulation, Scene } from "arcadekit"
+import { Action, Simulation, Scene } from "arcadekit"
+import { Schema } from "effect"
 import { Asset } from "arcadekit/assets"
 import { Audio } from "arcadekit/audio"
 import { Boosted, Finished, Race } from "./race.ts"
@@ -31,7 +32,14 @@ function tone(hz: number) {
 }
 
 export const Cues = Asset.bundle("sprint", { boost: tone(523.25), finish: tone(783.99) })
-export const Practice = Simulation.fromScene(Race, Scene.resources(Race, () => Audio.prepare(Cues.boost))).pipe(
+export class Restart extends Action.make("Restart") {}
+const Training = Scene.define({
+  name: "Training", model: Schema.Int, clock: Race.spec.clock,
+  props: Race.spec.props, actions: [Restart],
+  children: ({ props, model }) => ({ race: Scene.child(Race, { props, key: String(model) }) })
+}).logic({ init: () => 0, update: { Restart: $ => $.set($.model + 1) } })
+export const Practice = Simulation.fromScene(Training).pipe(
+  Simulation.withPreparation(Scene.resources(Race, () => Audio.prepare(Cues.boost))),
   Simulation.withPolicy(Audio.on(Race, Boosted, { clip: Cues.boost, bus: "effects" })),
   Simulation.withPolicy(Audio.on(Race, Finished, { clip: Cues.finish, bus: "effects", priority: 5 }))
 )

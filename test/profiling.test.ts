@@ -17,7 +17,7 @@ import { dominoes, settings as settings3D } from "../examples/dominoes.ts"
 import { landing, settings } from "../examples/landing.ts"
 import { Race } from "../examples/multiplayer.ts"
 import { Drop, pegDrop } from "../examples/profiling.ts"
-import { Pause, Relay } from "../examples/relay.ts"
+import { Lobby, Pause, PauseRun } from "../examples/relay.ts"
 
 it.live("a bounded, immutable window captures ordered spans without model, input or replay data", () =>
   Effect.gen(function*() {
@@ -101,10 +101,17 @@ it.live("profile ownership, sampler failures, stop and scope exit are isolated p
 
 it.live("stacked scenes keep distinct instance spans, including the transition tick", () =>
   Effect.gen(function*() {
+    const Relay = Scene.define({
+      name: "WindRelay", actions: [PauseRun], model: Schema.Boolean,
+      children: ({ model }) => ({
+        lobby: Scene.child(Lobby, { props: {} }),
+        menu: model && Scene.child(Pause, { props: {} })
+      })
+    }).logic({ init: () => false, update: { PauseRun: $ => $.set(true) } })
     const match = yield* Session.open(Relay, {})
     let now = 0
     const profile = yield* Profiler.attach(match, { now: () => ++now })
-    yield* match.transition(Scene.push(Pause, {}, { below: "continue" }))
+    yield* match.send(Relay, new PauseRun())
     yield* match.step()
     yield* match.step()
     const { ticks } = yield* profile.snapshot

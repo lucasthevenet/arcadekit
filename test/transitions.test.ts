@@ -1,9 +1,9 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
-import { Cause, Context, Deferred, Effect } from "effect"
+import { Cause, Context, Deferred, Effect, Schema } from "effect"
 import { Simulation, Session, Scene } from "arcadekit"
 import { Race } from "../examples/race.ts"
-import { Lobby, Pause, Relay, Results, Start, WindRelay } from "../examples/relay.ts"
+import { Lobby, PauseRun, Relay, ReturnHome, Start, WindRelay } from "../examples/relay.ts"
 
 class Log extends Context.Service<Log, { write: (line: string) => void }>()("test/Log") {}
 
@@ -26,18 +26,18 @@ it.effect("loading uses the opening services, leaves the source live and commits
       })))
     )
     const match = yield* Session.open(game, {}).pipe(Effect.provideService(Log, { write: v => log.push(v) }))
-    const move = yield* match.transition(Scene.replace(Race, { runId: "r7" }))
+    yield* match.send(WindRelay, new Start({ runId: "r7" }))
     for (let i = 0; i < 3; i++) yield* match.step()
     const loading = yield* match.read(s => s)
-    assert.equal(loading.pending, move.key)
+    assert.ok(loading.pending)
     assert.equal(loading.current.name, "Lobby")
     assert.equal(loading.current.state.tick, 3)
     assert.deepEqual(log, ["open lobby", "open r7"])
     yield* Deferred.succeed(gate, undefined)
-    yield* move.awaitReady
+    yield* Effect.yieldNow
     assert.equal(yield* match.read(s => s.current.name), "Lobby")
     const first = yield* match.step()
-    yield* move.awaitCommitted
+    assert.equal(first.state.lastTransition?.key, loading.pending)
     assert.equal(first.state.pending, undefined)
     assert.equal(first.state.current.name, "Race")
     assert.equal(first.state.current.state.tick, 0)
@@ -82,39 +82,33 @@ it.effect("superseding a load interrupts its work and a late completion cannot s
           yield* Effect.uninterruptible(Deferred.await(blocked))
         }))
     const match = yield* Session.open(Relay.pipe(Simulation.withPreparation(prepare)), {})
-    const first = yield* match.transition(Scene.replace(Race, { runId: "cancel" }))
-    const second = yield* match.transition(Scene.replace(Race, { runId: "late" }))
-    assert.ok((yield* Effect.flip(first.awaitCommitted)) instanceof Session.Superseded)
+    const request = (runId: string) => Effect.andThen(match.send(WindRelay, new Start({ runId })), match.step())
+    const first = (yield* request("cancel")).state.pending
+    const second = (yield* request("late")).state.pending
+    assert.ok(first && second && first !== second)
     assert.ok(interrupted)
-    const third = yield* match.transition(Scene.push(Pause, {}))
-    assert.ok((yield* Effect.flip(second.awaitReady)) instanceof Session.Superseded)
-    assert.ok((yield* Effect.flip(second.awaitCommitted)) instanceof Session.Superseded)
-    yield* match.step()
-    yield* third.awaitCommitted
+    yield* match.send(WindRelay, new ReturnHome())
+    yield* match.send(WindRelay, new PauseRun())
+    const third = (yield* match.step()).state.lastTransition
     yield* Deferred.succeed(blocked, undefined)
     yield* Deferred.await(finalized)
     const now = (yield* match.step()).state
     assert.equal(now.current.name, "Pause")
-    assert.equal(now.lastTransition?.key, third.key)
+    assert.equal(now.lastTransition?.key, third?.key)
     assert.deepEqual(now.scenes.map(s => s.name), ["WindRelay", "Lobby", "Pause"])
   }), 3000)
 
-it.effect("a prepared but uncommitted scene closes when replaced and input order wins route conflicts", () =>
+it.effect("only the final model of a tick acquires children", () =>
   Effect.gen(function*() {
-    const released: string[] = []
+    const acquired: string[] = []
     const game = Relay.pipe(Simulation.withPreparation(Scene.prepare(Race, ({ props }) =>
-      Effect.addFinalizer(() => Effect.sync(() => { released.push(props.runId) })))))
+      Effect.sync(() => { acquired.push(props.runId) }))))
     const match = yield* Session.open(game, {})
-    const old = yield* match.transition(Scene.replace(Race, { runId: "old" }))
-    yield* old.awaitReady
     yield* match.send(WindRelay, new Start({ runId: "first" }))
     yield* match.send(WindRelay, new Start({ runId: "second" }))
     const now = (yield* match.step()).state
-    assert.deepEqual(now.current.state.props, { runId: "first" })
-    assert.ok((yield* Effect.flip(old.awaitCommitted)) instanceof Session.Superseded)
-    assert.deepEqual(released, ["old"])
-    yield* match.stop
-    assert.deepEqual(released, ["old", "first"])
+    assert.deepEqual(now.current.state.props, { runId: "second" })
+    assert.deepEqual(acquired, ["second"])
   }), 3000)
 
 it.effect("a failed initial preparation releases resources before returning an error", () =>
@@ -128,40 +122,33 @@ it.effect("a failed initial preparation releases resources before returning an e
     assert.ok(cleaned)
   }), 3000)
 
-it.effect("closing the outer scope cancels an outstanding load and settles both waits", () => Effect.gen(function*() {
+it.effect("closing the outer scope cancels an outstanding child load", () => Effect.gen(function*() {
   let cleaned = 0
-  const ticket = yield* Effect.scoped(Effect.gen(function*() {
+  yield* Effect.scoped(Effect.gen(function*() {
     const prep = Scene.prepare(Race, Effect.gen(function*() {
       yield* Effect.addFinalizer(() => Effect.sync(() => { cleaned++ }))
       yield* Effect.never
     }))
     const match = yield* Session.open(Relay.pipe(Simulation.withPreparation(prep)), {})
-    return yield* match.transition(Scene.push(Race, { runId: "end" }))
+    yield* match.send(WindRelay, new Start({ runId: "end" }))
+    assert.ok((yield* match.step()).state.pending)
   }))
   assert.equal(cleaned, 1)
-  assert.ok(Effect.runSync(Effect.flip(ticket.awaitReady)) instanceof Session.Closed)
-  assert.ok(Effect.runSync(Effect.flip(ticket.awaitCommitted)) instanceof Session.Closed)
 }))
 
-it.effect("bad props, an unknown destination, duplicate instances and an invalid pop are recoverable", () =>
+it.effect("invalid child props fail preparation and keep the previous instance playable", () =>
   Effect.gen(function*() {
-    const match = yield* Session.open(Relay, {})
-    for (const move of [
-      Scene.replace(Race, { runId: 42 } as never), Scene.push(Lobby, {}), Scene.pop(),
-      Scene.pause(Results), Scene.stop(Lobby)
-    ]) {
-      const ticket = yield* match.transition(move)
-      assert.ok((yield* Effect.flip(ticket.awaitReady)) instanceof Session.TransitionFailed)
-      assert.equal((yield* match.step()).state.current.id, 2)
-      assert.ok((yield* Effect.flip(ticket.awaitCommitted)) instanceof Session.TransitionFailed)
-    }
-    const dynamic = Scene.define({ name: "Dynamic", actions: [Start] }).logic({
-      initial: Scene.child(Lobby, { props: {} }),
-      update: { Start: $ => $.run(Scene.replace(Race, { runId: "unknown" })) }
-    })
-    const bad = yield* Session.open(dynamic, {})
-    yield* bad.send(dynamic, new Start({ runId: "test" }))
-    assert.ok((yield* bad.step()).state.lastTransition instanceof Session.TransitionFailed)
+    const Dynamic = Scene.define({
+      name: "Dynamic", actions: [Start], model: Schema.Boolean,
+      children: ({ model }) => ({
+        lobby: !model && Scene.child(Lobby, { props: {} }),
+        race: model && Scene.child(Race, { props: { runId: 42 } as never })
+      })
+    }).logic({ init: () => false, update: { Start: $ => $.set(true) } })
+    const match = yield* Session.open(Dynamic, {})
+    yield* match.send(Dynamic, new Start({ runId: "invalid" }))
+    assert.ok((yield* match.step()).state.lastTransition instanceof Session.TransitionFailed)
+    assert.equal((yield* match.step()).state.current.id, 2)
   }), 3000)
 
 it.effect("retiring an instance does not block the next tick and shutdown joins its finalizer", () =>
@@ -173,7 +160,7 @@ it.effect("retiring an instance does not block the next tick and shutdown joins 
       yield* Deferred.succeed(released, undefined)
     })))
     const match = yield* Session.open(Relay.pipe(Simulation.withPreparation(prepare)), {})
-    yield* match.transition(Scene.replace(Race, { runId: "race" }))
+    yield* match.send(WindRelay, new Start({ runId: "race" }))
     yield* match.step()
     assert.equal((yield* match.step()).state.current.state.tick, 1)
     assert.equal(yield* Deferred.isDone(released), false)

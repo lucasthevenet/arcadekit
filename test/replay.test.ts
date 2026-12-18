@@ -5,7 +5,7 @@ import { Action, Event, Simulation, Session, Input, Policy, Scene, Tick } from "
 import { Replay, Snapshot } from "arcadekit/replay"
 import { Couriers, Dispatch, Packages } from "../examples/couriers.ts"
 import { Boost, Boosted, CoolingDown, Finished, Race } from "../examples/race.ts"
-import { Continue, Lobby, Pause, Relay, Start, WindRelay } from "../examples/relay.ts"
+import { Continue, Lobby, Pause, PauseRun, Relay, Start } from "../examples/relay.ts"
 import { Rink } from "../examples/rink.ts"
 
 const practice = Simulation.fromScene(Race)
@@ -136,15 +136,26 @@ it.effect("a bounded recorder rotates whole intervals, owns immutable snapshots 
     assert.ok((yield* Effect.flip(Replay.record(live, { maxTicks: 2, checkpointInterval: 3 }))) instanceof Replay.RecordingError)
   }), 5000)
 
-it.effect("composed playback checks routed requests, active siblings, sleeping layers and the original match clock", () =>
+it.effect("composed playback checks declared children, active siblings, sleeping layers and the original match clock", () =>
   Effect.gen(function*() {
-    const tree = (move: boolean) => Scene.define(WindRelay.spec).logic({
-      initial: Scene.child(Lobby, { props: {} }), children: [Race, Rink, Pause],
+    const tree = (move: boolean) => Scene.define({
+      name: "WindRelay", actions: [Start, PauseRun, Continue],
+      model: Schema.Struct({ run: Schema.NullOr(Schema.String), sleeping: Schema.Boolean }),
+      children: ({ model: { run, sleeping } }) => {
+        const status = sleeping ? "sleeping" : "active"
+        return {
+          lobby: run === null && Scene.child(Lobby, { props: {} }),
+          race: run !== null && Scene.child(Race, { props: { runId: run }, status }),
+          rink: run !== null && Scene.child(Rink, { props: {}, status }),
+          menu: sleeping && Scene.child(Pause, { props: {} })
+        }
+      }
+    }).logic({
+      init: () => ({ run: null, sleeping: false }),
       update: {
-        Start: ($, { runId }) => move ? $.run(Scene.replace(Race, { runId })) : $.model,
-        PauseRun: $ => $.run(Scene.push(Pause, {})),
-        Continue: $ => $.run(Scene.pop()),
-        ReturnHome: $ => $.run(Scene.replace(Lobby, {}))
+        Start: ($, { runId }) => move ? $.evolve({ run: runId }) : $.model,
+        PauseRun: $ => $.evolve({ sleeping: true }),
+        Continue: $ => $.evolve({ sleeping: false })
       }
     })
     const root = tree(true)
@@ -153,10 +164,9 @@ it.effect("composed playback checks routed requests, active siblings, sleeping l
     const recorder = yield* Replay.record(live, { checkpointInterval: 3 })
     yield* live.send(root, new Start({ runId: "game" }))
     yield* live.step()
-    yield* live.transition(Scene.parallel(Rink, {}))
     yield* live.step()
     yield* live.send(Race, new Boost())
-    yield* live.transition(Scene.push(Pause, {}, { below: "sleep" }))
+    yield* live.send(root, new PauseRun())
     yield* live.step({ Rink: { steer: 1 } })
     yield* live.step()
     yield* live.send(root, new Continue())

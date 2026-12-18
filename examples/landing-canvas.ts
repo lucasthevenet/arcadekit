@@ -1,11 +1,12 @@
 import { Effect, Schema } from "effect"
-import { Simulation, Scene, Tick } from "arcadekit"
+import { Action, Simulation, Scene, Tick } from "arcadekit"
 import { BrowserHost, Canvas } from "arcadekit/browser"
 import { Query } from "arcadekit/ecs"
 import { Body } from "arcadekit/physics/2d"
 import { Rapier2D } from "@arcadekit/rapier/2d"
 import { landing, settings } from "./landing.ts"
 
+class DropAgain extends Action.make("DropAgain") {}
 const Result = Scene.define({
   name: "Result", clock: Tick.fixed(60), props: Schema.Struct({ ticks: Schema.Int }), model: Schema.Struct({})
 }).logic({ init: () => ({}) })
@@ -13,15 +14,22 @@ const visible = Query.make({ read: { pose: Body.Pose, body: Body.Config } })
 
 export const drop = Effect.gen(function*() {
   const { scene } = yield* landing
-  return Simulation.fromScene(Scene.define({ name: "Drop" }).logic({
-    initial: Scene.child(scene, {
-      props: {},
-      onEmit: {
-        Contact: ($, event, state) => event.phase === "begin" && !event.sensor
-          ? $.run(Scene.replace(Result, { ticks: state.tick })) : undefined
-      }
-    }),
-    children: [Result]
+  return Simulation.fromScene(Scene.define({
+    name: "Drop", clock: scene.spec.clock, actions: [DropAgain],
+    model: Schema.Struct({ ticks: Schema.NullOr(Schema.Int) }),
+    children: ({ model }) => ({
+      landing: model.ticks === null && Scene.child(scene, {
+        props: {},
+        onEmit: {
+          Contact: ($, event, state) => event.phase === "begin" && !event.sensor
+            ? $.set({ ticks: state.tick }) : undefined
+        }
+      }),
+      result: model.ticks !== null && Scene.child(Result, { props: { ticks: model.ticks } })
+    })
+  }).logic({
+    init: () => ({ ticks: null }),
+    update: { DropAgain: $ => $.set({ ticks: null }) }
   }))
 })
 
@@ -57,7 +65,7 @@ export function play(canvas: HTMLCanvasElement) {
           }
         },
         Result: {
-          onTransition: { Space: Scene.replace(game.definition.initial, {}) },
+          onPress: { Space: new DropAgain() },
           view: (h, f) => [
             h.rect("sky", { x: 0, y: 0, width: 480, height: 320, fill: "#102a43" }),
             h.text("result", { x: 48, y: 130, font: "bold 30px sans-serif", fill: "#78ebcc",

@@ -1,9 +1,8 @@
 import { Effect } from "effect"
-import { Scene } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { BrowserHost } from "arcadekit/browser"
 import { Pixi } from "@arcadekit/pixi"
-import { Art, Circuit, Sprint } from "./assets.ts"
+import { Art, Circuit, Restart } from "./assets.ts"
 
 export const screen = Pixi.configure({ background: 0x12243e, pixelRatio: 2, scaleMode: "nearest" })
   .game(Circuit)
@@ -12,7 +11,7 @@ export const screen = Pixi.configure({ background: 0x12243e, pixelRatio: 2, scal
     size: [480, 200],
     views: {
       Sprint: {
-        onTransition: { Space: Scene.replace(Sprint, {}) },
+        onPress: { Space: new Restart() },
         view(h, f) {
           const { name, start, finish } = f.prepared.course
           const x = f.lerp(m => m.x)
