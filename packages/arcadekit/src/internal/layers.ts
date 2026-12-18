@@ -138,7 +138,16 @@ export function children(scene: Scene.Any, state: State) {
 
 export function inspect<S extends Scene.Any>(stack: Layers<Participant<S>>, pending?: (id: number) => number | undefined) {
   let current = stack.at(-1)!.members[0]!.slot
-  while (current.children?.length) current = current.children.at(-1)!.members[0]!.slot
+  while (current.children?.length) {
+    const siblings = current.children.at(-1)!.members
+    if (!Scene.isTree(current.scene) || !current.scene.bindings) {
+      current = siblings[0]!.slot
+      continue
+    }
+    const focus = siblings.findLast(member => member.status === "active")
+    if (!focus) break
+    current = focus.slot
+  }
   const scenes = walk(stack).map(({ slot, status }) =>
     Object.freeze({ id: slot.id, ...(slot.parentId !== undefined && { parentId: slot.parentId }), scene: slot.scene,
       ...(slot.bound && { childName: slot.bound.name }), ...(pending?.(slot.id) && { pending: pending(slot.id) }),

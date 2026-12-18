@@ -8,6 +8,7 @@ import type * as Simulation from "../Simulation.js"
 /** Internal props of a controlled component. Snapshots never enter a game checkpoint. */
 export interface Snapshot {
   readonly id: number
+  readonly status: Scene.Status
   readonly logic: Scene.Any
   readonly state: unknown
   readonly hosted: boolean
@@ -34,6 +35,7 @@ type Child<K, L extends Scene.Any, M, C extends TypeLambda> = Kind<C, never, nev
   readonly pending: boolean
   readonly hosted: boolean
   readonly active: boolean
+  readonly status: Scene.Status | undefined
   <R>(child: Screen<K, L, R>): View.Child<M, R> | null
 }
 
@@ -78,7 +80,7 @@ export function host<F extends TypeLambda, C extends TypeLambda = NoPlacement>()
                 if (typeof name !== "string") return undefined
                 const bound = snapshot.children.get(name)
                 const place = (child: Screen<K, Scene.Any, unknown> | object, options?: unknown) => {
-                  if (!bound) return null
+                  if (!bound || bound.status === "sleeping") return null
                   // The same typed host operation can target the bound instance instead of the parent.
                   if (!("component" in child)) {
                     if (!placeRenderer) throw new TypeError("Wrong child view for " + name)
@@ -87,7 +89,7 @@ export function host<F extends TypeLambda, C extends TypeLambda = NoPlacement>()
                   if (!("kind" in child) || !("logic" in child) || child.kind !== kind || child.logic !== bound.logic) throw new TypeError("Wrong child view for " + name)
                   return (child as Screen<K, Scene.Any, unknown>).component(h, { key: String(bound.id), props: bound, onEmit: event => event })
                 }
-                return Object.assign(place, { pending: !!bound?.pending, hosted: !!bound?.hosted, active: !!bound })
+                return Object.assign(place, { pending: !!bound?.pending, hosted: !!bound?.hosted, active: !!bound, status: bound?.status })
               }
             })
             const helper = Object.create(h, {
@@ -120,15 +122,15 @@ type Tree = Pick<Session.Match<Scene.Any>, "read" | "changes" | "send" | "player
 // Erase only the heterogeneous simulation states inside the bridge.
 function project(logic: Scene.Any, value: unknown) {
   const flat = new Map<number, Snapshot & { children: Map<string, Snapshot> }>()
-  const append = (scene: Scene.Any, id: number, state: unknown, hosted = false, pending = false) => {
-    const node = { logic: scene, id, state, hosted, pending, children: new Map<string, Snapshot>() }
+  const append = (scene: Scene.Any, id: number, state: unknown, hosted = false, pending = false, status: Scene.Status = "active") => {
+    const node = { logic: scene, id, state, status, hosted, pending, children: new Map<string, Snapshot>() }
     flat.set(id, node)
     return node
   }
   if (!Scene.isTree(logic)) return { root: append(logic, 0, value), flat }
   const snapshot = value as Session.Snapshot<Scene.Any>
   for (const item of snapshot.scenes) {
-    const node = append(item.scene, item.id, item.state, !!item.hosted, item.pending !== undefined)
+    const node = append(item.scene, item.id, item.state, !!item.hosted, item.pending !== undefined, item.status)
     if (item.parentId !== undefined && item.childName !== undefined) {
       const children = flat.get(item.parentId)!.children
       children.set(item.childName, node)
@@ -167,7 +169,7 @@ export function attach<L extends Scene.Any, R, E>(
     }))
     const dispatch = (event: Input) => Effect.gen(function*() {
       const target = current.flat.get(event.id)
-      if (!target) return
+      if (target?.status !== "active") return
       const action = yield* target.logic.decodeAction(event.action) as Effect.Effect<Message, Scene.InvalidAction>
       const player = target.logic.spec.actions?.find(a => a.tag === action._tag)?.source === "player"
       const address = { instance: event.id }
@@ -198,6 +200,7 @@ export function attach<L extends Scene.Any, R, E>(
     ), { startImmediately: true })
     return {
       publish,
+      status: (id: number) => current.flat.get(id)?.status,
       current: (id: number) => current.flat.get(id)?.state,
       previous: (id: number) => previous.flat.get(id)?.state,
       dispatch: (id: number, action: unknown) => dispatch({ _tag: "@arcadekit/dispatch", id, action })

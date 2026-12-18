@@ -254,3 +254,44 @@ test("the active camera can change without a new game", async () => {
     target.remove()
   }
 })
+
+test("a paused child keeps its canvas and a sleeping child resumes the same game", async () => {
+  const App = Scene.define({
+    name: "App", model: Schema.Int, actions: [Join],
+    children: ({ model }) => ({
+      arena: Scene.child(Arena, {
+        props: {}, status: model === 1 ? "paused" : model === 2 ? "sleeping" : "active"
+      })
+    })
+  }).logic({ init: () => 0, update: { Join: $ => $.set($.model + 1) } })
+  const Screen = Browser.scene(App).make({
+    view: h => h.main(h.children.arena(WebArena), h.button.attr("id", "next")
+      .on("click", new Join()).children(h.children.arena.status ?? "absent"))
+  })
+  const target = document.body.appendChild(document.createElement("div"))
+  const owner = Scope.makeUnsafe()
+  try {
+    await Effect.runPromise(Scope.provide(BrowserHost.mountEffect(Screen, {}, target), owner))
+    const canvas = () => target.querySelector("canvas")
+    const advance = async (status: string) => {
+      const next = target.querySelector<HTMLButtonElement>("#next")!
+      next.click()
+      await expect.poll(() => next.textContent).toBe(status)
+    }
+    await expect.poll(() => canvas()?.dataset.tick).toBeDefined()
+    const first = canvas()!
+    target.querySelector<HTMLButtonElement>("section button")!.click()
+    await expect.poll(() => target.querySelector("section button")?.textContent).toBe("Boost 1")
+    await advance("paused")
+    expect(canvas()).toBe(first)
+    first.dispatchEvent(new KeyboardEvent("keydown", { code: "Space" }))
+    await advance("sleeping")
+    expect(canvas()).toBeNull()
+    await advance("active")
+    await expect.poll(() => canvas()?.dataset.instance).toBe(first.dataset.instance)
+    expect(target.querySelector("section button")?.textContent).toBe("Boost 1")
+  } finally {
+    await Effect.runPromise(Scope.close(owner, Exit.void))
+    target.remove()
+  }
+})

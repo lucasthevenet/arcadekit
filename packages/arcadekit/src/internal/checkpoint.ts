@@ -151,7 +151,7 @@ export function restore<S extends Scene.Any, I extends S>(
           ? parent.scene.tree.children.find(child => child.spec.name === member.name) as S | undefined
           : scenes.get(member.name)
         if (!scene || scene.spec.name !== member.name || !!member.bound !== !!active ||
-            (active && (!source || member.status !== "active" || member.bound?.key !== (source.key ?? "") ||
+            (active && (!source || member.status !== (source.status ?? "active") || member.bound?.key !== (source.key ?? "") ||
               Array.from(active.values())[index] !== source))) {
           return yield* Effect.fail(new InvalidCheckpoint({ cause: new TypeError("Invalid child binding") }))
         }

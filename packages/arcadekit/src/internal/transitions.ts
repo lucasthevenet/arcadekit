@@ -165,19 +165,19 @@ export function transitions<S extends Scene.Any, I extends S, E, R, P>(
           if (retained) {
             retained.slot.source = binding
             if (!retained.slot.external) retained.slot.binding = binding
-            next.push(retained)
+            next.push(retained.status === (binding.status ?? "active") ? retained : { slot: retained.slot, status: binding.status ?? "active" })
           } else {
             const child = yield* enter(binding.scene as S, binding.props, yield* Scope.fork(parent.scope), parent.id, binding)
             child.bound = { name, key }
             child.source = binding
-            next.push({ slot: child, status: "active" })
+            next.push({ slot: child, status: binding.status ?? "active" })
           }
         }
         if (next.length === old.length && next.every((entry, i) => entry === old[i])) return
         edited = true
         parent.children = next.length ? [{ below: "continue", members: next }] : []
         for (const member of old) {
-          if (next.includes(member)) continue
+          if (next.some(item => item.slot === member.slot)) continue
           for (const { slot } of walk([layer(member.slot)]).reverse()) {
             slot.commands?.detach()
             slot.input.close()
@@ -255,7 +255,7 @@ export function transitions<S extends Scene.Any, I extends S, E, R, P>(
         if (parent && target) {
           const replacement = result.value[0]!.members[0]!
           parent.children = parent.children!.map(group => ({
-            ...group, members: group.members.map(m => m.slot === target ? replacement : m)
+            ...group, members: group.members.map(m => m.slot === target ? { ...replacement, status: m.status } : m)
           }))
         } else if (parent) parent.children = result.value
         else stack = result.value
