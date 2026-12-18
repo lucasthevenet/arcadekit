@@ -8,7 +8,7 @@ import { Component, Prefab, Query, World } from "arcadekit/ecs"
 import { Level, Partition, Region } from "arcadekit/level"
 import { Bounds2, Bounds3, Mat4, Vec2, Vec3 } from "arcadekit/math"
 import { Multiplayer } from "arcadekit/multiplayer"
-import { Alpine, Drive, length, Ready, request, Reset, Stops } from "../examples/level.ts"
+import { Alpine, Drive, length, Ready, request, Reset, Stops } from "../examples/level/level.ts"
 
 const things = Level.define({ Gem: Schema.Struct({ points: Schema.FiniteFromString }), Start: Schema.Struct({}) })
 const markers = [
@@ -154,7 +154,7 @@ it.live("spawn bindings survive ECS restore and unloading never removes a recycl
 const box = (x: number) => Bounds2.make(Vec2.make(x, -5), Vec2.make(x + 10, 5))
 
 const section = (id: string) => {
-  const source = readFileSync(new URL(`../examples/levels/${id}.tmj`, import.meta.url), "utf8")
+  const source = readFileSync(new URL(`../examples/level/levels/${id}.tmj`, import.meta.url), "utf8")
   return { id, value: Effect.runSync(Level.decode(Stops, "tiled", source)) }
 }
 

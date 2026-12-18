@@ -8,8 +8,8 @@ import { Multiplayer } from "arcadekit/multiplayer"
 import { ClientHost } from "arcadekit/client"
 import { ServerHost } from "arcadekit/server"
 import { TestNetwork } from "arcadekit/testing"
-import { serveInput } from "../examples/server-input.ts"
-import { human, Rally } from "../examples/server.ts"
+import { serveInput } from "../examples/server/server-input.ts"
+import { human, Rally } from "../examples/server/server.ts"
 
 class Paused extends Event.make("Paused") {}
 class Resumed extends Event.make("Resumed") {}

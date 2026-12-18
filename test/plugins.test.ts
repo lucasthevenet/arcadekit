@@ -4,7 +4,7 @@ import { Context, Effect, Layer } from "effect"
 import { Session } from "arcadekit"
 import { Plugin } from "arcadekit/plugins"
 import { Replay } from "arcadekit/replay"
-import { breeze, festival, Height, Kite } from "../examples/plugins.ts"
+import { breeze, festival, Height, Kite } from "../examples/plugins/plugins.ts"
 
 it("dependency order, schedules, configuration and checkpoint contracts are stable", () => {
   const { plan, scene } = festival(2)

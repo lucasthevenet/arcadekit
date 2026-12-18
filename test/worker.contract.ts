@@ -1,6 +1,6 @@
 import { WorkerHost } from "arcadekit/worker"
-import { Current, Turn } from "../examples/worker.ts"
-import { Boost } from "../examples/race.ts"
+import { Current, Turn } from "../examples/worker/worker.ts"
+import { Boost } from "../examples/race/race.ts"
 declare const worker: Worker
 declare const handle: WorkerHost.Handle<typeof Current.spec>
 WorkerHost.open(Current, worker, { props: {} })

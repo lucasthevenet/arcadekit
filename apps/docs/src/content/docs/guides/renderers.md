@@ -15,7 +15,7 @@ The same `Rink` can draw a 2D circle or a lit 3D sphere. Each view uses its own 
 
 ```ts
 import { Input } from "arcadekit"
-import { Rink } from "./examples/rink.ts"
+import { Rink } from "./examples/rink/rink.ts"
 import { Pixi } from "@arcadekit/pixi"
 import { Three } from "@arcadekit/three"
 import { Vgpu } from "@arcadekit/vgpu"
@@ -43,7 +43,7 @@ const front = Three.scene(Rink).make({
 })
 ```
 
-The [PixiJS](../../../../../../examples/pixi-circuit.ts), [Three.js](../../../../../../examples/three-circuit.ts) and [vgpu](../../../../../../examples/vgpu-circuit.ts) versions of Coral Loop share one game, course and restart action. Import `play` from any example and run `Effect.runFork(play(canvas))` on localhost or HTTPS. Focus the canvas and press Space to restart. Interrupt the fiber to close the host.
+The [PixiJS](../../../../../../examples/circuit/pixi-circuit.ts), [Three.js](../../../../../../examples/circuit/three-circuit.ts) and [vgpu](../../../../../../examples/circuit/vgpu-circuit.ts) versions of Coral Loop share one game, course and restart action. Import `play` from any example and run `Effect.runFork(play(canvas))` on localhost or HTTPS. Focus the canvas and press Space to restart. Interrupt the fiber to close the host.
 
 ## Draw several scenes together
 

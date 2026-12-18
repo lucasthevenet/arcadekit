@@ -12,7 +12,7 @@ Both single-scene sessions and composed matches expose `checkpoint`. The result 
 ```ts
 import { Effect } from "effect"
 import { Session } from "arcadekit"
-import { Continue, PauseRun, Start, WindRelay } from "./examples/relay.ts"
+import { Continue, PauseRun, Start, WindRelay } from "./examples/relay/relay.ts"
 
 const saved = await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
   const match = yield* Session.open(WindRelay, {}, { seed: 123 })
@@ -43,7 +43,7 @@ In a browser, use `yield* handle.checkpoint` and `yield* BrowserHost.restore(scr
 
 ## Store progress across releases
 
-Use `Save.define` for domain data such as settings, unlocks and personal bests. The [save example](../../../../../../examples/play-save.ts) also shows how to keep a checkpoint in a slot with `Schema.String`. The game still checks checkpoint compatibility when restoring it.
+Use `Save.define` for domain data such as settings, unlocks and personal bests. The [save example](../../../../../../examples/relay/play-save.ts) also shows how to keep a checkpoint in a slot with `Schema.String`. The game still checks checkpoint compatibility when restoring it.
 
 ```ts
 import { Effect, Option, Schema } from "effect"

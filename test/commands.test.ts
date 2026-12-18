@@ -3,8 +3,8 @@ import assert from "node:assert/strict"
 import { Effect, Latch, Schema, Stream } from "effect"
 import { Action, Session, Scene } from "arcadekit"
 import { Command, Subscription } from "arcadekit/commands"
-import { Rink } from "../examples/rink.ts"
-import { forecast, Forecast, type Route } from "../examples/commands.ts"
+import { Rink } from "../examples/rink/rink.ts"
+import { forecast, Forecast, type Route } from "../examples/commands/commands.ts"
 
 function until(done: () => boolean) {
   return Effect.gen(function*() { while (!done()) yield* Effect.yieldNow })

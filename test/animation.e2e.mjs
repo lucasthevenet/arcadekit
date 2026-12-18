@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert"
-import { Jump, end, flight } from "../examples/animation.ts"
+import { Jump, end, flight } from "../examples/animation/animation.ts"
 import { browserTest, checkReplay } from "./example-browser.mjs"
 
 browserTest("animation", async open => {

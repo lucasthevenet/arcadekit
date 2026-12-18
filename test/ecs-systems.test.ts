@@ -3,7 +3,7 @@ import { it } from "@effect/vitest"
 import { Effect, Option, Schema } from "effect"
 import { Session, Input, Scene, Tick } from "arcadekit"
 import { Component, Field, Phase, Prefab, Query, Resource, System, World } from "arcadekit/ecs"
-import { Delivered, Drift, Frozen, Movers, Position, Velocity } from "../examples/couriers.ts"
+import { Delivered, Drift, Frozen, Movers, Position, Velocity } from "../examples/couriers/couriers.ts"
 
 const blank = { name: "Particle", clock: Tick.fixed(60), model: Schema.Struct({}) }
 const Particle = Prefab.make("Particle", { p: Position, v: Velocity })

@@ -9,5 +9,5 @@
     "noEmit": true
   },
   "include": ["test", "examples", "bench", "vitest.config.ts"],
-  "exclude": ["test/pixi*", "examples/pixi*", "test/vgpu*", "examples/vgpu*", "test/browser/renderers.test.ts"]
+  "exclude": ["test/pixi*", "examples/circuit/pixi*", "test/vgpu*", "examples/circuit/vgpu*", "test/browser/renderers.test.ts"]
 }

@@ -16,7 +16,7 @@ const screen = Three.scene(Rink).make({
 const run = BrowserHost.run(screen, {}, canvas)
 ```
 
-For a 3D world with HTML controls, put `h.viewport(screen)` inside a `Browser.scene(Rink)` view. Pass the browser scene and a container to `BrowserHost.run`. See [Domino Run](https://github.com/lucasthevenet/arcadekit/blob/main/examples/dominoes-view.ts) for a timer over a Three.js board.
+For a 3D world with HTML controls, put `h.viewport(screen)` inside a `Browser.scene(Rink)` view. Pass the browser scene and a container to `BrowserHost.run`. See [Domino Run](https://github.com/lucasthevenet/arcadekit/blob/main/examples/dominoes/dominoes-view.ts) for a timer over a Three.js board.
 
 Parent and leaf views receive `(h, model)`. Return drawing nodes and child placements together in paint order. Use `null` to skip a node. For a shared surface, use `Three.scene(root).make({ size, view: h => [h.children.track(Track), h.children.pause(Menu)] })`. Build each child with `Three.scene(child).make({ view })`. Children inherit the root size and paint in placement order. The browser host owns the clock, input and renderer lifetime. `Three.gltf` creates an asset reference for a self-contained GLB or embedded glTF. Caller-supplied geometries and materials stay caller-owned.
 
@@ -40,4 +40,4 @@ const renderer = Three.configure({ graph })
 
 For a depth-aware effect, create `const world = RenderGraph.panel()` and use `h.camera("eye", { panel: world })`. Bind `world.color` and `world.depth` in `uniforms`. A callback such as `inverseProjection: ({ camera }) => camera.projectionMatrixInverse` reads the camera that drew that panel. Each matching placement runs its own graph before the next panel draws. The renderer owns targets and materials through resize, recovery and disposal.
 
-See [Lantern Hill](https://github.com/lucasthevenet/arcadekit/blob/main/examples/lighting-three.ts) for an outline followed by a quarter-resolution glow and the [render passes guide](https://arcadekit.dev/guides/lighting/) for composition and migration.
+See [Lantern Hill](https://github.com/lucasthevenet/arcadekit/blob/main/examples/lighting/lighting-three.ts) for an outline followed by a quarter-resolution glow and the [render passes guide](https://arcadekit.dev/guides/lighting/) for composition and migration.

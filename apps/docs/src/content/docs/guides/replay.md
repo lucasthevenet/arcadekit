@@ -3,13 +3,13 @@ title: "Replay and debug a run"
 topics: [replay]
 ---
 
-Attach a recorder to an open session, composed match or browser handle. The [replay example](../../../../../../examples/play-replay.ts) records a race, closes it, then runs a second timeline from the same starting checkpoint.
+Attach a recorder to an open session, composed match or browser handle. The [replay example](../../../../../../examples/race/play-replay.ts) records a race, closes it, then runs a second timeline from the same starting checkpoint.
 
 ```ts
 import { Effect } from "effect"
 import { Session } from "arcadekit"
 import { Replay } from "arcadekit/replay"
-import { Boost, Race } from "./examples/race.ts"
+import { Boost, Race } from "./examples/race/race.ts"
 
 const inspect = Effect.gen(function*() {
   const live = yield* Session.open(Race, { runId: "practice" })

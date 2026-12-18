@@ -7,7 +7,7 @@ topics: [outbox]
 import { Effect, Schema } from "effect"
 import { Scene, Session, Policy } from "arcadekit"
 import { Outbox, IndexedDB } from "arcadekit/outbox"
-import { Race, Finished } from "./examples/race.ts"
+import { Race, Finished } from "./examples/race/race.ts"
 
 const start = Effect.gen(function*() {
   const store = yield* IndexedDB.make("cup-results")

@@ -4,7 +4,7 @@ import { performance } from "node:perf_hooks"
 import { Schema } from "effect"
 import { Scene, Tick } from "arcadekit"
 import { Phase, Prefab, System, World } from "arcadekit/ecs"
-import { Drift, Frozen, Movers, Position, Velocity } from "../examples/couriers.ts"
+import { Drift, Frozen, Movers, Position, Velocity } from "../examples/couriers/couriers.ts"
 
 const Particle = Prefab.make("Particle", { p: Position, v: Velocity })
 const Bulk = System.define("Bulk", { phase: Phase.motion, query: Movers }).make(({ rows }) => {

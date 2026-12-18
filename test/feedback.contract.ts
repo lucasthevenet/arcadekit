@@ -6,10 +6,10 @@ import { Asset } from "arcadekit/assets"
 import { Audio } from "arcadekit/audio"
 import { WebAudio } from "arcadekit/browser"
 import { Select, Ui } from "arcadekit/ui"
-import { Cues, Practice } from "../examples/cues.ts"
-import { Hud, RaceHud } from "../examples/hud.ts"
-import { Boost, Finished, Race } from "../examples/race.ts"
-import { Lobby, Start } from "../examples/relay.ts"
+import { Cues, Practice } from "../examples/audio/cues.ts"
+import { Hud, RaceHud } from "../examples/audio/hud.ts"
+import { Boost, Finished, Race } from "../examples/race/race.ts"
+import { Lobby, Start } from "../examples/relay/relay.ts"
 
 type Check<T extends true> = T
 type Equal<X, Y> = [X, Y] extends [Y, X] ? true : false

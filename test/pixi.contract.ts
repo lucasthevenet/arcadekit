@@ -1,7 +1,7 @@
 import { Input } from "arcadekit"
 import { Pixi } from "@arcadekit/pixi"
-import { Art, Circuit } from "../examples/assets.ts"
-import { Rink } from "../examples/rink.ts"
+import { Art, Circuit } from "../examples/assets/assets.ts"
+import { Rink } from "../examples/rink/rink.ts"
 
 Pixi.scene(Rink).make({
   size: [320, 180],

@@ -3,9 +3,9 @@ import type { DrawOptions, ShaderSource } from "vgpu"
 import { Vgpu } from "@arcadekit/vgpu"
 import { Asset } from "arcadekit/assets"
 import { BrowserHost, Renderer } from "arcadekit/browser"
-import { Art, Circuit } from "../examples/assets.ts"
-import { WindRelay } from "../examples/relay.ts"
-import { Race } from "../examples/race.ts"
+import { Art, Circuit } from "../examples/assets/assets.ts"
+import { WindRelay } from "../examples/relay/relay.ts"
+import { Race } from "../examples/race/race.ts"
 
 declare const shader: ShaderSource
 declare const options: DrawOptions

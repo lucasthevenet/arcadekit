@@ -46,7 +46,7 @@ pnpm run test:browser
 pnpm run test:e2e
 ```
 
-The browser suite uses Vitest Browser Mode. The end-to-end suite drives complete games with Playwright. Use focused scripts such as `pnpm run test:navigation` or `pnpm run bench:navigation` when working on a single subsystem. See [production validation](VALIDATION.md) for the cross-browser matrix, sustained load tests and CI results.
+The browser suite uses Vitest Browser Mode. The end-to-end suite drives complete games with Playwright. Use focused scripts such as `pnpm run test:navigation` or `pnpm run bench:navigation` when working on a single subsystem. See [production validation](apps/docs/src/content/docs/guides/validation.md) for the cross-browser matrix, sustained load tests and CI results.
 
 ## Work on the documentation
 

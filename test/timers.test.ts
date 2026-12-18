@@ -4,7 +4,7 @@ import { Effect, Schema } from "effect"
 import { Action, Event, Session, Rejection, Scene, Tick } from "arcadekit"
 import { Replay } from "arcadekit/replay"
 import { Multiplayer } from "arcadekit/multiplayer"
-import { Catch, Paint, Starfall, period, rounds } from "../examples/timers.ts"
+import { Catch, Paint, Starfall, period, rounds } from "../examples/timers/timers.ts"
 
 class Added extends Event.make("Added", { value: Schema.Int }) {}
 class Zero extends Rejection.make("Zero") {}

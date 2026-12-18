@@ -6,7 +6,7 @@ import { Replica, Interest } from "arcadekit/replication"
 import { Rooms, SessionAuth } from "arcadekit/rooms"
 import { ServerHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
-import { Dash, Race, Track } from "../examples/multiplayer.ts"
+import { Dash, Race, Track } from "../examples/multiplayer/multiplayer.ts"
 
 const match = "final"
 const contract = Replica.define({

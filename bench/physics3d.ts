@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert"
 import { Effect } from "effect"
 import { Rapier3D } from "@arcadekit/rapier/3d"
-import { count, dominoes, Push, Restart, settings } from "../examples/dominoes.ts"
+import { count, dominoes, Push, Restart, settings } from "../examples/dominoes/dominoes.ts"
 
 // Time only live simulation. Include ECS, contact processing and binary snapshots.
 // Repeat the measured ticks from an earlier turn in the track to check replay.

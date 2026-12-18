@@ -3,7 +3,7 @@ import { it } from "@effect/vitest"
 import { Effect, Result, Schema } from "effect"
 import type { Scene } from "arcadekit"
 import { Turns } from "arcadekit/turns"
-import { Choose, Draft as Market, Orchard, fruit, hare } from "../examples/turns.ts"
+import { Choose, Draft as Market, Orchard, fruit, hare } from "../examples/turns/turns.ts"
 
 const Draft = Turns.define({
   name: "Draft", players: ["A", "B", "C"], rounds: 2, decision: Schema.NumberFromString,

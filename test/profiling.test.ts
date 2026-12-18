@@ -12,12 +12,12 @@ import { Rapier3D } from "@arcadekit/rapier/3d"
 import { Replay } from "arcadekit/replay"
 import { ServerHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
-import { Couriers, Dispatch } from "../examples/couriers.ts"
-import { dominoes, settings as settings3D } from "../examples/dominoes.ts"
-import { landing, settings } from "../examples/landing.ts"
-import { Race } from "../examples/multiplayer.ts"
-import { Drop, pegDrop } from "../examples/profiling.ts"
-import { Lobby, Pause, PauseRun } from "../examples/relay.ts"
+import { Couriers, Dispatch } from "../examples/couriers/couriers.ts"
+import { dominoes, settings as settings3D } from "../examples/dominoes/dominoes.ts"
+import { landing, settings } from "../examples/landing/landing.ts"
+import { Race } from "../examples/multiplayer/multiplayer.ts"
+import { Drop, pegDrop } from "../examples/profiling/profiling.ts"
+import { Lobby, Pause, PauseRun } from "../examples/relay/relay.ts"
 
 it.live("a bounded, immutable window captures ordered spans without model, input or replay data", () =>
   Effect.gen(function*() {

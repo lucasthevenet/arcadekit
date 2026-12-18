@@ -3,7 +3,7 @@ title: "Servers, clients and transport"
 topics: [server, client, transport]
 ---
 
-`ServerHost.start` binds a roster and drives the simulation at its fixed rate. `ClientHost.join` opens an assigned connection and predicts ahead of the host. The [Node example](../../../../../../examples/server-node.ts) assigns each accepted socket a player and runs `server.serve(player, link)` in its own Effect fiber. The [browser](../../../../../../examples/server-view.ts) sends inputs and consumes confirmed frames. The example uses `ws` on Node and the browser's native WebSocket. The published package has no dependency on `ws`.
+`ServerHost.start` binds a roster and drives the simulation at its fixed rate. `ClientHost.join` opens an assigned connection and predicts ahead of the host. The [Node example](../../../../../../examples/server/server-node.ts) assigns each accepted socket a player and runs `server.serve(player, link)` in its own Effect fiber. The [browser](../../../../../../examples/server/server-view.ts) sends inputs and consumes confirmed frames. The example uses `ws` on Node and the browser's native WebSocket. The published package has no dependency on `ws`.
 
 Here is the same exchange in one scope with an in-memory transport.
 
@@ -12,7 +12,7 @@ import { Effect } from "effect"
 import { ClientHost } from "arcadekit/client"
 import { ServerHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
-import { Rally, Serve } from "./examples/server.ts"
+import { Rally, Serve } from "./examples/server/server.ts"
 
 const play = Effect.scoped(Effect.gen(function*() {
   const online = Rally.definition

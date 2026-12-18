@@ -5,10 +5,10 @@ import { BrowserHost, BrowserInput, Canvas, Renderer } from "arcadekit/browser"
 import { Action, Game, Session, Input, Scene } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Profiler } from "arcadekit/inspector"
-import { RelayScreen } from "../examples/relay-canvas.ts"
-import { Continue, Lobby, Pause, PauseRun, Start, WindRelay } from "../examples/relay.ts"
-import { Boost, Race } from "../examples/race.ts"
-import { mount, Screen, Rink } from "../examples/rink.ts"
+import { RelayScreen } from "../examples/relay/relay-canvas.ts"
+import { Continue, Lobby, Pause, PauseRun, Start, WindRelay } from "../examples/relay/relay.ts"
+import { Boost, Race } from "../examples/race/race.ts"
+import { mount, Screen, Rink } from "../examples/rink/rink.ts"
 
 // Drive the host with explicit repaint times. No timers, DOM globals or real display.
 function surface() {

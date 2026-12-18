@@ -5,9 +5,9 @@ import { Effect } from "effect"
 import { Session } from "arcadekit"
 import { Rapier2D } from "@arcadekit/rapier/2d"
 import { Replay, Snapshot } from "arcadekit/replay"
-import { settings } from "../examples/landing.ts"
-import { Continue, PauseRun } from "../examples/relay.ts"
-import { Rink } from "../examples/rink.ts"
+import { settings } from "../examples/landing/landing.ts"
+import { Continue, PauseRun } from "../examples/relay/relay.ts"
+import { Rink } from "../examples/rink/rink.ts"
 import { pausedLanding } from "./paused-landing.ts"
 
 test("Node and Chromium exchange Rapier and keyboard recordings", async ({ browser }) => {

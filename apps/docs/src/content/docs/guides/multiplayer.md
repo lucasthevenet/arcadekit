@@ -3,13 +3,13 @@ title: "Multiplayer prediction and rollback"
 topics: [multiplayer]
 ---
 
-Pass one scene to `Multiplayer.define`. A local parent can keep menus, practice and matchmaking active while the replicated child joins a match, as in [Rally](/guides/game/). Supply any required initial data with `Scene.withPrepared`. A replicated scene cannot acquire live preparation hooks. The authority assigns player IDs to ordered seats for each match. Use sampled controls for movement and declare one-shot requests on the scene with `Action.player`. The [race](../../../../../../examples/multiplayer.ts) uses the authenticated seat to decide which car can dash.
+Pass one scene to `Multiplayer.define`. A local parent can keep menus, practice and matchmaking active while the replicated child joins a match, as in [Rally](/guides/game/). Supply any required initial data with `Scene.withPrepared`. A replicated scene cannot acquire live preparation hooks. The authority assigns player IDs to ordered seats for each match. Use sampled controls for movement and declare one-shot requests on the scene with `Action.player`. The [race](../../../../../../examples/multiplayer/multiplayer.ts) uses the authenticated seat to decide which car can dash.
 
 ```ts
 import { Effect } from "effect"
 import { Input } from "arcadekit"
 import { Multiplayer } from "arcadekit/multiplayer"
-import { Track, Dash } from "./examples/multiplayer.ts"
+import { Track, Dash } from "./examples/multiplayer/multiplayer.ts"
 
 const online = Multiplayer.define(Track, {
   maxPlayers: 2,

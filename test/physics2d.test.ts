@@ -5,10 +5,10 @@ import { Session, Input, Scene, Tick } from "arcadekit"
 import { Entity, Phase, Query, System, World } from "arcadekit/ecs"
 import { Body, Groups, Physics2D, Shape } from "arcadekit/physics/2d"
 import { Rapier2D } from "@arcadekit/rapier/2d"
-import { landing, settings } from "../examples/landing.ts"
-import { drop } from "../examples/landing-canvas.ts"
+import { landing, settings } from "../examples/landing/landing.ts"
+import { drop } from "../examples/landing/landing-canvas.ts"
 import { pausedLanding } from "./paused-landing.ts"
-import { Continue, PauseRun } from "../examples/relay.ts"
+import { Continue, PauseRun } from "../examples/relay/relay.ts"
 
 const inspect = Query.make({ read: Body.parts })
 const zero = { gravity: { x: 0, y: 0 } }

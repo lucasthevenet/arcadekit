@@ -4,7 +4,7 @@ import { ClientHost } from "arcadekit/client"
 import { Multiplayer } from "arcadekit/multiplayer"
 import { ServerHost } from "arcadekit/server"
 import type { Transport } from "arcadekit/transport"
-import { Ranked, type Scores } from "../examples/ranked.ts"
+import { Ranked, type Scores } from "../examples/race/ranked.ts"
 
 interface Device { readonly device: unique symbol }
 interface Credentials { readonly token: unique symbol }

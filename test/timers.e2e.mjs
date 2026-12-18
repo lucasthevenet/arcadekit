@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert"
-import { Paint, rounds, period } from "../examples/timers.ts"
+import { Paint, rounds, period } from "../examples/timers/timers.ts"
 import { browserTest, checkReplay } from "./example-browser.mjs"
 
 browserTest("timers", async open => {

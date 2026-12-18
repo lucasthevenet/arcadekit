@@ -5,7 +5,7 @@ import { Multiplayer } from "arcadekit/multiplayer"
 import { Replay } from "arcadekit/replay"
 import { ServerHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
-import { Ranked, type Scores, type Unavailable } from "../examples/ranked.ts"
+import { Ranked, type Scores, type Unavailable } from "../examples/race/ranked.ts"
 
 const rules = Multiplayer.bind(Multiplayer.define(Ranked, {
   maxPlayers: 2, input: { go: Input.button() }

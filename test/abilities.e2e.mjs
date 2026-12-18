@@ -4,7 +4,7 @@ import { buildExample, test } from "./example-browser.mjs"
 import { Effect } from "effect"
 import { Session } from "arcadekit"
 import { Replay } from "arcadekit/replay"
-import { Cast, Cancel, Skybloom } from "../examples/abilities.ts"
+import { Cast, Cancel, Skybloom } from "../examples/abilities/abilities.ts"
 
 test("Skybloom casts, cooldowns and replay agree across runtimes", async ({ browser }) => {
   const run = await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
@@ -42,7 +42,7 @@ test("Skybloom casts, cooldowns and replay agree across runtimes", async ({ brow
       contents: `import { Effect } from "effect"
         import { Session } from "arcadekit"
         import { Replay } from "arcadekit/replay"
-        import { Skybloom } from "./examples/abilities.ts"
+        import { Skybloom } from "./examples/abilities/abilities.ts"
         export const verify = json => Effect.runPromise(Effect.gen(function*() {
           const tape = yield* Replay.decode(json)
           const game = Skybloom

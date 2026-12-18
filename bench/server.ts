@@ -3,7 +3,7 @@ import { Effect } from "effect"
 import { Multiplayer } from "arcadekit/multiplayer"
 import { ServerHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
-import { Rally, Serve } from "../examples/server.ts"
+import { Rally, Serve } from "../examples/server/server.ts"
 
 await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
   const host = yield* ServerHost.open(Rally, {}, { match: "bench", seed: 17 })

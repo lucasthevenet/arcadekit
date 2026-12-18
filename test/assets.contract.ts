@@ -3,9 +3,9 @@ import { Session, Scene } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Browser, BrowserHost, Canvas } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
-import { Art, Circuit, Sprint } from "../examples/assets.ts"
-import { Race } from "../examples/race.ts"
-import { Lobby, WindRelay } from "../examples/relay.ts"
+import { Art, Circuit, Sprint } from "../examples/assets/assets.ts"
+import { Race } from "../examples/race/race.ts"
+import { Lobby, WindRelay } from "../examples/relay/relay.ts"
 
 type Check<T extends true> = T
 type Equal<X, Y> = [X, Y] extends [Y, X] ? true : false

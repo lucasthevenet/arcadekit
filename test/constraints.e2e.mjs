@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert"
 import { build } from "esbuild"
 import { Effect } from "effect"
 import { Rapier2D } from "@arcadekit/rapier/2d"
-import { bellWalk } from "../examples/constraints.ts"
+import { bellWalk } from "../examples/constraints/constraints.ts"
 import { browserTest } from "./example-browser.mjs"
 
 browserTest("constraints", async open => {
@@ -20,7 +20,7 @@ browserTest("constraints", async open => {
       resolveDir: process.cwd(),
       contents: `import { Effect } from "effect"
         import { Rapier2D } from "@arcadekit/rapier/2d"
-        import { bellWalk } from "./examples/constraints.ts"
+        import { bellWalk } from "./examples/constraints/constraints.ts"
         export const resume = checkpoint => Effect.runPromise(Effect.gen(function*() {
           const scene = yield* bellWalk
           let s = yield* scene.restore(checkpoint)

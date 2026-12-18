@@ -8,7 +8,7 @@ import { spawnSync } from "node:child_process"
 import { Effect, Fiber, Latch, Schema } from "effect"
 import { Session } from "arcadekit"
 import { Outbox, SQLite } from "arcadekit/outbox"
-import { contract, crossing, harbor, parcel } from "../examples/outbox.ts"
+import { contract, crossing, harbor, parcel } from "../examples/outbox/outbox.ts"
 
 const item = parcel(crossing, 100)
 it.live("confirmation stores a complete result, with immutable idempotency across replays", () =>
@@ -94,7 +94,7 @@ it.live("process death after receiver commit reclaims the same key without a sec
       import { DatabaseSync } from "node:sqlite"
       import { Effect } from "effect"
       import { SQLite } from "arcadekit/outbox"
-      import { harbor, parcel, crossing } from "./examples/outbox.ts"
+      import { harbor, parcel, crossing } from "./examples/outbox/outbox.ts"
       const { queue, ledger } = harbor(SQLite.make(new DatabaseSync(process.argv[1])), Effect.succeed(0))
       await Effect.runPromise(Effect.gen(function*() {
         yield* queue.commit(parcel(crossing, 100))

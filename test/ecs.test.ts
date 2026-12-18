@@ -7,7 +7,7 @@ import { Story } from "arcadekit/testing"
 import {
   Cargo, Courier, Couriers, Course, Delivered, Dispatch, Dispatched, Drift, FinishLine,
   Frozen, InvalidSpeed, Movers, Packages, Position, Velocity
-} from "../examples/couriers.ts"
+} from "../examples/couriers/couriers.ts"
 
 const payload = (x = 0) => ({ position: { x, y: 8 }, velocity: { x: 1, y: -1 }, cargo: { parcel: "box" } })
 const send = () => new Dispatch({ parcel: "a", speed: 3 })

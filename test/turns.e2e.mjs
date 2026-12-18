@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert"
-import { Choose, Draft, Orchard, fruit, hare } from "../examples/turns.ts"
+import { Choose, Draft, Orchard, fruit, hare } from "../examples/turns/turns.ts"
 import { browserTest, checkReplay } from "./example-browser.mjs"
 
 browserTest("turns", async open => {

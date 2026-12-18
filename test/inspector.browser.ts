@@ -3,10 +3,10 @@ import { Session, Scene, Tick } from "arcadekit"
 import { BrowserHost } from "arcadekit/browser"
 import { Inspector, Profiler } from "arcadekit/inspector"
 import { Replay } from "arcadekit/replay"
-import { Couriers, Dispatch } from "../examples/couriers.ts"
-import { RelayScreen } from "../examples/relay-canvas.ts"
-import { Continue, Pause, PauseRun, WindRelay } from "../examples/relay.ts"
-import { Screen } from "../examples/rink.ts"
+import { Couriers, Dispatch } from "../examples/couriers/couriers.ts"
+import { RelayScreen } from "../examples/relay/relay-canvas.ts"
+import { Continue, Pause, PauseRun, WindRelay } from "../examples/relay/relay.ts"
+import { Screen } from "../examples/rink/rink.ts"
 
 // Only BrowserHost uses this clock. The overlay still receives real DOM input and interval callbacks.
 function surface() {

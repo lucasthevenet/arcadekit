@@ -1,5 +1,5 @@
 import { Canvas } from "arcadekit/browser"
-import { sheet } from "../examples/sprites.ts"
+import { sheet } from "../examples/sprites/sprites.ts"
 declare const image: HTMLImageElement
 const h = Canvas.draw
 const props = { image, x: 0, y: 0, width: 16, height: 16, region: sheet.frame(2) }

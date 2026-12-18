@@ -2,9 +2,9 @@ import { Effect } from "effect"
 import { BrowserHost } from "arcadekit/browser"
 import { Rapier2D } from "@arcadekit/rapier/2d"
 import { Replay } from "arcadekit/replay"
-import { settings } from "../examples/landing.ts"
+import { settings } from "../examples/landing/landing.ts"
 import { pausedLanding } from "./paused-landing.ts"
-import { Screen } from "../examples/rink.ts"
+import { Screen } from "../examples/rink/rink.ts"
 
 export function verify(json: string) {
   return Effect.runPromise(Effect.gen(function*() {

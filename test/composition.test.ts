@@ -3,9 +3,9 @@ import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Cause, Deferred, Effect, Fiber, Schema, Stream } from "effect"
 import { Action, Session, Policy, Scene, Tick } from "arcadekit"
-import { Boost, Finished, Race } from "../examples/race.ts"
-import { Continue, Lobby, Pause, PauseRun, ReturnHome, Start, WindRelay } from "../examples/relay.ts"
-import { Rink } from "../examples/rink.ts"
+import { Boost, Finished, Race } from "../examples/race/race.ts"
+import { Continue, Lobby, Pause, PauseRun, ReturnHome, Start, WindRelay } from "../examples/relay/relay.ts"
+import { Rink } from "../examples/rink/rink.ts"
 
 it.effect("parent actions need no events and Race facts remain observable", () =>
   Effect.gen(function*() {

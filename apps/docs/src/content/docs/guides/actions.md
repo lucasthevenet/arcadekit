@@ -3,7 +3,7 @@ title: "Actions and facts"
 topics: [core]
 ---
 
-[The race](../../../../../../examples/race.ts) declares the facts that each action can emit and the reasons a player can be refused.
+[The race](../../../../../../examples/race/race.ts) declares the facts that each action can emit and the reasons a player can be refused.
 
 ```ts
 import { Schema } from "effect"
@@ -37,7 +37,7 @@ Use `scene.decodeAction(unknown)` at input boundaries. It checks the tag and rej
 
 ## Player actions
 
-Use `Action.player` for a request a local or remote player can submit. Include the class once in `Scene.define({ actions: [...] })`. The same declaration supplies input validation, receipt inference and the wire codec. See [Dash](../../../../../../examples/multiplayer.ts) for a cooldown rejection.
+Use `Action.player` for a request a local or remote player can submit. Include the class once in `Scene.define({ actions: [...] })`. The same declaration supplies input validation, receipt inference and the wire codec. See [Dash](../../../../../../examples/multiplayer/multiplayer.ts) for a cooldown rejection.
 
 ```ts
 import { Schema } from "effect"

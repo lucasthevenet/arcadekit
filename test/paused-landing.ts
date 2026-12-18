@@ -1,7 +1,7 @@
 import { Effect, Schema } from "effect"
 import { Scene } from "arcadekit"
-import { landing } from "../examples/landing.ts"
-import { Continue, Pause, PauseRun } from "../examples/relay.ts"
+import { landing } from "../examples/landing/landing.ts"
+import { Continue, Pause, PauseRun } from "../examples/relay/relay.ts"
 
 export const pausedLanding = Effect.map(landing, ({ scene }) =>
   Scene.define({

@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert"
 import { Effect } from "effect"
-import { Answer, Ferry, Restart, Signal, type Lamp } from "../examples/dialogue.ts"
+import { Answer, Ferry, Restart, Signal, type Lamp } from "../examples/dialogue/dialogue.ts"
 
 const signal = (lamp: Lamp) => new Signal({ lamp })
 const say = (reply: ConstructorParameters<typeof Answer>[0]["reply"]) => new Answer({ reply })

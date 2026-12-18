@@ -3,12 +3,12 @@ title: "Rooms and matchmaking"
 topics: [rooms]
 ---
 
-Open one `Rooms` directory for a multiplayer definition in the server scope. Each room gets its own authority when the lobby starts. The directory owns the match clock, policy services and reservation deadlines. Each connection owns a scoped membership. [Windward Cup](../../../../../../examples/rooms-service.ts) shows the lobby protocol and handoff to `ServerHost`.
+Open one `Rooms` directory for a multiplayer definition in the server scope. Each room gets its own authority when the lobby starts. The directory owns the match clock, policy services and reservation deadlines. Each connection owns a scoped membership. [Windward Cup](../../../../../../examples/rooms/rooms-service.ts) shows the lobby protocol and handoff to `ServerHost`.
 
 ```ts
 import { Effect } from "effect"
 import { Rooms, SessionAuth } from "arcadekit/rooms"
-import { Cup } from "./examples/rooms.ts"
+import { Cup } from "./examples/rooms/rooms.ts"
 
 const fleet = Effect.scoped(Effect.gen(function*() {
   const guests = yield* SessionAuth.guests()

@@ -1,4 +1,4 @@
-// IDs match examples/play-<id>.mjs. Only the standalone clients are published.
+// IDs match examples/<id>/play-<id>.mjs. Only the standalone clients are published.
 export const games = [
   ["sprites", "Cloud Cart", "Switch rails to collect stars on a mountain route.", "sprites"],
   ["dominoes", "Domino Run", "Tip the first tile and follow the chain in 3D.", "physics3d"],

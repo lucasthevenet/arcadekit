@@ -6,7 +6,7 @@ sidebar: { attrs: { data-interactive: "true", title: Includes an interactive exa
 
 import Movers from "../../../components/examples/Movers.astro"
 
-Keep scene-wide rules such as the score in the model. Give each moving entity its own components. The [courier example](../../../../../../examples/couriers.ts) combines both approaches. Accepting a dispatch spawns a parcel, a motion system moves it and a delivery system emits a fact that updates the score.
+Keep scene-wide rules such as the score in the model. Give each moving entity its own components. The [courier example](../../../../../../examples/couriers/couriers.ts) combines both approaches. Accepting a dispatch spawns a parcel, a motion system moves it and a delivery system emits a fact that updates the score.
 
 Every courier here has `Position`. Toggle `Velocity` and `Frozen` to see which couriers the motion system can update. The `Movers` query requires velocity and excludes frozen entities.
 

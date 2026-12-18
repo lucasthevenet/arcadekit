@@ -17,8 +17,8 @@ Canvas, PixiJS, Three.js and vgpu all use the same controls. Replays store the s
 ```ts
 import { Input } from "arcadekit"
 import { Canvas } from "arcadekit/browser"
-import { Rink } from "./examples/rink.ts"
-import { Boost, Race } from "./examples/race.ts"
+import { Rink } from "./examples/rink/rink.ts"
+import { Boost, Race } from "./examples/race/race.ts"
 
 const steer = Input.strongest(
   Input.keys("KeyA", "KeyD"),
@@ -82,13 +82,13 @@ const { input } = controller.sample()
 console.log(seats.read(input, "coral").move) // 1
 ```
 
-Pass `seats.layout` as a scene's `input` and use `seats.read($.input, player)` in its rules. The layout uses flat names like `"mint.move"`. [Gate Rush](../../../../../../examples/input.ts) combines local seats with [shared pointer controls and a keyboard picker](../../../../../../examples/input-canvas.ts). The DOM-free controller accepts virtual key, pointer and wheel events and an optional array of gamepads at `sample(pads)`.
+Pass `seats.layout` as a scene's `input` and use `seats.read($.input, player)` in its rules. The layout uses flat names like `"mint.move"`. [Gate Rush](../../../../../../examples/input/input.ts) combines local seats with [shared pointer controls and a keyboard picker](../../../../../../examples/input/input-canvas.ts). The DOM-free controller accepts virtual key, pointer and wheel events and an optional array of gamepads at `sample(pads)`.
 
-For your own tick loop, open a scoped reader from `arcadekit/browser`. With the [multiplayer race](../../../../../../examples/multiplayer.ts), step with the sample's controls and send each of its commands.
+For your own tick loop, open a scoped reader from `arcadekit/browser`. With the [multiplayer race](../../../../../../examples/multiplayer/multiplayer.ts), step with the sample's controls and send each of its commands.
 
 ```ts
 import { BrowserInput } from "arcadekit/browser"
-import { Race as OnlineRace } from "./examples/multiplayer.ts"
+import { Race as OnlineRace } from "./examples/multiplayer/multiplayer.ts"
 
 const reader = yield* BrowserInput.open(canvas, OnlineRace.input, {
   bindings: { move: Input.keys("KeyA", "KeyD") },

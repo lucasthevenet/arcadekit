@@ -1,7 +1,7 @@
 import { test } from "vitest"
 import assert from "node:assert/strict"
 import { RenderGraph, Three } from "@arcadekit/three"
-import { bloom, detail, glow } from "../examples/lighting-three.ts"
+import { bloom, detail, glow } from "../examples/lighting/lighting-three.ts"
 
 test("graphs compose by reference without running uniforms during configuration", () => {
   const world = RenderGraph.panel()

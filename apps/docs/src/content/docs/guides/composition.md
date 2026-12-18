@@ -7,13 +7,13 @@ topics: [core, browser]
 
 Declare the children a parent owns in `Scene.define`. Return a record of named children from `children({ model, props })`. An action or child event updates the parent model. The runtime evaluates the declaration after each parent tick and uses it again when restoring a save.
 
-In [Wind Relay](../../../../../../examples/relay.ts), the parent starts in the lobby. Starting a run selects the race. Pausing keeps the racer in place and adds a menu. The race reports `Finished` and the parent switches to results on the same tick.
+In [Wind Relay](../../../../../../examples/relay/relay.ts), the parent starts in the lobby. Starting a run selects the race. Pausing keeps the racer in place and adds a menu. The race reports `Finished` and the parent switches to results on the same tick.
 
 ```ts
 import { Effect, Schema } from "effect"
 import { Scene, Session } from "arcadekit"
-import { Race } from "./examples/race.ts"
-import { Lobby, Pause, Results, Start, PauseRun, Continue, ReturnHome } from "./examples/relay.ts"
+import { Race } from "./examples/race/race.ts"
+import { Lobby, Pause, Results, Start, PauseRun, Continue, ReturnHome } from "./examples/relay/relay.ts"
 
 const Model = Schema.Union([
   Schema.TaggedStruct("Lobby", { paused: Schema.Boolean }),
@@ -100,11 +100,11 @@ For scenes without a `prepared` schema, `Scene.withPreparation(Scene.prepare(Rac
 
 ## Mount the relay
 
-[The Canvas example](../../../../../../examples/relay-canvas.ts) uses the same `WindRelay` logic as the headless session. A child view borrows the root's surface and clock. Only the root needs a size. Define a view for each binding you want to show.
+[The Canvas example](../../../../../../examples/relay/relay-canvas.ts) uses the same `WindRelay` logic as the headless session. A child view borrows the root's surface and clock. Only the root needs a size. Define a view for each binding you want to show.
 
 ```ts
 import { BrowserHost, Canvas } from "arcadekit/browser"
-import { Boost } from "./examples/race.ts"
+import { Boost } from "./examples/race/race.ts"
 
 const Home = Canvas.scene(Lobby).make({
   view: h => h.text("start", {

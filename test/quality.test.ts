@@ -5,7 +5,7 @@ import { Camera3D, Viewport } from "arcadekit/camera"
 import { Bounds3, Vec3 } from "arcadekit/math"
 import { Quality, Visibility } from "arcadekit/quality"
 import { Renderer } from "arcadekit/browser"
-import { survey, stars } from "../examples/quality.ts"
+import { survey, stars } from "../examples/quality/quality.ts"
 
 it("a bounded controller resists spikes, holds near budget and recovers with headroom", () => {
   const q = Quality.adaptive({ scales: [.5, 1], budgetMs: 10, window: 30 })

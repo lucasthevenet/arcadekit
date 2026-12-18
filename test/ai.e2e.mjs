@@ -4,7 +4,7 @@ import { buildExample, test } from "./example-browser.mjs"
 import { Effect } from "effect"
 import { Session } from "arcadekit"
 import { Replay } from "arcadekit/replay"
-import { flowers, height, Meadow, Select, Weather, width } from "../examples/ai.ts"
+import { flowers, height, Meadow, Select, Weather, width } from "../examples/ai/ai.ts"
 
 test("the garden simulation matches Node for 610 ticks and reacts to pointer and touch", async ({ browser }) => {
   // The bee takes shelter with nectar, then finishes its delivery and changes destination.
@@ -35,7 +35,7 @@ test("the garden simulation matches Node for 610 ticks and reacts to pointer and
       contents: `import { Effect } from "effect"
         import { Session } from "arcadekit"
         import { Replay } from "arcadekit/replay"
-        import { Meadow } from "./examples/ai.ts"
+        import { Meadow } from "./examples/ai/ai.ts"
         export const verify = json => Effect.runPromise(Effect.gen(function*() {
           const tape = yield* Replay.decode(json)
           const game = Meadow

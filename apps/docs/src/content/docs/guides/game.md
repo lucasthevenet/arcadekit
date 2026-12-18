@@ -7,12 +7,12 @@ A root scene can own a party, a search and several matches. Define its contract 
 
 ## Play one session
 
-[Play Lumen Court](/play/pong/). The [Pong module](../../../../../../examples/pong.ts) exports the contract and the compiled `PongLogic`. Its [browser view](../../../../../../examples/pong-court.ts) adds the court, input and score. The [entry point](../../../../../../examples/pong-view.ts) owns both lifetimes.
+[Play Lumen Court](/play/pong/). The [Pong module](../../../../../../examples/pong/pong.ts) exports the contract and the compiled `PongLogic`. Its [browser view](../../../../../../examples/pong/pong-court.ts) adds the court, input and score. The [entry point](../../../../../../examples/pong/pong-view.ts) owns both lifetimes.
 
 ```ts
 import { Effect } from "effect"
 import { BrowserHost } from "arcadekit/browser"
-import { WebPong } from "./examples/pong-court.ts"
+import { WebPong } from "./examples/pong/pong-court.ts"
 
 const game = document.getElementById("game")!
 const running = Effect.runFork(BrowserHost.run(WebPong, {}, game))
@@ -22,7 +22,7 @@ Interrupt the fiber to release the session and remove the UI. If the game must k
 
 ## Keep practice playable while joining
 
-[Play Slipstream](/play/rally/). Boost during matchmaking, cancel while connecting, try a bad snapshot and leave a race. The [application](../../../../../../examples/rally.ts) binds a local arena once. The party, lobby and matchmaking services come from [the browser layer](../../../../../../examples/rally-view.ts).
+[Play Slipstream](/play/rally/). Boost during matchmaking, cancel while connecting, try a bad snapshot and leave a race. The [application](../../../../../../examples/rally/rally.ts) binds a local arena once. The party, lobby and matchmaking services come from [the browser layer](../../../../../../examples/rally/rally-view.ts).
 
 ```ts
 const arena = Scene.child(ArenaLogic, { props: { map: "training" } })
@@ -46,7 +46,7 @@ Each running parent owns its arena and pending join. The scoped `matchmake` Effe
 
 ## Place the arena in a view
 
-In [Rally](../../../../../../examples/rally-track.ts), the parent places two views of the same bound child. The track renders on a canvas and the scoreboard uses HTML. Both target the live arena. Only the search and leave buttons send actions to the parent.
+In [Rally](../../../../../../examples/rally/rally-track.ts), the parent places two views of the same bound child. The track renders on a canvas and the scoreboard uses HTML. Both target the live arena. Only the search and leave buttons send actions to the parent.
 
 ```ts
 import { Browser, BrowserHost, Canvas } from "arcadekit/browser"
@@ -88,7 +88,7 @@ Define renderer screens outside `view`. A pending search keeps the training canv
 
 Use `h.viewport(Board)` to draw **this scene**. Use `h.children.arena(Board)` to draw **that child**. Build each renderer with the same logic as the instance it draws. Both forms use the same placement options.
 
-[Domino Run](../../../../../../examples/dominoes-view.ts) lays out its [Three.js board](../../../../../../examples/dominoes-three.ts), timer and controls in one browser view. A positioned HTML overlay can use `pointer-events: none` on read-only text so clicks reach the board.
+[Domino Run](../../../../../../examples/dominoes/dominoes-view.ts) lays out its [Three.js board](../../../../../../examples/dominoes/dominoes-three.ts), timer and controls in one browser view. A positioned HTML overlay can use `pointer-events: none` on read-only text so clicks reach the board.
 
 ```ts
 const DominoRun = Browser.scene(scene).make({
@@ -104,11 +104,11 @@ const DominoRun = Browser.scene(scene).make({
 const play = BrowserHost.run(DominoRun, {}, element)
 ```
 
-The host ticks the local game once per simulation step and draws all its canvases from committed frames. Swapping a renderer replaces its canvas while preserving the current game. An ordinary Effect UI component can hold a local preference such as the camera angle in [Lantern Hill](../../../../../../examples/lighting-view.ts).
+The host ticks the local game once per simulation step and draws all its canvases from committed frames. Swapping a renderer replaces its canvas while preserving the current game. An ordinary Effect UI component can hold a local preference such as the camera angle in [Lantern Hill](../../../../../../examples/lighting/lighting-view.ts).
 
 ## Show multiple cameras
 
-[Star Census](../../../../../../examples/quality-view.ts) draws the same sky twice. The overview keeps its resolution when the main camera reduces its rendering cost.
+[Star Census](../../../../../../examples/quality/quality-view.ts) draws the same sky twice. The overview keeps its resolution when the main camera reduces its rendering cost.
 
 ```ts
 const WebSurvey = Browser.scene(Survey).make({
@@ -121,19 +121,19 @@ const WebSurvey = Browser.scene(Survey).make({
 
 - Give repeated placements of the same renderer distinct `key` values. A stable instance, renderer, input mode and key keep the canvas mounted.
 - A renderer with `bindings`, `onPress` or `triggers` takes input by default. One viewport per instance can own these controls. Set `input: false` on secondary views. Two instances of the same logic can each have controls.
-- Use `onMount` for work tied to a canvas, such as [picking](../../../../../../examples/ai-canvas.ts) or [rebinding controls](../../../../../../examples/input-canvas.ts). It receives `{ canvas, send, input, resize }` and returns a scoped Effect. `input` is available on interactive surfaces. Register cleanup with `Effect.addFinalizer`.
+- Use `onMount` for work tied to a canvas, such as [picking](../../../../../../examples/ai/ai-canvas.ts) or [rebinding controls](../../../../../../examples/input/input-canvas.ts). It receives `{ canvas, send, input, resize }` and returns a scoped Effect. `input` is available on interactive surfaces. Register cleanup with `Effect.addFinalizer`.
 - Provide renderer services such as the asset store to the browser host. `BrowserHost.run` and the mounted handle's `awaitExit` report `Browser.ViewportError` with the scene name and underlying cause when a viewport fails.
 
 ## Drive a session manually
 
 Pass the result of `Scene.define(spec).logic(program)` straight to `Session.open`. A leaf returns its own state from `read`. A parent returns a snapshot with `scenes` and `current`, as in [Wind Relay](/guides/composition/). Both have the same lifecycle.
 
-Use `Race.pipe(Scene.withPolicy(SubmitResult))` for a ranked variant, as in [the score policy](../../../../../../examples/ranked.ts). The original `Race` stays available for practice. Pass the configured scene to `Session.open` or `Canvas.scene` and provide the required services with `Effect.provideService` or a Layer.
+Use `Race.pipe(Scene.withPolicy(SubmitResult))` for a ranked variant, as in [the score policy](../../../../../../examples/race/ranked.ts). The original `Race` stays available for practice. Pass the configured scene to `Session.open` or `Canvas.scene` and provide the required services with `Effect.provideService` or a Layer.
 
 ```ts
 import { Effect } from "effect"
 import { Session } from "arcadekit"
-import { Boost, Race } from "./examples/race.ts"
+import { Boost, Race } from "./examples/race/race.ts"
 
 const run = Effect.gen(function*() {
   const match = yield* Session.open(Race, { runId: "practice" })

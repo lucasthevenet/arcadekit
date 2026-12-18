@@ -2,8 +2,8 @@ import { Schema, type Effect, type Scope } from "effect"
 import { Replica } from "arcadekit/replication"
 import { ServerHost } from "arcadekit/server"
 import type { Transport } from "arcadekit/transport"
-import { Dash, Race } from "../examples/multiplayer.ts"
-import { Rally } from "../examples/server.ts"
+import { Dash, Race } from "../examples/multiplayer/multiplayer.ts"
+import { Rally } from "../examples/server/server.ts"
 
 const contract = Replica.define({
   name: "race", version: 1, entity: Schema.Finite, shared: Schema.Int, owner: Schema.String,

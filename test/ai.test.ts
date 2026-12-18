@@ -4,7 +4,7 @@ import { Effect, Schema } from "effect"
 import { Event, Scene, Tick } from "arcadekit"
 import { Component, Phase, Prefab, Query, System, World } from "arcadekit/ecs"
 import { Multiplayer } from "arcadekit/multiplayer"
-import { Meadow, Select, Weather } from "../examples/ai.ts"
+import { Meadow, Select, Weather } from "../examples/ai/ai.ts"
 import { Behavior, Statechart } from "arcadekit/ai"
 
 class Alert extends Event.make("Alert", { level: Schema.Int }) {}

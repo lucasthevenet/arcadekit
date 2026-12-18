@@ -2,8 +2,8 @@ import { type Effect, type Scope } from "effect"
 import { Asset } from "arcadekit/assets"
 import { BrowserHost, Renderer } from "arcadekit/browser"
 import { Three } from "@arcadekit/three"
-import { Art, Circuit, Sprint } from "../examples/assets.ts"
-import { Race } from "../examples/race.ts"
+import { Art, Circuit, Sprint } from "../examples/assets/assets.ts"
+import { Race } from "../examples/race/race.ts"
 
 const view = Three.scene(Race).withAssets({ car: Three.gltf("car.glb"), png: Art.car }).make({
   size: [320, 180],

@@ -5,7 +5,7 @@ import { games } from "../src/games.ts"
 const output = resolve("public/play")
 process.chdir("../..")
 for (const [id] of games) {
-  await import(`../../../examples/play-${id}.mjs`)
+  await import(`../../../examples/${id}/play-${id}.mjs`)
   const dir = resolve(output, id)
   mkdirSync(dir, { recursive: true })
   copyFileSync(`dist/${id}.html`, resolve(dir, "index.html"))

@@ -9,7 +9,7 @@ import { Scene } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Audio } from "arcadekit/audio"
 import { WebAudio } from "arcadekit/browser"
-import { Finished, Race } from "./examples/race.ts"
+import { Finished, Race } from "./examples/race/race.ts"
 
 const finish = Asset.sound("/finish.ogg")
 const Chime = Audio.on(Race, Finished, {
@@ -39,4 +39,4 @@ Provide `devices` around the whole host. Call `yield* WebAudio.unlockOn(canvas.o
 
 The mixer defaults to 32 voices. `maxPending` separately bounds downloads and decodes awaiting playback and defaults to the voice limit. Configure individual buses with `buses: { effects: { maxVoices: 12, gain: 0.8 } }`. When full, the mixer retires the oldest voice at the lowest eligible priority. A lower-priority request fails with reason `"limit"`. Encoded clips use the asset budget. Each Web Audio device caches decoded buffers by the corresponding asset value, with decoded memory outside that budget.
 
-To try both features, run `Effect.runFork(play(canvas, panel))` from [feedback-canvas.ts](../../../../../../examples/feedback-canvas.ts) with a canvas and a separate empty div. Click Boost or focus the canvas and press Space. Press R with the canvas focused to restart. Interrupt the fiber to remove the controls and release the device. For a headless run, substitute `Audio.silent({ trace })` for the Web Audio layer. It simulates short clips with the Effect clock and leaves loops running until stopped.
+To try both features, run `Effect.runFork(play(canvas, panel))` from [feedback-canvas.ts](../../../../../../examples/audio/feedback-canvas.ts) with a canvas and a separate empty div. Click Boost or focus the canvas and press Space. Press R with the canvas focused to restart. Interrupt the fiber to remove the controls and release the device. For a headless run, substitute `Audio.silent({ trace })` for the Web Audio layer. It simulates short clips with the Effect clock and leaves loops running until stopped.

@@ -4,7 +4,7 @@ import { Effect } from "effect"
 import { Session, Input } from "arcadekit"
 import { Multiplayer } from "arcadekit/multiplayer"
 import { Replay } from "arcadekit/replay"
-import { Dash, Race } from "../examples/multiplayer.ts"
+import { Dash, Race } from "../examples/multiplayer/multiplayer.ts"
 
 const layout = { move: Input.axis(), boost: Input.button() }
 const pad = (x: number, pressed = false): Input.GamepadState => ({

@@ -4,7 +4,7 @@ import { buildExample, test } from "./example-browser.mjs"
 import { Effect } from "effect"
 import { Session } from "arcadekit"
 import { Replay } from "arcadekit/replay"
-import { arrived, Budget, chart, Edit, Harbor, Toggle } from "../examples/navigation.ts"
+import { arrived, Budget, chart, Edit, Harbor, Toggle } from "../examples/navigation/navigation.ts"
 
 test("route changes during a search survive checkpoint restore and replay", async ({ browser }) => {
   // Record a detour with checkpoints during both searches.
@@ -38,7 +38,7 @@ test("route changes during a search survive checkpoint restore and replay", asyn
       contents: `import { Effect } from "effect"
         import { Session } from "arcadekit"
         import { Replay } from "arcadekit/replay"
-        import { Harbor } from "./examples/navigation.ts"
+        import { Harbor } from "./examples/navigation/navigation.ts"
         export const verify = json => Effect.runPromise(Effect.gen(function*() {
           const tape = yield* Replay.decode(json)
           const game = Harbor

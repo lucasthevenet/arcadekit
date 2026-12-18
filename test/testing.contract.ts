@@ -2,8 +2,8 @@ import { Arbitrary, Effect, Schema, type Scope } from "effect"
 import { Input, Scene, Tick } from "arcadekit"
 import { Devices, Leaks, Property, TestNetwork } from "arcadekit/testing"
 import type { Transport } from "arcadekit/transport"
-import { Track, Dash } from "../examples/multiplayer.ts"
-import { Boost, Race } from "../examples/race.ts"
+import { Track, Dash } from "../examples/multiplayer/multiplayer.ts"
+import { Boost, Race } from "../examples/race/race.ts"
 
 const options = {
   action: Arbitrary.Constant(new Dash()),

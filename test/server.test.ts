@@ -7,7 +7,7 @@ import { Multiplayer } from "arcadekit/multiplayer"
 import { Replay } from "arcadekit/replay"
 import { ServerHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
-import { Dash, Dashed, Race, Track } from "../examples/multiplayer.ts"
+import { Dash, Dashed, Race, Track } from "../examples/multiplayer/multiplayer.ts"
 
 const options = { match: "cup", seed: 99 }
 const join = (server: ServerHost.Handle<typeof Track.spec, "mint" | "coral", unknown>, player: "mint" | "coral") =>
