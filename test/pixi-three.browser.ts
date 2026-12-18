@@ -86,12 +86,12 @@ export function run(name: "Pixi" | "Three") {
     }
   }).scene(Rink).withAssets({ car: Art.car }).make({
     size, bindings,
-    view: (h, f) => h.container("track",
-      h.rect("marker", { x: f.model.x - 2, y: 88, width: 4, height: 4, fill: 0xff0000 }),
-      h.sprite("car", f.assets.car, { x: 10, y: 20, frame: [0, 0, 12, 8] }),
-      h.text("score", String(f.tick), { x: 50 }),
-      h.batch("dust", f.assets.car, dust.count, dust.sprite(24, 16)),
-      h.batch("sparks", f.assets.car, count, (p, i) => { p.x = 64 + i * 30; p.y = 12 }))
+    view: (h, model) => h.container("track",
+      h.rect("marker", { x: model.x - 2, y: 88, width: 4, height: 4, fill: 0xff0000 }),
+      h.sprite("car", h.assets.car, { x: 10, y: 20, frame: [0, 0, 12, 8] }),
+      h.text("score", String(h.tick), { x: 50 }),
+      h.batch("dust", h.assets.car, dust.count, dust.sprite(24, 16)),
+      h.batch("sparks", h.assets.car, count, (p, i) => { p.x = 64 + i * 30; p.y = 12 }))
   })
   const three = Three.configure({
     preserveDrawingBuffer: true, resolution: () => scale,
@@ -111,11 +111,11 @@ export function run(name: "Pixi" | "Three") {
     }
   }).scene(Rink).withAssets({ triangle: model(triangle) }).make({
     size, bindings,
-    view: (h, f) => h.group("track",
+    view: (h, model) => h.group("track",
       h.group("orientation", { quaternion: [0, Math.SQRT1_2, 0, Math.SQRT1_2] }),
-      h.camera("camera", { projection: "orthographic", height: f.size[1] }),
-      h.plane("marker", { position: [f.model.x - f.size[0] / 2, f.size[1] / 2 - 90, 0], scale: 4, color: 0xff0000 }),
-      h.model("triangle", f.assets.triangle, { position: [-60, 60, 0], scale: 12 }),
+      h.camera("camera", { projection: "orthographic", height: h.size[1] }),
+      h.plane("marker", { position: [model.x - h.size[0] / 2, h.size[1] / 2 - 90, 0], scale: 4, color: 0xff0000 }),
+      h.model("triangle", h.assets.triangle, { position: [-60, 60, 0], scale: 12 }),
       h.instances("sparks", geometry, material, count, (m, i) => { m.makeTranslation(40 + i, 40, 0) }))
   })
 

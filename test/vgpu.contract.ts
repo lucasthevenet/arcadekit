@@ -11,7 +11,7 @@ declare const options: DrawOptions
 declare const canvas: HTMLCanvasElement
 const screen = Vgpu.scene(Race).withAssets({ car: Art.car }).make({
   size: [320, 180],
-  view(h, f) {
+  view(h, model) {
     // @ts-expect-error vgpu requires a prepared shader module
     h.effect("shader", "raw wgsl")
     // @ts-expect-error draw into the host's target
@@ -19,11 +19,11 @@ const screen = Vgpu.scene(Race).withAssets({ car: Art.car }).make({
     // @ts-expect-error a ref must be acquired before drawing
     h.sprite("car", Art.car, { x: 8, y: 8 })
     // @ts-expect-error only the declared images are available
-    void f.assets.missing
+    void h.assets.missing
     return [
-      h.effect("sky", shader, { tick: f.tick }),
-      h.draw("terrain", options, { scroll: f.model.distance }, { instances: 3 }),
-      h.batch("cars", f.assets.car, 50, (out, i) => { out.x = f.lerp(m => m.distance) + i })
+      h.effect("sky", shader, { tick: h.tick }),
+      h.draw("terrain", options, { scroll: model.distance }, { instances: 3 }),
+      h.batch("cars", h.assets.car, 50, (out, i) => { out.x = h.lerp(m => m.distance) + i })
     ]
   }
 })

@@ -37,11 +37,11 @@ export const screen = Vgpu.configure({ pixelRatio: 2, scaleMode: "nearest" })
   .make({
     size: [480, 200],
     onPress: { Space: new Restart() },
-    view(h, f) {
-      const { start, finish } = f.prepared.course
-      const x = f.lerp(m => m.x)
+    view(h) {
+      const { start, finish } = h.prepared.course
+      const x = h.lerp(m => m.x)
       return [
-        h.effect("coast", coast, { time: f.tick / 60 }),
+        h.effect("coast", coast, { time: h.tick / 60 }),
         h.rect("road", { x: 0, y: 118, width: 480, height: 82, fill: 0x20233f }),
         h.rect("rail", { x: 0, y: 121, width: 480, height: 3, fill: 0xffbb79 }),
         h.batch("lane", null, 16, (out, i) => {
@@ -57,7 +57,7 @@ export const screen = Vgpu.configure({ pixelRatio: 2, scaleMode: "nearest" })
           out.width = out.height = 7
           out.tint = 0xfffae1
         }),
-        h.sprite("car", f.assets.car, { x, y: 134, width: 48, height: 32 }),
+        h.sprite("car", h.assets.car, { x, y: 134, width: 48, height: 32 }),
         h.rect("progress", { x: 0, y: 196, width: 480 * (x - start) / (finish - start), height: 4, fill: 0x68ebe2 })
       ]
     }

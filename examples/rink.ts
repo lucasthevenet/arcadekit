@@ -18,8 +18,8 @@ export const Rink = Scene.define({
 export const Screen = Canvas.scene(Rink).make({
   size: [320, 180],
   bindings: { steer: Input.keys("ArrowLeft", "ArrowRight") },
-  view: (h, frame) => h.circle("skater", {
-    x: frame.lerp(m => m.x), y: 90, radius: 8, fill: "#137c72"
+  view: h => h.circle("skater", {
+    x: h.lerp(m => m.x), y: 90, radius: 8, fill: "#137c72"
   })
 })
 

@@ -12,7 +12,7 @@ export const Route = deliveryRoute(480)
 const screen = Canvas.scene(Route).make({
   size: [600, 228],
   onPress: { Space: local, Enter: express, KeyX: invalid },
-  view(h, frame) {
+  view(h, model) {
     const rect = (key: string, x: number, y: number, width: number, height: number, fill: string) =>
       h.rect(key, { x, y, width, height, fill })
     const label = (key: string, x: number, y: number, value: string, fill: string) =>
@@ -20,7 +20,7 @@ const screen = Canvas.scene(Route).make({
     const nodes = [
       rect("surface", 0, 0, 600, 228, "#121a25"),
       label("title", 24, 31, "PARCEL SORTER", "#fafcff"),
-      label("score", 444, 31, "DELIVERED  " + String(frame.model.delivered).padStart(3, "0"), "#72efc6")
+      label("score", 444, 31, "DELIVERED  " + String(model.delivered).padStart(3, "0"), "#72efc6")
     ]
     for (const [i, name] of ["LOCAL", "EXPRESS"].entries()) {
       const y = 82 + i * 84
@@ -32,7 +32,7 @@ const screen = Canvas.scene(Route).make({
       )
       for (let j = 0; j < 16; j++) nodes.push(rect(name + j, 36 + j * 32, y + 11, 15, 2, "#40536a"))
     }
-    for (const { at, cargo, entity } of frame.world.rows(Packages)) {
+    for (const { at, cargo, entity } of h.world.rows(Packages)) {
       const key = "parcel-" + entity.index
       const x = 36 + at.x
       const fast = cargo.parcel === "express"

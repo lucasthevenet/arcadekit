@@ -14,15 +14,15 @@ const acquire = Asset.acquire(Art.course)
 const batch = Asset.load(Art)
 const open = Session.open(Circuit, {})
 const lobby = Canvas.scene(Lobby).withAssets({ hero: Art.car }).make({
-  view(h, frame) {
+  view(h) {
     // @ts-expect-error undeclared asset
-    void frame.assets.course
-    return h.image("hero", { image: frame.assets.hero, x: 0, y: 0, width: 48, height: 32 })
+    void h.assets.course
+    return h.image("hero", { image: h.assets.hero, x: 0, y: 0, width: 48, height: 32 })
   }
 })
-const race = Canvas.scene(Race).make({ view: (_, f) => {
+const race = Canvas.scene(Race).make({ view: h => {
   // @ts-expect-error this view has no assets
-  void f.assets
+  void h.assets
   return []
 } })
 const mounted = BrowserHost.mountEffect(

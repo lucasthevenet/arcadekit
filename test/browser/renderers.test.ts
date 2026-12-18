@@ -54,17 +54,20 @@ it.live("all GPU hosts paint two instances of one scene in placement order on th
       })
     }).logic({})
     const order: number[] = []
-    const pixi = Pixi.scene(Tile).make({ view: (h, { props }) => {
+    const pixi = Pixi.scene(Tile).make({ view: h => {
+      const { props } = h
       order.push(props.x)
       return h.rect("tile", { x: props.x, y: 0, width: 24, height: 48, fill: 0x0088ff })
     } })
-    const three = Three.scene(Tile).make({ view: (h, { props }) => {
+    const three = Three.scene(Tile).make({ view: h => {
+      const { props } = h
       order.push(props.x)
       return h.group("board",
         h.camera("eye", { projection: "orthographic", height: 48 }),
         h.plane("tile", { position: [props.x - 12, 0, 0], scale: 10, color: 0x0088ff }))
     } })
-    const gpu = Vgpu.scene(Tile).make({ view: (h, { props }) => {
+    const gpu = Vgpu.scene(Tile).make({ view: h => {
+      const { props } = h
       order.push(props.x)
       return h.rect("tile", { x: props.x, y: 0, width: 24, height: 48, fill: 0x0088ff })
     } })
@@ -100,8 +103,8 @@ it.live("a child can switch from Three to Canvas without replacing its parallel 
     let rendered = -1
     const Board = Three.configure({ preserveDrawingBuffer: true }).scene(Table).make({
       size: [96, 48],
-      view: (h, frame) => {
-        rendered = frame.tick
+      view: h => {
+        rendered = h.tick
         return h.group("board",
           h.camera("eye", { projection: "orthographic", height: 48 }),
           h.plane("tile", { scale: 12, color: 0xff0000 }))
@@ -109,7 +112,7 @@ it.live("a child can switch from Three to Canvas without replacing its parallel 
     })
     const Flat = Canvas.scene(Table).make({
       size: [96, 48],
-      view: (h, frame) => h.paint("table", ctx => { ctx.canvas.dataset.tick = String(frame.tick) })
+      view: h => h.paint("table", ctx => { ctx.canvas.dataset.tick = String(h.tick) })
     })
     const Screen = Browser.scene(Lobby).make({
       view: (h, flat) => h.main(

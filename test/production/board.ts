@@ -70,9 +70,9 @@ export function board(scene: Effect.Success<typeof pegDrop>, image: HTMLCanvasEl
     triggers: [...scores.map((_, i) => Input.press(
       Input.touch({ x: i / 7, width: 1 / 7, y: 0, height: 1 }), release(i)
     )), Input.press(Input.mouse(), release(3))],
-    view(h, frame) {
+    view(h) {
       const nodes = [h.image("board", { image, x: 0, y: 0, width, height })]
-      for (const { entity, pose } of frame.world.rows(marbles)) {
+      for (const { entity, pose } of h.world.rows(marbles)) {
         const x = pose.x * scale, y = pose.y * scale
         const key = String(entity.index)
         const color = ["#69efd2", "#ffad6a", "#ffe572"][entity.index % 3]!

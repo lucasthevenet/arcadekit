@@ -248,7 +248,7 @@ function sunbeam(c: Brush, t: number) {
 export function garden() {
   const back = cache(width, height, sky)
   const ledges = islands.map(id => cache(316,210,c => island(c, id)))
-  return (c: Brush, { model, tick, alpha }: Frame, selected: Island, reduced: boolean) => {
+  return (c: Brush, model: Frame["model"], { tick, alpha }: Pick<Frame, "tick" | "alpha">, selected: Island, reduced: boolean) => {
     const time = tick + alpha
     const t = reduced ? 27 : time
     const active = model.spells.active?.request

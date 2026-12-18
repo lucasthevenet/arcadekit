@@ -43,8 +43,14 @@ export interface Frame<D extends Scene.Spec> extends Scene.State<D> {
 export type Bindings<D extends Scene.Spec> = Input.Bindings<Scene.InputLayout<D>>
 export type Controls<D extends Scene.Spec> = Input.Profile<Scene.InputLayout<D>, Scene.Intent<D>>
 
+/** The model is passed separately. All other state belongs to this instance's view helper. */
+export type Helper<D extends Scene.Spec, H, Extra = unknown> =
+  (H extends null ? {} : H) & Omit<Frame<D>, "model"> & Extra & { readonly children: {} }
+
+export type Content<N> = N | null | readonly (N | null)[]
+
 export interface Panel<D extends Scene.Spec, H, N, Extra = unknown> extends Controls<D> {
-  readonly view: (h: H, frame: Frame<D> & Extra) => N | readonly N[]
+  readonly view: (h: Helper<D, H, Extra>, model: Scene.Model<D>) => Content<N>
 }
 
 export interface View<D extends Scene.Spec, H, N, Extra = unknown> extends Panel<D, H, N, Extra> {
@@ -116,7 +122,7 @@ type Sized<L extends Scene.Any, H, N, F, R, P> = L extends Scene.Tree
   ? Stage<Scene.Members<L>, L, Scene.Failure<L>, Scene.Requirements<L> | R, Scene.LoadError<L> | P, H, N, F>
   : Screen<L["spec"], Scene.Failure<L>, Scene.Requirements<L> | R, H, N, F | P | Scene.LoadError<L>>
 
-type Content<L extends Scene.Any, H, N, Extra, A extends Output> = L extends Scene.Tree
+type Definition<L extends Scene.Any, H, N, Extra, A extends Output> = L extends Scene.Tree
   ? Controls<L["spec"]> & { readonly view: (h: Layout<L, H, N, Extra>) => A; readonly crossfadeMs?: number }
   : Panel<L["spec"], H, N, Extra>
 
@@ -124,10 +130,10 @@ type Result<L extends Scene.Any, H, N, R, P, A> = Part<L["spec"], H, N, R | Serv
 
 export interface Make<L extends Scene.Any, H, N, F, Extra = unknown, R = never, P = never> {
   make<A extends Output = Placement<never, never>>(
-    panel: Content<L, H, N, Extra, A> & { readonly size: Size } & ([Scene.Runnable<L>] extends [never] ? never : unknown)
+    panel: Definition<L, H, N, Extra, A> & { readonly size: Size } & ([Scene.Runnable<L>] extends [never] ? never : unknown)
   ): Sized<L, H, N, F, R | Services<A>, P | Failure<A>> & Result<L, H, N, R, P, A>
   make<A extends Output = Placement<never, never>>(
-    panel: Content<L, H, N, Extra, A>
+    panel: Definition<L, H, N, Extra, A>
   ): Result<L, H, N, R, P, A>
 }
 

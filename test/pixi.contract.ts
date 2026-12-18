@@ -7,22 +7,22 @@ Pixi.scene(Rink).make({
   size: [320, 180],
   // @ts-expect-error an axis needs a key pair
   bindings: { steer: Input.key("ArrowLeft") },
-  view(h, f) {
+  view(h, model) {
     // @ts-expect-error undeclared assets
-    void f.assets
-    return h.circle("dot", { x: f.model.x, radius: 8, fill: 0xaa4400 })
+    void h.assets
+    return h.circle("dot", { x: model.x, radius: 8, fill: 0xaa4400 })
   }
 })
 
 Pixi.scene(Circuit).withAssets(Art).make({
   size: [320, 180],
-  view(h, f) {
+  view(h) {
     // @ts-expect-error prepared course data is not an image
-    h.sprite("bad", f.assets.course)
+    h.sprite("bad", h.assets.course)
     // @ts-expect-error renderer-specific vocabulary
     h.camera("wrong")
     // @ts-expect-error a frame is a rectangle
-    h.sprite("short", f.assets.car, { frame: [0, 1] })
-    return h.container("track", h.sprite("car", f.assets.car, { x: f.lerp(m => m.x) }))
+    h.sprite("short", h.assets.car, { frame: [0, 1] })
+    return h.container("track", h.sprite("car", h.assets.car, { x: h.lerp(m => m.x) }))
   }
 })

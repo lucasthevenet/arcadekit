@@ -61,7 +61,7 @@ const play = Effect.gen(function*() {
   const rain = new Drop({ burst: true, x: 5.6 })
   const screen = Canvas.configure({ pixelRatio: 2 }).scene(scene).make({
     size: [560, 420], onPress: { Space: rain },
-    view(h, frame) {
+    view(h) {
       const nodes = [h.image("board", { image: board, x: 0, y: 0, width: 560, height: 420 })]
       const marker = new Path2D()
       marker.moveTo(aim - 8, 9)
@@ -69,7 +69,7 @@ const play = Effect.gen(function*() {
       marker.lineTo(aim, 18)
       marker.closePath()
       nodes.push(h.path("aim", { path: marker, fill: "#ffc15b" }))
-      for (const { entity, pose } of frame.world.rows(marbles)) {
+      for (const { entity, pose } of h.world.rows(marbles)) {
         const x = pose.x * scale, y = pose.y * scale
         const key = "ball" + entity.index
         nodes.push(

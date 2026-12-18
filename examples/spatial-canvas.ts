@@ -13,7 +13,8 @@ export const screen = Canvas.scene(Survey).make({
     touchX: Input.touchAxis("x"), touchY: Input.touchAxis("y")
   },
   triggers: [Input.press(Input.mouse(), new Select())],
-  view(h, { world, model }) {
+  view(h, model) {
+    const { world } = h
     const nodes: Canvas.Node[] = []
     const circle = (x: number, y: number, radius: number, fill: string) =>
       nodes.push(h.circle(String(nodes.length), { x, y, radius, fill }))

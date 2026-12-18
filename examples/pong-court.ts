@@ -6,7 +6,7 @@ const Court = Canvas.scene(PongLogic).make({
   size: [800, 360],
   onPress: { Space: new Turn() },
   triggers: [Input.press(Input.mouse(), new Turn()), Input.press(Input.touch(), new Turn())],
-  view: (h, frame) => h.paint("court", ctx => court(ctx, frame))
+  view: (h, model) => h.paint("court", ctx => court(ctx, model, h.tick))
 })
 
 export const WebPong = Browser.scene(PongLogic).make({
@@ -23,7 +23,7 @@ export const WebPong = Browser.scene(PongLogic).make({
   )
 })
 
-function court(ctx: CanvasRenderingContext2D, { model: m, tick }: Scene.State<typeof PongLogic.spec>) {
+function court(ctx: CanvasRenderingContext2D, m: Scene.Model<typeof PongLogic.spec>, tick: number) {
   ctx.canvas.dataset.tick = String(tick)
   const strip = ctx.createLinearGradient(0, 0, 800, 360)
   strip.addColorStop(0, "#114651")

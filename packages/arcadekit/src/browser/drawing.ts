@@ -17,9 +17,22 @@ export function interpolate<D extends Scene.Spec>(
   }
 }
 
+/** Build a helper without modifying the shared adapter or exposing a second copy of the model. */
+export function helper<D extends Scene.Spec, H, C>(draw: H, frame: Renderer.Frame<D>, assets: unknown, children: C) {
+  const { model: _, ...state } = frame
+  return Object.assign(Object.create(draw ?? null), state, { children }, assets === undefined ? {} : { assets }) as
+    Renderer.Helper<D, H> & { readonly children: C }
+}
+
+export function items<N>(output: Renderer.Content<N>): readonly N[] {
+  if (output === null) return []
+  if (!Array.isArray(output)) return [output as N]
+  return output.includes(null) ? output.filter(item => item !== null) : output
+}
+
 export function batch<D extends Scene.Spec, H, N>(
   id: number, panel: Renderer.Panel<D, H, N>, draw: H, frame: Renderer.Frame<D>, assets: unknown
 ): Renderer.Batch<N> {
-  const output = panel.view(draw, assets ? Object.assign(frame, { assets }) : frame)
-  return { id, nodes: Array.isArray(output) ? output : [output as N] }
+  const output = panel.view(helper(draw, frame, assets, {}), frame.model)
+  return { id, nodes: items<N>(output) }
 }

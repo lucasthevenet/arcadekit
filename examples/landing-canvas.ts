@@ -39,9 +39,9 @@ export function play(canvas: HTMLCanvasElement) {
   return Effect.gen(function*() {
     const { Drop, scene } = yield* drop
     const LandingView = Canvas.scene(scene).make({
-      view(h, f) {
-        const gate = f.model.crossed ? "#78ebcc" : "#90a7c1"
-        const nodes = f.world.rows(visible).map(({ body, pose, entity }) => {
+      view(h, model) {
+        const gate = model.crossed ? "#78ebcc" : "#90a7c1"
+        const nodes = h.world.rows(visible).map(({ body, pose, entity }) => {
           const x = 240 + pose.x * 40
           const y = 280 - pose.y * 40
           const key = String(entity.index)
@@ -57,15 +57,15 @@ export function play(canvas: HTMLCanvasElement) {
           h.rect("sky", { x: 0, y: 0, width: 480, height: 320, fill: "#102a43" }),
           ...nodes,
           h.text("gate", { x: 296, y: 185, font: "15px sans-serif", fill: gate,
-            value: f.model.crossed ? "Gate crossed" : "Sensor" })
+            value: model.crossed ? "Gate crossed" : "Sensor" })
         ]
       }
     })
     const ResultView = Canvas.scene(Result).make({
-      view: (h, f) => [
+      view: h => [
         h.rect("sky", { x: 0, y: 0, width: 480, height: 320, fill: "#102a43" }),
         h.text("result", { x: 48, y: 130, font: "bold 30px sans-serif", fill: "#78ebcc",
-          value: `Landed in ${f.props.ticks} ticks` }),
+          value: `Landed in ${h.props.ticks} ticks` }),
         h.text("again", { x: 48, y: 175, font: "18px sans-serif", fill: "#fff", value: "Space to drop again" })
       ]
     })

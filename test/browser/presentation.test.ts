@@ -12,10 +12,10 @@ const Arena = Scene.define({
 }).logic({ init: () => 0, update: { Boost: $ => $.set($.model + 1) } })
 const Board = Canvas.scene(Arena).make({
   size: [100, 40], onPress: { Space: new Boost() },
-  view: (h, state) => h.paint("board", ctx => {
+  view: h => h.paint("board", ctx => {
     ctx.fillStyle = "red"
     ctx.fillRect(0, 0, 10, 10)
-    ctx.canvas.dataset.tick = String(state.tick)
+    ctx.canvas.dataset.tick = String(h.tick)
   })
 })
 const WebArena = Browser.scene(Arena).make({
@@ -118,9 +118,9 @@ test("two cameras draw the same tick, one handles input, and changing a view pre
   const camera = (name: string) => Canvas.scene(Game).make({
     size: [120, 60],
     onPress: { Space: new Boost() },
-    view: (h, f) => h.paint("board", ctx => {
+    view: (h, model) => h.paint("board", ctx => {
       ctx.canvas.dataset.camera = name
-      ctx.canvas.dataset.frame = f.tick + "/" + f.model
+      ctx.canvas.dataset.frame = h.tick + "/" + model
     })
   })
   const side = camera("side"), top = camera("top")
@@ -203,9 +203,9 @@ test("two placements of the same child logic isolate held controls and player co
     size: [150, 80],
     bindings: { steer: Input.keys("ArrowLeft", "ArrowRight") },
     onPress: { Space: new Boost() },
-    view: (h, f) => h.paint("lane", ctx => {
-      ctx.canvas.dataset.x = String(f.model.x)
-      ctx.canvas.dataset.boosts = String(f.model.boosts)
+    view: (h, model) => h.paint("lane", ctx => {
+      ctx.canvas.dataset.x = String(model.x)
+      ctx.canvas.dataset.boosts = String(model.boosts)
     })
   })
   const WebRace = Browser.scene(Race).make({

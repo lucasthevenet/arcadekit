@@ -7,14 +7,14 @@ import { Race } from "../examples/race.ts"
 
 const view = Three.scene(Race).withAssets({ car: Three.gltf("car.glb"), png: Art.car }).make({
   size: [320, 180],
-  view(h, f) {
+  view(h, model) {
     // @ts-expect-error a texture is not a parsed model
-    h.model("wrong", f.assets.png)
+    h.model("wrong", h.assets.png)
     // @ts-expect-error world positions have three coordinates
     h.camera("wrong", { position: [0, 1] })
     // @ts-expect-error renderer-specific vocabulary
-    h.sprite("wrong", f.assets.png)
-    return h.group("race", h.camera("eye"), h.model("car", f.assets.car, { position: [0, 0, -f.model.distance] }))
+    h.sprite("wrong", h.assets.png)
+    return h.group("race", h.camera("eye"), h.model("car", h.assets.car, { position: [0, 0, -model.distance] }))
   }
 })
 declare const canvas: HTMLCanvasElement

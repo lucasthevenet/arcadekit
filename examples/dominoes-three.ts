@@ -70,7 +70,8 @@ export const boardView = (scene: Logic, overhead: () => boolean) => Effect.gen(f
       Input.press(Input.any(Input.key("Space"), Input.mouse(), Input.touch()), new Push()),
       Input.press(Input.key("KeyR"), new Restart())
     ],
-    view(h, { world }) {
+    view(h) {
+      const { world } = h
       return h.group("table",
         h.camera("eye", {
           projection: "orthographic", height: 0.32, far: 2,
