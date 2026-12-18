@@ -25,6 +25,25 @@ const WebArena = Browser.scene(Arena).make({
   )
 })
 
+test("a browser view can attach to a configured root without acquiring its resources again", async () => {
+  const Root = Scene.define({
+    name: "Root", children: () => ({ arena: Scene.child(Arena, { props: {} }) })
+  }).logic({})
+  let loads = 0
+  const Ready = Root.pipe(Scene.withPreparation(Scene.resources(Arena, () =>
+    Effect.sync(() => { loads++ }))))
+  const screen = Browser.scene(Root).make({ view: h => h.main(h.children.arena(WebArena)) })
+  const target = document.body.appendChild(document.createElement("div"))
+  try {
+    await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+      const game = yield* Session.open(Ready, {})
+      yield* BrowserHost.attach(screen, game, target)
+      yield* Effect.promise(() => expect.poll(() => target.querySelector("button")?.textContent).toBe("Boost 0"))
+      expect(loads).toBe(1)
+    })))
+  } finally { target.remove() }
+})
+
 test("the HTML tree can be removed for ten ticks during a single search", async () => {
   let starts = 0
   let releases = 0

@@ -1,3 +1,4 @@
+import { sameScene } from "../internal/settings.js"
 import { openMatch } from "../internal/match.js"
 import { bind } from "./layout.js"
 import { batch, interpolate } from "./drawing.js"
@@ -96,7 +97,7 @@ export function composed<S extends Scene.Any, I extends S, E, R, P, H, N, F>(
     )
     function input<U extends S>(scene: U) {
       const focus = current.current
-      const mapping = mappingFor(scene, focus.scene === scene ? focus.id : undefined)
+      const mapping = mappingFor(scene, sameScene(focus.scene, scene) ? focus.id : undefined)
       return mapping.settings as Settings<Scene.InputLayout<U["spec"]>, Scene.Intent<U["spec"]> | Scene.Intent<Extract<S, Scene.Tree>["spec"]>>
     }
     const tick = Effect.gen(function*() {
