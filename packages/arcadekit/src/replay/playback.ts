@@ -204,7 +204,8 @@ export function play<G extends Program>(
               for (const member of active) {
                 const child = member.slot
                 const binding = bindings.get(child.bound!.name)
-                if (!binding || binding.scene !== child.scene || (binding.key ?? "") !== child.bound!.key) {
+                if (!binding || binding.scene !== child.scene || (binding.key ?? "") !== child.bound!.key ||
+                    member.status !== (binding.status ?? "active")) {
                   throw new TypeError("Missing child replacement")
                 }
                 child.binding = binding

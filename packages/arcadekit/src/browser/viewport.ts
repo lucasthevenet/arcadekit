@@ -57,6 +57,13 @@ export function surfaces(reset: () => void, capacity = 256) {
   const entries = new Set<Entry>()
   const failure = Deferred.makeUnsafe<never, ViewportError>()
   let paused = false
+  const suspended = new WeakSet<Entry>()
+  function suspend(entry: Entry, value: boolean) {
+    if (suspended.has(entry) === value) return
+    if (value) suspended.add(entry)
+    else suspended.delete(entry)
+    entry.controls?.suspend(value)
+  }
   const fail = (error: ViewportError) => { Deferred.doneUnsafe(failure, Effect.fail(error)) }
   const service = Surfaces.of({
     reset, capacity, fail,
@@ -64,7 +71,7 @@ export function surfaces(reset: () => void, capacity = 256) {
       if (entry.controls && Array.from(entries).some(e => e.id === entry.id && e.controls)) {
         throw new TypeError("Only one viewport can own input for " + entry.name + ". Set input to false on the secondary view.")
       }
-      if (paused) entry.controls?.suspend(true)
+      if (paused) suspend(entry, true)
       entries.add(entry)
     }), () => Effect.sync(() => { entries.delete(entry) }))
   })
@@ -78,12 +85,14 @@ export function surfaces(reset: () => void, capacity = 256) {
     },
     suspend(value: boolean) {
       paused = value
-      for (const entry of entries) entry.controls?.suspend(value)
+      for (const entry of entries) suspend(entry, value)
     },
     sample: (frames: Frames, tree: boolean) => Effect.gen(function*() {
       const inputs = new Map<number, unknown>()
       for (const entry of entries) {
-        if (!entry.controls || !frames.current(entry.id)) continue
+        if (!entry.controls) continue
+        suspend(entry, paused || frames.status(entry.id) !== "active")
+        if (suspended.has(entry)) continue
         const sample = yield* entry.controls.sample
         for (const action of sample.commands) {
           yield* frames.dispatch(entry.id, action).pipe(
@@ -99,10 +108,10 @@ export function surfaces(reset: () => void, capacity = 256) {
     draw: (frames: Frames, timing: Timing, time: number, preview?: Sample) => {
       for (const entry of entries) {
         const state = frames.current(entry.id)
-        if (!state) continue
+        if (!state || frames.status(entry.id) === "sleeping") continue
         const historical = preview?.scenes.find(s => s.id === entry.id)?.state
         try {
-          entry.draw(historical ?? state, historical ?? frames.previous(entry.id) ?? state, timing, time)
+          entry.draw(historical ?? state, historical ?? (frames.status(entry.id) === "paused" ? state : frames.previous(entry.id) ?? state), timing, time)
         } catch (cause) {
           fail(new ViewportError({ scene: entry.name, cause }))
           return

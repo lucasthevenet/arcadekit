@@ -133,3 +133,44 @@ it.effect("a conditional child owns its preparation, resources and confirmed pol
     assert.equal(loads, 1)
     assert.equal(opened, 0)
   })))
+
+it.effect("status preserves a subtree, suppresses input and survives save and replay", () =>
+  Effect.scoped(Effect.gen(function*() {
+    const Status = Schema.Literals(["active", "paused", "sleeping"])
+    class SetStatus extends Action.make("SetStatus", { input: { status: Status } }) {}
+    const Race = Scene.define({
+      name: "Race", children: () => ({ track: Scene.child(Track, { props: {} }) })
+    }).logic({})
+    const Pause = Scene.define({ name: "Pause" }).logic({})
+    const App = Scene.define({
+      name: "App", model: Status, actions: [SetStatus],
+      children: ({ model }) => ({
+        race: Scene.child(Race, { props: {}, status: model }),
+        menu: model !== "active" && Scene.child(Pause, { props: {} })
+      })
+    }).logic({ init: () => "active" as const, update: { SetStatus: ($, { status }) => $.set(status) } })
+    const session = yield* Session.open(App, {})
+    const recording = yield* Replay.record(session)
+    const change = (status: typeof Status.Type) => Effect.andThen(session.send(App, new SetStatus({ status })), session.step())
+    const before = (yield* session.step()).state.current
+    const pause = (yield* change("paused")).state
+    assert.equal(pause.current.name, "Pause")
+    assert.equal(pause.scenes[2]!.status, "paused")
+    assert.ok((yield* Effect.flip(session.player(Track).send(new Tap()))) instanceof Session.Inactive)
+    const hidden = (yield* change("sleeping")).state
+    assert.equal(hidden.scenes[2]!.status, "sleeping")
+    const saved = yield* session.checkpoint
+    const copy = yield* Session.restore(App, saved)
+    assert.equal(yield* copy.checkpoint, saved)
+    const tampered = JSON.parse(saved)
+    tampered.layers[1].members[0].status = "active"
+    assert.ok(yield* Effect.isFailure(Session.restore(App, JSON.stringify(tampered))))
+    yield* copy.send(App, new SetStatus({ status: "active" }))
+    yield* copy.step()
+    const resumed = (yield* change("active")).state.current
+    assert.equal(resumed.id, before.id)
+    assert.equal(resumed.state.tick, before.state.tick + 1)
+    assert.equal(yield* session.checkpoint, yield* copy.checkpoint)
+    const replay = yield* Replay.verify(Simulation.fromScene(App), yield* recording.stop)
+    assert.equal(replay.checkpoint, yield* session.checkpoint)
+  })))

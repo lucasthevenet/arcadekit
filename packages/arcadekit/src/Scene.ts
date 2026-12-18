@@ -321,6 +321,8 @@ export interface Hosted<D extends Spec> {
 export interface Mount<S extends Any = Any> {
   readonly scene: S
   readonly key?: string
+  /** Paused children stay visible. Sleeping children also suspend presentation. */
+  readonly status?: Status
   readonly session?: Effect.Effect<unknown, unknown, unknown>
   readonly onExit?: () => Move
   readonly props: unknown
@@ -362,6 +364,8 @@ type Handlers<S extends Any, D extends Spec> = {
 export function child<S extends Any, D extends Spec = Spec>(scene: S, options: Handlers<S, D> & {
   readonly props: Props<S["spec"]>
   readonly key?: string
+  /** Paused children stay visible. Sleeping children also suspend presentation. */
+  readonly status?: Status
   readonly session?: never
 }): Child<S>
 export function child<S extends Any, R, E, D extends Spec = Spec>(scene: S, options: Handlers<S, D> & {
