@@ -11,7 +11,7 @@ class Boost extends Action.player("Boost", { events: [Scored], rejects: [Empty] 
 class Reset extends Action.make("Reset") {}
 const Arena = Scene.define({
   name: "Arena", clock: Tick.fixed(20), model: Schema.Array(Schema.Int), actions: [Boost, Reset]
-}).make({
+}).logic({
   init: () => [],
   update: {
     Boost: $ => $.model.includes($.player.slot) ? $.reject(new Empty())

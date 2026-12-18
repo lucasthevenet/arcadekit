@@ -51,7 +51,7 @@ export function validTarget(m: Model, r: typeof Spells.request.Type) {
 export const Skybloom = Scene.define({
   name: "Skybloom", clock: Tick.fixed(60), model,
   actions: [Cast, Cancel, Reset], events: [Pulsed]
-}).make({
+}).logic({
   init: initial,
   update: {
     Cast($, { request }) {

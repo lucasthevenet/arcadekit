@@ -20,7 +20,7 @@ const run = ({ runId }: Scene.Props<typeof Race.spec>) => Scene.child(Race, {
 
 const Relay = Scene.define({
   name: "WindRelay", actions: [Start, PauseRun, Continue, ReturnHome]
-}).make({
+}).logic({
   initial: lobby,
   children: [Race, Pause, Results],
   restoreChild: { Race: run },

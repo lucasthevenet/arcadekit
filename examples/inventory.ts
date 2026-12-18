@@ -64,7 +64,7 @@ const blocked = (reason: typeof Satchel.failure.Type) => new Blocked({ reason })
 
 export const Moonbrew = Scene.define({
   name: "Moonbrew", clock: Tick.fixed(30), model, actions: [Gather, Move, ReturnItem, Brew, Deliver, Reset]
-}).make({
+}).logic({
   init: initial,
   update: {
     Gather($, { item }) {

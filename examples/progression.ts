@@ -87,7 +87,7 @@ export function blocked(m: Model, to: number) {
 
 export const ReefRunner = Scene.define({
   name: "ReefRunner", model, clock: Tick.fixed(30), actions: [Move, Train, Respec, Restart]
-}).make({
+}).logic({
   init: initial,
   update: {
     Move($, { to }) {

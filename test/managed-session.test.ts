@@ -10,7 +10,7 @@ class Move extends Action.player("Move", { events: [Moved] }) {}
 const Arena = Scene.define({
   name: "Arena", clock: Tick.fixed(20), model: Schema.Finite,
   input: { x: Input.axis() }, actions: [Move]
-}).make({
+}).logic({
   init: () => 0,
   update: { Move: $ => $.set($.model + 1).emit(new Moved()) },
   step: $ => $.set($.model + $.input.x)
@@ -46,7 +46,7 @@ it.effect("sampler, policy and tick failures terminate the driver and close pend
     const ranked = yield* Session.start(Simulation.fromScene(Arena).pipe(Simulation.withPolicy(policy)), {})
     yield* ranked.player.send(new Move())
     const crash = Scene.define({ name: "Crash", clock: Tick.fixed(20), model: Schema.Int })
-      .make({ init: () => 0, step: () => { throw Error("crash") } })
+      .logic({ init: () => 0, step: () => { throw Error("crash") } })
     const broken = yield* Session.start(crash, {})
     yield* TestClock.adjust(50)
     assert.equal(yield* Effect.flip(auto.awaitExit), "disconnected")

@@ -22,7 +22,7 @@ const Sprint = Scene.define({
   name: "Sprint", clock: Tick.fixed(60),
   prepared: Schema.Struct({ course: Course }),
   model: Schema.Struct({ x: Schema.Int })
-}).make({
+}).logic({
   init: $ => ({ x: $.prepared.course.start }),
   step: $ => $.evolve({ x: x => x + $.prepared.course.speed })
 })

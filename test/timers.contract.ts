@@ -2,7 +2,7 @@ import { Schema } from "effect"
 import { Action, Scene, Tick } from "arcadekit"
 class Wake extends Action.make("Wake") {}
 class Nap extends Action.make("Nap") {}
-Scene.define({ name: "Types", model: Schema.Int, clock: Tick.fixed(1), actions: [Wake] }).make({
+Scene.define({ name: "Types", model: Schema.Int, clock: Tick.fixed(1), actions: [Wake] }).logic({
   init($) {
     $.after("wake", 1, new Wake())
     // @ts-expect-error timers dispatch registered scene actions

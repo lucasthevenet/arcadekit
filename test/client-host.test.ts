@@ -20,7 +20,7 @@ const Field = Scene.define({
   model: Schema.Struct({ paused: Schema.Boolean, a: Schema.Finite, b: Schema.Finite }),
   input: { a: Input.axis(), b: Input.axis() },
   actions: [Pause, Resume]
-}).make({
+}).logic({
   init: () => ({ paused: false, a: 0, b: 0 }),
   update: {
     Pause: $ => $.model.paused ? $.reject(new AlreadyPaused()) : $.evolve({ paused: true }).emit(new Paused()),

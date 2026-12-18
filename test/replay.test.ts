@@ -65,7 +65,7 @@ function jumper(change: "model" | "event" | "throw" | "none" = "none") {
   return Simulation.fromScene(Scene.define({
     name: "Jumper", clock: Tick.fixed(60), actions: [Jump], model: Schema.Struct({ x: Schema.Finite }),
     input: { move: Input.axis(), jump: Input.button() }
-  }).make({
+  }).logic({
     init: () => ({ x: 0 }),
     update: { Jump: ($, action) => $.emit(new Jumped({ amount: action.amount + Number(change === "event") })) },
     step: $ => {
@@ -138,7 +138,7 @@ it.effect("a bounded recorder rotates whole intervals, owns immutable snapshots 
 
 it.effect("composed playback checks routed requests, active siblings, sleeping layers and the original match clock", () =>
   Effect.gen(function*() {
-    const tree = (move: boolean) => Scene.define(WindRelay.spec).make({
+    const tree = (move: boolean) => Scene.define(WindRelay.spec).logic({
       initial: Scene.child(Lobby, { props: {} }), children: [Race, Rink, Pause],
       update: {
         Start: ($, { runId }) => move ? $.run(Scene.replace(Race, { runId })) : $.model,
@@ -187,13 +187,13 @@ it.effect("async preparations replay at the recorded boundary without I/O, inclu
     const Course = Scene.define({
       name: "Course", clock: Tick.fixed(60), props: Schema.Struct({ index: Schema.NumberFromString }),
       model: Schema.Struct({ x: Schema.Int }), prepared: Schema.Struct({ speed: Schema.NumberFromString })
-    }).make({
+    }).logic({
       init: $ => ({ x: $.props.index * $.prepared.speed }),
       step: $ => $.evolve({ x: x => x + $.prepared.speed })
     })
     let requests = 0
     let resources = 0
-    const Loading = Scene.define({ name: "Loading", actions: [Start] }).make({
+    const Loading = Scene.define({ name: "Loading", actions: [Start] }).logic({
       initial: Scene.child(Lobby, { props: {} }), children: [Course, Pause],
       update: { Start: $ => $.run(Scene.replace(Course, { index: 2 })) }
     })
@@ -285,7 +285,7 @@ it.effect("failed ticks and queued actions never enter the recording, and captur
     assert.equal((yield* Replay.verify(jumper(), tape)).checkpoint, yield* live.checkpoint)
 
     const broken = Scene.define({ name: "Broken", clock: Tick.fixed(60), model: Schema.Struct({ x: Schema.Number }) })
-      .make({ init: () => ({ x: 0 }), step: () => ({ x: Infinity }) })
+      .logic({ init: () => ({ x: 0 }), step: () => ({ x: Infinity }) })
     const match = yield* Session.open(Simulation.fromScene(broken), {})
     const bad = yield* Replay.record(match)
     assert.equal((yield* match.step()).state.model.x, Infinity)

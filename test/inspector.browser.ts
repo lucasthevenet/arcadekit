@@ -131,7 +131,7 @@ export function lifecycle() {
 
 export function broken() {
   return Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-    const scene = Scene.define({ name: "Broken", clock: Tick.fixed(60), model: Schema.Number }).make({
+    const scene = Scene.define({ name: "Broken", clock: Tick.fixed(60), model: Schema.Number }).logic({
       init: () => 0, step: ({ tick }) => tick === 1 ? Infinity : tick
     })
     const game = Simulation.fromScene(scene)

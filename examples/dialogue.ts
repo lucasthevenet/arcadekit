@@ -91,7 +91,7 @@ export class Restart extends Action.make("Restart", { events: [Restarted] }) {}
 
 export const Ferry = Scene.define({
   name: "LastFerry", clock: Tick.fixed(30), model, actions: [Answer, Signal, Restart]
-}).make({
+}).logic({
   init: start,
   update: {
     Answer($, { reply }) {

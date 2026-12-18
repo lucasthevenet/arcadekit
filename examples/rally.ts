@@ -14,7 +14,7 @@ export const Arena = Scene.define({
     distance: Schema.Finite, speed: Schema.Finite, boosts: Schema.Int,
     rival: Schema.Finite, rivalSpeed: Schema.Finite
   })
-}).make({
+}).logic({
   init: () => ({ distance: 0, speed: 0, boosts: 0, rival: 0, rivalSpeed: 0 }),
   update: {
     Boost: $ => {
@@ -66,7 +66,7 @@ const race = (playlist: Playlist) => Scene.child(Arena, {
 const spec = { name: "Rally", actions: [Play, CancelSearch, Leave] } as const
 export type RallySession = Session.Managed<Session.Match<typeof Rally | typeof Arena>, never>
 
-export const Rally = Scene.define(spec).make({
+export const Rally = Scene.define(spec).logic({
   initial: practice,
   restoreChild: { Slipstream: ({ map }: Scene.Props<typeof Arena.spec>) => map === "training" ? practice : race("race") },
   update: {

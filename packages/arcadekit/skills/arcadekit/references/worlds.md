@@ -94,7 +94,7 @@ const physics = yield* Rapier2D.make({ gravity: { x: 0, y: 0 } })
 const Preview = Scene.define({
   name: "DockPreview", clock: Tick.fixed(60),
   model: Schema.Struct({}), world: World.define(physics)
-}).make({
+}).logic({
   init({ world }) {
     const pier = Body.fixed({ shape: Shape.box(1, 8) })
     const hull = Body.dynamic({ shape: Shape.box(2, 1) })

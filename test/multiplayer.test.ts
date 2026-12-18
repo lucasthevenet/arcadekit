@@ -257,7 +257,7 @@ it.effect("late thrust rewinds ECS columns, solver bytes and contact history in 
     const scene = Scene.define({
       name: "Bounce", clock: Tick.fixed(60), world: World.define(engine),
       input: { thrust: Input.axis() }, events: [Physics2D.Contact], model: Schema.Int
-    }).make({
+    }).logic({
       init({ world }) {
         world.spawn(Body.prefab, Body.at(floor, { x: 0, y: -0.25 }))
         world.spawn(Body.prefab, Body.at(ball, { x: 0, y: 0.34 }))
@@ -361,7 +361,7 @@ it.effect("prepared scenes, command codecs and custom prediction work across a j
     const Counter = Scene.define({
       name: "Counter", model: Schema.Int, prepared: Schema.Int, clock: Tick.fixed(30),
       input: { total: Input.axis() }, actions: [Add]
-    }).make({
+    }).logic({
       init: ({ prepared }) => prepared,
       update: { Add: ($, { amount }) => $.set($.model + amount).emit(new Added({ amount })) },
       step: $ => $.set($.model + $.input.total * 10)

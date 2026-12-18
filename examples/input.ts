@@ -22,7 +22,7 @@ export const Rush = Scene.define({
   input: { ...seats.layout, drag: Input.button(), cursor: Input.axis() },
   model: Schema.Struct({ time: Schema.Int, running: Schema.Boolean, coral: Vehicle, mint: Vehicle }),
   actions: [Toggle]
-}).make({
+}).logic({
   init: () => initial,
   update: {
     Toggle: $ => $.set($.model.time === finish

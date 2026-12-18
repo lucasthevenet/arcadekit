@@ -217,7 +217,7 @@ export interface Scene<D extends Spec> {
 export { InvalidAction, InvalidCheckpoint, InvariantViolation } from "./internal/errors.js"
 
 /**
- * Define the protocol of a scene before writing its rules. Call `.make` to get a reusable scene, then `.initial` for each independent playthrough.
+ * Define the protocol of a scene before writing its rules. Call `.logic` to get a reusable scene, then `.initial` for each independent playthrough.
  *
  * Keep the handlers synchronous. The same inputs, seed and tick count must produce the same state on every host.
  *
@@ -230,7 +230,7 @@ export { InvalidAction, InvalidCheckpoint, InvariantViolation } from "./internal
  *   name: "Counter",
  *   clock: Tick.fixed(60),
  *   model: Schema.Int
- * }).make({
+ * }).logic({
  *   init: () => 0,
  *   step: $ => $.set($.model + 1)
  * })
@@ -254,13 +254,13 @@ export function define<const S extends Definition>(spec: S) {
     ...(spec.events && { events: Object.freeze([...spec.events]) }),
     ...(spec.input && { input: Object.freeze({ ...spec.input }) })
   }) as D
-  function make<I extends Any, const P extends Program<D>, const C extends readonly Any[] = []>(
+  function logic<I extends Any, const P extends Program<D>, const C extends readonly Any[] = []>(
     program: P & { readonly initial: Mount<I>; readonly children?: C; readonly restoreChild?: Resolvers<I | C[number]> }
   ): Built<D, P> & Tree<I | C[number]> & {
     readonly "~arcadekit/Failure": EntryError<P extends { initial: infer M } ? M : never> | EntryError<I>
   }
-  function make<const P extends Program<D>>(program: P): Built<D, P>
-  function make(input: Program<D>): unknown {
+  function logic<const P extends Program<D>>(program: P): Built<D, P>
+  function logic(input: Program<D>): unknown {
     const program = input as Program<D> & Partial<Layout>
     if (spec.model && spec.model !== EmptyModel && !program.init) throw new TypeError("A model requires init")
     if (!spec.clock && (program.step || spec.world)) throw new TypeError("A fixed clock is required for step or world")
@@ -274,7 +274,7 @@ export function define<const S extends Definition>(spec: S) {
     const children = Object.freeze([...new Set([initial.scene, ...program.children ?? []])])
     return Object.freeze({ ...scene, tree: Object.freeze({ initial, children, restoreChild: program.restoreChild }) })
   }
-  return { make }
+  return { spec: definition, logic }
 }
 
 /** Common identity of heterogeneous scenes. Each exported builder retains the concrete spec. */

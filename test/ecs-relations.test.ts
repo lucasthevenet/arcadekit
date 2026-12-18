@@ -15,7 +15,7 @@ const relations = [Parent, Follows, Team, Locked] as const
 const tree = World.define({ components: [Node], relations })
 const scene = Scene.define({
   name: "Tree", clock: Tick.fixed(60), world: tree, model: Schema.Struct({})
-}).make({
+}).logic({
   init({ world: w }) {
     const a = w.spawn(Unit, {})
     const b = w.spawn(Unit, {})
@@ -95,7 +95,7 @@ test("systems can follow only declared relations and link edits are deferred", (
     $.rows.forEach(({ entity }) => { report.push($.sources(entity, Team).length) })
   })
   const world = World.define({ components: [Node], relations, systems: [check, link] })
-  const scene = Scene.define({ name: "Links", model: Schema.Struct({}), clock: Tick.fixed(60), world }).make({
+  const scene = Scene.define({ name: "Links", model: Schema.Struct({}), clock: Tick.fixed(60), world }).logic({
     init({ world }) { world.spawn(Unit, {}); return {} }
   })
   scene.step(scene.initial({}))

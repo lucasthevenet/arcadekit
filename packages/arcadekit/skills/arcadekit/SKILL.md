@@ -9,7 +9,7 @@ A scene advances one fixed tick at a time. It consumes the previous state, sampl
 
 Start with the player's goal and one interaction they can perform. In an existing game, trace that interaction through the current scene, host and tests. Keep the project's conventions and the requested game design.
 
-For a new game, start with one `Scene.define(...).make(...)` and a `Story` that exercises the interaction. For a playable Canvas prototype, bind controls and draw it with `Canvas.scene(scene)` and `BrowserHost`. Add a scene stack, an entity world or persistence when the game needs them.
+For a new game, start with one `Scene.define(...).logic(...)` and a `Story` that exercises the interaction. For a playable Canvas prototype, bind controls and draw it with `Canvas.scene(scene)` and `BrowserHost`. Add a scene stack, an entity world or persistence when the game needs them.
 
 ## Workflow
 

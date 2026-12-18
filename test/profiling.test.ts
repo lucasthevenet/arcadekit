@@ -56,7 +56,7 @@ it.live("skipped systems take no samples, failed transactions never publish", ()
       System.define("Slow", { phase: Phase.gameplay, every: 2 }).make(() => {}),
       System.define("Disabled", { phase: Phase.cleanup, when: () => false }).make(() => {})
     ] })
-    const scene = Scene.define({ name: "Schedule", clock: Tick.fixed(60), model: Schema.Int, world }).make({
+    const scene = Scene.define({ name: "Schedule", clock: Tick.fixed(60), model: Schema.Int, world }).logic({
       init: () => 0, step: $ => {
         if ($.tick === 3) throw new Error("step failed")
         return $.tick

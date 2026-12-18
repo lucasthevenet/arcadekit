@@ -22,7 +22,7 @@ export const inReach = (tick: number) => Math.abs(tick % flight - 36) <= 7
 export const Post = Scene.define({
   name: "PuffinPost", clock: Tick.fixed(30), actions: [Jump], events: [Delivered],
   model: Schema.Struct({ pip: Pip.schema, score: Schema.Int, last: Schema.Int })
-}).make({
+}).logic({
   init: () => ({ pip: Pip.initial(), score: 0, last: -1 }),
   update: {
     Jump: $ => $.model.pip.clip === "Leap" || $.tick > end

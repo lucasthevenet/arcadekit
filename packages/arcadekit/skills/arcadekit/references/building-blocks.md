@@ -4,7 +4,7 @@ Import `Scene`, `Tick`, `Input`, `Action`, `Event` and `Rejection` from `arcadek
 
 ## Declare the scene
 
-`Scene.define(spec).make(program)` produces a reusable scene. Define it once and create an independent state for each run. For steering alone, start with `input`, `init` and `step`. Add actions and their outcomes when the player can make a discrete request.
+`Scene.define(spec).logic(program)` produces a reusable scene. Define it once and create an independent state for each run. For steering alone, start with `input`, `init` and `step`. Add actions and their outcomes when the player can make a discrete request.
 
 | Field in `spec` | Purpose |
 | --- | --- |

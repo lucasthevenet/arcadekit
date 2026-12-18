@@ -358,7 +358,7 @@ it.live("a crossfade holds pixels while the outgoing scene releases its owner", 
   })
   let released = false
   const prep = Scene.prepare(Lobby, Effect.addFinalizer(() => Effect.sync(() => { released = true })))
-  const program = Simulation.fromScene(Scene.define({ name: "Fade" }).make({
+  const program = Simulation.fromScene(Scene.define({ name: "Fade" }).logic({
     initial: Scene.child(Lobby, { props: {} }), children: [Pause]
   })).pipe(Simulation.withPreparation(prep))
   const screen = Canvas.game(program).make({

@@ -12,14 +12,14 @@ class Resume extends Action.make("Resume") {}
 
 const Level = Scene.define({
   name: "Level", clock: Tick.fixed(30), model: Schema.Int, actions: [Finish]
-}).make({
+}).logic({
   init: () => 0,
   step: $ => $.model + 1,
   update: { Finish: $ => $.emit(new Done({ score: $.model })) }
 })
-const Menu = Scene.define({ name: "Menu" }).make({})
-const Results = Scene.define({ name: "Results", props: Schema.Struct({ score: Schema.Int }) }).make({})
-const Match = Scene.define({ name: "Match", actions: [Pause, Resume] }).make({
+const Menu = Scene.define({ name: "Menu" }).logic({})
+const Results = Scene.define({ name: "Results", props: Schema.Struct({ score: Schema.Int }) }).logic({})
+const Match = Scene.define({ name: "Match", actions: [Pause, Resume] }).logic({
   initial: Scene.child(Level, {
     props: {},
     onEmit: { Done: ($, { score }) => $.run(Scene.replace(Results, { score })) }
@@ -30,7 +30,7 @@ const Match = Scene.define({ name: "Match", actions: [Pause, Resume] }).make({
     Resume: $ => $.run(Scene.pop())
   }
 })
-const App = Scene.define({ name: "App" }).make({
+const App = Scene.define({ name: "App" }).logic({
   initial: Scene.child(Match, { props: {} })
 })
 
@@ -85,7 +85,7 @@ it.effect("hosted children have a single driver and replay confirmed facts witho
   Effect.scoped(Effect.gen(function*() {
     const remote = yield* Session.open(Level, {})
     let joins = 0
-    const App = Scene.define({ name: "Hosted" }).make({
+    const App = Scene.define({ name: "Hosted" }).logic({
       initial: Scene.child(Level, {
         session: Effect.sync(() => { joins++; return remote }),
         onEmit: { Done: ($, { score }, child) => $.run(Scene.replace(Results, { score: score + child.model })) }
@@ -108,7 +108,7 @@ it.effect("hosted children have a single driver and replay confirmed facts witho
     assert.equal(replayed.state.current.name, "Results")
     assert.deepEqual(replayed.state.current.state.props, { score: 1 })
     assert.equal(joins, 1)
-    const unavailable = Scene.define({ name: "Unavailable" }).make({
+    const unavailable = Scene.define({ name: "Unavailable" }).logic({
       initial: Scene.child(Level, { session: Effect.fail("NoSeat" as const) })
     })
     const reason: "NoSeat" = yield* Effect.flip(Session.open(unavailable, {}))
@@ -117,7 +117,7 @@ it.effect("hosted children have a single driver and replay confirmed facts witho
 
 it.effect("cold restore refuses to silently drop a dynamic child's event handlers", () =>
   Effect.scoped(Effect.gen(function*() {
-    const Root = Scene.define({ name: "Root", clock: Tick.fixed(30), actions: [Resume] }).make({
+    const Root = Scene.define({ name: "Root", clock: Tick.fixed(30), actions: [Resume] }).logic({
       initial: Scene.child(Menu, { props: {} }),
       children: [Level],
       update: {

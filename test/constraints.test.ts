@@ -27,7 +27,7 @@ it.effect("revolute joints survive a body rebuild and rollback but never follow 
   Effect.gen(function*() {
     const p = yield* Rapier2D.make({ substeps: 2 })
     const pin = Body.fixed({ shape: Shape.circle(0.1) })
-    const scene = Scene.define({ ...base, world: World.define(p) }).make({
+    const scene = Scene.define({ ...base, world: World.define(p) }).logic({
       init({ world }) {
         const anchor = world.spawn(Body.prefab, Body.at(pin, { x: 0, y: 0 }))
         world.spawn(Body.prefab, Body.at(Body.dynamic({
@@ -63,7 +63,7 @@ it.effect("revolute joints survive a body rebuild and rollback but never follow 
 it.effect("3D constraints, motor limits and contacts resume on a fresh solver", () => Effect.gen(function*() {
   const run = (saved?: string) => Effect.scoped(Effect.gen(function*() {
     const p = yield* Rapier3D.make()
-    const scene = Scene.define({ ...base, world: World.define(p) }).make({
+    const scene = Scene.define({ ...base, world: World.define(p) }).logic({
       init({ world }) {
         const pin = B3.fixed({ shape: S3.sphere(.05) })
         const ball = S3.sphere(.1)
@@ -100,7 +100,7 @@ it.effect("3D constraints, motor limits and contacts resume on a fresh solver", 
 it.effect("kinematic motion detects floor and wall, ignores sensors and can filter an obstacle", () =>
   Effect.gen(function*() {
     const p = yield* Rapier2D.make()
-    const scene = Scene.define({ ...base, world: World.define(p) }).make({
+    const scene = Scene.define({ ...base, world: World.define(p) }).logic({
       init({ world }) {
         world.spawn(Body.prefab, Body.at(Body.kinematic({ shape: Shape.circle(.5) }), { x: 0, y: .51 }))
         world.spawn(Body.prefab, Body.at(Body.fixed({ shape: Shape.box(10, 1) }), { x: 0, y: -.5 }))
@@ -130,7 +130,7 @@ it.effect("kinematic motion detects floor and wall, ignores sensors and can filt
 it.effect("3D character sweeps return world contacts without pushing obstacles or retaining controllers", () =>
   Effect.gen(function*() {
     const p = yield* Rapier3D.make({ gravity: Vec3.zero })
-    const scene = Scene.define({ ...base, world: World.define(p) }).make({
+    const scene = Scene.define({ ...base, world: World.define(p) }).logic({
       init({ world }) {
         world.spawn(B3.prefab, B3.at(B3.kinematic({ shape: S3.capsule(.5, .25) }), Vec3.zero))
         world.spawn(B3.prefab, B3.at(B3.dynamic({ shape: S3.box(3, 3, 1) }), { x: 0, y: 0, z: 2 }))

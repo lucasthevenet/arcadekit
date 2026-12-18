@@ -19,7 +19,7 @@ export const Run = Scene.define({
     vy: Schema.Finite,
     collected: Schema.Array(Schema.Int)
   })
-}).make({
+}).logic({
   init: () => start,
   step({ model, input, dt }) {
     if (model.x >= finish) return start

@@ -4,7 +4,7 @@
 
 Separate reusable `Simulation` definitions from scoped `Session` executions. Move `fromScene`, `withPolicy`, `withPreparation` and `TickFailed` to `Simulation`. Use `Session.open` and `Session.restore` for manual drivers, `Session.start` for automatic ticks and `Session` for lifecycle errors. Direct scene shorthand preserves required props. Prepared scenes need a definition with initialization data.
 
-Define the application and its children with `Scene.define(spec).make(program)`. Move action validation and model changes to `update`. Return a model directly or chain `$.set`, `$.evolve`, `$.emit` and `$.run`. Return `$.reject` for typed refusals. Replace flat routes with parent-owned child stacks and `onEmit` handlers. Scene instances now own commands and keyed subscriptions.
+Define the application and its children with `Scene.define(spec).logic(program)`. Move action validation and model changes to `update`. Return a model directly or chain `$.set`, `$.evolve`, `$.emit` and `$.run`. Return `$.reject` for typed refusals. Replace flat routes with parent-owned child stacks and `onEmit` handlers. Scene instances now own commands and keyed subscriptions.
 
 Use `Scene.child` with local props or a scoped hosted session. The active generation stays playable while its replacement loads. `BrowserHost.run` accepts a root with a declared view. `Game.play(view, acquire)` handles one run. `Game.viewport(view)` mounts a persistent view. Its `show` method prepares a replacement while the current session stays playable. Failure and interruption release the candidate. Successful replacement closes the owned session. `BrowserHost.view` renders managed sessions and switches input at a frame boundary.
 

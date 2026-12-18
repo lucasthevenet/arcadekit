@@ -47,7 +47,7 @@ export const deliveryRoute = (distance: number) => Scene.define({
   name: "Couriers", clock: Tick.fixed(60), world: Course,
   model: Schema.Struct({ delivered: Schema.Int }),
   actions: [Dispatch], events: [Delivered]
-}).make({
+}).logic({
   init({ world }) {
     world.setResource(FinishLine, distance)
     return { delivered: 0 }

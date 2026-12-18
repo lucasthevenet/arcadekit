@@ -16,7 +16,7 @@ export const Track = Scene.define({
   }),
   input: { coral: Input.axis(), mint: Input.axis() },
   actions: [Dash]
-}).make({
+}).logic({
   init: () => ({ coral: 0, mint: 0, ready: { coral: 0, mint: 0 } }),
   update: {
     Dash($) {

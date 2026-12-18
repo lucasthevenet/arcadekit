@@ -13,7 +13,7 @@ class Add extends Action.make("Add", {
 }) {}
 const add = (value: number) => new Add({ value })
 const clock = Tick.fixed(30)
-const Counter = Scene.define({ name: "Counter", clock, model: Schema.Array(Schema.Int), actions: [Add] }).make({
+const Counter = Scene.define({ name: "Counter", clock, model: Schema.Array(Schema.Int), actions: [Add] }).logic({
   init($) {
     $.every("b", 2, add(2))
     $.after("a", 4, add(99))
@@ -81,7 +81,7 @@ it("malformed timer queues and random cursors fail checkpoint validation", () =>
 })
 
 it("named streams start from the seed and are isolated from other streams and default draws", () => {
-  const make = (noise: number) => Scene.define({ name: "Draw", clock, model: Schema.Array(Schema.Finite) }).make({
+  const make = (noise: number) => Scene.define({ name: "Draw", clock, model: Schema.Array(Schema.Finite) }).logic({
     init({ random }) {
       for (let i = 0; i < noise; i++) random()
       return []
@@ -106,7 +106,7 @@ it("named streams start from the seed and are isolated from other streams and de
 
 it("invalid delays, leaks and failed ticks cannot mutate a published queue or cursor", () => {
   let draw: () => number, cancel: () => boolean
-  const test = Scene.define({ name: "Clock", clock, model: Schema.Int, actions: [Add] }).make({
+  const test = Scene.define({ name: "Clock", clock, model: Schema.Int, actions: [Add] }).logic({
     init($) {
       for (const n of [0, -1, 1.5, Infinity, NaN]) assert.throws(() => $.after("x", n, add(1)))
       assert.throws(() => $.every("", 1, add(2)))

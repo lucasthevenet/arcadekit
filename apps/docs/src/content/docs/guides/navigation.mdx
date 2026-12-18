@@ -33,7 +33,7 @@ const Courier = Scene.define({
   model: Schema.Struct({
     position: Vec2.schema, route: Nav.searchSchema, next: Schema.Int
   })
-}).make({
+}).logic({
   init: () => ({ position: start, route: Nav.start(map, start, goal), next: 0 }),
   step({ model, dt }) {
     const route = Nav.advance(model.route, 2)

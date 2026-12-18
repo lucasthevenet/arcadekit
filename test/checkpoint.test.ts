@@ -11,11 +11,11 @@ it.effect("a restored stack and uninterrupted play agree across nested covers, p
   Effect.gen(function*() {
     const Dice = Scene.define({
       name: "Dice", clock: Tick.fixed(60), model: Schema.Struct({ roll: Schema.NumberFromString })
-    }).make({
+    }).logic({
       init: $ => ({ roll: $.random() }),
       step: $ => $.set({ roll: $.random() })
     })
-    const game = Simulation.fromScene(Scene.define({ name: "Layers" }).make({
+    const game = Simulation.fromScene(Scene.define({ name: "Layers" }).logic({
       initial: Scene.child(Dice, { props: {} }), children: [Rink, Race, Pause, Lobby]
     }))
     const live = yield* Session.open(game, {}, { seed: 0xfeed })
@@ -53,7 +53,7 @@ it.effect("checkpoints keep the committed tick, exclude pending work and never r
   Effect.gen(function*() {
     const delivered = yield* Deferred.make<void>()
     const confirmations: Policy.Confirmation[] = []
-    const game = Simulation.fromScene(Scene.define({ name: "Pending" }).make({
+    const game = Simulation.fromScene(Scene.define({ name: "Pending" }).logic({
       initial: Scene.child(Requests, { props: {} }), children: [Race, Pause]
     })).pipe(
       Simulation.withPreparation(Scene.resources(Race, () => Effect.never)),
@@ -143,8 +143,8 @@ it.effect("all members validate before leasing resources and a failed restore un
     assert.deepEqual(log, [])
     assert.equal(yield* Effect.flip(Session.restore(game, saved)), "offline")
     assert.deepEqual(log, ["open 3", "open 4", "close 4", "close 3"])
-    assert.throws(() => Scene.define({ name: "WindRelay", version: 0 }).make({}), /version/)
-    const upgraded = Scene.define({ name: "WindRelay", version: 2 }).make({
+    assert.throws(() => Scene.define({ name: "WindRelay", version: 0 }).logic({}), /version/)
+    const upgraded = Scene.define({ name: "WindRelay", version: 2 }).logic({
       initial: Scene.child(Lobby, { props: {} }), children: WindRelay.tree.children
     })
     assert.ok((yield* Effect.flip(Session.restore(upgraded, saved))) instanceof Session.InvalidCheckpoint)

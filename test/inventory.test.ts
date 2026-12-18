@@ -149,7 +149,7 @@ it.effect("ECS owners and durable profiles preserve exact slots on restore", () 
   const initial = ok(Bag.move(Bag.initial({ Clay: 3 }), 0, 3, 2))
   const scene = Scene.define({
     name: "Market", clock: Tick.fixed(30), model: Schema.Int, world: World.define({ components: [backpack] })
-  }).make({
+  }).logic({
     init({ world }) {
       world.spawn(owner, { backpack: initial })
       world.spawn(owner, { backpack: Bag.initial() })

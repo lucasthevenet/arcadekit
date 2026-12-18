@@ -23,7 +23,7 @@ const Rink = Scene.define({
   clock: Tick.fixed(60),
   input: { steer: Input.axis() },
   model: Schema.Struct({ x: Schema.Finite })
-}).make({
+}).logic({
   init: () => ({ x: 160 }),
   step: $ => $.evolve({ x: x => x + $.input.steer * 120 * $.dt })
 })
@@ -115,7 +115,7 @@ For local debugging, import `Inspector` from `arcadekit/inspector` and run `yiel
 
 Open **Profile** to select a slow tick and inspect its ECS systems, display frames, memory and network counters. Supply `collisions.project` to draw Rapier geometry in screen coordinates. For a headless session, use `const profiler = yield* Profiler.attach(session)` and `yield* profiler.snapshot` from the same package. `Profiler.traffic()` measures successful transport packets without storing payloads. See the [profiling guide](https://github.com/lucasthevenet/arcadekit/blob/main/apps/docs/src/content/docs/guides/profiling.md) and [Peg Drop](https://github.com/lucasthevenet/arcadekit/blob/main/examples/profiling-view.ts).
 
-A game is a root scene. Use `Scene.define(spec).make({ init, update, step })` to define it. Return a new model from an update, or chain `$.evolve(patch).emit(fact)`. Return `$.reject(reason)` for a refusal. A navigation action can just return `$.run(Scene.replace(child))`.
+A game is a root scene. Use `Scene.define(spec).logic({ init, update, step })` to define it. Return a new model from an update, or chain `$.evolve(patch).emit(fact)`. Return `$.reject(reason)` for a refusal. A navigation action can just return `$.run(Scene.replace(child))`.
 
 Use `initial: Scene.child(scene, { props })` to start a local child. Bind its observable outcomes with `onEmit`. A hosted child supplies a scoped `session` Effect. A failed join leaves the current child playable. See [Wind Relay](https://github.com/lucasthevenet/arcadekit/blob/main/examples/relay.ts) and [Slipstream](https://github.com/lucasthevenet/arcadekit/blob/main/examples/rally.ts).
 

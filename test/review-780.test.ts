@@ -17,7 +17,7 @@ class Pause extends Action.player("Pause", { events: [Paused] }) {}
 class Resume extends Action.player("Resume", { events: [Resumed] }) {}
 const Field = Scene.define({
   name: "Field", clock: Tick.fixed(20), model: Schema.Boolean, actions: [Pause, Resume]
-}).make({
+}).logic({
   init: () => false,
   update: { Pause: $ => $.set(true).emit(new Paused()), Resume: $ => $.set(false).emit(new Resumed()) }
 })

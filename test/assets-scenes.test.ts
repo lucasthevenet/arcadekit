@@ -12,7 +12,7 @@ const Race = Scene.define({
   props: Schema.Struct({ start: Schema.Int }),
   prepared: Schema.Struct({ track: Track }),
   model: Schema.Struct({ position: Schema.Int })
-}).make({
+}).logic({
   init: $ => ({ position: $.props.start * $.prepared.track.speed }),
   step: $ => $.evolve({ position: value => value + $.prepared.track.speed })
 })
@@ -21,7 +21,7 @@ const prepare = Scene.prepare(Race, ({ props }) => Effect.gen(function*() {
   assert.ok(Object.isFrozen(props))
   return { track: yield* Asset.acquire(track) }
 }))
-const program = Simulation.fromScene(Scene.define({ name: "Race" }).make({
+const program = Simulation.fromScene(Scene.define({ name: "Race" }).logic({
   initial: Scene.child(Lobby, { props: {} }), children: [Race, Pause]
 })).pipe(
   Simulation.withPreparation(prepare)

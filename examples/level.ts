@@ -56,7 +56,7 @@ export class Reset extends Action.make("Reset", { events: [Restarted] }) {}
 export const Alpine = Scene.define({
   name: "AlpinePost", clock: Tick.fixed(60), model, actions: [Drive, Ready, Reset],
   world: World.define({ components: [Station, Mail] })
-}).make({
+}).logic({
   init: initial,
   update: {
     Drive: ($, { direction }) => $.evolve({

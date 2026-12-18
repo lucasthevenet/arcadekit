@@ -13,7 +13,7 @@ class Grew extends Event.make("Grew") {}
 class Grow extends Action.make("Grow", { events: [Grew] }) {}
 const Garden = Scene.define({
   name: "Garden", clock: Tick.fixed(30), model: Schema.Int, actions: [Grow]
-}).make({
+}).logic({
   init($) {
     $.after("first", 1, new Grow())
     $.every("season", 30, new Grow())

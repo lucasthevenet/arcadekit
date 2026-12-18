@@ -22,7 +22,7 @@ Subscription.make("room", Effect.succeed("hello"))
 Effect.runPromise(Effect.scoped(Session.open(Radio, {})))
 
 class RequestWeather extends Action.make("RequestWeather") {}
-const Weather = Scene.define({ name: "Weather", actions: [RequestWeather] }).make({
+const Weather = Scene.define({ name: "Weather", actions: [RequestWeather] }).logic({
   update: {
     RequestWeather: $ => $.run(forecast("Marsh").pipe(Command.map(() => undefined))).set({})
   }

@@ -26,12 +26,12 @@ it.effect("a child owns subscriptions and pending commands until replacement", (
     const active = Effect.acquireRelease(Effect.sync(() => { live++ }), () => Effect.sync(() => { live-- }))
     class Load extends Action.make("Load") {}
     class Hide extends Action.make("Hide") {}
-    const Page = Scene.define({ name: "Page", actions: [Load] }).make({
+    const Page = Scene.define({ name: "Page", actions: [Load] }).logic({
       update: { Load: $ => $.run(Command.make("wait", Effect.andThen(active, Effect.never))) },
       subscriptions: () => [Subscription.make("feed", Stream.unwrap(Effect.as(active, Stream.never)))]
     })
-    const Empty = Scene.define({ name: "Empty" }).make({})
-    const Parent = Scene.define({ name: "Parent", actions: [Hide] }).make({
+    const Empty = Scene.define({ name: "Empty" }).logic({})
+    const Parent = Scene.define({ name: "Parent", actions: [Hide] }).logic({
       initial: Scene.child(Page, { props: {} }), children: [Empty],
       update: { Hide: $ => $.run(Scene.replace(Empty, {})) }
     })

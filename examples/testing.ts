@@ -15,7 +15,7 @@ export const links = {
 export const Flight = Scene.define({
   name: "EchoPass", clock: Tick.fixed(hz), input: { climb: Input.button() },
   model: Schema.Struct({ y: Schema.Finite, velocity: Schema.Finite, passed: Schema.Int, score: Schema.Int })
-}).make({
+}).logic({
   init: () => ({ y: 183, velocity: 0, passed: 0, score: 0 }),
   step({ model: m, input, tick }) {
     const v = Math.max(-6, Math.min(6, m.velocity * 0.87 + (input.climb ? -0.95 : 0.95)))
