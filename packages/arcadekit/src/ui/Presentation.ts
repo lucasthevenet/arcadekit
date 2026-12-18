@@ -112,7 +112,7 @@ export class Frames extends Context.Service<Frames, {
 }>()("arcadekit/Presentation/Frames") {}
 
 export type Live<L extends Scene.Any> = L extends Scene.Tree
-  ? Pick<Session.Match<Scene.Members<L>>, "read" | "changes" | "send" | "player">
+  ? Pick<Session.Match<Scene.Members<L>, never, unknown>, "read" | "changes" | "send" | "player">
   : Pick<Session.Session<L["spec"]>, "read" | "changes" | "send" | "player">
 export type Services<L extends Scene.Any> = Scene.Requirements<L>
 
@@ -137,7 +137,7 @@ function project(logic: Scene.Any, value: unknown) {
     }
   }
   const root = flat.get(snapshot.scenes[0]!.id)!
-  if (root.logic !== logic) throw new TypeError("The session belongs to another scene")
+  if (!sameScene(root.logic, logic)) throw new TypeError("The session belongs to another scene")
   return { root, flat }
 }
 
@@ -210,11 +210,11 @@ export function attach<L extends Scene.Any, R, E>(
 
 /** Own an automatically ticking root and its shorter-lived presentation in one scope. */
 export function run<L extends Scene.Any, E, R>(
-  logic: L, props: Scene.Props<L["spec"]>, attachView: (session: Live<L>) => Effect.Effect<void, E, R>
-): Effect.Effect<void, E | Session.TickFailed | Session.Closed, Services<L> | Exclude<R, Scope.Scope>> {
+  logic: L & Scene.Runnable<L>, props: Scene.Props<L["spec"]>, attachView: (session: Live<L>) => Effect.Effect<void, E, R>
+): Effect.Effect<void, E | Session.TickFailed | Session.Closed | Scene.Failure<L> | Scene.LoadError<L>, Services<L> | Exclude<R, Scope.Scope>> {
   return Effect.scoped(Effect.gen(function*() {
-    const session = yield* Session.start(logic as unknown as Scene.Scene<Scene.Spec>, props as never)
+    const session = yield* Session.start<L>(logic, props)
     yield* attachView(session as unknown as Live<L>)
     return yield* session.awaitExit
-  })) as Effect.Effect<void, E | Session.TickFailed | Session.Closed, Services<L> | Exclude<R, Scope.Scope>>
+  })) as Effect.Effect<void, E | Session.TickFailed | Session.Closed | Scene.Failure<L> | Scene.LoadError<L>, Services<L> | Exclude<R, Scope.Scope>>
 }

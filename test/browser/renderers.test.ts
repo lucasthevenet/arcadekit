@@ -2,7 +2,9 @@ import { afterEach, beforeEach, expect, it, vi } from "@effect/vitest"
 import { Effect, Schema } from "effect"
 import { Action, Scene } from "arcadekit"
 import { Browser, BrowserHost, Canvas } from "arcadekit/browser"
+import { Pixi } from "@arcadekit/pixi"
 import { Three } from "@arcadekit/three"
+import { Vgpu } from "@arcadekit/vgpu"
 import { cdp } from "vitest/browser"
 import { run as webgl } from "../pixi-three.browser.ts"
 import { run as webgpu } from "../vgpu.browser.ts"
@@ -41,6 +43,48 @@ it.live.each(["Pixi", "Three"] as const)("%s restores WebGL resources after repe
 it.live("Vgpu replaces lost devices and releases the remounted host", () => Effect.gen(function*() {
   expect(yield* webgpu).toEqual({ cycles: 5, devices: 7, errors: [] })
 }))
+
+it.live("all GPU hosts paint two instances of one scene in placement order on the root device", () =>
+  Effect.gen(function*() {
+    const Tile = Scene.define({ name: "Tile", props: Schema.Struct({ x: Schema.Int }) }).logic({})
+    const Pair = Scene.define({
+      name: "Pair", children: () => ({
+        left: Scene.child(Tile, { props: { x: 0 } }),
+        right: Scene.child(Tile, { props: { x: 24 } })
+      })
+    }).logic({})
+    const order: number[] = []
+    const pixi = Pixi.scene(Tile).make({ view: (h, { props }) => {
+      order.push(props.x)
+      return h.rect("tile", { x: props.x, y: 0, width: 24, height: 48, fill: 0x0088ff })
+    } })
+    const three = Three.scene(Tile).make({ view: (h, { props }) => {
+      order.push(props.x)
+      return h.group("board",
+        h.camera("eye", { projection: "orthographic", height: 48 }),
+        h.plane("tile", { position: [props.x - 12, 0, 0], scale: 10, color: 0x0088ff }))
+    } })
+    const gpu = Vgpu.scene(Tile).make({ view: (h, { props }) => {
+      order.push(props.x)
+      return h.rect("tile", { x: props.x, y: 0, width: 24, height: 48, fill: 0x0088ff })
+    } })
+    const size = [48, 48] as const
+    const pixiScreen = Pixi.scene(Pair).make({ size, view: h => [h.children.right(pixi), h.children.left(pixi)] })
+    const threeScreen = Three.scene(Pair).make({ size, view: h => [h.children.right(three), h.children.left(three)] })
+    const gpuScreen = Vgpu.scene(Pair).make({ size, view: h => [h.children.right(gpu), h.children.left(gpu)] })
+    const target = () => document.body.appendChild(document.createElement("canvas"))
+    for (const mount of [
+      BrowserHost.mountEffect(pixiScreen, {}, target()),
+      BrowserHost.mountEffect(threeScreen, {}, target()),
+      BrowserHost.mountEffect(gpuScreen, {}, target())
+    ]) {
+      order.length = 0
+      const game = yield* mount
+      expect(order).toEqual([24, 0])
+      expect(yield* game.read(s => s.scenes.length)).toBe(3)
+      yield* game.stop
+    }
+  }))
 
 it.live("a child can switch from Three to Canvas without replacing its parallel overview", () =>
   Effect.scoped(Effect.gen(function*() {

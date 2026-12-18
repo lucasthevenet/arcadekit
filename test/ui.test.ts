@@ -22,6 +22,28 @@ function panel() {
   return { log, buttons, hud }
 }
 
+it.effect("a HUD for base logic observes configured sessions and configured children", () =>
+  Effect.gen(function*() {
+    const Prepared = Race.pipe(Scene.withPreparation(Scene.resources(Race, () => Effect.void)))
+    const Parent = Scene.define({
+      name: "Parent", clock: Race.spec.clock,
+      children: () => ({ race: Scene.child(Prepared, { props: { runId: "nested" } }) })
+    }).logic({})
+    const leaf = yield* Session.open(Prepared, { runId: "solo" })
+    const tree = yield* Session.open(Parent, {})
+    const { hud, log, buttons } = panel()
+    yield* Ui.mount(leaf, hud, "Leaf")
+    yield* Ui.mount(tree, hud, "Tree")
+    yield* Effect.yieldNow
+    assert.deepEqual(log, ["Leaf 0 opened with 2", "Tree 2 opened with 2"])
+    buttons[1]!()
+    yield* Effect.yieldNow
+    yield* tree.step()
+    yield* Effect.yieldNow
+    assert.equal(log.at(-1), "remaining 1")
+    assert.equal(yield* leaf.read(s => s.model.charges), 2)
+  }))
+
 it.effect("HUD selects props, preserves the mount while racing, sends intents and closes with the session", () =>
   Effect.gen(function*() {
     const session = yield* Session.open(Race, { runId: "local" })

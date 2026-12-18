@@ -1,3 +1,4 @@
+import { sameScene } from "../internal/settings.js"
 import * as Cause from "effect/Cause"
 import * as Effect from "effect/Effect"
 import * as Equal from "effect/Equal"
@@ -86,10 +87,10 @@ export function mount<S extends Scene.Any, P, D extends Scene.Spec, Props, Targe
   handle: Single<D> | Match<S, P>, hud: Overlay<D, Props, Target, R>, target: Target
 ) {
   const { scene } = hud
-  if ("scene" in handle && handle.scene !== scene) throw new TypeError("Overlay belongs to a different scene")
+  if ("scene" in handle && !sameScene(handle.scene, scene)) throw new TypeError("Overlay belongs to a different scene")
   const snapshots: Stream.Stream<Current<D> | undefined, Session.Closed> = "scene" in handle
     ? handle.changes(state => ({ id: 0, state }))
-    : handle.changes(s => s.scenes.find(item => item.scene === scene && item.status === "active") as Current<D> | undefined)
+    : handle.changes(s => s.scenes.find(item => sameScene(item.scene, scene) && item.status === "active") as Current<D> | undefined)
   const run = Effect.scoped(Effect.gen(function*() {
     const owner = yield* Effect.scope
     const queue = yield* Queue.dropping<{ id: number; action: Scene.Intent<D> }, Session.InputFull>(64)

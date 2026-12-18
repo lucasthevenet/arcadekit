@@ -4,14 +4,14 @@ import * as Exit from "effect/Exit"
 import * as Fiber from "effect/Fiber"
 import * as Scope from "effect/Scope"
 import {
-  type Composition, type Snapshot, TransitionFailed
+  type Definition, type Snapshot, TransitionFailed
 } from "../Composition.js"
 import * as Scene from "../Scene.js"
 import { checkpoint, handlerTags, type Start } from "./checkpoint.js"
 import { children, initialize, node, walk, type Slot, type Tree, type Participant, type Nodes } from "./nodes.js"
 import { commands, Offline, Fixtures } from "./commands.js"
 import { inbox } from "./runtime.js"
-import { prepare, resources, settings, type Settings } from "./settings.js"
+import { empty, prepare, resources, settings, type Settings } from "./settings.js"
 
 interface Loading<S extends Scene.Any, P> {
   readonly key: number
@@ -21,15 +21,19 @@ interface Loading<S extends Scene.Any, P> {
   readonly fiber: Fiber.Fiber<Slot<S>, P>
 }
 
+/** The host can lease presentation assets in the instance scope, before it becomes visible. */
+export type PrepareView<S, P, R> = (scene: S, id: number, parentId?: number, name?: string) =>
+  Effect.Effect<void, P, R | Scope.Scope>
+
 /** Resolve named children and install ready instances at tick boundaries. */
-export function sceneTree<S extends Scene.Any, I extends S, E, R, P>(
-  game: Composition<S, I, E, R, P>, start: Start<S, I>, inputLimit: number, owner: Scope.Closeable
+export function sceneTree<S extends Scene.Any, I extends S, R, P>(
+  definition: Definition<S, I>, start: Start<S, I>, inputLimit: number, owner: Scope.Closeable, prepareView?: PrepareView<S, P, R>
 ) {
   return Effect.gen(function*() {
     const offline = yield* Offline
     const fixtures = yield* Fixtures
     const context = yield* Effect.context<R>()
-    const { initial } = game.definition
+    const { initial } = definition
     const { seed } = start
     let lastId = "nodes" in start ? start.lastId : 0
     let lastKey = "nodes" in start ? start.lastKey : 0
@@ -50,7 +54,7 @@ export function sceneTree<S extends Scene.Any, I extends S, E, R, P>(
     function acquire(slot: Slot<S>) {
       return Effect.gen(function*() {
         if (!offline) yield* resources(slot.scene, slot.settings, slot.state, slot.id) as Effect.Effect<void, P, R>
-        if (game.prepareView) yield* game.prepareView(slot.scene, slot.id, slot.parentId, slot.bound?.name)
+        if (prepareView) yield* prepareView(slot.scene, slot.id, slot.parentId, slot.bound?.name)
         const owner = yield* commands(slot.scene, slot.input.deliver)
         return Object.assign(slot, { commands: owner })
       })
@@ -77,7 +81,7 @@ export function sceneTree<S extends Scene.Any, I extends S, E, R, P>(
           yield* Effect.forkScoped(Effect.andThen(Effect.exit(handle.awaitExit), Effect.sync(() => {
             link.ended = true
           })), { startImmediately: true })
-          if (game.prepareView) yield* game.prepareView(scene, id, parentId, bound?.name)
+          if (prepareView) yield* prepareView(scene, id, parentId, bound?.name)
           return { scene, id, settings: config, state, external: state, link, scope, input: inbox(inputLimit), binding, bound,
             ...(parentId !== undefined && { parentId }) } as Slot<S>
         }
@@ -114,8 +118,8 @@ export function sceneTree<S extends Scene.Any, I extends S, E, R, P>(
       }))
     }
 
-    const roots: Tree<S> = "nodes" in start ? yield* hydrate(start.nodes, owner, game)
-      : [node(yield* enter(initial, start.props, yield* Scope.fork(owner), game))]
+    const roots: Tree<S> = "nodes" in start ? yield* hydrate(start.nodes, owner, empty)
+      : [node(yield* enter(initial, start.props, yield* Scope.fork(owner), empty))]
 
     // Retiring a scene must not hold up a frame on a slow finalizer. The match still joins it on stop.
     function retire(scope: Scope.Closeable, exit: Exit.Exit<unknown, unknown>, wait?: Fiber.Fiber<unknown, unknown>) {
@@ -283,7 +287,7 @@ export function sceneTree<S extends Scene.Any, I extends S, E, R, P>(
       get pending() { return loads.values().next().value?.key ?? changes.values().next().value?.key },
       cancel,
       get last() { return last },
-      checkpoint: (tick: number) => checkpoint(game.definition, roots, { tick, seed, lastId, lastKey }),
+      checkpoint: (tick: number) => checkpoint(definition, roots, { tick, seed, lastId, lastKey }),
       capture(tick: number) {
         // Do not retain mutable slots, scopes or inboxes in a historical snapshot.
         const counters = { tick, seed, lastId, lastKey }
@@ -297,7 +301,7 @@ export function sceneTree<S extends Scene.Any, I extends S, E, R, P>(
           }))
         }
         const saved = copy(roots)
-        return () => checkpoint(game.definition, saved, counters)
+        return () => checkpoint(definition, saved, counters)
       },
       request,
       commit,

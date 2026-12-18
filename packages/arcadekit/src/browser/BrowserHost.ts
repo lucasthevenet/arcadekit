@@ -42,9 +42,8 @@ export type MatchHandle<S extends Scene.Any, E, P> =
 
 type WebServices<R> = Exclude<R, Scope.Scope | Html.Host | Presentation.Frames | Surfaces>
 type WebError = RuntimeError | ViewportError
-export type WebHandle<L extends Scene.Any> = Controlled & Session.Managed<
-  L extends Scene.Tree ? Session.Match<Scene.Members<L>> : Session.Session<L["spec"]>, WebError
->
+export type WebHandle<L extends Scene.Any> = Controlled & Session.Managed<Session.Handle<L>, WebError>
+type WebRoot<L extends Scene.Any, R> = Browser.Screen<L, R> & ([Scene.Runnable<L>] extends [never] ? never : unknown)
 
 type Surface<D extends Scene.Spec, S extends Scene.Any, I extends S, E, R, P, H, N, F> =
   Renderer.Screen<D, E, R, H, N, F> | Renderer.Stage<S, I, E, R, P, H, N, F>
@@ -58,8 +57,8 @@ type Initial<D extends Scene.Spec, S extends Scene.Any, I extends S> =
  * @since 1.0.0-alpha.0
  */
 export function mountEffect<L extends Scene.Any, R>(
-  screen: Browser.Screen<L, R>, props: Scene.Props<NoInfer<L>["spec"]>, target: Element, options?: Options
-): Effect.Effect<WebHandle<L>, CanvasUnavailable | Session.Closed,
+  screen: WebRoot<L, R>, props: Scene.Props<NoInfer<L>["spec"]>, target: Element, options?: Options
+): Effect.Effect<WebHandle<L>, CanvasUnavailable | Session.Closed | Scene.LoadError<L>,
   Scope.Scope | Presentation.Services<L> | WebServices<R>>
 export function mountEffect<
   D extends Scene.Spec, E, R, H, N, F, S extends Scene.Any = never, I extends S = never, P = never
@@ -151,7 +150,7 @@ function startWeb<L extends Scene.Any, R>(
     const registry = surfaces(() => clock.reset(), options.inputCapacity)
     const { session, frames } = yield* Effect.gen(function*() {
       // Session.open resolves a tree or leaf at runtime. Both publish a frame with a state.
-      const session = yield* Session.open(screen.logic as unknown as Scene.Scene<Scene.Spec>, props as never, options)
+      const session = yield* Session.open<L>(screen.logic as L & Scene.Runnable<L>, props, options)
       const frames = yield* connect(screen, session as unknown as Presentation.Live<L>, target, registry, "drive")
       return { session, frames }
     }).pipe(Scope.provide(lifetime), Effect.onError(cause => Scope.close(lifetime, Exit.failCause(cause))))
@@ -197,8 +196,8 @@ export function attach<L extends Scene.Any, R>(
  * @since 1.0.0-alpha.0
  */
 export function run<L extends Scene.Any, R>(
-  screen: Browser.Screen<L, R>, props: Scene.Props<NoInfer<L>["spec"]>, target: Element, options?: Options
-): Effect.Effect<void, WebError | CanvasUnavailable,
+  screen: WebRoot<L, R>, props: Scene.Props<NoInfer<L>["spec"]>, target: Element, options?: Options
+): Effect.Effect<void, WebError | CanvasUnavailable | Scene.LoadError<L> | Scene.Failure<L>,
   Presentation.Services<L> | WebServices<R>>
 export function run<D extends Scene.Spec, E, R, H, N, F, S extends Scene.Any = never, I extends S = never, P = never>(
   screen: Surface<D, S, I, E, R, P, H, N, F>, props: Initial<D, S, I>, canvas: HTMLCanvasElement, options?: Options
