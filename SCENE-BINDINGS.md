@@ -4,7 +4,7 @@ Implementation plan for [#775](https://github.com/lucasthevenet/arcadekit/issues
 
 ## Contract, logic and presentation
 
-A single abstraction, Scene, covers both the application root and its playable descendants. Contracts describe the simulation. The compiled logic runs on its own. Each host supplies one view that can place the world and ordinary Effect UI components. Use Effect's built-in effect/ui and HTML host and the Effect team's @effect/ui-native. Keep platform imports outside simulation modules. A root carries its own logic. A host should never require a separate list of views.
+A single abstraction, Scene, covers both the application root and its playable descendants. Contracts describe the simulation. The compiled logic runs on its own. Each host supplies one view that can place the world and ordinary Effect UI components. Use Effect's built-in `effect/ui` and HTML host. This stack ships the browser host and supports headless play. Other platforms are design references only. Keep platform imports outside simulation modules. A root carries its own logic. A host should never require a separate list of views.
 
 ```ts
 export class Boost extends Action.player("Boost") {}
@@ -26,14 +26,14 @@ export const ArenaLogic = Arena.logic({
 const arena = Scene.child(ArenaLogic, { props: { map: "training" } })
 export const Rally = Scene.define({
   name: "Rally", clock: Tick.fixed(30),
-  actions: [Play, Cancel, Leave],
+  actions: [Play, CancelSearch, Leave],
   children: () => ({ arena })
 })
 
 export const RallyLogic = Rally.logic({
   update: {
     Play: ($, { playlist }) => $.run(arena.join(matchmake(playlist))),
-    Cancel: $ => $.run(arena.cancelJoin()),
+    CancelSearch: $ => $.run(arena.cancelJoin()),
     Leave: $ => $.run(arena.leave())
   }
 })
@@ -48,25 +48,23 @@ export const WebArena = Browser.scene(ArenaLogic).make({
 export const WebRally = Browser.scene(RallyLogic).make({
   view: h => {
     const { arena } = h.children
-    const { action, label } = raceControl(arena)
-    return h.main(arena(WebArena), h.button.on("click", action).children(label))
+    return h.main(
+      arena(WebArena),
+      arena.pending
+        ? h.button.on("click", new CancelSearch()).children("Cancel search")
+        : arena.hosted
+        ? h.button.on("click", new Leave()).children("Leave match")
+        : h.button.on("click", new Play({ playlist: "race" })).children("Find match")
+    )
   }
-})
-
-export const MobileArena = Native.scene(ArenaLogic).make({
-  view: (h, model) => h.view(
-    h.viewport(track),
-    h.view.on("press", new Boost()).children(h.text(String(model.boosts)))
-  )
 })
 
 // Separate entry points
 Session.open(RallyLogic, {})
 BrowserHost.run(WebRally, {}, element)
-NativeHost.register(MobileRally, {})
 ```
 
-The child descriptor is immutable. Commands describe work performed in the owning parent's scope. A playlist is input to Play. Avoid a parent model used only to mirror session state, a children table on logic, a user-written restoreChild resolver or redundant action to event mappings. Retain independent service inference. The view gets typed child placements, pending and hosted flags, scene props, actions and model. Buttons, text and layout are ordinary Effect UI elements. A viewport draws a committed frame. Removing the presentation must not stop the game.
+The child descriptor is immutable. Commands describe work performed in the owning parent's scope. A playlist is input to Play. Avoid a parent model used only to mirror session state, a children table on logic, a user-written restoreChild resolver or redundant action to event mappings. Retain independent service inference. The view gets typed child placements, pending and hosted flags, scene props, actions and model. Buttons, text and layout are ordinary Effect UI elements. A viewport draws a committed frame. Use `BrowserHost.attach(WebRally, session, element)` in a shorter scope to detach the presentation without stopping the game. The convenience runner owns both lifetimes.
 
 A conditional binding can return false, null or undefined. A stable name and key retain an instance while a new key starts another one. For example a race can live while a model contains its run ID. Only a child whose lifetime matters outside the display needs a scene binding. UI-only panels can be ordinary Effect UI components.
 
@@ -79,12 +77,17 @@ A conditional binding can return false, null or undefined. A stable name and key
 | 3 | bound-03-children | Reconcile conditional and keyed children. Persist ownership and keys | Sibling isolation, retained progress, removal, restore and replay |
 | 4 | bound-04-presentation | Common Effect UI projection and typed placements | Wrong platform, action and child rejected. Snapshots route actions to live instance IDs |
 | 5 | bound-05-browser | Browser.scene and scoped browser attach and run, viewport drawing | Chromium, detach and reattach without restarting the simulation |
-| 6 | bound-06-native | Native adapter and host | Effect UI Native Fabric double compared to headless execution. Distinguish device tests |
-| 7 | bound-07-examples | Migrate Rally and Pong. Remove inline scene views. Update docs and release notes | Full unit, typecheck, browser and e2e checks |
+| 6 | bound-06-examples | Migrate Rally and Pong. Remove inline scene views. Update docs and release notes | Full unit, typecheck, browser and e2e checks |
 
 ## Acceptance cases
 
 Practice A remains playable during matchmaking. Cancellation, failure and stale results retain A. A successful first validated snapshot commits B at a tick boundary. Only the hosted driver advances B. A's old inputs cannot reach B. Leaving or disconnecting starts fresh practice C. Closing Rally releases everything. A save during search retains A and abandons the pending request. A hosted save must recover locally. Replay cannot reconnect. Two independent parent instances using the same binding must remain isolated.
+
+## Working examples
+
+- [Rally logic](https://github.com/lucasthevenet/arcadekit/blob/codex/bound-06-examples/examples/rally.ts) contains the full model, matchmaking services and client join.
+- [Rally presentation](https://github.com/lucasthevenet/arcadekit/blob/codex/bound-06-examples/examples/rally-track.ts) places the arena and controls. [The entry point](https://github.com/lucasthevenet/arcadekit/blob/codex/bound-06-examples/examples/rally-view.ts) supplies a local server and service layer.
+- Run `pnpm run example:rally` and `pnpm run example:pong` to build the two standalone games.
 
 ## References
 

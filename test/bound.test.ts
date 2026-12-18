@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { it } from "@effect/vitest"
 import { Deferred, Effect, Schema } from "effect"
-import { Action, Scene, Session, Simulation, Tick } from "arcadekit"
+import { Action, Event, Policy, Scene, Session, Simulation, Tick } from "arcadekit"
 import { Replay } from "arcadekit/replay"
 
 class Select extends Action.make("Select", { input: { key: Schema.NullOr(Schema.String) } }) {}
@@ -88,4 +88,48 @@ it.effect("two bindings of one scene can join independently and retain their inp
     assert.equal(local[1]!.hosted, undefined)
     assert.equal(local[2]!.id, id)
     assert.equal(local[2]!.state.model, 1)
+  })))
+
+it.effect("a conditional child owns its preparation, resources and confirmed policies without a registry", () =>
+  Effect.scoped(Effect.gen(function*() {
+    class Collected extends Event.make("Collected", { value: Schema.Int }) {}
+    class Take extends Action.make("Take", { events: [Collected] }) {}
+    const Item = Scene.define({
+      name: "Item", actions: [Take], model: Schema.Int, prepared: Schema.Int
+    }).logic({
+      init: $ => $.prepared,
+      update: { Take: $ => $.emit(new Collected({ value: $.model })) }
+    })
+    const Root = Scene.define({
+      name: "Root", actions: [Select], model: Schema.Struct({ key: Schema.NullOr(Schema.String) }),
+      children: ({ model }) => ({ item: model.key !== null && Scene.child(Item, { props: {}, key: model.key }) })
+    }).logic({ init: () => ({ key: null }), update: { Select: ($, { key }) => $.set({ key }) } })
+    let opened = 0
+    let loads = 0
+    const confirmed = yield* Deferred.make<number>()
+    const game = Simulation.fromScene(Root).pipe(
+      Simulation.withPreparation(Scene.prepare(Item, Effect.sync(() => { loads++; return 4 }))),
+      Simulation.withPreparation(Scene.resources(Item, () => Effect.acquireRelease(
+        Effect.sync(() => { opened++ }), () => Effect.sync(() => { opened-- })
+      ))),
+      Simulation.withPolicy(Policy.on(Item, Collected).make(({ event }) => Deferred.succeed(confirmed, event.value)))
+    )
+    const match = yield* Session.open(game, {})
+    const recorder = yield* Replay.record(match)
+    yield* match.send(Root, new Select({ key: "blue" }))
+    yield* match.step()
+    assert.equal(opened, 1)
+    yield* match.send(Item, new Take())
+    yield* match.step()
+    assert.equal(yield* Deferred.await(confirmed), 4)
+    yield* match.send(Root, new Select({ key: null }))
+    yield* match.step()
+    assert.equal(opened, 0)
+    const recording = yield* recorder.stop
+    yield* Replay.verify(game, recording)
+    const alternate = yield* Replay.branch(game, recording, 0, { prepare: { Item: () => 7 } })
+    yield* alternate.send(Root, new Select({ key: "other" }))
+    assert.equal((yield* alternate.step()).state.current.state.model, 7)
+    assert.equal(loads, 1)
+    assert.equal(opened, 0)
   })))

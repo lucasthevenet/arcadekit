@@ -70,7 +70,12 @@ export function branch<G extends Program>(
     const fixtures: Readonly<Record<string, ((props: never) => unknown) | undefined>> = options.prepare ?? {}
     const hooks: Scene.Preparation<Scene.Any, never, never>[] = []
     for (const [name, prepare] of Object.entries(fixtures)) {
+      // A conditional scene may first become active on this alternate timeline.
+      // Use only the target of its data hook. Never call a live loader here.
       const scene = game.definition.scenes.find(s => s.spec.name === name)
+        ?? (game instanceof Composition
+          ? game.preparations.find(hook => hook.phase === "data" && hook.scene.spec.name === name)?.scene
+          : undefined)
       if (!scene?.spec.prepared || !prepare) return yield* Effect.fail(invalid(new TypeError(`Unexpected fixture for ${name}`)))
       hooks.push({ scene, phase: "data", run: ({ props }) => Effect.sync(() => prepare(props)) })
     }

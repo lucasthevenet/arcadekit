@@ -136,16 +136,15 @@ export interface Requires<R> { readonly "~arcadekit/Requires": R }
 export type Services<D> = D extends Requires<infer R> ? Exclude<R, import("effect/Scope").Scope> : never
 type Returned<T> = T extends (...args: never[]) => infer O ? O : never
 type CommandServices<C> = C extends Request<unknown, never, infer R> ? R : Services<C>
-type Presentation<P> = P extends { readonly view: infer V } ? { readonly view: V } : {}
 type ProgramServices<P> =
   | (P extends { initial: infer M } ? Services<M> : never)
   | (P extends { update: infer U } ? Services<Returned<U[keyof U]>> : never)
   | (P extends { step: infer F } ? Services<Returned<F>> : never)
   | (P extends { subscriptions: (...a: never[]) => readonly (Subscription<unknown, infer R> | false | undefined)[] } ? R : never)
-type Built<D extends Spec, P> = Scene<D & ([ProgramServices<P>] extends [never] ? {} : Requires<ProgramServices<P>>)> & Presentation<P>
+type Built<D extends Spec, P> = Scene<D & ([ProgramServices<P>] extends [never] ? {} : Requires<ProgramServices<P>>)>
 export type Program<D extends Spec> = {
-  /** A host-specific presentation. Headless sessions never acquire it. */
-  readonly view?: unknown
+  /** Complete the compiled logic with a platform host. */
+  readonly view?: never
   /** Keep keyed streams alive for this instance while their keys remain selected. */
   readonly subscriptions?: (state: State<D>) => readonly (Subscription<SystemIntent<D>, unknown> | false | undefined)[]
   readonly step?: ($: FrameContext<D>) => Next<D> | Result<D, Fact<D>, unknown>
@@ -258,26 +257,35 @@ export function define<const S extends Definition, const C extends Bindings = ne
     ...(spec.events && { events: Object.freeze([...spec.events]) }),
     ...(spec.input && { input: Object.freeze({ ...spec.input }) })
   }) as unknown as D
-  function logic<I extends Any, const P extends Program<D>, const C extends readonly Any[] = []>(
-    program: P & { readonly initial: Mount<I>; readonly children?: C; readonly restoreChild?: Resolvers<I | C[number]> }
-  ): Built<D, P> & Tree<I | C[number]> & {
+  function logic<I extends Any, const P extends Program<D>, const Stack extends readonly Any[] = []>(
+    program: P & {
+      readonly initial: [C] extends [never] ? Mount<I> : never
+      readonly children?: Stack
+      readonly restoreChild?: Resolvers<I | Stack[number]>
+    }
+  ): Built<D, P> & Tree<I | Stack[number]> & {
     readonly "~arcadekit/Failure": EntryError<P extends { initial: infer M } ? M : never> | EntryError<I>
   }
-  function logic<const P extends Program<D>>(program: P): Built<D, P> & (
+  function logic<const P extends Program<D>>(program: P & {
+    readonly initial?: never
+    readonly children?: never
+    readonly restoreChild?: never
+  }): Built<D, P> & (
     [C] extends [never] ? {} : Tree<Extract<C[keyof C], Mount>["scene"]> & {
       readonly bindings: (state: Pick<State<D>, "props" | "model">) => C
     }
   )
   function logic(input: Program<D>): unknown {
     const program = input as Program<D> & Partial<Layout>
+    if (program.view !== undefined) throw new TypeError("Complete the scene with a platform host")
     if (spec.model && spec.model !== EmptyModel && !program.init) throw new TypeError("A model requires init")
     if (!spec.clock && (program.step || spec.world)) throw new TypeError("A fixed clock is required for step or world")
     const rules = { ...program, init: program.init ?? (() => ({})) }
     const initial = program.initial
+    if (!initial && (program.children || program.restoreChild)) throw new TypeError("Declare bound children on Scene.define")
     if (spec.children && initial) throw new TypeError("A bound scene cannot also have a manual stack")
     const resolved = !spec.clock && initial && !initial.session ? Object.freeze({ ...definition, clock: initial.scene.spec.clock }) : definition
     const scene = { ...compile<D>(resolved as D, rules as Program<D> & { init: Initialize<D> }),
-      ...(program.view !== undefined && { view: program.view }),
       ...(program.subscriptions && { subscriptions: program.subscriptions }) }
     if (spec.children) {
       return Object.freeze({ ...scene, bindings: spec.children, tree: Object.freeze({ children: Object.freeze([]) }) })

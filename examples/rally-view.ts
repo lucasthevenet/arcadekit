@@ -3,14 +3,22 @@ import { ClientHost } from "arcadekit/client"
 import { ServerHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
 import { BrowserHost } from "arcadekit/browser"
-import { Boost, Lobby, Matchmaking, OnlineArena, Party, Rally } from "./rally.ts"
-import { display } from "./rally-track.ts"
+import { Boost, Lobby, Matchmaking, OnlineArena, Party } from "./rally.ts"
+import { WebRally } from "./rally-track.ts"
 
-const canvas = document.querySelector("canvas")!
+const target = document.getElementById("game")!
 const status = document.querySelector<HTMLElement>("#status")!
 const scenario = document.querySelector<HTMLSelectElement>("#scenario")!
 const button = (name: string) => document.querySelector<HTMLButtonElement>("#" + name)!
 const drop = button("drop")
+
+// The test server controls are outside the game and never send gameplay actions.
+function display(stage: "practice" | "search" | "join" | "race" | "ended") {
+  document.body.dataset.stage = stage
+  drop.hidden = stage !== "race"
+  scenario.disabled = stage !== "practice"
+}
+display("practice")
 
 const clicked = (el: HTMLButtonElement) => Effect.callback<void>(resume => {
   el.onclick = () => resume(Effect.void)
@@ -22,6 +30,10 @@ function reservation(party: string, badSnapshot: boolean) {
   const assignment = { match: "race-" + ++sequence, players: [party, "pacer"], player: party }
   const connect = Effect.gen(function*() {
     display("join")
+    yield* Effect.addFinalizer(() => Effect.sync(() => {
+      display("practice")
+      status.textContent = "Back in practice. Your party is still here."
+    }))
     status.textContent = "Connecting to the circuit…"
     yield* Effect.sleep(650)
     const [client, remote] = yield* Transport.pair()
@@ -43,6 +55,8 @@ function reservation(party: string, badSnapshot: boolean) {
     })))
     yield* Effect.forkScoped(server.serve(party, remote))
     yield* Effect.forkScoped(Effect.andThen(clicked(drop), remote.close))
+    display("race")
+    status.textContent = "Racing a second client on a local server."
     return client
   })
   return { ...assignment, connect }
@@ -60,6 +74,10 @@ const services = Layer.mergeAll(
     find: party => Effect.gen(function*() {
       const simulation = scenario.value
       display("search")
+      yield* Effect.addFinalizer(() => Effect.sync(() => {
+        display("practice")
+        status.textContent = "Search canceled. Practice continues."
+      }))
       status.textContent = "Searching. Keep boosting while you wait."
       yield* Effect.sleep(1400)
       if (simulation === "queue-error") return yield* Effect.fail("QueueFailed" as const)
@@ -75,7 +93,7 @@ const services = Layer.mergeAll(
   })
 )
 
-const run = Effect.runFork(Effect.raceFirst(BrowserHost.run(Rally, {}, canvas).pipe(Effect.provide(services)), clicked(button("end"))).pipe(
+const run = Effect.runFork(Effect.raceFirst(BrowserHost.run(WebRally, {}, target).pipe(Effect.provide(services)), clicked(button("end"))).pipe(
   Effect.ensuring(Effect.sync(() => {
     display("ended")
     button("end").disabled = true

@@ -133,3 +133,20 @@ it.effect("cold restore refuses to silently drop a dynamic child's event handler
     assert.equal((yield* app.step()).state.current.name, "Level")
     assert.equal((yield* Effect.flip(Session.restore(game, yield* app.checkpoint)))._tag, "InvalidCheckpoint")
   })))
+
+it.effect("a bound scene restores its own paused stack without registering its levels at the root", () =>
+  Effect.scoped(Effect.gen(function*() {
+    const Root = Scene.define({
+      name: "Game", clock: Tick.fixed(30),
+      children: () => ({ round: Scene.child(Match, { props: {} }) })
+    }).logic({})
+    const game = yield* Session.open(Root, {})
+    const tape = yield* Replay.record(game)
+    yield* game.send(Match, new Pause())
+    yield* game.step()
+    const checkpoint = yield* game.checkpoint
+    const resumed = yield* Session.restore(Root, checkpoint)
+    yield* resumed.send(Match, new Resume())
+    assert.equal((yield* resumed.step()).state.current.name, "Level")
+    assert.equal((yield* Replay.verify(Simulation.fromScene(Root), yield* tape.stop)).checkpoint, checkpoint)
+  })))

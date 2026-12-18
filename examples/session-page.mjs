@@ -1,11 +1,8 @@
 import { standalone } from "./standalone.mjs"
 
-export function sessionPage(id, title, label, hint, controls = "") {
+export function sessionPage(id, title, controls = "") {
   return standalone(id, title, `<main>
-<header><div><small>${label}</small><h1>${title}</h1></div>
-<output id="mode" aria-live="polite"></output></header>
-<canvas width="800" height="360" aria-label="${title}. ${hint}"></canvas>
-<footer><p>${hint}</p><strong id="score"></strong></footer>
+<div id="game"></div>
 ${controls}
 </main>`, `
 :root{color-scheme:dark;font:16px system-ui,sans-serif;background:#0c1121;color:#f3f6ff}
@@ -18,7 +15,7 @@ small{color:#a8b6da}output,strong{color:#90f3dc}
 canvas{width:100%;display:block;border-radius:18px;outline:1px solid #5f76ac;margin:24px 0 16px;background:#121c34;cursor:pointer}
 canvas:focus-visible{outline:3px solid #8ff7dc}
 p,label{color:#ced8ef;font-size:15px}section{border-top:1px solid #344462;margin-top:26px;padding:20px 0}
-button,select{font:inherit;border:none;border-radius:8px;padding:10px 14px}
+footer{margin-bottom:18px}button,select{font:inherit;border:none;border-radius:8px;padding:10px 14px}
 button{background:#92f4cd;font-weight:650;color:#0b2630}button:hover{background:#d3ffee}
 button:disabled{opacity:.5}select,#end,#drop{background:#253556;color:#fff}
 #status{min-height:1.6em;color:#ffc989}label{display:flex;gap:10px;align-items:center;flex-wrap:wrap}

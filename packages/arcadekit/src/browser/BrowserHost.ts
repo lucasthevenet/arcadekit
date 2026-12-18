@@ -209,28 +209,15 @@ export function run<L extends Scene.Any, R>(
   screen: Browser.Screen<L, R>, props: Scene.Props<NoInfer<L>["spec"]>, target: Element
 ): Effect.Effect<void, Session.Closed | Simulation.TickFailed | Scene.EntryError<L>,
   Presentation.Services<L> | Exclude<R, Scope.Scope | Html.Host | Presentation.Frames>>
-export function run<D extends Scene.Spec, E, R>(
-  screen: Scene.Scene<D> & { readonly tree?: never; readonly view: (canvas: HTMLCanvasElement) =>
-    Game.View<Session.Managed<Session.Session<NoInfer<D>>>, E, R> } & ([] extends Scene.InitialArgs<D> ? unknown : never),
-  props: Scene.Props<D>, canvas: HTMLCanvasElement, options?: Options
-): Effect.Effect<void, E | Simulation.TickFailed, R | Scene.Services<D>>
-export function run<T extends Scene.Tree, E, R>(
-  screen: T & { readonly view: (canvas: HTMLCanvasElement) => Game.View<Session.Managed<Session.Match<Scene.Members<NoInfer<T>>>, never>, E, R> },
-  props: Scene.Props<T["spec"]>, canvas: HTMLCanvasElement, options?: Options
-): Effect.Effect<void, E | Simulation.TickFailed | Scene.EntryError<T>, R | Scene.TreeServices<T>>
 export function run<D extends Scene.Spec, E, R, H, N, F, S extends Scene.Any = never, I extends S = never, P = never>(
   screen: Surface<D, S, I, E, R, P, H, N, F>, props: Initial<D, S, I>, canvas: HTMLCanvasElement, options?: Options
 ): Effect.Effect<void, CanvasUnavailable | RuntimeError | P | E | F, R>
 export function run<D extends Scene.Spec, E, R, H, N, F, S extends Scene.Any, I extends S, P>(
-  screen: Surface<D, S, I, E, R, P, H, N, F> | (Scene.Any & { readonly view: unknown }) | Browser.Screen<Scene.Any, R>,
+  screen: Surface<D, S, I, E, R, P, H, N, F> | Browser.Screen<Scene.Any, R>,
   props: Initial<D, S, I>, target: Element, options?: Options
 ): unknown {
   if ("logic" in screen) return Presentation.run(screen.logic, props as never, live => attach(screen, live, target))
   const canvas = target as HTMLCanvasElement
-  if ("spec" in screen) {
-    const acquire = Session.start(screen as unknown as Scene.Scene<Scene.Spec>, props as never, options)
-    return Game.play((screen.view as (canvas: HTMLCanvasElement) => Game.View<unknown, E, R>)(canvas), acquire)
-  }
   return Effect.scoped(Effect.flatMap(mountEffect(screen, props, canvas, options), handle => handle.awaitExit))
 }
 

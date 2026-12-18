@@ -30,8 +30,13 @@ export class Composition<S extends Scene.Any, I extends S, E = never, R = never,
     readonly preparations: readonly Scene.Preparation<S, P, R>[] = []
   ) {
     super()
-    for (const item of [...policies, ...preparations]) {
-      if (!definition.scenes.includes(item.scene)) throw new TypeError(`Unregistered scene ${item.scene.spec.name}`)
+    // Bound children are selected from live parent state. Their membership is
+    // checked by Members<T> and hooks run only for the exact scene definition.
+    const dynamic = definition.scenes.some(scene => Scene.isTree(scene) && scene.bindings)
+    if (!dynamic) {
+      for (const item of [...policies, ...preparations]) {
+        if (!definition.scenes.includes(item.scene)) throw new TypeError(`Unregistered scene ${item.scene.spec.name}`)
+      }
     }
     Object.freeze(policies)
     Object.freeze(preparations)

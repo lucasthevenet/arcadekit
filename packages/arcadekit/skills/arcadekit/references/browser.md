@@ -1,5 +1,9 @@
 # Browser input, drawing and cleanup
 
+Complete scene logic with `Browser.scene(logic).make({ view: (h, model) => ... })`. Use Effect UI for HTML and actions, `h.viewport(draw, options)` for a canvas and `h.children.arena(WebArena)` for a bound arena. Draw with the 2D context and the committed state. Start the game with `BrowserHost.run(screen, props, element)`. For an existing session, attach the display in a child scope with `BrowserHost.attach(screen, session, element)`.
+
+## Custom rendering loops
+
 For a replaceable foreground, use `BrowserHost.view(canvas, options)` with `Game.viewport`. Mount the renderer in `options.mount` and draw the published session on each frame. Input switches at a repaint and clears old edges. `Session.start` and `ClientHost.join` each own their clock. Keep tick calls out of this rendering loop.
 
 ## Connect the scene to a screen
