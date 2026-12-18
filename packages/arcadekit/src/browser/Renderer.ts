@@ -1,3 +1,4 @@
+import { batch } from "./drawing.js"
 import { Composition } from "../Composition.js"
 import * as Data from "effect/Data"
 import * as Effect from "effect/Effect"
@@ -52,7 +53,17 @@ export interface View<D extends Scene.Spec, H, N, Extra = unknown> extends Panel
   readonly size: Size
 }
 
-export interface Screen<D extends Scene.Spec, E, R, H, N, F> extends View<D, H, N> {
+/** A viewport borrows a running instance. Opening it only acquires presentation resources. */
+export interface Viewport<D extends Scene.Spec, R, F> extends Controls<D> {
+  readonly game: { readonly scene: Scene.Scene<D> }
+  readonly size: Size
+  readonly open: (canvas: HTMLCanvasElement) => Effect.Effect<{
+    readonly resize: (size: Size) => void
+    readonly draw: (id: number, frame: Frame<D>, time: number) => void
+  }, F, R | Scope.Scope>
+}
+
+export interface Screen<D extends Scene.Spec, E, R, H, N, F> extends View<D, H, N>, Viewport<D, R, F> {
   readonly game: Simulation.Simulation<D, E, R>
   readonly adapter: Adapter<H, N, F>
   readonly load?: Effect.Effect<unknown, F, R | Scope.Scope>
@@ -125,18 +136,26 @@ export interface Builder<H, N, F> {
 /** Supply the drawing vocabulary and a scoped surface. The host owns the only frame loop. */
 export function define<H, N, F>(adapter: Adapter<H, N, F>): Builder<H, N, F> {
   function single<D extends Scene.Spec, E, R>(game: Simulation.Simulation<D, E, R>): Single<D, E, R, H, N, F> {
-    return {
-      make(view) {
-        checkSize(view.size)
-        return { ...view, game, adapter }
-      },
-      withAssets(assets) {
-        const load = Asset.load(assets)
-        return { make(view) {
-          checkSize(view.size)
-          return { ...view as View<D, H, N>, game, adapter, load }
-        } }
+    function screen<A = never, B = never>(
+      view: View<D, H, N>, load?: Effect.Effect<unknown, A, B | Scope.Scope>
+    ): Screen<D, E, R | B, H, N, F | A> {
+      checkSize(view.size)
+      return {
+        ...view, game, adapter, ...(load && { load }),
+        open: canvas => Effect.gen(function*() {
+          const device = yield* adapter.open(canvas, view.size, 0)
+          const assets = load ? yield* load : undefined
+          return {
+            resize: device.resize,
+            draw: (id: number, frame: Frame<D>, time: number) =>
+              device.present([batch(id, view, adapter.draw, frame, assets)], id, time)
+          }
+        })
       }
+    }
+    return {
+      make: view => screen(view),
+      withAssets: assets => ({ make: view => screen(view as View<D, H, N>, Asset.load(assets)) })
     }
   }
 

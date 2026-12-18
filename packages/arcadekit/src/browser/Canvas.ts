@@ -40,6 +40,7 @@ export interface Group {
 }
 
 export type Node =
+  | { readonly _tag: "Paint"; readonly key: string; readonly paint: (ctx: CanvasRenderingContext2D) => void }
   | (Batch & { readonly _tag: "Batch"; readonly key: string })
   | (Path & { readonly _tag: "Path"; readonly key: string })
   | (Group & { readonly _tag: "Group"; readonly key: string; readonly children: readonly Node[] })
@@ -55,6 +56,8 @@ export type Node =
   | (Text & { readonly _tag: "Text"; readonly key: string })
 
 export interface Draw {
+  /** Paint directly at this position in the display list. Canvas state is scoped to the callback. */
+  readonly paint: (key: string, paint: (ctx: CanvasRenderingContext2D) => void) => Node
   readonly path: (key: string, props: Path) => Node
   readonly batch: (key: string, props: Batch) => Node
   readonly group: (key: string, props: Group, ...children: readonly Node[]) => Node
@@ -71,6 +74,7 @@ export interface Draw {
 }
 
 export const draw: Draw = {
+  paint: (key, paint) => ({ _tag: "Paint", key, paint }),
   path: (key, props) => ({ ...props, key, _tag: "Path" }),
   batch: (key, props) => ({ ...props, key, _tag: "Batch" }),
   group: (key, props, ...children) => ({ ...props, key, _tag: "Group", children }),
@@ -197,6 +201,10 @@ export function drawNodes(ctx: CanvasRenderingContext2D, nodes: readonly Node[])
       continue
     }
     switch (node._tag) {
+      case "Paint":
+        ctx.save()
+        try { node.paint(ctx) } finally { ctx.restore() }
+        continue
       case "Path": ctx.fillStyle = node.fill; ctx.fill(node.path); continue
       case "Batch":
         for (const s of node.sprites) ctx.drawImage(node.image, ...s.region, s.x, s.y, s.width, s.height)
