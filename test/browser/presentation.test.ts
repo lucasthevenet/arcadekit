@@ -210,3 +210,47 @@ test("two placements of the same child logic isolate held controls and player co
     root.remove()
   }
 })
+
+test("an instance rejects two active control profiles and releases both canvases", async () => {
+  const Screen = Browser.scene(Arena).make({
+    view: h => h.main(h.viewport(Board), h.viewport(Board, { key: "second" }))
+  })
+  const target = document.body.appendChild(document.createElement("div"))
+  try {
+    const failure = await Effect.runPromise(Effect.flip(BrowserHost.run(Screen, {}, target)))
+    expect(failure).toBeInstanceOf(Browser.ViewportError)
+    expect(failure).toMatchObject({ scene: "Arena", cause: new TypeError(
+      "Only one viewport can own input for Arena. Set input to false on the secondary view."
+    ) })
+    expect(target.childElementCount).toBe(0)
+  } finally {
+    target.remove()
+  }
+})
+
+test("the active camera can change without a new game", async () => {
+  const Screen = Browser.scene(Arena).make({
+    view: (h, boosts) => h.main(
+      h.viewport(Board, { key: "left", input: boosts === 0 }),
+      h.viewport(Board, { key: "right", input: boosts !== 0 }),
+      h.output(String(boosts))
+    )
+  })
+  const target = document.body.appendChild(document.createElement("div"))
+  const owner = Scope.makeUnsafe()
+  try {
+    const host = await Effect.runPromise(Scope.provide(BrowserHost.mountEffect(Screen, {}, target), owner))
+    const cameras = () => Array.from(target.querySelectorAll("canvas"))
+    const press = (index: number) => cameras()[index]!.dispatchEvent(new KeyboardEvent("keydown", { code: "Space" }))
+    await expect.poll(() => cameras().map(c => c.tabIndex)).toEqual([0, -1])
+    press(0)
+    await expect.poll(() => cameras().map(c => c.tabIndex)).toEqual([-1, 0])
+    press(0)
+    press(1)
+    await expect.poll(() => target.querySelector("output")?.value).toBe("2")
+    await Effect.runPromise(host.stop)
+  } finally {
+    await Effect.runPromise(Scope.close(owner, Exit.void))
+    target.remove()
+  }
+})

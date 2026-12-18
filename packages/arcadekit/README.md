@@ -121,7 +121,9 @@ Declare a persistent child once with `const arena = Scene.child(ArenaLogic, { pr
 
 `Session.open` and `Session.restore` give you a manual driver. `Session.start` drives ticks automatically. `Simulation.fromScene` builds a reusable definition for policies and preparation.
 
-Import `Browser` and `BrowserHost` from `arcadekit/browser`. Complete a view with `Browser.scene(logic).make({ view })`. Use Effect UI elements alongside `h.viewport(draw)` and `h.children.arena(WebArena)`. `BrowserHost.run(screen, props, element)` owns the session and view together. Use `BrowserHost.attach(screen, session, element)` for a display with a shorter lifetime. See [the Rally views](https://github.com/lucasthevenet/arcadekit/blob/main/examples/rally-track.ts).
+Import `Browser` and `BrowserHost` from `arcadekit/browser`. Complete a view with `Browser.scene(logic).make({ view })`. Place a matching Canvas or Three.js screen with `h.viewport(Board)` alongside Effect UI elements. For a bound child, use `h.children.arena(Track)` and `h.children.arena(ArenaHud)` as in [Rally](https://github.com/lucasthevenet/arcadekit/blob/main/examples/rally-track.ts). Multiple views share one game. Use `{ input: false }` on a secondary camera.
+
+`BrowserHost.run(screen, props, element)` owns the session, renderer resources and input. Use `BrowserHost.mountEffect` for a scoped handle or `BrowserHost.attach(screen, session, element)` when the caller owns the clock and supplies continuous inputs.
 
 Use `Multiplayer.define` from `arcadekit/multiplayer` with `maxPlayers`, sampled `input` and `controls`. Supply the ordered roster at match startup or use `Multiplayer.bind` for manual peers. Declare requests once with `Action.player`. The update receives `player.slot`. `session.player.send(action)` returns a typed ticket for the confirmed acceptance or rejection. Expiration and closure fail the wait. Only the authority runs policies.
 

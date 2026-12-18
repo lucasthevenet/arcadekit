@@ -4,10 +4,12 @@ Run these checks from the [workspace root](../README.md) after installing depend
 
 ## Pair a renderer with HTML controls
 
-Start with [Domino Run](dominoes-view.ts) for a Three.js board or [Orbit Survey](spatial-canvas.ts) for Canvas. Both mount the renderer once and attach a `Browser.scene` to that running game. The HTML view reads the model and sends actions. The renderer keeps its own canvas and advances the game clock.
+Start with [Domino Run](dominoes-view.ts) for Three.js or [Orbit Survey](spatial-canvas.ts) for Canvas. Both place a renderer inside an Effect UI layout with `h.viewport(board)`. Pass that browser scene and a container to `BrowserHost.run`. The board, HUD and buttons share one running game.
 
 | Task | Example |
 | --- | --- |
+| Put a renderer and HTML on the same child | [Training and online tracks in Rally](rally-track.ts) |
+| Draw one simulation with two cameras | [Sky and overview in Star Census](quality-view.ts) |
 | Keep a display setting out of the replay | [Camera zoom in Alpine Post](level-canvas.ts) |
 | Use the same actions for clicks and keyboard shortcuts | [Spells in Skybloom](abilities-canvas.ts) |
 | Rebind controls during a game | [Keyboard picker in Gate Rush](input-canvas.ts) |
@@ -108,7 +110,7 @@ The [inspector example](inspector.ts) builds a self-contained `dist/inspector.ht
 
 ## `pnpm run example:quality`
 
-[Star Census](quality.ts) builds `dist/quality.html`. Pan across a star field and simulate rendering costs to exercise adaptive resolution.
+[Star Census](quality.ts) builds `dist/quality.html`. Pan across a star field and simulate rendering costs. The main canvas adapts its resolution while the [second camera](quality-view.ts) tracks the visible region at a fixed resolution.
 
 ## `pnpm run example:accessibility`
 
