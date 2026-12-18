@@ -83,12 +83,11 @@ export const play = Effect.scoped(Effect.gen(function*() {
   const advance = Effect.gen(function*() {
     tick++
     const speed = held.has("KeyA") ? 0.125 : held.has("KeyD") ? 1 : 0.625
-    const a = yield* coral.step({ input: { move: speed }, commands: dash ? ["dash"] : [] })
+    if (dash) yield* coral.send("dash")
     dash = false
-    const b = yield* mint.step({
-      input: { move: tick % 120 < 60 ? 0.5 : 1 },
-      commands: tick % 145 === 45 ? ["dash"] : []
-    })
+    if (tick % 145 === 45) yield* mint.send("dash")
+    const a = yield* coral.step({ move: speed })
+    const b = yield* mint.step({ move: tick % 120 < 60 ? 0.5 : 1 })
     traffic.packet("sent", a.packet)
     queue.push({ coral: a.packet, mint: b.packet, sentAt: performance.now() })
     yield* host.step()

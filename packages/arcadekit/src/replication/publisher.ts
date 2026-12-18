@@ -28,7 +28,7 @@ export function project<D extends Scene.Spec, P extends string, L extends Input.
   const { signature, players } = rules
   return {
     signature,
-    open(match, player) {
+    open(match, player, accepted = 0) {
       checkMatch(match)
       if (player !== null && (!players.includes(player) || player.length > 256)) throw new Failure({ reason: "protocol" })
       const stream = randomId()
@@ -65,7 +65,8 @@ export function project<D extends Scene.Spec, P extends string, L extends Input.
         const { shared, owner, entities } = current
         const full = () => JSON.stringify({
           _tag: "Full", protocol: 1, name: contract.name, version: contract.version,
-          game: signature, match, player, stream, tick, shared, owner, put: Array.from(entities)
+          game: signature, match, player, stream, tick, shared, owner, put: Array.from(entities),
+          accepted: player === null ? undefined : accepted
         })
         let packet: string, keyframe = false
         if (!base || !sent.has(base.tick) || tick - lastFull >= keyframeEvery) {

@@ -10,7 +10,7 @@ Import `Game`, `Scene`, `Route` and `Policy` from `arcadekit`. Choose one driver
 | A session with policies, streams or recording | `yield* Game.open(game, props)` in an Effect scope | The caller invokes `session.step(input)`. |
 | Local browser play | `BrowserHost.run` or `BrowserHost.mountEffect` from `arcadekit/browser` | The browser host owns animation frames, input and stepping. |
 | Dedicated worker | `WorkerHost.open` paired with `WorkerHost.serve` from `arcadekit/worker` | The main thread requests steps and owns DOM input. |
-| Network play | [Multiplayer](./multiplayer.md) | Each client predicts locally. The authority confirms. |
+| Network play | [Multiplayer](./multiplayer.md), or `ClientHost.start` from `arcadekit/client` with `ServerHost.start` | Each client predicts ahead of the authority by a measured lead. The authority confirms. |
 
 ## Drive a manual session
 

@@ -52,12 +52,13 @@ export interface Link {
   advance(ticks?: number): number
   /** Drop packets in transit and all new traffic until the partition ends. */
   partition(active: boolean): void
+  /** Replace the fault profile of new traffic in both directions. Packets in flight keep their schedule. */
+  shape(options: Pick<Options, keyof Profile | "upstream" | "downstream">): void
 }
 
 type Packet = { readonly text: string; readonly bytes: number; readonly due: number }
 
-function path(profile: Profile, seed: number, queue: Queue.Queue<Packet, Transport.Failure>,
-  limit: number, byteLimit: number, packetLimit: number) {
+function faults(profile: Profile) {
   const { latency = 0, jitter = 0, loss = 0, duplicate = 0, reorder = false } = profile
   if (![latency, jitter].every(n => Number.isSafeInteger(n) && n >= 0) || !Number.isSafeInteger(latency + 2 * jitter)) {
     throw new RangeError("Expected nonnegative latency and jitter in whole ticks")
@@ -65,12 +66,18 @@ function path(profile: Profile, seed: number, queue: Queue.Queue<Packet, Transpo
   if (![loss, duplicate].every(n => Number.isFinite(n) && n >= 0 && n <= 1)) {
     throw new RangeError("Expected probabilities in [0, 1]")
   }
+  return { latency, jitter, loss, duplicate, reorder }
+}
+
+function path(seed: number, queue: Queue.Queue<Packet, Transport.Failure>,
+  limit: number, byteLimit: number, packetLimit: number) {
   // Independent streams keep an extra ACK from changing the reverse path's fault schedule.
   const random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 0x1_0000_0000
   const encoder = new TextEncoder()
   const pending: Packet[] = []
   let sent = 0, lost = 0, duplicated = 0, delivered = 0, queued = 0, pendingBytes = 0
   let failure: Transport.Failure | undefined
+  let profile = faults({})
   function stats(): Stats {
     return { sent, lost, duplicated, delivered, queued, pendingBytes, inFlight: pending.length }
   }
@@ -78,6 +85,7 @@ function path(profile: Profile, seed: number, queue: Queue.Queue<Packet, Transpo
     if (typeof text !== "string") return new Transport.Failure({ reason: "binary", direction: "outbound" })
     const bytes = text.length > packetLimit ? text.length : encoder.encode(text).length
     if (bytes > packetLimit) return new Transport.Failure({ reason: "oversized", direction: "outbound" })
+    const { latency, jitter, loss, duplicate, reorder } = profile
     if (offline || random() < loss) {
       sent++
       lost++
@@ -123,6 +131,7 @@ function path(profile: Profile, seed: number, queue: Queue.Queue<Packet, Transpo
   return {
     submit, stats, deliver,
     get failure() { return failure },
+    shape(next: ReturnType<typeof faults>) { profile = next },
     receive: Effect.map(Queue.take(queue), consume),
     drain: Effect.suspend(() => {
       if (failure) return Effect.fail(failure)
@@ -157,11 +166,17 @@ export function pair(options: Options = {}): Effect.Effect<Link, never, Scope.Sc
     const limit = capacity(options.capacity ?? 64)
     const bytes = capacity(options.maxQueuedBytes ?? 2_097_152)
     const packet = capacity(options.maxPacketBytes ?? 1_048_576)
-    const make = (profile: Profile | undefined, stream: number) =>
-      Effect.map(Queue.dropping<Packet, Transport.Failure>(limit), queue =>
-        path({ ...options, ...profile }, stream, queue, limit, bytes, packet))
-    const up = yield* make(options.upstream, seed)
-    const down = yield* make(options.downstream, seed ^ 0x9e3779b9)
+    const make = (stream: number) =>
+      Effect.map(Queue.dropping<Packet, Transport.Failure>(limit), queue => path(stream, queue, limit, bytes, packet))
+    const up = yield* make(seed)
+    const down = yield* make(seed ^ 0x9e3779b9)
+    // Validate both directions before either changes.
+    function shape(next: Pick<Options, keyof Profile | "upstream" | "downstream">) {
+      const upstream = faults({ ...next, ...next.upstream }), downstream = faults({ ...next, ...next.downstream })
+      up.shape(upstream)
+      down.shape(downstream)
+    }
+    shape(options)
     let tick = 0, closed = false, partitioned = false
     const close = Effect.sync(() => {
       if (closed) return
@@ -205,7 +220,8 @@ export function pair(options: Options = {}): Effect.Effect<Link, never, Scope.Sc
           up.discard()
           down.discard()
         }
-      }
+      },
+      shape
     }
   })
 }

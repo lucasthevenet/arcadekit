@@ -9,7 +9,8 @@ const rows = Schema.Array(Schema.Tuple([key, Schema.Json]))
 const header = { stream: key, tick }
 const full = Schema.TaggedStruct("Full", {
   ...header, protocol: Schema.Literal(1), name: key, version: tick, game: key,
-  match: key, player: Schema.NullOr(key), shared: Schema.Json, owner: Schema.optionalKey(Schema.Json), put: rows
+  match: key, player: Schema.NullOr(key), shared: Schema.Json, owner: Schema.optionalKey(Schema.Json), put: rows,
+  accepted: Schema.optionalKey(tick)
 })
 const delta = Schema.TaggedStruct("Delta", {
   ...header, base: tick, shared: Schema.optionalKey(Schema.Json), owner: Schema.optionalKey(Schema.Json),

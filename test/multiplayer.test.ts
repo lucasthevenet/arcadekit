@@ -1,13 +1,13 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Deferred, Effect, Fiber, Schema, Stream } from "effect"
-import { Game, Input, Policy, Scene, Tick } from "arcadekit"
+import { Action, Event, Game, Input, Policy, Scene, Tick } from "arcadekit"
 import { Multiplayer } from "arcadekit/multiplayer"
 import { Query, World } from "arcadekit/ecs"
 import { Body, Physics2D, Shape } from "arcadekit/physics/2d"
 import { Rapier2D } from "@arcadekit/rapier/2d"
 import { Replay } from "arcadekit/replay"
-import { Dash, Dashed, Race, Track } from "../examples/multiplayer.ts"
+import { Dash, Dashed, Race, Tired, Track } from "../examples/multiplayer.ts"
 
 const options = { match: "one", seed: 17 }
 const pair = Effect.gen(function*() {
@@ -21,11 +21,11 @@ const pair = Effect.gen(function*() {
 it.effect("late inputs replace only the dependent suffix and matching actual controls pin their tick", () =>
   Effect.gen(function*() {
     const { host, coral, mint } = yield* pair
-    const first = yield* mint.step({ input: { move: 1 }, commands: ["dash"] })
+    const first = yield* mint.step({ move: 1 })
     const second = yield* mint.step()
-    const local = yield* coral.step({ input: { move: -1 } })
-    yield* coral.step({ input: { move: 1 } })
-    yield* coral.step({ input: { move: 1 } })
+    const local = yield* coral.step({ move: -1 })
+    yield* coral.step({ move: 1 })
+    yield* coral.step({ move: 1 })
     for (let i = 0; i < 3; i++) yield* host.step()
     const before = yield* host.read(s => s.predicted)
     assert.equal((yield* host.receive("mint", second.packet)).rollback, undefined)
@@ -49,16 +49,18 @@ it.effect("late inputs replace only the dependent suffix and matching actual con
     assert.ok((yield* Effect.flip(host.confirm())) instanceof Multiplayer.NothingToConfirm)
   }), 10000)
 
-it.effect("matching inputs reuse predictions, commands last one tick and reordering waits for a contiguous prefix", () =>
+it.effect("matching inputs reuse predictions, commands apply once and reordering waits for a contiguous prefix", () =>
   Effect.gen(function*() {
     const { host, coral, mint } = yield* pair
-    const one = yield* coral.step({ input: { move: 1 }, commands: ["dash"] })
-    const two = yield* coral.step({ input: { move: 1 } })
+    yield* coral.send("dash")
+    const one = yield* coral.step({ move: 1 })
+    const two = yield* coral.step({ move: 1 })
     assert.equal(two.frame.receipts.length, 0)
     assert.equal((yield* host.receive("coral", one.packet))._tag, "Buffered")
     assert.equal((yield* host.receive("coral", one.packet))._tag, "Duplicate")
     const frame = yield* host.step()
     assert.deepEqual(frame.missing, ["mint"])
+    assert.equal((yield* host.receive("coral", two.packet))._tag, "Buffered")
     assert.equal((yield* host.step()).frame.receipts.length, 0)
     const first = yield* host.confirm()
     const second = yield* host.confirm()
@@ -87,19 +89,22 @@ it.effect("deterministic packet jitter converges against an independent in-order
     let reference = Track.initial({}, { seed: options.seed })
     for (let group = 0; group < 30; group++) {
       const inputs: [typeof Race.players[number], string][] = []
+      // Every unconfirmed command rides each packet. Reversed delivery applies the group's commands at its last tick.
+      const actions: Dash[] = []
       for (let i = 1; i <= 6; i++) {
         const tick = group * 6 + i
-        const actions: Dash[] = []
         const input = { coral: 0, mint: 0 }
         for (const [player, client] of [["coral", coral], ["mint", mint]] as const) {
           const move = ((tick * (player === "coral" ? 3 : 7)) % 11 - 5) / 5
           input[player] = move
-          const dash = tick % (player === "coral" ? 10 : 15) === 1
-          if (dash) actions.push(new Dash({ player }))
-          const result = yield* client.step({ input: { move }, commands: dash ? ["dash"] : [] })
+          if (tick % (player === "coral" ? 10 : 15) === 1) {
+            actions.push(new Dash({ player }))
+            yield* client.send("dash")
+          }
+          const result = yield* client.step({ move })
           inputs.push([player, result.packet])
         }
-        reference = Track.step(reference, { actions, input }).state
+        reference = Track.step(reference, { actions: i === 6 ? actions : [], input }).state
         yield* host.step()
       }
       for (const [player, packet] of inputs.reverse()) yield* host.receive(player, packet)
@@ -136,8 +141,11 @@ it.effect("only confirmed events reach streams and only the host runs policies, 
     const frames = yield* Effect.forkScoped(Stream.runCollect(mint.frames), { startImmediately: true })
     const tape = yield* Replay.record(host)
     // Reverse arrival order. Each re-simulation must use roster order, including the rejected command.
-    const m = yield* mint.step({ commands: ["dash", "dash"] })
-    const c = yield* coral.step({ commands: ["dash"] })
+    yield* mint.send("dash")
+    yield* mint.send("dash")
+    const m = yield* mint.step()
+    yield* coral.send("dash")
+    const c = yield* coral.step()
     yield* host.step()
     yield* host.receive("mint", m.packet)
     yield* host.receive("coral", c.packet)
@@ -175,21 +183,21 @@ it.effect("window limits, invalid wire values, spoofed senders, stale sessions a
     assert.ok((yield* bad(JSON.stringify({ ...JSON.parse(snapshot), match: "other" }))) instanceof Multiplayer.InvalidPacket)
     const wrong = Multiplayer.define(Race.game, { ...Race, build: "v2" })
     assert.ok((yield* Effect.flip(Multiplayer.client(wrong, "mint", snapshot))) instanceof Multiplayer.InvalidPacket)
-    assert.ok((yield* Effect.flip(client.step({ input: { move: 2 } }))) instanceof Multiplayer.InvalidPacket)
-    const { packet } = yield* client.step({ input: { move: 1 } })
+    assert.ok((yield* Effect.flip(client.step({ move: 2 }))) instanceof Multiplayer.InvalidPacket)
+    const { packet } = yield* client.step({ move: 1 })
     const data = JSON.parse(packet)
     const edit = (fields: object) => JSON.stringify({ ...data, ...fields })
     const spoof = yield* Effect.flip(host.receive("coral", packet))
     assert.ok(spoof instanceof Multiplayer.InvalidPacket)
     for (const value of ["", "a".repeat(65_537), edit({ tick: -1 }), edit({ tick: 1.2 }),
-      edit({ version: 2 }), edit({ match: "two" }), edit({ extra: "no" }),
-      edit({ sample: { input: { move: 2 }, commands: [] } }),
-      edit({ sample: { input: { move: 0 }, commands: ["not-dash"] } })]) {
+      edit({ version: 1 }), edit({ match: "two" }), edit({ extra: "no" }), edit({ input: { move: 2 } }),
+      edit({ commands: [{ id: 1, value: "not-dash" }] }), edit({ commands: [{ id: 0, value: "dash" }] }),
+      edit({ commands: [{ id: 2, value: "dash" }, { id: 2, value: "dash" }] })]) {
       assert.ok((yield* Effect.flip(host.receive("mint", value))) instanceof Multiplayer.InvalidPacket)
     }
     assert.ok((yield* Effect.flip(host.receive("mint", edit({ tick: 3 })))) instanceof Multiplayer.WindowExceeded)
     yield* host.receive("mint", packet)
-    const changed = edit({ sample: { input: { move: -1 }, commands: [] } })
+    const changed = edit({ input: { move: -1 } })
     assert.ok((yield* Effect.flip(host.receive("mint", changed))) instanceof Multiplayer.Conflict)
     assert.equal((yield* host.step()).frame.input.mint, 1)
     assert.ok((yield* Effect.flip(host.receive("mint", changed))) instanceof Multiplayer.Conflict)
@@ -218,7 +226,8 @@ it.effect("a bad hash in a buffered frame cannot partially confirm a prefix or p
     const host = yield* Multiplayer.host(rules, {}, options)
     const client = yield* Multiplayer.client(rules, "coral", yield* host.snapshot)
     const tape = yield* Replay.record(client)
-    yield* client.step({ commands: ["dash"] })
+    yield* client.send("dash")
+    yield* client.step()
     yield* client.step()
     const predicted = yield* client.read(s => s.predicted)
     yield* host.step()
@@ -266,13 +275,13 @@ it.effect("late thrust rewinds ECS columns, solver bytes and contact history in 
     })
     const rules = Multiplayer.define(Game.fromScene(scene), {
       players: ["left", "right"], input: { power: Input.axis() }, predict: () => ({}), hashInterval: 1,
-      batch: ({ players }) => ({ input: { thrust: players.right.input.power } })
+      controls: ({ players }) => ({ thrust: players.right.power })
     })
     const host = yield* Multiplayer.host(rules, {}, options)
     const first = yield* host.snapshot
     const left = yield* Multiplayer.client(rules, "left", first)
     const right = yield* Multiplayer.client(rules, "right", first)
-    const send = yield* right.step({ input: { power: 1 } })
+    const send = yield* right.step({ power: 1 })
     const replay = yield* Replay.record(left)
     let target = scene.initial({}, { seed: options.seed })
     for (let i = 1; i <= 10; i++) {
@@ -294,9 +303,9 @@ it.effect("a failed resimulation publishes no partial prediction and leaves the 
   Effect.gen(function*() {
     const rules = Multiplayer.define(Race.game, {
       ...Race,
-      batch: context => {
+      controls: context => {
         if (context.tick === 2 && context.state.model.mint > 0) throw new Error("Simulated failure")
-        return Race.batch(context)
+        return Race.controls(context)
       }
     })
     const host = yield* Multiplayer.host(rules, {}, options)
@@ -305,12 +314,12 @@ it.effect("a failed resimulation publishes no partial prediction and leaves the 
     const good = yield* Multiplayer.client(rules, "mint", data)
     yield* host.step()
     const second = yield* host.step()
-    const error = yield* Effect.flip(host.receive("mint", (yield* bad.step({ input: { move: 1 } })).packet))
+    const error = yield* Effect.flip(host.receive("mint", (yield* bad.step({ move: 1 })).packet))
     assert.ok(error instanceof Game.TickFailed)
     assert.equal(error.tick, 2)
     assert.equal(yield* host.read(s => s.predicted), second.frame.state)
     assert.equal(yield* host.read(s => s.rollbacks), 0)
-    yield* host.receive("mint", (yield* good.step({ input: { move: -1 } })).packet)
+    yield* host.receive("mint", (yield* good.step({ move: -1 })).packet)
     assert.equal(yield* host.read(s => s.predicted.model.mint), -2)
   }), 10000)
 
@@ -327,11 +336,13 @@ it.effect("policy backpressure refuses confirmation without losing the frame", (
     const start = yield* host.snapshot
     const coral = yield* Multiplayer.client(rules, "coral", start)
     const mint = yield* Multiplayer.client(rules, "mint", start)
-    yield* host.receive("coral", (yield* coral.step({ commands: ["dash"] })).packet)
+    yield* coral.send("dash")
+    yield* host.receive("coral", (yield* coral.step()).packet)
     yield* host.step()
     yield* mint.receive(yield* host.confirm())
     yield* Deferred.await(started)
-    yield* host.receive("mint", (yield* mint.step({ commands: ["dash"] })).packet)
+    yield* mint.send("dash")
+    yield* host.receive("mint", (yield* mint.step()).packet)
     yield* host.step()
     yield* host.confirm()
     const frame = yield* host.step()
@@ -345,35 +356,42 @@ it.effect("policy backpressure refuses confirmation without losing the frame", (
 
 it.effect("prepared scenes, command codecs and custom prediction work across a join without replaying commands", () =>
   Effect.gen(function*() {
+    class Added extends Event.make("Added", { amount: Schema.Int }) {}
+    class Add extends Action.make("Add", { input: { amount: Schema.Int }, events: [Added] }) {}
     const Counter = Scene.define({
       name: "Counter", model: Schema.Int, prepared: Schema.Int, clock: Tick.fixed(30),
-      input: { total: Input.axis() }
+      input: { total: Input.axis() }, actions: [Add]
     }).logic({
       init: ({ prepared }) => prepared,
-      step: $ => $.model + $.input.total * 10
+      decide: { Add: (_, { amount }) => [new Added({ amount })] },
+      evolve: { Added: (model, { amount }) => model + amount },
+      step: $ => $.set($.model + $.input.total * 10)
     })
     const rules = Multiplayer.define(Game.fromScene(Counter, { prepared: 10, seed: 7 }), {
       players: ["one", "two"], input: { held: Input.button() }, command: Schema.NumberFromString,
       predict: () => ({ held: false }),
-      batch: ({ players }) => ({ input: { total: players.one.input.held ? (players.one.commands[0] ?? 1) / 10 : 0 } })
+      controls: ({ players }) => ({ total: players.one.held ? 0.1 : 0 }),
+      intent: ({ command }) => new Add({ amount: command })
     })
     const host = yield* Multiplayer.host(rules, {}, { match: "count" })
     const client = yield* Multiplayer.client(rules, "one", yield* host.snapshot)
-    const input = yield* client.step({ input: { held: true }, commands: [3] })
-    assert.deepEqual(JSON.parse(input.packet).sample.commands, ["3"])
+    yield* client.send(3)
+    const input = yield* client.step({ held: true })
+    assert.deepEqual(JSON.parse(input.packet).commands, [{ id: 1, value: "3" }])
+    assert.equal(input.frame.state.model, 14)
     yield* host.receive("one", input.packet)
     yield* host.step()
     yield* host.confirm()
     const late = yield* Multiplayer.client(rules, "two", yield* host.snapshot)
-    assert.equal((yield* late.step()).frame.state.model, 13)
-    assert.equal((yield* host.step()).frame.state.model, 13)
+    assert.equal((yield* late.step()).frame.state.model, 14)
+    assert.equal((yield* host.step()).frame.state.model, 14)
     assert.equal(yield* host.read(s => s.confirmed.randomState), 7)
   }), 10000)
 
 it.effect("a client with divergent rules detects drift and can rejoin from a fresh host snapshot", () =>
   Effect.gen(function*() {
     const rules = Multiplayer.define(Race.game, { ...Race, hashInterval: 1 })
-    const drift = Multiplayer.define(Race.game, { ...rules, batch: () => ({ input: { coral: -1 } }) })
+    const drift = Multiplayer.define(Race.game, { ...rules, controls: () => ({ coral: -1 }) })
     const host = yield* Multiplayer.host(rules, {}, options)
     const client = yield* Multiplayer.client(drift, "mint", yield* host.snapshot)
     yield* host.step()
@@ -391,14 +409,172 @@ it.effect("a client with divergent rules detects drift and can rejoin from a fre
 it.effect("network rules must be synchronous and predicted controls use wire number semantics", () =>
   Effect.gen(function*() {
     const rules = Multiplayer.define(Race.game, {
-      ...Race, predict: () => ({ move: -0 }), batch: ({ players }) => ({
-        input: { coral: Object.is(players.coral.input.move, -0) ? 1 : 0 }
-      })
+      ...Race, predict: () => ({ move: -0 }),
+      controls: ({ players }) => ({ coral: Object.is(players.coral.move, -0) ? 1 : 0 })
     })
     const host = yield* Multiplayer.host(rules, {}, options)
     assert.equal((yield* host.step()).frame.input.coral, 0)
-    const bad = Multiplayer.define(Race.game, { ...Race, batch: () => Effect.void as never })
+    const bad = Multiplayer.define(Race.game, { ...Race, controls: () => Effect.void as never })
     const session = yield* Multiplayer.host(bad, {}, options)
     assert.ok((yield* Effect.flip(session.step())) instanceof Game.TickFailed)
     assert.equal(yield* session.read(s => s.predicted.tick), 0)
+  }), 10000)
+
+const collect = <A, E>(stream: Stream.Stream<A, E>) =>
+  Effect.forkScoped(Stream.runCollect(stream), { startImmediately: true })
+
+it.effect("a command whose packet misses its tick applies at the earliest open tick and resolves its ticket once", () =>
+  Effect.gen(function*() {
+    const { host, coral, mint } = yield* pair
+    const facts = yield* collect(mint.events)
+    const ticket = yield* coral.send("dash")
+    const late = yield* coral.step()
+    yield* host.step()
+    yield* host.step()
+    const first = yield* host.confirm()
+    const update = yield* host.receive("coral", late.packet)
+    assert.deepEqual(update.rollback, { from: 2, through: 2 })
+    const second = yield* host.confirm()
+    yield* host.step()
+    const third = yield* host.confirm()
+    for (const frame of [first, second, third]) {
+      yield* coral.receive(frame)
+      yield* mint.receive(frame)
+    }
+    const receipt = yield* ticket.awaitConfirmed
+    assert.equal(receipt._tag, "Accepted")
+    assert.equal(receipt.tick, 2)
+    assert.deepEqual(receipt._tag === "Accepted" && receipt.events, [new Dashed({ player: "coral" })])
+    assert.equal(ticket.id, 1)
+    yield* mint.stop
+    const confirmed = yield* Fiber.join(facts)
+    assert.deepEqual(confirmed.map(fact => [fact.tick, fact.event._tag]), [[2, "Dashed"]])
+    assert.equal(yield* coral.checkpoint, yield* host.checkpoint)
+  }), 10000)
+
+it.effect("duplicated, reordered and stale packets never apply a command twice, even across a host rollback", () =>
+  Effect.gen(function*() {
+    const { host, coral, mint } = yield* pair
+    const frames = yield* collect(coral.frames)
+    const ticket = yield* coral.send("dash")
+    const one = yield* coral.step({ move: 1 })
+    const two = yield* coral.step()
+    const three = yield* coral.step()
+    for (let i = 0; i < 3; i++) yield* host.step()
+    assert.equal((yield* host.receive("coral", two.packet))._tag, "Applied")
+    assert.equal((yield* host.receive("coral", two.packet))._tag, "Duplicate")
+    assert.deepEqual((yield* host.receive("coral", one.packet)).rollback, { from: 1, through: 3 })
+    assert.equal((yield* host.receive("coral", three.packet))._tag, "Applied")
+    // A late input from another player re-simulates the tick that holds the command.
+    const other = yield* mint.step({ move: -1 })
+    assert.deepEqual((yield* host.receive("mint", other.packet)).rollback, { from: 1, through: 3 })
+    const packets = [yield* host.confirm(), yield* host.confirm(), yield* host.confirm()]
+    for (const packet of [one, two, three]) assert.equal((yield* host.receive("coral", packet.packet))._tag, "Stale")
+    yield* host.step()
+    packets.push(yield* host.confirm())
+    for (const packet of [packets[1]!, ...packets, packets[2]!]) yield* coral.receive(packet)
+    const receipt = yield* ticket.awaitConfirmed
+    assert.equal(receipt._tag, "Accepted")
+    assert.equal(receipt.tick, 2)
+    yield* coral.stop
+    const confirmed = yield* Fiber.join(frames)
+    assert.deepEqual(confirmed.map(frame => frame.receipts.length), [0, 1, 0, 0])
+  }), 10000)
+
+it.effect("a rejected command resolves with its typed reason and stops riding later packets", () =>
+  Effect.gen(function*() {
+    const { host, coral } = yield* pair
+    const accepted = yield* coral.send("dash")
+    const rejected = yield* coral.send("dash")
+    const sent = yield* coral.step()
+    assert.deepEqual(JSON.parse(sent.packet).commands, [{ id: 1, value: "dash" }, { id: 2, value: "dash" }])
+    yield* host.receive("coral", sent.packet)
+    yield* host.step()
+    yield* coral.receive(yield* host.confirm())
+    assert.equal((yield* accepted.awaitConfirmed)._tag, "Accepted")
+    const refusal = yield* rejected.awaitConfirmed
+    assert.ok(refusal._tag === "Rejected" && refusal.reason instanceof Tired)
+    assert.strictEqual(yield* rejected.awaitConfirmed, refusal)
+    assert.deepEqual(JSON.parse((yield* coral.step()).packet).commands, [])
+  }), 10000)
+
+it.effect("a command that misses its deadline expires once and the host never applies it later", () =>
+  Effect.gen(function*() {
+    const { host, coral } = yield* pair
+    const frames = yield* collect(coral.frames)
+    const ticket = yield* coral.send("dash", { within: 2 })
+    const one = yield* coral.step()
+    const two = yield* coral.step()
+    assert.deepEqual(JSON.parse(two.packet).commands, [{ id: 1, until: 2, value: "dash" }])
+    yield* host.step()
+    yield* host.step()
+    const confirmed = [yield* host.confirm(), yield* host.confirm()]
+    yield* coral.receive(confirmed[0]!)
+    assert.equal(yield* coral.read(s => s.predicted.tick), 2)
+    yield* coral.receive(confirmed[1]!)
+    const error = yield* Effect.flip(ticket.awaitConfirmed)
+    assert.ok(error instanceof Multiplayer.Expired)
+    assert.deepEqual({ id: error.id, tick: error.tick }, { id: 1, tick: 2 })
+    assert.equal((yield* host.receive("coral", two.packet))._tag, "Stale")
+    assert.equal((yield* host.receive("coral", one.packet))._tag, "Stale")
+    assert.deepEqual(JSON.parse((yield* coral.step()).packet).commands, [])
+    yield* host.step()
+    yield* coral.receive(yield* host.confirm())
+    assert.ok((yield* Effect.flip(ticket.awaitConfirmed)) instanceof Multiplayer.Expired)
+    yield* coral.stop
+    assert.deepEqual((yield* Fiber.join(frames)).map(frame => frame.receipts.length), [0, 0, 0])
+    assert.throws(() => Effect.runSync(coral.send("dash", { within: 0 })), RangeError)
+  }), 10000)
+
+it.effect("a client rejoining from a snapshot numbers above the host's cursor and ignores its old commands", () =>
+  Effect.gen(function*() {
+    const { host, coral } = yield* pair
+    const old = yield* coral.send("dash")
+    yield* host.receive("coral", (yield* coral.step()).packet)
+    assert.equal(yield* host.accepted("coral"), 1)
+    const snapshot = yield* host.snapshot
+    yield* coral.stop
+    assert.ok((yield* Effect.flip(old.awaitConfirmed)) instanceof Game.Closed)
+    const fresh = yield* Multiplayer.client(Race, "coral", snapshot)
+    const ticket = yield* fresh.send("dash")
+    assert.equal(ticket.id, 2)
+    assert.equal((yield* host.receive("coral", (yield* fresh.step()).packet))._tag, "Buffered")
+    yield* host.step()
+    yield* fresh.receive(yield* host.confirm())
+    // The previous incarnation's dash takes the first receipt of the tick, so this one is refused.
+    const receipt = yield* ticket.awaitConfirmed
+    assert.ok(receipt._tag === "Rejected" && receipt.reason instanceof Tired)
+    assert.equal(yield* host.accepted("coral"), 2)
+  }), 10000)
+
+it.effect("stopping a client fails pending tickets with Closed and a full command queue refuses more", () =>
+  Effect.gen(function*() {
+    const host = yield* Multiplayer.host(Race, {}, options)
+    const client = yield* Multiplayer.client(Race, "mint", yield* host.snapshot, { commandCapacity: 2 })
+    const tickets = [yield* client.send("dash"), yield* client.send("dash")]
+    assert.ok((yield* Effect.flip(client.send("dash"))) instanceof Game.InputFull)
+    yield* client.step()
+    yield* client.stop
+    for (const ticket of tickets) assert.ok((yield* Effect.flip(ticket.awaitConfirmed)) instanceof Game.Closed)
+    assert.ok((yield* Effect.flip(client.send("dash"))) instanceof Game.Closed)
+    assert.ok((yield* Effect.flip(client.lead)) instanceof Game.Closed)
+  }), 10000)
+
+it.effect("receipts follow roster order when both players command the same tick", () =>
+  Effect.gen(function*() {
+    const { host, coral, mint } = yield* pair
+    const mints = [yield* mint.send("dash"), yield* mint.send("dash")]
+    const corals = [yield* coral.send("dash")]
+    const m = yield* mint.step()
+    const c = yield* coral.step()
+    yield* host.receive("mint", m.packet)
+    yield* host.receive("coral", c.packet)
+    yield* host.step()
+    const frame = yield* host.confirm()
+    yield* mint.receive(frame)
+    yield* coral.receive(frame)
+    const outcome = (ticket: Multiplayer.Ticket<typeof Track.spec>) =>
+      Effect.map(ticket.awaitConfirmed, receipt => [receipt.action.player, receipt._tag])
+    assert.deepEqual(yield* Effect.forEach(corals, outcome), [["coral", "Accepted"]])
+    assert.deepEqual(yield* Effect.forEach(mints, outcome), [["mint", "Accepted"], ["mint", "Rejected"]])
   }), 10000)

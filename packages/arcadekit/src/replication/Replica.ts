@@ -43,7 +43,11 @@ export interface Client<S, V, O> {
 export type Spectator<S, V> = Client<S, V, never>
 
 export interface Player<S, V, O, L extends Input.Layout, C> extends Client<S, V, O> {
-  readonly send: (tick: number, data?: Multiplayer.Submission<L, C>) => Effect.Effect<void, Error>
+  /**
+   * Send the controls for a tick. Each command is sent once and applies at that tick, or at the earliest tick
+   * still open if the packet is late. Replicated views carry no receipts, so read the outcome from the view.
+   */
+  readonly send: (tick: number, input?: Partial<Input.State<L>>, commands?: readonly C[]) => Effect.Effect<void, Error>
 }
 
 function connect<S, V, O>(contract: Contract<S, V, O>, link: Transport.Connection, options: ReceiverOptions) {
@@ -78,7 +82,7 @@ function connect<S, V, O>(contract: Contract<S, V, O>, link: Transport.Connectio
       get stats() { return { full, delta, resync, bytes } },
       next, sample: tick => decoder.sample(tick)!, close: link.close
     }
-    return { client, send }
+    return { client, send, accepted: decoder.accepted }
   })
 }
 
@@ -99,12 +103,22 @@ export function player<S, V, O, P extends string, L extends Input.Layout, C = ne
   return Effect.gen(function*() {
     if (!rules.players.includes(player)) return yield* Effect.fail(new Failure({ reason: "protocol" }))
     const wire = protocol(rules)
-    const { client, send } = yield* connect(contract, link, { ...options, player, signature: rules.signature })
+    const opened = yield* connect(contract, link, { ...options, player, signature: rules.signature })
+    const { client } = opened
+    // Number above the host's floor so a reconnect never reuses an id the host already accepted.
+    let cursor = opened.accepted
+    const encode = (tick: number, input: Partial<Input.State<L>>, commands: readonly C[]) => Effect.try({
+      try() {
+        const queue = commands.map((value, i) => ({ ...wire.command(cursor + i + 1, value), until: undefined }))
+        const { packet } = wire.submit(client.latest.match, player, tick, input, queue)
+        cursor += queue.length
+        return packet
+      },
+      catch: cause => new Failure({ reason: "malformed", cause })
+    })
     return Object.assign(client, {
-      send: (tick: number, data: Multiplayer.Submission<L, C> = {}) => Effect.flatMap(Effect.try({
-        try: () => wire.submit(client.latest.match, player, tick, data).packet,
-        catch: cause => new Failure({ reason: "malformed", cause })
-      }), send)
+      send: (tick: number, input: Partial<Input.State<L>> = {}, commands: readonly C[] = []) =>
+        Effect.flatMap(encode(tick, input, commands), opened.send)
     })
   })
 }

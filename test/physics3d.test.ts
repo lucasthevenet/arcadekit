@@ -320,14 +320,14 @@ it.effect("a late push rewinds the 3D host and client to the same solver, poses 
   Effect.scoped(Effect.gen(function*() {
     const { scene } = yield* dominoes
     const rules = Multiplayer.define(Game.fromScene(scene), {
-      players: ["red", "blue"], input: { push: Input.button() }, predict: () => ({}), hashInterval: 1,
-      batch: ({ players }) => ({ actions: players.red.input.push ? [new Push()] : [] })
+      players: ["red", "blue"], input: {}, hashInterval: 1, command: Schema.Literal("push"), intent: () => new Push()
     })
     const host = yield* Multiplayer.host(rules, {}, { match: "domino", seed: 41, maxPrediction: 40 })
     const snapshot = yield* host.snapshot
     const red = yield* Multiplayer.client(rules, "red", snapshot, { maxPrediction: 40 })
     const blue = yield* Multiplayer.client(rules, "blue", snapshot, { maxPrediction: 40 })
-    const { packet } = yield* red.step({ input: { push: true } })
+    yield* red.send("push")
+    const { packet } = yield* red.step()
     let reference = scene.initial({}, { seed: 41 })
     for (let i = 0; i < 36; i++) {
       reference = scene.step(reference, { actions: i === 0 ? [new Push()] : [] }).state

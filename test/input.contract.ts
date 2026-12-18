@@ -61,7 +61,9 @@ Effect.gen(function*() {
     triggers: [Input.press(Input.any(Input.mouse(), Input.touch()), "dash")]
   })
   const client = yield* Multiplayer.client(Network, "mint", "")
-  yield* client.step(yield* reader.sample)
+  const { input, commands } = yield* reader.sample
+  for (const command of commands) yield* client.send(command)
+  yield* client.step(input)
   // @ts-expect-error the reader preserves literal command types
   yield* reader.context({ onPress: { KeyA: "walk" } })
 })

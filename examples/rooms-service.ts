@@ -27,7 +27,7 @@ function pacer(member: Member) {
     const client = yield* Multiplayer.client(Cup, "blue", yield* boat.receive)
     while (true) {
       const tick = yield* client.read(s => s.predicted.tick + 1)
-      const step = yield* client.step({ input: { trim: tick >= countdown && tick % 38 === 0 } })
+      const step = yield* client.step({ trim: tick >= countdown && tick % 38 === 0 })
       yield* boat.send(step.packet)
       yield* client.receive(yield* boat.receive)
     }

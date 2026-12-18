@@ -74,6 +74,32 @@ it.effect("partition discards traffic in flight, preserves delivered packets and
     assert.equal(yield* link.client.receive, "back")
   }), 4000)
 
+it.effect("reshaping a live link changes new traffic only and keeps ordered delivery", () =>
+  Effect.gen(function*() {
+    const link = yield* TestNetwork.pair({ latency: 5 })
+    yield* link.client.send("slow")
+    link.shape({ latency: 1, downstream: { latency: 3, loss: 1 } })
+    yield* link.client.send("fast")
+    yield* link.server.send("lost")
+    link.advance(4)
+    assert.deepEqual(yield* link.server.drain, [])
+    link.advance()
+    assert.deepEqual(yield* link.server.drain, ["slow", "fast"])
+    assert.equal(link.downstream.lost, 1)
+    link.shape({ latency: 2 })
+    yield* link.client.send("late")
+    link.shape({ latency: 1, reorder: true })
+    yield* link.client.send("early")
+    link.advance()
+    assert.deepEqual(yield* link.server.drain, ["early"])
+    link.advance()
+    assert.deepEqual(yield* link.server.drain, ["late"])
+    assert.throws(() => link.shape({ latency: 3, upstream: { loss: 2 } }), RangeError)
+    yield* link.server.send("kept")
+    link.advance()
+    assert.deepEqual(yield* link.client.drain, ["kept"])
+  }), 4000)
+
 it.effect("limits include UTF-8 and duplicate packets, and overflow closes both ends atomically", () =>
   Effect.gen(function*() {
     for (const options of [{ maxQueuedBytes: 5 }, { capacity: 1 }, { duplicate: 1, capacity: 1 }, { maxPacketBytes: 2 }]) {
@@ -127,7 +153,7 @@ it.effect("a server, replica and player input use the link through the public tr
     while (!link.downstream.inFlight) yield* Effect.yieldNow
     link.advance(2)
     const client = yield* Fiber.join(opening)
-    yield* client.send(1, { input: { x: 1 } })
+    yield* client.send(1, { x: 1 })
     assert.equal(link.upstream.inFlight, 2)
     link.advance(2)
     while ((yield* server.stats).peers[0]?.received !== 1) yield* Effect.yieldNow

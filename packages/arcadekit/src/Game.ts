@@ -70,8 +70,9 @@ type Outcome<D extends Scene.Spec> = Scene.Receipt<Scene.Actions<D>>
 type For<D extends Scene.Spec, A extends Scene.Intent<D>> =
   Scene.Receipt<Extract<Scene.Actions<D>, { readonly tag: A["_tag"] }>>
 
-export interface Ticket<A> {
-  readonly awaitConfirmed: Effect.Effect<A, Closed>
+/** Resolves once with the confirmed outcome of one request, or fails when the session closes first. */
+export interface Ticket<A, E = never> {
+  readonly awaitConfirmed: Effect.Effect<A, Closed | E>
 }
 
 export interface Session<D extends Scene.Spec, E = never> extends Source {

@@ -188,20 +188,18 @@ it("Alpine Post waits at inactive boundaries, ignores stale loads and clears a s
 
 it.effect("a late authority frame rolls back across region activation and matches a mid-load reconnect", () =>
   Effect.gen(function*() {
-    // The host owns the dispatcher seat. Driver commands cannot announce map data.
+    // The host owns the dispatcher seat and announces each loaded chunk.
     const rules = Multiplayer.define(Game.fromScene(Alpine), {
       players: ["dispatcher", "driver"], input: {}, hashInterval: 1,
       command: Schema.Struct({ id: Schema.String, value: Stops.schema }),
-      batch: ({ players }) => {
-        const chunks = players.dispatcher.commands
-        return { actions: chunks.length ? [new Ready({ chunks })] : [] }
-      }
+      intent: ({ command }) => new Ready({ chunks: [command] })
     })
     const host = yield* Multiplayer.host(rules, {}, { match: "alpine" })
     const snapshot = yield* host.snapshot
     const dispatcher = yield* Multiplayer.client(rules, "dispatcher", snapshot)
     const driver = yield* Multiplayer.client(rules, "driver", snapshot, { maxPrediction: 32 })
-    yield* host.receive("dispatcher", (yield* dispatcher.step({ commands: [section("1")] })).packet)
+    yield* dispatcher.send(section("1"))
+    yield* host.receive("dispatcher", (yield* dispatcher.step()).packet)
     const frames: string[] = []
     let joining = ""
     for (let tick = 1; tick <= 26; tick++) {

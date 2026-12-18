@@ -149,18 +149,19 @@ it.effect("a late multiplayer action replays the same scheduled star and stream 
   Effect.gen(function*() {
     const rules = Multiplayer.define(Game.fromScene(Starfall), {
       players: ["P"], input: {}, command: Schema.Boolean,
-      batch: ({ players }) => ({ actions: players.P.commands.map(() => new Paint()) })
+      intent: () => new Paint()
     })
     const host = yield* Multiplayer.host(rules, {}, { match: "sky" })
     const client = yield* Multiplayer.client(rules, "P", yield* host.snapshot)
     for (let i = 1; i < period - 1; i++) {
-      yield* host.receive("P", (yield* client.step({})).packet)
+      yield* host.receive("P", (yield* client.step()).packet)
       yield* host.step()
       yield* client.receive(yield* host.confirm())
     }
-    const late = yield* client.step({ commands: [true] })
+    yield* client.send(true)
+    const late = yield* client.step()
     yield* host.step()
-    yield* host.receive("P", (yield* client.step({})).packet)
+    yield* client.step()
     yield* host.step()
     const before = yield* host.read(s => s.predicted)
     const { rollback } = yield* host.receive("P", late.packet)

@@ -73,11 +73,8 @@ export const Rally = Multiplayer.define(Game.fromScene(Court), {
   input: { aim: Input.axis(), active: Input.button(), start: Input.button() },
   // The model holds a target briefly, then hands an idle paddle to the computer.
   predict: () => ({}),
-  batch: ({ players: { coral, blue } }) => ({
-    input: {
-      coral: coral.input.aim, blue: blue.input.aim, left: coral.input.active, right: blue.input.active,
-      start: coral.input.start || blue.input.start
-    }
+  controls: ({ players: { coral, blue } }) => ({
+    coral: coral.aim, blue: blue.aim, left: coral.active, right: blue.active, start: coral.start || blue.start
   })
 })
 export type Player = typeof Rally.players[number]

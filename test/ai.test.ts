@@ -280,7 +280,7 @@ it.effect("late rain rolls a predicted harvest back and matches an in-order scen
   Effect.gen(function*() {
     const rules = Multiplayer.define(Game.fromScene(Meadow), {
       players: ["keeper"], input: {}, command: Schema.Literal("rain"),
-      batch: ({ players }) => ({ actions: players.keeper.commands.map(() => new Weather()) })
+      intent: () => new Weather()
     })
     const host = yield* Multiplayer.host(rules, {}, { match: "pollination" })
     const client = yield* Multiplayer.client(rules, "keeper", yield* host.snapshot)
@@ -294,7 +294,8 @@ it.effect("late rain rolls a predicted harvest back and matches an in-order scen
     assert.equal(expected.model.bee.active, "Gather")
     const packets: string[] = []
     for (let i = 0; i < 8; i++) {
-      packets.push((yield* client.step({ commands: i === 0 ? ["rain"] : [] })).packet)
+      if (i === 0) yield* client.send("rain")
+      packets.push((yield* client.step()).packet)
       yield* host.step()
       expected = Meadow.step(expected, { actions: i === 0 ? [new Weather()] : [] }).state
     }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { it } from "@effect/vitest"
-import { Effect, Fiber, Latch, Schema } from "effect"
+import { Effect, Fiber, Latch, Schema, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import { Replica, Interest } from "arcadekit/replication"
 import { Rooms, SessionAuth } from "arcadekit/rooms"
@@ -200,7 +200,7 @@ it.effect("only confirmed views cross the wire and spectators can acknowledge bu
     const watch = yield* Replica.spectator(contract, observer, { match })
     assert.equal(player.latest.tick, 0)
     yield* server.advance
-    yield* player.send(1, { input: { move: 1 }, commands: ["dash"] })
+    yield* player.send(1, { move: 1 }, ["dash"])
     while ((yield* server.stats).peers[0]!.received === 0) yield* Effect.yieldNow
     assert.equal(yield* server.read(s => s.rollbacks), 1)
     assert.equal(packets.length, 1)
@@ -247,12 +247,12 @@ it.effect("the scoped client recovers an evicted baseline and sends input using 
     pub.control(yield* remote.receive)
     assert.equal(reader.stats.resync, 1)
     assert.equal(reader.stats.full, 2)
-    yield* reader.send(5, { input: { move: 1 }, commands: ["dash"] })
+    yield* reader.send(5, { move: 1 }, ["dash"])
     const submitted = JSON.parse(yield* remote.receive)
     assert.equal(submitted.player, "coral")
     assert.equal(submitted.match, match)
-    assert.deepEqual(submitted.sample, { input: { move: 1 }, commands: ["dash"] })
-    assert.equal((yield* Effect.flip(reader.send(6, { input: { move: 2 } })))._tag, "ReplicationFailure")
+    assert.deepEqual([submitted.input, submitted.commands], [{ move: 1 }, [{ id: 1, value: "dash" }]])
+    assert.equal((yield* Effect.flip(reader.send(6, { move: 2 })))._tag, "ReplicationFailure")
   }), 5000)
 
 it.effect("a blocked writer coalesces unsent views and receives a usable latest snapshot", () =>
@@ -309,8 +309,8 @@ it.effect("control traffic has a separate bounded budget and cannot submit input
     assert.ok(overflow instanceof Transport.Failure && overflow.reason === "backpressure")
     const playing = yield* Effect.forkScoped(server.serve("coral", wire))
     assert.equal(JSON.parse(yield* client.receive).player, "coral")
-    yield* client.send(JSON.stringify({ _tag: "Input", version: 1, match, signature: Race.signature,
-      player: "mint", tick: 1, sample: { input: { move: 1 }, commands: [] } }))
+    yield* client.send(JSON.stringify({ _tag: "Input", version: 2, match, signature: Race.signature,
+      player: "mint", tick: 1, input: { move: 1 }, commands: [] }))
     assert.equal((yield* Effect.flip(Fiber.join(playing)))._tag, "InvalidPacket")
   }), 5000)
 
@@ -347,4 +347,43 @@ it.effect("room membership binds a fresh private stream on reconnect and keeps v
     assert.equal(fresh.tick, 2)
     assert.equal(fresh.owner.secret, "coral-only")
     assert.equal((yield* watch.next).owner, undefined)
+  }), 5000)
+
+it.effect("a replicated player's late command applies once and a reconnect numbers above the host's floor", () =>
+  Effect.gen(function*() {
+    const server = yield* ServerHost.open(Race, {}, { match, replication: setup() })
+    const frames = yield* Effect.forkScoped(Stream.runCollect(server.frames), { startImmediately: true })
+    const connect = Effect.gen(function*() {
+      const [client, wire] = yield* Transport.pair()
+      const sent: string[] = []
+      const serving = yield* Effect.forkScoped(server.serve("coral", wire))
+      const player = yield* Replica.player(contract, Race, "coral", {
+        ...client, send: packet => Effect.andThen(Effect.sync(() => { sent.push(packet) }), client.send(packet))
+      }, { match })
+      return { client, sent, serving, player }
+    })
+    const received = (count: number) => Effect.gen(function*() {
+      while (((yield* server.stats).peers[0]?.received ?? 0) < count) yield* Effect.yieldNow
+    })
+    const first = yield* connect
+    for (let i = 0; i < 3; i++) yield* server.advance
+    yield* first.player.send(1, {}, ["dash"])
+    const late = first.sent.find(packet => JSON.parse(packet)._tag === "Input")!
+    yield* first.client.send(late)
+    yield* received(2)
+    yield* server.advance
+    while (first.player.latest.tick < 4) yield* first.player.next
+    assert.equal(first.player.latest.owner!.ready, 4 + 30)
+    yield* server.advance
+    yield* first.player.close
+    assert.equal((yield* Effect.flip(Fiber.join(first.serving)))._tag, "TransportFailure")
+    const second = yield* connect
+    yield* second.player.send(6, {}, ["dash"])
+    const resent = second.sent.find(packet => JSON.parse(packet)._tag === "Input")!
+    assert.deepEqual(JSON.parse(resent).commands, [{ id: 2, value: "dash" }])
+    yield* received(1)
+    yield* server.advance
+    yield* server.stop
+    const receipts = Array.from(yield* Fiber.join(frames), frame => frame.receipts.map(r => [r.tick, r._tag]))
+    assert.deepEqual(receipts.flat(), [[4, "Accepted"], [6, "Rejected"]])
   }), 5000)

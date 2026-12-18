@@ -8,7 +8,7 @@ import { Transport } from "arcadekit/transport"
 import { Ranked, type Scores, type Unavailable } from "../examples/ranked.ts"
 
 const rules = Multiplayer.define(Ranked, {
-  players: ["north", "south"], input: { go: Input.button() }, batch: () => ({})
+  players: ["north", "south"], input: { go: Input.button() }
 })
 const started = ServerHost.start(rules, { runId: "1" }, { match: "ranked" })
 declare const host: Effect.Success<typeof started>

@@ -74,7 +74,7 @@ export class LightBeacon extends Action.make("LightBeacon", {
 export class CloseCourse extends Action.make("CloseCourse", { events: [RunEnded] }) {}
 ```
 
-The [crew protocol](./multiplayer.md) accepts the keeper's lamp command. `CloseCourse` is an internal timer action. Keep it out of the player protocol.
+The [crew protocol](./multiplayer.md) turns each lamp command into a `LightBeacon`. `CloseCourse` is an internal timer action. Keep it out of the player protocol.
 
 Read [Decisions and facts](https://arcadekit.dev/guides/actions/).
 
