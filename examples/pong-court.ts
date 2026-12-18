@@ -1,6 +1,13 @@
 import { Input, type Scene } from "arcadekit"
-import { Browser } from "arcadekit/browser"
+import { Browser, Canvas } from "arcadekit/browser"
 import { PongLogic, Turn } from "./pong.ts"
+
+const Court = Canvas.scene(PongLogic).make({
+  size: [800, 360],
+  onPress: { Space: new Turn() },
+  triggers: [Input.press(Input.mouse(), new Turn()), Input.press(Input.touch(), new Turn())],
+  view: (h, frame) => h.paint("court", ctx => court(ctx, frame))
+})
 
 export const WebPong = Browser.scene(PongLogic).make({
   view: (h, model) => h.div(
@@ -8,11 +15,7 @@ export const WebPong = Browser.scene(PongLogic).make({
       h.div(h.small("Solo  /  First to the ball"), h.h1("Lumen Court")),
       h.output("Practice")
     ),
-    h.viewport(court, {
-      label: "Lumen Court. Tap or press Space to reverse your paddle.",
-      onPress: { Space: new Turn() },
-      triggers: [Input.press(Input.mouse(), new Turn()), Input.press(Input.touch(), new Turn())]
-    }),
+    h.viewport(Court, { label: "Lumen Court. Tap or press Space to reverse your paddle." }),
     h.footer(
       h.p("Tap the court or press Space to reverse your paddle."),
       h.strong.attrs({ id: "score" }).children(`You ${model.you}  /  CPU ${model.cpu}`)
