@@ -14,4 +14,4 @@ pnpm run test:e2e
 
 - `browser` runs tests directly in Chromium with Vitest Browser Mode and the Playwright provider. It checks canvas input, IndexedDB and graphics recovery.
 - `e2e` runs Vitest in Node and drives complete games with Playwright. Tests build their own HTML, open multiple pages and start local servers as needed. Use a focused command such as `pnpm run test:rooms` to run one game.
-- `validation` runs the [cross-browser and sustained load checks](../../../../../../VALIDATION.md). Its JSON reports feed the GitHub Actions summary.
+- `validation` runs the [cross-browser and sustained load checks](/guides/validation/). Its JSON reports feed the GitHub Actions summary.
