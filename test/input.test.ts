@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Effect } from "effect"
-import { Game, Input } from "arcadekit"
+import { Session, Input } from "arcadekit"
 import { Multiplayer } from "arcadekit/multiplayer"
 import { Replay } from "arcadekit/replay"
 import { Dash, Race } from "../examples/multiplayer.ts"
@@ -173,6 +173,6 @@ it("invalid bindings fail at setup and the input queue is bounded", () => {
   reader.key("KeyA", true)
   reader.key("KeyA", false)
   reader.key("KeyA", true)
-  assert.throws(() => reader.sample(), Game.InputFull)
+  assert.throws(() => reader.sample(), Session.InputFull)
   assert.deepEqual(reader.sample().commands, [])
 })

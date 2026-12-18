@@ -1,11 +1,11 @@
 import type { Effect, Scope } from "effect"
-import { type Game } from "arcadekit"
+import { type Session } from "arcadekit"
 import { Collisions, Inspector, Profiler } from "arcadekit/inspector"
 import type { Transport } from "arcadekit/transport"
 import { Couriers } from "../examples/couriers.ts"
 import { Rink } from "../examples/rink.ts"
 
-declare const session: Game.Session<typeof Couriers.spec>
+declare const session: Session.Session<typeof Couriers.spec>
 declare const link: Transport.Connection
 declare const tick: Profiler.Tick
 const meter = Profiler.traffic()

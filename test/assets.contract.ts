@@ -1,5 +1,5 @@
 import { Effect, type Scope } from "effect"
-import { Game, Scene } from "arcadekit"
+import { Simulation, Session, Scene } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { BrowserHost, Canvas } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
@@ -11,7 +11,7 @@ type Equal<X, Y> = [X, Y] extends [Y, X] ? true : false
 
 const acquire = Asset.acquire(Art.course)
 const batch = Asset.load(Art)
-const open = Game.open(Circuit, {})
+const open = Session.open(Circuit, {})
 const mounted = BrowserHost.mountEffect(
   Canvas.game(Relay).withAssets({ Lobby: { hero: Art.car } }).make({
     size: [400, 100],
@@ -51,7 +51,7 @@ const fixture = { prepared: { course: assets.course } }
 Sprint.initial({}, fixture)
 Story.start(Sprint, {}, fixture)
 Canvas.scene(Sprint, fixture)
-Game.fromScene(Sprint, fixture)
+Simulation.fromScene(Sprint, fixture)
 Scene.prepare(Sprint, Effect.succeed(fixture.prepared))
 Scene.resources(Sprint, state => Effect.succeed(state.prepared.course.name))
 // @ts-expect-error runtime asset and prepared scene data differ
@@ -65,7 +65,7 @@ Sprint.initial({}, { prepared: { course: Art.course } })
 // @ts-expect-error prepared data must be supplied
 Sprint.initial({})
 // @ts-expect-error a single scene needs a fixture
-Game.fromScene(Sprint)
+Simulation.fromScene(Sprint)
 // @ts-expect-error a story needs a fixture
 Story.start(Sprint, {})
 // @ts-expect-error plain scenes have no prepared data
@@ -76,3 +76,8 @@ Effect.runPromise(Effect.scoped(open))
 Effect.runPromise(acquire.pipe(Effect.provide(Asset.layer())))
 // @ts-expect-error only registered scenes may declare assets
 Canvas.game(Relay).withAssets({ Sprint: Art })
+
+// @ts-expect-error direct scene shorthand cannot omit prepared data
+Session.start(Sprint, {})
+// @ts-expect-error manual openings require prepared data too
+Session.open(Sprint, {})

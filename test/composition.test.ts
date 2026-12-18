@@ -1,14 +1,14 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Deferred, Effect, Fiber, Schema, Stream } from "effect"
-import { Game, Policy, Route, Scene, Tick } from "arcadekit"
+import { Simulation, Session, Policy, Route, Scene, Tick } from "arcadekit"
 import { Boost, Finished, Race } from "../examples/race.ts"
 import { Continue, Lobby, Pause, Relay, Results, ReturnHome, RunRequested, Start } from "../examples/relay.ts"
 import { Rink } from "../examples/rink.ts"
 
 it.effect("routes use the final state and confirm source tickets before replacing a scene", () =>
   Effect.gen(function*() {
-    const match = yield* Game.open(Relay, {})
+    const match = yield* Session.open(Relay, {})
     const reader = yield* Effect.forkChild(Stream.runCollect(match.events), { startImmediately: true })
     const ticket = yield* match.send(Lobby, new Start({ runId: "r7" }))
     const frame = yield* match.step()
@@ -16,7 +16,7 @@ it.effect("routes use the final state and confirm source tickets before replacin
     assert.equal(frame.state.current.name, "Race")
     assert.equal(frame.state.current.state.tick, 0)
     assert.equal((yield* ticket.awaitConfirmed)._tag, "Accepted")
-    assert.ok((yield* Effect.flip(match.send(Lobby, new Start({ runId: "late" })))) instanceof Game.Inactive)
+    assert.ok((yield* Effect.flip(match.send(Lobby, new Start({ runId: "late" })))) instanceof Session.Inactive)
     for (let tick = 1; tick <= 76; tick++) {
       if (tick === 1 || tick === 31) yield* match.send(Race, new Boost())
       yield* match.step()
@@ -38,7 +38,7 @@ it.effect("routes use the final state and confirm source tickets before replacin
 
 it.effect("push keeps the original instance, freezes gameplay and pop restores it without an extra tick", () =>
   Effect.gen(function*() {
-    const match = yield* Game.open(Relay, {})
+    const match = yield* Session.open(Relay, {})
     yield* match.transition(Scene.replace(Race, { runId: "r" }))
     const race = (yield* match.step()).state.current
     yield* match.send(Race, new Boost())
@@ -48,7 +48,7 @@ it.effect("push keeps the original instance, freezes gameplay and pop restores i
     const paused = (yield* match.step()).state
     yield* push.awaitCommitted
     assert.deepEqual(paused.scenes.map(s => [s.name, s.status]), [["Race", "paused"], ["Pause", "active"]])
-    assert.ok((yield* Effect.flip(match.send(Race, new Boost()))) instanceof Game.Inactive)
+    assert.ok((yield* Effect.flip(match.send(Race, new Boost()))) instanceof Session.Inactive)
     for (let i = 0; i < 12; i++) yield* match.step()
     yield* match.send(Pause, new Continue())
     const resumed = (yield* match.step()).state.current
@@ -60,11 +60,11 @@ it.effect("push keeps the original instance, freezes gameplay and pop restores i
     assert.equal(active.state.model.distance, 14)
   }), 3000)
 
-const Layers = Game.make({ name: "Layers", initial: Lobby, scenes: [Lobby, Rink, Pause, Race] })
+const Layers = Simulation.make({ name: "Layers", initial: Lobby, scenes: [Lobby, Rink, Pause, Race] })
 
 it.effect("parallel scenes sample their own controls and preserve local visibility across overlays", () =>
   Effect.gen(function*() {
-    const match = yield* Game.open(Layers, {})
+    const match = yield* Session.open(Layers, {})
     yield* match.transition(Scene.parallel(Rink, {}))
     yield* match.step()
     const first = yield* match.step({ Rink: { steer: 1 } })
@@ -99,7 +99,7 @@ it.effect("match-owned policies continue after their source has exited", () =>
       yield* Deferred.await(gate)
       yield* Deferred.succeed(result, event.ticks)
     }))
-    const match = yield* Game.open(Relay.pipe(Game.withPolicy(submit)), {})
+    const match = yield* Session.open(Relay.pipe(Simulation.withPolicy(submit)), {})
     yield* match.send(Lobby, new Start({ runId: "ranked" }))
     for (let t = 0; t < 101; t++) yield* match.step()
     assert.equal(yield* match.read(s => s.current.name), "Results")
@@ -113,27 +113,27 @@ it.effect("a failure in one sibling commits no tickets, events or policies from 
       .logic({ init: () => ({}), step: () => { throw new Error("broken") } })
     let published = false
     const policy = Policy.on(Lobby, RunRequested).make(() => Effect.sync(() => { published = true }))
-    const game = Game.make({ name: "Atomic", initial: Lobby, scenes: [Lobby, broken] }).pipe(Game.withPolicy(policy))
-    const match = yield* Game.open(game, {})
+    const game = Simulation.make({ name: "Atomic", initial: Lobby, scenes: [Lobby, broken] }).pipe(Simulation.withPolicy(policy))
+    const match = yield* Session.open(game, {})
     yield* match.transition(Scene.parallel(broken, {}))
     yield* match.step()
     const events = yield* Effect.forkChild(Stream.runCollect(match.events), { startImmediately: true })
     const prior = yield* match.checkpoint
     const ticket = yield* match.send(Lobby, new Start({ runId: "a" }))
     const failed = yield* Effect.flip(match.step())
-    assert.ok(failed instanceof Game.TickFailed)
+    assert.ok(failed instanceof Simulation.TickFailed)
     assert.equal(failed.tick, 2)
     assert.equal(yield* Effect.flip(match.awaitExit), failed)
-    assert.ok((yield* Effect.flip(ticket.awaitConfirmed)) instanceof Game.Closed)
+    assert.ok((yield* Effect.flip(ticket.awaitConfirmed)) instanceof Session.Closed)
     assert.deepEqual(yield* Fiber.join(events), [])
     assert.equal(published, false)
     assert.equal(yield* match.checkpoint, prior)
   }), 3000)
 
 it("invalid topology and duplicate routes fail early", () => {
-  assert.throws(() => Game.make({ name: "a", initial: Lobby, scenes: [Lobby, Lobby] }), /Duplicate scene/)
+  assert.throws(() => Simulation.make({ name: "a", initial: Lobby, scenes: [Lobby, Lobby] }), /Duplicate scene/)
   const slow = Scene.define({ name: "Slow", model: Schema.Struct({}), clock: Tick.fixed(30) }).logic({ init: () => ({}) })
-  assert.throws(() => Game.make({ name: "a", initial: Lobby, scenes: [Lobby, slow] }), /tick rate/)
+  assert.throws(() => Simulation.make({ name: "a", initial: Lobby, scenes: [Lobby, slow] }), /tick rate/)
   const r = Route.on(Lobby, RunRequested, () => Scene.pop())
-  assert.throws(() => Game.make({ name: "a", initial: Lobby, scenes: [Lobby], routes: [r, r] }), /Duplicate route/)
+  assert.throws(() => Simulation.make({ name: "a", initial: Lobby, scenes: [Lobby], routes: [r, r] }), /Duplicate route/)
 })

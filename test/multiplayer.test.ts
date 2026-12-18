@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Deferred, Effect, Fiber, Schema, Stream } from "effect"
-import { Action, Event, Game, Input, Policy, Scene, Tick } from "arcadekit"
+import { Action, Event, Simulation, Session, Input, Policy, Scene, Tick } from "arcadekit"
 import { Multiplayer } from "arcadekit/multiplayer"
 import { Query, World } from "arcadekit/ecs"
 import { Body, Physics2D, Shape } from "arcadekit/physics/2d"
@@ -132,7 +132,7 @@ it.effect("only confirmed events reach streams and only the host runs policies, 
       delivered.push({ player: event.player, ...confirmation })
       if (delivered.length === 2) yield* Deferred.succeed(done, undefined)
     }))
-    const rules = Multiplayer.define(Race.game.pipe(Game.withPolicy(policy)), Race)
+    const rules = Multiplayer.define(Race.game.pipe(Simulation.withPolicy(policy)), Race)
     const host = yield* Multiplayer.host(rules, {}, options)
     const snapshot = yield* host.snapshot("mint")
     const mint = yield* Multiplayer.client(rules, "mint", snapshot)
@@ -215,9 +215,9 @@ it.effect("window limits, invalid wire values, spoofed senders, stale sessions a
     yield* host.step()
     yield* host.stop
     yield* host.awaitExit
-    assert.ok((yield* Effect.flip(host.receive("mint", packet))) instanceof Game.Closed)
-    assert.ok((yield* Effect.flip(host.confirm())) instanceof Game.Closed)
-    assert.ok((yield* Effect.flip(host.snapshot())) instanceof Game.Closed)
+    assert.ok((yield* Effect.flip(host.receive("mint", packet))) instanceof Session.Closed)
+    assert.ok((yield* Effect.flip(host.confirm())) instanceof Session.Closed)
+    assert.ok((yield* Effect.flip(host.snapshot())) instanceof Session.Closed)
   }), 10000)
 
 it.effect("a bad hash in a buffered frame cannot partially confirm a prefix or poison a retransmission", () =>
@@ -273,7 +273,7 @@ it.effect("late thrust rewinds ECS columns, solver bytes and contact history in 
         return model
       }
     })
-    const rules = Multiplayer.define(Game.fromScene(scene), {
+    const rules = Multiplayer.define(Simulation.fromScene(scene), {
       players: ["left", "right"], input: { power: Input.axis() }, predict: () => ({}), hashInterval: 1,
       controls: ({ players }) => ({ thrust: players.right.power })
     })
@@ -315,7 +315,7 @@ it.effect("a failed resimulation publishes no partial prediction and leaves the 
     yield* host.step()
     const second = yield* host.step()
     const error = yield* Effect.flip(host.receive("mint", (yield* bad.step({ move: 1 })).packet))
-    assert.ok(error instanceof Game.TickFailed)
+    assert.ok(error instanceof Simulation.TickFailed)
     assert.equal(error.tick, 2)
     assert.equal(yield* host.read(s => s.predicted), second.frame.state)
     assert.equal(yield* host.read(s => s.rollbacks), 0)
@@ -331,7 +331,7 @@ it.effect("policy backpressure refuses confirmation without losing the frame", (
     const policy = Policy.on(Track, Dashed).make(({ tick }) => tick === 1
       ? Effect.andThen(Deferred.succeed(started, undefined), Deferred.await(resume))
       : Effect.asVoid(Deferred.succeed(finished, undefined)))
-    const rules = Multiplayer.define(Race.game.pipe(Game.withPolicy(policy)), Race)
+    const rules = Multiplayer.define(Race.game.pipe(Simulation.withPolicy(policy)), Race)
     const host = yield* Multiplayer.host(rules, {}, { ...options, policyCapacity: 1 })
     const start = yield* host.snapshot("coral")
     const coral = yield* Multiplayer.client(rules, "coral", start)
@@ -346,7 +346,7 @@ it.effect("policy backpressure refuses confirmation without losing the frame", (
     yield* host.step()
     yield* host.confirm()
     const frame = yield* host.step()
-    assert.ok((yield* Effect.flip(host.confirm())) instanceof Game.PolicyBusy)
+    assert.ok((yield* Effect.flip(host.confirm())) instanceof Session.PolicyBusy)
     assert.equal(yield* host.read(s => s.confirmed.tick), 2)
     yield* Deferred.succeed(resume, undefined)
     yield* Deferred.await(finished)
@@ -367,7 +367,7 @@ it.effect("prepared scenes, command codecs and custom prediction work across a j
       evolve: { Added: (model, { amount }) => model + amount },
       step: $ => $.set($.model + $.input.total * 10)
     })
-    const rules = Multiplayer.define(Game.fromScene(Counter, { prepared: 10, seed: 7 }), {
+    const rules = Multiplayer.define(Simulation.fromScene(Counter, { prepared: 10, seed: 7 }), {
       players: ["one", "two"], input: { held: Input.button() },
       predict: () => ({ held: false }),
       controls: ({ players }) => ({ total: players.one.held ? 0.1 : 0 })
@@ -415,7 +415,7 @@ it.effect("network rules must be synchronous and predicted controls use wire num
     assert.equal((yield* host.step()).frame.input.coral, 0)
     const bad = Multiplayer.define(Race.game, { ...Race, controls: () => Effect.void as never })
     const session = yield* Multiplayer.host(bad, {}, options)
-    assert.ok((yield* Effect.flip(session.step())) instanceof Game.TickFailed)
+    assert.ok((yield* Effect.flip(session.step())) instanceof Simulation.TickFailed)
     assert.equal(yield* session.read(s => s.predicted.tick), 0)
   }), 10000)
 
@@ -533,7 +533,7 @@ it.effect("a client rejoining from a snapshot numbers above the host's cursor an
     assert.equal(yield* host.accepted("coral"), 1)
     const snapshot = yield* host.snapshot("coral")
     yield* coral.stop
-    assert.ok((yield* Effect.flip(old.awaitConfirmed)) instanceof Game.Closed)
+    assert.ok((yield* Effect.flip(old.awaitConfirmed)) instanceof Session.Closed)
     const fresh = yield* Multiplayer.client(Race, "coral", snapshot)
     const ticket = yield* fresh.player.send(new Dash())
     assert.equal(ticket.id, 2)
@@ -551,12 +551,12 @@ it.effect("stopping a client fails pending tickets with Closed and a full comman
     const host = yield* Multiplayer.host(Race, {}, options)
     const client = yield* Multiplayer.client(Race, "mint", yield* host.snapshot("mint"), { commandCapacity: 2 })
     const tickets = [yield* client.player.send(new Dash()), yield* client.player.send(new Dash())]
-    assert.ok((yield* Effect.flip(client.player.send(new Dash()))) instanceof Game.InputFull)
+    assert.ok((yield* Effect.flip(client.player.send(new Dash()))) instanceof Session.InputFull)
     yield* client.step()
     yield* client.stop
-    for (const ticket of tickets) assert.ok((yield* Effect.flip(ticket.awaitConfirmed)) instanceof Game.Closed)
-    assert.ok((yield* Effect.flip(client.player.send(new Dash()))) instanceof Game.Closed)
-    assert.ok((yield* Effect.flip(client.lead)) instanceof Game.Closed)
+    for (const ticket of tickets) assert.ok((yield* Effect.flip(ticket.awaitConfirmed)) instanceof Session.Closed)
+    assert.ok((yield* Effect.flip(client.player.send(new Dash()))) instanceof Session.Closed)
+    assert.ok((yield* Effect.flip(client.lead)) instanceof Session.Closed)
   }), 10000)
 
 it.effect("receipts follow roster order when both players command the same tick", () =>

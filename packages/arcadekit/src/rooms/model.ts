@@ -2,7 +2,8 @@ import * as Data from "effect/Data"
 import type * as Effect from "effect/Effect"
 import type * as Scope from "effect/Scope"
 import type * as Stream from "effect/Stream"
-import type * as Game from "../Game.js"
+import type * as Simulation from "../Simulation.js"
+import type * as Session from "../Session.js"
 import type * as Scene from "../Scene.js"
 import type * as Tick from "../Tick.js"
 import type * as Multiplayer from "../multiplayer/Multiplayer.js"
@@ -64,12 +65,12 @@ export interface Member<P extends string, T extends string, E> {
   /** Deliver only to the authenticated member. Rotates after every successful reconnect. */
   readonly resumeToken: string
   readonly read: Effect.Effect<View<P, T>, Failure>
-  readonly changes: Stream.Stream<View<P, T>, Game.Closed>
+  readonly changes: Stream.Stream<View<P, T>, Session.Closed>
   readonly setTeam: (team: T) => Effect.Effect<void, Failure>
   readonly setReady: (ready: boolean) => Effect.Effect<void, Failure>
   readonly invite: (options?: Invitation<T>) => Effect.Effect<string, Failure>
   readonly revoke: (code: string) => Effect.Effect<boolean, Failure>
-  readonly start: Effect.Effect<void, Failure | Multiplayer.InvalidPacket | Game.TickFailed>
+  readonly start: Effect.Effect<void, Failure | Multiplayer.InvalidPacket | Simulation.TickFailed>
   /** Run a single gameplay connection. Its end reserves this seat for the reconnect window. */
   readonly serve: (connection: Transport.Connection) => Effect.Effect<void, Failure | ServerHost.PeerError>
   readonly disconnect: Effect.Effect<void>

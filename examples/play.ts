@@ -1,11 +1,11 @@
 import { Console, Deferred, Effect } from "effect"
-import { Game } from "arcadekit"
+import { Session } from "arcadekit"
 import { Boost } from "./race.ts"
 import { Ranked, Scores } from "./ranked.ts"
 
 const play = Effect.gen(function*() {
   const submitted = yield* Deferred.make<void>()
-  const match = yield* Game.open(Ranked, { runId: "practice" }).pipe(
+  const match = yield* Session.open(Ranked, { runId: "practice" }).pipe(
     Effect.provideService(Scores, {
       submit: result => Effect.gen(function*() {
         yield* Console.log("Score", result)

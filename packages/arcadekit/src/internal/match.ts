@@ -8,7 +8,7 @@ import {
 } from "../Composition.js"
 import { local } from "./dispatch.js"
 import type { Ticket } from "../Action.js"
-import type { Options } from "../Game.js"
+import type { Options } from "../Session.js"
 import type * as Scene from "../Scene.js"
 import type { Start } from "./checkpoint.js"
 import { Closed, InputFull, PolicyBusy } from "./errors.js"

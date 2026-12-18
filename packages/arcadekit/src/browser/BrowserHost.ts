@@ -3,7 +3,8 @@ import * as Fiber from "effect/Fiber"
 import * as Layer from "effect/Layer"
 import * as Exit from "effect/Exit"
 import * as Scope from "effect/Scope"
-import * as Game from "../Game.js"
+import * as Simulation from "../Simulation.js"
+import * as Session from "../Session.js"
 import type * as Scene from "../Scene.js"
 import * as Tick from "../Tick.js"
 import { CanvasUnavailable } from "./Canvas.js"
@@ -14,19 +15,19 @@ import type { Settings } from "./profiles.js"
 import { Trace, type Sample, type Source } from "../internal/trace.js"
 
 export { CanvasUnavailable }
-export type Options = Tick.Options & Game.Options
-export type RestoreOptions = Tick.Options & Game.RestoreOptions
-export type RuntimeError = Game.TickFailed | Game.InputFull | Game.PolicyBusy | Game.Closed | Game.Inactive
+export type Options = Tick.Options & Session.Options
+export type RestoreOptions = Tick.Options & Session.RestoreOptions
+export type RuntimeError = Simulation.TickFailed | Session.InputFull | Session.PolicyBusy | Session.Closed | Session.Inactive
 
 export type Handle<D extends Scene.Spec, E> =
-  Pick<Game.Session<D, E>, "scene" | "read" | "changes" | "events" | "send" | "checkpoint" | "stop"> & Source & Controlled & {
+  Pick<Session.Session<D, E>, "scene" | "read" | "changes" | "events" | "send" | "checkpoint" | "stop"> & Source & Controlled & {
     readonly input: Settings<Scene.InputLayout<D>, Scene.Intent<D>>
     readonly resize: (size: Renderer.Size) => Effect.Effect<void>
     readonly awaitExit: Effect.Effect<void, E | RuntimeError>
   }
 
 export type MatchHandle<S extends Scene.Any, E, P> =
-  Omit<Game.Match<S, E, P>, "step" | "awaitExit"> & Controlled & {
+  Omit<Session.Match<S, E, P>, "step" | "awaitExit"> & Controlled & {
     readonly input: <T extends S>(scene: T) => Settings<Scene.InputLayout<T["spec"]>, Scene.Intent<T["spec"]>, Scene.Transition<S>>
     readonly resize: (size: Renderer.Size) => Effect.Effect<void>
     readonly awaitExit: Effect.Effect<void, E | RuntimeError>
@@ -75,7 +76,7 @@ export function restore<
 >(
   screen: Surface<D, S, I, E, R, P, H, N, F>, checkpoint: string, canvas: HTMLCanvasElement, options?: RestoreOptions
 ): Effect.Effect<
-  [S] extends [never] ? Handle<D, E> : MatchHandle<S, E, P>, Game.InvalidCheckpoint | CanvasUnavailable | P | F, Scope.Scope | R
+  [S] extends [never] ? Handle<D, E> : MatchHandle<S, E, P>, Session.InvalidCheckpoint | CanvasUnavailable | P | F, Scope.Scope | R
 >
 export function restore<D extends Scene.Spec, E, R, H, N, F, S extends Scene.Any, I extends S, P>(
   screen: Surface<D, S, I, E, R, P, H, N, F>, checkpoint: string, canvas: HTMLCanvasElement, options: RestoreOptions = {}

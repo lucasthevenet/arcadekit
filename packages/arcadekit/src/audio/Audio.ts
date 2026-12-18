@@ -46,7 +46,7 @@ export interface Cue extends Options {
   readonly onError?: (error: AudioError | Asset.LoadError) => void
 }
 
-/** Install with Game.withPolicy. Cues may outlive the scene, but never their match. */
+/** Install with Simulation.withPolicy. Cues may outlive the scene, but never their match. */
 export function on<D extends Scene.Spec, F extends Scene.Events<D>>(
   scene: Scene.Scene<D>, event: F, cue: Cue
 ) {

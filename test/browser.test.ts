@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Effect, Exit, Fiber, Scope } from "effect"
 import { BrowserHost, BrowserInput, Canvas, Renderer } from "arcadekit/browser"
-import { Game, Input, Scene } from "arcadekit"
+import { Simulation, Session, Input, Scene } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Profiler } from "arcadekit/inspector"
 import { RelayScreen } from "../examples/relay-canvas.ts"
@@ -172,7 +172,7 @@ it.live("contexts isolate mounts, unwind out of order, clear held keys and prese
     yield* left.input.reset
     assert.equal(a.key("ArrowRight"), true)
     yield* left.stop
-    assert.ok((yield* Effect.flip(left.input.reset)) instanceof Game.Closed)
+    assert.ok((yield* Effect.flip(left.input.reset)) instanceof Session.Closed)
   }))
   a.assertReleased()
   b.assertReleased()
@@ -221,7 +221,7 @@ it.live("the scoped standalone reader shares the host's overflow and cleanup sem
   }, { inputCapacity: 1 }).pipe(Scope.provide(scope)))
   s.key("Space")
   s.key("Enter")
-  assert.ok(Effect.runSync(Effect.flip(reader.sample)) instanceof Game.InputFull)
+  assert.ok(Effect.runSync(Effect.flip(reader.sample)) instanceof Session.InputFull)
   Effect.runSync(Effect.scoped(Effect.gen(function*() {
     yield* reader.context({ onPress: { KeyG: "go" } }, { blockBelow: false })
     s.key("KeyG")
@@ -231,7 +231,7 @@ it.live("the scoped standalone reader shares the host's overflow and cleanup sem
   })))
   assert.deepEqual(Effect.runSync(reader.sample), { input: { steer: 0 }, commands: [] })
   yield* Scope.close(scope, Exit.void)
-  assert.ok(Effect.runSync(Effect.flip(reader.sample)) instanceof Game.Closed)
+  assert.ok(Effect.runSync(Effect.flip(reader.sample)) instanceof Session.Closed)
   s.assertReleased()
 }))
 
@@ -299,7 +299,7 @@ it.live("a restored host draws the saved stack immediately, binds its foreground
     assert.equal(yield* copy.read(s => s.current.name), "Race")
     assert.ok(s.key("Space"))
     yield* copy.stop
-    assert.ok((yield* Effect.flip(BrowserHost.restore(Screen, saved, s.canvas))) instanceof Game.InvalidCheckpoint)
+    assert.ok((yield* Effect.flip(BrowserHost.restore(Screen, saved, s.canvas))) instanceof Session.InvalidCheckpoint)
     s.assertReleased()
     const single = Rink.step(Rink.initial({}), { input: { steer: 1 } }).state
     const rink = yield* BrowserHost.restore(Screen, Rink.checkpoint(single), s.canvas)
@@ -311,7 +311,7 @@ it.live("a restored host draws the saved stack immediately, binds its foreground
 
 it.live("a sleeping scene is omitted and a replacement never interpolates from its predecessor", () => Effect.gen(function*() {
   const s = surface()
-  const game = Game.make({ name: "Restart", initial: Rink, scenes: [Rink] })
+  const game = Simulation.make({ name: "Restart", initial: Rink, scenes: [Rink] })
   const stage = Canvas.game(game).make({
     size: [320, 180],
     views: {
@@ -358,7 +358,7 @@ it.live("a crossfade holds pixels while the outgoing scene releases its owner", 
   })
   let released = false
   const prep = Scene.prepare(Lobby, Effect.addFinalizer(() => Effect.sync(() => { released = true })))
-  const program = Game.make({ name: "Fade", initial: Lobby, scenes: [Lobby, Pause] }).pipe(Game.withPreparation(prep))
+  const program = Simulation.make({ name: "Fade", initial: Lobby, scenes: [Lobby, Pause] }).pipe(Simulation.withPreparation(prep))
   const screen = Canvas.game(program).make({
     size: [320, 180], crossfadeMs: 100,
     views: {
@@ -386,7 +386,7 @@ it.live("view assets are isolated per mount and remain leased until a replacemen
   const b = surface()
   const ref = Asset.text("title")
   const frames: string[] = []
-  const game = Game.make({ name: "Menu", initial: Lobby, scenes: [Lobby] })
+  const game = Simulation.make({ name: "Menu", initial: Lobby, scenes: [Lobby] })
   const screen = Canvas.game(game).withAssets({ Lobby: { title: ref } }).make({
     size: [80, 40],
     views: { Lobby: { view: (_, f) => { frames.push(f.assets.title); return [] } } }

@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect"
 import * as Tick from "../Tick.js"
 
 /** Run `advance` at the clock's fixed rate. It returns false to give up the rest of a late frame. */
-export function drive<E>(clock: Tick.Fixed, options: Tick.Options, advance: Effect.Effect<boolean, E>,
+export function drive<E, R>(clock: Tick.Fixed, options: Tick.Options, advance: Effect.Effect<boolean, E, R>,
   dropped: (count: number) => void = () => {}) {
   return Effect.gen(function*() {
     const driver = Tick.driver(clock, options)

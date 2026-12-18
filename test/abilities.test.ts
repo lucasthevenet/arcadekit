@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Effect, Option, Result, Schema } from "effect"
-import { Game, Scene, Tick } from "arcadekit"
+import { Simulation, Scene, Tick } from "arcadekit"
 import { Ability } from "arcadekit/abilities"
 import { Component, Prefab, Query, World } from "arcadekit/ecs"
 import { Multiplayer } from "arcadekit/multiplayer"
@@ -262,7 +262,7 @@ it("restarting a partly completed channel awards light only for new growth", () 
 
 it.effect("a late cancellation rolls back predicted growth and light for the host and both players", () =>
   Effect.gen(function*() {
-    const rules = Multiplayer.define(Game.fromScene(Skybloom), {
+    const rules = Multiplayer.define(Simulation.fromScene(Skybloom), {
       players: ["keeper", "wind"], input: {}, hashInterval: 1
     })
     const host = yield* Multiplayer.host(rules, {}, { match: "garden" })

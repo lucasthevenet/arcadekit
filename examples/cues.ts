@@ -1,4 +1,4 @@
-import { Game, Scene } from "arcadekit"
+import { Simulation, Scene } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Audio } from "arcadekit/audio"
 import { Boosted, Finished, Race } from "./race.ts"
@@ -31,8 +31,8 @@ function tone(hz: number) {
 }
 
 export const Cues = Asset.bundle("sprint", { boost: tone(523.25), finish: tone(783.99) })
-export const Practice = Game.make({ name: "Practice", initial: Race, scenes: [Race] }).pipe(
-  Game.withPreparation(Scene.resources(Race, () => Audio.prepare(Cues.boost))),
-  Game.withPolicy(Audio.on(Race, Boosted, { clip: Cues.boost, bus: "effects" })),
-  Game.withPolicy(Audio.on(Race, Finished, { clip: Cues.finish, bus: "effects", priority: 5 }))
+export const Practice = Simulation.make({ name: "Practice", initial: Race, scenes: [Race] }).pipe(
+  Simulation.withPreparation(Scene.resources(Race, () => Audio.prepare(Cues.boost))),
+  Simulation.withPolicy(Audio.on(Race, Boosted, { clip: Cues.boost, bus: "effects" })),
+  Simulation.withPolicy(Audio.on(Race, Finished, { clip: Cues.finish, bus: "effects", priority: 5 }))
 )

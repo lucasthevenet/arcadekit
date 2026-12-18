@@ -1,15 +1,15 @@
 import assert from "node:assert/strict"
 import { Effect } from "effect"
-import { Game, type Scene } from "arcadekit"
+import { Simulation, Session, type Scene } from "arcadekit"
 import { Profiler } from "arcadekit/inspector"
 import { Couriers, Dispatch } from "../examples/couriers.ts"
 import { Drop, pegDrop } from "../examples/profiling.ts"
 
 function compare<D extends Scene.Spec>(
-  definition: Game.Game<D>, props: Scene.Props<D>, action: Scene.Intent<D>, every: number, ticks: number
+  definition: Simulation.Simulation<D>, props: Scene.Props<D>, action: Scene.Intent<D>, every: number, ticks: number
 ) {
   const run = (enabled: boolean) => Effect.scoped(Effect.gen(function*() {
-    const game = yield* Game.open(definition, props, { seed: 123 })
+    const game = yield* Session.open(definition, props, { seed: 123 })
     const profile = enabled ? yield* Profiler.attach(game, { maxTicks: 120 }) : undefined
     const start = performance.now()
     for (let i = 0; i < ticks; i++) {
@@ -46,6 +46,6 @@ function compare<D extends Scene.Spec>(
 }
 
 await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-  yield* compare(Game.fromScene(Couriers), {}, new Dispatch({ parcel: "test", speed: 1 }), 6, 2000)
-  yield* compare(Game.fromScene(yield* pegDrop), {}, new Drop({ x: 2, burst: true }), 90, 240)
+  yield* compare(Simulation.fromScene(Couriers), {}, new Dispatch({ parcel: "test", speed: 1 }), 6, 2000)
+  yield* compare(Simulation.fromScene(yield* pegDrop), {}, new Drop({ x: 2, burst: true }), 90, 240)
 })))

@@ -1,10 +1,10 @@
 import { Console, Effect } from "effect"
-import { Game, Scene } from "arcadekit"
+import { Session, Scene } from "arcadekit"
 import { Boost, Race } from "./race.ts"
 import { Continue, Lobby, Pause, Relay, Results, ReturnHome, Start } from "./relay.ts"
 
 const play = Effect.gen(function*() {
-  const match = yield* Game.open(Relay, {})
+  const match = yield* Session.open(Relay, {})
   const show = Effect.gen(function*() {
     const { tick, scenes } = yield* match.read(s => s)
     yield* Console.log(`Match tick ${tick} · ` + scenes.map(s =>

@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Cause, Effect, Exit, Schema } from "effect"
-import { Game, Scene, Tick } from "arcadekit"
+import { Simulation, Session, Scene, Tick } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Story } from "arcadekit/testing"
 import { Lobby, Pause } from "../examples/relay.ts"
@@ -21,8 +21,8 @@ const prepare = Scene.prepare(Race, ({ props }) => Effect.gen(function*() {
   assert.ok(Object.isFrozen(props))
   return { track: yield* Asset.acquire(track) }
 }))
-const program = Game.make({ name: "Race", initial: Lobby, scenes: [Lobby, Race, Pause] }).pipe(
-  Game.withPreparation(prepare)
+const program = Simulation.make({ name: "Race", initial: Lobby, scenes: [Lobby, Race, Pause] }).pipe(
+  Simulation.withPreparation(prepare)
 )
 
 it.live("prepared input is validated before init, shared across ticks, encoded and restored without a fetch", () =>
@@ -32,8 +32,8 @@ it.live("prepared input is validated before init, shared across ticks, encoded a
       requests++
       return new Response('{"speed":"9"}')
     }, maxEntries: 0 })
-    const game = Game.make({ name: "Solo", initial: Race, scenes: [Race] }).pipe(Game.withPreparation(prepare))
-    const match = yield* Game.open(game, { start: 2 }).pipe(Effect.provideService(Asset.Store, store))
+    const game = Simulation.make({ name: "Solo", initial: Race, scenes: [Race] }).pipe(Simulation.withPreparation(prepare))
+    const match = yield* Session.open(game, { start: 2 }).pipe(Effect.provideService(Asset.Store, store))
     const initial = yield* match.read(s => s.current.state)
     assert.equal(initial.model.position, 18)
     assert.ok(Object.isFrozen(initial.prepared.track))
@@ -49,7 +49,7 @@ it.live("prepared input is validated before init, shared across ticks, encoded a
     const restored = yield* Race.restore(checkpoint)
     assert.ok(Object.isFrozen(restored.prepared.track))
     assert.deepEqual(Race.step(restored), Race.step(state))
-    const resumed = yield* Game.restore(game, stack).pipe(Effect.provideService(Asset.Store, store))
+    const resumed = yield* Session.restore(game, stack).pipe(Effect.provideService(Asset.Store, store))
     assert.deepEqual((yield* resumed.step()).state.current.state, Race.step(state).state)
     assert.equal((yield* store.stats).leases, 0)
     assert.equal(requests, 1)
@@ -65,7 +65,7 @@ it.live("headless stories and single-scene games can supply explicit typed fixtu
     const options = { prepared: { track: { speed: 4 } }, seed: 21 }
     const story = yield* Story.make(Race, { start: 3 }, options)
     story.expect({ position: 12 }).step(2).expect({ position: 20 })
-    const session = yield* Game.open(Game.fromScene(Race, options), { start: 3 })
+    const session = yield* Session.open(Simulation.fromScene(Race, options), { start: 3 })
     yield* session.step()
     assert.deepEqual((yield* session.step()).state, story.state)
     assert.throws(() => Race.initial({ start: 1 }, { prepared: { track: { speed: "4" } } } as never))
@@ -78,14 +78,14 @@ it.live("failed preparation preserves the lobby, retry commits on a boundary and
       calls++
       return new Response(calls === 1 ? '{"speed":null}' : '{"speed":"5"}')
     } })
-    const match = yield* Game.open(program, {}).pipe(Effect.provideService(Asset.Store, store))
+    const match = yield* Session.open(program, {}).pipe(Effect.provideService(Asset.Store, store))
     const invalid = yield* match.transition(Scene.push(Race, { start: "bad" } as never))
-    assert.ok((yield* Effect.flip(invalid.awaitReady)) instanceof Game.TransitionFailed)
+    assert.ok((yield* Effect.flip(invalid.awaitReady)) instanceof Session.TransitionFailed)
     assert.equal(calls, 0)
     const move = Scene.push(Race, { start: 4 })
     const first = yield* match.transition(move)
     const failed = yield* Effect.flip(first.awaitReady)
-    assert.ok(failed instanceof Game.TransitionFailed)
+    assert.ok(failed instanceof Session.TransitionFailed)
     const error = Cause.squash(failed.cause)
     assert.ok(error instanceof Asset.LoadError)
     assert.equal(error.stage, "decode")
@@ -112,12 +112,12 @@ it.live("superseding a pending scene cancels its last download and leaves the ol
       signals.push(signal)
       signal.addEventListener("abort", () => reject(signal.reason), { once: true })
     }) })
-    const match = yield* Game.open(program, {}).pipe(Effect.provideService(Asset.Store, store))
+    const match = yield* Session.open(program, {}).pipe(Effect.provideService(Asset.Store, store))
     const move = yield* match.transition(Scene.replace(Race, { start: 0 }))
     while (!signals.length) yield* Effect.yieldNow
     assert.equal((yield* match.step()).state.current.state.tick, 1)
     const pause = yield* match.transition(Scene.push(Pause, {}))
-    assert.ok((yield* Effect.flip(move.awaitReady)) instanceof Game.Superseded)
+    assert.ok((yield* Effect.flip(move.awaitReady)) instanceof Session.Superseded)
     assert.equal((yield* match.step()).state.current.name, "Pause")
     yield* pause.awaitCommitted
     while ((yield* store.stats).loading) yield* Effect.yieldNow
@@ -126,16 +126,16 @@ it.live("superseding a pending scene cancels its last download and leaves the ol
 
 it.live("invalid preparation configuration or output fails entry and cleans up resources", () =>
   Effect.gen(function*() {
-    const game = Game.make({ name: "Solo", initial: Race, scenes: [Race] })
+    const game = Simulation.make({ name: "Solo", initial: Race, scenes: [Race] })
     let closed = 0
     const invalid = Scene.prepare(Race, Effect.gen(function*() {
       yield* Effect.addFinalizer(() => Effect.sync(() => { closed++ }))
       return { track: { speed: 42 }, extra: true }
     }))
-    const one = game.pipe(Game.withPreparation(invalid))
-    const two = one.pipe(Game.withPreparation(invalid))
+    const one = game.pipe(Simulation.withPreparation(invalid))
+    const two = one.pipe(Simulation.withPreparation(invalid))
     for (const definition of [game, one, two]) {
-      assert.ok(Exit.isFailure(yield* Effect.exit(Game.open(definition, { start: 1 }))))
+      assert.ok(Exit.isFailure(yield* Effect.exit(Session.open(definition, { start: 1 }))))
     }
     assert.equal(closed, 1)
   }), 4000)

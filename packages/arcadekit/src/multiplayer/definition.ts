@@ -1,6 +1,6 @@
 import type * as Player from "../Player.js"
 import * as Schema from "effect/Schema"
-import type * as Game from "../Game.js"
+import type * as Simulation from "../Simulation.js"
 import type * as Input from "../Input.js"
 import type * as Scene from "../Scene.js"
 import { hash } from "../replay/values.js"
@@ -42,7 +42,7 @@ export type Rules<D extends Scene.Spec, P extends string, L extends Input.Layout
 
 export type Definition<D extends Scene.Spec, P extends string, L extends Input.Layout, E, R> = Rules<D, P, L> &
   Protocol<P, L, Player.Intent<D>> & {
-  readonly game: Game.Game<D, E, R>
+  readonly game: Simulation.Simulation<D, E, R>
   readonly signature: string
   readonly hashInterval: number
   readonly controls: NonNullable<Sampling<D, P, L>["controls"]>
@@ -52,7 +52,7 @@ const still = () => ({})
 
 /** Bind a single deterministic scene to a fixed roster. Only the host acquires policy services. */
 export function define<D extends Scene.Spec, E, R, const P extends string, const L extends Input.Layout>(
-  game: Game.Game<D, E, R>, rules: Rules<D, P, L>
+  game: Simulation.Simulation<D, E, R>, rules: Rules<D, P, L>
 ): Definition<D, P, L, E, R> {
   const { name, version = 1, clock } = game.scene.spec
   const players = Object.freeze([...rules.players])

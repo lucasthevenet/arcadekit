@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { Action, Event, Game, Route, Scene, Tick } from "arcadekit"
+import { Action, Event, Simulation, Route, Scene, Tick } from "arcadekit"
 import { Finished, Race } from "./race.ts"
 
 export class RunRequested extends Event.make("RunRequested", { runId: Schema.String }) {}
@@ -35,7 +35,7 @@ export const Results = Scene.define({
   evolve: { Returned: m => m }
 })
 
-export const Relay = Game.make({
+export const Relay = Simulation.make({
   name: "WindRelay",
   initial: Lobby,
   scenes: [Lobby, Race, Pause, Results],

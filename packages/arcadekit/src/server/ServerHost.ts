@@ -5,7 +5,8 @@ import * as Fiber from "effect/Fiber"
 import * as Queue from "effect/Queue"
 import * as Semaphore from "effect/Semaphore"
 import type * as Scope from "effect/Scope"
-import * as Game from "../Game.js"
+import * as Simulation from "../Simulation.js"
+import * as Session from "../Session.js"
 import type * as Input from "../Input.js"
 import type * as Scene from "../Scene.js"
 import type * as Tick from "../Tick.js"
@@ -59,7 +60,7 @@ export interface Handle<D extends Scene.Spec, P extends string, E>
   readonly serve: (player: P, connection: Transport.Connection) => Effect.Effect<void, PeerError>
   /** A spectator may acknowledge replicated views but never submit game input. */
   readonly spectate: (connection: Transport.Connection) => Effect.Effect<void, PeerError>
-  readonly awaitInputs: (player: P) => Effect.Effect<void, Game.Closed>
+  readonly awaitInputs: (player: P) => Effect.Effect<void, Session.Closed>
   readonly stats: Effect.Effect<Stats<P>>
   readonly awaitExit: Effect.Effect<void, E | AdvanceError>
 }
@@ -120,7 +121,7 @@ function make<D extends Scene.Spec, P extends string, L extends Input.Layout, E,
     // Take the snapshot and subscribe in the same critical section as confirmation.
     // No transport I/O holds this permit.
     const register = (player: P | symbol) => gate.withPermit(Effect.gen(function*() {
-      if (stopped) return yield* Effect.fail(new Game.Closed())
+      if (stopped) return yield* Effect.fail(new Session.Closed())
       if (typeof player === "symbol") {
         if (spectators >= maxSpectators) return yield* Effect.fail(new SpectatorRejected({ reason: "full" }))
       } else if (!definition.players.includes(player) || peers.has(player)) {
@@ -260,13 +261,13 @@ function make<D extends Scene.Spec, P extends string, L extends Input.Layout, E,
 /** Open a manually driven authority for deterministic tests or a shared server clock. */
 export function open<D extends Scene.Spec, P extends string, L extends Input.Layout, E, R>(
   definition: Multiplayer.Definition<D, P, L, E, R>, props: Scene.Props<NoInfer<D>>, options: Options<NoInfer<D>, NoInfer<P>>
-): Effect.Effect<Manual<D, P, E>, Multiplayer.InvalidPacket | Game.TickFailed, R | Scope.Scope> {
+): Effect.Effect<Manual<D, P, E>, Multiplayer.InvalidPacket | Simulation.TickFailed, R | Scope.Scope> {
   return Effect.map(make(definition, props, options), ({ handle, advance }) => ({ ...handle, advance }))
 }
 
 /** Run the authority at the scene's fixed rate until stopped or its scope closes. */
 export function start<D extends Scene.Spec, P extends string, L extends Input.Layout, E, R>(
   definition: Multiplayer.Definition<D, P, L, E, R>, props: Scene.Props<NoInfer<D>>, options: Options<NoInfer<D>, NoInfer<P>> & Tick.Options
-): Effect.Effect<Handle<D, P, E>, Multiplayer.InvalidPacket | Game.TickFailed, R | Scope.Scope> {
+): Effect.Effect<Handle<D, P, E>, Multiplayer.InvalidPacket | Simulation.TickFailed, R | Scope.Scope> {
   return Effect.map(make(definition, props, options, options), ({ handle }) => handle)
 }

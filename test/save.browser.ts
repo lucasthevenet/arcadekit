@@ -1,5 +1,5 @@
 import { Effect, Option, Schema } from "effect"
-import { Game, Scene } from "arcadekit"
+import { Session, Scene } from "arcadekit"
 import { BrowserHost } from "arcadekit/browser"
 import { IndexedDB, Save } from "arcadekit/save"
 import { Lobby, Pause, Relay, Start } from "../examples/relay.ts"
@@ -12,7 +12,7 @@ const store = IndexedDB.layer(database)
 
 export function create() {
   return Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-    const match = yield* Game.open(Relay, {})
+    const match = yield* Session.open(Relay, {})
     yield* match.send(Lobby, new Start({ runId: "browser" }))
     yield* match.step()
     yield* match.transition(Scene.push(Pause, {}))

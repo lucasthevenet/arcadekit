@@ -1,6 +1,6 @@
 // Compile-only consumer. Every expected error must still be diagnosed by tsc.
 import { Effect, Schema, type Scope } from "effect"
-import { Action, Event, Game, Policy, Scene, Tick } from "arcadekit"
+import { Action, Event, Simulation, Session, Policy, Scene, Tick } from "arcadekit"
 import { Story } from "arcadekit/testing"
 import { Boost, Finished, Race } from "../examples/race.ts"
 import { Ranked, Scores, type Unavailable } from "../examples/ranked.ts"
@@ -9,11 +9,11 @@ type Check<T extends true> = T
 type Equal<X, Y> = [X, Y] extends [Y, X] ? true : false
 type D = typeof Race.spec
 type Rules = Scene.Rules<D>
-const session = Game.open(Ranked, { runId: "type" })
+const session = Session.open(Ranked, { runId: "type" })
 const story = Story.make(Race, { runId: "type" })
 export type Checks = [
   Check<Equal<Effect.Services<typeof session>, Scores | Scope.Scope>>,
-  Check<Equal<Effect.Error<Effect.Success<typeof session>["awaitExit"]>, Unavailable | Game.TickFailed>>,
+  Check<Equal<Effect.Error<Effect.Success<typeof session>["awaitExit"]>, Unavailable | Simulation.TickFailed>>,
   Check<Equal<Effect.Services<typeof story>, Scope.Scope>>,
   Check<Equal<keyof Scene.Model<D>, "distance" | "charges" | "readyAt" | "finished">>
 ]
@@ -24,7 +24,7 @@ Effect.runPromise(Effect.scoped(session))
 // @ts-expect-error invalid props
 Story.make(Race, { runId: 123 })
 // @ts-expect-error missing props
-Game.open(Ranked, {})
+Session.open(Ranked, {})
 // @ts-expect-error actions cannot provide outcomes
 new Boost({ distance: 999 })
 // @ts-expect-error a decision cannot emit an unrelated event
@@ -68,7 +68,7 @@ const counter = Scene.define({
   decide: { Change: (_, a) => [new Changed({ value: a.value })], Boost: () => [] },
   evolve: { Changed: (_, event) => ({ value: event.value }), Boosted: model => model }
 })
-declare const opened: Game.Session<typeof counter.spec>
+declare const opened: Session.Session<typeof counter.spec>
 const ticket = opened.send(new Change({ value: 4 }))
 type Receipt = Effect.Success<Effect.Success<typeof ticket>["awaitConfirmed"]>
 export type Narrowed = Check<Equal<Extract<Receipt, { _tag: "Accepted" }>["events"][number], Changed>>
@@ -76,3 +76,15 @@ export type Narrowed = Check<Equal<Extract<Receipt, { _tag: "Accepted" }>["event
 new Change()
 // @ts-expect-error another scene's action
 Story.start(Race, { runId: "one" }).send(new Change({ value: 0 }))
+
+const solo = Session.start(Race, { runId: "type" })
+const auto = Session.start(Ranked, { runId: "type" }, { input: Effect.fail("device" as const) })
+export type ManagedChecks = [
+  Check<Equal<Effect.Services<typeof solo>, Scope.Scope>>,
+  Check<Equal<Effect.Services<typeof auto>, Scope.Scope | Scores>>,
+  Check<Equal<Effect.Error<Effect.Success<typeof auto>["awaitExit"]>, Unavailable | Simulation.TickFailed | "device">>
+]
+// @ts-expect-error required props on direct scenes
+Session.open(Race, {})
+// @ts-expect-error the managed handle cannot be manually stepped
+Effect.map(solo, handle => handle.step())

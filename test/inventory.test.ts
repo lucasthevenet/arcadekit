@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Effect, Option, Result, Schema } from "effect"
-import { Game, Scene, Tick } from "arcadekit"
+import { Simulation, Scene, Tick } from "arcadekit"
 import { Component, Prefab, Query, World } from "arcadekit/ecs"
 import { Crafting, Inventory } from "arcadekit/inventory"
 import { Multiplayer } from "arcadekit/multiplayer"
@@ -220,7 +220,7 @@ it("the same order cannot consume or pay twice, including multiple actions in on
 
 it.effect("late multiplayer crafting rolls back a competing brew without spending the shared stock twice", () =>
   Effect.gen(function*() {
-    const rules = Multiplayer.define(Game.fromScene(Moonbrew), {
+    const rules = Multiplayer.define(Simulation.fromScene(Moonbrew), {
       players: ["first", "second"], input: {}, hashInterval: 1
     })
     const host = yield* Multiplayer.host(rules, {}, { match: "shop" })

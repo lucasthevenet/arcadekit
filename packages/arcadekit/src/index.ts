@@ -12,8 +12,10 @@ export * as Rejection from "./Rejection.js"
 export * as Scene from "./Scene.js"
 /** Choose a fixed simulation rate and convert elapsed time into whole steps and an interpolation fraction. */
 export * as Tick from "./Tick.js"
-/** Turn a scene or composition into a running match with scoped services, preparation and policies. */
-export * as Game from "./Game.js"
+/** Compose immutable scenes, deterministic routes, preparation and policies. */
+export * as Simulation from "./Simulation.js"
+/** Open, restore or automatically drive a scoped execution of a simulation. */
+export * as Session from "./Session.js"
 /** Run an Effect when a match confirms an event. Use durable delivery for results that must survive a restart. */
 export * as Policy from "./Policy.js"
 /** Choose a scene transition in response to an event from a specific scene. */

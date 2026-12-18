@@ -1,5 +1,5 @@
 import { Deferred, Effect, Layer } from "effect"
-import { Game } from "arcadekit"
+import { Session } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Audio } from "arcadekit/audio"
 import { Cues, Practice } from "./cues.ts"
@@ -16,7 +16,7 @@ const device = Audio.silent({
 })
 
 const play = Effect.gen(function*() {
-  const match = yield* Game.open(Practice, { runId: "headless" })
+  const match = yield* Session.open(Practice, { runId: "headless" })
   for (let tick = 1; tick <= 76; tick++) {
     if (tick === 1 || tick === 31) yield* match.send(Race, new Boost())
     yield* match.step()

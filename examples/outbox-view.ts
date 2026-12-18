@@ -1,5 +1,5 @@
 import { Effect } from "effect"
-import { Game } from "arcadekit"
+import { Session } from "arcadekit"
 import { Outbox, IndexedDB } from "arcadekit/outbox"
 import { crossing, harbor } from "./outbox.ts"
 
@@ -58,7 +58,7 @@ const program = Effect.scoped(Effect.gen(function*() {
     if (action === "sail") {
       status.textContent = "Crossing the harbor…"
       yield* Effect.scoped(Effect.gen(function*() {
-        const race = yield* Game.open(game, { runId: crossing })
+        const race = yield* Session.open(game, { runId: crossing })
         for (let i = 0; i < 100; i++) {
           const frame = yield* race.step()
           position(frame.state.model.distance)

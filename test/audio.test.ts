@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Deferred, Effect, Exit, Fiber, Layer, Schema, Scope } from "effect"
-import { Event, Game, Policy, Scene, Tick } from "arcadekit"
+import { Event, Simulation, Session, Policy, Scene, Tick } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Audio } from "arcadekit/audio"
 import { WebAudio } from "arcadekit/browser"
@@ -147,11 +147,11 @@ it.live("a confirmed cue is delivered once per fact even for reused event object
     evolve: { Bell: m => m }
   })
   const cue = Audio.on(Round, Bell, { clip: sound, delivery: "confirmed" })
-  const game = Game.fromScene(Round).pipe(Game.withPolicy(cue), Game.withPolicy(cue))
+  const game = Simulation.fromScene(Round).pipe(Simulation.withPolicy(cue), Simulation.withPolicy(cue))
   let played = 0
   return withAudio(Effect.gen(function*() {
     for (let i = 1; i <= 2; i++) {
-      const session = yield* Game.open(game, {})
+      const session = yield* Session.open(game, {})
       yield* session.step()
       yield* session.step()
       while (played < i * 4) yield* Effect.sleep(1)
@@ -167,10 +167,10 @@ it.live("a scene loop ends on replacement while a match-owned finish cue lives t
   return withAudio(Effect.gen(function*() {
     const cue = Audio.on(Race, Finished, { clip: sound, bus: "effects" })
     const game = Relay.pipe(
-      Game.withPolicy(cue),
-      Game.withPreparation(Scene.resources(Race, () => Audio.play(sound, { loop: true, bus: "music" })))
+      Simulation.withPolicy(cue),
+      Simulation.withPreparation(Scene.resources(Race, () => Audio.play(sound, { loop: true, bus: "music" })))
     )
-    const match = yield* Game.open(game, {})
+    const match = yield* Session.open(game, {})
     const enter = yield* match.transition(Scene.replace(Race, { runId: "one" }))
     yield* enter.awaitReady
     yield* match.step()
@@ -194,8 +194,8 @@ it.live("a stalled clip cannot block the next policy and stopping the match abor
   return withAudio(Effect.gen(function*() {
     const cue = Audio.on(Race, Boosted, { clip: sound })
     const save = Policy.on(Race, Boosted).make(() => Deferred.succeed(saved, undefined))
-    const session = yield* Game.open(Game.fromScene(Race).pipe(
-      Game.withPolicy(cue), Game.withPolicy(save)
+    const session = yield* Session.open(Simulation.fromScene(Race).pipe(
+      Simulation.withPolicy(cue), Simulation.withPolicy(save)
     ), { runId: "local" })
     yield* session.send(new Boost())
     yield* session.step()
@@ -214,7 +214,7 @@ it.live("a failed cue reports the error without terminating the match", () => {
   const errors: Array<Asset.LoadError | Audio.AudioError> = []
   return withAudio(Effect.gen(function*() {
     const cue = Audio.on(Race, Boosted, { clip: sound, onError: error => errors.push(error) })
-    const session = yield* Game.open(Game.fromScene(Race).pipe(Game.withPolicy(cue)), { runId: "local" })
+    const session = yield* Session.open(Simulation.fromScene(Race).pipe(Simulation.withPolicy(cue)), { runId: "local" })
     yield* session.send(new Boost())
     yield* session.step()
     while (!errors.length) yield* Effect.sleep(1)
@@ -293,7 +293,7 @@ it.live("policy confirmations match event positions across a scene replacement",
   withAudio(Effect.gen(function*() {
     const received = yield* Deferred.make<Policy.Confirmation>()
     const policy = Policy.on(Race, Boosted).make(({ confirmation }) => Deferred.succeed(received, confirmation))
-    const match = yield* Game.open(Relay.pipe(Game.withPolicy(policy)), {})
+    const match = yield* Session.open(Relay.pipe(Simulation.withPolicy(policy)), {})
     const enter = yield* match.transition(Scene.replace(Race, { runId: "two" }))
     yield* match.step()
     yield* enter.awaitCommitted

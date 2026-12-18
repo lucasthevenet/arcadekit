@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert"
 import { build } from "esbuild"
 import { test } from "./example-browser.mjs"
 import { Effect } from "effect"
-import { Game, Scene } from "arcadekit"
+import { Simulation, Session, Scene } from "arcadekit"
 import { Rapier2D } from "@arcadekit/rapier/2d"
 import { Replay, Snapshot } from "arcadekit/replay"
 import { settings } from "../examples/landing.ts"
@@ -12,7 +12,7 @@ import { drop } from "./replay.browser.ts"
 
 test("Node and Chromium exchange Rapier and keyboard recordings", async ({ browser }) => {
   const physics = await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-    const match = yield* Game.open(yield* drop, {})
+    const match = yield* Session.open(yield* drop, {})
     const recorder = yield* Replay.record(match, { checkpointInterval: 15 })
     for (let i = 1; i <= 75; i++) {
       if (i === 42) yield* match.transition(Scene.push(Pause, {}, { below: "sleep" }))
@@ -31,7 +31,7 @@ test("Node and Chromium exchange Rapier and keyboard recordings", async ({ brows
   assert.deepEqual(replay, { hash: physics.hash, model: { crossed: true, landed: true } })
   const rink = await page.evaluate(() => checks.record())
   const tape = await Effect.runPromise(Replay.decode(rink.json))
-  const end = await Effect.runPromise(Replay.verify(Game.fromScene(Rink), tape))
+  const end = await Effect.runPromise(Replay.verify(Simulation.fromScene(Rink), tape))
   assert.equal(end.checkpoint, rink.checkpoint)
   assert.ok(end.state.model.x >= 180)
   assert.deepEqual(errors, [])

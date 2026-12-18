@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Game, Scene, Tick } from "arcadekit"
+import { Simulation, Session, Scene, Tick } from "arcadekit"
 import { Phase, System, World } from "arcadekit/ecs"
 import { Collisions, Profiler } from "arcadekit/inspector"
 import { Multiplayer } from "arcadekit/multiplayer"
@@ -21,8 +21,8 @@ import { Pause, Relay } from "../examples/relay.ts"
 
 it.live("a bounded, immutable window captures ordered spans without model, input or replay data", () =>
   Effect.gen(function*() {
-    const game = Game.fromScene(Couriers)
-    const session = yield* Game.open(game, {})
+    const game = Simulation.fromScene(Couriers)
+    const session = yield* Session.open(game, {})
     const tape = yield* Replay.record(session)
     let clock = 0
     const profile = yield* Profiler.attach(session, { maxTicks: 2, now: () => clock += 4, heapUsed: () => 321 })
@@ -62,7 +62,7 @@ it.live("skipped systems take no samples, failed transactions never publish", ()
         return $.tick
       }
     })
-    const session = yield* Game.open(Game.fromScene(scene), {})
+    const session = yield* Session.open(Simulation.fromScene(scene), {})
     let reads = 0
     const profile = yield* Profiler.attach(session, { now: () => ++reads })
     yield* session.step()
@@ -77,7 +77,7 @@ it.live("skipped systems take no samples, failed transactions never publish", ()
 
 it.live("profile ownership, sampler failures, stop and scope exit are isolated per session", () =>
   Effect.gen(function*() {
-    const session = yield* Game.open(Game.fromScene(Couriers), {})
+    const session = yield* Session.open(Simulation.fromScene(Couriers), {})
     assert.ok((yield* Effect.flip(Profiler.attach(session, { maxTicks: 0 }))).cause instanceof RangeError)
     const broken = () => { throw new Error("missing platform metric") }
     yield* Effect.scoped(Effect.gen(function*() {
@@ -101,7 +101,7 @@ it.live("profile ownership, sampler failures, stop and scope exit are isolated p
 
 it.live("stacked scenes keep distinct instance spans, including the transition tick", () =>
   Effect.gen(function*() {
-    const match = yield* Game.open(Relay, {})
+    const match = yield* Session.open(Relay, {})
     let now = 0
     const profile = yield* Profiler.attach(match, { now: () => ++now })
     yield* match.transition(Scene.push(Pause, {}, { below: "continue" }))
@@ -116,8 +116,8 @@ it.live("stacked scenes keep distinct instance spans, including the transition t
 it.live("Rapier 2D history exposes solver lines and contacts without changing future checkpoints", () =>
   Effect.gen(function*() {
     const { scene } = yield* Effect.provideService(landing, Physics2D.Engine, yield* Rapier2D.make(settings))
-    const game = Game.fromScene(scene)
-    const session = yield* Game.open(game, {})
+    const game = Simulation.fromScene(scene)
+    const session = yield* Session.open(game, {})
     const profile = yield* Profiler.attach(session)
     const start = (yield* session.step()).state
     for (let i = 1; i < 42; i++) yield* session.step()
@@ -134,7 +134,7 @@ it.live("Rapier 2D history exposes solver lines and contacts without changing fu
     assert.ok(last.memory.physicsBytes > 0)
     assert.equal(last.memory.contacts, 1)
     yield* session.step()
-    const plain = yield* Game.open(game, {})
+    const plain = yield* Session.open(game, {})
     for (let i = 0; i < 43; i++) yield* plain.step()
     assert.equal(yield* session.checkpoint, yield* plain.checkpoint)
   }), 10000)
@@ -142,7 +142,7 @@ it.live("Rapier 2D history exposes solver lines and contacts without changing fu
 it.live("Rapier 3D exposes line pairs from a live board without retaining a native world in the report", () =>
   Effect.gen(function*() {
     const { scene } = yield* Effect.provideService(dominoes, Physics3D.Engine, yield* Rapier3D.make(settings3D))
-    const session = yield* Game.open(Game.fromScene(scene), {})
+    const session = yield* Session.open(Simulation.fromScene(scene), {})
     const profile = yield* Profiler.attach(session)
     const { state } = yield* session.step()
     const lines = Collisions.lines(scene, state)[0]!
@@ -159,7 +159,7 @@ it.live("transport wrappers count successful UTF-8 packets and pressure without 
     const [one, two] = yield* Transport.pair()
     const traffic = Profiler.traffic()
     const link = traffic.wrap(one)
-    const session = yield* Game.open(Game.fromScene(Couriers), {})
+    const session = yield* Session.open(Simulation.fromScene(Couriers), {})
     const profile = yield* Profiler.attach(session, { network: () => ({ ...traffic.read(), rttMs: 23, token: "secret" }) })
     yield* link.send("🟠")
     assert.equal(yield* two.receive, "🟠")
@@ -230,8 +230,8 @@ it.live("predictions from before attachment and clear do not skew timing percent
 it.live("Peg Drop records an identical score and checkpoint through replay after a burst", () =>
   Effect.gen(function*() {
     const scene = yield* pegDrop
-    const game = Game.fromScene(scene)
-    const session = yield* Game.open(game, {})
+    const game = Simulation.fromScene(scene)
+    const session = yield* Session.open(game, {})
     const profile = yield* Profiler.attach(session, { maxTicks: 12 })
     const tape = yield* Replay.record(session)
     yield* session.send(new Drop({ x: 4, burst: true }))

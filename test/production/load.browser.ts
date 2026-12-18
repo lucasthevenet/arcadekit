@@ -1,5 +1,5 @@
 import { Cause, Effect, Exit, Stream } from "effect"
-import { Game } from "arcadekit"
+import { Simulation } from "arcadekit"
 import { BrowserHost } from "arcadekit/browser"
 import { Profiler } from "arcadekit/inspector"
 import { Replay } from "arcadekit/replay"
@@ -69,7 +69,7 @@ function validate(canvas: HTMLCanvasElement, recording: string, seconds: number)
     const assets = yield* recoverAssets
     const scene = yield* pegDrop
     const tape = yield* Replay.decode(recording)
-    const replay = yield* Replay.verify(Game.fromScene(scene), tape)
+    const replay = yield* Replay.verify(Simulation.fromScene(scene), tape)
     const screen = board(scene, backdrop())
 
     const { latest, prior } = yield* recoverSave(replay.checkpoint)

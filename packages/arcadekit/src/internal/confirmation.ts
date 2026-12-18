@@ -1,5 +1,5 @@
 import * as Effect from "effect/Effect"
-import type * as Game from "../Game.js"
+import type * as Session from "../Session.js"
 import type * as Policy from "../Policy.js"
 import type * as Scene from "../Scene.js"
 import { observations, type Confirmed } from "./observations.js"
@@ -9,7 +9,7 @@ import { trace } from "./trace.js"
 /** Local and network sessions cross this boundary once per final tick. Predictions stay outside it. */
 export function confirmation<D extends Scene.Spec, E, R>(
   scene: Scene.Scene<D>, policies: readonly Policy.Policy<D, E, R>[], initial: Scene.State<D>,
-  options: Game.RestoreOptions, onClose: () => void
+  options: Session.RestoreOptions, onClose: () => void
 ) {
   return Effect.gen(function*() {
     let state = initial

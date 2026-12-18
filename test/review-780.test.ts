@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import { it } from "@effect/vitest"
 import { Effect, Fiber, Schema } from "effect"
 import { TestClock } from "effect/testing"
-import { Action, Event, Game, Scene, Tick } from "arcadekit"
+import { Action, Event, Simulation, Scene, Tick } from "arcadekit"
 import { Multiplayer } from "arcadekit/multiplayer"
 import { ClientHost } from "arcadekit/client"
 import { ServerHost } from "arcadekit/server"
@@ -21,7 +21,7 @@ const Field = Scene.define({
   decide: { Pause: () => [new Paused()], Resume: () => [new Resumed()] },
   evolve: { Paused: () => true, Resumed: () => false }
 })
-const Match = Multiplayer.define(Game.fromScene(Field), {
+const Match = Multiplayer.define(Simulation.fromScene(Field), {
   players: ["a"], input: {}
 })
 const setup = Effect.gen(function*() {

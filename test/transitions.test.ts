@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Cause, Context, Deferred, Effect } from "effect"
-import { Game, Route, Scene } from "arcadekit"
+import { Simulation, Session, Route, Scene } from "arcadekit"
 import { Race } from "../examples/race.ts"
 import { Lobby, Pause, Relay, Results, RunRequested, Start } from "../examples/relay.ts"
 
@@ -12,11 +12,11 @@ it.effect("loading uses the opening services, leaves the source live and commits
     const gate = yield* Deferred.make<void>()
     const log: string[] = []
     const game = Relay.pipe(
-      Game.withPreparation(Scene.prepare(Lobby, Effect.acquireRelease(
+      Simulation.withPreparation(Scene.prepare(Lobby, Effect.acquireRelease(
         Effect.sync(() => { log.push("open lobby") }),
         () => Effect.sync(() => { log.push("close lobby") })
       ))),
-      Game.withPreparation(Scene.prepare(Race, state => Effect.gen(function*() {
+      Simulation.withPreparation(Scene.prepare(Race, state => Effect.gen(function*() {
         const service = yield* Log
         yield* Effect.acquireRelease(
           Effect.sync(() => service.write("open " + state.props.runId)),
@@ -25,7 +25,7 @@ it.effect("loading uses the opening services, leaves the source live and commits
         yield* Deferred.await(gate)
       })))
     )
-    const match = yield* Game.open(game, {}).pipe(Effect.provideService(Log, { write: v => log.push(v) }))
+    const match = yield* Session.open(game, {}).pipe(Effect.provideService(Log, { write: v => log.push(v) }))
     const move = yield* match.transition(Scene.replace(Race, { runId: "r7" }))
     for (let i = 0; i < 3; i++) yield* match.step()
     const loading = yield* match.read(s => s)
@@ -54,11 +54,11 @@ it.effect("a failed routed load cleans up, preserves the old scene and can be re
       yield* Effect.addFinalizer(() => Effect.sync(() => { cleaned++ }))
       if (state.props.runId === "bad") return yield* Effect.fail(failure)
     }))
-    const match = yield* Game.open(Relay.pipe(Game.withPreparation(prepare)), {})
+    const match = yield* Session.open(Relay.pipe(Simulation.withPreparation(prepare)), {})
     const lobby = yield* match.read(s => s.current.id)
     yield* match.send(Lobby, new Start({ runId: "bad" }))
     const state = (yield* match.step()).state
-    assert.ok(state.lastTransition instanceof Game.TransitionFailed)
+    assert.ok(state.lastTransition instanceof Session.TransitionFailed)
     assert.deepEqual(Cause.squash(state.lastTransition.cause), failure)
     assert.equal(state.current.id, lobby)
     assert.equal(cleaned, 1)
@@ -81,14 +81,14 @@ it.effect("superseding a load interrupts its work and a late completion cannot s
           yield* Effect.addFinalizer(() => Deferred.succeed(finalized, undefined))
           yield* Effect.uninterruptible(Deferred.await(blocked))
         }))
-    const match = yield* Game.open(Relay.pipe(Game.withPreparation(prepare)), {})
+    const match = yield* Session.open(Relay.pipe(Simulation.withPreparation(prepare)), {})
     const first = yield* match.transition(Scene.replace(Race, { runId: "cancel" }))
     const second = yield* match.transition(Scene.replace(Race, { runId: "late" }))
-    assert.ok((yield* Effect.flip(first.awaitCommitted)) instanceof Game.Superseded)
+    assert.ok((yield* Effect.flip(first.awaitCommitted)) instanceof Session.Superseded)
     assert.ok(interrupted)
     const third = yield* match.transition(Scene.push(Pause, {}))
-    assert.ok((yield* Effect.flip(second.awaitReady)) instanceof Game.Superseded)
-    assert.ok((yield* Effect.flip(second.awaitCommitted)) instanceof Game.Superseded)
+    assert.ok((yield* Effect.flip(second.awaitReady)) instanceof Session.Superseded)
+    assert.ok((yield* Effect.flip(second.awaitCommitted)) instanceof Session.Superseded)
     yield* match.step()
     yield* third.awaitCommitted
     yield* Deferred.succeed(blocked, undefined)
@@ -102,16 +102,16 @@ it.effect("superseding a load interrupts its work and a late completion cannot s
 it.effect("a prepared but uncommitted scene closes when replaced and input order wins route conflicts", () =>
   Effect.gen(function*() {
     const released: string[] = []
-    const game = Relay.pipe(Game.withPreparation(Scene.prepare(Race, ({ props }) =>
+    const game = Relay.pipe(Simulation.withPreparation(Scene.prepare(Race, ({ props }) =>
       Effect.addFinalizer(() => Effect.sync(() => { released.push(props.runId) })))))
-    const match = yield* Game.open(game, {})
+    const match = yield* Session.open(game, {})
     const old = yield* match.transition(Scene.replace(Race, { runId: "old" }))
     yield* old.awaitReady
     yield* match.send(Lobby, new Start({ runId: "first" }))
     yield* match.send(Lobby, new Start({ runId: "second" }))
     const now = (yield* match.step()).state
     assert.deepEqual(now.current.state.props, { runId: "first" })
-    assert.ok((yield* Effect.flip(old.awaitCommitted)) instanceof Game.Superseded)
+    assert.ok((yield* Effect.flip(old.awaitCommitted)) instanceof Session.Superseded)
     assert.deepEqual(released, ["old"])
     yield* match.stop
     assert.deepEqual(released, ["old", "first"])
@@ -120,11 +120,11 @@ it.effect("a prepared but uncommitted scene closes when replaced and input order
 it.effect("a failed initial preparation releases resources before returning an error", () =>
   Effect.gen(function*() {
     let cleaned = false
-    const game = Relay.pipe(Game.withPreparation(Scene.prepare(Lobby, Effect.gen(function*() {
+    const game = Relay.pipe(Simulation.withPreparation(Scene.prepare(Lobby, Effect.gen(function*() {
       yield* Effect.addFinalizer(() => Effect.sync(() => { cleaned = true }))
       return yield* Effect.fail("offline" as const)
     }))))
-    assert.equal(yield* Effect.flip(Game.open(game, {})), "offline")
+    assert.equal(yield* Effect.flip(Session.open(game, {})), "offline")
     assert.ok(cleaned)
   }), 3000)
 
@@ -135,32 +135,32 @@ it.effect("closing the outer scope cancels an outstanding load and settles both 
       yield* Effect.addFinalizer(() => Effect.sync(() => { cleaned++ }))
       yield* Effect.never
     }))
-    const match = yield* Game.open(Relay.pipe(Game.withPreparation(prep)), {})
+    const match = yield* Session.open(Relay.pipe(Simulation.withPreparation(prep)), {})
     return yield* match.transition(Scene.push(Race, { runId: "end" }))
   }))
   assert.equal(cleaned, 1)
-  assert.ok(Effect.runSync(Effect.flip(ticket.awaitReady)) instanceof Game.Closed)
-  assert.ok(Effect.runSync(Effect.flip(ticket.awaitCommitted)) instanceof Game.Closed)
+  assert.ok(Effect.runSync(Effect.flip(ticket.awaitReady)) instanceof Session.Closed)
+  assert.ok(Effect.runSync(Effect.flip(ticket.awaitCommitted)) instanceof Session.Closed)
 }))
 
 it.effect("bad props, an unknown destination, duplicate instances and an invalid pop are recoverable", () =>
   Effect.gen(function*() {
-    const match = yield* Game.open(Relay, {})
+    const match = yield* Session.open(Relay, {})
     for (const move of [
       Scene.replace(Race, { runId: 42 } as never), Scene.push(Lobby, {}), Scene.pop(),
       Scene.pause(Results), Scene.stop(Lobby)
     ]) {
       const ticket = yield* match.transition(move)
-      assert.ok((yield* Effect.flip(ticket.awaitReady)) instanceof Game.TransitionFailed)
+      assert.ok((yield* Effect.flip(ticket.awaitReady)) instanceof Session.TransitionFailed)
       assert.equal((yield* match.step()).state.current.id, 1)
-      assert.ok((yield* Effect.flip(ticket.awaitCommitted)) instanceof Game.TransitionFailed)
+      assert.ok((yield* Effect.flip(ticket.awaitCommitted)) instanceof Session.TransitionFailed)
     }
-    const dynamic = Game.make({ name: "Dynamic", scenes: [Lobby], initial: Lobby, routes: [
+    const dynamic = Simulation.make({ name: "Dynamic", scenes: [Lobby], initial: Lobby, routes: [
       Route.on(Lobby, RunRequested, () => Scene.replace(Race, { runId: "unknown" })) as never
     ] })
-    const bad = yield* Game.open(dynamic, {})
+    const bad = yield* Session.open(dynamic, {})
     yield* bad.send(Lobby, new Start({ runId: "test" }))
-    assert.ok((yield* bad.step()).state.lastTransition instanceof Game.TransitionFailed)
+    assert.ok((yield* bad.step()).state.lastTransition instanceof Session.TransitionFailed)
   }), 3000)
 
 it.effect("retiring an instance does not block the next tick and shutdown joins its finalizer", () =>
@@ -171,7 +171,7 @@ it.effect("retiring an instance does not block the next tick and shutdown joins 
       yield* Deferred.await(release)
       yield* Deferred.succeed(released, undefined)
     })))
-    const match = yield* Game.open(Relay.pipe(Game.withPreparation(prepare)), {})
+    const match = yield* Session.open(Relay.pipe(Simulation.withPreparation(prepare)), {})
     yield* match.transition(Scene.replace(Race, { runId: "race" }))
     yield* match.step()
     assert.equal((yield* match.step()).state.current.state.tick, 1)

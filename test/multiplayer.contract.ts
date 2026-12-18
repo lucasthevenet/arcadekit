@@ -1,5 +1,5 @@
 import { Effect, Schema, type Scope } from "effect"
-import { Game, Input, type Scene } from "arcadekit"
+import { Simulation, Session, Input, type Scene } from "arcadekit"
 import { Multiplayer } from "arcadekit/multiplayer"
 import { Replay } from "arcadekit/replay"
 import { Ranked, type Scores, type Unavailable } from "../examples/ranked.ts"
@@ -32,11 +32,11 @@ type Receipt = Effect.Success<typeof ticket.awaitConfirmed>
 export type Checks = [
   Check<Equal<Effect.Services<typeof open>, Scores | Scope.Scope>>,
   Check<Equal<Effect.Services<typeof join>, Scope.Scope>>,
-  Check<Equal<Effect.Error<Effect.Success<typeof open>["awaitExit"]>, Unavailable | Game.TickFailed>>,
-  Check<Equal<Effect.Error<Effect.Success<typeof join>["awaitExit"]>, Game.TickFailed>>,
+  Check<Equal<Effect.Error<Effect.Success<typeof open>["awaitExit"]>, Unavailable | Simulation.TickFailed>>,
+  Check<Equal<Effect.Error<Effect.Success<typeof join>["awaitExit"]>, Simulation.TickFailed>>,
   Check<Equal<Receipt, Scene.Receipt<typeof Dash>>>,
   Check<Equal<Extract<Receipt, { _tag: "Rejected" }>["reason"], Tired>>,
-  Check<Equal<Effect.Error<typeof ticket.awaitConfirmed>, Game.Closed | Multiplayer.Expired>>
+  Check<Equal<Effect.Error<typeof ticket.awaitConfirmed>, Session.Closed | Multiplayer.Expired>>
 ]
 client.step({ axis: 1 })
 // @ts-expect-error trusted actions are not player requests

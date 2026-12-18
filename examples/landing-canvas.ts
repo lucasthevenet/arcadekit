@@ -1,5 +1,5 @@
 import { Effect, Schema } from "effect"
-import { Game, Route, Scene, Tick } from "arcadekit"
+import { Simulation, Route, Scene, Tick } from "arcadekit"
 import { BrowserHost, Canvas } from "arcadekit/browser"
 import { Query } from "arcadekit/ecs"
 import { Body, Physics2D } from "arcadekit/physics/2d"
@@ -13,7 +13,7 @@ const visible = Query.make({ read: { pose: Body.Pose, body: Body.Config } })
 
 export const drop = Effect.gen(function*() {
   const { scene } = yield* landing
-  return Game.make({
+  return Simulation.make({
     name: "Drop", initial: scene, scenes: [scene, Result],
     routes: [Route.on(scene, Physics2D.Contact, (event, state) =>
       event.phase === "begin" && !event.sensor

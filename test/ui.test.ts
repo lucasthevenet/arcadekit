@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Effect } from "effect"
-import { Game, Scene } from "arcadekit"
+import { Simulation, Session, Scene } from "arcadekit"
 import { Select, Ui } from "arcadekit/ui"
 import { Boost, Race } from "../examples/race.ts"
 import { Pause, Relay } from "../examples/relay.ts"
@@ -24,7 +24,7 @@ function panel() {
 
 it.effect("HUD selects props, preserves the mount while racing, sends intents and closes with the session", () =>
   Effect.gen(function*() {
-    const session = yield* Game.open(Game.fromScene(Race), { runId: "local" })
+    const session = yield* Session.open(Simulation.fromScene(Race), { runId: "local" })
     const { hud, log, buttons } = panel()
     const handle = yield* Ui.mount(session, hud, "HUD")
     yield* Effect.yieldNow
@@ -44,7 +44,7 @@ it.effect("HUD selects props, preserves the mount while racing, sends intents an
 
 it.effect("HUD follows active instances and ignores old controls after pause and replacement", () =>
   Effect.gen(function*() {
-    const match = yield* Game.open(Relay, {})
+    const match = yield* Session.open(Relay, {})
     const { hud, log, buttons } = panel()
     const handle = yield* Ui.mount(match, hud, "HUD")
     const move = (transition: Scene.Transition<(typeof Relay.definition.scenes)[number]>) => Effect.gen(function*() {
@@ -67,7 +67,7 @@ it.effect("HUD follows active instances and ignores old controls after pause and
     buttons[1]!()
     yield* Effect.yieldNow
     const stale = yield* Effect.flip(match.send(Race, new Boost(), { instance: id }))
-    assert.ok(stale instanceof Game.Inactive)
+    assert.ok(stale instanceof Session.Inactive)
     assert.equal((yield* match.step()).frames[0]?.frame.receipts.length, 0)
     buttons[2]!()
     yield* Effect.yieldNow
@@ -80,13 +80,13 @@ it.effect("HUD follows active instances and ignores old controls after pause and
 
 it.effect("input overflow fails the overlay independently of the session", () =>
   Effect.gen(function*() {
-    const session = yield* Game.open(Game.fromScene(Race), { runId: "local" }, { inputCapacity: 1 })
+    const session = yield* Session.open(Simulation.fromScene(Race), { runId: "local" }, { inputCapacity: 1 })
     const { hud, log, buttons } = panel()
     const handle = yield* Ui.mount(session, hud, "HUD")
     yield* Effect.yieldNow
     buttons[0]!()
     buttons[0]!()
-    assert.ok((yield* Effect.flip(handle.awaitExit)) instanceof Game.InputFull)
+    assert.ok((yield* Effect.flip(handle.awaitExit)) instanceof Session.InputFull)
     assert.equal(log.at(-1), "closed")
     assert.equal((yield* session.step()).receipts.length, 1)
   }), 3000)

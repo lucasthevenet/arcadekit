@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { Action, Event, Game, Input, Rejection, Scene, Tick } from "arcadekit"
+import { Action, Event, Simulation, Input, Rejection, Scene, Tick } from "arcadekit"
 import { Multiplayer } from "arcadekit/multiplayer"
 
 const Player = Schema.Literals(["coral", "mint"])
@@ -37,7 +37,7 @@ export const Track = Scene.define({
 })
 
 // Player identity comes from the connection. Each player can only move and dash for themselves.
-export const Race = Multiplayer.define(Game.fromScene(Track), {
+export const Race = Multiplayer.define(Simulation.fromScene(Track), {
   players: ["coral", "mint"],
   input: { move: Input.axis() },
   controls: ({ players }) => ({ coral: players.coral.move, mint: players.mint.move })

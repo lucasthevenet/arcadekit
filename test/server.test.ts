@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { it } from "@effect/vitest"
 import { Deferred, Effect, Fiber, Latch } from "effect"
 import { TestClock } from "effect/testing"
-import { Game, Policy } from "arcadekit"
+import { Simulation, Session, Policy } from "arcadekit"
 import { Multiplayer } from "arcadekit/multiplayer"
 import { Replay } from "arcadekit/replay"
 import { ServerHost } from "arcadekit/server"
@@ -151,7 +151,7 @@ it.live("policy backpressure retries exactly the pending confirmation", () =>
     const policy = Policy.on(Track, Dashed).make(({ tick }) => tick === 1
       ? Effect.andThen(entered.open, resume.await)
       : done.open)
-    const rules = Multiplayer.define(Race.game.pipe(Game.withPolicy(policy)), Race)
+    const rules = Multiplayer.define(Race.game.pipe(Simulation.withPolicy(policy)), Race)
     const server = yield* ServerHost.open(rules, {}, { ...options, policyCapacity: 1 })
     const a = yield* join(server, "coral")
     yield* a.send({}, [new Dash()])
@@ -162,7 +162,7 @@ it.live("policy backpressure retries exactly the pending confirmation", () =>
     yield* b.send({}, [new Dash()])
     yield* received(server.stats, 2)
     yield* server.advance
-    for (let i = 0; i < 2; i++) assert.ok((yield* Effect.flip(server.advance)) instanceof Game.PolicyBusy)
+    for (let i = 0; i < 2; i++) assert.ok((yield* Effect.flip(server.advance)) instanceof Session.PolicyBusy)
     assert.equal(yield* server.read(s => s.predicted.tick), 3)
     assert.equal(yield* server.read(s => s.confirmed.tick), 2)
     yield* resume.open
@@ -177,7 +177,7 @@ it.live("policy backpressure retries exactly the pending confirmation", () =>
 it.live("a failed host policy terminates connections and preserves the typed exit", () =>
   Effect.gen(function*() {
     const policy = Policy.on(Track, Dashed).make(() => Effect.fail("unavailable"))
-    const rules = Multiplayer.define(Race.game.pipe(Game.withPolicy(policy)), Race)
+    const rules = Multiplayer.define(Race.game.pipe(Simulation.withPolicy(policy)), Race)
     const server = yield* ServerHost.open(rules, {}, options)
     const a = yield* join(server, "coral")
     yield* a.send({}, [new Dash()])

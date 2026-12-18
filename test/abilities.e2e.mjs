@@ -2,13 +2,13 @@ import { strict as assert } from "node:assert"
 import { build } from "esbuild"
 import { buildExample, test } from "./example-browser.mjs"
 import { Effect } from "effect"
-import { Game } from "arcadekit"
+import { Simulation, Session } from "arcadekit"
 import { Replay } from "arcadekit/replay"
 import { Cast, Cancel, Skybloom } from "../examples/abilities.ts"
 
 test("Skybloom casts, cooldowns and replay agree across runtimes", async ({ browser }) => {
   const run = await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-    const game = yield* Game.open(Game.fromScene(Skybloom), {})
+    const game = yield* Session.open(Simulation.fromScene(Skybloom), {})
     const recorder = yield* Replay.record(game, { checkpointInterval: 40 })
     const rain = target => new Cast({ request: { _tag: "Rain", target } })
     const beam = target => new Cast({ request: { _tag: "Sunbeam", target } })
@@ -40,12 +40,12 @@ test("Skybloom casts, cooldowns and replay agree across runtimes", async ({ brow
   const bundle = await build({
     stdin: {
       contents: `import { Effect } from "effect"
-        import { Game } from "arcadekit"
+        import { Simulation, Session } from "arcadekit"
         import { Replay } from "arcadekit/replay"
         import { Skybloom } from "./examples/abilities.ts"
         export const verify = json => Effect.runPromise(Effect.gen(function*() {
           const tape = yield* Replay.decode(json)
-          const game = Game.fromScene(Skybloom)
+          const game = Simulation.fromScene(Skybloom)
           const beam = yield* Replay.seek(game, tape, 145)
           const bloom = yield* Replay.seek(game, tape, 487)
           const end = yield* Replay.verify(game, tape)
