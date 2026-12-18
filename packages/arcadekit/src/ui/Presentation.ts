@@ -112,7 +112,7 @@ export class Frames extends Context.Service<Frames, {
 }>()("arcadekit/Presentation/Frames") {}
 
 export type Live<L extends Scene.Any> = L extends Scene.Tree
-  ? Pick<Session.Match<Scene.Members<L>, Scene.Failure<L>, Scene.LoadError<L>>, "read" | "changes" | "send" | "player">
+  ? Pick<Session.Match<Scene.Members<L>, never, unknown>, "read" | "changes" | "send" | "player">
   : Pick<Session.Session<L["spec"]>, "read" | "changes" | "send" | "player">
 export type Services<L extends Scene.Any> = Scene.Requirements<L>
 
@@ -137,7 +137,7 @@ function project(logic: Scene.Any, value: unknown) {
     }
   }
   const root = flat.get(snapshot.scenes[0]!.id)!
-  if (root.logic !== logic) throw new TypeError("The session belongs to another scene")
+  if (!sameScene(root.logic, logic)) throw new TypeError("The session belongs to another scene")
   return { root, flat }
 }
 

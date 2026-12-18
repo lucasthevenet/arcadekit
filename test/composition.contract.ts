@@ -112,6 +112,8 @@ Effect.map(rink, handle => handle.step({ Rink: { steer: 0.8 } }))
 // @ts-expect-error input must match the selected scene's layout
 Effect.map(rink, handle => handle.step({ Rink: { steer: false } }))
 
+// Attaching a reusable view does not consume the session's loader services or errors.
+BrowserHost.attach(Browser.scene(WindRelay).make({ view: h => h.main() }), match, canvas)
 const web = Browser.scene(program).make({ view: h => h.main() })
 const live = BrowserHost.mountEffect(web, {}, canvas)
 const play = Session.start(program, {})
