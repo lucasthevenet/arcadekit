@@ -201,7 +201,7 @@ export function run<L extends Scene.Any, R>(
   Presentation.Services<L> | WebServices<R>>
 export function run<D extends Scene.Spec, E, R, H, N, F, S extends Scene.Any = never, I extends S = never, P = never>(
   screen: Surface<D, S, I, E, R, P, H, N, F>, props: Initial<D, S, I>, canvas: HTMLCanvasElement, options?: Options
-): Effect.Effect<void, CanvasUnavailable | RuntimeError | P | E | F, R>
+): Effect.Effect<void, CanvasUnavailable | RuntimeError | P | E | F, Exclude<R, Scope.Scope>>
 export function run<D extends Scene.Spec, E, R, H, N, F, S extends Scene.Any, I extends S, P>(
   screen: Surface<D, S, I, E, R, P, H, N, F> | Browser.Screen<Scene.Any, R>,
   props: Initial<D, S, I>, target: Element, options?: Options

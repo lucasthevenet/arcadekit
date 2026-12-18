@@ -41,7 +41,7 @@ export const RallyLogic = Rally.logic({
 const Track = Canvas.scene(ArenaLogic).make({
   size: [800, 360],
   onPress: { Space: new Boost() },
-  view: (h, frame) => h.paint("track", ctx => draw(ctx, frame))
+  view: (h, model) => h.paint("track", ctx => draw(ctx, model, h))
 })
 
 export const WebArena = Browser.scene(ArenaLogic).make({

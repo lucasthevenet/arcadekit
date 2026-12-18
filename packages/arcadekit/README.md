@@ -99,7 +99,7 @@ const screen = Canvas.scene(Rink).make({
       Input.touchAxis("x")
     )
   },
-  view: (h, f) => h.circle("skater", { x: f.model.x, y: 90, radius: 8, fill: "teal" })
+  view: (h, model) => h.circle("skater", { x: model.x, y: 90, radius: 8, fill: "teal" })
 })
 ```
 
@@ -132,6 +132,8 @@ The same name, scene and key keep the race alive. Pausing freezes it under the m
 Declare a persistent child once with `const arena = Scene.child(ArenaLogic, { props: { map: "training" } })` and `children: () => ({ arena })` on the definition. The parent can return `$.run(arena.join(matchmake(playlist)))`, `$.run(arena.cancelJoin())` or `$.run(arena.leave())`. Practice stays playable during the search. See [Slipstream](https://github.com/lucasthevenet/arcadekit/blob/main/examples/rally.ts) for the complete flow and [Wind Relay](https://github.com/lucasthevenet/arcadekit/blob/main/examples/relay.ts) for a lobby, a pausable race and results.
 
 `Session.open` and `Session.restore` give you a manual driver. `Session.start` drives ticks automatically. Pass the same scene logic to sessions, replay and renderers. Attach a policy with `Race.pipe(Scene.withPolicy(SubmitResult))`, load data with `Scene.withPreparation` or provide a fixture with `Scene.withPrepared(data)`. Tick failures are reported as `Session.TickFailed`.
+
+Browser, Canvas, Pixi, Three and Vgpu all use `view(h, model)`. Graphical views read `h.props`, `h.tick`, `h.size` and `h.lerp` and can return a single node, `null` or an ordered array mixing drawing nodes and child views.
 
 For a tree on one canvas, use `Canvas.scene(root).make({ size, view: h => [h.children.race(Track), h.children.pause(Menu)] })`. Define each child view with `Canvas.scene(child).make({ view })`. The root owns the surface and clock. See [Wind Relay](https://github.com/lucasthevenet/arcadekit/blob/main/examples/relay-canvas.ts).
 

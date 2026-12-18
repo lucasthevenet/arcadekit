@@ -63,3 +63,12 @@ const switchable = Browser.scene(ArenaLogic).make({
 })
 const switchHost = BrowserHost.run(switchable, { map: "training" }, root)
 export type SwitchServices = Check<Equal<Effect.Services<typeof switchHost>, Asset.Store | Picking>>
+
+// run scopes the graphical surface itself, including any declared view assets.
+declare const canvas: HTMLCanvasElement
+const runPlain = BrowserHost.run(plain, { map: "training" }, canvas)
+const runBoard = BrowserHost.run(board, { map: "training" }, canvas)
+export type RunServices = [
+  Check<Equal<Effect.Services<typeof runPlain>, never>>,
+  Check<Equal<Effect.Services<typeof runBoard>, Asset.Store>>
+]

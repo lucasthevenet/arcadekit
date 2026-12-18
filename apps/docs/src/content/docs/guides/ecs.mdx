@@ -83,7 +83,7 @@ The phases are `input`, `decisions`, `intent`, `motion`, `physics`, `contacts`, 
 
 ## Reading and replaying a world
 
-Read a snapshot through `state.world` or `frame.world` in Canvas. `get(id, Position)` returns an Effect `Option`. `rows(Movers)` returns immutable rows in entity index order. Use `count(Movers)` for a count alone. Each reader can call `World.diff(previous, current, Movers)` with two world snapshots to get added, changed and removed rows. Removed rows carry their previous values.
+Read a snapshot through `state.world` or `h.world` in Canvas. `get(id, Position)` returns an Effect `Option`. `rows(Movers)` returns immutable rows in entity index order. Use `count(Movers)` for a count alone. Each reader can call `World.diff(previous, current, Movers)` with two world snapshots to get added, changed and removed rows. Removed rows carry their previous values.
 
 Scene checkpoints include the world layout, components, resources, links and slot reuse order. A live handle belongs to its own world. To keep a reference across a restore, save `Entity.ref(id)` and call `restored.world.resolve(ref)`. A recycled slot has a new generation, so a stale reference resolves to `Option.none`. Bump the world version when changing the meaning of saved component data.
 

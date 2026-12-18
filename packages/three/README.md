@@ -8,9 +8,9 @@ import { BrowserHost } from "arcadekit/browser"
 
 const screen = Three.scene(Rink).make({
   size: [320, 180],
-  view: (h, f) => h.group("rink",
+  view: h => h.group("rink",
     h.camera("eye", { projection: "orthographic", height: 180 }),
-    h.sphere("skater", { position: [f.lerp(m => m.x) - 160, 0, 0], scale: 16, color: 0x52dfc4 }))
+    h.sphere("skater", { position: [h.lerp(m => m.x) - 160, 0, 0], scale: 16, color: 0x52dfc4 }))
 })
 
 const run = BrowserHost.run(screen, {}, canvas)
@@ -18,7 +18,7 @@ const run = BrowserHost.run(screen, {}, canvas)
 
 For a 3D world with HTML controls, put `h.viewport(screen)` inside a `Browser.scene(Rink)` view. Pass the browser scene and a container to `BrowserHost.run`. See [Domino Run](https://github.com/lucasthevenet/arcadekit/blob/main/examples/dominoes-view.ts) for a timer over a Three.js board.
 
-For a shared surface, use `Three.scene(root).make({ size, view: h => [h.children.track(Track), h.children.pause(Menu)] })`. Build each child with `Three.scene(child).make({ view })`. Children inherit the root size and paint in placement order. The browser host owns the clock, input and renderer lifetime. `Three.gltf` creates an asset reference for a self-contained GLB or embedded glTF. Caller-supplied geometries and materials stay caller-owned.
+Parent and leaf views receive `(h, model)`. Return drawing nodes and child placements together in paint order. Use `null` to skip a node. For a shared surface, use `Three.scene(root).make({ size, view: h => [h.children.track(Track), h.children.pause(Menu)] })`. Build each child with `Three.scene(child).make({ view })`. Children inherit the root size and paint in placement order. The browser host owns the clock, input and renderer lifetime. `Three.gltf` creates an asset reference for a self-contained GLB or embedded glTF. Caller-supplied geometries and materials stay caller-owned.
 
 Transforms accept Euler angles in `rotation` or an XYZW unit quaternion in `quaternion`. For a pose from `arcadekit/physics/3d`, pass `{ position: Vec3.toTuple(pose), quaternion: Quat.toTuple(Body.rotation(pose)) }` using `Vec3` and `Quat` from `arcadekit/math`.
 

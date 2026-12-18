@@ -42,8 +42,8 @@ import { BrowserHost, Canvas } from "arcadekit/browser"
 const screen = Canvas.scene(Rink).make({
   size: [320, 180],
   bindings: { steer: Input.keys("ArrowLeft", "ArrowRight") },
-  view: (h, frame) => h.circle("skater", {
-    x: frame.lerp(m => m.x), y: 90, radius: 8, fill: "#137c72"
+  view: h => h.circle("skater", {
+    x: h.lerp(m => m.x), y: 90, radius: 8, fill: "#137c72"
   })
 })
 
@@ -52,6 +52,8 @@ export function mount(canvas: HTMLCanvasElement) {
   return () => Effect.runPromise(Fiber.interrupt(fiber))
 }
 ```
+
+Every renderer calls `view(h, model)`. Read the committed model directly from the second argument. A view that only needs the helper can omit that argument. Here `h.lerp(m => m.x)` smooths movement between simulation ticks. On a graphical surface the helper also carries `h.props`, `h.tick`, `h.size` and the scene's declared `h.world`, `h.prepared` or `h.assets`. A [parent view](/guides/composition/#mount-the-relay) uses the same arguments.
 
 Use `mount` with a canvas in a browser app and click or tab into it to steer. The [complete example](../../../../../../examples/rink.ts) exports the running fiber. The host samples held keys each tick. Map one-shot actions with `onPress` using keyboard codes such as `Space`. Repeats are ignored. Losing focus clears the keys and resets the clock.
 
