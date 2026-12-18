@@ -56,7 +56,7 @@ it.live("skipped systems take no samples, failed transactions never publish", ()
       System.define("Slow", { phase: Phase.gameplay, every: 2 }).make(() => {}),
       System.define("Disabled", { phase: Phase.cleanup, when: () => false }).make(() => {})
     ] })
-    const scene = Scene.define({ name: "Schedule", clock: Tick.fixed(60), model: Schema.Int, world }).logic({
+    const scene = Scene.define({ name: "Schedule", clock: Tick.fixed(60), model: Schema.Int, world }).make({
       init: () => 0, step: $ => {
         if ($.tick === 3) throw new Error("step failed")
         return $.tick
@@ -109,7 +109,7 @@ it.live("stacked scenes keep distinct instance spans, including the transition t
     yield* match.step()
     const { ticks } = yield* profile.snapshot
     assert.deepEqual(ticks.map(t => [t.ms, t.scenes.map(s => [s.scene, s.instance])]), [
-      [1, [["Lobby", 1]]], [2, [["Lobby", 1], ["Pause", 2]]]
+      [2, [["Lobby", 2], ["WindRelay", 1]]], [3, [["Lobby", 2], ["Pause", 3], ["WindRelay", 1]]]
     ])
   }), 10000)
 

@@ -5,10 +5,10 @@ import * as Input from "../Input.js"
 import * as Scene from "../Scene.js"
 import * as Stack from "../internal/checkpoint.js"
 import {
-  bubble, decide, initialize, inspect, layer, walk, plan, simulate, type Frame, type Layers, type Participant
+  bubble, initialize, inspect, layer, walk, plan, simulate, type Frame, type Layers, type Participant
 } from "../internal/layers.js"
 import { propCodec, type Reaction } from "../internal/simulation.js"
-import { decodeFact, evidence, requested, route } from "./evidence.js"
+import { decodeFact, evidence, requested } from "./evidence.js"
 import {
   Diverged, InvalidReplay, SimulationFailed, validateAnchor, type Boundary, type Move, type Recording, type Tick
 } from "./format.js"
@@ -114,7 +114,7 @@ export function play<G extends Program>(
         const state = yield* program.scene.restore(checkpoint).pipe(Effect.mapError(invalid))
         stack = [layer({ id: 0, scene: program.scene, state })]
       } else {
-        const saved = yield* Stack.restore(program.definition, checkpoint).pipe(Effect.mapError(invalid))
+        const saved = yield* Stack.restore(program.definition, checkpoint, true).pipe(Effect.mapError(invalid))
         seed = saved.seed
         lastId = saved.lastId
         lastKey = saved.lastKey
@@ -132,12 +132,15 @@ export function play<G extends Program>(
         const active = participants.filter(m => !m.slot.external)
         if (active.length !== item.frames.length) throw new TypeError("Wrong active scene count")
         frames = []
-        let routed: Scene.Transition<Scene.Any> | undefined
-        const incoming = new Map(item.boundary?.incoming?.map(source => [source.id, source.events]))
+        const incoming = new Map(item.boundary?.incoming?.map(source => [source.id, source]))
+        if (incoming.size !== (item.boundary?.incoming?.length ?? 0)) throw new TypeError("Duplicate hosted source")
         for (const { slot } of participants) {
           if (slot.external) {
-            const events = incoming.get(slot.id)
-            if (events) bubble(slot, { events: events.map(e => decodeFact(slot.scene, e)) }, reactions)
+            const source = incoming.get(slot.id)
+            if (source) {
+              const state = yield* slot.scene.restore(source.checkpoint).pipe(Effect.mapError(invalid))
+              bubble(slot, { state, events: source.events.map(e => decodeFact(slot.scene, e)) }, reactions)
+            }
             incoming.delete(slot.id)
             continue
           }
@@ -152,7 +155,6 @@ export function play<G extends Program>(
           try {
             frame = simulate(slot, actions, input, undefined, reactions.get(slot.id))
             bubble(slot, frame, reactions)
-            if (game) for (const event of frame.events) routed ??= decide(game.routes, scene, event, frame)
           } catch (cause) {
             throw new SimulationFailed({ tick, scene: name, cause })
           }
@@ -164,14 +166,13 @@ export function play<G extends Program>(
         if (incoming.size) throw new TypeError("Unrecognized hosted source")
         if (game && item.boundary) {
           const b = item.boundary
-          mismatch(tick, { route: b.route ?? null }, { route: routed ? route(routed) : null })
           const tree = Scene.isTree(game.initial)
           checkBoundary(b, lastId, lastKey, tree)
           const moves = requested(frames.map(f => ({ slot: f, frame: f.frame })))
           mismatch(tick, b.requested ?? [], moves)
           if (b.tree !== undefined) {
             if (!tree || b.applied) throw new TypeError("Unexpected tree edit")
-            const next = yield* Stack.restore(game, b.tree).pipe(Effect.mapError(invalid))
+            const next = yield* Stack.restore(game, b.tree, true).pipe(Effect.mapError(invalid))
             if (next.tick !== tick || next.seed !== seed || next.lastId !== b.lastId || next.lastKey !== b.lastKey) {
               throw new TypeError("Inconsistent child boundary")
             }

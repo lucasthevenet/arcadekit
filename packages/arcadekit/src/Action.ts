@@ -11,7 +11,7 @@ export interface Any extends Named<"Action"> {
 }
 
 /**
- * Describe an intent and the only facts or refusals that its decision may return. The resulting class validates the action payload.
+ * Describe an intent and the only facts or refusals that its update may return. The resulting class validates the action payload.
  *
  * @example
  * ```ts
@@ -44,7 +44,7 @@ export function make<
   })
 }
 
-/** Declare a request that a player may submit. The runtime supplies the sender to decide. */
+/** Declare a request that a player may submit. The runtime supplies the authenticated sender to the update handler. */
 export function player<
   const T extends string,
   const F extends Fields = {},

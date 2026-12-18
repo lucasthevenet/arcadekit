@@ -31,7 +31,7 @@ export interface Cursor<D extends Scene.Spec> {
  * const Clock = Scene.define({
  *   name: "Clock", clock: Tick.fixed(60),
  *   model: Schema.Struct({ count: Schema.Int })
- * }).logic({ init: () => ({ count: 0 }), step: $ => $.evolve({ count: n => n + 1 }) })
+ * }).make({ init: () => ({ count: 0 }), step: $ => $.evolve({ count: n => n + 1 }) })
  *
  * Story.start(Clock, {}).step(3).at(3).expect({ count: 3 }).done()
  * ```

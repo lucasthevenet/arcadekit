@@ -7,7 +7,7 @@ export const Rink = Scene.define({
   model: Schema.Struct({ x: Schema.Finite }),
   input: { steer: Input.axis() },
   clock: Tick.fixed(60)
-}).logic({
+}).make({
   init: () => ({ x: 160 }),
   step: ($) => $.evolve({
     x: x => Math.max(8, Math.min(312,

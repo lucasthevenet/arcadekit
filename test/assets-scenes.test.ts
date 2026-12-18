@@ -12,7 +12,7 @@ const Race = Scene.define({
   props: Schema.Struct({ start: Schema.Int }),
   prepared: Schema.Struct({ track: Track }),
   model: Schema.Struct({ position: Schema.Int })
-}).logic({
+}).make({
   init: $ => ({ position: $.props.start * $.prepared.track.speed }),
   step: $ => $.evolve({ position: value => value + $.prepared.track.speed })
 })
@@ -21,7 +21,9 @@ const prepare = Scene.prepare(Race, ({ props }) => Effect.gen(function*() {
   assert.ok(Object.isFrozen(props))
   return { track: yield* Asset.acquire(track) }
 }))
-const program = Simulation.make({ name: "Race", initial: Lobby, scenes: [Lobby, Race, Pause] }).pipe(
+const program = Simulation.fromScene(Scene.define({ name: "Race" }).make({
+  initial: Scene.child(Lobby, { props: {} }), children: [Race, Pause]
+})).pipe(
   Simulation.withPreparation(prepare)
 )
 
@@ -32,7 +34,7 @@ it.live("prepared input is validated before init, shared across ticks, encoded a
       requests++
       return new Response('{"speed":"9"}')
     }, maxEntries: 0 })
-    const game = Simulation.make({ name: "Solo", initial: Race, scenes: [Race] }).pipe(Simulation.withPreparation(prepare))
+    const game = Simulation.fromScene(Race, prepare)
     const match = yield* Session.open(game, { start: 2 }).pipe(Effect.provideService(Asset.Store, store))
     const initial = yield* match.read(s => s.current.state)
     assert.equal(initial.model.position, 18)
@@ -126,7 +128,7 @@ it.live("superseding a pending scene cancels its last download and leaves the ol
 
 it.live("invalid preparation configuration or output fails entry and cleans up resources", () =>
   Effect.gen(function*() {
-    const game = Simulation.make({ name: "Solo", initial: Race, scenes: [Race] })
+    const game = Simulation.fromScene(Race, Scene.resources(Race, () => Effect.void))
     let closed = 0
     const invalid = Scene.prepare(Race, Effect.gen(function*() {
       yield* Effect.addFinalizer(() => Effect.sync(() => { closed++ }))

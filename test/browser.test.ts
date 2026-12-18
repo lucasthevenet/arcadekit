@@ -311,7 +311,7 @@ it.live("a restored host draws the saved stack immediately, binds its foreground
 
 it.live("a sleeping scene is omitted and a replacement never interpolates from its predecessor", () => Effect.gen(function*() {
   const s = surface()
-  const game = Simulation.make({ name: "Restart", initial: Rink, scenes: [Rink] })
+  const game = Simulation.fromScene(Rink, Scene.resources(Rink, () => Effect.void))
   const stage = Canvas.game(game).make({
     size: [320, 180],
     views: {
@@ -358,10 +358,13 @@ it.live("a crossfade holds pixels while the outgoing scene releases its owner", 
   })
   let released = false
   const prep = Scene.prepare(Lobby, Effect.addFinalizer(() => Effect.sync(() => { released = true })))
-  const program = Simulation.make({ name: "Fade", initial: Lobby, scenes: [Lobby, Pause] }).pipe(Simulation.withPreparation(prep))
+  const program = Simulation.fromScene(Scene.define({ name: "Fade" }).make({
+    initial: Scene.child(Lobby, { props: {} }), children: [Pause]
+  })).pipe(Simulation.withPreparation(prep))
   const screen = Canvas.game(program).make({
     size: [320, 180], crossfadeMs: 100,
     views: {
+      Fade: { view: () => [] },
       Lobby: { view: () => { assert.equal(released, false); return [] } },
       Pause: { view: () => [] }
     }
@@ -386,7 +389,7 @@ it.live("view assets are isolated per mount and remain leased until a replacemen
   const b = surface()
   const ref = Asset.text("title")
   const frames: string[] = []
-  const game = Simulation.make({ name: "Menu", initial: Lobby, scenes: [Lobby] })
+  const game = Simulation.fromScene(Lobby, Scene.resources(Lobby, () => Effect.void))
   const screen = Canvas.game(game).withAssets({ Lobby: { title: ref } }).make({
     size: [80, 40],
     views: { Lobby: { view: (_, f) => { frames.push(f.assets.title); return [] } } }

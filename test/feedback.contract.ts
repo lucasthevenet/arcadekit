@@ -1,3 +1,4 @@
+import { Requests, RunRequested } from "./requests.ts"
 import { Context, Effect, Schema, type Scope } from "effect"
 import { Html } from "effect/ui/html"
 import { Simulation, Session, Scene } from "arcadekit"
@@ -8,7 +9,7 @@ import { Select, Ui } from "arcadekit/ui"
 import { Cues, Practice } from "../examples/cues.ts"
 import { Hud, RaceHud } from "../examples/hud.ts"
 import { Boost, Finished, Race } from "../examples/race.ts"
-import { Lobby, RunRequested, Start } from "../examples/relay.ts"
+import { Lobby, Start } from "../examples/relay.ts"
 
 type Check<T extends true> = T
 type Equal<X, Y> = [X, Y] extends [Y, X] ? true : false
@@ -70,7 +71,7 @@ Audio.on(Race, Finished, { clip: Cues.finish, delivery: "predicted" })
 // @ts-expect-error the cue must belong to a declared event
 Audio.on(Race, RunRequested, { clip: Cues.finish })
 // @ts-expect-error this composition does not include Lobby
-Practice.pipe(Simulation.withPolicy(Audio.on(Lobby, RunRequested, { clip: Cues.boost })))
+Practice.pipe(Simulation.withPolicy(Audio.on(Requests, RunRequested, { clip: Cues.boost })))
 // @ts-expect-error no device or store was supplied
 Effect.runPromise(Effect.scoped(shot))
 // @ts-expect-error the match is closed over its registered scenes

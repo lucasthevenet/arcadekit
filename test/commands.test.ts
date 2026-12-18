@@ -93,12 +93,11 @@ it.live("stable subscription keys retain one stream and release on removal", () 
 
 it.live("scene replacement retires the previous owner even for the same scene type", () => Effect.gen(function*() {
   const owners: Command.Owner<number>[] = []
-  const game = Simulation.make({ name: "Menus", initial: Rink, scenes: [Rink] }).pipe(
-    Simulation.withPreparation(Scene.resources(Rink, () => Effect.gen(function*() {
-      const owner = yield* Command.open<number>(() => {})
-      owners.push(owner)
-      yield* owner.run(Command.make("wait", Effect.never))
-    }))))
+  const game = Simulation.fromScene(Rink, Scene.resources(Rink, () => Effect.gen(function*() {
+    const owner = yield* Command.open<number>(() => {})
+    owners.push(owner)
+    yield* owner.run(Command.make("wait", Effect.never))
+  })))
   const session = yield* Session.open(game, {})
   yield* session.transition(Scene.replace(Rink, {}))
   yield* until(() => owners.length === 2)

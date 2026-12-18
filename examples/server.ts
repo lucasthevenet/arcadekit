@@ -20,20 +20,20 @@ export const Court = Scene.define({
   input: {
     coral: Input.axis(), blue: Input.axis(), left: Input.button(), right: Input.button()
   }
-}).logic({
+}).make({
   init: () => ({
     coral: fresh(), blue: fresh(), playing: false, serveAt: 0, x: 400, y: 200, dx: 0, dy: 0, rally: 0
   }),
-  decide: {
-    Serve: ({ model, player }) => model.playing ? [] : [new Served({ slot: player.slot })]
-  },
-  evolve: {
-    Served: (m, { slot }, { tick }) => ({
-      ...m, playing: true, serveAt: tick + 10, x: 400, y: 200, dx: 0, dy: 0, rally: 0,
-      // The first serve can reach the host before a movement sample.
-      coral: { ...m.coral, score: 0, last: slot === 0 ? tick : m.coral.last },
-      blue: { ...m.blue, score: 0, last: slot === 1 ? tick : m.blue.last }
-    })
+  update: {
+    Serve($) {
+      const { model: m, player: { slot }, tick } = $
+      if (m.playing) return m
+      return $.evolve({
+        playing: true, serveAt: tick + 10, x: 400, y: 200, dx: 0, dy: 0, rally: 0,
+        coral: { ...m.coral, score: 0, last: slot === 0 ? tick : m.coral.last },
+        blue: { ...m.blue, score: 0, last: slot === 1 ? tick : m.blue.last }
+      }).emit(new Served({ slot }))
+    }
   },
   step($) {
     const { tick, model: m, input } = $

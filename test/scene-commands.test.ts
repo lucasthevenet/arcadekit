@@ -32,7 +32,7 @@ it.effect("a child owns subscriptions and pending commands until replacement", (
     })
     const Empty = Scene.define({ name: "Empty" }).make({})
     const Parent = Scene.define({ name: "Parent", actions: [Hide] }).make({
-      initial: Scene.child(Page, { props: {} }),
+      initial: Scene.child(Page, { props: {} }), children: [Empty],
       update: { Hide: $ => $.run(Scene.replace(Empty, {})) }
     })
     const session = yield* Session.open(Parent, {})
@@ -41,7 +41,9 @@ it.effect("a child owns subscriptions and pending commands until replacement", (
     yield* Effect.yieldNow
     assert.equal(live, 2)
     yield* session.send(Parent, new Hide())
-    yield* session.step()
+    assert.equal((yield* session.step()).state.current.name, "Empty")
+    yield* Effect.yieldNow
+    assert.equal(live, 0)
     yield* session.stop
     assert.equal(live, 0)
   })))

@@ -16,18 +16,14 @@ export const Track = Scene.define({
   }),
   input: { coral: Input.axis(), mint: Input.axis() },
   actions: [Dash]
-}).logic({
+}).make({
   init: () => ({ coral: 0, mint: 0, ready: { coral: 0, mint: 0 } }),
-  decide: {
-    Dash: ({ model, tick, player: { slot } }) => {
-      const player = slot === 0 ? "coral" : "mint"
-      return model.ready[player] > tick ? new Tired() : [new Dashed({ player })]
+  update: {
+    Dash($) {
+      const player = $.player.slot === 0 ? "coral" : "mint"
+      if ($.model.ready[player] > $.tick) return $.reject(new Tired())
+      return $.evolve({ ready: ready => ({ ...ready, [player]: $.tick + cooldown }) }).emit(new Dashed({ player }))
     }
-  },
-  evolve: {
-    Dashed: (model, { player }, { tick }) => ({
-      ...model, ready: { ...model.ready, [player]: tick + cooldown }
-    })
   },
   step($) {
     const move = (id: typeof Player.Type) => $.model[id] + $.input[id] +

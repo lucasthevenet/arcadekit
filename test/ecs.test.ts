@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Effect, Option, Schema } from "effect"
-import { Simulation, Session, Input, Route, Scene, Tick } from "arcadekit"
+import { Session, Input, Scene, Tick } from "arcadekit"
 import { Entity, Phase, Query, Resource, System, World } from "arcadekit/ecs"
 import { Story } from "arcadekit/testing"
 import {
@@ -29,10 +29,12 @@ it("decision facts spawn before motion, system facts drive the model and the exi
 it.effect("a system fact can route a live game, and a replacement owns a fresh world", () =>
   Effect.gen(function*() {
     const done = Scene.define({ ...blank, name: "Done", props: Schema.Struct({ parcel: Schema.String }) })
-      .logic({ init: () => ({}) })
-    const game = Simulation.make({
-      name: "Delivery", scenes: [Couriers, done], initial: Couriers,
-      routes: [Route.on(Couriers, Delivered, e => Scene.replace(done, { parcel: e.parcel }))]
+      .make({ init: () => ({}) })
+    const game = Scene.define({ name: "Delivery" }).make({
+      initial: Scene.child(Couriers, {
+        props: {}, onEmit: { Delivered: ($, { parcel }) => $.run(Scene.replace(done, { parcel })) }
+      }),
+      children: [done]
     })
     const match = yield* Session.open(game, {})
     const ticket = yield* match.send(Couriers, send())
@@ -101,7 +103,7 @@ it("same-phase structural changes wait for the barrier and later phases see them
   const world = World.define({
     components: [Position, Velocity, Cargo, Frozen], systems: [Drift, Mark, Check]
   })
-  const scene = Scene.define({ ...blank, world }).logic({
+  const scene = Scene.define({ ...blank, world }).make({
     init({ world }) { world.spawn(Courier, payload()); return {} },
     step($) { observed.push($.world.count(Movers)); return $.model }
   })
@@ -127,7 +129,7 @@ it("resource access, sparse values, inputs, frequency and system order are expli
     components: [Position, Velocity, Cargo], resources: [Total, FinishLine], systems: [Multiply, Count]
   })
   assert.deepEqual(world.plan.map(s => s.name), ["Count", "Multiply"])
-  const scene = Scene.define({ ...blank, input, world }).logic({
+  const scene = Scene.define({ ...blank, input, world }).make({
     init({ world }) { world.spawn(Courier, payload()); return {} }
   })
   const first = scene.step(scene.initial({}), { input: { boost: true } }).state

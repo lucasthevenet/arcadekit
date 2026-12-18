@@ -41,9 +41,9 @@ export interface Policy<D extends Scene.Spec, E = never, R = never> {
  * class Scored extends Event.make("Scored", { points: Schema.Int }) {}
  * const Match = Scene.define({
  *   name: "Match", clock: Tick.fixed(60), model: Schema.Int, events: [Scored]
- * }).logic({
+ * }).make({
  *   init: () => 0,
- *   evolve: { Scored: (score, event) => score + event.points }
+ *   step: $ => $.set($.model + 1).emit(new Scored({ points: 1 }))
  * })
  *
  * export const announce = Policy.on(Match, Scored).make(({ event }) =>

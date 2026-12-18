@@ -32,8 +32,8 @@ export class Choose extends Action.make("Choose", {
   input: { choice: Draft.submission }, events: [Submitted], rejects: [Denied, Unavailable]
 }) {}
 
-function apply(m: Model, choice: Choice): Model {
-  const { state: turns, resolved } = Result.getOrThrow(Draft.submit(m.turns, choice))
+function apply(m: Model, choice: Choice, result: Result.Result.Success<ReturnType<typeof Draft.submit>>): Model {
+  const { state: turns, resolved } = result
   if (!resolved) return { ...m, turns }
   if (resolved.phase === "Predict") {
     const guesses: { Fox: Fruit | null; Hare: Fruit | null } = { ...empty }
@@ -53,20 +53,18 @@ function apply(m: Model, choice: Choice): Model {
   return { ...m, turns: Result.getOrThrow(Draft.submit(ordered, choice)).state, picks, scores, left }
 }
 
-export const Orchard = Scene.define({ name: "OrchardDraft", clock: Tick.fixed(1), model, actions: [Choose] }).logic({
+export const Orchard = Scene.define({ name: "OrchardDraft", clock: Tick.fixed(1), model, actions: [Choose] }).make({
   init: start,
-  decide: {
-    Choose({ model }, { choice }) {
+  update: {
+    Choose($, { choice }) {
+      const { model } = $
       const result = Draft.submit(model.turns, choice)
-      if (Result.isFailure(result)) return new Denied({ reason: result.failure })
+      if (Result.isFailure(result)) return $.reject(new Denied({ reason: result.failure }))
       if (Draft.view(model.turns).phase === "Pick" && Object.values(model.picks).includes(choice.decision)) {
-        return new Unavailable()
+        return $.reject(new Unavailable())
       }
-      return [new Submitted({ choice })]
+      return $.set(apply(model, choice, result.success)).emit(new Submitted({ choice }))
     }
-  },
-  evolve: {
-    Submitted: (m, { choice }) => apply(m, choice)
   }
 })
 

@@ -74,7 +74,7 @@ it.effect("custom generation can exclude internal timer actions while checking r
 const Switch = Scene.define({
   name: "Switch", clock: Tick.fixed(30), prepared: Schema.Int, input: { enabled: Input.button() },
   model: Schema.Int
-}).logic({
+}).make({
   init: $ => $.prepared,
   step: $ => $.model + Number($.input.enabled),
   invariants: { safe: n => n < 4 }
@@ -98,7 +98,7 @@ it.effect("typed scene invariant failures during initialization and steps are sh
 
 it.effect("checkpoint checks detect a restored branch that diverges after loading", () => Effect.gen(function*() {
   let count = 0
-  const scene = Scene.define({ name: "Drift", clock: Tick.fixed(60), model: Schema.Int }).logic({
+  const scene = Scene.define({ name: "Drift", clock: Tick.fixed(60), model: Schema.Int }).make({
     init: () => 0, step: () => ++count
   })
   const result = yield* Effect.flip(Property.run(scene, {}, {

@@ -56,25 +56,22 @@ export class Reset extends Action.make("Reset", { events: [Restarted] }) {}
 export const Alpine = Scene.define({
   name: "AlpinePost", clock: Tick.fixed(60), model, actions: [Drive, Ready, Reset],
   world: World.define({ components: [Station, Mail] })
-}).logic({
+}).make({
   init: initial,
-  decide: {
-    Drive: (_, { direction }) => [new Departed({ direction })],
-    Reset: () => [new Restarted()],
-    Ready({ model, tick }, { chunks }) {
-      const { enter, leave } = request(model)
-      // A turn can make a completed load obsolete. Only the authority chooses an activation tick.
-      if (!enter.length && !leave.length) return []
-      if (chunks.length !== enter.length || chunks.some((chunk, i) => chunk.id !== enter[i])) return []
-      return [new Announced({ change: { tick: tick + 24, enter: chunks, leave } })]
-    }
-  },
-  evolve: {
-    Departed: (m, { direction }) => ({ ...m, direction, left: direction === 0 ? m.left : direction === -1 }),
-    Announced: (m, e) => ({ ...m, regions: Region.schedule(m.regions, e.change) }),
-    Restarted(m, _, { world, tick }) {
-      for (const links of m.links) Level.despawn(world, links.objects)
-      return { ...initial(), restart: tick }
+  update: {
+    Drive: ($, { direction }) => $.evolve({
+      direction, left: direction === 0 ? $.model.left : direction === -1
+    }).emit(new Departed({ direction })),
+    Reset: $ => $.write(world => {
+      for (const links of $.model.links) Level.despawn(world, links.objects)
+    }).set({ ...initial(), restart: $.tick }).emit(new Restarted()),
+    Ready($, { chunks }) {
+      const { enter, leave } = request($.model)
+      // Discard completions made obsolete by a change of direction.
+      if (!enter.length && !leave.length) return $.model
+      if (chunks.length !== enter.length || chunks.some((chunk, i) => chunk.id !== enter[i])) return $.model
+      const change = { tick: $.tick + 24, enter: chunks, leave }
+      return $.evolve({ regions: r => Region.schedule(r, change) }).emit(new Announced({ change }))
     }
   },
   step({ world, model: m, tick }) {

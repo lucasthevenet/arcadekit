@@ -18,25 +18,20 @@ export const rounds = 12
 export const cells = 12
 export const Starfall = Scene.define({
   name: "Starfall", clock: Tick.fixed(30), model, actions: [Rise, Dawn, Catch, Paint]
-}).logic({
+}).make({
   init($) {
     $.every("stars", period, new Rise())
     $.after("dawn", period * rounds, new Dawn())
     return { round: 1, star: Math.floor($.random.for("stars")() * cells), score: 0, sky: 0, finished: false }
   },
-  decide: {
-    Rise: () => [new Appeared()],
-    Dawn: () => [new Finished()],
-    Catch: ({ model }, { cell }) => model.star >= 0 && model.star === cell ? [new Caught()] : new Miss(),
-    Paint: () => [new Painted()]
-  },
-  evolve: {
-    Appeared(m, _, $) {
-      if (m.round + 1 === rounds) $.cancel("stars")
-      return { ...m, round: m.round + 1, star: Math.floor($.random.for("stars")() * cells) }
+  update: {
+    Rise($) {
+      if ($.model.round + 1 === rounds) $.cancel("stars")
+      return $.evolve({ round: n => n + 1, star: Math.floor($.random.for("stars")() * cells) }).emit(new Appeared())
     },
-    Caught: m => ({ ...m, score: m.score + 1, star: -1 }),
-    Painted: (m, _, $) => ({ ...m, sky: (m.sky + 1 + Math.floor($.random.for("sky")() * 3)) % 4 }),
-    Finished: m => ({ ...m, finished: true, star: -1 })
+    Dawn: $ => $.evolve({ finished: true, star: -1 }).emit(new Finished()),
+    Catch: ($, { cell }) => $.model.star >= 0 && $.model.star === cell
+      ? $.evolve({ score: n => n + 1, star: -1 }).emit(new Caught()) : $.reject(new Miss()),
+    Paint: $ => $.evolve({ sky: n => (n + 1 + Math.floor($.random.for("sky")() * 3)) % 4 }).emit(new Painted())
   }
 })

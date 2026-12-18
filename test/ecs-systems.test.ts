@@ -42,10 +42,10 @@ it("systems must declare compatible scene inputs and facts", () => {
   const init = () => ({})
   assert.throws(() => Scene.define({
     ...blank, world: World.define({ components: [], systems: [event] })
-  }).logic({ init }), /Undeclared event/)
+  }).make({ init }), /Undeclared event/)
   assert.throws(() => Scene.define({
     ...blank, input: { x: Input.button() }, world: World.define({ components: [], systems: [drive] })
-  }).logic({ init }), /incompatible input/)
+  }).make({ init }), /incompatible input/)
 })
 
 it("rows, resources, commands, and scene writers expire and no read aliases allow writes", () => {
@@ -61,7 +61,7 @@ it("rows, resources, commands, and scene writers expire and no read aliases allo
     captured.push(() => $.resources.n, () => $.rows.forEach(() => {}), () => $.random())
   })
   const world = World.define({ components, systems: [inspect], resources: [global] })
-  const scene = Scene.define({ ...blank, world }).logic({
+  const scene = Scene.define({ ...blank, world }).make({
     init({ world }) {
       world.spawn(Particle, data(1))
       captured.push(() => world.spawn(Particle, data(3)))
@@ -94,7 +94,7 @@ it("chunk and row kernels agree on holes, multiple blocks and a tail without exp
   })
   function simulate(system: typeof Drift | typeof bulk) {
     const world = World.define({ components, systems: [system] })
-    const scene = Scene.define({ ...blank, world }).logic({
+    const scene = Scene.define({ ...blank, world }).make({
       init({ world }) {
         for (let i = 0; i < 8300; i++) {
           const id = world.spawn(Particle, data(i))
@@ -124,7 +124,7 @@ it.effect("a throwing kernel leaves no partial updates and the session keeps its
     throw new Error("simulated failure")
   })
   const world = World.define({ components, systems: [broken] })
-  const scene = Scene.define({ ...blank, world }).logic({
+  const scene = Scene.define({ ...blank, world }).make({
     init({ world }) { world.spawn(Particle, data(42)); return {} }
   })
   const initial = scene.initial({})
@@ -153,7 +153,7 @@ it("packed fields validate on ingestion, and invalid runtime callbacks cannot by
   assert.throws(() => world.commands(state, w => { w.attach(id, Frozen) }), /already/)
   assert.ok(state.has(id, Frozen))
   const invalid = System.define("Async", spec).make(() => Effect.void as never)
-  const bad = Scene.define({ ...blank, world: World.define({ components, systems: [invalid] }) }).logic({ init: () => ({}) })
+  const bad = Scene.define({ ...blank, world: World.define({ components, systems: [invalid] }) }).make({ init: () => ({}) })
   assert.throws(() => bad.step(bad.initial({})), /synchronous/)
 })
 
@@ -166,18 +166,18 @@ it("late facts observe a frozen gameplay model and cannot hide an asynchronous s
     world: World.define({ components: [], systems: [late] })
   })
   const init = () => ({ n: 0 })
-  const scene = definition.logic({
+  const scene = definition.make({
     init, step: $ => $.evolve({ n: 4 }),
-    evolve: {
-      Delivered: model => {
+    update: {
+      Delivered: ({ model }) => {
         assert.ok(Object.isFrozen(model))
         return { n: model.n + 1 }
       }
     }
   })
   assert.equal(scene.step(scene.initial({})).state.model.n, 5)
-  const bad = definition.logic({
-    init, step: () => Effect.void as never, evolve: { Delivered: init }
+  const bad = definition.make({
+    init, step: () => Effect.void as never, update: { Delivered: init }
   })
   assert.throws(() => bad.step(bad.initial({})), /synchronous/)
 })
@@ -197,7 +197,7 @@ it("packed chunks use native integer widths and reject non-finite float writes a
     })
   })
   const world = World.define({ components: [Signal], systems: [advance] })
-  const scene = Scene.define({ ...blank, world }).logic({
+  const scene = Scene.define({ ...blank, world }).make({
     init({ world }) {
       world.spawn(Sample, { signal: { sequence: 255, level: 0, ["__proto__"]: 1 } })
       return {}

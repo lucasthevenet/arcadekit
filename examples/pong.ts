@@ -1,10 +1,11 @@
 import { Schema } from "effect"
-import { Action, Game, Scene, Session, Tick } from "arcadekit"
+import { courtView } from "./pong-court.ts"
+import { Action, Scene, type Session, Tick } from "arcadekit"
 
 export class Turn extends Action.player("Turn") {}
 const serve = { x: 400, y: 180, dx: 5, dy: 3 }
 
-export const PongSimulation = Scene.define({
+export const Pong = Scene.define({
   name: "LumenCourt", clock: Tick.fixed(60), actions: [Turn],
   model: Schema.Struct({
     x: Schema.Finite, y: Schema.Finite, dx: Schema.Finite, dy: Schema.Finite,
@@ -33,9 +34,8 @@ export const PongSimulation = Scene.define({
     return x < 0 || x > 800
       ? { ...moved, ...serve, dx: x < 0 ? 5 : -5, you: m.you + Number(x > 800), cpu: m.cpu + Number(x < 0) }
       : moved
-  }
+  },
+  view: courtView
 })
 
-export type Court = Session.Managed<Session.Session<typeof PongSimulation.spec>>
-export const Pong = <E, R>(PongView: Game.View<Court, E, R>) =>
-  Game.play(PongView, Session.start(PongSimulation, {}))
+export type Court = Session.Managed<Session.Session<typeof Pong.spec>>

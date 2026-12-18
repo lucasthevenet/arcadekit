@@ -1,5 +1,5 @@
+import { Scene, Simulation } from "arcadekit"
 import { Effect } from "effect"
-import { Simulation } from "arcadekit"
 import { BrowserHost } from "arcadekit/browser"
 import { Rapier2D } from "@arcadekit/rapier/2d"
 import { Replay } from "arcadekit/replay"
@@ -8,7 +8,9 @@ import { Pause } from "../examples/relay.ts"
 import { Screen } from "../examples/rink.ts"
 
 export const drop = Effect.map(landing, ({ scene }) =>
-  Simulation.make({ name: "Fall", initial: scene, scenes: [scene, Pause] }))
+  Simulation.fromScene(Scene.define({ name: "Fall" }).make({
+    initial: Scene.child(scene, { props: {} }), children: [Pause]
+  })))
 
 export function verify(json: string) {
   return Effect.runPromise(Effect.gen(function*() {

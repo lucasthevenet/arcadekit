@@ -1,5 +1,5 @@
 import type * as Scope from "effect/Scope"
-import type { Definition, Instance } from "../Composition.js"
+import type { Instance } from "../Composition.js"
 import type { Reaction } from "./simulation.js"
 import type * as Scene from "../Scene.js"
 import type { inbox } from "./runtime.js"
@@ -27,6 +27,8 @@ export interface Participant<S extends Scene.Any> {
   /** Keep only the validated entry snapshot in local evidence. */
   readonly external?: State
   readonly binding?: Scene.Mount
+  /** Data-only copy of the parent binding for deferred checkpoints. */
+  readonly handlers?: readonly string[]
   readonly parentId?: number
   children?: Layers<Participant<S>>
 }
@@ -105,14 +107,14 @@ export function walk<T extends Participant<Scene.Any>>(stack: Layers<T>, postord
   return result
 }
 
-export function bubble(slot: Participant<Scene.Any>, frame: Pick<Frame, "events">, pending: Map<number, Reaction[]>) {
+export function bubble(slot: Participant<Scene.Any>, frame: Pick<Frame, "events"> & Partial<Pick<Frame, "state">>, pending: Map<number, Reaction[]>) {
   const bindings = slot.binding?.onEmit
   if (!bindings || slot.parentId === undefined) return
   for (const fact of frame.events) {
     const handle = Object.hasOwn(bindings, fact._tag) && bindings[fact._tag]
     if (!handle) continue
     const reactions = pending.get(slot.parentId) ?? []
-    reactions.push(ctx => handle(ctx as never, fact as never))
+    reactions.push(ctx => handle(ctx as never, fact as never, (frame.state ?? slot.state) as never))
     pending.set(slot.parentId, reactions)
   }
 }
@@ -124,13 +126,6 @@ export function inspect<S extends Scene.Any>(stack: Layers<Participant<S>>) {
     Object.freeze({ id: slot.id, ...(slot.parentId !== undefined && { parentId: slot.parentId }), scene: slot.scene, name: slot.scene.spec.name, ...(slot.external && { hosted: true }), state: slot.state, status }) as Instance<S>
   )
   return { current: scenes.find(s => s.id === current.id)!, scenes: Object.freeze(scenes) }
-}
-
-export function decide<S extends Scene.Any>(
-  routes: Definition<S, S>["routes"], scene: S, event: { readonly _tag: string }, frame: Frame
-) {
-  const route = routes?.find(r => r.source === scene && r.tag === event._tag)
-  return route?.decide(event as never, frame.state as never)
 }
 
 /** Pure stack edit. Retained slots keep advancing while the candidate is loading. */

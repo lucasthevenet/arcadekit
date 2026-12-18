@@ -198,7 +198,7 @@ test("navigate a stacked match", async ({ browser }) => {
   }
   await tick(4)
   await click("pause")
-  assert.equal(await ui.locator(".scene").count(), 2)
+  assert.equal(await ui.locator(".scene").count(), 3)
   await ui.locator(".scene", { hasText: "Race" }).click()
   assert.match(await ui.locator("#content").innerText(), /charges/)
   await click("activity")
@@ -218,7 +218,7 @@ test("navigate a stacked match", async ({ browser }) => {
   await advance(1000)
   assert.match(await ui.locator("#notice").innerText(), /Retired/)
   await click("scenes")
-  assert.match(await ui.locator(".scene").innerText(), /Lobby/)
+  assert.match(await ui.locator(".scene", { hasText: "Lobby" }).innerText(), /Lobby/)
   assert.deepEqual(await page.evaluate(() => game.verify()), [true, true])
   await dispose()
 })

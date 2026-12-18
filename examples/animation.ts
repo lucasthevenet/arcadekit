@@ -22,18 +22,17 @@ export const inReach = (tick: number) => Math.abs(tick % flight - 36) <= 7
 export const Post = Scene.define({
   name: "PuffinPost", clock: Tick.fixed(30), actions: [Jump], events: [Delivered],
   model: Schema.Struct({ pip: Pip.schema, score: Schema.Int, last: Schema.Int })
-}).logic({
+}).make({
   init: () => ({ pip: Pip.initial(), score: 0, last: -1 }),
-  decide: {
-    Jump: ({ model, tick }) => model.pip.clip === "Leap" || tick > end ? new Busy() : [new Jumped({ signal: "Flap" })]
-  },
-  evolve: {
-    Jumped: (m, e) => ({ ...m, pip: Pip.send(m.pip, e.signal) }),
-    Delivered: (m, _, $) => ({ ...m, score: m.score + 1, last: $.tick })
+  update: {
+    Jump: $ => $.model.pip.clip === "Leap" || $.tick > end
+      ? $.reject(new Busy())
+      : $.evolve({ pip: pip => Pip.send(pip, "Flap") }).emit(new Jumped({ signal: "Flap" }))
   },
   step($) {
     const { state, markers } = Pip.step($.model.pip)
-    if ($.tick <= end && inReach($.tick)) for (const marker of markers) $.record(new Delivered({ marker }))
-    return $.evolve({ pip: state })
+    const delivered = $.tick <= end && inReach($.tick) ? markers.map(marker => new Delivered({ marker })) : []
+    if (!delivered.length) return $.evolve({ pip: state })
+    return $.evolve({ pip: state, score: n => n + delivered.length, last: $.tick }).emit(...delivered)
   }
 })

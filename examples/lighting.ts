@@ -4,7 +4,7 @@ import { RenderGraph, Three } from "@arcadekit/three"
 
 export const Mill = Scene.define({
   name: "LanternHill", clock: Tick.fixed(60), model: Schema.Struct({ angle: Schema.Finite })
-}).logic({
+}).make({
   init: () => ({ angle: 0 }),
   step: $ => $.evolve({ angle: angle => angle + $.dt * .7 })
 })

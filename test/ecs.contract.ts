@@ -87,7 +87,7 @@ World.define({ components: [], relations: [Parent], systems: [follow] })
 // @ts-expect-error tags can only be attached or detached
 Query.make({ write: { frozen: Frozen } })
 const simple = Scene.define({ name: "Plain", model: Schema.Struct({}), clock: Tick.fixed(60) })
-simple.logic({ init: () => ({}), step: $ => {
+simple.make({ init: () => ({}), step: $ => {
   // @ts-expect-error scene has no ECS plan
   $.world.rows(Movers)
   return $.model

@@ -38,7 +38,7 @@ export const Survey = Scene.define({
     ...config, elapsed: Schema.Int, cursor: Vec2.schema, hits: Schema.Array(Schema.Int),
     closest: Schema.Int, distance: Schema.Finite
   })
-}).logic({
+}).make({
   init({ world }) {
     for (const [x, y, radius] of systems) {
       const center = world.spawn(Center, { local: local({ x, y }) })
@@ -58,13 +58,13 @@ export const Survey = Scene.define({
       hits: [], closest: -1, distance: 0
     }
   },
-  decide: {
-    Configure: (_, { paused, radius, mode }) => [new Changed({ paused, radius, mode })],
-    Select: ({ input }) => [new Selected({ point: screenPoint(input.x, input.y) })]
-  },
-  evolve: {
-    Changed: (m, { paused, radius, mode }) => ({ ...m, paused, radius, mode }),
-    Selected: (m, { point }) => ({ ...m, cursor: point })
+  update: {
+    Configure: ($, { paused, radius, mode }) =>
+      $.evolve({ paused, radius, mode }).emit(new Changed({ paused, radius, mode })),
+    Select($) {
+      const point = screenPoint($.input.x, $.input.y)
+      return $.evolve({ cursor: point }).emit(new Selected({ point }))
+    }
   },
   step({ input, world, model, dt }) {
     const elapsed = model.elapsed + Number(!model.paused)

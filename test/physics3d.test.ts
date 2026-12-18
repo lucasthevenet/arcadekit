@@ -15,7 +15,7 @@ const spec = { name: "Studio", clock: Tick.fixed(60), model: Schema.Struct({}) }
 const close = (a: number, b: number, tolerance = 0.0001) => assert.ok(Math.abs(a - b) < tolerance, `${a} != ${b}`)
 
 function arena(physics: Physics3D.Integration, ...items: ReturnType<typeof Body.at>[]) {
-  return Scene.define({ ...spec, world: World.define(physics) }).logic({
+  return Scene.define({ ...spec, world: World.define(physics) }).make({
     init({ world }) {
       for (const item of items) world.spawn(Body.prefab, item)
       return {}
@@ -29,7 +29,7 @@ it.effect("a 3D sensor lets a sphere through, the floor supports it and events m
     const scene = Scene.define({
       ...spec, world: World.define(physics), events: [Physics3D.Contact],
       model: Schema.Struct({ hits: Schema.Int })
-    }).logic({
+    }).make({
       init({ world }) {
         const floor = Body.fixed({ shape: Shape.box(5, 1, 5) })
         const gate = Body.fixed({ shape: Shape.cylinder(0.2, 1), sensor: true })
@@ -39,7 +39,7 @@ it.effect("a 3D sensor lets a sphere through, the floor supports it and events m
         world.spawn(Body.prefab, Body.at(ball, Vec3.make(0, 5, 0.3)))
         return { hits: 0 }
       },
-      evolve: { Contact: (m, e) => ({ hits: m.hits + Number(e.phase === "begin") }) }
+      update: { Contact: ({ model: m }, e) => ({ hits: m.hits + Number(e.phase === "begin") }) }
     })
     let state = scene.initial({})
     const trace: string[] = []
@@ -186,7 +186,7 @@ it.effect("direct edits, angular velocity and linear and torque impulses cross t
       })
     })
     const world = World.define({ ...physics, systems: [...physics.systems, move] })
-    const scene = Scene.define({ ...spec, world }).logic({
+    const scene = Scene.define({ ...spec, world }).make({
       init({ world }) {
         world.spawn(Body.prefab, Body.at(Body.dynamic({ shape: Shape.box(1, 1, 1) }), Vec3.zero))
         return {}
@@ -217,7 +217,7 @@ it.effect("3D body changes and recycled entity slots end old contacts before sta
         for (const e of resources.frame.contacts) seen.push([tick, e.phase, e.b.generation])
       })
     const world = World.define({ ...physics, systems: [read, ...physics.systems] })
-    const scene = Scene.define({ ...spec, world }).logic({
+    const scene = Scene.define({ ...spec, world }).make({
       init({ world }) {
         world.spawn(Body.prefab, Body.at(Body.fixed({ shape: Shape.box(3, 3, 3), sensor: true }), Vec3.zero))
         world.spawn(Body.prefab, ball)
@@ -254,7 +254,7 @@ it.effect("bad rotations, illegal impulses and a later system failure leave the 
       if (input.fail) throw new Error("After physics")
     })
     const world = World.define({ ...physics, systems: [edit, ...physics.systems, fail] })
-    const scene = Scene.define({ ...spec, world, input }).logic({
+    const scene = Scene.define({ ...spec, world, input }).make({
       init({ world }) {
         world.spawn(Body.prefab, Body.at(Body.fixed({ shape: Shape.sphere(0.5) }), Vec3.zero))
         world.spawn(Body.prefab, Body.at(Body.dynamic({ shape: Shape.box(1, 1, 1) }), Vec3.make(0, 3, 0)))

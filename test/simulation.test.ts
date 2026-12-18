@@ -70,7 +70,7 @@ test("seeded draws survive a checkpoint and held input resets every tick", () =>
     name: "Draw", version: 2, clock: Tick.fixed(50),
     model: Schema.Struct({ samples: Schema.Array(Schema.Finite), moving: Schema.Boolean, x: Schema.Finite }),
     input: { x: Input.axis(), moving: Input.button() }
-  }).logic({
+  }).make({
     init: ({ random }) => ({ samples: [random()], moving: false, x: 0 }),
     step: $ => $.evolve({
       moving: $.input.moving,
@@ -100,10 +100,9 @@ test("encoded data is decoded once at the boundary", () => {
   const scene = Scene.define({
     name: "Move", clock: Tick.fixed(60), actions: [Move],
     model: Schema.Struct({ x: Schema.NumberFromString })
-  }).logic({
+  }).make({
     init: () => ({ x: 0 }),
-    decide: { Move: (_, a) => [new Moved({ x: a.x })] },
-    evolve: { Moved: (_, event) => ({ x: event.x }) }
+    update: { Move: ($, { x }) => $.set({ x }).emit(new Moved({ x })) }
   })
   const action = Effect.runSync(scene.decodeAction({ _tag: "Move", x: "11" }))
   const { state } = scene.step(scene.initial({}), { actions: [action] })
@@ -117,14 +116,14 @@ test("dynamic callers cannot bypass protocol checks", () => {
   const definition = Scene.define({
     name: "Dynamic", model: Schema.Struct({}), clock: Tick.fixed(60), actions: [Boost]
   })
-  assert.throws(() => definition.logic({ init: () => ({}) } as never), /Missing handler/)
-  const scene = definition.logic({
-    init: () => ({}), evolve: { Boosted: m => m },
-    decide: { Boost: () => [{ _tag: "Other" }] as never }
+  assert.throws(() => definition.make({ init: () => ({}) } as never), /Missing handler/)
+  const scene = definition.make({
+    init: () => ({}),
+    update: { Boost: $ => $.emit({ _tag: "Other" } as never) }
   })
   assert.throws(() => scene.step(scene.initial({}), { actions: [new Boost()] }), /Undeclared outcome/)
   const empty = Scene.define({ name: "Empty", model: Schema.Struct({}), clock: Tick.fixed(60) })
-  const suspended = empty.logic({ init: () => ({}), step: () => Effect.void as never })
+  const suspended = empty.make({ init: () => ({}), step: () => Effect.void as never })
   assert.throws(() => suspended.step(suspended.initial({})), /synchronous/)
 })
 
@@ -132,7 +131,7 @@ test("a no-props scene accepts only an empty record and keeps unchanged subtrees
   const scene = Scene.define({
     name: "Tree", clock: Tick.fixed(60),
     model: Schema.Struct({ location: Schema.Struct({ x: Schema.Int }), y: Schema.Int })
-  }).logic({
+  }).make({
     init: () => ({ location: { x: 2 }, y: 1 }),
     step: $ => $.evolve({ y: n => n + 1 })
   })

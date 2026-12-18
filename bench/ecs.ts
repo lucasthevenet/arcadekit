@@ -18,7 +18,7 @@ const Bulk = System.define("Bulk", { phase: Phase.motion, query: Movers }).make(
 
 function movement(count: number, system: typeof Drift | typeof Bulk) {
   const world = World.define({ components: [Position, Velocity, Frozen], systems: [system] })
-  const scene = Scene.define({ name: "Movement", clock: Tick.fixed(60), model: Schema.Struct({}), world }).logic({
+  const scene = Scene.define({ name: "Movement", clock: Tick.fixed(60), model: Schema.Struct({}), world }).make({
     init({ world }) {
       for (let i = 0; i < count; i++) {
         world.spawn(Particle, {

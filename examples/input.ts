@@ -22,11 +22,12 @@ export const Rush = Scene.define({
   input: { ...seats.layout, drag: Input.button(), cursor: Input.axis() },
   model: Schema.Struct({ time: Schema.Int, running: Schema.Boolean, coral: Vehicle, mint: Vehicle }),
   actions: [Toggle]
-}).logic({
+}).make({
   init: () => initial,
-  decide: { Toggle: () => [new Toggled()] },
-  evolve: {
-    Toggled: m => m.time === finish ? { ...initial, running: true } : { ...m, running: !m.running }
+  update: {
+    Toggle: $ => $.set($.model.time === finish
+      ? { ...initial, running: true }
+      : { ...$.model, running: !$.model.running }).emit(new Toggled())
   },
   step($) {
     const m = $.model

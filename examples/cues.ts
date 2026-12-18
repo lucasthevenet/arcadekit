@@ -31,8 +31,7 @@ function tone(hz: number) {
 }
 
 export const Cues = Asset.bundle("sprint", { boost: tone(523.25), finish: tone(783.99) })
-export const Practice = Simulation.make({ name: "Practice", initial: Race, scenes: [Race] }).pipe(
-  Simulation.withPreparation(Scene.resources(Race, () => Audio.prepare(Cues.boost))),
+export const Practice = Simulation.fromScene(Race, Scene.resources(Race, () => Audio.prepare(Cues.boost))).pipe(
   Simulation.withPolicy(Audio.on(Race, Boosted, { clip: Cues.boost, bus: "effects" })),
   Simulation.withPolicy(Audio.on(Race, Finished, { clip: Cues.finish, bus: "effects", priority: 5 }))
 )

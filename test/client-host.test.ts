@@ -20,15 +20,11 @@ const Field = Scene.define({
   model: Schema.Struct({ paused: Schema.Boolean, a: Schema.Finite, b: Schema.Finite }),
   input: { a: Input.axis(), b: Input.axis() },
   actions: [Pause, Resume]
-}).logic({
+}).make({
   init: () => ({ paused: false, a: 0, b: 0 }),
-  decide: {
-    Pause: ({ model }) => model.paused ? new AlreadyPaused() : [new Paused()],
-    Resume: () => [new Resumed()]
-  },
-  evolve: {
-    Paused: model => ({ ...model, paused: true }),
-    Resumed: model => ({ ...model, paused: false })
+  update: {
+    Pause: $ => $.model.paused ? $.reject(new AlreadyPaused()) : $.evolve({ paused: true }).emit(new Paused()),
+    Resume: $ => $.evolve({ paused: false }).emit(new Resumed())
   },
   step: $ => $.evolve({ a: $.model.a + $.input.a, b: $.model.b + $.input.b })
 })

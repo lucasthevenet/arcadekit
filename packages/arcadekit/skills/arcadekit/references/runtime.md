@@ -1,6 +1,6 @@
 # Run a game and own its resources
 
-Import `Game`, `Session`, `Simulation`, `Scene`, `Route` and `Policy` from `arcadekit`. Choose one driver for each session. Run Effect operations in the scope that owns the game.
+Import `Game`, `Session`, `Simulation`, `Scene` and `Policy` from `arcadekit`. Choose one driver for each session. Run Effect operations in the scope that owns the game.
 
 ## Choose a driver
 
@@ -15,7 +15,9 @@ Import `Game`, `Session`, `Simulation`, `Scene`, `Route` and `Policy` from `arca
 
 ## Keep the application running
 
-Use `Game.play(view, Session.start(scene, props))` for one scoped run. For multiple sessions, open `const screen = yield* Game.viewport(view)` in the application scope. Let the view read `current()` on each frame. Call `yield* screen.show(practice)`, then run a scoped search and call `screen.show(ClientHost.join(online, assignment))`. Failures and cancellations preserve practice. A successful swap releases the prior session. Reuse the practice Effect for a new run. A parent can lend a live session to multiple views with `Effect.succeed(live)`.
+Use a root scene for the application. A local child uses `Scene.child(Arena, { props })`. A hosted child uses `Scene.child(Arena, { session: joinRace(playlist), onExit: () => Scene.replace(practice) })`. Return `$.run(Scene.replace(child))` or `$.run(Scene.cancelPending())` from the parent's update. The existing child stays live while a candidate loads. Keep the party and view in the root scope. Acquire a matchmaking assignment in a shorter scope before calling `ClientHost.join`. Only the client drives its online clock.
+
+Run a tree with `Session.start(root, props)` or mount a declared view with `BrowserHost.run(root, props, canvas)`. `Game.play` and `Game.viewport` are also available for custom hosts.
 
 ## Drive a manual session
 
@@ -50,42 +52,41 @@ Read [Run a match](https://arcadekit.dev/guides/game/) and [worker simulation](h
 
 ## Compose scenes when lifetimes differ
 
-Use `Simulation.make({ name, initial, scenes, routes })` when a menu, level or results screen needs its own lifecycle. Define event-driven transitions with `Route.on(scene, EventClass, handler)`. A route can return a transition such as `Scene.push(menu, props)` or `Scene.pop()`.
-
-- Register every scene, including the initial one. Use unique names, one live instance per definition and a shared tick rate. Pass the initial scene's props when opening the game.
-- `Scene.push` pauses the visible layer underneath by default. Choose `below: "sleep"` to hide it or `below: "continue"` to keep it ticking. `Scene.pop()` uncovers it. `Scene.replace` creates a fresh foreground, even when replacing a scene with itself.
-- `Route.on` sees the source event and that scene's final state for the tick. The first route that returns a transition wins. A new scene starts at local tick zero when the transition commits. It first advances on the following tick.
-- Address a composed match with `yield* match.send(scene, action)`. Pass controls keyed by scene name to `match.step` for manual ticks. Inspect `snapshot.current.name` to narrow the active scene.
-- For a manual transition, request `const ticket = yield* match.transition(Scene.push(menu, props))`, wait on `ticket.awaitReady`, advance a tick, then wait on `ticket.awaitCommitted`. In the browser the host steps automatically.
-
-If the destination needs loading, the old stack keeps ticking during preparation. Watch `snapshot.pending` and `snapshot.lastTransition` for progress and failures. Keep the current scene usable or give the player a way to retry if the destination fails to load.
-
-The campaign starts in the harbor. Choosing a course replaces it with `Run`. The [browser](./browser.md) pushes a pause menu over play. Both a clear and a timeout lead to results. The menu and results definitions are omitted here.
+The parent handles navigation actions directly. Bind reusable child outputs in `onEmit` when the same fact has another purpose, such as score submission. Register additional children and restore dynamic bindings from props. Keep state in a parent that must outlive its children.
 
 ```ts
-// src/game/Campaign.ts
-import { Simulation, Route, Scene } from "arcadekit"
-import { Harbor, Departed } from "../harbor/Harbor.ts"
+import { Action, Simulation, Scene } from "arcadekit"
+import { Harbor } from "../harbor/Harbor.ts"
+import { CourseId } from "../run/Course.ts"
 import { Run } from "../run/Run.ts"
-import { RunEnded } from "../run/Run.actions.ts"
-import { Pause, Resumed } from "./Pause.ts"
-import { Results, Returned } from "./Results.ts"
+import { Pause } from "./Pause.ts"
+import { Results } from "./Results.ts"
 import { RecordBest } from "./RecordBest.ts"
 
-export const Campaign = Simulation.make({
-  name: "BeaconRun", initial: Harbor, scenes: [Harbor, Run, Pause, Results],
-  routes: [
-    Route.on(Harbor, Departed, e => Scene.replace(Run, { course: e.course })),
-    Route.on(Pause, Resumed, () => Scene.pop()),
-    Route.on(Run, RunEnded, e => Scene.replace(Results, {
-      course: e.course, ticks: e.ticks, cleared: e.cleared
-    })),
-    Route.on(Results, Returned, () => Scene.replace(Harbor, {}))
-  ]
-}).pipe(Simulation.withPolicy(RecordBest))
+class Depart extends Action.make("Depart", { input: { course: CourseId } }) {}
+class PauseRun extends Action.make("PauseRun") {}
+class Resume extends Action.make("Resume") {}
+class Home extends Action.make("Home") {}
+const harbor = Scene.child(Harbor, { props: {} })
+const run = (props: Scene.Props<typeof Run.spec>) => Scene.child(Run, {
+  props,
+  onEmit: { RunEnded: ($, { course, ticks, cleared }) => $.run(Scene.replace(Results, { course, ticks, cleared })) }
+})
+export const Root = Scene.define({
+  name: "BeaconRun", actions: [Depart, PauseRun, Resume, Home]
+}).make({
+  initial: harbor, children: [Run, Pause, Results], restoreChild: { Run: run },
+  update: {
+    Depart: ($, { course }) => $.run(Scene.replace(run({ course }))),
+    PauseRun: $ => $.run(Scene.push(Pause, {})),
+    Resume: $ => $.run(Scene.pop()),
+    Home: $ => $.run(Scene.replace(harbor))
+  }
+})
+export const Campaign = Simulation.fromScene(Root).pipe(Simulation.withPolicy(RecordBest))
 ```
 
-Read [Compose scenes](https://arcadekit.dev/guides/composition/).
+The initial child is registered automatically. `Scene.push` pauses the previous layer by default. `Scene.pop` reveals the same instance. Use `Scene.parallel` for peers in one layer. Read [Compose scenes](https://arcadekit.dev/guides/composition/).
 
 ## React to confirmed facts
 
@@ -116,6 +117,6 @@ export const RecordBest = Policy.on(Run, RunEnded).make(({ event }) => {
 
 - **Data required by the rules.** In a composition, declare `prepared` and attach a loader with `Simulation.withPreparation(Scene.prepare(scene, load))`. The result is validated before `init` and included in checkpoints. For direct play or `Simulation.fromScene`, pass prepared data in the initialization options.
 - **Per-instance resources.** Attach `Scene.resources(scene, acquire)` with `Simulation.withPreparation` on the composition. Use `Effect.acquireRelease` or `Effect.addFinalizer` inside the hook. Resources are acquired after initialization and reacquired on restore.
-- **Requests and streams.** Use `Command` and `Subscription` from `arcadekit/commands` in the owning scope. `Command.latest` lets a new selection supersede an older request. Route accepted gameplay results back as typed actions so replay can reproduce them.
+- **Requests and streams.** Return `$.run(request)` and declare `subscriptions` on the scene. Map replies to actions with `Command.match`. The instance owns both commands and streams. `Command.latest` lets a new selection supersede an older request. Route accepted gameplay results back as typed actions so replay can reproduce them.
 
 Read [Load assets](https://arcadekit.dev/guides/assets/) and [Commands and subscriptions](https://arcadekit.dev/guides/commands/).

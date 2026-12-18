@@ -57,7 +57,7 @@ function collect(entry: Entry): Item[] {
     }
     for (const event of frame.events) result.push({ ...source, kind: "Event", name: event._tag, value: event })
   }
-  const move = commit.applied ?? commit.route
+  const move = commit.applied ?? commit.frames.flatMap(f => f.frame.commands ?? []).find(c => "_tag" in c)
   if (move || commit.failed) {
     const scene = move && "scene" in move ? move.scene.spec.name : entry.sample.name
     result.push({

@@ -6,7 +6,6 @@ import type * as Stream from "effect/Stream"
 import type { Ticket } from "./Action.js"
 import type * as Player from "./Player.js"
 import type { Closed, InputFull, Lagged, PolicyBusy, TickFailed } from "./internal/errors.js"
-import type * as Route from "./Route.js"
 import * as Scene from "./Scene.js"
 import type { Confirmation } from "./Policy.js"
 import type { Source } from "./internal/trace.js"
@@ -16,7 +15,6 @@ export interface Definition<S extends Scene.Any, I extends S> {
   readonly version?: number
   readonly scenes: readonly S[]
   readonly initial: I
-  readonly routes?: readonly Route.Route<NoInfer<S>, NoInfer<S>>[]
 }
 
 interface BoundPolicy<S extends Scene.Any, E, R> {
@@ -43,39 +41,35 @@ export class Composition<S extends Scene.Any, I extends S, E = never, R = never,
 
 export function compose<T extends Scene.Tree>(root: T): Composition<Scene.Members<T>, T> {
   const scenes = new Set<Scene.Any>()
+  const independent = new Set<Scene.Any>()
   function register(scene: Scene.Any) {
     if (scenes.has(scene)) return
     scenes.add(scene)
-    if (Scene.isTree(scene)) scene.tree.children.forEach(register)
+    if (Scene.isTree(scene)) {
+      if (scene.tree.initial.session) independent.add(scene.tree.initial.scene)
+      scene.tree.children.forEach(register)
+    }
   }
   register(root)
-  return make<Scene.Members<T>, T>({
+  return registry<Scene.Members<T>, T>({
     name: root.spec.name, version: root.spec.version ?? 1,
     initial: root, scenes: [...scenes] as Scene.Members<T>[]
-  })
+  }, independent)
 }
 
 /** Build a closed set of scenes, all sharing one fixed tick boundary. */
-export function make<const S extends Scene.Any, I extends S>(definition: Definition<S, I>): Composition<S, I> {
-  const { name, version = 1, scenes, initial, routes = [] } = definition
+function registry<const S extends Scene.Any, I extends S>(definition: Definition<S, I>, independent: Set<Scene.Any>): Composition<S, I> {
+  const { name, version = 1, scenes, initial } = definition
   if (!name.trim() || !scenes.includes(initial)) throw new TypeError("Expected a name and registered initial scene")
   if (!Number.isSafeInteger(version) || version < 1) throw new TypeError("Invalid game version")
   const names = new Set<string>()
   for (const scene of scenes) {
     if (names.has(scene.spec.name)) throw new TypeError(`Duplicate scene ${scene.spec.name}`)
     names.add(scene.spec.name)
-    if (!scene.spec.inherited && scene.spec.clock.hz !== initial.spec.clock.hz) throw new TypeError("Scenes must use the same fixed tick rate")
-  }
-  const seen = new Map<Scene.Any, Set<string>>()
-  for (const route of routes) {
-    if (!scenes.includes(route.source)) throw new TypeError(`Unregistered route source ${route.source.spec.name}`)
-    const tags = seen.get(route.source) ?? new Set<string>()
-    if (tags.has(route.tag)) throw new TypeError(`Duplicate route ${route.source.spec.name}.${route.tag}`)
-    tags.add(route.tag)
-    seen.set(route.source, tags)
+    if (!independent.has(scene) && !scene.spec.inherited && scene.spec.clock.hz !== initial.spec.clock.hz) throw new TypeError("Scenes must use the same fixed tick rate")
   }
   return new Composition(Object.freeze({
-    name, version, initial, scenes: Object.freeze([...scenes]), routes: Object.freeze([...routes])
+    name, version, initial, scenes: Object.freeze([...scenes])
   }))
 }
 

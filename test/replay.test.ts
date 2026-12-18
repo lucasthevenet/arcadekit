@@ -1,11 +1,11 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Deferred, Effect, Schema } from "effect"
-import { Action, Event, Simulation, Session, Input, Policy, Route, Scene, Tick } from "arcadekit"
+import { Action, Event, Simulation, Session, Input, Policy, Scene, Tick } from "arcadekit"
 import { Replay, Snapshot } from "arcadekit/replay"
 import { Couriers, Dispatch, Packages } from "../examples/couriers.ts"
 import { Boost, Boosted, CoolingDown, Finished, Race } from "../examples/race.ts"
-import { Continue, Lobby, Pause, Relay, RunRequested, Start } from "../examples/relay.ts"
+import { Continue, Lobby, Pause, Relay, Start, WindRelay } from "../examples/relay.ts"
 import { Rink } from "../examples/rink.ts"
 
 const practice = Simulation.fromScene(Race)
@@ -65,10 +65,9 @@ function jumper(change: "model" | "event" | "throw" | "none" = "none") {
   return Simulation.fromScene(Scene.define({
     name: "Jumper", clock: Tick.fixed(60), actions: [Jump], model: Schema.Struct({ x: Schema.Finite }),
     input: { move: Input.axis(), jump: Input.button() }
-  }).logic({
+  }).make({
     init: () => ({ x: 0 }),
-    decide: { Jump: (_, action) => [new Jumped({ amount: action.amount + Number(change === "event") })] },
-    evolve: { Jumped: model => model },
+    update: { Jump: ($, action) => $.emit(new Jumped({ amount: action.amount + Number(change === "event") })) },
     step: $ => {
       if (change === "throw" && $.tick === 4) throw new Error("oops")
       const extra = change === "model" && $.tick === 4 ? 1 : 0
@@ -139,10 +138,20 @@ it.effect("a bounded recorder rotates whole intervals, owns immutable snapshots 
 
 it.effect("composed playback checks routed requests, active siblings, sleeping layers and the original match clock", () =>
   Effect.gen(function*() {
-    const game = Simulation.make({ ...Relay.definition, scenes: [...Relay.definition.scenes, Rink] })
+    const tree = (move: boolean) => Scene.define(WindRelay.spec).make({
+      initial: Scene.child(Lobby, { props: {} }), children: [Race, Rink, Pause],
+      update: {
+        Start: ($, { runId }) => move ? $.run(Scene.replace(Race, { runId })) : $.model,
+        PauseRun: $ => $.run(Scene.push(Pause, {})),
+        Continue: $ => $.run(Scene.pop()),
+        ReturnHome: $ => $.run(Scene.replace(Lobby, {}))
+      }
+    })
+    const root = tree(true)
+    const game = Simulation.fromScene(root)
     const live = yield* Session.open(game, {}, { seed: 99 })
     const recorder = yield* Replay.record(live, { checkpointInterval: 3 })
-    yield* live.send(Lobby, new Start({ runId: "game" }))
+    yield* live.send(root, new Start({ runId: "game" }))
     yield* live.step()
     yield* live.transition(Scene.parallel(Rink, {}))
     yield* live.step()
@@ -150,26 +159,26 @@ it.effect("composed playback checks routed requests, active siblings, sleeping l
     yield* live.transition(Scene.push(Pause, {}, { below: "sleep" }))
     yield* live.step({ Rink: { steer: 1 } })
     yield* live.step()
-    yield* live.send(Pause, new Continue())
+    yield* live.send(root, new Continue())
     yield* live.step()
     yield* live.step({ Rink: { steer: -0.5 } })
     const tape = yield* Replay.decode(Replay.encode(yield* recorder.stop))
     const end = yield* Replay.verify(game, tape)
     assert.equal(end.checkpoint, yield* live.checkpoint)
-    assert.deepEqual(end.state.scenes.map(m => m.name), ["Race", "Rink"])
+    assert.deepEqual(end.state.scenes.map(m => m.name), ["WindRelay", "Race", "Rink"])
     const pause = yield* Replay.seek(game, tape, 4)
-    assert.deepEqual(pause.state.scenes.map(m => m.status), ["sleeping", "sleeping", "active"])
-    assert.deepEqual(pause.frames.map(f => f.name), ["Pause"])
+    assert.deepEqual(pause.state.scenes.map(m => m.status), ["active", "sleeping", "sleeping", "active"])
+    assert.deepEqual(pause.frames.map(f => f.name), ["Pause", "WindRelay"])
     const branch = yield* Replay.branch(game, tape, 4)
-    yield* branch.send(Pause, new Continue())
+    yield* branch.send(root, new Continue())
     yield* branch.step()
     yield* branch.step({ Rink: { steer: -0.5 } })
     assert.equal(yield* branch.checkpoint, end.checkpoint)
-    const wrong = Simulation.make({ ...game.definition, routes: [] })
+    const wrong = Simulation.fromScene(tree(false))
     const mismatch = yield* Effect.flip(Replay.verify(wrong, tape))
     assert.ok(mismatch instanceof Replay.Diverged)
     assert.equal(mismatch.tick, 1)
-    assert.deepEqual(mismatch.path, ["route"])
+    assert.ok(mismatch.path.length > 0)
   }), 5000)
 
 it.effect("async preparations replay at the recorded boundary without I/O, including failed and superseded requests", () =>
@@ -178,15 +187,17 @@ it.effect("async preparations replay at the recorded boundary without I/O, inclu
     const Course = Scene.define({
       name: "Course", clock: Tick.fixed(60), props: Schema.Struct({ index: Schema.NumberFromString }),
       model: Schema.Struct({ x: Schema.Int }), prepared: Schema.Struct({ speed: Schema.NumberFromString })
-    }).logic({
+    }).make({
       init: $ => ({ x: $.props.index * $.prepared.speed }),
       step: $ => $.evolve({ x: x => x + $.prepared.speed })
     })
     let requests = 0
     let resources = 0
-    const game = Simulation.make({ name: "Loading", initial: Lobby, scenes: [Lobby, Course, Pause], routes: [
-      Route.on(Lobby, RunRequested, () => Scene.replace(Course, { index: 2 }))
-    ] }).pipe(
+    const Loading = Scene.define({ name: "Loading", actions: [Start] }).make({
+      initial: Scene.child(Lobby, { props: {} }), children: [Course, Pause],
+      update: { Start: $ => $.run(Scene.replace(Course, { index: 2 })) }
+    })
+    const game = Simulation.fromScene(Loading).pipe(
       Simulation.withPreparation(Scene.prepare(Course, ({ props }) => Effect.gen(function*() {
         requests++
         if (props.index === 0) return yield* Effect.fail("unavailable")
@@ -201,7 +212,7 @@ it.effect("async preparations replay at the recorded boundary without I/O, inclu
     yield* Effect.flip(fail.awaitReady)
     yield* live.step()
     const stale = yield* live.transition(Scene.push(Course, { index: 1 }))
-    yield* live.send(Lobby, new Start({ runId: "async" }))
+    yield* live.send(Loading, new Start({ runId: "async" }))
     yield* live.step()
     assert.ok((yield* Effect.flip(stale.awaitCommitted)) instanceof Session.Superseded)
     yield* live.step()
@@ -216,7 +227,7 @@ it.effect("async preparations replay at the recorded boundary without I/O, inclu
     yield* live.step()
     const tape = yield* Replay.decode(Replay.encode(yield* recorder.stop))
     assert.ok(tape.ticks[0]!.boundary?.failed)
-    assert.deepEqual(tape.ticks[1]!.boundary?.route, { _tag: "Replace", name: "Course", props: { index: "2" } })
+    assert.deepEqual(tape.ticks[1]!.boundary?.requested?.[0]?.move, { _tag: "Replace", name: "Course", props: { index: "2" } })
     assert.equal((yield* Replay.seek(game, tape, 3)).state.pending, key)
     const point = yield* Replay.verify(game, tape)
     assert.equal(point.checkpoint, yield* live.checkpoint)
@@ -228,7 +239,7 @@ it.effect("async preparations replay at the recorded boundary without I/O, inclu
     const alternate = yield* Replay.branch(game, tape, 0, {
       prepare: { Course: props => ({ speed: props.index + 1 }) }
     })
-    yield* alternate.send(Lobby, new Start({ runId: "fixture" }))
+    yield* alternate.send(Loading, new Start({ runId: "fixture" }))
     assert.deepEqual((yield* alternate.step()).state.current.state.model, { x: 6 })
     assert.equal(requests, 3)
     assert.equal(resources, 1)
@@ -274,7 +285,7 @@ it.effect("failed ticks and queued actions never enter the recording, and captur
     assert.equal((yield* Replay.verify(jumper(), tape)).checkpoint, yield* live.checkpoint)
 
     const broken = Scene.define({ name: "Broken", clock: Tick.fixed(60), model: Schema.Struct({ x: Schema.Number }) })
-      .logic({ init: () => ({ x: 0 }), step: () => ({ x: Infinity }) })
+      .make({ init: () => ({ x: 0 }), step: () => ({ x: Infinity }) })
     const match = yield* Session.open(Simulation.fromScene(broken), {})
     const bad = yield* Replay.record(match)
     assert.equal((yield* match.step()).state.model.x, Infinity)

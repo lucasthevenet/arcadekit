@@ -1,50 +1,39 @@
 import { Schema } from "effect"
-import { Action, Event, Simulation, Route, Scene, Tick } from "arcadekit"
-import { Finished, Race } from "./race.ts"
+import { Action, Simulation, Scene } from "arcadekit"
+import { Race } from "./race.ts"
 
-export class RunRequested extends Event.make("RunRequested", { runId: Schema.String }) {}
-export class Start extends Action.make("Start", { input: { runId: Schema.String }, events: [RunRequested] }) {}
-export class Resumed extends Event.make("Resumed") {}
-export class Continue extends Action.make("Continue", { events: [Resumed] }) {}
-export class Returned extends Event.make("Returned") {}
-export class ReturnHome extends Action.make("ReturnHome", { events: [Returned] }) {}
+export class Start extends Action.make("Start", { input: { runId: Schema.String } }) {}
+export class PauseRun extends Action.make("PauseRun") {}
+export class Continue extends Action.make("Continue") {}
+export class ReturnHome extends Action.make("ReturnHome") {}
 
-export const Lobby = Scene.define({
-  name: "Lobby", clock: Tick.fixed(60), model: Schema.Struct({}), actions: [Start]
-}).logic({
-  init: () => ({}),
-  decide: { Start: (_, action) => [new RunRequested({ runId: action.runId })] },
-  evolve: { RunRequested: m => m }
-})
-
-export const Pause = Scene.define({
-  name: "Pause", clock: Tick.fixed(60), model: Schema.Struct({}), actions: [Continue]
-}).logic({
-  init: () => ({}),
-  decide: { Continue: () => [new Resumed()] },
-  evolve: { Resumed: m => m }
-})
-
+export const Lobby = Scene.define({ name: "Lobby" }).make({})
+export const Pause = Scene.define({ name: "Pause" }).make({})
 export const Results = Scene.define({
-  name: "Results", clock: Tick.fixed(60),
-  props: Schema.Struct({ runId: Schema.String, ticks: Schema.Int }),
-  model: Schema.Struct({}), actions: [ReturnHome]
-}).logic({
-  init: () => ({}),
-  decide: { ReturnHome: () => [new Returned()] },
-  evolve: { Returned: m => m }
+  name: "Results",
+  props: Schema.Struct({ runId: Schema.String, ticks: Schema.Int })
+}).make({})
+
+const lobby = Scene.child(Lobby, { props: {} })
+const run = ({ runId }: Scene.Props<typeof Race.spec>) => Scene.child(Race, {
+  props: { runId },
+  onEmit: {
+    Finished: ($, { ticks }) => $.run(Scene.replace(Results, { runId, ticks }))
+  }
 })
 
-export const Relay = Simulation.make({
-  name: "WindRelay",
-  initial: Lobby,
-  scenes: [Lobby, Race, Pause, Results],
-  routes: [
-    Route.on(Lobby, RunRequested, e => Scene.replace(Race, { runId: e.runId })),
-    Route.on(Pause, Resumed, () => Scene.pop()),
-    Route.on(Race, Finished, (e, ctx) => Scene.replace(Results, {
-      runId: ctx.props.runId, ticks: e.ticks
-    })),
-    Route.on(Results, Returned, () => Scene.replace(Lobby, {}))
-  ]
+export const WindRelay = Scene.define({
+  name: "WindRelay", actions: [Start, PauseRun, Continue, ReturnHome]
+}).make({
+  initial: lobby,
+  children: [Race, Pause, Results],
+  restoreChild: { Race: run },
+  update: {
+    Start: ($, { runId }) => $.run(Scene.replace(run({ runId }))),
+    PauseRun: $ => $.run(Scene.push(Pause, {})),
+    Continue: $ => $.run(Scene.pop()),
+    ReturnHome: $ => $.run(Scene.replace(lobby))
+  }
 })
+
+export const Relay = Simulation.fromScene(WindRelay)

@@ -13,7 +13,7 @@ class Add extends Action.make("Add", {
 }) {}
 const add = (value: number) => new Add({ value })
 const clock = Tick.fixed(30)
-const Counter = Scene.define({ name: "Counter", clock, model: Schema.Array(Schema.Int), actions: [Add] }).logic({
+const Counter = Scene.define({ name: "Counter", clock, model: Schema.Array(Schema.Int), actions: [Add] }).make({
   init($) {
     $.every("b", 2, add(2))
     $.after("a", 4, add(99))
@@ -21,12 +21,12 @@ const Counter = Scene.define({ name: "Counter", clock, model: Schema.Array(Schem
     $.after("c", 2, add(0))
     return []
   },
-  decide: { Add: (_, { value }) => value ? [new Added({ value })] : new Zero() },
-  evolve: {
-    Added(m, { value }, $) {
+  update: {
+    Add($, { value }) {
+      if (!value) return $.reject(new Zero())
       if (value === 2 && $.tick === 4) assert.equal($.cancel("b"), true)
       if (value === 1) $.after("d", 1, add(4))
-      return [...m, value]
+      return $.set([...$.model, value]).emit(new Added({ value }))
     }
   }
 })
@@ -81,7 +81,7 @@ it("malformed timer queues and random cursors fail checkpoint validation", () =>
 })
 
 it("named streams start from the seed and are isolated from other streams and default draws", () => {
-  const make = (noise: number) => Scene.define({ name: "Draw", clock, model: Schema.Array(Schema.Finite) }).logic({
+  const make = (noise: number) => Scene.define({ name: "Draw", clock, model: Schema.Array(Schema.Finite) }).make({
     init({ random }) {
       for (let i = 0; i < noise; i++) random()
       return []
@@ -106,7 +106,7 @@ it("named streams start from the seed and are isolated from other streams and de
 
 it("invalid delays, leaks and failed ticks cannot mutate a published queue or cursor", () => {
   let draw: () => number, cancel: () => boolean
-  const test = Scene.define({ name: "Clock", clock, model: Schema.Int, actions: [Add] }).logic({
+  const test = Scene.define({ name: "Clock", clock, model: Schema.Int, actions: [Add] }).make({
     init($) {
       for (const n of [0, -1, 1.5, Infinity, NaN]) assert.throws(() => $.after("x", n, add(1)))
       assert.throws(() => $.every("", 1, add(2)))
@@ -116,8 +116,11 @@ it("invalid delays, leaks and failed ticks cannot mutate a published queue or cu
       cancel = () => $.cancel("a")
       return 0
     },
-    decide: { Add: () => [new Added({ value: 3 })] },
-    evolve: { Added(m, _, $) { $.random.for("spin")(); $.every("b", 2, add(4)); return m } },
+    update: { Add($) {
+      $.random.for("spin")()
+      $.every("b", 2, add(4))
+      return $.emit(new Added({ value: 3 }))
+    } },
     step($) { $.after("x", Number.MAX_SAFE_INTEGER, add(1)); return 1 }
   })
   const start = test.initial({})

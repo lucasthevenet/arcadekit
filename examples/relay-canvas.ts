@@ -1,11 +1,11 @@
-import { Scene } from "arcadekit"
 import { BrowserHost, Canvas } from "arcadekit/browser"
 import { Boost } from "./race.ts"
-import { Continue, Pause, Relay, ReturnHome, Start } from "./relay.ts"
+import { Continue, PauseRun, Relay, ReturnHome, Start } from "./relay.ts"
 
 export const RelayScreen = Canvas.game(Relay).make({
   size: [480, 160],
   views: {
+    WindRelay: { view: () => [] },
     Lobby: {
       onPress: { Enter: new Start({ runId: "practice" }) },
       view: h => [
@@ -15,8 +15,7 @@ export const RelayScreen = Canvas.game(Relay).make({
       ]
     },
     Race: {
-      onPress: { Space: new Boost() },
-      onTransition: { KeyP: Scene.push(Pause, {}) },
+      onPress: { Space: new Boost(), KeyP: new PauseRun() },
       view: (h, f) => [
         h.rect("surface", { x: 0, y: 0, width: 480, height: 160, fill: "#102a43" }),
         h.rect("track", { x: 24, y: 78, width: 432, height: 4, fill: "#527692" }),

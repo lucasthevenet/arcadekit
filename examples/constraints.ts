@@ -29,7 +29,7 @@ export const bellWalk = Effect.gen(function*() {
   const world = World.define({ ...physics, systems: [walk, ...physics.systems] })
   return Scene.define({
     name: "BellWalk", world, input, clock: Tick.fixed(60), model: Schema.Int, events: [Physics2D.Contact]
-  }).logic({
+  }).make({
     init({ world }) {
       for (const [from, to, top] of platforms) {
         const block = Body.fixed({ shape: Shape.box(to - from, 1), groups: Groups.make(1) })
@@ -45,11 +45,10 @@ export const bellWalk = Effect.gen(function*() {
       world.spawn(Body.prefab, Body.at(walker, { x: 1, y: .46 }))
       return 0
     },
-    evolve: {
-      Contact(count, { phase, a, b }, $) {
+    update: {
+      Contact({ model: count, world }, { phase, a, b }) {
         if (phase !== "begin") return count
-        const bodies = $.world.rows(view)
-        const kinds = bodies.filter(row => row.entity.index === a.index || row.entity.index === b.index)
+        const kinds = world.rows(view).filter(row => row.entity.index === a.index || row.entity.index === b.index)
           .map(row => row.body.kind)
         return count + Number(kinds.includes("dynamic") && kinds.includes("kinematic"))
       }

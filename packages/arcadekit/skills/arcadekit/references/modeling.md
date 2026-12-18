@@ -76,7 +76,7 @@ Read [Tick timers](https://arcadekit.dev/guides/time/) and [the order of a tick]
 
 ## Match a mechanic to an existing module
 
-Define a ruleset once. For definitions that expose `.schema` and `.initial()`, use the schema for the model field and create a fresh initial value for each player. When an operation returns an Effect `Result` synchronously, match its success and failure in the decision and apply the accepted change in `evolve`.
+Define a ruleset once. For definitions that expose `.schema` and `.initial()`, use the schema for the model field and create a fresh initial value for each player. When an operation returns an Effect `Result` synchronously, match its success and failure in the `update` handler. Return the updated model on success or `$.reject` on refusal.
 
 | Mechanic | Design choice |
 | --- | --- |

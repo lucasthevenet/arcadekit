@@ -51,7 +51,7 @@ export const dominoes = Effect.gen(function*() {
   const scene = Scene.define({
     name: "DominoRun", clock: Tick.fixed(60), world, actions: [Push, Restart],
     model: Schema.Struct({ running: Schema.Boolean, elapsed: Schema.Int, fallen: Schema.Int, impacts: Schema.Int })
-  }).logic({
+  }).make({
     init({ world }) {
       world.spawn(Body.prefab, Body.at(floor, Vec3.make(0, -board.y / 2, 0)))
       start.forEach((pose, index) => {
@@ -59,24 +59,18 @@ export const dominoes = Effect.gen(function*() {
       })
       return ready
     },
-    decide: {
-      Push: ({ model }) => model.running ? [] : [new Started()],
-      Restart: () => [new Reset()]
-    },
-    evolve: {
-      Started(model, _, { world }) {
+    update: {
+      Push: $ => $.model.running ? $.model : $.write(world => {
         const first = world.rows(tiles)[0]!.entity
         world.set(first, Body.Impulse, push)
-        return { ...model, running: true }
-      },
-      Reset(_, __, { world }) {
+      }).evolve({ running: true }).emit(new Started()),
+      Restart: $ => $.write(world => {
         for (const { entity, order } of world.rows(tiles)) {
           world.set(entity, Body.Pose, start[order.index]!)
           world.set(entity, Body.Velocity, Body.motion())
           world.set(entity, Body.Impulse, Body.motion())
         }
-        return ready
-      }
+      }).set(ready).emit(new Reset())
     },
     step({ model, world }) {
       if (!model.running || model.fallen === count) return model

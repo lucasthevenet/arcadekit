@@ -119,7 +119,7 @@ it.effect("a broken invariant stops the session with the previous checkpoint", (
   Effect.gen(function*() {
     const broken = Scene.define({
       name: "Broken", clock: Tick.fixed(30), model: Schema.Struct({ x: Schema.Int })
-    }).logic({
+    }).make({
       init: () => ({ x: 0 }),
       step: $ => $.evolve({ x: n => n + 1 }),
       invariants: { AtOrigin: m => m.x === 0 }

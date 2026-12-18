@@ -17,10 +17,9 @@ class Pause extends Action.player("Pause", { events: [Paused] }) {}
 class Resume extends Action.player("Resume", { events: [Resumed] }) {}
 const Field = Scene.define({
   name: "Field", clock: Tick.fixed(20), model: Schema.Boolean, actions: [Pause, Resume]
-}).logic({
+}).make({
   init: () => false,
-  decide: { Pause: () => [new Paused()], Resume: () => [new Resumed()] },
-  evolve: { Paused: () => true, Resumed: () => false }
+  update: { Pause: $ => $.set(true).emit(new Paused()), Resume: $ => $.set(false).emit(new Resumed()) }
 })
 const Match = Multiplayer.bind(Multiplayer.define(Simulation.fromScene(Field), {
   maxPlayers: 1, input: {}

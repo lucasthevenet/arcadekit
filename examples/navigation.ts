@@ -49,30 +49,28 @@ const initial = () => depart(chart, destination, 2, false)
 
 export const Harbor = Scene.define({
   name: "HarborPilot", clock: Tick.fixed(60), model, actions: [Edit, Toggle, Reset, Budget]
-}).logic({
+}).make({
   init: initial,
-  decide: {
-    Edit({ model }, { x, y, tool }) {
+  update: {
+    Edit($, { x, y, tool }) {
+      const m = $.model
       const point = Vec2.make(x, y)
-      if (!Nav.walkable(chart, point) || same(point, port) || same(point, cell(model.position))) return []
-      if (tool === "buoy" ? same(point, model.goal) : !Nav.walkable(model.map, point)) return []
-      return [new Edited({ x, y, tool })]
-    },
-    Toggle: ({ model }) => model.route._tag === "Unreachable" ? [] : [new Toggled()],
-    Reset: () => [new Cleared()],
-    Budget: (_, { budget }) => [new BudgetChanged({ budget })]
-  },
-  evolve: {
-    Edited(m, { x, y, tool }) {
-      const goal = tool === "flag" ? Vec2.make(x, y) : m.goal
+      if (!Nav.walkable(chart, point) || same(point, port) || same(point, cell(m.position))) return m
+      if (tool === "buoy" ? same(point, m.goal) : !Nav.walkable(m.map, point)) return m
+      const goal = tool === "flag" ? point : m.goal
       const map = tool === "flag" ? m.map : Nav.update(m.map, [
         { x, y, cost: m.map.rows[y]![x] ? 0 : chart.rows[y]![x]! }
       ])
-      return { ...m, map, goal, route: Nav.start(map, cell(m.position), goal), next: 0 }
+      return $.evolve({ map, goal, route: Nav.start(map, cell(m.position), goal), next: 0 })
+        .emit(new Edited({ x, y, tool }))
     },
-    Toggled: m => arrived(m) ? depart(m.map, m.goal, m.budget, true) : { ...m, sailing: !m.sailing },
-    Cleared: initial,
-    BudgetChanged: (m, { budget }) => ({ ...m, budget })
+    Toggle($) {
+      const m = $.model
+      if (m.route._tag === "Unreachable") return m
+      return $.set(arrived(m) ? depart(m.map, m.goal, m.budget, true) : { ...m, sailing: !m.sailing }).emit(new Toggled())
+    },
+    Reset: $ => $.set(initial()).emit(new Cleared()),
+    Budget: ($, { budget }) => $.evolve({ budget }).emit(new BudgetChanged({ budget }))
   },
   step({ model: m, dt }) {
     const route = Nav.advance(m.route, m.budget)

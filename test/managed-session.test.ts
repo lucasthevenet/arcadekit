@@ -3,17 +3,16 @@ import { it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
 import { TestClock } from "effect/testing"
 import { Action, Event, Input, Policy, Scene, Session, Simulation, Tick } from "arcadekit"
-import { Lobby, Pause, Relay, Start } from "../examples/relay.ts"
+import { Pause, Relay, Start, WindRelay } from "../examples/relay.ts"
 
 class Moved extends Event.make("Moved") {}
 class Move extends Action.player("Move", { events: [Moved] }) {}
 const Arena = Scene.define({
   name: "Arena", clock: Tick.fixed(20), model: Schema.Finite,
   input: { x: Input.axis() }, actions: [Move]
-}).logic({
+}).make({
   init: () => 0,
-  decide: { Move: () => [new Moved()] },
-  evolve: { Moved: n => n + 1 },
+  update: { Move: $ => $.set($.model + 1).emit(new Moved()) },
   step: $ => $.set($.model + $.input.x)
 })
 
@@ -47,7 +46,7 @@ it.effect("sampler, policy and tick failures terminate the driver and close pend
     const ranked = yield* Session.start(Simulation.fromScene(Arena).pipe(Simulation.withPolicy(policy)), {})
     yield* ranked.player.send(new Move())
     const crash = Scene.define({ name: "Crash", clock: Tick.fixed(20), model: Schema.Int })
-      .logic({ init: () => 0, step: () => { throw Error("crash") } })
+      .make({ init: () => 0, step: () => { throw Error("crash") } })
     const broken = yield* Session.start(crash, {})
     yield* TestClock.adjust(50)
     assert.equal(yield* Effect.flip(auto.awaitExit), "disconnected")
@@ -59,14 +58,14 @@ it.effect("sampler, policy and tick failures terminate the driver and close pend
 it.effect("managed compositions keep scene routing, pause and restore on tick boundaries", () =>
   Effect.gen(function*() {
     const session = yield* Session.start(Relay, {})
-    yield* session.send(Lobby, new Start({ runId: "1" }))
+    yield* session.send(WindRelay, new Start({ runId: "1" }))
     yield* TestClock.adjust(17)
     assert.equal(yield* session.read(s => s.current.name), "Race")
     yield* session.transition(Scene.push(Pause, {}))
     yield* TestClock.adjust(34)
-    const paused = yield* session.read(s => s.scenes[0]!.state.tick)
+    const paused = yield* session.read(s => s.scenes[1]!.state.tick)
     yield* TestClock.adjust(50)
-    assert.equal(yield* session.read(s => s.scenes[0]!.state.tick), paused)
+    assert.equal(yield* session.read(s => s.scenes[1]!.state.tick), paused)
     const restored = yield* Session.restore(Relay, yield* session.checkpoint)
     assert.equal(yield* restored.read(s => s.current.name), "Pause")
   }))

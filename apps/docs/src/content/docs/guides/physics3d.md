@@ -26,7 +26,7 @@ const run = Effect.gen(function*() {
   const scene = Scene.define({
     name: "Tumble", clock: Tick.fixed(60), world: World.define(physics),
     model: Schema.Struct({})
-  }).logic({
+  }).make({
     init({ world }) {
       const floor = Body.fixed({ shape: Shape.box(10, 0.5, 10) })
       const crate = Body.dynamic({ shape: Shape.box(1, 1, 1), friction: 0.7, ccd: true })
@@ -71,6 +71,6 @@ const dumbbell = Shape.compound([
 ])
 ```
 
-Compound parts accept local positions and quaternion rotations. They share material, sensor settings, collision masks and one entity reference. Parts must be primitives. For a sweep or overlap, pass either a packed pose or `{ x, y, z, rotation }`. Omit the rotation for an axis-aligned query. The [frame methods](/guides/physics2d/#filtering-and-queries) return 3D points and normals. To emit contacts into scene logic use `events: true` on the solver, `events: [Physics3D.Contact]` on the scene and an `evolve.Contact` handler.
+Compound parts accept local positions and quaternion rotations. They share material, sensor settings, collision masks and one entity reference. Parts must be primitives. For a sweep or overlap, pass either a packed pose or `{ x, y, z, rotation }`. Omit the rotation for an axis-aligned query. The [frame methods](/guides/physics2d/#filtering-and-queries) return 3D points and normals. To emit contacts into scene logic use `events: true` on the solver, `events: [Physics3D.Contact]` on the scene and an `update.Contact` handler.
 
 Run `pnpm run test:physics3d` to replay 300 recorded ticks in Chromium and exercise the Three.js controls. `pnpm run bench:physics3d` measures 600 simulation ticks with ECS, contacts and binary snapshots, then repeats those ticks from a checkpoint and checks the final state. Rendering and explicit JSON serialization are excluded from the timing.

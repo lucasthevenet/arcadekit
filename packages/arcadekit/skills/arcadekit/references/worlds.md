@@ -61,7 +61,7 @@ init(ctx) {
 The phases run in order from `input` through `decisions`, `intent`, `motion`, `physics`, `contacts`, `gameplay`, `cleanup` and `commit`. The [scene's action decisions](./building-blocks.md) run after the `input` systems and before the `decisions` systems. The scene's `step` runs after the `gameplay` systems.
 
 - Order competing writers in one phase explicitly with `System.before`, `System.after` or `System.group`. Field writes are visible to the next system. Structural commands inside a system require `commands: true` and become visible at phase boundaries.
-- Declare system-emitted facts on the system and scene. The scene's `evolve` handlers apply them in order when the system returns.
+- Declare system-emitted facts on the system and scene. Optional system fact handlers in `update` apply them in order when the system returns.
 - For modules that contribute related systems and resources, `Plugin.assemble` from `arcadekit/plugins` composes declarations and Layers.
 
 Read [ECS](https://arcadekit.dev/guides/ecs/) and [Plugins](https://arcadekit.dev/guides/plugins/).
@@ -94,7 +94,7 @@ const physics = yield* Rapier2D.make({ gravity: { x: 0, y: 0 } })
 const Preview = Scene.define({
   name: "DockPreview", clock: Tick.fixed(60),
   model: Schema.Struct({}), world: World.define(physics)
-}).logic({
+}).make({
   init({ world }) {
     const pier = Body.fixed({ shape: Shape.box(1, 8) })
     const hull = Body.dynamic({ shape: Shape.box(2, 1) })

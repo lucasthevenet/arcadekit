@@ -232,7 +232,7 @@ it.effect("agents sharing a tree keep independent ECS cursors after checkpoint a
   const factory = Scene.define({
     name: "Factory", clock: Tick.fixed(60), model: Schema.Struct({}),
     world: World.define({ components: [Brain, Mode], systems: [decide] })
-  }).logic({
+  }).make({
     init({ world }) {
       for (let i = 0; i < 32; i++) world.spawn(Worker, { brain: newWorker(), mode: duty.initial() })
       return {}

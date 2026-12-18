@@ -1,6 +1,6 @@
 import { Effect } from "effect"
 import { Command, Subscription } from "arcadekit/commands"
-import { Session } from "arcadekit"
+import { Action, Scene, Session } from "arcadekit"
 import { Radio, Forecast, forecast, type Route } from "../examples/commands.ts"
 declare const owner: Command.Owner<{ route: Route; weather: string }>
 const job: Effect.Effect<string, Command.Full | Command.Closed, Forecast> = owner.run(forecast("Marsh"))
@@ -20,3 +20,12 @@ Subscription.make("room", Effect.succeed("hello"))
 
 // @ts-expect-error opening Radio requires Forecast
 Effect.runPromise(Effect.scoped(Session.open(Radio, {})))
+
+class RequestWeather extends Action.make("RequestWeather") {}
+const Weather = Scene.define({ name: "Weather", actions: [RequestWeather] }).make({
+  update: {
+    RequestWeather: $ => $.run(forecast("Marsh").pipe(Command.map(() => undefined))).set({})
+  }
+})
+// @ts-expect-error chaining a model update after a command must retain its service
+Effect.runPromise(Effect.scoped(Session.open(Weather, {})))

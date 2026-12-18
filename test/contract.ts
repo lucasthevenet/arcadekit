@@ -5,10 +5,14 @@ import { Story } from "arcadekit/testing"
 import { Boost, Finished, Race } from "../examples/race.ts"
 import { Ranked, Scores, type Unavailable } from "../examples/ranked.ts"
 
+import { Arena, Rally, type Lobby, type Matchmaking, type Party } from "../examples/rally.ts"
+import { Pong } from "../examples/pong.ts"
+import { BrowserHost, type Canvas } from "arcadekit/browser"
+
 type Check<T extends true> = T
 type Equal<X, Y> = [X, Y] extends [Y, X] ? true : false
 type D = typeof Race.spec
-type Rules = Scene.Rules<D>
+type Rules = Scene.Program<D>
 const session = Session.open(Ranked, { runId: "type" })
 const story = Story.make(Race, { runId: "type" })
 export type Checks = [
@@ -27,19 +31,17 @@ Story.make(Race, { runId: 123 })
 Session.open(Ranked, {})
 // @ts-expect-error actions cannot provide outcomes
 new Boost({ distance: 999 })
-// @ts-expect-error a decision cannot emit an unrelated event
-export const illegal: Rules["decide"]["Boost"] = () => [new Finished({ ticks: 1 })]
+// @ts-expect-error an update cannot emit an unrelated event
+export const illegal: Rules["update"]["Boost"] = $ => $.emit(new Finished({ ticks: 1 }))
 // @ts-expect-error undeclared rejection
-export const badRefusal: Rules["decide"]["Boost"] = () => ({ _tag: "Other" })
-// @ts-expect-error omitted decision
-export const missing: Rules["decide"] = {}
-// @ts-expect-error omitted event
-export const missingFold: Rules["evolve"] = { Boosted: m => m }
+export const badRefusal: Rules["update"]["Boost"] = $ => $.reject({ _tag: "Other" })
+// @ts-expect-error omitted update
+export const missing: Rules["update"] = {}
 // @ts-expect-error no promises in step
 export const suspended: Rules["step"] = async $ => $.model
 // @ts-expect-error no effects in step
 export const io: Rules["step"] = $ => Effect.succeed($.model)
-declare const step: Scene.Step<D>
+declare const step: Scene.FrameContext<D>
 // @ts-expect-error immutable state
 step.model.charges = 3
 // @ts-expect-error wrong field type
@@ -47,14 +49,14 @@ step.evolve({ charges: "3" })
 // @ts-expect-error unknown field
 step.evolve({ fuel: 88 })
 // @ts-expect-error wrong discriminant
-step.record(new Boost())
+step.emit(new Boost())
 
 const empty = Scene.define({ name: "Empty", clock: Tick.fixed(60), model: Schema.Struct({}) })
-empty.logic({ init: () => ({}), step: () => ({}) })
+empty.make({ init: () => ({}), step: () => ({}) })
 // @ts-expect-error even an empty model must reject promises
-empty.logic({ init: () => ({}), step: async () => ({}) })
+empty.make({ init: () => ({}), step: async () => ({}) })
 // @ts-expect-error even an empty model must reject effects
-empty.logic({ init: () => ({}), step: () => Effect.void })
+empty.make({ init: () => ({}), step: () => Effect.void })
 
 class Changed extends Event.make("Changed", { value: Schema.Int }) {}
 class Change extends Action.make("Change", { input: { value: Schema.Int }, events: [Changed] }) {}
@@ -63,10 +65,12 @@ Policy.on(Race, Changed)
 const counter = Scene.define({
   name: "Counter", model: Schema.Struct({ value: Schema.Int }),
   actions: [Change, Boost], clock: Tick.fixed(30)
-}).logic({
+}).make({
   init: () => ({ value: 0 }),
-  decide: { Change: (_, a) => [new Changed({ value: a.value })], Boost: () => [] },
-  evolve: { Changed: (_, event) => ({ value: event.value }), Boosted: model => model }
+  update: {
+    Change: ($, { value }) => $.set({ value }).emit(new Changed({ value })),
+    Boost: $ => $.model
+  }
 })
 declare const opened: Session.Session<typeof counter.spec>
 const ticket = opened.send(new Change({ value: 4 }))
@@ -100,3 +104,19 @@ export const missingUpdate: Program["update"] = {}
 export const asyncUpdate: Program["update"]["Boost"] = async $ => $.model
 // @ts-expect-error models require an initializer
 counter.spec.model && Scene.define({ name: "Missing", model: Schema.Int }).make({})
+
+declare const surface: HTMLCanvasElement
+const rally = Session.open(Rally, {})
+const hosted = BrowserHost.run(Rally, {}, surface)
+const local = BrowserHost.run(Pong, {}, surface)
+export type RootServices = [
+  Check<Equal<Effect.Services<typeof rally>, Scope.Scope | Party | Lobby | Matchmaking>>,
+  Check<Equal<Effect.Services<typeof hosted>, Party | Lobby | Matchmaking>>,
+  Check<Equal<Effect.Error<typeof hosted>, Simulation.TickFailed | Canvas.CanvasUnavailable>>,
+  Check<Equal<Effect.Services<typeof local>, never>>,
+  Check<Equal<Effect.Error<typeof local>, Simulation.TickFailed | Canvas.CanvasUnavailable>>
+]
+// @ts-expect-error local props and an independent session are mutually exclusive
+Scene.child(Arena, { props: { map: "training" }, session: Effect.never })
+// @ts-expect-error a hosted child needs a player, confirmed observations and state of the chosen scene
+Scene.child(Arena, { session: Session.open(Pong, {}) })

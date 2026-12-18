@@ -47,24 +47,21 @@ export const deliveryRoute = (distance: number) => Scene.define({
   name: "Couriers", clock: Tick.fixed(60), world: Course,
   model: Schema.Struct({ delivered: Schema.Int }),
   actions: [Dispatch], events: [Delivered]
-}).logic({
+}).make({
   init({ world }) {
     world.setResource(FinishLine, distance)
     return { delivered: 0 }
   },
-  decide: {
-    Dispatch: (_, { parcel, speed }) => speed > 0 && speed <= 12
-      ? [new Dispatched({ parcel, speed })]
-      : new InvalidSpeed()
-  },
-  evolve: {
-    Dispatched(model, event, { world }) {
-      world.spawn(Courier, {
-        position: { x: 0, y: 0 }, velocity: { x: event.speed, y: 0 }, cargo: { parcel: event.parcel }
-      })
-      return model
+  update: {
+    Dispatch($, { parcel, speed }) {
+      if (speed <= 0 || speed > 12) return $.reject(new InvalidSpeed())
+      return $.write(world => {
+        world.spawn(Courier, {
+          position: { x: 0, y: 0 }, velocity: { x: speed, y: 0 }, cargo: { parcel }
+        })
+      }).emit(new Dispatched({ parcel, speed }))
     },
-    Delivered: model => ({ delivered: model.delivered + 1 })
+    Delivered: $ => $.evolve({ delivered: n => n + 1 })
   },
   invariants: {
     NoMissedDeliveries: (_, world) => world.rows(Packages).every(row => row.at.x < world.resource(FinishLine))

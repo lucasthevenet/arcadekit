@@ -2,6 +2,7 @@ import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import type { Definition } from "../Composition.js"
 import * as Scene from "../Scene.js"
+import { Offline } from "./commands.js"
 import { InvalidCheckpoint } from "./errors.js"
 import type { Layers, Participant } from "./layers.js"
 
@@ -24,6 +25,7 @@ const envelope = Schema.Struct({
       name: Schema.String,
       id: positive,
       status: Schema.Literals(["active", "paused", "sleeping"]),
+      handlers: Schema.optionalKey(Schema.Array(Schema.String)),
       disconnected: Schema.optionalKey(Schema.Literal(true)),
       checkpoint: Schema.String
     }))
@@ -48,6 +50,10 @@ export type Start<S extends Scene.Any, I extends S> = Restored<S> | {
   readonly seed: number
 }
 
+export function handlerTags(binding?: Scene.Mount) {
+  return binding?.onEmit && Object.keys(binding.onEmit).sort()
+}
+
 // Keep the original layers. The flattened public snapshot loses local activity and owner relationships.
 export function checkpoint<S extends Scene.Any, I extends S>(
   definition: Definition<S, I>, stack: Layers<Participant<S>>, counters: Counters
@@ -59,6 +65,7 @@ export function checkpoint<S extends Scene.Any, I extends S>(
         ...(owner !== undefined && { owner }), below,
         members: members.map(({ slot, status }) => ({
           name: slot.scene.spec.name, id: slot.id, status,
+          handlers: slot.handlers ?? handlerTags(slot.binding),
           ...(slot.external && { disconnected: true as const }),
           checkpoint: slot.scene.checkpoint((slot.external ?? slot.state) as never)
         })) as [EncodedStack["layers"][number]["members"][number], ...EncodedStack["layers"][number]["members"][number][]]
@@ -80,9 +87,10 @@ export function checkpoint<S extends Scene.Any, I extends S>(
 
 /** Validate all scenes, including their worlds and invariants, before acquiring any instance resources. */
 export function restore<S extends Scene.Any, I extends S>(
-  definition: Definition<S, I>, json: string
+  definition: Definition<S, I>, json: string, verifying = false
 ): Effect.Effect<Restored<S>, InvalidCheckpoint> {
   return Effect.gen(function*() {
+    const offline = verifying || (yield* Offline)
     const { data, scenes } = yield* Effect.try({
       try() {
         const data = decode(JSON.parse(json))
@@ -136,13 +144,20 @@ export function restore<S extends Scene.Any, I extends S>(
         }
         const binding = yield* Effect.try({
           try() {
-            if (!parent || !Scene.isTree(parent.scene)) return undefined
+            if (!parent || !Scene.isTree(parent.scene)) {
+              if (member.disconnected || member.handlers) throw new TypeError("Unexpected root binding")
+              return undefined
+            }
             const tree = parent.scene.tree
             const props = (state as { readonly tick: number; readonly props: never }).props
             const resolve = tree.restoreChild && Object.hasOwn(tree.restoreChild, member.name) && tree.restoreChild[member.name]
             const binding = (resolve ? resolve(props) : undefined) ??
               (tree.initial.scene === scene ? tree.initial : undefined)
-            if (member.disconnected && (!binding?.session || !binding.onExit)) throw new TypeError("No recovery for hosted child")
+            if (!!member.disconnected !== !!binding?.session ||
+                JSON.stringify(handlerTags(binding) ?? []) !== JSON.stringify(member.handlers ?? [])) {
+              throw new TypeError("Missing or incompatible child binding")
+            }
+            if (member.disconnected && !offline && !binding?.onExit) throw new TypeError("No recovery for hosted child")
             if (binding && binding.scene !== scene) throw new TypeError("Incorrect restored binding")
             return binding
           },

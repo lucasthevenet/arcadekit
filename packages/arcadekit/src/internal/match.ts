@@ -12,7 +12,7 @@ import type { Options } from "../Session.js"
 import type * as Scene from "../Scene.js"
 import type { Start } from "./checkpoint.js"
 import { Closed, InputFull, PolicyBusy } from "./errors.js"
-import { bubble, decide, inspect, walk, simulate, type Frame, type Slot } from "./layers.js"
+import { bubble, inspect, walk, simulate, type Frame, type Slot } from "./layers.js"
 import { observations } from "./observations.js"
 import { capacity, runtime } from "./runtime.js"
 import type { Reaction } from "./simulation.js"
@@ -59,7 +59,8 @@ export function openMatch<S extends Scene.Any, I extends S, E, R, P>(
 
     const transition: Match<S, E, P>["transition"] = move => lock.withPermit(Effect.uninterruptible(Effect.gen(function*() {
       if (match.closed) return yield* Effect.fail(new Closed())
-      const ticket = yield* tree.request(move)
+      const root = tree.stack[0]!.members[0]!.slot
+      const ticket = yield* tree.request(move, root.children ? root : undefined)
       if (match.closed) {
         tree.close()
         return yield* Effect.fail(new Closed())
@@ -95,13 +96,12 @@ export function openMatch<S extends Scene.Any, I extends S, E, R, P>(
       }))
     }
 
-    // Stage every scene first. A broken sibling or route cannot publish a partial tick.
+    // Stage every scene first. A broken sibling or handler cannot publish a partial tick.
     function stage(inputs: Readonly<Record<string, unknown>>) {
       const frames: Staged<S>[] = []
       const jobs: Effect.Effect<void, E, R>[] = []
       const incoming: { slot: Slot<S>; events: Frame["events"] }[] = []
       let eventIndex = 0
-      let move: Scene.Transition<S> | undefined
       const reactions = new Map<number, Reaction[]>()
       for (const { slot, status } of walk(tree.stack, true)) {
         if (status !== "active") continue
@@ -118,7 +118,6 @@ export function openMatch<S extends Scene.Any, I extends S, E, R, P>(
         bubble(slot, frame, reactions)
         frames.push({ slot, frame })
         for (const event of frame.events) {
-          if (!move) move = decide(game.definition.routes, slot.scene, event, frame)
           const index = eventIndex++
           for (const policy of game.policies) {
             if (policy.scene === slot.scene && policy.tag === event._tag) {
@@ -128,7 +127,7 @@ export function openMatch<S extends Scene.Any, I extends S, E, R, P>(
           }
         }
       }
-      return { frames, jobs, move, incoming }
+      return { frames, jobs, incoming }
     }
 
     const step: Match<S, E, P>["step"] = (inputs = {}) => lock.withPermit(Effect.uninterruptible(Effect.gen(function*() {
@@ -147,8 +146,7 @@ export function openMatch<S extends Scene.Any, I extends S, E, R, P>(
       } catch (cause) {
         return yield* match.fail(tick + 1, cause)
       }
-      const { frames, jobs, move, incoming } = staged
-      if (move) yield* tree.request(move)
+      const { frames, jobs, incoming } = staged
       for (const { slot } of live) {
         if (!slot.link) continue
         const consumed = incoming.find(f => f.slot === slot)
@@ -177,7 +175,7 @@ export function openMatch<S extends Scene.Any, I extends S, E, R, P>(
       const finish = tree.commit()
       state = snapshot()
       if (commits.active) commits.publish({
-        tick, frames, incoming, route: move, applied: tree.applied, pending: tree.pending,
+        tick, frames, incoming, applied: tree.applied, pending: tree.pending,
         failed: tree.last?._tag === "TransitionFailed" && tree.last !== previousTransition
       })
       observers.publish(state, () => {

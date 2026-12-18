@@ -121,8 +121,14 @@ export function composed<S extends Scene.Any, I extends S, E, R, P, H, N, F>(
       const sample = yield* controls.sample
       const focus = current.current
       for (const command of sample.commands) {
-        if ("action" in command) yield* session.send(focus.scene as S, command.action, { instance: focus.id })
-        else yield* session.transition(command.transition)
+        if ("action" in command) {
+          let target: Session.Instance<S> | undefined = focus
+          while (target && !target.scene.spec.actions?.some(a => a.tag === command.action._tag)) {
+            const parentId: number | undefined = target.parentId
+            target = current.scenes.find(entry => entry.id === parentId)
+          }
+          if (target) yield* session.send(target.scene as S, command.action, { instance: target.id })
+        } else yield* session.transition(command.transition)
       }
       const result = yield* session.step({ [focus.name]: sample.input } as Session.Inputs<S>)
       previous = current

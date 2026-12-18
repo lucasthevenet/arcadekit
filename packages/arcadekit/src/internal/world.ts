@@ -27,7 +27,7 @@ export interface Frame {
 export interface Transaction<V, W> {
   readonly reader: V
   readonly writer: W
-  readonly execute: (frame: Frame, decide: () => void, gameplay: () => void) => void
+  readonly execute: (frame: Frame, update: () => void, gameplay: () => void) => void
   readonly finish: () => V
   readonly revoke: () => void
 }

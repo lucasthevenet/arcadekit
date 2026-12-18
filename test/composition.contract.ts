@@ -1,9 +1,9 @@
 import { Effect, type Scope } from "effect"
-import { Simulation, Session, Policy, Route, Scene } from "arcadekit"
+import { Simulation, Session, Policy, Scene } from "arcadekit"
 import { BrowserHost, Canvas } from "arcadekit/browser"
 import { RelayScreen } from "../examples/relay-canvas.ts"
 import { Boost, Finished, Race } from "../examples/race.ts"
-import { Lobby, Pause, Relay, Results, RunRequested, Start } from "../examples/relay.ts"
+import { Lobby, Relay, Results, Start } from "../examples/relay.ts"
 import { Scores, type Unavailable } from "../examples/ranked.ts"
 import { Rink } from "../examples/rink.ts"
 
@@ -51,20 +51,16 @@ Scene.replace(Race, { runId: 4 })
 Scene.push(Results, { runId: "3" })
 // @ts-expect-error unregistered destination
 match.transition(Scene.push(Rink, {}))
-// @ts-expect-error unregistered initial scene
-Simulation.make({ name: "oops", scenes: [Race], initial: Pause })
 // @ts-expect-error wrong initial props
 Session.open(Relay, { runId: "race" })
-// @ts-expect-error cannot route another scene's event
-Route.on(Lobby, Finished, () => Scene.pop())
-// @ts-expect-error only synchronous plans
-Route.on(Lobby, RunRequested, async () => Scene.pop())
-// @ts-expect-error invalid route destination
-Simulation.make({ name: "oops", scenes: [Lobby], initial: Lobby, routes: [Route.on(Lobby, RunRequested, () => Scene.replace(Race, { runId: "a" }))] })
-// @ts-expect-error invalid route source
-Simulation.make({ name: "oops", scenes: [Race], initial: Race, routes: [Route.on(Lobby, RunRequested, () => Scene.pop())] })
+// @ts-expect-error a child only exposes the facts it declares
+Scene.child(Race, { props: { runId: "test" }, onEmit: { Unknown: () => Scene.pop() } })
+// @ts-expect-error child reactions must be synchronous
+Scene.child(Race, { props: { runId: "test" }, onEmit: { Finished: async () => Scene.pop() } })
+// @ts-expect-error required child props
+Scene.child(Race, { props: {} })
 // @ts-expect-error policy belongs to a scene outside this game
-Simulation.make({ name: "lobby", scenes: [Lobby], initial: Lobby }).pipe(Simulation.withPolicy(submit))
+Simulation.fromScene(Lobby).pipe(Simulation.withPolicy(submit))
 // @ts-expect-error preparation belongs to a scene outside this game
 Relay.pipe(Simulation.withPreparation(Scene.prepare(Rink, Effect.void)))
 // @ts-expect-error missing services
@@ -94,7 +90,9 @@ Effect.map(mounted, handle => handle.step())
 // @ts-expect-error restoring on a canvas still gives the host exclusive control over ticks
 Effect.map(resumed, handle => handle.step())
 
-const rinkGame = Simulation.make({ name: "Rinks", initial: Rink, scenes: [Rink, Race] })
+const rinkGame = Simulation.fromScene(Scene.define({ name: "Rinks" }).make({
+  initial: Scene.child(Rink, { props: {} }), children: [Race]
+}))
 const rink = Session.open(rinkGame, {})
 Effect.map(rink, handle => handle.step({ Rink: { steer: 0.8 } }))
 // @ts-expect-error input must match the selected scene's layout

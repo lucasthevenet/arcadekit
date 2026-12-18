@@ -42,6 +42,22 @@ it("applies each accepted plan once and rolls back the rejected handler's schedu
   assert.deepEqual(cleared.events, [])
 })
 
+it("keeps destructured update methods bound to their own result", () => {
+  const scene = Scene.define({ name: "Branches", model: Schema.Int, actions: [Add] }).make({
+    init: () => 0,
+    update: {
+      Add: ({ set }, { n }) => {
+        const { emit } = set(n)
+        emit(new Added({ n: -1 })).set(-1)
+        return emit(new Added({ n }))
+      }
+    }
+  })
+  const frame = scene.step(scene.initial({}), { actions: [{ player: { slot: 0 }, action: new Add({ n: 2 }) }] })
+  assert.equal(frame.state.model, 2)
+  assert.deepEqual(frame.events, [new Added({ n: 2 })])
+})
+
 it("allows a stateless scene with no identity handlers", () => {
   const Empty = Scene.define({ name: "Empty" }).make({})
   assert.deepEqual(Empty.step(Empty.initial({})).state.model, {})
@@ -53,4 +69,3 @@ it("checks update output at the JavaScript boundary", () => {
     assert.throws(() => scene.step(scene.initial({}), { actions: [new Clear()] }), /synchronous|Undeclared/)
   }
 })
-
