@@ -1,6 +1,6 @@
 # Run a game and own its resources
 
-Import `Game`, `Session`, `Simulation`, `Scene` and `Policy` from `arcadekit`. Choose one driver for each session. Run Effect operations in the scope that owns the game.
+Import `Game`, `Session`, `Scene` and `Policy` from `arcadekit`. Choose one driver for each session. Run Effect operations in the scope that owns the game.
 
 ## Choose a driver
 
@@ -8,7 +8,7 @@ Import `Game`, `Session`, `Simulation`, `Scene` and `Policy` from `arcadekit`. C
 | --- | --- | --- |
 | Pure simulation, preview or unit test | `scene.initial(props)` and `scene.step(state, batch)` | The caller passes the last committed state. |
 | Automatically driven local play | `Session.start(scene, props)` | The session owns its fixed clock and reports failures through `awaitExit`. |
-| A session with policies, streams or recording | `yield* Session.open(game, props)` in an Effect scope | The caller invokes `session.step(input)`. |
+| A session with policies, streams or recording | `yield* Session.open(scene, props)` in an Effect scope | The caller invokes `session.step(input)`. |
 | Effect UI scene | `BrowserHost.run(screen, props, element)` | The session owns its fixed clock. The browser draws committed frames. |
 | Renderer with sampled controls | `BrowserHost.mountEffect(screen, props, canvas)` | The browser host owns animation frames, input and stepping. |
 | Dedicated worker | `WorkerHost.open` paired with `WorkerHost.serve` from `arcadekit/worker` | The main thread requests steps and owns DOM input. |
@@ -22,7 +22,7 @@ Run the tree with `Session.start(rootLogic, props)` or complete a presentation w
 
 ## Drive a manual session
 
-1. Build a game with `Simulation.fromScene(scene)`. Open `yield* Session.open(game, props)` in an Effect scope. Supply any required services around the scope.
+1. Pass compiled logic to `yield* Session.open(scene, props)` in an Effect scope. Supply any required services around the scope.
 2. Queue an action with `const ticket = yield* session.send(action)`. This reserves a place for the next tick.
 3. Advance with `yield* session.step(input)`. Read the receipt with `yield* ticket.awaitConfirmed` after stepping. Waiting on a ticket before a manual step would stall this driver.
 4. Use `session.read(select)` for the latest selection and `session.changes(select)` for distinct updates. A slow consumer can skip intermediate selections. Use `session.events` for confirmed facts and handle `Session.Lagged` if a reader falls behind.
@@ -34,14 +34,13 @@ A practice driver can check a player's first interaction without the campaign, a
 ```ts
 // src/game/Practice.ts
 import { Effect } from "effect"
-import { Simulation, Session } from "arcadekit"
+import { Session } from "arcadekit"
 import { Run } from "../run/Run.ts"
 import { LightBeacon } from "../run/Run.actions.ts"
 
-export const Practice = Simulation.fromScene(Run)
 
 export const firstTick = Effect.scoped(Effect.gen(function*() {
-  const session = yield* Session.open(Practice, { course: "cove" })
+  const session = yield* Session.open(Run, { course: "cove" })
   const ticket = yield* session.player.send(new LightBeacon())
   yield* session.step({ move: 1 })
   const receipt = yield* ticket.awaitConfirmed
@@ -57,7 +56,7 @@ The parent handles navigation actions directly. Use `onEmit` for a reusable chil
 
 ```ts
 import { Schema } from "effect"
-import { Action, Simulation, Scene } from "arcadekit"
+import { Action, Scene } from "arcadekit"
 import { Harbor } from "../harbor/Harbor.ts"
 import { CourseId } from "../run/Course.ts"
 import { Run } from "../run/Run.ts"
@@ -99,14 +98,14 @@ export const Root = Scene.define({
     Home: $ => $.set({ _tag: "Harbor" })
   }
 })
-export const Campaign = Simulation.fromScene(Root).pipe(Simulation.withPolicy(RecordBest))
+export const Campaign = Root.pipe(Scene.withPolicy(RecordBest))
 ```
 
-A stable name, scene and key keep a child alive. Change the key to restart, or return `false` to release it. A paused scene stays visible without local input or ticks. A sleeping scene is also hidden. Siblings appear in declaration order. Restore uses this same declaration. Read [Compose scenes](https://arcadekit.dev/guides/composition/).
+A stable name, scene and key keep a child alive. Change the key to restart, or return `false` to release it. A paused scene stays visible without local input or ticks. A sleeping scene is also hidden. The session lists siblings in declaration order. The view controls paint order. Restore uses this same declaration. Read [Compose scenes](https://arcadekit.dev/guides/composition/).
 
 ## React to confirmed facts
 
-Use `Policy.on(scene, EventClass).make(handler)` for an Effect that should run after confirmation. Install it on the game with `game.pipe(Simulation.withPolicy(policy))`. Supply services around `Session.open` or the [browser host](./browser.md). Use `Canvas.game(gameWithPolicies)` to retain the policies. `Canvas.scene(scene)` constructs a fresh game from the scene.
+Use `Policy.on(scene, EventClass).make(handler)` for an Effect that should run after confirmation. Install it with `const Ranked = scene.pipe(Scene.withPolicy(policy))`. Supply services around `Session.open(Ranked, props)` or the [browser host](./browser.md) running `Canvas.scene(Ranked)`. The original scene is still available for practice.
 
 Policies run in confirmed event order on the authority. Their context includes the committed model for the tick. If a handler needs a per-event value, include it in the fact. A confirmed ticket means the simulation committed. A policy can still be running or fail later. Wait for any required acknowledgement before scope exit. For work that must survive a process restart, see [durable results](./persistence.md).
 
@@ -131,8 +130,8 @@ export const RecordBest = Policy.on(Run, RunEnded).make(({ event }) => {
 
 ## Bind resources to the right lifetime
 
-- **Data required by the rules.** In a composition, declare `prepared` and attach a loader with `Simulation.withPreparation(Scene.prepare(scene, load))`. The result is validated before `init` and included in checkpoints. For direct play or `Simulation.fromScene`, pass prepared data in the initialization options.
-- **Per-instance resources.** Attach `Scene.resources(scene, acquire)` with `Simulation.withPreparation` on the composition. Use `Effect.acquireRelease` or `Effect.addFinalizer` inside the hook. Resources are acquired after initialization and reacquired on restore.
+- **Data required by the rules.** Declare `prepared` and attach a loader with `Scene.withPreparation(Scene.prepare(scene, load))`. The result is validated before `init` and included in checkpoints. Use `scene.pipe(Scene.withPrepared(data))` for fixture data.
+- **Per-instance resources.** Attach `Scene.resources(scene, acquire)` with `Scene.withPreparation` on the scene or a parent. Use `Effect.acquireRelease` or `Effect.addFinalizer` inside the hook. Resources are acquired after initialization and reacquired on restore.
 - **Requests and streams.** Return `$.run(request)` and declare `subscriptions` on the scene. Map replies to actions with `Command.match`. The instance owns both commands and streams. `Command.latest` lets a new selection supersede an older request. Route accepted gameplay results back as typed actions so replay can reproduce them.
 
 Read [Load assets](https://arcadekit.dev/guides/assets/) and [Commands and subscriptions](https://arcadekit.dev/guides/commands/).

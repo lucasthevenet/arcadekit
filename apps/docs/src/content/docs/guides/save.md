@@ -12,10 +12,10 @@ Both single-scene sessions and composed matches expose `checkpoint`. The result 
 ```ts
 import { Effect } from "effect"
 import { Session } from "arcadekit"
-import { Continue, PauseRun, Relay, Start, WindRelay } from "./examples/relay.ts"
+import { Continue, PauseRun, Start, WindRelay } from "./examples/relay.ts"
 
 const saved = await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-  const match = yield* Session.open(Relay, {}, { seed: 123 })
+  const match = yield* Session.open(WindRelay, {}, { seed: 123 })
   yield* match.send(WindRelay, new Start({ runId: "practice" }))
   yield* match.step()
   yield* match.send(WindRelay, new PauseRun())
@@ -24,7 +24,7 @@ const saved = await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
 })))
 
 const resume = Effect.gen(function*() {
-  const match = yield* Session.restore(Relay, saved)
+  const match = yield* Session.restore(WindRelay, saved)
   yield* match.send(WindRelay, new Continue())
   return (yield* match.step()).state.current.name
 })

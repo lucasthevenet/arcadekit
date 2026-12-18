@@ -14,4 +14,4 @@ const screen = Pixi.scene(Rink).make({
 const run = BrowserHost.run(screen, {}, canvas)
 ```
 
-Use `Pixi.game(game)` to draw the visible children of a scene tree in declaration order. The browser host owns the clock, input and renderer lifetime. Stable sibling keys retain containers, graphics, sprites, text and particle batches. PixiJS 8.23 users with `exactOptionalPropertyTypes` may need `skipLibCheck` for its bitmap font declarations.
+For a shared surface, use `Pixi.scene(root).make({ size, view: h => [h.children.track(Track), h.children.pause(Menu)] })`. Build each child with `Pixi.scene(child).make({ view })`. Children inherit the root size and paint in placement order. The browser host owns the clock, input and renderer lifetime. Stable sibling keys retain containers, graphics, sprites, text and particle batches. PixiJS 8.23 users with `exactOptionalPropertyTypes` may need `skipLibCheck` for its bitmap font declarations.

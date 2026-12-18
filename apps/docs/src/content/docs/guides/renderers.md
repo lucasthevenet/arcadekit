@@ -14,6 +14,8 @@ Import the renderer from its scoped package. The former `arcadekit/pixi` and `ar
 The same `Rink` can draw a 2D circle or a lit 3D sphere. Each view uses its own rendering library's coordinates. Pass any screen to `BrowserHost.mountEffect(screen, {}, canvas)`, `BrowserHost.mount` or `BrowserHost.run`.
 
 ```ts
+import { Input } from "arcadekit"
+import { Rink } from "./examples/rink.ts"
 import { Pixi } from "@arcadekit/pixi"
 import { Three } from "@arcadekit/three"
 import { Vgpu } from "@arcadekit/vgpu"
@@ -42,6 +44,12 @@ const front = Three.scene(Rink).make({
 ```
 
 The [PixiJS](../../../../../../examples/pixi-circuit.ts), [Three.js](../../../../../../examples/three-circuit.ts) and [vgpu](../../../../../../examples/vgpu-circuit.ts) versions of Coral Loop share one game, course and restart action. Import `play` from any example and run `Effect.runFork(play(canvas))` on localhost or HTTPS. Focus the canvas and press Space to restart. Interrupt the fiber to close the host.
+
+## Draw several scenes together
+
+Use `Pixi.scene(root)`, `Three.scene(root)` or `Vgpu.scene(root)` for a tree. A parent returns an ordered layout such as `view: h => [h.children.track(Track), h.children.pause(Menu)]`. Define each child with the same renderer. Put `size` on the root. Nested views use the same device and inherit its logical size. Place a parent's own drawing with `h.draw((draw, frame) => …)`. See the [shared surface example](/guides/composition/#mount-the-relay).
+
+To combine different renderers or HTML controls, mount a [browser scene](/guides/game/#place-the-arena-in-a-view) and give each viewport its own sized renderer.
 
 **Keys and ownership.** Return a node or an array of nodes. Keys must be unique among siblings. PixiJS and Three.js keep a native tree per visible scene instance. Compatible nodes retain their native objects across frames and sibling reordering. Changing a node's kind, removing it or replacing the scene retires that object. The vgpu adapter uses a flat draw list with keyed shader bindings per scene. Sleeping scenes keep their asset leases and rebuild their views on wake.
 

@@ -14,7 +14,7 @@ For a replaceable foreground, use `BrowserHost.view(canvas, options)` with `Game
 
 Import `BrowserHost` and `Canvas` from `arcadekit/browser`. The scene owns the rules. The screen defines logical size, input bindings and a view of committed state.
 
-Choose `Canvas.scene(scene).make({ size, bindings, view })` for a standalone scene. For a game with policies use `Canvas.game(game)`. For a composition, supply `{ size, views }` with one panel per registered scene name. Each panel defines its view and controls. Only the active foreground scene receives device input.
+Use `Canvas.scene(logic).make({ size, view })` for both a leaf and a tree. Pipe policies and preparations onto the logic before passing it to the renderer. Place child views with `h.children`. Each borrows the root's logical size, clock and device. Only the active foreground scene receives device input.
 
 Use the project's renderer when one is already in place. [Package choices](./layout.md) include `Pixi` from `@arcadekit/pixi`, `Three` from `@arcadekit/three` and `Vgpu` from `@arcadekit/vgpu`. They share the browser host and input vocabulary. Their node types, coordinates and GPU requirements differ. Check the adapter's types and handle `Renderer.Unavailable` when startup can fail.
 
@@ -37,7 +37,7 @@ For a UI button that needs the exact refusal, send the action once from its hand
 
 For a single scene, use `yield* handle.input.rebind(patch)`. For a composition, select the scene with `yield* handle.input(Run).rebind(patch)`. A rebind merges named bindings and replaces any supplied trigger lists or shortcut tables.
 
-To block the run's controls temporarily, acquire `yield* handle.input(Run).context({})` in the dialog's scope. Closing that scope restores the previous profile. The clock keeps running. Push a [pause scene](./runtime.md) to freeze play. Use `BrowserInput.open` when a custom driver owns sampling.
+To block the run's controls temporarily, acquire `yield* handle.input(Run).context({})` in the dialog's scope. Closing that scope restores the previous profile. The clock keeps running. Set the run status to `"paused"` and show a [pause scene](./runtime.md) to freeze play. Use `BrowserInput.open` when a custom driver owns sampling.
 
 The solo player controls both jobs. A drag on the left half steers the boat, and a tap on the right half operates the lamp. The [device test](./testing.md) imports this same profile.
 
@@ -72,37 +72,40 @@ Read [Input and local players](https://arcadekit.dev/guides/input/).
 - Step gameplay markers from `arcadekit/animation` once per tick and sample poses for display. Use `arcadekit/timeline` for sequences and `arcadekit/particles` for bounded effects with independent randomness.
 - Show the goal, available controls and the outcome of the last interaction. For a DOM HUD, use `Select` and `Ui` from `arcadekit/ui` to derive props and send actions. `arcadekit/accessibility` supports focus, preferences, localized messages and captions. Provide feedback beyond color and sound.
 
-The [campaign](./runtime.md) selects its children from the model. Its run panel interpolates the boat for display. The lamp prompt uses [the decision's selector](./modeling.md) with the committed position. A new press can first be processed on `frame.tick + 1`. Hide the prompt if the fog timer will close the course before that press is decided.
+The [campaign](./runtime.md) selects its children from the model. Build `harborPanel`, `pausePanel` and `resultsPanel` with `Canvas.scene` for the corresponding child. Its run panel interpolates the boat for display. The lamp prompt uses [the decision's selector](./modeling.md) with the committed position. A new press can first be processed on `frame.tick + 1`. Hide the prompt if the fog timer will close the course before that press is decided.
 
 ```ts
 // src/web/CampaignScreen.ts
 import { Canvas } from "arcadekit/browser"
+import { Run } from "../run/Run.ts"
 import { Campaign, PauseRun } from "../game/Campaign.ts"
 import { fogTick, lampTarget } from "../run/Course.ts"
 import { runControls } from "./controls.ts"
 import { harborPanel, pausePanel, resultsPanel, drawCoast } from "./panels.ts"
 
-export const CampaignScreen = Canvas.game(Campaign).make({
-  size: [320, 180],
-  views: {
-    BeaconRun: { view: () => [] },
-    Harbor: harborPanel, Pause: pausePanel, Results: resultsPanel,
-    Run: {
-      ...runControls,
-      onPress: { KeyP: new PauseRun() },
-      view(h, frame) {
-        const { props, model } = frame
-        const target = frame.tick + 1 < fogTick ? lampTarget(props.course, model) : undefined
-        return [
-          ...drawCoast(h, props.course, model.lit),
-          h.circle("boat", { x: frame.lerp(m => m.x), y: 110, radius: 6, fill: "#7cedcf" }),
-          h.text("hint", { x: 16, y: 26, font: "16px sans-serif", fill: "#fff",
-            value: !target ? "" : target.inReach ? "Light the beacon"
-              : target.x > model.x ? "Steer right" : "Steer left" })
-        ]
-      }
-    }
+const Track = Canvas.scene(Run).make({
+  ...runControls,
+  view(h, frame) {
+    const { props, model } = frame
+    const target = frame.tick + 1 < fogTick ? lampTarget(props.course, model) : undefined
+    return [
+      ...drawCoast(h, props.course, model.lit),
+      h.circle("boat", { x: frame.lerp(m => m.x), y: 110, radius: 6, fill: "#7cedcf" }),
+      h.text("hint", { x: 16, y: 26, font: "16px sans-serif", fill: "#fff",
+        value: !target ? "" : target.inReach ? "Light the beacon"
+          : target.x > model.x ? "Steer right" : "Steer left" })
+    ]
   }
+})
+
+export const CampaignScreen = Canvas.scene(Campaign).make({
+  size: [320, 180],
+  view: h => [
+    h.children.harbor(harborPanel),
+    h.children.run(Track, { onPress: { KeyP: new PauseRun() } }),
+    h.children.pause(pausePanel),
+    h.children.results(resultsPanel)
+  ]
 })
 ```
 

@@ -48,7 +48,7 @@ A small game can start with one scene, one view and a test. Keep the rules impor
 | Responsibility | Owns | May depend on |
 | --- | --- | --- |
 | Scene | Props, model schema, control names, messages, decisions and tick rules | Pure gameplay modules and simulation data |
-| Simulation | Registered scenes, routes, policies, preparation and resource hooks | Scene definitions and service contracts |
+| Scene tree | Named children, policies, preparation and resource hooks | Scene logic and service contracts |
 | Presentation | Device bindings, drawing, UI selectors and feedback | Scenes, shared selectors, the renderer and UI libraries |
 | Host | Startup, service Layers, asset lifetimes, event listeners and shutdown | The game, presentation and platform implementations |
 | Tests | Stories, invariants, device sequences and replay fixtures | The narrowest boundary that exercises the behavior |

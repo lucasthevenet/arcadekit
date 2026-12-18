@@ -34,12 +34,12 @@ const report = yield* inspector.profile
 
 ```ts
 import { Effect } from "effect"
-import { Simulation, Session } from "arcadekit"
+import { Session } from "arcadekit"
 import { Profiler } from "arcadekit/inspector"
 import { Couriers, Dispatch } from "./examples/couriers.ts"
 
 const report = await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-  const session = yield* Session.open(Simulation.fromScene(Couriers), {})
+  const session = yield* Session.open(Couriers, {})
   const profiler = yield* Profiler.attach(session, { maxTicks: 120 })
   yield* session.send(new Dispatch({ parcel: "local", speed: 1 }))
   for (let i = 0; i < 12; i++) yield* session.step()

@@ -2,7 +2,7 @@
 "arcadekit": minor
 ---
 
-Separate reusable `Simulation` definitions from scoped `Session` executions. Move `fromScene`, `withPolicy`, `withPreparation` and `TickFailed` to `Simulation`. Use `Session.open` and `Session.restore` for manual drivers, `Session.start` for automatic ticks and `Session` for lifecycle errors. Direct scene shorthand preserves required props. Prepared scenes need a definition with initialization data.
+Pass compiled scenes directly to `Session.open` and `Session.restore` for manual drivers or `Session.start` for automatic ticks. Use `Session` for lifecycle errors and `Session.TickFailed` for tick errors.
 
 Define the application and its children with `Scene.define(spec).logic(program)`. Move action validation and model changes to `update`. Return a model directly or chain `$.set`, `$.evolve`, `$.emit` and `$.run`. Return `$.reject` for typed refusals. Replace flat routes with parent-owned child trees and `onEmit` handlers. Scene instances now own commands and keyed subscriptions.
 

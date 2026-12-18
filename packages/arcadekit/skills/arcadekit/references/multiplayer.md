@@ -38,11 +38,10 @@ The online mode shares [the run rules](./building-blocks.md) with the solo campa
 
 ```ts
 // src/crew/Online.ts
-import { Simulation } from "arcadekit"
 import { Multiplayer } from "arcadekit/multiplayer"
 import { Run } from "../run/Run.ts"
 
-export const Online = Multiplayer.define(Simulation.fromScene(Run), {
+export const Online = Multiplayer.define(Run, {
   maxPlayers: 2,
   input: Run.spec.input,
   build: "beacon-run-1",

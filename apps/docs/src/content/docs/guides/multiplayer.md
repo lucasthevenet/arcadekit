@@ -3,15 +3,15 @@ title: "Multiplayer prediction and rollback"
 topics: [multiplayer]
 ---
 
-Define a networked version of a single simulation once. The authority assigns player IDs to ordered seats for each match. Use sampled controls for movement and declare one-shot requests on the scene with `Action.player`. The [race](../../../../../../examples/multiplayer.ts) uses the authenticated seat to decide which car can dash.
+Pass one scene to `Multiplayer.define`. A local parent can keep menus, practice and matchmaking active while the replicated child joins a match, as in [Rally](/guides/game/). Supply any required initial data with `Scene.withPrepared`. A replicated scene cannot acquire live preparation hooks. The authority assigns player IDs to ordered seats for each match. Use sampled controls for movement and declare one-shot requests on the scene with `Action.player`. The [race](../../../../../../examples/multiplayer.ts) uses the authenticated seat to decide which car can dash.
 
 ```ts
 import { Effect } from "effect"
-import { Input, Simulation } from "arcadekit"
+import { Input } from "arcadekit"
 import { Multiplayer } from "arcadekit/multiplayer"
 import { Track, Dash } from "./examples/multiplayer.ts"
 
-const online = Multiplayer.define(Simulation.fromScene(Track), {
+const online = Multiplayer.define(Track, {
   maxPlayers: 2,
   input: { move: Input.axis() },
   controls: ({ seats }) => ({ coral: seats[0]!.move, mint: seats[1]?.move ?? 0 })
@@ -110,7 +110,7 @@ On a `ClientHost.join` handle, `read` and `changes` select the confirmed scene s
 | `host.accepted(player)` | Read the highest command ID accepted from that player, including commands that are not confirmed yet. |
 | `session.stop` and `session.awaitExit` | Release the session or observe shutdown and policy failures. Closing the scope also stops the session and fails pending tickets with `Session.Closed`. |
 
-Only the host runs authority policies, once per confirmed fact. If its policy queue is full, `host.confirm()` fails with `Session.PolicyBusy` and leaves the frame available to retry. No loader or policy runs during resimulation. A failed simulation reports `Simulation.TickFailed` and preserves the previous timeline. Keep the Rapier scope alive for physics rewinds.
+Only the host runs authority policies, once per confirmed fact. If its policy queue is full, `host.confirm()` fails with `Session.PolicyBusy` and leaves the frame available to retry. No loader or policy runs during resimulation. A failed simulation reports `Session.TickFailed` and preserves the previous timeline. Keep the Rapier scope alive for physics rewinds.
 
 ## Transport and recovery
 
