@@ -1,6 +1,7 @@
 import { Effect } from "effect"
 import { Command, Subscription } from "arcadekit/commands"
-import { Forecast, forecast, type Route } from "../examples/commands.ts"
+import { Session } from "arcadekit"
+import { Radio, Forecast, forecast, type Route } from "../examples/commands.ts"
 declare const owner: Command.Owner<{ route: Route; weather: string }>
 const job: Effect.Effect<string, Command.Full | Command.Closed, Forecast> = owner.run(forecast("Marsh"))
 void job
@@ -16,3 +17,6 @@ Forecast.toLayer(() => Effect.succeed(1))
 owner.run(Command.make("number", Effect.succeed(1)))
 // @ts-expect-error subscriptions produce messages through a stream
 Subscription.make("room", Effect.succeed("hello"))
+
+// @ts-expect-error opening Radio requires Forecast
+Effect.runPromise(Effect.scoped(Session.open(Radio, {})))

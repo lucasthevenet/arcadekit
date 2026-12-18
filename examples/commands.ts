@@ -1,5 +1,6 @@
-import { Effect, Schema } from "effect"
-import { Command } from "arcadekit/commands"
+import { Effect, Schema, Stream } from "effect"
+import { Action, Scene } from "arcadekit"
+import { Command, Subscription } from "arcadekit/commands"
 
 export const routes = ["Marsh", "Ridge", "Gorge"] as const
 export type Route = typeof routes[number]
@@ -20,3 +21,29 @@ export function forecast(route: Route) {
     })
   )
 }
+
+export class Tune extends Action.make("Tune", { input: { route: Schema.Literals(routes) } }) {}
+export class Listen extends Action.make("Listen", { input: { enabled: Schema.Boolean } }) {}
+class Report extends Action.make("Report", { input: { weather: Schema.String } }) {}
+class Pulse extends Action.make("Pulse") {}
+
+export const Radio = Scene.define({
+  name: "Radio",
+  model: Schema.Struct({
+    route: Schema.Literals(routes), weather: Schema.String, listening: Schema.Boolean, pulse: Schema.Int
+  }),
+  actions: [Tune, Listen, Report, Pulse]
+}).make({
+  init: () => ({ route: "Ridge" as const, weather: "", listening: true, pulse: 0 }),
+  update: {
+    Tune: ($, { route }) => $.evolve({ route, weather: "Tuning…" }).run(
+      forecast(route).pipe(Command.map(({ weather }) => new Report({ weather })))
+    ),
+    Report: ($, { weather }) => $.evolve({ weather }),
+    Listen: ($, { enabled }) => $.evolve({ listening: enabled }),
+    Pulse: $ => $.evolve({ pulse: n => n + 1 })
+  },
+  subscriptions: ({ model }) => [
+    model.listening && Subscription.make("station", Stream.tick(400).pipe(Stream.as(new Pulse())))
+  ]
+})

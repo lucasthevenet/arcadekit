@@ -17,6 +17,11 @@ export function inbox<A, O>(limit: number) {
   const tickets: Deferred.Deferred<O, Closed>[] = []
   return {
     actions,
+    deliver(action: A) {
+      if (actions.length >= limit) throw new InputFull()
+      actions.push(freeze(action))
+      tickets.push(Deferred.makeUnsafe<O, Closed>())
+    },
     enqueue(action: A) {
       if (actions.length >= limit) return Effect.fail(new InputFull())
       const ticket = Deferred.makeUnsafe<O, Closed>()

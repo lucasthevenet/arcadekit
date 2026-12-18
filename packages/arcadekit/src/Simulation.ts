@@ -27,7 +27,7 @@ export class Simulation<D extends Scene.Spec, E = never, R = never> extends Pipe
  * @since 1.0.0-alpha.0
  */
 export function fromScene<T extends Scene.Tree>(scene: T): Composition<Scene.Members<T>, T>
-export function fromScene<D extends Scene.Spec>(scene: Scene.Scene<D>, ...options: Scene.InitialArgs<D>): Simulation<D>
+export function fromScene<D extends Scene.Spec>(scene: Scene.Scene<D>, ...options: Scene.InitialArgs<D>): Simulation<D, never, Scene.Services<D>>
 export function fromScene<D extends Scene.Spec>(scene: Scene.Scene<D>, ...options: Scene.InitialArgs<D>): unknown {
   if (Scene.isTree(scene)) return compose(scene)
   return new Simulation(scene, [], ...options)

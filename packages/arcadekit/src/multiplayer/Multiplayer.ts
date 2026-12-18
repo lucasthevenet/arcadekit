@@ -8,6 +8,7 @@ import type * as Runtime from "../Session.js"
 import type * as Input from "../Input.js"
 import type * as Policy from "../Policy.js"
 import type * as Scene from "../Scene.js"
+import { commands } from "../internal/commands.js"
 import { confirmation } from "../internal/confirmation.js"
 import { Closed, InputFull, PolicyBusy, TickFailed } from "../internal/errors.js"
 import { observations } from "../internal/observations.js"
@@ -174,6 +175,11 @@ export function host<D extends Scene.Spec, P extends string, L extends Input.Lay
       },
       catch: cause => new TickFailed({ tick: 0, cause })
     })
+    // Replies need a local owner. Only sampled controls and authenticated player
+    // actions can enter the replicated input log.
+    const requests = yield* commands(scene, () => {
+      throw new TypeError("Handle command replies in the local parent of a network scene")
+    })
     const live = yield* start(rules, wire, initial, wire.neutral(), match, policies, options, () => {})
     const { session, history, operation, publish, refresh, open } = live
     const order = rules.players
@@ -193,6 +199,7 @@ export function host<D extends Scene.Spec, P extends string, L extends Input.Lay
 
     return {
       ...session,
+      stop: Effect.andThen(session.stop, requests.close),
       admit: player => operation(() => admit(player), invalid),
       accepted: (player: P) => open(() => accepted[order.indexOf(player)]!),
       awaitInputs: (player: P) => Effect.suspend(() => {
@@ -243,8 +250,9 @@ export function host<D extends Scene.Spec, P extends string, L extends Input.Lay
         const { packet, frame } = history.confirm(match, heard)
         publish(frame)
         refresh([frame])
-        return packet
-      }, confirmError),
+        return { packet, frame }
+      }, confirmError).pipe(Effect.flatMap(({ packet, frame }) =>
+        Effect.as(requests.commit(frame.state, frame), packet))),
       snapshot: player => Effect.try({
         try: () => {
           if (live.closed) throw new Closed()

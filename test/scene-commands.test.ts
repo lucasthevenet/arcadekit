@@ -1,0 +1,47 @@
+import { strict as assert } from "node:assert"
+import { it } from "@effect/vitest"
+import { Effect, Stream } from "effect"
+import { Action, Scene, Session } from "arcadekit"
+import { Command, Subscription } from "arcadekit/commands"
+import { Story } from "arcadekit/testing"
+import { Forecast, Radio, Tune } from "../examples/commands.ts"
+
+it.effect("pure steps describe work and only the committed session starts it", () =>
+  Effect.scoped(Effect.gen(function*() {
+    const tune = new Tune({ route: "Gorge" })
+    Story.start(Radio, {}).send(tune).step().requested("lookout/Forecast").done()
+    let calls = 0
+    const radio = yield* Session.open(Radio, {}).pipe(Effect.provide(Forecast.toLayer(() =>
+      Effect.sync(() => { calls++; return "Fog" }))))
+    yield* radio.send(tune)
+    assert.equal((yield* radio.step()).state.model.weather, "Tuning…")
+    yield* Effect.yieldNow
+    assert.equal((yield* radio.step()).state.model.weather, "Fog")
+    assert.equal(calls, 1)
+  })))
+
+it.effect("a child owns subscriptions and pending commands until replacement", () =>
+  Effect.scoped(Effect.gen(function*() {
+    let live = 0
+    const active = Effect.acquireRelease(Effect.sync(() => { live++ }), () => Effect.sync(() => { live-- }))
+    class Load extends Action.make("Load") {}
+    class Hide extends Action.make("Hide") {}
+    const Page = Scene.define({ name: "Page", actions: [Load] }).make({
+      update: { Load: $ => $.run(Command.make("wait", Effect.andThen(active, Effect.never))) },
+      subscriptions: () => [Subscription.make("feed", Stream.unwrap(Effect.as(active, Stream.never)))]
+    })
+    const Empty = Scene.define({ name: "Empty" }).make({})
+    const Parent = Scene.define({ name: "Parent", actions: [Hide] }).make({
+      initial: Scene.child(Page, { props: {} }),
+      update: { Hide: $ => $.run(Scene.replace(Empty, {})) }
+    })
+    const session = yield* Session.open(Parent, {})
+    yield* session.send(Page, new Load())
+    yield* session.step()
+    yield* Effect.yieldNow
+    assert.equal(live, 2)
+    yield* session.send(Parent, new Hide())
+    yield* session.step()
+    yield* session.stop
+    assert.equal(live, 0)
+  })))

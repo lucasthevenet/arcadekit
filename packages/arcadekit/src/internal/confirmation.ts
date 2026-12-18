@@ -9,7 +9,7 @@ import { trace } from "./trace.js"
 /** Local and network sessions cross this boundary once per final tick. Predictions stay outside it. */
 export function confirmation<D extends Scene.Spec, E, R>(
   scene: Scene.Scene<D>, policies: readonly Policy.Policy<D, E, R>[], initial: Scene.State<D>,
-  options: Session.RestoreOptions, onClose: () => void
+  options: Session.RestoreOptions, onClose: () => void, release = Effect.void
 ) {
   return Effect.gen(function*() {
     let state = initial
@@ -17,7 +17,7 @@ export function confirmation<D extends Scene.Spec, E, R>(
     const match = yield* runtime<E, R>(options.policyCapacity ?? 64, () => {
       observers.close()
       onClose()
-    })
+    }, release)
     const tags = new Set(policies.map(policy => policy.tag))
     const commits = trace(() => scene.checkpoint(state), () => {
       const saved = state

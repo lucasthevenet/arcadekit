@@ -1,3 +1,5 @@
+import type { Request } from "./commands/Command.js"
+import type { Subscription } from "./commands/Subscription.js"
 import type * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import type * as Player from "./Player.js"
@@ -123,7 +125,7 @@ export type Resolved<D extends Definition> = D &
 export interface Result<D extends Spec, F extends Fact<D> = Fact<D>> {
   readonly set: (model: Next<D>) => Result<D, F>
   readonly evolve: (patch: Patch<Model<D>>) => Result<D, F>
-  readonly run: (...requests: readonly Move[]) => Result<D, F>
+  readonly run: <R = never>(...requests: readonly (Move | Request<SystemIntent<D> | void, never, R>)[]) => Result<D, F> & Requires<R>
   readonly emit: (...facts: readonly F[]) => Result<D, F>
   readonly write: (change: (world: World.Write<D>) => undefined) => Result<D, F>
 }
@@ -147,7 +149,16 @@ type Updates<D extends Spec> = {
   readonly [F in Inputs<D> as F["tag"]]?: ($: FrameContext<D>, event: F["Type"]) => Next<D> | Result<D>
 }
 
+export interface Requires<R> { readonly "~arcadekit/Requires": R }
+export type Services<D> = D extends Requires<infer R> ? Exclude<R, import("effect/Scope").Scope> : never
+type Returned<T> = T extends (...args: never[]) => infer O ? O : never
+type ProgramServices<P> =
+  | (P extends { update: infer U } ? Services<Returned<U[keyof U]>> : never)
+  | (P extends { step: infer F } ? Services<Returned<F>> : never)
+  | (P extends { subscriptions: (...a: never[]) => readonly (Subscription<unknown, infer R> | false | undefined)[] } ? R : never)
+type Built<D extends Spec, P> = Scene<D & ([ProgramServices<P>] extends [never] ? {} : Requires<ProgramServices<P>>)>
 export type Program<D extends Spec> = {
+  readonly subscriptions?: (state: State<D>) => readonly (Subscription<SystemIntent<D>, unknown> | false | undefined)[]
   readonly step?: ($: FrameContext<D>) => Next<D> | Result<D>
   readonly invariants?: Rules<D>["invariants"]
 } & ([Actions<D>] extends [never] ? { readonly update?: Updates<D> } : { readonly update: Updates<D> })
@@ -199,6 +210,7 @@ export interface Frame<D extends Spec> {
   readonly input: Controls<D>
   readonly events: ReadonlyArray<Fact<D>>
   readonly receipts: ReadonlyArray<Receipt<Actions<D>>>
+  readonly commands?: readonly Command[]
   readonly scheduled: ReadonlyArray<{ readonly key: string; readonly receipt: Receipt<Actions<D>> }>
 }
 
@@ -256,7 +268,7 @@ export function define<const S extends Definition>(spec: S) {
   function make<I extends Any, const C extends readonly Any[] = []>(
     program: Program<D> & { readonly initial: Mount<I>; readonly children?: C }
   ): Scene<D> & Tree<I | C[number]>
-  function make(program: Program<D>): Scene<D>
+  function make<const P extends Program<D>>(program: P): Built<D, P>
   function make(input: Program<D>): unknown {
     const program = input as Program<D> & Partial<Layout>
     if (spec.model && !program.init) throw new TypeError("A model requires init")
@@ -264,7 +276,8 @@ export function define<const S extends Definition>(spec: S) {
     const rules = { ...program, init: program.init ?? (() => ({})) }
     const initial = program.initial
     const resolved = !spec.clock && initial ? Object.freeze({ ...definition, clock: initial.scene.spec.clock }) : definition
-    const scene = compile<D>(resolved as D, rules as unknown as Rules<D>, program)
+    const scene = { ...compile<D>(resolved as D, rules as unknown as Rules<D>, program),
+      ...(program.subscriptions && { subscriptions: program.subscriptions }) }
     if (!initial) return Object.freeze(scene)
     const children = Object.freeze([...new Set([initial.scene, ...program.children ?? []])])
     return Object.freeze({ ...scene, tree: Object.freeze({ initial, children }) })
@@ -279,6 +292,7 @@ export function define<const S extends Definition>(spec: S) {
 
 /** Common identity of heterogeneous scenes. Each exported builder retains the concrete spec. */
 export interface Any {
+  readonly subscriptions?: (state: never) => readonly unknown[]
   readonly spec: Spec
   readonly initial: (...args: never[]) => unknown
   readonly step: (state: never) => unknown
@@ -294,6 +308,7 @@ export interface Mount<S extends Any = Any> {
   readonly onEmit?: Readonly<Record<string, (context: never, event: never) => unknown>>
 }
 
+export type Command = Move | Request<{ readonly _tag: string } | void, never, unknown>
 export type Move = Transition<Any>
   | { readonly _tag: "Replace" | "Parallel"; readonly scene: Any; readonly props: unknown }
   | { readonly _tag: "Push"; readonly scene: Any; readonly props: unknown; readonly below: Below }
@@ -317,6 +332,7 @@ export function isTree(scene: Any): scene is Tree {
 }
 
 type Descendants<S> = S extends Tree<infer N> ? S | Descendants<N> : S
+export type TreeServices<T extends Tree> = Services<Members<T>["spec"]>
 export type Members<T extends Tree> = T | Descendants<T["tree"]["children"][number]>
 
 export interface Layout {

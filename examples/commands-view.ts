@@ -1,6 +1,6 @@
 import { Effect, Stream } from "effect"
-import { Command, Subscription } from "arcadekit/commands"
-import { forecast, Forecast, Live, routes, type Route } from "./commands.ts"
+import { Session } from "arcadekit"
+import { Listen, Live, Radio, routes, Tune } from "./commands.ts"
 
 const trees = document.querySelector("#trees")!
 for (let i = 0; i < 60; i++) {
@@ -14,39 +14,24 @@ const heading = document.querySelector("strong")!
 const report = document.querySelector("span")!
 const output = document.querySelector("output")!
 const feed = document.querySelector("input")!
-type Update = { route: Route; weather: string } | { pulse: number }
 const program = Effect.scoped(Effect.gen(function*() {
-  const radio = yield* Command.open<Update>(update => {
-    if ("pulse" in update) output.value = "Radio · " + update.pulse
-    else {
-      heading.textContent = update.route
-      report.textContent = update.weather
-    }
-  })
-  const dispatch = Effect.runForkWith(yield* Effect.context<Forecast>())
+  const radio = yield* Session.start(Radio, {})
+  const send = (action: Tune | Listen) => Effect.runFork(radio.send(action))
   buttons.forEach((button, i) => {
-    button.onclick = () => {
-      const route = routes[i]!
-      buttons.forEach(b => b.setAttribute("aria-pressed", String(button === b)))
-      heading.textContent = route
-      report.textContent = "Tuning…"
-      dispatch(radio.run(forecast(route)))
-    }
+    button.onclick = () => { send(new Tune({ route: routes[i]! })) }
   })
-  let pulse = 0
-  const station = Subscription.make("station", Stream.tick(400).pipe(Stream.map(() => ({ pulse: ++pulse }))))
-  function listen() {
-    if (!feed.checked) output.value = "Radio off"
-    dispatch(radio.subscriptions(feed.checked ? [station] : []))
-  }
-  feed.onchange = listen
-  listen()
-  buttons[1]!.click()
+  feed.onchange = () => { send(new Listen({ enabled: feed.checked })) }
   yield* Effect.addFinalizer(() => Effect.sync(() => {
     feed.onchange = null
     buttons.forEach(b => { b.onclick = null })
   }))
-  yield* Effect.never
+  yield* radio.send(new Tune({ route: "Ridge" }))
+  yield* Stream.runForEach(radio.changes(s => s.model), model => Effect.sync(() => {
+    buttons.forEach((button, i) => button.setAttribute("aria-pressed", String(routes[i] === model.route)))
+    heading.textContent = model.route
+    report.textContent = model.weather
+    output.value = model.listening ? "Radio · " + model.pulse : "Radio off"
+  }))
 }))
 const fiber = Effect.runFork(program.pipe(Effect.provide(Live)))
 window.addEventListener("pagehide", () => fiber.interruptUnsafe())

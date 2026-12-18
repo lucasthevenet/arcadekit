@@ -44,6 +44,7 @@ export function openMatch<S extends Scene.Any, I extends S, E, R, P>(
       })
     }
 
+    for (const { slot } of walk(tree.stack)) yield* slot.commands?.commit(slot.state) ?? Effect.void
     let state = snapshot()
     const commits = trace(() => tree.checkpoint(tick), () => ({
       name: game.definition.name, tick, current: state.current, scenes: state.scenes,
@@ -123,7 +124,7 @@ export function openMatch<S extends Scene.Any, I extends S, E, R, P>(
       const { frames, jobs, move } = staged
       if (move) yield* tree.request(move)
       for (const { slot, frame } of frames) {
-        const command = frame.commands?.[0]
+        const command = frame.commands?.find(c => "_tag" in c)
         if (command?._tag === "CancelPending") yield* tree.cancel(slot)
         else if (command) yield* tree.request(command as Scene.Transition<S>, slot)
       }
@@ -155,6 +156,14 @@ export function openMatch<S extends Scene.Any, I extends S, E, R, P>(
       if (jobs.length) match.offer(Effect.forEach(jobs, job => job, { discard: true }))
       for (const { slot, frame } of frames) slot.input.commit(frame.receipts)
       yield* finish
+      for (const { slot, frame } of frames) {
+        if (!slot.commands) continue
+        const result = yield* Effect.exit(slot.commands.commit(frame.state, frame))
+        if (Exit.isFailure(result)) return yield* match.fail(tick, result.cause)
+      }
+      for (const { slot } of walk(tree.stack)) {
+        if (slot.state.tick === 0 && slot.commands) yield* slot.commands.commit(slot.state)
+      }
       const committed = frames.map(({ slot, frame }) => Object.freeze({ id: slot.id, name: slot.scene.spec.name, frame }))
       return Object.freeze({ state, frames: Object.freeze(committed) }) as MatchFrame<S, P>
     })))
