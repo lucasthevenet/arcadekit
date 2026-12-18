@@ -72,14 +72,12 @@ Read [Input and local players](https://arcadekit.dev/guides/input/).
 - Step gameplay markers from `arcadekit/animation` once per tick and sample poses for display. Use `arcadekit/timeline` for sequences and `arcadekit/particles` for bounded effects with independent randomness.
 - Show the goal, available controls and the outcome of the last interaction. For a DOM HUD, use `Select` and `Ui` from `arcadekit/ui` to derive props and send actions. `arcadekit/accessibility` supports focus, preferences, localized messages and captions. Provide feedback beyond color and sound.
 
-The [campaign](./runtime.md) owns the scene stack. Its run panel interpolates the boat for display. The lamp prompt uses [the decision's selector](./modeling.md) with the committed position. A new press can first be processed on `frame.tick + 1`. Hide the prompt if the fog timer will close the course before that press is decided.
+The [campaign](./runtime.md) selects its children from the model. Its run panel interpolates the boat for display. The lamp prompt uses [the decision's selector](./modeling.md) with the committed position. A new press can first be processed on `frame.tick + 1`. Hide the prompt if the fog timer will close the course before that press is decided.
 
 ```ts
 // src/web/CampaignScreen.ts
-import { Scene } from "arcadekit"
 import { Canvas } from "arcadekit/browser"
-import { Campaign } from "../game/Campaign.ts"
-import { Pause } from "../game/Pause.ts"
+import { Campaign, PauseRun } from "../game/Campaign.ts"
 import { fogTick, lampTarget } from "../run/Course.ts"
 import { runControls } from "./controls.ts"
 import { harborPanel, pausePanel, resultsPanel, drawCoast } from "./panels.ts"
@@ -87,10 +85,11 @@ import { harborPanel, pausePanel, resultsPanel, drawCoast } from "./panels.ts"
 export const CampaignScreen = Canvas.game(Campaign).make({
   size: [320, 180],
   views: {
+    BeaconRun: { view: () => [] },
     Harbor: harborPanel, Pause: pausePanel, Results: resultsPanel,
     Run: {
       ...runControls,
-      onTransition: { KeyP: Scene.push(Pause, {}) },
+      onPress: { KeyP: new PauseRun() },
       view(h, frame) {
         const { props, model } = frame
         const target = frame.tick + 1 < fogTick ? lampTarget(props.course, model) : undefined

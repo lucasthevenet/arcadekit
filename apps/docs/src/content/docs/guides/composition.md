@@ -5,90 +5,103 @@ topics: [core, browser]
 
 ## Bind children to a scene
 
-Use a child binding for gameplay that must keep running while its view is hidden or detached. [Slipstream](/guides/game/) uses one persistent arena. A parent can also select a child from its model.
+Declare the children a parent owns in `Scene.define`. Return a record of named children from `children({ model, props })`. An action or child event updates the parent model. The runtime evaluates the declaration after each parent tick and uses it again when restoring a save.
+
+In [Wind Relay](../../../../../../examples/relay.ts), the parent starts in the lobby. Starting a run selects the race. Pausing keeps the racer in place and adds a menu. The race reports `Finished` and the parent switches to results on the same tick.
 
 ```ts
-const Campaign = Scene.define({
-  name: "Campaign",
-  clock: Race.spec.clock,
-  model: Schema.Struct({ runId: Schema.NullOr(Schema.String) }),
-  children: ({ model }) => ({
-    race: model.runId === null ? undefined : Scene.child(Race, {
-      key: model.runId, props: { runId: model.runId }
-    })
-  })
-})
-```
-
-The runtime keeps an instance while its binding name, scene and key stay the same. Change the key to start a new run. Return `false`, `null` or `undefined` to remove it. Restore evaluates the same declaration against the saved parent state. There is no separate list of scenes or recovery callback for these children.
-
-In a browser view, `h.children.race(WebRace)` places the existing run or returns `null` when absent. Place a matching renderer directly with `h.children.race(Track)`. Both can appear together as in [Rally](/guides/game/#place-the-arena-in-a-view). Use `h.children.race.active` to check presence. A temporary tooltip or menu can be an ordinary Effect UI component.
-
-## Push and pop layers
-
-Use a manual stack when covering and revealing layers must pause, hide or resume their simulations. A single parent uses one composition model.
-
-[Wind Relay](../../../../../../examples/relay.ts) is a root scene. The lobby, race, pause menu and results screen are its children. The parent handles navigation. Race reports a finish, which can also trigger scoring or audio when Race runs alone.
-
-```ts
+import { Effect, Schema } from "effect"
 import { Scene, Session } from "arcadekit"
 import { Race } from "./examples/race.ts"
 import { Lobby, Pause, Results, Start, PauseRun, Continue, ReturnHome } from "./examples/relay.ts"
 
-const lobby = Scene.child(Lobby, { props: {} })
-const run = ({ runId }: Scene.Props<typeof Race.spec>) => Scene.child(Race, {
-  props: { runId },
-  onEmit: {
-    Finished: ($, { ticks }) => $.run(Scene.replace(Results, { runId, ticks }))
-  }
-})
+const Model = Schema.Union([
+  Schema.TaggedStruct("Lobby", { paused: Schema.Boolean }),
+  Schema.TaggedStruct("Racing", { runId: Schema.String, paused: Schema.Boolean }),
+  Schema.TaggedStruct("Results", { runId: Schema.String, ticks: Schema.Int })
+])
+const home = () => ({ _tag: "Lobby", paused: false } as const)
 
-const Relay = Scene.define({
-  name: "WindRelay", actions: [Start, PauseRun, Continue, ReturnHome]
+const WindRelay = Scene.define({
+  name: "WindRelay", model: Model, clock: Race.spec.clock,
+  actions: [Start, PauseRun, Continue, ReturnHome],
+  children: ({ model }) => ({
+    lobby: model._tag === "Lobby" && Scene.child(Lobby, {
+      props: {}, status: model.paused ? "sleeping" : "active"
+    }),
+    race: model._tag === "Racing" && Scene.child(Race, {
+      key: model.runId, props: { runId: model.runId },
+      status: model.paused ? "paused" : "active",
+      onEmit: {
+        Finished: ($, { ticks }) => $.set({ _tag: "Results", runId: model.runId, ticks })
+      }
+    }),
+    pause: model._tag !== "Results" && model.paused && Scene.child(Pause, { props: {} }),
+    results: model._tag === "Results" && Scene.child(Results, {
+      props: { runId: model.runId, ticks: model.ticks }
+    })
+  })
 }).logic({
-  initial: lobby,
-  children: [Race, Pause, Results],
-  restoreChild: { Race: run },
+  init: home,
   update: {
-    Start: ($, { runId }) => $.run(Scene.replace(run({ runId }))),
-    PauseRun: $ => $.run(Scene.push(Pause, {})),
-    Continue: $ => $.run(Scene.pop()),
-    ReturnHome: $ => $.run(Scene.replace(lobby))
+    Start: ($, { runId }) => $.set({ _tag: "Racing", runId, paused: false }),
+    PauseRun: $ => $.model._tag === "Results" ? $.model : $.set({ ...$.model, paused: true }),
+    Continue: $ => $.model._tag === "Results" ? $.model : $.set({ ...$.model, paused: false }),
+    ReturnHome: $ => $.set(home())
   }
 })
-
-const match = yield* Session.open(Relay, {})
-yield* match.send(Relay, new Start({ runId: "practice" }))
-yield* match.step()
 ```
 
-The initial child belongs to the parent automatically. List other reachable definitions in `children`. A dynamic binding such as `run` can close over props. Supply it in `restoreChild` so loading a paused race restores its finish handler. Fixed initial bindings need no resolver.
+The same `Finished` fact can trigger a score policy or an audio cue. Pausing only changes the model, so it needs no event.
 
 ## Child lifetimes
 
-A manual stack belongs to its parent. `Scene.replace` retires the foreground layer. `Scene.push` covers it and `Scene.pop` reveals the same instances. The default is to pause covered scenes. Use `{ below: "sleep" }` to hide them or `{ below: "continue" }` to keep updating. `Scene.parallel` adds a sibling to the current layer. Control one member with `Scene.pause`, `Scene.sleep`, `Scene.resume` or `Scene.stop`.
+The runtime keeps a child while its **binding name, scene and key** stay the same. Props initialize the instance. Change the key to start a new run with new props. Return `false`, `null` or `undefined` to remove a child and release its resources.
 
-The runtime updates children before parents so a parent can act on a fact in the same tick. `snapshot.scenes` lists the root and descendants in draw order. Use `parentId` to identify the owner, `current` for the focused child and `match.send(scene, action, { instance })` to target one specific generation. Give scenes unique names. Local children share a fixed tick rate.
+| Child status | Local ticks and player input | Visible | Keeps state and resources |
+| --- | --- | --- | --- |
+| `"active"` (default) | Yes | Yes | Yes |
+| `"paused"` | No | Yes | Yes |
+| `"sleeping"` | No | No | Yes |
+
+A paused parent also pauses active descendants. A sleeping parent hides the entire subtree. An independently hosted session keeps its own network clock. To keep gameplay running under a menu, leave its status active and declare the menu alongside it.
+
+```ts
+const play = Effect.scoped(Effect.gen(function*() {
+  const match = yield* Session.open(WindRelay, {})
+  yield* match.send(WindRelay, new Start({ runId: "practice" }))
+  const race = (yield* match.step()).state.current
+  yield* match.send(WindRelay, new PauseRun())
+  const paused = (yield* match.step()).state
+  // WindRelay (active), Race (paused), Pause (active)
+  yield* match.send(WindRelay, new Continue())
+  const resumed = (yield* match.step()).state.current
+  return { menu: paused.current.name, sameRace: resumed.id === race.id }
+}))
+
+await Effect.runPromise(play) // { menu: "Pause", sameRace: true }
+```
+
+Children step before their parent. The committed state applies to the next tick. `snapshot.scenes` lists parents before children and siblings in declaration order. `snapshot.current` follows the last active child at each level. Give different scene definitions unique names and share one fixed tick rate across the local tree. For multiple instances of one scene, use `match.send(scene, action, { instance: id })`.
+
+## Place the child in a browser view
+
+The game owns the child even if its view is absent. Use `h.children.race(Track)` for a renderer and `h.children.race(WebRace)` for an HTML scene. Both can present the same instance, as in [Rally](/guides/game/#place-the-arena-in-a-view). `h.children.race.active` reports whether the child exists. Read `h.children.race.status` for its activity. A temporary tooltip can be an ordinary Effect UI component.
 
 ## Load and switch safely
 
 For scenes without a `prepared` schema, `Simulation.withPreparation(Scene.prepare(Race, state => acquireCourse(state.props.runId)))` runs after initialization. These resource hooks run in registration order and discard their results. Use `Effect.acquireRelease` or `Effect.addFinalizer` to tie resource lifetimes to the instance. A scene that needs data in `init` can declare a `prepared` schema as shown in [assets](/guides/assets/). `Scene.resources` adds an after-init hook to either kind of scene.
 
-The initial scene finishes preparation before `Session.open` returns. Later loads run in the background while the old stack keeps ticking.
+`Session.open` waits for the initial tree. Later changes prepare new siblings together while the previous children keep running. They switch together on a tick boundary. A browser host drives those ticks automatically. With `Session.open`, keep calling `match.step()` while work is pending.
 
-A manual driver can wait for readiness, advance the boundary, then observe the outcome.
+`snapshot.pending` identifies outstanding work. A failed load leaves the previous children installed and reports `Session.TransitionFailed` through `snapshot.lastTransition`. Change the key to retry. Choosing a different set of children cancels obsolete work. A match-owned policy such as a score submission can finish after its source scene exits.
 
-```ts
-const move = yield* match.transition(Scene.push(Pause, {}))
-yield* move.awaitReady
-yield* match.step()
-yield* move.awaitCommitted
-```
-
-A browser driver advances automatically. Watch `snapshot.pending` and `snapshot.lastTransition` for pending replacements. A failed load reports `Session.TransitionFailed` with its key and Effect cause. The old stack stays playable. A newer request interrupts the previous load and fails its outstanding waits with `Session.Superseded`. A late completion cannot install an obsolete scene. Retiring a scene starts cleanup in the background. Match shutdown joins outstanding cleanup. Match-owned policies, including a score submission, can outlive their source scene.
+[Save and resume](/guides/save/) explains how a save made during a load preserves the installed children. For a persistent child that switches between a local and a hosted session, see [Rally](/guides/game/).
 
 ## Mount the relay
 
-[The Canvas example](../../../../../../examples/relay-canvas.ts) supplies a typed view for every registered scene using `Canvas.game(Relay).make({ size, views })`. In a browser app, start `Effect.runFork(play(canvas))` and interrupt the returned fiber to unmount. Focus the canvas, press Enter to start, Space to boost, P to pause and Enter to resume or leave results.
+[The Canvas example](../../../../../../examples/relay-canvas.ts) supplies a typed view for every scene in the tree using `Canvas.game(Relay).make({ size, views })`. In a browser app, start `Effect.runFork(play(canvas))` and interrupt the returned fiber to unmount. Focus the canvas, press Enter to start, Space to boost, P to pause and Enter to resume or leave results.
 
-The active panel supplies input bindings. Actions go to the nearest scene that declares them, starting with the focused child and moving up the tree. Use `onPress` for keyboard actions and `onTransition` for local shortcuts. A transition can also use any button source, such as `onTransition: [Input.press(Input.gamepad("Start"), Scene.push(Pause, {}))]`. Input clears on a foreground change. On Canvas 2D, set `crossfadeMs: 150` beside `size` for an optional visual transition. The host blends the prior canvas bitmap with the incoming scene without retaining the old instance or delaying input. The WebGL and WebGPU adapters use immediate switches and report `Renderer.Unavailable` if a crossfade is requested.
+The active panel supplies input bindings. Actions go to the nearest scene that declares them, starting with the focused child and moving up the tree. The Race panel uses `onPress: { Space: new Boost(), KeyP: new PauseRun() }`. Race handles `Boost` and WindRelay handles `PauseRun`. A gamepad can send the same action with `triggers: [Input.press(Input.gamepad("Start"), new PauseRun())]`.
+
+Input clears on a foreground change. On Canvas 2D, set `crossfadeMs: 150` beside `size` for an optional visual transition. The host blends the prior canvas bitmap with the incoming scene without retaining the old instance or delaying input. The WebGL and WebGPU adapters use immediate switches and report `Renderer.Unavailable` if a crossfade is requested.

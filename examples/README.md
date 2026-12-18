@@ -26,7 +26,7 @@ The [root scene](relay.ts) handles Start, PauseRun, Continue and ReturnHome dire
 
 ## `pnpm run example:save`
 
-The [save example](play-save.ts) closes a paused match, restores the parent and its paused child stack in a new scope and saves the result as a second revision.
+The [save example](play-save.ts) closes a paused match, restores the parent, paused race and menu in a new scope and saves the result as a second revision.
 
 ## `pnpm run example:replay`
 

@@ -42,13 +42,13 @@ await Effect.runPromise(Effect.scoped(inspect))
 | `Replay.diff(left, right)` | The first difference between two recordings with a common starting point, or `undefined`. |
 | `Snapshot.hash(json)` and `Snapshot.diff(left, right)` | Fingerprint a checkpoint or locate its first different field, including nested scene and world data. Keys are compared in canonical order. Array order matters. |
 
-A position contains `tick`, `state`, `hash` and a JSON `checkpoint`. A single-scene position has `frame`. A composed position has `frames` for the source scenes that stepped, in simulation order. Its `state.current` and `state.scenes` show the stack after the transition. The initial position has no frame to report.
+A position contains `tick`, `state`, `hash` and a JSON `checkpoint`. A single-scene position has `frame`. A composed position has `frames` for the source scenes that stepped, in simulation order. Its `state.current` and `state.scenes` show the committed tree after child selection. The initial position has no frame to report.
 
 `Replay.Diverged` gives the first mismatching `tick`, the scene when applicable, a field `path` and the `expected` and `actual` values. `Replay.SimulationFailed` includes the tick, scene and thrown cause. Malformed, incompatible or out-of-range requests fail with `Replay.InvalidReplay`. If encoding a live tick fails, the recorder detaches and reports `Replay.RecordingError` through its snapshot and stop effects. The game keeps running.
 
 ## Recording boundaries and cost
 
-- The recorder observes committed ticks, including the sampled controls and ordered actions with their outcomes. A failed tick or unprocessed command stays out of the recording. Async transitions apply at the recorded tick using the props and prepared data that actually loaded. Failed and pending transitions have markers. The recording excludes loader errors, resources, policy results and browser timing.
+- The recorder observes committed ticks, including the sampled controls and ordered actions with their outcomes. A failed tick or unprocessed command stays out of the recording. New children enter at the recorded tick with their loaded props and prepared data. Failed and pending loads have markers. The recording excludes loader errors, resources, policy results and browser timing.
 - Verification and seeking run the synchronous scene rules and routes. They never call live policies, data loaders or resource hooks. Keep the simulation engine alive for Rapier scenes. A branch starts with fresh queues and no pending load. For future entries requiring prepared data, pass pure fixtures such as `{ prepare: { Course: props => ({ speed: props.index + 1 }) } }` as the fourth argument to `Replay.branch`.
 - The default retains up to 3,600 ticks with a checkpoint every 60. Set `maxTicks` and `checkpointInterval` to change the budget. Old ticks expire in whole checkpoint intervals. Check `recording.initial.tick` and `recording.endTick` for the retained range.
 - Recording computes a fingerprint every tick and stores model values and outcomes. ECS worlds use per-tick hashes and periodic full checkpoints. Use `{ worlds: "full" }` for exact world field paths on every tick. This can be expensive for large worlds and physics snapshots. Sessions without recorders skip this work.
@@ -56,6 +56,6 @@ A position contains `tick`, `state`, `hash` and a JSON `checkpoint`. A single-sc
 
 Run `pnpm run test:replay` to replay a Node Rapier recording in Chromium and verify browser keyboard input in Node. This checks the installed builds on the same machine.
 
-When a hosted child reports events, replay stores the confirmed snapshot the parent saw alongside those events. Offline verification can run the parent’s handlers without joining a session, even if the child has no live recovery handler.
+When a hosted child reports events, replay stores the confirmed snapshot the parent saw alongside those events. Offline verification can run the parent’s handlers without joining a session.
 
-Replay format 3 stores deterministic player slots alongside player actions. Playback, verification, seeking and branching use the recorded sender. Retry counters, deadlines and connection generations stay outside the simulation. Earlier recordings require their original runtime.
+Replay format 4 records committed tree edits and identifies each join, cancellation or leave by its owner, binding name and instance ID. It also stores deterministic player slots alongside player actions. Playback, verification, seeking and branching use the recorded sender. Retry counters, deadlines and connection generations stay outside the simulation. Earlier recordings require their original runtime.

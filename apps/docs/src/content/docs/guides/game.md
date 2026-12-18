@@ -160,8 +160,10 @@ One match-owned worker runs policies in fact order and then registration order. 
 
 Change `Scene.define(spec).make(program)` to `Scene.define(spec).logic(program)`. Move the inline view to `Browser.scene(logic).make({ view })` and pass the completed screen and a container element to `BrowserHost.run`.
 
+Move child selection to [`children` on the parent definition](/guides/composition/). Return a named entry for each child that should exist. Replace navigation commands with model changes and use `status` for pause and sleep. Bind keyboard shortcuts to actions with `onPress` and other button sources with `triggers`. The parent declaration handles restore automatically.
+
 Replace `h.viewport(draw, options)` with a renderer built by `Canvas.scene(logic).make`. Move shortcuts and bindings into that renderer. For direct Canvas drawing, return `h.paint("board", ctx => draw(ctx, frame))` from its view. Replace a separately mounted board and attached controls with one browser scene containing `h.viewport(Board)` and the HTML controls.
 
 Move definition constructors and modifiers to `Simulation`, including `fromScene`, `withPolicy` and `withPreparation`. Move `open`, `restore`, runtime handles and lifecycle errors to `Session`. Use `Simulation.TickFailed` for tick errors and `Action.Ticket` for confirmation. Direct scene shorthand works for scenes without required prepared data. Use `Simulation.fromScene(scene, { prepared })` when initialization needs it.
 
-Declare player actions once with `Action.player`. Remove custom command schemas and intent mappings. Change client submissions to `client.player.send(action)` and move network-only selectors to `client.prediction.read` or `client.prediction.changes` on a managed client. Upgrade all peers together to wire version 4. Replay format 3 records deterministic player slots. Make new recordings for this release.
+Declare player actions once with `Action.player`. Remove custom command schemas and intent mappings. Change client submissions to `client.player.send(action)` and move network-only selectors to `client.prediction.read` or `client.prediction.changes` on a managed client. Upgrade all peers together to wire version 4. Composed checkpoints use format 3. Replay format 4 records deterministic player slots and named child requests. Make new composed saves and recordings for this release.

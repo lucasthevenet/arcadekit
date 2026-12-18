@@ -17,7 +17,7 @@ Download the **production-validation** artifact from the run. Actions retains it
 
 | Report | Checks and measurements |
 | --- | --- |
-| `compatibility.json` | Verify a browser recording in Node, restore a paused scene stack after reloading IndexedDB, reject a competing writer and match five checkpoint hashes during a 300-tick Rapier 3D run. The scene restores at tick 120. |
+| `compatibility.json` | Verify a browser recording in Node, restore a paused scene tree after reloading IndexedDB, reject a competing writer and match five checkpoint hashes during a 300-tick Rapier 3D run. The scene restores at tick 120. |
 | `performance-60.json` or `performance-300.json` | Verify a 96-tick Rapier 2D recording from Node, recover from a failed download and invalid digest, reject a damaged save, restore the prior revision, interrupt and remount the host, restore WebGL after a resize and drive the game with real browser input events. Includes totals and per-second samples. |
 
 If setup fails before a report exists, inspect the first failed step in the job log. When a target exceeds a timing limit, check the slow windows and reproduce on an idle machine.

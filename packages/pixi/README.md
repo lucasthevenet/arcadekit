@@ -14,4 +14,4 @@ const screen = Pixi.scene(Rink).make({
 const run = BrowserHost.run(screen, {}, canvas)
 ```
 
-Use `Pixi.game(game)` for scene stacks. The browser host owns the clock, input and renderer lifetime. Stable sibling keys retain containers, graphics, sprites, text and particle batches. PixiJS 8.23 users with `exactOptionalPropertyTypes` may need `skipLibCheck` for its bitmap font declarations.
+Use `Pixi.game(game)` to draw the visible children of a scene tree in declaration order. The browser host owns the clock, input and renderer lifetime. Stable sibling keys retain containers, graphics, sprites, text and particle batches. PixiJS 8.23 users with `exactOptionalPropertyTypes` may need `skipLibCheck` for its bitmap font declarations.

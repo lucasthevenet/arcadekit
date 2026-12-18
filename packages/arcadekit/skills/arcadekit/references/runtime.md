@@ -18,7 +18,7 @@ Import `Game`, `Session`, `Simulation`, `Scene` and `Policy` from `arcadekit`. C
 
 Use one root scene for the application. Bind a child with `const arena = Scene.child(ArenaLogic, { props })` and `children: () => ({ arena })` on `Scene.define`. Return `$.run(arena.join(matchmake(playlist)))`, `$.run(arena.cancelJoin())` or `$.run(arena.leave())` from the parent's update. Keep the party in the root scope. Acquire the assignment in a shorter scope before calling `ClientHost.join`. Practice stays playable until a validated snapshot is ready. Only the client drives its online clock. Bound children recover locally on restore.
 
-Run the tree with `Session.start(rootLogic, props)` or complete a presentation with `Browser.scene(rootLogic).make({ view })`. Place a child with `h.children.arena(WebArena)` for HTML or `h.children.arena(Track)` for a renderer. They can share the instance. Read `arena.pending`, `arena.hosted` and `arena.active` from the view's `h.children`. Use `BrowserHost.attach(screen, session, element)` to mount a scoped view on a longer-lived session.
+Run the tree with `Session.start(rootLogic, props)` or complete a presentation with `Browser.scene(rootLogic).make({ view })`. Place a child with `h.children.arena(WebArena)` for HTML or `h.children.arena(Track)` for a renderer. They can share the instance. Read `arena.pending`, `arena.hosted`, `arena.active` and `arena.status` from the view's `h.children`. Use `BrowserHost.attach(screen, session, element)` to mount a scoped view on a longer-lived session.
 
 ## Drive a manual session
 
@@ -51,11 +51,12 @@ export const firstTick = Effect.scoped(Effect.gen(function*() {
 
 Read [Run a match](https://arcadekit.dev/guides/game/) and [worker simulation](https://arcadekit.dev/guides/worker/).
 
-## Use a manual stack for push and pop
+## Derive the scene tree from the model
 
-The parent handles navigation actions directly. Bind reusable child outputs in `onEmit` when the same fact has another purpose, such as score submission. Register additional children and restore dynamic bindings from props. Keep state in a parent that must outlive its children.
+The parent handles navigation actions directly. Use `onEmit` for a reusable child fact such as the result of a run. The same fact can trigger a policy. Keep state that must outlive a child in the parent.
 
 ```ts
+import { Schema } from "effect"
 import { Action, Simulation, Scene } from "arcadekit"
 import { Harbor } from "../harbor/Harbor.ts"
 import { CourseId } from "../run/Course.ts"
@@ -64,30 +65,44 @@ import { Pause } from "./Pause.ts"
 import { Results } from "./Results.ts"
 import { RecordBest } from "./RecordBest.ts"
 
-class Depart extends Action.make("Depart", { input: { course: CourseId } }) {}
-class PauseRun extends Action.make("PauseRun") {}
-class Resume extends Action.make("Resume") {}
-class Home extends Action.make("Home") {}
-const harbor = Scene.child(Harbor, { props: {} })
-const run = (props: Scene.Props<typeof Run.spec>) => Scene.child(Run, {
-  props,
-  onEmit: { RunEnded: ($, { course, ticks, cleared }) => $.run(Scene.replace(Results, { course, ticks, cleared })) }
-})
+export class Depart extends Action.make("Depart", { input: { course: CourseId } }) {}
+export class PauseRun extends Action.make("PauseRun") {}
+export class Resume extends Action.make("Resume") {}
+export class Home extends Action.make("Home") {}
+
+const Model = Schema.Union([
+  Schema.TaggedStruct("Harbor", {}),
+  Schema.TaggedStruct("Running", { course: CourseId, paused: Schema.Boolean }),
+  Schema.TaggedStruct("Results", { course: CourseId, ticks: Schema.Int, cleared: Schema.Boolean })
+])
 export const Root = Scene.define({
-  name: "BeaconRun", actions: [Depart, PauseRun, Resume, Home]
+  name: "BeaconRun", clock: Run.spec.clock, model: Model, actions: [Depart, PauseRun, Resume, Home],
+  children: ({ model }) => ({
+    harbor: model._tag === "Harbor" && Scene.child(Harbor, { props: {} }),
+    run: model._tag === "Running" && Scene.child(Run, {
+      props: { course: model.course }, key: model.course, status: model.paused ? "paused" : "active",
+      onEmit: {
+        RunEnded: ($, { course, ticks, cleared }) => $.set({ _tag: "Results", course, ticks, cleared })
+      }
+    }),
+    pause: model._tag === "Running" && model.paused && Scene.child(Pause, { props: {} }),
+    results: model._tag === "Results" && Scene.child(Results, {
+      props: { course: model.course, ticks: model.ticks, cleared: model.cleared }
+    })
+  })
 }).logic({
-  initial: harbor, children: [Run, Pause, Results], restoreChild: { Run: run },
+  init: () => ({ _tag: "Harbor" }),
   update: {
-    Depart: ($, { course }) => $.run(Scene.replace(run({ course }))),
-    PauseRun: $ => $.run(Scene.push(Pause, {})),
-    Resume: $ => $.run(Scene.pop()),
-    Home: $ => $.run(Scene.replace(harbor))
+    Depart: ($, { course }) => $.set({ _tag: "Running", course, paused: false }),
+    PauseRun: $ => $.model._tag === "Running" ? $.set({ ...$.model, paused: true }) : $.model,
+    Resume: $ => $.model._tag === "Running" ? $.set({ ...$.model, paused: false }) : $.model,
+    Home: $ => $.set({ _tag: "Harbor" })
   }
 })
 export const Campaign = Simulation.fromScene(Root).pipe(Simulation.withPolicy(RecordBest))
 ```
 
-The initial child is registered automatically. `Scene.push` pauses the previous layer by default. `Scene.pop` reveals the same instance. Use `Scene.parallel` for peers in one layer. Read [Compose scenes](https://arcadekit.dev/guides/composition/).
+A stable name, scene and key keep a child alive. Change the key to restart, or return `false` to release it. A paused scene stays visible without local input or ticks. A sleeping scene is also hidden. Siblings appear in declaration order. Restore uses this same declaration. Read [Compose scenes](https://arcadekit.dev/guides/composition/).
 
 ## React to confirmed facts
 

@@ -8,13 +8,13 @@ export * as Event from "./Event.js"
 export * as Input from "./Input.js"
 /** Name the reasons a scene can refuse a valid action and define the data returned to its sender. */
 export * as Rejection from "./Rejection.js"
-/** Define deterministic game rules, advance one tick and compose scene transitions. */
+/** Define game rules, advance a deterministic tick and select named children from the parent model. */
 export * as Scene from "./Scene.js"
 /** Choose a fixed simulation rate and convert elapsed time into whole steps and an interpolation fraction. */
 export * as Tick from "./Tick.js"
 /** Mount a view and switch the scoped session it displays. */
 export * as Game from "./Game.js"
-/** Compose immutable scenes, deterministic routes, preparation and policies. */
+/** Build a simulation from a scene tree and install preparation hooks and policies. */
 export * as Simulation from "./Simulation.js"
 /** Open, restore or automatically drive a scoped execution of a simulation. */
 export * as Session from "./Session.js"
