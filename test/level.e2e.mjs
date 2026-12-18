@@ -99,6 +99,7 @@ test("Alpine Post restores streamed maps and matches 1840 ticks", async ({ brows
   await wait("count", "0")
   await page.locator("#stop[aria-pressed=true]").waitFor()
   await page.locator("#zone1.active").waitFor()
+  assert.equal(await page.locator("#zoom").inputValue(), "130")
   await page.close()
 
   const phone = await open(390, true)

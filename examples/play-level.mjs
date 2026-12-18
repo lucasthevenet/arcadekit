@@ -6,8 +6,9 @@ const bundle = await build({
   stdin: {
     contents: `import { Effect } from "effect"
       import { play } from "./examples/level-canvas.ts"
-      Effect.runFork(play(${JSON.stringify(sources)}).pipe(Effect.tapError(error =>
-        Effect.sync(() => { document.getElementById("phase").textContent = error.message }))))`,
+      const game = Effect.runFork(play(${JSON.stringify(sources)}).pipe(Effect.tapError(error =>
+        Effect.sync(() => { document.getElementById("ui").textContent = error.message }))))
+      window.addEventListener("pagehide", () => game.interruptUnsafe(), { once: true })`,
     resolveDir: process.cwd()
   },
   bundle: true, minify: true, write: false
@@ -39,7 +40,8 @@ button:hover{filter:brightness(.95)}
 button[aria-pressed=true]:not(#stop){box-shadow:0 0 0 2px #f7f4ec,0 0 0 4px #d74432}
 #stop[aria-pressed=true]{background:#e8eeeb}
 #reset{padding:0;width:46px}
-article{border-radius:21px;overflow:hidden;box-shadow:0 4px 18px #2228180c;background:#fff}
+canvas{border-radius:21px 21px 0 0}
+section{border-radius:0 0 21px 21px;box-shadow:0 4px 18px #2228180c;background:#fff}
 .view{position:relative}
 canvas{display:block;width:100%;height:auto;background:#9bd6ed}
 canvas:focus-visible{outline:3px solid #ffe369;outline-offset:-3px}
@@ -84,7 +86,8 @@ footer{justify-content:space-between;gap:10px;margin:17px 2px;color:#4d6978;font
   .score svg{width:16px}
   strong{font-size:16px}
   #phase{font-size:12px}
-  article{border-radius:15px}
+  canvas{border-radius:15px 15px 0 0}
+  section{border-radius:0 0 15px 15px}
   .bar{gap:5px}
   footer{justify-content:center;text-align:center}
 }
@@ -95,37 +98,19 @@ footer{justify-content:space-between;gap:10px;margin:17px 2px;color:#4d6978;font
   #stop svg{display:none}
   .camera small{font-size:10px}
 }
+  main { display: grid; grid-template-columns: minmax(0,1fr) }
+  #ui, .hud { display: contents }
+  canvas { grid-area: 3 / 1 }
+  section { grid-row: 4 }
+  .view { grid-area: 3 / 1; z-index: 1; pointer-events: none }
 </style>
 <main>
   <div class="brand">
     <svg viewBox="0 0 32 24" aria-hidden="true"><path fill="#236179" d="M0 22 12 2 24 22Z"/><path fill="#fff" d="M8 12 12 5 16 12 12 10Z"/><path fill="#d24430" d="M13 22 22 8 32 22Z"/></svg>
     Arcadekit &nbsp;/&nbsp; Authored worlds
   </div>
-  <header>
-    <h1>Alpine Post</h1>
-    <nav aria-label="Train controls">
-      <button id="west"><svg viewBox="0 0 24 24"><path d="M21 12H3m7-7-7 7 7 7"/></svg>West</button>
-      <button id="stop" aria-pressed="true"><svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor"/></svg>Stop</button>
-      <button id="east">East<svg viewBox="0 0 24 24"><path d="M3 12h18m-7-7 7 7-7 7"/></svg></button>
-      <button id="reset" aria-label="Reset" title="Reset"><svg viewBox="0 0 24 24"><path d="M3 4v6h6 M3 10a9 9 0 1 1 2 8"/></svg></button>
-    </nav>
-  </header>
-  <article>
-    <div class="view">
-      <canvas width="2080" height="832" aria-label="Train route. Left or right to travel, Space to stop and R to restart."></canvas>
-      <div class="score"><svg viewBox="0 0 24 24"><rect x="1" y="4" width="22" height="16" rx="3"/><path d="m2 6 10 8 10-8"/></svg>Mail <span><span id="count">0</span> / 5</span></div>
-    </div>
-    <section>
-      <div class="route">
-        <div class="bar"><strong id="location" aria-live="polite">Section 1 of 5</strong><span id="phase">Loading…</span></div>
-        <div class="track">${sources.map((_, i) => `<div id="zone${i + 1}"></div>`).join("")}<i id="marker"></i></div>
-      </div>
-      <div class="camera">
-        <small id="zoomLabel">Camera zoom</small>
-        <label><input type="range" id="zoom" value="100" min="75" max="130" step="5" aria-labelledby="zoomLabel"><output id="scale" for="zoom">100%</output></label>
-      </div>
-    </section>
-  </article>
+  <div id="ui"></div>
+  <canvas width="2080" height="832" aria-label="Train route. Left or right to travel, Space to stop and R to restart."></canvas>
   <footer>
     <span>Head east to collect all five letters. Use the arrow keys and Space to brake.</span>
     <div class="legend"><span><i></i>Active</span><span><i></i>Scheduled</span><span><i></i>Train</span></div>
