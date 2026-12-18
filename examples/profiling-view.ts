@@ -1,4 +1,4 @@
-import { Cause, Effect, Schema, Stream } from "effect"
+import { Cause, Deferred, Effect, Schema, Stream } from "effect"
 import { Subscription } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Browser, BrowserHost, Canvas } from "arcadekit/browser"
@@ -6,7 +6,6 @@ import { Inspector, Profiler } from "arcadekit/inspector"
 import { Transport } from "arcadekit/transport"
 import { Drop, marbles, pegDrop, pegs, scale, scores } from "./profiling.ts"
 
-const canvas = document.querySelector("canvas")!
 const panel = document.getElementById("ui")!
 const colors = ["#7baaff", "#bd9bff", "#59eccb", "#ffc15b", "#59eccb", "#bd9bff", "#7baaff"]
 const board = document.createElement("canvas")
@@ -83,7 +82,6 @@ const play = Effect.gen(function*() {
       return nodes
     }
   })
-  const game = yield* BrowserHost.mountEffect(screen, {}, canvas)
   // Loopback scoreboard. The inspector sees the real bytes in both directions.
   const traffic = Profiler.traffic()
   const [link, scoreboard] = yield* Transport.pair()
@@ -93,12 +91,25 @@ const play = Effect.gen(function*() {
     total += Number(yield* scoreboard.receive)
     yield* scoreboard.send(String(total))
   })))
-  const updates = game.events.pipe(
-    Stream.map(({ event }) => event),
-    Stream.filter(event => event._tag === "Scored"),
-    Stream.mapEffect(event => Effect.andThen(client.send(String(event.points)), client.receive)),
-    Stream.catch(() => Stream.make("Offline"))
-  )
+  const updates = Stream.fromEffectRepeat(client.receive).pipe(Stream.catch(() => Stream.make("Offline")))
+  const ready = yield* Deferred.make<void>()
+  const pick = ({ canvas, send }: Browser.Surface<typeof scene.spec>) => Effect.gen(function*() {
+    function move(event: PointerEvent) {
+      const rect = canvas.getBoundingClientRect()
+      aim = Math.max(20, Math.min(540, (event.clientX - rect.left) * 560 / rect.width))
+    }
+    canvas.onpointermove = move
+    canvas.onpointerdown = event => {
+      move(event)
+      canvas.focus({ preventScroll: true })
+      send(new Drop({ x: aim / scale, burst: false }))
+    }
+    yield* Effect.addFinalizer(() => Effect.sync(() => {
+      canvas.onpointermove = canvas.onpointerdown = null
+    }))
+    canvas.focus({ preventScroll: true })
+    yield* Deferred.succeed(ready, undefined)
+  })
   const Score = Html.component({
     name: "Score", model: Schema.String, message: Schema.String
   }).make({
@@ -108,7 +119,7 @@ const play = Effect.gen(function*() {
     view: (h, score) => h.output.attr("id", "score").children(score.padStart(6, "0"))
   })
   const Controls = Browser.scene(scene).make({
-    view: h => h.div.class("hud").children(
+    view: h => h.div(
       h.header(
         h.div(
           h.div.class("label").children(h.i(), " ARCADEKIT ", h.b("/"), " PROFILING"),
@@ -116,13 +127,17 @@ const play = Effect.gen(function*() {
         ),
         h.div.class("score").children(h.span("LIVE SCORE"), Score(h, {}))
       ),
+      h.div.class("board").children(h.viewport(screen, {
+        label: "Pegboard. Tap to drop a marble or press space for a burst.",
+        onMount: pick
+      })),
       h.section(
         h.div(
           h.strong("Tap the board to drop a marble."),
           h.p.attr("id", "hint").children("Aim for the gold slot. Press ", h.kbd("Space"), " for a burst.")
         ),
         h.button.attr("id", "burst").on("click", () => {
-          canvas.focus({ preventScroll: true })
+          panel.querySelector("canvas")?.focus({ preventScroll: true })
           return rain
         }).children(
           h.svg.attrs({ viewBox: "0 0 24 24", width: "22", height: "22", fill: "currentColor", "aria-hidden": "true" })
@@ -134,26 +149,16 @@ const play = Effect.gen(function*() {
       )
     )
   })
-  yield* BrowserHost.attach(Controls, game, panel)
+  const game = yield* BrowserHost.mountEffect(Controls, {}, panel)
+  yield* Effect.forkScoped(Stream.runForEach(game.events, ({ event }) =>
+    event._tag === "Scored" ? client.send(String(event.points)) : Effect.void
+  ))
+  yield* Effect.raceFirst(Deferred.await(ready), game.awaitExit)
   yield* Inspector.mount(game, {
     open: innerWidth >= 940, tab: "profile", maxTicks: 240, profile: { network: traffic.read },
     collisions: { project: ({ x, y }) => ({ x: x * scale, y: y * scale }) }
   })
-  function move(event: PointerEvent) {
-    const rect = canvas.getBoundingClientRect()
-    aim = Math.max(20, Math.min(540, (event.clientX - rect.left) * 560 / rect.width))
-  }
-  canvas.onpointermove = move
-  canvas.onpointerdown = event => {
-    move(event)
-    canvas.focus({ preventScroll: true })
-    Effect.runFork(game.send(new Drop({ x: aim / scale, burst: false })))
-  }
-  yield* Effect.addFinalizer(() => Effect.sync(() => {
-    canvas.onpointermove = canvas.onpointerdown = null
-  }))
   yield* game.send(rain)
-  canvas.focus({ preventScroll: true })
   yield* game.awaitExit
 })
 

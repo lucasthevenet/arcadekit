@@ -1,5 +1,4 @@
 import { Effect } from "effect"
-import { Session } from "arcadekit"
 import { Browser, BrowserHost } from "arcadekit/browser"
 import { Listen, Live, Radio, routes, Tune } from "./commands.ts"
 
@@ -23,8 +22,7 @@ const Station = Browser.scene(Radio).make({
 })
 
 const program = Effect.scoped(Effect.gen(function*() {
-  const radio = yield* Session.start(Radio, {})
-  yield* BrowserHost.attach(Station, radio, document.getElementById("ui")!)
+  const radio = yield* BrowserHost.mountEffect(Station, {}, document.getElementById("ui")!)
   yield* radio.send(new Tune({ route: "Ridge" }))
   yield* radio.awaitExit
 }))

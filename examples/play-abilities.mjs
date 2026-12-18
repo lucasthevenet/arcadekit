@@ -146,7 +146,6 @@ footer kbd:nth-of-type(3){margin-left:11px}
 </defs></svg>
 <main>
   <div id="ui"></div>
-  <canvas width="2160" height="1300" aria-label="Three floating islands. Select an island and cast a spell."></canvas>
   <footer><span>Tap an island to aim. Grow all three trees to unlock Bloom.</span>
     <span class="key"><kbd>←</kbd><kbd>→</kbd> Aim <kbd>1</kbd>–<kbd>3</kbd> Cast</span></footer>
 </main>

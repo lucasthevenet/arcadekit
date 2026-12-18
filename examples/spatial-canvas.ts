@@ -1,4 +1,3 @@
-import { Effect } from "effect"
 import { Input } from "arcadekit"
 import { Browser, BrowserHost, Canvas } from "arcadekit/browser"
 import { Configure, Select, Survey, positions, size, systems } from "./spatial.ts"
@@ -69,7 +68,7 @@ const Controls = Browser.scene(Survey).make({
   view: (h, m) => {
     const configure = (mode = m.mode, paused = m.paused, radius = m.radius) =>
       new Configure({ mode, paused, radius })
-    return h.div.class("hud").children(
+    return h.div(
       h.header(
         h.h1("Orbit survey"),
         h.nav.attr("aria-label", "Survey controls").children(
@@ -82,6 +81,7 @@ const Controls = Browser.scene(Survey).make({
           h.button.attr("id", "pause").on("click", configure(m.mode, !m.paused)).children(m.paused ? "Resume" : "Pause")
         )
       ),
+      h.viewport(screen, { label: "Five planets, each with eight satellites and four moons" }),
       h.section(
         h.div(h.small("In range"), h.strong(h.span.attr("id", "count").children(String(m.hits.length)), " / 60")),
         h.div(h.small("Nearest · distance"), h.strong.attr("id", "near").children(
@@ -97,8 +97,4 @@ const Controls = Browser.scene(Survey).make({
   }
 })
 
-export const play = Effect.scoped(Effect.gen(function*() {
-  const host = yield* BrowserHost.mountEffect(screen, {}, document.querySelector("canvas")!)
-  yield* BrowserHost.attach(Controls, host, document.getElementById("ui")!)
-  yield* host.awaitExit
-}))
+export const play = BrowserHost.run(Controls, {}, document.getElementById("ui")!)

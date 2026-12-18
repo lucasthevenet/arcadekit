@@ -4,13 +4,12 @@ await standalone("profiling", "Peg Drop", `
 <main>
   <article>
     <div id="ui"></div>
-    <div class="board"><canvas tabindex="0" aria-label="Pegboard. Tap to drop a marble or press space for a burst."></canvas></div>
     <footer>Open <b>Profile</b> and select a bar to pause on that tick. Toggle <b>Collisions</b> to see the solver outlines.</footer>
   </article>
 </main>`, `
 body{background:radial-gradient(ellipse at 22% 30%,#1c2b40,#0f1624 75%);color:#eff4ff;font:15px/1.5 system-ui,sans-serif}
 main{min-height:100dvh;display:grid;place-items:center;padding:24px;margin-right:490px}
-article{display:grid;grid-template-columns:minmax(0,1fr);width:min(100%,620px,calc((100dvh - 260px)*1.333 + 16px));min-width:min(100%,410px)}
+article{width:min(100%,620px,calc((100dvh - 260px)*1.333 + 16px));min-width:min(100%,410px)}
 header,section{display:flex;align-items:center;justify-content:space-between;gap:12px}
 header{margin-bottom:20px}
 .label,.score{font:bold 11px monospace;letter-spacing:1.5px;color:#a5b4ca}
@@ -21,8 +20,7 @@ h1{font:italic 950 clamp(38px,5vw,56px)/1.1 system-ui;letter-spacing:-.06em;marg
 em,output{color:#ffc15b}
 .score{text-align:right;align-self:end}
 output{display:block;font:bold 30px/1.4 monospace;letter-spacing:2px}
-#ui,.hud{display:contents}
-.board{grid-row:2;padding:7px;border-radius:18px;background:linear-gradient(#526785,#26364f);box-shadow:0 5px 0 #0a1120,0 14px 30px #080f1f66}
+.board{padding:7px;border-radius:18px;background:linear-gradient(#526785,#26364f);box-shadow:0 5px 0 #0a1120,0 14px 30px #080f1f66}
 canvas{display:block;width:100%;aspect-ratio:4/3;border-radius:12px;cursor:crosshair;touch-action:none}
 canvas:focus{outline:none}canvas:focus-visible{outline:2px solid #ffdc9d;outline-offset:4px}
 section{margin:23px 0 18px}

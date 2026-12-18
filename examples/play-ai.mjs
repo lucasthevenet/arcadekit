@@ -119,7 +119,6 @@ await writeFile("dist/ai.html", `<!doctype html>
     Arcadekit &nbsp;/&nbsp; Agent AI
   </div>
   <div id="ui"></div>
-  <canvas width="2080" height="912" aria-label="Choose a flower with 1, 2 or 3. R changes the weather. Space pauses and N advances one tick."></canvas>
   <footer>
     <span>Pick a flower for the bee. Make it rain to send it home.</span>
     <kbd>1–3</kbd><b>Flower</b><kbd>R</kbd><b>Rain</b><kbd>Space</kbd><b>Pause</b>

@@ -2,7 +2,7 @@ import { Effect, Schema, Stream } from "effect"
 import { UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Asset } from "arcadekit/assets"
-import { Browser, BrowserHost, Canvas, Renderer } from "arcadekit/browser"
+import { Browser, BrowserHost, Canvas } from "arcadekit/browser"
 import { Region } from "arcadekit/level"
 import { Alpine, catalog, Drive, length, Ready, request, Reset, sections } from "./level.ts"
 import { height, painter, width } from "./alpine-art.ts"
@@ -24,34 +24,14 @@ const Zoom = Html.component({
 })
 
 export const play = (sources: readonly string[]) => Effect.scoped(Effect.gen(function*() {
-  const canvas = document.querySelector("canvas")!
   let zoom = 100
   const maps = catalog(sources)
-  const renderer = Renderer.define<null, Renderer.Frame<typeof Alpine.spec>, Canvas.CanvasUnavailable>({
-    draw: null,
-    open: (surface, size) => Effect.gen(function*() {
-      const c = surface.getContext("2d")
-      if (!c) return yield* Effect.fail(new Canvas.CanvasUnavailable())
-      const paint = painter()
-      const resize = ([w, h]: Renderer.Size) => {
-        surface.width = w
-        surface.height = h
-        c.setTransform(w / width, 0, 0, h / height, 0, 0)
-      }
-      resize(size)
-      return {
-        resize,
-        present(batches) {
-          for (const batch of batches) for (const frame of batch.nodes) paint(c, frame, zoom / 100)
-        }
-      }
-    })
-  })
+  const paint = painter()
   const west = new Drive({ direction: -1 }), east = new Drive({ direction: 1 }), stop = new Drive({ direction: 0 })
-  const screen = renderer.scene(Alpine).make({
-    size: [width * 2, height * 2],
+  const screen = Canvas.configure({ pixelRatio: 2 }).scene(Alpine).make({
+    size: [width, height],
     onPress: { ArrowLeft: west, ArrowRight: east, Space: stop, KeyR: new Reset() },
-    view: (_, frame) => frame
+    view: (h, frame) => h.paint("route", ctx => paint(ctx, frame, zoom / 100))
   })
   const Controls = Browser.scene(Alpine).make({
     view: (h, m) => {
@@ -79,6 +59,7 @@ export const play = (sources: readonly string[]) => Effect.scoped(Effect.gen(fun
               .on("click", new Reset()).children(arrow("M3 4v6h6 M3 10a9 9 0 1 1 2 8"))
           )
         ),
+        h.viewport(screen, { label: "Train route. Left or right to travel, Space to stop and R to restart." }),
         h.div.class("view").children(
           h.div.class("score").children(
             h.svg.attrs({ viewBox: "0 0 24 24", "aria-hidden": "true" }).children(
@@ -109,8 +90,7 @@ export const play = (sources: readonly string[]) => Effect.scoped(Effect.gen(fun
     }
   })
 
-  const host = yield* BrowserHost.mountEffect(screen, {}, canvas)
-  yield* BrowserHost.attach(Controls, host, document.getElementById("ui")!)
+  const host = yield* BrowserHost.mountEffect(Controls, {}, document.getElementById("ui")!)
 
   // Outside simulation time, only fetch the newly requested sections. Record a Ready action
   // with immutable plans. Replays and restores never need the original editor files.

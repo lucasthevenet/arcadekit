@@ -21,9 +21,7 @@ await writeFile("dist/input.html", `<!doctype html>
 <style>
   * { box-sizing: border-box }
   body { margin: 0; background: #080e1b; color: #f1f5ff; font: 16px/1.5 system-ui, sans-serif }
-  #ui, .hud { display: contents }
-  canvas { grid-row: 5 }
-  main { display: grid; grid-template-columns: minmax(0,1fr); width: min(94vw, 960px); margin: clamp(18px, 5vh, 64px) auto }
+  main { width: min(94vw, 960px); margin: clamp(18px, 5vh, 64px) auto }
   header, section, article, .brand, aside { display: flex; align-items: center; gap: 12px }
   .brand, #status, kbd, strong { font: bold 13px/1.2 ui-monospace, monospace; letter-spacing: .06em }
   .brand, #status { text-transform: uppercase; color: #a6b2cd }
@@ -64,7 +62,6 @@ await writeFile("dist/input.html", `<!doctype html>
 <main>
   <div class="brand">Arcadekit &nbsp;/&nbsp; Local multiplayer</div>
   <div id="ui"></div>
-  <canvas aria-label="Gate Rush. Coral on the left, Mint on the right. Steer through the glowing gaps."></canvas>
   <p>Line up your ship with each glowing gap to score. Steer with the keys above, drag in either lane,
     or use the left stick on each gamepad. Both players can steer at once on a touchscreen.</p>
 </main>

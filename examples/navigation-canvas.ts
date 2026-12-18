@@ -28,7 +28,6 @@ const Picker = Html.component({
 })
 
 export const play = Effect.scoped(Effect.gen(function*() {
-  const canvas = document.querySelector("canvas")!
   const sea = paint(width, height, terrain)
   const marker = paint(50, 50, buoy), target = paint(60, 60, flag)
   const fleet = Array.from({ length: 8 }, (_, i) => paint(70, 70, c => boat(c, i * Math.PI / 4)))
@@ -90,13 +89,39 @@ export const play = Effect.scoped(Effect.gen(function*() {
     }
   })
   let revision = 0
+  // Picking follows the canvas lifetime, even if the game keeps running.
+  const pick = ({ canvas, send }: Browser.Surface<typeof Harbor.spec>) => Effect.gen(function*() {
+    const listeners = new AbortController()
+    const { signal } = listeners
+    yield* Effect.addFinalizer(() => Effect.sync(() => listeners.abort()))
+    function pointer(e: MouseEvent) {
+      const rect = canvas.getBoundingClientRect()
+      return Vec2.make(Math.floor((e.clientX - rect.left) * chart.width / rect.width),
+        Math.floor((e.clientY - rect.top) * chart.height / rect.height))
+    }
+    canvas.addEventListener("pointermove", e => { cursor = pointer(e) }, { signal })
+    canvas.addEventListener("pointerleave", () => { cursor = undefined }, { signal })
+    canvas.addEventListener("click", e => send(new Edit({ ...pointer(e), tool })), { signal })
+    canvas.addEventListener("keydown", e => {
+      const deltas: Record<string, readonly [number, number]> = {
+        ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0]
+      }
+      const d = deltas[e.code]
+      if (d) {
+        e.preventDefault()
+        const p = cursor ?? port
+        cursor = Vec2.make(Math.max(0, Math.min(chart.width - 1, p.x + d[0])),
+          Math.max(0, Math.min(chart.height - 1, p.y + d[1])))
+      } else if (e.code === "Enter" && cursor && !e.repeat) send(new Edit({ ...cursor, tool }))
+    }, { signal })
+  })
   const Controls = Browser.scene(Harbor).make({
     view: (h, m) => {
       const blocked = m.route._tag === "Unreachable"
       const status = blocked ? "No route" : m.route._tag === "Searching" ? "Plotting…" : arrived(m) ? "Arrived"
         : m.sailing ? "Underway" : m.next ? "Paused" : "Ready"
       const sail = blocked ? "No route" : arrived(m) ? "Sail again" : m.sailing ? "Pause" : m.next ? "Resume" : "Set sail"
-      return h.div.class("hud").children(
+      return h.div(
         h.header(
           h.h1("Harbor Pilot"),
           h.nav.attr("aria-label", "Boat controls").children(
@@ -112,6 +137,10 @@ export const play = Effect.scoped(Effect.gen(function*() {
             h.button.attr("id", "sail").disabled(blocked).on("click", new Toggle()).children(sail)
           )
         ),
+        h.viewport(screen, {
+          label: "Harbor map. Use the arrow keys and Enter to edit. Space toggles sailing and R resets.",
+          onMount: pick
+        }),
         h.section(
           Picker(h, { key: String(revision), onEmit: next => { tool = next } }),
           h.div.class("metric").children(h.small("Status"), h.strong.attrs({ id: "status", "aria-live": "polite" }).children(status)),
@@ -130,34 +159,5 @@ export const play = Effect.scoped(Effect.gen(function*() {
       )
     }
   })
-  const host = yield* BrowserHost.mountEffect(screen, {}, canvas)
-  yield* BrowserHost.attach(Controls, host, document.getElementById("ui")!)
-
-  // The map still owns tile picking, including keyboard navigation.
-  const listeners = new AbortController()
-  const { signal } = listeners
-  yield* Effect.addFinalizer(() => Effect.sync(() => listeners.abort()))
-  const send = (action: Edit) => Effect.runSync(host.send(action))
-  function pointer(e: MouseEvent) {
-    const rect = canvas.getBoundingClientRect()
-    return Vec2.make(Math.floor((e.clientX - rect.left) * chart.width / rect.width),
-      Math.floor((e.clientY - rect.top) * chart.height / rect.height))
-  }
-  canvas.addEventListener("pointermove", e => { cursor = pointer(e) }, { signal })
-  canvas.addEventListener("pointerleave", () => { cursor = undefined }, { signal })
-  canvas.addEventListener("click", e => send(new Edit({ ...pointer(e), tool })), { signal })
-  canvas.addEventListener("keydown", e => {
-    const deltas: Record<string, readonly [number, number]> = {
-      ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0]
-    }
-    const d = deltas[e.code]
-    if (d) {
-      e.preventDefault()
-      const p = cursor ?? port
-      cursor = Vec2.make(Math.max(0, Math.min(chart.width - 1, p.x + d[0])),
-        Math.max(0, Math.min(chart.height - 1, p.y + d[1])))
-    } else if (e.code === "Enter" && cursor && !e.repeat) send(new Edit({ ...cursor, tool }))
-  }, { signal })
-
-  yield* host.awaitExit
+  yield* BrowserHost.run(Controls, {}, document.getElementById("ui")!)
 }))

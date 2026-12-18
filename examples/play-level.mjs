@@ -110,7 +110,6 @@ footer{justify-content:space-between;gap:10px;margin:17px 2px;color:#4d6978;font
     Arcadekit &nbsp;/&nbsp; Authored worlds
   </div>
   <div id="ui"></div>
-  <canvas width="2080" height="832" aria-label="Train route. Left or right to travel, Space to stop and R to restart."></canvas>
   <footer>
     <span>Head east to collect all five letters. Use the arrow keys and Space to brake.</span>
     <div class="legend"><span><i></i>Active</span><span><i></i>Scheduled</span><span><i></i>Train</span></div>
