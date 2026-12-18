@@ -1,6 +1,6 @@
 {
   "name": "@arcadekit/rapier",
-  "version": "1.0.0-alpha.2",
+  "version": "1.0.0-alpha.3",
   "description": "Scoped Rapier physics engines for 2D and 3D Arcadekit scenes",
   "type": "module",
   "license": "MIT",
@@ -31,7 +31,7 @@
   "peerDependencies": {
     "@dimforge/rapier2d-compat": "0.21.0",
     "@dimforge/rapier3d-compat": "0.21.0",
-    "arcadekit": "1.0.0-alpha.2",
+    "arcadekit": "1.0.0-alpha.3",
     "effect": "^4.2.1"
   },
   "peerDependenciesMeta": {

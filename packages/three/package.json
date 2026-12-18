@@ -1,6 +1,6 @@
 {
   "name": "@arcadekit/three",
-  "version": "1.0.0-alpha.2",
+  "version": "1.0.0-alpha.3",
   "description": "Three.js renderer and glTF loader for Arcadekit",
   "type": "module",
   "license": "MIT",
@@ -25,7 +25,7 @@
     "prepack": "pnpm run build"
   },
   "peerDependencies": {
-    "arcadekit": "1.0.0-alpha.2",
+    "arcadekit": "1.0.0-alpha.3",
     "effect": "^4.2.1",
     "three": "^0.187.0"
   },
