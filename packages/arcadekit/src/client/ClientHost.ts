@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect"
 import * as Fiber from "effect/Fiber"
 import * as Exit from "effect/Exit"
 import * as Scope from "effect/Scope"
+import * as Stream from "effect/Stream"
 import * as Session from "../Session.js"
 import type * as Input from "../Input.js"
 import type * as Scene from "../Scene.js"
@@ -80,21 +81,27 @@ function make<D extends Scene.Spec, P extends string, L extends Input.Layout, E,
         const { packet } = yield* client.step(yield* sample)
         yield* connection.send(packet)
       }
-    }).pipe(Effect.tapError(error => error instanceof Session.Closed ? Effect.void : Deferred.fail(failure, error)))
+    }).pipe(Effect.tapError(error => Deferred.fail(failure, error)))
 
     const read = Effect.forever(Effect.flatMap(connection.receive, client.receive))
     const tasks = [read, Deferred.await(failure), client.awaitExit]
     const running = Effect.raceAllFirst(driver === undefined ? tasks :
       [...tasks, drive(definition.simulation.scene.spec.clock, driver.timing, Effect.as(advance, true))])
     const loop = yield* Effect.forkScoped(running.pipe(
-      Effect.catch((error): Effect.Effect<void, Error | F> =>
-        error instanceof Session.Closed ? client.awaitExit : Effect.fail(error)),
+      Effect.catch((error): Effect.Effect<void, Error | F> => {
+        if (!(error instanceof Session.Closed)) return Effect.fail(error)
+        // A sampler can report Closed independently of the simulation (e.g. a disposed input reader).
+        return Effect.matchEffect(client.read(() => undefined), {
+          onFailure: () => client.awaitExit,
+          onSuccess: () => Effect.fail(error)
+        })
+      }),
       Effect.onExit(exit => Scope.close(lifetime, exit))
     ), { startImmediately: true })
     const handle: Handle<D, P, F> = {
       match: client.match, players: definition.players, [Trace]: client[Trace],
       read: select => client.read(state => select(state.confirmed)),
-      changes: select => client.changes(state => select(state.confirmed)),
+      changes: select => client.changes(state => state.confirmed).pipe(Stream.map(select), Stream.changes),
       prediction: { read: client.read, changes: client.changes },
       frames: client.frames, events: client.events, checkpoint: client.checkpoint,
       player: client.player, lead: client.lead,

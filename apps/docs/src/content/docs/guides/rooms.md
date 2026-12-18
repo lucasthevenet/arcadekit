@@ -32,6 +32,8 @@ const fleet = Effect.scoped(Effect.gen(function*() {
 }))
 ```
 
+Supply `Rooms.open` with `Multiplayer.bind(definition, slots)`. The directory fills those ordered slots from authenticated members before starting the match. Reconnecting rotates a seat's generation. To use a different slot layout, bind a new roster to the same definition.
+
 ## Admission and team selection
 
 `SessionAuth.guests()` issues in-memory bearer credentials. They expire after one hour by default. `revoke(credential)` blocks future admissions and reconnects. Already admitted members keep their connection. For account-backed play supply `authenticate: (proof) => Effect.Effect<{ id: string, name: string }, E, R>`. Verify the proof on the server and use a stable account ID. The directory captures the required services at startup. Send credentials and reconnect tokens only to their owner over secure connections.

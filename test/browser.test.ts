@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Effect, Exit, Fiber, Scope } from "effect"
 import { BrowserHost, BrowserInput, Canvas, Renderer } from "arcadekit/browser"
-import { Simulation, Session, Input, Scene } from "arcadekit"
+import { Game, Simulation, Session, Input, Scene } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Profiler } from "arcadekit/inspector"
 import { RelayScreen } from "../examples/relay-canvas.ts"
@@ -478,3 +478,35 @@ it.live("a failed first view releases the device and input before the outer scop
   }))
   assert.equal(closed, 1)
 }))
+
+it.live("a viewport owns one animation loop, clears old edges and leaves the session clock alone", () =>
+  Effect.gen(function*() {
+    const s = surface()
+    let mounts = 0, releases = 0, steps = 0
+    const calls: string[] = []
+    const live = (name: string) => ({ name, step: () => Effect.sync(() => { steps++ }) })
+    const view = BrowserHost.view(s.canvas, {
+      layout: {}, onPress: { Space: "boost" },
+      mount: Effect.acquireRelease(
+        Effect.sync(() => {
+          mounts++
+          return (session: ReturnType<typeof live>, frame: BrowserHost.ViewFrame<{}, string>) =>
+            Effect.sync(() => { calls.push([session.name, ...frame.commands].join(" ")) })
+        }),
+        () => Effect.sync(() => { releases++ })
+      )
+    })
+    yield* Effect.scoped(Effect.gen(function*() {
+      const screen = yield* Game.viewport(view)
+      yield* screen.show(Effect.succeed(live("one")))
+      yield* Effect.promise(() => s.advance(0))
+      assert.ok(s.key("Space"))
+      yield* screen.show(Effect.succeed(live("two")))
+      yield* Effect.promise(() => s.advance(1000))
+      assert.ok(s.key("Space"))
+      yield* Effect.promise(() => s.advance(2000))
+    }))
+    s.assertReleased()
+    assert.deepEqual(calls, ["one", "two", "two boost"])
+    assert.deepEqual([mounts, releases, steps], [1, 1, 0])
+  }))

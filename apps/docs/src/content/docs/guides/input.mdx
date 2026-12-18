@@ -37,7 +37,7 @@ const run = Canvas.scene(Race).make({
 })
 ```
 
-Use `bindings` for held values. Use `triggers` for one-shot actions, including taps that begin and end between ticks. A combined button fires when its overall value changes. Commands preserve event order. Browser key repeats are ignored. `Input.repeat(source, action, { delay: 18, interval: 4 })` fires immediately, again 18 ticks later, then every four ticks. `Input.release` fires on the falling edge. The command queue uses `inputCapacity` (default 256) and reports `Game.InputFull` on overflow.
+Use `bindings` for held values. Use `triggers` for one-shot actions, including taps that begin and end between ticks. A combined button fires when its overall value changes. Commands preserve event order. Browser key repeats are ignored. `Input.repeat(source, action, { delay: 18, interval: 4 })` fires immediately, again 18 ticks later, then every four ticks. `Input.release` fires on the falling edge. The command queue uses `inputCapacity` (default 256) and reports `Session.InputFull` on overflow.
 
 | Source | Behavior |
 | --- | --- |

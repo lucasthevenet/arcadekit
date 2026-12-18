@@ -57,10 +57,10 @@ export function single<D extends Scene.Spec, E, R, H, N, F>(
       previous = current
       current = result.state
     })
-    const { scene, read, changes, events, send, checkpoint } = session
+    const { scene, player, read, changes, events, send, checkpoint } = session
     return {
       clock, tick, session, controls,
-      handle: { scene, read, changes, events, send, checkpoint, input: controls.input, [Trace]: session[Trace] },
+      handle: { scene, player, read, changes, events, send, checkpoint, input: controls.input, [Trace]: session[Trace] },
       draw(device: Renderer.Device<N>, timing: Timing, now: number, size: Renderer.Size, preview?: Sample) {
         const shown = preview ? preview.scenes[0]!.state as Scene.State<D> : current
         const frame = interpolate(shown, preview ? shown : previous, timing, size)

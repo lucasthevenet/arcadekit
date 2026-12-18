@@ -6,11 +6,11 @@ topics: [core, browser]
 [Wind Relay](../../../../../../examples/relay.ts) connects a lobby, race, pause menu and results screen. The game declares its initial scene and the complete set of scenes it can enter. Use the same fixed tick rate for all scenes. Names must be unique, and a scene definition may have one live instance at a time.
 
 ```ts
-import { Game, Route, Scene } from "arcadekit"
+import { Simulation, Route, Scene } from "arcadekit"
 import { Finished, Race } from "./examples/race.ts"
 import { Lobby, Pause, Results, Resumed, RunRequested } from "./examples/relay.ts"
 
-const game = Game.make({
+const game = Simulation.make({
   name: "WindRelay",
   initial: Lobby,
   scenes: [Lobby, Race, Pause, Results],
@@ -24,7 +24,7 @@ const game = Game.make({
 })
 ```
 
-`Game.open(game, {})` takes the initial scene's props. Send actions with `match.send(Race, new Boost())`, and pass continuous input to `match.step` keyed by scene name. `match.read(s => s.current)` returns the foreground instance. Check its `name` to narrow its model and props. `s.scenes` includes all instances in draw order. Each instance has a unique ID, a status and a local simulation tick. The match has its own tick counter.
+`Session.open(game, {})` takes the initial scene's props. Send actions with `match.send(Race, new Boost())`, and pass continuous input to `match.step` keyed by scene name. `match.read(s => s.current)` returns the foreground instance. Check its `name` to narrow its model and props. `s.scenes` includes all instances in draw order. Each instance has a unique ID, a status and a local simulation tick. The match has its own tick counter.
 
 Each step evaluates active scenes from the bottom of the stack upward, with siblings in insertion order. All scenes must succeed before the match publishes anything. A route sees a fact and its scene's final state for that tick. The first route to return a transition wins. Return `undefined` to keep looking. A routed request supersedes any pending manual request. The resulting frame contains the source scenes' receipts and a snapshot of the new stack. A new scene starts at tick zero and first advances on the following step.
 
@@ -39,9 +39,9 @@ Each step evaluates active scenes from the bottom of the stack upward, with sibl
 
 ## Load and switch safely
 
-For scenes without a `prepared` schema, `Game.withPreparation(Scene.prepare(Race, state => acquireCourse(state.props.runId)))` runs after initialization. These resource hooks run in registration order and discard their results. Use `Effect.acquireRelease` or `Effect.addFinalizer` to tie resource lifetimes to the instance. A scene that needs data in `init` can declare a `prepared` schema as shown below. `Scene.resources` adds an after-init hook to either kind of scene.
+For scenes without a `prepared` schema, `Simulation.withPreparation(Scene.prepare(Race, state => acquireCourse(state.props.runId)))` runs after initialization. These resource hooks run in registration order and discard their results. Use `Effect.acquireRelease` or `Effect.addFinalizer` to tie resource lifetimes to the instance. A scene that needs data in `init` can declare a `prepared` schema as shown below. `Scene.resources` adds an after-init hook to either kind of scene.
 
-The initial scene finishes preparation before `Game.open` returns. Later loads run in the background while the old stack keeps ticking.
+The initial scene finishes preparation before `Session.open` returns. Later loads run in the background while the old stack keeps ticking.
 
 A manual driver can wait for readiness, advance the boundary, then observe the outcome.
 
@@ -52,7 +52,7 @@ yield* match.step()
 yield* move.awaitCommitted
 ```
 
-A browser driver advances automatically. Watch `snapshot.pending` and `snapshot.lastTransition` for routed requests. A failed load reports `Game.TransitionFailed` with its key and Effect cause. The old stack stays playable. A newer request interrupts the previous load and fails its outstanding waits with `Game.Superseded`. A late completion cannot install an obsolete scene. Retiring a scene starts cleanup in the background. Match shutdown joins outstanding cleanup. Match-owned policies, including a score submission, can outlive their source scene.
+A browser driver advances automatically. Watch `snapshot.pending` and `snapshot.lastTransition` for routed requests. A failed load reports `Session.TransitionFailed` with its key and Effect cause. The old stack stays playable. A newer request interrupts the previous load and fails its outstanding waits with `Session.Superseded`. A late completion cannot install an obsolete scene. Retiring a scene starts cleanup in the background. Match shutdown joins outstanding cleanup. Match-owned policies, including a score submission, can outlive their source scene.
 
 ## Mount the relay
 

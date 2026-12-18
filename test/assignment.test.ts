@@ -108,3 +108,18 @@ it.effect("a sampler failure closes the joined session and releases the link exa
     yield* live.stop
     assert.equal(releases, 1)
   }))
+
+it.effect("a closed input device is a sampler failure even while the session is open", () =>
+  Effect.gen(function*() {
+    const host = yield* Multiplayer.host(Race, {}, { match: "one" })
+    const [client, remote] = yield* Transport.pair()
+    yield* remote.send(yield* host.snapshot("coral"))
+    const closed = new Session.Closed()
+    const live = yield* ClientHost.join(online, {
+      match: "one", players: Race.players, player: "coral", connect: Effect.succeed(client)
+    }, { input: Effect.fail(closed) })
+    const exit = yield* Effect.forkChild(Effect.flip(live.awaitExit), { startImmediately: true })
+    yield* TestClock.adjust(100)
+    assert.ok(exit.pollUnsafe())
+    assert.equal(yield* Fiber.join(exit), closed)
+  }))

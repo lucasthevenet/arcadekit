@@ -68,13 +68,13 @@ export class RunEnded extends Event.make("RunEnded", {
 export class OutOfReach extends Rejection.make("OutOfReach", { targetX: Schema.Finite }) {}
 export class RunClosed extends Rejection.make("RunClosed") {}
 
-export class LightBeacon extends Action.make("LightBeacon", {
+export class LightBeacon extends Action.player("LightBeacon", {
   events: [BeaconLit, RunEnded], rejects: [OutOfReach, RunClosed]
 }) {}
 export class CloseCourse extends Action.make("CloseCourse", { events: [RunEnded] }) {}
 ```
 
-The [crew protocol](./multiplayer.md) turns each lamp command into a `LightBeacon`. `CloseCourse` is an internal timer action. Keep it out of the player protocol.
+The [crew protocol](./multiplayer.md) derives its player requests directly from `LightBeacon`. `CloseCourse` is an internal timer action. Keep it out of the player protocol.
 
 Read [Decisions and facts](https://arcadekit.dev/guides/actions/).
 

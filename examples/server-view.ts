@@ -1,8 +1,9 @@
-import { Effect, Queue, Stream } from "effect"
+import { Effect, Stream } from "effect"
 import { ClientHost } from "arcadekit/client"
 import { ServerHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
-import { Court, human, Rally, Serve, type Player } from "./server.ts"
+import { Court, human, Rally, type Player } from "./server.ts"
+import { serveInput } from "./server-input.ts"
 import { court } from "./server-court.ts"
 
 const canvas = document.querySelector("canvas")!
@@ -87,8 +88,8 @@ const play = Effect.scoped(Effect.gen(function*() {
     start.onclick = null
     start.disabled = true
   }))
-  const presses = yield* Queue.dropping<Serve>(1)
-  const input = Effect.sync(controls(listeners.signal, () => Queue.offerUnsafe(presses, new Serve())))
+  const serve = yield* serveInput
+  const input = Effect.sync(controls(listeners.signal, serve.press))
   const client = yield* ClientHost.join(Rally.definition, {
     match, player, players: Rally.players, connect: Effect.succeed(link)
   }, { input })
@@ -116,9 +117,7 @@ const play = Effect.scoped(Effect.gen(function*() {
     start.textContent = local.playing ? "Rally · " + local.rally : won ? "Play again" : "Serve"
     output.value = "30 Hz · Tick " + confirmed.tick
   })))
-  yield* Effect.raceFirst(client.awaitExit, Effect.forever(
-    Queue.take(presses).pipe(Effect.flatMap(action => client.player.send(action)))
-  ))
+  yield* Effect.raceFirst(client.awaitExit, Effect.forever(serve.next(client.player)))
 }))
 
 const fiber = Effect.runFork(play.pipe(Effect.catch(error => Effect.sync(() => {
