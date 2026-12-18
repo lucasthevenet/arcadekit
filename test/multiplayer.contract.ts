@@ -6,18 +6,18 @@ import { Ranked, type Scores, type Unavailable } from "../examples/ranked.ts"
 import { Boost } from "../examples/race.ts"
 import { Race, Dash, type Tired } from "../examples/multiplayer.ts"
 
-const net = Multiplayer.define(Ranked, {
-  players: ["blue", "gold"],
+const net = Multiplayer.bind(Multiplayer.define(Ranked, {
+  maxPlayers: 2,
   input: { turbo: Input.button(), axis: Input.axis() },
   predict: ({ previous }) => ({ axis: previous.axis }),
-  controls: ({ players }) => {
-    // @ts-expect-error only registered players have input
-    players.red
+  controls: ({ seats }) => {
+    // @ts-expect-error seat inputs are ordered by the bound roster
+    seats.red
     // @ts-expect-error samples cannot be changed by the game
-    players.blue.turbo = true
+    seats[1]!.turbo = true
     return {}
   }
-})
+}), ["blue", "gold"])
 const open = Multiplayer.host(net, { runId: "r1" }, { match: "match" })
 const join = Multiplayer.client(net, "blue", "snapshot")
 declare const host: Effect.Success<typeof open>
@@ -57,9 +57,9 @@ client.step({ commands: [{ amount: 3 }] })
 // @ts-expect-error player buttons are boolean
 client.step({ turbo: 1 })
 // @ts-expect-error a command needs the action it stands for
-Multiplayer.define(Ranked, { players: ["blue"], input: {}, command: Schema.Literal("boost") })
+Multiplayer.define(Ranked, { maxPlayers: 1, input: {}, command: Schema.Literal("boost") })
 // @ts-expect-error an intent needs a command schema
-Multiplayer.define(Ranked, { players: ["blue"], input: {}, intent: () => new Boost() })
+Multiplayer.define(Ranked, { maxPlayers: 1, input: {}, intent: () => new Boost() })
 // @ts-expect-error scene props are retained
 Multiplayer.host(net, {}, { match: "id" })
 // @ts-expect-error authority policy services must be provided

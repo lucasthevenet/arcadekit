@@ -13,13 +13,13 @@ import { Closed, InputFull, PolicyBusy, TickFailed } from "../internal/errors.js
 import { observations } from "../internal/observations.js"
 import { capacity } from "../internal/runtime.js"
 import { Trace, type Probe, type Source } from "../internal/trace.js"
-import type { Definition } from "./definition.js"
+import type { Bound } from "./definition.js"
 import { Conflict, Desync, Expired, InvalidPacket, NothingToConfirm, WindowExceeded } from "./errors.js"
 import { lead } from "./lead.js"
 import { timeline, type Prediction, type State, type Update } from "./timeline.js"
 import { checkMatch, protocol, same, sameCommand, type Authority, type Choice, type Command } from "./wire.js"
 
-export { define, type Definition, type Rules, type Protocol } from "./definition.js"
+export { bind, define, type Bound, type Definition, type Rules, type Protocol } from "./definition.js"
 export { Conflict, Desync, Expired, InvalidPacket, NothingToConfirm, WindowExceeded } from "./errors.js"
 export type { Prediction, Rollback, State, Update } from "./timeline.js"
 
@@ -106,7 +106,7 @@ const confirmError = (cause: unknown) =>
   cause instanceof PolicyBusy || cause instanceof NothingToConfirm ? cause : invalid(cause)
 
 function start<D extends Scene.Spec, P extends string, L extends Input.Layout, E, R, E0 = never, R0 = never>(
-  rules: Definition<D, P, L, E, R>, wire: ReturnType<typeof protocol<P, L, Player.Intent<D>>>,
+  rules: Bound<D, P, L, E, R>, wire: ReturnType<typeof protocol<P, L, Player.Intent<D>>>,
   initial: Scene.State<D>, previous: readonly Choice<L, Player.Intent<D>>[], match: string,
   policies: readonly Policy.Policy<D, E0, R0>[], options: Options, clear: () => void
 ) {
@@ -117,7 +117,7 @@ function start<D extends Scene.Spec, P extends string, L extends Input.Layout, E
     type Item = { tick: number; index: number; frame: Scene.Frame<D> }
     const views = observations<State<D, P>, Item>(history.state, capacity(options.eventCapacity ?? 256))
     const { match: runtime, observers, commits, publish } = yield* confirmation(
-      rules.game.scene, policies, initial, options, () => {
+      rules.simulation.scene, policies, initial, options, () => {
         history.clear()
         views.close()
         clear()
@@ -159,12 +159,12 @@ function start<D extends Scene.Spec, P extends string, L extends Input.Layout, E
 
 /** Open the authority. Prediction and confirmation are separate so the host controls its latency budget. */
 export function host<D extends Scene.Spec, P extends string, L extends Input.Layout, E, R>(
-  rules: Definition<D, P, L, E, R>, props: Scene.Props<NoInfer<D>>, options: HostOptions
+  rules: Bound<D, P, L, E, R>, props: Scene.Props<NoInfer<D>>, options: HostOptions
 ): Effect.Effect<Host<D, P, E>, InvalidPacket | TickFailed, Scope.Scope | R> {
   return Effect.gen(function*() {
     const { match, seed } = options
-    const { scene, initialization, policies } = rules.game
-    const wire = protocol(rules)
+    const { scene, initialization, policies } = rules.simulation
+    const wire = protocol(rules, options.maxPrediction)
     yield* Effect.try({ try: () => checkMatch(match), catch: invalid })
     const initial = yield* Effect.try({
       try: () => {
@@ -274,16 +274,16 @@ interface Entry<D extends Scene.Spec, C> {
 
 /** Join a trusted host snapshot. Client simulation never acquires or runs authority policies. */
 function connect<D extends Scene.Spec, P extends string, L extends Input.Layout, E, R>(
-  rules: Definition<D, P, L, E, R>, player: NoInfer<P> | null, snapshot: string, options: Options = {}
+  rules: Bound<D, P, L, E, R>, player: NoInfer<P> | null, snapshot: string, options: Options = {}
 ): Effect.Effect<Client<D, P, L>, InvalidPacket | Runtime.InvalidCheckpoint, Scope.Scope> {
   type C = Player.Intent<D>
   return Effect.gen(function*() {
-    const wire = protocol(rules)
+    const wire = protocol(rules, options.maxPrediction)
     const joined = yield* Effect.try({ try: () => wire.join(player, snapshot), catch: invalid })
     const { match } = joined
-    const initial = yield* rules.game.scene.restore(joined.checkpoint)
+    const initial = yield* rules.simulation.scene.restore(joined.checkpoint)
     const room = capacity(options.commandCapacity ?? 32)
-    const measure = lead(rules.game.scene.spec.clock.hz, capacity(options.maxPrediction ?? 12))
+    const measure = lead(rules.simulation.scene.spec.clock.hz, capacity(options.maxPrediction ?? 12))
     const seat = player === null ? -1 : rules.players.indexOf(player)
     const buffered = new Map<number, Authority<L, C>>()
     // Commands not confirmed yet, in id order. The authority hands out the floor so ids never repeat a match.
@@ -419,14 +419,14 @@ function connect<D extends Scene.Spec, P extends string, L extends Input.Layout,
 
 /** Join using a fresh snapshot issued for this player. */
 export function client<D extends Scene.Spec, P extends string, L extends Input.Layout, E, R>(
-  rules: Definition<D, P, L, E, R>, player: NoInfer<P>, snapshot: string, options: Options = {}
+  rules: Bound<D, P, L, E, R>, player: NoInfer<P>, snapshot: string, options: Options = {}
 ) {
   return connect(rules, player, snapshot, options)
 }
 
 /** Follow confirmed frames without a local input channel or a prediction driver. */
 export function spectator<D extends Scene.Spec, P extends string, L extends Input.Layout, E, R>(
-  rules: Definition<D, P, L, E, R>, snapshot: string, options: Options = {}
+  rules: Bound<D, P, L, E, R>, snapshot: string, options: Options = {}
 ): Effect.Effect<Spectator<D, P>, InvalidPacket | Runtime.InvalidCheckpoint, Scope.Scope> {
   // The local player is only used when predicting inputs. Drop that capability entirely.
   return Effect.map(connect(rules, null, snapshot, options),

@@ -34,11 +34,11 @@ const Field = Scene.define({
 })
 
 const input = { move: Input.axis() }
-const Duel = Multiplayer.define(Simulation.fromScene(Field), {
-  players: ["a", "b"],
+const Duel = Multiplayer.bind(Multiplayer.define(Simulation.fromScene(Field), {
+  maxPlayers: 2,
   input,
-  controls: ({ players }) => ({ a: players.a.move, b: players.b.move })
-})
+  controls: ({ seats }) => ({ a: seats[0]!.move, b: seats[1]!.move })
+}), ["a", "b"])
 
 const period = 1000 / Field.spec.clock.hz
 
@@ -67,6 +67,10 @@ function join<A, E>(joining: Effect.Effect<A, E, Scope.Scope>) {
   })
 }
 
+function reservation(link: Effect.Success<ReturnType<typeof match>>["link"]) {
+  return { match: "duel", players: Duel.players, player: "a", connect: Effect.succeed(link.client) } as const
+}
+
 const receipts = (frames: readonly Scene.Frame<typeof Field.spec>[]) => frames.flatMap(frame => frame.receipts)
 const facts = (frames: readonly Scene.Frame<typeof Field.spec>[]) => frames.flatMap(frame => frame.events)
 
@@ -79,7 +83,7 @@ function wobble() {
 it.effect("a command sent right after joining is accepted once over a slow link", () =>
   Effect.gen(function*() {
     const { link, server, frames, options } = yield* match({ latency: 5 })
-    const client = yield* join(ClientHost.start(Duel, "a", link.client, options))
+    const client = yield* join(ClientHost.join(Duel.definition, reservation(link), options))
     const ticket = yield* client.player.send(new Pause())
     yield* TestClock.adjust(2000)
     const receipt = yield* ticket.awaitConfirmed
@@ -87,13 +91,13 @@ it.effect("a command sent right after joining is accepted once over a slow link"
     assert.deepEqual(receipt.events, [new Paused()])
     assert.equal(facts(frames).filter(fact => fact instanceof Paused).length, 1)
     assert.equal(yield* server.read(s => s.confirmed.model.paused), true)
-    assert.equal(yield* client.read(s => s.confirmed.model.paused), true)
+    assert.equal(yield* client.read(s => s.model.paused), true)
   }), 10_000)
 
 it.effect("a rejected command resolves with its typed reason and is never applied again", () =>
   Effect.gen(function*() {
     const { link, frames, options } = yield* match({ latency: 5 })
-    const client = yield* join(ClientHost.start(Duel, "a", link.client, options))
+    const client = yield* join(ClientHost.join(Duel.definition, reservation(link), options))
     const first = yield* client.player.send(new Pause())
     yield* TestClock.adjust(1000)
     assert.equal((yield* first.awaitConfirmed)._tag, "Accepted")
@@ -107,7 +111,7 @@ it.effect("a rejected command resolves with its typed reason and is never applie
 it.effect("lost, duplicated and reordered packets still confirm every command once, in send order", () =>
   Effect.gen(function*() {
     const { link, frames, options } = yield* match({ seed: 7, latency: 3 })
-    const client = yield* join(ClientHost.start(Duel, "a", link.client, options))
+    const client = yield* join(ClientHost.join(Duel.definition, reservation(link), options))
     // The snapshot and frames are sent once, so only input packets are lost. Both directions duplicate and reorder.
     link.shape({ latency: 3, jitter: 2, duplicate: 0.3, reorder: true, upstream: { loss: 0.3 } })
     const tickets = []
@@ -129,8 +133,8 @@ it.effect("lost, duplicated and reordered packets still confirm every command on
 it.effect("the lead follows the link's latency up and back down", () =>
   Effect.gen(function*() {
     const { link, options } = yield* match({ latency: 2 }, 40)
-    const client = yield* join(ClientHost.start(Duel, "a", link.client, { ...options, input: wobble() }))
-    const rollbacks = client.read(s => s.rollbacks)
+    const client = yield* join(ClientHost.join(Duel.definition, reservation(link), { ...options, input: wobble() }))
+    const rollbacks = client.prediction.read(s => s.rollbacks)
     yield* TestClock.adjust(3000)
     const short = yield* client.lead
     const settled = yield* rollbacks
@@ -150,7 +154,7 @@ it.effect("the lead follows the link's latency up and back down", () =>
     link.shape({ latency: 2 })
     yield* TestClock.adjust(3000)
     assert.equal(yield* client.lead, short)
-    assert.ok((yield* client.read(s => s.predicted.tick - s.confirmed.tick)) <= short)
+    assert.ok((yield* client.prediction.read(s => s.predicted.tick - s.confirmed.tick)) <= short)
   }), 10_000)
 
 it.effect("after a render stall the client sends small bursts, regains its lead and confirms each command once", () =>
@@ -160,7 +164,7 @@ it.effect("after a render stall the client sends small bursts, regains its lead 
     const tick = Effect.andThen(TestClock.adjust(period), client.advance)
     for (let i = 0; i < 60; i++) yield* tick
     const lead = yield* client.lead
-    const ahead = client.read(s => s.predicted.tick - s.confirmed.tick)
+    const ahead = client.prediction.read(s => s.predicted.tick - s.confirmed.tick)
     assert.ok((yield* ahead) >= lead - 2)
 
     const before = yield* client.player.send(new Pause())
@@ -186,16 +190,16 @@ it.effect("after a render stall the client sends small bursts, regains its lead 
 it.effect("a round trip beyond maxPrediction caps the lead and lets the host predict the player", () =>
   Effect.gen(function*() {
     const { link, frames, options } = yield* match({ latency: 5, jitter: 2 }, 6)
-    const client = yield* join(ClientHost.start(Duel, "a", link.client, { ...options, input: wobble() }))
+    const client = yield* join(ClientHost.join(Duel.definition, reservation(link), { ...options, input: wobble() }))
     const exit = yield* Effect.forkChild(client.awaitExit, { startImmediately: true })
     yield* TestClock.adjust(2000)
     assert.equal(yield* client.lead, 6)
     const durable = yield* client.player.send(new Pause())
     const urgent = yield* client.player.send(new Resume(), { within: 2 })
-    const rollbacks = yield* client.read(s => s.rollbacks)
+    const rollbacks = yield* client.prediction.read(s => s.rollbacks)
     yield* TestClock.adjust(3000)
     assert.equal(exit.pollUnsafe(), undefined, "advance never exceeds the window")
-    assert.ok((yield* client.read(s => s.rollbacks)) > rollbacks, "the host keeps predicting the player")
+    assert.ok((yield* client.prediction.read(s => s.rollbacks)) > rollbacks, "the host keeps predicting the player")
     assert.equal((yield* durable.awaitConfirmed)._tag, "Accepted")
     const expired = yield* Effect.flip(urgent.awaitConfirmed)
     assert.ok(expired instanceof Multiplayer.Expired && expired.id === urgent.id)
@@ -206,7 +210,7 @@ it.effect("a round trip beyond maxPrediction caps the lead and lets the host pre
 it.effect("a closed link fails pending tickets with Closed and the client with the transport failure", () =>
   Effect.gen(function*() {
     const { link, options } = yield* match({ latency: 5 })
-    const client = yield* join(ClientHost.start(Duel, "a", link.client, options))
+    const client = yield* join(ClientHost.join(Duel.definition, reservation(link), options))
     const ticket = yield* client.player.send(new Pause())
     yield* TestClock.adjust(period)
     yield* link.server.close

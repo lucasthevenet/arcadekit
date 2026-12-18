@@ -92,7 +92,7 @@ export function spectator<S, V, O>(contract: Contract<S, V, O>, link: Transport.
   return Effect.map(connect<S, V, never>(visible, link, { ...options, player: null }), session => session.client)
 }
 
-/** Pass a multiplayer definition or just its public input metadata. No scene code runs here. */
+/** Pass a bound roster or its public input metadata. Projections contain no authoritative receipts, so sending returns no ticket. */
 export function player<S, V, O, P extends string, L extends Input.Layout, C = never>(
   contract: Contract<S, V, O>,
   rules: Multiplayer.Protocol<P, L, C>,

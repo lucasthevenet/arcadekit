@@ -5,9 +5,9 @@ import { Rooms, SessionAuth } from "arcadekit/rooms"
 import { Replay } from "arcadekit/replay"
 import { Ranked, type Scores, type Unavailable } from "../examples/ranked.ts"
 
-const rules = Multiplayer.define(Ranked, {
-  players: ["one", "two"], input: { go: Input.button() }
-})
+const rules = Multiplayer.bind(Multiplayer.define(Ranked, {
+  maxPlayers: 2, input: { go: Input.button() }
+}), ["one", "two"])
 interface Accounts { readonly accounts: unique symbol }
 declare const authenticate: SessionAuth.Verify<{ token: string }, "expired", Accounts>
 const opening = Rooms.open(rules, { runId: "a" }, { teams: { one: "red", two: "blue" }, authenticate })

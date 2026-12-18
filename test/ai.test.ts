@@ -278,9 +278,9 @@ it("retargeting mid-gather cancels that wait and carrying keeps its load through
 
 it.effect("late rain rolls a predicted harvest back and matches an in-order scene and client", () =>
   Effect.gen(function*() {
-    const rules = Multiplayer.define(Simulation.fromScene(Meadow), {
-      players: ["keeper"], input: {}
-    })
+    const rules = Multiplayer.bind(Multiplayer.define(Simulation.fromScene(Meadow), {
+      maxPlayers: 1, input: {}
+    }), ["keeper"])
     const host = yield* Multiplayer.host(rules, {}, { match: "pollination" })
     const client = yield* Multiplayer.client(rules, "keeper", yield* host.snapshot("keeper"))
     let expected = Meadow.initial({})

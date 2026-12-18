@@ -30,7 +30,7 @@ function label(text: string) {
 /** A scoped, in-process directory. Authentication runs before taking the admission lock. */
 export function open<D extends Scene.Spec, P extends string, L extends Input.Layout, E, R,
   const T extends string, Proof, A, AuthR>(
-  rules: Multiplayer.Definition<D, P, L, E, R>, props: Scene.Props<NoInfer<D>>,
+  rules: Multiplayer.Bound<D, P, L, E, R>, props: Scene.Props<NoInfer<D>>,
   options: Options<P, T, Proof, A, AuthR, NoInfer<D>>
 ): Effect.Effect<Directory<Proof, P, T, A, E>, never, Scope.Scope | R | AuthR> {
   return Effect.gen(function*() {
@@ -234,8 +234,8 @@ export function open<D extends Scene.Spec, P extends string, L extends Input.Lay
     function launch(room: Room) {
       return Effect.gen(function*() {
         const lifetime = yield* Scope.fork(scope)
-        const host = yield* ServerHost.start(rules, props, {
-          ...options.server, maxSpectators: spectators, match: room.id
+        const host = yield* ServerHost.start(rules.definition, props, {
+          ...options.server, players: rules.players, maxSpectators: spectators, match: room.id
         }).pipe(Scope.provide(lifetime), Effect.provideContext(context),
           Effect.onError(cause => Scope.close(lifetime, Exit.failCause(cause))))
         room.host = host

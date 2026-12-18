@@ -21,9 +21,9 @@ const Field = Scene.define({
   decide: { Pause: () => [new Paused()], Resume: () => [new Resumed()] },
   evolve: { Paused: () => true, Resumed: () => false }
 })
-const Match = Multiplayer.define(Simulation.fromScene(Field), {
-  players: ["a"], input: {}
-})
+const Match = Multiplayer.bind(Multiplayer.define(Simulation.fromScene(Field), {
+  maxPlayers: 1, input: {}
+}), ["a"])
 const setup = Effect.gen(function*() {
   const host = yield* Multiplayer.host(Match, {}, { match: "m" })
   const client = yield* Multiplayer.client(Match, "a", yield* host.snapshot("a"))
@@ -86,7 +86,9 @@ it.effect("a single Serve press at join survives the server example's network wa
     yield* Effect.forkScoped(server.serve("coral", link.server), { startImmediately: true })
     // Mirror examples/server-view.ts and press Serve once immediately after join.
     const join = yield* Effect.forkChild(Effect.gen(function*() {
-      const client = yield* ClientHost.start(Rally, "coral", link.client, {
+      const client = yield* ClientHost.join(Rally.definition, {
+        match: "court", players: Rally.players, player: "coral", connect: Effect.succeed(link.client)
+      }, {
         input: Effect.succeed({ active: true, aim: 0 })
       })
       const ticket = yield* client.player.send(new Serve())

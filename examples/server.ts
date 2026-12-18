@@ -79,14 +79,14 @@ export const Court = Scene.define({
   }
 })
 
-export const Rally = Multiplayer.define(Simulation.fromScene(Court), {
-  players: ["coral", "blue"], build: "rally-1",
+export const Rally = Multiplayer.bind(Multiplayer.define(Simulation.fromScene(Court), {
+  maxPlayers: 2, build: "rally-1",
   input: { aim: Input.axis(), active: Input.button() },
   // The model holds a target briefly, then hands an idle paddle to the computer.
   predict: () => ({}),
-  controls: ({ players: { coral, blue } }) => ({
-    coral: coral.aim, blue: blue.aim, left: coral.active, right: blue.active
+  controls: ({ seats: [coral, blue] }) => ({
+    coral: coral!.aim, blue: blue?.aim ?? 0, left: coral!.active, right: blue?.active ?? false
   })
-})
+}), ["coral", "blue"])
 export type Player = typeof Rally.players[number]
 export type State = Scene.State<typeof Court.spec>

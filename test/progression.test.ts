@@ -238,9 +238,9 @@ it.effect("a competing upgrade rolls back predicted movement and XP before confi
       paid.push(event.level)
       if (paid.length === 2) yield* Deferred.succeed(done, undefined)
     }))
-    const rules = Multiplayer.define(Simulation.fromScene(ReefRunner).pipe(Simulation.withPolicy(rewards)), {
-      players: ["first", "second"], input: {}, hashInterval: 1
-    })
+    const rules = Multiplayer.bind(Multiplayer.define(Simulation.fromScene(ReefRunner).pipe(Simulation.withPolicy(rewards)), {
+      maxPlayers: 2, input: {}, hashInterval: 1
+    }), ["first", "second"])
     const host = yield* Multiplayer.host(rules, {}, { match: "reef" })
     const snapshot = yield* host.snapshot("first")
     const first = yield* Multiplayer.client(rules, "first", snapshot)

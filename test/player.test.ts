@@ -20,7 +20,7 @@ const Arena = Scene.define({
   evolve: { Scored: (model, event) => [...model, event.slot] }
 })
 const arena = Simulation.fromScene(Arena)
-const online = Multiplayer.define(arena, { players: ["red", "blue"], input: {} })
+const online = Multiplayer.bind(Multiplayer.define(arena, { maxPlayers: 2, input: {} }), ["red", "blue"])
 
 it.effect("local and online player handles use the same declarations and sender-aware replay", () =>
   Effect.gen(function*() {

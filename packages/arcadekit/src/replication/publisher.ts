@@ -18,7 +18,7 @@ type Encoded = {
 
 /** Bind projections to the authority. Each connection has a separate visibility set and baseline. */
 export function project<D extends Scene.Spec, P extends string, L extends Input.Layout, E, R, S, V, O, X>(
-  rules: Multiplayer.Definition<D, P, L, E, R>, contract: Contract<S, V, O>,
+  rules: Multiplayer.Bound<D, P, L, E, R>, contract: Contract<S, V, O>,
   options: Projection<NoInfer<D>, NoInfer<P>, X, NoInfer<S>, NoInfer<V>, NoInfer<O>>
 ): Plan<D, P> {
   const { history, maxEntities, maxPacketBytes } = limits(options)

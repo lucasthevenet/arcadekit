@@ -262,9 +262,9 @@ it("restarting a partly completed channel awards light only for new growth", () 
 
 it.effect("a late cancellation rolls back predicted growth and light for the host and both players", () =>
   Effect.gen(function*() {
-    const rules = Multiplayer.define(Simulation.fromScene(Skybloom), {
-      players: ["keeper", "wind"], input: {}, hashInterval: 1
-    })
+    const rules = Multiplayer.bind(Multiplayer.define(Simulation.fromScene(Skybloom), {
+      maxPlayers: 2, input: {}, hashInterval: 1
+    }), ["keeper", "wind"])
     const host = yield* Multiplayer.host(rules, {}, { match: "garden" })
     const snapshot = yield* host.snapshot("keeper")
     const keeper = yield* Multiplayer.client(rules, "keeper", snapshot)

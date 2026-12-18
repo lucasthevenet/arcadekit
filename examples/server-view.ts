@@ -19,14 +19,16 @@ const connect = Effect.gen(function*() {
     const url = new URL(endpoint, location.href)
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:"
     const link = yield* Transport.connect(url)
-    const player = yield* link.receive
+    const text = yield* link.receive
+    if (text === "full") return yield* Effect.fail("full" as const)
+    const { player, match }: { player: unknown; match: string } = JSON.parse(text)
     if (player !== "coral" && player !== "blue") return yield* Effect.fail("full" as const)
-    return { link, player } as const
+    return { link, player, match } as const
   }
   const server = yield* ServerHost.start(Rally, {}, { match: "practice", seed: 17, confirmationDelay: 1 })
   const [link, remote] = yield* Transport.pair()
   yield* Effect.forkScoped(server.serve("coral", remote))
-  return { link, player: "coral" } as const
+  return { link, player: "coral", match: server.match } as const
 })
 
 function controls(signal: AbortSignal, serve: () => void) {
@@ -78,7 +80,7 @@ function controls(signal: AbortSignal, serve: () => void) {
 }
 
 const play = Effect.scoped(Effect.gen(function*() {
-  const { link, player } = yield* connect
+  const { link, player, match } = yield* connect
   const listeners = new AbortController()
   yield* Effect.addFinalizer(() => Effect.sync(() => {
     listeners.abort()
@@ -87,12 +89,14 @@ const play = Effect.scoped(Effect.gen(function*() {
   }))
   const presses = yield* Queue.dropping<Serve>(1)
   const input = Effect.sync(controls(listeners.signal, () => Queue.offerUnsafe(presses, new Serve())))
-  const client = yield* ClientHost.start(Rally, player, link, { input })
+  const client = yield* ClientHost.join(Rally.definition, {
+    match, player, players: Rally.players, connect: Effect.succeed(link)
+  }, { input })
   el("link").textContent = endpoint ? "WebSocket" : "In memory"
   el("link").dataset.ready = "true"
   if (endpoint) el("tip").textContent = "Open a second tab for two players."
 
-  yield* Effect.forkScoped(Stream.runForEach(client.changes(s => s), ({ confirmed, predicted }) => Effect.sync(() => {
+  yield* Effect.forkScoped(Stream.runForEach(client.prediction.changes(s => s), ({ confirmed, predicted }) => Effect.sync(() => {
     const m = confirmed.model
     const local = predicted.model
     draw(local, player)
