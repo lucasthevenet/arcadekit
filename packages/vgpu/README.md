@@ -8,13 +8,13 @@ import { BrowserHost } from "arcadekit/browser"
 
 const screen = Vgpu.configure({ background: 0x20233f }).scene(Rink).make({
   size: [320, 180],
-  view: (h, f) => h.circle("skater", { x: f.lerp(m => m.x), y: 90, radius: 8, fill: 0x52dfc4 })
+  view: h => h.circle("skater", { x: h.lerp(m => m.x), y: 90, radius: 8, fill: 0x52dfc4 })
 })
 
 const run = BrowserHost.run(screen, {}, canvas)
 ```
 
-For a shared surface, use `Vgpu.scene(root).make({ size, view: h => [h.children.track(Track), h.children.pause(Menu)] })`. Build each child with `Vgpu.scene(child).make({ view })`. Children inherit the root size and paint in placement order. The browser host owns the game clock. The adapter submits a single vgpu frame with the visible panels in order. Each panel has its own set of unique keys.
+Parent and leaf views receive `(h, model)`. Return drawing nodes and child placements together in paint order. Use `null` to skip a node. For a shared surface, use `Vgpu.scene(root).make({ size, view: h => [h.children.track(Track), h.children.pause(Menu)] })`. Build each child with `Vgpu.scene(child).make({ view })`. Children inherit the root size and paint in placement order. The browser host owns the game clock. The adapter submits a single vgpu frame with the visible panels in order. Each panel has its own set of unique keys.
 
 - `h.rect`, `h.circle` and `h.sprite` use logical pixels. Circles use their center. Rectangles and sprites use their top-left corner, with rotation in radians about their center. Use `withAssets` to load bitmaps and `frame: [x, y, width, height]` for an atlas region.
 - `h.batch(key, image, count, write)` writes into a reusable instance buffer. Pass `null` for colored rectangles. Each callback receives a reset scratch row and its index. Set `x`, `y`, `width`, `height`, `tint`, `alpha` and `rotation` directly. Do not hold onto the row.
@@ -33,9 +33,9 @@ const sky = prepareShader(`
 
 const screen = Vgpu.scene(Rink).make({
   size: [320, 180],
-  view: (h, f) => [
+  view: (h, model) => [
     h.effect("sky", sky, { color: [0.05, 0.12, 0.22, 1] }),
-    h.circle("skater", { x: f.model.x, y: 90, radius: 8, fill: 0x52dfc4 })
+    h.circle("skater", { x: model.x, y: 90, radius: 8, fill: 0x52dfc4 })
   ]
 })
 ```

@@ -54,7 +54,6 @@ export function play(canvas: HTMLCanvasElement) {
           return h.rect(key, { x: x - width / 2, y: y - height / 2, width, height, fill: body.sensor ? gate : "#46617f" })
         })
         return [
-          h.rect("sky", { x: 0, y: 0, width: 480, height: 320, fill: "#102a43" }),
           ...nodes,
           h.text("gate", { x: 296, y: 185, font: "15px sans-serif", fill: gate,
             value: model.crossed ? "Gate crossed" : "Sensor" })
@@ -63,7 +62,6 @@ export function play(canvas: HTMLCanvasElement) {
     })
     const ResultView = Canvas.scene(Result).make({
       view: h => [
-        h.rect("sky", { x: 0, y: 0, width: 480, height: 320, fill: "#102a43" }),
         h.text("result", { x: 48, y: 130, font: "bold 30px sans-serif", fill: "#78ebcc",
           value: `Landed in ${h.props.ticks} ticks` }),
         h.text("again", { x: 48, y: 175, font: "18px sans-serif", fill: "#fff", value: "Space to drop again" })
@@ -72,6 +70,7 @@ export function play(canvas: HTMLCanvasElement) {
     const screen = Canvas.scene(Drop).make({
       size: [480, 320],
       view: h => [
+        h.rect("sky", { x: 0, y: 0, width: h.size[0], height: h.size[1], fill: "#102a43" }),
         h.children.landing(LandingView),
         h.children.result(ResultView, { onPress: { Space: new DropAgain() } })
       ]

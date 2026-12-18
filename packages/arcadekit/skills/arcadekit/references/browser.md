@@ -1,6 +1,6 @@
 # Browser input, drawing and cleanup
 
-Complete scene logic with `Browser.scene(logic).make({ view: (h, model) => ... })`. Use Effect UI for HTML and actions. Build a renderer once with `Canvas.scene(logic).make({ size, view })` or another adapter such as Three. Place the screen with `h.viewport(Board)`. For immediate Canvas drawing return `h.paint("board", ctx => draw(ctx, frame))` from the Canvas view.
+Complete scene logic with `Browser.scene(logic).make({ view: (h, model) => ... })`. Use Effect UI for HTML and actions. Build a renderer once with `Canvas.scene(logic).make({ size, view })` or another adapter such as Three. Place the screen with `h.viewport(Board)`. For immediate Canvas drawing return `h.paint("board", ctx => draw(ctx, model, h))` from the Canvas view.
 
 Place a bound child's renderer and HUD as siblings with `h.children.arena(Track)` and `h.children.arena(ArenaHud)`. Both must use the arena's compiled logic. Changing the renderer replaces its canvas. Changing the child binding controls the lifetime of the game instance. Keep one interactive viewport per instance. Use `{ input: false }` for other cameras, and provide distinct keys when repeating a renderer. Use `onMount: ({ canvas, input, send, resize }) => ...` for scoped listeners and picking.
 
@@ -12,9 +12,9 @@ For a replaceable foreground, use `BrowserHost.view(canvas, options)` with `Game
 
 ## Connect the scene to a screen
 
-Import `BrowserHost` and `Canvas` from `arcadekit/browser`. The scene owns the rules. The screen defines logical size, input bindings and a view of committed state.
+Import `BrowserHost` and `Canvas` from `arcadekit/browser`. The scene owns the rules. The screen defines logical size, input bindings and the view.
 
-Use `Canvas.scene(logic).make({ size, view })` for both a leaf and a tree. Pipe policies and preparations onto the logic before passing it to the renderer. Place child views with `h.children`. Each borrows the root's logical size, clock and device. Only the active foreground scene receives device input.
+Use `Canvas.scene(logic).make({ size, view })` for both a leaf and a tree. Pipe policies and preparations onto the logic before passing it to the renderer. Use `view(h, model)` on a parent or leaf. Return graphical nodes and `h.children` placements together in paint order. Return `null` for gaps. Use `active`, `status`, `hosted` and `pending` on a named child to choose its presentation. A graphical surface accepts one placement per child. Keep the view pure because the host may evaluate it while preparing an incoming scene. Each child borrows the root's logical size, clock and device. Only the active foreground scene receives device input.
 
 Use the project's renderer when one is already in place. [Package choices](./layout.md) include `Pixi` from `@arcadekit/pixi`, `Three` from `@arcadekit/three` and `Vgpu` from `@arcadekit/vgpu`. They share the browser host and input vocabulary. Their node types, coordinates and GPU requirements differ. Check the adapter's types and handle `Renderer.Unavailable` when startup can fail.
 
@@ -67,12 +67,12 @@ Read [Input and local players](https://arcadekit.dev/guides/input/).
 ## Draw a readable frame
 
 - Return keyed nodes or arrays of nodes. Use stable IDs unique among siblings. For a changing entity list, use entity identity as the key so reordering preserves the intended object.
-- Use `frame.model` for the committed state and `frame.lerp(select)` for smooth display between ticks. Snap across teleports. Compute hits and score in the simulation. A redraw must leave both untouched.
+- Use the second argument `model` for the committed state and `h.lerp(select)` for smooth display between ticks. Snap across teleports. Compute hits and score in the simulation. A redraw must leave both untouched.
 - Keep world, logical screen and backing pixels distinct. Resize with `yield* handle.resize([width, height])`. For picking, map the pointer through `Viewport.pointer` and the displayed `Camera2D` or `Camera3D` from `arcadekit/camera`. Use `arcadekit/quality` for resolution scaling and culling.
 - Step gameplay markers from `arcadekit/animation` once per tick and sample poses for display. Use `arcadekit/timeline` for sequences and `arcadekit/particles` for bounded effects with independent randomness.
 - Show the goal, available controls and the outcome of the last interaction. For a DOM HUD, use `Select` and `Ui` from `arcadekit/ui` to derive props and send actions. `arcadekit/accessibility` supports focus, preferences, localized messages and captions. Provide feedback beyond color and sound.
 
-The [campaign](./runtime.md) selects its children from the model. Build `harborPanel`, `pausePanel` and `resultsPanel` with `Canvas.scene` for the corresponding child. Its run panel interpolates the boat for display. The lamp prompt uses [the decision's selector](./modeling.md) with the committed position. A new press can first be processed on `frame.tick + 1`. Hide the prompt if the fog timer will close the course before that press is decided.
+The [campaign](./runtime.md) selects its children from the model. Build `harborPanel`, `pausePanel` and `resultsPanel` with `Canvas.scene` for the corresponding child. Its run panel interpolates the boat for display. The lamp prompt uses [the decision's selector](./modeling.md) with the committed position. A new press can first be processed on `h.tick + 1`. Hide the prompt if the fog timer will close the course before that press is decided.
 
 ```ts
 // src/web/CampaignScreen.ts
@@ -85,12 +85,12 @@ import { harborPanel, pausePanel, resultsPanel, drawCoast } from "./panels.ts"
 
 const Track = Canvas.scene(Run).make({
   ...runControls,
-  view(h, frame) {
-    const { props, model } = frame
-    const target = frame.tick + 1 < fogTick ? lampTarget(props.course, model) : undefined
+  view(h, model) {
+    const { props } = h
+    const target = h.tick + 1 < fogTick ? lampTarget(props.course, model) : undefined
     return [
       ...drawCoast(h, props.course, model.lit),
-      h.circle("boat", { x: frame.lerp(m => m.x), y: 110, radius: 6, fill: "#7cedcf" }),
+      h.circle("boat", { x: h.lerp(m => m.x), y: 110, radius: 6, fill: "#7cedcf" }),
       h.text("hint", { x: 16, y: 26, font: "16px sans-serif", fill: "#fff",
         value: !target ? "" : target.inReach ? "Light the beacon"
           : target.x > model.x ? "Steer right" : "Steer left" })
@@ -101,6 +101,7 @@ const Track = Canvas.scene(Run).make({
 export const CampaignScreen = Canvas.scene(Campaign).make({
   size: [320, 180],
   view: h => [
+    h.rect("sea", { x: 0, y: 0, width: h.size[0], height: h.size[1], fill: "#102a43" }),
     h.children.harbor(harborPanel),
     h.children.run(Track, { onPress: { KeyP: new PauseRun() } }),
     h.children.pause(pausePanel),
@@ -140,7 +141,7 @@ See [Test actual controls](./testing.md) and [Run a game](./runtime.md).
 
 ## Load art and play sounds
 
-Declare reusable `Asset` references from `arcadekit/assets` once. Apply `.withAssets(assets)` before `.make` on a single-scene builder. Read resolved assets from `frame.assets` in the view. In a composition, key assets by scene name. Provide `Asset.layer()` around the host to keep leases alive.
+Declare reusable `Asset` references from `arcadekit/assets` once. Apply `.withAssets(assets)` before `.make` on the view that uses them and read `h.assets` there. Define each child view once outside the parent view so its leases survive redraws. Provide `Asset.layer()` around the host to keep leases alive.
 
 Attach `Audio.on` from `arcadekit/audio` as a confirmed event policy. Provide `WebAudio.layer()` from `arcadekit/browser` alongside the asset layer. Register `yield* WebAudio.unlockOn(canvas.ownerDocument)` in the host scope for the first user gesture. In headless tests, replace the Web Audio layer with `Audio.silent()`. Starting a sound from a view can retrigger it on every redraw.
 

@@ -9,19 +9,21 @@ import { Boost, Race } from "./race.ts"
 const Track = Canvas.scene(Race).make({
   onPress: { Space: new Boost() },
   view: h => [
-    h.rect("surface", { x: 0, y: 0, width: 480, height: 136, fill: "#102a43" }),
-    h.text("title", { x: 24, y: 35, font: "bold 21px system-ui", fill: "#fff", value: "Wind Relay" }),
     h.rect("track", { x: 24, y: 68, width: 432, height: 4, fill: "#527692" }),
     h.rect("finish", { x: 454, y: 56, width: 4, height: 28, fill: "#ffd16b" }),
-    h.circle("runner", { x: 24 + h.lerp(m => m.distance) * 4.32, y: 70, radius: 9, fill: "#7cedcf" }),
-    h.text("keys", { x: 24, y: 114, font: "14px system-ui", fill: "#c1d6e8",
-      value: "Focus track · Space to boost · R to restart" })
+    h.circle("runner", { x: 24 + h.lerp(m => m.distance) * 4.32, y: 70, radius: 9, fill: "#7cedcf" })
   ]
 })
 
 const screen = Canvas.scene(Practice).make({
   size: [480, 136],
-  view: h => h.children.race(Track, { onPress: { KeyR: new Restart() } })
+  view: h => [
+    h.rect("surface", { x: 0, y: 0, width: h.size[0], height: h.size[1], fill: "#102a43" }),
+    h.text("title", { x: 24, y: 35, font: "bold 21px system-ui", fill: "#fff", value: "Wind Relay" }),
+    h.children.race(Track, { onPress: { KeyR: new Restart() } }),
+    h.text("keys", { x: 24, y: 114, font: "14px system-ui", fill: "#c1d6e8",
+      value: "Focus track · Space to boost · R to restart" })
+  ]
 })
 
 /** The game and HUD own separate elements. Interrupt the running fiber to release both. */

@@ -9,7 +9,7 @@ const verified = yield* Replay.verify(Ranked, tape)
 const OnlineArena = Multiplayer.define(ArenaLogic, { maxPlayers: 2, input: {} })
 ```
 
-A renderer completes a scene with a view. A child borrows the surface, frame and instance it was given. The view lists child placements in paint order. Use `h.draw((draw, frame) => …)` when a parent paints its own layers. Put child controls on its view and shortcuts for the parent on the placement. The parent declaration controls simulation lifetime, input eligibility and restoration. A browser can place a renderer alongside HTML with the same child helpers.
+A renderer completes a scene with a view. A child borrows the surface, frame and instance it was given. Every `view(h, model)` returns content in paint order. A parent can place its own nodes before, between and after child views. See [the unified view contract](./UNIFIED-VIEWS.md). Put child controls on its view and shortcuts for the parent on the placement. The parent declaration controls simulation lifetime, input eligibility and restoration. A browser can place a renderer alongside HTML with the same child helpers.
 
 ```ts
 const Run = Canvas.scene(Race).make({ view: drawRace })
@@ -17,6 +17,7 @@ const Menu = Canvas.scene(Pause).make({ view: drawMenu })
 const Screen = Canvas.scene(WindRelay).make({
   size: [480, 160],
   view: h => [
+    h.rect("sky", { x: 0, y: 0, width: h.size[0], height: h.size[1], fill: "#102a43" }),
     h.children.lobby(LobbyView),
     h.children.race(Run),
     h.children.pause(Menu),

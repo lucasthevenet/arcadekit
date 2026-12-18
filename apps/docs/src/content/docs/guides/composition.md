@@ -114,8 +114,8 @@ const Home = Canvas.scene(Lobby).make({
 
 const Track = Canvas.scene(Race).make({
   onPress: { Space: new Boost() },
-  view: (h, frame) => h.circle("runner", {
-    x: 24 + frame.lerp(m => m.distance) * 4.32, y: 80, radius: 9, fill: "#7cedcf"
+  view: h => h.circle("runner", {
+    x: 24 + h.lerp(m => m.distance) * 4.32, y: 80, radius: 9, fill: "#7cedcf"
   })
 })
 
@@ -126,20 +126,21 @@ const Menu = Canvas.scene(Pause).make({
 })
 
 const Finish = Canvas.scene(Results).make({
-  view: (h, frame) => h.text("time", {
+  view: h => h.text("time", {
     x: 24, y: 80, font: "bold 20px sans-serif", fill: "#fff",
-    value: `Finished in ${frame.props.ticks} ticks. Enter to return`
+    value: `Finished in ${h.props.ticks} ticks. Enter to return`
   })
 })
 
 const screen = Canvas.scene(WindRelay).make({
   size: [480, 160],
-  view: h => [
-    h.draw((draw, frame) => draw.rect("sky", {
-      x: 0, y: 0, width: frame.size[0], height: frame.size[1], fill: "#102a43"
-    })),
+  view: (h, model) => [
+    h.rect("sky", { x: 0, y: 0, width: h.size[0], height: h.size[1], fill: "#102a43" }),
     h.children.lobby(Home, { onPress: { Enter: new Start({ runId: "practice" }) } }),
     h.children.race(Track, { onPress: { KeyP: new PauseRun() } }),
+    model._tag === "Racing" && !model.paused ? h.text("hint", {
+      x: 24, y: 132, font: "14px sans-serif", fill: "#fff", value: "P to pause"
+    }) : null,
     h.children.pause(Menu, { onPress: { Enter: new Continue() } }),
     h.children.results(Finish, { onPress: { Enter: new ReturnHome() } })
   ]
@@ -148,10 +149,14 @@ const screen = Canvas.scene(WindRelay).make({
 const mount = (canvas: HTMLCanvasElement) => BrowserHost.run(screen, {}, canvas)
 ```
 
-The host builds the layout once. It paints the returned layers in order, skipping absent and sleeping children. Each `h.draw` callback receives the parent's current frame. The track draws underneath the pause menu, even while its simulation is paused. `Space` belongs to the race. The placement adds `P` for its parent's pause action.
+The host paints the result of `view(h, model)` in order. Wind Relay draws the sky, places the current child, adds a hint during play and places the pause menu on top. A paused track stays visible. An absent or sleeping child returns `null`. Omitting a placement leaves the underlying game running.
+
+Each named helper exposes `active` (a binding exists), `status` (`"active"`, `"paused"`, `"sleeping"` or `undefined`), `pending` (a session change is loading) and `hosted`. Use these to choose a different view of an existing child. Define those views once so the host can reuse their assets and native objects. A shared surface accepts one placement per child. A [browser scene](/guides/game/#place-the-arena-in-a-view) can display multiple viewports for the same child.
+
+Keep `view` pure. The host can call a parent view with the proposed state to prepare an incoming child's [assets](/guides/assets/#give-each-view-its-own-assets) before committing a transition. Headless sessions never evaluate views.
 
 In a browser app, start `Effect.runFork(mount(canvas))` and interrupt the returned fiber to unmount. Focus the canvas, press Enter to start, Space to boost, P to pause and Enter to resume or leave results.
 
-The active panel supplies input bindings. Actions go to the nearest scene that declares them, starting with the focused child and moving up the tree. The Race panel uses `onPress: { Space: new Boost(), KeyP: new PauseRun() }`. Race handles `Boost` and WindRelay handles `PauseRun`. A gamepad can send the same action with `triggers: [Input.press(Input.gamepad("Start"), new PauseRun())]`.
+The active panel supplies input bindings. Actions go to the nearest scene that declares them, starting with the focused child and moving up the tree. The track binds Space to `Boost`. Its placement adds P for `PauseRun`. Race handles `Boost` and WindRelay handles `PauseRun`. A gamepad can send the same action with `triggers: [Input.press(Input.gamepad("Start"), new PauseRun())]`.
 
 Input clears on a foreground change. On Canvas 2D, set `crossfadeMs: 150` beside `size` for an optional visual transition. The host blends the prior canvas bitmap with the incoming scene without retaining the old instance or delaying input. The WebGL and WebGPU adapters use immediate switches and report `Renderer.Unavailable` if a crossfade is requested.

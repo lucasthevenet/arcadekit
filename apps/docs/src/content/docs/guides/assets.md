@@ -44,8 +44,8 @@ import { BrowserHost, Canvas } from "arcadekit/browser"
 
 const screen = Canvas.scene(Circuit).withAssets({ car: Art.car }).make({
   size: [480, 160],
-  view: (h, f) => h.image("car", {
-    image: f.assets.car, x: f.lerp(m => m.x), y: 68, width: 48, height: 32
+  view: h => h.image("car", {
+    image: h.assets.car, x: h.lerp(m => m.x), y: 68, width: 48, height: 32
   })
 })
 
@@ -54,6 +54,8 @@ const play = (canvas: HTMLCanvasElement) =>
 ```
 
 Provide the layer around the entire game or host so the store outlives its leases. The browser waits for the incoming view's assets before switching. A paused or sleeping scene keeps its leases. If a child fails to load, the runtime releases the resources acquired for the new children and keeps the previous children installed. The headless game loads only the course. Run the [Canvas example](../../../../../../examples/assets-canvas.ts) on localhost or HTTPS with `Effect.runFork(play(canvas))` and press Space to restart.
+
+Define child views once, outside `view`. Selecting a different view of the same instance keeps the old presentation and controls until the new assets are ready. Selecting another view cancels the pending load. If a presentation-only swap fails, the host logs a warning and keeps the old view. Select a different view and switch back to retry. Omission releases that view's assets while the simulation continues.
 
 ## Loading and lifetime
 

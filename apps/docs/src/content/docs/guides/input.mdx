@@ -27,13 +27,13 @@ const steer = Input.strongest(
 )
 const rink = Canvas.scene(Rink).make({
   size: [320, 180], bindings: { steer },
-  view: (h, f) => h.circle("skater", { x: f.model.x, y: 90, radius: 8, fill: "teal" })
+  view: (h, model) => h.circle("skater", { x: model.x, y: 90, radius: 8, fill: "teal" })
 })
 
 const boost = Input.any(Input.key("Space"), Input.mouse(), Input.touch(), Input.gamepad("South"))
 const run = Canvas.scene(Race).make({
   size: [320, 180], triggers: [Input.press(boost, new Boost())],
-  view: (h, f) => h.circle("runner", { x: f.model.distance, y: 90, radius: 8, fill: "coral" })
+  view: (h, model) => h.circle("runner", { x: model.distance, y: 90, radius: 8, fill: "coral" })
 })
 ```
 

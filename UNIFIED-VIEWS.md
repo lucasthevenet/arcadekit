@@ -1,6 +1,6 @@
 # One view API across ArcadeKit
 
-This stack starts on [#821](https://github.com/lucasthevenet/arcadekit/pull/821). It supersedes the static layout section of SCENE-RUNTIME.md.
+This stack starts on [#821](https://github.com/lucasthevenet/arcadekit/pull/821). It updates the shared surface described in [SCENE-RUNTIME.md](./SCENE-RUNTIME.md).
 
 ## Contract
 
@@ -38,9 +38,9 @@ const Screen = Canvas.scene(WindRelay).make({
 
 ## Review sequence
 
-1. **Graphical helpers.** Move leaf views, standalone painting, viewports, adapters and examples to the model argument. Verify type inference, assets and interpolation. Preserve Vgpu’s native WebGPU command `h.draw(key, options, bindings, call)`.
-2. **Lifecycle.** Decouple input overrides from presentation defaults. Supply candidate state and child metadata to the scoped preparation hook. Verify pre-entry rebinding, ownership, cancellation and restore.
-3. **Composition.** Replace static layout compilation with typed, ordered descriptions and per-instance reconciliation. Delete the parent drawing callback. Exercise live model changes, alternative views, hosted sessions, dynamic loading, cancellation, retained ordering and errors.
+1. [#823](https://github.com/lucasthevenet/arcadekit/pull/823) **Graphical helpers.** Move leaf views, standalone painting, viewports, adapters and examples to the model argument. Verify type inference, assets and interpolation. Preserve Vgpu’s native WebGPU command `h.draw(key, options, bindings, call)`.
+2. [#824](https://github.com/lucasthevenet/arcadekit/pull/824) **Lifecycle.** Decouple input overrides from presentation defaults. Supply candidate state and child metadata to the scoped preparation hook. Verify pre-entry rebinding, ownership, cancellation and restore.
+3. [#825](https://github.com/lucasthevenet/arcadekit/pull/825) **Composition.** Replace static layout compilation with typed, ordered descriptions and per-instance reconciliation. Delete the parent drawing callback. Exercise live model changes, alternative views, hosted sessions, dynamic loading, cancellation, retained ordering and errors.
 4. **Examples and guides.** Demonstrate mixed content and conditional child views. Update package and guide examples and release notes. Run the full workspace, browser, end-to-end and documentation checks.
 
 No compatibility overloads or native package. Review and merge in order.
