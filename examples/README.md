@@ -102,7 +102,7 @@ The [inspector example](inspector.ts) builds a self-contained `dist/inspector.ht
 
 ## `pnpm run example:lighting`
 
-[Lantern Hill](lighting.ts) builds `dist/lighting.html`. The [Effect UI controls](lighting-view.ts) change the lighting and camera distance of a [Three.js windmill](lighting-three.ts).
+[Lantern Hill](lighting.ts) builds `dist/lighting.html`. The [Effect UI controls](lighting-view.ts) change the lighting and camera distance of a [Three.js windmill](lighting-three.ts). Its camera panel feeds a depth-aware outline and a quarter-resolution glow.
 
 ## `pnpm run example:particles`
 

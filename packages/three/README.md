@@ -26,4 +26,18 @@ Transforms accept Euler angles in `rotation` or an XYZW unit quaternion in `quat
 
 Enable `Three.configure({ shadows: true, graph })`, set `castShadow` on a directional or point light and the casting meshes, and `receiveShadow` on lit surfaces. Lights accept `shadowSize` and `shadowBias`. Lit primitives support `roughness`, `metalness` and `emissive`. Provide an environment texture through the renderer settings. Model instances accept named `morphs` weights. `Three.lod(distance, [[0, near], [12, far]])` selects detail at inclusive distances.
 
-`RenderGraph.define(passes, output)` orders named scene and shader passes. Each shader maps sampler uniforms to preceding passes and defines `vec4 shade(vec2 uv)` in GLSL. The renderer manages scaled targets, shader materials and context restoration. Standalone users of `RenderGraph.open` must dispose the instance. See [Lantern Hill](https://github.com/lucasthevenet/arcadekit/blob/main/examples/lighting-three.ts) for a shared scene texture and a quarter-resolution halo.
+Build a graph outside the view. `RenderGraph.surface()` reads the composed image, including overlays. A shader returns a color image that other shaders can reuse.
+
+```ts
+import { RenderGraph, Three } from "@arcadekit/three"
+
+const graph = RenderGraph.shader({
+  uniforms: { picture: RenderGraph.surface(), tint: [1, 0.9, 0.8] },
+  fragment: "vec4 shade(vec2 uv) { return texture2D(picture, uv) * vec4(tint, 1.); }"
+})
+const renderer = Three.configure({ graph })
+```
+
+For a depth-aware effect, create `const world = RenderGraph.panel()` and use `h.camera("eye", { panel: world })`. Bind `world.color` and `world.depth` in `uniforms`. A callback such as `inverseProjection: ({ camera }) => camera.projectionMatrixInverse` reads the camera that drew that panel. Each matching placement runs its own graph before the next panel draws. The renderer owns targets and materials through resize, recovery and disposal.
+
+See [Lantern Hill](https://github.com/lucasthevenet/arcadekit/blob/main/examples/lighting-three.ts) for an outline followed by a quarter-resolution glow and the [render passes guide](https://arcadekit.dev/guides/lighting/) for composition and migration.

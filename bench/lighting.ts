@@ -1,9 +1,9 @@
-import assert from "node:assert/strict"
-import { RenderGraph } from "@arcadekit/three"
-import { glow } from "../examples/lighting-three.ts"
+import { RenderGraph, Three } from "@arcadekit/three"
+import { bloom, outline } from "../examples/lighting-three.ts"
+
+const ink = outline({ ink: [0.05, 0.05, 0.2], threshold: 0.5 })
 const start = performance.now()
-for (let i = 0; i < 10000; i++) {
-  const plan = RenderGraph.define(glow.passes, glow.output)
-  assert.equal(plan.order.length, 3)
+for (let i = 0; i < 10_000; i++) {
+  Three.configure({ graph: RenderGraph.panel().pipe(ink, bloom) })
 }
 console.log({ plans: 10_000, compileMs: performance.now() - start })

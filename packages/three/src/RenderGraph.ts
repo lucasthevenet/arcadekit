@@ -1,139 +1,144 @@
-import * as T from "three"
+import * as Pipeable from "effect/Pipeable"
+import type * as T from "three"
+import { image, type Source, type Pass } from "./passes.js"
 
-interface Size {
-  /** Fraction of drawing buffer dimensions for this intermediate target. */
+/** A single camera panel or the finished drawing surface. */
+export type Scope = "panel" | "surface"
+
+/** Optional storage settings for a source image or an intermediate shader. */
+export interface TargetOptions {
+  /** Fraction of the drawing buffer dimensions. Defaults to full resolution. */
   readonly scale?: number
+  /** Use half-float color on devices that support it. */
   readonly hdr?: boolean
 }
-export type Pass<K extends string = string> =
-  | (Size & { readonly kind: "scene" })
-  | (Size & {
-    readonly kind: "shader"
-    /** Sampler uniform name to predecessor pass. */
-    readonly inputs: Readonly<Record<string, K>>
-    /** GLSL defining vec4 shade(vec2 uv). Built-ins include time in seconds and resolution in pixels. */
-    readonly fragment: string
+
+/** A color sampler. Reusing an image shares its draw within one graph evaluation. */
+export interface Color<S extends Scope = Scope> extends Pipeable.Pipeable {
+  readonly channel: "color"
+  readonly [image]: { readonly source: Source<S>; readonly pass?: Pass }
+}
+
+interface DepthInput<S extends Scope> {
+  readonly channel: "depth"
+  readonly [image]: { readonly source: Source<S> }
+}
+
+/** Referencing this sampler requests a depth texture for the panel. */
+export type Depth = DepthInput<"panel">
+
+/** Bind this description to a camera with `h.camera(key, { panel })`. */
+export interface Panel extends Pipeable.Pipeable {
+  readonly color: Color<"panel">
+  readonly depth: Depth
+}
+
+/** Numeric uniforms map to GLSL float, vec2, vec3, vec4 and mat4, respectively. */
+export type Value = number | readonly [number, number] | readonly [number, number, number] |
+  readonly [number, number, number, number] | T.Matrix4
+
+/** Borrow native objects during the draw. The target holds the original source image. */
+export type Frame<S extends Scope> = {
+  readonly time: number
+  readonly renderer: T.WebGLRenderer
+  readonly target: T.WebGLRenderTarget
+} & (S extends "panel" ? {
+  readonly scene: T.Scene
+  readonly camera: T.PerspectiveCamera | T.OrthographicCamera
+} : {})
+
+/** Declare sampler dependencies directly. Only numeric values can change at draw time. */
+export type Uniform<S extends Scope> = Color<S> | DepthInput<S> |
+  Value | ((frame: Frame<NoInfer<S>>) => Value)
+
+function color<S extends Scope>(source: Source<S>, pass?: Pass): Color<S> {
+  return Object.freeze({
+    ...Pipeable.Prototype, channel: "color" as const, [image]: Object.freeze({ source, ...(pass && { pass }) })
   })
-export interface Plan {
-  readonly order: readonly string[]
-  readonly output: string
-  readonly passes: Readonly<Record<string, Pass>>
 }
 
-export function define<const P extends Record<string, Pass>>(
-  passes: P & Record<keyof P, Pass<keyof P & string>>, output: NoInfer<keyof P & string>
-): Plan {
-  const frozen: Record<string, Pass> = Object.create(null)
-  const active = new Set<string>()
-  const order: string[] = []
-  function visit(id: string) {
-    if (frozen[id]) return
-    if (active.has(id)) throw new TypeError("Cyclic render pass " + id)
-    if (!Object.hasOwn(passes, id) || !id.trim()) throw new TypeError("Unknown render pass " + id)
-    const pass: Pass = passes[id]!
-    const scale = pass.scale ?? 1
-    if (!(scale > 0 && Number.isFinite(scale)) || id === output && (scale !== 1 || pass.hdr)) {
-      throw new RangeError("Invalid render target settings for " + id)
-    }
-    active.add(id)
-    if (pass.kind === "shader") {
-      for (const [name, dependency] of Object.entries(pass.inputs)) {
-        if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(name) || ["time", "resolution", "vUv", "__proto__"].includes(name)) {
-          throw new TypeError("Invalid sampler " + name)
-        }
-        visit(dependency)
-      }
-      frozen[id] = Object.freeze({ ...pass, inputs: Object.freeze({ ...pass.inputs }) })
-    } else frozen[id] = Object.freeze({ ...pass })
-    active.delete(id)
-    order.push(id)
-  }
-  visit(output)
-  if (order.length !== Object.keys(passes).length) throw new TypeError("Unreachable render pass")
-  return Object.freeze({ order: Object.freeze(order), output, passes: Object.freeze(frozen) })
+function size(options: TargetOptions) {
+  const scale = options.scale ?? 1
+  if (!(scale > 0 && Number.isFinite(scale))) throw new RangeError("Invalid render target scale")
+  return { scale, hdr: options.hdr ?? false }
 }
 
-/** One instance per WebGL context. The Three adapter owns it when configured with a plan. */
-export function open(plan: Plan) {
-  const targets = new Map<string, T.WebGLRenderTarget>()
-  const materials = new Map<string, T.ShaderMaterial>()
-  const quad = new T.PlaneGeometry(2, 2)
-  const camera = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1)
-  const screen = new T.Scene()
-  const size = new T.Vector2()
-  let disposed = false
-  function dispose() {
-    if (disposed) return
-    disposed = true
-    quad.dispose()
-    targets.forEach(t => t.dispose())
-    materials.forEach(m => m.dispose())
-    screen.clear()
-  }
-  try {
-    for (const id of plan.order) {
-      const pass = plan.passes[id]!
-      if (id !== plan.output) {
-        const target = new T.WebGLRenderTarget(1, 1, {
-          depthBuffer: pass.kind === "scene", type: pass.hdr ? T.HalfFloatType : T.UnsignedByteType
-        })
-        target.texture.name = id
-        targets.set(id, target)
-      }
-      if (pass.kind === "shader") {
-        const uniforms: Record<string, T.IUniform> = { time: { value: 0 }, resolution: { value: new T.Vector2() } }
-        const samplers = []
-        for (const [name, input] of Object.entries(pass.inputs)) {
-          samplers.push("uniform sampler2D " + name + ";")
-          uniforms[name] = { value: targets.get(input)!.texture }
-        }
-        const material = new T.ShaderMaterial({
-          uniforms, depthTest: false, depthWrite: false,
-          vertexShader: "varying vec2 vUv; void main(){vUv=uv;gl_Position=vec4(position.xy,0.,1.);}",
-          fragmentShader: `varying vec2 vUv;
-uniform float time;
-uniform vec2 resolution;
-${samplers.join("\n")}
-${pass.fragment}
-void main() {
-  gl_FragColor = shade(vUv);
-  #include <colorspace_fragment>
-}`
-        })
-        materials.set(id, material)
-      }
+/**
+ * Describe a camera's color and depth. Each visible placement draws independently in paint order.
+ *
+ * @example
+ * ```ts
+ * import { RenderGraph, Three } from "@arcadekit/three"
+ *
+ * const world = RenderGraph.panel()
+ * export const eye = (h: Three.Draw) => h.camera("eye", { panel: world })
+ * export const graph = world.pipe(({ color, depth }) => RenderGraph.shader({
+ *   uniforms: { picture: color, depthMap: depth },
+ *   fragment: `vec4 shade(vec2 uv) {
+ *     vec4 c = texture2D(picture, uv);
+ *     return vec4(c.rgb * texture2D(depthMap, uv).r, c.a);
+ *   }`
+ * }))
+ * ```
+ *
+ * @category Constructors
+ * @since 1.0.0-alpha.3
+ */
+export function panel(options: TargetOptions = {}): Panel {
+  const source = Object.freeze({ scope: "panel" as const, ...size(options) })
+  const depth: Depth = Object.freeze({ channel: "depth", [image]: Object.freeze({ source }) })
+  return Object.freeze({ ...Pipeable.Prototype, color: color(source), depth })
+}
+
+/**
+ * Read the entire surface after all panels have drawn. A surface has no single camera or depth image.
+ *
+ * @category Constructors
+ * @since 1.0.0-alpha.3
+ */
+export function surface(options: TargetOptions = {}): Color<"surface"> {
+  return color(Object.freeze({ scope: "surface", ...size(options) }))
+}
+
+/**
+ * Produce a color image from one or more uniforms sharing the same source. Supply the final
+ * image to `Three.configure`. The renderer declares the uniforms, time and resolution in GLSL.
+ *
+ * @example
+ * ```ts
+ * import { RenderGraph, Three } from "@arcadekit/three"
+ *
+ * const picture = RenderGraph.surface()
+ * export const renderer = Three.configure({
+ *   graph: RenderGraph.shader({
+ *     uniforms: { picture, tint: [1, 0.9, 0.8] },
+ *     fragment: "vec4 shade(vec2 uv) { return texture2D(picture, uv) * vec4(tint, 1.); }"
+ *   })
+ * })
+ * ```
+ *
+ * @category Constructors
+ * @since 1.0.0-alpha.3
+ */
+export function shader<S extends Scope>(options: TargetOptions & {
+  readonly uniforms: Readonly<Record<string, Uniform<S>>>
+  /** GLSL defining `vec4 shade(vec2 uv)`. */
+  readonly fragment: string
+}): Color<S> {
+  const uniforms = { ...options.uniforms }
+  let source: Source<S> | undefined
+  for (const [name, value] of Object.entries(uniforms)) {
+    if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(name) || /^(time|resolution|vUv|__proto__|gl_.*)$/.test(name)) {
+      throw new TypeError("Invalid uniform " + name)
     }
-  } catch (cause) { dispose(); throw cause }
-  const mesh = new T.Mesh(quad, Array.from(materials.values())[0] ?? [])
-  mesh.frustumCulled = false
-  screen.add(mesh)
-  function render(renderer: T.WebGLRenderer, scene: () => void, seconds: number) {
-    if (disposed) throw new Error("Render graph disposed")
-    const original = renderer.getRenderTarget()
-    const auto = renderer.autoClear
-    if (original) size.set(original.width, original.height)
-    else renderer.getDrawingBufferSize(size)
-    renderer.autoClear = false
-    try {
-      for (const id of plan.order) {
-        const scale = plan.passes[id]!.scale ?? 1
-        const target = targets.get(id)
-        const w = Math.max(1, Math.round(size.x * scale)), h = Math.max(1, Math.round(size.y * scale))
-        target?.setSize(w, h)
-        renderer.setRenderTarget(target ?? original)
-        renderer.clear()
-        const material = materials.get(id)
-        if (material) {
-          material.uniforms["resolution"]!.value.set(w, h)
-          material.uniforms["time"]!.value = seconds
-          mesh.material = material
-          renderer.render(screen, camera)
-        } else scene()
-      }
-    } finally {
-      renderer.autoClear = auto
-      renderer.setRenderTarget(original)
+    if (typeof value === "object" && image in value) {
+      const origin = value[image].source
+      if (source && origin !== source) throw new TypeError("Render graph inputs must share one source")
+      source = origin
     }
   }
-  return { render, dispose, target: (id: string) => targets.get(id) }
+  if (!source) throw new TypeError("Expected a panel or surface image")
+  return color(source, Object.freeze({
+    ...size(options), uniforms: Object.freeze(uniforms), fragment: options.fragment
+  }))
 }

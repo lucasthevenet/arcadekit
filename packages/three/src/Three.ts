@@ -1,13 +1,15 @@
 import * as T from "three"
 import { clone } from "three/addons/utils/SkeletonUtils.js"
 import { Renderer, Retained, WebGL } from "arcadekit/browser"
-import * as RenderGraph from "./RenderGraph.js"
+import type * as RenderGraph from "./RenderGraph.js"
+import * as Passes from "./passes.js"
 import type { Model } from "./gltf.js"
 
 export { gltf, type Model } from "./gltf.js"
 
 export interface Settings extends WebGL.Options {
-  readonly graph?: RenderGraph.Plan
+  /** Final color image for the surface or each camera bound to its source panel. */
+  readonly graph?: RenderGraph.Color
   readonly shadows?: boolean
   /** Caller-owned environment map for physical materials. */
   readonly environment?: T.Texture
@@ -29,6 +31,8 @@ export interface Transform {
 }
 
 export interface Camera extends Transform {
+  /** Run the configured graph at this panel’s position in the draw order. */
+  readonly panel?: RenderGraph.Panel
   readonly projection?: "perspective" | "orthographic"
   readonly fov?: number
   /** Vertical span of an orthographic camera in world units. */
@@ -167,9 +171,12 @@ function project(camera: T.PerspectiveCamera | T.OrthographicCamera, props: Came
   if (props.lookAt) camera.lookAt(...props.lookAt)
 }
 
+type CameraObject = T.PerspectiveCamera | T.OrthographicCamera
+
 interface Viewport {
   aspect: number
-  camera: T.Camera | undefined
+  camera: CameraObject | undefined
+  panel: RenderGraph.Panel | undefined
 }
 
 function item(node: Node, view: Viewport): Retained.Item<Node, T.Object3D> {
@@ -191,6 +198,7 @@ function item(node: Node, view: Viewport): Retained.Item<Node, T.Object3D> {
         if (view.camera) throw new TypeError("Expected one camera per panel")
         project(camera, next.props, view.aspect)
         view.camera = camera
+        view.panel = next.props.panel
       }
       break
     }
@@ -316,22 +324,37 @@ function item(node: Node, view: Viewport): Retained.Item<Node, T.Object3D> {
   }
 }
 
-function layer(id: number) {
+interface View {
+  readonly scene: T.Scene
+  readonly camera: CameraObject
+  readonly effect: ReturnType<typeof Passes.open> | undefined
+}
+
+function layer(id: number, plan: ReturnType<typeof Passes.plan> | undefined) {
+  let effect: View["effect"]
   const scene = new T.Scene()
   scene.name = String(id)
   const fallback = new T.PerspectiveCamera()
-  const view: Viewport = { camera: undefined, aspect: 1 }
+  const view: Viewport = { camera: undefined, panel: undefined, aspect: 1 }
   const graph = Retained.tree<Node, T.Object3D>(scene, node => item(node, view), place)
   return {
-    scene,
-    update(nodes: readonly Node[], aspect: number): T.Camera {
+    update(nodes: readonly Node[], aspect: number): View {
+      view.panel = undefined
       view.camera = undefined
       view.aspect = aspect
       graph.update(nodes)
       if (!view.camera) project(fallback, {}, aspect)
-      return view.camera ?? fallback
+      if (plan?.matches(view.panel)) effect ??= Passes.open(plan)
+      else if (effect) {
+        effect.dispose()
+        effect = undefined
+      }
+      return { scene, camera: view.camera ?? fallback, effect }
     },
-    destroy: graph.destroy
+    destroy() {
+      effect?.dispose()
+      graph.destroy()
+    }
   }
 }
 
@@ -351,12 +374,13 @@ type Builder = Renderer.Builder<Draw, Node, Renderer.Unavailable>
  * @since 1.0.0-alpha.0
  */
 export function configure(settings: Settings = {}): Builder {
+  const plan = settings.graph && Passes.plan(settings.graph)
   return Renderer.define({
     draw,
     open: (canvas, size, fade) => WebGL.open<Node>("Three.js", canvas, size, fade, settings, async ratio => {
-      const panels = Retained.layers<Node, ReturnType<typeof layer>>(layer)
+      const panels = Retained.layers<Node, ReturnType<typeof layer>>(id => layer(id, plan))
       let current = size
-      let graph: ReturnType<typeof RenderGraph.open> | undefined
+      let surface: ReturnType<typeof Passes.open> | undefined
       function create() {
         const device = new T.WebGLRenderer({
           canvas, antialias: settings.antialias ?? false,
@@ -368,7 +392,7 @@ export function configure(settings: Settings = {}): Builder {
           device.setPixelRatio(ratio)
           device.setSize(...current, false)
           device.shadowMap.enabled = settings.shadows ?? false
-          if (settings.graph) graph = RenderGraph.open(settings.graph)
+          if (plan?.source.scope === "surface") surface = Passes.open(plan)
           return device
         } catch (cause) {
           device.dispose()
@@ -380,8 +404,8 @@ export function configure(settings: Settings = {}): Builder {
       // Disposing those listeners after restoration would delete obsolete GL handles.
       function clear() {
         panels.clear()
-        graph?.dispose()
-        graph = undefined
+        surface?.dispose()
+        surface = undefined
         device?.dispose()
         device = undefined
       }
@@ -396,18 +420,19 @@ export function configure(settings: Settings = {}): Builder {
         },
         present(batches, _focus, time) {
           const renderer = device ??= create()
-          const views: { scene: T.Scene; camera: T.Camera }[] = []
+          const views: View[] = []
           panels.sync(batches, (panel, batch) => {
-            const camera = panel.update(batch.nodes, current[0] / current[1])
-            if (settings.environment) panel.scene.environment = settings.environment
-            settings.beforeRender?.(panel.scene, camera, renderer)
-            views.push({ scene: panel.scene, camera })
+            const view = panel.update(batch.nodes, current[0] / current[1])
+            if (settings.environment) view.scene.environment = settings.environment
+            settings.beforeRender?.(view.scene, view.camera, renderer)
+            views.push(view)
           })
-          const render = () => views.forEach(({ scene, camera }, index) => {
+          const render = () => views.forEach((view, index) => {
             if (index > 0) renderer.clearDepth()
-            renderer.render(scene, camera)
+            if (view.effect) view.effect.render(renderer, time / 1000, view)
+            else renderer.render(view.scene, view.camera)
           })
-          if (graph) graph.render(renderer, render, time / 1000)
+          if (surface) surface.render(renderer, time / 1000, render)
           else { renderer.clear(); render() }
         },
         reset: clear,
