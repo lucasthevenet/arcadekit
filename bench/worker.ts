@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { Effect } from "effect"
 import { WorkerHost } from "arcadekit/worker"
-import { Current, project } from "../examples/worker.ts"
+import { Current, project } from "../examples/worker/worker.ts"
 
 await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
   const { port1, port2 } = new MessageChannel()

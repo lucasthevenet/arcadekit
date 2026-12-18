@@ -3,12 +3,12 @@ title: "Worker simulation"
 topics: [worker]
 ---
 
-Install `WorkerHost.serve(scene, self, { project, draw })` inside a dedicated worker. The project function receives the committed scene state and an optional reusable buffer. The drawing hook runs only when an `OffscreenCanvas` was supplied. See [the worker entry](../../../../../../examples/worker-thread.ts) and [the host](../../../../../../examples/worker-view.ts).
+Install `WorkerHost.serve(scene, self, { project, draw })` inside a dedicated worker. The project function receives the committed scene state and an optional reusable buffer. The drawing hook runs only when an `OffscreenCanvas` was supplied. See [the worker entry](../../../../../../examples/worker/worker-thread.ts) and [the host](../../../../../../examples/worker/worker-view.ts).
 
 ```ts
 import { Effect } from "effect"
 import { WorkerHost } from "arcadekit/worker"
-import { Current, Turn } from "./examples/worker.ts"
+import { Current, Turn } from "./examples/worker/worker.ts"
 
 const advance = Effect.scoped(Effect.gen(function*() {
   const port = new Worker(new URL("./worker-thread.js", import.meta.url), { type: "module" })

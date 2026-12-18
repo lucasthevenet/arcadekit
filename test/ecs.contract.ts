@@ -4,7 +4,7 @@ import { Component, Entity, Field, Phase, Query, Relation, Resource, System, Wor
 import {
   Cargo, Courier, Couriers, Course, Delivered,
   Drift, FinishLine, Frozen, Movers, Packages, Position
-} from "../examples/couriers.ts"
+} from "../examples/couriers/couriers.ts"
 
 declare const id: Entity.Entity
 const view = Couriers.initial({}).world

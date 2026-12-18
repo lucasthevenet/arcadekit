@@ -1,6 +1,6 @@
 import { Event } from "arcadekit"
 import { Timeline, Tween } from "arcadekit/timeline"
-import { Crossing } from "../examples/timeline.ts"
+import { Crossing } from "../examples/timeline/timeline.ts"
 class Cue extends Event.make("Cue", { name: Crossing.cue }) {}
 new Cue({ name: "Harbor reached" })
 const x: number = Crossing.at(2).x

@@ -2,8 +2,8 @@ import assert from "node:assert/strict"
 import { it } from "@effect/vitest"
 import { Effect, Fiber } from "effect"
 import { WorkerHost } from "arcadekit/worker"
-import { Current, Turn, Turned, project } from "../examples/worker.ts"
-import { Starfall, Paint } from "../examples/timers.ts"
+import { Current, Turn, Turned, project } from "../examples/worker/worker.ts"
+import { Starfall, Paint } from "../examples/timers/timers.ts"
 
 it.live("transferred buffers, typed events and checkpoints agree with local simulation", () =>
   Effect.gen(function*() {

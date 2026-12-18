@@ -6,7 +6,7 @@ import { Component, Prefab, Query, World } from "arcadekit/ecs"
 import { Crafting, Inventory } from "arcadekit/inventory"
 import { Multiplayer } from "arcadekit/multiplayer"
 import { Save } from "arcadekit/save"
-import { Brew, coins, Deliver, Moonbrew, Satchel } from "../examples/inventory.ts"
+import { Brew, coins, Deliver, Moonbrew, Satchel } from "../examples/inventory/inventory.ts"
 
 const items = { Clay: { stack: 4 }, Cup: { stack: 2 }, Mold: { stack: 1 }, Glass: { stack: 3 } }
 const Bag = Inventory.define({ name: "Bag", slots: 4, items })

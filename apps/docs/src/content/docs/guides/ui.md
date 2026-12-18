@@ -3,12 +3,12 @@ title: "Add a HUD"
 topics: [ui]
 ---
 
-[RaceHud](../../../../../../examples/hud.ts) is a standard `Html.component` from `effect/ui/html`. It displays two props and emits a tagged request when the player clicks a native button. The component's status text announces changes to the boost count and the finish without reading every tick aloud.
+[RaceHud](../../../../../../examples/audio/hud.ts) is a standard `Html.component` from `effect/ui/html`. It displays two props and emits a tagged request when the player clicks a native button. The component's status text announces changes to the boost count and the finish without reading every tick aloud.
 
 ```ts
 import { Select, Ui } from "arcadekit/ui"
-import { Boost, Race } from "./examples/race.ts"
-import { RaceHud } from "./examples/hud.ts"
+import { Boost, Race } from "./examples/race/race.ts"
+import { RaceHud } from "./examples/audio/hud.ts"
 
 const Hud = Ui.overlay(Race, RaceHud, {
   props: Select.struct({

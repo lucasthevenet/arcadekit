@@ -5,7 +5,7 @@ import { Policy, Scene } from "arcadekit"
 import { Multiplayer } from "arcadekit/multiplayer"
 import { Progression } from "arcadekit/progression"
 import { Save } from "arcadekit/save"
-import { air, canExtend, LeveledUp, Move, ReefRunner, Respec, Train, won } from "../examples/progression.ts"
+import { air, canExtend, LeveledUp, Move, ReefRunner, Respec, Train, won } from "../examples/progression/progression.ts"
 
 const Track = Progression.define({
   name: "Pilot",

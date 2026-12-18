@@ -6,7 +6,7 @@ import { test } from "./example-browser.mjs"
 import { Effect, Exit, Scope } from "effect"
 import { Multiplayer } from "arcadekit/multiplayer"
 import { Replay } from "arcadekit/replay"
-import { Race } from "../examples/multiplayer.ts"
+import { Race } from "../examples/multiplayer/multiplayer.ts"
 
 test("two clients reconcile out-of-order input with the authority and replay", async ({ browser }) => {
   const bundle = await build({ entryPoints: ["test/multiplayer.browser.ts"], bundle: true, write: false, globalName: "checks" })

@@ -6,7 +6,7 @@ import { Dialogue } from "arcadekit/dialogue"
 import { Multiplayer } from "arcadekit/multiplayer"
 import { Quest } from "arcadekit/quests"
 import { Save } from "arcadekit/save"
-import { Answer, Claimed, context, Ferry, lamps, Log, Radio, Signal } from "../examples/dialogue.ts"
+import { Answer, Claimed, context, Ferry, lamps, Log, Radio, Signal } from "../examples/dialogue/dialogue.ts"
 
 const ok = Result.getOrThrow
 function failed<A, E>(result: Result.Result<A, E>) {

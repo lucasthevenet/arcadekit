@@ -2,7 +2,7 @@ import { test } from "vitest"
 import assert from "node:assert/strict"
 import { Canvas } from "arcadekit/browser"
 import { Bounds2, Vec2 } from "arcadekit/math"
-import { rails, stars, sheet, start, advance } from "../examples/sprites.ts"
+import { rails, stars, sheet, start, advance } from "../examples/sprites/sprites.ts"
 
 const image = {} as HTMLCanvasElement
 const h = Canvas.draw

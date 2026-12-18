@@ -4,7 +4,7 @@ import { Cause, Effect, Exit, Schema } from "effect"
 import { Session, Scene, Tick } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Story } from "arcadekit/testing"
-import { Lobby, Pause, PauseRun, ReturnHome, Start } from "../examples/relay.ts"
+import { Lobby, Pause, PauseRun, ReturnHome, Start } from "../examples/relay/relay.ts"
 
 const Track = Schema.Struct({ speed: Schema.NumberFromString })
 const Race = Scene.define({

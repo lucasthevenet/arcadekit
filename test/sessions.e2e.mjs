@@ -4,7 +4,7 @@ import { browserTest, test } from "./example-browser.mjs"
 
 test("Rally and Pong only include presentation code in the browser entry points", async () => {
   const { metafile } = await build({
-    entryPoints: ["examples/rally.ts", "examples/pong.ts", "examples/rally-track.ts", "examples/pong-court.ts"],
+    entryPoints: ["examples/rally/rally.ts", "examples/pong/pong.ts", "examples/rally/rally-track.ts", "examples/pong/pong-court.ts"],
     platform: "neutral", format: "esm", bundle: true, metafile: true, outdir: "dist", write: false
   })
   for (const output of Object.values(metafile.outputs)) {

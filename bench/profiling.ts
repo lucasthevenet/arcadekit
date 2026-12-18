@@ -2,8 +2,8 @@ import assert from "node:assert/strict"
 import { Effect, type Scope } from "effect"
 import { Session, type Scene } from "arcadekit"
 import { Profiler } from "arcadekit/inspector"
-import { Couriers, Dispatch } from "../examples/couriers.ts"
-import { Drop, pegDrop } from "../examples/profiling.ts"
+import { Couriers, Dispatch } from "../examples/couriers/couriers.ts"
+import { Drop, pegDrop } from "../examples/profiling/profiling.ts"
 
 function compare<D extends Scene.Spec>(
   open: Effect.Effect<Session.Session<D>, never, Scope.Scope>, action: Scene.Intent<D>, every: number, ticks: number

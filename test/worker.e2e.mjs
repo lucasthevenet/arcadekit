@@ -19,12 +19,12 @@ browserTest("worker", async open => {
     await page.waitForFunction(p => document.querySelector("output").value !== p, paused)
   }
   await check("OffscreenCanvas")
-  const worker = await build({ entryPoints: ["examples/worker-thread.ts"], bundle: true, write: false, minify: true })
+  const worker = await build({ entryPoints: ["examples/worker/worker-thread.ts"], bundle: true, write: false, minify: true })
   const checkBundle = await build({
     stdin: { resolveDir: process.cwd(), loader: "ts", contents: `
       import { Effect } from "effect"
       import { WorkerHost } from "arcadekit/worker"
-      import { Current, Turn } from "./examples/worker.ts"
+      import { Current, Turn } from "./examples/worker/worker.ts"
       export const verify = url => Effect.runPromise(Effect.scoped(Effect.gen(function*() {
         const host = yield* WorkerHost.open(Current, new Worker(url), { props: {} })
         let state = Current.initial({}), frame = host.initial

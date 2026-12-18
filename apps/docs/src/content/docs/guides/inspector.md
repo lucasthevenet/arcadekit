@@ -9,7 +9,7 @@ Mount the inspector in the same Effect scope as your game during development. It
 import { Effect } from "effect"
 import { BrowserHost } from "arcadekit/browser"
 import { Inspector } from "arcadekit/inspector"
-import { RelayScreen } from "./examples/relay-canvas.ts"
+import { RelayScreen } from "./examples/relay/relay-canvas.ts"
 
 export function debug(canvas: HTMLCanvasElement) {
   return Effect.scoped(Effect.gen(function*() {

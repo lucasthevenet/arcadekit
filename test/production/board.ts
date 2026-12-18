@@ -1,7 +1,7 @@
 import type { Effect } from "effect"
 import { Input } from "arcadekit"
 import { Canvas } from "arcadekit/browser"
-import { Drop, marbles, pegDrop, pegs, scale, scores } from "../../examples/profiling.ts"
+import { Drop, marbles, pegDrop, pegs, scale, scores } from "../../examples/profiling/profiling.ts"
 
 const accents = ["#74aaff", "#a699fc", "#63ddcd", "#ffd669", "#63ddcd", "#a699fc", "#74aaff"]
 const width = 560, height = 420

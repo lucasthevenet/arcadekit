@@ -4,7 +4,7 @@ import { buildExample, test } from "./example-browser.mjs"
 import { Effect } from "effect"
 import { Session } from "arcadekit"
 import { Replay } from "arcadekit/replay"
-import { Brew, Deliver, Gather, Moonbrew, Move, ReturnItem, coins } from "../examples/inventory.ts"
+import { Brew, Deliver, Gather, Moonbrew, Move, ReturnItem, coins } from "../examples/inventory/inventory.ts"
 
 test("Moonbrew crafting and replay agree across runtimes", async ({ browser }) => {
   const run = await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
@@ -39,7 +39,7 @@ test("Moonbrew crafting and replay agree across runtimes", async ({ browser }) =
       contents: `import { Effect } from "effect"
         import { Session } from "arcadekit"
         import { Replay } from "arcadekit/replay"
-        import { Moonbrew } from "./examples/inventory.ts"
+        import { Moonbrew } from "./examples/inventory/inventory.ts"
         export const verify = json => Effect.runPromise(Effect.gen(function*() {
           const tape = yield* Replay.decode(json)
           const game = Moonbrew

@@ -2,8 +2,8 @@ import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Deferred, Effect, Fiber, Schema, Stream } from "effect"
 import { Session, Policy, Scene, Tick } from "arcadekit"
-import { Boost, Boosted, CoolingDown, Race } from "../examples/race.ts"
-import { Ranked, Scores, Unavailable } from "../examples/ranked.ts"
+import { Boost, Boosted, CoolingDown, Race } from "../examples/race/race.ts"
+import { Ranked, Scores, Unavailable } from "../examples/race/ranked.ts"
 
 const props = { runId: "local" }
 const base = Race

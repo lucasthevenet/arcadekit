@@ -4,7 +4,7 @@ import { buildExample, test } from "./example-browser.mjs"
 import { Effect } from "effect"
 import { Session } from "arcadekit"
 import { Replay } from "arcadekit/replay"
-import { Move, ReefRunner, Respec, Train } from "../examples/progression.ts"
+import { Move, ReefRunner, Respec, Train } from "../examples/progression/progression.ts"
 
 test("Reef Runner progression and replay agree across runtimes", async ({ browser }) => {
   const run = await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
@@ -38,7 +38,7 @@ test("Reef Runner progression and replay agree across runtimes", async ({ browse
       contents: `import { Effect } from "effect"
         import { Session } from "arcadekit"
         import { Replay } from "arcadekit/replay"
-        import { ReefRunner } from "./examples/progression.ts"
+        import { ReefRunner } from "./examples/progression/progression.ts"
         export const verify = json => Effect.runPromise(Effect.gen(function*() {
           const tape = yield* Replay.decode(json)
           const game = ReefRunner

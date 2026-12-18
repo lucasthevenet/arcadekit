@@ -53,7 +53,7 @@ const play = (canvas: HTMLCanvasElement) =>
   BrowserHost.run(screen, {}, canvas).pipe(Effect.provide(Asset.layer({ retries: 2 })))
 ```
 
-Provide the layer around the entire game or host so the store outlives its leases. The browser waits for the incoming view's assets before switching. A paused or sleeping scene keeps its leases. If a child fails to load, the runtime releases the resources acquired for the new children and keeps the previous children installed. The headless game loads only the course. Run the [Canvas example](../../../../../../examples/assets-canvas.ts) on localhost or HTTPS with `Effect.runFork(play(canvas))` and press Space to restart.
+Provide the layer around the entire game or host so the store outlives its leases. The browser waits for the incoming view's assets before switching. A paused or sleeping scene keeps its leases. If a child fails to load, the runtime releases the resources acquired for the new children and keeps the previous children installed. The headless game loads only the course. Run the [Canvas example](../../../../../../examples/assets/assets-canvas.ts) on localhost or HTTPS with `Effect.runFork(play(canvas))` and press Space to restart.
 
 Define child views once, outside `view`. Selecting a different view of the same instance keeps the old presentation and controls until the new assets are ready. Selecting another view cancels the pending load. If a presentation-only swap fails, the host logs a warning and keeps the old view. Select a different view and switch back to retry. Omission releases that view's assets while the simulation continues.
 
@@ -75,7 +75,7 @@ The in-memory cache defaults to 256 entries, 64 MiB of CPU data and 128 MiB of G
 
 ## Sources and loaders
 
-- Set `sha256` to the hex digest of the downloaded bytes to pin simulation data. Web Crypto verifies it before decode. Verified references need a hash on each alternative source too. A mismatch stops loading with `Asset.LoadError` at stage `integrity`. The [course definition](../../../../../../examples/assets.ts) includes a working digest.
+- Set `sha256` to the hex digest of the downloaded bytes to pin simulation data. Web Crypto verifies it before decode. Verified references need a hash on each alternative source too. A mismatch stops loading with `Asset.LoadError` at stage `integrity`. The [course definition](../../../../../../examples/assets/assets.ts) includes a working digest.
 - `Manifest.version` produces serializable source metadata. Set `variants: { mobile: "/small.png" }` on a reference and `variants: ["mobile"]` on the store to select a source. The first matching variant wins, or the default URL if none match. An explicit `fallback` handles a fetch, decode or upload failure.
 - The store runs up to six transfers and decodes concurrently. Higher `priority` values go first among queued requests. Dependencies acquire leases before a dependent takes a slot. Retries default to zero. Network errors, 408, 429 and server errors can retry with exponential backoff starting at `retryDelayMs` (100 ms by default). Override `fetch` for testing or authenticated requests.
 - `Asset.bytes` and `Asset.text` load binary data and UTF-8. `Asset.json` checks a synchronous Effect Schema and rejects excess fields. `Asset.texture` creates a browser `ImageBitmap` and closes it on release. `Asset.sound` supplies encoded bytes to the mixer. `Asset.gltf` exposes encoded `{ kind, url, bytes }` for a renderer. Treat shared buffers as read-only.

@@ -3,7 +3,7 @@ title: "Advanced testing"
 topics: [testing]
 ---
 
-`arcadekit/testing` uses the production scene, input and transport APIs. The [Echo Pass example](../../../../../../examples/testing.ts) combines all four helpers in an offline test. The same checks run in Node and a browser.
+`arcadekit/testing` uses the production scene, input and transport APIs. The [Echo Pass example](../../../../../../examples/testing/testing.ts) combines all four helpers in an offline test. The same checks run in Node and a browser.
 
 ## Generate and replay scene inputs
 
@@ -12,7 +12,7 @@ topics: [testing]
 ```ts
 import { Effect } from "effect"
 import { Property } from "arcadekit/testing"
-import { Race } from "./examples/race.ts"
+import { Race } from "./examples/race/race.ts"
 
 const check = Property.check(Race, { runId: "final" }, {
   seed: "race-21", runs: 100, minTicks: 1, maxTicks: 110,

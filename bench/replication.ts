@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { Schema } from "effect"
 import { Interest, Replica } from "arcadekit/replication"
-import { Race, Track } from "../examples/multiplayer.ts"
+import { Race, Track } from "../examples/multiplayer/multiplayer.ts"
 
 const contract = Replica.define({
   name: "grid", version: 1, shared: Schema.Int, entity: Schema.Struct({ x: Schema.Int, y: Schema.Int }),

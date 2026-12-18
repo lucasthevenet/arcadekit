@@ -3,7 +3,7 @@ title: "Commands and subscriptions"
 topics: [commands]
 ---
 
-A scene owns the commands it returns and the subscriptions selected by its current state. [Trail Radio](../../../../../../examples/commands.ts) requests a forecast when the player tunes in. A newer request supersedes an older one. Map the success and failure channels to declared actions. The runtime queues replies on the originating instance for a later tick.
+A scene owns the commands it returns and the subscriptions selected by its current state. [Trail Radio](../../../../../../examples/commands/commands.ts) requests a forecast when the player tunes in. A newer request supersedes an older one. Map the success and failure channels to declared actions. The runtime queues replies on the originating instance for a later tick.
 
 ```ts
 update: {

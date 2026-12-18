@@ -3,7 +3,7 @@ import { test } from "vitest"
 import { Effect, Option, Schema } from "effect"
 import { Scene, Tick } from "arcadekit"
 import { Component, Entity, Field, Phase, Prefab, Query, Resource, System, World } from "arcadekit/ecs"
-import { Couriers, Dispatch, Movers } from "../examples/couriers.ts"
+import { Couriers, Dispatch, Movers } from "../examples/couriers/couriers.ts"
 
 const Point = Component.struct("Point", { x: Field.i32(), y: Field.f64() })
 const Score = Component.value("Score", Schema.NumberFromString)

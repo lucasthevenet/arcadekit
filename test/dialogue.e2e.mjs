@@ -4,7 +4,7 @@ import { buildExample, test } from "./example-browser.mjs"
 import { Effect } from "effect"
 import { Session } from "arcadekit"
 import { Replay } from "arcadekit/replay"
-import { Answer, Ferry, Signal } from "../examples/dialogue.ts"
+import { Answer, Ferry, Signal } from "../examples/dialogue/dialogue.ts"
 
 test("The Last Ferry preserves dialogue choices across replay and reload", async ({ browser }) => {
   const run = await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
@@ -35,7 +35,7 @@ test("The Last Ferry preserves dialogue choices across replay and reload", async
       contents: `import { Effect } from "effect"
         import { Session } from "arcadekit"
         import { Replay } from "arcadekit/replay"
-        import { Ferry } from "./examples/dialogue.ts"
+        import { Ferry } from "./examples/dialogue/dialogue.ts"
         export const verify = json => Effect.runPromise(Effect.gen(function*() {
           const tape = yield* Replay.decode(json)
           const game = Ferry

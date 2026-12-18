@@ -7,7 +7,7 @@ import { ClientHost } from "arcadekit/client"
 import type { Multiplayer } from "arcadekit/multiplayer"
 import { ServerHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
-import { Dash, Race, Track } from "../examples/multiplayer.ts"
+import { Dash, Race, Track } from "../examples/multiplayer/multiplayer.ts"
 
 type D = typeof Track.spec
 type Gameplay = Pick<Session.Session<D>, "read" | "events" | "changes"> & {

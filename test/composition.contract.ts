@@ -2,11 +2,11 @@ import { Effect, type Scope } from "effect"
 import * as ArcadeKit from "arcadekit"
 import { Session, Policy, Scene } from "arcadekit"
 import { Browser, BrowserHost, Canvas } from "arcadekit/browser"
-import { RelayScreen } from "../examples/relay-canvas.ts"
-import { Boost, Finished, Race } from "../examples/race.ts"
-import { Lobby, Results, Start, WindRelay } from "../examples/relay.ts"
-import { Scores, type Unavailable } from "../examples/ranked.ts"
-import { Rink } from "../examples/rink.ts"
+import { RelayScreen } from "../examples/relay/relay-canvas.ts"
+import { Boost, Finished, Race } from "../examples/race/race.ts"
+import { Lobby, Results, Start, WindRelay } from "../examples/relay/relay.ts"
+import { Scores, type Unavailable } from "../examples/race/ranked.ts"
+import { Rink } from "../examples/rink/rink.ts"
 
 const prepare = Scene.prepare(Race, state => state.props.runId
   ? Effect.void : Effect.fail("no run" as const))

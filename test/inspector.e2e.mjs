@@ -5,7 +5,7 @@ import { test } from "./example-browser.mjs"
 import { Effect } from "effect"
 
 import { Replay } from "arcadekit/replay"
-import { Rink } from "../examples/rink.ts"
+import { Rink } from "../examples/rink/rink.ts"
 
 const bundle = await build({ entryPoints: ["test/inspector.browser.ts"], bundle: true, write: false, globalName: "checks" })
 

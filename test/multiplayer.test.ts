@@ -7,7 +7,7 @@ import { Query, World } from "arcadekit/ecs"
 import { Body, Physics2D, Shape } from "arcadekit/physics/2d"
 import { Rapier2D } from "@arcadekit/rapier/2d"
 import { Replay } from "arcadekit/replay"
-import { Dash, Dashed, Race, Tired, Track } from "../examples/multiplayer.ts"
+import { Dash, Dashed, Race, Tired, Track } from "../examples/multiplayer/multiplayer.ts"
 
 const options = { match: "one", seed: 17 }
 const pair = Effect.gen(function*() {

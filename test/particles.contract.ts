@@ -1,5 +1,5 @@
 import { Particles } from "arcadekit/particles"
-import { bloom } from "../examples/particles.ts"
+import { bloom } from "../examples/particles/particles.ts"
 const { sparks } = bloom()
 // @ts-expect-error count is read-only
 sparks.count = 25

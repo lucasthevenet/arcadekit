@@ -4,7 +4,7 @@ import { Effect, Schema, Stream } from "effect"
 import { Action, Scene, Session } from "arcadekit"
 import { Command, Subscription } from "arcadekit/commands"
 import { Story } from "arcadekit/testing"
-import { Forecast, Radio, Tune } from "../examples/commands.ts"
+import { Forecast, Radio, Tune } from "../examples/commands/commands.ts"
 
 it.effect("pure steps describe work and only the committed session starts it", () =>
   Effect.scoped(Effect.gen(function*() {

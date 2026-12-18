@@ -1,4 +1,4 @@
-import { Courier, Course, Frozen, Movers, Packages, Velocity } from "../../../../../examples/couriers.ts"
+import { Courier, Course, Frozen, Movers, Packages, Velocity } from "../../../../../examples/couriers/couriers.ts"
 
 const velocity = { x: 1, y: 0 }
 export const initial = Course.initial(world => {

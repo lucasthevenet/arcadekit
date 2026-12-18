@@ -4,7 +4,7 @@ import * as T from "three"
 import { Scene, Session } from "arcadekit"
 import { Browser, BrowserHost } from "arcadekit/browser"
 import { RenderGraph, Three } from "@arcadekit/three"
-import { outline } from "../../examples/lighting-three.ts"
+import { outline } from "../../examples/lighting/lighting-three.ts"
 
 const size = [64, 64] as const
 const Tile = Scene.define({ name: "Tile", props: Schema.Struct({ x: Schema.Number }) }).logic({})

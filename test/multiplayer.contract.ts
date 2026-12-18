@@ -1,11 +1,11 @@
-import { WindRelay } from "../examples/relay.ts"
+import { WindRelay } from "../examples/relay/relay.ts"
 import { Effect, Schema, type Scope } from "effect"
 import { Session, Input, type Scene } from "arcadekit"
 import { Multiplayer } from "arcadekit/multiplayer"
 import { Replay } from "arcadekit/replay"
-import { Ranked, type Scores, type Unavailable } from "../examples/ranked.ts"
-import { Boost } from "../examples/race.ts"
-import { Race, Dash, type Tired } from "../examples/multiplayer.ts"
+import { Ranked, type Scores, type Unavailable } from "../examples/race/ranked.ts"
+import { Boost } from "../examples/race/race.ts"
+import { Race, Dash, type Tired } from "../examples/multiplayer/multiplayer.ts"
 
 const net = Multiplayer.bind(Multiplayer.define(Ranked, {
   maxPlayers: 2,

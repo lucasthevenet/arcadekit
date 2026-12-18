@@ -2,13 +2,13 @@
 import { Effect, Schema, type Scope } from "effect"
 import { Action, Event, Session, Policy, Scene, Tick } from "arcadekit"
 import { Story } from "arcadekit/testing"
-import { Boost, Finished, Race } from "../examples/race.ts"
-import { Ranked, Scores, type Unavailable } from "../examples/ranked.ts"
+import { Boost, Finished, Race } from "../examples/race/race.ts"
+import { Ranked, Scores, type Unavailable } from "../examples/race/ranked.ts"
 
-import { ArenaLogic as Arena, RallyLogic as Rally, type Lobby, type Matchmaking, type Party } from "../examples/rally.ts"
-import { WebPong } from "../examples/pong-court.ts"
-import { WebRally } from "../examples/rally-track.ts"
-import { PongLogic as Pong } from "../examples/pong.ts"
+import { ArenaLogic as Arena, RallyLogic as Rally, type Lobby, type Matchmaking, type Party } from "../examples/rally/rally.ts"
+import { WebPong } from "../examples/pong/pong-court.ts"
+import { WebRally } from "../examples/rally/rally-track.ts"
+import { PongLogic as Pong } from "../examples/pong/pong.ts"
 import { Browser, BrowserHost } from "arcadekit/browser"
 
 type Check<T extends true> = T

@@ -2,8 +2,8 @@ import type { Effect, Scope } from "effect"
 import { type Session } from "arcadekit"
 import { Collisions, Inspector, Profiler } from "arcadekit/inspector"
 import type { Transport } from "arcadekit/transport"
-import { Couriers } from "../examples/couriers.ts"
-import { Rink } from "../examples/rink.ts"
+import { Couriers } from "../examples/couriers/couriers.ts"
+import { Rink } from "../examples/rink/rink.ts"
 
 declare const session: Session.Session<typeof Couriers.spec>
 declare const link: Transport.Connection

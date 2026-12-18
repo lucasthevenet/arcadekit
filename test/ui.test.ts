@@ -3,8 +3,8 @@ import { it } from "@effect/vitest"
 import { Effect } from "effect"
 import { Session, Scene } from "arcadekit"
 import { Select, Ui } from "arcadekit/ui"
-import { Boost, Race } from "../examples/race.ts"
-import { Continue, PauseRun, Start, WindRelay } from "../examples/relay.ts"
+import { Boost, Race } from "../examples/race/race.ts"
+import { Continue, PauseRun, Start, WindRelay } from "../examples/relay/relay.ts"
 
 const props = Select.struct({ charges: (m: Scene.Model<typeof Race.spec>) => m.charges })
 function panel() {

@@ -6,7 +6,7 @@ import { Ability } from "arcadekit/abilities"
 import { Component, Prefab, Query, World } from "arcadekit/ecs"
 import { Multiplayer } from "arcadekit/multiplayer"
 import { Save } from "arcadekit/save"
-import { Cancel, Cast, Skybloom, Spells } from "../examples/abilities.ts"
+import { Cancel, Cast, Skybloom, Spells } from "../examples/abilities/abilities.ts"
 
 const Kit = Ability.define({
   name: "Flight",

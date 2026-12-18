@@ -3,9 +3,9 @@ import { it } from "@effect/vitest"
 import { Arbitrary, Effect, Schema } from "effect"
 import { Input, Scene, Tick } from "arcadekit"
 import { Property } from "arcadekit/testing"
-import { Dash, Track } from "../examples/multiplayer.ts"
-import { Boost, Race } from "../examples/race.ts"
-import { Catch, Paint, Starfall } from "../examples/timers.ts"
+import { Dash, Track } from "../examples/multiplayer/multiplayer.ts"
+import { Boost, Race } from "../examples/race/race.ts"
+import { Catch, Paint, Starfall } from "../examples/timers/timers.ts"
 
 it.effect("arbitraries follow the scene's action classes, legal controls and supplied seed", () => Effect.gen(function*() {
   const cases = Property.scenarios(Track, { minTicks: 16, maxTicks: 16, gameSeed: 0xffff_ffff })

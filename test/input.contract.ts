@@ -2,11 +2,11 @@ import { Effect } from "effect"
 import { Input } from "arcadekit"
 import { BrowserHost, BrowserInput, Canvas } from "arcadekit/browser"
 import { Multiplayer } from "arcadekit/multiplayer"
-import { Dash, Race as Network } from "../examples/multiplayer.ts"
-import { Boost, Race } from "../examples/race.ts"
-import { Continue, Pause, PauseRun, WindRelay } from "../examples/relay.ts"
-import { RelayScreen } from "../examples/relay-canvas.ts"
-import { Screen } from "../examples/rink.ts"
+import { Dash, Race as Network } from "../examples/multiplayer/multiplayer.ts"
+import { Boost, Race } from "../examples/race/race.ts"
+import { Continue, Pause, PauseRun, WindRelay } from "../examples/relay/relay.ts"
+import { RelayScreen } from "../examples/relay/relay-canvas.ts"
+import { Screen } from "../examples/rink/rink.ts"
 
 const pair = Input.seats(["one", "two"], { move: Input.axis(), select: Input.button() })
 const controller = Input.controller(pair.layout, {

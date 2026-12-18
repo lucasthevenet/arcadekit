@@ -1,8 +1,8 @@
 import { Context, Effect } from "effect"
 import { Asset } from "arcadekit/assets"
 import { Browser, BrowserHost, Canvas } from "arcadekit/browser"
-import { ArenaLogic, Boost, Play, RallyLogic } from "../examples/rally.ts"
-import { PongLogic } from "../examples/pong.ts"
+import { ArenaLogic, Boost, Play, RallyLogic } from "../examples/rally/rally.ts"
+import { PongLogic } from "../examples/pong/pong.ts"
 
 const board = Canvas.scene(ArenaLogic).withAssets({ sign: Asset.text("sign") }).make({
   size: [800, 360],

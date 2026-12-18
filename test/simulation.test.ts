@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert"
 import { test } from "vitest"
 import { Effect, Schema } from "effect"
 import { Action, Event, Input, Scene, Tick } from "arcadekit"
-import { Boost, Race } from "../examples/race.ts"
+import { Boost, Race } from "../examples/race/race.ts"
 
 test("absolute time produces exactly 60 ticks at common refresh rates", () => {
   for (const fps of [30, 60, 90, 120, 144]) {

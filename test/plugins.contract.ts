@@ -1,7 +1,7 @@
 import { Context, Effect, Layer, Schema } from "effect"
 import { Plugin } from "arcadekit/plugins"
 import { Resource } from "arcadekit/ecs"
-import { Height, festival } from "../examples/plugins.ts"
+import { Height, festival } from "../examples/plugins/plugins.ts"
 const { world } = festival(2).plan
 const initial: number = world.initial().resource(Height)
 void initial

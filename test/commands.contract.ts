@@ -1,7 +1,7 @@
 import { Effect } from "effect"
 import { Command, Subscription } from "arcadekit/commands"
 import { Action, Scene, Session } from "arcadekit"
-import { Radio, Forecast, forecast, type Route } from "../examples/commands.ts"
+import { Radio, Forecast, forecast, type Route } from "../examples/commands/commands.ts"
 declare const owner: Command.Owner<{ route: Route; weather: string }>
 const job: Effect.Effect<string, Command.Full | Command.Closed, Forecast> = owner.run(forecast("Marsh"))
 void job

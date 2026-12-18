@@ -2,7 +2,7 @@ import { Effect } from "effect"
 import { Multiplayer } from "arcadekit/multiplayer"
 import { Inspector } from "arcadekit/inspector"
 import { Replay } from "arcadekit/replay"
-import { Dash, Race } from "../examples/multiplayer.ts"
+import { Dash, Race } from "../examples/multiplayer/multiplayer.ts"
 
 export function play(player: "coral" | "mint") {
   return Effect.runPromise(Effect.scoped(Effect.gen(function*() {

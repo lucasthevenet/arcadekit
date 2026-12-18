@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Cause, Effect, Exit } from "effect"
 import { Story } from "arcadekit/testing"
-import { Boost, Boosted, CoolingDown, Empty, Finished, Race, RaceOver } from "../examples/race.ts"
+import { Boost, Boosted, CoolingDown, Empty, Finished, Race, RaceOver } from "../examples/race/race.ts"
 
 it.effect("a boost is legal on the exact cooldown boundary", () =>
   Effect.gen(function*() {

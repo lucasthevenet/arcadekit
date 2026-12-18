@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert"
 import { test } from "vitest"
 import { Schema } from "effect"
 import { Animation } from "arcadekit/animation"
-import { Post, Jump, end, flight } from "../examples/animation.ts"
+import { Post, Jump, end, flight } from "../examples/animation/animation.ts"
 
 const sheet = Animation.sheet({ width: 32, height: 16, columns: 3, rows: 2, margin: 1, spacing: 2 })
 const pet = Animation.define({

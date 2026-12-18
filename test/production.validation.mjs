@@ -3,7 +3,7 @@ import { build } from "esbuild"
 import { Effect } from "effect"
 import { Session } from "arcadekit"
 import { Replay, Snapshot } from "arcadekit/replay"
-import { Drop, pegDrop } from "../examples/profiling.ts"
+import { Drop, pegDrop } from "../examples/profiling/profiling.ts"
 import { checkReport } from "./production/evidence.ts"
 import { matrix } from "./production/matrix.mjs"
 

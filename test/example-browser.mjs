@@ -21,7 +21,7 @@ export const test = base.extend({
 })
 
 export async function buildExample(name) {
-  await import(`../examples/play-${name}.mjs`)
+  await import(`../examples/${name}/play-${name}.mjs`)
   return readFile("dist/" + name + ".html", "utf8")
 }
 
@@ -48,7 +48,7 @@ export function browserTest(name, check) {
 
 // Verify both an intermediate seek and full playback from a recording made in Node.
 export async function checkReplay(page, name, exported, batches, seek) {
-  const scene = (await import("../examples/" + name + ".ts"))[exported]
+  const scene = (await import("../examples/" + name + "/" + name + ".ts"))[exported]
   const run = await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
     const game = yield* Session.open(scene, {})
     const recorder = yield* Replay.record(game, { checkpointInterval: 4 })
@@ -66,7 +66,7 @@ export async function checkReplay(page, name, exported, batches, seek) {
       contents: `import { Effect } from "effect"
         import { Session } from "arcadekit"
         import { Replay } from "arcadekit/replay"
-        import { ${exported} as scene } from "./examples/${name}.ts"
+        import { ${exported} as scene } from "./examples/${name}/${name}.ts"
         export const verify = json => Effect.runPromise(Effect.gen(function*() {
           const tape = yield* Replay.decode(json)
           const game = scene

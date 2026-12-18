@@ -7,7 +7,7 @@ import { Multiplayer } from "arcadekit/multiplayer"
 import { Rooms, SessionAuth } from "arcadekit/rooms"
 import { ServerHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
-import { Dash, Dashed, Race, Track } from "../examples/multiplayer.ts"
+import { Dash, Dashed, Race, Track } from "../examples/multiplayer/multiplayer.ts"
 
 const teams = { coral: "sun", mint: "sea" } as const
 const setup = Effect.gen(function*() {

@@ -47,7 +47,7 @@ const run = Effect.scoped(Effect.gen(function*() {
 await Effect.runPromise(run)
 ```
 
-The [landing example](../../../../../../examples/landing.ts) acquires `Physics2D.Engine` through `Rapier2D.layer(config)`. Its sensor detects the ball without stopping it. [The Canvas version](../../../../../../examples/landing-canvas.ts) routes the first solid contact to a results scene. Run `Effect.runFork(play(canvas))` in a browser, focus the canvas and press Space on the results screen for another drop. Interrupt the fiber to release both host and solver.
+The [landing example](../../../../../../examples/landing/landing.ts) acquires `Physics2D.Engine` through `Rapier2D.layer(config)`. Its sensor detects the ball without stopping it. [The Canvas version](../../../../../../examples/landing/landing-canvas.ts) routes the first solid contact to a results scene. Run `Effect.runFork(play(canvas))` in a browser, focus the canvas and press Space on the results screen for another drop. Interrupt the fiber to release both host and solver.
 
 ## Connecting game systems
 

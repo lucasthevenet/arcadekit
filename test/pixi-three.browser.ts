@@ -8,8 +8,8 @@ import { Asset } from "arcadekit/assets"
 import { BrowserHost, type Renderer } from "arcadekit/browser"
 import { Pixi } from "@arcadekit/pixi"
 import { Three } from "@arcadekit/three"
-import { Rink } from "../examples/rink.ts"
-import { Art } from "../examples/assets.ts"
+import { Rink } from "../examples/rink/rink.ts"
+import { Art } from "../examples/assets/assets.ts"
 import { model, triangle } from "./triangle.ts"
 
 function check(ok: unknown, message: string): asserts ok {

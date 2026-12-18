@@ -5,7 +5,7 @@ import * as T from "three"
 import { Asset } from "arcadekit/assets"
 import { BrowserHost, Renderer } from "arcadekit/browser"
 import { Three } from "@arcadekit/three"
-import { Rink } from "../examples/rink.ts"
+import { Rink } from "../examples/rink/rink.ts"
 import { model, triangle } from "./triangle.ts"
 
 // Pack the triangle as a GLB with a binary chunk for the headless loader.
