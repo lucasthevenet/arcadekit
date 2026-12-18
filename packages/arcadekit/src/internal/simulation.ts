@@ -1,3 +1,4 @@
+import * as Pipeable from "effect/Pipeable"
 import { local } from "./dispatch.js"
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
@@ -134,6 +135,7 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
 
   const bind = local({ spec })
   return {
+    pipe: Pipeable.Prototype.pipe,
     spec,
     local: action => bind(action),
     initial(rawProps, ...options) {

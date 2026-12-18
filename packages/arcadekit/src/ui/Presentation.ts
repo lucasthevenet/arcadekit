@@ -1,3 +1,4 @@
+import { sameScene } from "../internal/settings.js"
 import { Context, Effect, Queue, Schema, Stream, type Scope } from "effect"
 import type { Kind, TypeLambda } from "effect/HKT"
 import { Component, type Renderer, type View } from "effect/ui"
@@ -86,7 +87,7 @@ export function host<F extends TypeLambda, C extends TypeLambda = NoPlacement>()
                     if (!placeRenderer) throw new TypeError("Wrong child view for " + name)
                     return placeRenderer(h, bound)(child as never, options as never)
                   }
-                  if (!("kind" in child) || !("logic" in child) || child.kind !== kind || child.logic !== bound.logic) throw new TypeError("Wrong child view for " + name)
+                  if (!("kind" in child) || !("logic" in child) || child.kind !== kind || !sameScene(child.logic, bound.logic)) throw new TypeError("Wrong child view for " + name)
                   return (child as Screen<K, Scene.Any, unknown>).component(h, { key: String(bound.id), props: bound, onEmit: event => event })
                 }
                 return Object.assign(place, { pending: !!bound?.pending, hosted: !!bound?.hosted, active: !!bound, status: bound?.status })
@@ -114,7 +115,7 @@ export class Frames extends Context.Service<Frames, {
 export type Live<L extends Scene.Any> = L extends Scene.Tree
   ? Pick<Session.Match<Scene.Members<L>>, "read" | "changes" | "send" | "player">
   : Pick<Session.Session<L["spec"]>, "read" | "changes" | "send" | "player">
-export type Services<L extends Scene.Any> = L extends Scene.Tree ? Scene.TreeServices<L> : Scene.Services<L["spec"]>
+export type Services<L extends Scene.Any> = Scene.Requirements<L>
 
 type Leaf = Pick<Session.Session<Scene.Spec>, "read" | "changes" | "send" | "player">
 type Tree = Pick<Session.Match<Scene.Any>, "read" | "changes" | "send" | "player">
@@ -150,7 +151,7 @@ export function attach<L extends Scene.Any, R, E>(
 ) {
   return Effect.gen(function*() {
     const live = session as Leaf | Tree
-    if ("scene" in live && live.scene !== logic) throw new TypeError("The session belongs to another scene")
+    if ("scene" in live && !sameScene(live.scene as Scene.Any, logic)) throw new TypeError("The session belongs to another scene")
     const input = yield* Queue.dropping<Input>(256)
     let active = true
     yield* Effect.addFinalizer(() => {

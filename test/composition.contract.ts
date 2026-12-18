@@ -3,7 +3,7 @@ import { Simulation, Session, Policy, Scene } from "arcadekit"
 import { BrowserHost, Canvas } from "arcadekit/browser"
 import { RelayScreen } from "../examples/relay-canvas.ts"
 import { Boost, Finished, Race } from "../examples/race.ts"
-import { Lobby, Relay, Results, Start } from "../examples/relay.ts"
+import { Lobby, Relay, Results, Start, WindRelay } from "../examples/relay.ts"
 import { Scores, type Unavailable } from "../examples/ranked.ts"
 import { Rink } from "../examples/rink.ts"
 
@@ -99,3 +99,17 @@ const rink = Session.open(rinkGame, {})
 Effect.map(rink, handle => handle.step({ Rink: { steer: 0.8 } }))
 // @ts-expect-error input must match the selected scene's layout
 Effect.map(rink, handle => handle.step({ Rink: { steer: false } }))
+
+const configured = WindRelay.pipe(Scene.withPolicy(submit), Scene.withPreparation(prepare))
+const live = Session.open(configured, {})
+const play = Session.start(configured, {})
+Effect.map(live, handle => handle.send(WindRelay, new Start({ runId: "configured" })))
+export type DirectChecks = [
+  Check<Equal<Effect.Services<typeof live>, Scope.Scope | Scores>>,
+  Check<Equal<Effect.Error<typeof live>, "no run">>,
+  Check<Equal<Effect.Error<Effect.Success<typeof play>["awaitExit"]>, Session.TickFailed | Unavailable>>
+]
+// @ts-expect-error the policy targets a different scene
+Lobby.pipe(Scene.withPolicy(submit))
+// @ts-expect-error the preparation targets a different tree
+configured.pipe(Scene.withPreparation(Scene.resources(Rink, () => Effect.void)))

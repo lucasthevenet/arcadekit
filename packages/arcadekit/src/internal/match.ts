@@ -1,3 +1,4 @@
+import { sameScene } from "./settings.js"
 import { instanceInputs, type Samples } from "./inputs.js"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
@@ -64,7 +65,7 @@ export function openMatch<S extends Scene.Any, I extends S, E, R, P>(
       type Outcome = Scene.Receipt<Extract<Scene.Actions<T["spec"]>, { readonly tag: A["_tag"] }>>
       return lock.withPermit(Effect.suspend<Ticket<Outcome>, Closed | Inactive | InputFull, never>(() => {
         if (match.closed) return Effect.fail(new Closed())
-        const targets = walk(tree.roots).filter(m => m.slot.scene === scene && (!options || options.instance === m.slot.id))
+        const targets = walk(tree.roots).filter(m => sameScene(m.slot.scene, scene) && (!options || options.instance === m.slot.id))
         const target = targets[0]
         if (targets.length !== 1 || target?.status !== "active") {
           return Effect.fail(new Inactive({ scene: scene.spec.name }))
@@ -107,10 +108,10 @@ export function openMatch<S extends Scene.Any, I extends S, E, R, P>(
         frames.push({ slot, frame })
         for (const event of frame.events) {
           const index = eventIndex++
-          for (const policy of game.policies) {
-            if (policy.scene === slot.scene && policy.tag === event._tag) {
+          for (const policy of slot.settings.policies) {
+            if (sameScene(policy.scene, slot.scene) && policy.tag === event._tag) {
               const confirmation = Object.freeze({ instance: slot.id, tick: tick + 1, index })
-              jobs.push(Effect.suspend(() => policy.run(frame.state as never, event as never, confirmation)))
+              jobs.push(Effect.suspend(() => policy.run(frame.state as never, event as never, confirmation) as Effect.Effect<void, E, R>))
             }
           }
         }
@@ -208,7 +209,7 @@ export function openMatch<S extends Scene.Any, I extends S, E, R, P>(
     return {
       step, send,
       player: (scene, options) => {
-        const target = walk(tree.roots).find(m => m.slot.scene === scene && (!options || options.instance === m.slot.id))
+        const target = walk(tree.roots).find(m => sameScene(m.slot.scene, scene) && (!options || options.instance === m.slot.id))
         return { slot: target?.slot.link?.handle.player.slot ?? 0, send: action => send(scene, action, options, true) }
       },
       read: <A>(select: (s: Snapshot<S, P>) => A) =>
