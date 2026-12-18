@@ -1,3 +1,4 @@
+import * as Equal from "effect/Equal"
 import * as Effect from "effect/Effect"
 import type * as Scope from "effect/Scope"
 import * as Input from "../Input.js"
@@ -22,6 +23,7 @@ export function profiles<L extends Input.Layout, C, Out>(
   type Mapping = Input.Profile<L, Out>
   type Layer = { readonly profile: Mapping; readonly block: boolean }
   let layers: readonly Layer[] = []
+  let overrides: Input.Profile<L, C> = {}
   let base = defaults
   let closed = false
 
@@ -43,18 +45,23 @@ export function profiles<L extends Input.Layout, C, Out>(
     return Input.controller(layout, active, { inputCapacity })
   }
   let controller = compile(base, layers)
-  function update(next: Input.Profile<L, C>, stack: readonly Layer[]) {
+  function merge(lower: Input.Profile<L, C>, upper: Input.Profile<L, C>) {
+    return { ...lower, ...upper, bindings: { ...lower.bindings, ...upper.bindings } as Input.Bindings<L> }
+  }
+  function update(next: Input.Profile<L, C>, stack: readonly Layer[], notify = true) {
     // A malformed patch must leave the working profile and context stack intact.
     controller = compile(next, stack)
     base = next
     layers = stack
-    changed(controller)
+    if (notify) changed(controller)
   }
   const setBase = (patch?: Input.Profile<L, C>) => Effect.suspend(() => {
     if (closed) return Effect.fail(new Closed())
-    const next = patch ? { ...base, ...patch, bindings: { ...base.bindings, ...patch.bindings } as Input.Bindings<L> } : defaults
+    const nextOverrides = patch ? merge(overrides, patch) : {}
+    const next = merge(defaults, nextOverrides)
     if (layers.some(layer => layer.block)) compile(next, [])
     update(next, layers)
+    overrides = nextOverrides
     return Effect.void
   })
   const settings: Settings<L, C> = {
@@ -75,6 +82,15 @@ export function profiles<L extends Input.Layout, C, Out>(
   }
   return {
     settings,
+    // The focused placement supplies defaults, even if a rebind happened before first entry.
+    setDefaults(profile: Input.Profile<L, C>) {
+      if (profile === defaults || (Equal.equals(profile.bindings, defaults.bindings) &&
+        Equal.equals(profile.onPress, defaults.onPress) && Equal.equals(profile.triggers, defaults.triggers))) return
+      const next = merge(profile, overrides)
+      if (layers.some(layer => layer.block)) compile(next, [])
+      update(next, layers, false)
+      defaults = profile
+    },
     get controller() { return controller },
     close() {
       closed = true

@@ -68,22 +68,27 @@ export function composed<S extends Scene.Any, I extends S, E, R, P, H, N, F>(
     type L = Scene.InputLayout<S["spec"]>
     type A = Scene.Intent<S["spec"]>
     const mappings = new Map<object, ReturnType<typeof profiles<L, A, A>>>()
-    function mappingFor(scene: S, id?: number) {
-      const view = binding.profile(scene, id)
-      const existing = mappings.get(view)
+    function mappingFor(scene: S) {
+      const existing = mappings.get(scene.step)
       if (existing) return existing
       const install = (next: Input.Controller<L, A>) => {
         const focus = current.current
-        if (focus.status === "active" && binding.profile(focus.scene as S, focus.id) === view) controls.bind(next)
+        if (focus.status === "active" && sameScene(focus.scene, scene)) controls.bind(next)
       }
       const mapping = profiles<L, A, A>(
-        (scene.spec.input ?? {}) as L, view, options.inputCapacity ?? 256, install, action => action
+        (scene.spec.input ?? {}) as L, {}, options.inputCapacity ?? 256, install, action => action
       )
-      mappings.set(view, mapping)
+      mappings.set(scene.step, mapping)
       return mapping
     }
     const idle = Input.controller({} as L, {})
-    const foreground = () => current.current.status === "active" ? mappingFor(current.current.scene as S, current.current.id).controller : idle
+    function foreground() {
+      const focus = current.current
+      if (focus.status !== "active") return idle
+      const mapping = mappingFor(focus.scene as S)
+      mapping.setDefaults(binding.profile(focus.id))
+      return mapping.controller
+    }
     const controls = yield* Effect.acquireRelease(
       Effect.sync(() => devices(canvas, foreground(), () => {
         clock.reset()
@@ -96,8 +101,7 @@ export function composed<S extends Scene.Any, I extends S, E, R, P, H, N, F>(
       })
     )
     function input<U extends S>(scene: U) {
-      const focus = current.current
-      const mapping = mappingFor(scene, sameScene(focus.scene, scene) ? focus.id : undefined)
+      const mapping = mappingFor(scene)
       return mapping.settings as Settings<Scene.InputLayout<U["spec"]>, Scene.Intent<U["spec"]> | Scene.Intent<Extract<S, Scene.Tree>["spec"]>>
     }
     const tick = Effect.gen(function*() {
