@@ -36,8 +36,8 @@ export const play = Effect.scoped(Effect.gen(function*() {
   const screen = Canvas.scene(Harbor).make({
     size: [width * 2, height * 2],
     onPress: { Space: new Toggle(), KeyR: new Reset() },
-    view(h, frame) {
-      const { model: m, tick } = frame
+    view(h, m) {
+      const { tick } = h
       const nodes: Canvas.Node[] = []
       const px = (v: number) => (v + 0.5) * cell * 2
       const sprite = (image: HTMLCanvasElement, { x, y }: Vec2.Vec2, lift = 0) =>
@@ -56,7 +56,7 @@ export const play = Effect.scoped(Effect.gen(function*() {
       for (const [y, row] of m.map.rows.entries()) for (const [x, cost] of row.entries()) {
         if (cost === 0 && chart.rows[y]![x]) sprite(marker, { x, y }, bob)
       }
-      const position = m.sailing ? Vec2.make(frame.lerp(s => s.position.x), frame.lerp(s => s.position.y)) : m.position
+      const position = m.sailing ? Vec2.make(h.lerp(s => s.position.x), h.lerp(s => s.position.y)) : m.position
       const route = m.route
       if (route._tag === "Searching") {
         for (const point of Nav.explored(route)) tint(point, "#ffe27955")

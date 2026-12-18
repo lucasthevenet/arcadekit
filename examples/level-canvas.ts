@@ -31,7 +31,7 @@ export const play = (sources: readonly string[]) => Effect.scoped(Effect.gen(fun
   const screen = Canvas.configure({ pixelRatio: 2 }).scene(Alpine).make({
     size: [width, height],
     onPress: { ArrowLeft: west, ArrowRight: east, Space: stop, KeyR: new Reset() },
-    view: (h, frame) => h.paint("route", ctx => paint(ctx, frame, zoom / 100))
+    view: (h, model) => h.paint("route", ctx => paint(ctx, model, h, zoom / 100))
   })
   const Controls = Browser.scene(Alpine).make({
     view: (h, m) => {

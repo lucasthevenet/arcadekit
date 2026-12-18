@@ -146,7 +146,7 @@ export const play = Effect.scoped(Effect.gen(function*() {
   let selected: Island = 0
   const screen = Canvas.configure({ pixelRatio: 2 }).scene(Skybloom).make({
     size: [width, height],
-    view: (h, frame) => h.paint("islands", ctx => paint(ctx, frame, selected, reduced.matches))
+    view: (h, model) => h.paint("islands", ctx => paint(ctx, model, h, selected, reduced.matches))
   })
   const Controls = Browser.scene(Skybloom).make({
     view: (h, m) => h.div.class("hud").children(

@@ -25,11 +25,11 @@ export const screen = Canvas.scene(Rush).make({
   size: [2 * size, 408],
   bindings: { ...bindings(false), drag: Input.mouse(), cursor: Input.pointer("x") },
   triggers: [Input.press(Input.any(Input.key("Space"), Input.gamepad("South"), Input.gamepad("South", 1)), new Toggle())],
-  view(h, frame) {
+  view(h) {
     const nodes: Canvas.Node[] = []
     const rect = (x: number, y: number, width: number, height: number, fill: string) =>
       nodes.push(h.rect(String(nodes.length), { x, y, width, height, fill }))
-    const time = frame.lerp(m => m.time)
+    const time = h.lerp(m => m.time)
     const marker = 334
     for (const [index, player] of seats.players.entries()) {
       const left = index * size
@@ -56,7 +56,7 @@ export const screen = Canvas.scene(Rush).make({
         }
         for (let x = a + 12; x < b - 8; x += 12) rect(x, y, 6, 2, color)
       }
-      const x = at(frame.lerp(m => m[player].x))
+      const x = at(h.lerp(m => m[player].x))
       rect(left + 8, marker, size - 16, 1, color + "66")
       rect(x - 18, marker + 6, 36, 70, color + "12")
       rect(x - 9, marker + 6, 18, 54, color + "38")

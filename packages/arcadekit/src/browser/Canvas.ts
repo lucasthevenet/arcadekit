@@ -1,3 +1,4 @@
+import { batch } from "./drawing.js"
 import * as Data from "effect/Data"
 import * as Effect from "effect/Effect"
 import type * as Scene from "../Scene.js"
@@ -167,9 +168,7 @@ export function render<D extends Scene.Spec>(
 
 /** Draw a single scene on the shared surface, leaving lower layers in place. */
 export function paint<D extends Scene.Spec>(ctx: CanvasRenderingContext2D, panel: Panel<D>, frame: Renderer.Frame<D>) {
-  const output = panel.view(draw, frame)
-  const nodes: readonly Node[] = Array.isArray(output) ? output : [output]
-  drawNodes(ctx, nodes)
+  drawNodes(ctx, batch(0, panel, draw, frame, undefined).nodes)
 }
 
 /** Clip and map one world view, preserving the enclosing transform. */

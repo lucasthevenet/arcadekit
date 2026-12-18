@@ -49,7 +49,7 @@ export const run = Effect.gen(function*() {
     }
   }).scene(Rink).make({
     size: [320, 180],
-    view: (h, f) => h.circle("skater", { x: f.model.x, y: 90, radius: 8, fill: 0xffffff })
+    view: (h, model) => h.circle("skater", { x: model.x, y: 90, radius: 8, fill: 0xffffff })
   })
   const dust = Particles.make({ capacity: 3, lifetime: [8, 10], speed: [0, 0], direction: 0, spread: 0,
     size: [6, 6], colors: [0xffff00] })

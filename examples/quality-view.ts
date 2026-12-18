@@ -46,13 +46,13 @@ const play = Effect.scoped(Effect.gen(function*() {
   const colors = ["#ffa778", "#66e1cd", "#c492f2"]
   const sky = Canvas.configure({ resolution: scale }).scene(Survey).make({
     size: [800, 400],
-    view(h, f) {
+    view(h, model) {
       if (settings.mode === "auto") auto.sample(settings.heavy ? 28 : 9)
       const { camera, visible } = area
       return [h.rect("space", { x: 0, y: 0, width: 800, height: 400, fill: "#13183b" }),
         h.camera("sky", camera,
           ...visible.map(({ x, y, radius }, i) => h.circle("s" + i, {
-            x, y, radius: radius * (.85 + .15 * Math.sin(i + f.model.phase * 2)), fill: ["#eaebff", "#e6b7ff", "#6cbdf2"][i % 3]!
+            x, y, radius: radius * (.85 + .15 * Math.sin(i + model.phase * 2)), fill: ["#eaebff", "#e6b7ff", "#6cbdf2"][i % 3]!
           })),
           ...planets.map((x, i) => {
             const y = 610 + 41 * Math.sin(i * 7), r = 60 + 13 * (i % 3)
@@ -65,14 +65,14 @@ const play = Effect.scoped(Effect.gen(function*() {
                   x: x - r, y: y - r + j * r / 4.5, width: r * 2, height: 4 + (j % 3) * 2, fill: "#ffffff39"
                 })),
                 h.circle("shadow", { x: x + r * .64, y: y + r * .42, radius: r * 1.25, fill: "#18064555" })),
-              h.circle("moon", { x: x + 124 * Math.cos(f.model.phase), y: y - 92 * Math.sin(f.model.phase), radius: 13, fill: "#fff1c2" }))
+              h.circle("moon", { x: x + 124 * Math.cos(model.phase), y: y - 92 * Math.sin(model.phase), radius: 13, fill: "#fff1c2" }))
           }))]
     }
   })
   // The overview stays sharp when adaptive quality reduces the main view's resolution.
   const overview = Canvas.scene(Survey).make({
     size: [900, 64],
-    view: (h, { model }) => [
+    view: (h, model) => [
       h.rect("space", { x: 0, y: 0, width: 900, height: 64, fill: "#13183b" }),
       h.rect("track", { x: 0, y: 31, width: 900, height: 2, fill: "#424770" }),
       ...planets.map((x, i) => h.group("planet" + i, {},

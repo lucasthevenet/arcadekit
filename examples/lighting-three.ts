@@ -63,9 +63,9 @@ export function island(read: () => { readonly night: boolean; readonly distance:
     }
   }).scene(Mill).make({
     size: [768, 432],
-    view(h, frame) {
+    view(h) {
       const { night, distance } = read()
-      return hill(h, frame.lerp(m => m.angle), night, distance)
+      return hill(h, h.lerp(m => m.angle), night, distance)
     }
   })
 }

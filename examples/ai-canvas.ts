@@ -26,17 +26,17 @@ export const play = Effect.scoped(Effect.gen(function*() {
       Space: new Pause(), KeyR: new Weather(), KeyN: new Advance(),
       Digit1: choices[0]!, Digit2: choices[1]!, Digit3: choices[2]!
     },
-    view(h, frame) {
-      const m = frame.model, board = m.bee.board
+    view(h, m) {
+      const board = m.bee.board
       const wet = Sky.matches(m.sky, "Wet")
-      const time = m.paused ? m.time : m.time + frame.alpha
+      const time = m.paused ? m.time : m.time + h.alpha
       const nodes: Canvas.Node[] = []
       const sprite = (image: HTMLCanvasElement, x: number, y: number) => nodes.push(h.image(String(nodes.length), {
         image, x: x * 2 - image.width / 2, y: y * 2 - image.height / 2, width: image.width, height: image.height
       }))
       sprite(wet ? shower : day, width / 2, height / 2)
-      const x = m.paused ? board.position.x : frame.lerp(model => model.bee.board.position.x)
-      const y = m.paused ? board.position.y : frame.lerp(model => model.bee.board.position.y)
+      const x = m.paused ? board.position.x : h.lerp(model => model.bee.board.position.x)
+      const y = m.paused ? board.position.y : h.lerp(model => model.bee.board.position.y)
       const target = wet || board.nectar !== null ? home : sites[m.flower]!
       const d = Vec2.distance(board.position, target)
       for (let r = 57; r < d; r += 18) {

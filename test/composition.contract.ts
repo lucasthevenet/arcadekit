@@ -131,3 +131,17 @@ export type DirectChecks = [
 Lobby.pipe(Scene.withPolicy(submit))
 // @ts-expect-error the preparation targets a different tree
 program.pipe(Scene.withPreparation(Scene.resources(Rink, () => Effect.void)))
+
+Canvas.scene(Race).make({
+  view: (h, model) => {
+    // @ts-expect-error the second argument is the model
+    void model.model
+    // @ts-expect-error model is only available as the second argument
+    void h.model
+    // @ts-expect-error leaf views have no named children
+    void h.children.race
+    return model.charges ? h.text("run", {
+      x: 0, y: 0, font: "12px sans-serif", fill: "#fff", value: h.props.runId
+    }) : null
+  }
+})

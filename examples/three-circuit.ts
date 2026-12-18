@@ -9,10 +9,10 @@ export const screen = Three.configure({ background: 0x246b7a, antialias: true, p
   .make({
     size: [480, 200],
     onPress: { Space: new Restart() },
-    view(h, f) {
+    view(h) {
       const toWorld = (pixel: number) => pixel / 50 - 4.8
-      const x = toWorld(f.lerp(m => m.x) + 24)
-      const finish = toWorld(f.prepared.course.finish)
+      const x = toWorld(h.lerp(m => m.x) + 24)
+      const finish = toWorld(h.prepared.course.finish)
       const box = (key: string, color: number, position: Three.Vec3, scale: Three.Vec3) =>
         h.box(key, { color, position, scale, lit: true })
       return h.group("circuit",

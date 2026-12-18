@@ -10,10 +10,10 @@ export const screen = Pixi.configure({ background: 0x12243e, pixelRatio: 2, scal
   .make({
     size: [480, 200],
     onPress: { Space: new Restart() },
-    view(h, f) {
-      const { name, start, finish } = f.prepared.course
-      const x = f.lerp(m => m.x)
-      const done = f.model.x === finish
+    view(h, model) {
+      const { name, start, finish } = h.prepared.course
+      const x = h.lerp(m => m.x)
+      const done = model.x === finish
       const status = done ? "FINISH   /   SPACE TO RESTART" : Math.floor(100 * (x - start) / (finish - start)) + "%"
       const stripe = (key: string, y: number, height: number, fill: number) =>
         h.rect(key, { y, width: 480, height, fill })
@@ -34,7 +34,7 @@ export const screen = Pixi.configure({ background: 0x12243e, pixelRatio: 2, scal
           h.rect("lane" + i, { x: i * 30, y: 172, width: 16, height: 2, fill: 0x74869c })),
         h.container("finish", { x: finish, y: 124 }, ...Array.from({ length: 8 }, (_, i) =>
           h.rect(String(i), { x: 7 * (i % 2), y: 7 * i, width: 7, height: 7, fill: 0xfffae1 }))),
-        h.sprite("car", f.assets.car, { x, y: 134, width: 48, height: 32 }),
+        h.sprite("car", h.assets.car, { x, y: 134, width: 48, height: 32 }),
         h.text("title", name.toUpperCase(), { x: 16, y: 11, fill: 0xfffae1, fontSize: 18 }),
         h.text("status", status, { x: 464, y: 14, anchor: [1, 0], fill: 0x81f3dd, fontSize: 13 }))
     }

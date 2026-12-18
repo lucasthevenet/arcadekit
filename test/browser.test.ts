@@ -64,6 +64,28 @@ function surface() {
   }
 }
 
+it("direct Canvas painting passes the model and contextual helper, skipping null nodes", () => {
+  const target = surface()
+  const view = Canvas.scene(Rink).make({
+    size: [320, 180],
+    view: (h, model) => {
+      assert.equal("model" in h, false)
+      assert.equal(h.tick, 0)
+      assert.equal(h.size[0], 320)
+      return [null, h.circle("puck", { x: model.x, y: 20, radius: 2, fill: "red" }), null]
+    }
+  })
+  const state = Rink.initial({})
+  const frame: Canvas.Frame<typeof Rink.spec> = {
+    ...state, size: view.size, alpha: 0, dropped: 0, backlog: 0, lerp: read => read(state.model)
+  }
+  const ctx = target.canvas.getContext("2d")!
+  Canvas.render(ctx, view, frame)
+  Canvas.paint(ctx, { view: () => null }, frame)
+  assert.deepEqual(target.positions, [160])
+  assert.equal("children" in frame, false)
+})
+
 it.live("interpolation, visibility changes and explicit stop", () => Effect.gen(function*() {
   const s = surface()
   const handle = yield* BrowserHost.mountEffect(Screen, {}, s.canvas)
@@ -116,7 +138,7 @@ it.live("an action consumes a key edge once across multiple ticks and cleans up 
   const s = surface()
   const screen = Canvas.scene(Race).make({
     size: [200, 40], onPress: { Space: new Boost() },
-    view: (h, f) => h.rect("track", { x: 0, y: 0, width: f.model.distance, height: 8, fill: "blue" })
+    view: (h, model) => h.rect("track", { x: 0, y: 0, width: model.distance, height: 8, fill: "blue" })
   })
   yield* Effect.scoped(Effect.gen(function*() {
     const handle = yield* BrowserHost.mountEffect(screen, { runId: "local" }, s.canvas, { inputCapacity: 1 })
@@ -331,7 +353,7 @@ it.live("a sleeping scene is omitted and a replacement never interpolates from i
   })
   const rink = Canvas.scene(Rink).make({
     bindings: { steer: Input.keys("ArrowLeft", "ArrowRight") },
-    view: (h, f) => h.circle("puck", { x: f.lerp(m => m.x), y: 20, radius: 2, fill: "red" })
+    view: h => h.circle("puck", { x: h.lerp(m => m.x), y: 20, radius: 2, fill: "red" })
   })
   const stage = Canvas.scene(Root).make({ size: [320, 180], view: h => h.children.rink(rink) })
   yield* Effect.scoped(Effect.gen(function*() {
@@ -370,16 +392,16 @@ it.live("nested placements share one surface, preserve draw order and distinguis
       name: "Root", children: () => ({ pair: Scene.child(Pair, { props: {} }) })
     }).logic({})
     const left = Canvas.scene(Lobby).make({
-      view: (h, f) => h.circle("dot", { x: f.size[0], y: 0, radius: 1, fill: "red" })
+      view: h => h.circle("dot", { x: h.size[0], y: 0, radius: 1, fill: "red" })
     })
     const right = Canvas.scene(Lobby).make({
       size: [2, 2],
-      view: (h, f) => h.circle("dot", { x: f.size[1], y: 0, radius: 1, fill: "blue" })
+      view: h => h.circle("dot", { x: h.size[1], y: 0, radius: 1, fill: "blue" })
     })
     const pair = Canvas.scene(Pair).make({
       view: h => [
         h.children.right(right),
-        h.draw((draw, f) => draw.circle("dot", { x: f.tick, y: 0, radius: 1, fill: "green" })),
+        h.draw(draw => draw.circle("dot", { x: draw.tick, y: 0, radius: 1, fill: "green" })),
         h.children.left(left)
       ]
     })
@@ -458,7 +480,7 @@ it.live("view assets are isolated per mount and remain leased until a replacemen
   }).logic({ init: () => 0, update: { Restart: $ => $.set($.model + 1) } })
   const game = Title.pipe(Scene.withPreparation(Scene.resources(Pause, () => Deferred.await(ready))))
   const lobby = Canvas.scene(Lobby).withAssets({ title: ref }).make({
-    view: (_, f) => { frames.push(f.assets.title); return [] }
+    view: h => { frames.push(h.assets.title); return [] }
   })
   const next = Canvas.scene(Pause).make({ view: () => [] })
   const screen = Canvas.scene(game).make({
@@ -518,7 +540,7 @@ it.live("a custom renderer shares the host clock, with a single scene's assets a
   })
   const screen = adapter.scene(Rink).withAssets({ name: Asset.text("data:,rink") }).make({
     size: [32, 16],
-    view: (h, f) => h.label(`${f.assets.name} ${f.tick} ${f.size}`)
+    view: h => h.label(`${h.assets.name} ${h.tick} ${h.size}`)
   })
   yield* Effect.scoped(Effect.gen(function*() {
     const handle = yield* BrowserHost.mountEffect(screen, {}, s.canvas)
@@ -601,7 +623,7 @@ it.live("opening a viewport borrows a frame and scopes device and assets without
       }), () => Effect.sync(() => { disposed++ }))
     }).scene(track).withAssets({ title: Asset.text("title") }).make({
       size: [100, 40],
-      view: (_, f) => f.assets.title + f.tick
+      view: h => h.assets.title + h.tick
     })
     const store = yield* Asset.make({ maxEntries: 0, fetch: async () => new Response("Borrowed") })
     yield* Effect.scoped(Effect.gen(function*() {

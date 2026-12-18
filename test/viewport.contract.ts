@@ -6,7 +6,7 @@ import { PongLogic } from "../examples/pong.ts"
 
 const board = Canvas.scene(ArenaLogic).withAssets({ sign: Asset.text("sign") }).make({
   size: [800, 360],
-  view: (h, frame) => h.paint("sign", ctx => ctx.fillText(frame.assets.sign, 0, 0))
+  view: h => h.paint("sign", ctx => ctx.fillText(h.assets.sign, 0, 0))
 })
 const arena = Browser.scene(ArenaLogic).make({
   view: h => h.viewport(board, { onMount: ({ send }) => {

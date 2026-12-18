@@ -6,7 +6,7 @@ const track = (rivals: boolean) => Canvas.scene(ArenaLogic).make({
   size: [800, 360],
   onPress: { Space: new Boost() },
   triggers: [Input.press(Input.mouse(), new Boost()), Input.press(Input.touch(), new Boost())],
-  view: (h, frame) => h.paint("draw", ctx => draw(ctx, frame, rivals))
+  view: (h, model) => h.paint("draw", ctx => draw(ctx, model, h, rivals))
 })
 
 const TrainingGround = track(false)
@@ -44,7 +44,7 @@ export const WebRally = Browser.scene(RallyLogic).make({
   }
 })
 
-function draw(ctx: CanvasRenderingContext2D, { model, props, tick }: Scene.State<typeof ArenaLogic.spec>, live: boolean) {
+function draw(ctx: CanvasRenderingContext2D, model: Scene.Model<typeof ArenaLogic.spec>, { props, tick }: Pick<Scene.State<typeof ArenaLogic.spec>, "props" | "tick">, live: boolean) {
   ctx.canvas.dataset.map = props.map
   ctx.canvas.dataset.tick = String(tick)
   const sky = ctx.createLinearGradient(0, 0, 0, 196)
