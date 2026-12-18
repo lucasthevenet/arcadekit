@@ -1,9 +1,7 @@
 import { Console, Effect } from "effect"
-import { Simulation, Session } from "arcadekit"
+import { Session } from "arcadekit"
 import { Replay } from "arcadekit/replay"
 import { Boost, Race } from "./race.ts"
-
-const game = Simulation.fromScene(Race)
 
 function run(session: Session.Session<typeof Race.spec>, firstBoost: number) {
   return Effect.gen(function*() {
@@ -17,17 +15,17 @@ function run(session: Session.Session<typeof Race.spec>, firstBoost: number) {
 }
 
 const play = Effect.gen(function*() {
-  const live = yield* Session.open(game, { runId: "practice" }, { seed: 9 })
+  const live = yield* Session.open(Race, { runId: "practice" }, { seed: 9 })
   const json = Replay.encode(yield* run(live, 1))
   yield* live.stop
 
   const original = yield* Replay.decode(json)
-  const finish = yield* Replay.verify(game, original)
-  const fork = yield* Replay.branch(game, original, 0)
+  const finish = yield* Replay.verify(Race, original)
+  const fork = yield* Replay.branch(Race, original, 0)
   const delayed = yield* run(fork, 3)
-  const alternate = yield* Replay.verify(game, delayed)
-  const before = yield* Replay.seek(game, original, 31)
-  const after = yield* Replay.seek(game, delayed, 31)
+  const alternate = yield* Replay.verify(Race, delayed)
+  const before = yield* Replay.seek(Race, original, 31)
+  const after = yield* Replay.seek(Race, delayed, 31)
   const receipt = after.frame?.receipts[0]
 
   yield* Console.log("First difference at tick", Replay.diff(original, delayed)?.tick)

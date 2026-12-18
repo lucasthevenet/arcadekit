@@ -1,11 +1,11 @@
 import { Deferred, Effect, Exit, Schema, Scope } from "effect"
-import { Simulation, Session, Scene, Tick } from "arcadekit"
+import { Session, Scene, Tick } from "arcadekit"
 import { BrowserHost } from "arcadekit/browser"
 import { Inspector, Profiler } from "arcadekit/inspector"
 import { Replay } from "arcadekit/replay"
 import { Couriers, Dispatch } from "../examples/couriers.ts"
 import { RelayScreen } from "../examples/relay-canvas.ts"
-import { Continue, Pause, PauseRun, Relay, WindRelay } from "../examples/relay.ts"
+import { Continue, Pause, PauseRun, WindRelay } from "../examples/relay.ts"
 import { Screen } from "../examples/rink.ts"
 
 // Only BrowserHost uses this clock. The overlay still receives real DOM input and interval callbacks.
@@ -72,7 +72,7 @@ export async function relay() {
     ...clock, ...controls(scope, tool),
     verify: () => Effect.runPromise(Effect.gen(function*() {
       const tape = yield* tool.recording
-      const end = yield* Replay.verify(Relay, tape)
+      const end = yield* Replay.verify(WindRelay, tape)
       return [end.checkpoint === (yield* game.checkpoint), Replay.diff(yield* eager.snapshot, tape) === undefined]
     }))
   }
@@ -80,7 +80,7 @@ export async function relay() {
 
 export async function couriers() {
   const scope = Scope.makeUnsafe()
-  const game = Simulation.fromScene(Couriers)
+  const game = Couriers
   const session = await Effect.runPromise(Session.open(game, {}).pipe(Scope.provide(scope)))
   const tool = await Effect.runPromise(Inspector.mount(session, { open: true, maxTicks: 3 }).pipe(Scope.provide(scope)))
   await Effect.runPromise(Effect.gen(function*() {
@@ -101,7 +101,7 @@ export async function couriers() {
 export function lifecycle() {
   return Effect.runPromise(Effect.scoped(Effect.gen(function*() {
     const gate = yield* Deferred.make<void>()
-    const game = Relay.pipe(Simulation.withPreparation(Scene.resources(Pause, () => Deferred.await(gate))))
+    const game = WindRelay.pipe(Scene.withPreparation(Scene.resources(Pause, () => Deferred.await(gate))))
     const match = yield* Session.open(game, {})
     const inspector = yield* Inspector.mount(match, { maxTicks: 2 })
     yield* match.send(WindRelay, new PauseRun())
@@ -134,7 +134,7 @@ export function broken() {
     const scene = Scene.define({ name: "Broken", clock: Tick.fixed(60), model: Schema.Number }).logic({
       init: () => 0, step: ({ tick }) => tick === 1 ? Infinity : tick
     })
-    const game = Simulation.fromScene(scene)
+    const game = scene
     const session = yield* Session.open(game, {})
     const invalid = yield* Effect.flip(Inspector.mount(session, { maxTicks: 0 }))
     const inspector = yield* Inspector.mount(session, { maxTicks: 1 })
@@ -149,7 +149,7 @@ export function broken() {
 
 export function exclusive() {
   return Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-    const game = yield* Session.open(Simulation.fromScene(Couriers), {})
+    const game = yield* Session.open(Couriers, {})
     const profiler = yield* Profiler.attach(game)
     const error = yield* Effect.flip(Inspector.mount(game))
     const panel = yield* Inspector.mount(game, { profile: false, tab: "profile", open: true })

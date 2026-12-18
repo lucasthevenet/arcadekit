@@ -1,9 +1,9 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Cause, Context, Deferred, Effect, Schema } from "effect"
-import { Simulation, Session, Scene } from "arcadekit"
+import { Session, Scene } from "arcadekit"
 import { Race } from "../examples/race.ts"
-import { Lobby, PauseRun, Relay, ReturnHome, Start, WindRelay } from "../examples/relay.ts"
+import { Lobby, PauseRun, ReturnHome, Start, WindRelay } from "../examples/relay.ts"
 
 class Log extends Context.Service<Log, { write: (line: string) => void }>()("test/Log") {}
 
@@ -11,12 +11,12 @@ it.effect("loading uses the opening services, leaves the source live and commits
   Effect.gen(function*() {
     const gate = yield* Deferred.make<void>()
     const log: string[] = []
-    const game = Relay.pipe(
-      Simulation.withPreparation(Scene.prepare(Lobby, Effect.acquireRelease(
+    const game = WindRelay.pipe(
+      Scene.withPreparation(Scene.prepare(Lobby, Effect.acquireRelease(
         Effect.sync(() => { log.push("open lobby") }),
         () => Effect.sync(() => { log.push("close lobby") })
       ))),
-      Simulation.withPreparation(Scene.prepare(Race, state => Effect.gen(function*() {
+      Scene.withPreparation(Scene.prepare(Race, state => Effect.gen(function*() {
         const service = yield* Log
         yield* Effect.acquireRelease(
           Effect.sync(() => service.write("open " + state.props.runId)),
@@ -54,7 +54,7 @@ it.effect("a failed routed load cleans up, preserves the old scene and can be re
       yield* Effect.addFinalizer(() => Effect.sync(() => { cleaned++ }))
       if (state.props.runId === "bad") return yield* Effect.fail(failure)
     }))
-    const match = yield* Session.open(Relay.pipe(Simulation.withPreparation(prepare)), {})
+    const match = yield* Session.open(WindRelay.pipe(Scene.withPreparation(prepare)), {})
     const lobby = yield* match.read(s => s.current.id)
     yield* match.send(WindRelay, new Start({ runId: "bad" }))
     const state = (yield* match.step()).state
@@ -81,7 +81,7 @@ it.effect("superseding a load interrupts its work and a late completion cannot s
           yield* Effect.addFinalizer(() => Deferred.succeed(finalized, undefined))
           yield* Effect.uninterruptible(Deferred.await(blocked))
         }))
-    const match = yield* Session.open(Relay.pipe(Simulation.withPreparation(prepare)), {})
+    const match = yield* Session.open(WindRelay.pipe(Scene.withPreparation(prepare)), {})
     const request = (runId: string) => Effect.andThen(match.send(WindRelay, new Start({ runId })), match.step())
     const first = (yield* request("cancel")).state.pending
     const second = (yield* request("late")).state.pending
@@ -101,7 +101,7 @@ it.effect("superseding a load interrupts its work and a late completion cannot s
 it.effect("only the final model of a tick acquires children", () =>
   Effect.gen(function*() {
     const acquired: string[] = []
-    const game = Relay.pipe(Simulation.withPreparation(Scene.prepare(Race, ({ props }) =>
+    const game = WindRelay.pipe(Scene.withPreparation(Scene.prepare(Race, ({ props }) =>
       Effect.sync(() => { acquired.push(props.runId) }))))
     const match = yield* Session.open(game, {})
     yield* match.send(WindRelay, new Start({ runId: "first" }))
@@ -114,7 +114,7 @@ it.effect("only the final model of a tick acquires children", () =>
 it.effect("a failed initial preparation releases resources before returning an error", () =>
   Effect.gen(function*() {
     let cleaned = false
-    const game = Relay.pipe(Simulation.withPreparation(Scene.prepare(Lobby, Effect.gen(function*() {
+    const game = WindRelay.pipe(Scene.withPreparation(Scene.prepare(Lobby, Effect.gen(function*() {
       yield* Effect.addFinalizer(() => Effect.sync(() => { cleaned = true }))
       return yield* Effect.fail("offline" as const)
     }))))
@@ -129,7 +129,7 @@ it.effect("closing the outer scope cancels an outstanding child load", () => Eff
       yield* Effect.addFinalizer(() => Effect.sync(() => { cleaned++ }))
       yield* Effect.never
     }))
-    const match = yield* Session.open(Relay.pipe(Simulation.withPreparation(prep)), {})
+    const match = yield* Session.open(WindRelay.pipe(Scene.withPreparation(prep)), {})
     yield* match.send(WindRelay, new Start({ runId: "end" }))
     assert.ok((yield* match.step()).state.pending)
   }))
@@ -159,7 +159,7 @@ it.effect("retiring an instance does not block the next tick and shutdown joins 
       yield* Deferred.await(release)
       yield* Deferred.succeed(released, undefined)
     })))
-    const match = yield* Session.open(Relay.pipe(Simulation.withPreparation(prepare)), {})
+    const match = yield* Session.open(WindRelay.pipe(Scene.withPreparation(prepare)), {})
     yield* match.send(WindRelay, new Start({ runId: "race" }))
     yield* match.step()
     assert.equal((yield* match.step()).state.current.state.tick, 1)

@@ -77,7 +77,7 @@ test("two pilots and a spectator receive private snapshots and replay", async ({
     assert.ok(a.packets.slice(2).some(packet => JSON.parse(packet).owner?.count === 1))
     assert.ok(b.packets.slice(1).every(packet => (JSON.parse(packet).owner?.count ?? 0) === 0))
     const [tape, checkpoint] = Effect.runSync(Effect.all([recording.stop, host.checkpoint]))
-    assert.equal((await Effect.runPromise(Replay.verify(Expedition.simulation, tape))).checkpoint, checkpoint)
+    assert.equal((await Effect.runPromise(Replay.verify(Expedition.scene, tape))).checkpoint, checkpoint)
     assert.deepEqual(errors, [])
   } finally {
     await Effect.runPromise(Scope.close(scope, Exit.void))

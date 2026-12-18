@@ -9,6 +9,10 @@ import type { Frame, State } from "./nodes.js"
 
 export const Offline = Context.Reference<boolean>("arcadekit/Offline", { defaultValue: () => false })
 
+export const Fixtures = Context.Reference<Readonly<Record<string, ((props: never) => unknown) | undefined>>>(
+  "arcadekit/Replay/Fixtures", { defaultValue: () => ({}) }
+)
+
 type Reply = { readonly _tag: string }
 type Feeds = (state: never) => readonly (Subscription<Reply, unknown> | false | undefined)[]
 

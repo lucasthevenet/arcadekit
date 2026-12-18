@@ -2,7 +2,7 @@ import { TestClock } from "effect/testing"
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Action, Event, Scene, Session, Simulation, Tick } from "arcadekit"
+import { Action, Event, Scene, Session, Tick } from "arcadekit"
 import { Replay } from "arcadekit/replay"
 
 class Done extends Event.make("Done", { score: Schema.Int }) {}
@@ -62,7 +62,7 @@ it.effect("each parent owns its children and consumes emitted facts in the same 
 
 it.effect("nested overlays survive cold restore and replay retains child callbacks", () =>
   Effect.scoped(Effect.gen(function*() {
-    const program = Simulation.fromScene(App)
+    const program = App
     const live = yield* Session.open(program, {})
     const recorder = yield* Replay.record(live, { checkpointInterval: 2 })
     yield* live.send(Match, new Pause())
@@ -104,7 +104,7 @@ it.effect("hosted children have a single driver and replay confirmed facts witho
       init: () => ({ score: null }),
       update: { Resume: $ => $.run(level.join(Effect.sync(() => { joins++; return remote }))) }
     })
-    const game = Simulation.fromScene(App)
+    const game = App
     const app = yield* Session.open(game, {})
     const recorder = yield* Replay.record(app)
     yield* app.send(App, new Resume())
@@ -173,5 +173,5 @@ it.effect("a bound scene restores its own paused children without registering it
     const resumed = yield* Session.restore(Root, checkpoint)
     yield* resumed.send(Match, new Resume())
     assert.equal((yield* resumed.step()).state.current.name, "Level")
-    assert.equal((yield* Replay.verify(Simulation.fromScene(Root), yield* tape.stop)).checkpoint, checkpoint)
+    assert.equal((yield* Replay.verify(Root, yield* tape.stop)).checkpoint, checkpoint)
   })))

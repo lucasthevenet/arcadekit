@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Event, Simulation, Scene, Tick } from "arcadekit"
+import { Event, Scene, Tick } from "arcadekit"
 import { Component, Phase, Prefab, Query, System, World } from "arcadekit/ecs"
 import { Multiplayer } from "arcadekit/multiplayer"
 import { Meadow, Select, Weather } from "../examples/ai.ts"
@@ -278,7 +278,7 @@ it("retargeting mid-gather cancels that wait and carrying keeps its load through
 
 it.effect("late rain rolls a predicted harvest back and matches an in-order scene and client", () =>
   Effect.gen(function*() {
-    const rules = Multiplayer.bind(Multiplayer.define(Simulation.fromScene(Meadow), {
+    const rules = Multiplayer.bind(Multiplayer.define(Meadow, {
       maxPlayers: 1, input: {}
     }), ["keeper"])
     const host = yield* Multiplayer.host(rules, {}, { match: "pollination" })

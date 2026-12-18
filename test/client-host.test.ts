@@ -3,7 +3,7 @@ import { it } from "@effect/vitest"
 import { Effect, Fiber, Schema, Stream } from "effect"
 import type { Scope } from "effect"
 import { TestClock } from "effect/testing"
-import { Action, Event, Simulation, Session, Input, Rejection, Scene, Tick } from "arcadekit"
+import { Action, Event, Session, Input, Rejection, Scene, Tick } from "arcadekit"
 import { ClientHost } from "arcadekit/client"
 import { Multiplayer } from "arcadekit/multiplayer"
 import { ServerHost } from "arcadekit/server"
@@ -30,7 +30,7 @@ const Field = Scene.define({
 })
 
 const input = { move: Input.axis() }
-const Duel = Multiplayer.bind(Multiplayer.define(Simulation.fromScene(Field), {
+const Duel = Multiplayer.bind(Multiplayer.define(Field, {
   maxPlayers: 2,
   input,
   controls: ({ seats }) => ({ a: seats[0]!.move, b: seats[1]!.move })

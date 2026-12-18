@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { build } from "esbuild"
 import { Effect } from "effect"
-import { Simulation, Session } from "arcadekit"
+import { Session } from "arcadekit"
 import { Replay, Snapshot } from "arcadekit/replay"
 import { Drop, pegDrop } from "../examples/profiling.ts"
 import { checkReport } from "./production/evidence.ts"
@@ -11,7 +11,7 @@ const seconds = Number(process.env.VALIDATION_SECONDS ?? (import.meta.env.MODE =
 assert.ok([8, 60, 300].includes(seconds), "Set VALIDATION_SECONDS to 8, 60 or 300")
 
 const { recording, hash } = await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-  const game = yield* Session.open(Simulation.fromScene(yield* pegDrop), {}, { seed: 25 })
+  const game = yield* Session.open(yield* pegDrop, {}, { seed: 25 })
   const recorder = yield* Replay.record(game, { checkpointInterval: 120 })
   yield* game.send(new Drop({ x: 5.6, burst: true }))
   for (let i = 0; i < 96; i++) yield* game.step()

@@ -5,7 +5,7 @@ import { beforeAll, test as base } from "vitest"
 import { chromiumPath } from "./chromium.ts"
 import { build } from "esbuild"
 import { Effect } from "effect"
-import { Simulation, Session } from "arcadekit"
+import { Session } from "arcadekit"
 import { Replay } from "arcadekit/replay"
 
 // These tests need control over complete pages, including navigation, workers and multiple clients.
@@ -50,7 +50,7 @@ export function browserTest(name, check) {
 export async function checkReplay(page, name, exported, batches, seek) {
   const scene = (await import("../examples/" + name + ".ts"))[exported]
   const run = await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-    const game = yield* Session.open(Simulation.fromScene(scene), {})
+    const game = yield* Session.open(scene, {})
     const recorder = yield* Replay.record(game, { checkpointInterval: 4 })
     const checkpoints = []
     for (const actions of batches) {
@@ -64,12 +64,12 @@ export async function checkReplay(page, name, exported, batches, seek) {
   const bundle = await build({
     stdin: {
       contents: `import { Effect } from "effect"
-        import { Simulation, Session } from "arcadekit"
+        import { Session } from "arcadekit"
         import { Replay } from "arcadekit/replay"
         import { ${exported} as scene } from "./examples/${name}.ts"
         export const verify = json => Effect.runPromise(Effect.gen(function*() {
           const tape = yield* Replay.decode(json)
-          const game = Simulation.fromScene(scene)
+          const game = scene
           const mid = yield* Replay.seek(game, tape, ${seek})
           const end = yield* Replay.verify(game, tape)
           return [mid.checkpoint, end.checkpoint]

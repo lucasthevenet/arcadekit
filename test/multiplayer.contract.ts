@@ -1,5 +1,6 @@
+import { WindRelay } from "../examples/relay.ts"
 import { Effect, Schema, type Scope } from "effect"
-import { Simulation, Session, Input, type Scene } from "arcadekit"
+import { Session, Input, type Scene } from "arcadekit"
 import { Multiplayer } from "arcadekit/multiplayer"
 import { Replay } from "arcadekit/replay"
 import { Ranked, type Scores, type Unavailable } from "../examples/ranked.ts"
@@ -32,8 +33,8 @@ type Receipt = Effect.Success<typeof ticket.awaitConfirmed>
 export type Checks = [
   Check<Equal<Effect.Services<typeof open>, Scores | Scope.Scope>>,
   Check<Equal<Effect.Services<typeof join>, Scope.Scope>>,
-  Check<Equal<Effect.Error<Effect.Success<typeof open>["awaitExit"]>, Unavailable | Simulation.TickFailed>>,
-  Check<Equal<Effect.Error<Effect.Success<typeof join>["awaitExit"]>, Simulation.TickFailed>>,
+  Check<Equal<Effect.Error<Effect.Success<typeof open>["awaitExit"]>, Unavailable | Session.TickFailed>>,
+  Check<Equal<Effect.Error<Effect.Success<typeof join>["awaitExit"]>, Session.TickFailed>>,
   Check<Equal<Receipt, Scene.Receipt<typeof Dash>>>,
   Check<Equal<Extract<Receipt, { _tag: "Rejected" }>["reason"], Tired>>,
   Check<Equal<Effect.Error<typeof ticket.awaitConfirmed>, Session.Closed | Multiplayer.Expired>>
@@ -64,3 +65,6 @@ Multiplayer.define(Ranked, { maxPlayers: 1, input: {}, intent: () => new Boost()
 Multiplayer.host(net, {}, { match: "id" })
 // @ts-expect-error authority policy services must be provided
 Effect.runPromise(Effect.scoped(open))
+
+// @ts-expect-error replicate a single scene, such as the arena owned by the local parent
+Multiplayer.define(WindRelay, { maxPlayers: 2, input: {} })

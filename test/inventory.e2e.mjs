@@ -2,13 +2,13 @@ import { strict as assert } from "node:assert"
 import { build } from "esbuild"
 import { buildExample, test } from "./example-browser.mjs"
 import { Effect } from "effect"
-import { Simulation, Session } from "arcadekit"
+import { Session } from "arcadekit"
 import { Replay } from "arcadekit/replay"
 import { Brew, Deliver, Gather, Moonbrew, Move, ReturnItem, coins } from "../examples/inventory.ts"
 
 test("Moonbrew crafting and replay agree across runtimes", async ({ browser }) => {
   const run = await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-    const game = yield* Session.open(Simulation.fromScene(Moonbrew), {})
+    const game = yield* Session.open(Moonbrew, {})
     const recorder = yield* Replay.record(game, { checkpointInterval: 4 })
     const gather = item => new Gather({ item })
     const brew = recipe => new Brew({ recipe })
@@ -37,12 +37,12 @@ test("Moonbrew crafting and replay agree across runtimes", async ({ browser }) =
   const bundle = await build({
     stdin: {
       contents: `import { Effect } from "effect"
-        import { Simulation, Session } from "arcadekit"
+        import { Session } from "arcadekit"
         import { Replay } from "arcadekit/replay"
         import { Moonbrew } from "./examples/inventory.ts"
         export const verify = json => Effect.runPromise(Effect.gen(function*() {
           const tape = yield* Replay.decode(json)
-          const game = Simulation.fromScene(Moonbrew)
+          const game = Moonbrew
           const brewed = yield* Replay.seek(game, tape, 3)
           const refused = yield* Replay.seek(game, tape, 7)
           const end = yield* Replay.verify(game, tape)

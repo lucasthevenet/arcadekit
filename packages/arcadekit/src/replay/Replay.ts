@@ -1,11 +1,9 @@
-import { Composition } from "../Composition.js"
 import * as Effect from "effect/Effect"
 import type * as Scope from "effect/Scope"
-import * as Simulation from "../Simulation.js"
 import * as Session from "../Session.js"
-import type * as Scene from "../Scene.js"
+import * as Scene from "../Scene.js"
 import { Diverged, InvalidReplay, type Recording, type Tick } from "./format.js"
-import { Offline } from "../internal/commands.js"
+import { Offline, Fixtures } from "../internal/commands.js"
 import { play, type Compatibility, type Error, type Program } from "./playback.js"
 import * as Snapshot from "./Snapshot.js"
 import * as Values from "./values.js"
@@ -17,24 +15,24 @@ export {
   type Boundary, type Frame, type Recording, type Tick
 } from "./format.js"
 
-type Scenes<G> = G extends Composition<infer S, infer _I, infer _E, infer _R, infer _P> ? S : never
-
 export type Position<G extends Program> = {
   readonly tick: number
   readonly checkpoint: string
   readonly hash: string
-} & (G extends { readonly scene: infer S extends Scene.Any } ? {
-  readonly state: Scene.State<S["spec"]>
-  readonly frame: Scene.Frame<S["spec"]> | undefined
+} & (G extends Scene.Tree ? {
+  readonly state: Pick<Session.Snapshot<Scene.Members<G>>, "tick" | "scenes" | "current" | "pending">
+  readonly frames: Session.MatchFrame<Scene.Members<G>, never>["frames"]
 } : {
-  readonly state: Pick<Session.Snapshot<Scenes<G>>, "tick" | "scenes" | "current" | "pending">
-  readonly frames: Session.MatchFrame<Scenes<G>, never>["frames"]
+  readonly state: Scene.State<G["spec"]>
+  readonly frame: Scene.Frame<G["spec"]> | undefined
 })
 
-export type Branch<G extends Program> = G extends { readonly scene: infer S extends Scene.Any }
-  ? Session.Session<S["spec"]> : Session.Match<Scenes<G>>
+export type Branch<G extends Program> = G extends Scene.Tree
+  ? Session.Match<Scene.Members<G>> : Session.Session<G["spec"]>
 
-type Prepared<G> = Extract<Scenes<G>, { readonly spec: { readonly prepared: NonNullable<Scene.Spec["prepared"]> } }>
+type Prepared<G> = G extends Scene.Tree
+  ? Extract<Scene.Members<G>, { readonly spec: { readonly prepared: NonNullable<Scene.Spec["prepared"]> } }>
+  : never
 export type BranchOptions<G extends Program> = Compatibility & {
   /** Pure fixtures for new scene entries on the alternate timeline. */
   readonly prepare?: [Prepared<G>] extends [never] ? never : {
@@ -63,24 +61,15 @@ export function branch<G extends Program>(
   return Effect.gen(function*() {
     const point = yield* seek(game, recording, tick, options)
     const invalid = (cause: unknown) => new InvalidReplay({ tick, cause })
-    if ("scene" in game) {
-      const offline = Simulation.fromScene(game.scene as Scene.Scene<Scene.Spec>)
-      return (yield* Session.restore(offline, point.checkpoint).pipe(Effect.provideService(Offline, true), Effect.mapError(invalid))) as Branch<G>
-    }
+    // Restore reads the recorded state. Resolve pure fixtures lazily on new
+    // child entries, including children which were absent at the branch point.
     const fixtures: Readonly<Record<string, ((props: never) => unknown) | undefined>> = options.prepare ?? {}
-    const hooks: Scene.Preparation<Scene.Any, never, never>[] = []
-    for (const [name, prepare] of Object.entries(fixtures)) {
-      // A conditional scene may first become active on this alternate timeline.
-      // Use only the target of its data hook. Never call a live loader here.
-      const scene = (game.definition.initial.spec.name === name ? game.definition.initial : undefined)
-        ?? (game instanceof Composition
-          ? game.preparations.find(hook => hook.phase === "data" && hook.scene.spec.name === name)?.scene
-          : undefined)
-      if (!scene?.spec.prepared || !prepare) return yield* Effect.fail(invalid(new TypeError(`Unexpected fixture for ${name}`)))
-      hooks.push({ scene, phase: "data", run: ({ props }) => Effect.sync(() => prepare(props)) })
-    }
-    const offline = new Composition(game.definition, [], hooks)
-    return (yield* Session.restore(offline, point.checkpoint).pipe(Effect.provideService(Offline, true), Effect.mapError(invalid))) as Branch<G>
+    const offline = game as unknown as Scene.Scene<Scene.Spec>
+    return (yield* Session.restore(offline, point.checkpoint).pipe(
+      Effect.provideService(Offline, true),
+      Effect.provideService(Fixtures, fixtures),
+      Effect.mapError(invalid)
+    )) as Branch<G>
   })
 }
 

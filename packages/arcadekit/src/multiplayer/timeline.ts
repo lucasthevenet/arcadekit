@@ -55,7 +55,7 @@ export function timeline<D extends Scene.Spec, P extends string, L extends Input
   const queued = new Map<number, Received>()
   let rollbacks = 0
   let lastRollback: Rollback | undefined
-  const { simulation: { scene }, players: order } = rules
+  const { scene, players: order } = rules
   const tip = () => pending.at(-1) ?? base
   const next = () => tip().state.tick + 1
   function check(tick: number) {

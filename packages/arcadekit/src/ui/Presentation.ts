@@ -4,7 +4,6 @@ import type { Kind, TypeLambda } from "effect/HKT"
 import { Component, type Renderer, type View } from "effect/ui"
 import * as Scene from "../Scene.js"
 import * as Session from "../Session.js"
-import type * as Simulation from "../Simulation.js"
 
 /** Internal props of a controlled component. Snapshots never enter a game checkpoint. */
 export interface Snapshot {
@@ -212,10 +211,10 @@ export function attach<L extends Scene.Any, R, E>(
 /** Own an automatically ticking root and its shorter-lived presentation in one scope. */
 export function run<L extends Scene.Any, E, R>(
   logic: L, props: Scene.Props<L["spec"]>, attachView: (session: Live<L>) => Effect.Effect<void, E, R>
-): Effect.Effect<void, E | Simulation.TickFailed | Session.Closed, Services<L> | Exclude<R, Scope.Scope>> {
+): Effect.Effect<void, E | Session.TickFailed | Session.Closed, Services<L> | Exclude<R, Scope.Scope>> {
   return Effect.scoped(Effect.gen(function*() {
     const session = yield* Session.start(logic as unknown as Scene.Scene<Scene.Spec>, props as never)
     yield* attachView(session as unknown as Live<L>)
     return yield* session.awaitExit
-  })) as Effect.Effect<void, E | Simulation.TickFailed | Session.Closed, Services<L> | Exclude<R, Scope.Scope>>
+  })) as Effect.Effect<void, E | Session.TickFailed | Session.Closed, Services<L> | Exclude<R, Scope.Scope>>
 }

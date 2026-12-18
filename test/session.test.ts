@@ -1,12 +1,12 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Deferred, Effect, Fiber, Schema, Stream } from "effect"
-import { Simulation, Session, Policy, Scene, Tick } from "arcadekit"
+import { Session, Policy, Scene, Tick } from "arcadekit"
 import { Boost, Boosted, CoolingDown, Race } from "../examples/race.ts"
 import { Ranked, Scores, Unavailable } from "../examples/ranked.ts"
 
 const props = { runId: "local" }
-const base = Simulation.fromScene(Race)
+const base = Race
 
 it.effect("enqueue is bounded and each ticket confirms the corresponding outcome", () =>
   Effect.gen(function*() {
@@ -65,7 +65,7 @@ it.effect("a slow policy never suspends the tick and a full queue leaves the nex
       order.push(`b${tick}`)
       if (tick === 31) yield* Deferred.succeed(processed, undefined)
     }))
-    const game = base.pipe(Simulation.withPolicy(first), Simulation.withPolicy(second))
+    const game = base.pipe(Scene.withPolicy(first), Scene.withPolicy(second))
     const session = yield* Session.open(game, props, { policyCapacity: 1 })
     const one = yield* session.send(new Boost())
     yield* session.step()
@@ -92,7 +92,7 @@ it.effect("scope exit interrupts running work and closes pending tickets", () =>
       Effect.andThen(Deferred.succeed(started, undefined), Effect.never).pipe(
         Effect.ensuring(Effect.sync(() => { released = true }))
       ))
-    const session = yield* Session.open(base.pipe(Simulation.withPolicy(block)), props)
+    const session = yield* Session.open(base.pipe(Scene.withPolicy(block)), props)
     yield* session.send(new Boost())
     yield* session.step()
     yield* Deferred.await(started)
@@ -124,10 +124,10 @@ it.effect("a broken invariant stops the session with the previous checkpoint", (
       step: $ => $.evolve({ x: n => n + 1 }),
       invariants: { AtOrigin: m => m.x === 0 }
     })
-    const session = yield* Session.open(Simulation.fromScene(broken), {})
+    const session = yield* Session.open(broken, {})
     const start = yield* session.checkpoint
     const error = yield* Effect.flip(session.step())
-    assert.ok(error instanceof Simulation.TickFailed)
+    assert.ok(error instanceof Session.TickFailed)
     assert.equal(error.tick, 1)
     assert.ok(error.cause instanceof Scene.InvariantViolation)
     assert.equal(error.cause.rule, "AtOrigin")

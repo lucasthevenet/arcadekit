@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert"
 import { build } from "esbuild"
 import { buildExample, test } from "./example-browser.mjs"
 import { Effect } from "effect"
-import { Simulation, Session } from "arcadekit"
+import { Session } from "arcadekit"
 import { Rapier3D } from "@arcadekit/rapier/3d"
 import { Replay } from "arcadekit/replay"
 import { count, dominoes, Push, settings } from "../examples/dominoes.ts"
@@ -10,7 +10,7 @@ import { count, dominoes, Push, settings } from "../examples/dominoes.ts"
 test("the domino chain matches 300 Rapier ticks and renders in Three", async ({ browser }) => {
   const run = await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
     const { scene } = yield* dominoes
-    const match = yield* Session.open(Simulation.fromScene(scene), {})
+    const match = yield* Session.open(scene, {})
     const recorder = yield* Replay.record(match, { checkpointInterval: 60 })
     yield* match.send(new Push())
     for (let i = 0; i < 300; i++) yield* match.step()
@@ -23,14 +23,14 @@ test("the domino chain matches 300 Rapier ticks and renders in Three", async ({ 
   const bundle = await build({
     stdin: {
       contents: `import { Effect } from "effect"
-        import { Simulation, Session } from "arcadekit"
+        import { Session } from "arcadekit"
         import { Rapier3D } from "@arcadekit/rapier/3d"
         import { Replay } from "arcadekit/replay"
         import { dominoes, settings } from "./examples/dominoes.ts"
         export const verify = json => Effect.runPromise(Effect.gen(function*() {
           const { scene } = yield* dominoes
           const tape = yield* Replay.decode(json)
-          const result = yield* Replay.verify(Simulation.fromScene(scene), tape)
+          const result = yield* Replay.verify(scene, tape)
           return result.checkpoint
         }).pipe(Effect.provide(Rapier3D.layer(settings))))`,
       resolveDir: process.cwd()

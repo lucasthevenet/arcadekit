@@ -86,7 +86,7 @@ function make<D extends Scene.Spec, P extends string, L extends Input.Layout, E,
     const read = Effect.forever(Effect.flatMap(connection.receive, client.receive))
     const tasks = [read, Deferred.await(failure), client.awaitExit]
     const running = Effect.raceAllFirst(driver === undefined ? tasks :
-      [...tasks, drive(definition.simulation.scene.spec.clock, driver.timing, Effect.as(advance, true))])
+      [...tasks, drive(definition.scene.spec.clock, driver.timing, Effect.as(advance, true))])
     const loop = yield* Effect.forkScoped(running.pipe(
       Effect.catch((error): Effect.Effect<void, Error | F> => {
         if (!(error instanceof Session.Closed)) return Effect.fail(error)

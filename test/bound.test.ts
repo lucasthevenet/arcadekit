@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { it } from "@effect/vitest"
 import { Deferred, Effect, Schema } from "effect"
-import { Action, Event, Policy, Scene, Session, Simulation, Tick } from "arcadekit"
+import { Action, Event, Policy, Scene, Session, Tick } from "arcadekit"
 import { Replay } from "arcadekit/replay"
 
 class Select extends Action.make("Select", { input: { key: Schema.NullOr(Schema.String) } }) {}
@@ -42,7 +42,7 @@ it.effect("a conditional child survives unchanged keys and restores and replays 
     assert.notEqual(next.id, a.id)
     assert.equal(next.state.model, 0)
     assert.equal((yield* select(null)).state.current.name, "Menu")
-    const replay = yield* Replay.verify(Simulation.fromScene(Menu), yield* tape.stop)
+    const replay = yield* Replay.verify(Menu, yield* tape.stop)
     assert.equal(replay.state.scenes.length, 1)
   })))
 
@@ -70,7 +70,7 @@ it.effect("two bindings of one scene can join independently and retain their inp
     assert.ok(pending[1]!.pending && pending[2]!.pending)
     assert.notEqual(pending[1]!.pending, pending[2]!.pending)
     const searching = yield* tape.snapshot
-    const first = yield* Replay.verify(Simulation.fromScene(game), searching)
+    const first = yield* Replay.verify(game, searching)
     assert.equal(first.state.pending, pending[1]!.pending)
     assert.deepEqual(searching.ticks[0]!.boundary!.requested!.map(r => [r.child, r.instance]), [
       ["left", initial[1]!.id], ["right", id]
@@ -87,7 +87,7 @@ it.effect("two bindings of one scene can join independently and retain their inp
     const state = (yield* match.step()).state
     assert.equal(state.pending, undefined)
     assert.equal(state.scenes[1]!.hosted, true)
-    const replay = yield* Replay.verify(Simulation.fromScene(game), yield* tape.stop)
+    const replay = yield* Replay.verify(game, yield* tape.stop)
     assert.equal(replay.state.scenes[1]!.hosted, true)
     const restored = yield* Session.restore(game, yield* match.checkpoint)
     const local = yield* restored.read(s => s.scenes)
@@ -113,12 +113,12 @@ it.effect("a conditional child owns its preparation, resources and confirmed pol
     let opened = 0
     let loads = 0
     const confirmed = yield* Deferred.make<number>()
-    const game = Simulation.fromScene(Root).pipe(
-      Simulation.withPreparation(Scene.prepare(Item, Effect.sync(() => { loads++; return 4 }))),
-      Simulation.withPreparation(Scene.resources(Item, () => Effect.acquireRelease(
+    const game = Root.pipe(
+      Scene.withPreparation(Scene.prepare(Item, Effect.sync(() => { loads++; return 4 }))),
+      Scene.withPreparation(Scene.resources(Item, () => Effect.acquireRelease(
         Effect.sync(() => { opened++ }), () => Effect.sync(() => { opened-- })
       ))),
-      Simulation.withPolicy(Policy.on(Item, Collected).make(({ event }) => Deferred.succeed(confirmed, event.value)))
+      Scene.withPolicy(Policy.on(Item, Collected).make(({ event }) => Deferred.succeed(confirmed, event.value)))
     )
     const match = yield* Session.open(game, {})
     const recorder = yield* Replay.record(match)
@@ -177,7 +177,7 @@ it.effect("status preserves a subtree, suppresses input and survives save and re
     assert.equal(resumed.id, before.id)
     assert.equal(resumed.state.tick, before.state.tick + 1)
     assert.equal(yield* session.checkpoint, yield* copy.checkpoint)
-    const replay = yield* Replay.verify(Simulation.fromScene(App), yield* recording.stop)
+    const replay = yield* Replay.verify(App, yield* recording.stop)
     assert.equal(replay.checkpoint, yield* session.checkpoint)
   })))
 
@@ -194,8 +194,8 @@ it.effect("a pending selection can be saved, interrupted, retried by key and ver
         course: key !== null && Scene.child(Course, { key, props: { key } })
       })
     }).logic({ init: () => ({ key: null }), update: { Select: ($, { key }) => $.set({ key }) } })
-    const game = Simulation.fromScene(App).pipe(
-      Simulation.withPreparation(Scene.resources(Course, ({ props: { key } }) => Effect.gen(function*() {
+    const game = App.pipe(
+      Scene.withPreparation(Scene.resources(Course, ({ props: { key } }) => Effect.gen(function*() {
         entered.push(key)
         yield* Effect.addFinalizer(() => Effect.sync(() => { released.push(key) }))
         if (key === "bad") return yield* Effect.fail("unavailable")

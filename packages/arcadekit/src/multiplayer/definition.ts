@@ -1,8 +1,8 @@
 import type * as Player from "../Player.js"
 import * as Schema from "effect/Schema"
-import type * as Simulation from "../Simulation.js"
+import { settings } from "../internal/settings.js"
 import type * as Input from "../Input.js"
-import type * as Scene from "../Scene.js"
+import * as Scene from "../Scene.js"
 import { hash } from "../replay/values.js"
 
 export interface Rules<D extends Scene.Spec, L extends Input.Layout> {
@@ -39,7 +39,8 @@ export interface Protocol<P extends string, L extends Input.Layout, A> {
 }
 
 export type Definition<D extends Scene.Spec, L extends Input.Layout, E = never, R = never> = Rules<D, L> & {
-  readonly simulation: Simulation.Simulation<D, E, R>
+  readonly scene: Scene.Scene<D>
+  readonly "~arcadekit/Authority"?: { readonly error: E; readonly services: R }
   readonly actions: Schema.ConstraintCodec<Player.Intent<D>, unknown> | undefined
   readonly signature: string
   readonly hashInterval: number
@@ -55,13 +56,20 @@ export type Bound<D extends Scene.Spec, P extends string, L extends Input.Layout
 const still = () => ({})
 
 /** Describe a reusable single-scene ruleset. Only the authority acquires policy services. */
-export function define<D extends Scene.Spec, E, R, const L extends Input.Layout>(
-  simulation: Simulation.Simulation<D, E, R>, rules: Rules<D, L>
-): Definition<D, L, E, R> {
-  const { name, version = 1, clock } = simulation.scene.spec
+export function define<S extends Scene.Any, const L extends Input.Layout>(
+  scene: S & Scene.Replicable<S>, rules: Rules<NoInfer<S>["spec"], L>
+): Definition<S["spec"], L, Scene.Failure<S>, Scene.Requirements<S>>
+export function define<D extends Scene.Spec, const L extends Input.Layout>(
+  scene: Scene.Scene<D>, rules: Rules<D, L>
+) {
+  const config = settings(scene)
+  if (Scene.isTree(scene) || config.preparations.length || (scene.spec.prepared && !("prepared" in config))) {
+    throw new TypeError("Replication requires a single scene with synchronous initialization")
+  }
+  const { name, version = 1, clock } = scene.spec
   const { maxPlayers, build, predict } = rules
   if (!Number.isSafeInteger(maxPlayers) || maxPlayers < 1) throw new RangeError("Expected a positive player capacity")
-  const exposed = simulation.scene.spec.actions?.filter(a => a.source === "player") ?? []
+  const exposed = scene.spec.actions?.filter(a => a.source === "player") ?? []
   const actions = exposed.length
     ? Schema.Union(exposed) as Schema.ConstraintCodec<Player.Intent<D>, unknown>
     : undefined
@@ -73,7 +81,7 @@ export function define<D extends Scene.Spec, E, R, const L extends Input.Layout>
     actions: exposed.map(a => a.tag), input: Object.fromEntries(Object.entries(input).map(([key, value]) => [key, value._tag]))
   })
   return Object.freeze({
-    maxPlayers, actions, controls: rules.controls ?? still, simulation, input, signature, hashInterval,
+    maxPlayers, actions, controls: rules.controls ?? still, scene, input, signature, hashInterval,
     ...(build === undefined ? {} : { build }), ...(predict === undefined ? {} : { predict })
   })
 }

@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { Action, Event, Simulation, Input, Scene, Tick } from "arcadekit"
+import { Action, Event, Input, Scene, Tick } from "arcadekit"
 import { Multiplayer } from "arcadekit/multiplayer"
 
 const paddle = Schema.Struct({ y: Schema.Int, target: Schema.Int, last: Schema.Int, score: Schema.Int })
@@ -79,7 +79,7 @@ export const Court = Scene.define({
   }
 })
 
-export const Rally = Multiplayer.bind(Multiplayer.define(Simulation.fromScene(Court), {
+export const Rally = Multiplayer.bind(Multiplayer.define(Court, {
   maxPlayers: 2, build: "rally-1",
   input: { aim: Input.axis(), active: Input.button() },
   // The model holds a target briefly, then hands an idle paddle to the computer.

@@ -154,7 +154,7 @@ it.effect("sampled input and one-shot commands can feed a predicting client and 
     }
     for (const frame of frames) yield* host.receive("mint", frame.packet)
     for (const _ of frames) yield* client.receive(yield* host.confirm())
-    const end = yield* Replay.verify(Race.simulation, yield* recorder.stop)
+    const end = yield* Replay.verify(Race.scene, yield* recorder.stop)
     assert.equal(end.state.model.ready.mint, 31)
     assert.deepEqual(end.state.model, yield* client.read(s => s.confirmed.model))
   }))

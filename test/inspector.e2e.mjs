@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises"
 import { build } from "esbuild"
 import { test } from "./example-browser.mjs"
 import { Effect } from "effect"
-import { Simulation } from "arcadekit"
+
 import { Replay } from "arcadekit/replay"
 import { Rink } from "../examples/rink.ts"
 
@@ -139,7 +139,7 @@ test("scrub and export a recorded scene", async ({ browser }) => {
   assert.equal(await download("checkpoint"), await page.evaluate(() => game.checkpoint()))
   const tape = await Effect.runPromise(Replay.decode(await download("replay")))
   assert.deepEqual([tape.initial.tick, tape.endTick], [1, 7])
-  const end = await Effect.runPromise(Replay.verify(Simulation.fromScene(Rink), tape, { build: "rink-v1" }))
+  const end = await Effect.runPromise(Replay.verify(Rink, tape, { build: "rink-v1" }))
   assert.equal(end.state.model.x, 174)
   await click("next")
   await tick(2)

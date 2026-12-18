@@ -9,7 +9,7 @@ import {
 import * as Scene from "../Scene.js"
 import { checkpoint, handlerTags, type Start } from "./checkpoint.js"
 import { children, initialize, node, walk, type Slot, type Tree, type Participant, type Nodes } from "./nodes.js"
-import { commands, Offline } from "./commands.js"
+import { commands, Offline, Fixtures } from "./commands.js"
 import { inbox } from "./runtime.js"
 import { prepare, resources, settings, type Settings } from "./settings.js"
 
@@ -27,6 +27,7 @@ export function sceneTree<S extends Scene.Any, I extends S, E, R, P>(
 ) {
   return Effect.gen(function*() {
     const offline = yield* Offline
+    const fixtures = yield* Fixtures
     const context = yield* Effect.context<R>()
     const { initial } = game.definition
     const { seed } = start
@@ -79,9 +80,14 @@ export function sceneTree<S extends Scene.Any, I extends S, E, R, P>(
           return { scene, id, settings: config, state, external: state, link, scope, input: inbox(inputLimit), binding,
             ...(parentId !== undefined && { parentId }) } as Slot<S>
         }
-        const prepared = scene.spec.prepared
-          ? yield* prepare(scene, config, rawProps, id) as Effect.Effect<unknown, P, R>
-          : undefined
+        let prepared: unknown
+        if (scene.spec.prepared) {
+          if (offline) {
+            const fixture = Object.hasOwn(fixtures, scene.spec.name) && fixtures[scene.spec.name]
+            if (!fixture) throw new TypeError("Missing replay fixture for " + scene.spec.name)
+            prepared = fixture(rawProps as never)
+          } else prepared = yield* prepare(scene, config, rawProps, id) as Effect.Effect<unknown, P, R>
+        }
         if (!scene.spec.inherited && scene.spec.clock.hz !== initial.spec.clock.hz) throw new TypeError("Conflicting child clock")
         const { state } = initialize(scene, rawProps, id, { seed, prepared })
         const slot = yield* acquire({ scene, id, state, settings: config, scope, input: inbox(inputLimit),

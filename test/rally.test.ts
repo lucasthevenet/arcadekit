@@ -5,7 +5,7 @@ import { TestClock } from "effect/testing"
 import { Replay } from "arcadekit/replay"
 import { ServerHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
-import { Game, Session, Scene, Simulation } from "arcadekit"
+import { Game, Session, Scene } from "arcadekit"
 import { ArenaLogic as Arena, Play, CancelSearch, Leave, Boost, type RallySession, Lobby, Matchmaking, OnlineArena, Party, RallyLogic as Rally } from "../examples/rally.ts"
 
 it.effect("the public Rally program releases searches before connecting and owns one view and party", () =>
@@ -45,7 +45,7 @@ it.effect("the public Rally program releases searches before connecting and owns
       })
     )
     const view: Game.View<RallySession> = read => Effect.andThen(track("view"), Effect.sync(() => { current = read }))
-    const application: Effect.Effect<void, Simulation.TickFailed> =
+    const application: Effect.Effect<void, Session.TickFailed> =
       Game.play(view, Session.start(Rally, {})).pipe(Effect.provide(services))
     const run = yield* Effect.forkChild(application)
     yield* TestClock.adjust(50)
@@ -61,7 +61,7 @@ it.effect("the public Rally program releases searches before connecting and owns
       yield* TestClock.adjust(200)
       assert.equal((yield* ticket.awaitConfirmed)._tag, "Accepted")
       if (end === "interrupt") {
-        const program = Simulation.fromScene(Rally)
+        const program = Rally
         const tape = yield* recording.stop
         const replay = yield* Replay.verify(program, yield* Replay.decode(Replay.encode(tape)))
         assert.equal(replay.state.current.hosted, true)

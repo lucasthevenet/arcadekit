@@ -2,14 +2,14 @@ import { strict as assert } from "node:assert"
 import { build } from "esbuild"
 import { buildExample, test } from "./example-browser.mjs"
 import { Effect } from "effect"
-import { Simulation, Session } from "arcadekit"
+import { Session } from "arcadekit"
 import { Replay } from "arcadekit/replay"
 import { arrived, Budget, chart, Edit, Harbor, Toggle } from "../examples/navigation.ts"
 
 test("route changes during a search survive checkpoint restore and replay", async ({ browser }) => {
   // Record a detour with checkpoints during both searches.
   const run = await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-    const session = yield* Session.open(Simulation.fromScene(Harbor), {})
+    const session = yield* Session.open(Harbor, {})
     const recorder = yield* Replay.record(session, { checkpointInterval: 10 })
     let midway
     for (let i = 0; i < 450; i++) {
@@ -36,12 +36,12 @@ test("route changes during a search survive checkpoint restore and replay", asyn
   const bundle = await build({
     stdin: {
       contents: `import { Effect } from "effect"
-        import { Simulation, Session } from "arcadekit"
+        import { Session } from "arcadekit"
         import { Replay } from "arcadekit/replay"
         import { Harbor } from "./examples/navigation.ts"
         export const verify = json => Effect.runPromise(Effect.gen(function*() {
           const tape = yield* Replay.decode(json)
-          const game = Simulation.fromScene(Harbor)
+          const game = Harbor
           const midway = yield* Replay.seek(game, tape, 75)
           const result = yield* Replay.verify(game, tape)
           return [midway.checkpoint, result.checkpoint]

@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert"
 import { build } from "esbuild"
 import { test } from "./example-browser.mjs"
 import { Effect } from "effect"
-import { Simulation, Session } from "arcadekit"
+import { Session } from "arcadekit"
 import { Rapier2D } from "@arcadekit/rapier/2d"
 import { Replay, Snapshot } from "arcadekit/replay"
 import { settings } from "../examples/landing.ts"
@@ -32,7 +32,7 @@ test("Node and Chromium exchange Rapier and keyboard recordings", async ({ brows
   assert.deepEqual(replay, { hash: physics.hash, model: { crossed: true, landed: true } })
   const rink = await page.evaluate(() => checks.record())
   const tape = await Effect.runPromise(Replay.decode(rink.json))
-  const end = await Effect.runPromise(Replay.verify(Simulation.fromScene(Rink), tape))
+  const end = await Effect.runPromise(Replay.verify(Rink, tape))
   assert.equal(end.checkpoint, rink.checkpoint)
   assert.ok(end.state.model.x >= 180)
   assert.deepEqual(errors, [])

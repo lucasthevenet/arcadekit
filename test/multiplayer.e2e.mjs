@@ -64,7 +64,7 @@ test("two clients reconcile out-of-order input with the authority and replay", a
       assert.equal(result.checkpoint, expected)
       const tape = await Effect.runPromise(Replay.decode(result.replay))
       assert.equal(Replay.diff(recorded, tape), undefined)
-      assert.equal((await Effect.runPromise(Replay.verify(Race.simulation, tape))).checkpoint, expected)
+      assert.equal((await Effect.runPromise(Replay.verify(Race.scene, tape))).checkpoint, expected)
     }
   } finally {
     server.close()

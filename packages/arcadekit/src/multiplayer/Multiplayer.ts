@@ -1,3 +1,4 @@
+import { settings } from "../internal/settings.js"
 import type * as Action from "../Action.js"
 import type * as Player from "../Player.js"
 import * as Deferred from "effect/Deferred"
@@ -118,7 +119,7 @@ function start<D extends Scene.Spec, P extends string, L extends Input.Layout, E
     type Item = { tick: number; index: number; frame: Scene.Frame<D> }
     const views = observations<State<D, P>, Item>(history.state, capacity(options.eventCapacity ?? 256))
     const { match: runtime, observers, commits, publish } = yield* confirmation(
-      rules.simulation.scene, policies, initial, options, () => {
+      rules.scene, policies, initial, options, () => {
         history.clear()
         views.close()
         clear()
@@ -164,13 +165,14 @@ export function host<D extends Scene.Spec, P extends string, L extends Input.Lay
 ): Effect.Effect<Host<D, P, E>, InvalidPacket | TickFailed, Scope.Scope | R> {
   return Effect.gen(function*() {
     const { match, seed } = options
-    const { scene, initialization, policies } = rules.simulation
+    const { scene } = rules
+    const config = settings(scene)
+    const policies = config.policies as readonly Policy.Policy<D, E, R>[]
     const wire = protocol(rules, options.maxPrediction)
     yield* Effect.try({ try: () => checkMatch(match), catch: invalid })
     const initial = yield* Effect.try({
       try: () => {
-        const args = [...initialization] as Scene.InitialArgs<D>
-        if (seed !== undefined) args[0] = { ...args[0], seed }
+        const args = [{ seed, prepared: config.prepared }] as Scene.InitialArgs<D>
         return scene.initial(props, ...args)
       },
       catch: cause => new TickFailed({ tick: 0, cause })
@@ -287,9 +289,9 @@ function connect<D extends Scene.Spec, P extends string, L extends Input.Layout,
     const wire = protocol(rules, options.maxPrediction)
     const joined = yield* Effect.try({ try: () => wire.join(player, snapshot), catch: invalid })
     const { match } = joined
-    const initial = yield* rules.simulation.scene.restore(joined.checkpoint)
+    const initial = yield* rules.scene.restore(joined.checkpoint)
     const room = capacity(options.commandCapacity ?? 32)
-    const measure = lead(rules.simulation.scene.spec.clock.hz, capacity(options.maxPrediction ?? 12))
+    const measure = lead(rules.scene.spec.clock.hz, capacity(options.maxPrediction ?? 12))
     const seat = player === null ? -1 : rules.players.indexOf(player)
     const buffered = new Map<number, Authority<L, C>>()
     // Commands not confirmed yet, in id order. The authority hands out the floor so ids never repeat a match.
