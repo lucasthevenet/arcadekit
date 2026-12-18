@@ -1,7 +1,8 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Action, Event, Scene, Session, Tick } from "arcadekit"
+import { Action, Event, Scene, Session, Simulation, Tick } from "arcadekit"
+import { Replay } from "arcadekit/replay"
 
 class Done extends Event.make("Done", { score: Schema.Int }) {}
 class Finish extends Action.make("Finish", { events: [Done] }) {}
@@ -52,4 +53,29 @@ it.effect("each parent owns its child stack and consumes emitted facts in the sa
     assert.deepEqual(after.state.current.state.props, { score: 1 })
     assert.deepEqual(after.state.scenes.slice(0, 2).map(i => i.id), before.slice(0, 2))
     assert.equal((yield* Effect.flip(app.send(Level, new Finish())))._tag, "Inactive")
+  })))
+
+it.effect("nested overlays survive cold restore and replay retains child callbacks", () =>
+  Effect.scoped(Effect.gen(function*() {
+    const program = Simulation.fromScene(App)
+    const live = yield* Session.open(program, {})
+    const recorder = yield* Replay.record(live, { checkpointInterval: 2 })
+    yield* live.send(Match, new Pause())
+    yield* live.step()
+    const saved = yield* live.checkpoint
+    const corrupt = JSON.parse(saved)
+    corrupt.layers[2].owner = 99999
+    assert.equal((yield* Effect.flip(Session.restore(program, JSON.stringify(corrupt))))._tag, "InvalidCheckpoint")
+    const copy = yield* Session.restore(program, saved)
+    for (const app of [live, copy]) {
+      yield* app.send(Match, new Resume())
+      yield* app.step()
+      yield* app.send(Level, new Finish())
+      assert.equal((yield* app.step()).state.current.name, "Results")
+    }
+    assert.equal(yield* live.checkpoint, yield* copy.checkpoint)
+    const recording = yield* Replay.decode(Replay.encode(yield* recorder.stop))
+    assert.equal((yield* Replay.verify(program, recording)).checkpoint, yield* live.checkpoint)
+    const branch = yield* Replay.branch(program, recording, 1)
+    assert.equal(yield* branch.checkpoint, saved)
   })))

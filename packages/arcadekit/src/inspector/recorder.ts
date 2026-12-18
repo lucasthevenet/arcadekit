@@ -120,7 +120,7 @@ export function recorder(source: Source, options: Options) {
       const step = pending.get(frame)
       if (!step) continue
       total += step.ms
-      scenes.push(Object.freeze({ scene: slot.scene.spec.name, instance: slot.id, ...step }))
+      scenes.push(Object.freeze({ scene: slot.scene.spec.name, instance: slot.id, ...(slot.parentId !== undefined && { parent: slot.parentId }), ...step }))
       pending.delete(frame)
     }
     const sample = live.sample()

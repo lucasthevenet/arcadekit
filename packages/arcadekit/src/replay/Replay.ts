@@ -4,6 +4,7 @@ import * as Simulation from "../Simulation.js"
 import * as Session from "../Session.js"
 import type * as Scene from "../Scene.js"
 import { Diverged, InvalidReplay, type Recording, type Tick } from "./format.js"
+import { Offline } from "../internal/commands.js"
 import { play, type Compatibility, type Error, type Program } from "./playback.js"
 import * as Snapshot from "./Snapshot.js"
 import * as Values from "./values.js"
@@ -63,7 +64,7 @@ export function branch<G extends Program>(
     const invalid = (cause: unknown) => new InvalidReplay({ tick, cause })
     if ("scene" in game) {
       const offline = Simulation.fromScene(game.scene as Scene.Scene<Scene.Spec>)
-      return (yield* Session.restore(offline, point.checkpoint).pipe(Effect.mapError(invalid))) as Branch<G>
+      return (yield* Session.restore(offline, point.checkpoint).pipe(Effect.provideService(Offline, true), Effect.mapError(invalid))) as Branch<G>
     }
     const fixtures: Readonly<Record<string, ((props: never) => unknown) | undefined>> = options.prepare ?? {}
     const hooks: Scene.Preparation<Scene.Any, never, never>[] = []
@@ -73,7 +74,7 @@ export function branch<G extends Program>(
       hooks.push({ scene, phase: "data", run: ({ props }) => Effect.sync(() => prepare(props)) })
     }
     const offline = new Simulation.Composition(game.definition, [], hooks)
-    return (yield* Session.restore(offline, point.checkpoint).pipe(Effect.mapError(invalid))) as Branch<G>
+    return (yield* Session.restore(offline, point.checkpoint).pipe(Effect.provideService(Offline, true), Effect.mapError(invalid))) as Branch<G>
   })
 }
 

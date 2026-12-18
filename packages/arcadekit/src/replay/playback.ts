@@ -2,13 +2,13 @@ import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import type { Definition } from "../Composition.js"
 import * as Input from "../Input.js"
-import type * as Scene from "../Scene.js"
+import * as Scene from "../Scene.js"
 import * as Stack from "../internal/checkpoint.js"
 import {
-  decide, initialize, inspect, layer, members, plan, simulate, type Frame, type Layers, type Participant
+  bubble, decide, initialize, inspect, layer, walk, plan, simulate, type Frame, type Layers, type Participant
 } from "../internal/layers.js"
-import { propCodec } from "../internal/simulation.js"
-import { evidence, route } from "./evidence.js"
+import { propCodec, type Reaction } from "../internal/simulation.js"
+import { evidence, requested, route } from "./evidence.js"
 import {
   Diverged, InvalidReplay, SimulationFailed, validateAnchor, type Boundary, type Move, type Recording, type Tick
 } from "./format.js"
@@ -32,7 +32,7 @@ function mismatch(tick: number, expected: Values.Json | undefined, actual: Value
 }
 
 function anchorAt(tape: Recording, target: number, seek: boolean, options: Compatibility): Recording["initial"] {
-  if (tape.format !== 2 || tape.random !== "lcg32/1" || tape.build !== options.build) {
+  if (tape.format !== 3 || tape.random !== "lcg32/1" || tape.build !== options.build) {
     throw new TypeError("Incompatible recording format, random algorithm or game build")
   }
   if (tape.endTick !== tape.initial.tick + tape.ticks.length || !Number.isSafeInteger(target) ||
@@ -78,11 +78,11 @@ function apply(
   }
 }
 
-function checkBoundary(boundary: Boundary, lastId: number, lastKey: number) {
+function checkBoundary(boundary: Boundary, lastId: number, lastKey: number, tree: boolean) {
   const { pending, failed, applied } = boundary
-  if (boundary.lastKey < lastKey || boundary.lastId < lastId || boundary.lastId > boundary.lastKey + 1 ||
+  if (boundary.lastKey < lastKey || boundary.lastId < lastId || (!tree && boundary.lastId > boundary.lastKey + 1) ||
       ((pending || failed || applied) && !boundary.lastKey) ||
-      (pending && (applied || failed)) || (applied && failed)) throw new TypeError("Invalid transition boundary")
+      (!tree && pending && (applied || failed)) || (applied && failed)) throw new TypeError("Invalid transition boundary")
 }
 
 function checkState(item: Tick, checkpoint: string) {
@@ -118,10 +118,7 @@ export function play<G extends Program>(
         seed = saved.seed
         lastId = saved.lastId
         lastKey = saved.lastKey
-        stack = saved.layers.map(group => ({
-          below: group.below,
-          members: group.members.map(({ status, ...slot }) => ({ status, slot }))
-        }))
+        stack = saved.layers
       }
 
       let frames: { name: string; id: number; frame: Frame }[] = []
@@ -130,7 +127,8 @@ export function play<G extends Program>(
         const item = tape.ticks[tick - tape.initial.tick]!
         tick++
         if (item.tick !== tick || !!item.boundary !== !!game) throw new TypeError("Invalid replay timeline")
-        const active = members(stack).filter(m => m.status === "active")
+        const reactions = new Map<number, Reaction[]>()
+        const active = walk(stack, true).filter(m => m.status === "active")
         if (active.length !== item.frames.length) throw new TypeError("Wrong active scene count")
         frames = []
         let routed: Scene.Transition<Scene.Any> | undefined
@@ -144,7 +142,8 @@ export function play<G extends Program>(
           const input = Input.sample(scene.spec.input ?? {}, expected.input)
           let frame: Frame
           try {
-            frame = simulate(slot, actions, input)
+            frame = simulate(slot, actions, input, undefined, reactions.get(slot.id))
+            bubble(slot, frame, reactions)
             if (game) for (const event of frame.events) routed ??= decide(game.routes, scene, event, frame)
           } catch (cause) {
             throw new SimulationFailed({ tick, scene: name, cause })
@@ -157,8 +156,30 @@ export function play<G extends Program>(
         if (game && item.boundary) {
           const b = item.boundary
           mismatch(tick, { route: b.route ?? null }, { route: routed ? route(routed) : null })
-          checkBoundary(b, lastId, lastKey)
-          stack = apply(game, stack, b, tick, seed)
+          const tree = Scene.isTree(game.initial)
+          checkBoundary(b, lastId, lastKey, tree)
+          const moves = requested(frames.map(f => ({ slot: f, frame: f.frame })))
+          mismatch(tick, b.requested ?? [], moves)
+          if (b.tree !== undefined) {
+            if (!tree || b.applied) throw new TypeError("Unexpected tree edit")
+            const next = yield* Stack.restore(game, b.tree).pipe(Effect.mapError(invalid))
+            if (next.tick !== tick || next.seed !== seed || next.lastId !== b.lastId || next.lastKey !== b.lastKey) {
+              throw new TypeError("Inconsistent child boundary")
+            }
+            // Async preparation determines the commit tick. Every retained
+            // instance must equal our re-simulation before accepting the edit.
+            const prior = new Map(walk(stack).map(m => [m.slot.id, m.slot]))
+            for (const { slot } of walk(next.layers)) {
+              const old = prior.get(slot.id)
+              if (!old) {
+                if (slot.state.tick !== 0) throw new TypeError("Non-initial child")
+                continue
+              }
+              if (old.scene !== slot.scene || old.parentId !== slot.parentId) throw new TypeError("Changed identity")
+              mismatch(tick, slot.scene.checkpoint(slot.state as never), old.scene.checkpoint(old.state as never))
+            }
+            stack = next.layers
+          } else stack = apply(game, stack, b, tick, seed)
           lastId = b.lastId
           lastKey = b.lastKey
           pending = b.pending ? lastKey : undefined

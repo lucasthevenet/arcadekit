@@ -1,14 +1,14 @@
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import type { Definition } from "../Composition.js"
-import type * as Scene from "../Scene.js"
+import * as Scene from "../Scene.js"
 import { InvalidCheckpoint } from "./errors.js"
 import type { Layers, Participant } from "./layers.js"
 
 const counter = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER - 1 }))
 const positive = Schema.Int.check(Schema.isGreaterThan(0))
 const envelope = Schema.Struct({
-  format: Schema.Literal(1),
+  format: Schema.Literal(2),
   game: Schema.String,
   version: positive,
   initial: Schema.String,
@@ -18,6 +18,7 @@ const envelope = Schema.Struct({
   lastId: counter,
   lastKey: counter,
   layers: Schema.NonEmptyArray(Schema.Struct({
+    owner: Schema.optionalKey(positive),
     below: Schema.Literals(["continue", "pause", "sleep"]),
     members: Schema.NonEmptyArray(Schema.Struct({
       name: Schema.String,
@@ -38,10 +39,7 @@ interface Counters {
 }
 
 export interface Restored<S extends Scene.Any> extends Counters {
-  readonly layers: readonly {
-    readonly below: Scene.Below
-    readonly members: readonly (Participant<S> & { readonly status: Scene.Status })[]
-  }[]
+  readonly layers: Layers<Participant<S>>
 }
 
 export type Start<S extends Scene.Any, I extends S> = Restored<S> | {
@@ -53,20 +51,28 @@ export type Start<S extends Scene.Any, I extends S> = Restored<S> | {
 export function checkpoint<S extends Scene.Any, I extends S>(
   definition: Definition<S, I>, stack: Layers<Participant<S>>, counters: Counters
 ) {
+  const layers: EncodedStack["layers"][number][] = []
+  function encode(groups: Layers<Participant<S>>, owner?: number) {
+    for (const { below, members } of groups) {
+      layers.push({
+        ...(owner !== undefined && { owner }), below,
+        members: members.map(({ slot, status }) => ({
+          name: slot.scene.spec.name, id: slot.id, status,
+          checkpoint: slot.scene.checkpoint(slot.state as never)
+        })) as [EncodedStack["layers"][number]["members"][number], ...EncodedStack["layers"][number]["members"][number][]]
+      })
+      for (const { slot } of members) if (slot.children) encode(slot.children, slot.id)
+    }
+  }
+  encode(stack)
   return JSON.stringify({
-    format: 1,
+    format: 2,
     game: definition.name,
     version: definition.version ?? 1,
     initial: definition.initial.spec.name,
     scenes: definition.scenes.map(({ spec }) => ({ name: spec.name, version: spec.version ?? 1 })),
     ...counters,
-    layers: stack.map(({ below, members }) => ({
-      below,
-      members: members.map(({ slot, status }) => ({
-        name: slot.scene.spec.name, id: slot.id, status,
-        checkpoint: slot.scene.checkpoint(slot.state as never)
-      }))
-    }))
+    layers
   })
 }
 
@@ -85,34 +91,68 @@ export function restore<S extends Scene.Any, I extends S>(
             definition.scenes.some(({ spec }) => versions.get(spec.name) !== (spec.version ?? 1))) {
           throw new TypeError("Incompatible game or scene versions")
         }
-        if (data.lastId > data.lastKey + 1) throw new TypeError("Invalid transition counters")
-        let previous = 0
+        const tree = Scene.isTree(definition.initial)
+        if (!tree && data.lastId > data.lastKey + 1) throw new TypeError("Invalid transition counters")
+        const ids = new Map<number, S>()
+        const previous = new Map<number, number>()
         const seen = new Set<string>()
         for (const layer of data.layers) {
-          for (const { name, id } of layer.members) {
-            if (!scenes.has(name) || seen.has(name) || id <= previous || id > data.lastId ||
-                (id === 1 && name !== data.initial)) throw new TypeError("Invalid scene membership")
-            previous = id
-            seen.add(name)
+          const owner = layer.owner ?? 0
+          const parent = ids.get(owner)
+          if (owner && (!parent || !Scene.isTree(parent))) throw new TypeError("Invalid parent")
+          if (tree && !owner && (previous.has(0) || layer.members.length !== 1 || layer.members[0].id !== 1)) {
+            throw new TypeError("Invalid root")
           }
+          for (const { name, id } of layer.members) {
+            const scene = scenes.get(name)
+            const key = owner + "/" + name
+            if (!scene || seen.has(key) || ids.has(id) || id <= (previous.get(owner) ?? owner) || id > data.lastId ||
+                (id === 1 && name !== data.initial) ||
+                (parent && Scene.isTree(parent) && !parent.tree.children.includes(scene))) throw new TypeError("Invalid scene membership")
+            previous.set(owner, id)
+            seen.add(key)
+            ids.set(id, scene)
+          }
+        }
+        for (const [id, scene] of ids) {
+          if (Scene.isTree(scene) && !previous.has(id)) throw new TypeError("Missing child stack")
         }
         return { data, scenes }
       },
       catch: cause => new InvalidCheckpoint({ cause })
     })
     const { tick, seed, lastId, lastKey } = data
-    const layers = yield* Effect.forEach(data.layers, layer => Effect.gen(function*() {
-      const members = yield* Effect.forEach(layer.members, member => Effect.gen(function*() {
+    const slots = new Map<number, Participant<S>>()
+    const layers: Layers<Participant<S>>[number][] = []
+    for (const group of data.layers) {
+      const parent = group.owner && slots.get(group.owner)
+      const members = yield* Effect.forEach(group.members, member => Effect.gen(function*() {
         const scene = scenes.get(member.name)!
         const state = yield* scene.restore(member.checkpoint)
-        // A newly installed scene starts at zero after its first match boundary.
-        if (state.tick > tick || (member.id !== 1 && state.tick === tick)) {
+        if (state.tick > tick || (!parent && member.id !== 1 && state.tick === tick)) {
           return yield* Effect.fail(new InvalidCheckpoint({ cause: new RangeError("Scene ahead of match") }))
         }
-        return { scene, id: member.id, status: member.status, state }
+        const binding = yield* Effect.try({
+          try() {
+            if (!parent || !Scene.isTree(parent.scene)) return undefined
+            const tree = parent.scene.tree
+            const props = (state as { readonly tick: number; readonly props: never }).props
+            const resolve = tree.restoreChild && Object.hasOwn(tree.restoreChild, member.name) && tree.restoreChild[member.name]
+            const binding = (resolve ? resolve(props) : undefined) ??
+              (tree.initial.scene === scene ? tree.initial : undefined)
+            if (binding && binding.scene !== scene) throw new TypeError("Incorrect restored binding")
+            return binding
+          },
+          catch: cause => new InvalidCheckpoint({ cause })
+        })
+        const slot: Participant<S> = { scene, id: member.id, state, ...(parent && { parentId: parent.id }), ...(binding && { binding }) }
+        slots.set(slot.id, slot)
+        return { slot, status: member.status }
       }))
-      return { below: layer.below, members }
-    }))
+      const layer = { below: group.below, members }
+      if (parent) parent.children = [...parent.children ?? [], layer]
+      else layers.push(layer)
+    }
     return { tick, seed, lastId, lastKey, layers }
   })
 }

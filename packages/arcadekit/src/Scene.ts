@@ -266,7 +266,7 @@ export function define<const S extends Definition>(spec: S) {
     ...(spec.input && { input: Object.freeze({ ...spec.input }) })
   }) as D
   function make<I extends Any, const C extends readonly Any[] = []>(
-    program: Program<D> & { readonly initial: Mount<I>; readonly children?: C }
+    program: Program<D> & { readonly initial: Mount<I>; readonly children?: C; readonly restoreChild?: Resolvers<I | C[number]> }
   ): Scene<D> & Tree<I | C[number]>
   function make<const P extends Program<D>>(program: P): Built<D, P>
   function make(input: Program<D>): unknown {
@@ -280,7 +280,7 @@ export function define<const S extends Definition>(spec: S) {
       ...(program.subscriptions && { subscriptions: program.subscriptions }) }
     if (!initial) return Object.freeze(scene)
     const children = Object.freeze([...new Set([initial.scene, ...program.children ?? []])])
-    return Object.freeze({ ...scene, tree: Object.freeze({ initial, children }) })
+    return Object.freeze({ ...scene, tree: Object.freeze({ initial, children, restoreChild: program.restoreChild }) })
   }
   return {
     make,
@@ -324,7 +324,7 @@ export function child<S extends Any, D extends Spec = Spec>(scene: S, options: {
 }
 
 export interface Tree<S extends Any = Any> extends Any {
-  readonly tree: { readonly initial: Mount<S>; readonly children: readonly S[] }
+  readonly tree: { readonly initial: Mount<S>; readonly children: readonly S[]; readonly restoreChild?: Layout["restoreChild"] }
 }
 
 export function isTree(scene: Any): scene is Tree {
@@ -335,7 +335,13 @@ type Descendants<S> = S extends Tree<infer N> ? S | Descendants<N> : S
 export type TreeServices<T extends Tree> = Services<Members<T>["spec"]>
 export type Members<T extends Tree> = T | Descendants<T["tree"]["children"][number]>
 
+type Resolvers<S extends Any> = {
+  readonly [T in S as T["spec"]["name"]]?: (props: Props<T["spec"]>) => Mount<T>
+}
+
 export interface Layout {
+  /** Rebuild dynamic event bindings from decoded child props on cold restore. */
+  readonly restoreChild?: Readonly<Record<string, (props: never) => Mount>>
   readonly initial: Mount
   /** Additional definitions reached through dynamic transitions, for restore and typed session access. */
   readonly children?: readonly Any[]
