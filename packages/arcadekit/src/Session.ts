@@ -9,13 +9,11 @@ import * as Effect from "effect/Effect"
 import * as Fiber from "effect/Fiber"
 import { drive } from "./internal/drive.js"
 import type * as Tick from "./Tick.js"
-import { Simulation } from "./Simulation.js"
 import * as Scope from "effect/Scope"
 import type * as Stream from "effect/Stream"
 import * as Scene from "./Scene.js"
-import { restore as restoreStack } from "./internal/checkpoint.js"
 import { openMatch } from "./internal/match.js"
-import { compose, Composition, type Inputs, type Match } from "./Composition.js"
+import type { Inputs, Match } from "./Composition.js"
 import { capacity, inbox } from "./internal/runtime.js"
 import { confirmation } from "./internal/confirmation.js"
 import { Closed, InputFull, InvalidCheckpoint, Lagged, PolicyBusy, TickFailed } from "./internal/errors.js"
@@ -60,12 +58,6 @@ export type Handle<S extends Scene.Any> = S extends Scene.Tree
   ? Match<Scene.Members<S>, Scene.Failure<S>, Scene.LoadError<S>>
   : Session<S["spec"], Scene.Failure<S>>
 type Input<S extends Scene.Any> = S extends Scene.Tree ? Inputs<Scene.Members<S>> : Partial<Scene.Controls<S["spec"]>>
-type Direct<D extends Scene.Spec> = Scene.Scene<D>
-
-function normalize<D extends Scene.Spec, E, R>(source: Direct<D> | Simulation<D, E, R>): Simulation<D, E, R> {
-  if (source instanceof Simulation) return source
-  return new Simulation<D, E, R>(source, [], ...([] as unknown as Scene.InitialArgs<D>))
-}
 
 /**
  * Start a locally authoritative session or a composed match. The caller advances it with `step`. Closing the Effect scope stops the session and releases its resources.
@@ -89,66 +81,39 @@ function normalize<D extends Scene.Spec, E, R>(source: Direct<D> | Simulation<D,
  * @since 1.0.0-alpha.0
  */
 export function open<T extends Scene.Any>(
-  game: T & Scene.Runnable<T>, props: Scene.Props<NoInfer<T>["spec"]>, options?: Options
+  scene: T & Scene.Runnable<T>, props: Scene.Props<NoInfer<T>["spec"]>, options?: Options
 ): Effect.Effect<Handle<T>, Scene.LoadError<T>, Scope.Scope | Scene.Requirements<T>>
-export function open<S extends Scene.Any, I extends S, E, R, P>(
-  game: Composition<S, I, E, R, P>, props: Scene.Props<I["spec"]>, options?: Options
-): Effect.Effect<Match<S, E, P>, P, R | Scope.Scope>
-export function open<D extends Scene.Spec, E, R>(
-  game: Simulation<D, E, R>, props: Scene.Props<D>, options?: Options
-): Effect.Effect<Session<D, E>, never, R | Scope.Scope>
-export function open<S extends Scene.Any, I extends S, D extends Scene.Spec, E, R, P>(
-  game: Composition<S, I, E, R, P> | Simulation<D, E, R> | Direct<D>,
-  props: Scene.Props<I["spec"]> | Scene.Props<D>,
-  options: Options = {}
-): unknown {
-  if (!(game instanceof Composition || game instanceof Simulation) && Scene.isTree(game)) game = compose(game) as unknown as Composition<S, I, E, R, P>
-  return game instanceof Composition
-    ? openMatch(game, { props: props as Scene.Props<I["spec"]>, seed: options.seed ?? 0 }, options)
-    : openScene(normalize(game), { props: props as Scene.Props<D> }, options)
+export function open<D extends Scene.Spec>(scene: Scene.Scene<D>, props: Scene.Props<D>, options: Options = {}): unknown {
+  return Scene.isTree(scene)
+    ? openMatch(scene, { props }, options)
+    : openScene(scene, { props }, options)
 }
 
 /** Start a fresh scoped runtime from committed simulation data, without re-running init or replaying effects. */
 export function restore<T extends Scene.Any>(
-  game: T & Scene.Runnable<T>, checkpoint: string, options?: RestoreOptions
+  scene: T & Scene.Runnable<T>, checkpoint: string, options?: RestoreOptions
 ): Effect.Effect<Handle<T>, InvalidCheckpoint | Scene.LoadError<T>, Scope.Scope | Scene.Requirements<T>>
-export function restore<S extends Scene.Any, I extends S, E, R, P>(
-  game: Composition<S, I, E, R, P>, checkpoint: string, options?: RestoreOptions
-): Effect.Effect<Match<S, E, P>, InvalidCheckpoint | P, R | Scope.Scope>
-export function restore<D extends Scene.Spec, E, R>(
-  game: Simulation<D, E, R>, checkpoint: string, options?: RestoreOptions
-): Effect.Effect<Session<D, E>, InvalidCheckpoint, R | Scope.Scope>
-export function restore<S extends Scene.Any, I extends S, D extends Scene.Spec, E, R, P>(
-  game: Composition<S, I, E, R, P> | Simulation<D, E, R> | Direct<D>, checkpoint: string, options: RestoreOptions = {}
-): unknown {
-  if (!(game instanceof Composition || game instanceof Simulation) && Scene.isTree(game)) game = compose(game) as unknown as Composition<S, I, E, R, P>
-  if (game instanceof Composition) {
-    return Effect.flatMap(restoreStack(game.definition, checkpoint), start => openMatch(game, start, options))
-  }
-  const simulation = normalize(game)
-  return Effect.flatMap(simulation.scene.restore(checkpoint), state => openScene(simulation, { state }, options))
+export function restore<D extends Scene.Spec>(scene: Scene.Scene<D>, checkpoint: string, options: RestoreOptions = {}): unknown {
+  if (Scene.isTree(scene)) return openMatch(scene, { checkpoint }, options)
+  return Effect.flatMap(scene.restore(checkpoint), state => openScene(scene, { state }, options))
 }
 
 function openScene<D extends Scene.Spec, E, R>(
-  game: Simulation<D, E, R>,
+  scene: Scene.Scene<D>,
   start: { readonly props: Scene.Props<D> } | { readonly state: Scene.State<D> },
   options: Options
 ): Effect.Effect<Session<D, E>, unknown, unknown> {
   return Effect.gen(function*() {
-    const { scene } = game
-    const config = (yield* Offline) ? empty : settings(scene, { policies: game.policies, preparations: [] })
+    const config = (yield* Offline) ? empty : settings(scene)
     const policies = config.policies as readonly Policy<D, E, R>[]
     const scope = yield* Scope.fork(yield* Effect.scope)
     const state = yield* Effect.gen(function*() {
       let value: Scene.State<D>
       if ("state" in start) value = start.state
       else {
-        const initial = [...game.initialization] as Scene.InitialArgs<D>
-        initial[0] = { ...initial[0], ...options }
-        if (scene.spec.prepared && !("prepared" in initial[0]!)) {
-          const prepared = yield* prepare(scene, config, start.props, 0)
-          Object.assign(initial[0]!, { prepared })
-        }
+        const initial = [scene.spec.prepared
+          ? { ...options, prepared: yield* prepare(scene, config, start.props, 0) }
+          : options] as Scene.InitialArgs<D>
         value = scene.initial(start.props, ...initial)
       }
       yield* resources(scene, config, value, 0)
@@ -222,41 +187,22 @@ export type Managed<H extends Lifetime, F = never> = Omit<H, "step" | "awaitExit
   readonly awaitExit: Effect.Effect<void, Effect.Error<H["awaitExit"]> | F>
 }
 
-/** Run a scene or composition at its fixed rate until stopped, failed or released by its scope. */
+/** Run a scene or scene tree at its fixed rate until stopped, failed or released by its scope. */
 export function start<T extends Scene.Any, F = never, A = never>(
-  game: T & Scene.Runnable<T>, props: Scene.Props<NoInfer<T>["spec"]>, options?: StartOptions<Input<T>, F, A>
+  scene: T & Scene.Runnable<T>, props: Scene.Props<NoInfer<T>["spec"]>, options?: StartOptions<Input<T>, F, A>
 ): Effect.Effect<Managed<Handle<T>, F>, Scene.LoadError<T>, Scope.Scope | Scene.Requirements<T> | A>
-export function start<S extends Scene.Any, I extends S, E, R, P, F = never, A = never>(
-  game: Composition<S, I, E, R, P>, props: Scene.Props<I["spec"]>, options?: StartOptions<Inputs<S>, F, A>
-): Effect.Effect<Managed<Match<S, E, P>, F>, P, Scope.Scope | R | A>
-export function start<D extends Scene.Spec, E, R, F = never, A = never>(
-  game: Simulation<D, E, R>, props: Scene.Props<D>, options?: StartOptions<Partial<Scene.Controls<D>>, F, A>
-): Effect.Effect<Managed<Session<D, E>, F>, never, Scope.Scope | R | A>
-export function start<S extends Scene.Any, I extends S, D extends Scene.Spec, E, R, P, F, A>(
-  game: Composition<S, I, E, R, P> | Simulation<D, E, R> | Direct<D>,
-  props: Scene.Props<I["spec"]> | Scene.Props<D>,
-  options: StartOptions<Inputs<S> | Partial<Scene.Controls<D>>, F, A> = {}
+export function start<T extends Scene.Any, F, A>(
+  scene: T & Scene.Runnable<T>, props: Scene.Props<T["spec"]>, options: StartOptions<Input<T>, F, A> = {}
 ): unknown {
-  if (!(game instanceof Composition || game instanceof Simulation) && Scene.isTree(game)) game = compose(game) as unknown as Composition<S, I, E, R, P>
-  if (game instanceof Composition) {
-    return Effect.flatMap(open(game, props as Scene.Props<I["spec"]>, options), session =>
-      manage(session, game.definition.initial.spec.clock, options as StartOptions<Inputs<S>, F, A>))
-  }
-  const simulation = normalize(game)
-  return Effect.flatMap(open(simulation, props as Scene.Props<D>, options), session =>
-    manage(session, simulation.scene.spec.clock, options as StartOptions<Partial<Scene.Controls<D>>, F, A>))
-}
-
-function manage<I, E, F, R, H extends Lifetime>(session: H & {
-  readonly step: (controls?: I) => Effect.Effect<unknown, Closed | PolicyBusy | TickFailed>
-  readonly awaitExit: Effect.Effect<void, E>
-}, clock: Tick.Fixed, options: StartOptions<I, F, R>) {
   return Effect.gen(function*() {
+    const session = yield* open<T>(scene, props, options)
     const { step, ...handle } = session
-    let pending: I | undefined
+    // Handle<T> and Input<T> select the same branch of the scene type.
+    const advanceStep = step as (input?: Input<T>) => Effect.Effect<unknown, Closed | PolicyBusy | TickFailed>
+    let pending: Input<T> | undefined
     const advance = Effect.gen(function*() {
       if (pending === undefined && options.input) pending = yield* options.input
-      const result = yield* Effect.result(step(pending))
+      const result = yield* Effect.result(advanceStep(pending))
       if (result._tag === "Failure") {
         if (result.failure instanceof PolicyBusy) return false
         if (result.failure instanceof Closed) return yield* Effect.never // awaitExit carries the reason
@@ -266,7 +212,7 @@ function manage<I, E, F, R, H extends Lifetime>(session: H & {
       return true
     })
     const loop = yield* Effect.forkScoped(
-      Effect.raceFirst(session.awaitExit, drive(clock, options, advance)).pipe(Effect.ensuring(session.stop))
+      Effect.raceFirst(session.awaitExit, drive(scene.spec.clock, options, advance)).pipe(Effect.ensuring(session.stop))
     )
     const stop = Effect.andThen(session.stop, Effect.asVoid(Fiber.await(loop)))
     yield* Effect.addFinalizer(() => stop)

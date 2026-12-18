@@ -1,7 +1,7 @@
 import { Effect, type Scope } from "effect"
 import { Session, Scene } from "arcadekit"
 import { Asset } from "arcadekit/assets"
-import { BrowserHost, Canvas } from "arcadekit/browser"
+import { Browser, BrowserHost, Canvas } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
 import { Art, Circuit, Sprint } from "../examples/assets.ts"
 import { Race } from "../examples/race.ts"
@@ -74,3 +74,5 @@ Effect.runPromise(acquire.pipe(Effect.provide(Asset.layer())))
 Session.start(Sprint, {})
 // @ts-expect-error manual openings require prepared data too
 Session.open(Sprint, {})
+// @ts-expect-error a standalone web host needs the same prepared data as a headless session
+BrowserHost.mountEffect(Browser.scene(Sprint).make({ view: h => h.main() }), {}, document.body)

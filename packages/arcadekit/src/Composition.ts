@@ -1,55 +1,17 @@
 import type * as Cause from "effect/Cause"
 import * as Data from "effect/Data"
 import type * as Effect from "effect/Effect"
-import * as Pipeable from "effect/Pipeable"
 import type * as Stream from "effect/Stream"
 import type { Ticket } from "./Action.js"
 import type * as Player from "./Player.js"
 import type { Closed, InputFull, Lagged, PolicyBusy, TickFailed } from "./internal/errors.js"
-import * as Scene from "./Scene.js"
-import type { Confirmation } from "./Policy.js"
+import type * as Scene from "./Scene.js"
 import type { Source } from "./internal/trace.js"
 
 export interface Definition<S extends Scene.Any, I extends S> {
   readonly name: string
   readonly version?: number
   readonly initial: I
-}
-
-interface BoundPolicy<S extends Scene.Any, E, R> {
-  readonly scene: S
-  readonly tag: string
-  readonly run: (state: never, event: never, confirmation: Confirmation) => Effect.Effect<void, E, R>
-}
-
-export class Composition<S extends Scene.Any, I extends S, E = never, R = never, P = never> extends Pipeable.Class {
-  constructor(
-    readonly definition: Definition<S, I>,
-    readonly policies: readonly BoundPolicy<S, E, R>[] = [],
-    readonly preparations: readonly Scene.Preparation<S, P, R>[] = [],
-    /** A renderer can acquire assets when a conditional child first enters. */
-    readonly prepareView?: (scene: S, id: number, parentId?: number, name?: string) => Effect.Effect<void, P, R | import("effect/Scope").Scope>
-  ) {
-    super()
-    Object.freeze(policies)
-    Object.freeze(preparations)
-    Object.freeze(this)
-  }
-}
-
-export function compose<T extends Scene.Tree>(root: T): Composition<Scene.Members<T>, T> {
-  return new Composition<Scene.Members<T>, T>(Object.freeze({
-    name: root.spec.name, version: root.spec.version ?? 1, initial: root
-  }))
-}
-
-export function withPreparation<T extends Scene.Any, P, R>(preparation: Scene.Preparation<T, P, R>) {
-  return <S extends Scene.Any, I extends S, E, R0, P0>(
-    game: Composition<S, I, E, R0, P0> & ([T] extends [S] ? unknown : never)
-  ): Composition<S, I, E, R | R0, P | P0> =>
-    new Composition<S, I, E, R | R0, P | P0>(game.definition, game.policies, [
-      ...game.preparations, preparation as Scene.Preparation<T & S, P, R>
-    ], game.prepareView)
 }
 
 export class Inactive extends Data.TaggedError("Inactive")<{ readonly scene: string }> {}

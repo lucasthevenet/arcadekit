@@ -1,5 +1,5 @@
 import * as Effect from "effect/Effect"
-import { Composition, type Instance } from "../Composition.js"
+import type { Instance } from "../Composition.js"
 import type * as Scene from "../Scene.js"
 import type * as Input from "../Input.js"
 import { sameScene } from "../internal/settings.js"
@@ -58,10 +58,6 @@ export function bind<S extends Scene.Any, I extends S, E, R, P, H, N, F>(
     yield* Effect.addFinalizer(() => Effect.sync(() => { active.delete(id) }))
     active.set(id, { plan, assets, ids })
   })
-  const scene = screen.scene
-  const game = new Composition<S, I, E, R, P>(
-    { name: scene.spec.name, version: scene.spec.version ?? 1, initial: scene }, [], [], prepare
-  )
   const unbound = new Map<S, Profile>()
   function profile(scene: S, id?: number): Profile {
     const plan = id === undefined
@@ -92,5 +88,5 @@ export function bind<S extends Scene.Any, I extends S, E, R, P, H, N, F>(
     }
     visit(scenes[0]!)
   }
-  return { game, paint, profile }
+  return { prepare, paint, profile }
 }

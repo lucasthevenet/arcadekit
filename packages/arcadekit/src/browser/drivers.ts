@@ -1,3 +1,4 @@
+import { openMatch } from "../internal/match.js"
 import { bind } from "./layout.js"
 import { batch, interpolate } from "./drawing.js"
 import * as Effect from "effect/Effect"
@@ -59,10 +60,7 @@ export function composed<S extends Scene.Any, I extends S, E, R, P, H, N, F>(
   return Effect.gen(function*() {
     const clock = Tick.driver(screen.scene.spec.clock, options)
     const binding = bind(screen)
-    const { game } = binding
-    const session = "checkpoint" in start
-      ? yield* Session.restore(game, start.checkpoint, options)
-      : yield* Session.open(game, start.props, options)
+    const session = yield* openMatch<S, I, E, R, P>(screen.scene, start, options, binding.prepare)
     let current = yield* session.read(s => s).pipe(Effect.orDie)
     let previous = current
 

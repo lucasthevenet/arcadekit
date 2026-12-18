@@ -5,20 +5,20 @@ import * as Exit from "effect/Exit"
 import * as Scope from "effect/Scope"
 import * as Semaphore from "effect/Semaphore"
 import {
-  type Composition, Inactive, type Match, type MatchEvent,
+  Inactive, type Match, type MatchEvent,
   type MatchFrame, type Snapshot
 } from "../Composition.js"
 import { local } from "./dispatch.js"
 import type { Ticket } from "../Action.js"
 import type { Options } from "../Session.js"
 import * as Scene from "../Scene.js"
-import type { Start } from "./checkpoint.js"
-import { Closed, InputFull, PolicyBusy } from "./errors.js"
+import { restore, type Start } from "./checkpoint.js"
+import { Closed, InputFull, PolicyBusy, type InvalidCheckpoint } from "./errors.js"
 import { bubble, inspect, walk, simulate, type Frame, type Slot } from "./nodes.js"
 import { observations } from "./observations.js"
 import { capacity, runtime } from "./runtime.js"
 import type { Reaction } from "./simulation.js"
-import { sceneTree } from "./tree.js"
+import { sceneTree, type PrepareView } from "./tree.js"
 import { trace, Trace, type ChildRequest } from "./trace.js"
 
 interface Staged<S extends Scene.Any> {
@@ -27,14 +27,19 @@ interface Staged<S extends Scene.Any> {
 }
 
 export function openMatch<S extends Scene.Any, I extends S, E, R, P>(
-  game: Composition<S, I, E, R, P>, start: Start<S, I>, options: Options
-): Effect.Effect<Match<S, E, P>, P, R | Scope.Scope> {
+  initial: I, source: { readonly props: Scene.Props<I["spec"]> } | { readonly checkpoint: string },
+  options: Options, prepareView?: PrepareView<S, P, R>
+): Effect.Effect<Match<S, E, P>, P | InvalidCheckpoint, R | Scope.Scope> {
   return Effect.gen(function*() {
+    const definition = { initial, name: initial.spec.name, version: initial.spec.version ?? 1 }
+    const start: Start<S, I> = "checkpoint" in source
+      ? yield* restore<S, I>(definition, source.checkpoint)
+      : { props: source.props, seed: options.seed ?? 0 }
     const inputLimit = capacity(options.inputCapacity ?? 256)
     const eventLimit = capacity(options.eventCapacity ?? 256)
     const policyLimit = capacity(options.policyCapacity ?? 64)
     const owner = yield* Scope.fork(yield* Effect.scope)
-    const tree = yield* sceneTree(game, start, inputLimit, owner).pipe(
+    const tree = yield* sceneTree<S, I, R, P>(definition, start, inputLimit, owner, prepareView).pipe(
       Effect.onError(cause => Scope.close(owner, Exit.failCause(cause)))
     )
     let tick = "tick" in start ? start.tick : 0
@@ -49,7 +54,7 @@ export function openMatch<S extends Scene.Any, I extends S, E, R, P>(
     for (const { slot } of walk(tree.roots)) yield* slot.commands?.commit(slot.state) ?? Effect.void
     let state = snapshot()
     const commits = trace(() => tree.checkpoint(tick), () => ({
-      name: game.definition.name, tick, current: state.current, scenes: state.scenes,
+      name: definition.name, tick, current: state.current, scenes: state.scenes,
       pending: tree.pending, checkpoint: tree.capture(tick)
     }), () => tree.pending)
     const observers = observations<Snapshot<S, P>, MatchEvent<S>>(() => state, eventLimit)

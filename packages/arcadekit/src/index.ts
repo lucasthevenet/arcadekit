@@ -14,9 +14,7 @@ export * as Scene from "./Scene.js"
 export * as Tick from "./Tick.js"
 /** Mount a view and switch the scoped session it displays. */
 export * as Game from "./Game.js"
-/** Build a simulation from a scene tree and install preparation hooks and policies. */
-export * as Simulation from "./Simulation.js"
-/** Open, restore or automatically drive a scoped execution of a simulation. */
+/** Open, restore or automatically drive a scene or scene tree. */
 export * as Session from "./Session.js"
 /** Run an Effect when a match confirms an event. Use durable delivery for results that must survive a restart. */
 export * as Policy from "./Policy.js"
