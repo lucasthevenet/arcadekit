@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Effect, Option, Schema } from "effect"
-import { Session, Input, Scene, Tick } from "arcadekit"
+import { Action, Session, Input, Scene, Tick } from "arcadekit"
 import { Entity, Phase, Query, Resource, System, World } from "arcadekit/ecs"
 import { Story } from "arcadekit/testing"
 import {
@@ -30,12 +30,16 @@ it.effect("a system fact can route a live game, and a replacement owns a fresh w
   Effect.gen(function*() {
     const done = Scene.define({ ...blank, name: "Done", props: Schema.Struct({ parcel: Schema.String }) })
       .logic({ init: () => ({}) })
-    const game = Scene.define({ name: "Delivery" }).logic({
-      initial: Scene.child(Couriers, {
-        props: {}, onEmit: { Delivered: ($, { parcel }) => $.run(Scene.replace(done, { parcel })) }
-      }),
-      children: [done]
-    })
+    class Again extends Action.make("Again") {}
+    const game = Scene.define({
+      name: "Delivery", actions: [Again], model: Schema.Struct({ parcel: Schema.NullOr(Schema.String) }),
+      children: ({ model }) => ({
+        couriers: model.parcel === null && Scene.child(Couriers, {
+          props: {}, onEmit: { Delivered: ($, { parcel }) => $.set({ parcel }) }
+        }),
+        done: model.parcel !== null && Scene.child(done, { props: { parcel: model.parcel } })
+      })
+    }).logic({ init: () => ({ parcel: null }), update: { Again: $ => $.set({ parcel: null }) } })
     const match = yield* Session.open(game, {})
     const ticket = yield* match.send(Couriers, send())
     const first = (yield* match.step()).state.current
@@ -44,7 +48,7 @@ it.effect("a system fact can route a live game, and a replacement owns a fresh w
     assert.equal((yield* ticket.awaitConfirmed)._tag, "Accepted")
     for (let t = 0; t < 3; t++) yield* match.step()
     assert.deepEqual(yield* match.read(s => s.current.state.props), { parcel: "a" })
-    yield* match.transition(Scene.replace(Couriers, {}))
+    yield* match.send(game, new Again())
     yield* match.step()
     yield* match.send(Couriers, send())
     const again = (yield* match.step()).state.current

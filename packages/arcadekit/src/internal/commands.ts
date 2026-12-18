@@ -5,7 +5,7 @@ import * as Scope from "effect/Scope"
 import * as Command from "../commands/Command.js"
 import type { Subscription } from "../commands/Subscription.js"
 import type * as Scene from "../Scene.js"
-import type { Frame, State } from "./layers.js"
+import type { Frame, State } from "./nodes.js"
 
 export const Offline = Context.Reference<boolean>("arcadekit/Offline", { defaultValue: () => false })
 

@@ -1,22 +1,17 @@
-import { Scene, Simulation } from "arcadekit"
+import { Simulation } from "arcadekit"
 import { Effect } from "effect"
 import { BrowserHost } from "arcadekit/browser"
 import { Rapier2D } from "@arcadekit/rapier/2d"
 import { Replay } from "arcadekit/replay"
-import { landing, settings } from "../examples/landing.ts"
-import { Pause } from "../examples/relay.ts"
+import { settings } from "../examples/landing.ts"
+import { pausedLanding } from "./paused-landing.ts"
 import { Screen } from "../examples/rink.ts"
-
-export const drop = Effect.map(landing, ({ scene }) =>
-  Simulation.fromScene(Scene.define({ name: "Fall" }).logic({
-    initial: Scene.child(scene, { props: {} }), children: [Pause]
-  })))
 
 export function verify(json: string) {
   return Effect.runPromise(Effect.gen(function*() {
-    const game = yield* drop
+    const game = yield* pausedLanding
     const tape = yield* Replay.decode(json)
-    const end = yield* Replay.verify(game, tape)
+    const end = yield* Replay.verify(Simulation.fromScene(game), tape)
     return { hash: end.hash, model: end.state.current.state.model }
   }).pipe(Effect.provide(Rapier2D.layer(settings))))
 }

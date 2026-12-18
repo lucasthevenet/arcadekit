@@ -32,8 +32,10 @@ declare const match: Effect.Success<typeof opening>
 Session.restore(program, "json", { seed: 5 })
 // @ts-expect-error checkpoints must be serialized
 Session.restore(program, { runId: "wrong" })
-match.transition(Scene.replace(Race, { runId: "1" }))
-match.transition(Scene.pop())
+// @ts-expect-error only actions can change the model
+match.transition
+// @ts-expect-error stack commands are not part of the scene API
+Scene.push
 match.send(Race, new Boost())
 match.read(({ current: active }) => {
   if (active.name === "Race") return active.state.model.charges
@@ -46,17 +48,17 @@ match.send(Lobby, new Boost())
 // @ts-expect-error the scene must belong to this game
 match.send(Rink, new Start({ runId: "other" }))
 // @ts-expect-error target props are checked by the scene builder
-Scene.replace(Race, { runId: 4 })
+Scene.child(Race, { props: { runId: 4 } })
 // @ts-expect-error required props
-Scene.push(Results, { runId: "3" })
-// @ts-expect-error unregistered destination
-match.transition(Scene.push(Rink, {}))
+Scene.child(Results, { props: { runId: "3" } })
+// @ts-expect-error statuses form a closed set
+Scene.child(Rink, { props: {}, status: "hidden" })
 // @ts-expect-error wrong initial props
 Session.open(Relay, { runId: "race" })
 // @ts-expect-error a child only exposes the facts it declares
-Scene.child(Race, { props: { runId: "test" }, onEmit: { Unknown: () => Scene.pop() } })
+Scene.child(Race, { props: { runId: "test" }, onEmit: { Unknown: () => undefined } })
 // @ts-expect-error child reactions must be synchronous
-Scene.child(Race, { props: { runId: "test" }, onEmit: { Finished: async () => Scene.pop() } })
+Scene.child(Race, { props: { runId: "test" }, onEmit: { Finished: async () => undefined } })
 // @ts-expect-error required child props
 Scene.child(Race, { props: {} })
 // @ts-expect-error policy belongs to a scene outside this game
@@ -90,9 +92,9 @@ Effect.map(mounted, handle => handle.step())
 // @ts-expect-error restoring on a canvas still gives the host exclusive control over ticks
 Effect.map(resumed, handle => handle.step())
 
-const rinkGame = Simulation.fromScene(Scene.define({ name: "Rinks" }).logic({
-  initial: Scene.child(Rink, { props: {} }), children: [Race]
-}))
+const rinkGame = Simulation.fromScene(Scene.define({
+  name: "Rinks", children: () => ({ rink: Scene.child(Rink, { props: {} }) })
+}).logic({}))
 const rink = Session.open(rinkGame, {})
 Effect.map(rink, handle => handle.step({ Rink: { steer: 0.8 } }))
 // @ts-expect-error input must match the selected scene's layout

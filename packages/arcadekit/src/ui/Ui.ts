@@ -68,7 +68,7 @@ export interface Handle {
 }
 
 type Single<D extends Scene.Spec> = Pick<Session.Session<D>, "scene" | "changes" | "send">
-type Match<S extends Scene.Any, P> = Pick<Session.Match<S, never, P>, "changes" | "send" | "transition">
+type Match<S extends Scene.Any, P> = Pick<Session.Match<S, never, P>, "changes" | "send">
 interface Current<D extends Scene.Spec> {
   readonly id: number
   readonly state: Scene.State<D>

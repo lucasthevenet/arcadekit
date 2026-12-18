@@ -1,7 +1,7 @@
 import { it } from "@effect/vitest"
 import assert from "node:assert/strict"
-import { Effect, Latch, Stream } from "effect"
-import { Simulation, Session, Scene } from "arcadekit"
+import { Effect, Latch, Schema, Stream } from "effect"
+import { Action, Simulation, Session, Scene } from "arcadekit"
 import { Command, Subscription } from "arcadekit/commands"
 import { Rink } from "../examples/rink.ts"
 import { forecast, Forecast, type Route } from "../examples/commands.ts"
@@ -93,13 +93,19 @@ it.live("stable subscription keys retain one stream and release on removal", () 
 
 it.live("scene replacement retires the previous owner even for the same scene type", () => Effect.gen(function*() {
   const owners: Command.Owner<number>[] = []
-  const game = Simulation.fromScene(Rink, Scene.resources(Rink, () => Effect.gen(function*() {
+  class Reset extends Action.make("Reset") {}
+  const Root = Scene.define({
+    name: "Root", actions: [Reset], model: Schema.Int, clock: Rink.spec.clock,
+    children: ({ model }) => ({ rink: Scene.child(Rink, { props: {}, key: String(model) }) })
+  }).logic({ init: () => 0, update: { Reset: $ => $.set($.model + 1) } })
+  const game = Simulation.fromScene(Root).pipe(Simulation.withPreparation(Scene.resources(Rink, () => Effect.gen(function*() {
     const owner = yield* Command.open<number>(() => {})
     owners.push(owner)
     yield* owner.run(Command.make("wait", Effect.never))
-  })))
+  }))))
   const session = yield* Session.open(game, {})
-  yield* session.transition(Scene.replace(Rink, {}))
+  yield* session.send(Root, new Reset())
+  yield* session.step()
   yield* until(() => owners.length === 2)
   yield* session.step()
   for (let i = 0; i < 5 && (yield* owners[0]!.pending); i++) {

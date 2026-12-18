@@ -19,22 +19,26 @@ const Level = Scene.define({
 })
 const Menu = Scene.define({ name: "Menu" }).logic({})
 const Results = Scene.define({ name: "Results", props: Schema.Struct({ score: Schema.Int }) }).logic({})
-const Match = Scene.define({ name: "Match", actions: [Pause, Resume] }).logic({
-  initial: Scene.child(Level, {
-    props: {},
-    onEmit: { Done: ($, { score }) => $.run(Scene.replace(Results, { score })) }
-  }),
-  children: [Results, Menu],
-  update: {
-    Pause: $ => $.run(Scene.push(Menu, {})),
-    Resume: $ => $.run(Scene.pop())
-  }
+const Match = Scene.define({
+  name: "Match", clock: Level.spec.clock, actions: [Pause, Resume],
+  model: Schema.Struct({ paused: Schema.Boolean, score: Schema.NullOr(Schema.Int) }),
+  children: ({ model }) => ({
+    level: model.score === null && Scene.child(Level, {
+      props: {}, status: model.paused ? "paused" : "active",
+      onEmit: { Done: ($, { score }) => $.set({ score, paused: false }) }
+    }),
+    menu: model.paused && Scene.child(Menu, { props: {} }),
+    results: model.score !== null && Scene.child(Results, { props: { score: model.score } })
+  })
+}).logic({
+  init: () => ({ score: null, paused: false }),
+  update: { Pause: $ => $.evolve({ paused: true }), Resume: $ => $.evolve({ paused: false }) }
 })
-const App = Scene.define({ name: "App" }).logic({
-  initial: Scene.child(Match, { props: {} })
-})
+const App = Scene.define({
+  name: "App", clock: Match.spec.clock, children: () => ({ match: Scene.child(Match, { props: {} }) })
+}).logic({})
 
-it.effect("each parent owns its child stack and consumes emitted facts in the same boundary", () =>
+it.effect("each parent owns its children and consumes emitted facts in the same boundary", () =>
   Effect.scoped(Effect.gen(function*() {
     const app = yield* Session.open(App, {})
     const before = yield* app.read(s => s.scenes.map(i => i.id))
@@ -65,7 +69,7 @@ it.effect("nested overlays survive cold restore and replay retains child callbac
     yield* live.step()
     const saved = yield* live.checkpoint
     const corrupt = JSON.parse(saved)
-    corrupt.layers[2].owner = 99999
+    corrupt.nodes[2].parentId = 99999
     assert.equal((yield* Effect.flip(Session.restore(program, JSON.stringify(corrupt))))._tag, "InvalidCheckpoint")
     const copy = yield* Session.restore(program, saved)
     for (const app of [live, copy]) {
@@ -85,19 +89,28 @@ it.effect("hosted children have a single driver and replay confirmed facts witho
   Effect.scoped(Effect.gen(function*() {
     const remote = yield* Session.open(Level, {})
     let joins = 0
-    const App = Scene.define({ name: "Hosted" }).logic({
-      initial: Scene.child(Level, {
-        session: Effect.sync(() => { joins++; return remote }),
-        onEmit: { Done: ($, { score }, child) => $.run(Scene.replace(Results, { score: score + child.model })) }
-      }),
-      children: [Results, Menu]
+    const level = Scene.child(Level, {
+      props: {},
+      onEmit: { Done: ($, { score }, child) => $.set({ score: score + child.model }) }
+    })
+    const App = Scene.define({
+      name: "Hosted", clock: Level.spec.clock, actions: [Resume],
+      model: Schema.Struct({ score: Schema.NullOr(Schema.Int) }),
+      children: ({ model }) => ({
+        level: model.score === null && level,
+        results: model.score !== null && Scene.child(Results, { props: { score: model.score } })
+      })
+    }).logic({
+      init: () => ({ score: null }),
+      update: { Resume: $ => $.run(level.join(Effect.sync(() => { joins++; return remote }))) }
     })
     const game = Simulation.fromScene(App)
     const app = yield* Session.open(game, {})
     const recorder = yield* Replay.record(app)
-    // This binding has no recovery handler. Only offline replay can restore it.
-    assert.equal((yield* Effect.flip(Session.restore(game, yield* app.checkpoint)))._tag, "InvalidCheckpoint")
+    yield* app.send(App, new Resume())
     yield* app.step()
+    const local = yield* Session.restore(game, yield* app.checkpoint)
+    assert.equal(yield* local.read(s => s.current.hosted), undefined)
     assert.equal(yield* remote.read(s => s.tick), 0)
     yield* remote.send(new Finish())
     yield* remote.step()
@@ -108,33 +121,45 @@ it.effect("hosted children have a single driver and replay confirmed facts witho
     assert.equal(replayed.state.current.name, "Results")
     assert.deepEqual(replayed.state.current.state.props, { score: 1 })
     assert.equal(joins, 1)
-    const unavailable = Scene.define({ name: "Unavailable" }).logic({
-      initial: Scene.child(Level, { session: Effect.fail("NoSeat" as const) })
-    })
-    const reason: "NoSeat" = yield* Effect.flip(Session.open(unavailable, {}))
-    assert.equal(reason, "NoSeat")
   })))
 
-it.effect("cold restore refuses to silently drop a dynamic child's event handlers", () =>
+it.effect("a failed join keeps the local child and reports the failure", () =>
   Effect.scoped(Effect.gen(function*() {
-    const Root = Scene.define({ name: "Root", clock: Tick.fixed(30), actions: [Resume] }).logic({
-      initial: Scene.child(Menu, { props: {} }),
-      children: [Level],
-      update: {
-        Resume: $ => $.run(Scene.replace(Scene.child(Level, {
-          props: {},
-          onEmit: { Done: () => Scene.replace(Menu, {}) }
-        })))
-      }
-    })
-    const game = Simulation.fromScene(Root)
-    const app = yield* Session.open(game, {})
+    const level = Scene.child(Level, { props: {} })
+    const Root = Scene.define({
+      name: "Root", clock: Level.spec.clock, actions: [Resume], children: () => ({ level })
+    }).logic({ update: { Resume: $ => $.run(level.join(Effect.fail("NoSeat"))) } })
+    const app = yield* Session.open(Root, {})
+    const initial = yield* app.read(s => s.current.id)
+    yield* app.send(Root, new Resume())
+    const frame = yield* app.step()
+    assert.equal(frame.state.current.id, initial)
+    assert.equal(frame.state.lastTransition?._tag, "TransitionFailed")
+  })))
+
+it.effect("cold restore validates event handlers derived from the parent", () =>
+  Effect.scoped(Effect.gen(function*() {
+    const withHandler = (listen: boolean) => Scene.define({
+      name: "Root", clock: Level.spec.clock, actions: [Resume], model: Schema.Boolean,
+      children: ({ model }) => ({
+        menu: !model && Scene.child(Menu, { props: {} }),
+        level: model && Scene.child(Level, {
+          props: {}, ...(listen && { onEmit: { Done: () => false } })
+        })
+      })
+    }).logic({ init: () => false, update: { Resume: $ => $.set(true) } })
+    const Root = withHandler(true)
+    const app = yield* Session.open(Root, {})
     yield* app.send(Root, new Resume())
     assert.equal((yield* app.step()).state.current.name, "Level")
-    assert.equal((yield* Effect.flip(Session.restore(game, yield* app.checkpoint)))._tag, "InvalidCheckpoint")
+    const checkpoint = yield* app.checkpoint
+    const copy = yield* Session.restore(Root, checkpoint)
+    yield* copy.send(Level, new Finish())
+    assert.equal((yield* copy.step()).state.current.name, "Menu")
+    assert.equal((yield* Effect.flip(Session.restore(withHandler(false), checkpoint)))._tag, "InvalidCheckpoint")
   })))
 
-it.effect("a bound scene restores its own paused stack without registering its levels at the root", () =>
+it.effect("a bound scene restores its own paused children without registering its levels at the root", () =>
   Effect.scoped(Effect.gen(function*() {
     const Root = Scene.define({
       name: "Game", clock: Tick.fixed(30),

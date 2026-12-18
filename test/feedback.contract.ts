@@ -1,7 +1,7 @@
 import { Requests, RunRequested } from "./requests.ts"
 import { Context, Effect, Schema, type Scope } from "effect"
 import { Html } from "effect/ui/html"
-import { Simulation, Session, Scene } from "arcadekit"
+import { Simulation, Session } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Audio } from "arcadekit/audio"
 import { WebAudio } from "arcadekit/browser"
@@ -75,4 +75,4 @@ Practice.pipe(Simulation.withPolicy(Audio.on(Requests, RunRequested, { clip: Cue
 // @ts-expect-error no device or store was supplied
 Effect.runPromise(Effect.scoped(shot))
 // @ts-expect-error the match is closed over its registered scenes
-match.transition(Scene.replace(Lobby, {}))
+match.send(Lobby, new Start({ runId: "lobby" }))

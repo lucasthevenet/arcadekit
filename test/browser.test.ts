@@ -1,8 +1,8 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
-import { Effect, Exit, Fiber, Scope } from "effect"
+import { Deferred, Effect, Exit, Fiber, Schema, Scope } from "effect"
 import { BrowserHost, BrowserInput, Canvas, Renderer } from "arcadekit/browser"
-import { Game, Simulation, Session, Input, Scene } from "arcadekit"
+import { Action, Game, Simulation, Session, Input, Scene } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Profiler } from "arcadekit/inspector"
 import { RelayScreen } from "../examples/relay-canvas.ts"
@@ -311,12 +311,29 @@ it.live("a restored host draws the saved stack immediately, binds its foreground
   s.assertReleased()
 }))
 
+class Restart extends Action.make("Restart") {}
+
 it.live("a sleeping scene is omitted and a replacement never interpolates from its predecessor", () => Effect.gen(function*() {
   const s = surface()
-  const game = Simulation.fromScene(Rink, Scene.resources(Rink, () => Effect.void))
+  const Root = Scene.define({
+    name: "Practice", clock: Rink.spec.clock, actions: [PauseRun, Continue, Restart],
+    model: Schema.Struct({ sleeping: Schema.Boolean, run: Schema.Int }),
+    children: ({ model }) => ({
+      rink: Scene.child(Rink, { props: {}, key: String(model.run), status: model.sleeping ? "sleeping" : "active" })
+    })
+  }).logic({
+    init: () => ({ sleeping: false, run: 0 }),
+    update: {
+      PauseRun: $ => $.evolve({ sleeping: true }),
+      Continue: $ => $.evolve({ sleeping: false }),
+      Restart: $ => $.evolve({ run: n => n + 1 })
+    }
+  })
+  const game = Simulation.fromScene(Root)
   const stage = Canvas.game(game).make({
     size: [320, 180],
     views: {
+      Practice: { view: () => [] },
       Rink: {
         bindings: { steer: Input.keys("ArrowLeft", "ArrowRight") },
         view: (h, f) => h.circle("puck", { x: f.lerp(m => m.x), y: 20, radius: 2, fill: "red" })
@@ -330,14 +347,14 @@ it.live("a sleeping scene is omitted and a replacement never interpolates from i
     s.key("ArrowRight")
     yield* advance(50)
     assert.equal(s.positions.at(-1), 164)
-    yield* handle.transition(Scene.sleep(Rink))
+    yield* handle.send(Root, new PauseRun())
     const count = s.positions.length
     yield* advance(75)
     assert.equal(s.positions.length, count)
-    yield* handle.transition(Scene.resume(Rink))
+    yield* handle.send(Root, new Continue())
     yield* advance(100)
     assert.equal(s.positions.at(-1), 168)
-    yield* handle.transition(Scene.replace(Rink, {}))
+    yield* handle.send(Root, new Restart())
     yield* advance(125)
     assert.equal(s.positions.at(-1), 160)
     yield* advance(150)
@@ -360,9 +377,14 @@ it.live("a crossfade holds pixels while the outgoing scene releases its owner", 
   })
   let released = false
   const prep = Scene.prepare(Lobby, Effect.addFinalizer(() => Effect.sync(() => { released = true })))
-  const program = Simulation.fromScene(Scene.define({ name: "Fade" }).logic({
-    initial: Scene.child(Lobby, { props: {} }), children: [Pause]
-  })).pipe(Simulation.withPreparation(prep))
+  const Fade = Scene.define({
+    name: "Fade", model: Schema.Boolean, actions: [PauseRun],
+    children: ({ model }) => ({
+      lobby: !model && Scene.child(Lobby, { props: {} }),
+      menu: model && Scene.child(Pause, { props: {} })
+    })
+  }).logic({ init: () => false, update: { PauseRun: $ => $.set(true) } })
+  const program = Simulation.fromScene(Fade).pipe(Simulation.withPreparation(prep))
   const screen = Canvas.game(program).make({
     size: [320, 180], crossfadeMs: 100,
     views: {
@@ -375,7 +397,7 @@ it.live("a crossfade holds pixels while the outgoing scene releases its owner", 
     const handle = yield* BrowserHost.mountEffect(screen, {}, s.canvas)
     const advance = (time: number) => Effect.promise(() => s.advance(time))
     yield* advance(0)
-    yield* handle.transition(Scene.replace(Pause, {}))
+    yield* handle.send(Fade, new PauseRun())
     yield* advance(20)
     assert.ok(released)
     yield* advance(70)
@@ -391,10 +413,24 @@ it.live("view assets are isolated per mount and remain leased until a replacemen
   const b = surface()
   const ref = Asset.text("title")
   const frames: string[] = []
-  const game = Simulation.fromScene(Lobby, Scene.resources(Lobby, () => Effect.void))
+  const ready = yield* Deferred.make<void>()
+  const Title = Scene.define({
+    name: "Title", model: Schema.Int, actions: [Restart],
+    children: ({ model }) => ({
+      lobby: Scene.child(Lobby, { props: {}, key: String(model) }),
+      next: model > 0 && Scene.child(Pause, { props: {} })
+    })
+  }).logic({ init: () => 0, update: { Restart: $ => $.set($.model + 1) } })
+  const game = Simulation.fromScene(Title).pipe(
+    Simulation.withPreparation(Scene.resources(Pause, () => Deferred.await(ready)))
+  )
   const screen = Canvas.game(game).withAssets({ Lobby: { title: ref } }).make({
     size: [80, 40],
-    views: { Lobby: { view: (_, f) => { frames.push(f.assets.title); return [] } } }
+    views: {
+      Title: { view: () => [] },
+      Lobby: { view: (_, f) => { frames.push(f.assets.title); return [] } },
+      Pause: { view: () => [] }
+    }
   })
 
   yield* Effect.scoped(Effect.gen(function*() {
@@ -407,13 +443,14 @@ it.live("view assets are isolated per mount and remain leased until a replacemen
     const right = yield* mount(b.canvas)
     yield* Effect.promise(() => a.advance(0))
     assert.deepEqual(frames, ["v1", "v2", "v1"])
-    const ticket = yield* left.transition(Scene.replace(Lobby, {}))
-    yield* ticket.awaitReady
-    assert.equal((yield* store.stats).leases, 3)
-    yield* Effect.promise(() => a.advance(5))
-    assert.equal(frames.at(-1), "v1")
+    yield* left.send(Title, new Restart())
     yield* Effect.promise(() => a.advance(17))
-    yield* ticket.awaitCommitted
+    while ((yield* store.stats).leases < 3) yield* Effect.yieldNow
+    assert.equal((yield* store.stats).leases, 3)
+    assert.equal(frames.at(-1), "v1")
+    yield* Deferred.succeed(ready, undefined)
+    yield* Effect.yieldNow
+    yield* Effect.promise(() => a.advance(34))
     assert.equal(frames.at(-1), "v2")
     assert.equal((yield* store.stats).resident, 1)
     yield* left.stop

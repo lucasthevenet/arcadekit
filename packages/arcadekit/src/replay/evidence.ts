@@ -1,16 +1,14 @@
 import * as Schema from "effect/Schema"
 import type * as Action from "../Action.js"
 import type * as Scene from "../Scene.js"
-import type { EncodedStack } from "../internal/checkpoint.js"
-import type { Frame as LiveFrame, Participant } from "../internal/layers.js"
-import { propCodec } from "../internal/simulation.js"
+import type { EncodedTree } from "../internal/checkpoint.js"
+import type { Frame as LiveFrame, Participant } from "../internal/nodes.js"
 import type { Commit } from "../internal/trace.js"
-import type { Boundary, Frame, Move, Recording } from "./format.js"
+import type { Boundary, Frame, Recording } from "./format.js"
 import * as Values from "./values.js"
 
 const strict = { onExcessProperty: "error" } as const
 const object = Schema.decodeUnknownSync(Schema.JsonObject)
-const json = Schema.decodeUnknownSync(Schema.Json)
 type Message = { readonly _tag: string }
 type Declaration = Schema.ConstraintCodec<unknown, unknown> & { readonly tag: string }
 
@@ -58,40 +56,6 @@ export function evidence(
   }
 }
 
-export function route(move: Scene.Transition<Scene.Any>): Move {
-  if (move._tag === "Pop") return { _tag: "Pop" }
-  const { spec } = move.scene
-  const name = spec.name
-  if (!("props" in move)) return { _tag: move._tag, name }
-  const props = "binding" in move && (move.binding as Scene.Mount).session ? null :
-    json(Schema.encodeUnknownSync(propCodec(spec).schema, strict)(move.props))
-  return move._tag === "Push" ? { _tag: move._tag, name, props, below: move.below } : { _tag: move._tag, name, props }
-}
-
-// For asynchronous entry, the original request and its successful installation may be many ticks apart.
-// Capture the props and prepared data actually committed, never the loader or its service environment.
-function installed(move: Scene.Transition<Scene.Any>, stack: EncodedStack): Move {
-  if (!("props" in move)) return route(move)
-  const state = JSON.parse(stack.layers.at(-1)!.members.at(-1)!.checkpoint)
-  const data = {
-    name: state.scene, props: state.props,
-    ...(state.prepared === undefined ? {} : { prepared: state.prepared })
-  }
-  return move._tag === "Push" ? { _tag: move._tag, ...data, below: move.below } : { _tag: move._tag, ...data }
-}
-
-export function requested(frames: readonly { slot: { id: number }; frame: LiveFrame }[]) {
-  return frames.flatMap(({ slot, frame }) => {
-    const requests = []
-    for (const move of frame.commands ?? []) {
-      if (!("_tag" in move)) continue
-      if (move._tag !== "CancelPending") requests.push({ owner: slot.id, move: route(move as Scene.Transition<Scene.Any>) })
-      if (!move.target) break
-    }
-    return requests
-  })
-}
-
 function eventSchema(scene: Scene.Any, tag: string) {
   return declaration([...(scene.spec.events ?? []), ...(scene.spec.actions ?? []).flatMap(a => a.events)], { _tag: tag })
 }
@@ -100,18 +64,16 @@ export function decodeFact(scene: Scene.Any, fact: Schema.JsonObject) {
   return Schema.decodeUnknownSync(eventSchema(scene, String(fact._tag)), strict)(fact) as Message
 }
 
-export function boundary(commit: Commit, stack: EncodedStack): Boundary {
-  const { lastId, lastKey } = stack
-  const tree = stack.layers.some(l => l.owner !== undefined)
-  const moves = requested(commit.frames)
+export function boundary(commit: Commit, tree: EncodedTree): Boundary {
+  const { lastId, lastKey } = tree
   return {
-    lastId, lastKey, pending: commit.pending !== undefined, failed: !!commit.failed,
+    lastId, lastKey, failed: !!commit.failed,
+    ...(commit.pending !== undefined && { pending: commit.pending }),
     ...(commit.incoming?.length && { incoming: commit.incoming.map(({ slot, events }) => ({
       id: slot.id, checkpoint: slot.scene.checkpoint(slot.state as never),
       events: events.map(e => encode(eventSchema(slot.scene, e._tag), e))
     })) }),
-    ...(moves.length && { requested: moves }),
-    ...(commit.edited || (commit.applied && tree) ? { tree: JSON.stringify(stack) }
-      : commit.applied && { applied: installed(commit.applied, stack) })
+    ...(commit.requested?.length && { requested: commit.requested }),
+    ...(commit.edited && { tree: JSON.stringify(tree) })
   }
 }

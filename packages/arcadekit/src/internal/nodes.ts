@@ -5,7 +5,7 @@ import * as Scene from "../Scene.js"
 import type { inbox } from "./runtime.js"
 import { measured, type Probe } from "./trace.js"
 
-// State is opaque while handling a heterogeneous stack. Only its declaring scene
+// State is opaque while handling a heterogeneous tree. Only its declaring scene
 // reads it, and instance identity stays attached to every frame and input queue.
 export interface State {
   readonly tick: number
@@ -28,13 +28,12 @@ export interface Participant<S extends Scene.Any> {
   readonly external?: State
   /** Parent snapshot selecting the installed children while a different selection loads. */
   selection?: State
-  source?: Scene.Mount
   binding?: Scene.Mount
   bound?: { readonly name: string; readonly key: string }
   /** Data-only copy of the parent binding for deferred checkpoints. */
   readonly handlers?: readonly string[]
   readonly parentId?: number
-  children?: Layers<Participant<S>>
+  children?: Nodes<Participant<S>>
 }
 
 export interface Slot<S extends Scene.Any> extends Participant<S> {
@@ -43,7 +42,7 @@ export interface Slot<S extends Scene.Any> extends Participant<S> {
     readonly facts: { readonly _tag: string }[]
     ended: boolean
   }
-  children?: Stack<S>
+  children?: Tree<S>
   readonly commands?: import("./commands.js").Commands
   readonly scope: Scope.Closeable
   readonly input: ReturnType<typeof inbox<unknown, unknown>>
@@ -68,46 +67,25 @@ interface Member<T> {
   readonly status: Scene.Status
 }
 
-interface Layer<T> {
-  readonly members: readonly Member<T>[]
-  readonly below: Scene.Below
+export type Nodes<T> = readonly Member<T>[]
+export type Tree<S extends Scene.Any> = Nodes<Slot<S>>
+
+export function node<T>(slot: T): Member<T> {
+  return { slot, status: "active" }
 }
 
-export type Layers<T> = readonly Layer<T>[]
-export type Stack<S extends Scene.Any> = Layers<Slot<S>>
-
-export function layer<T>(slot: T, below: Scene.Below = "pause"): Layer<T> {
-  return { members: [{ slot, status: "active" }], below }
-}
-
-/** A covering layer changes effective visibility and activity without overwriting local state. */
-export function members<T>(stack: Layers<T>): Member<T>[] {
-  const result: Member<T>[][] = []
-  let cover: Scene.Below = "continue"
-  for (let i = stack.length - 1; i >= 0; i--) {
-    const group = stack[i]!
-    result.push(group.members.map(({ slot, status }) => ({
-      slot,
-      status: cover === "sleep" ? "sleeping" : cover === "pause" && status === "active" ? "paused" : status
-    })))
-    if (group.below === "sleep" || cover === "continue") cover = group.below
-  }
-  return result.reverse().flat()
-}
-
-/** Render parents before their children. For updates, visit children first so a
- * parent can consume outputs in the same transaction. */
-export function walk<T extends Participant<Scene.Any>>(stack: Layers<T>, postorder = false): Member<T>[] {
+/** Render parents first. Tick children first so their owner can handle a fact in the same tick. */
+export function walk<T extends Participant<Scene.Any>>(roots: Nodes<T>, postorder = false): Member<T>[] {
   const result: Member<T>[] = []
-  function visit(layers: Layers<T>, parent: Scene.Status) {
-    for (const { slot, status } of members(layers)) {
+  function visit(entries: Nodes<T>, parent: Scene.Status) {
+    for (const { slot, status } of entries) {
       const effective = parent === "sleeping" || (parent === "paused" && status === "active") ? parent : status
       if (!postorder) result.push({ slot, status: effective })
-      if (slot.children) visit(slot.children as Layers<T>, effective)
+      if (slot.children) visit(slot.children as Nodes<T>, effective)
       if (postorder) result.push({ slot, status: effective })
     }
   }
-  visit(stack, "active")
+  visit(roots, "active")
   return result
 }
 
@@ -126,11 +104,20 @@ export function bubble(slot: Participant<Scene.Any>, frame: Pick<Frame, "events"
 /** The sole resolver used for entry, reconciliation and checkpoint validation. */
 export function children(scene: Scene.Any, state: State) {
   const active = new Map<string, Scene.Mount>()
-  if (Scene.isTree(scene) && scene.bindings) {
+  if (Scene.isTree(scene)) {
     const unique = new Set<Scene.Mount>()
+    const names = new Map<string, Scene.Any>()
     for (const [name, binding] of Object.entries(scene.bindings(state as never))) {
       if (!binding) continue
       if (!name || unique.has(binding)) throw new TypeError("Expected a distinct named child binding")
+      const sceneName = binding.scene.spec.name
+      if (sceneName === scene.spec.name || (names.has(sceneName) && names.get(sceneName) !== binding.scene)) {
+        throw new TypeError("Duplicate scene " + sceneName)
+      }
+      names.set(sceneName, binding.scene)
+      if (binding.status !== undefined && !["active", "paused", "sleeping"].includes(binding.status)) {
+        throw new TypeError("Invalid child status")
+      }
       unique.add(binding)
       active.set(name, binding)
     }
@@ -138,75 +125,18 @@ export function children(scene: Scene.Any, state: State) {
   return active
 }
 
-export function inspect<S extends Scene.Any>(stack: Layers<Participant<S>>, pending?: (id: number) => number | undefined) {
-  let current = stack.at(-1)!.members[0]!.slot
+export function inspect<S extends Scene.Any>(roots: Nodes<Participant<S>>, pending?: (id: number) => number | undefined) {
+  let current = roots[0]!.slot
   while (current.children?.length) {
-    const siblings = current.children.at(-1)!.members
-    if (!Scene.isTree(current.scene) || !current.scene.bindings) {
-      current = siblings[0]!.slot
-      continue
-    }
+    const siblings = current.children
     const focus = siblings.findLast(member => member.status === "active")
     if (!focus) break
     current = focus.slot
   }
-  const scenes = walk(stack).map(({ slot, status }) =>
+  const scenes = walk(roots).map(({ slot, status }) =>
     Object.freeze({ id: slot.id, ...(slot.parentId !== undefined && { parentId: slot.parentId }), scene: slot.scene,
       ...(slot.bound && { childName: slot.bound.name }), ...(pending?.(slot.id) && { pending: pending(slot.id) }),
       name: slot.scene.spec.name, ...(slot.external && { hosted: true }), state: slot.state, status }) as Instance<S>
   )
   return { current: scenes.find(s => s.id === current.id)!, scenes: Object.freeze(scenes) }
-}
-
-/** Pure stack edit. Retained slots keep advancing while the candidate is loading. */
-export function plan<S extends Scene.Any, T extends Participant<S>>(stack: Layers<T>, request: Scene.Transition<S>): Layers<T> | {
-  readonly scene: S
-  readonly props: unknown
-  readonly install: (slot: T) => Layers<T>
-} {
-  const lower = stack.slice(0, -1)
-  const top = stack.at(-1)!
-  if (request._tag === "Pop") {
-    if (!lower.length) throw new RangeError("Cannot pop the last scene")
-    return lower
-  }
-  const scene = request.scene as S
-  const owner = stack.find(group => group.members.some(m => m.slot.scene === scene))
-  switch (request._tag) {
-    case "Push":
-    case "Replace":
-    case "Parallel": {
-      if (owner && !(request._tag === "Replace" && owner === top)) {
-        throw new Error(`Scene ${scene.spec.name} is already running`)
-      }
-      return {
-        scene, props: request.props,
-        install(slot) {
-          if (request._tag === "Push") return [...stack, layer(slot, request.below)]
-          if (request._tag === "Replace") return [...lower, layer(slot, top.below)]
-          return [...lower, { ...top, members: [...top.members, { slot, status: "active" }] }]
-        }
-      }
-    }
-    case "Stop": {
-      if (!owner) throw new Error(`No instance of ${scene.spec.name}`)
-      if (owner.members[0]!.slot.scene === scene) {
-        if (stack.length === 1) throw new RangeError("Use match.stop to close the last scene")
-        return stack.filter(group => group !== owner)
-      }
-      return stack.map(group => group !== owner ? group : {
-        ...group, members: group.members.filter(m => m.slot.scene !== scene)
-      })
-    }
-    case "Pause":
-    case "Sleep":
-    case "Resume": {
-      if (!owner) throw new Error(`No instance of ${scene.spec.name}`)
-      const status = request._tag === "Pause" ? "paused" : request._tag === "Sleep" ? "sleeping" : "active"
-      return stack.map(group => group !== owner ? group : {
-        ...group, members: group.members.map(m => m.slot.scene === scene ? { ...m, status } : m)
-      })
-    }
-    default: throw new TypeError("Unknown scene transition")
-  }
 }

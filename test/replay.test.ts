@@ -136,7 +136,7 @@ it.effect("a bounded recorder rotates whole intervals, owns immutable snapshots 
     assert.ok((yield* Effect.flip(Replay.record(live, { maxTicks: 2, checkpointInterval: 3 }))) instanceof Replay.RecordingError)
   }), 5000)
 
-it.effect("composed playback checks declared children, active siblings, sleeping layers and the original match clock", () =>
+it.effect("composed playback checks declared children, active siblings, sleeping children and the original match clock", () =>
   Effect.gen(function*() {
     const tree = (move: boolean) => Scene.define({
       name: "WindRelay", actions: [Start, PauseRun, Continue],
@@ -203,9 +203,15 @@ it.effect("async preparations replay at the recorded boundary without I/O, inclu
     })
     let requests = 0
     let resources = 0
-    const Loading = Scene.define({ name: "Loading", actions: [Start] }).logic({
-      initial: Scene.child(Lobby, { props: {} }), children: [Course, Pause],
-      update: { Start: $ => $.run(Scene.replace(Course, { index: 2 })) }
+    const Loading = Scene.define({
+      name: "Loading", model: Schema.Int, actions: [Start],
+      children: ({ model }) => ({
+        lobby: model < 0 && Scene.child(Lobby, { props: {} }),
+        course: model >= 0 && Scene.child(Course, { props: { index: model }, key: String(model) })
+      })
+    }).logic({
+      init: () => -1,
+      update: { Start: ($, { runId }) => $.set(runId === "bad" ? 0 : runId === "stale" ? 1 : 2) }
     })
     const game = Simulation.fromScene(Loading).pipe(
       Simulation.withPreparation(Scene.prepare(Course, ({ props }) => Effect.gen(function*() {
@@ -218,14 +224,10 @@ it.effect("async preparations replay at the recorded boundary without I/O, inclu
     )
     const live = yield* Session.open(game, {})
     const recorder = yield* Replay.record(live)
-    const fail = yield* live.transition(Scene.push(Course, { index: 0 }))
-    yield* Effect.flip(fail.awaitReady)
-    yield* live.step()
-    const stale = yield* live.transition(Scene.push(Course, { index: 1 }))
-    yield* live.send(Loading, new Start({ runId: "async" }))
-    yield* live.step()
-    assert.ok((yield* Effect.flip(stale.awaitCommitted)) instanceof Session.Superseded)
-    yield* live.step()
+    for (const runId of ["bad", "stale", "async"]) {
+      yield* live.send(Loading, new Start({ runId }))
+      yield* live.step()
+    }
     const key = yield* live.read(s => s.pending)
     assert.equal(key, 3)
     const midway = yield* Replay.record(live)
@@ -237,7 +239,9 @@ it.effect("async preparations replay at the recorded boundary without I/O, inclu
     yield* live.step()
     const tape = yield* Replay.decode(Replay.encode(yield* recorder.stop))
     assert.ok(tape.ticks[0]!.boundary?.failed)
-    assert.deepEqual(tape.ticks[1]!.boundary?.requested?.[0]?.move, { _tag: "Replace", name: "Course", props: { index: "2" } })
+    assert.ok(tape.ticks[1]!.boundary?.pending)
+    const committed = JSON.parse(tape.ticks[3]!.boundary!.tree!)
+    assert.equal(JSON.parse(committed.nodes[1].checkpoint).props.index, "2")
     assert.equal((yield* Replay.seek(game, tape, 3)).state.pending, key)
     const point = yield* Replay.verify(game, tape)
     assert.equal(point.checkpoint, yield* live.checkpoint)
@@ -265,7 +269,7 @@ it.effect("corrupt ticks, unknown actions and mismatched checkpoints report type
     const json = Replay.encode(yield* recorder.stop)
     const raw = JSON.parse(json)
     for (const bad of [
-      "{", { ...raw, version: 5 }, { ...raw, format: 1 }, { ...raw, random: "unknown" },
+      "{", { ...raw, version: 5 }, { ...raw, format: 3 }, { ...raw, random: "unknown" },
       { ...raw, endTick: 99 }, { ...raw, ticks: raw.ticks.slice(1) }, { ...raw, ticks: raw.ticks.toReversed() },
       { ...raw, initial: { ...raw.initial, checkpoint: "null" } },
       { ...raw, ticks: [raw.ticks[0], { ...raw.ticks[1], checkpoint: raw.initial.checkpoint }] }
@@ -331,10 +335,10 @@ it.effect("snapshot and recording comparisons use canonical field order and iden
     const m = yield* Session.open(Relay, {})
     const stack = yield* m.checkpoint
     const data = JSON.parse(stack)
-    const member = data.layers[0].members[0]
+    const member = data.nodes[0]
     member.checkpoint = JSON.stringify({ ...JSON.parse(member.checkpoint), randomState: 1 })
     assert.deepEqual(Snapshot.diff(stack, JSON.stringify(data))?.path,
-      ["layers", 0, "members", 0, "checkpoint", "randomState"])
+      ["nodes", 0, "checkpoint", "randomState"])
   }), 5000)
 
 it.effect("full world tracing pinpoints an individual ECS field and replays through entity retirement", () =>

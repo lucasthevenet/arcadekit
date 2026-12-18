@@ -3,12 +3,12 @@ import { Simulation, Session, Policy, Scene } from "arcadekit"
 import { BrowserHost } from "arcadekit/browser"
 import { Replay } from "arcadekit/replay"
 import { Boost, Finished, Race } from "../examples/race.ts"
-import { Lobby, Pause, Relay } from "../examples/relay.ts"
+import { Lobby, PauseRun, Relay, WindRelay } from "../examples/relay.ts"
 import { Scores } from "../examples/ranked.ts"
 import { Rink } from "../examples/rink.ts"
 
 declare const tape: Replay.Recording
-declare const screen: BrowserHost.MatchHandle<typeof Relay.definition.scenes[number], never, never>
+declare const screen: BrowserHost.MatchHandle<Scene.Members<typeof WindRelay>, never, never>
 const recording = Replay.record(screen)
 const game = Simulation.fromScene(Race).pipe(Simulation.withPolicy(Policy.on(Race, Finished).make(() => Effect.asVoid(Scores))))
 const result = Replay.verify(game, tape)
@@ -30,9 +30,9 @@ Effect.map(point, ({ state }) => {
   return state.current.state.model.distance
 })
 Effect.map(Replay.branch(Relay, tape, 1), match => {
-  match.transition(Scene.push(Pause, {}))
+  match.send(WindRelay, new PauseRun())
   // @ts-expect-error branches retain the registered scenes
-  match.transition(Scene.push(Rink, {}))
+  match.send(Rink, new PauseRun())
   // @ts-expect-error the lobby cannot accept race actions
   match.send(Lobby, new Boost())
 })

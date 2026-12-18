@@ -13,7 +13,6 @@ import type { Source } from "./internal/trace.js"
 export interface Definition<S extends Scene.Any, I extends S> {
   readonly name: string
   readonly version?: number
-  readonly scenes: readonly S[]
   readonly initial: I
 }
 
@@ -32,14 +31,6 @@ export class Composition<S extends Scene.Any, I extends S, E = never, R = never,
     readonly prepareView?: (name: string, id: number) => Effect.Effect<void, P, R>
   ) {
     super()
-    // Bound children are selected from live parent state. Their membership is
-    // checked by Members<T> and hooks run only for the exact scene definition.
-    const dynamic = definition.scenes.some(scene => Scene.isTree(scene) && scene.bindings)
-    if (!dynamic) {
-      for (const item of [...policies, ...preparations]) {
-        if (!definition.scenes.includes(item.scene)) throw new TypeError(`Unregistered scene ${item.scene.spec.name}`)
-      }
-    }
     Object.freeze(policies)
     Object.freeze(preparations)
     Object.freeze(this)
@@ -47,36 +38,8 @@ export class Composition<S extends Scene.Any, I extends S, E = never, R = never,
 }
 
 export function compose<T extends Scene.Tree>(root: T): Composition<Scene.Members<T>, T> {
-  const scenes = new Set<Scene.Any>()
-  const independent = new Set<Scene.Any>()
-  function register(scene: Scene.Any) {
-    if (scenes.has(scene)) return
-    scenes.add(scene)
-    if (Scene.isTree(scene)) {
-      if (scene.tree.initial?.session) independent.add(scene.tree.initial.scene)
-      scene.tree.children.forEach(register)
-    }
-  }
-  register(root)
-  return registry<Scene.Members<T>, T>({
-    name: root.spec.name, version: root.spec.version ?? 1,
-    initial: root, scenes: [...scenes] as Scene.Members<T>[]
-  }, independent)
-}
-
-/** Build a closed set of scenes, all sharing one fixed tick boundary. */
-function registry<const S extends Scene.Any, I extends S>(definition: Definition<S, I>, independent: Set<Scene.Any>): Composition<S, I> {
-  const { name, version = 1, scenes, initial } = definition
-  if (!name.trim() || !scenes.includes(initial)) throw new TypeError("Expected a name and registered initial scene")
-  if (!Number.isSafeInteger(version) || version < 1) throw new TypeError("Invalid game version")
-  const names = new Set<string>()
-  for (const scene of scenes) {
-    if (names.has(scene.spec.name)) throw new TypeError(`Duplicate scene ${scene.spec.name}`)
-    names.add(scene.spec.name)
-    if (!independent.has(scene) && !scene.spec.inherited && scene.spec.clock.hz !== initial.spec.clock.hz) throw new TypeError("Scenes must use the same fixed tick rate")
-  }
-  return new Composition(Object.freeze({
-    name, version, initial, scenes: Object.freeze([...scenes])
+  return new Composition<Scene.Members<T>, T>(Object.freeze({
+    name: root.spec.name, version: root.spec.version ?? 1, initial: root
   }))
 }
 
@@ -90,17 +53,10 @@ export function withPreparation<T extends Scene.Any, P, R>(preparation: Scene.Pr
 }
 
 export class Inactive extends Data.TaggedError("Inactive")<{ readonly scene: string }> {}
-export class Superseded extends Data.TaggedError("Superseded")<{ readonly key: number }> {}
 export class TransitionFailed<P> extends Data.TaggedError("TransitionFailed")<{
   readonly key: number
   readonly cause: Cause.Cause<P>
 }> {}
-
-export interface TransitionTicket<P> {
-  readonly key: number
-  readonly awaitReady: Effect.Effect<void, TransitionFailed<P> | Superseded | Closed>
-  readonly awaitCommitted: Effect.Effect<void, TransitionFailed<P> | Superseded | Closed>
-}
 
 export type Instance<S extends Scene.Any> = S extends Scene.Any ? {
   readonly id: number
@@ -118,7 +74,7 @@ export type Instance<S extends Scene.Any> = S extends Scene.Any ? {
 export interface Snapshot<S extends Scene.Any, P = never> {
   readonly tick: number
   readonly current: Instance<S>
-  /** Bottom to top, including parallel scenes in insertion order. */
+  /** Parents before children, with siblings in declaration order. */
   readonly scenes: readonly Instance<S>[]
   readonly pending: number | undefined
   readonly lastTransition: { readonly _tag: "Applied"; readonly key: number } | TransitionFailed<P> | undefined
@@ -150,12 +106,11 @@ export interface Match<S extends Scene.Any, E = never, P = never> extends Source
   readonly send: <T extends S, A extends Scene.Intent<T["spec"]>>(
     scene: T, action: A, options?: { readonly instance: number }
   ) => Effect.Effect<Ticket<Scene.Receipt<Extract<Scene.Actions<T["spec"]>, { readonly tag: A["_tag"] }>>>, Closed | Inactive | InputFull>
-  readonly transition: (request: Scene.Transition<S>) => Effect.Effect<TransitionTicket<P>, Closed>
   readonly step: (inputs?: Inputs<S>) => Effect.Effect<MatchFrame<S, P>, Closed | PolicyBusy | TickFailed>
   readonly read: <A>(select: (state: Snapshot<S, P>) => A) => Effect.Effect<A, Closed>
   readonly changes: <A>(select: (state: Snapshot<S, P>) => A) => Stream.Stream<A, Closed>
   readonly events: Stream.Stream<MatchEvent<S>, Closed | Lagged>
-  /** Last committed stack. Pending loads, input queues and live resources stay with this match. */
+  /** Last committed tree. Pending loads, input queues and live resources stay with this match. */
   readonly checkpoint: Effect.Effect<string>
   readonly awaitExit: Effect.Effect<void, E | TickFailed>
   readonly stop: Effect.Effect<void>

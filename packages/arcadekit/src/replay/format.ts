@@ -22,20 +22,14 @@ const frame = Schema.Struct({
     randomSeed: Schema.optionalKey(number), streams: Schema.optionalKey(Schema.Json), timers: Schema.optionalKey(Schema.Json)
   })
 })
-const entry = { name: Schema.String, props: Schema.Json, prepared: Schema.optionalKey(Schema.Json) }
-const move = Schema.Union([
-  Schema.TaggedStruct("Pop", {}),
-  Schema.Struct({ _tag: Schema.Literals(["Pause", "Sleep", "Resume", "Stop"]), name: Schema.String }),
-  Schema.Struct({ _tag: Schema.Literals(["Replace", "Parallel"]), ...entry }),
-  Schema.TaggedStruct("Push", { ...entry, below: Schema.Literals(["pause", "sleep", "continue"]) })
-])
 const boundary = Schema.Struct({
   lastId: number, lastKey: number,
-  pending: Schema.Boolean, failed: Schema.Boolean,
+  pending: Schema.optionalKey(number), failed: Schema.Boolean,
   incoming: Schema.optionalKey(Schema.Array(Schema.Struct({ id: number, checkpoint: Schema.String, events: Schema.Array(Schema.JsonObject) }))),
   tree: Schema.optionalKey(Schema.String),
-  requested: Schema.optionalKey(Schema.Array(Schema.Struct({ owner: number, move }))),
-  applied: Schema.optionalKey(move)
+  requested: Schema.optionalKey(Schema.Array(Schema.Struct({
+    owner: number, child: Schema.String, instance: number, command: Schema.Literals(["Join", "Leave", "CancelJoin"])
+  })))
 })
 const tick = Schema.Struct({
   tick: number, hash, frames: Schema.Array(frame),
@@ -43,7 +37,7 @@ const tick = Schema.Struct({
   checkpoint: Schema.optionalKey(Schema.String)
 })
 const format = Schema.Struct({
-  format: Schema.Literal(3),
+  format: Schema.Literal(4),
   random: Schema.Literal("lcg32/1"),
   build: Schema.optionalKey(Schema.String),
   worlds: Schema.Literals(["hash", "full"]),
@@ -55,7 +49,6 @@ const format = Schema.Struct({
 export type Recording = typeof format.Type
 export type Tick = typeof tick.Type
 export type Frame = typeof frame.Type
-export type Move = typeof move.Type
 export type Boundary = typeof boundary.Type
 
 export class InvalidReplay extends Data.TaggedError("InvalidReplay")<{
@@ -86,7 +79,7 @@ const parse = Schema.decodeUnknownSync(format, { onExcessProperty: "error" })
 export function validateAnchor(anchor: Recording["initial"]) {
   const data = JSON.parse(anchor.checkpoint)
   if (data.tick !== anchor.tick || Snapshot.hash(anchor.checkpoint) !== anchor.hash ||
-      (anchor.pending !== undefined && (!anchor.pending || data.lastKey !== anchor.pending))) {
+      (anchor.pending !== undefined && (!anchor.pending || data.lastKey < anchor.pending))) {
     throw new TypeError(`Damaged checkpoint at tick ${anchor.tick}`)
   }
 }
@@ -96,7 +89,7 @@ export function decode(json: string): Effect.Effect<Recording, InvalidReplay> {
     try() {
       const tape = parse(JSON.parse(json))
       validateAnchor(tape.initial)
-      const match = "layers" in JSON.parse(tape.initial.checkpoint)
+      const match = "nodes" in JSON.parse(tape.initial.checkpoint)
       let tick = tape.initial.tick
       for (const item of tape.ticks) {
         if (++tick !== item.tick || match !== !!item.boundary) throw new TypeError("Invalid replay timeline")

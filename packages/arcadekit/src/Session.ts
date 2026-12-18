@@ -21,8 +21,8 @@ import { measured, Trace, type Source } from "./internal/trace.js"
 
 export { Closed, InputFull, InvalidCheckpoint, Lagged, PolicyBusy, type Confirmed }
 export {
-  Inactive, Superseded, TransitionFailed, type Inputs, type Instance, type Match, type MatchEvent,
-  type MatchFrame, type Snapshot, type TransitionTicket
+  Inactive, TransitionFailed, type Inputs, type Instance, type Match, type MatchEvent,
+  type MatchFrame, type Snapshot
 } from "./Composition.js"
 
 export interface RestoreOptions {
@@ -84,7 +84,7 @@ function normalize<D extends Scene.Spec, E, R>(source: Direct<D> | Simulation<D,
  */
 export function open<T extends Scene.Tree>(
   game: T, props: Scene.Props<T["spec"]>, options?: Options
-): Effect.Effect<Match<Scene.Members<T>>, Scene.EntryError<T>, Scope.Scope | Scene.TreeServices<T>>
+): Effect.Effect<Match<Scene.Members<T>>, never, Scope.Scope | Scene.TreeServices<T>>
 export function open<S extends Scene.Any, I extends S, E, R, P>(
   game: Composition<S, I, E, R, P>, props: Scene.Props<I["spec"]>, options?: Options
 ): Effect.Effect<Match<S, E, P>, P, R | Scope.Scope>
@@ -108,7 +108,7 @@ export function open<S extends Scene.Any, I extends S, D extends Scene.Spec, E, 
 /** Start a fresh scoped runtime from committed simulation data, without re-running init or replaying effects. */
 export function restore<T extends Scene.Tree>(
   game: T, checkpoint: string, options?: RestoreOptions
-): Effect.Effect<Match<Scene.Members<T>>, InvalidCheckpoint | Scene.EntryError<T>, Scope.Scope | Scene.TreeServices<T>>
+): Effect.Effect<Match<Scene.Members<T>>, InvalidCheckpoint, Scope.Scope | Scene.TreeServices<T>>
 export function restore<S extends Scene.Any, I extends S, E, R, P>(
   game: Composition<S, I, E, R, P>, checkpoint: string, options?: RestoreOptions
 ): Effect.Effect<Match<S, E, P>, InvalidCheckpoint | P, R | Scope.Scope>
@@ -210,7 +210,7 @@ export type Managed<H extends Lifetime, F = never> = Omit<H, "step" | "awaitExit
 /** Run a scene or composition at its fixed rate until stopped, failed or released by its scope. */
 export function start<T extends Scene.Tree, F = never, A = never>(
   game: T, props: Scene.Props<T["spec"]>, options?: StartOptions<Inputs<Scene.Members<T>>, F, A>
-): Effect.Effect<Managed<Match<Scene.Members<T>>, F>, Scene.EntryError<T>, Scope.Scope | Scene.TreeServices<T> | A>
+): Effect.Effect<Managed<Match<Scene.Members<T>>, F>, never, Scope.Scope | Scene.TreeServices<T> | A>
 export function start<S extends Scene.Any, I extends S, E, R, P, F = never, A = never>(
   game: Composition<S, I, E, R, P>, props: Scene.Props<I["spec"]>, options?: StartOptions<Inputs<S>, F, A>
 ): Effect.Effect<Managed<Match<S, E, P>, F>, P, Scope.Scope | R | A>

@@ -6,7 +6,8 @@ import type * as Scene from "../Scene.js"
 import * as Tick from "../Tick.js"
 import type * as Renderer from "./Renderer.js"
 import { attach, devices } from "./devices.js"
-import { profiles, type Settings, type Command } from "./profiles.js"
+import { profiles, type Settings } from "./profiles.js"
+import { instanceInputs, type Samples } from "../internal/inputs.js"
 import { Trace, type Sample } from "../internal/trace.js"
 
 type Options = Tick.Options & Session.Options
@@ -69,21 +70,20 @@ export function composed<S extends Scene.Any, I extends S, E, R, P, H, N, F>(
       screen.views[instance.name as keyof typeof screen.views] as Renderer.ScenePanel<S["spec"], S, H, N>
     type L = Scene.InputLayout<S["spec"]>
     type A = Scene.Intent<S["spec"]>
-    type T = Scene.Transition<S>
     // Conditional children need no up-front registry. An inactive panel can
     // still be configured before its scene enters the tree for the first time.
-    const mappings = new Map<S, ReturnType<typeof profiles<L, A, Command<A, T>, T>>>()
+    const mappings = new Map<S, ReturnType<typeof profiles<L, A, A>>>()
     function mappingFor(scene: S) {
       const existing = mappings.get(scene)
       if (existing) return existing
       if (!Object.hasOwn(screen.views, scene.spec.name)) throw new TypeError("Missing view for " + scene.spec.name)
       const view = screen.views[scene.spec.name as keyof typeof screen.views] as Renderer.ScenePanel<S["spec"], S, H, N>
-      const install = (next: Input.Controller<L, Command<A, T>>) => {
+      const install = (next: Input.Controller<L, A>) => {
         if (current.current.status === "active" && current.current.scene === scene) controls.bind(next)
       }
-      const mapping = profiles<L, A, Command<A, T>, T>(
+      const mapping = profiles<L, A, A>(
         (scene.spec.input ?? {}) as L, view, options.inputCapacity ?? 256, install,
-        action => ({ action }), transition => ({ transition })
+        action => action
       )
       mappings.set(scene, mapping)
       return mapping
@@ -103,29 +103,28 @@ export function composed<S extends Scene.Any, I extends S, E, R, P, H, N, F>(
     )
     function input<U extends S>(scene: U) {
       const mapping = mappingFor(scene)
-      return mapping.settings as Settings<Scene.InputLayout<U["spec"]>, Scene.Intent<U["spec"]> | Scene.Intent<Extract<S, Scene.Tree>["spec"]>, T>
+      return mapping.settings as Settings<Scene.InputLayout<U["spec"]>, Scene.Intent<U["spec"]> | Scene.Intent<Extract<S, Scene.Tree>["spec"]>>
     }
     const tick = Effect.gen(function*() {
       const sample = yield* controls.sample
       const focus = current.current
-      for (const command of sample.commands) {
-        if ("action" in command) {
-          let target: Session.Instance<S> | undefined = focus
-          while (target && !target.scene.spec.actions?.some(a => a.tag === command.action._tag)) {
-            const parentId: number | undefined = target.parentId
-            target = current.scenes.find(entry => entry.id === parentId)
-          }
-          if (target) yield* session.send(target.scene as S, command.action, { instance: target.id })
-        } else yield* session.transition(command.transition)
+      for (const action of sample.commands) {
+        let target: Session.Instance<S> | undefined = focus
+        while (target && !target.scene.spec.actions?.some(a => a.tag === action._tag)) {
+          const parentId: number | undefined = target.parentId
+          target = current.scenes.find(entry => entry.id === parentId)
+        }
+        if (target) yield* session.send(target.scene as S, action, { instance: target.id })
       }
-      const result = yield* session.step({ [focus.name]: sample.input } as Session.Inputs<S>)
+      const inputs: Samples = { [instanceInputs]: new Map([[focus.id, sample.input]]) }
+      const result = yield* session.step(inputs as Session.Inputs<S>)
       previous = current
       current = result.state
       if (focus.id !== current.current.id || focus.status !== current.current.status) controls.bind(foreground())
     })
-    const { read, changes, events, send, transition, checkpoint } = session
+    const { read, changes, events, send, checkpoint } = session
     return {
-      clock, tick, session, controls, handle: { read, changes, events, send, transition, checkpoint, input, [Trace]: session[Trace] },
+      clock, tick, session, controls, handle: { read, changes, events, send, checkpoint, input, [Trace]: session[Trace] },
       draw(device: Renderer.Device<N>, timing: Timing, now: number, size: Renderer.Size, preview?: Sample) {
         const batches: Renderer.Batch<N>[] = []
         // A historical view may only borrow resources from instances still owned by the host.
