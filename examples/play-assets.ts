@@ -6,7 +6,7 @@ import { Art, Circuit, Sprint } from "./assets.ts"
 const play = Effect.gen(function*() {
   yield* Asset.prefetch([Art.course])
   const match = yield* Session.open(Circuit, {})
-  const start = yield* match.read(s => s.current.state)
+  const start = yield* match.read(s => s)
   console.log("Starting", start.prepared.course.name, "at", start.model.x)
   console.log("Assets in use", (yield* Asset.stats).leases)
 

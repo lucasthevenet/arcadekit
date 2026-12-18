@@ -95,14 +95,11 @@ export type Panel<D extends Scene.Spec, Extra = unknown> = Renderer.Panel<D, typ
 export type View<D extends Scene.Spec> = Renderer.View<D, typeof draw, Node>
 export type Screen<D extends Scene.Spec, E = never, R = never> =
   Renderer.Screen<D, E, R, typeof draw, Node, CanvasUnavailable>
-export type ScenePanel<D extends Scene.Spec, S extends Scene.Any, Extra = unknown> =
-  Renderer.ScenePanel<D, S, typeof draw, Node, Extra>
-export type Layout<S extends Scene.Any, A extends Renderer.Sources<S> = {}> = Renderer.Layout<S, typeof draw, Node, A>
 export type Stage<S extends Scene.Any, I extends S, E, R, P> =
   Renderer.Stage<S, I, E, R, P, typeof draw, Node, CanvasUnavailable>
 
 /**
- * Set the backing pixel ratio independently of the screen’s logical coordinates. Use the returned builders for a single scene or a composed game.
+ * Set the backing pixel ratio independently of the screen’s logical coordinates. Child views inherit the root surface.
  *
  * @example
  * ```ts
@@ -158,7 +155,7 @@ export function configure(options: Renderer.Resolution = {}) {
   })
 }
 
-export const { scene, game } = configure()
+export const { scene } = configure()
 
 /** Draw one interpolated frame. No state is written back to the simulation. */
 export function render<D extends Scene.Spec>(

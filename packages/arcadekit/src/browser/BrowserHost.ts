@@ -105,9 +105,9 @@ function start<D extends Scene.Spec, E, R, H, N, F, S extends Scene.Any, I exten
     const lifetime = yield* Scope.fork(yield* Effect.scope)
     let size = screen.size
     const { driver, device } = yield* Effect.gen(function*() {
-      const fade = "views" in screen ? screen.crossfadeMs ?? 0 : 0
+      const fade = "layers" in screen ? screen.crossfadeMs ?? 0 : 0
       const device = yield* screen.adapter.open(canvas, size, fade)
-      const driver = "views" in screen
+      const driver = "layers" in screen
         ? yield* composed(screen, source as Start<Scene.Props<I["spec"]>>, canvas, options)
         : yield* single(screen, source as Start<Scene.Props<D>>, canvas, options)
       driver.draw(device, { steps: 0, alpha: 0, dropped: 0, backlog: 0 }, 0, size)

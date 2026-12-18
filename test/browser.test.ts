@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Deferred, Effect, Exit, Fiber, Schema, Scope } from "effect"
 import { BrowserHost, BrowserInput, Canvas, Renderer } from "arcadekit/browser"
-import { Action, Game, Simulation, Session, Input, Scene } from "arcadekit"
+import { Action, Game, Session, Input, Scene } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Profiler } from "arcadekit/inspector"
 import { RelayScreen } from "../examples/relay-canvas.ts"
@@ -329,17 +329,11 @@ it.live("a sleeping scene is omitted and a replacement never interpolates from i
       Restart: $ => $.evolve({ run: n => n + 1 })
     }
   })
-  const game = Simulation.fromScene(Root)
-  const stage = Canvas.game(game).make({
-    size: [320, 180],
-    views: {
-      Practice: { view: () => [] },
-      Rink: {
-        bindings: { steer: Input.keys("ArrowLeft", "ArrowRight") },
-        view: (h, f) => h.circle("puck", { x: f.lerp(m => m.x), y: 20, radius: 2, fill: "red" })
-      }
-    }
+  const rink = Canvas.scene(Rink).make({
+    bindings: { steer: Input.keys("ArrowLeft", "ArrowRight") },
+    view: (h, f) => h.circle("puck", { x: f.lerp(m => m.x), y: 20, radius: 2, fill: "red" })
   })
+  const stage = Canvas.scene(Root).make({ size: [320, 180], view: h => h.children.rink(rink) })
   yield* Effect.scoped(Effect.gen(function*() {
     const handle = yield* BrowserHost.mountEffect(stage, {}, s.canvas)
     const advance = (time: number) => Effect.promise(() => s.advance(time))
@@ -363,6 +357,49 @@ it.live("a sleeping scene is omitted and a replacement never interpolates from i
   s.assertReleased()
 }))
 
+it.live("nested placements share one surface, preserve draw order and distinguish repeated logic after restore", () =>
+  Effect.gen(function*() {
+    const target = surface()
+    const Pair = Scene.define({
+      name: "Pair", children: () => ({
+        left: Scene.child(Lobby, { props: {} }),
+        right: Scene.child(Lobby, { props: {} })
+      })
+    }).logic({})
+    const Root = Scene.define({
+      name: "Root", children: () => ({ pair: Scene.child(Pair, { props: {} }) })
+    }).logic({})
+    const left = Canvas.scene(Lobby).make({
+      view: (h, f) => h.circle("dot", { x: f.size[0], y: 0, radius: 1, fill: "red" })
+    })
+    const right = Canvas.scene(Lobby).make({
+      size: [2, 2],
+      view: (h, f) => h.circle("dot", { x: f.size[1], y: 0, radius: 1, fill: "blue" })
+    })
+    const pair = Canvas.scene(Pair).make({
+      view: h => [
+        h.children.right(right),
+        h.draw((draw, f) => draw.circle("dot", { x: f.tick, y: 0, radius: 1, fill: "green" })),
+        h.children.left(left)
+      ]
+    })
+    const screen = Canvas.scene(Root).make({ size: [90, 60], view: h => h.children.pair(pair) })
+    yield* Effect.scoped(Effect.gen(function*() {
+      const handle = yield* BrowserHost.mountEffect(screen, {}, target.canvas)
+      assert.deepEqual(target.positions, [60, 0, 90])
+      yield* handle.resize([120, 80])
+      yield* Effect.promise(() => target.advance(0))
+      yield* Effect.promise(() => target.advance(17))
+      assert.deepEqual(target.positions.slice(-3), [80, 1, 120])
+      const saved = yield* handle.checkpoint
+      yield* handle.stop
+      const restored = yield* BrowserHost.restore(screen, saved, target.canvas)
+      assert.deepEqual(target.positions.slice(-3), [60, 1, 90])
+      assert.equal(yield* restored.checkpoint, saved)
+    }))
+    target.assertReleased()
+  }))
+
 it.live("a crossfade holds pixels while the outgoing scene releases its owner", () => Effect.gen(function*() {
   const s = surface()
   let captures = 0
@@ -384,14 +421,12 @@ it.live("a crossfade holds pixels while the outgoing scene releases its owner", 
       menu: model && Scene.child(Pause, { props: {} })
     })
   }).logic({ init: () => false, update: { PauseRun: $ => $.set(true) } })
-  const program = Simulation.fromScene(Fade).pipe(Simulation.withPreparation(prep))
-  const screen = Canvas.game(program).make({
+  const program = Fade.pipe(Scene.withPreparation(prep))
+  const lobby = Canvas.scene(Lobby).make({ view: () => { assert.equal(released, false); return [] } })
+  const menu = Canvas.scene(Pause).make({ view: () => [] })
+  const screen = Canvas.scene(program).make({
     size: [320, 180], crossfadeMs: 100,
-    views: {
-      Fade: { view: () => [] },
-      Lobby: { view: () => { assert.equal(released, false); return [] } },
-      Pause: { view: () => [] }
-    }
+    view: h => [h.children.lobby(lobby), h.children.menu(menu)]
   })
   yield* Effect.scoped(Effect.gen(function*() {
     const handle = yield* BrowserHost.mountEffect(screen, {}, s.canvas)
@@ -421,16 +456,14 @@ it.live("view assets are isolated per mount and remain leased until a replacemen
       next: model > 0 && Scene.child(Pause, { props: {} })
     })
   }).logic({ init: () => 0, update: { Restart: $ => $.set($.model + 1) } })
-  const game = Simulation.fromScene(Title).pipe(
-    Simulation.withPreparation(Scene.resources(Pause, () => Deferred.await(ready)))
-  )
-  const screen = Canvas.game(game).withAssets({ Lobby: { title: ref } }).make({
+  const game = Title.pipe(Scene.withPreparation(Scene.resources(Pause, () => Deferred.await(ready))))
+  const lobby = Canvas.scene(Lobby).withAssets({ title: ref }).make({
+    view: (_, f) => { frames.push(f.assets.title); return [] }
+  })
+  const next = Canvas.scene(Pause).make({ view: () => [] })
+  const screen = Canvas.scene(game).make({
     size: [80, 40],
-    views: {
-      Title: { view: () => [] },
-      Lobby: { view: (_, f) => { frames.push(f.assets.title); return [] } },
-      Pause: { view: () => [] }
-    }
+    view: h => [h.children.lobby(lobby), h.children.next(next)]
   })
 
   yield* Effect.scoped(Effect.gen(function*() {

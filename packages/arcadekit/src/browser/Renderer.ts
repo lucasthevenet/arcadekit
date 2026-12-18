@@ -1,9 +1,7 @@
 import { batch } from "./drawing.js"
-import { Composition } from "../Composition.js"
 import * as Data from "effect/Data"
 import * as Effect from "effect/Effect"
 import type * as Scope from "effect/Scope"
-import * as Simulation from "../Simulation.js"
 import type * as Input from "../Input.js"
 import * as Scene from "../Scene.js"
 import { Asset, type Manifest } from "../assets/index.js"
@@ -55,7 +53,7 @@ export interface View<D extends Scene.Spec, H, N, Extra = unknown> extends Panel
 
 /** A viewport borrows a running instance. Opening it only acquires presentation resources. */
 export interface Viewport<D extends Scene.Spec, R, F> extends Controls<D> {
-  readonly game: { readonly scene: Scene.Scene<D> }
+  readonly scene: Scene.Scene<D>
   readonly size: Size
   readonly open: (canvas: HTMLCanvasElement) => Effect.Effect<{
     readonly resize: (size: Size) => void
@@ -63,148 +61,135 @@ export interface Viewport<D extends Scene.Spec, R, F> extends Controls<D> {
   }, F, R | Scope.Scope>
 }
 
+/** A child borrows the device and logical size of its parent. */
+export interface Part<D extends Scene.Spec, H, N, R, P> {
+  readonly scene: Scene.Scene<D>
+  readonly adapter: { readonly draw: H }
+  readonly _assets?: { readonly services: R; readonly error: P; readonly node: N }
+}
+
 export interface Screen<D extends Scene.Spec, E, R, H, N, F> extends View<D, H, N>, Viewport<D, R, F> {
-  readonly game: Simulation.Simulation<D, E, R>
   readonly adapter: Adapter<H, N, F>
   readonly load?: Effect.Effect<unknown, F, R | Scope.Scope>
+  readonly _failure?: E
 }
 
-export type ScenePanel<D extends Scene.Spec, S extends Scene.Any, H, N, Extra = unknown> =
-  Pick<Panel<D, H, N, Extra>, "view"> & Input.Profile<Scene.InputLayout<D>,
-    Scene.Intent<D> | Scene.Intent<Extract<S, Scene.Tree>["spec"]>>
+/** The returned order is the paint order. A missing or sleeping child draws nothing. */
+export interface Placement<R, P> {
+  readonly _tag: "Child" | "Draw"
+  readonly _assets?: { readonly services: R; readonly error: P }
+}
 
-export type Sources<S extends Scene.Any> = Partial<Record<S["spec"]["name"], Manifest.Entries>>
-type Registered<S extends Scene.Any, A> = A & Record<Exclude<keyof A, S["spec"]["name"]>, never>
-type ViewAssets<A, K extends PropertyKey> = A extends Record<K, infer Entries extends Manifest.Entries>
-  ? { readonly assets: Asset.Values<Entries> }
-  : unknown
+type BindingsOf<L> = L extends { readonly bindings: (state: never) => infer C } ? C : never
+type Target<C> = Extract<C, Scene.Mount>["scene"]["spec"]
+type Output = Placement<unknown, unknown> | readonly Placement<unknown, unknown>[]
+type Item<A> = A extends readonly (infer T)[] ? T : A
+type Services<A> = Item<A> extends Placement<infer R, unknown> ? R : never
+type Failure<A> = Item<A> extends Placement<unknown, infer P> ? P : never
 
-export interface Layout<S extends Scene.Any, H, N, A extends Sources<S> = {}> {
+export interface Layout<L extends Scene.Any, H, N, Extra = unknown> {
+  readonly children: {
+    readonly [K in keyof BindingsOf<L>]-?: <R, P>(
+      child: Part<Target<BindingsOf<L>[K]>, H, N, R, P>,
+      controls?: Input.Profile<Scene.InputLayout<Target<BindingsOf<L>[K]>>,
+        Scene.Intent<Target<BindingsOf<L>[K]>> | Scene.Intent<L["spec"]>>
+    ) => Placement<R, P>
+  }
+  /** Paint the parent's own frame before, between or after children. */
+  readonly draw: (view: Panel<L["spec"], H, N, Extra>["view"]) => Placement<never, never>
+}
+
+export interface Stage<S extends Scene.Any, I extends S, E, R, P, H, N, F> extends Controls<I["spec"]> {
+  readonly scene: I
+  readonly adapter: Adapter<H, N, F>
   readonly size: Size
   readonly crossfadeMs?: number
-  readonly views: { readonly [T in S as T["spec"]["name"]]: ScenePanel<T["spec"], S, H, N, ViewAssets<A, T["spec"]["name"]>> }
-}
-
-export interface Stage<S extends Scene.Any, I extends S, E, R, P, H, N, F> extends Layout<S, H, N> {
-  readonly game: Composition<S, I, E, R, P>
-  readonly adapter: Adapter<H, N, F>
-  readonly bind?: () => {
-    readonly game: Composition<S, I, E, R, P>
-    readonly assets: ReadonlyMap<number, unknown>
-  }
+  readonly layers: readonly Placement<unknown, unknown>[]
+  readonly _match?: { readonly scene: S; readonly failure: E; readonly services: R; readonly preparation: P }
 }
 
 export function checkSize(size: Size) {
   if (size.length !== 2 || !size.every(n => Number.isSafeInteger(n) && n > 0)) throw new RangeError("Invalid surface size")
 }
 
-function validate<S extends Scene.Any, H, N>(scenes: readonly S[], layout: Layout<S, H, N>) {
-  checkSize(layout.size)
-  const duration = layout.crossfadeMs ?? 0
-  if (!Number.isFinite(duration) || duration < 0) throw new RangeError("Expected a nonnegative crossfade duration")
-  for (const scene of scenes) {
-    if (!Object.hasOwn(layout.views, scene.spec.name)) throw new TypeError(`Missing view for ${scene.spec.name}`)
+type Sized<L extends Scene.Any, H, N, F, R, P> = L extends Scene.Tree
+  ? Stage<Scene.Members<L>, L, Scene.Failure<L>, Scene.Requirements<L> | R, Scene.LoadError<L> | P, H, N, F>
+  : Screen<L["spec"], Scene.Failure<L>, Scene.Requirements<L> | R, H, N, F | P | Scene.LoadError<L>>
 
-  }
-}
+type Content<L extends Scene.Any, H, N, Extra, A extends Output> = L extends Scene.Tree
+  ? Controls<L["spec"]> & { readonly view: (h: Layout<L, H, N, Extra>) => A; readonly crossfadeMs?: number }
+  : Panel<L["spec"], H, N, Extra>
 
-export interface Single<D extends Scene.Spec, E, R, H, N, F> {
-  make(view: View<D, H, N>): Screen<D, E, R, H, N, F>
-  withAssets<const A extends Manifest.Entries>(assets: A): {
-    make(view: View<D, H, N, { readonly assets: Asset.Values<A> }>): Screen<D, E, R | Asset.Store, H, N, F | Asset.LoadError>
-  }
-}
+type Result<L extends Scene.Any, H, N, R, P, A> = Part<L["spec"], H, N, R | Services<A>, P | Failure<A>>
 
-export interface Composed<S extends Scene.Any, I extends S, E, R, P, H, N, F> {
-  make(layout: Layout<S, H, N>): Stage<S, I, E, R, P, H, N, F>
-  withAssets<const A extends Sources<S>>(assets: Registered<S, A>): {
-    make(layout: Layout<S, H, N, A>): Stage<S, I, E, R | Asset.Store | Scope.Scope, P | Asset.LoadError, H, N, F>
-  }
+export interface Make<L extends Scene.Any, H, N, F, Extra = unknown, R = never, P = never> {
+  make<A extends Output = Placement<never, never>>(
+    panel: Content<L, H, N, Extra, A> & { readonly size: Size } & ([Scene.Runnable<L>] extends [never] ? never : unknown)
+  ): Sized<L, H, N, F, R | Services<A>, P | Failure<A>> & Result<L, H, N, R, P, A>
+  make<A extends Output = Placement<never, never>>(
+    panel: Content<L, H, N, Extra, A>
+  ): Result<L, H, N, R, P, A>
 }
 
 export interface Builder<H, N, F> {
-  game<S extends Scene.Any, I extends S, E, R, P>(program: Composition<S, I, E, R, P>): Composed<S, I, E, R, P, H, N, F>
-  game<D extends Scene.Spec, E, R>(program: Simulation.Simulation<D, E, R>): Single<D, E, R, H, N, F>
-  scene<D extends Scene.Spec>(definition: Scene.Scene<D>, ...args: Scene.InitialArgs<D>): Single<D, never, Scene.Services<D>, H, N, F>
+  scene<L extends Scene.Any>(definition: L): Make<L, H, N, F> & {
+    withAssets<const A extends Manifest.Entries>(assets: A):
+      Make<L, H, N, F, { readonly assets: Asset.Values<A> }, Asset.Store, Asset.LoadError>
+  }
+}
+
+// Compile only presentation structure here. Instances, frames and leases belong to the host.
+function layout<H, N>(adapter: Adapter<H, N, unknown>, view: (h: unknown) => Output) {
+  const children = new Proxy({}, {
+    get: (_, name) => (child: Part<Scene.Spec, H, N, unknown, unknown>, controls?: unknown) => {
+      if (child.adapter.draw !== adapter.draw) throw new TypeError("A child must use its parent's renderer")
+      return { _tag: "Child", name, child, controls }
+    }
+  })
+  const output = view({ children, draw: (view: unknown) => ({ _tag: "Draw", view }) })
+  const layers: readonly (Placement<unknown, unknown> & { readonly name?: string })[] = Array.isArray(output) ? output : [output]
+  const names = new Set<string>()
+  for (const layer of layers) {
+    if (layer._tag === "Child") {
+      if (!layer.name) throw new TypeError("Expected a child binding")
+      if (names.has(layer.name)) throw new TypeError("Duplicate child placement " + layer.name)
+      names.add(layer.name)
+    }
+  }
+  return Object.freeze([...layers])
 }
 
 /** Supply the drawing vocabulary and a scoped surface. The host owns the only frame loop. */
 export function define<H, N, F>(adapter: Adapter<H, N, F>): Builder<H, N, F> {
-  function single<D extends Scene.Spec, E, R>(game: Simulation.Simulation<D, E, R>): Single<D, E, R, H, N, F> {
-    function screen<A = never, B = never>(
-      view: View<D, H, N>, load?: Effect.Effect<unknown, A, B | Scope.Scope>
-    ): Screen<D, E, R | B, H, N, F | A> {
-      checkSize(view.size)
-      return {
-        ...view, game, adapter, ...(load && { load }),
-        open: canvas => Effect.gen(function*() {
-          const device = yield* adapter.open(canvas, view.size, 0)
-          const assets = load ? yield* load : undefined
-          return {
-            resize: device.resize,
-            draw: (id: number, frame: Frame<D>, time: number) =>
-              device.present([batch(id, view, adapter.draw, frame, assets)], id, time)
-          }
-        })
-      }
-    }
-    return {
-      make: view => screen(view),
-      withAssets: assets => ({ make: view => screen(view as View<D, H, N>, Asset.load(assets)) })
-    }
-  }
-
-  function composed<S extends Scene.Any, I extends S, E, R, P>(
-    game: Composition<S, I, E, R, P>
-  ): Composed<S, I, E, R, P, H, N, F> {
-    return {
-      make(layout) {
-        validate([game.definition.initial], layout)
-        return { ...layout, game, adapter }
-      },
-      withAssets(sources) {
-        const entries = new Map(Object.keys(sources).map(name => {
-          const refs: Manifest.Entries | undefined = sources[name as S["spec"]["name"]]
-          return [name, Object.freeze({ ...refs })] as const
-        }))
-        function bind() {
-          const assets = new Map<number, unknown>()
-          const load = (name: string, id: number) => Effect.gen(function*() {
-            const refs = entries.get(name)
-            if (!refs) return
-            const values = yield* Asset.load(refs)
-            yield* Effect.addFinalizer(() => Effect.sync(() => { assets.delete(id) }))
-            assets.set(id, values)
-          })
-          return {
-            game: new Composition<S, I, E, R | Asset.Store | Scope.Scope, P | Asset.LoadError>(
-              game.definition, game.policies, game.preparations, load
-            ),
-            assets
-          }
+  function scene<L extends Scene.Any>(scene: L) {
+    function build(load?: Effect.Effect<unknown, Asset.LoadError, Asset.Store | Scope.Scope>) {
+      function make(panel: Panel<L["spec"], H, N> & { size?: Size; crossfadeMs?: number }) {
+        const { size, crossfadeMs = 0 } = panel
+        if (size) checkSize(size)
+        if (!Number.isFinite(crossfadeMs) || crossfadeMs < 0) throw new RangeError("Expected a nonnegative crossfade duration")
+        const part = { ...panel, scene, adapter, ...(load && { load }) }
+        if (Scene.isTree(scene)) {
+          return { ...part, layers: layout(adapter, panel.view as unknown as (h: unknown) => Output) }
         }
-        return { make(layout) {
-          const view = layout as Layout<S, H, N>
-          validate([game.definition.initial], view)
-          return { ...view, game, adapter, bind }
-        } }
+        if (!size) return part
+        return {
+          ...part,
+          open: (canvas: HTMLCanvasElement) => Effect.gen(function*() {
+            const device = yield* adapter.open(canvas, size, 0)
+            const assets = load ? yield* load : undefined
+            return {
+              resize: device.resize,
+              draw: (id: number, frame: Frame<L["spec"]>, time: number) =>
+                device.present([batch(id, panel, adapter.draw, frame, assets)], id, time)
+            }
+          })
+        }
       }
+      return { make }
     }
+    return { ...build(), withAssets: (assets: Manifest.Entries) => build(Asset.load(assets)) }
   }
-
-  function game<S extends Scene.Any, I extends S, E, R, P>(program: Composition<S, I, E, R, P>): Composed<S, I, E, R, P, H, N, F>
-  function game<D extends Scene.Spec, E, R>(program: Simulation.Simulation<D, E, R>): Single<D, E, R, H, N, F>
-  function game<D extends Scene.Spec, S extends Scene.Any, I extends S, E, R, P>(
-    program: Simulation.Simulation<D, E, R> | Composition<S, I, E, R, P>
-  ) {
-    return program instanceof Composition ? composed(program) : single(program)
-  }
-
-  return {
-    game,
-    scene: <D extends Scene.Spec>(definition: Scene.Scene<D>, ...args: Scene.InitialArgs<D>) =>
-      single(Simulation.fromScene(definition, ...args))
-  }
+  return { scene } as unknown as Builder<H, N, F>
 }
 
 export interface Resolution {

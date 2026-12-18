@@ -28,7 +28,7 @@ export class Composition<S extends Scene.Any, I extends S, E = never, R = never,
     readonly policies: readonly BoundPolicy<S, E, R>[] = [],
     readonly preparations: readonly Scene.Preparation<S, P, R>[] = [],
     /** A renderer can acquire assets when a conditional child first enters. */
-    readonly prepareView?: (name: string, id: number) => Effect.Effect<void, P, R>
+    readonly prepareView?: (scene: S, id: number, parentId?: number, name?: string) => Effect.Effect<void, P, R | import("effect/Scope").Scope>
   ) {
     super()
     Object.freeze(policies)

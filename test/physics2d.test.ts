@@ -313,8 +313,8 @@ it.effect("invalid dimensions, collision groups, settings and undeclared contact
 
 it.effect("a physical contact routes a match after the sensor has updated the scene model", () =>
   Effect.scoped(Effect.gen(function*() {
-    const game = yield* drop
-    const match = yield* Session.open(game, {})
+    const { Drop } = yield* drop
+    const match = yield* Session.open(Drop, {})
     for (let i = 0; i < 45; i++) yield* match.step()
     const during = yield* match.read(s => s.current)
     assert.equal(during.name, "Landing")

@@ -2,7 +2,7 @@ import { Effect, Option, Schema } from "effect"
 import { Session } from "arcadekit"
 import { BrowserHost } from "arcadekit/browser"
 import { IndexedDB, Save } from "arcadekit/save"
-import { PauseRun, Relay, Start, WindRelay } from "../examples/relay.ts"
+import { PauseRun, Start, WindRelay } from "../examples/relay.ts"
 import { RelayScreen } from "../examples/relay-canvas.ts"
 
 const database = "arcadekit-save-test"
@@ -12,7 +12,7 @@ const store = IndexedDB.layer(database)
 
 export function create() {
   return Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-    const match = yield* Session.open(Relay, {})
+    const match = yield* Session.open(WindRelay, {})
     yield* match.send(WindRelay, new Start({ runId: "browser" }))
     yield* match.step()
     yield* match.send(WindRelay, new PauseRun())

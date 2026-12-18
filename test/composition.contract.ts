@@ -1,9 +1,9 @@
 import { Effect, type Scope } from "effect"
-import { Simulation, Session, Policy, Scene } from "arcadekit"
+import { Session, Policy, Scene } from "arcadekit"
 import { BrowserHost, Canvas } from "arcadekit/browser"
 import { RelayScreen } from "../examples/relay-canvas.ts"
 import { Boost, Finished, Race } from "../examples/race.ts"
-import { Lobby, Relay, Results, Start, WindRelay } from "../examples/relay.ts"
+import { Lobby, Results, Start, WindRelay } from "../examples/relay.ts"
 import { Scores, type Unavailable } from "../examples/ranked.ts"
 import { Rink } from "../examples/rink.ts"
 
@@ -13,7 +13,7 @@ const submit = Policy.on(Race, Finished).make(({ event, props }) => Effect.gen(f
   const scores = yield* Scores
   yield* scores.submit({ runId: props.runId, ticks: event.ticks, key: props.runId })
 }))
-const program = Relay.pipe(Simulation.withPolicy(submit), Simulation.withPreparation(prepare))
+const program = WindRelay.pipe(Scene.withPolicy(submit), Scene.withPreparation(prepare))
 const opening = Session.open(program, {})
 const restoring = Session.restore(program, "json")
 type Check<T extends true> = T
@@ -24,7 +24,7 @@ export type Checks = [
   Check<Equal<Effect.Services<typeof restoring>, Scope.Scope | Scores>>,
   Check<Equal<Effect.Error<typeof restoring>, Session.InvalidCheckpoint | "no run">>,
   Check<Equal<Effect.Success<typeof restoring>, Effect.Success<typeof opening>>>,
-  Check<Equal<Effect.Error<Effect.Success<typeof opening>["awaitExit"]>, Simulation.TickFailed | Unavailable>>
+  Check<Equal<Effect.Error<Effect.Success<typeof opening>["awaitExit"]>, Session.TickFailed | Unavailable>>
 ]
 
 declare const match: Effect.Success<typeof opening>
@@ -54,7 +54,7 @@ Scene.child(Results, { props: { runId: "3" } })
 // @ts-expect-error statuses form a closed set
 Scene.child(Rink, { props: {}, status: "hidden" })
 // @ts-expect-error wrong initial props
-Session.open(Relay, { runId: "race" })
+Session.open(WindRelay, { runId: "race" })
 // @ts-expect-error a child only exposes the facts it declares
 Scene.child(Race, { props: { runId: "test" }, onEmit: { Unknown: () => undefined } })
 // @ts-expect-error child reactions must be synchronous
@@ -62,15 +62,15 @@ Scene.child(Race, { props: { runId: "test" }, onEmit: { Finished: async () => un
 // @ts-expect-error required child props
 Scene.child(Race, { props: {} })
 // @ts-expect-error policy belongs to a scene outside this game
-Simulation.fromScene(Lobby).pipe(Simulation.withPolicy(submit))
+Lobby.pipe(Scene.withPolicy(submit))
 // @ts-expect-error preparation belongs to a scene outside this game
-Relay.pipe(Simulation.withPreparation(Scene.prepare(Rink, Effect.void)))
+WindRelay.pipe(Scene.withPreparation(Scene.prepare(Rink, Effect.void)))
 // @ts-expect-error missing services
 Effect.runPromise(Effect.scoped(opening))
 
 declare const canvas: HTMLCanvasElement
-const screen = Canvas.game(program).make({
-  size: [480, 160], views: RelayScreen.views
+const screen = Canvas.scene(program).make({
+  size: [480, 160], view: h => h.children.lobby(Canvas.scene(Lobby).make({ view: () => [] }))
 })
 const mounted = BrowserHost.mountEffect(screen, {}, canvas)
 const resumed = BrowserHost.restore(screen, "json", canvas)
@@ -81,8 +81,19 @@ export type BrowserChecks = [
   Check<Equal<Effect.Services<typeof mounted>, Scores | Scope.Scope>>,
   Check<Equal<Effect.Error<typeof mounted>, BrowserHost.CanvasUnavailable | "no run">>
 ]
-// @ts-expect-error one required view is missing
-Canvas.game(Relay).make({ size: [10, 10], views: { Lobby: RelayScreen.views.Lobby } })
+const menu = Canvas.scene(Lobby).make({ view: () => [] })
+// @ts-expect-error a child without a surface size cannot be mounted as a root
+BrowserHost.mountEffect(menu, {}, canvas)
+Canvas.scene(WindRelay).make({
+  view: h => [
+    // @ts-expect-error the race binding expects Race logic
+    h.children.race(menu),
+    // @ts-expect-error there is no such binding
+    h.children.missing(menu),
+    // @ts-expect-error the lobby and its parent cannot boost
+    h.children.lobby(menu, { onPress: { Enter: new Boost() } })
+  ]
+})
 // @ts-expect-error no steer field in the race
 match.step({ Race: { steer: 1 } })
 // @ts-expect-error the lobby takes no props
@@ -92,9 +103,9 @@ Effect.map(mounted, handle => handle.step())
 // @ts-expect-error restoring on a canvas still gives the host exclusive control over ticks
 Effect.map(resumed, handle => handle.step())
 
-const rinkGame = Simulation.fromScene(Scene.define({
+const rinkGame = Scene.define({
   name: "Rinks", children: () => ({ rink: Scene.child(Rink, { props: {} }) })
-}).logic({}))
+}).logic({})
 const rink = Session.open(rinkGame, {})
 Effect.map(rink, handle => handle.step({ Rink: { steer: 0.8 } }))
 // @ts-expect-error input must match the selected scene's layout

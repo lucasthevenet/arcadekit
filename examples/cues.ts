@@ -1,4 +1,4 @@
-import { Action, Simulation, Scene } from "arcadekit"
+import { Action, Scene } from "arcadekit"
 import { Schema } from "effect"
 import { Asset } from "arcadekit/assets"
 import { Audio } from "arcadekit/audio"
@@ -38,8 +38,8 @@ const Training = Scene.define({
   props: Race.spec.props, actions: [Restart],
   children: ({ props, model }) => ({ race: Scene.child(Race, { props, key: String(model) }) })
 }).logic({ init: () => 0, update: { Restart: $ => $.set($.model + 1) } })
-export const Practice = Simulation.fromScene(Training).pipe(
-  Simulation.withPreparation(Scene.resources(Race, () => Audio.prepare(Cues.boost))),
-  Simulation.withPolicy(Audio.on(Race, Boosted, { clip: Cues.boost, bus: "effects" })),
-  Simulation.withPolicy(Audio.on(Race, Finished, { clip: Cues.finish, bus: "effects", priority: 5 }))
+export const Practice = Training.pipe(
+  Scene.withPreparation(Scene.resources(Race, () => Audio.prepare(Cues.boost))),
+  Scene.withPolicy(Audio.on(Race, Boosted, { clip: Cues.boost, bus: "effects" })),
+  Scene.withPolicy(Audio.on(Race, Finished, { clip: Cues.finish, bus: "effects", priority: 5 }))
 )

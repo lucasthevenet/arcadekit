@@ -57,7 +57,7 @@ Effect.gen(function*() {
   // @ts-expect-error cannot send race actions to Pause
   yield* stage.input(Pause).rebind({ onPress: { Space: new Boost() } })
   // @ts-expect-error the scene must be registered
-  stage.input(Screen.game.scene)
+  stage.input(Screen.scene)
   const reader = yield* BrowserInput.open(canvas, Network.input, {
     bindings: { move: Input.pointer("x") },
     triggers: [Input.press(Input.any(Input.mouse(), Input.touch()), new Dash())]
