@@ -97,18 +97,18 @@ import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { Session } from "arcadekit"
 import { Replay } from "arcadekit/replay"
-import { Practice } from "../src/game/Practice.ts"
+import { Run } from "../src/run/Run.ts"
 import { LightBeacon } from "../src/run/Run.actions.ts"
 
 it.effect("replay preserves a lamp press made one tick too early", () =>
   Effect.gen(function*() {
-    const session = yield* Session.open(Practice, { course: "cove" })
+    const session = yield* Session.open(Run, { course: "cove" })
     const recorder = yield* Replay.record(session)
     for (let i = 0; i < 113; i++) yield* session.step({ move: 1 })
     const ticket = yield* session.player.send(new LightBeacon())
     yield* session.step({ move: 1 })
     const receipt = yield* ticket.awaitConfirmed
-    const end = yield* Replay.verify(Practice, yield* recorder.stop)
+    const end = yield* Replay.verify(Run, yield* recorder.stop)
     expect(receipt._tag).toBe("Rejected")
     expect(end.state.model).toEqual({ x: 268, lit: 0, finishedAt: null })
   }))

@@ -43,7 +43,7 @@ function signature(filename: string, name: string) {
         : ts.isDeclarationStatement(node) ? [node.name] : []
       for (const id of identifiers) {
         if (!id || !ts.isIdentifier(id)) continue
-        // Destructured exports can share one declaration, e.g. Canvas.scene and Canvas.game.
+        // Destructured exports can share one declaration.
         const declaration = ts.isVariableStatement(node)
           ? ts.factory.updateVariableStatement(node, node.modifiers, ts.factory.updateVariableDeclarationList(
             node.declarationList, node.declarationList.declarations.filter(d => d.name === id)

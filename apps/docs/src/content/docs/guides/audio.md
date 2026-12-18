@@ -5,7 +5,7 @@ topics: [audio]
 
 ```ts
 import { Effect, Layer } from "effect"
-import { Simulation, Scene } from "arcadekit"
+import { Scene } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Audio } from "arcadekit/audio"
 import { WebAudio } from "arcadekit/browser"
@@ -15,8 +15,9 @@ const finish = Asset.sound("/finish.ogg")
 const Chime = Audio.on(Race, Finished, {
   clip: finish, bus: "effects", priority: 5, delivery: "confirmed"
 })
-const practice = Simulation.fromScene(Race, Scene.resources(Race, () => Audio.prepare(finish))).pipe(
-  Simulation.withPolicy(Chime)
+const practice = Race.pipe(
+  Scene.withPreparation(Scene.resources(Race, () => Audio.prepare(finish))),
+  Scene.withPolicy(Chime)
 )
 const devices = Layer.merge(Asset.layer(), WebAudio.layer({ maxVoices: 32 }))
 ```

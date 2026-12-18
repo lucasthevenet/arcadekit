@@ -18,7 +18,7 @@ const run = BrowserHost.run(screen, {}, canvas)
 
 For a 3D world with HTML controls, put `h.viewport(screen)` inside a `Browser.scene(Rink)` view. Pass the browser scene and a container to `BrowserHost.run`. See [Domino Run](https://github.com/lucasthevenet/arcadekit/blob/main/examples/dominoes-view.ts) for a timer over a Three.js board.
 
-Use `Three.game(game)` to draw the visible children of a scene tree in declaration order. The browser host owns the clock, input and renderer lifetime. `Three.gltf` creates an asset reference for a self-contained GLB or embedded glTF. Caller-supplied geometries and materials stay caller-owned.
+For a shared surface, use `Three.scene(root).make({ size, view: h => [h.children.track(Track), h.children.pause(Menu)] })`. Build each child with `Three.scene(child).make({ view })`. Children inherit the root size and paint in placement order. The browser host owns the clock, input and renderer lifetime. `Three.gltf` creates an asset reference for a self-contained GLB or embedded glTF. Caller-supplied geometries and materials stay caller-owned.
 
 Transforms accept Euler angles in `rotation` or an XYZW unit quaternion in `quaternion`. For a pose from `arcadekit/physics/3d`, pass `{ position: Vec3.toTuple(pose), quaternion: Quat.toTuple(Body.rotation(pose)) }` using `Vec3` and `Quat` from `arcadekit/math`.
 

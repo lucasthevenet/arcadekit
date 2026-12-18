@@ -7,7 +7,7 @@ Declare references once and reuse them across scenes. Declaring a reference, bun
 
 ```ts
 import { Effect, Schema } from "effect"
-import { Simulation, Scene, Tick } from "arcadekit"
+import { Scene, Tick } from "arcadekit"
 import { Asset, Manifest } from "arcadekit/assets"
 
 const Course = Schema.Struct({ start: Schema.Int, speed: Schema.Int })
@@ -27,30 +27,26 @@ const Sprint = Scene.define({
   step: $ => $.evolve({ x: x => x + $.prepared.course.speed })
 })
 
-const Circuit = Simulation.fromScene(Sprint, Scene.prepare(Sprint, Effect.gen(function*() {
+const loadCourse = Scene.prepare(Sprint, Effect.gen(function*() {
   const course = yield* Asset.acquire(Art.course)
   return { course }
-})))
+}))
+
+const Circuit = Sprint.pipe(Scene.withPreparation(loadCourse))
 ```
 
-A scene with `prepared` needs one data preparation. Its callback can read validated `props`. The engine checks the result against the type side of the schema, freezes it and passes it to `init`, ticks and views. Checkpoints encode that data so restore works offline. Keep it small and JSON-compatible. For a story or a standalone scene, supply a fixture with `Sprint.initial({}, { prepared: { course: { start: 0, speed: 2 } } })`. `Story.start`, `Story.make`, `Simulation.fromScene` and `Canvas.scene` accept the same options.
+A scene with `prepared` needs one data preparation. Its callback can read validated `props`. The engine checks the result against the type side of the schema, freezes it and passes it to `init`, ticks and views. Checkpoints encode that data so restore works offline. Keep it small and JSON-compatible. Restoring a checkpoint skips the data loader and reacquires any `Scene.resources` hooks. For fixture data, pass `Sprint.pipe(Scene.withPrepared({ course: { start: 0, speed: 2 } }))` to a host. For low-level tests, use `Sprint.initial({}, { prepared: data })` or `Story.start(Sprint, {}, { prepared: data })`.
 
 ## Give each view its own assets
 
 ```ts
 import { BrowserHost, Canvas } from "arcadekit/browser"
 
-const screen = Canvas.game(Circuit).withAssets({
-  Sprint: { car: Art.car }
-}).make({
+const screen = Canvas.scene(Circuit).withAssets({ car: Art.car }).make({
   size: [480, 160],
-  views: {
-    Sprint: {
-      view: (h, f) => h.image("car", {
-        image: f.assets.car, x: f.lerp(m => m.x), y: 68, width: 48, height: 32
-      })
-    }
-  }
+  view: (h, f) => h.image("car", {
+    image: f.assets.car, x: f.lerp(m => m.x), y: 68, width: 48, height: 32
+  })
 })
 
 const play = (canvas: HTMLCanvasElement) =>

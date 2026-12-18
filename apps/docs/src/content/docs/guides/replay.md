@@ -7,13 +7,12 @@ Attach a recorder to an open session, composed match or browser handle. The [rep
 
 ```ts
 import { Effect } from "effect"
-import { Simulation, Session } from "arcadekit"
+import { Session } from "arcadekit"
 import { Replay } from "arcadekit/replay"
 import { Boost, Race } from "./examples/race.ts"
 
-const game = Simulation.fromScene(Race)
 const inspect = Effect.gen(function*() {
-  const live = yield* Session.open(game, { runId: "practice" })
+  const live = yield* Session.open(Race, { runId: "practice" })
   const recorder = yield* Replay.record(live, { checkpointInterval: 15 })
   for (let tick = 1; tick <= 76; tick++) {
     if (tick === 1 || tick === 31) yield* live.send(new Boost())
@@ -21,9 +20,9 @@ const inspect = Effect.gen(function*() {
   }
   const json = Replay.encode(yield* recorder.stop)
   const recording = yield* Replay.decode(json)
-  const finish = yield* Replay.verify(game, recording)
-  const boost = yield* Replay.seek(game, recording, 31)
-  const fork = yield* Replay.branch(game, recording, 30)
+  const finish = yield* Replay.verify(Race, recording)
+  const boost = yield* Replay.seek(Race, recording, 31)
+  const fork = yield* Replay.branch(Race, recording, 30)
   const withoutBoost = yield* fork.step()
   return [finish.tick, boost.state.model.distance, withoutBoost.state.model.distance] // [76, 55, 43]
 })
@@ -31,14 +30,16 @@ const inspect = Effect.gen(function*() {
 await Effect.runPromise(Effect.scoped(inspect))
 ```
 
+Use the same logic that produced the recording. Verification, seeking and branching read the recorded data without starting live commands, acquiring resources or submitting confirmed scores. When a branch can enter a new child that needs prepared data, supply a pure fixture in `prepare`.
+
 ## What to inspect
 
 | Operation | Result |
 | --- | --- |
 | `yield* recorder.snapshot` | An immutable recording so far. `yield* recorder.stop` also detaches the recorder. Closing the scope detaches it automatically. |
-| `yield* Replay.verify(game, recording)` | Re-executes every retained tick from the initial checkpoint, checking inputs, receipts, facts, state, routes and checkpoint fingerprints. Returns the final position. |
-| `yield* Replay.seek(game, recording, tick)` | Replays from the closest **earlier** checkpoint. Uses absolute ticks. The requested tick still runs, so its receipts and events are available. Use `verify` to check the entire prefix. |
-| `yield* Replay.branch(game, recording, tick)` | A fresh scoped headless handle at that position. Send new actions and step it independently. You can attach another recorder to this handle. |
+| `yield* Replay.verify(Race, recording)` | Re-executes every retained tick from the initial checkpoint, checking inputs, receipts, facts, state, routes and checkpoint fingerprints. Returns the final position. |
+| `yield* Replay.seek(Race, recording, tick)` | Replays from the closest **earlier** checkpoint. Uses absolute ticks. The requested tick still runs, so its receipts and events are available. Use `verify` to check the entire prefix. |
+| `yield* Replay.branch(Race, recording, tick)` | A fresh scoped headless handle at that position. Send new actions and step it independently. You can attach another recorder to this handle. |
 | `Replay.diff(left, right)` | The first difference between two recordings with a common starting point, or `undefined`. |
 | `Snapshot.hash(json)` and `Snapshot.diff(left, right)` | Fingerprint a checkpoint or locate its first different field, including nested scene and world data. Keys are compared in canonical order. Array order matters. |
 

@@ -126,15 +126,17 @@ const WebSurvey = Browser.scene(Survey).make({
 
 ## Drive a session manually
 
-`Simulation.fromScene(Race)` describes a single simulation. Attach an Effect with `Simulation.withPolicy`, as in [the score policy](../../../../../../examples/ranked.ts). Its service requirements follow the game into `Session.open` and `Canvas.game`. Supply services with `Effect.provideService` or an Effect Layer.
+Pass the result of `Scene.define(spec).logic(program)` straight to `Session.open`. A leaf returns its own state from `read`. A parent returns a snapshot with `scenes` and `current`, as in [Wind Relay](/guides/composition/). Both have the same lifecycle.
+
+Use `Race.pipe(Scene.withPolicy(SubmitResult))` for a ranked variant, as in [the score policy](../../../../../../examples/ranked.ts). The original `Race` stays available for practice. Pass the configured scene to `Session.open` or `Canvas.scene` and provide the required services with `Effect.provideService` or a Layer.
 
 ```ts
 import { Effect } from "effect"
-import { Simulation, Session } from "arcadekit"
+import { Session } from "arcadekit"
 import { Boost, Race } from "./examples/race.ts"
 
 const run = Effect.gen(function*() {
-  const match = yield* Session.open(Simulation.fromScene(Race), { runId: "practice" })
+  const match = yield* Session.open(Race, { runId: "practice" })
   const ticket = yield* match.send(new Boost())
   yield* match.step()
   return yield* ticket.awaitConfirmed
@@ -164,6 +166,8 @@ Move child selection to [`children` on the parent definition](/guides/compositio
 
 Replace `h.viewport(draw, options)` with a renderer built by `Canvas.scene(logic).make`. Move shortcuts and bindings into that renderer. For direct Canvas drawing, return `h.paint("board", ctx => draw(ctx, frame))` from its view. Replace a separately mounted board and attached controls with one browser scene containing `h.viewport(Board)` and the HTML controls.
 
-Move definition constructors and modifiers to `Simulation`, including `fromScene`, `withPolicy` and `withPreparation`. Move `open`, `restore`, runtime handles and lifecycle errors to `Session`. Use `Simulation.TickFailed` for tick errors and `Action.Ticket` for confirmation. Direct scene shorthand works for scenes without required prepared data. Use `Simulation.fromScene(scene, { prepared })` when initialization needs it.
+Pass the scene directly to `Session.open`, `Session.restore`, `Session.start` and the replay functions. Move modifiers to `Scene.withPolicy` and `Scene.withPreparation`. Use `scene.pipe(Scene.withPrepared(data))` for a fixture. Handle `Session.TickFailed` for tick errors and use `Action.Ticket` for confirmation.
+
+Use `Canvas.scene(root).make({ size, view })` for a [shared renderer surface](/guides/composition/#mount-the-relay). Place each child with `h.children`. Pixi, Three and Vgpu use the same convention.
 
 Declare player actions once with `Action.player`. Remove custom command schemas and intent mappings. Change client submissions to `client.player.send(action)` and move network-only selectors to `client.prediction.read` or `client.prediction.changes` on a managed client. Upgrade all peers together to wire version 4. Composed checkpoints use format 3. Replay format 4 records deterministic player slots and named child requests. Make new composed saves and recordings for this release.

@@ -86,11 +86,11 @@ Children step before their parent. The committed state applies to the next tick.
 
 ## Place the child in a browser view
 
-The game owns the child even if its view is absent. Use `h.children.race(Track)` for a renderer and `h.children.race(WebRace)` for an HTML scene. Both can present the same instance, as in [Rally](/guides/game/#place-the-arena-in-a-view). `h.children.race.active` reports whether the child exists. Read `h.children.race.status` for its activity. A temporary tooltip can be an ordinary Effect UI component.
+The parent owns the child even if its view is absent. In `Browser.scene`, place a renderer or an Effect UI view alongside HTML. Use `h.children.race(Track)` for a renderer and `h.children.race(WebRace)` for an HTML scene. Both can present the same instance, as in [Rally](/guides/game/#place-the-arena-in-a-view). `h.children.race.active` reports whether the child exists. Read `h.children.race.status` for its activity. A temporary tooltip can be an ordinary Effect UI component.
 
 ## Load and switch safely
 
-For scenes without a `prepared` schema, `Simulation.withPreparation(Scene.prepare(Race, state => acquireCourse(state.props.runId)))` runs after initialization. These resource hooks run in registration order and discard their results. Use `Effect.acquireRelease` or `Effect.addFinalizer` to tie resource lifetimes to the instance. A scene that needs data in `init` can declare a `prepared` schema as shown in [assets](/guides/assets/). `Scene.resources` adds an after-init hook to either kind of scene.
+For scenes without a `prepared` schema, `Scene.withPreparation(Scene.prepare(Race, state => acquireCourse(state.props.runId)))` runs after initialization. These resource hooks run in registration order and discard their results. Use `Effect.acquireRelease` or `Effect.addFinalizer` to tie resource lifetimes to the instance. A scene that needs data in `init` can declare a `prepared` schema as shown in [assets](/guides/assets/). `Scene.resources` adds an after-init hook to either kind of scene.
 
 `Session.open` waits for the initial tree. Later changes prepare new siblings together while the previous children keep running. They switch together on a tick boundary. A browser host drives those ticks automatically. With `Session.open`, keep calling `match.step()` while work is pending.
 
@@ -100,7 +100,57 @@ For scenes without a `prepared` schema, `Simulation.withPreparation(Scene.prepar
 
 ## Mount the relay
 
-[The Canvas example](../../../../../../examples/relay-canvas.ts) supplies a typed view for every scene in the tree using `Canvas.game(Relay).make({ size, views })`. In a browser app, start `Effect.runFork(play(canvas))` and interrupt the returned fiber to unmount. Focus the canvas, press Enter to start, Space to boost, P to pause and Enter to resume or leave results.
+[The Canvas example](../../../../../../examples/relay-canvas.ts) uses the same `WindRelay` logic as the headless session. A child view borrows the root's surface and clock. Only the root needs a size. Define a view for each binding you want to show.
+
+```ts
+import { BrowserHost, Canvas } from "arcadekit/browser"
+import { Boost } from "./examples/race.ts"
+
+const Home = Canvas.scene(Lobby).make({
+  view: h => h.text("start", {
+    x: 24, y: 80, font: "bold 20px sans-serif", fill: "#fff", value: "Enter to start"
+  })
+})
+
+const Track = Canvas.scene(Race).make({
+  onPress: { Space: new Boost() },
+  view: (h, frame) => h.circle("runner", {
+    x: 24 + frame.lerp(m => m.distance) * 4.32, y: 80, radius: 9, fill: "#7cedcf"
+  })
+})
+
+const Menu = Canvas.scene(Pause).make({
+  view: h => h.text("resume", {
+    x: 24, y: 48, font: "bold 20px sans-serif", fill: "#fff", value: "Enter to resume"
+  })
+})
+
+const Finish = Canvas.scene(Results).make({
+  view: (h, frame) => h.text("time", {
+    x: 24, y: 80, font: "bold 20px sans-serif", fill: "#fff",
+    value: `Finished in ${frame.props.ticks} ticks. Enter to return`
+  })
+})
+
+const screen = Canvas.scene(WindRelay).make({
+  size: [480, 160],
+  view: h => [
+    h.draw((draw, frame) => draw.rect("sky", {
+      x: 0, y: 0, width: frame.size[0], height: frame.size[1], fill: "#102a43"
+    })),
+    h.children.lobby(Home, { onPress: { Enter: new Start({ runId: "practice" }) } }),
+    h.children.race(Track, { onPress: { KeyP: new PauseRun() } }),
+    h.children.pause(Menu, { onPress: { Enter: new Continue() } }),
+    h.children.results(Finish, { onPress: { Enter: new ReturnHome() } })
+  ]
+})
+
+const mount = (canvas: HTMLCanvasElement) => BrowserHost.run(screen, {}, canvas)
+```
+
+The host builds the layout once. It paints the returned layers in order, skipping absent and sleeping children. Each `h.draw` callback receives the parent's current frame. The track draws underneath the pause menu, even while its simulation is paused. `Space` belongs to the race. The placement adds `P` for its parent's pause action.
+
+In a browser app, start `Effect.runFork(mount(canvas))` and interrupt the returned fiber to unmount. Focus the canvas, press Enter to start, Space to boost, P to pause and Enter to resume or leave results.
 
 The active panel supplies input bindings. Actions go to the nearest scene that declares them, starting with the focused child and moving up the tree. The Race panel uses `onPress: { Space: new Boost(), KeyP: new PauseRun() }`. Race handles `Boost` and WindRelay handles `PauseRun`. A gamepad can send the same action with `triggers: [Input.press(Input.gamepad("Start"), new PauseRun())]`.
 
