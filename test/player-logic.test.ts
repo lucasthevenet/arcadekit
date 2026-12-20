@@ -1,4 +1,5 @@
 import { Multiplayer } from "arcadekit/multiplayer"
+import { WorkerHost } from "arcadekit/worker"
 import { Replay } from "arcadekit/replay"
 import assert from "node:assert/strict"
 import { it } from "@effect/vitest"
@@ -193,3 +194,30 @@ it.effect("a player version mismatch fails at the rollback handshake", () =>
     const result = yield* Effect.flip(Multiplayer.client(build(2), "0", yield* host.snapshot("0")))
     assert.ok(result instanceof Multiplayer.InvalidPacket)
   }))
+
+it.live("worker frames keep player events separate from arena facts and transfer checkpoint state", () =>
+  Effect.gen(function*() {
+    const { port1, port2 } = new MessageChannel()
+    const detach = WorkerHost.serve(game, port1)
+    yield* Effect.addFinalizer(() => Effect.sync(() => { detach(); port1.close() }))
+    const worker = yield* WorkerHost.open(game, port2, { props: {}, players: 2 })
+    const batch = { messages: [dash, dash] }
+    const actual = yield* worker.step(batch)
+    const local = game.step(game.initial({}, { players: 2 }), batch)
+    assert.deepEqual(actual.events, local.events)
+    assert.deepEqual(actual.playerEvents, local.playerEvents)
+    assert.ok(actual.playerEvents?.[1]?.[0] instanceof Dashed)
+    assert.equal(yield* worker.checkpoint, game.checkpoint(local.state))
+  }))
+
+it("distinguishes player messages with the same tag and a different encoded payload", () => {
+  const score = (amount: typeof Schema.String | typeof Schema.Int) => {
+    class Claim extends Message.player("Claim", { input: { amount } }) {}
+    const scene = Scene.define({ name: "Claim", clock: Tick.fixed(60), messages: [Claim] }).logic({
+      update: { Claim: $ => $.model }
+    })
+    return Multiplayer.define(scene, { maxPlayers: 2 }).signature
+  }
+  assert.equal(score(Schema.Int), score(Schema.Int))
+  assert.notEqual(score(Schema.Int), score(Schema.String))
+})
