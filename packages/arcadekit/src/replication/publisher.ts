@@ -1,12 +1,10 @@
 import type * as Schema from "effect/Schema"
-import type * as Input from "../Input.js"
 import type * as Scene from "../Scene.js"
 import { randomId } from "../internal/randomId.js"
 import { capacity } from "../internal/runtime.js"
-import type * as Multiplayer from "../multiplayer/Multiplayer.js"
 import { checkMatch } from "../multiplayer/wire.js"
 import { diff } from "../replay/values.js"
-import { Failure, type Contract, type Plan, type Projection } from "./model.js"
+import { Failure, type Authority, type Contract, type Plan, type Projection, type EntityProjection } from "./model.js"
 import { attempt, bounded, codecs, limits, readControl, retain } from "./wire.js"
 
 type Encoded = {
@@ -17,14 +15,22 @@ type Encoded = {
 }
 
 /** Bind projections to the authority. Each connection has a separate visibility set and baseline. */
-export function project<D extends Scene.Spec, P extends string, L extends Input.Layout, E, R, S, V, O, X>(
-  rules: Multiplayer.Bound<D, P, L, E, R>, contract: Contract<S, V, O>,
+export function project<D extends Scene.Spec, P extends string, S, V, O, X>(
+  rules: Authority<D, P>, contract: Contract<S, V, O>,
   options: Projection<NoInfer<D>, NoInfer<P>, X, NoInfer<S>, NoInfer<V>, NoInfer<O>>
 ): Plan<D, P> {
   const { history, maxEntities, maxPacketBytes } = limits(options)
   const every = capacity(options.every ?? 1), keyframeEvery = capacity(options.keyframeEvery ?? 120)
   const codec = codecs(contract)
   if (!!codec.owner !== !!options.owner) throw new TypeError("Owner schema and projection must be supplied together")
+  const rows = options.entities ? options as EntityProjection<D, P, X, V> : undefined
+  if (!!contract.entity !== !!rows) throw new TypeError("Entity schema and projection must be supplied together")
+  if (contract.messages) {
+    const allowed = new Set(rules.scene.spec.messages?.filter(message => message.source === "player"))
+    if (allowed.size !== contract.messages.length || contract.messages.some(message => !allowed.delete(message))) {
+      throw new TypeError("Public messages must match the player messages declared by the scene")
+    }
+  }
   const { signature, players } = rules
   return {
     signature,
@@ -32,26 +38,37 @@ export function project<D extends Scene.Spec, P extends string, L extends Input.
       checkMatch(match)
       if (player !== null && (!players.includes(player) || player.length > 256)) throw new Failure({ reason: "protocol" })
       const stream = randomId()
+      const slot = player === null ? -1 : players.indexOf(player)
+      let member: string | undefined
       const sent = new Map<number, Encoded>()
       let previous: Encoded | undefined, base: Encoded | undefined
       let lastFull = -Infinity, resetThrough = -1
 
       function capture(state: Scene.State<D>): Encoded {
-        const include = options.interest(state, player)
+        let owner: Schema.Json | undefined
+        if (player !== null && codec.owner) {
+          const status = state.players[slot]
+          if (!status?.present || (member !== undefined && member !== status.member)) {
+            throw new Failure({ reason: "protocol" })
+          }
+          member = status.member
+          owner = codec.owner.encode(options.owner!(state, { player, slot, member }))
+        }
+        const include = rows?.interest(state, player)
         const entities = new Map<string, Schema.Json>()
-        for (const item of options.entities(state, player)) {
-          const id = options.id(item)
+        if (rows && include) for (const item of rows.entities(state, player)) {
+          const id = rows.id(item)
           if (include(item, previous?.entities.has(id) ?? false) !== true) continue
           if (typeof id !== "string" || !id.trim() || id.length > 256 || entities.has(id)) {
             throw new TypeError("Expected unique, nonempty network IDs up to 256 characters")
           }
           if (entities.size >= maxEntities) throw new Failure({ reason: "limit" })
-          entities.set(id, codec.entity.encode(options.entity(item, state, player)))
+          entities.set(id, codec.entity.encode(rows.entity(item, state, player)))
         }
         return {
           tick: state.tick, entities,
           shared: codec.shared.encode(options.shared(state)),
-          owner: player === null ? undefined : codec.owner?.encode(options.owner!(state, player))
+          owner
         }
       }
 

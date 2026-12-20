@@ -1,23 +1,36 @@
 import * as Effect from "effect/Effect"
 import * as Semaphore from "effect/Semaphore"
+import type * as Scene from "../Scene.js"
 import type * as Scope from "effect/Scope"
 import type * as Input from "../Input.js"
 import { capacity } from "../internal/runtime.js"
 import type * as Multiplayer from "../multiplayer/Multiplayer.js"
 import { protocol } from "../multiplayer/wire.js"
 import type * as Transport from "../transport/Transport.js"
-import { Failure, type Contract, type View } from "./model.js"
+import { Failure, type Contract, type View, type Definition, type Projection, type Authority } from "./model.js"
+import { project } from "./publisher.js"
 import { receiver, type ReceiverOptions } from "./receiver.js"
 
 export * from "./model.js"
-export { project } from "./publisher.js"
 export { receiver, type Receiver, type ReceiverOptions } from "./receiver.js"
 
 /** A client needs only the output codecs, interpolation rule and (for players) input metadata. */
-export function define<S, V, O = never>(contract: Contract<S, V, O>): Contract<S, V, O> {
+export function define<S, V = never, O = never>(contract: Contract<S, V, O>): Definition<S, V, O> {
   if (!contract.name.trim() || contract.name.length > 256) throw new TypeError("Invalid replication name")
   capacity(contract.version)
-  return Object.freeze({ ...contract })
+  if (contract.messages?.some(message => message.source !== "player")) throw new TypeError("Expected player messages")
+  const view = Object.freeze({ ...contract, ...(contract.messages && { messages: Object.freeze([...contract.messages]) }) })
+  function make<D extends Scene.Spec, P extends string, X>(options: Projection<D, P, X, S, V, O> & {
+    readonly game?: Authority<D, P>
+    readonly scene?: Scene.Scene<D>
+  }) {
+    function bind(authority: Authority<D, P>) {
+      if (options.scene && authority.scene.step !== options.scene.step) throw new TypeError("Projection belongs to another scene")
+      return project(authority, view, options)
+    }
+    return options.game ? bind(options.game) : Object.freeze({ bind })
+  }
+  return Object.freeze({ ...view, make: make as Definition<S, V, O>["make"] })
 }
 
 export interface Stats {

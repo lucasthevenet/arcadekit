@@ -59,7 +59,7 @@ type Distinct<L extends Scene.Any, X> = X extends Extension
 /** The vocabulary comes from the host. Only child placement and world drawing belong to ArcadeKit. */
 export type Helper<K, V extends View.Elements, F extends TypeLambda, L extends Scene.Any, C extends TypeLambda = NoPlacement, X = undefined> =
   View.WithTags<Scene.Intent<L["spec"]> | LocalIntent<X>, Scene.Props<L["spec"]>, V> & (X extends Extension ? { readonly local: Local<X> } : {}) & {
-    readonly children: {
+    readonly children: Scene.Children<L["spec"]> & {
       readonly [N in keyof Bindings<L>]-?: Child<K, Extract<Bindings<L>[N], Scene.Mount>["scene"], Scene.Intent<L["spec"]> | LocalIntent<X>, C>
     }
     readonly viewport: Kind<F, never, never, never, L["spec"]>
@@ -99,8 +99,9 @@ export function host<F extends TypeLambda, C extends TypeLambda = NoPlacement>()
           const snapshot = h.props
           const state = snapshot.state as Scene.State<L["spec"]>
           // Conditional entries can be absent. Reading a placer never creates an instance.
-          const children = new Proxy({}, {
-            get(_, name) {
+          const children = new Proxy(state.children ?? {}, {
+            get(target, name) {
+              if (Object.hasOwn(target, name)) return Reflect.get(target, name)
               if (typeof name !== "string") return undefined
               const bound = snapshot.children.get(name)
               const place = (child: Screen<K, Scene.Any, unknown> | object, options?: unknown) => {

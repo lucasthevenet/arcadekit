@@ -2,4 +2,4 @@
 "arcadekit": minor
 ---
 
-Record player facts and their producer separately from submitted commands and arena events. Verify per-member state, include player contracts in the network handshake and show slot provenance in the inspector. Upgrade all peers to wire version 7 and create new recordings with replay format 8.
+Record encoded child facts, paths and producer information separately from root submissions and events. Verify nested state and show child paths in the inspector. Upgrade all peers to wire version 7 and create new recordings with replay format 8.

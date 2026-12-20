@@ -8,3 +8,11 @@ export const Emission = Schema.Struct({
   index, start: index, count: Schema.Int.check(Schema.isGreaterThan(0))
 })
 export type Emission = typeof Emission.Type
+
+/** Schema-encoded child facts can cross a worker boundary without a static child registry. */
+export const ChildEvents = Schema.Struct({
+  path: Schema.NonEmptyArray(Schema.Struct({ name: Schema.String, key: Schema.String })),
+  events: Schema.NonEmptyArray(Schema.JsonObject),
+  emissions: Schema.Array(Emission)
+})
+export type ChildEvents = typeof ChildEvents.Type

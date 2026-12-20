@@ -46,6 +46,25 @@ it.effect("binds queued and sampled commands once, preserving order and slot inp
     assert.deepEqual((yield* Replay.verify(scene, recording)).state, frame.state)
   }))
 
+it("freezes every layer of a sampled frame, including vector controls and command payloads", () => {
+  class Aim extends Message.player("Aim", { input: { targets: Schema.Array(Schema.Int) } }) {}
+  const range = Scene.define({
+    name: "Aim", clock: Tick.fixed(30), model: Schema.Int,
+    input: Input.layout({ move: Input.vector() }), messages: [Aim]
+  }).logic({
+    init: () => 0,
+    update: { Aim: ($, message) => $.set($.model + message.targets.length) }
+  })
+  const batch = { input: { move: { x: 1, y: 0 } }, commands: [new Aim({ targets: [1] })] }
+  const frame = range.step(range.initial({}), { players: [batch] })
+  const sample = frame.players[0]!
+  const command = sample.commands[0]!
+  for (const part of [frame.players, sample, sample.input, sample.input.move, sample.commands, command, command.targets]) {
+    assert.ok(Object.isFrozen(part))
+  }
+  assert.ok(!Object.isFrozen(batch.commands) && !Object.isFrozen(batch.input.move))
+})
+
 it("validates local frames, neutralizes absent slots and preserves slot zero shorthand", () => {
   const state = scene.initial({}, { players: 2 })
   const sample = { input: { aim: 0.5 }, commands: [] }

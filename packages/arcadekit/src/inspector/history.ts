@@ -56,18 +56,18 @@ function collect(entry: Entry): Item[] {
         name: receipt.message._tag, value: receipt
       })
     }
-    function events(facts: typeof frame.events, origins: typeof frame.emissions, player?: number) {
+    function events(facts: readonly { readonly _tag?: unknown }[], origins: typeof frame.emissions, path?: readonly unknown[]) {
       let range = 0
       for (const [index, event] of facts.entries()) {
         const origin = origins?.[range]
         if (origin && index + 1 === origin.start + origin.count) range++
         result.push({
-          ...source, kind: "Event", name: event._tag,
-          value: { event, origin, ...(player !== undefined && { player }) }
+          ...source, kind: "Event", name: String(event._tag),
+          value: { event, origin, ...(path && { path }) }
         })
       }
     }
-    frame.playerEvents?.forEach((facts, player) => events(facts, frame.playerEmissions?.[player], player))
+    frame.childEvents?.forEach(group => events(group.events, group.emissions, group.path))
     events(frame.events, frame.emissions)
   }
   const move = commit.frames.flatMap(f => f.frame.commands ?? []).find(c => "_tag" in c)

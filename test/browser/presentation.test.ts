@@ -27,7 +27,7 @@ const WebArena = Browser.scene(Arena).make({
 
 test("a browser view can attach to a configured root without acquiring its resources again", async () => {
   const Root = Scene.define({
-    name: "Root", children: () => ({ arena: Scene.child(Arena, { props: {} }) })
+    name: "Root", mounts: () => ({ arena: Scene.hosted(Arena, { props: {} }) })
   }).logic({})
   let loads = 0
   const Ready = Root.pipe(Scene.withPreparation(Scene.resources(Arena, () =>
@@ -49,12 +49,12 @@ test("the HTML tree can be removed for ten ticks during a single search", async 
   let releases = 0
   const target = document.createElement("div")
   document.body.appendChild(target)
-  const arena = Scene.child(Arena, { props: {} })
+  const arena = Scene.hosted(Arena, { props: {} })
   const pending = Effect.acquireRelease(
     Effect.sync(() => { starts++ }), () => Effect.sync(() => { releases++ })
   ).pipe(Effect.andThen(Effect.never))
   const Rally = Scene.define({
-    name: "Rally", messages: [Join, Cancel], children: () => ({ arena })
+    name: "Rally", messages: [Join, Cancel], mounts: () => ({ arena })
   }).logic({
     update: { Join: $ => $.run(arena.join(pending)), Cancel: $ => $.run(arena.cancelJoin()) }
   })
@@ -195,8 +195,8 @@ test("two placements of the same child logic isolate held controls and player co
     update: { Boost: $ => $.evolve({ boosts: n => n + 1 }) }
   })
   const Race = Scene.define({
-    name: "Race", clock: Tick.fixed(60), children: () => ({
-      left: Scene.child(Driver, { props: {} }), right: Scene.child(Driver, { props: {} })
+    name: "Race", clock: Tick.fixed(60), mounts: () => ({
+      left: Scene.hosted(Driver, { props: {} }), right: Scene.hosted(Driver, { props: {} })
     })
   }).logic({})
   const Lane = Canvas.scene(Driver).make({
@@ -280,8 +280,8 @@ test("the active camera can change without a new game", async () => {
 test("a paused child keeps its canvas and a sleeping child resumes the same game", async () => {
   const App = Scene.define({
     name: "App", model: Schema.Int, messages: [Join],
-    children: ({ model }) => ({
-      arena: Scene.child(Arena, {
+    mounts: ({ model }) => ({
+      arena: Scene.hosted(Arena, {
         props: {}, status: model === 1 ? "paused" : model === 2 ? "sleeping" : "active"
       })
     })

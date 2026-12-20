@@ -1,6 +1,6 @@
 import * as Effect from "effect/Effect"
 
-/** State consists of immutable records, arrays and scalars. Avoid traversing shared subtrees twice. */
+/** Cache branches for shared subtrees and cycles. Flat records need no traversal cache. */
 const frozen = new WeakSet<object>()
 
 /**
@@ -25,11 +25,19 @@ export function freeze<A>(value: A): A {
       throw new TypeError("Mutable containers do not belong in scene data")
     }
     Object.freeze(value)
-    frozen.add(value)
+    let branch = false
     try {
-      for (const child of Object.values(value)) freeze(child)
+      for (const child of Object.values(value)) {
+        if (child === null || typeof child !== "object") continue
+        if (!branch) {
+          // Register before descending, even when the first child points back to us.
+          frozen.add(value)
+          branch = true
+        }
+        freeze(child)
+      }
     } catch (error) {
-      frozen.delete(value)
+      if (branch) frozen.delete(value)
       throw error
     }
   }

@@ -18,14 +18,14 @@ export const drop = Effect.gen(function*() {
   const Drop = Scene.define({
     name: "Drop", clock: scene.spec.clock, messages: [DropAgain, ShowResult],
     model: Schema.Struct({ ticks: Schema.NullOr(Schema.Int) }),
-    children: ({ model }) => ({
-      landing: model.ticks === null && Scene.child(scene, {
+    mounts: ({ model }) => ({
+      landing: model.ticks === null && Scene.hosted(scene, {
         props: {},
         onEmit: {
           Landed: ({ ticks }) => new ShowResult({ ticks })
         }
       }),
-      result: model.ticks !== null && Scene.child(Result, { props: { ticks: model.ticks } })
+      result: model.ticks !== null && Scene.hosted(Result, { props: { ticks: model.ticks } })
     })
   }).logic({
     init: () => ({ ticks: null }),

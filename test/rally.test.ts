@@ -122,7 +122,7 @@ it.effect("a save during search keeps practice and abandons the request", () =>
 
 it.effect("only a committed join can replace practice, even when both maps have identical props", () =>
   Effect.scoped(Effect.gen(function*() {
-    const arena = Scene.child(Arena, { props: { map: "training" } })
+    const arena = Scene.hosted(Arena, { props: { map: "training" } })
     const attempts: Deferred.Deferred<void, "Failed">[] = []
     const join = Effect.gen(function*() {
       const gate = yield* Deferred.make<void, "Failed">()
@@ -131,7 +131,7 @@ it.effect("only a committed join can replace practice, even when both maps have 
       return yield* Session.open(Arena, { map: "training" })
     })
     const Root = Scene.define({
-      name: "Root", clock: Arena.spec.clock, messages: [Play, CancelSearch], children: () => ({ arena })
+      name: "Root", clock: Arena.spec.clock, messages: [Play, CancelSearch], mounts: () => ({ arena })
     }).logic({
       update: {
         Play: $ => $.run(arena.join(join)),

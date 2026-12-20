@@ -122,26 +122,26 @@ export type RootServices = [
   Check<Equal<Effect.Error<typeof local>, BrowserHost.RuntimeError | Browser.ViewportError | BrowserHost.CanvasUnavailable>>
 ]
 // @ts-expect-error local props and an independent session are mutually exclusive
-Scene.child(Arena, { props: { map: "training" }, session: Effect.never })
+Scene.hosted(Arena, { props: { map: "training" }, session: Effect.never })
 // @ts-expect-error a hosted child needs a player, confirmed observations and state of the chosen scene
-Scene.child(Arena, { session: Session.open(Pong, {}) })
+Scene.hosted(Arena, { session: Session.open(Pong, {}) })
 
-const training = Scene.child(Arena, { props: { map: "training" } })
+const training = Scene.hosted(Arena, { props: { map: "training" } })
 // @ts-expect-error Joining requires a session for this exact arena
 training.join(Session.open(Race, { runId: "wrong" }))
 // @ts-expect-error A child requires the declared map
-Scene.child(Arena, { props: { map: "missing" } })
+Scene.hosted(Arena, { props: { map: "missing" } })
 
 // @ts-expect-error The host supplies the view after the game logic is complete.
 Scene.define({ name: "Pure" }).logic({ view: () => 0 })
 // @ts-expect-error A raw simulation has no HTML view.
 BrowserHost.run(Pong, {}, surface)
 
-const bound = Scene.define({ name: "Bound", children: () => ({ training }) })
+const bound = Scene.define({ name: "Bound", mounts: () => ({ training }) })
 // @ts-expect-error A bound scene owns its declared children without a manual stack.
 bound.logic({ initial: training })
 // @ts-expect-error Bindings belong to the definition.
-bound.logic({ children: () => ({ training }) })
+bound.logic({ mounts: () => ({ training }) })
 // @ts-expect-error Recovery is derived from the definition.
 bound.logic({ restoreChild: {} })
 // @ts-expect-error The scene with this resource hook is not a member of Rally.

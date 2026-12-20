@@ -63,12 +63,12 @@ const Mode = Schema.Literals(["solo", "split", "hidden", "covered", "focused", "
 class Select extends Message.make("Select", { input: { mode: Mode } }) {}
 const Layers = Scene.define({
   name: "Layers", model: Mode, messages: [Select],
-  children: ({ model }) => ({
-    lobby: Scene.child(Lobby, { props: {}, status: model === "covered" ? "sleeping" : model === "focused" ? "paused" : "active" }),
-    rink: model !== "solo" && model !== "overlay" && Scene.child(Rink, {
+  mounts: ({ model }) => ({
+    lobby: Scene.hosted(Lobby, { props: {}, status: model === "covered" ? "sleeping" : model === "focused" ? "paused" : "active" }),
+    rink: model !== "solo" && model !== "overlay" && Scene.hosted(Rink, {
       props: {}, status: model === "hidden" || model === "covered" ? "sleeping" : "active"
     }),
-    pause: (model === "covered" || model === "overlay") && Scene.child(Pause, { props: {} })
+    pause: (model === "covered" || model === "overlay") && Scene.hosted(Pause, { props: {} })
   })
 }).logic({
   init: () => "solo",
@@ -120,7 +120,7 @@ it.effect("a failure in one sibling commits no tickets, events or policies from 
     const policy = Policy.on(Requests, RunRequested).make(() => Effect.sync(() => { published = true }))
     const game = Scene.define({
       name: "Atomic",
-      children: () => ({ requests: Scene.child(Requests, { props: {} }), broken: Scene.child(broken, { props: {} }) })
+      mounts: () => ({ requests: Scene.hosted(Requests, { props: {} }), broken: Scene.hosted(broken, { props: {} }) })
     }).logic({}).pipe(Scene.withPolicy(policy))
     const match = yield* Session.open(game, {})
     const events = yield* Effect.forkChild(Stream.runCollect(match.events), { startImmediately: true })
@@ -139,8 +139,8 @@ it.effect("a failure in one sibling commits no tickets, events or policies from 
 it.effect("invalid topology and duplicate names fail at entry", () =>
   Effect.gen(function*() {
     const slow = Scene.define({ name: "Slow", model: Schema.Struct({}), clock: Tick.fixed(30) }).logic({ init: () => ({}) })
-    const duplicate = Scene.define({ name: "Lobby", children: () => ({ lobby: Scene.child(Lobby, { props: {} }) }) }).logic({})
-    const badClock = Scene.define({ name: "Root", children: () => ({ slow: Scene.child(slow, { props: {} }) }) }).logic({})
+    const duplicate = Scene.define({ name: "Lobby", mounts: () => ({ lobby: Scene.hosted(Lobby, { props: {} }) }) }).logic({})
+    const badClock = Scene.define({ name: "Root", mounts: () => ({ slow: Scene.hosted(slow, { props: {} }) }) }).logic({})
     const a = yield* Effect.exit(Session.open(duplicate, {}))
     const b = yield* Effect.exit(Session.open(badClock, {}))
     assert.ok(a._tag === "Failure" && /Duplicate scene/.test(String(Cause.squash(a.cause))))

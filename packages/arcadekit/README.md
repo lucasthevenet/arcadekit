@@ -121,19 +121,19 @@ Open **Profile** to select a slow tick and inspect its ECS systems, display fram
 A game is a root scene. Use `Scene.define(spec).logic({ init, update, step })` to define it. Return a new model from an update, or chain `$.evolve(patch).emit(fact)`. Emit a declared event for gameplay feedback or return `$.model` to ignore a request. A pause message can return `$.evolve({ paused: true })`. The parent selects its children from the model.
 
 ```ts
-children: ({ model }) => ({
-  race: model._tag === "Racing" && Scene.child(Race, {
+mounts: ({ model }) => ({
+  race: model._tag === "Racing" && Scene.hosted(Race, {
     props: { runId: model.runId }, key: model.runId,
     status: model.paused ? "paused" : "active",
     onEmit: event => event._tag === "Finished" ? new ShowResults({ ticks: event.ticks }) : undefined
   }),
-  pause: model._tag === "Racing" && model.paused && Scene.child(Pause, { props: {} })
+  pause: model._tag === "Racing" && model.paused && Scene.hosted(Pause, { props: {} })
 })
 ```
 
 The same name, scene and key keep the race alive. Pausing freezes it under the menu. A sleeping child is hidden too. The parent listens to child events through `onEmit`. Use a single callback or a handler for each event tag. Return a parent message or `undefined` to ignore the event. Here the parent's `update` handles `ShowResults` on the same tick.
 
-Declare a persistent child once with `const arena = Scene.child(ArenaLogic, { props: { map: "training" } })` and `children: () => ({ arena })` on the definition. The parent can return `$.run(arena.join(matchmake(playlist)))`, `$.run(arena.cancelJoin())` or `$.run(arena.leave())`. Practice stays playable during the search. See [Slipstream](https://github.com/lucasthevenet/arcadekit/blob/main/examples/rally/rally.ts) for the complete flow and [Wind Relay](https://github.com/lucasthevenet/arcadekit/blob/main/examples/relay/relay.ts) for a lobby, a pausable race and results.
+Declare a persistent child once with `const arena = Scene.hosted(ArenaLogic, { props: { map: "training" } })` and `mounts: () => ({ arena })` on the definition. The parent can return `$.run(arena.join(matchmake(playlist)))`, `$.run(arena.cancelJoin())` or `$.run(arena.leave())`. Practice stays playable during the search. See [Slipstream](https://github.com/lucasthevenet/arcadekit/blob/main/examples/rally/rally.ts) for the complete flow and [Wind Relay](https://github.com/lucasthevenet/arcadekit/blob/main/examples/relay/relay.ts) for a lobby, a pausable race and results.
 
 `Session.open` and `Session.restore` give you a manual driver. `Session.start` drives ticks automatically. Pass the same scene logic to sessions, replay and renderers. Attach a policy with `Race.pipe(Scene.withPolicy(SubmitResult))`, load data with `Scene.withPreparation` or provide a fixture with `Scene.withPrepared(data)`. Tick failures are reported as `Session.TickFailed`.
 
@@ -147,7 +147,7 @@ Import `Browser` and `BrowserHost` from `arcadekit/browser`. Complete a view wit
 
 Use `Multiplayer.define` from `arcadekit/multiplayer` with `maxPlayers`. It derives the layout and player messages from the scene. Supply the ordered roster at match startup or use `Multiplayer.bind` for manual peers. Declare requests once with `Message.player`. The update receives `player.slot`. The ticket from `yield* session.player.send(message)` confirms the processing tick. Observe events or state for the outcome. Expiration and closure fail the wait. Only the authority runs policies.
 
-For per-member models and timers, bind `Player.define` rules to the arena clock with `Scene.player`. The [relay](https://github.com/lucasthevenet/arcadekit/blob/main/examples/players/arena.ts) supports local play and up to 64 connected players. Run `pnpm run bench:rollback` for [capacity measurements](https://github.com/lucasthevenet/arcadekit/blob/main/bench/rollback.md).
+For models and timers on the same clock, select one scene with `Scene.child` or keyed instances with `Scene.childMany` in `children`. Use `roster.members` as the keys for one instance per member. Reserve seats before a round with `Seats.make` from `arcadekit/server`. Limit each connection to a public and private view with `Replica.define(...).make({ shared, owner })`. The [relay](https://github.com/lucasthevenet/arcadekit/blob/main/examples/players/arena.ts) supports local play and up to 64 connected players. Run `pnpm run bench:rollback` for [capacity measurements](https://github.com/lucasthevenet/arcadekit/blob/main/bench/rollback.md).
 
 Use `ServerHost.start` from `arcadekit/server` for a dedicated fixed-tick authority, or `ServerHost.open` for manual steps. `Transport` from `arcadekit/transport` supports bounded WebSocket and in-memory connections. Acquire a member with `yield* server.claim()` and run `member.serve(connection)` per peer. On each player's device, `ClientHost.join(definition, assignment)` acquires the connection, validates the snapshot and drives prediction within `maxPrediction`. `read` and `changes` select confirmed state. Use `client.prediction` for network observations. [Rally Bay](https://github.com/lucasthevenet/arcadekit/blob/main/examples/server/server-node.ts) shows two browsers sharing one Node host.
 

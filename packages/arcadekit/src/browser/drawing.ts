@@ -20,7 +20,10 @@ export function interpolate<D extends Scene.Spec>(
 /** Build a helper without modifying the shared adapter or exposing a second copy of the model. */
 export function helper<D extends Scene.Spec, H, C>(draw: H, frame: Renderer.Frame<D>, assets: unknown, children: C) {
   const { model: _, ...state } = frame
-  return Object.assign(Object.create(draw ?? null), state, { children }, assets === undefined ? {} : { assets }) as
+  const selected = frame.children ? new Proxy(frame.children, {
+    get: (target, key) => Object.hasOwn(target, key) ? Reflect.get(target, key) : Reflect.get(children as object, key)
+  }) : children
+  return Object.assign(Object.create(draw ?? null), state, { children: selected }, assets === undefined ? {} : { assets }) as
     Renderer.Helper<D, H> & { readonly children: C }
 }
 

@@ -34,6 +34,28 @@ const play = Effect.scoped(Effect.gen(function*() {
 }))
 ```
 
+## Reserve seats before starting a match
+
+`Seats.make` gives a lobby its own reservation scope. Authenticate the caller before claiming a seat. Keep the returned handle on the server. A public member ID cannot authorize a connection.
+
+```ts
+import { Effect } from "effect"
+import { Seats, ServerHost } from "arcadekit/server"
+import { Transport } from "arcadekit/transport"
+import { online } from "./examples/players/arena.ts"
+
+const lobby = Effect.scoped(Effect.gen(function*() {
+  const seats = yield* Seats.make(["left", "right"])
+  const alice = yield* seats.claim("left")
+  const match = yield* ServerHost.start(online, { length: 40 }, { match: "heat-1", seats })
+  const [client, connection] = yield* Transport.pair()
+  yield* Effect.forkScoped(match.serve(alice, connection))
+  return yield* client.receive
+}))
+```
+
+A connection closing leaves the reservation intact. Reuse the handle with a fresh connection after a confirmed absence. Closing the claim scope releases the seat. A lobby can reuse its seats for another round after stopping the first host. For a reservation limited to one match, use `server.claim({ player, when })` to check admission against confirmed state inside the same critical section.
+
 ## Own the clock and the connections
 
 - Give each run a unique `match`. `ServerHost.start` uses the Effect clock and `Tick.driver` with the scene's `hz`. Set `maxSteps` and `backlog` to control catch-up. For a shared clock or deterministic tests, use `ServerHost.open` and `yield* server.advance` once per tick.

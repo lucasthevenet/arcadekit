@@ -96,7 +96,7 @@ it.live("scene replacement retires the previous owner even for the same scene ty
   class Reset extends Message.make("Reset") {}
   const Root = Scene.define({
     name: "Root", messages: [Reset], model: Schema.Int, clock: Rink.spec.clock,
-    children: ({ model }) => ({ rink: Scene.child(Rink, { props: {}, key: String(model) }) })
+    mounts: ({ model }) => ({ rink: Scene.hosted(Rink, { props: {}, key: String(model) }) })
   }).logic({ init: () => 0, update: { Reset: $ => $.set($.model + 1) } })
   const game = Root.pipe(Scene.withPreparation(Scene.resources(Rink, () => Effect.gen(function*() {
     const owner = yield* Command.open<number>(() => {})

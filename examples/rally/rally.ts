@@ -59,12 +59,12 @@ const matchmake = (playlist: Playlist) => Effect.gen(function*() {
   return { ...match, awaitExit: match.awaitExit.pipe(Effect.tapError(lobby.notify)) }
 })
 
-const arena = Scene.child(ArenaLogic, { props: { map: "training" } })
+const arena = Scene.hosted(ArenaLogic, { props: { map: "training" } })
 export type RallySession = Session.Managed<Session.Match<typeof RallyLogic | typeof ArenaLogic>, never>
 
 export const Rally = Scene.define({
   name: "Rally", clock: Tick.fixed(30), messages: [Play, CancelSearch, Leave],
-  children: () => ({ arena })
+  mounts: () => ({ arena })
 })
 
 export const RallyLogic = Rally.logic({

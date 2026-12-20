@@ -50,6 +50,7 @@ function run(size: number, stress: boolean) {
     for (let i = 0; i <= delay; i++) yield* host.advance
     const peers = yield* Effect.forEach(links, join)
     const authority: number[] = []
+    let predictionMs = 0, receiveMs = 0
     let maxObservedDepth = 0
     let joining: Link | undefined, activeTicks = 0
     let previous = 0
@@ -66,6 +67,7 @@ function run(size: number, stress: boolean) {
       // Close one admission, allow the vacancy to confirm and attach a fresh member.
       if (stress && i === 60) yield* Scope.close(peers.pop()!.scope, Exit.void)
       if (stress && i === 68) joining = yield* connect(String(size - 1))
+      const predict = performance.now()
       const through = yield* host.read(s => s.predicted.tick + 1)
       for (const peer of peers) {
         const slot = Number(peer.player)
@@ -91,10 +93,12 @@ function run(size: number, stress: boolean) {
       yield* host.advance
       if (i >= 0) {
         authority.push(performance.now() - begin)
+        predictionMs += begin - predict
         activeTicks += peers.length
         const last = yield* host.read(s => s.lastRollback)
         if (last?.through === through - 1) maxObservedDepth = Math.max(maxObservedDepth, last.through - last.from + 1)
       }
+      const receive = performance.now()
       for (const peer of peers) {
         peer.unread++
         if (stress && peer.player === "0" && (i + warmup) % 4 !== 3 && i !== ticks - 1) continue
@@ -103,6 +107,7 @@ function run(size: number, stress: boolean) {
           peer.unread--
         }
       }
+      if (i >= 0) receiveMs += performance.now() - receive
       if (joining && i === 68 + delay) {
         peers.push(yield* join(joining))
         joining = undefined
@@ -126,7 +131,13 @@ function run(size: number, stress: boolean) {
     assert.equal(tape.ticks.length, ticks)
     console.log(JSON.stringify({
       players: size, hz: Arena.spec.clock.hz, ticks, simulationMs: percentiles(simulation),
-      authorityMs: percentiles(authority), bytesPerActiveClientTick: round((sentBytes + receivedBytes) / activeTicks),
+      authorityMs: percentiles(authority),
+      authorityOverBudget: authority.filter(ms => ms > 1000 / Arena.spec.clock.hz).length,
+      phaseTotalsMs: {
+        clientPrediction: round(predictionMs), authority: round(authority.reduce((a, b) => a + b, 0)),
+        clientReceive: round(receiveMs)
+      },
+      bytesPerActiveClientTick: round((sentBytes + receivedBytes) / activeTicks),
       rollbacks, rollbacksPerTick: round(rollbacks / ticks), maxObservedDepth,
       replayMs: round(replayMs), retainedHeapDeltaMiB: round(used / 2 ** 20), forcedGc: !!global.gc
     }))

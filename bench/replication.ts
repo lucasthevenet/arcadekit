@@ -9,11 +9,11 @@ const contract = Replica.define({
 })
 const grid = Array.from({ length: 1024 }, (_, i) => ({ id: String(i), x: i % 32, y: i >> 5 }))
 const visible = Interest.box({ x: 0, y: 0 }, { x: 15, y: 15 })
-const plan = Replica.project(Race, contract, {
+const plan = contract.make({ game: Race,
   shared: () => 42, entities: () => grid, interest: () => visible, id: item => item.id,
   entity: ({ x, y }, state) => ({ x: x + (y === 0 ? state.tick % 20 : 0), y })
 })
-const initial = Track.initial({})
+const initial = Track.initial({}, { players: Race.players.length })
 const count = 1000
 const publisher = plan.open("bench", "mint"), full = plan.open("bench", "mint")
 const client = Replica.receiver(contract, { player: "mint" }), reference = Replica.receiver(contract, { player: "mint" })

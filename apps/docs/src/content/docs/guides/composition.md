@@ -3,9 +3,46 @@ title: "Compose scenes"
 topics: [core, browser]
 ---
 
-## Bind children to a scene
+## Share a simulation tick
 
-Declare the children a parent owns in `Scene.define`. Return a record of named children from `children({ model, props })`. The runtime evaluates the declaration after each parent tick and uses it again when restoring a save.
+Select one instance with `Scene.child` or a group with `Scene.childMany`. Each child has its own model, timers and random streams. The parent supplies the tick duration. A composed scene still has one `initial`, `step` and `checkpoint`, so you can use it directly with rollback, replay and workers.
+
+```ts
+import { Schema } from "effect"
+import { Message, Scene, Tick } from "arcadekit"
+
+class Reset extends Message.make("Reset") {}
+const Counter = Scene.define({
+  name: "Counter", model: Schema.Int, messages: [Reset]
+}).logic({
+  init: () => 0,
+  step: $ => $.model + 1,
+  update: { Reset: () => 0 }
+})
+
+const Board = Scene.define({
+  name: "Board", clock: Tick.fixed(30), messages: [Reset],
+  children: () => ({
+    round: Scene.child(Counter, {}),
+    lanes: Scene.childMany(Counter, { keys: ["north", "south"] })
+  })
+}).logic({
+  update: { Reset: $ => $.children.lanes.send("north", new Reset()) }
+})
+
+const frame = Board.step(Board.initial({}))
+const north = frame.state.children.lanes.north?.model
+```
+
+The selector receives `{ model, props, roster }`. Keep the binding name, scene and key stable to retain an instance. Props apply at creation. Changes to the roster take effect before submissions. Changes to the parent model select the children for the next tick. Keys must be unique within each group and run in the supplied order. A paused child keeps its state and skips timers, sends and steps. Removing a key discards its state.
+
+Each active child steps before its parent. Use `$.children.round.get()` or `$.children.lanes.get(key)` to read a child's current model. Sends and `onEmit` reactions run in the same tick with a nesting limit of 32. An error aborts the whole tick. Child facts remain in `frame.childEvents` as encoded events with their paths and producer information. The parent can expose a fact to its own consumers with `$.emit`. Read committed children from `h.children` in a view. See [per-member scenes](/guides/game/#give-each-member-a-scene) for input routing and reconnects.
+
+## Mount independently hosted scenes
+
+Use `mounts` and `Scene.hosted` when a child needs its own presentation, subscriptions, resources or session. Deterministic children run synchronously. Keep effects, command requests and policies on the host or a mounted scene.
+
+Declare the children a parent owns in `Scene.define`. Return a record of named children from `mounts({ model, props })`. The runtime evaluates the declaration after each parent tick and uses it again when restoring a save.
 
 In [Wind Relay](../../../../../../examples/relay/relay.ts), the parent starts in the lobby. Starting a run selects the race. Pausing keeps the racer in place and adds a menu. The race reports `Finished` and the parent switches to results on the same tick.
 
@@ -26,17 +63,17 @@ const home = () => ({ _tag: "Lobby", paused: false } as const)
 const WindRelay = Scene.define({
   name: "WindRelay", model: Model, clock: Race.spec.clock,
   messages: [Start, PauseRun, Continue, ReturnHome, ShowResults],
-  children: ({ model }) => ({
-    lobby: model._tag === "Lobby" && Scene.child(Lobby, {
+  mounts: ({ model }) => ({
+    lobby: model._tag === "Lobby" && Scene.hosted(Lobby, {
       props: {}, status: model.paused ? "sleeping" : "active"
     }),
-    race: model._tag === "Racing" && Scene.child(Race, {
+    race: model._tag === "Racing" && Scene.hosted(Race, {
       key: model.runId, props: { runId: model.runId },
       status: model.paused ? "paused" : "active",
       onEmit: event => event._tag === "Finished" ? new ShowResults({ ticks: event.ticks }) : undefined
     }),
-    pause: model._tag !== "Results" && model.paused && Scene.child(Pause, { props: {} }),
-    results: model._tag === "Results" && Scene.child(Results, {
+    pause: model._tag !== "Results" && model.paused && Scene.hosted(Pause, { props: {} }),
+    results: model._tag === "Results" && Scene.hosted(Results, {
       props: { runId: model.runId, ticks: model.ticks }
     })
   })
@@ -60,7 +97,7 @@ The child reports what happened with `$.emit`. Its parent listens through `onEmi
 You can also provide a handler map. TypeScript requires one handler for every event tag. ArcadeKit looks up the handler when the child emits the event. In [Landing](../../../../../../examples/landing/landing-canvas.ts), the child emits only `Landed` and includes the elapsed ticks in its payload.
 
 ```ts
-const landing = Scene.child(scene, {
+const landing = Scene.hosted(scene, {
   props: {},
   onEmit: {
     Landed: ({ ticks }) => new ShowResult({ ticks })

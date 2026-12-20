@@ -25,17 +25,17 @@ const home = () => ({ _tag: "Lobby", paused: false } as const)
 export const WindRelay = Scene.define({
   name: "WindRelay", model: Model, clock: Race.spec.clock,
   messages: [Start, PauseRun, Continue, ReturnHome, ShowResults],
-  children: ({ model }) => ({
-    lobby: model._tag === "Lobby" && Scene.child(Lobby, {
+  mounts: ({ model }) => ({
+    lobby: model._tag === "Lobby" && Scene.hosted(Lobby, {
       props: {}, status: model.paused ? "sleeping" : "active"
     }),
-    race: model._tag === "Racing" && Scene.child(Race, {
+    race: model._tag === "Racing" && Scene.hosted(Race, {
       key: model.runId, props: { runId: model.runId },
       status: model.paused ? "paused" : "active",
       onEmit: event => event._tag === "Finished" ? new ShowResults({ ticks: event.ticks }) : undefined
     }),
-    pause: model._tag !== "Results" && model.paused && Scene.child(Pause, { props: {} }),
-    results: model._tag === "Results" && Scene.child(Results, {
+    pause: model._tag !== "Results" && model.paused && Scene.hosted(Pause, { props: {} }),
+    results: model._tag === "Results" && Scene.hosted(Results, {
       props: { runId: model.runId, ticks: model.ticks }
     })
   })

@@ -91,6 +91,26 @@ it("direct Canvas painting passes the model and contextual helper, skipping null
   assert.equal("children" in frame, false)
 })
 
+it("exposes committed child state to a single Canvas view", () => {
+  const counter = Scene.define({ name: "Counter", model: Schema.Int }).logic({ init: () => 40, step: $ => $.model + 1 })
+  const root = Scene.define({
+    name: "Board", children: () => ({ counters: Scene.childMany(counter, { keys: ["west"] }) })
+  }).logic({})
+  const view = Canvas.scene(root).make({
+    size: [320, 180],
+    view: h => {
+      assert.deepEqual(Object.keys(h.children), ["counters"])
+      return h.circle("piece", { x: h.children.counters.west!.model, y: 30, radius: 2, fill: "red" })
+    }
+  })
+  const target = surface()
+  const { state } = root.step(root.initial({}))
+  Canvas.render(target.canvas.getContext("2d")!, view, {
+    ...state, slots: [0], size: view.size, alpha: 0, dropped: 0, backlog: 0, lerp: read => read(state.model)
+  })
+  assert.deepEqual(target.positions, [41])
+})
+
 it.live("interpolation, visibility changes and explicit stop", () => Effect.gen(function*() {
   const s = surface()
   const handle = yield* BrowserHost.mountEffect(Screen, {}, s.canvas)
@@ -348,8 +368,8 @@ it.live("a sleeping scene is omitted and a replacement never interpolates from i
   const Root = Scene.define({
     name: "Practice", clock: Rink.spec.clock, messages: [PauseRun, Continue, Restart],
     model: Schema.Struct({ sleeping: Schema.Boolean, run: Schema.Int }),
-    children: ({ model }) => ({
-      rink: Scene.child(Rink, { props: {}, key: String(model.run), status: model.sleeping ? "sleeping" : "active" })
+    mounts: ({ model }) => ({
+      rink: Scene.hosted(Rink, { props: {}, key: String(model.run), status: model.sleeping ? "sleeping" : "active" })
     })
   }).logic({
     init: () => ({ sleeping: false, run: 0 }),
@@ -391,13 +411,13 @@ it.live("nested placements share one surface, preserve draw order and distinguis
   Effect.gen(function*() {
     const target = surface()
     const Pair = Scene.define({
-      name: "Pair", children: () => ({
-        left: Scene.child(Lobby, { props: {} }),
-        right: Scene.child(Lobby, { props: {} })
+      name: "Pair", mounts: () => ({
+        left: Scene.hosted(Lobby, { props: {} }),
+        right: Scene.hosted(Lobby, { props: {} })
       })
     }).logic({})
     const Root = Scene.define({
-      name: "Root", children: () => ({ pair: Scene.child(Pair, { props: {} }) })
+      name: "Root", mounts: () => ({ pair: Scene.hosted(Pair, { props: {} }) })
     }).logic({})
     const left = Canvas.scene(Lobby).make({
       view: h => h.circle("dot", { x: h.size[0], y: 0, radius: 1, fill: "red" })
@@ -446,9 +466,9 @@ it.live("a crossfade holds pixels while the outgoing scene releases its owner", 
   const prep = Scene.prepare(Lobby, Effect.addFinalizer(() => Effect.sync(() => { released = true })))
   const Fade = Scene.define({
     name: "Fade", model: Schema.Boolean, messages: [PauseRun],
-    children: ({ model }) => ({
-      lobby: !model && Scene.child(Lobby, { props: {} }),
-      menu: model && Scene.child(Pause, { props: {} })
+    mounts: ({ model }) => ({
+      lobby: !model && Scene.hosted(Lobby, { props: {} }),
+      menu: model && Scene.hosted(Pause, { props: {} })
     })
   }).logic({ init: () => false, update: { PauseRun: $ => $.set(true) } })
   const program = Fade.pipe(Scene.withPreparation(prep))
@@ -481,9 +501,9 @@ it.live("view assets are isolated per mount and remain leased until a replacemen
   const ready = yield* Deferred.make<void>()
   const Title = Scene.define({
     name: "Title", model: Schema.Int, messages: [Restart],
-    children: ({ model }) => ({
-      lobby: Scene.child(Lobby, { props: {}, key: String(model) }),
-      next: model > 0 && Scene.child(Pause, { props: {} })
+    mounts: ({ model }) => ({
+      lobby: Scene.hosted(Lobby, { props: {}, key: String(model) }),
+      next: model > 0 && Scene.hosted(Pause, { props: {} })
     })
   }).logic({ init: () => 0, update: { Restart: $ => $.set($.model + 1) } })
   const game = Title.pipe(Scene.withPreparation(Scene.resources(Pause, () => Deferred.await(ready))))
@@ -536,7 +556,7 @@ it.live("a live view swap keeps the same child, its input and the previous pictu
     const s = surface()
     const Shell = Scene.define({
       name: "Shell", model: Schema.Int, messages: [Restart],
-      children: () => ({ rink: Scene.child(Rink, { props: {} }) })
+      mounts: () => ({ rink: Scene.hosted(Rink, { props: {} }) })
     }).logic({ init: () => 0, update: { Restart: $ => $.set($.model + 1) } })
     const requests: { signal: AbortSignal; done: (value: Response) => void }[] = []
     const store = yield* Asset.make({ maxEntries: 0, fetch: (_, { signal }) => new Promise<Response>((done, reject) => {
@@ -650,9 +670,9 @@ it.live("graphical parents see the pending and hosted states of a join and resto
   Effect.scoped(Effect.gen(function*() {
     const s = surface()
     const ready = yield* Deferred.make<void>()
-    const arena = Scene.child(Rink, { props: {} })
+    const arena = Scene.hosted(Rink, { props: {} })
     const App = Scene.define({
-      name: "Arena", messages: [Restart], children: () => ({ arena })
+      name: "Arena", messages: [Restart], mounts: () => ({ arena })
     }).logic({
       update: { Restart: $ => $.run(arena.join(Effect.andThen(Deferred.await(ready), Session.open(Rink, {})))) }
     })

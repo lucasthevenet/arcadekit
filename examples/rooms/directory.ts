@@ -6,7 +6,7 @@ import * as Scope from "effect/Scope"
 import * as Semaphore from "effect/Semaphore"
 import type { Input, Scene } from "arcadekit"
 import type { Multiplayer } from "arcadekit/multiplayer"
-import { ServerHost } from "arcadekit/server"
+import { Seats, ServerHost } from "arcadekit/server"
 import type { Transport } from "arcadekit/transport"
 import type { SessionAuth } from "arcadekit/rooms"
 import { views } from "./views.ts"
@@ -83,7 +83,7 @@ export function open<D extends Scene.Spec, P extends string, L extends Input.Lay
       owner: string
       members: Set<Person>
       invites: Map<string, { request: Invitation<T>; expires: number }>
-      players?: Map<P, ServerHost.Member<P>>
+      players?: Map<P, Seats.Reservation<P>>
       launching?: boolean
       host?: ServerHost.Handle<D, P, E>
       end: Deferred.Deferred<void, E | ServerHost.AdvanceError>
@@ -243,12 +243,15 @@ export function open<D extends Scene.Spec, P extends string, L extends Input.Lay
     function launch(room: Room) {
       return Effect.gen(function*() {
         const lifetime = yield* Scope.fork(scope)
-        const host = yield* ServerHost.start(rules.definition, props, {
-          ...options.server, players: rules.players, maxSpectators: spectators, match: randomId()
+        const { host, claims } = yield* Effect.gen(function*() {
+          const seats = yield* Seats.make(rules.players)
+          const claims = yield* Effect.forEach(rules.players, player => seats.claim(player)).pipe(Effect.orDie)
+          const host = yield* ServerHost.start(rules.definition, props, {
+            ...options.server, seats, maxSpectators: spectators, match: randomId()
+          })
+          return { host, claims }
         }).pipe(Scope.provide(lifetime), Effect.provideContext(context),
           Effect.onError(cause => Scope.close(lifetime, Exit.failCause(cause))))
-        const claims = yield* Effect.forEach(rules.players, player => host.claim({ player })).pipe(
-          Scope.provide(lifetime), Effect.orDie, Effect.onError(cause => Scope.close(lifetime, Exit.failCause(cause))))
         yield* modify(() => {
           if (rooms.get(room.id) !== room) reject("closed")
           if (!canStart(room)) reject("notReady")
@@ -321,7 +324,7 @@ export function open<D extends Scene.Spec, P extends string, L extends Input.Lay
           }).pipe(Effect.onError(() => connection.close)),
           ({ host, role }) => {
             const stream = role.role === "spectator" ? host.spectate(connection)
-              : room.players!.get(role.player)!.serve(connection)
+              : host.serve(room.players!.get(role.player)!, connection)
             return Effect.raceFirst(Deferred.await(lease.stop), stream)
           },
           ({ done }) => connection.close.pipe(Effect.ensuring(gate.withPermit(Effect.sync(() => {

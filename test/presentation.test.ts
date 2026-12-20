@@ -13,9 +13,9 @@ it.effect("dispatches the original message to the producing sibling and detaches
     })
     const Root = Scene.define({
       name: "Root",
-      children: () => ({
-        a: Scene.child(Button, { props: {} }),
-        b: Scene.child(Button, { props: {} })
+      mounts: () => ({
+        a: Scene.hosted(Button, { props: {} }),
+        b: Scene.hosted(Button, { props: {} })
       })
     }).logic({})
     const live = yield* Session.open(Root, {})

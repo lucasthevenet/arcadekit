@@ -153,13 +153,13 @@ it.effect("composed playback checks declared children, active siblings, sleeping
     const tree = (move: boolean) => Scene.define({
       name: "WindRelay", messages: [Start, PauseRun, Continue],
       model: Schema.Struct({ run: Schema.NullOr(Schema.String), sleeping: Schema.Boolean }),
-      children: ({ model: { run, sleeping } }) => {
+      mounts: ({ model: { run, sleeping } }) => {
         const status = sleeping ? "sleeping" : "active"
         return {
-          lobby: run === null && Scene.child(Lobby, { props: {} }),
-          race: run !== null && Scene.child(Race, { props: { runId: run }, status }),
-          rink: run !== null && Scene.child(Rink, { props: {}, status }),
-          menu: sleeping && Scene.child(Pause, { props: {} })
+          lobby: run === null && Scene.hosted(Lobby, { props: {} }),
+          race: run !== null && Scene.hosted(Race, { props: { runId: run }, status }),
+          rink: run !== null && Scene.hosted(Rink, { props: {}, status }),
+          menu: sleeping && Scene.hosted(Pause, { props: {} })
         }
       }
     }).logic({
@@ -217,9 +217,9 @@ it.effect("async preparations replay at the recorded boundary without I/O, inclu
     let resources = 0
     const Loading = Scene.define({
       name: "Loading", model: Schema.Int, messages: [Start],
-      children: ({ model }) => ({
-        lobby: model < 0 && Scene.child(Lobby, { props: {} }),
-        course: model >= 0 && Scene.child(Course, { props: { index: model }, key: String(model) })
+      mounts: ({ model }) => ({
+        lobby: model < 0 && Scene.hosted(Lobby, { props: {} }),
+        course: model >= 0 && Scene.hosted(Course, { props: { index: model }, key: String(model) })
       })
     }).logic({
       init: () => -1,

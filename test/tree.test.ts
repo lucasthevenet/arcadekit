@@ -24,13 +24,13 @@ const Results = Scene.define({ name: "Results", props: Schema.Struct({ score: Sc
 const Match = Scene.define({
   name: "Match", clock: Level.spec.clock, messages: [Pause, Resume, Scored],
   model: Schema.Struct({ paused: Schema.Boolean, score: Schema.NullOr(Schema.Int) }),
-  children: ({ model }) => ({
-    level: model.score === null && Scene.child(Level, {
+  mounts: ({ model }) => ({
+    level: model.score === null && Scene.hosted(Level, {
       props: {}, status: model.paused ? "paused" : "active",
       onEmit: { Done: ({ score }) => new Scored({ score }) }
     }),
-    menu: model.paused && Scene.child(Menu, { props: {} }),
-    results: model.score !== null && Scene.child(Results, { props: { score: model.score } })
+    menu: model.paused && Scene.hosted(Menu, { props: {} }),
+    results: model.score !== null && Scene.hosted(Results, { props: { score: model.score } })
   })
 }).logic({
   init: () => ({ score: null, paused: false }),
@@ -40,7 +40,7 @@ const Match = Scene.define({
   }
 })
 const App = Scene.define({
-  name: "App", clock: Match.spec.clock, children: () => ({ match: Scene.child(Match, { props: {} }) })
+  name: "App", clock: Match.spec.clock, mounts: () => ({ match: Scene.hosted(Match, { props: {} }) })
 }).logic({})
 
 it.effect("onEmit dispatches parent messages in order and skips undefined without duplicating receipts", () =>
@@ -52,12 +52,12 @@ it.effect("onEmit dispatches parent messages in order and skips undefined withou
       step: $ => $.emit(new Done({ score: 5 }), new Started(), new Done({ score: 3 }))
     })
     for (const round of [
-      Scene.child(Round, { props: {}, onEmit: event => event._tag === "Done" ? new Scored({ score: event.score }) : undefined }),
-      Scene.child(Round, { props: {}, onEmit: { Started: () => undefined, Done: ({ score }) => new Scored({ score }) } })
+      Scene.hosted(Round, { props: {}, onEmit: event => event._tag === "Done" ? new Scored({ score: event.score }) : undefined }),
+      Scene.hosted(Round, { props: {}, onEmit: { Started: () => undefined, Done: ({ score }) => new Scored({ score }) } })
     ]) {
       const Scoreboard = Scene.define({
         name: "Scoreboard", clock: Round.spec.clock, model: Schema.Array(Schema.Int),
-        messages: [Scored], children: () => ({ round })
+        messages: [Scored], mounts: () => ({ round })
       }).logic({
         init: () => [],
         step: $ => [...$.model, $.tick],
@@ -76,7 +76,7 @@ it.effect("onEmit dispatches parent messages in order and skips undefined withou
 
 it("looks up the child handler only when its event is emitted", () => {
   let reads = 0
-  const level = Scene.child(Level, {
+  const level = Scene.hosted(Level, {
     props: {},
     onEmit: {
       get Done() {
@@ -96,7 +96,7 @@ it.effect("onEmit cannot inject an undeclared message or a player submission", (
     for (const message of [new Pause(), new Press()]) {
       const Parent = Scene.define({
         name: "Parent", clock: Level.spec.clock, messages: [Press],
-        children: () => ({ level: Scene.child(Level, { props: {}, onEmit: () => message as never }) })
+        mounts: () => ({ level: Scene.hosted(Level, { props: {}, onEmit: () => message as never }) })
       }).logic({ update: { Press: $ => $.model } })
       const session = yield* Session.open(Parent, {})
       yield* session.send(Level, new Finish())
@@ -157,17 +157,17 @@ it.effect("hosted children use the latest onEmit and replay confirmed facts with
   Effect.scoped(Effect.gen(function*() {
     const remote = yield* Session.open(Level, {})
     let joins = 0
-    const level = Scene.child(Level, { props: {} })
-    const listening = Scene.child(Level, {
+    const level = Scene.hosted(Level, { props: {} })
+    const listening = Scene.hosted(Level, {
       props: {},
       onEmit: ({ score }) => new Scored({ score })
     })
     const App = Scene.define({
       name: "Hosted", clock: Level.spec.clock, messages: [Resume, Scored],
       model: Schema.Struct({ score: Schema.NullOr(Schema.Int), listening: Schema.Boolean }),
-      children: ({ model }) => ({
+      mounts: ({ model }) => ({
         level: model.score === null && (model.listening ? listening : level),
-        results: model.score !== null && Scene.child(Results, { props: { score: model.score } })
+        results: model.score !== null && Scene.hosted(Results, { props: { score: model.score } })
       })
     }).logic({
       init: () => ({ score: null, listening: false }),
@@ -198,9 +198,9 @@ it.effect("hosted children use the latest onEmit and replay confirmed facts with
 
 it.effect("a failed join keeps the local child and reports the failure", () =>
   Effect.scoped(Effect.gen(function*() {
-    const level = Scene.child(Level, { props: {} })
+    const level = Scene.hosted(Level, { props: {} })
     const Root = Scene.define({
-      name: "Root", clock: Level.spec.clock, messages: [Resume], children: () => ({ level })
+      name: "Root", clock: Level.spec.clock, messages: [Resume], mounts: () => ({ level })
     }).logic({ update: { Resume: $ => $.run(level.join(Effect.fail("NoSeat"))) } })
     const app = yield* Session.open(Root, {})
     const initial = yield* app.read(s => s.current.id)
@@ -214,9 +214,9 @@ it.effect("cold restore validates event handlers derived from the parent", () =>
   Effect.scoped(Effect.gen(function*() {
     const withHandler = (listen: boolean) => Scene.define({
       name: "Root", clock: Level.spec.clock, messages: [Resume, Pause], model: Schema.Boolean,
-      children: ({ model }) => ({
-        menu: !model && Scene.child(Menu, { props: {} }),
-        level: model && Scene.child(Level, {
+      mounts: ({ model }) => ({
+        menu: !model && Scene.hosted(Menu, { props: {} }),
+        level: model && Scene.hosted(Level, {
           props: {}, onEmit: listen ? () => new Pause() : undefined
         })
       })
@@ -236,7 +236,7 @@ it.effect("a bound scene restores its own paused children without registering it
   Effect.scoped(Effect.gen(function*() {
     const Root = Scene.define({
       name: "Game", clock: Tick.fixed(30),
-      children: () => ({ round: Scene.child(Match, { props: {} }) })
+      mounts: () => ({ round: Scene.hosted(Match, { props: {} }) })
     }).logic({})
     const game = yield* Session.open(Root, {})
     const tape = yield* Replay.record(game)

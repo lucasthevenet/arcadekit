@@ -22,7 +22,7 @@ import { lead } from "./lead.js"
 import { timeline, type Prediction, type State, type Update } from "./timeline.js"
 import { checkMatch, protocol, same, sameCommand, type Authority, type Choice, type Command, type Queued } from "./wire.js"
 
-export { bind, define, type Bound, type Definition, type Rules, type Protocol } from "./definition.js"
+export { bind, define, define as rollback, type Bound, type Definition, type Rules, type Protocol } from "./definition.js"
 export { Conflict, Desync, Expired, InvalidPacket, NothingToConfirm, WindowExceeded } from "./errors.js"
 export type { Prediction, Rollback, State, Update } from "./timeline.js"
 

@@ -77,17 +77,17 @@ it.effect("the keeper sees the pilot's late steering in the confirmed tick", () 
 
 Read [Prediction and rollback](https://arcadekit.dev/guides/multiplayer/).
 
-## Optional player logic
+## Per-member scenes
 
-Use `Player.define` when each member owns a model, timers or random streams. Give the arena the player definition with `players` and bind the implementation with `Scene.player` in logic. The player supplies the layout and the arena supplies the clock. Use `Message.player` for authenticated submissions and ordinary messages for arena sends.
+Select a scene per member with `children: ({ roster }) => ({ runners: Scene.childMany(running, { keys: roster.members, status: id => roster.present(id) ? "active" : "paused", input: (frame, id) => frame.inputOf(id) }) })`. Declare player submissions on the parent with `Message.player` and route them to a child with `$.children.runners.send($.player.member, new Boost())`. Child sends carry ordinary messages.
 
-Listen with `onEmit` on `Scene.player`. Supply a callback or one handler per event tag. Each receives `(event, { slot, member })` and returns an arena message for the same tick or `undefined` to ignore the event. Check both slot and member before delayed sends. Reserved members retain their model and paused timers. A replacement starts fresh. See the [relay example](https://github.com/lucasthevenet/arcadekit/blob/main/examples/players/arena.ts).
+Map child events back to parent messages with `onEmit(event, key)` or one handler per tag. Reserved members keep their model and paused timers. A different member gets a fresh instance. See the [relay example](https://github.com/lucasthevenet/arcadekit/blob/main/examples/players/arena.ts).
 
 ## Choose a transport and what to share
 
 - **Dedicated authority.** `ServerHost.start` from `arcadekit/server` drives its own fixed clock. Use `ServerHost.open` with `yield* server.advance` for manual control. Reserve a slot with `yield* server.claim()` and serve each authenticated connection with `member.serve(link)`. On the other end, `ClientHost.join` from `arcadekit/client` owns the connection and predicts at a measured lead.
 - **Connections and lobbies.** `Transport` from `arcadekit/transport` supplies WebSocket and in-memory links. Bound queues and packet sizes. Use `SessionAuth` from `arcadekit/rooms` for verification. Keep matchmaking, invitations and reconnect policy in the application, as in the rooms example.
-- **Private state.** A client running the full simulation receives state needed to reproduce it. For hidden objectives or per-player visibility, use `Replica.project` and `Interest` from `arcadekit/replication` to send filtered views of confirmed state instead. Test the payload each audience can actually read.
+- **Private state.** A client running the full simulation receives state needed to reproduce it. For hidden objectives or per-player visibility, use `Replica.define(...).make({ shared, owner })` and optional entity filters from `arcadekit/replication` to send filtered views of confirmed state instead. Test the payload each audience can actually read.
 - **Tests.** Simulate delayed and duplicate input with `TestNetwork` from `arcadekit/testing`, and change the latency mid-test with `link.shape`. Check that clients converge on confirmed state after correction, each command's ticket settles once, rewards are applied once, and reconnecting restores the right player and tick.
 
 For live play the room service owns the match scope. It starts the clock once, then attaches each authenticated crew member to their assigned seat.

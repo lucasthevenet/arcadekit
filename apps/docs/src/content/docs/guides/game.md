@@ -25,12 +25,12 @@ Interrupt the fiber to release the session and remove the UI. If the game must k
 [Play Slipstream](/play/rally/). Boost during matchmaking, cancel while connecting, try a bad snapshot and leave a race. The [application](../../../../../../examples/rally/rally.ts) binds a local arena once. The party, lobby and matchmaking services come from [the browser layer](../../../../../../examples/rally/rally-view.ts).
 
 ```ts
-const arena = Scene.child(ArenaLogic, { props: { map: "training" } })
+const arena = Scene.hosted(ArenaLogic, { props: { map: "training" } })
 
 const Rally = Scene.define({
   name: "Rally", clock: Tick.fixed(30),
   messages: [Play, CancelSearch, Leave],
-  children: () => ({ arena })
+  mounts: () => ({ arena })
 })
 
 const RallyLogic = Rally.logic({
@@ -158,9 +158,9 @@ The caller drives a headless session. `BrowserHost.mountEffect` drives a manual 
 
 One match-owned worker runs policies in fact order and then registration order. Its default queue holds 64 frames. Confirmation means the simulation committed the message. A policy can still be running or fail later. Wait for any required acknowledgment before leaving the scope. The queue is in memory. For persistent results see [durable results and delivery](/guides/outbox/).
 
-## Give each member a model
+## Give each member a scene
 
-When each runner needs its own timers and state, define the runner once with `Player.define`. The [relay example](../../../../../../examples/players/arena.ts) uses one arena clock for local play, a fixed duel and up to 64 online players.
+Use the same `Scene.define(...).logic(...)` that you use for a whole game. The [relay example](../../../../../../examples/players/arena.ts) runs on one device, in a fixed duel or with up to 64 online players.
 
 ```ts
 import { Session } from "arcadekit"
@@ -170,42 +170,35 @@ const race = yield* Session.open(Arena, { length: 40 }, { players: 2 })
 const ticket = yield* race.players[1]!.send(new Sprint())
 yield* race.step()
 const receipt = yield* ticket.awaitConfirmed
-const runner = yield* race.read(state => state.players[1]?.model)
+const runner = yield* race.read(state => state.children.runners["1"]?.model)
 ```
 
-The arena declares `players: Runner` and gets its input layout from the runner. Bind the implementation in `Arena.logic` with `Scene.player`. Derive player props from arena props and the slot. A player can use `$.self`, its own input, timers and the arena's tick and delta. Opt in to independent random streams with `random: true` on the binding.
-
-Listen to player events with `onEmit` on the binding. As with `Scene.child`, return a message for the parent's `update` or `undefined` to ignore the event. With `Scene.player`, the second argument identifies the active player who emitted it. The same callback handles every runner.
+`$.players` carries the ordered roster and sampled controls. Local sessions use decimal slot numbers as member IDs. On a server, use the member ID from the reservation. The arena chooses how to map those IDs to child scenes.
 
 ```ts
-players: Scene.player(running, {
-  props: ({ props }) => props,
-  onEmit: (event, { slot, member }) =>
-    event._tag === "Crossed" ? new Finish({ slot, member }) : undefined
+children: ({ props, roster }) => ({
+  runners: Scene.childMany(running, {
+    keys: roster.members,
+    props: () => props,
+    status: id => roster.present(id) ? "active" : "paused",
+    input: (frame, id) => frame.inputOf(id),
+    onEmit: {
+      Crossed: (_, member) => new Finish({ slot: roster.get(member)!.slot, member }),
+      Tired: () => undefined
+    }
+  })
 })
 ```
 
-You can also give one handler per event tag. TypeScript flags missing handlers when you add an event to the runner. In plain JavaScript, an incomplete map causes a `TypeError` when the runner emits a tag the map omits.
+Declare `Sprint` with `Message.player` on the arena. Its handler gets the authenticated sender and returns `$.children.runners.send($.player.member, new Boost())`. The runner handles `Boost` as an ordinary message. When a runner crosses the line the arena handles `Finish` immediately, checks the member, sends `Restart` and emits a public `Lap`. Read the current runner model during a tick with `$.children.runners.get(member)`.
 
-```ts
-players: Scene.player(running, {
-  props: ({ props }) => props,
-  onEmit: {
-    Crossed: (_, { slot, member }) => new Finish({ slot, member }),
-    Tired: () => undefined
-  }
-})
-```
-
-The arena handles `Finish` on the same tick. It checks the runner's identity, sends `Restart` to that slot and emits a public `Lap`. Only the runner can change its own model. Mapped messages and sends have a nesting limit of 32. Both `Crossed` and `Tired` remain in `frame.playerEvents?.[slot]`, even when the listener returns `undefined`. Read arena events such as `Lap` on `frame.events`. Every peer can see both.
-
-A reserved member keeps its model and paused timers. A vacant slot has no model. Replacing the member starts fresh. For delayed messages, check the original member ID before sending to a slot that might have changed hands.
+The roster includes reservations. Pausing an absent member preserves the runner and its remaining timer durations. Releasing the seat removes its key. A new occupant gets a fresh instance. A game can instead key children by team, board or any stable string independent of membership.
 
 ## Migrate the alpha API
 
 Change `Scene.define(spec).make(program)` to `Scene.define(spec).logic(program)`. Move the inline view to `Browser.scene(logic).make({ view })` and pass the completed screen and a container element to `BrowserHost.run`.
 
-Move child selection to [`children` on the parent definition](/guides/composition/). Return a named entry for each child that should exist. Replace navigation commands with model changes and use `status` for pause and sleep. Bind keyboard shortcuts to messages with `onPress` and other button sources with `triggers`. The parent declaration handles restore automatically.
+Move independently hosted scenes to [`mounts` on the parent definition](/guides/composition/). Return a named entry for each child that should exist. Replace navigation commands with model changes and use `status` for pause and sleep. Bind keyboard shortcuts to messages with `onPress` and other button sources with `triggers`. The parent declaration handles restore automatically.
 
 Replace `h.viewport(draw, options)` with a renderer built by `Canvas.scene(logic).make`. Move shortcuts and bindings into that renderer. For direct Canvas drawing, return `h.paint("board", ctx => draw(ctx, frame))` from its view. Replace a separately mounted board and attached controls with one browser scene containing `h.viewport(Board)` and the HTML controls.
 

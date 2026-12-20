@@ -50,7 +50,7 @@ export interface Controls<D extends Scene.Spec, A = Scene.Intent<D>> {
 
 /** The model is passed separately. All other state belongs to this instance's view helper. */
 export type Helper<D extends Scene.Spec, H, Extra = unknown, C = {}> =
-  (H extends null ? {} : H) & Omit<Frame<D>, "model"> & Extra & { readonly children: C }
+  (H extends null ? {} : H) & Omit<Frame<D>, "model" | "children"> & Extra & { readonly children: C & Scene.Children<D> }
 
 export type Content<N> = N | null | readonly (N | null)[]
 

@@ -5,7 +5,7 @@ topics: [save]
 
 A composed save records the named children that were running, including paused and sleeping instances. Restore reads the parent state and calls the same [children declaration](/guides/composition/) to recover the bindings and their event handlers. In Wind Relay, a restored race can still report `Finished` to its parent.
 
-This alpha uses **composed checkpoint format 4** and **replay format 8**. Each scene checkpoint now includes the ordered player slots, their public member IDs and presence. With player logic it also stores the model, pending timers and random streams per assigned member. Restore derives player props again and keeps a reserved player's timers paused. Create new single-scene saves, composed saves and recordings. Restoring simulation state does not reconnect anyone to a room.
+This alpha uses **composed checkpoint format 4** and **replay format 8**. Each scene checkpoint now includes the ordered player slots, their public member IDs and presence. Each deterministic child stores its key and complete checkpoint, including props, model, timers and random streams. Restore reevaluates the selector and checks the instance keys and scene versions. Create new single-scene saves, composed saves and recordings. Restoring simulation state does not reconnect anyone to a room.
 
 Both single-scene sessions and composed matches expose `checkpoint`. The result is a JSON string. `Session.restore` takes the original game definition and that string. It returns a fresh scoped session or match, ready for the next tick.
 

@@ -18,6 +18,6 @@ const advance = Effect.scoped(Effect.gen(function*() {
 }))
 ```
 
-This driver runs one fixed-tick scene. Keep DOM input, activation and accessibility on the host. Supply the same `build` on both ends. The handshake checks protocol, scene, version and clock. Start from props and optional prepared data or from `{ checkpoint }`. Pass `canvas.transferControlToOffscreen()` once as the `canvas` option for worker drawing. Returning a buffer to `step` transfers ownership and detaches it on the sender. Keep one request outstanding. Timeouts and interrupted requests close the port because commit status is unknown. Scope closure terminates the owned worker.
+This driver runs one fixed-tick scene. Keep DOM input, activation and accessibility on the host. Supply the same `build` on both ends. The handshake checks protocol, scene, version and clock. Worker protocol 4 carries encoded child facts in `frame.childEvents`. Bump the game build when changing dynamically selected scenes. Start from props and optional prepared data or from `{ checkpoint }`. Pass `canvas.transferControlToOffscreen()` once as the `canvas` option for worker drawing. Returning a buffer to `step` transfers ownership and detaches it on the sender. Keep one request outstanding. Timeouts and interrupted requests close the port because commit status is unknown. Scope closure terminates the owned worker.
 
 Run `pnpm run test:worker` to compare local simulation with a Chromium worker and exercise both drawing paths. `pnpm run bench:worker` measures round trips through a local message channel.

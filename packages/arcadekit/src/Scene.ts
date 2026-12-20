@@ -5,6 +5,7 @@ import type { Request } from "./commands/Command.js"
 import type { Subscription } from "./commands/Subscription.js"
 import type * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
+import type { Roster } from "./Roster.js"
 import type * as Player from "./Player.js"
 import type * as Message from "./Message.js"
 import type * as Event from "./Event.js"
@@ -31,7 +32,6 @@ export interface Spec {
   readonly model: Schema.ConstraintCodec<unknown, unknown>
   readonly messages?: readonly Message.Any[]
   readonly events?: readonly Event.Any[]
-  readonly players?: { readonly spec: Player.Spec; readonly logic: (...args: never[]) => unknown }
   readonly input?: Input.Layout
   readonly world?: World.Plan
 }
@@ -68,6 +68,7 @@ type Patch<M> = { readonly [K in keyof M]?: M[K] | ((value: M[K]) => M[K]) }
 
 export interface Read<D extends Spec, W = World.Read<D>> {
   readonly players: readonly Player.Read<D>[]
+  readonly roster: Roster
   readonly world: W
   readonly model: Model<D>
   readonly props: Props<D>
@@ -100,26 +101,15 @@ export interface Scheduler<D extends Spec> {
 export interface Write<D extends Spec> extends Read<D, World.Write<D>>, Scheduler<D> {}
 
 export type Initialize<D extends Spec> = (ctx: {
-  readonly players: readonly Player.Snapshot<D>[]
+  readonly roster: Roster
+  readonly players: readonly Player.Status[]
   readonly props: Props<D>
   readonly prepared: Prepared<D>
   readonly world: World.Write<D>
 } & Scheduler<D>) => Next<D>
 
 export type Definition = Omit<Spec, "model" | "clock"> & Partial<Pick<Spec, "clock" | "model">>
-type Owned<D extends Spec> = D extends { players: { spec: infer P extends Player.Spec } }
-  ? Extract<Player.Messages<P>, { source: "player" }> : never
-type ArenaMessages<D extends Spec> = Exclude<Messages<D>, Owned<D>>
-type WithPlayers<D extends Definition> = D extends { players: { spec: infer P extends Player.Spec } }
-  ? Omit<D, "messages"> & {
-      readonly input: P["input"]
-      readonly messages: readonly (
-        (D extends { messages: readonly Message.Any[] } ? D["messages"][number] : never) |
-        Extract<Player.Messages<P>, { source: "player" }>
-      )[]
-    }
-  : D
-export type Resolved<D extends Definition> = WithPlayers<D> &
+export type Resolved<D extends Definition> = D &
   (D extends { model: Schema.Constraint } ? {} : { readonly model: typeof EmptyModel }) &
   (D extends { clock: Tick.Fixed } ? {} : { readonly clock: Tick.Fixed; readonly inherited: true })
 
@@ -127,9 +117,7 @@ export type Resolved<D extends Definition> = WithPlayers<D> &
 type Chained<D extends Spec, F extends Fact<D>, R> = Result<D, F, R> & Requires<R>
 
 export interface Result<D extends Spec, F extends Fact<D> = Fact<D>, R = never> {
-  readonly send: D extends { players: { spec: infer P extends Player.Spec } }
-    ? (slot: number, message: Player.GameMessage<P>) => Chained<D, F, R>
-    : never
+  readonly children: { readonly [N in keyof Groups<D>]: Channel<Groups<D>[N], Chained<D, F, R>> }
   readonly set: (model: Next<D>) => Chained<D, F, R>
   readonly evolve: (patch: Patch<Model<D>>) => Chained<D, F, R>
   readonly run: <const C extends readonly (ChildCommand | Request<SystemIntent<D> | void, never, unknown>)[]>(
@@ -144,8 +132,8 @@ export type Update<D extends Spec, A extends Messages<D>> = Read<D> & Scheduler<
   & (A extends { source: "player" } ? { readonly player: Player.Sender<D> } : {})
 
 export interface FrameContext<D extends Spec> extends Write<D>, Result<D> {}
-type Updates<D extends Spec> = [ArenaMessages<D>] extends [never] ? Record<string, never> : {
-  readonly [A in ArenaMessages<D> as A["tag"]]: ($: Update<D, A>, message: A["Type"]) =>
+type Updates<D extends Spec> = [Messages<D>] extends [never] ? Record<string, never> : {
+  readonly [A in Messages<D> as A["tag"]]: ($: Update<D, A>, message: A["Type"]) =>
     Next<D> | Result<D, Fact<D>, unknown>
 }
 
@@ -181,40 +169,89 @@ function resolveOnEmit<E extends Tagged, Msg, Args extends readonly unknown[]>(
   return (event, ...args) => handlers[event._tag]!(event as never, ...args)
 }
 
-type PlayerEvent<P extends Player.Spec> = Player.Events<P>["Type"]
-interface PlayerSettings<P extends Player.Spec, Props> {
-  readonly props: (state: { readonly props: Props }, slot: number) => Player.Props<P>
-  readonly random?: boolean
+type Selection<D extends Spec> = {
+  readonly model: Model<D>
+  readonly props: Props<D>
+  readonly roster: Roster
 }
 
-export interface PlayerOptions<P extends Player.Spec, Props, A> extends PlayerSettings<P, Props> {
-  readonly onEmit?: OnEmit<PlayerEvent<P>, A, [source: Player.Active]> | undefined
+/** Controls sampled once by the enclosing simulation. */
+export interface InputFrame<I> {
+  readonly input: I
+  readonly inputOf: (member: string) => I
 }
 
-export interface PlayerBinding<P extends Player.Spec, Props, A> {
-  readonly logic: Player.Logic<P>
-  readonly options: PlayerSettings<P, Props> & {
-    readonly onEmit?: EmitHandler<PlayerEvent<P>, A, [source: Player.Active]>
-  }
+type Placement<S extends Any, K extends string, I, M> = {
+  readonly scene: S
+  readonly many: boolean
+  readonly keys: readonly K[]
+  readonly props: (key: K) => Props<S["spec"]>
+  readonly status: (key: K) => "active" | "paused"
+  readonly input?: (frame: InputFrame<I>, key: K) => Partial<Controls<S["spec"]>>
+  readonly onEmit?: (event: Fact<S["spec"]>, key: K) => M | undefined
 }
 
-/**
- * Bind player behavior, derive props and map selected facts into arena messages.
- * Supply one `onEmit` callback or a handler for every event tag. Each receives
- * the event and its active player, and returns an arena message or `undefined`.
- *
- * @category Constructors
- * @since 1.0.0-alpha.3
- */
-export function player<P extends Player.Spec, Props, Msg extends Tagged = Tagged, const H = unknown>(
-  logic: Player.Logic<P>, options: PlayerOptions<P, Props, NoInfer<Msg>> & InferEmit<PlayerEvent<P>, H>
-): PlayerBinding<P, Props, Tagged extends Msg ? MappedMessage<H> : Msg>
-export function player<P extends Player.Spec, Props>(
-  logic: Player.Logic<P>, options: PlayerOptions<P, Props, Tagged>
-): PlayerBinding<P, Props, Tagged> {
-  const { onEmit: listener, ...settings } = options
-  const onEmit = resolveOnEmit(listener)
-  return Object.freeze({ logic, options: Object.freeze({ ...settings, ...(onEmit && { onEmit }) }) })
+type SimulationBinding<I, M> = {
+  readonly scene: Any
+  readonly many: boolean
+  readonly keys: readonly string[]
+  readonly props: (key: never) => unknown
+  readonly status: (key: never) => "active" | "paused"
+  readonly input?: (frame: InputFrame<I>, key: never) => unknown
+  readonly onEmit?: (event: never, key: never) => M | undefined
+} | false | null | undefined
+
+type Groups<D> = D extends { children: (state: never) => infer B } ? B : {}
+type ChildState<B> = B extends { scene: infer S extends Any }
+  ? B extends { many: true; keys: readonly (infer K extends string)[] }
+    ? Readonly<Partial<Record<K, State<S["spec"]>>>> : State<S["spec"]>
+  : undefined
+export type Children<D> = { readonly [N in keyof Groups<D>]: ChildState<Groups<D>[N]> }
+type Channel<B, Chain> = B extends { scene: infer S extends Any }
+  ? B extends { many: true; keys: readonly (infer K extends string)[] }
+    ? { readonly get: (key: K) => Model<S["spec"]> | undefined; readonly send: (key: K, message: SystemIntent<S["spec"]>) => Chain }
+    : { readonly get: () => Model<S["spec"]> | undefined; readonly send: (message: SystemIntent<S["spec"]>) => Chain }
+  : undefined
+
+type ChildOptions<S extends Any, K extends string, I, Many extends boolean> = {
+  readonly input?: (frame: InputFrame<I>, key: K) => Partial<Controls<S["spec"]>>
+  readonly onEmit?: OnEmit<Fact<S["spec"]>, Tagged, [K]>
+} & (Many extends true ? {
+  readonly keys: readonly K[]
+  readonly status?: (key: K) => "active" | "paused"
+} : { readonly key?: K; readonly status?: "active" | "paused" })
+  & (S["spec"] extends { props: Schema.Constraint }
+    ? { readonly props: Many extends true ? (key: K) => Props<S["spec"]> : Props<S["spec"]> }
+    : { readonly props?: Many extends true ? (key: K) => Props<S["spec"]> : Props<S["spec"]> })
+
+/** Select one deterministic scene. Its clock, transaction and lifetime belong to the parent. */
+export function child<S extends Any, const K extends string = string, const H = unknown>(
+  scene: S, options: ChildOptions<S, K, unknown, false> & { readonly input?: never } & InferEmit<Fact<S["spec"]>, H>
+): Placement<S, NoInfer<K>, unknown, MappedMessage<H>> & { readonly many: false }
+export function child<S extends Any, const K extends string = string, I = Controls<S["spec"]>, const H = unknown>(
+  scene: S, options: ChildOptions<S, K, I, false> & InferEmit<Fact<S["spec"]>, H>
+): Placement<S, NoInfer<K>, I, MappedMessage<H>> & { readonly many: false }
+export function child<S extends Any>(scene: S, options: ChildOptions<S, string, never, false>): unknown {
+  const onEmit = resolveOnEmit(options.onEmit)
+  return Object.freeze({
+    scene, many: false, keys: Object.freeze([options.key ?? ""]), props: () => "props" in options ? options.props : {},
+    status: () => options.status ?? "active", input: options.input, onEmit
+  })
+}
+
+/** Select independent instances by stable key. Key order determines the order of their steps. */
+export function childMany<S extends Any, const K extends string, const H = unknown>(
+  scene: S, options: ChildOptions<S, K, unknown, true> & { readonly input?: never } & InferEmit<Fact<S["spec"]>, H>
+): Placement<S, NoInfer<K>, unknown, MappedMessage<H>> & { readonly many: true }
+export function childMany<S extends Any, const K extends string, I = Controls<S["spec"]>, const H = unknown>(
+  scene: S, options: ChildOptions<S, K, I, true> & InferEmit<Fact<S["spec"]>, H>
+): Placement<S, NoInfer<K>, I, MappedMessage<H>> & { readonly many: true }
+export function childMany<S extends Any>(scene: S, options: ChildOptions<S, string, never, true>): unknown {
+  if (!Array.isArray(options.keys)) throw new TypeError("Expected an array of child keys")
+  return Object.freeze({
+    scene, many: true, keys: Object.freeze([...options.keys]), props: options.props ?? (() => ({})),
+    status: options.status ?? (() => "active"), input: options.input, onEmit: resolveOnEmit(options.onEmit)
+  })
 }
 
 export type Program<D extends Spec> = {
@@ -224,9 +261,8 @@ export type Program<D extends Spec> = {
   readonly subscriptions?: (state: State<D>) => readonly (Subscription<SystemIntent<D>, unknown> | false | undefined)[]
   readonly step?: ($: FrameContext<D>) => Next<D> | Result<D, Fact<D>, unknown>
   readonly invariants?: Readonly<Record<string, (model: Model<D>, world: World.Read<D>) => boolean>>
-} & (D extends { players: { spec: infer P extends Player.Spec } }
-  ? { readonly players: PlayerBinding<P, Props<D>, SystemIntent<D>> } : { readonly players?: never })
-  & ([ArenaMessages<D>] extends [never] ? { readonly update?: Updates<D> } : { readonly update: Updates<D> })
+}
+  & ([Messages<D>] extends [never] ? { readonly update?: Updates<D> } : { readonly update: Updates<D> })
   & (D["model"] extends typeof EmptyModel ? { readonly init?: Initialize<D> } : { readonly init: Initialize<D> })
 
 const EmptyModel = Schema.Record(Schema.String, Schema.Never)
@@ -238,7 +274,8 @@ const EmptyModel = Schema.Record(Schema.String, Schema.Never)
  * @since 1.0.0-alpha.0
  */
 export interface State<D extends Spec> {
-  readonly players: readonly Player.Snapshot<D>[]
+  readonly children: D extends { children: unknown } ? Children<D> : undefined
+  readonly players: readonly Player.Status[]
   readonly world: World.Read<D>
   readonly tick: number
   readonly props: Props<D>
@@ -280,9 +317,8 @@ export interface Frame<D extends Spec> {
   readonly players: readonly PlayerFrame<D>[]
   /** Slot zero shorthand. */
   readonly input: Controls<D>
-  /** Facts emitted by player rules in slot order, separate from arena events. */
-  readonly playerEvents?: readonly (readonly (D extends { players: { spec: infer P extends Player.Spec } }
-    ? Player.Events<P>["Type"] : never)[])[]
+  /** Encoded facts grouped by deterministic child path, in simulation order. */
+  readonly childEvents?: readonly import("./internal/emission.js").ChildEvents[]
   readonly events: ReadonlyArray<Fact<D>>
   readonly receipts: ReadonlyArray<Receipt<Messages<D>>>
   readonly commands?: readonly Command[]
@@ -304,7 +340,7 @@ export { InvalidMessage, InvalidCheckpoint, InvariantViolation } from "./interna
 
 /**
  * Define the contract of a scene and call `.logic` to supply its behavior.
- * For a tree, declare `children` here and run the root with `Session.open` or `Session.start`.
+ * For independently hosted scenes, declare `mounts` here and run the root with `Session.open` or `Session.start`.
  * Each child is selected from the parent model and props. Restore uses the same declaration.
  * For a single scene, `.initial` and `.step` also work directly.
  *
@@ -331,24 +367,21 @@ export { InvalidMessage, InvalidCheckpoint, InvariantViolation } from "./interna
  * @category Constructors
  * @since 1.0.0-alpha.0
  */
-export function define<const S extends Definition, const C extends Readonly<Record<string, unknown>> = never>(
+export function define<const S extends Definition, const C extends Readonly<Record<string, unknown>> = never,
+  const B extends Readonly<Record<string, unknown>> = never>(
   spec: { readonly [K in keyof S]: S[K] }
-    & Record<Exclude<keyof S, keyof Definition | "children">, never>
-    & (S extends { players: unknown } ? { readonly input?: never; readonly clock: Tick.Fixed } : {}) & {
-    readonly children?: (state: { readonly model: Model<Resolved<S>>; readonly props: Props<Resolved<S>> }) =>
+    & Record<Exclude<keyof S, keyof Definition | "children" | "mounts">, never> & {
+    readonly children?: (state: Selection<Resolved<S>>) =>
+      B & { readonly [K in keyof B]: SimulationBinding<Controls<Resolved<NoInfer<S>>>, SystemIntent<Resolved<NoInfer<S>>>> }
+    readonly mounts?: (state: { readonly model: Model<Resolved<S>>; readonly props: Props<Resolved<S>> }) =>
       C & { readonly [K in keyof C]: Binding<SystemIntent<Resolved<NoInfer<S>>>> }
   }
 ) {
-  type D = Resolved<S> extends Spec ? Resolved<S> : never
-  for (const key of ["rejections", "rejects", "actions"]) {
+  type D = (Resolved<S> extends Spec ? Resolved<S> : never) &
+    ([B] extends [never] ? {} : { readonly children: (state: Selection<Resolved<S>>) => B })
+  for (const key of ["rejections", "rejects", "actions", "players"]) {
     if (Object.hasOwn(spec, key)) throw new TypeError("Unknown scene option " + key)
   }
-  const playerSpec = spec.players?.spec
-  if (spec.players && (!playerSpec || typeof spec.players.logic !== "function" || !spec.clock || spec.input)) {
-    throw new TypeError("Player logic requires an arena clock and supplies the input layout")
-  }
-  const declared = spec.messages ?? []
-  if (playerSpec?.messages?.some(m => declared.some(a => a.tag === m.tag))) throw new TypeError("Ambiguous player message")
   const definition = Object.freeze({
     model: EmptyModel,
     clock: Tick.fixed(60),
@@ -356,11 +389,7 @@ export function define<const S extends Definition, const C extends Readonly<Reco
     ...spec,
     ...(spec.clock && { clock: Object.freeze({ ...spec.clock }) }),
     ...(spec.messages && { messages: Object.freeze([...spec.messages]) }),
-    ...(spec.events && { events: Object.freeze([...spec.events]) }),
-    ...(playerSpec && {
-      input: playerSpec.input,
-      messages: Object.freeze([...declared, ...(playerSpec.messages ?? []).filter(m => m.source === "player")])
-    })
+    ...(spec.events && { events: Object.freeze([...spec.events]) })
   }) as unknown as D
   function logic<const P extends Program<D>>(program: P & Record<Exclude<keyof P, keyof Program<D>>, never>): Built<D, P> & (
     [C] extends [never] ? {} : Tree<Extract<C[keyof C], Mount>["scene"]> & {
@@ -368,16 +397,16 @@ export function define<const S extends Definition, const C extends Readonly<Reco
     }
   )
   function logic(program: Program<D>): unknown {
-    if ("initial" in program || "children" in program || "restoreChild" in program) {
+    if ("initial" in program || "children" in program || "mounts" in program || "players" in program || "restoreChild" in program) {
       throw new TypeError("Declare children on Scene.define")
     }
     if (program.view !== undefined) throw new TypeError("Complete the scene with a platform host")
     if (spec.model && spec.model !== EmptyModel && !program.init) throw new TypeError("A model requires init")
-    if (!spec.clock && (program.step || spec.world)) throw new TypeError("A fixed clock is required for step or world")
+    if (!spec.clock && spec.world) throw new TypeError("A fixed clock is required for world")
     const rules = { ...program, init: program.init ?? (() => ({})) }
     const scene = { ...compile<D>(definition, rules as Program<D> & { init: Initialize<D> }),
       ...(program.subscriptions && { subscriptions: program.subscriptions }) }
-    return Object.freeze(spec.children ? { ...scene, bindings: spec.children } : scene)
+    return Object.freeze(spec.mounts ? { ...scene, bindings: spec.mounts } : scene)
   }
   return { spec: definition, logic }
 }
@@ -415,7 +444,7 @@ export interface Mount<S extends Any = Any, Msg = unknown> {
  * @category Models
  * @since 1.0.0-alpha.0
  */
-export interface Child<S extends Any = Any, Msg = unknown> extends Mount<S, Msg> {
+export interface HostedChild<S extends Any = Any, Msg = unknown> extends Mount<S, Msg> {
   readonly onEmit?: (event: Fact<S["spec"]>) => Msg | undefined
   readonly join: <E, R>(session: Effect.Effect<Hosted<S["spec"]>, E, R>) => { readonly _tag: "Join"; readonly target: Mount<S>; readonly session: Effect.Effect<Hosted<S["spec"]>, E, R> }
   readonly cancelJoin: () => { readonly _tag: "CancelJoin"; readonly target: Mount<S> }
@@ -431,7 +460,7 @@ type Binding<Msg> = (Mount<Any, Msg> & { readonly leave: () => ChildCommand }) |
 
 export type Command = ChildCommand | Request<{ readonly _tag: string } | void, never, unknown>
 
-type ChildOptions<S extends Any> = {
+type HostedOptions<S extends Any> = {
   readonly props: Props<S["spec"]>
   readonly key?: string
   /** Paused children stay visible. Sleeping children also suspend presentation. */
@@ -440,7 +469,7 @@ type ChildOptions<S extends Any> = {
 }
 
 /**
- * Bind a child to a name returned by its parent's `children` function. Keeping
+ * Bind a child to a name returned by its parent's `mounts` function. Keeping
  * the name, scene and key preserves the instance. Change the key for new initial
  * props or return `false` to remove it. Listen to the child's declared events
  * with `onEmit`. Use one callback or a handler for every event tag. Each
@@ -457,12 +486,12 @@ type ChildOptions<S extends Any> = {
  * const Menu = Scene.define({ name: "Menu" }).logic({})
  * const Game = Scene.define({
  *   name: "Racer", model: Schema.Boolean, messages: [TogglePause],
- *   children: ({ model: paused }) => ({
- *     track: Scene.child(Track, {
+ *   mounts: ({ model: paused }) => ({
+ *     track: Scene.hosted(Track, {
  *       props: {}, status: paused ? "paused" : "active",
  *       onEmit: { Finished: () => new TogglePause() }
  *     }),
- *     menu: paused && Scene.child(Menu, { props: {} })
+ *     menu: paused && Scene.hosted(Menu, { props: {} })
  *   })
  * }).logic({
  *   init: () => false,
@@ -472,14 +501,14 @@ type ChildOptions<S extends Any> = {
  *
  * @category Constructors
  */
-export function child<S extends Any, const H = unknown>(
-  scene: S, options: ChildOptions<S> & InferEmit<Fact<S["spec"]>, H>
-): Child<S, MappedMessage<H>>
-export function child<S extends Any>(scene: S, options: ChildOptions<S>): Child<S> {
+export function hosted<S extends Any, const H = unknown>(
+  scene: S, options: HostedOptions<S> & InferEmit<Fact<S["spec"]>, H>
+): HostedChild<S, MappedMessage<H>>
+export function hosted<S extends Any>(scene: S, options: HostedOptions<S>): HostedChild<S> {
   if (!("props" in options) || "session" in options) throw new TypeError("A child needs local props")
   const { onEmit: listener, ...placement } = options
   const onEmit = resolveOnEmit(listener)
-  const local: Child<S> = {
+  const local: HostedChild<S> = {
     scene, ...placement, ...(onEmit && { onEmit }),
     join: session => ({ _tag: "Join", target: local, session }),
     cancelJoin: () => ({ _tag: "CancelJoin", target: local }),
