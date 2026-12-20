@@ -81,16 +81,16 @@ class RadioBlocked extends Event.make("RadioBlocked", { reason: Radio.failure })
 class QuestBlocked extends Event.make("QuestBlocked", { reason: Log.failure }) {}
 class WaitForOrders extends Event.make("WaitForOrders") {}
 class WrongSignal extends Event.make("WrongSignal", { expected: lamp }) {}
-export class Answer extends Action.player("Answer", {
-  input: { reply: Radio.reply }, events: [Answered, Accepted, Claimed, RadioBlocked, QuestBlocked]
-}) {}
-export class Signal extends Action.player("Signal", {
-  input: { lamp }, events: [Flashed, QuestBlocked, WaitForOrders, WrongSignal]
-}) {}
-export class Restart extends Action.make("Restart", { events: [Restarted] }) {}
+export class Answer extends Action.player("Answer", { input: { reply: Radio.reply } }) {}
+export class Signal extends Action.player("Signal", { input: { lamp } }) {}
+export class Restart extends Action.make("Restart") {}
 
 export const Ferry = Scene.define({
-  name: "LastFerry", clock: Tick.fixed(30), model, actions: [Answer, Signal, Restart]
+  name: "LastFerry", clock: Tick.fixed(30), model, actions: [Answer, Signal, Restart],
+  events: [
+    Answered, Accepted, Claimed, RadioBlocked, QuestBlocked, Flashed, WaitForOrders,
+    WrongSignal, Restarted
+  ]
 }).logic({
   init: start,
   update: {

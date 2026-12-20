@@ -14,13 +14,14 @@ const start = { x: 0, score: 0 }
 const initial = { time: 0, running: false, coral: start, mint: start }
 
 class Toggled extends Event.make("Toggled") {}
-export class Toggle extends Action.make("Toggle", { events: [Toggled] }) {}
+export class Toggle extends Action.make("Toggle") {}
 
 export const Rush = Scene.define({
   name: "GateRush", clock: Tick.fixed(60),
   input: { ...seats.layout, drag: Input.button(), cursor: Input.axis() },
   model: Schema.Struct({ time: Schema.Int, running: Schema.Boolean, coral: Vehicle, mint: Vehicle }),
-  actions: [Toggle]
+  actions: [Toggle],
+  events: [Toggled]
 }).logic({
   init: () => initial,
   update: {

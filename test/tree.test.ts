@@ -6,12 +6,13 @@ import { Action, Event, Scene, Session, Tick } from "arcadekit"
 import { Replay } from "arcadekit/replay"
 
 class Done extends Event.make("Done", { score: Schema.Int }) {}
-class Finish extends Action.make("Finish", { events: [Done] }) {}
+class Finish extends Action.make("Finish") {}
 class Pause extends Action.make("Pause") {}
 class Resume extends Action.make("Resume") {}
 
 const Level = Scene.define({
-  name: "Level", clock: Tick.fixed(30), model: Schema.Int, actions: [Finish]
+  name: "Level", clock: Tick.fixed(30), model: Schema.Int, actions: [Finish],
+  events: [Done]
 }).logic({
   init: () => 0,
   step: $ => $.model + 1,

@@ -68,10 +68,10 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
   if (!name.trim() || !Number.isSafeInteger(version) || version < 1) throw new TypeError("Invalid scene name or version")
   const actionTypes = registry("Action", actions)
   if (actions.length !== actionTypes.size) throw new TypeError("Duplicate action")
-  const allEvents = [...events, ...actions.flatMap(a => a.events)]
-  const eventTypes = registry("Event", allEvents)
+  const eventTypes = registry("Event", events)
+  if (events.length !== eventTypes.size) throw new TypeError("Duplicate event")
   const world = spec.world?.["~arcadekit/World"]
-  world?.validate(input, allEvents)
+  world?.validate(input, events)
   const { init, step } = rules
   const updates = (rules.update ?? {}) as Updates<D>
   const checks = Object.entries(rules.invariants ?? {})
@@ -84,8 +84,7 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
     player: a.source === "player",
     update: handler(updates, a.tag),
     decode: Schema.decodeUnknownSync(a, strict),
-    encode: Schema.encodeUnknownSync(a, strict),
-    events: registry("Event", a.events)
+    encode: Schema.encodeUnknownSync(a, strict)
   }]))
   function verifyAction(action: unknown) {
     const tag = tagOf(action)
@@ -225,13 +224,13 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
         if (count) emissions.push(Object.freeze({ source, index, start, count }))
       }
 
-      function accept(value: unknown, source: Emission["source"], index: number, allowed = eventTypes) {
+      function accept(value: unknown, source: Emission["source"], index: number) {
         const start = facts.length
         sync(value)
         const plan = Update.unpack<Scene.Model<D>>(value)
         sync(plan.model)
         for (const fact of plan.events) {
-          if (!allowed.get(tagOf(fact))?.check(fact)) throw new TypeError("Undeclared outcome or invalid event " + tagOf(fact))
+          if (!eventTypes.get(tagOf(fact))?.check(fact)) throw new TypeError("Undeclared outcome or invalid event " + tagOf(fact))
           facts.push(freeze(fact) as Scene.Fact<D>)
         }
         commands.push(...plan.commands)
@@ -259,7 +258,7 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
         }
         const origin = sender ? { player: Object.freeze({ slot: sender.slot }) } : {}
         const ctx = Object.assign(context(reader), sender && { player: players[sender.slot] })
-        accept(route.update(ctx, freeze(action)), source, source === "Timer" ? scheduled.length : receipts.length, route.events)
+        accept(route.update(ctx, freeze(action)), source, source === "Timer" ? scheduled.length : receipts.length)
         return freeze({ tick, action, ...origin }) as Scene.Receipt<Scene.Actions<D>>
       }
 

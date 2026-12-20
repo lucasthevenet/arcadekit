@@ -34,10 +34,7 @@ if (Result.isFailure(glide) && glide.failure._tag === "InsufficientResource") {
   const pool: "energy" | "focus" = glide.failure.resource
   void pool
 }
-const Cast = Action.make("Cast", {
-  input: { request: Flight.request },
-  events: [Event.make("Fired", { pulse: Flight.pulse }), Event.make("Blocked", { reason: Flight.failure })]
-})
+const Cast = Action.make("Cast", { input: { request: Flight.request } })
 new Cast({ request: { _tag: "Beacon", target: "north" } })
 Component.value("Flight", Flight.schema)
 void [wire, pending]
@@ -69,3 +66,5 @@ Solo.cast(Solo.initial(), { _tag: "Run" })
 Solo.initial({ mana: 1 })
 // @ts-expect-error names are inferred even without resources or targets
 Solo.cast(Solo.initial(), { _tag: "Walk" })
+
+export const outcomes = [Event.make("Fired", { pulse: Flight.pulse }), Event.make("Blocked", { reason: Flight.failure })] as const

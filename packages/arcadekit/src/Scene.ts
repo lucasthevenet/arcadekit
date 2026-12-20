@@ -50,8 +50,7 @@ export type InputLayout<D extends Spec> = D extends { input: Input.Layout } ? D[
 export type Controls<D extends Spec> = D extends { input: Input.Layout } ? Input.State<D["input"]> : Record<string, never>
 export type Actions<D extends Spec> = D extends { actions: readonly Action.Any[] } ? D["actions"][number] : never
 export type Events<D extends Spec> =
-  | Actions<D>["events"][number]
-  | (D extends { events: readonly Event.Any[] } ? D["events"][number] : never)
+  D extends { events: readonly Event.Any[] } ? D["events"][number] : never
 export type Intent<D extends Spec> = Actions<D>["Type"]
 export type SystemIntent<D extends Spec> = Exclude<Actions<D>, { readonly source: "player" }>["Type"]
 export type Dispatch<D extends Spec> =
@@ -125,14 +124,14 @@ export interface Result<D extends Spec, F extends Fact<D> = Fact<D>, R = never> 
 }
 
 export type Update<D extends Spec, A extends Actions<D>> = Read<D> & Scheduler<D>
-  & Result<D, A["events"][number]["Type"] & Fact<D>>
+  & Result<D, Fact<D>>
   & (A extends { source: "player" } ? { readonly player: Player.Active } : {})
 
 export interface FrameContext<D extends Spec> extends Write<D>, Result<D> {}
 type Inputs<D extends Spec> = D extends { world: World.Plan; events: readonly Event.Any[] } ? D["events"][number] : never
 type Updates<D extends Spec> = {
   readonly [A in Actions<D> as A["tag"]]: ($: Update<D, A>, action: A["Type"]) =>
-    Next<D> | Result<D, A["events"][number]["Type"] & Fact<D>, unknown>
+    Next<D> | Result<D, Fact<D>, unknown>
 } & {
   readonly [F in Inputs<D> as F["tag"]]?: ($: FrameContext<D>, event: F["Type"]) => Next<D> | Result<D, Fact<D>, unknown>
 }

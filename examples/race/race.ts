@@ -11,10 +11,7 @@ export class CoolingDown extends Event.make("CoolingDown", {
 export class Empty extends Event.make("Empty") {}
 export class RaceOver extends Event.make("RaceOver") {}
 
-export class Boost extends Action.make("Boost", {
-  input: {},
-  events: [Boosted, CoolingDown, Empty, RaceOver]
-}) {}
+export class Boost extends Action.make("Boost") {}
 
 export class Finished extends Event.make("Finished", {
   ticks: Schema.Int
@@ -29,7 +26,7 @@ const RaceDef = Scene.define({
   }),
   clock: Tick.fixed(60),
   actions: [Boost],
-  events: [Finished]
+  events: [Boosted, CoolingDown, Empty, RaceOver, Finished]
 })
 
 export const Race = RaceDef.logic({

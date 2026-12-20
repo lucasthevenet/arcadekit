@@ -13,7 +13,7 @@ Import `Scene`, `Tick`, `Input`, `Action` and `Event` from `arcadekit` and `Sche
 | `props`, `prepared` | Optional schemas for caller-supplied settings and data prepared before initialization |
 | `input` | Named continuous controls from `Input.axis()` and `Input.button()` |
 | `actions` | The action classes that the scene accepts, including scheduled actions |
-| `events` | Additional event classes emitted directly by the simulation. Events declared by actions are already included. |
+| `events` | All outward facts, shared by update handlers and the simulation step. |
 | `world` | An optional [ECS world plan](./worlds.md) |
 | `version` | A compatibility boundary for [checkpoints](./persistence.md) |
 
@@ -33,7 +33,8 @@ const race = Scene.define({
   props: Schema.Struct({ course: CourseId }),
   model: RunModel,
   input: { move: Input.axis() },
-  actions: [LightBeacon, CloseCourse]
+  actions: [LightBeacon, CloseCourse],
+  events: [BeaconLit, RunEnded, OutOfReach, RunClosed]
 })
 ```
 
@@ -46,7 +47,7 @@ Declare message classes by extending the corresponding factory. Use stable, dist
 | Declaration | Handler in `make` |
 | --- | --- |
 | `Event.make(tag, fields)` | Emit a fact with `$.emit(event)` for a parent, policy or observer. |
-| `Action.make(tag, { input, events })` | Implement `update[tag]($, action)` synchronously. Use `Action.player` for an authenticated request. |
+| `Action.make(tag, { input })` | Implement `update[tag]($, action)` synchronously. Use `Action.player` for an authenticated request. |
 
 Omit unused fields. The action's `input` describes its payload. The scene's `input` describes held controls. Returning `$.model` accepts a request without a change. Chain `.set`, `.evolve`, `.emit` and `.run` as needed.
 
@@ -67,10 +68,8 @@ export class RunEnded extends Event.make("RunEnded", {
 export class OutOfReach extends Event.make("OutOfReach", { targetX: Schema.Finite }) {}
 export class RunClosed extends Event.make("RunClosed") {}
 
-export class LightBeacon extends Action.player("LightBeacon", {
-  events: [BeaconLit, RunEnded, OutOfReach, RunClosed]
-}) {}
-export class CloseCourse extends Action.make("CloseCourse", { events: [RunEnded] }) {}
+export class LightBeacon extends Action.player("LightBeacon") {}
+export class CloseCourse extends Action.make("CloseCourse") {}
 ```
 
 The [crew protocol](./multiplayer.md) derives its player requests directly from `LightBeacon`. `CloseCourse` is an internal timer action. Keep it out of the player protocol.

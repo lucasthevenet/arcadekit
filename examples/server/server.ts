@@ -8,7 +8,7 @@ const clamp = (n: number, limit: number) => Math.max(-limit, Math.min(n, limit))
 export const human = (tick: number, last: number) => tick - last < 24
 
 export class Served extends Event.make("Served", { slot: Schema.Int }) {}
-export class Serve extends Action.player("Serve", { events: [Served] }) {}
+export class Serve extends Action.player("Serve") {}
 
 export const Court = Scene.define({
   name: "RallyBay", clock: Tick.fixed(30),
@@ -17,6 +17,7 @@ export const Court = Scene.define({
     x: Schema.Int, y: Schema.Int, dx: Schema.Int, dy: Schema.Int, rally: Schema.Int
   }),
   actions: [Serve],
+  events: [Served],
   input: {
     coral: Input.axis(), blue: Input.axis(), left: Input.button(), right: Input.button()
   }

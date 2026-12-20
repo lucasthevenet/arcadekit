@@ -45,16 +45,15 @@ export function request(m: Model) {
 }
 
 class Announced extends Event.make("Announced", { change: Region.changeSchema(Stops.schema) }) {}
-export class Ready extends Action.player("Ready", {
-  input: { chunks: Schema.Array(Schema.Struct({ id: Schema.String, value: Stops.schema })) }, events: [Announced]
-}) {}
+export class Ready extends Action.player("Ready", { input: { chunks: Schema.Array(Schema.Struct({ id: Schema.String, value: Stops.schema })) } }) {}
 class Departed extends Event.make("Departed", { direction }) {}
 class Restarted extends Event.make("Restarted") {}
-export class Drive extends Action.make("Drive", { input: { direction }, events: [Departed] }) {}
-export class Reset extends Action.make("Reset", { events: [Restarted] }) {}
+export class Drive extends Action.make("Drive", { input: { direction } }) {}
+export class Reset extends Action.make("Reset") {}
 
 export const Alpine = Scene.define({
   name: "AlpinePost", clock: Tick.fixed(60), model, actions: [Drive, Ready, Reset],
+  events: [Departed, Announced, Restarted],
   world: World.define({ components: [Station, Mail] })
 }).logic({
   init: initial,

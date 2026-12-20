@@ -13,9 +13,7 @@ const log = Log.initial()
 const light = Log.view(log, "Light")
 const key: "fuel" | "wick" = light.objectives[0]!.id
 Log.advance(log, { quest: "Light", objective: key })
-const Report = Action.make("Report", {
-  input: { target: Log.objective }, events: [Event.make("Saved", { log: Log.schema }), Event.make("Blocked", { reason: Log.failure })]
-})
+const Report = Action.make("Report", { input: { target: Log.objective } })
 new Report({ target: { quest: "Sail", objective: "flag" } })
 // @ts-expect-error only declared quests can be started
 Log.accept(log, "Unknown")
@@ -67,3 +65,5 @@ Dialogue.define({ name: "X", initial: "a", nodes: { a: { text: "Hi", choices: [{
 const Solo = Dialogue.define({ name: "Solo", initial: "a", nodes: { a: { text: "Hi", next: "b" }, b: { text: "Bye" } } })
 Solo.respond(Solo.initial(), { node: "a", choice: null, turn: 0 })
 Solo.view(Solo.initial())
+
+export const outcomes = [Event.make("Saved", { log: Log.schema }), Event.make("Blocked", { reason: Log.failure })] as const

@@ -7,10 +7,11 @@ import { Replay } from "arcadekit/replay"
 
 class Scored extends Event.make("Scored", { slot: Schema.Int }) {}
 class Empty extends Event.make("Empty") {}
-class Boost extends Action.player("Boost", { events: [Scored, Empty] }) {}
+class Boost extends Action.player("Boost") {}
 class Reset extends Action.make("Reset") {}
 const Arena = Scene.define({
-  name: "Arena", clock: Tick.fixed(20), model: Schema.Array(Schema.Int), actions: [Boost, Reset]
+  name: "Arena", clock: Tick.fixed(20), model: Schema.Array(Schema.Int), actions: [Boost, Reset],
+  events: [Scored, Empty]
 }).logic({
   init: () => [],
   update: {

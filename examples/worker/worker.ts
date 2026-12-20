@@ -3,9 +3,10 @@ import { Action, Event, Input, Scene, Tick } from "arcadekit"
 import { Scalar } from "arcadekit/math"
 
 export class Turned extends Event.make("Turned") {}
-export class Turn extends Action.make("Turn", { events: [Turned] }) {}
+export class Turn extends Action.make("Turn") {}
 export const Current = Scene.define({
   name: "LittleCurrent", clock: Tick.fixed(30), input: { dive: Input.axis() }, actions: [Turn],
+  events: [Turned],
   model: Schema.Struct({ x: Schema.Finite, y: Schema.Finite, direction: Schema.Int, turns: Schema.Int })
 }).logic({
   init: () => ({ x: 330, y: 208, direction: 1, turns: 0 }),

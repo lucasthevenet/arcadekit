@@ -65,14 +65,10 @@ class NeedFins extends Event.make("NeedFins") {}
 class Locked extends Event.make("Locked") {}
 class Blocked extends Event.make("Blocked", { reason: Diver.failure }) {}
 
-export class Move extends Action.player("Move", {
-  input: { to: cell }, events: [Moved, Collected, LeveledUp, Unlocked, Finished, OutOfAir, Unreachable, NeedFins, Locked]
-}) {}
-export class Train extends Action.player("Train", {
-  input: { skill: Diver.skill }, events: [Trained, Finished, Blocked]
-}) {}
-export class Respec extends Action.make("Respec", { events: [Reassigned, Finished] }) {}
-export class Restart extends Action.make("Restart", { events: [Restarted] }) {}
+export class Move extends Action.player("Move", { input: { to: cell } }) {}
+export class Train extends Action.player("Train", { input: { skill: Diver.skill } }) {}
+export class Respec extends Action.make("Respec") {}
+export class Restart extends Action.make("Restart") {}
 
 export function blocked(m: Model, to: number) {
   if (won(m)) return new Finished()
@@ -85,7 +81,11 @@ export function blocked(m: Model, to: number) {
 }
 
 export const ReefRunner = Scene.define({
-  name: "ReefRunner", model, clock: Tick.fixed(30), actions: [Move, Train, Respec, Restart]
+  name: "ReefRunner", model, clock: Tick.fixed(30), actions: [Move, Train, Respec, Restart],
+  events: [
+    Moved, Collected, LeveledUp, Unlocked, Finished, OutOfAir, Unreachable,
+    NeedFins, Locked, Trained, Blocked, Reassigned, Restarted
+  ]
 }).logic({
   init: initial,
   update: {

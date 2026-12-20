@@ -13,10 +13,11 @@ import { human, Rally } from "../examples/server/server.ts"
 
 class Paused extends Event.make("Paused") {}
 class Resumed extends Event.make("Resumed") {}
-class Pause extends Action.player("Pause", { events: [Paused] }) {}
-class Resume extends Action.player("Resume", { events: [Resumed] }) {}
+class Pause extends Action.player("Pause") {}
+class Resume extends Action.player("Resume") {}
 const Field = Scene.define({
-  name: "Field", clock: Tick.fixed(20), model: Schema.Boolean, actions: [Pause, Resume]
+  name: "Field", clock: Tick.fixed(20), model: Schema.Boolean, actions: [Pause, Resume],
+  events: [Paused, Resumed]
 }).logic({
   init: () => false,
   update: { Pause: $ => $.set(true).emit(new Paused()), Resume: $ => $.set(false).emit(new Resumed()) }

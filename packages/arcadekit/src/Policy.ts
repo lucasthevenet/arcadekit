@@ -62,7 +62,7 @@ export function on<D extends Scene.Spec, F extends Scene.Events<D>>(
   if (options.owner !== "match" || options.delivery !== "confirmed" || options.role !== "authority") {
     throw new TypeError("Only confirmed, match-owned authority policies are supported")
   }
-  const events = [...scene.spec.events ?? [], ...scene.spec.actions?.flatMap(a => a.events) ?? []]
+  const events = scene.spec.events ?? []
   if (!events.includes(fact)) throw new TypeError(`Unknown policy event ${fact.tag}`)
   return {
     make<E, R>(handle: (ctx: Context<D, F>) => Effect.Effect<void, E, R>): Policy<D, E, R> {

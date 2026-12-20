@@ -99,9 +99,10 @@ it.effect("two bindings of one scene can join independently and retain their inp
 it.effect("a conditional child owns its preparation, resources and confirmed policies without a registry", () =>
   Effect.scoped(Effect.gen(function*() {
     class Collected extends Event.make("Collected", { value: Schema.Int }) {}
-    class Take extends Action.make("Take", { events: [Collected] }) {}
+    class Take extends Action.make("Take") {}
     const Item = Scene.define({
-      name: "Item", actions: [Take], model: Schema.Int, prepared: Schema.Int
+      name: "Item", actions: [Take],
+      events: [Collected], model: Schema.Int, prepared: Schema.Int
     }).logic({
       init: $ => $.prepared,
       update: { Take: $ => $.emit(new Collected({ value: $.model })) }

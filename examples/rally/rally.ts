@@ -4,10 +4,11 @@ import { ClientHost } from "arcadekit/client"
 import { Multiplayer } from "arcadekit/multiplayer"
 
 class Boosted extends Event.make("Boosted", { slot: Schema.Int }) {}
-export class Boost extends Action.player("Boost", { events: [Boosted] }) {}
+export class Boost extends Action.player("Boost") {}
 
 export const Arena = Scene.define({
   name: "Slipstream", clock: Tick.fixed(30), actions: [Boost],
+  events: [Boosted],
   props: Schema.Struct({ map: Schema.Literals(["training", "circuit"]) }),
   model: Schema.Struct({
     distance: Schema.Finite, speed: Schema.Finite, boosts: Schema.Int,

@@ -25,9 +25,7 @@ if (Result.isFailure(change)) {
 class Learned extends Event.make("Learned", { skill: Dive.skill, diver: Dive.schema }) {}
 class Unlocked extends Event.make("Unlocked", { reward: Dive.unlock, level: Dive.level }) {}
 class Blocked extends Event.make("Blocked", { reason: Dive.failure }) {}
-class Train extends Action.make("Train", {
-  input: { skill: Dive.skill }, events: [Learned, Blocked]
-}) {}
+class Train extends Action.make("Train", { input: { skill: Dive.skill } }) {}
 new Train({ skill: "Tank" })
 new Learned({ skill: "Sonar", diver: award.state })
 new Unlocked({ reward: "Cave", level: 3 })
@@ -54,3 +52,5 @@ plain.train(plain.initial(), "Tank")
 plain.unlocked(plain.initial(), "Bay")
 // @ts-expect-error different tracks have distinct state types
 plain.view(from)
+
+export const outcomes = [Learned, Blocked] as const

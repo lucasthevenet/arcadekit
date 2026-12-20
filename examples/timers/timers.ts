@@ -9,15 +9,16 @@ class Caught extends Event.make("Caught") {}
 class Painted extends Event.make("Painted") {}
 class Finished extends Event.make("Finished") {}
 class Miss extends Event.make("Miss") {}
-class Rise extends Action.make("Rise", { events: [Appeared] }) {}
-class Dawn extends Action.make("Dawn", { events: [Finished] }) {}
-export class Catch extends Action.make("Catch", { input: { cell: Schema.Int }, events: [Caught, Miss] }) {}
-export class Paint extends Action.player("Paint", { events: [Painted] }) {}
+class Rise extends Action.make("Rise") {}
+class Dawn extends Action.make("Dawn") {}
+export class Catch extends Action.make("Catch", { input: { cell: Schema.Int } }) {}
+export class Paint extends Action.player("Paint") {}
 export const period = 36
 export const rounds = 12
 export const cells = 12
 export const Starfall = Scene.define({
-  name: "Starfall", clock: Tick.fixed(30), model, actions: [Rise, Dawn, Catch, Paint]
+  name: "Starfall", clock: Tick.fixed(30), model, actions: [Rise, Dawn, Catch, Paint],
+  events: [Appeared, Finished, Caught, Miss, Painted]
 }).logic({
   init($) {
     $.every("stars", period, new Rise())

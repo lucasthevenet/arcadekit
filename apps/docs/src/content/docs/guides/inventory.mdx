@@ -26,12 +26,11 @@ import { Pack, Pottery } from "./pottery"
 class Crafted extends Event.make("Crafted", { pack: Pack.schema }) {}
 class Blocked extends Event.make("Blocked", { reason: Pack.failure }) {}
 class Craft extends Action.make("Craft", {
-  input: { recipe: Pottery.recipe, batches: Schema.Literals([1, 2]) },
-  events: [Crafted, Blocked]
+  input: { recipe: Pottery.recipe, batches: Schema.Literals([1, 2]) }
 }) {}
 
 const Workshop = Scene.define({
-  name: "Workshop", clock: Tick.fixed(30), model: Pack.schema, actions: [Craft]
+  name: "Workshop", clock: Tick.fixed(30), model: Pack.schema, actions: [Craft], events: [Crafted, Blocked]
 }).logic({
   init: () => Pack.initial({ Clay: 4, Mold: 1 }),
   update: {

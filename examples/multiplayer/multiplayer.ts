@@ -6,7 +6,7 @@ const Player = Schema.Literals(["coral", "mint"])
 const cooldown = 30
 export class Dashed extends Event.make("Dashed", { player: Player }) {}
 export class Tired extends Event.make("Tired", { player: Player }) {}
-export class Dash extends Action.player("Dash", { events: [Dashed, Tired] }) {}
+export class Dash extends Action.player("Dash") {}
 
 export const Track = Scene.define({
   name: "Track", clock: Tick.fixed(60),
@@ -15,7 +15,8 @@ export const Track = Scene.define({
     ready: Schema.Struct({ coral: Schema.Int, mint: Schema.Int })
   }),
   input: { coral: Input.axis(), mint: Input.axis() },
-  actions: [Dash]
+  actions: [Dash],
+  events: [Dashed, Tired]
 }).logic({
   init: () => ({ coral: 0, mint: 0, ready: { coral: 0, mint: 0 } }),
   update: {

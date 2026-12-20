@@ -8,7 +8,7 @@ const Vote = Turns.define({
 })
 class Closed extends Event.make("Closed", { from: Vote.phase, next: Vote.schema }) {}
 class Blocked extends Event.make("Blocked", { reason: Vote.failure }) {}
-class Offer extends Action.make("Offer", { input: { bid: Vote.submission }, events: [Closed, Blocked] }) {}
+class Offer extends Action.make("Offer", { input: { bid: Vote.submission } }) {}
 new Offer({ bid: { turn: 1, player: "Ada", decision: 42 } })
 const value = Vote.initial({ Bea: 5 })
 const phases: "Bid" | "Buy" = Vote.view(value).phase
@@ -24,3 +24,5 @@ Vote.submit(value, { player: "Bea", decision: 2 })
 new Closed({ from: "Sell", next: value })
 // @ts-expect-error turn state is immutable
 value.order.reverse()
+
+export const outcomes = [Closed, Blocked] as const

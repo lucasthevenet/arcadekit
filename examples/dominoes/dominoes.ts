@@ -42,14 +42,15 @@ export const count = start.length
 const ready = { running: false, elapsed: 0, fallen: 0, impacts: 0 }
 class Started extends Event.make("Started") {}
 class Reset extends Event.make("Reset") {}
-export class Push extends Action.player("Push", { events: [Started] }) {}
-export class Restart extends Action.make("Restart", { events: [Reset] }) {}
+export class Push extends Action.player("Push") {}
+export class Restart extends Action.make("Restart") {}
 
 export const dominoes = Effect.gen(function*() {
   const physics = yield* Physics3D.Engine
   const world = World.define({ ...physics, components: [...physics.components, Order] })
   const scene = Scene.define({
     name: "DominoRun", clock: Tick.fixed(60), world, actions: [Push, Restart],
+    events: [Started, Reset],
     model: Schema.Struct({ running: Schema.Boolean, elapsed: Schema.Int, fallen: Schema.Int, impacts: Schema.Int })
   }).logic({
     init({ world }) {

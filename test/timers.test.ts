@@ -8,12 +8,13 @@ import { Catch, Paint, Starfall, period, rounds } from "../examples/timers/timer
 
 class Added extends Event.make("Added", { value: Schema.Int }) {}
 class Zero extends Event.make("Zero") {}
-class Add extends Action.make("Add", {
-  input: { value: Schema.NumberFromString }, events: [Added, Zero]
-}) {}
+class Add extends Action.make("Add", { input: { value: Schema.NumberFromString } }) {}
 const add = (value: number) => new Add({ value })
 const clock = Tick.fixed(30)
-const Counter = Scene.define({ name: "Counter", clock, model: Schema.Array(Schema.Int), actions: [Add] }).logic({
+const Counter = Scene.define({
+  name: "Counter", clock, model: Schema.Array(Schema.Int), actions: [Add],
+  events: [Added, Zero]
+}).logic({
   init($) {
     $.every("b", 2, add(2))
     $.after("a", 4, add(99))
@@ -106,7 +107,10 @@ it("named streams start from the seed and are isolated from other streams and de
 
 it("invalid delays, leaks and failed ticks cannot mutate a published queue or cursor", () => {
   let draw: () => number, cancel: () => boolean
-  const test = Scene.define({ name: "Clock", clock, model: Schema.Int, actions: [Add] }).logic({
+  const test = Scene.define({
+    name: "Clock", clock, model: Schema.Int, actions: [Add],
+    events: [Added, Zero]
+  }).logic({
     init($) {
       for (const n of [0, -1, 1.5, Infinity, NaN]) assert.throws(() => $.after("x", n, add(1)))
       assert.throws(() => $.every("", 1, add(2)))
