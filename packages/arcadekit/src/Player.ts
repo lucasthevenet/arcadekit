@@ -36,11 +36,14 @@ export class RosterChanged extends declaration("Message", "RosterChanged", {
   static readonly source = "engine" as const
 }
 
+export type Snapshot<D extends Scene.Spec> = Status & (D extends { players: { spec: infer P extends Spec } }
+  ? { readonly model?: Model<P> } : {})
+
 /** The roster and controls for one simulation tick. */
-export type Read<D extends Scene.Spec> = Status & { readonly input: Scene.Controls<D> }
+export type Read<D extends Scene.Spec> = Snapshot<D> & { readonly input: Scene.Controls<D> }
 
 /** The authenticated player who submitted a message. */
-export type Sender<D extends Scene.Spec> = Active & { readonly input: Scene.Controls<D> }
+export type Sender<D extends Scene.Spec> = Active & Read<D>
 
 /** The only messages a player may submit, inferred from the scene registry. */
 export type Intent<D extends Scene.Spec> = Extract<Scene.Messages<D>, { readonly source: "player" }>["Type"]

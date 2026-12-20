@@ -1,3 +1,5 @@
+import * as Effect from "effect/Effect"
+
 /** State consists of immutable records, arrays and scalars. Avoid traversing shared subtrees twice. */
 const frozen = new WeakSet<object>()
 
@@ -32,4 +34,10 @@ export function freeze<A>(value: A): A {
     }
   }
   return value
+}
+
+export function sync(value: unknown) {
+  if (Effect.isEffect(value) || (value && typeof value === "object" && "then" in value)) {
+    throw new TypeError("Simulation handlers must be synchronous")
+  }
 }

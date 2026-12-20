@@ -5,15 +5,17 @@ import * as Schema from "effect/Schema"
 import { RosterChanged } from "../Player.js"
 import * as Input from "../Input.js"
 import type * as Scene from "../Scene.js"
+import * as Players from "./playerTurn.js"
+import { view as playerView, type Snapshot, type Binding } from "./playerState.js"
 import * as Update from "./update.js"
 import * as Timing from "./timing.js"
-import { freeze } from "./data.js"
+import { freeze, sync } from "./data.js"
 import { initialPlayers, Roster, updatePlayers } from "./roster.js"
 import { InvalidMessage, InvalidCheckpoint, InvariantViolation } from "./errors.js"
 import type * as World from "./world.js"
 import type { Emission } from "./emission.js"
 import type { Timer } from "./trace.js"
-import type { Named } from "./protocol.js"
+import { tagOf, handler, registry } from "./protocol.js"
 
 export type Reaction = () => unknown
 interface ReactionBatch { readonly reactions?: readonly Reaction[] }
@@ -21,37 +23,7 @@ interface ReactionBatch { readonly reactions?: readonly Reaction[] }
 const strict = { onExcessProperty: "error" } as const
 const uint32 = (value: number) => Number.isInteger(value) && value >= 0 && value <= 0xffff_ffff
 
-export function sync(value: unknown) {
-  if (Effect.isEffect(value) || (value && typeof value === "object" && "then" in value)) {
-    throw new TypeError("Simulation handlers must be synchronous")
-  }
-}
-
-function tagOf(value: unknown): string {
-  if (typeof value !== "object" || value === null || !Object.hasOwn(value, "_tag") ||
-      !("_tag" in value) || typeof value._tag !== "string") {
-    throw new TypeError("Expected a tagged message")
-  }
-  return value._tag
-}
-
-function handler<A extends (...args: never[]) => unknown>(handlers: Record<string, A>, tag: string): A {
-  const fn = handlers[tag]
-  if (!Object.hasOwn(handlers, tag) || typeof fn !== "function") throw new TypeError(`Missing handler for ${tag}`)
-  return fn
-}
-
-function registry<K extends string>(kind: K, list: readonly Named<K>[]) {
-  const table = new Map<string, { schema: Named<K>; check: (value: unknown) => boolean }>()
-  for (const schema of list) {
-    const prior = table.get(schema.tag)
-    if (schema.kind !== kind || (prior && prior.schema !== schema)) {
-      throw new TypeError(`Conflicting ${kind} declaration for ${schema.tag}`)
-    }
-    table.set(schema.tag, { schema, check: Schema.is(schema) })
-  }
-  return table
-}
+export { sync } from "./data.js"
 
 // Erase handler keys only inside dispatch. The declaration and the tag are both checked
 // before invoking a handler because JavaScript callers can bypass the TypeScript API.
@@ -67,6 +39,10 @@ export function propCodec(spec: Scene.Spec) {
 export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> & { init: Scene.Initialize<D> }): Scene.Scene<D> {
   const { name, version = 1, clock, messages = [], events = [], input = Input.empty } = spec
   if (!name.trim() || !Number.isSafeInteger(version) || version < 1) throw new TypeError("Invalid scene name or version")
+  const binding = rules.players as Binding | undefined
+  if (spec.players?.spec !== binding?.logic.spec) throw new TypeError("Expected logic from the declared player definition")
+  const team = binding && Players.compile(binding)
+  const playerSnapshot = (state: Scene.State<D>) => (state as Scene.State<D> & { readonly playerState?: Snapshot }).playerState
   const messageTypes = registry("Message", messages)
   if (messages.length !== messageTypes.size) throw new TypeError("Duplicate message")
   const eventTypes = registry("Event", events)
@@ -77,7 +53,7 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
   const updates = (rules.update ?? {}) as Updates<D>
   const checks = Object.entries(rules.invariants ?? {})
   for (const tag of Object.keys(updates)) {
-    if (!messageTypes.has(tag)) throw new TypeError("Unknown update " + tag)
+    if (!messageTypes.has(tag) || team?.submissions.has(tag)) throw new TypeError("Unknown update " + tag)
   }
 
   for (const message of messages) {
@@ -88,7 +64,7 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
   const changed = messages.includes(RosterChanged) ? handler(updates, RosterChanged.tag) : undefined
   const routes = new Map(messages.filter(a => a.source !== "engine").map(a => [a.tag, {
     player: a.source === "player",
-    update: handler(updates, a.tag),
+    update: team?.submissions.has(a.tag) ? undefined : handler(updates, a.tag),
     decode: Schema.decodeUnknownSync(a, strict),
     encode: Schema.encodeUnknownSync(a, strict)
   }]))
@@ -110,6 +86,7 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
     scene: Schema.Literal(name), version: Schema.Literal(version), hz: Schema.Literal(clock.hz),
     props: propsSchema, model: spec.model, tick: Schema.Int, randomState: Schema.Int, players: Roster,
     ...Timing.fields,
+    playerState: team ? Schema.Unknown : Schema.optionalKey(Schema.Never),
     prepared: spec.prepared ?? Schema.optionalKey(Schema.Never),
     world: world ? Schema.Unknown : Schema.optionalKey(Schema.Never)
   })
@@ -119,7 +96,7 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
 
   function commit(
     props: Scene.Props<D>, prepared: Scene.Prepared<D>, candidate: unknown, tick: number,
-    timing: Timing.Timing<Scene.Intent<D>>, snapshot: unknown, players: Scene.State<D>["players"]
+    timing: Timing.Timing<Scene.Intent<D>>, snapshot: unknown, roster: Snapshot["roster"], members?: Snapshot["members"]
   ): Scene.State<D> {
     if (tick < 0 || !Number.isSafeInteger(tick) || !uint32(timing.randomState)) throw new RangeError("Invalid tick or seed")
     sync(candidate)
@@ -130,7 +107,11 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
     for (const [rule, check] of checks) {
       if (check(model, view) !== true) throw new InvariantViolation({ scene: name, tick, rule })
     }
-    const state = Object.freeze({ props, prepared, model, tick, ...timing, world: view, players })
+    const players = playerView(roster, members) as Scene.State<D>["players"]
+    const state = Object.freeze({
+      props, prepared, model, tick, ...timing, world: view, players,
+      ...(members && { playerState: Object.freeze({ roster, members }) })
+    })
     owned.add(state)
     return state
   }
@@ -148,13 +129,15 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
       const seed = options[0]?.seed ?? 0
       if (!uint32(seed)) throw new RangeError("Seed must be an unsigned 32-bit integer")
       const props = freeze(checkProps(rawProps)) as Scene.Props<D>
-      const players = initialPlayers(options[0]?.players)
+      const roster = initialPlayers(options[0]?.players)
+      const members = team?.admit(roster, props, seed, 0)
+      const players = playerView(roster, members) as Scene.State<D>["players"]
       const prepared = freeze(checkPrepared?.(options[0]?.prepared)) as Scene.Prepared<D>
       const timing = Timing.begin<Scene.Intent<D>>(0, seed, verifyMessage)
       const tx = world?.begin()
       try {
         const model = init({ props, prepared, players, ...timing.api, world: tx?.writer as World.Write<D> })
-        return commit(props, prepared, model, 0, timing.finish(), tx?.finish(), players)
+        return commit(props, prepared, model, 0, timing.finish(), tx?.finish(), roster, members)
       } finally {
         timing.close()
         tx?.revoke()
@@ -169,8 +152,10 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
     checkpoint(state) {
       verify(state)
       const { world: snapshot, prepared, timers, streams, randomSeed, ...rest } = state
+      const party = playerSnapshot(state)
       const data = encode({
         ...rest, scene: name, version, hz: clock.hz,
+        ...(party && { players: party.roster, playerState: team!.checkpoint(party.members) }),
         ...(randomSeed !== rest.randomState && { randomSeed }),
         ...(streams.length && { streams }),
         ...(timers.length && { timers: timers.map(t => ({
@@ -197,7 +182,8 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
               const message = decodeMessage(value)
               verifyMessage(message)
               return message
-            }), world?.decode(data.world), freeze(data.players)
+            }), world?.decode(data.world), freeze(data.players),
+            team?.restore(data.playerState, data.players, data.props, data.tick)
           )
         },
         catch: cause => new InvalidCheckpoint({ cause })
@@ -206,8 +192,11 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
     step(previous, batch = {}, timer?: Timer) {
       verify(previous)
       const { props, prepared } = previous
-      const players = updatePlayers(previous.players, batch.roster)
       const tick = previous.tick + 1
+      const party = playerSnapshot(previous)
+      const prior = party?.roster ?? previous.players
+      const players = updatePlayers(prior, batch.roster === previous.players ? prior : batch.roster)
+      const members = players === prior ? party?.members : team?.admit(players, props, previous.randomSeed, tick, party?.members)
       if (batch.players !== undefined && batch.input !== undefined) throw new TypeError("Supply either input or players")
       if (batch.players !== undefined && (!Array.isArray(batch.players) || batch.players.length > players.length)) {
         throw new TypeError("Invalid player frame count")
@@ -221,7 +210,10 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
         const commands: import("../Player.js").Intent<D>[] = []
         return { input: controls, commands }
       })
-      const participants = Object.freeze(players.map(p => Object.freeze({ ...p, input: samples[p.slot]!.input })))
+      const turn = members && team?.begin({ roster: players, members }, samples, tick, clock.dt,
+        (message, index) => derived(message, "Player", index))
+      const plain = turn ? undefined : Object.freeze(players.map(p => Object.freeze({ ...p, input: samples[p.slot]!.input })))
+      const participants = () => (plain ?? turn!.read()) as readonly import("../Player.js").Read<D>[]
       const sampled = samples[0]!.input
       const timing = Timing.begin<Scene.Intent<D>>(tick, previous, verifyMessage)
       const commands: Scene.Command[] = []
@@ -236,7 +228,7 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
       let model = previous.model
 
       function context(world: World.Read<D> = writer as World.Read<D>) {
-        return Object.assign(Update.result(model), timing.api, { props, prepared, players: participants, tick, input: sampled, dt: clock.dt, world })
+        return Object.assign(Update.result(model), timing.api, { props, prepared, players: participants(), tick, input: sampled, dt: clock.dt, world })
       }
 
       function trace(source: Emission["source"], index: number, start: number) {
@@ -256,12 +248,16 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
         commands.push(...plan.commands)
         model = Update.apply<D>(plan, writer)
         trace(source, index, start)
+        for (const { slot, message } of plan.sends) {
+          if (!turn) throw new TypeError("Sending requires player logic")
+          turn.send(slot, message)
+        }
       }
 
-      function derived(message: Message, source: "System" | "Reaction", index: number) {
+      function derived(message: Message, source: "System" | "Reaction" | "Player", index: number) {
         const tag = tagOf(message)
         const route = routes.get(tag)
-        if (!route || route.player || !messageTypes.get(tag)?.check(message)) throw new TypeError(`Invalid system message ${tag}`)
+        if (!route?.update || route.player || !messageTypes.get(tag)?.check(message)) throw new TypeError(`Invalid system message ${tag}`)
         accept(route.update(context(reader), freeze(message)), source, index)
       }
 
@@ -294,13 +290,19 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
         }
         const origin = sender ? { player: Object.freeze({ slot: sender.slot }) } : {}
         if (sender) samples[sender.slot]!.commands.push(message as import("../Player.js").Intent<D>)
-        const ctx = Object.assign(context(reader), sender && { player: participants[sender.slot] })
-        accept(route.update(ctx, freeze(message)), source, source === "Timer" ? scheduled.length : receipts.length)
+        const index = source === "Timer" ? scheduled.length : receipts.length
+        if (route.update) {
+          const ctx = Object.assign(context(reader), sender && { player: participants()[sender.slot] })
+          accept(route.update(ctx, freeze(message)), source, index)
+        } else {
+          turn!.submit(sender!.slot, message, index)
+        }
         return freeze({ tick, message, ...origin }) as Scene.Receipt<Scene.Messages<D>>
       }
 
       function update() {
         for (const { key, message } of timing.due) scheduled.push(Object.freeze({ key, receipt: dispatch("Timer", message) }))
+        turn?.timers()
         for (const item of batch.messages ?? []) {
           receipts.push("_tag" in item ? dispatch("Submission", item) : dispatch("Submission", item.message, item.player))
         }
@@ -310,13 +312,14 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
       }
 
       function gameplay() {
+        turn?.step()
         if (step) accept(step(context() as unknown as Scene.FrameContext<D>), "Step", 0)
       }
 
       try {
-        if (changed && players !== previous.players) {
+        if (changed && players !== prior) {
           const changes = players.flatMap((current, slot) => {
-            const before = previous.players[slot]!
+            const before = prior[slot]!
             return current.member === before.member && current.present === before.present
               ? [] : [{ slot, previous: before, current }]
           })
@@ -327,7 +330,10 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
           }
         }
         if (tx) {
-          tx.execute({ tick, dt: clock.dt, random: timing.api.random, input: sampled, players: participants, record, send: message => derived(message, "System", systems++), engine, timer }, update, gameplay)
+          tx.execute({
+            tick, dt: clock.dt, random: timing.api.random, input: sampled, get players() { return participants() },
+            record, send: message => derived(message, "System", systems++), engine, timer
+          }, update, gameplay)
         } else {
           update()
           gameplay()
@@ -340,15 +346,16 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
           if (result === undefined) continue
           derived(result as Message, "Reaction", index)
         }
-        const state = commit(props, prepared, model, tick, timing.finish(), tx?.finish(), players)
+        const state = commit(props, prepared, model, tick, timing.finish(), tx?.finish(), players, turn?.finish())
         return Object.freeze({
-          state, ...(players !== previous.players && { roster: players }),
+          state, ...turn?.output(), ...(players !== prior && { roster: players }),
           ...(commands.length && { commands: Object.freeze(commands) }), input: sampled,
           players: freeze(samples) as readonly Scene.PlayerFrame<D>[],
           ...(emissions.length && { emissions: Object.freeze(emissions) }),
           events: Object.freeze(facts), scheduled: Object.freeze(scheduled), receipts: Object.freeze(receipts)
-        })
+        }) as unknown as Scene.Frame<D>
       } finally {
+        turn?.close()
         timing.close()
         tx?.revoke()
       }
