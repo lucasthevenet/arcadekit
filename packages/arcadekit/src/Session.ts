@@ -33,6 +33,7 @@ export interface RestoreOptions {
 }
 
 export interface Options extends RestoreOptions {
+  readonly players?: number
   readonly seed?: number
 }
 
@@ -42,9 +43,10 @@ type For<D extends Scene.Spec, A extends Scene.Intent<D>> =
 
 export interface Session<D extends Scene.Spec, E = never> extends Source {
   readonly scene: Scene.Scene<D>
+  readonly players: readonly Player.Player<D>[]
   readonly player: Player.Player<D>
   readonly send: <A extends Scene.Intent<D>>(message: A) => Effect.Effect<Ticket<For<D, A>>, Closed | InputFull>
-  readonly step: (input?: Partial<Scene.Controls<D>>) => Effect.Effect<Scene.Frame<D>, Closed | PolicyBusy | TickFailed>
+  readonly step: (input?: Partial<Scene.Controls<D>> | Scene.Batch<D>["players"]) => Effect.Effect<Scene.Frame<D>, Closed | PolicyBusy | TickFailed>
   readonly read: <A>(select: (state: Scene.State<D>) => A) => Effect.Effect<A, Closed>
   readonly changes: <A>(select: (state: Scene.State<D>) => A) => Stream.Stream<A, Closed>
   readonly events: Stream.Stream<Confirmed<D>, Closed | Lagged>
@@ -129,11 +131,11 @@ function openScene<D extends Scene.Spec, E, R>(
     yield* owner.commit(state)
     const { match, observers, commits } = confirmed
 
-    function send<A extends Scene.Intent<D>>(message: A, playerOnly = false) {
+    function send<A extends Scene.Intent<D>>(message: A, playerOnly = false, slot = 0) {
       return Effect.suspend<Ticket<For<D, A>>, Closed | InputFull, never>(() => {
         if (match.closed) return Effect.fail(new Closed())
         // A committed frame has exactly one receipt per intent, in enqueue order.
-        return input.enqueue(bind(message, playerOnly)) as Effect.Effect<Ticket<For<D, A>>, InputFull>
+        return input.enqueue(bind(message, playerOnly, slot)) as Effect.Effect<Ticket<For<D, A>>, InputFull>
       })
     }
 
@@ -143,7 +145,9 @@ function openScene<D extends Scene.Spec, E, R>(
         if (match.busy) return Effect.fail(new PolicyBusy())
         let frame: Scene.Frame<D>
         try {
-          const batch = { messages: input.messages, input: controls }
+          const batch: Scene.Batch<D> = Array.isArray(controls)
+            ? { messages: input.messages, players: controls }
+            : { messages: input.messages, input: controls as Partial<Scene.Controls<D>> }
           frame = commits.probe ? measured(commits.probe, scene.step, confirmed.state, batch) : scene.step(confirmed.state, batch)
         } catch (cause) {
           return match.fail(confirmed.state.tick + 1, cause)
@@ -156,9 +160,10 @@ function openScene<D extends Scene.Spec, E, R>(
         })
       })
 
+    const players = Object.freeze(state.players.map(({ slot }): Player.Player<D> =>
+      Object.freeze<Player.Player<D>>({ slot, send: message => send(message, true, slot) })))
     return {
-      scene,
-      player: { slot: 0, send: message => send(message, true) },
+      scene, players, player: players[0]!,
       send: message => send(message),
       step,
       changes: observers.changes,

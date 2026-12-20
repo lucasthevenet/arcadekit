@@ -4,7 +4,7 @@ import * as Schema from "effect/Schema"
 import * as Input from "../Input.js"
 import type * as Scene from "../Scene.js"
 
-export const protocol = "arcadekit/worker/1"
+export const protocol = "arcadekit/worker/2"
 export interface Port {
   postMessage(message: unknown, transfer: Transferable[]): void
   addEventListener(type: "message", listener: (event: MessageEvent) => void): void
@@ -88,14 +88,16 @@ export function serve<D extends Scene.Spec>(scene: Scene.Scene<D>, port: Port, o
         next = data.checkpoint !== undefined
           ? Effect.runSync(scene.restore(data.checkpoint))
           : scene.initial(codec.decodeProps(data.props) as Scene.Props<D>,
-            ...[{ seed: data.seed, prepared: codec.decodePrepared?.(data.prepared) }] as Scene.InitialArgs<D>)
+            ...[{ seed: data.seed, players: data.players, prepared: codec.decodePrepared?.(data.prepared) }] as Scene.InitialArgs<D>)
       } else if (data.kind === "step" && state) {
         if (!Array.isArray(data.messages)) throw new TypeError("Invalid messages")
         const messages = data.messages.map(({ message, player }: { message: unknown; player?: { slot: number } }) => {
           const decoded = Effect.runSync(scene.decodeMessage(message))
           return player ? { message: decoded, player } : decoded
         })
-        const frame = scene.step(state, { messages, input: data.input })
+        const players = data.players?.map((frame: { input: unknown; commands: unknown[] } | undefined) =>
+          frame && { input: frame.input, commands: frame.commands.map(value => Effect.runSync(scene.decodeMessage(value))) })
+        const frame = scene.step(state, { messages, input: data.input, players, roster: data.roster })
         next = frame.state
         events = frame.events
       } else if (data.kind === "checkpoint" && state) {
@@ -206,13 +208,18 @@ export function open<D extends Scene.Spec>(
     const initial = yield* request(() => ({
       kind: "start", canvas: options.canvas,
       ...("checkpoint" in start ? { checkpoint: start.checkpoint } : {
-        props: codec.encodeProps(start.props), seed: start.seed, prepared: codec.encodePrepared?.(start.prepared)
+        props: codec.encodeProps(start.props), seed: start.seed, players: start.players, prepared: codec.encodePrepared?.(start.prepared)
       })
     }), options.canvas ? [options.canvas] : []).pipe(Effect.flatMap(frame), Effect.onExit(exit => exit._tag === "Failure" ? stop : Effect.void))
     const client: Handle<D> = {
       initial, stop,
       step: (batch = {}, buffer) => request(() => ({
-        kind: "step", buffer, input: Input.sample(scene.spec.input ?? {}, batch.input ?? {}),
+        kind: "step", buffer, roster: batch.roster,
+        input: batch.input && Input.sample(scene.spec.input ?? {}, batch.input),
+        players: batch.players?.map(sample => sample && ({
+          input: Input.sample((scene.spec.input ?? {}) as Scene.InputLayout<D>, sample.input),
+          commands: sample.commands.map(m => codec.messages.get(m._tag)!(m))
+        })),
         messages: (batch.messages ?? []).map(a => "_tag" in a
           ? { message: codec.messages.get(a._tag)!(a) }
           : { player: a.player, message: codec.messages.get(a.message._tag)!(a.message) })

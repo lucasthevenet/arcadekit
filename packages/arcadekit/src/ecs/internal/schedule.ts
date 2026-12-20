@@ -106,7 +106,10 @@ function run(system: System.System, draft: Draft, frame: Frame) {
     if (!spec.events?.some(type => type.tag === event._tag)) throw new TypeError(`Undeclared event in ${system.name}`)
     events.push(event)
   }
-  const input = Object.freeze(Object.fromEntries(Object.keys(spec.input ?? {}).map(k => [k, frame.input[k]])))
+  const keys = Object.keys(spec.input ?? {})
+  const players = Object.freeze(frame.players.map(p => Object.freeze({
+    ...p, input: Object.freeze(Object.fromEntries(keys.map(k => [k, p.input[k]])))
+  })))
   const links = (direction: "forward" | "reverse") => (id: Entity, relation: Relation.Any) => {
     guard()
     if (!spec.relations?.includes(relation)) throw new Error("Undeclared system relation")
@@ -114,7 +117,7 @@ function run(system: System.System, draft: Draft, frame: Frame) {
   }
   const context = Object.freeze({
     targets: links("forward"), sources: links("reverse"),
-    tick: frame.tick, dt: frame.dt, input,
+    tick: frame.tick, dt: frame.dt, players, input: players[0]!.input,
     random: Object.assign(() => { guard(); return frame.random() }, {
       for(key: string) {
         guard()

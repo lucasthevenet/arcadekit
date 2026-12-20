@@ -101,3 +101,9 @@ const frame = yield* client.step(input)
 ```
 
 `BrowserHost` already owns a reader. Only open a separate one for a canvas you drive yourself. Run `pnpm run test:input` for the Chromium checks, including touch cancellation, simulated gamepads and scope cleanup.
+
+## Local players
+
+Pass `{ players: 2 }` to `Session.open` to allocate two stable slots. The first handle is also available as `session.player`. Send a discrete request from `session.players[1]!.send(message)` to bind the second player. Pass an array of `{ input, commands }` frames to `session.step`. Omitted slots receive neutral controls. Queued messages run first, followed by sampled commands in slot order.
+
+During a tick, `$.players` holds the complete roster with input for each slot. A player message handler can read `$.player.input` directly. `$.input` is always the first slot. Use either `input` or `players` in a batch.

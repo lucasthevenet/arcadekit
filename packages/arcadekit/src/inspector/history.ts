@@ -125,7 +125,7 @@ export function recording(entries: readonly Entry[], build?: string): Recording 
       return encodeTick(commit!, sample.checkpoint(), match, "hash", (index + 1) % 60 === 0)
     })
     return freeze({
-      format: 6, random: "lcg32/1", worlds: "hash", ...(build === undefined ? {} : { build }),
+      format: 7, random: "lcg32/1", worlds: "hash", ...(build === undefined ? {} : { build }),
       initial: {
         tick: start.tick, checkpoint, hash: hash(checkpoint),
         ...(start.pending === undefined ? {} : { pending: start.pending })

@@ -66,7 +66,7 @@ export type Next<D extends Spec> = (unknown extends Model<D>
 type Patch<M> = { readonly [K in keyof M]?: M[K] | ((value: M[K]) => M[K]) }
 
 export interface Read<D extends Spec, W = World.Read<D>> {
-  readonly players: readonly Player.Status[]
+  readonly players: readonly Player.Read<D>[]
   readonly world: W
   readonly model: Model<D>
   readonly props: Props<D>
@@ -125,7 +125,7 @@ export interface Result<D extends Spec, F extends Fact<D> = Fact<D>, R = never> 
 
 export type Update<D extends Spec, A extends Messages<D>> = Read<D> & Scheduler<D>
   & Result<D, Fact<D>>
-  & (A extends { source: "player" } ? { readonly player: Player.Active } : {})
+  & (A extends { source: "player" } ? { readonly player: Player.Sender<D> } : {})
 
 export interface FrameContext<D extends Spec> extends Write<D>, Result<D> {}
 type Inputs<D extends Spec> = D extends { world: World.Plan; events: readonly Event.Any[] } ? D["events"][number] : never
@@ -177,7 +177,11 @@ export interface State<D extends Spec> {
   readonly timers: readonly Timer<Intent<D>>[]
 }
 
+/** One local, remote or replayed player sample. */
+export type PlayerFrame<D extends Spec> = Input.Frame<InputLayout<D>, Player.Intent<D>>
+
 export interface Batch<D extends Spec> {
+  readonly players?: readonly (PlayerFrame<D> | undefined)[]
   /** Authority-supplied membership for this tick. Omit to keep the previous roster. */
   readonly roster?: readonly Player.Status[]
   readonly messages?: ReadonlyArray<Dispatch<D>>
@@ -199,7 +203,9 @@ export interface Frame<D extends Spec> {
   readonly state: State<D>
   /** Present on the tick a membership change took effect. */
   readonly roster?: readonly Player.Status[]
-  /** The complete input sample consumed by this tick. */
+  /** Complete samples in slot order, including commands submitted with explicit provenance. */
+  readonly players: readonly PlayerFrame<D>[]
+  /** Slot zero shorthand. */
   readonly input: Controls<D>
   readonly events: ReadonlyArray<Fact<D>>
   readonly receipts: ReadonlyArray<Receipt<Messages<D>>>

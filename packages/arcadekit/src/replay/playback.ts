@@ -30,7 +30,7 @@ function mismatch(tick: number, expected: Values.Json | undefined, actual: Value
 }
 
 function anchorAt(tape: Recording, target: number, seek: boolean, options: Compatibility): Recording["initial"] {
-  if (tape.format !== 6 || tape.random !== "lcg32/1" || tape.build !== options.build) {
+  if (tape.format !== 7 || tape.random !== "lcg32/1" || tape.build !== options.build) {
     throw new TypeError("Incompatible recording format, random algorithm or game build")
   }
   if (tape.endTick !== tape.initial.tick + tape.ticks.length || !Number.isSafeInteger(target) ||
@@ -123,7 +123,8 @@ export function play<G extends Program>(
           if (id !== expected.id || name !== expected.name) throw new TypeError("Wrong scene instance or order")
           const messages = yield* Effect.forEach(expected.receipts, r =>
             Effect.map(scene.decodeMessage(r.message), message => r.player ? { player: r.player, message } : message)).pipe(Effect.mapError(invalid))
-          const input = Input.sample(scene.spec.input ?? {}, expected.input)
+          // Receipts already carry every command in dispatch order. Only replay the controls here.
+          const input = expected.inputs.map(values => ({ input: Input.sample(scene.spec.input ?? {}, values), commands: [] }))
           let frame: Frame
           try {
             frame = simulate(slot, messages, input, undefined, reactions.get(slot.id), expected.roster)

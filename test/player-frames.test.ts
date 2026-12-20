@@ -1,0 +1,59 @@
+import { strict as assert } from "node:assert"
+import { it } from "@effect/vitest"
+import { Effect, Schema } from "effect"
+import { Event, Input, Message, Scene, Session, Tick } from "arcadekit"
+import { Replay } from "arcadekit/replay"
+
+class Fire extends Message.player("Fire") {}
+class Shot extends Event.make("Shot", { slot: Schema.Int, aim: Schema.Finite }) {}
+const scene = Scene.define({
+  name: "Range", clock: Tick.fixed(20), model: Schema.Array(Schema.Finite),
+  input: { aim: Input.axis() }, messages: [Fire], events: [Shot]
+}).logic({
+  init: () => [],
+  update: {
+    Fire: $ => $.emit(new Shot({ slot: $.player.slot, aim: $.player.input.aim }))
+  },
+  step($) {
+    assert.equal($.input, $.players[0]!.input)
+    return $.set($.players.map(p => p.input.aim))
+  }
+})
+
+it.effect("binds queued and sampled commands once, preserving order and slot inputs through replay", () =>
+  Effect.gen(function*() {
+    const session = yield* Session.open(scene, {}, { players: 64 })
+    assert.equal(session.player, session.players[0])
+    const tape = yield* Replay.record(session)
+    const last = yield* session.players[63]!.send(new Fire())
+    const first = yield* session.player.send(new Fire())
+    const frame = yield* session.step(Array.from({ length: 64 }, (_, slot) =>
+      slot === 63 ? { input: { aim: 0.5 }, commands: [new Fire()] } : undefined))
+    assert.deepEqual(frame.events, [
+      new Shot({ slot: 63, aim: 0.5 }), new Shot({ slot: 0, aim: 0 }), new Shot({ slot: 63, aim: 0.5 })
+    ])
+    assert.equal(frame.receipts[0], yield* last.awaitConfirmed)
+    assert.equal(frame.receipts[1], yield* first.awaitConfirmed)
+    assert.equal(frame.receipts.length, 3)
+    assert.equal(frame.players[63]!.commands.length, 2)
+    assert.equal(frame.players[1]!.input.aim, 0)
+    assert.ok(Object.isFrozen(frame.players[63]!.commands))
+    const recording = yield* Replay.decode(Replay.encode(yield* tape.stop))
+    const result = yield* Replay.seek(scene, recording, 1)
+    assert.deepEqual(result.frame?.events, frame.events)
+    assert.deepEqual(result.frame?.players, frame.players)
+    assert.deepEqual((yield* Replay.verify(scene, recording)).state, frame.state)
+  }))
+
+it("validates local frames, neutralizes absent slots and preserves slot zero shorthand", () => {
+  const state = scene.initial({}, { players: 2 })
+  const sample = { input: { aim: 0.5 }, commands: [] }
+  assert.deepEqual(scene.step(state, { input: sample.input }).state.model, [0.5, 0])
+  assert.throws(() => scene.step(state, { players: [sample], input: {} }), /either/)
+  assert.throws(() => scene.step(state, { players: [sample, sample, sample] }), /count/)
+  const forged = { ...sample, present: true }
+  assert.throws(() => scene.step(state, { players: [forged] }), /Invalid player/)
+  const roster = [state.players[0]!, { slot: 1, member: null, present: false }] as const
+  assert.deepEqual(scene.step(state, { roster, players: [sample, sample] }).state.model, [0.5, 0])
+  assert.throws(() => scene.step(state, { roster, players: [sample, { ...sample, commands: [new Fire()] }] }), /sender/)
+})

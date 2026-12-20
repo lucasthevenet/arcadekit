@@ -21,6 +21,7 @@ export interface Frame {
   readonly dt: number
   readonly random: Scene.Random
   readonly input: Readonly<Record<string, number | boolean>>
+  readonly players: readonly (import("../Player.js").Status & { readonly input: Frame["input"] })[]
   readonly record: (fact: { readonly _tag: string }) => unknown
 }
 

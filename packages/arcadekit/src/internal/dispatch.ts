@@ -4,9 +4,9 @@ import type * as Scene from "../Scene.js"
 export function local<D extends Scene.Spec>(scene: { readonly spec: D }) {
   const engine = new Set(scene.spec.messages?.filter(a => a.source === "engine").map(a => a.tag))
   const allowed = new Set(scene.spec.messages?.filter(a => a.source === "player").map(a => a.tag))
-  return (message: Scene.Intent<D>, playerOnly = false): Scene.Dispatch<D> => {
+  return (message: Scene.Intent<D>, playerOnly = false, slot = 0): Scene.Dispatch<D> => {
     if (engine.has(message._tag)) throw new TypeError("Cannot submit an engine message")
-    if (allowed.has(message._tag)) return { message, player: { slot: 0 } } as Scene.Dispatch<D>
+    if (allowed.has(message._tag)) return { message, player: { slot } } as Scene.Dispatch<D>
     if (playerOnly) throw new TypeError("Not a player message")
     return message as Scene.Dispatch<D>
   }

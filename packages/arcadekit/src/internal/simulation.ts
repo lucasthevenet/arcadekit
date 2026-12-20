@@ -207,7 +207,21 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
       const { props, prepared } = previous
       const players = updatePlayers(previous.players, batch.roster)
       const tick = previous.tick + 1
-      const sampled = Input.sample(input, batch.input) as Scene.Controls<D>
+      if (batch.players !== undefined && batch.input !== undefined) throw new TypeError("Supply either input or players")
+      if (batch.players !== undefined && (!Array.isArray(batch.players) || batch.players.length > players.length)) {
+        throw new TypeError("Invalid player frame count")
+      }
+      const samples = players.map(({ slot, present }) => {
+        const frame = batch.players?.[slot]
+        if (frame !== undefined && (!frame || !Array.isArray(frame.commands) || !frame.input ||
+            Object.keys(frame).some(k => k !== "input" && k !== "commands"))) throw new TypeError("Invalid player frame")
+        const values = frame?.input ?? (slot === 0 ? batch.input : undefined)
+        const controls = Input.sample(input, present ? values : undefined) as Scene.Controls<D>
+        const commands: import("../Player.js").Intent<D>[] = []
+        return { input: controls, commands }
+      })
+      const participants = Object.freeze(players.map(p => Object.freeze({ ...p, input: samples[p.slot]!.input })))
+      const sampled = samples[0]!.input
       const timing = Timing.begin<Scene.Intent<D>>(tick, previous, verifyMessage)
       const commands: Scene.Command[] = []
       const emissions: Emission[] = []
@@ -221,7 +235,7 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
       let model = previous.model
 
       function context(world: World.Read<D> = writer as World.Read<D>) {
-        return Object.assign(Update.result(model), timing.api, { props, prepared, players, tick, input: sampled, dt: clock.dt, world })
+        return Object.assign(Update.result(model), timing.api, { props, prepared, players: participants, tick, input: sampled, dt: clock.dt, world })
       }
 
       function trace(source: Emission["source"], index: number, start: number) {
@@ -262,7 +276,8 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
           throw new TypeError(`Invalid sender for ${tag}`)
         }
         const origin = sender ? { player: Object.freeze({ slot: sender.slot }) } : {}
-        const ctx = Object.assign(context(reader), sender && { player: players[sender.slot] })
+        if (sender) samples[sender.slot]!.commands.push(message as import("../Player.js").Intent<D>)
+        const ctx = Object.assign(context(reader), sender && { player: participants[sender.slot] })
         accept(route.update(ctx, freeze(message)), source, source === "Timer" ? scheduled.length : receipts.length)
         return freeze({ tick, message, ...origin }) as Scene.Receipt<Scene.Messages<D>>
       }
@@ -271,6 +286,9 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
         for (const { key, message } of timing.due) scheduled.push(Object.freeze({ key, receipt: dispatch("Timer", message) }))
         for (const item of batch.messages ?? []) {
           receipts.push("_tag" in item ? dispatch("Submission", item) : dispatch("Submission", item.message, item.player))
+        }
+        for (const [slot, frame] of batch.players?.entries() ?? []) {
+          for (const message of frame?.commands ?? []) receipts.push(dispatch("Submission", message, { slot }))
         }
       }
 
@@ -292,7 +310,7 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
           }
         }
         if (tx) {
-          tx.execute({ tick, dt: clock.dt, random: timing.api.random, input: sampled, record, timer }, update, gameplay)
+          tx.execute({ tick, dt: clock.dt, random: timing.api.random, input: sampled, players: participants, record, timer }, update, gameplay)
         } else {
           update()
           gameplay()
@@ -308,6 +326,7 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
         return Object.freeze({
           state, ...(players !== previous.players && { roster: players }),
           ...(commands.length && { commands: Object.freeze(commands) }), input: sampled,
+          players: freeze(samples) as readonly Scene.PlayerFrame<D>[],
           ...(emissions.length && { emissions: Object.freeze(emissions) }),
           events: Object.freeze(facts), scheduled: Object.freeze(scheduled), receipts: Object.freeze(receipts)
         })
