@@ -112,8 +112,8 @@ export function play<G extends Program>(
           if (slot.external) {
             const source = incoming.get(slot.id)
             if (source) {
-              const state = yield* slot.scene.restore(source.checkpoint).pipe(Effect.mapError(invalid))
-              bubble(slot, { state, events: source.events.map(e => decodeFact(slot.scene, e)) }, reactions)
+              yield* slot.scene.restore(source.checkpoint).pipe(Effect.mapError(invalid))
+              bubble(slot, { events: source.events.map(e => decodeFact(slot.scene, e)) }, reactions)
             }
             incoming.delete(slot.id)
             continue
@@ -136,7 +136,7 @@ export function play<G extends Program>(
           mismatch(tick, expected, evidence(slot, frame, tape.worlds), name)
           for (const command of frame.commands ?? []) {
             if (!("_tag" in command)) continue
-            const target = slot.children?.find(m => m.slot.binding?.target === command.target)?.slot
+            const target = slot.children?.find(m => m.slot.binding === command.target)?.slot
             if (!target?.bound) throw new TypeError("Unbound child request")
             requested.push({ owner: slot.id, child: target.bound.name, instance: target.id, command: command._tag })
           }

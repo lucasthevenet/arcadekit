@@ -5,7 +5,7 @@ topics: [core, browser]
 
 ## Bind children to a scene
 
-Declare the children a parent owns in `Scene.define`. Return a record of named children from `children({ model, props })`. In parent logic, `onChild` maps a child event to a declared game message. Its second argument is the child state. Return `undefined` to ignore the event. The parent handles mapped messages after its own step. The runtime evaluates the declaration after each parent tick and uses it again when restoring a save.
+Declare the children a parent owns in `Scene.define`. Return a record of named children from `children({ model, props })`. The runtime evaluates the declaration after each parent tick and uses it again when restoring a save.
 
 In [Wind Relay](../../../../../../examples/relay/relay.ts), the parent starts in the lobby. Starting a run selects the race. Pausing keeps the racer in place and adds a menu. The race reports `Finished` and the parent switches to results on the same tick.
 
@@ -15,7 +15,7 @@ import { Message, Scene, Session } from "arcadekit"
 import { Race } from "./examples/race/race.ts"
 import { Lobby, Pause, Results, Start, PauseRun, Continue, ReturnHome } from "./examples/relay/relay.ts"
 
-class RaceFinished extends Message.make("RaceFinished", { input: { ticks: Schema.Int } }) {}
+class ShowResults extends Message.make("ShowResults", { input: { ticks: Schema.Int } }) {}
 const Model = Schema.Union([
   Schema.TaggedStruct("Lobby", { paused: Schema.Boolean }),
   Schema.TaggedStruct("Racing", { runId: Schema.String, paused: Schema.Boolean }),
@@ -25,14 +25,15 @@ const home = () => ({ _tag: "Lobby", paused: false } as const)
 
 const WindRelay = Scene.define({
   name: "WindRelay", model: Model, clock: Race.spec.clock,
-  messages: [Start, PauseRun, Continue, ReturnHome, RaceFinished],
+  messages: [Start, PauseRun, Continue, ReturnHome, ShowResults],
   children: ({ model }) => ({
     lobby: model._tag === "Lobby" && Scene.child(Lobby, {
       props: {}, status: model.paused ? "sleeping" : "active"
     }),
     race: model._tag === "Racing" && Scene.child(Race, {
       key: model.runId, props: { runId: model.runId },
-      status: model.paused ? "paused" : "active"
+      status: model.paused ? "paused" : "active",
+      onEmit: event => event._tag === "Finished" ? new ShowResults({ ticks: event.ticks }) : undefined
     }),
     pause: model._tag !== "Results" && model.paused && Scene.child(Pause, { props: {} }),
     results: model._tag === "Results" && Scene.child(Results, {
@@ -41,11 +42,10 @@ const WindRelay = Scene.define({
   })
 }).logic({
   init: home,
-  onChild: { race: { Finished: ({ ticks }) => new RaceFinished({ ticks }) } },
   update: {
-    RaceFinished: ($, { ticks }) => $.model._tag === "Racing"
-      ? $.set({ _tag: "Results", runId: $.model.runId, ticks }) : $.model,
     Start: ($, { runId }) => $.set({ _tag: "Racing", runId, paused: false }),
+    ShowResults: ($, { ticks }) => $.model._tag === "Racing"
+      ? $.set({ _tag: "Results", runId: $.model.runId, ticks }) : $.model,
     PauseRun: $ => $.model._tag === "Results" ? $.model : $.set({ ...$.model, paused: true }),
     Continue: $ => $.model._tag === "Results" ? $.model : $.set({ ...$.model, paused: false }),
     ReturnHome: $ => $.set(home())
@@ -53,7 +53,22 @@ const WindRelay = Scene.define({
 })
 ```
 
-The same `Finished` fact can trigger a score policy or an audio cue. Pausing only changes the model, so it needs no event.
+## Handle child events
+
+The child reports what happened with `$.emit`. Its parent listens through `onEmit` on that child binding. The callback receives just the event. Return a message declared by the parent to run its `update`, or `undefined` to ignore the event. Wind Relay maps `Finished` to `ShowResults` and ignores the other race events. The same `Finished` event remains available to a score policy or an audio cue.
+
+You can also provide one handler for every event tag. In [Landing](../../../../../../examples/landing/landing-canvas.ts), the child emits only `Landed` and includes the elapsed ticks in its payload.
+
+```ts
+const landing = Scene.child(scene, {
+  props: {},
+  onEmit: {
+    Landed: ({ ticks }) => new ShowResult({ ticks })
+  }
+})
+```
+
+The parent processes mapped messages in emission order after its step and before the tick commits. Replay derives them from the child events, so they have no separate input receipts. Only ordinary parent messages can be returned. Player messages require an authenticated sender.
 
 ## Child lifetimes
 

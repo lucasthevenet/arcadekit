@@ -4,7 +4,7 @@
 
 Pass compiled scenes directly to `Session.open` and `Session.restore` for manual drivers or `Session.start` for automatic ticks. Use `Session` for lifecycle errors and `Session.TickFailed` for tick errors.
 
-Define the application and its children with `Scene.define(spec).logic(program)`. Move message validation and model changes to `update`. Return a model directly or chain `$.set`, `$.evolve`, `$.emit` and `$.run`. Report gameplay outcomes through declared events. Replace flat routes with parent-owned child trees and `onChild` mappings. Scene instances now own commands and keyed subscriptions.
+Define the application and its children with `Scene.define(spec).logic(program)`. Handle incoming messages in `update`. Return a model directly or chain `$.set`, `$.evolve`, `$.emit` and `$.run`. Report gameplay outcomes through declared events. Replace flat routes with parent-owned child trees and listen for child events with `Scene.child`'s `onEmit` option. Scene instances now own commands and keyed subscriptions.
 
 Bind local children once through `children` on the scene contract. Request a scoped session with `arena.join(effect)`, `arena.cancelJoin()` or `arena.leave()`. A pending join keeps the current instance playable. Bindings reconcile by name, scene and key and supply their own local recovery on restore.
 

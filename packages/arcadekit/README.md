@@ -122,15 +122,16 @@ A game is a root scene. Use `Scene.define(spec).logic({ init, update, step })` t
 
 ```ts
 children: ({ model }) => ({
-  race: Scene.child(Race, {
+  race: model._tag === "Racing" && Scene.child(Race, {
     props: { runId: model.runId }, key: model.runId,
-    status: model.paused ? "paused" : "active"
+    status: model.paused ? "paused" : "active",
+    onEmit: event => event._tag === "Finished" ? new ShowResults({ ticks: event.ticks }) : undefined
   }),
-  pause: model.paused && Scene.child(Pause, { props: {} })
+  pause: model._tag === "Racing" && model.paused && Scene.child(Pause, { props: {} })
 })
 ```
 
-The same name, scene and key keep the race alive. Pausing freezes it under the menu. A sleeping child is hidden too. Use `onChild` in the parent logic to map child events to parent messages. These mappings also run during replay.
+The same name, scene and key keep the race alive. Pausing freezes it under the menu. A sleeping child is hidden too. The parent listens to child events through `onEmit`. Use a single callback or a handler for each event tag. Return a parent message or `undefined` to ignore the event. Here the parent's `update` handles `ShowResults` on the same tick.
 
 Declare a persistent child once with `const arena = Scene.child(ArenaLogic, { props: { map: "training" } })` and `children: () => ({ arena })` on the definition. The parent can return `$.run(arena.join(matchmake(playlist)))`, `$.run(arena.cancelJoin())` or `$.run(arena.leave())`. Practice stays playable during the search. See [Slipstream](https://github.com/lucasthevenet/arcadekit/blob/main/examples/rally/rally.ts) for the complete flow and [Wind Relay](https://github.com/lucasthevenet/arcadekit/blob/main/examples/relay/relay.ts) for a lobby, a pausable race and results.
 
