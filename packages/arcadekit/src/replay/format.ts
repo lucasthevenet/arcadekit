@@ -1,3 +1,4 @@
+import { replay as replayFormat } from "../internal/formats.js"
 import * as Data from "effect/Data"
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
@@ -15,10 +16,13 @@ const frame = Schema.Struct({
   name: Schema.String, id: number,
   inputs: Schema.NonEmptyArray(Schema.Record(Schema.String, Schema.Union([Schema.Finite, Schema.Boolean, Schema.Struct({ x: Schema.Finite, y: Schema.Finite })]))),
   receipts: Schema.Array(receipt),
+  playerEvents: Schema.optionalKey(Schema.Array(Schema.Array(Schema.JsonObject))),
+  playerEmissions: Schema.optionalKey(Schema.Array(Schema.Array(Emission))),
   emissions: Schema.optionalKey(Schema.Array(Emission)),
   scheduled: Schema.optionalKey(Schema.Array(Schema.Struct({ key: Schema.String, receipt }))),
   events: Schema.Array(Schema.JsonObject),
   state: Schema.Struct({
+    playerState: Schema.optionalKey(Schema.Json),
     tick: number, model: Schema.Json, randomState: number, world: Schema.optionalKey(Schema.Json),
     randomSeed: Schema.optionalKey(number), streams: Schema.optionalKey(Schema.Json), timers: Schema.optionalKey(Schema.Json)
   })
@@ -38,7 +42,7 @@ const tick = Schema.Struct({
   checkpoint: Schema.optionalKey(Schema.String)
 })
 const format = Schema.Struct({
-  format: Schema.Literal(7),
+  format: Schema.Literal(replayFormat),
   random: Schema.Literal("lcg32/1"),
   build: Schema.optionalKey(Schema.String),
   worlds: Schema.Literals(["hash", "full"]),

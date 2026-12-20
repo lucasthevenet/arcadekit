@@ -1,3 +1,4 @@
+import { replay as replayFormat } from "../internal/formats.js"
 import * as Effect from "effect/Effect"
 import type { Definition } from "../Composition.js"
 import * as Input from "../Input.js"
@@ -30,7 +31,7 @@ function mismatch(tick: number, expected: Values.Json | undefined, actual: Value
 }
 
 function anchorAt(tape: Recording, target: number, seek: boolean, options: Compatibility): Recording["initial"] {
-  if (tape.format !== 7 || tape.random !== "lcg32/1" || tape.build !== options.build) {
+  if (tape.format !== replayFormat || tape.random !== "lcg32/1" || tape.build !== options.build) {
     throw new TypeError("Incompatible recording format, random algorithm or game build")
   }
   if (tape.endTick !== tape.initial.tick + tape.ticks.length || !Number.isSafeInteger(target) ||

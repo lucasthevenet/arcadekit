@@ -1,3 +1,4 @@
+import { replay as replayFormat } from "../internal/formats.js"
 import * as Effect from "effect/Effect"
 import type * as Scope from "effect/Scope"
 import type { EncodedTree } from "../internal/checkpoint.js"
@@ -74,7 +75,7 @@ function start(source: Source, options: Options) {
 
   const detach = live.subscribe(capture)
   const snapshot = Effect.suspend<Recording, RecordingError, never>(() => failure ? Effect.fail(failure) : Effect.succeed(freeze({
-    format: 7, random: "lcg32/1", worlds, ...(build === undefined ? {} : { build }),
+    format: replayFormat, random: "lcg32/1", worlds, ...(build === undefined ? {} : { build }),
     initial, ticks: ticks.slice(), endTick: ticks.at(-1)?.tick ?? initial.tick
   })))
   return { detach, snapshot, stop: Effect.andThen(Effect.sync(detach), snapshot) }

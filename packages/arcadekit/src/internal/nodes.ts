@@ -20,6 +20,8 @@ export interface Frame {
   readonly input: Readonly<Record<string, number | boolean | import("../math/Vec2.js").Vec2>>
   readonly players: readonly { readonly input: Frame["input"] }[]
   readonly events: readonly { readonly _tag: string }[]
+  readonly playerEvents?: readonly (readonly { readonly _tag: string }[])[]
+  readonly playerEmissions?: readonly (readonly import("./emission.js").Emission[])[]
   readonly emissions?: readonly import("./emission.js").Emission[]
   readonly receipts: readonly unknown[]
   readonly scheduled: readonly { readonly key: string; readonly receipt: unknown }[]
