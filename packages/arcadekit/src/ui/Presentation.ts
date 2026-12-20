@@ -3,6 +3,7 @@ import { sameScene } from "../internal/settings.js"
 import { Context, Effect, Queue, Schema, Stream, type Scope } from "effect"
 import type { Kind, TypeLambda } from "effect/HKT"
 import { Component, type Renderer, type View } from "effect/ui"
+import type * as Messages from "../Message.js"
 import * as Scene from "../Scene.js"
 import * as Session from "../Session.js"
 
@@ -27,7 +28,7 @@ type Message = { readonly _tag: string }
 export interface Screen<K, L extends Scene.Any, R, V extends View.Elements = View.Elements> {
   readonly kind: K
   readonly logic: L
-  readonly component: Component.Component<string, Snapshot, null, Message, Input, R, V>
+  readonly component: Component.Component<string, Snapshot, {}, Message, Input, R, V>
 }
 
 interface NoPlacement extends TypeLambda { readonly type: unknown }
@@ -35,11 +36,31 @@ type Child<K, L extends Scene.Any, M, C extends TypeLambda> = Kind<C, never, nev
   <R>(child: Screen<K, L, R>): View.Child<M, R> | null
 }
 
+export interface Extension {
+  readonly model: Schema.Struct<Schema.Struct.Fields> & Schema.Codec<object, unknown>
+  readonly messages: readonly (Messages.Any & { readonly source?: never })[]
+}
+
+type Local<X> = X extends Extension ? X["model"]["Type"] : never
+type LocalIntent<X> = X extends Extension ? X["messages"][number]["Type"] : never
+type LocalStep<X> = Component.Step<Local<X>, LocalIntent<X>, never>
+type Handlers<X> = X extends Extension ? {
+  readonly init: () => Local<X>
+  readonly update: {
+    readonly [M in X["messages"][number] as M["tag"]]:
+      ($: Pick<LocalStep<X>, "model" | "set" | "evolve">, message: M["Type"]) => LocalStep<X> | Local<X>
+  }
+} : {}
+type Distinct<L extends Scene.Any, X> = X extends Extension
+  ? Extract<X["messages"][number]["tag"], Scene.Messages<L["spec"]>["tag"] | "@arcadekit/dispatch"> extends never
+    ? unknown : never
+  : unknown
+
 /** The vocabulary comes from the host. Only child placement and world drawing belong to ArcadeKit. */
-export type Helper<K, V extends View.Elements, F extends TypeLambda, L extends Scene.Any, C extends TypeLambda = NoPlacement> =
-  View.WithTags<Scene.Intent<L["spec"]>, Scene.Props<L["spec"]>, V> & {
+export type Helper<K, V extends View.Elements, F extends TypeLambda, L extends Scene.Any, C extends TypeLambda = NoPlacement, X = undefined> =
+  View.WithTags<Scene.Intent<L["spec"]> | LocalIntent<X>, Scene.Props<L["spec"]>, V> & (X extends Extension ? { readonly local: Local<X> } : {}) & {
     readonly children: {
-      readonly [N in keyof Bindings<L>]-?: Child<K, Extract<Bindings<L>[N], Scene.Mount>["scene"], Scene.Intent<L["spec"]>, C>
+      readonly [N in keyof Bindings<L>]-?: Child<K, Extract<Bindings<L>[N], Scene.Mount>["scene"], Scene.Intent<L["spec"]> | LocalIntent<X>, C>
     }
     readonly viewport: Kind<F, never, never, never, L["spec"]>
   }
@@ -51,51 +72,68 @@ export function host<F extends TypeLambda, C extends TypeLambda = NoPlacement>()
     viewport: (h: View.WithTags<Message, Snapshot, V>, snapshot: Snapshot) => unknown,
     placeRenderer?: (h: View.WithTags<Message, Snapshot, V>, snapshot: Snapshot) =>
       (renderer: never, options?: never) => unknown
-  ) => <L extends Scene.Any>(logic: L) => {
+  ) => <L extends Scene.Any, const X extends Extension | undefined = undefined>(
+    logic: L, extension?: X & Distinct<NoInfer<L>, X>
+  ) => {
+    const seen = new Set(["@arcadekit/dispatch", ...logic.spec.messages?.map(m => m.tag) ?? []])
+    for (const message of extension?.messages ?? []) {
+      if (message.kind !== "Message" || message.source !== undefined) throw new TypeError("Expected an ordinary screen message")
+      if (seen.has(message.tag)) throw new TypeError("Duplicate or reserved screen tag " + message.tag)
+      seen.add(message.tag)
+    }
     const messages = logic.spec.messages?.filter(m => m.source !== "engine") ?? []
     if (messages.some(a => a.tag === "@arcadekit/dispatch")) throw new TypeError("Reserved message tag")
     const schema = Schema.Union([...(messages as unknown as readonly Schema.Codec<Message>[]), Forward])
     const control = Component.define({
-      name: logic.spec.name, model: Schema.Null, props: Props, message: schema, events: Forward
+      name: logic.spec.name, model: Schema.Struct({}), props: Props, message: schema, events: Forward
     }).logic({
-      init: () => null,
+      init: () => ({}),
       update: ($, msg) => $.emit(Schema.is(Forward)(msg) ? msg :
         { _tag: "@arcadekit/dispatch", id: $.props.id, message: msg })
     })
     return {
-      make<A extends View.Content<Scene.Intent<L["spec"]>, any>>(options: {
-        readonly view: (h: Helper<K, V, F, L, C>, model: Scene.Model<L["spec"]>) => A
+      make<A extends View.Content<Scene.Intent<L["spec"]> | LocalIntent<X>, any>>(options: Handlers<X> & {
+        readonly view: (h: Helper<K, V, F, L, C, X>, model: Scene.Model<L["spec"]>) => A
       }): Screen<K, L, View.Requirements<A>, V> {
-        const ui = component(control).make({
-          view: h => {
-            const snapshot = h.props
-            const state = snapshot.state as Scene.State<L["spec"]>
-            // Conditional entries can be absent. Reading a placer never creates an instance.
-            const children = new Proxy({}, {
-              get(_, name) {
-                if (typeof name !== "string") return undefined
-                const bound = snapshot.children.get(name)
-                const place = (child: Screen<K, Scene.Any, unknown> | object, options?: unknown) => {
-                  if (!bound || bound.status === "sleeping") return null
-                  // The same typed host operation can target the bound instance instead of the parent.
-                  if (!("component" in child)) {
-                    if (!placeRenderer) throw new TypeError("Wrong child view for " + name)
-                    return placeRenderer(h, bound)(child as never, options as never)
-                  }
-                  if (!("kind" in child) || !("logic" in child) || child.kind !== kind || !sameScene(child.logic, bound.logic)) throw new TypeError("Wrong child view for " + name)
-                  return (child as Screen<K, Scene.Any, unknown>).component(h, { key: String(bound.id), props: bound, onEmit: event => event })
+        const view = (h: View.WithTags<Message, Snapshot, V>, local: unknown) => {
+          const snapshot = h.props
+          const state = snapshot.state as Scene.State<L["spec"]>
+          // Conditional entries can be absent. Reading a placer never creates an instance.
+          const children = new Proxy({}, {
+            get(_, name) {
+              if (typeof name !== "string") return undefined
+              const bound = snapshot.children.get(name)
+              const place = (child: Screen<K, Scene.Any, unknown> | object, options?: unknown) => {
+                if (!bound || bound.status === "sleeping") return null
+                // The same typed host operation can target the bound instance instead of the parent.
+                if (!("component" in child)) {
+                  if (!placeRenderer) throw new TypeError("Wrong child view for " + name)
+                  return placeRenderer(h, bound)(child as never, options as never)
                 }
-                return Object.assign(place, childState(bound))
+                if (!("kind" in child) || !("logic" in child) || child.kind !== kind || !sameScene(child.logic, bound.logic)) throw new TypeError("Wrong child view for " + name)
+                return (child as Screen<K, Scene.Any, unknown>).component(h, { key: String(bound.id), props: bound, onEmit: event => event })
               }
-            })
-            const helper = Object.create(h, {
-              props: { value: state.props }, children: { value: children },
-              viewport: { value: viewport(h, snapshot) }
-            }) as Helper<K, V, F, L, C>
-            return options.view(helper, state.model) as View.Content<Message, View.Requirements<A>>
-          }
-        })
-        return { kind, logic, component: ui }
+              return Object.assign(place, childState(bound))
+            }
+          })
+          const helper = Object.create(h, {
+            ...(extension && { local: { value: local } }), props: { value: state.props }, children: { value: children },
+            viewport: { value: viewport(h, snapshot) }
+          }) as Helper<K, V, F, L, C, X>
+          return options.view(helper, state.model) as View.Content<Message, View.Requirements<A>>
+        }
+        if (!extension) return { kind, logic, component: component(control).make({ view }) }
+        const local = options as Handlers<Extension>
+        const tags = new Set(extension.messages.map(message => message.tag))
+        if (typeof local.init !== "function" || !local.update ||
+          Object.keys(local.update).length !== tags.size ||
+          [...tags].some(tag => !Object.hasOwn(local.update, tag) || typeof local.update[tag] !== "function")) {
+          throw new TypeError("Expected init and exactly one update per screen message")
+        }
+        const ui = component(control, {
+          model: extension.model, message: Schema.Union(extension.messages)
+        }).make({ init: local.init, update: local.update, view } as never)
+        return { kind, logic, component: ui as unknown as Screen<K, L, View.Requirements<A>, V>["component"] }
       }
     }
   }
