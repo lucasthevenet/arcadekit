@@ -100,7 +100,7 @@ it.effect("the first divergence names the field and tick even when later checkpo
     }
     controls.move = -1
     const tape = yield* Replay.decode(Replay.encode(yield* recorder.stop))
-    assert.deepEqual(tape.ticks[2]!.frames[0]!.input, { move: 0.5, jump: true })
+    assert.deepEqual(tape.ticks[2]!.frames[0]!.inputs[0], { move: 0.5, jump: true })
     assert.equal(tape.ticks[2]!.frames[0]!.receipts[0]!.message.amount, "7")
     assert.deepEqual((yield* Replay.seek(game, tape, 3)).frame?.events, [new Jumped({ amount: 7 })])
     assert.equal((yield* Replay.verify(game, tape)).checkpoint, yield* live.checkpoint)
@@ -336,7 +336,7 @@ it.effect("snapshot and recording comparisons use canonical field order and iden
     const changed = Replay.diff(yield* a.stop, yield* b.stop)
     assert.equal(changed?.tick, 6)
     assert.equal(changed?.scene, "Rink")
-    assert.deepEqual(changed?.path, ["frames", 0, "input", "steer"])
+    assert.deepEqual(changed?.path, ["frames", 0, "inputs", 0, "steer"])
     const left = yield* original.checkpoint
     const right = yield* other.checkpoint
     const reordered = JSON.stringify(Object.fromEntries(Object.entries(JSON.parse(left)).reverse()))

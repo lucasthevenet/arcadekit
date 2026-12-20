@@ -40,6 +40,7 @@ type Relations<S extends Spec> = S extends { relations: readonly Relation.Any[] 
 export type Context<S extends Spec> = Time & Relation.Reader<Relations<S>> & {
   readonly random: Scene.Random
   readonly resources: Resources<S>
+  readonly players: readonly (import("../Player.js").Status & { readonly input: S extends { input: Input.Layout } ? Input.State<S["input"]> : {} })[]
   readonly input: S extends { input: Input.Layout } ? Input.State<S["input"]> : {}
 } & (S extends { query: Query.Query } ? { readonly rows: Query.Rows<S["query"]> } : {}) &
   (S extends { events: readonly Event.Any[] } ? { readonly emit: (event: S["events"][number]["Type"]) => undefined } : {}) &

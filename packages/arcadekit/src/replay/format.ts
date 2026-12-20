@@ -13,7 +13,7 @@ const receipt = Schema.Struct({ player, message: Schema.JsonObject })
 const frame = Schema.Struct({
   roster: Schema.optionalKey(Roster),
   name: Schema.String, id: number,
-  input: Schema.Record(Schema.String, Schema.Union([Schema.Finite, Schema.Boolean])),
+  inputs: Schema.NonEmptyArray(Schema.Record(Schema.String, Schema.Union([Schema.Finite, Schema.Boolean]))),
   receipts: Schema.Array(receipt),
   emissions: Schema.optionalKey(Schema.Array(Emission)),
   scheduled: Schema.optionalKey(Schema.Array(Schema.Struct({ key: Schema.String, receipt }))),
@@ -38,7 +38,7 @@ const tick = Schema.Struct({
   checkpoint: Schema.optionalKey(Schema.String)
 })
 const format = Schema.Struct({
-  format: Schema.Literal(6),
+  format: Schema.Literal(7),
   random: Schema.Literal("lcg32/1"),
   build: Schema.optionalKey(Schema.String),
   worlds: Schema.Literals(["hash", "full"]),

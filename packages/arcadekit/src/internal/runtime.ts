@@ -33,7 +33,7 @@ export function inbox<A, O>(limit: number) {
       if (!tickets.length) return
       messages.length = 0
       const batch = tickets.splice(0)
-      receipts.forEach((receipt, i) => Deferred.doneUnsafe(batch[i]!, Effect.succeed(receipt)))
+      batch.forEach((ticket, i) => Deferred.doneUnsafe(ticket, Effect.succeed(receipts[i]!)))
     },
     close() {
       for (const ticket of tickets) Deferred.doneUnsafe(ticket, Effect.fail(new Closed()))

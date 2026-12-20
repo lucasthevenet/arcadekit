@@ -18,6 +18,7 @@ export interface Frame {
   readonly commands?: readonly Scene.Command[]
   readonly state: State
   readonly input: Readonly<Record<string, number | boolean>>
+  readonly players: readonly { readonly input: Frame["input"] }[]
   readonly events: readonly { readonly _tag: string }[]
   readonly emissions?: readonly import("./emission.js").Emission[]
   readonly receipts: readonly unknown[]
@@ -65,8 +66,8 @@ export function simulate(
   slot: Participant<Scene.Any>, messages: readonly unknown[], input: unknown,
   probe?: Probe, reactions?: readonly Reaction[], roster?: readonly Player.Status[]
 ): Frame {
-  const step = slot.scene.step as unknown as (previous: State, batch: { messages: readonly unknown[]; input: unknown }) => Frame
-  const batch = { messages, input, reactions, roster }
+  const step = slot.scene.step as unknown as (previous: State, batch: { messages: readonly unknown[]; input?: unknown }) => Frame
+  const batch = Array.isArray(input) ? { messages, players: input, reactions, roster } : { messages, input, reactions, roster }
   return probe ? measured(probe, step, slot.state, batch) : step(slot.state, batch)
 }
 
