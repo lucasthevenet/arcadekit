@@ -1,33 +1,14 @@
 import * as Cause from "effect/Cause"
-import * as Data from "effect/Data"
 import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
 import * as Queue from "effect/Queue"
 import type * as Scope from "effect/Scope"
 import type { Socket } from "effect/socket"
 import { capacity } from "../internal/runtime.js"
+import { closed, Failure, pressure, size, type Connection, type Limits } from "./connection.js"
 
-/** One reader and one writer, in parallel. Each successful send accepts one ordered text packet. */
-export interface Connection {
-  readonly receive: Effect.Effect<string, Failure>
-  readonly send: (packet: string) => Effect.Effect<void, Failure>
-  readonly close: Effect.Effect<void>
-}
-
-export class Failure extends Data.TaggedError("TransportFailure")<{
-  readonly reason: "closed" | "open" | "io" | "binary" | "oversized" | "backpressure"
-  readonly direction?: "inbound" | "outbound"
-  readonly cause?: unknown
-}> {}
-
-export interface Limits {
-  /** UTF-8 bytes per packet in either direction. Defaults to 1 MiB. */
-  readonly maxPacketBytes?: number
-  /** Pending inbound packets. Defaults to 64. */
-  readonly capacity?: number
-  /** Total pending inbound bytes. Defaults to 2 MiB. */
-  readonly maxQueuedBytes?: number
-}
+export { Failure, type Connection, type Limits } from "./connection.js"
+export { multiplex } from "./multiplex.js"
 
 export interface WebSocketOptions extends Limits {
   /** Upper bound on bufferedAmount plus the next packet. Defaults to 2 MiB. */
@@ -38,16 +19,6 @@ export interface WebSocketOptions extends Limits {
 
 export interface WebSocketLike extends Socket.WebSocketLike {
   readonly bufferedAmount: number
-}
-
-const encoder = new TextEncoder()
-const closed = () => new Failure({ reason: "closed" })
-const pressure = (direction: "inbound" | "outbound") => new Failure({ reason: "backpressure", direction })
-
-function size(packet: unknown, limit: number, direction: "inbound" | "outbound") {
-  if (typeof packet !== "string") return new Failure({ reason: "binary", direction })
-  const bytes = packet.length > limit ? packet.length : encoder.encode(packet).byteLength
-  return bytes > limit ? new Failure({ reason: "oversized", direction }) : bytes
 }
 
 function inbox(options: Limits) {
