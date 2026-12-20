@@ -35,7 +35,8 @@ const replication = Replica.project(Race, standings, {
 const session = Effect.scoped(Effect.gen(function*() {
   const server = yield* ServerHost.start(Race, {}, { match: crypto.randomUUID(), replication })
   const [link, peer] = yield* Transport.pair()
-  yield* Effect.forkScoped(server.serve("coral", peer))
+  const member = yield* server.claim({ player: "coral" })
+  yield* Effect.forkScoped(member.serve(peer))
   const pilot = yield* Replica.player(standings, Race, "coral", link)
   yield* pilot.send(pilot.latest.tick + 2, { move: 1 }, [new Dash()])
   const view = yield* pilot.next
@@ -45,14 +46,14 @@ const session = Effect.scoped(Effect.gen(function*() {
 
 ## Choose a view
 
-- `shared` carries match data. `owner` is optional and receives the player ID assigned by `server.serve`. Supply its schema and projection together. A spectator has player ID `null`. The server skips `owner` for spectators, including on joins and full refreshes. Decide explicitly which entities a spectator may see.
+- `shared` carries match data. `owner` is optional and receives the player ID assigned by `member.serve`. Supply its schema and projection together. A spectator has player ID `null`. The server skips `owner` for spectators, including on joins and full refreshes. Decide explicitly which entities a spectator may see.
 - `entities(state, player)` can enumerate model rows, ECS results or nearby candidates from a spatial index. Give each row a stable string ID. Include a generation if an ID can be reused. The server constructs `interest` once per view and checks each candidate before calling `entity`. The second predicate argument tells you whether the previous published view included this ID.
 - `Interest.radius` supports circles and spheres. A larger exit radius reduces churn at the boundary. `Interest.box` supports rectangles and 3D boxes. `Interest.regions(ids)` tests a region ID against a subscription. Apply team or permission checks on every update, including to previously visible IDs.
 - Keep projections synchronous and explicit. The codecs check for unexpected fields, but a field deliberately included in `shared` or `entity` is visible to its recipients. Clients can retain anything previously sent. Never rely on hiding UI or removing an entity to revoke knowledge. Keep sensitive rules and content out of client bundles.
 
 ## Connect and render
 
-Set `replication` on `ServerHost.open` or `ServerHost.start`, or pass `server: { replication }` to `Rooms.open`. Keep assigning seats on the server. Pair `server.serve` with `Replica.player` and `server.spectate` with `Replica.spectator(standings, link)`. The [example host](../../../../../../examples/replication/replication-node.ts) assigns available seats for a shared demo. Use authenticated rooms when an identity must own a seat. A reconnect gets a new stream and full view. Create a new client for that connection.
+Set `replication` on `ServerHost.open` or `ServerHost.start`, or pass `server: { replication }` to `Rooms.open`. Keep assigning seats on the server. Pair `member.serve` with `Replica.player` and `server.spectate` with `Replica.spectator(standings, link)`. The [example host](../../../../../../examples/replication/replication-node.ts) assigns available seats for a shared demo. Use authenticated rooms when an identity must own a seat. A reconnect gets a new stream and full view. Create a new client for that connection.
 
 Both scoped clients wait for the first snapshot. The player can use just the bound roster's `players`, `input`, `messages` codec, `hashInterval` and `signature`. Keep `yield* client.next` running to apply updates, acknowledge them and recover missing baselines. `client.latest` is immutable. `client.stats` counts full snapshots, deltas, resync requests and received UTF-8 bytes. Only a player can `send(tick, input, commands)`. Target a future tick within `maxPrediction` and account for network delay and the publication interval. Missing inputs follow the game's `predict` rule.
 

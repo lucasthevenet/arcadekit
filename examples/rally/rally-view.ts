@@ -80,7 +80,7 @@ const demo = Effect.scoped(Effect.gen(function*() {
 
       const server = yield* ServerHost.start(OnlineArena, { map: "circuit" }, assignment)
       const [bot, other] = yield* Transport.pair()
-      yield* Effect.forkScoped(server.serve("pacer", other))
+      yield* Effect.forkScoped((yield* server.claim({ player: "pacer" }).pipe(Effect.orDie)).serve(other))
       const rival = yield* ClientHost.join(OnlineArena, {
         ...assignment, player: "pacer", connect: Effect.succeed(bot)
       })
@@ -89,7 +89,7 @@ const demo = Effect.scoped(Effect.gen(function*() {
         const ticket = yield* rival.player.send(new Boost())
         yield* ticket.awaitConfirmed
       })))
-      yield* Effect.forkScoped(server.serve(party, remote))
+      yield* Effect.forkScoped((yield* server.claim({ player: party }).pipe(Effect.orDie)).serve(remote))
       disconnect = yield* Deferred.make<void>()
       yield* Effect.forkScoped(Effect.andThen(Deferred.await(disconnect), remote.close))
       display("race", "Racing a second client on a local server.")

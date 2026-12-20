@@ -3,7 +3,7 @@ title: "Servers, clients and transport"
 topics: [server, client, transport]
 ---
 
-`ServerHost.start` binds a roster and drives the simulation at its fixed rate. `ClientHost.join` opens an assigned connection and predicts ahead of the host. The [Node example](../../../../../../examples/server/server-node.ts) assigns each accepted socket a player and runs `server.serve(player, link)` in its own Effect fiber. The [browser](../../../../../../examples/server/server-view.ts) sends inputs and consumes confirmed frames. The example uses `ws` on Node and the browser's native WebSocket. The published package has no dependency on `ws`.
+`ServerHost.start` binds a roster and drives the simulation at its fixed rate. `ClientHost.join` opens an assigned connection and predicts ahead of the host. The [Node example](../../../../../../examples/server/server-node.ts) assigns each accepted socket a player and runs `member.serve(link)` in its own Effect fiber. The [browser](../../../../../../examples/server/server-view.ts) sends inputs and consumes confirmed frames. The example uses `ws` on Node and the browser's native WebSocket. The published package has no dependency on `ws`.
 
 Here is the same exchange in one scope with an in-memory transport.
 
@@ -22,7 +22,8 @@ const play = Effect.scoped(Effect.gen(function*() {
   })
   const connect = Effect.gen(function*() {
     const [local, remote] = yield* Transport.pair()
-    yield* Effect.forkScoped(server.serve("coral", remote))
+    const member = yield* server.claim({ player: "coral" })
+    yield* Effect.forkScoped(member.serve(remote))
     return local
   })
   const client = yield* ClientHost.join(online, { ...match, player: "coral", connect }, {
@@ -37,7 +38,9 @@ const play = Effect.scoped(Effect.gen(function*() {
 
 - Give each run a unique `match`. `ServerHost.start` uses the Effect clock and `Tick.driver` with the scene's `hz`. Set `maxSteps` and `backlog` to control catch-up. For a shared clock or deterministic tests, use `ServerHost.open` and `yield* server.advance` once per tick.
 - `confirmationDelay` defaults to zero. With a delay of two, the first two steps predict and the third commits tick one. Keep the delay below `maxPrediction`. If the policy queue fills, manual advancement fails with `Session.PolicyBusy`. Retry the same effect. The automatic driver retries on its next wake. Neither path steps past the blocked confirmation.
-- Bind the player ID on the server after authentication. `serve` rejects unknown or duplicate players with `PlayerUnavailable`. By default it sends one snapshot followed by every committed frame in order. Use [state replication](/guides/replication/) for filtered views. The peer owns its connection until shutdown, failure or interruption. Handle peer errors in the connection fiber. Missing players follow the game's `predict` rule.
+- Authenticate in application code and acquire a member with `yield* server.claim()`. The host starts vacant. Choose a specific slot with `{ player: "coral" }` or check a synchronous predicate on confirmed state with `{ when: s => s.tick < 900 }`. Reservation and validation are atomic. A failed claim reports `unknown`, `occupied`, `full` or `denied`.
+- Keep the claim in the participant scope to allow reconnects. Only `member.serve(connection)` can attach that player. Its snapshot follows confirmed presence. A disconnect leaves the member reserved and absent. A reconnect crosses a confirmed absent tick. Closing the scope revokes the handle and frees the slot. The next occupant gets a fresh public ID. Spectators use a separate capacity.
+- For a fixed match, claim the named slots before opening their connections. For drop-in play, acquire a claim on each new admission. With a manual host, advance the clock while the connection waits for its snapshot.
 - Use `server.read`, `server.frames`, `server.events` and `Replay.record(server)` as for a multiplayer host. Check `server.stats` for queue depths, accepted inputs, sent packets, overflows, policy stalls and dropped clock steps. Monitor `server.awaitExit` for simulation and policy failures. `server.stop` and scope exit release connections and the host.
 
 ## Join from the client

@@ -34,7 +34,7 @@ it.effect("the public Rally program releases searches before connecting and owns
             const [local, peer] = yield* Transport.pair()
             disconnect = peer.close
             const server = yield* ServerHost.start(OnlineArena, { map: "circuit" }, match)
-            yield* Effect.forkScoped(server.serve(group.id, peer).pipe(
+            yield* Effect.forkScoped((yield* server.claim({ player: group.id }).pipe(Effect.orDie)).serve(peer).pipe(
               Effect.ensuring(Effect.sync(() => { active.server-- }))
             ))
             active.server++

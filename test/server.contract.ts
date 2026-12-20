@@ -15,6 +15,10 @@ declare const peer: Transport.Connection
 declare const accepted: WebSocket
 Transport.webSocket(accepted)
 Transport.webSocket(new globalThis.WebSocket("wss://example.org/play"))
+const reservation = host.claim({ player: "north" })
+declare const member: Effect.Success<typeof reservation>
+member.serve(peer)
+// @ts-expect-error a slot label grants no connection authority
 host.serve("north", peer)
 Replay.record(host)
 type Check<A extends true> = A
@@ -26,7 +30,7 @@ export type Checks = [
 // @ts-expect-error The fixed clock has a single driver
 host.advance
 // @ts-expect-error Server-bound player IDs follow the multiplayer definition
-host.serve("stranger", peer)
+host.claim({ player: "stranger" })
 // @ts-expect-error A hosted scene still requires its props
 ServerHost.open(rules, {}, { match: "ranked" })
 // @ts-expect-error A packet is a text frame

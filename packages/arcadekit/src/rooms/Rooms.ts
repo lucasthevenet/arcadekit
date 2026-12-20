@@ -76,6 +76,7 @@ export function open<D extends Scene.Spec, P extends string, L extends Input.Lay
       owner: string
       members: Set<Person>
       invites: Map<string, { request: Invitation<T>; expires: number }>
+      players?: Map<P, ServerHost.Member<P>>
       host?: ServerHost.Handle<D, P, E>
       end: Deferred.Deferred<void, E | ServerHost.AdvanceError>
     }
@@ -238,6 +239,9 @@ export function open<D extends Scene.Spec, P extends string, L extends Input.Lay
           ...options.server, players: rules.players, maxSpectators: spectators, match: room.id
         }).pipe(Scope.provide(lifetime), Effect.provideContext(context),
           Effect.onError(cause => Scope.close(lifetime, Exit.failCause(cause))))
+        const claims = yield* Effect.forEach(rules.players, player => host.claim({ player })).pipe(
+          Scope.provide(lifetime), Effect.orDie, Effect.onError(cause => Scope.close(lifetime, Exit.failCause(cause))))
+        room.players = new Map(claims.map(member => [member.player, member]))
         room.host = host
         publish(room)
         yield* Effect.raceFirst(host.awaitExit, Deferred.await(room.end)).pipe(
@@ -250,7 +254,7 @@ export function open<D extends Scene.Spec, P extends string, L extends Input.Lay
       })
     }
 
-    function attach(p: Person, resumed: boolean): Member<P, T, E> {
+    function attach(p: Person): Member<P, T, E> {
       const { room } = p
       const lease: Lease = {
         views: observations<View<P, T>, never>(() => view(room), 1),
@@ -304,9 +308,8 @@ export function open<D extends Scene.Spec, P extends string, L extends Input.Lay
             return { host: room.host, role: p.assignment, done: p.serving }
           }).pipe(Effect.onError(() => connection.close)),
           ({ host, role }) => {
-            const stream = role.role === "spectator" ? host.spectate(connection) : Effect.andThen(
-              resumed ? host.awaitInputs(role.player) : Effect.void, host.serve(role.player, connection)
-            )
+            const stream = role.role === "spectator" ? host.spectate(connection)
+              : room.players!.get(role.player)!.serve(connection)
             return Effect.raceFirst(Deferred.await(lease.stop), stream)
           },
           ({ done }) => connection.close.pipe(Effect.ensuring(gate.withPermit(Effect.sync(() => {
@@ -371,7 +374,7 @@ export function open<D extends Scene.Spec, P extends string, L extends Input.Lay
       if (!room.members.size) room.owner = person.id
       room.members.add(person)
       accounts.set(person.account, person)
-      return attach(person, false)
+      return attach(person)
     }
 
     function create(identity: Identity, pool: string, team: T | undefined, visibility: Room["visibility"]) {
@@ -428,7 +431,7 @@ export function open<D extends Scene.Spec, P extends string, L extends Input.Lay
         const p = accounts.get(identity.id)
         if (!p || p.token !== token) reject("resume")
         if (p.lease || p.serving) reject("busy")
-        return attach(p, true)
+        return attach(p)
       }, true),
       close: id => modify(() => retire(rooms.get(id) ?? reject("missing")))
     }

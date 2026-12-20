@@ -193,11 +193,12 @@ it.live("server counters follow real wire traffic and only the corrected predict
     let now = 0
     const profile = yield* Profiler.attach(server, { now: () => ++now })
     const [link, remote] = yield* Transport.pair()
-    yield* Effect.forkScoped(server.serve("coral", remote))
+    yield* Effect.forkScoped((yield* server.claim({ player: "coral" })).serve(remote), { startImmediately: true })
+    yield* server.advance
+    yield* server.advance
     const initial = yield* link.receive
     const client = yield* Multiplayer.client(Race, "coral", initial)
-    yield* server.advance
-    assert.deepEqual((yield* profile.snapshot).ticks, [])
+    assert.equal((yield* profile.snapshot).ticks.length, 1)
     const { packet } = yield* client.step({ move: 1 })
     yield* link.send(packet)
     while (!(yield* server.stats).peers[0]?.received) yield* Effect.yieldNow
@@ -205,7 +206,7 @@ it.live("server counters follow real wire traffic and only the corrected predict
     const final = yield* link.receive
     yield* client.receive(final)
     const report = yield* profile.snapshot
-    assert.deepEqual(report.ticks.map(t => [t.tick, t.ms]), [[1, 1]])
+    assert.deepEqual(report.ticks.map(t => [t.tick, t.ms]), [[1, 1], [2, 1]])
     assert.equal(report.network?.rollbacks, 1)
     assert.equal(report.network?.lead, 1)
     assert.equal(report.network?.receivedBytes, Buffer.byteLength(packet))

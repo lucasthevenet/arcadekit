@@ -5,7 +5,7 @@ import { Effect, FiberSet } from "effect"
 import { WebSocketServer } from "ws"
 import { ServerHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
-import { Rally, type Player } from "./server.ts"
+import { Rally } from "./server.ts"
 
 export async function onlinePage() {
   const file = await readFile("dist/server.html", "utf8")
@@ -17,7 +17,6 @@ export const listen = (http: Server) => Effect.gen(function*() {
   const server = yield* ServerHost.start(Rally, {}, {
     match: randomUUID(), seed: 17, confirmationDelay: 2, inputBudget: 16, sendCapacity: 16
   })
-  const assigned = new Set<Player>()
   const run = yield* FiberSet.makeRuntime()
   const sockets = yield* Effect.acquireRelease(
     Effect.sync(() => new WebSocketServer({ server: http, path: "/play", maxPayload: 65_536, perMessageDeflate: false })),
@@ -27,22 +26,15 @@ export const listen = (http: Server) => Effect.gen(function*() {
     })
   )
   sockets.on("connection", socket => {
-    const player = Rally.players.find(id => !assigned.has(id))
-    if (!player) {
-      socket.on("error", () => socket.terminate())
-      socket.send("full")
-      socket.close(1013, "Court full")
-      return
-    }
-    assigned.add(player)
     run(Effect.scoped(Effect.gen(function*() {
       const link = yield* Transport.webSocket(socket, { maxPacketBytes: 65_536, capacity: 24 })
-      yield* link.send(JSON.stringify({ match: server.match, player }))
-      yield* server.serve(player, link)
+      const member = yield* server.claim().pipe(Effect.catchTag("ClaimRejected", () => Effect.succeed(undefined)))
+      if (!member) return yield* link.send("full")
+      yield* link.send(JSON.stringify({ match: server.match, player: member.player }))
+      yield* member.serve(link)
     })).pipe(
       Effect.catch(error => error._tag === "TransportFailure" && error.reason === "closed"
-        ? Effect.void : Effect.logWarning(error._tag)),
-      Effect.ensuring(Effect.sync(() => { assigned.delete(player) }))
+        ? Effect.void : Effect.logWarning(error._tag))
     ))
   })
   return server

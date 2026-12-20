@@ -192,6 +192,7 @@ it.effect("rejoining during play waits out buffered commands and resumes on the 
     const mirror = yield* Multiplayer.spectator(Race, yield* seats.receive)
     const [first, wire] = yield* Transport.pair()
     const running = yield* Effect.forkScoped(owner.serve(wire))
+    yield* TestClock.adjust(17)
     const client = yield* Multiplayer.client(Race, "coral", yield* first.receive)
     const [ignored, duplicate] = yield* Transport.pair()
     assert.equal((yield* Effect.flip(owner.serve(duplicate)))._tag, "RoomFailure")
@@ -205,15 +206,16 @@ it.effect("rejoining during play waits out buffered commands and resumes on the 
     const resumed = yield* rooms.reconnect(a, owner.resumeToken)
     const [second, next] = yield* Transport.pair()
     yield* Effect.forkScoped(resumed.serve(next))
-    yield* TestClock.adjust(17)
+    yield* TestClock.adjust(34)
     const returned = yield* Multiplayer.client(Race, "coral", yield* second.receive)
     assert.equal(returned.match, client.match)
-    assert.equal(yield* returned.read(s => s.confirmed.tick), 2)
-    assert.ok((yield* returned.read(s => s.confirmed.model.coral)) >= 6)
+    assert.equal(yield* returned.read(s => s.confirmed.tick), 4)
+    // Disconnect invalidates the queued dash before its tick is simulated.
+    assert.equal(yield* returned.read(s => s.confirmed.model.coral), 0)
     yield* second.send((yield* returned.step({ move: 1 })).packet)
     yield* TestClock.adjust(17)
     yield* returned.receive(yield* second.receive)
-    for (let i = 0; i < 3; i++) yield* mirror.receive(yield* seats.receive)
+    for (let i = 0; i < 5; i++) yield* mirror.receive(yield* seats.receive)
     assert.equal(yield* returned.checkpoint, yield* mirror.checkpoint)
     yield* second.close
     yield* TestClock.adjust(499)
@@ -238,6 +240,7 @@ it.effect("host policy failure closes the room, releases the roster and reaches 
     yield* owner.start
     const [link, remote] = yield* Transport.pair()
     yield* Effect.forkScoped(owner.serve(remote))
+    yield* TestClock.adjust(17)
     const client = yield* Multiplayer.client(rules, "coral", yield* link.receive)
     yield* client.player.send(new Dash())
     yield* link.send((yield* client.step()).packet)
@@ -261,6 +264,7 @@ it.effect("room administration and directory scope close all admissions and acti
     yield* owner.start
     const [link, remote] = yield* Transport.pair()
     yield* Effect.forkScoped(other.serve(remote))
+    yield* TestClock.adjust(17)
     yield* link.receive
     yield* Scope.close(scope, Exit.void)
     assert.equal((yield* Effect.flip(link.receive)).reason, "closed")

@@ -148,12 +148,13 @@ it.effect("a server, replica and player input use the link through the public tr
   Effect.gen(function*() {
     const link = yield* TestNetwork.pair({ latency: 2 })
     const server = yield* ServerHost.open(Expedition, {}, { match: "test", replication: survey })
-    yield* Effect.forkScoped(server.serve("amber", link.server))
+    yield* Effect.forkScoped((yield* server.claim({ player: "amber" })).serve(link.server), { startImmediately: true })
+    yield* server.advance
     const opening = yield* Effect.forkScoped(Replica.player(ChartView, Expedition, "amber", link.client))
     while (!link.downstream.inFlight) yield* Effect.yieldNow
     link.advance(2)
     const client = yield* Fiber.join(opening)
-    yield* client.send(1, { x: 1 })
+    yield* client.send(2, { x: 1 })
     assert.equal(link.upstream.inFlight, 2)
     link.advance(2)
     while ((yield* server.stats).peers[0]?.received !== 1) yield* Effect.yieldNow
@@ -161,7 +162,7 @@ it.effect("a server, replica and player input use the link through the public tr
     while (!link.downstream.inFlight) yield* Effect.yieldNow
     link.advance(2)
     const view = yield* client.next
-    assert.equal(view.tick, 3)
+    assert.equal(view.tick, 4)
     assert.equal(client.stats.delta, 1)
     assert.equal(view.entities.find(row => row.id === "amber")!.value.x, 306)
     yield* server.stop
