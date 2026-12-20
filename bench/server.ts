@@ -7,9 +7,14 @@ import { Rally, Serve } from "../examples/server/server.ts"
 
 await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
   const host = yield* ServerHost.open(Rally, {}, { match: "bench", seed: 17 })
-  const clients = yield* Effect.forEach(Rally.players, player => Effect.gen(function*() {
+  const links = yield* Effect.forEach(Rally.players, player => Effect.gen(function*() {
     const [link, remote] = yield* Transport.pair()
-    yield* Effect.forkScoped(host.serve(player, remote))
+    const member = yield* host.claim({ player })
+    yield* Effect.forkScoped(member.serve(remote), { startImmediately: true })
+    return { link, player }
+  }))
+  yield* host.advance
+  const clients = yield* Effect.forEach(links, ({ player, link }) => Effect.gen(function*() {
     return { link, client: yield* Multiplayer.client(Rally, player, yield* link.receive) }
   }))
 

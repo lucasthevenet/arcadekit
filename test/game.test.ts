@@ -40,9 +40,9 @@ it.effect("practice stays playable until a valid snapshot arrives and resumes fr
       ...match, player: "mint",
       connect: Effect.gen(function*() {
         const [link, peer] = yield* Transport.pair()
+        yield* Effect.forkScoped((yield* server.claim({ player: "mint" })).serve(peer))
         yield* Deferred.succeed(ready, undefined)
         yield* Deferred.await(accept)
-        yield* Effect.forkScoped(server.serve("mint", peer))
         return link
       })
     })))

@@ -192,26 +192,27 @@ it.effect("only confirmed views cross the wire and spectators can acknowledge bu
     const server = yield* ServerHost.open(Race, {}, { match, replication: setup(), confirmationDelay: 1 })
     const [client, wire] = yield* Transport.pair(), [observer, feed] = yield* Transport.pair()
     const packets: string[] = []
-    yield* Effect.forkScoped(server.serve("coral", {
+    yield* Effect.forkScoped((yield* server.claim({ player: "coral" })).serve({
       ...wire, send: packet => Effect.andThen(Effect.sync(() => { packets.push(packet) }), wire.send(packet))
-    }))
+    }), { startImmediately: true })
+    yield* server.advance
+    yield* server.advance
     const observing = yield* Effect.forkScoped(server.spectate(feed))
     const player = yield* Replica.player(contract, Race, "coral", client, { match })
     const watch = yield* Replica.spectator(contract, observer, { match })
-    assert.equal(player.latest.tick, 0)
-    yield* server.advance
-    yield* player.send(1, { move: 1 }, [new Dash()])
+    assert.equal(player.latest.tick, 1)
+    yield* player.send(2, { move: 1 }, [new Dash()])
     while ((yield* server.stats).peers[0]!.received === 0) yield* Effect.yieldNow
     assert.equal(yield* server.read(s => s.rollbacks), 1)
     assert.equal(packets.length, 1)
     yield* server.advance
     const view = yield* player.next, publicView = yield* watch.next
-    assert.equal(view.owner!.ready, 31)
+    assert.equal(view.owner!.ready, 32)
     assert.ok(view.entities[0]!.value.x > 6)
     assert.equal(view.entities.length, 1)
     assert.equal(publicView.owner, undefined)
     assert.equal(publicView.entities.length, 2)
-    assert.equal(player.latest.tick, 1)
+    assert.equal(player.latest.tick, 2)
     assert.equal(player.stats.delta, 1)
     assert.equal(player.stats.bytes, packets.reduce((sum, p) => sum + Buffer.byteLength(p), 0))
     assert.doesNotMatch(packets.join(""), /checkpoint|dash|mint-only|"Frame"|sample/)
@@ -219,7 +220,7 @@ it.effect("only confirmed views cross the wire and spectators can acknowledge bu
     const error = yield* Effect.flip(Fiber.join(observing))
     assert.ok(error instanceof ServerHost.SpectatorRejected && error.reason === "input")
     yield* server.advance
-    assert.equal((yield* player.next).tick, 2)
+    assert.equal((yield* player.next).tick, 3)
     yield* server.stop
     assert.equal((yield* Effect.flip(player.next))._tag, "TransportFailure")
   }), 5000)
@@ -260,15 +261,16 @@ it.effect("a blocked writer coalesces unsent views and receives a usable latest 
     const server = yield* ServerHost.open(Race, {}, { match, replication: setup(), sendCapacity: 1 })
     const [client, wire] = yield* Transport.pair()
     const entered = Latch.makeUnsafe(), release = Latch.makeUnsafe()
-    yield* Effect.forkScoped(server.serve("coral", {
+    yield* Effect.forkScoped((yield* server.claim({ player: "coral" })).serve({
       ...wire, send: packet => Effect.andThen(entered.open, Effect.andThen(release.await, wire.send(packet)))
-    }))
+    }), { startImmediately: true })
+    yield* server.advance
     yield* entered.await
-    for (let tick = 1; tick <= 45; tick++) yield* server.advance
+    for (let tick = 2; tick <= 45; tick++) yield* server.advance
     assert.equal((yield* server.stats).peers[0]!.queued, 1)
     yield* release.open
     const reader = yield* Replica.player(contract, Race, "coral", client)
-    assert.equal(reader.latest.tick, 0)
+    assert.equal(reader.latest.tick, 1)
     assert.equal((yield* reader.next).tick, 45)
     assert.equal(reader.stats.full, 2)
     assert.equal((yield* server.stats).overflows, 0)
@@ -279,23 +281,26 @@ it.effect("a failed projection closes just that peer and never falls back to a r
     const replication = Replica.project(Race, contract, {
       entities: () => [], interest: () => () => false, id: () => "", entity: () => ({ x: 0 }), shared: () => "cup",
       owner(state, player) {
-        if (player === "mint" || state.tick > 0) throw new Error("projection")
+        if (player === "mint" || state.tick > 2) throw new Error("projection")
         return { secret: player, ready: 0 }
       }
     })
     const server = yield* ServerHost.open(Race, {}, { match, replication })
     const [client, wire] = yield* Transport.pair(), [visitor, feed] = yield* Transport.pair()
     const [other, broken] = yield* Transport.pair()
-    assert.equal((yield* Effect.flip(server.serve("mint", broken)))._tag, "ReplicationFailure")
+    const failed = yield* Effect.forkScoped((yield* server.claim({ player: "mint" })).serve(broken), { startImmediately: true })
+    yield* server.advance
+    assert.equal((yield* Effect.flip(Fiber.join(failed)))._tag, "ReplicationFailure")
     assert.equal((yield* Effect.flip(other.receive)).reason, "closed")
-    const playing = yield* Effect.forkScoped(server.serve("coral", wire))
+    const playing = yield* Effect.forkScoped((yield* server.claim({ player: "coral" })).serve(wire), { startImmediately: true })
+    yield* server.advance
     yield* Effect.forkScoped(server.spectate(feed))
     assert.equal(JSON.parse(yield* client.receive)._tag, "Full")
     const observer = yield* Replica.spectator(contract, visitor)
     yield* server.advance
     assert.equal((yield* Effect.flip(Fiber.join(playing)))._tag, "ReplicationFailure")
     assert.equal((yield* Effect.flip(client.receive)).reason, "closed")
-    assert.equal((yield* observer.next).tick, 1)
+    assert.equal((yield* observer.next).tick, 3)
   }), 5000)
 
 it.effect("control traffic has a separate bounded budget and cannot submit input on another seat", () =>
@@ -307,7 +312,8 @@ it.effect("control traffic has a separate bounded budget and cannot submit input
     for (let i = 0; i < 5; i++) yield* viewer.send(ack)
     const overflow = yield* Effect.flip(Fiber.join(task))
     assert.ok(overflow instanceof Transport.Failure && overflow.reason === "backpressure")
-    const playing = yield* Effect.forkScoped(server.serve("coral", wire))
+    const playing = yield* Effect.forkScoped((yield* server.claim({ player: "coral" })).serve(wire), { startImmediately: true })
+    yield* server.advance
     assert.equal(JSON.parse(yield* client.receive).player, "coral")
     yield* client.send(JSON.stringify({ _tag: "Input", version: 2, match, signature: Race.signature,
       player: "mint", tick: 1, input: { move: 1 }, commands: [] }))
@@ -332,6 +338,7 @@ it.effect("room membership binds a fresh private stream on reconnect and keeps v
     yield* Effect.forkScoped(spectator.serve(feed))
     const running = yield* Effect.forkScoped(host.serve(remote))
     const watch = yield* Replica.spectator(contract, observer)
+    yield* TestClock.adjust(17)
     const first = JSON.parse(yield* client.receive)
     assert.equal(first.owner.secret, "coral-only")
     yield* TestClock.adjust(34)
@@ -340,11 +347,12 @@ it.effect("room membership binds a fresh private stream on reconnect and keeps v
     const resumed = yield* rooms.reconnect(a, host.resumeToken)
     const [next, connection] = yield* Transport.pair()
     yield* Effect.forkScoped(resumed.serve(connection))
+    yield* TestClock.adjust(34)
     const fresh = JSON.parse(yield* next.receive)
     assert.equal(fresh._tag, "Full")
     assert.equal(fresh.match, first.match)
     assert.notEqual(fresh.stream, first.stream)
-    assert.equal(fresh.tick, 2)
+    assert.equal(fresh.tick, 5)
     assert.equal(fresh.owner.secret, "coral-only")
     assert.equal((yield* watch.next).owner, undefined)
   }), 5000)
@@ -353,10 +361,12 @@ it.effect("a replicated player's late command applies once and a reconnect numbe
   Effect.gen(function*() {
     const server = yield* ServerHost.open(Race, {}, { match, replication: setup() })
     const frames = yield* Effect.forkScoped(Stream.runCollect(server.frames), { startImmediately: true })
+    const member = yield* server.claim({ player: "coral" })
     const connect = Effect.gen(function*() {
       const [client, wire] = yield* Transport.pair()
       const sent: string[] = []
-      const serving = yield* Effect.forkScoped(server.serve("coral", wire))
+      const serving = yield* Effect.forkScoped(member.serve(wire), { startImmediately: true })
+      do { yield* server.advance } while (!(yield* server.read(s => s.confirmed.players[0]!.present)))
       const player = yield* Replica.player(contract, Race, "coral", {
         ...client, send: packet => Effect.andThen(Effect.sync(() => { sent.push(packet) }), client.send(packet))
       }, { match })
@@ -367,23 +377,23 @@ it.effect("a replicated player's late command applies once and a reconnect numbe
     })
     const first = yield* connect
     for (let i = 0; i < 3; i++) yield* server.advance
-    yield* first.player.send(1, {}, [new Dash()])
+    yield* first.player.send(2, {}, [new Dash()])
     const late = first.sent.find(packet => JSON.parse(packet)._tag === "Input")!
     yield* first.client.send(late)
     yield* received(2)
     yield* server.advance
-    while (first.player.latest.tick < 4) yield* first.player.next
-    assert.equal(first.player.latest.owner!.ready, 4 + 30)
+    while (first.player.latest.tick < 5) yield* first.player.next
+    assert.equal(first.player.latest.owner!.ready, 5 + 30)
     yield* server.advance
     yield* first.player.close
     assert.equal((yield* Effect.flip(Fiber.join(first.serving)))._tag, "TransportFailure")
     const second = yield* connect
-    yield* second.player.send(6, {}, [new Dash()])
+    yield* second.player.send(9, {}, [new Dash()])
     const resent = second.sent.find(packet => JSON.parse(packet)._tag === "Input")!
     assert.deepEqual(JSON.parse(resent).commands, [{ id: 2, value: { _tag: "Dash" } }])
     yield* received(1)
     yield* server.advance
     yield* server.stop
     const receipts = Array.from(yield* Fiber.join(frames), frame => frame.receipts.map(r => [r.tick, r.message._tag]))
-    assert.deepEqual(receipts.flat(), [[4, "Dash"], [6, "Dash"]])
+    assert.deepEqual(receipts.flat(), [[5, "Dash"], [9, "Dash"]])
   }), 5000)

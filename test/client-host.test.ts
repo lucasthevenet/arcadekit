@@ -46,7 +46,7 @@ function match(network: TestNetwork.Options, maxPrediction = 24) {
       { startImmediately: true })
     yield* Effect.forkScoped(Effect.forever(Effect.andThen(Effect.sleep(period), Effect.sync(() => link.advance()))),
       { startImmediately: true })
-    yield* Effect.forkScoped(server.serve("a", link.server), { startImmediately: true })
+    yield* Effect.forkScoped((yield* server.claim({ player: "a" })).serve(link.server), { startImmediately: true })
     const options = { maxPrediction }
     return { link, server, frames, options }
   })

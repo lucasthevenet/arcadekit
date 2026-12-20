@@ -84,7 +84,7 @@ it.effect("a single Serve press at join survives the server example's network wa
     const server = yield* ServerHost.start(Rally, {}, { match: "court", seed: 17, confirmationDelay: 2, inputBudget: 16, sendCapacity: 16 })
     yield* Effect.forkScoped(Effect.forever(Effect.andThen(Effect.sleep(33), Effect.sync(() => link.advance()))),
       { startImmediately: true })
-    yield* Effect.forkScoped(server.serve("coral", link.server), { startImmediately: true })
+    yield* Effect.forkScoped((yield* server.claim({ player: "coral" })).serve(link.server), { startImmediately: true })
     const serve = yield* serveInput
     serve.press() // Exactly one click while the snapshot is still crossing the link.
     const join = yield* Effect.forkChild(Effect.gen(function*() {
@@ -107,9 +107,11 @@ it.effect("a single Serve press at join survives the server example's network wa
 it.effect("a fresh ClientHost may not execute a resume ahead of an accepted pause", () =>
   Effect.gen(function*() {
     const server = yield* ServerHost.open(Match, {}, { match: "m" })
+    const member = yield* server.claim({ player: "a" })
     const join = Effect.gen(function*() {
       const link = yield* TestNetwork.pair()
-      const serving = yield* Effect.forkScoped(server.serve("a", link.server))
+      const serving = yield* Effect.forkScoped(member.serve(link.server), { startImmediately: true })
+      do { yield* server.advance } while (!(yield* server.read(s => s.confirmed.players[0]!.present)))
       const handle = yield* ClientHost.open(Match, "a", link.client)
       return { handle, serving }
     })

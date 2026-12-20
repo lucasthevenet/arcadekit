@@ -28,7 +28,7 @@ const connect = Effect.gen(function*() {
   }
   const server = yield* ServerHost.start(Rally, {}, { match: "practice", seed: 17, confirmationDelay: 1 })
   const [link, remote] = yield* Transport.pair()
-  yield* Effect.forkScoped(server.serve("coral", remote))
+  yield* Effect.forkScoped((yield* server.claim({ player: "coral" })).serve(remote))
   return { link, player: "coral", match: server.match } as const
 })
 

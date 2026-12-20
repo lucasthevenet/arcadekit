@@ -9,12 +9,16 @@ import * as Session from "../Session.js"
 import type * as Input from "../Input.js"
 import type * as Scene from "../Scene.js"
 import type * as Tick from "../Tick.js"
+import { HostRoster } from "../internal/roster.js"
+import { directory, PlayerUnavailable, type ClaimOptions, type ClaimRejected, type Member } from "./membership.js"
 import { drive } from "../internal/drive.js"
 import { capacity } from "../internal/runtime.js"
 import { Trace } from "../internal/trace.js"
 import * as Multiplayer from "../multiplayer/Multiplayer.js"
 import { Failure as ReplicationFailure, type Plan, type Publisher } from "../replication/model.js"
 import * as Transport from "../transport/Transport.js"
+
+export { PlayerUnavailable, ClaimRejected, type ClaimOptions, type Member } from "./membership.js"
 
 export interface Options<D extends Scene.Spec = Scene.Spec, P extends string = string> extends Multiplayer.HostOptions {
   /** Replace checkpoint and input broadcasts with per-connection views of confirmed state. */
@@ -28,11 +32,6 @@ export interface Options<D extends Scene.Spec = Scene.Spec, P extends string = s
   /** Read-only connections. Zero disables spectating. Defaults to 8. */
   readonly maxSpectators?: number
 }
-
-export class PlayerUnavailable extends Data.TaggedError("PlayerUnavailable")<{
-  readonly player: string
-  readonly reason: "unknown" | "connected"
-}> {}
 
 export class SpectatorRejected extends Data.TaggedError("SpectatorRejected")<{
   readonly reason: "full" | "input"
@@ -56,11 +55,10 @@ export interface Stats<P extends string> {
 export interface Handle<D extends Scene.Spec, P extends string, E>
   extends Omit<Multiplayer.Session<D, P, E>, "awaitExit"> {
   readonly players: readonly P[]
-  /** Assign the player on the server. Runs until disconnect, interruption or shutdown. Owns the connection. */
-  readonly serve: (player: P, connection: Transport.Connection) => Effect.Effect<void, PeerError>
+  /** Reserve a slot for the caller’s scope. The application authenticates each connection. */
+  readonly claim: (options?: ClaimOptions<D, P>) => Effect.Effect<Member<P>, ClaimRejected | Session.Closed, Scope.Scope>
   /** A spectator may acknowledge replicated views but never submit game input. */
   readonly spectate: (connection: Transport.Connection) => Effect.Effect<void, PeerError>
-  readonly awaitInputs: (player: P) => Effect.Effect<void, Session.Closed>
   readonly stats: Effect.Effect<Stats<P>>
   readonly awaitExit: Effect.Effect<void, E | AdvanceError>
 }
@@ -71,6 +69,7 @@ export interface Manual<D extends Scene.Spec, P extends string, E> extends Handl
 }
 
 interface Peer<D extends Scene.Spec> {
+  readonly active: () => boolean
   readonly publisher: Publisher<D> | undefined
   readonly outgoing: Queue.Queue<string>
   readonly stop: Deferred.Deferred<void, Transport.Failure | ReplicationFailure>
@@ -109,7 +108,9 @@ function make<D extends Scene.Spec, P extends string, L extends Input.Layout, E,
     }
     const failed = (cause: unknown) => cause instanceof ReplicationFailure ? cause :
       new ReplicationFailure({ reason: "projection", cause })
-    const host = yield* Multiplayer.host(definition, props, options)
+    const members = directory(definition.players)
+    const settings = { ...options, [HostRoster]: members.sample }
+    const host = yield* Multiplayer.host(definition, props, settings)
     const peers = new Map<P | symbol, Peer<D>>()
     const trace = host[Trace]
     trace.network.transport = () => {
@@ -129,8 +130,8 @@ function make<D extends Scene.Spec, P extends string, L extends Input.Layout, E,
 
     // Take the snapshot and subscribe in the same critical section as confirmation.
     // No transport I/O holds this permit.
-    const register = (player: P | symbol) => gate.withPermit(Effect.gen(function*() {
-      if (stopped) return yield* Effect.fail(new Session.Closed())
+    const register = (player: P | symbol, active: () => boolean) => gate.withPermit(Effect.gen(function*() {
+      if (stopped || !active()) return yield* Effect.fail(new Session.Closed())
       if (typeof player === "symbol") {
         if (spectators >= maxSpectators) return yield* Effect.fail(new SpectatorRejected({ reason: "full" }))
       } else if (!definition.players.includes(player) || peers.has(player)) {
@@ -156,7 +157,7 @@ function make<D extends Scene.Spec, P extends string, L extends Input.Layout, E,
         })
       } else Queue.offerUnsafe(outgoing, yield* host.snapshot(typeof player === "symbol" ? undefined : player))
       const peer: Peer<D> = {
-        outgoing, publisher, inputs: 0, controls: 0, received: 0, sent: 0,
+        active, outgoing, publisher, inputs: 0, controls: 0, received: 0, sent: 0,
         stop: Deferred.makeUnsafe(), done: Deferred.makeUnsafe()
       }
       peers.set(player, peer)
@@ -164,14 +165,15 @@ function make<D extends Scene.Spec, P extends string, L extends Input.Layout, E,
       return peer
     }))
 
-    function serve(player: P | symbol, connection: Transport.Connection) {
+    function serve(player: P | symbol, connection: Transport.Connection, active: () => boolean) {
       return Effect.acquireUseRelease(
-        register(player).pipe(Effect.onError(() => connection.close)),
+        register(player, active),
         peer => {
           const read = Effect.forever(Effect.gen(function*() {
             const packet = yield* connection.receive
             trace.probe?.packet("received", packet)
             if (Deferred.isDoneUnsafe(peer.stop)) return yield* Deferred.await(peer.stop)
+            if (!active()) return
             const publisher = peer.publisher
             if (publisher && (yield* Effect.try({ try: () => publisher.control(packet), catch: failed }))) {
               if (++peer.controls > Math.max(4, budget)) {
@@ -188,6 +190,7 @@ function make<D extends Scene.Spec, P extends string, L extends Input.Layout, E,
           }))
           const write = Effect.forever(Effect.gen(function*() {
             const packet = yield* Queue.take(peer.outgoing)
+            if (!active()) return
             yield* connection.send(packet)
             trace.probe?.packet("sent", packet)
             peer.sent++
@@ -202,10 +205,9 @@ function make<D extends Scene.Spec, P extends string, L extends Input.Layout, E,
           )
         },
         peer => Effect.gen(function*() {
-          peers.delete(player)
+          if (peers.get(player) === peer) peers.delete(player)
           if (typeof player === "symbol") spectators--
           Queue.shutdownUnsafe(peer.outgoing)
-          yield* connection.close
         }).pipe(Effect.ensuring(Effect.asVoid(Deferred.succeed(peer.done, undefined))))
       )
     }
@@ -221,12 +223,13 @@ function make<D extends Scene.Spec, P extends string, L extends Input.Layout, E,
       const frame = yield* host.confirm().pipe(Effect.tapError(error => Effect.sync(() => {
         if (error._tag === "PolicyBusy") policyStalls++
       })))
-      const confirmed = replication ? yield* host.read(s => s.confirmed) : undefined
+      const confirmed = yield* host.read(s => s.confirmed)
+      members.confirm(confirmed)
       for (const peer of peers.values()) {
-        if (Deferred.isDoneUnsafe(peer.stop)) continue
+        if (Deferred.isDoneUnsafe(peer.stop) || !peer.active()) continue
         let packet: string | undefined
         try {
-          packet = replication ? peer.publisher!.snapshot(confirmed!) : frame
+          packet = replication ? peer.publisher!.snapshot(confirmed) : frame
         } catch (cause) {
           Deferred.doneUnsafe(peer.stop, Effect.fail(failed(cause)))
           continue
@@ -240,14 +243,15 @@ function make<D extends Scene.Spec, P extends string, L extends Input.Layout, E,
     })))
 
     const close = Effect.gen(function*() {
-      const active = yield* gate.withPermit(Effect.sync(() => {
+      const { active, closing } = yield* gate.withPermit(Effect.sync(() => {
         stopped = true
         const active = Array.from(peers.values())
         for (const peer of active) Deferred.doneUnsafe(peer.stop, Effect.void)
-        return active
+        return { active, closing: members.stop() }
       }))
       yield* host.stop
       for (const peer of active) yield* Deferred.await(peer.done)
+      for (const wait of closing) yield* wait
     })
 
     const running = driver === undefined ? host.awaitExit : Effect.raceFirst(host.awaitExit,
@@ -258,8 +262,9 @@ function make<D extends Scene.Spec, P extends string, L extends Input.Layout, E,
     const loop = yield* Effect.forkScoped(running.pipe(Effect.ensuring(close)), { startImmediately: true })
     const handle: Handle<D, P, E> = {
       match: host.match, players: definition.players, [Trace]: trace, read: host.read, changes: host.changes, frames: host.frames,
-      events: host.events, checkpoint: host.checkpoint, serve, stats,
-      spectate: connection => serve(Symbol(), connection), awaitInputs: host.awaitInputs,
+      events: host.events, checkpoint: host.checkpoint, stats,
+      claim: members.claims(host, gate, serve),
+      spectate: connection => serve(Symbol(), connection, () => !stopped).pipe(Effect.ensuring(connection.close)),
       stop: Effect.andThen(host.stop, Effect.asVoid(Fiber.await(loop))),
       awaitExit: Fiber.join(loop)
     }

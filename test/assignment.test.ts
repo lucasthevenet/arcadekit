@@ -30,7 +30,9 @@ it.effect("one definition serves independent matches with frozen runtime seat or
     for (const server of [a, b]) {
       const [client, remote] = yield* Transport.pair()
       const player = server.players[1]!
-      yield* Effect.forkScoped(server.serve(player, remote))
+      yield* Effect.forkScoped((yield* server.claim({ player })).serve(remote), { startImmediately: true })
+      if (server === b) yield* b.advance
+      else yield* TestClock.adjust(20)
       const session = yield* ClientHost.join(online, {
         match: server.match, players: server.players, player, connect: Effect.succeed(client)
       })
@@ -41,7 +43,7 @@ it.effect("one definition serves independent matches with frozen runtime seat or
       yield* TestClock.adjust(200)
       assert.equal(yield* session.read(s => s.tick), yield* session.prediction.read(s => s.confirmed.tick))
       if (server === b) {
-        assert.equal(yield* session.read(s => s.tick), 0)
+        assert.equal(yield* session.read(s => s.tick), 1)
         assert.ok((yield* session.prediction.read(s => s.predicted.tick)) > 0)
       } else assert.equal((yield* pending.awaitConfirmed).player.slot, 1)
       yield* session.stop

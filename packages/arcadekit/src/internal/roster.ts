@@ -4,10 +4,10 @@ import { freeze } from "./data.js"
 import { capacity } from "./runtime.js"
 
 /** Only the server can attach membership to a host. Keep the hook out of the public host options. */
-export const RoomRoster = Symbol("arcadekit/RoomRoster")
+export const HostRoster = Symbol("arcadekit/HostRoster")
 
-export function rosterSource<T extends object>(options: T & { readonly [RoomRoster]?: () => readonly Player.Status[] }) {
-  return options[RoomRoster]
+export function rosterSource<T extends object>(options: T & { readonly [HostRoster]?: () => readonly Player.Status[] }) {
+  return options[HostRoster]
 }
 
 /** Only public member identifiers belong in deterministic state. */

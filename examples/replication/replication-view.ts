@@ -53,8 +53,7 @@ const run = Effect.scoped(Effect.gen(function*() {
   const connect = Effect.gen(function*() {
     if (local) {
       const [link, peer] = yield* Transport.pair()
-      if (!watch) yield* local.awaitInputs("amber")
-      yield* Effect.forkScoped(watch ? local.spectate(peer) : local.serve("amber", peer))
+      yield* Effect.forkScoped(watch ? local.spectate(peer) : (yield* local.claim({ player: "amber" })).serve(peer))
       return { link, role: watch ? "spectator" : "amber", lead: 4 }
     }
     const url = new URL(endpoint!, location.href)
