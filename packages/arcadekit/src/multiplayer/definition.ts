@@ -23,6 +23,8 @@ export interface Rules<D extends Scene.Spec, L extends Input.Layout> {
   readonly controls?: (context: {
     readonly tick: number
     readonly state: Scene.State<D>
+    /** Membership for this tick, including changes since the previous state. */
+    readonly players: readonly Player.Status[]
     readonly order: readonly string[]
     readonly seats: readonly Input.State<NoInfer<L>>[]
   }) => Partial<Scene.Controls<D>>
@@ -86,12 +88,18 @@ export function define<D extends Scene.Spec, const L extends Input.Layout>(
   })
 }
 
-/** Freeze a roster for manual peers, rooms or projections. Seat indices are deterministic. */
+/** Bind stable slot labels. With no labels, allocate every slot up to maxPlayers as "0", "1", ... */
+export function bind<D extends Scene.Spec, L extends Input.Layout, E, R>(
+  source: Definition<D, L, E, R>
+): Bound<D, string, L, E, R>
 export function bind<D extends Scene.Spec, const P extends string, L extends Input.Layout, E, R>(
   source: Definition<D, L, E, R> | Bound<D, string, L, E, R>, roster: readonly P[]
-): Bound<D, P, L, E, R> {
+): Bound<D, P, L, E, R>
+export function bind<D extends Scene.Spec, L extends Input.Layout, E, R>(
+  source: Definition<D, L, E, R> | Bound<D, string, L, E, R>, roster?: readonly string[]
+): Bound<D, string, L, E, R> {
   const definition = "definition" in source ? source.definition : source
-  const players = Object.freeze([...roster])
+  const players = Object.freeze(roster ? [...roster] : Array.from({ length: definition.maxPlayers }, (_, slot) => String(slot)))
   if (players.length > definition.maxPlayers || !players.length || players.some(p => typeof p !== "string" || !p.trim()) ||
       new Set(players).size !== players.length) {
     throw new TypeError("Expected a nonempty roster of unique players within capacity")

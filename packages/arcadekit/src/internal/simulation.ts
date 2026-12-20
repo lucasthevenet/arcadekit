@@ -7,6 +7,7 @@ import type * as Scene from "../Scene.js"
 import * as Update from "./update.js"
 import * as Timing from "./timing.js"
 import { freeze } from "./data.js"
+import { initialPlayers, Roster, updatePlayers } from "./roster.js"
 import { InvalidAction, InvalidCheckpoint, InvariantViolation } from "./errors.js"
 import type * as World from "./world.js"
 import type { Timer } from "./trace.js"
@@ -102,7 +103,7 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
   const checkModel = Schema.decodeUnknownSync(Schema.toType(spec.model), strict)
   const envelope = Schema.Struct({
     scene: Schema.Literal(name), version: Schema.Literal(version), hz: Schema.Literal(clock.hz),
-    props: propsSchema, model: spec.model, tick: Schema.Int, randomState: Schema.Int,
+    props: propsSchema, model: spec.model, tick: Schema.Int, randomState: Schema.Int, players: Roster,
     ...Timing.fields,
     prepared: spec.prepared ?? Schema.optionalKey(Schema.Never),
     world: world ? Schema.Unknown : Schema.optionalKey(Schema.Never)
@@ -113,7 +114,7 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
 
   function commit(
     props: Scene.Props<D>, prepared: Scene.Prepared<D>, candidate: unknown, tick: number,
-    timing: Timing.Timing<Scene.Intent<D>>, snapshot: unknown
+    timing: Timing.Timing<Scene.Intent<D>>, snapshot: unknown, players: Scene.State<D>["players"]
   ): Scene.State<D> {
     if (tick < 0 || !Number.isSafeInteger(tick) || !uint32(timing.randomState)) throw new RangeError("Invalid tick or seed")
     sync(candidate)
@@ -124,7 +125,7 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
     for (const [rule, check] of checks) {
       if (check(model, view) !== true) throw new InvariantViolation({ scene: name, tick, rule })
     }
-    const state = Object.freeze({ props, prepared, model, tick, ...timing, world: view })
+    const state = Object.freeze({ props, prepared, model, tick, ...timing, world: view, players })
     owned.add(state)
     return state
   }
@@ -142,12 +143,13 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
       const seed = options[0]?.seed ?? 0
       if (!uint32(seed)) throw new RangeError("Seed must be an unsigned 32-bit integer")
       const props = freeze(checkProps(rawProps)) as Scene.Props<D>
+      const players = initialPlayers(options[0]?.players)
       const prepared = freeze(checkPrepared?.(options[0]?.prepared)) as Scene.Prepared<D>
       const timing = Timing.begin<Scene.Intent<D>>(0, seed, verifyAction)
       const tx = world?.begin()
       try {
-        const model = init({ props, prepared, ...timing.api, world: tx?.writer as World.Write<D> })
-        return commit(props, prepared, model, 0, timing.finish(), tx?.finish())
+        const model = init({ props, prepared, players, ...timing.api, world: tx?.writer as World.Write<D> })
+        return commit(props, prepared, model, 0, timing.finish(), tx?.finish(), players)
       } finally {
         timing.close()
         tx?.revoke()
@@ -190,7 +192,7 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
               const action = decodeAction(value)
               verifyAction(action)
               return action
-            }), world?.decode(data.world)
+            }), world?.decode(data.world), freeze(data.players)
           )
         },
         catch: cause => new InvalidCheckpoint({ cause })
@@ -199,6 +201,7 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
     step(previous, batch = {}, timer?: Timer) {
       verify(previous)
       const { props, prepared } = previous
+      const players = updatePlayers(previous.players, batch.roster)
       const tick = previous.tick + 1
       const sampled = Input.sample(input, batch.input) as Scene.Controls<D>
       const timing = Timing.begin<Scene.Intent<D>>(tick, previous, verifyAction)
@@ -212,7 +215,7 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
       let model = previous.model
 
       function context(world: World.Read<D> = writer as World.Read<D>) {
-        return Object.assign(Update.result(model), timing.api, { props, prepared, tick, input: sampled, dt: clock.dt, world })
+        return Object.assign(Update.result(model), timing.api, { props, prepared, players, tick, input: sampled, dt: clock.dt, world })
       }
 
       function accept(value: unknown, allowed = eventTypes) {
@@ -241,12 +244,12 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
         const route = routes.get(tag)
         if (!route || !actionTypes.get(tag)?.check(action)) throw new TypeError(`Invalid action ${tag}`)
         if (route.player !== (sender !== undefined) ||
-            (sender !== undefined && (!Number.isSafeInteger(sender?.slot) || sender.slot < 0))) {
+            (sender !== undefined && (!Number.isSafeInteger(sender?.slot) || !players[sender.slot]?.present))) {
           throw new TypeError(`Invalid sender for ${tag}`)
         }
         const origin = sender ? { player: Object.freeze({ slot: sender.slot }) } : {}
         const rollback = route.rejects.size ? timing.savepoint() : undefined
-        const ctx = Object.assign(context(reader), origin, { reject: Update.reject })
+        const ctx = Object.assign(context(reader), sender && { player: players[sender.slot] }, { reject: Update.reject })
         const value = route.update(ctx, freeze(action))
         if (Update.refused(value)) {
           rollback?.()
@@ -280,8 +283,12 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
           if (result === undefined) continue
           accept(result)
         }
-        const state = commit(props, prepared, model, tick, timing.finish(), tx?.finish())
-        return Object.freeze({ state, ...(commands.length && { commands: Object.freeze(commands) }), input: sampled, events: Object.freeze(facts), scheduled: Object.freeze(scheduled), receipts: Object.freeze(receipts) })
+        const state = commit(props, prepared, model, tick, timing.finish(), tx?.finish(), players)
+        return Object.freeze({
+          state, ...(players !== previous.players && { roster: players }),
+          ...(commands.length && { commands: Object.freeze(commands) }), input: sampled,
+          events: Object.freeze(facts), scheduled: Object.freeze(scheduled), receipts: Object.freeze(receipts)
+        })
       } finally {
         timing.close()
         tx?.revoke()

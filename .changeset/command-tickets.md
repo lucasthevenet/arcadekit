@@ -16,4 +16,4 @@ Remove command schemas and intent mappings from multiplayer rules. Use `controls
 
 Define multiplayer capacity with `maxPlayers`. Supply `players` at server startup or use `Multiplayer.bind` for manual peers, rooms and projections. `ClientHost.join` takes a reservation with `match`, `players`, `player` and a scoped `connect` Effect. Match the authority's prediction ceiling. Read confirmed state through `read` and `changes`, and use `prediction` for network observations.
 
-This alpha requires wire version 4, composed checkpoint format 3 and replay format 4. Upgrade all peers together and create fresh saves and recordings. Hosted children restore through local recovery bindings without reconnecting.
+This alpha requires wire version 5, composed checkpoint format 3 and replay format 5. Upgrade all peers together and create fresh saves and recordings. Hosted children restore through local recovery bindings without reconnecting.

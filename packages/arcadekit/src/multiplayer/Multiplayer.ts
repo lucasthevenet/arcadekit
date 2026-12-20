@@ -14,6 +14,7 @@ import { confirmation } from "../internal/confirmation.js"
 import { Closed, InputFull, PolicyBusy, TickFailed } from "../internal/errors.js"
 import { observations } from "../internal/observations.js"
 import { capacity } from "../internal/runtime.js"
+import { rosterSource, sameRoster } from "../internal/roster.js"
 import { Trace, type Probe, type Source } from "../internal/trace.js"
 import type { Bound } from "./definition.js"
 import { Conflict, Desync, Expired, InvalidPacket, NothingToConfirm, WindowExceeded } from "./errors.js"
@@ -169,10 +170,13 @@ export function host<D extends Scene.Spec, P extends string, L extends Input.Lay
     const config = settings(scene)
     const policies = config.policies as readonly Policy.Policy<D, E, R>[]
     const wire = protocol(rules, options.maxPrediction)
+    const membership = rosterSource(options)
+    let roster = membership?.()
     yield* Effect.try({ try: () => checkMatch(match), catch: invalid })
     const initial = yield* Effect.try({
       try: () => {
-        const args = [{ seed, prepared: config.prepared }] as Scene.InitialArgs<D>
+        if (roster && roster.length !== rules.players.length) throw new RangeError("Invalid room capacity")
+        const args = [{ seed, prepared: config.prepared, players: roster ?? rules.players.length }] as Scene.InitialArgs<D>
         return scene.initial(props, ...args)
       },
       catch: cause => new TickFailed({ tick: 0, cause })
@@ -193,6 +197,10 @@ export function host<D extends Scene.Spec, P extends string, L extends Input.Lay
     function admit(player: P) {
       const seat = order.indexOf(player)
       if (seat < 0) throw new TypeError("Unknown player")
+      const confirmed = history.base.state.players[seat]!
+      if (!confirmed.present || (roster && (!roster[seat]!.present || roster[seat]!.member !== confirmed.member))) {
+        throw new TypeError("Inactive player")
+      }
       // A new connection can submit immediately, but may not overwrite or pass pending work.
       barriers[seat] = history.pendingThrough(player)
       heard[seat] = 0
@@ -216,7 +224,7 @@ export function host<D extends Scene.Spec, P extends string, L extends Input.Lay
       receive: (player: P, packet: string) => operation(() => {
         const { tick, input, commands, generation } = wire.receiveInput(match, player, packet)
         const seat = order.indexOf(player)
-        if (generation !== generations[seat]) return history.update("Stale")
+        if (generation !== generations[seat] || (roster && !roster[seat]!.present)) return history.update("Stale")
         history.check(tick)
         const confirmed = history.base.state.tick
         // A late command applies at the earliest open tick. Its deadline only gets further out of reach.
@@ -240,7 +248,20 @@ export function host<D extends Scene.Spec, P extends string, L extends Input.Lay
         return result
       }, inputError),
       step: () => operation(() => {
-        const result = history.append()
+        const next = membership?.()
+        const result = history.append(undefined, next === roster ? undefined : next)
+        // A handoff invalidates future packets and held controls. Past ticks keep their own roster.
+        if (result.frame.roster && roster) {
+          for (const [seat, current] of result.frame.roster.entries()) {
+            const previous = roster[seat]!
+            if (previous.member === current.member && previous.present === current.present) continue
+            history.discardQueued(order[seat]!)
+            generations[seat] = generations[seat]! + 1
+            heard[seat] = 0
+            if (previous.member !== current.member) accepted[seat] = 0
+          }
+        }
+        roster = next
         refresh()
         return result
       }, cause => {
@@ -290,6 +311,9 @@ function connect<D extends Scene.Spec, P extends string, L extends Input.Layout,
     const joined = yield* Effect.try({ try: () => wire.join(player, snapshot), catch: invalid })
     const { match } = joined
     const initial = yield* rules.scene.restore(joined.checkpoint)
+    if (initial.players.length !== rules.players.length || (player !== null && !initial.players[rules.players.indexOf(player)]?.present)) {
+      return yield* Effect.fail(invalid(new TypeError("Invalid snapshot roster")))
+    }
     const room = capacity(options.commandCapacity ?? 32)
     const measure = lead(rules.scene.spec.clock.hz, capacity(options.maxPrediction ?? 12))
     const seat = player === null ? -1 : rules.players.indexOf(player)
@@ -382,7 +406,7 @@ function connect<D extends Scene.Spec, P extends string, L extends Input.Layout,
         if (tick > first) {
           const old = buffered.get(tick)
           if (old) {
-            if (old.hash !== frame.hash || !old.players.every((c, i) => same(c, frame.players[i]!))) {
+            if (old.hash !== frame.hash || !sameRoster(old.roster, frame.roster) || !old.players.every((c, i) => same(c, frame.players[i]!))) {
               throw new Conflict({ tick })
             }
             return history.update("Duplicate")

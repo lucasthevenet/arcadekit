@@ -3,10 +3,19 @@ import type * as Action from "./Action.js"
 import type * as Scene from "./Scene.js"
 import type { Closed, InputFull } from "./internal/errors.js"
 
-/** The stable simulation identity. Connection credentials stay in the host. */
+/** A stable slot in the simulation. Its occupant can change during a match. */
 export interface Seat {
   readonly slot: number
 }
+
+/** A player allowed to act on this tick. Fixed and local sessions use the decimal slot number. */
+export interface Active extends Seat {
+  readonly member: string
+  readonly present: true
+}
+
+/** A disconnected member stays assigned. Only a vacant slot has a null member. */
+export type Status = Active | (Seat & { readonly member: string | null; readonly present: false })
 
 /** The only actions a player may submit, inferred from the scene registry. */
 export type Intent<D extends Scene.Spec> = Extract<Scene.Actions<D>, { readonly source: "player" }>["Type"]

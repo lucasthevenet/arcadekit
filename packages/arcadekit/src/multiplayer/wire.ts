@@ -1,5 +1,7 @@
 import * as Schema from "effect/Schema"
 import * as Input from "../Input.js"
+import type * as Player from "../Player.js"
+import { Roster } from "../internal/roster.js"
 import { freeze } from "../internal/data.js"
 import { sync } from "../internal/simulation.js"
 import { hash, diff } from "../replay/values.js"
@@ -8,7 +10,8 @@ import type { Protocol } from "./definition.js"
 const strict = { onExcessProperty: "error" } as const
 const tick = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }))
 const count = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }))
-const header = { version: Schema.Literal(4), match: Schema.String, signature: Schema.String }
+const version = 5
+const header = { version: Schema.Literal(version), match: Schema.String, signature: Schema.String }
 const controls = Schema.Record(Schema.String, Schema.Union([Schema.Finite, Schema.Boolean]))
 const applied = Schema.Struct({ id: tick, generation: tick, value: Schema.Json })
 const input = Schema.TaggedStruct("Input", {
@@ -17,7 +20,7 @@ const input = Schema.TaggedStruct("Input", {
 })
 const frame = Schema.TaggedStruct("Frame", {
   ...header, tick, players: Schema.Array(Schema.Struct({ input: controls, commands: Schema.Array(applied) })),
-  heard: Schema.Array(count), hash: Schema.optionalKey(Schema.String)
+  heard: Schema.Array(count), hash: Schema.optionalKey(Schema.String), roster: Schema.optionalKey(Roster)
 })
 const snapshot = Schema.TaggedStruct("Snapshot", {
   ...header, players: Schema.Array(Schema.String), maxPrediction: tick,
@@ -48,6 +51,7 @@ export interface Choice<L extends Input.Layout, C> {
 }
 
 export interface Authority<L extends Input.Layout, C> {
+  readonly roster?: readonly Player.Status[]
   readonly tick: number
   readonly players: readonly Choice<L, C>[]
   /** The newest input tick the authority had from each player when it confirmed this frame. */
@@ -87,7 +91,7 @@ export function protocol<P extends string, L extends Input.Layout, C>(rules: Pro
   // The longest JSON number in every control, so a queue that fits beside them fits beside any controls.
   const widest = Object.fromEntries(keys.map(key => [key, -Number.MAX_VALUE]))
   // A player's entry holds at most one packet of controls and one of commands, plus its heard tick.
-  const maxFrame = (2 * maxInput + 32) * players.length + 256
+  const maxFrame = (2 * maxInput + 2048) * players.length + 256
   // JSON encodes negative zero as zero. Apply the same normalization before predicting locally.
   function normalized(values: Partial<Input.State<L>>) {
     const result = Input.sample(rules.input, values)
@@ -115,7 +119,7 @@ export function protocol<P extends string, L extends Input.Layout, C>(rules: Pro
   const written = (commands: readonly Command<C>[]) => commands.map(({ id, generation, wire }) => ({ id, generation, value: wire }))
   function encodeInput(match: string, player: P, generation: number, tick: number, input: object, commands: readonly Queued<C>[]) {
     return JSON.stringify({
-      _tag: "Input", version: 4, match, signature, player, generation, tick, input,
+      _tag: "Input", version, match, signature, player, generation, tick, input,
       commands: commands.map(({ id, until, wire }) => ({ id, until, value: wire }))
     })
   }
@@ -157,25 +161,28 @@ export function protocol<P extends string, L extends Input.Layout, C>(rules: Pro
         ({ ...command, until: data.commands[i]!.until }))
       return { tick: data.tick, generation: data.generation, input: readControls(data.input), commands }
     },
-    frame(match: string, tick: number, choices: readonly Choice<L, C>[], heard: readonly number[], hash?: string) {
+    frame(match: string, tick: number, choices: readonly Choice<L, C>[], heard: readonly number[], hash?: string, roster?: readonly Player.Status[]) {
       return bounded(JSON.stringify({
-        _tag: "Frame", version: 4, match, signature, tick,
+        _tag: "Frame", version, match, signature, tick, roster,
         players: choices.map(({ input, commands }) => ({ input, commands: written(commands) })), heard, hash
       }), maxFrame)
     },
     receiveFrame(match: string, packet: string): Authority<L, C> {
       const data = readFrame(JSON.parse(bounded(packet, maxFrame)))
       guard(data, match)
-      if (data.players.length !== players.length || data.heard.length !== players.length ||
+      if (data.players.length !== players.length || data.heard.length !== players.length || (data.roster && data.roster.length !== players.length) ||
           (data.tick % rules.hashInterval === 0) !== (data.hash !== undefined)) {
         throw new TypeError("Invalid frame roster or missing state fingerprint")
       }
       const choices = data.players.map(p => ({ input: readControls(p.input), commands: readCommands(p.commands) }))
-      return { tick: data.tick, players: choices, heard: data.heard, hash: data.hash }
+      return {
+        tick: data.tick, players: choices, heard: data.heard, hash: data.hash,
+        ...(data.roster && { roster: freeze(data.roster) })
+      }
     },
     snapshot(match: string, checkpoint: string, previous: readonly Choice<L, C>[], player: P | null, generation: number, accepted: number) {
       const payload = { match, signature, players, maxPrediction, checkpoint, previous: previous.map(c => c.input), player, generation, accepted }
-      return JSON.stringify({ _tag: "Snapshot", version: 4, ...payload, hash: hash(payload) })
+      return JSON.stringify({ _tag: "Snapshot", version, ...payload, hash: hash(payload) })
     },
     join(player: P | null, packet: string) {
       const { _tag, version, hash: expected, ...data } = readSnapshot(JSON.parse(packet))

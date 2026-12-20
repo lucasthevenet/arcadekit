@@ -1,6 +1,7 @@
 import { sameScene, type Settings } from "./settings.js"
 import type * as Scope from "effect/Scope"
 import type { Instance } from "../Composition.js"
+import type * as Player from "../Player.js"
 import type { Reaction } from "./simulation.js"
 import * as Scene from "../Scene.js"
 import type { inbox } from "./runtime.js"
@@ -13,6 +14,7 @@ export interface State {
 }
 
 export interface Frame {
+  readonly roster?: readonly Player.Status[]
   readonly commands?: readonly Scene.Command[]
   readonly state: State
   readonly input: Readonly<Record<string, number | boolean>>
@@ -58,9 +60,12 @@ export function initialize<S extends Scene.Any>(
   return { id, scene, state: initial(props, options) }
 }
 
-export function simulate(slot: Participant<Scene.Any>, actions: readonly unknown[], input: unknown, probe?: Probe, reactions?: readonly Reaction[]): Frame {
+export function simulate(
+  slot: Participant<Scene.Any>, actions: readonly unknown[], input: unknown,
+  probe?: Probe, reactions?: readonly Reaction[], roster?: readonly Player.Status[]
+): Frame {
   const step = slot.scene.step as unknown as (previous: State, batch: { actions: readonly unknown[]; input: unknown }) => Frame
-  const batch = { actions, input, reactions }
+  const batch = { actions, input, reactions, roster }
   return probe ? measured(probe, step, slot.state, batch) : step(slot.state, batch)
 }
 

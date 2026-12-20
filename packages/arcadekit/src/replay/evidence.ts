@@ -46,7 +46,7 @@ export function evidence(
   const { tick, model, randomState, world, randomSeed, streams, timers } =
     JSON.parse(checkpoint ?? scene.checkpoint(frame.state as never))
   return {
-    name, id, input: frame.input, receipts, events: facts,
+    name, id, ...(frame.roster && { roster: frame.roster }), input: frame.input, receipts, events: facts,
     ...(scheduled.length && { scheduled }),
     state: {
       tick, model, randomState, ...(randomSeed !== undefined && { randomSeed }),

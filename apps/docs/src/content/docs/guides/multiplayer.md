@@ -35,10 +35,10 @@ const run = Effect.scoped(Effect.gen(function*() {
 
 ## Define the rules
 
-- `maxPlayers` is the capacity. Use `ServerHost.start(online, props, { match, players })` or bind an ordered roster explicitly for manual peers, room slots and projections. IDs must be unique and nonempty. A roster has at least one seat and stays fixed for the match.
-- `input` describes one player's sample. `controls({ seats, order, state, tick })` combines samples in slot order, with `order[slot]` giving the authenticated ID. `predict({ previous, player, tick })` fills missing samples and defaults to holding the previous values. Both callbacks run during rewinds and must be pure.
+- `maxPlayers` is the capacity. Use `ServerHost.start(online, props, { match, players })` or `Multiplayer.bind(online, labels)` for unique, nonempty slot labels. `Multiplayer.bind(online)` allocates every slot with decimal labels. Slot order stays fixed. Read public membership and presence from `$.players`. A reserved slot can have a member while absent.
+- `input` describes one player's sample. `controls({ seats, order, players, state, tick })` combines samples in slot order. `order[slot]` gives the stable label. `players[slot]` gives this tick's occupant and presence. `state` is the previous tick. `predict({ previous, player, tick })` fills missing samples for active players and defaults to holding the previous values. Both callbacks run during rewinds and must be pure.
 - `Action.player` supplies the network codec, typed events and rejections from the scene registry. The decision gets `player.slot` separately from the payload. Keep authority-only requests on `Action.make`. Resolve requests in seat order and then send order.
-- Set `build` when rules or content change. The definition signature covers the scene version, tick rate, capacity, action tags, input layout, hash interval and build. Binding adds the ordered roster to the wire signature. Wire version 4 validates the roster, seat and prediction limit on admission.
+- Set `build` when rules or content change. The definition signature covers the scene version, tick rate, capacity, action tags, input layout, hash interval and build. Binding adds the ordered slot labels to the wire signature. Wire version 5 validates the roster, seat and prediction limit on admission and carries confirmed membership changes.
 - Only the host acquires policy services. A full simulation client can see the state needed to replay it. Use [replication](/guides/replication/) for private state.
 
 ## Send controls every tick and commands once

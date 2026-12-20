@@ -86,7 +86,7 @@ it.effect("deterministic packet jitter converges against an independent in-order
     const { host, coral, mint } = yield* pair
     const authority = yield* Replay.record(host)
     const observed = yield* Replay.record(coral)
-    let reference = Track.initial({}, { seed: options.seed })
+    let reference = Track.initial({}, { seed: options.seed, players: Race.players.length })
     for (let group = 0; group < 30; group++) {
       const inputs: [typeof Race.players[number], string][] = []
       // Every unconfirmed command rides each packet. Reversed delivery applies the group's commands at its last tick.
@@ -283,7 +283,7 @@ it.effect("late thrust rewinds ECS columns, solver bytes and contact history in 
     const right = yield* Multiplayer.client(rules, "right", yield* host.snapshot("right"))
     const send = yield* right.step({ power: 1 })
     const replay = yield* Replay.record(left)
-    let target = scene.initial({}, { seed: options.seed })
+    let target = scene.initial({}, { seed: options.seed, players: rules.players.length })
     for (let i = 1; i <= 10; i++) {
       yield* host.step()
       yield* left.step()
