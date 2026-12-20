@@ -10,7 +10,7 @@ import type { Protocol } from "./definition.js"
 const strict = { onExcessProperty: "error" } as const
 const tick = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }))
 const count = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }))
-const version = 6
+const version = 7
 const header = { version: Schema.Literal(version), match: Schema.String, signature: Schema.String }
 const controls = Schema.Record(Schema.String, Schema.Union([Schema.Finite, Schema.Boolean, Schema.Tuple([Schema.Finite, Schema.Finite])]))
 const applied = Schema.Struct({ id: tick, generation: tick, value: Schema.Json })

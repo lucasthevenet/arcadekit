@@ -66,7 +66,13 @@ export function define<D extends Scene.Spec, const L extends Input.Layout>(
   const hashInterval = rules.hashInterval ?? 30
   if (!Number.isSafeInteger(hashInterval) || hashInterval < 1) throw new RangeError("Expected a positive hash interval")
   const input: Input.Layout = scene.spec.input ?? Input.empty
+  const player = scene.spec.players?.spec
   const signature = hash({
+    ...(player && { player: {
+      name: player.name, version: player.version ?? 1,
+      messages: player.messages?.map(m => [m.tag, m.source ?? "game"]) ?? [],
+      events: player.events?.map(e => e.tag) ?? []
+    } }),
     name, version, hz: clock.hz, maxPlayers, hashInterval, build: rules.build ?? "",
     messages: exposed.map(a => a.tag), input: Object.fromEntries(Object.entries(input.controls).map(([name, c]) => [name, { ...c }]))
   })

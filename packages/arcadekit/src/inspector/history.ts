@@ -1,3 +1,4 @@
+import { replay as replayFormat } from "../internal/formats.js"
 import type * as Message from "../Message.js"
 import type * as Scene from "../Scene.js"
 import { freeze } from "../internal/data.js"
@@ -55,12 +56,19 @@ function collect(entry: Entry): Item[] {
         name: receipt.message._tag, value: receipt
       })
     }
-    let range = 0
-    for (const [index, event] of frame.events.entries()) {
-      const origin = frame.emissions?.[range]
-      if (origin && index + 1 === origin.start + origin.count) range++
-      result.push({ ...source, kind: "Event", name: event._tag, value: { event, origin } })
+    function events(facts: typeof frame.events, origins: typeof frame.emissions, player?: number) {
+      let range = 0
+      for (const [index, event] of facts.entries()) {
+        const origin = origins?.[range]
+        if (origin && index + 1 === origin.start + origin.count) range++
+        result.push({
+          ...source, kind: "Event", name: event._tag,
+          value: { event, origin, ...(player !== undefined && { player }) }
+        })
+      }
     }
+    frame.playerEvents?.forEach((facts, player) => events(facts, frame.playerEmissions?.[player], player))
+    events(frame.events, frame.emissions)
   }
   const move = commit.frames.flatMap(f => f.frame.commands ?? []).find(c => "_tag" in c)
   if (move || commit.failed || commit.edited) {
@@ -125,7 +133,7 @@ export function recording(entries: readonly Entry[], build?: string): Recording 
       return encodeTick(commit!, sample.checkpoint(), match, "hash", (index + 1) % 60 === 0)
     })
     return freeze({
-      format: 7, random: "lcg32/1", worlds: "hash", ...(build === undefined ? {} : { build }),
+      format: replayFormat, random: "lcg32/1", worlds: "hash", ...(build === undefined ? {} : { build }),
       initial: {
         tick: start.tick, checkpoint, hash: hash(checkpoint),
         ...(start.pending === undefined ? {} : { pending: start.pending })

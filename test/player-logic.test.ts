@@ -1,3 +1,5 @@
+import { Multiplayer } from "arcadekit/multiplayer"
+import { Replay } from "arcadekit/replay"
 import assert from "node:assert/strict"
 import { it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
@@ -142,3 +144,52 @@ it("bounds cyclic player and arena messages and leaves the previous state usable
   assert.throws(() => loop.step(before, { messages: [loop.local(new Dash())] }), /nesting limit/)
   assert.equal(loop.step(before).state.players[0]!.model!.x, 0)
 })
+
+it.effect("a late slot 63 correction replays both processors, their provenance and nested sends once", () =>
+  Effect.gen(function*() {
+    const match = Multiplayer.bind(Multiplayer.define(game, { maxPlayers: 64, hashInterval: 1 }))
+    const host = yield* Multiplayer.host(match, {}, { match: "arena" })
+    const recording = yield* Replay.record(host)
+    const client = yield* Multiplayer.client(match, "63", yield* host.snapshot("63"))
+    const first = yield* client.player.send(new Dash())
+    const second = yield* client.player.send(new Dash())
+    const read = yield* client.player.send(new ReadSpeed())
+    const sample = yield* client.step({ move: 1 })
+    yield* host.step()
+    assert.equal((yield* host.receive("63", sample.packet)).rollback?.from, 1)
+    yield* client.receive(yield* host.confirm())
+    for (const ticket of [first, second, read]) assert.equal((yield* ticket.awaitConfirmed).player.slot, 63)
+    assert.equal(yield* client.checkpoint, yield* host.checkpoint)
+    const tape = yield* Replay.decode(Replay.encode(yield* recording.stop))
+    const frame = tape.ticks[0]!.frames[0]!
+    assert.deepEqual(frame.playerEvents?.[63], [{ _tag: "Dashed" }, { _tag: "Tired" }])
+    assert.deepEqual(frame.playerEvents?.[62], [{ _tag: "Moved" }])
+    assert.deepEqual(frame.playerEmissions?.[63]?.map(e => e.index), [0, 1])
+    assert.equal(frame.playerEmissions?.[62]?.[0]?.source, "Send")
+    assert.equal(frame.emissions?.[0]?.source, "Player")
+    assert.equal(frame.receipts.length, 3)
+    const verified = yield* Replay.verify(game, tape)
+    assert.equal(verified.state.players[63]!.model!.x, 636)
+    assert.equal(verified.state.players[62]!.model!.x, 617)
+    assert.equal(game.checkpoint(verified.state), yield* host.checkpoint)
+    const raw = JSON.parse(Replay.encode(tape))
+    raw.ticks[0].frames[0].playerEmissions[63][1].index = 0
+    const bad = yield* Replay.decode(JSON.stringify(raw))
+    const failure = yield* Effect.flip(Replay.verify(game, bad))
+    assert.equal(failure._tag, "Diverged")
+    if (failure._tag === "Diverged") assert.deepEqual(failure.path, ["playerEmissions", 63, 1, "index"])
+  }))
+
+it.effect("a player version mismatch fails at the rollback handshake", () =>
+  Effect.gen(function*() {
+    const build = (version: number) => {
+      const Pilot = Player.define({ name: "Pilot", version, input: Input.empty, model: Schema.Int })
+      const arena = Scene.define({ name: "Match", clock: Tick.fixed(60), players: Pilot }).logic({
+        players: Scene.player(Pilot.logic({ init: () => 0 }), { props: () => ({}) })
+      })
+      return Multiplayer.bind(Multiplayer.define(arena, { maxPlayers: 1 }))
+    }
+    const host = yield* Multiplayer.host(build(1), {}, { match: "version" })
+    const result = yield* Effect.flip(Multiplayer.client(build(2), "0", yield* host.snapshot("0")))
+    assert.ok(result instanceof Multiplayer.InvalidPacket)
+  }))
