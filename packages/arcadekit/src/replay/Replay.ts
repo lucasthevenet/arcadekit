@@ -19,18 +19,17 @@ export type Position<G extends Program> = {
   readonly tick: number
   readonly checkpoint: string
   readonly hash: string
-} & (G extends Scene.Tree ? {
-  readonly state: Pick<Session.Snapshot<Scene.Members<G>>, "tick" | "scenes" | "current" | "pending">
+} & (G extends Scene.WithChildren ? {
+  readonly state: Scene.State<G["spec"]> & Pick<Session.Snapshot<Scene.Members<G>>, "tick" | "scenes" | "current" | "pending">
   readonly frames: Session.MatchFrame<Scene.Members<G>, never>["frames"]
 } : {
   readonly state: Scene.State<G["spec"]>
   readonly frame: Scene.Frame<G["spec"]> | undefined
 })
 
-export type Branch<G extends Program> = G extends Scene.Tree
-  ? Session.Match<Scene.Members<G>> : Session.Session<G["spec"]>
+export type Branch<G extends Program> = Session.Handle<G, never, never>
 
-type Prepared<G> = G extends Scene.Tree
+type Prepared<G> = G extends Scene.WithChildren
   ? Extract<Scene.Members<G>, { readonly spec: { readonly prepared: NonNullable<Scene.Spec["prepared"]> } }>
   : never
 export type BranchOptions<G extends Program> = Compatibility & {

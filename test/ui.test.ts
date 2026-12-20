@@ -27,7 +27,7 @@ it.effect("a HUD for base logic observes configured sessions and configured chil
     const Prepared = Race.pipe(Scene.withPreparation(Scene.resources(Race, () => Effect.void)))
     const Parent = Scene.define({
       name: "Parent", clock: Race.spec.clock,
-      mounts: () => ({ race: Scene.hosted(Prepared, { props: { runId: "nested" } }) })
+      children: () => ({ race: Scene.child(Prepared, { props: { runId: "nested" } }) })
     }).logic({})
     const leaf = yield* Session.open(Prepared, { runId: "solo" })
     const tree = yield* Session.open(Parent, {})

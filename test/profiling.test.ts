@@ -103,9 +103,9 @@ it.live("stacked scenes keep distinct instance spans, including the transition t
   Effect.gen(function*() {
     const WindRelay = Scene.define({
       name: "WindRelay", messages: [PauseRun], model: Schema.Boolean,
-      mounts: ({ model }) => ({
-        lobby: Scene.hosted(Lobby, { props: {} }),
-        menu: model && Scene.hosted(Pause, { props: {} })
+      children: ({ model }) => ({
+        lobby: Scene.child(Lobby, { props: {} }),
+        menu: model && Scene.child(Pause, { props: {} })
       })
     }).logic({ init: () => false, update: { PauseRun: $ => $.set(true) } })
     const match = yield* Session.open(WindRelay, {})

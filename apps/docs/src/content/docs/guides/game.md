@@ -25,12 +25,12 @@ Interrupt the fiber to release the session and remove the UI. If the game must k
 [Play Slipstream](/play/rally/). Boost during matchmaking, cancel while connecting, try a bad snapshot and leave a race. The [application](../../../../../../examples/rally/rally.ts) binds a local arena once. The party, lobby and matchmaking services come from [the browser layer](../../../../../../examples/rally/rally-view.ts).
 
 ```ts
-const arena = Scene.hosted(ArenaLogic, { props: { map: "training" } })
+const arena = Scene.child(ArenaLogic, { props: { map: "training" } })
 
 const Rally = Scene.define({
   name: "Rally", clock: Tick.fixed(30),
   messages: [Play, CancelSearch, Leave],
-  mounts: () => ({ arena })
+  children: () => ({ arena })
 })
 
 const RallyLogic = Rally.logic({
@@ -198,7 +198,7 @@ The roster includes reservations. Pausing an absent member preserves the runner 
 
 Change `Scene.define(spec).make(program)` to `Scene.define(spec).logic(program)`. Move the inline view to `Browser.scene(logic).make({ view })` and pass the completed screen and a container element to `BrowserHost.run`.
 
-Move independently hosted scenes to [`mounts` on the parent definition](/guides/composition/). Return a named entry for each child that should exist. Replace navigation commands with model changes and use `status` for pause and sleep. Bind keyboard shortcuts to messages with `onPress` and other button sources with `triggers`. The parent declaration handles restore automatically.
+Declare all local children in [`children` on the parent definition](/guides/composition/). Return a named entry for each child that should exist. Replace navigation commands with model changes and use `status` for pause and sleep. Bind keyboard shortcuts to messages with `onPress` and other button sources with `triggers`. The parent declaration handles restore automatically.
 
 Replace `h.viewport(draw, options)` with a renderer built by `Canvas.scene(logic).make`. Move shortcuts and bindings into that renderer. For direct Canvas drawing, return `h.paint("board", ctx => draw(ctx, frame))` from its view. Replace a separately mounted board and attached controls with one browser scene containing `h.viewport(Board)` and the HTML controls.
 

@@ -13,7 +13,7 @@ import * as Scope from "effect/Scope"
 import type * as Stream from "effect/Stream"
 import * as Scene from "./Scene.js"
 import { openMatch } from "./internal/match.js"
-import type { Inputs, Match } from "./Composition.js"
+import type { Inputs, Match, MatchFrame, Snapshot } from "./Composition.js"
 import { capacity, inbox } from "./internal/runtime.js"
 import { confirmation } from "./internal/confirmation.js"
 import { Closed, InputFull, InvalidCheckpoint, Lagged, PolicyBusy, TickFailed } from "./internal/errors.js"
@@ -56,10 +56,47 @@ export interface Session<D extends Scene.Spec, E = never> extends Source {
   readonly stop: Effect.Effect<void>
 }
 
-export type Handle<S extends Scene.Any> = S extends Scene.Tree
-  ? Match<Scene.Members<S>, Scene.Failure<S>, Scene.LoadError<S>>
-  : Session<S["spec"], Scene.Failure<S>>
-type Input<S extends Scene.Any> = S extends Scene.Tree ? Inputs<Scene.Members<S>> : Partial<Scene.Controls<S["spec"]>>
+type RootInput<S extends Scene.Any> = Partial<Scene.Controls<S["spec"]>> | Scene.Batch<S["spec"]>["players"]
+type Input<S extends Scene.Any> = S extends Scene.WithChildren ? Inputs<Scene.Members<S>> | RootInput<S> : RootInput<S>
+
+type Composed<S extends Scene.Any, E, P, M extends Scene.Any = Scene.Members<S>> =
+  Pick<Session<S["spec"], E>, "scene" | "players" | "player" | "send"> & {
+    readonly read: <A>(select: (state: Scene.State<S["spec"]> & Snapshot<M, P>) => A) => Effect.Effect<A, Closed>
+    readonly changes: <A>(select: (state: Scene.State<S["spec"]> & Snapshot<M, P>) => A) => Stream.Stream<A, Closed>
+    readonly step: (input?: Input<S>) =>
+      Effect.Effect<Scene.Frame<S["spec"]> & MatchFrame<M, P>, Closed | PolicyBusy | TickFailed>
+  } & Match<M, E, P>
+
+export type Handle<S extends Scene.Any, E = Scene.Failure<S>, P = Scene.LoadError<S>> = S extends Scene.WithChildren
+  ? Composed<S, E, P> : Session<S["spec"], E>
+
+// A root keeps the same player, send, step and read API when it gains children.
+// The session additionally supports addressing a specific instance and reading its frame.
+function composed<D extends Scene.Spec>(
+  scene: Scene.Scene<D>, source: { readonly props: Scene.Props<D> } | { readonly checkpoint: string }, options: Options
+) {
+  return Effect.gen(function*() {
+    const match = yield* openMatch<Scene.Any, Scene.Scene<D>, unknown, unknown, unknown>(scene, source, options)
+    const root = yield* match.read(s => s.scenes[0]!).pipe(Effect.orDie)
+    const players = root.state.players.map(({ slot }) => match.player(scene, { instance: root.id, slot }))
+    const player = Object.assign(match.player, players[0])
+    players[0] = player
+    return {
+      ...match, scene, player, players: Object.freeze(players),
+      send: (target: Scene.Any | Scene.Intent<D>, message?: never, address?: { instance: number }) =>
+        message === undefined
+          ? match.send(scene, target as never, { instance: root.id })
+          : match.send(target as Scene.Any, message, address),
+      step: (input?: Input<Scene.Any>) => {
+        const controls = scene.spec.input?.controls
+        const direct = Array.isArray(input) || (controls && Object.keys(input ?? {}).some(key => Object.hasOwn(controls, key)))
+        return match.step((direct ? { [scene.spec.name]: input } : input) as Inputs<Scene.Any>).pipe(
+          Effect.map(frame => Object.freeze({ ...frame.frames.at(-1)!.frame, ...frame }))
+        )
+      }
+    }
+  })
+}
 
 /**
  * Start a locally authoritative session or a composed match. The caller advances it with `step`. Closing the Effect scope stops the session and releases its resources.
@@ -86,8 +123,8 @@ export function open<T extends Scene.Any>(
   scene: T & Scene.Runnable<T>, props: Scene.Props<NoInfer<T>["spec"]>, options?: Options
 ): Effect.Effect<Handle<T>, Scene.LoadError<T>, Scope.Scope | Scene.Requirements<T>>
 export function open<D extends Scene.Spec>(scene: Scene.Scene<D>, props: Scene.Props<D>, options: Options = {}): unknown {
-  return Scene.isTree(scene)
-    ? openMatch(scene, { props }, options)
+  return Scene.hasChildren(scene)
+    ? composed(scene, { props }, options)
     : openScene(scene, { props }, options)
 }
 
@@ -96,7 +133,7 @@ export function restore<T extends Scene.Any>(
   scene: T & Scene.Runnable<T>, checkpoint: string, options?: RestoreOptions
 ): Effect.Effect<Handle<T>, InvalidCheckpoint | Scene.LoadError<T>, Scope.Scope | Scene.Requirements<T>>
 export function restore<D extends Scene.Spec>(scene: Scene.Scene<D>, checkpoint: string, options: RestoreOptions = {}): unknown {
-  if (Scene.isTree(scene)) return openMatch(scene, { checkpoint }, options)
+  if (Scene.hasChildren(scene)) return composed(scene, { checkpoint }, options)
   return Effect.flatMap(scene.restore(checkpoint), state => openScene(scene, { state }, options))
 }
 

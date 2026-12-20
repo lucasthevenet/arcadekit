@@ -1,4 +1,4 @@
-import type { Bindings as BindingsOf, ChildState, placement } from "../internal/children.js"
+import type { Bindings as BindingsOf, ChildState, Placements, placement } from "../internal/children.js"
 import { batch } from "./drawing.js"
 import * as Data from "effect/Data"
 import * as Effect from "effect/Effect"
@@ -91,7 +91,7 @@ export interface Placement<R, P> {
   readonly _assets?: { readonly services: R; readonly error: P }
 }
 
-type Target<C> = Extract<C, Scene.Mount>["scene"]["spec"]
+type Target<C> = Extract<C, { scene: Scene.Any }>["scene"]["spec"]
 type Output<N> = Content<N | Placement<unknown, unknown>>
 type Item<A> = A extends readonly (infer T)[] ? T : A
 type Needs<T> = T extends Placement<infer R, unknown> ? R : never
@@ -100,13 +100,13 @@ type Services<A> = Needs<Item<A>>
 type Failure<A> = Fails<Item<A>>
 
 type Children<L extends Scene.Any, H, N> = {
-  readonly [K in keyof BindingsOf<L>]-?: ChildState & {
+  readonly [K in keyof BindingsOf<L>]-?: Placements<BindingsOf<L>[K], ChildState & {
     <R, P>(
       child: Part<Target<BindingsOf<L>[K]>, H, N, R, P>,
       controls?: Controls<Target<BindingsOf<L>[K]>,
         Scene.Intent<Target<BindingsOf<L>[K]>> | Scene.Intent<L["spec"]>>
     ): Placement<R, P> | null
-  }
+  }>
 }
 
 export interface Stage<S extends Scene.Any, I extends S, E, R, P, H, N, F> extends Controls<I["spec"]> {
@@ -122,11 +122,11 @@ export function checkSize(size: Size) {
   if (size.length !== 2 || !size.every(n => Number.isSafeInteger(n) && n > 0)) throw new RangeError("Invalid surface size")
 }
 
-type Sized<L extends Scene.Any, H, N, F, R, P> = L extends Scene.Tree
-  ? Stage<Scene.Members<L>, L, Scene.Failure<L>, Scene.Requirements<L> | R, Scene.LoadError<L> | P, H, N, F>
+type Sized<L extends Scene.Any, H, N, F, R, P> = L extends Scene.WithChildren
+  ? Stage<Scene.Members<L>, L, Scene.Failure<L>, Scene.Requirements<L> | R, Scene.LoadError<L> | P, H, N, F> & View<L["spec"], H, N>
   : Screen<L["spec"], Scene.Failure<L>, Scene.Requirements<L> | R, H, N, F | P | Scene.LoadError<L>>
 
-type Definition<L extends Scene.Any, H, N, Extra, A> = L extends Scene.Tree
+type Definition<L extends Scene.Any, H, N, Extra, A> = L extends Scene.WithChildren
   ? Controls<L["spec"]> & {
     readonly view: (h: Helper<L["spec"], H, Extra, Children<L, H, N>>, model: Scene.Model<L["spec"]>) => A
     readonly crossfadeMs?: number
@@ -160,7 +160,7 @@ export function define<H, N, F>(adapter: Adapter<H, N, F>): Builder<H, N, F> {
         if (size) checkSize(size)
         if (!Number.isFinite(crossfadeMs) || crossfadeMs < 0) throw new RangeError("Expected a nonnegative crossfade duration")
         const part = { ...panel, scene, adapter, ...(load && { load }) }
-        if (Scene.isTree(scene)) return { ...part, tree: true }
+        if (Scene.hasChildren(scene)) return { ...part, tree: true }
         if (!size) return part
         return {
           ...part,

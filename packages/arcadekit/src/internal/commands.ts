@@ -27,14 +27,16 @@ export function commands(scene: Scene.Any, receive: (message: unknown) => void) 
     let owner: Command.Owner<Reply | void> | undefined
     let failure: unknown
     let live = true
+    let initialized = false
     function deliver(message: Reply | void) {
       if (!live || message === undefined) return
       const declaration = scene.spec.messages?.find(a => a.tag === message._tag)
       if (!declaration || declaration.source !== undefined) throw new TypeError("Expected a trusted command reply")
       receive(message)
     }
-    function commit(state: State, frame?: Frame) {
-      if (offline) return Effect.void
+    function commit(state: State, frame?: Pick<Frame, "commands">) {
+      if (offline || (!frame && initialized)) return Effect.void
+      initialized = true
       const requests = frame?.commands?.filter(c => c instanceof Command.Request)
       if (!feeds && !requests?.length && !failure) return Effect.void
       return Effect.gen(function*() {

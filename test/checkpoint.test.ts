@@ -19,17 +19,17 @@ it.effect("a restored tree and uninterrupted play agree across nested covers, pa
     class Select extends Message.make("Select", { input: { mode: Mode } }) {}
     const Root = Scene.define({
       name: "Layers", model: Mode, messages: [Select],
-      mounts: ({ model }) => ({
-        dice: Scene.hosted(Dice, { props: {}, key: model === "restart" ? "next" : "first",
+      children: ({ model }) => ({
+        dice: Scene.child(Dice, { props: {}, key: model === "restart" ? "next" : "first",
           status: model === "paused" ? "sleeping" : model === "racing" ? "paused" : "active" }),
-        rink: model !== "restart" && Scene.hosted(Rink, {
+        rink: model !== "restart" && Scene.child(Rink, {
           props: {}, status: model === "paused" ? "sleeping" : model === "racing" ? "paused" : "active"
         }),
-        race: (model === "paused" || model === "racing") && Scene.hosted(Race, {
+        race: (model === "paused" || model === "racing") && Scene.child(Race, {
           props: { runId: "r" }, status: model === "paused" ? "sleeping" : "active"
         }),
-        pause: model === "paused" && Scene.hosted(Pause, { props: {} }),
-        lobby: model === "lobby" && Scene.hosted(Lobby, { props: {} })
+        pause: model === "paused" && Scene.child(Pause, { props: {} }),
+        lobby: model === "lobby" && Scene.child(Lobby, { props: {} })
       })
     }).logic({ init: () => "split", update: { Select: ($, { mode }) => $.set(mode) } })
     const live = yield* Session.open(Root, {}, { seed: 0xfeed })
@@ -56,7 +56,11 @@ it.effect("a restored tree and uninterrupted play agree across nested covers, pa
       if (mode === "racing") assert.deepEqual(yield* statuses, ["paused", "paused", "active"])
       if (mode === "lobby") assert.equal(replay.state.current.id, 6)
     }
-    assert.deepEqual(yield* copy.read(s => s.current.state), Dice.initial({}, { seed: 0xfeed }))
+    let direct = Root.initial({}, { seed: 0xfeed })
+    for (const mode of ["racing", "paused", "racing", "split", "lobby", "split", "restart"] as const) {
+      direct = Root.step(direct, { messages: [new Select({ mode })] }).state
+    }
+    assert.deepEqual(yield* copy.read(s => s.current.state), direct.children.dice)
   }), 4000)
 
 it.effect("checkpoints keep the committed tick, exclude pending work and never replay confirmed policies", () =>
@@ -65,10 +69,10 @@ it.effect("checkpoints keep the committed tick, exclude pending work and never r
     const confirmations: Policy.Confirmation[] = []
     const Pending = Scene.define({
       name: "Pending", model: Schema.Literals(["home", "loading", "paused"]), messages: [Start, PauseRun],
-      mounts: ({ model }) => ({
-        requests: Scene.hosted(Requests, { props: {} }),
-        race: model === "loading" && Scene.hosted(Race, { props: { runId: "loading" } }),
-        pause: model === "paused" && Scene.hosted(Pause, { props: {} })
+      children: ({ model }) => ({
+        requests: Scene.child(Requests, { props: {} }),
+        race: model === "loading" && Scene.child(Race, { props: { runId: "loading" } }),
+        pause: model === "paused" && Scene.child(Pause, { props: {} })
       })
     }).logic({
       init: () => "home",
@@ -165,7 +169,7 @@ it.effect("all members validate before leasing resources and a failed restore un
     assert.deepEqual(log, ["open 3", "open 4", "close 4", "close 3"])
     assert.throws(() => Scene.define({ name: "WindRelay", version: 0 }).logic({}), /version/)
     const upgraded = Scene.define({
-      name: "WindRelay", version: 2, mounts: () => ({ lobby: Scene.hosted(Lobby, { props: {} }) })
+      name: "WindRelay", version: 2, children: () => ({ lobby: Scene.child(Lobby, { props: {} }) })
     }).logic({})
     assert.ok((yield* Effect.flip(Session.restore(upgraded, saved))) instanceof Session.InvalidCheckpoint)
   }), 4000)

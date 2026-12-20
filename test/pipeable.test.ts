@@ -54,8 +54,8 @@ it.effect("child policies and preparations follow the decorated subtree through 
       Scene.withPreparation(Scene.resources(Requests, (_, id) => Effect.sync(() => { loads.push(id) })))
     )
     const Game = Scene.define({
-      name: "Game", mounts: () => ({
-        casual: Scene.hosted(Requests, { props: {} }), ranked: Scene.hosted(Ranked, { props: {} })
+      name: "Game", children: () => ({
+        casual: Scene.child(Requests, { props: {} }), ranked: Scene.child(Ranked, { props: {} })
       })
     }).logic({})
     const first = yield* Session.open(Game, {})

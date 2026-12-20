@@ -48,9 +48,9 @@ it.live("all GPU hosts paint two instances of one scene in placement order on th
   Effect.gen(function*() {
     const Tile = Scene.define({ name: "Tile", props: Schema.Struct({ x: Schema.Int }) }).logic({})
     const Pair = Scene.define({
-      name: "Pair", mounts: () => ({
-        left: Scene.hosted(Tile, { props: { x: 0 } }),
-        right: Scene.hosted(Tile, { props: { x: 24 } })
+      name: "Pair", children: () => ({
+        left: Scene.child(Tile, { props: { x: 0 } }),
+        right: Scene.child(Tile, { props: { x: 24 } })
       })
     }).logic({})
     const order: number[] = []
@@ -116,7 +116,7 @@ it.live("a child can switch from Three to Canvas without replacing its parallel 
     })
     const Lobby = Scene.define({
       name: "Lobby", messages: [Switch], model: Schema.Boolean,
-      mounts: () => ({ table: Scene.hosted(Table, { props: {} }) })
+      children: () => ({ table: Scene.child(Table, { props: {} }) })
     }).logic({ init: () => false, update: { Switch: $ => $.set(true) } })
     let rendered = -1
     const Board = Three.configure({ preserveDrawingBuffer: true }).scene(Table).make({

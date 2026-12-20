@@ -39,14 +39,14 @@ it.effect("non-player keys survive reordering and restore nested state and rando
     assert.deepEqual(root.step(restored, { messages: [new Roll()] }), root.step(frame.state, { messages: [new Roll()] }))
   }))
 
-it("rejects duplicate keys, scoped children, and obsolete player options", () => {
+it("rejects duplicate keys and obsolete options while simulating children without subscriptions", () => {
   const invalid = Scene.define({
     name: "Duplicate", children: () => ({ dice: Scene.childMany(die, { keys: ["a", "a"] }) })
   }).logic({})
   assert.throws(() => invalid.initial({}), /duplicate child key/)
-  const scoped = Scene.define({ name: "Scoped" }).logic({ subscriptions: () => [] })
+  const scoped = Scene.define({ name: "Scoped" }).logic({ subscriptions: () => { throw new Error("unexpected subscription") } })
   const root = Scene.define({ name: "Parent", children: () => ({ nested: Scene.child(scoped, {}) }) }).logic({})
-  assert.throws(() => root.initial({}), /Scene.hosted/)
+  assert.equal(root.step(root.initial({})).state.children.nested.tick, 1)
   assert.throws(() => Scene.define({ name: "Old", players: die } as never), /Unknown scene option/)
 })
 

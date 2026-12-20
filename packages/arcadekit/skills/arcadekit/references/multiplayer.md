@@ -20,7 +20,7 @@ Use `TestDevices.make(crew, profiles, { players: 2 })` to check simultaneous inp
 
 ## Simulate the same game on clients and the authority
 
-Use `Multiplayer.define` from `arcadekit/multiplayer` with a single-scene simulation and `maxPlayers`. The scene declares one player’s input layout. Bind an ordered roster per match. The same simulation also runs locally.
+Use `Multiplayer.rollback` from `arcadekit/multiplayer` with a root scene and its children and `maxPlayers`. The scene declares one player’s input layout. Bind an ordered roster per match. The same simulation also runs locally.
 
 1. Declare `LightBeacon` once with `Message.player` and list it in the scene's messages. Keep `CloseCourse` on `Message.make`. Use the runtime's `player.slot` for seat permissions in the decision. The wire codec and ticket types follow the player declarations.
 2. Bind manual peers with `Multiplayer.bind(Online, players)`. Open the authority with a unique `match` ID. For each newly authenticated connection, obtain `yield* host.snapshot(player)`. A fresh generation prevents stale input and confirmations crossing reconnects. Use `yield* host.snapshot()` for a spectator.

@@ -45,7 +45,7 @@ export type Bound<D extends Scene.Spec, P extends string, L extends Input.Layout
     readonly definition: Definition<D, L, E, R>
   }
 
-/** Describe a reusable single-scene ruleset. Only the authority acquires policy services. */
+/** Describe a rollback simulation and its child scenes. Only the authority acquires policy services. */
 export function define<S extends Scene.Any>(
   scene: S & Scene.Replicable<S>, rules: Rules<Scene.InputLayout<NoInfer<S>["spec"]>>
 ): Definition<S["spec"], Scene.InputLayout<S["spec"]>, Scene.Failure<S>, Scene.Requirements<S>>
@@ -53,8 +53,8 @@ export function define<D extends Scene.Spec, const L extends Input.Layout>(
   scene: Scene.Scene<D>, rules: Rules<L>
 ) {
   const config = settings(scene)
-  if (Scene.isTree(scene) || config.preparations.length || (scene.spec.prepared && !("prepared" in config))) {
-    throw new TypeError("Replication requires a single scene with synchronous initialization")
+  if (config.preparations.some(hook => hook.phase === "data") || (scene.spec.prepared && !("prepared" in config))) {
+    throw new TypeError("Replication requires synchronous initialization")
   }
   const { name, version = 1, clock } = scene.spec
   const { maxPlayers, build, predict } = rules

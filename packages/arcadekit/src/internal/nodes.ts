@@ -1,3 +1,5 @@
+import { address } from "./children.js"
+import * as Keyed from "./keyed.js"
 import { sameScene, type Settings } from "./settings.js"
 import type * as Scope from "effect/Scope"
 import type { Instance } from "../Composition.js"
@@ -26,6 +28,17 @@ export interface Frame {
   readonly scheduled: readonly { readonly key: string; readonly receipt: unknown }[]
 }
 
+/** A single instance of a named child or keyed group, ready for the session to enter. */
+export interface Binding {
+  readonly source: Keyed.Binding
+  readonly group: string
+  readonly scene: Scene.Any
+  readonly key: string
+  readonly status: Scene.Status
+  readonly props: unknown
+  readonly onEmit?: (event: never) => { readonly _tag: string } | undefined
+}
+
 export interface Participant<S extends Scene.Any> {
   readonly id: number
   readonly scene: S
@@ -34,7 +47,8 @@ export interface Participant<S extends Scene.Any> {
   readonly external?: State
   /** Parent snapshot selecting the installed children while a different selection loads. */
   selection?: State
-  binding?: Scene.Mount
+  binding?: Binding
+  selected?: ReturnType<typeof Keyed.select>
   bound?: { readonly name: string; readonly key: string }
   /** Data-only copy of the parent binding for deferred checkpoints. */
   readonly handlers?: readonly string[]
@@ -60,7 +74,7 @@ export function initialize<S extends Scene.Any>(
   options: { readonly seed?: number; readonly prepared?: unknown; readonly players?: number }
 ): Participant<S> {
   const initial = scene.initial as unknown as (props: unknown, args: typeof options) => State
-  return { id, scene, state: initial(props, options) }
+  return { id, scene, state: initial(props, { ...options, [Keyed.Local]: true } as typeof options) }
 }
 
 export function simulate(
@@ -107,31 +121,109 @@ export function bubble(slot: Participant<Scene.Any>, { events }: Pick<Frame, "ev
   pending.set(slot.parentId, reactions)
 }
 
-/** The sole resolver used for entry, reconciliation and checkpoint validation. */
+/** Resolve the same declaration at entry, commit and restore. */
 export function children(scene: Scene.Any, state: State) {
-  const active = new Map<string, Scene.Mount>()
-  if (Scene.isTree(scene)) {
-    const unique = new Set<Scene.Mount>()
-    const names = new Map<string, Scene.Any>()
-    for (const [name, binding] of Object.entries(scene.bindings(state as never))) {
-      if (!binding) continue
-      if ("children" in state && state.children && Object.hasOwn(state.children, name)) {
-        throw new TypeError("Duplicate child and mount name " + name)
-      }
-      if (!name || unique.has(binding)) throw new TypeError("Expected a distinct named child binding")
-      const sceneName = binding.scene.spec.name
-      if (sceneName === scene.spec.name || (names.has(sceneName) && !sameScene(names.get(sceneName)!, binding.scene))) {
-        throw new TypeError("Duplicate scene " + sceneName)
-      }
-      names.set(sceneName, binding.scene)
-      if (binding.status !== undefined && !["active", "paused", "sleeping"].includes(binding.status)) {
-        throw new TypeError("Invalid child status")
-      }
-      unique.add(binding)
-      active.set(name, binding)
+  const selected = Keyed.select(scene.spec, state as Keyed.Parent)
+  const active = new Map<string, Binding>()
+  const unique = new Set<Keyed.Binding>()
+  const names = new Map<string, Scene.Any>()
+  for (const [group, binding] of Object.entries(selected)) {
+    if (!binding) continue
+    if (!group || unique.has(binding)) throw new TypeError("Expected a distinct named child binding")
+    unique.add(binding)
+    Keyed.validate(scene.spec, binding)
+    const child = binding.scene
+    const name = child.spec.name
+    if (name === scene.spec.name || (names.has(name) && !sameScene(names.get(name)!, child))) {
+      throw new TypeError("Duplicate scene " + name)
+    }
+    names.set(name, child)
+    for (const key of binding.keys) {
+      const id = address(group, binding.many ? key : undefined)
+      const status = Keyed.statusOf(group, binding, key, active.has(id))
+      active.set(id, {
+        source: binding, group, scene: child, key, status,
+        get props() { return binding.props(key) },
+        ...(binding.onEmit && { onEmit: (event: never) => binding.onEmit!(event, key) })
+      })
     }
   }
-  return active
+  return Object.assign(active, { selected })
+}
+
+/** Assemble the committed snapshot from installed instances, including retained and paused children. */
+export function assemble(slot: Participant<Scene.Any>) {
+  if (!slot.selected || slot.external) return
+  const layout: Keyed.Layout = new Map()
+  for (const [name, binding] of Object.entries(slot.selected)) {
+    if (binding) layout.set(name, { binding, instances: new Map() })
+  }
+  for (const { slot: child, status } of slot.children ?? []) {
+    const { group, key } = child.binding!
+    layout.get(group)!.instances.set(key, {
+      identity: Symbol(key), state: child.state as Keyed.Instance["state"], active: status === "active", ...(child.external && { external: true })
+    })
+  }
+  slot.state = Keyed.attach(slot.scene, slot.state, layout, slot.selected)
+}
+
+export interface Submission {
+  readonly input: unknown
+  readonly messages: readonly unknown[]
+  readonly roster?: readonly Player.Status[] | undefined
+}
+
+/** The host supplies slot inboxes. The scene runtime owns ordering, sends and reactions. */
+export function stageTree(
+  root: Participant<Scene.Any>, batches: Map<number, Submission>, reactions: Map<number, Reaction[]>, probe?: Probe
+) {
+  const frames = new Map<number, Frame>()
+  function stage(slot: Participant<Scene.Any>): Keyed.Stage {
+    const { input, messages } = batches.get(slot.id)!
+    const children = new Map<string, Keyed.Stage>()
+    for (const child of slot.children ?? []) {
+      if (child.status !== "active" || child.slot.external) continue
+      children.set(child.slot.bound!.name, stage(child.slot))
+    }
+    return {
+      ...(Array.isArray(input) ? { players: input } : { input }),
+      messages, reactions: reactions.get(slot.id) ?? [], probe,
+      child: (name, key) => children.get(address(name, key))!,
+      finish(frame) {
+        frames.set(slot.id, frame)
+      }
+    }
+  }
+  const local = stage(root)
+  const batch = { ...batches.get(root.id)!, [Keyed.Local]: local, reactions: local.reactions,
+    ...(local.players ? { input: undefined, players: local.players } : {}) }
+  const step = root.scene.step as unknown as (previous: State, batch: object) => Frame
+  const frame = step(root.state, batch)
+  frames.set(root.id, frame)
+  return frames
+}
+
+/** Recover a host tree from a portable simulation checkpoint (for example a network replay).
+ * Local instance IDs are assigned in declaration order and never enter the simulation. */
+export function expand<S extends Scene.Any>(root: S, state: State) {
+  let id = 0
+  function visit(scene: S, state: State, parentId?: number, name?: string, binding?: Binding): Participant<S> {
+    const slot: Participant<S> = {
+      scene, state, id: ++id, ...(binding && { parentId: parentId!, binding, bound: { name: name!, key: binding.key } })
+    }
+    if (Scene.hasChildren(scene)) {
+      const active = children(scene, state)
+      slot.selected = active.selected
+      const layout = Keyed.layoutOf(state)!
+      slot.children = Array.from(active, ([name, binding]) => ({
+        status: binding.status,
+        slot: visit(binding.scene as S, layout.get(binding.group)!.instances.get(binding.key)!.state, slot.id, name, binding)
+      }))
+    }
+    return slot
+  }
+  const nodes = [node(visit(root, state))]
+  return { nodes, lastId: id, lastKey: 0, seed: (state as Keyed.Parent).randomSeed, tick: state.tick }
 }
 
 export function inspect<S extends Scene.Any>(roots: Nodes<Participant<S>>, pending?: (id: number) => number | undefined) {
@@ -144,7 +236,8 @@ export function inspect<S extends Scene.Any>(roots: Nodes<Participant<S>>, pendi
   }
   const scenes = walk(roots).map(({ slot, status }) =>
     Object.freeze({ id: slot.id, ...(slot.parentId !== undefined && { parentId: slot.parentId }), scene: slot.scene,
-      ...(slot.bound && { childName: slot.bound.name }), ...(pending?.(slot.id) && { pending: pending(slot.id) }),
+      ...(slot.bound && { childName: slot.binding?.group ?? slot.bound.name }),
+      ...(slot.binding?.source.many && { childKey: slot.bound!.key }), ...(pending?.(slot.id) && { pending: pending(slot.id) }),
       name: slot.scene.spec.name, ...(slot.external && { hosted: true }), state: slot.state, status }) as Instance<S>
   )
   return { current: scenes.find(s => s.id === current.id)!, scenes: Object.freeze(scenes) }

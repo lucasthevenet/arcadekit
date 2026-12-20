@@ -6,9 +6,9 @@ import { Continue, Pause, PauseRun } from "../examples/relay/relay.ts"
 export const pausedLanding = Effect.map(landing, ({ scene }) =>
   Scene.define({
     name: "Fall", clock: scene.spec.clock, model: Schema.Boolean, messages: [PauseRun, Continue],
-    mounts: ({ model }) => ({
-      world: Scene.hosted(scene, { props: {}, status: model ? "sleeping" : "active" }),
-      menu: model && Scene.hosted(Pause, { props: {} })
+    children: ({ model }) => ({
+      world: Scene.child(scene, { props: {}, status: model ? "sleeping" : "active" }),
+      menu: model && Scene.child(Pause, { props: {} })
     })
   }).logic({
     init: () => false,

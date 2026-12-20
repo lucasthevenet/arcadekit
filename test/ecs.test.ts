@@ -34,11 +34,11 @@ it.effect("a system fact can route a live game, and a replacement owns a fresh w
     class Again extends Message.make("Again") {}
     const game = Scene.define({
       name: "Delivery", messages: [Again, Complete], model: Schema.Struct({ parcel: Schema.NullOr(Schema.String) }),
-      mounts: ({ model }) => ({
-        couriers: model.parcel === null && Scene.hosted(Couriers, {
+      children: ({ model }) => ({
+        couriers: model.parcel === null && Scene.child(Couriers, {
           props: {}, onEmit: event => event._tag === "Delivered" ? new Complete({ parcel: event.parcel }) : undefined
         }),
-        done: model.parcel !== null && Scene.hosted(done, { props: { parcel: model.parcel } })
+        done: model.parcel !== null && Scene.child(done, { props: { parcel: model.parcel } })
       })
     }).logic({
       init: () => ({ parcel: null }),

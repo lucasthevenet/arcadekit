@@ -9,9 +9,9 @@ import { outline } from "../../examples/lighting/lighting-three.ts"
 const size = [64, 64] as const
 const Tile = Scene.define({ name: "Tile", props: Schema.Struct({ x: Schema.Number }) }).logic({})
 const Pair = Scene.define({
-  name: "Pair", mounts: () => ({
-    left: Scene.hosted(Tile, { props: { x: -.5 } }),
-    right: Scene.hosted(Tile, { props: { x: .5 } })
+  name: "Pair", children: () => ({
+    left: Scene.child(Tile, { props: { x: -.5 } }),
+    right: Scene.child(Tile, { props: { x: .5 } })
   })
 }).logic({})
 

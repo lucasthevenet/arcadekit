@@ -87,8 +87,8 @@ Scene.define({ name: "Extra", clock: Tick.fixed(30), players: Pilot })
 const other = Scene.define({ name: "Other" }).logic({})
 // @ts-expect-error there are no events to handle
 Scene.child(other, { onEmit: {} })
-// @ts-expect-error a host mount cannot run in a deterministic simulation
-Scene.define({ name: "Bad", children: () => ({ other: Scene.hosted(other, { props: {} }) }) })
+// @ts-expect-error child selection has one declaration
+Scene.define({ name: "Bad", mounts: () => ({ other: Scene.child(other, { props: {} }) }) })
 
 Scene.define({
   name: "Different", input: Pilot.spec.input, children: () => ({ plain: Scene.child(other, {}) })

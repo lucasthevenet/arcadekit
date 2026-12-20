@@ -23,10 +23,10 @@ const prepare = Scene.prepare(Race, ({ props }) => Effect.gen(function*() {
 }))
 const Root = Scene.define({
   name: "Race", model: Schema.String, messages: [Start, PauseRun, ReturnHome],
-  mounts: ({ model }) => ({
-    lobby: model === "home" && Scene.hosted(Lobby, { props: {} }),
-    pause: model === "pause" && Scene.hosted(Pause, { props: {} }),
-    race: model !== "home" && model !== "pause" && Scene.hosted(Race, {
+  children: ({ model }) => ({
+    lobby: model === "home" && Scene.child(Lobby, { props: {} }),
+    pause: model === "pause" && Scene.child(Pause, { props: {} }),
+    race: model !== "home" && model !== "pause" && Scene.child(Race, {
       key: model, props: { start: model === "invalid" ? "bad" as never : 4 }
     })
   })

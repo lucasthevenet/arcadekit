@@ -181,27 +181,27 @@ export interface InputFrame<I> {
   readonly inputOf: (member: string) => I
 }
 
-type Placement<S extends Any, K extends string, I, M> = {
+export type Placement<S extends Any, K extends string, I, M> = {
   readonly scene: S
   readonly many: boolean
   readonly keys: readonly K[]
   readonly props: (key: K) => Props<S["spec"]>
-  readonly status: (key: K) => "active" | "paused"
+  readonly status: (key: K) => Status
   readonly input?: (frame: InputFrame<I>, key: K) => Partial<Controls<S["spec"]>>
   readonly onEmit?: (event: Fact<S["spec"]>, key: K) => M | undefined
 }
 
-type SimulationBinding<I, M> = {
+type Binding<I, M> = {
   readonly scene: Any
   readonly many: boolean
   readonly keys: readonly string[]
   readonly props: (key: never) => unknown
-  readonly status: (key: never) => "active" | "paused"
+  readonly status: (key: never) => Status
   readonly input?: (frame: InputFrame<I>, key: never) => unknown
   readonly onEmit?: (event: never, key: never) => M | undefined
 } | false | null | undefined
 
-type Groups<D> = D extends { children: (state: never) => infer B } ? B : {}
+export type Groups<D> = D extends { children: (state: never) => infer B } ? B : {}
 type ChildState<B> = B extends { scene: infer S extends Any }
   ? B extends { many: true; keys: readonly (infer K extends string)[] }
     ? Readonly<Partial<Record<K, State<S["spec"]>>>> : State<S["spec"]>
@@ -215,28 +215,33 @@ type Channel<B, Chain> = B extends { scene: infer S extends Any }
 
 type ChildOptions<S extends Any, K extends string, I, Many extends boolean> = {
   readonly input?: (frame: InputFrame<I>, key: K) => Partial<Controls<S["spec"]>>
-  readonly onEmit?: OnEmit<Fact<S["spec"]>, Tagged, [K]>
+  readonly onEmit?: OnEmit<Fact<S["spec"]>, Tagged, [K]> | undefined
 } & (Many extends true ? {
   readonly keys: readonly K[]
-  readonly status?: (key: K) => "active" | "paused"
-} : { readonly key?: K; readonly status?: "active" | "paused" })
+  readonly status?: (key: K) => Status
+} : { readonly key?: K; readonly status?: Status })
   & (S["spec"] extends { props: Schema.Constraint }
     ? { readonly props: Many extends true ? (key: K) => Props<S["spec"]> : Props<S["spec"]> }
     : { readonly props?: Many extends true ? (key: K) => Props<S["spec"]> : Props<S["spec"]> })
 
-/** Select one deterministic scene. Its clock, transaction and lifetime belong to the parent. */
+/** Select a single child. A local session may also join an independently driven session at this position. */
 export function child<S extends Any, const K extends string = string, const H = unknown>(
   scene: S, options: ChildOptions<S, K, unknown, false> & { readonly input?: never } & InferEmit<Fact<S["spec"]>, H>
-): Placement<S, NoInfer<K>, unknown, MappedMessage<H>> & { readonly many: false }
+): Placement<S, NoInfer<K>, unknown, MappedMessage<H>> & Child<S>
 export function child<S extends Any, const K extends string = string, I = Controls<S["spec"]>, const H = unknown>(
   scene: S, options: ChildOptions<S, K, I, false> & InferEmit<Fact<S["spec"]>, H>
-): Placement<S, NoInfer<K>, I, MappedMessage<H>> & { readonly many: false }
+): Placement<S, NoInfer<K>, I, MappedMessage<H>> & Child<S>
 export function child<S extends Any>(scene: S, options: ChildOptions<S, string, never, false>): unknown {
+  if ("session" in options) throw new TypeError("Use join to attach a session")
   const onEmit = resolveOnEmit(options.onEmit)
-  return Object.freeze({
-    scene, many: false, keys: Object.freeze([options.key ?? ""]), props: () => "props" in options ? options.props : {},
-    status: () => options.status ?? "active", input: options.input, onEmit
-  })
+  const binding: Placement<S, string, never, Tagged> & Child<S> = {
+    scene, many: false, keys: Object.freeze([options.key ?? ""]), props: () => "props" in options ? options.props : {} as Props<S["spec"]>,
+    status: () => options.status ?? "active", ...(options.input && { input: options.input }), ...(onEmit && { onEmit }),
+    join: session => ({ _tag: "Join", target: binding, session }),
+    cancelJoin: () => ({ _tag: "CancelJoin", target: binding }),
+    leave: () => ({ _tag: "Leave", target: binding })
+  }
+  return Object.freeze(binding)
 }
 
 /** Select independent instances by stable key. Key order determines the order of their steps. */
@@ -340,9 +345,9 @@ export { InvalidMessage, InvalidCheckpoint, InvariantViolation } from "./interna
 
 /**
  * Define the contract of a scene and call `.logic` to supply its behavior.
- * For independently hosted scenes, declare `mounts` here and run the root with `Session.open` or `Session.start`.
- * Each child is selected from the parent model and props. Restore uses the same declaration.
- * For a single scene, `.initial` and `.step` also work directly.
+ * Declare one tree in `children`. A session manages resources for committed instances.
+ * Select children from the parent model, props and roster. Restore uses the same declaration.
+ * Use `.initial` and `.step` directly when all initialization data is available.
  *
  * Keep the handlers synchronous. The same inputs, seed and tick count must produce the same state on every host.
  *
@@ -367,19 +372,17 @@ export { InvalidMessage, InvalidCheckpoint, InvariantViolation } from "./interna
  * @category Constructors
  * @since 1.0.0-alpha.0
  */
-export function define<const S extends Definition, const C extends Readonly<Record<string, unknown>> = never,
+export function define<const S extends Definition,
   const B extends Readonly<Record<string, unknown>> = never>(
   spec: { readonly [K in keyof S]: S[K] }
-    & Record<Exclude<keyof S, keyof Definition | "children" | "mounts">, never> & {
+    & Record<Exclude<keyof S, keyof Definition | "children">, never> & {
     readonly children?: (state: Selection<Resolved<S>>) =>
-      B & { readonly [K in keyof B]: SimulationBinding<Controls<Resolved<NoInfer<S>>>, SystemIntent<Resolved<NoInfer<S>>>> }
-    readonly mounts?: (state: { readonly model: Model<Resolved<S>>; readonly props: Props<Resolved<S>> }) =>
-      C & { readonly [K in keyof C]: Binding<SystemIntent<Resolved<NoInfer<S>>>> }
+      B & { readonly [K in keyof B]: Binding<Controls<Resolved<NoInfer<S>>>, SystemIntent<Resolved<NoInfer<S>>>> }
   }
 ) {
   type D = (Resolved<S> extends Spec ? Resolved<S> : never) &
     ([B] extends [never] ? {} : { readonly children: (state: Selection<Resolved<S>>) => B })
-  for (const key of ["rejections", "rejects", "actions", "players"]) {
+  for (const key of ["rejections", "rejects", "actions", "players", "mounts"]) {
     if (Object.hasOwn(spec, key)) throw new TypeError("Unknown scene option " + key)
   }
   const definition = Object.freeze({
@@ -391,11 +394,7 @@ export function define<const S extends Definition, const C extends Readonly<Reco
     ...(spec.messages && { messages: Object.freeze([...spec.messages]) }),
     ...(spec.events && { events: Object.freeze([...spec.events]) })
   }) as unknown as D
-  function logic<const P extends Program<D>>(program: P & Record<Exclude<keyof P, keyof Program<D>>, never>): Built<D, P> & (
-    [C] extends [never] ? {} : Tree<Extract<C[keyof C], Mount>["scene"]> & {
-      readonly bindings: (state: Pick<State<D>, "props" | "model">) => C
-    }
-  )
+  function logic<const P extends Program<D>>(program: P & Record<Exclude<keyof P, keyof Program<D>>, never>): Built<D, P>
   function logic(program: Program<D>): unknown {
     if ("initial" in program || "children" in program || "mounts" in program || "players" in program || "restoreChild" in program) {
       throw new TypeError("Declare children on Scene.define")
@@ -406,7 +405,7 @@ export function define<const S extends Definition, const C extends Readonly<Reco
     const rules = { ...program, init: program.init ?? (() => ({})) }
     const scene = { ...compile<D>(definition, rules as Program<D> & { init: Initialize<D> }),
       ...(program.subscriptions && { subscriptions: program.subscriptions }) }
-    return Object.freeze(spec.mounts ? { ...scene, bindings: spec.mounts } : scene)
+    return Object.freeze(scene)
   }
   return { spec: definition, logic }
 }
@@ -430,105 +429,37 @@ export interface Hosted<D extends Spec> {
   readonly awaitExit: Effect.Effect<void, unknown>
 }
 
-/** The parent supplies bindings. Reusing a child never shares its running instance. */
-export interface Mount<S extends Any = Any, Msg = unknown> {
+/** Commands for temporarily switching one child to an independently driven session. */
+export interface Child<S extends Any = Any> {
+  readonly many: false
   readonly scene: S
-  readonly key?: string
-  /** Paused children stay visible. Sleeping children also suspend presentation. */
-  readonly status?: Status
-  readonly props: unknown
-  readonly onEmit?: (event: never) => Msg | undefined
-}
-
-/** A local child and pure commands for switching its session in the current parent.
- * @category Models
- * @since 1.0.0-alpha.0
- */
-export interface HostedChild<S extends Any = Any, Msg = unknown> extends Mount<S, Msg> {
-  readonly onEmit?: (event: Fact<S["spec"]>) => Msg | undefined
-  readonly join: <E, R>(session: Effect.Effect<Hosted<S["spec"]>, E, R>) => { readonly _tag: "Join"; readonly target: Mount<S>; readonly session: Effect.Effect<Hosted<S["spec"]>, E, R> }
-  readonly cancelJoin: () => { readonly _tag: "CancelJoin"; readonly target: Mount<S> }
-  readonly leave: () => { readonly _tag: "Leave"; readonly target: Mount<S> }
+  readonly keys: readonly string[]
+  readonly join: <E, R>(session: Effect.Effect<Hosted<S["spec"]>, E, R>) => { readonly _tag: "Join"; readonly target: Child<S>; readonly session: Effect.Effect<Hosted<S["spec"]>, E, R> }
+  readonly cancelJoin: () => { readonly _tag: "CancelJoin"; readonly target: Child<S> }
+  readonly leave: () => { readonly _tag: "Leave"; readonly target: Child<S> }
 }
 
 type ChildCommand = {
-  readonly target: Mount
+  readonly target: { readonly scene: Any; readonly keys: readonly string[] }
 } & ({ readonly _tag: "Join"; readonly session: Effect.Effect<unknown, unknown, unknown> }
   | { readonly _tag: "CancelJoin" | "Leave" })
 
-type Binding<Msg> = (Mount<Any, Msg> & { readonly leave: () => ChildCommand }) | false | null | undefined
-
 export type Command = ChildCommand | Request<{ readonly _tag: string } | void, never, unknown>
 
-type HostedOptions<S extends Any> = {
-  readonly props: Props<S["spec"]>
-  readonly key?: string
-  /** Paused children stay visible. Sleeping children also suspend presentation. */
-  readonly status?: Status
-  readonly onEmit?: OnEmit<Fact<S["spec"]>, Tagged, []> | undefined
+/** Structural information about the children a scene can select, even when none are currently active. */
+export interface WithChildren extends Any {
+  readonly spec: Spec & { readonly children: (state: never) => Readonly<Record<string, unknown>> }
 }
 
-/**
- * Bind a child to a name returned by its parent's `mounts` function. Keeping
- * the name, scene and key preserves the instance. Change the key for new initial
- * props or return `false` to remove it. Listen to the child's declared events
- * with `onEmit`. Use one callback or a handler for every event tag. Each
- * receives the event and returns a parent message or `undefined` to ignore it.
- *
- * @example
- * ```ts
- * import { Schema } from "effect"
- * import { Event, Message, Scene } from "arcadekit"
- *
- * class TogglePause extends Message.make("TogglePause") {}
- * class Finished extends Event.make("Finished") {}
- * const Track = Scene.define({ name: "Track", events: [Finished] }).logic({})
- * const Menu = Scene.define({ name: "Menu" }).logic({})
- * const Game = Scene.define({
- *   name: "Racer", model: Schema.Boolean, messages: [TogglePause],
- *   mounts: ({ model: paused }) => ({
- *     track: Scene.hosted(Track, {
- *       props: {}, status: paused ? "paused" : "active",
- *       onEmit: { Finished: () => new TogglePause() }
- *     }),
- *     menu: paused && Scene.hosted(Menu, { props: {} })
- *   })
- * }).logic({
- *   init: () => false,
- *   update: { TogglePause: $ => $.set(!$.model) }
- * })
- * ```
- *
- * @category Constructors
- */
-export function hosted<S extends Any, const H = unknown>(
-  scene: S, options: HostedOptions<S> & InferEmit<Fact<S["spec"]>, H>
-): HostedChild<S, MappedMessage<H>>
-export function hosted<S extends Any>(scene: S, options: HostedOptions<S>): HostedChild<S> {
-  if (!("props" in options) || "session" in options) throw new TypeError("A child needs local props")
-  const { onEmit: listener, ...placement } = options
-  const onEmit = resolveOnEmit(listener)
-  const local: HostedChild<S> = {
-    scene, ...placement, ...(onEmit && { onEmit }),
-    join: session => ({ _tag: "Join", target: local, session }),
-    cancelJoin: () => ({ _tag: "CancelJoin", target: local }),
-    leave: () => ({ _tag: "Leave", target: local })
-  }
-  return Object.freeze(local)
+export function hasChildren(scene: Any): scene is WithChildren {
+  return "children" in scene.spec && typeof scene.spec.children === "function"
 }
 
-export interface Tree<S extends Any = Any> extends Any {
-  readonly bindings: (state: never) => Readonly<Record<string, Mount<S> | false | null | undefined>>
-}
-
-export function isTree(scene: Any): scene is Tree {
-  return "bindings" in scene
-}
-
-type Descendants<S> = S extends Tree<infer C> ? S | Descendants<C> : S
-export type TreeServices<T extends Tree> = Requirements<T>
+type Selected<B> = B extends { readonly scene: infer S extends Any } ? S : never
+type Descendants<S extends Any> = S extends WithChildren
+  ? S | Descendants<Selected<Groups<S["spec"]>[keyof Groups<S["spec"]>]>> : S
 type Original<T> = T extends Configuration<infer S extends Any, unknown, unknown, unknown, unknown> ? S : T
-export type Members<T extends Tree> = T | Descendants<T> | Original<Descendants<T>>
+export type Members<T extends Any> = T | Descendants<T> | Original<Descendants<T>>
 /** Active children play normally. Paused children stay visible without local ticks or input.
  * Sleeping children are also hidden. Descendants inherit these restrictions.
  */
@@ -575,7 +506,7 @@ type Settings<S> = S extends Configuration<unknown, unknown, unknown, unknown, u
 type Configured<S, E, P, R, Ready = never> = Settings<S>["source"] & Configuration<Settings<S>["source"],
   Settings<S>["error"] | E, Settings<S>["preparation"] | P, Settings<S>["services"] | R, Settings<S>["ready"] | Ready>
 
-export type All<S extends Any> = S extends Tree ? Members<S> : S
+export type All<S extends Any> = Members<S>
 export type Requirements<S extends Any> = Services<All<S>["spec"]> | Settings<All<S>>["services"]
 export type Failure<S extends Any> = Settings<All<S>>["error"]
 export type LoadError<S extends Any> = Settings<All<S>>["preparation"]
@@ -583,14 +514,13 @@ export type Runnable<S extends Any> = S["spec"] extends { prepared: Schema.Const
   ? [Extract<Settings<S>["ready"], "fixture" | "loader">] extends [never] ? never : S
   : S
 
-/** Replication requires a single scene with synchronous initialization. */
-export type Replicable<S extends Any> = S extends Tree ? never
-  : "hook" extends Settings<S>["ready"] ? never : Runnable<S>
+/** Replication needs deterministic data before initialization. */
+export type Replicable<S extends Any> = "loader" extends Settings<All<S>>["ready"] ? never : Runnable<S>
 
 /** Install a confirmed policy on this scene or one of its descendants. */
 export function withPolicy<D extends Spec, E, R>(policy: Policy.Policy<D, E, R>) {
   return <S extends Any>(scene: S & ([D] extends [All<S>["spec"]] ? unknown : never)): Configured<S, E, never, R> => {
-    if (!isTree(scene) && !sameScene(scene, policy.scene)) throw new TypeError("Policy belongs to a different scene")
+    if (!hasChildren(scene) && !sameScene(scene, policy.scene)) throw new TypeError("Policy belongs to a different scene")
     return configure(scene, { policy }) as Configured<S, E, never, R>
   }
 }
@@ -598,9 +528,9 @@ export function withPolicy<D extends Spec, E, R>(policy: Policy.Policy<D, E, R>)
 /** Install a data loader or an instance-scoped resource hook. */
 export function withPreparation<T extends Any, P, R, K extends "data" | "resources">(hook: Preparation<T, P, R, K>) {
   type Installed<S extends Any> = Configured<S, never, P, R,
-    "hook" | (K extends "data" ? T["spec"] extends S["spec"] ? "loader" : never : never)>
+    "hook" | (K extends "data" ? "loader" : never)>
   return <S extends Any>(scene: S & ([T["spec"]] extends [All<S>["spec"]] ? unknown : never)): Installed<S> => {
-    if (!isTree(scene) && !sameScene(scene, hook.scene)) throw new TypeError("Preparation belongs to a different scene")
+    if (!hasChildren(scene) && !sameScene(scene, hook.scene)) throw new TypeError("Preparation belongs to a different scene")
     return configure(scene, { hook }) as Installed<S>
   }
 }

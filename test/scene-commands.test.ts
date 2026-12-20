@@ -33,8 +33,8 @@ it.effect("a child owns subscriptions and pending commands until replacement", (
     const Empty = Scene.define({ name: "Empty" }).logic({})
     const Parent = Scene.define({
       name: "Parent", messages: [Hide], model: Schema.Boolean,
-      mounts: ({ model }) => ({
-        page: !model && Scene.hosted(Page, { props: {} }), empty: model && Scene.hosted(Empty, { props: {} })
+      children: ({ model }) => ({
+        page: !model && Scene.child(Page, { props: {} }), empty: model && Scene.child(Empty, { props: {} })
       })
     }).logic({
       init: () => false, update: { Hide: $ => $.set(true) }

@@ -18,7 +18,7 @@ import type { Timer } from "./trace.js"
 import { tagOf, handler, registry } from "./protocol.js"
 
 export type Reaction = () => unknown
-interface ReactionBatch { readonly reactions?: readonly Reaction[] }
+interface ReactionBatch { readonly reactions?: readonly Reaction[]; readonly [Children.Local]?: Children.Stage; readonly [Children.Capture]?: Children.Completed }
 
 const encodedEvent = Schema.decodeUnknownSync(Schema.JsonObject)
 const strict = { onExcessProperty: "error" } as const
@@ -127,7 +127,7 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
   function commit(
     props: Scene.Props<D>, prepared: Scene.Prepared<D>, candidate: unknown, tick: number,
     timing: Timing.Timing<Scene.Intent<D>>, snapshot: unknown, players: Scene.State<D>["players"],
-    layout?: Children.Layout, saved?: typeof Children.Checkpoint.Type
+    layout?: Children.Layout, saved?: typeof Children.Checkpoint.Type, local = false
   ): Scene.State<D> {
     if (tick < 0 || !Number.isSafeInteger(tick) || !uint32(timing.randomState)) throw new RangeError("Invalid tick or seed")
     sync(candidate)
@@ -139,7 +139,7 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
       if (check(model, view) !== true) throw new InvariantViolation({ scene: name, tick, rule })
     }
     const state = new Snapshot<D>(owner, props, prepared, model, tick, timing, view, players)
-    if (children) state.children = children.reconcile(state, layout, saved) as Scene.State<D>["children"]
+    if (children && !local) state.children = children.reconcile(state, layout, saved) as Scene.State<D>["children"]
     return Object.freeze(state)
   }
 
@@ -162,7 +162,7 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
       const tx = world?.begin()
       try {
         const model = init({ props, prepared, players, roster: fromPlayers(players), ...timing.api, world: tx?.writer as World.Write<D> })
-        return commit(props, prepared, model, 0, timing.finish(), tx?.finish(), players)
+        return commit(props, prepared, model, 0, timing.finish(), tx?.finish(), players, undefined, undefined, !!options[0] && Children.Local in options[0])
       } finally {
         timing.close()
         tx?.revoke()
@@ -174,21 +174,8 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
         catch: cause => new InvalidMessage({ cause })
       })
     },
-    checkpoint(state) {
-      return JSON.stringify(checkpoint(state), (_, value: unknown) => {
-        if (typeof value === "number" ? !Number.isFinite(value) :
-            value === undefined || typeof value === "function" || typeof value === "symbol") {
-          throw new TypeError("Checkpoints require JSON-compatible encoded data")
-        }
-        return value
-      })
-    },
-    restore(json) {
-      return Effect.try({
-        try: () => restore(JSON.parse(json)),
-        catch: cause => new InvalidCheckpoint({ cause })
-      })
-    },
+    checkpoint: state => save(state),
+    restore: json => load(json),
     step(previous, batch = {}, timer?: Timer) {
       const turn = begin(previous, batch, clock.dt, undefined, timer)
       try {
@@ -200,13 +187,29 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
     }
   }
 
+  function save(state: Scene.State<D>, local = false) {
+    return JSON.stringify(checkpoint(state, local), (_, value: unknown) => {
+      if (typeof value === "number" ? !Number.isFinite(value) :
+          value === undefined || typeof value === "function" || typeof value === "symbol") {
+        throw new TypeError("Checkpoints require JSON-compatible encoded data")
+      }
+      return value
+    })
+  }
+  function load(json: string, local = false) {
+    return Effect.try({
+      try: () => restore(JSON.parse(json), local),
+      catch: cause => new InvalidCheckpoint({ cause })
+    })
+  }
+
   // Each instance runs its codecs once. Only the root serializes the resulting tree.
-  function checkpoint(state: Scene.State<D>) {
+  function checkpoint(state: Scene.State<D>, local = false) {
     verify(state)
     const { world: snapshot, prepared, timers, streams, randomSeed, children: selected, ...rest } = state
     return encode({
       ...rest, scene: name, version, hz: clock.hz,
-      ...(children && { children: children.checkpoint(selected!) }),
+      ...(children && { children: local ? [] : children.checkpoint(selected!) }),
       ...(randomSeed !== rest.randomState && { randomSeed }),
       ...(streams.length && { streams }),
       ...(timers.length && { timers: timers.map(t => ({
@@ -217,8 +220,9 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
     })
   }
 
-  function restore(encoded: unknown) {
+  function restore(encoded: unknown, local = false) {
     const data = decode(encoded)
+    if (local && data.children?.length) throw new TypeError("Nested children in a session entry")
     return commit(
       freeze(data.props) as Scene.Props<D>, freeze(data.prepared) as Scene.Prepared<D>,
       data.model, data.tick, Timing.restore(data, value => {
@@ -226,7 +230,7 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
         verifyMessage(message)
         return message
       }), world?.decode(data.world), freeze(data.players),
-      undefined, data.children
+      undefined, data.children, local
     )
   }
 
@@ -252,12 +256,14 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
     })
     const participants = Object.freeze(players.map(p => Object.freeze({ ...p, input: samples[p.slot]!.input })))
     const sampled = samples[0]!.input
+    const stage = (batch as ReactionBatch)[Children.Local]
+    const completed = (batch as ReactionBatch)[Children.Capture]
     const turn = children?.begin(previous, players, {
       input: sampled, inputOf: id => {
         const player = roster.get(id)
         return player ? samples[player.slot]!.input : Input.sample(input)
       }
-    }, dt, (message, index) => derived(message, "Reaction", index))
+    }, dt, (message, index) => derived(message, "Reaction", index), stage, completed)
     const timing = Timing.begin<Scene.Intent<D>>(tick, previous, verifyMessage)
     const commands: Scene.Command[] = []
     const emissions: Emission[] = []
@@ -288,7 +294,9 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
         if (!eventTypes.get(tagOf(fact))?.check(fact)) throw new TypeError("Undeclared outcome or invalid event " + tagOf(fact))
         facts.push(freeze(fact) as Scene.Fact<D>)
       }
-      if (emit && plan.commands.length) throw new TypeError("Child scenes cannot run commands. Use Scene.hosted")
+      if (completed && plan.commands.some(command => "_tag" in command)) {
+        throw new TypeError("Join an independent session outside the rollback scene")
+      }
       commands.push(...plan.commands)
       model = Update.apply<D>(plan, writer)
       trace(source, index, start)
@@ -359,12 +367,15 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
       }
     }
 
+    let span: ReturnType<import("./trace.js").Probe["begin"]> | undefined
     function gameplay() {
       turn?.step()
+      if (stage?.probe && !span) span = stage.probe.begin()
       if (step) accept(step(context() as unknown as Scene.FrameContext<D>), "Step", 0)
     }
 
     function run() {
+      if (stage?.probe && (tx || !turn)) span = stage.probe.begin()
       if (changed && players !== prior) {
         const changes = players.flatMap((current, slot) => {
           const before = prior[slot]!
@@ -380,7 +391,7 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
       if (tx) {
         tx.execute({
           tick, dt, random: timing.api.random, input: sampled, players: participants,
-          record, send: message => derived(message, "System", systems++), engine, timer
+          record, send: message => derived(message, "System", systems++), engine, timer: timer ?? span
         }, update, gameplay)
       } else {
         update()
@@ -394,19 +405,21 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
         sync(message)
         derived(message as Message, "Reaction", index)
       }
+      span?.end(facts)
     }
 
     function finish() {
       const result = turn?.finish()
-      const state = commit(props, prepared, model, tick, timing.finish(), tx?.finish(), players, result?.layout)
+      const state = commit(props, prepared, model, tick, timing.finish(), tx?.finish(), players, result?.layout, undefined, !!stage)
       return {
         state, events: Object.freeze(facts),
+        ...(commands.length && { commands: Object.freeze(commands) }),
         ...(result?.childEvents && { childEvents: result.childEvents }),
         ...(emissions.length && { emissions: Object.freeze(emissions) })
       }
     }
 
-    // Only the outer simulation has submissions, sampled player frames and command delivery.
+    // Keep receipts and samples for the root and every locally addressable child.
     function frame(): Scene.Frame<D> {
       // Input.sample freezes controls (including vectors) and dispatch freezes each command.
       for (const sample of samples) {
@@ -415,7 +428,7 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
       }
       return Object.freeze({
         ...finish(), ...(players !== prior && { roster: players }),
-        ...(commands.length && { commands: Object.freeze(commands) }), input: sampled,
+        input: sampled,
         players: Object.freeze(samples) as readonly Scene.PlayerFrame<D>[],
         scheduled: Object.freeze(scheduled), receipts: Object.freeze(receipts)
       })
@@ -435,7 +448,16 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
 
   const encoders = new Map(events.map(e => [e.tag, Schema.encodeUnknownSync(e, strict)]))
   Children.register(scene.step, {
-    begin, checkpoint, restore, encode: event => encodedEvent(encoders.get(tagOf(event))!(event))
+    begin, checkpoint, restore,
+    save: state => save(state, true), load: json => load(json, true),
+    attach(value: Scene.State<D>, selected, details) {
+      verify(value)
+      const state = new Snapshot(owner, value.props, value.prepared, value.model, value.tick, value, value.world, value.players)
+      if (selected) state.children = selected as Scene.State<D>["children"]
+      if (details) for (const [key, value] of Object.entries(details)) Object.defineProperty(state, key, { value })
+      return Object.freeze(state)
+    },
+    encode: event => encodedEvent(encoders.get(tagOf(event))!(event))
   })
   return scene
 }

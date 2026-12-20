@@ -140,9 +140,9 @@ it.effect("invalid child props fail preparation and keep the previous instance p
   Effect.gen(function*() {
     const Dynamic = Scene.define({
       name: "Dynamic", messages: [Start], model: Schema.Boolean,
-      mounts: ({ model }) => ({
-        lobby: !model && Scene.hosted(Lobby, { props: {} }),
-        race: model && Scene.hosted(Race, { props: { runId: 42 } as never })
+      children: ({ model }) => ({
+        lobby: !model && Scene.child(Lobby, { props: {} }),
+        race: model && Scene.child(Race, { props: { runId: 42 } as never })
       })
     }).logic({ init: () => false, update: { Start: $ => $.set(true) } })
     const match = yield* Session.open(Dynamic, {})

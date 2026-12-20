@@ -43,7 +43,7 @@ Use the same logic that produced the recording. Verification, seeking and branch
 | `Replay.diff(left, right)` | The first difference between two recordings with a common starting point, or `undefined`. |
 | `Snapshot.hash(json)` and `Snapshot.diff(left, right)` | Fingerprint a checkpoint or locate its first different field, including nested scene and world data. Keys are compared in canonical order. Array order matters. |
 
-A position contains `tick`, `state`, `hash` and a JSON `checkpoint`. A single-scene position has `frame`. A composed position has `frames` for the source scenes that stepped, in simulation order. Its `state.current` and `state.scenes` show the committed tree after child selection. The initial position has no frame to report.
+A position contains `tick`, `state`, `hash` and a JSON `checkpoint`. Read the root model and its nested children through `state.model` and `state.children`, including when verifying a network recording. A single-scene position has `frame`. A composed position has `frames` for the source scenes that stepped, in simulation order. Its `state.current` and `state.scenes` show the committed tree after child selection. The initial position has no frame to report.
 
 `Replay.Diverged` gives the first mismatching `tick`, the scene when applicable, a field `path` and the `expected` and `actual` values. `Replay.SimulationFailed` includes the tick, scene and thrown cause. Malformed, incompatible or out-of-range requests fail with `Replay.InvalidReplay`. If encoding a live tick fails, the recorder detaches and reports `Replay.RecordingError` through its snapshot and stop effects. The game keeps running.
 

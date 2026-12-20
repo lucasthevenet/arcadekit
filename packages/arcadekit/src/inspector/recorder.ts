@@ -117,11 +117,12 @@ export function recorder(source: Source, options: Options) {
     const scenes: Step[] = []
     let total = 0
     for (const { slot, frame } of commit.frames) {
-      const step = pending.get(frame)
+      const step = pending.get(frame) ?? pending.get(frame.events)
       if (!step) continue
       total += step.ms
       scenes.push(Object.freeze({ scene: slot.scene.spec.name, instance: slot.id, ...(slot.parentId !== undefined && { parent: slot.parentId }), ...step }))
       pending.delete(frame)
+      pending.delete(frame.events)
     }
     const sample = live.sample()
     ticks.add({

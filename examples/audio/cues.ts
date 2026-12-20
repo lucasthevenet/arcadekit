@@ -36,7 +36,7 @@ export class Restart extends Message.make("Restart") {}
 const Training = Scene.define({
   name: "Training", model: Schema.Int, clock: Race.spec.clock,
   props: Race.spec.props, messages: [Restart],
-  mounts: ({ props, model }) => ({ race: Scene.hosted(Race, { props, key: String(model) }) })
+  children: ({ props, model }) => ({ race: Scene.child(Race, { props, key: String(model) }) })
 }).logic({ init: () => 0, update: { Restart: $ => $.set($.model + 1) } })
 export const Practice = Training.pipe(
   Scene.withPreparation(Scene.resources(Race, () => Audio.prepare(Cues.boost))),

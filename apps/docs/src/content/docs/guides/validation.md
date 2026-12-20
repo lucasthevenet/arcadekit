@@ -66,4 +66,4 @@ node test/production/summary.ts 60
 
 Run `VALIDATION_TARGET=webkit pnpm run test:production` to isolate one target. Single-target runs have a separate filename. Use `VALIDATION_SECONDS=300 pnpm run test:soak` for five minutes per target. The runners accept `CHROMIUM_PATH`, `FIREFOX_PATH` and `WEBKIT_PATH` to select compatible executables. Locally, without `REQUIRE_WEBGL=1`, a browser without WebGL 2 or its loss extension reports that limitation and continues.
 
-This alpha supports local scene trees and networked single-scene simulations.
+Local sessions and rollback matches use the same scene tree. Networked simulation requires deterministic initialization.

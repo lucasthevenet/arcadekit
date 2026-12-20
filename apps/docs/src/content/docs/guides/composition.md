@@ -36,13 +36,17 @@ const north = frame.state.children.lanes.north?.model
 
 The selector receives `{ model, props, roster }`. Keep the binding name, scene and key stable to retain an instance. Props apply at creation. Changes to the roster take effect before submissions. Changes to the parent model select the children for the next tick. Keys must be unique within each group and run in the supplied order. A paused child keeps its state and skips timers, sends and steps. Removing a key discards its state.
 
-Each active child steps before its parent. Use `$.children.round.get()` or `$.children.lanes.get(key)` to read a child's current model. Sends and `onEmit` reactions run in the same tick with a nesting limit of 32. An error aborts the whole tick. Child facts remain in `frame.childEvents` as encoded events with their paths and producer information. The parent can expose a fact to its own consumers with `$.emit`. Read committed children from `h.children` in a view. See [per-member scenes](/guides/game/#give-each-member-a-scene) for input routing and reconnects.
+Each active child steps before its parent. Use `$.children.round.get()` or `$.children.lanes.get(key)` to read a child's current model. Sends and `onEmit` reactions run in the same tick with a nesting limit of 32. An error aborts the whole tick. Child facts remain in `frame.childEvents` as encoded events with their paths and producer information. The parent can expose a fact to its own consumers with `$.emit`. Read committed children from `h.children` in a view. For example, `h.children.lanes.north?.model` reads one instance and `h.children.lanes.north?.(LaneView)` places its renderer. See [per-member scenes](/guides/game/#give-each-member-a-scene) for input routing and reconnects.
 
-## Mount independently hosted scenes
+## Run the same tree in a session
 
-Use `mounts` and `Scene.hosted` when a child needs its own presentation, subscriptions, resources or session. Deterministic children run synchronously. Keep effects, command requests and policies on the host or a mounted scene.
+A single `children({ model, props, roster })` declaration can mix conditional children, keyed groups and children with subscriptions. Direct calls to `step` compute state, events and command requests synchronously. A session owns the effects associated with each committed instance.
 
-Declare the children a parent owns in `Scene.define`. Return a record of named children from `mounts({ model, props })`. The runtime evaluates the declaration after each parent tick and uses it again when restoring a save.
+- Local play commits a successful tick immediately. Each child can own resources, policies, command requests and subscriptions. A failed tick publishes no partial state.
+- In rollback, the authority commits those effects on confirmation. A prediction discarded before confirmation never opens a subscription or runs a command. Clients reconstruct the same child state without acquiring authority resources.
+- Replay verifies the recorded inputs and transitions without running effects. A child that needs data in `init` must have it before simulation. For rollback, bind that data with `Scene.withPrepared` or pass it as props. A local session can also prepare new children asynchronously.
+
+Adding children preserves the root session's `scene`, `player`, `players`, `send(message)`, `step(input)` and `read` operations. For example, `session.read(s => s.children.round.model)` reads the round in the board above. When a session manages multiple instances, use `session.send(scene, message, { instance })` to address one of them. A single binding can use `join`, `cancelJoin` and `leave` to switch to a session with its own clock. Keep that connection in the local parent outside the rollback simulation.
 
 In [Wind Relay](../../../../../../examples/relay/relay.ts), the parent starts in the lobby. Starting a run selects the race. Pausing keeps the racer in place and adds a menu. The race reports `Finished` and the parent switches to results on the same tick.
 
@@ -63,17 +67,17 @@ const home = () => ({ _tag: "Lobby", paused: false } as const)
 const WindRelay = Scene.define({
   name: "WindRelay", model: Model, clock: Race.spec.clock,
   messages: [Start, PauseRun, Continue, ReturnHome, ShowResults],
-  mounts: ({ model }) => ({
-    lobby: model._tag === "Lobby" && Scene.hosted(Lobby, {
+  children: ({ model }) => ({
+    lobby: model._tag === "Lobby" && Scene.child(Lobby, {
       props: {}, status: model.paused ? "sleeping" : "active"
     }),
-    race: model._tag === "Racing" && Scene.hosted(Race, {
+    race: model._tag === "Racing" && Scene.child(Race, {
       key: model.runId, props: { runId: model.runId },
       status: model.paused ? "paused" : "active",
       onEmit: event => event._tag === "Finished" ? new ShowResults({ ticks: event.ticks }) : undefined
     }),
-    pause: model._tag !== "Results" && model.paused && Scene.hosted(Pause, { props: {} }),
-    results: model._tag === "Results" && Scene.hosted(Results, {
+    pause: model._tag !== "Results" && model.paused && Scene.child(Pause, { props: {} }),
+    results: model._tag === "Results" && Scene.child(Results, {
       props: { runId: model.runId, ticks: model.ticks }
     })
   })
@@ -92,12 +96,12 @@ const WindRelay = Scene.define({
 
 ## Handle child events
 
-The child reports what happened with `$.emit`. Its parent listens through `onEmit` on that child binding. The callback receives just the event. Return a message declared by the parent to run its `update`, or `undefined` to ignore the event. Wind Relay maps `Finished` to `ShowResults` and ignores the other race events. The same `Finished` event remains available to a score policy or an audio cue.
+The child reports what happened with `$.emit`. Its parent listens through `onEmit` on that child binding. The callback receives the event and the child key. Return a message declared by the parent to run its `update`, or `undefined` to ignore the event. Wind Relay maps `Finished` to `ShowResults` and ignores the other race events. The same `Finished` event remains available to a score policy or an audio cue.
 
 You can also provide a handler map. TypeScript requires one handler for every event tag. ArcadeKit looks up the handler when the child emits the event. In [Landing](../../../../../../examples/landing/landing-canvas.ts), the child emits only `Landed` and includes the elapsed ticks in its payload.
 
 ```ts
-const landing = Scene.hosted(scene, {
+const landing = Scene.child(scene, {
   props: {},
   onEmit: {
     Landed: ({ ticks }) => new ShowResult({ ticks })
@@ -105,7 +109,7 @@ const landing = Scene.hosted(scene, {
 })
 ```
 
-The parent processes mapped messages in emission order after its step and before the tick commits. Replay derives them from the child events, so they have no separate input receipts. Only ordinary parent messages can be returned. Player messages require an authenticated sender.
+During simulation, the parent processes mapped messages as the child emits them, before the parent finishes its step. An independent session delivers its confirmed events at the local tick boundary. Replay derives them from the child events, so they have no separate input receipts. Only ordinary parent messages can be returned. Player messages require an authenticated sender.
 
 ## Child lifetimes
 
@@ -139,7 +143,7 @@ Children step before their parent. The committed state applies to the next tick.
 
 ## Place the child in a browser view
 
-The parent owns the child even if its view is absent. In `Browser.scene`, place a renderer or an Effect UI view alongside HTML. Use `h.children.race(Track)` for a renderer and `h.children.race(WebRace)` for an HTML scene. Both can present the same instance, as in [Rally](/guides/game/#place-the-arena-in-a-view). `h.children.race.active` reports whether the child exists. Read `h.children.race.status` for its activity. A temporary tooltip can be an ordinary Effect UI component.
+The parent owns the child even if its view is absent. In `Browser.scene`, place a renderer or an Effect UI view alongside HTML. Use `h.children.race(Track)` for a renderer and `h.children.race(WebRace)` for an HTML scene. Both can present the same instance, as in [Rally](/guides/game/#place-the-arena-in-a-view). `h.children.race.active` reports whether the child exists. Read `h.children.race.status` for its activity. Keyed groups use the same paths. For example, `h.children.lanes.north?.model` reads the north lane, and `h.children.lanes.north?.(LaneView)` places its view when present. A temporary tooltip can be an ordinary Effect UI component.
 
 ## Load and switch safely
 

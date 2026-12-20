@@ -16,7 +16,7 @@ Import `Game`, `Session`, `Scene` and `Policy` from `arcadekit`. Choose one driv
 
 ## Keep the application running
 
-Use one root scene for the application. Bind a child with `const arena = Scene.hosted(ArenaLogic, { props })` and `mounts: () => ({ arena })` on `Scene.define`. Return `$.run(arena.join(matchmake(playlist)))`, `$.run(arena.cancelJoin())` or `$.run(arena.leave())` from the parent's update. Keep the party in the root scope. Acquire the assignment in a shorter scope before calling `ClientHost.join`. Practice stays playable until a validated snapshot is ready. Only the client drives its online clock. Bound children recover locally on restore.
+Use one root scene for the application. Bind a child with `const arena = Scene.child(ArenaLogic, { props })` and `children: () => ({ arena })` on `Scene.define`. Return `$.run(arena.join(matchmake(playlist)))`, `$.run(arena.cancelJoin())` or `$.run(arena.leave())` from the parent's update. Keep the party in the root scope. Acquire the assignment in a shorter scope before calling `ClientHost.join`. Practice stays playable until a validated snapshot is ready. Only the client drives its online clock. Bound children recover locally on restore.
 
 Run the tree with `Session.start(rootLogic, props)` or complete a presentation with `Browser.scene(rootLogic).make({ view })`. Place a child with `h.children.arena(WebArena)` for HTML or `h.children.arena(Track)` for a renderer. They can share the instance. Read `arena.pending`, `arena.hosted`, `arena.active` and `arena.status` from the view's `h.children`. Use `BrowserHost.attach(screen, session, element)` to mount a scoped view on a longer-lived session.
 
@@ -52,7 +52,7 @@ Read [Run a match](https://arcadekit.dev/guides/game/) and [worker simulation](h
 
 ## Derive the scene tree from the model
 
-Listen to child events with `onEmit` on a `Scene.hosted` binding. Supply a callback or one handler per tag. Each gets only the event and returns a parent message or `undefined`. Handle the message in the parent's `update`. The same event can trigger a policy. Keep state that must outlive a child in the parent.
+Listen to child events with `onEmit` on a `Scene.child` binding. Supply a callback or one handler per tag. Each gets the event and child key and returns a parent message or `undefined`. Handle the message in the parent's `update`. The same event can trigger a policy. Keep state that must outlive a child in the parent.
 
 ```ts
 import { Schema } from "effect"
@@ -79,15 +79,15 @@ const Model = Schema.Union([
 ])
 export const Root = Scene.define({
   name: "BeaconRun", clock: Run.spec.clock, model: Model, messages: [Depart, PauseRun, Resume, Home, ShowResults],
-  mounts: ({ model }) => ({
-    harbor: model._tag === "Harbor" && Scene.hosted(Harbor, { props: {} }),
-    run: model._tag === "Running" && Scene.hosted(Run, {
+  children: ({ model }) => ({
+    harbor: model._tag === "Harbor" && Scene.child(Harbor, { props: {} }),
+    run: model._tag === "Running" && Scene.child(Run, {
       props: { course: model.course }, key: model.course, status: model.paused ? "paused" : "active",
       onEmit: event => event._tag === "RunEnded"
         ? new ShowResults({ course: event.course, ticks: event.ticks, cleared: event.cleared }) : undefined
     }),
-    pause: model._tag === "Running" && model.paused && Scene.hosted(Pause, { props: {} }),
-    results: model._tag === "Results" && Scene.hosted(Results, {
+    pause: model._tag === "Running" && model.paused && Scene.child(Pause, { props: {} }),
+    results: model._tag === "Results" && Scene.child(Results, {
       props: { course: model.course, ticks: model.ticks, cleared: model.cleared }
     })
   })

@@ -16,7 +16,7 @@ import { outline, bloom } from "./examples/lighting/lighting-three.ts"
 
 const World = Scene.define({ name: "World" }).logic({})
 const Game = Scene.define({
-  name: "Game", mounts: () => ({ world: Scene.hosted(World, { props: {} }) })
+  name: "Game", children: () => ({ world: Scene.child(World, { props: {} }) })
 }).logic({})
 
 const world = RenderGraph.panel()

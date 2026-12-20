@@ -4,7 +4,7 @@ import type { State } from "../internal/nodes.js"
 import type { Instance } from "../Composition.js"
 import type * as Scene from "../Scene.js"
 import { sameScene } from "../internal/settings.js"
-import { childState, placement } from "../internal/children.js"
+import { address, childState, placement, views } from "../internal/children.js"
 import type { ViewParent, ViewChild, ViewSlot, PrepareView } from "../internal/tree.js"
 import type * as Renderer from "./Renderer.js"
 import { batch, helper, interpolate, items } from "./drawing.js"
@@ -45,16 +45,14 @@ export function bind<S extends Scene.Any, I extends S, E, R, P, H, N, F>(
     return typeof node === "object" && node !== null && placement in node
   }
 
-  function describe(mount: Mounted, frame: Renderer.Frame<D>, bindings: ReadonlyMap<string, ViewChild | Instance<S>>) {
-    const children = new Proxy({}, {
-      get(_, name) {
-        if (typeof name !== "string") return
-        const bound = bindings.get(name)
-        const place = (part: Part, controls?: Profile) =>
-          !bound || bound.status === "sleeping" ? null : { [placement]: true, name, part, controls }
-        return Object.assign(place, childState(bound))
-      }
-    })
+  function describe(mount: Mounted, frame: Renderer.Frame<D>, bindings: ReadonlyMap<string, ViewChild | Instance<S>>,
+    groups?: ReadonlyMap<string, readonly string[]>) {
+    const children = views(frame.children, name => {
+      const bound = bindings.get(name)
+      const place = (part: Part, controls?: Profile) =>
+        !bound || bound.status === "sleeping" ? null : { [placement]: true, name, part, controls }
+      return Object.assign(place, childState(bound))
+    }, groups)
     const h = helper(screen.adapter.draw, frame, mount.view.assets, children)
     const nodes = items<N | Child>(mount.view.part!.view(h, frame.model))
     const placements = new Map<string, Child>()
@@ -78,7 +76,7 @@ export function bind<S extends Scene.Any, I extends S, E, R, P, H, N, F>(
     if (!mount?.view.part) return
     let children = candidates.get(parent)
     if (!children) {
-      children = describe(mount, still(parent.state), parent.children).placements
+      children = describe(mount, still(parent.state), parent.children, parent.groups).placements
       candidates.set(parent, children)
     }
     return children.get(name)
@@ -110,7 +108,7 @@ export function bind<S extends Scene.Any, I extends S, E, R, P, H, N, F>(
       if (entry.parentId === undefined) continue
       let siblings = children.get(entry.parentId)
       if (!siblings) children.set(entry.parentId, siblings = new Map())
-      siblings.set(entry.childName!, entry)
+      siblings.set(address(entry.childName!, entry.childKey), entry)
     }
     const visible = new Set<number>()
     function* visit(entry: Instance<S>, child?: Child): Generator<Effect.Effect<unknown, never, R>, void> {

@@ -1,3 +1,4 @@
+import { member } from "../internal/keyed.js"
 import * as Schema from "effect/Schema"
 import type * as Message from "../Message.js"
 import type * as Scene from "../Scene.js"
@@ -42,11 +43,12 @@ export function evidence(
     return encode(type, event)
   })
   const { tick, model, randomState, world, randomSeed, streams, timers, children } =
-    JSON.parse(checkpoint ?? scene.checkpoint(frame.state as never))
+    JSON.parse(checkpoint ?? (id === 0 ? scene.checkpoint(frame.state as never) : member(scene).save(frame.state as never)))
   return {
     name, id, ...(frame.roster && { roster: frame.roster }),
     inputs: [frame.input, ...frame.players.slice(1).map(p => p.input)], receipts, events: facts,
-    ...(frame.childEvents && { childEvents: frame.childEvents }),
+    // Local recordings already contain a full frame for each child.
+    ...(id === 0 && frame.childEvents && { childEvents: frame.childEvents }),
     ...(frame.emissions && { emissions: frame.emissions }),
     ...(scheduled.length && { scheduled }),
     state: {

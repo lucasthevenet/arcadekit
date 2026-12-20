@@ -26,6 +26,7 @@ export type Instance<S extends Scene.Any> = S extends Scene.Any ? {
   readonly hosted?: true
   /** Stable name in the parent's children declaration, independent of the instance ID. */
   readonly childName?: string
+  readonly childKey?: string
   readonly pending?: number
   readonly scene: S
   readonly name: S["spec"]["name"]

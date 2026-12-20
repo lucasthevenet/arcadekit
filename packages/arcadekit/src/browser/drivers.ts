@@ -26,9 +26,9 @@ export function single<D extends Scene.Spec, E, R, H, N, F>(
   return Effect.gen(function*() {
     const clock = Tick.driver(screen.scene.spec.clock, options)
     const assets = screen.load ? yield* screen.load : undefined
-    const session = "checkpoint" in start
+    const session = ("checkpoint" in start
       ? yield* Session.restore<Scene.Scene<D>>(screen.scene as Scene.Scene<D> & Scene.Runnable<Scene.Scene<D>>, start.checkpoint, options)
-      : yield* Session.open<Scene.Scene<D>>(screen.scene as Scene.Scene<D> & Scene.Runnable<Scene.Scene<D>>, start.props, options)
+      : yield* Session.open<Scene.Scene<D>>(screen.scene as Scene.Scene<D> & Scene.Runnable<Scene.Scene<D>>, start.props, options)) as Session.Session<D>
     let current = yield* session.read(s => s).pipe(Effect.orDie)
     let previous = current
     const controls = yield* attach<Scene.InputLayout<D>, Scene.Intent<D>>(

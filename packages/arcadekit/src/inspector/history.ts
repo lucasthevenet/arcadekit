@@ -67,7 +67,7 @@ function collect(entry: Entry): Item[] {
         })
       }
     }
-    frame.childEvents?.forEach(group => events(group.events, group.emissions, group.path))
+    if (slot.id === 0) frame.childEvents?.forEach(group => events(group.events, group.emissions, group.path))
     events(frame.events, frame.emissions)
   }
   const move = commit.frames.flatMap(f => f.frame.commands ?? []).find(c => "_tag" in c)
@@ -79,7 +79,7 @@ function collect(entry: Entry): Item[] {
       value: {
         status: commit.failed ? "Failed" : !commit.pending ? "Applied" : "Pending",
         ...(commit.edited && { scenes: entry.sample.scenes.map(({ id, name, status }) => ({ id, name, status })) }),
-        ...(move && "target" in move && { key: move.target.key })
+        ...(move && "target" in move && { key: move.target.keys[0] })
       }
     })
   }

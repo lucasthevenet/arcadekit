@@ -28,12 +28,13 @@ export function confirmation<D extends Scene.Spec, E, R>(
       }
     })
 
-    function publish(frame: Scene.Frame<D>) {
+    function publish(frame: Scene.Frame<D>, children?: Effect.Effect<void, E, R>) {
       state = frame.state
       if (commits.active) commits.publish({ tick: state.tick, frames: [{ slot: { scene, id: 0, state }, frame }] })
       observers.publish(state, () => frame.events.map((event, index) => Object.freeze({ tick: state.tick, index, event })))
-      if (frame.events.some(event => tags.has(event._tag))) {
+      if (children || frame.events.some(event => tags.has(event._tag))) {
         match.offer(Effect.gen(function*() {
+          if (children) yield* children
           for (const [index, event] of frame.events.entries()) {
             const confirmation = Object.freeze({ instance: 0, tick: frame.state.tick, index })
             for (const policy of policies) {
