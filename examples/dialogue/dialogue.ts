@@ -1,5 +1,5 @@
 import { Result, Schema } from "effect"
-import { Action, Event, Rejection, Scene, Tick } from "arcadekit"
+import { Action, Event, Scene, Tick } from "arcadekit"
 import { Dialogue } from "arcadekit/dialogue"
 import { Quest } from "arcadekit/quests"
 
@@ -77,15 +77,15 @@ class Accepted extends Event.make("Accepted", { quest: Log.id }) {}
 export class Claimed extends Event.make("Claimed", { quest: Log.id }) {}
 class Flashed extends Event.make("Flashed", { lamp, target: Log.objective }) {}
 class Restarted extends Event.make("Restarted") {}
-class RadioBlocked extends Rejection.make("RadioBlocked", { reason: Radio.failure }) {}
-class QuestBlocked extends Rejection.make("QuestBlocked", { reason: Log.failure }) {}
-class WaitForOrders extends Rejection.make("WaitForOrders") {}
-class WrongSignal extends Rejection.make("WrongSignal", { expected: lamp }) {}
+class RadioBlocked extends Event.make("RadioBlocked", { reason: Radio.failure }) {}
+class QuestBlocked extends Event.make("QuestBlocked", { reason: Log.failure }) {}
+class WaitForOrders extends Event.make("WaitForOrders") {}
+class WrongSignal extends Event.make("WrongSignal", { expected: lamp }) {}
 export class Answer extends Action.player("Answer", {
-  input: { reply: Radio.reply }, events: [Answered, Accepted, Claimed], rejects: [RadioBlocked, QuestBlocked]
+  input: { reply: Radio.reply }, events: [Answered, Accepted, Claimed, RadioBlocked, QuestBlocked]
 }) {}
 export class Signal extends Action.player("Signal", {
-  input: { lamp }, events: [Flashed], rejects: [QuestBlocked, WaitForOrders, WrongSignal]
+  input: { lamp }, events: [Flashed, QuestBlocked, WaitForOrders, WrongSignal]
 }) {}
 export class Restart extends Action.make("Restart", { events: [Restarted] }) {}
 
@@ -97,15 +97,15 @@ export const Ferry = Scene.define({
     Answer($, { reply }) {
       const { model } = $
       const response = Radio.respond(model.radio, reply, context(model))
-      if (Result.isFailure(response)) return $.reject(new RadioBlocked({ reason: response.failure }))
+      if (Result.isFailure(response)) return $.emit(new RadioBlocked({ reason: response.failure }))
       const answered = $.evolve({ radio: response.success }).emit(new Answered({ reply }))
       // A rejected journal edit leaves the conversation at the original line.
       const accept = (quest: typeof Log.id.Type) => Result.match(Log.accept(model.log, quest), {
-        onFailure: reason => $.reject(new QuestBlocked({ reason })),
+        onFailure: reason => $.emit(new QuestBlocked({ reason })),
         onSuccess: log => answered.evolve({ log }).emit(new Accepted({ quest }))
       })
       const claim = (quest: typeof Log.id.Type) => Result.match(Log.claim(model.log, quest), {
-        onFailure: reason => $.reject(new QuestBlocked({ reason })),
+        onFailure: reason => $.emit(new QuestBlocked({ reason })),
         onSuccess: log => answered.evolve({ log, badges: n => n + 1 }).emit(new Claimed({ quest }))
       })
       switch (reply.choice) {
@@ -121,14 +121,14 @@ export const Ferry = Scene.define({
       const lighting = Log.status(model.log, "Beacons") === "Active"
       const path = route(model)
       if (!lighting) {
-        if (!path || Log.status(model.log, "Crossing") !== "Active") return $.reject(new WaitForOrders())
+        if (!path || Log.status(model.log, "Crossing") !== "Active") return $.emit(new WaitForOrders())
         const expected = path[signals(model)]!
-        if (lamp !== expected) return $.reject(new WrongSignal({ expected }))
+        if (lamp !== expected) return $.emit(new WrongSignal({ expected }))
       }
       const target = lighting ? { quest: "Beacons", objective: lamp } as const :
         { quest: "Crossing", objective: "signals" } as const
       const result = Log.advance(model.log, target)
-      return Result.isFailure(result) ? $.reject(new QuestBlocked({ reason: result.failure }))
+      return Result.isFailure(result) ? $.emit(new QuestBlocked({ reason: result.failure }))
         : $.evolve({ log: result.success }).emit(new Flashed({ lamp, target }))
     },
     Restart: $ => $.set(start()).emit(new Restarted())

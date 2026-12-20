@@ -25,8 +25,12 @@ test("Moonbrew crafting and replay agree across runtimes", async ({ browser }) =
     const rejected = []
     for (const action of actions) {
       yield* game.send(action)
-      const { state, receipts } = yield* game.step()
-      if (receipts[0]._tag === "Rejected") rejected.push(receipts[0].reason._tag)
+      const { state, events } = yield* game.step()
+      for (const e of events) {
+        if (["Blocked", "AlreadyBrewed", "KeepPotion"].includes(e._tag)) {
+          rejected.push(e._tag)
+        }
+      }
       if ([3, 7, actions.length].includes(state.tick)) checkpoints.push(yield* game.checkpoint)
     }
     assert.deepEqual(rejected, ["AlreadyBrewed", "Blocked", "Blocked"])

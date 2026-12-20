@@ -138,7 +138,7 @@ it("every star is catchable once across different skies and the last timer stops
     const hit = new Catch({ cell: plain.model.star })
     const actions = i % period === 0 ? [hit, hit] : []
     const frame = Starfall.step(plain, { actions })
-    if (actions.length) assert.equal(frame.receipts[1]!._tag, "Rejected")
+    if (actions.length) assert.equal(frame.events[1]!._tag, "Miss")
     plain = frame.state
     colored = Starfall.step(colored, { actions: [Starfall.local(new Paint()), ...actions] }).state
   }

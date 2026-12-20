@@ -1,5 +1,5 @@
 import { Result, Schema } from "effect"
-import { Action, Event, Rejection, Scene, Tick } from "arcadekit"
+import { Action, Event, Scene, Tick } from "arcadekit"
 import { Ability } from "arcadekit/abilities"
 
 export const islands = [0, 1, 2] as const
@@ -32,12 +32,12 @@ class Started extends Event.make("Started", request) {}
 class Interrupted extends Event.make("Interrupted") {}
 class Restarted extends Event.make("Restarted") {}
 class Pulsed extends Event.make("Pulsed", { pulse: Spells.pulse }) {}
-class Blocked extends Rejection.make("Blocked", { reason: Spells.failure }) {}
-class InvalidTarget extends Rejection.make("InvalidTarget") {}
+class Blocked extends Event.make("Blocked", { reason: Spells.failure }) {}
+class InvalidTarget extends Event.make("InvalidTarget") {}
 export class Cast extends Action.player("Cast", {
-  input: request, events: [Started], rejects: [Blocked, InvalidTarget]
+  input: request, events: [Started, Blocked, InvalidTarget]
 }) {}
-export class Cancel extends Action.player("Cancel", { events: [Interrupted], rejects: [Blocked] }) {}
+export class Cancel extends Action.player("Cancel", { events: [Interrupted, Blocked] }) {}
 export class Reset extends Action.make("Reset", { events: [Restarted] }) {}
 
 // Target selection belongs to the view. The exact island is part of the recorded intent.
@@ -56,14 +56,14 @@ export const Skybloom = Scene.define({
   update: {
     Cast($, { request }) {
       const { failure } = Spells.status($.model.spells, request._tag)
-      if (failure) return $.reject(new Blocked({ reason: failure }))
-      if (!validTarget($.model, request)) return $.reject(new InvalidTarget())
+      if (failure) return $.emit(new Blocked({ reason: failure }))
+      if (!validTarget($.model, request)) return $.emit(new InvalidTarget())
       const spells = Result.getOrThrow(Spells.cast($.model.spells, request))
       return $.evolve({ spells }).emit(new Started({ request }))
     },
     Cancel($) {
       const result = Spells.cancel($.model.spells)
-      return Result.isFailure(result) ? $.reject(new Blocked({ reason: result.failure }))
+      return Result.isFailure(result) ? $.emit(new Blocked({ reason: result.failure }))
         : $.evolve({ spells: result.success }).emit(new Interrupted())
     },
     Reset: $ => $.set(initial()).emit(new Restarted())

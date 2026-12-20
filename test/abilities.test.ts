@@ -241,10 +241,9 @@ it("restarting a partly completed channel awards light only for new growth", () 
   const step = (...actions: Array<Cast | Cancel>) => {
     const frame = Skybloom.step(state, { actions: actions.map(Skybloom.local) })
     state = frame.state
-    return frame.receipts.map(r => r._tag === "Accepted" ? r.events[0]!._tag :
-      r.reason._tag === "Blocked" ? r.reason.reason._tag : r.reason._tag)
+    return frame.events.map(e => e._tag === "Blocked" ? e.reason._tag : e._tag)
   }
-  assert.deepEqual(step(beam, rain, rain), ["InvalidTarget", "Started", "Busy"])
+  assert.deepEqual(step(beam, rain, rain), ["InvalidTarget", "Started", "Busy", "Pulsed"])
   while (state.tick < 36) step()
   step(beam)
   while (state.tick < 72) step()

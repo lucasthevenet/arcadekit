@@ -116,7 +116,7 @@ it.effect("every Orchard Draft path can be restored halfway through a vote and s
       const choice = new Choose({ choice: { turn: view.turn, player: "Fox", decision } })
       const next = Orchard.step(s, { actions: [choice] })
       if (view.phase === "Pick" && m.picks.Hare === decision) {
-        assert.equal(next.receipts[0]!._tag, "Rejected")
+        assert.equal(next.events[0]!._tag, "Unavailable")
         assert.deepEqual(next.state.model, m)
       } else yield* visit(next.state)
     }

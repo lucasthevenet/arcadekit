@@ -8,10 +8,11 @@ const button = (id: string) => el(id) as HTMLButtonElement
 const play = (action: Scene.Intent<typeof Ferry.spec>) => {
   const frame = Ferry.step(state, { actions: [action].map(Ferry.local) })
   state = frame.state
-  const receipt = frame.receipts[0]!
-  if (receipt._tag === "Rejected") {
-    el("hint").textContent = receipt.reason._tag === "WrongSignal" ?
-      "Try buoy " + receipt.reason.expected + " next. Follow the chart from left to right." :
+  const reason = frame.events.find(e =>
+    e._tag === "RadioBlocked" || e._tag === "QuestBlocked" || e._tag === "WrongSignal" || e._tag === "WaitForOrders")
+  if (reason) {
+    el("hint").textContent = reason._tag === "WrongSignal" ?
+      "Try buoy " + reason.expected + " next. Follow the chart from left to right." :
       "Check the captain’s latest instructions."
     return
   }

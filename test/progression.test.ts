@@ -195,8 +195,8 @@ const magnet = new Train({ skill: "Magnet" })
 it.effect("one catch can cross two levels, and backtracking or changing upgrades never duplicates rewards", () => Effect.gen(function*() {
   const start = ReefRunner.initial({})
   const first = ReefRunner.step(start, { actions: [move(1), tank, fins, move(9)].map(ReefRunner.local) })
-  assert.deepEqual(first.receipts.map(r => r._tag === "Rejected" ? r.reason._tag : r._tag),
-    ["Accepted", "Accepted", "Blocked", "NeedFins"])
+  assert.deepEqual(first.events.map(e => e._tag),
+    ["Moved", "Collected", "LeveledUp", "Trained", "Blocked", "NeedFins"])
   const surface = ReefRunner.step(first.state, { actions: [new Respec(), tank, new Respec(), tank].map(ReefRunner.local) })
   assert.equal(air(surface.state.model), 15)
   const catchUp = ReefRunner.step(surface.state, { actions: [2, 9, 10, 9, 16].map(move).map(ReefRunner.local) })
@@ -208,7 +208,7 @@ it.effect("one catch can cross two levels, and backtracking or changing upgrades
   assert.ok(won(arrived.state.model))
   assert.equal(arrived.state.model.diver.xp, 80)
   assert.equal(air(arrived.state.model), 6)
-  assert.equal(arrived.receipts.at(-1)!._tag, "Rejected")
+  assert.equal(arrived.events.at(-1)!._tag, "Finished")
   assert.deepEqual(arrived.events.flatMap(e => e._tag === "Unlocked" ? [e.reward] : []), ["Vault"])
   assert.equal(ReefRunner.checkpoint(arrived.state), ReefRunner.checkpoint(ReefRunner.step(catchUp.state, finish).state))
 }))
@@ -221,7 +221,7 @@ it("a magnet picks up neighbors, and an empty tank stops movement until capacity
   const tired = ReefRunner.step(start, { actions: Array.from({ length: 13 }, (_, i) => move(1 - i % 2)).map(ReefRunner.local) })
   assert.equal(air(tired.state.model), 0)
   assert.ok(canExtend(tired.state.model))
-  assert.equal(tired.receipts[12]!._tag, "Rejected")
+  assert.equal(tired.events.at(-1)!._tag, "OutOfAir")
   assert.equal(tired.state.model.diver.xp, 10)
   const extended = ReefRunner.step(tired.state, { actions: [tank, move(1), new Respec(), tank].map(ReefRunner.local) })
   assert.equal(air(extended.state.model), 3)

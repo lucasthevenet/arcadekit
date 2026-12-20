@@ -72,10 +72,12 @@ function play(action: Scene.Intent<typeof ReefRunner.spec>) {
   const before = state.model
   const frame = ReefRunner.step(state, { actions: [action].map(ReefRunner.local) })
   state = frame.state
-  const receipt = frame.receipts[0]!
-  if (receipt._tag === "Rejected") {
-    if (receipt.reason._tag === "NeedFins") render("Upgrade Fins to swim diagonally.")
-    if (receipt.reason._tag === "Locked") render("Reach level 5 to unlock the vault.")
+  const reason = frame.events.find(e =>
+    e._tag === "NeedFins" || e._tag === "Locked" || e._tag === "Finished" ||
+    e._tag === "Unreachable" || e._tag === "OutOfAir" || e._tag === "Blocked")
+  if (reason) {
+    if (reason._tag === "NeedFins") render("Upgrade Fins to swim diagonally.")
+    if (reason._tag === "Locked") render("Reach level 5 to unlock the vault.")
     return
   }
   if (action._tag === "Restart") {
