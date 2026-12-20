@@ -5,17 +5,16 @@ topics: [core, browser]
 
 ## Bind children to a scene
 
-Declare the children a parent owns in `Scene.define`. Return a record of named children from `children({ model, props })`. In parent logic, `onChild` maps a child event to a declared game message. Its second argument is the child state. Return `undefined` to ignore the event. The parent handles mapped messages after its own step. The runtime evaluates the declaration after each parent tick and uses it again when restoring a save.
+Declare the children a parent owns in `Scene.define`. Return a record of named children from `children({ model, props })`. The runtime evaluates the declaration after each parent tick and uses it again when restoring a save.
 
 In [Wind Relay](../../../../../../examples/relay/relay.ts), the parent starts in the lobby. Starting a run selects the race. Pausing keeps the racer in place and adds a menu. The race reports `Finished` and the parent switches to results on the same tick.
 
 ```ts
 import { Effect, Schema } from "effect"
-import { Message, Scene, Session } from "arcadekit"
+import { Scene, Session } from "arcadekit"
 import { Race } from "./examples/race/race.ts"
 import { Lobby, Pause, Results, Start, PauseRun, Continue, ReturnHome } from "./examples/relay/relay.ts"
 
-class RaceFinished extends Message.make("RaceFinished", { input: { ticks: Schema.Int } }) {}
 const Model = Schema.Union([
   Schema.TaggedStruct("Lobby", { paused: Schema.Boolean }),
   Schema.TaggedStruct("Racing", { runId: Schema.String, paused: Schema.Boolean }),
@@ -25,14 +24,17 @@ const home = () => ({ _tag: "Lobby", paused: false } as const)
 
 const WindRelay = Scene.define({
   name: "WindRelay", model: Model, clock: Race.spec.clock,
-  messages: [Start, PauseRun, Continue, ReturnHome, RaceFinished],
+  messages: [Start, PauseRun, Continue, ReturnHome],
   children: ({ model }) => ({
     lobby: model._tag === "Lobby" && Scene.child(Lobby, {
       props: {}, status: model.paused ? "sleeping" : "active"
     }),
     race: model._tag === "Racing" && Scene.child(Race, {
       key: model.runId, props: { runId: model.runId },
-      status: model.paused ? "paused" : "active"
+      status: model.paused ? "paused" : "active",
+      onEmit: {
+        Finished: ($, { ticks }) => $.set({ _tag: "Results", runId: model.runId, ticks })
+      }
     }),
     pause: model._tag !== "Results" && model.paused && Scene.child(Pause, { props: {} }),
     results: model._tag === "Results" && Scene.child(Results, {
@@ -41,10 +43,7 @@ const WindRelay = Scene.define({
   })
 }).logic({
   init: home,
-  onChild: { race: { Finished: ({ ticks }) => new RaceFinished({ ticks }) } },
   update: {
-    RaceFinished: ($, { ticks }) => $.model._tag === "Racing"
-      ? $.set({ _tag: "Results", runId: $.model.runId, ticks }) : $.model,
     Start: ($, { runId }) => $.set({ _tag: "Racing", runId, paused: false }),
     PauseRun: $ => $.model._tag === "Results" ? $.model : $.set({ ...$.model, paused: true }),
     Continue: $ => $.model._tag === "Results" ? $.model : $.set({ ...$.model, paused: false }),
@@ -53,7 +52,11 @@ const WindRelay = Scene.define({
 })
 ```
 
-The same `Finished` fact can trigger a score policy or an audio cue. Pausing only changes the model, so it needs no event.
+Send messages to a scene to ask it to act. When the scene emits an event, its parent can listen with `onEmit` on that child binding. Each handler receives the parent context, the event and the child state. It can update the parent directly or return `undefined` to leave it unchanged. The parent needs no extra message or event declaration to listen.
+
+Handlers run in emission order after the parent's step and before the tick commits. Replay runs the same handlers. The original `Finished` event stays available to a score policy or an audio cue.
+
+For TypeScript to infer the parent model in an inline `onEmit` handler, keep the state parameter on `children`. If the binding is always active, `children: _ => ({ ... })` works even when you have no use for the parameter.
 
 ## Child lifetimes
 

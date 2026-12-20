@@ -1,4 +1,4 @@
-import { Effect, type Scope } from "effect"
+import { Effect, Schema, type Scope } from "effect"
 import * as ArcadeKit from "arcadekit"
 import { Session, Policy, Scene } from "arcadekit"
 import { Browser, BrowserHost, Canvas } from "arcadekit/browser"
@@ -33,7 +33,7 @@ declare const match: Effect.Success<typeof opening>
 Session.restore(program, "json", { seed: 5 })
 // @ts-expect-error checkpoints must be serialized
 Session.restore(program, { runId: "wrong" })
-// @ts-expect-error only messages can change the model
+// @ts-expect-error the parent model selects the active scene
 match.transition
 // @ts-expect-error stack commands are not part of the scene API
 Scene.push
@@ -58,8 +58,29 @@ Scene.child(Rink, { props: {}, status: "hidden" })
 Session.open(WindRelay, { runId: "race" })
 // @ts-expect-error a child only exposes the facts it declares
 Scene.child(Race, { props: { runId: "test" }, onEmit: { Unknown: () => undefined } })
+// @ts-expect-error the child has no events
+Scene.child(Lobby, { props: {}, onEmit: { Finished: () => undefined } })
+// @ts-expect-error the event payload belongs to Finished
+Scene.child(Race, { props: { runId: "test" }, onEmit: { Finished: (_, { distance }) => distance } })
 // @ts-expect-error child reactions must be synchronous
 Scene.child(Race, { props: { runId: "test" }, onEmit: { Finished: async () => undefined } })
+Scene.define({
+  name: "ResultsBoard", model: Schema.Int,
+  children: ({ model }) => ({
+    race: model === 0 && Scene.child(Race, {
+      props: { runId: "test" },
+      onEmit: {
+        Finished($, event, child) {
+          // @ts-expect-error the parent owns the integer model
+          $.set(child.model)
+          // @ts-expect-error listening to a child event does not declare it on the parent
+          $.emit(event)
+          return $.set($.model + event.ticks + child.model.distance)
+        }
+      }
+    })
+  })
+}).logic({ init: () => 0 })
 // @ts-expect-error required child props
 Scene.child(Race, { props: {} })
 // @ts-expect-error policy belongs to a scene outside this game
@@ -168,24 +189,3 @@ Canvas.scene(WindRelay).make({
     ]
   }
 })
-
-class Retry extends ArcadeKit.Message.make("Retry") {}
-class Press extends ArcadeKit.Message.player("Press") {}
-const Parent = Scene.define({
-  name: "Parent", messages: [Retry, Press],
-  children: () => ({ race: Scene.child(Race, { props: { runId: "demo" } }) })
-})
-const update = { Retry: () => ({}), Press: () => ({}) }
-Parent.logic({ update, onChild: { race: { Finished: ({ ticks }) => ticks > 0 ? new Retry() : undefined } } })
-// @ts-expect-error unknown child
-Parent.logic({ update, onChild: { other: { Finished: () => new Retry() } } })
-// @ts-expect-error unknown child event
-Parent.logic({ update, onChild: { race: { Other: () => new Retry() } } })
-// @ts-expect-error payload belongs to Finished
-Parent.logic({ update, onChild: { race: { Finished: ({ distance }) => new Retry() } } })
-// @ts-expect-error mappings can only send declared parent game messages
-Parent.logic({ update, onChild: { race: { Finished: () => new Boost() } } })
-// @ts-expect-error a child cannot impersonate a player
-Parent.logic({ update, onChild: { race: { Finished: () => new Press() } } })
-// @ts-expect-error a mapping runs synchronously
-Parent.logic({ update, onChild: { race: { Finished: async () => new Retry() } } })

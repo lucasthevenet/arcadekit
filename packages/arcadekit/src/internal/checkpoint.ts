@@ -4,7 +4,7 @@ import * as Schema from "effect/Schema"
 import type { Definition } from "../Composition.js"
 import * as Scene from "../Scene.js"
 import { InvalidCheckpoint } from "./errors.js"
-import { type Binding, children, type Nodes, type Participant } from "./nodes.js"
+import { children, type Nodes, type Participant } from "./nodes.js"
 
 const counter = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER - 1 }))
 const positive = Schema.Int.check(Schema.isGreaterThan(0))
@@ -49,8 +49,8 @@ export type Start<S extends Scene.Any, I extends S> = Restored<S> | {
   readonly seed: number
 }
 
-export function handlerTags(binding?: Binding) {
-  return binding?.mapping && Object.keys(binding.mapping).sort()
+export function handlerTags(binding?: Scene.Mount) {
+  return binding?.onEmit && Object.keys(binding.onEmit).sort()
 }
 
 // Preserve local status. A child's inherited status is derived when walking the tree.
@@ -89,7 +89,7 @@ export function restore<S extends Scene.Any, I extends S>(
     const { tick, seed, lastId, lastKey } = data
     const ids = new Set<number>()
     let index = 0
-    function read(scene: S, parentId?: number, name?: string, source?: Binding):
+    function read(scene: S, parentId?: number, name?: string, source?: Scene.Mount):
       Effect.Effect<Participant<S>, InvalidCheckpoint> {
       return Effect.gen(function*() {
         const member = data.nodes[index++]

@@ -8,7 +8,7 @@ import {
 } from "../Composition.js"
 import * as Scene from "../Scene.js"
 import { checkpoint, handlerTags, type Start } from "./checkpoint.js"
-import { type Binding, children, initialize, node, walk, type Slot, type Tree, type Participant, type Nodes, type State } from "./nodes.js"
+import { children, initialize, node, walk, type Slot, type Tree, type Participant, type Nodes, type State } from "./nodes.js"
 import { commands, Offline, Fixtures } from "./commands.js"
 import { inbox } from "./runtime.js"
 import { empty, prepare, resources, settings, type Settings } from "./settings.js"
@@ -90,7 +90,7 @@ export function sceneTree<S extends Scene.Any, I extends S, R, P>(
 
     interface Origin {
       readonly parentId: number
-      readonly binding: Binding
+      readonly binding: Scene.Mount
       readonly bound: NonNullable<Participant<S>["bound"]>
       readonly view: ViewParent | undefined
       readonly session?: Effect.Effect<unknown, unknown, unknown>
@@ -108,7 +108,7 @@ export function sceneTree<S extends Scene.Any, I extends S, R, P>(
           // Require a snapshot of this exact scene before publishing the new player.
           yield* scene.restore(scene.checkpoint(state as never)).pipe(Effect.orDie)
           const link: NonNullable<Slot<S>["link"]> = { handle, facts: [], ended: false }
-          if (binding.mapping) {
+          if (binding.onEmit) {
             yield* Effect.forkScoped(handle.events.pipe(
               Stream.runForEach(({ event }) => Effect.sync(() => { link.facts.push(event) })),
               Effect.catch(() => Effect.sync(() => { link.ended = true }))
@@ -198,7 +198,7 @@ export function sceneTree<S extends Scene.Any, I extends S, R, P>(
         const active = children(parent.scene, state)
         const old = parent.children ?? []
         const retained = new Map<string, Slot<S>>()
-        const fresh = new Map<string, Binding>()
+        const fresh = new Map<string, Scene.Mount>()
         for (const [name, binding] of active) {
           const member = old.find(({ slot }) => slot.bound?.name === name &&
             slot.bound.key === (binding.key ?? "") && slot.scene === binding.scene)
@@ -346,7 +346,7 @@ export function sceneTree<S extends Scene.Any, I extends S, R, P>(
           return nodes.map(({ slot: { id, scene, state, external, children, binding, bound, selection }, status }) => ({
             slot: {
               id, scene, state, ...(selection && { selection }), ...(bound && { bound }),
-              ...(binding?.mapping && { handlers: handlerTags(binding)! }),
+              ...(binding?.onEmit && { handlers: handlerTags(binding)! }),
               ...(external && { external }), ...(children && { children: copy(children) })
             }, status
           }))

@@ -300,7 +300,7 @@ export { InvalidMessage, InvalidCheckpoint, InvariantViolation } from "./interna
  * @category Constructors
  * @since 1.0.0-alpha.0
  */
-export function define<const S extends Definition, const C extends Bindings = never>(
+export function define<const S extends Definition, const C extends Bindings<Resolved<S>> = never>(
   spec: { readonly [K in keyof S]: S[K] }
     & Record<Exclude<keyof S, keyof Definition | "children">, never>
     & (S extends { players: unknown } ? { readonly input?: never; readonly clock: Tick.Fixed } : {}) & {
@@ -330,15 +330,12 @@ export function define<const S extends Definition, const C extends Bindings = ne
       messages: Object.freeze([...declared, ...(playerSpec.messages ?? []).filter(m => m.source === "player")])
     })
   }) as unknown as D
-  type Logic = Program<D> & ChildMappings<C, D>
-  function logic<const P extends Logic>(
-    program: P & Record<Exclude<keyof P, keyof Logic>, never> & CheckChildren<C, P>
-  ): Built<D, P> & (
+  function logic<const P extends Program<D>>(program: P & Record<Exclude<keyof P, keyof Program<D>>, never>): Built<D, P> & (
     [C] extends [never] ? {} : Tree<Extract<C[keyof C], Mount>["scene"]> & {
       readonly bindings: (state: Pick<State<D>, "props" | "model">) => C
     }
   )
-  function logic(program: Program<D> & { readonly onChild?: unknown }): unknown {
+  function logic(program: Program<D>): unknown {
     if ("initial" in program || "children" in program || "restoreChild" in program) {
       throw new TypeError("Declare children on Scene.define")
     }
@@ -348,9 +345,7 @@ export function define<const S extends Definition, const C extends Bindings = ne
     const rules = { ...program, init: program.init ?? (() => ({})) }
     const scene = { ...compile<D>(definition, rules as Program<D> & { init: Initialize<D> }),
       ...(program.subscriptions && { subscriptions: program.subscriptions }) }
-    if (!spec.children && program.onChild) throw new TypeError("onChild requires children")
-    return Object.freeze(spec.children ? { ...scene, bindings: spec.children,
-      ...(program.onChild !== undefined && { onChild: program.onChild }) } : scene)
+    return Object.freeze(spec.children ? { ...scene, bindings: spec.children } : scene)
   }
   return { spec: definition, logic }
 }
@@ -381,13 +376,18 @@ export interface Mount<S extends Any = Any> {
   /** Paused children stay visible. Sleeping children also suspend presentation. */
   readonly status?: Status
   readonly props: unknown
+  readonly onEmit?: Readonly<Partial<Record<string, (context: never, event: never, state: never) => unknown>>>
 }
+
+// Infer the parent context of inline onEmit handlers without retaining the parent at runtime.
+declare const Parent: unique symbol
+type ForParent<D> = { readonly [Parent]?: (spec: D) => void }
 
 /** A local child and pure commands for switching its session in the current parent.
  * @category Models
  * @since 1.0.0-alpha.0
  */
-export interface Child<S extends Any = Any> extends Mount<S> {
+export interface Child<S extends Any = Any, D = never> extends Mount<S>, ForParent<D> {
   readonly join: <E, R>(session: Effect.Effect<Hosted<S["spec"]>, E, R>) => { readonly _tag: "Join"; readonly target: Mount<S>; readonly session: Effect.Effect<Hosted<S["spec"]>, E, R> }
   readonly cancelJoin: () => { readonly _tag: "CancelJoin"; readonly target: Mount<S> }
   readonly leave: () => { readonly _tag: "Leave"; readonly target: Mount<S> }
@@ -398,44 +398,41 @@ type ChildCommand = {
 } & ({ readonly _tag: "Join"; readonly session: Effect.Effect<unknown, unknown, unknown> }
   | { readonly _tag: "CancelJoin" | "Leave" })
 
-type Bindings = Readonly<Record<string, (Mount & { readonly leave: () => ChildCommand }) | false | null | undefined>>
+type Bindings<D> = Readonly<Record<string, (Mount & ForParent<D> & { readonly leave: () => ChildCommand }) | false | null | undefined>>
 
 export type Command = ChildCommand | Request<{ readonly _tag: string } | void, never, unknown>
 
-type ChildOf<C> = Extract<C, Mount>["scene"]
-type CheckChildren<C extends Bindings, P> = P extends { readonly onChild: infer T } ? {
-  readonly onChild: {
-    readonly [K in keyof T]: K extends keyof C
-      ? Record<Exclude<keyof T[K], Fact<ChildOf<C[K]>["spec"]>["_tag"]>, never> : never
-  }
-} : unknown
-type ChildMappings<C extends Bindings, D extends Spec> = [C] extends [never] ? {} : {
-  readonly onChild?: {
-    readonly [Name in keyof C]?: {
-      readonly [Tag in Fact<ChildOf<C[Name]>["spec"]>["_tag"]]?:
-        (event: Extract<Fact<ChildOf<C[Name]>["spec"]>, { readonly _tag: Tag }>,
-          state: State<ChildOf<C[Name]>["spec"]>) => SystemIntent<D> | undefined
-    }
+type Handlers<S extends Any, D extends Spec> = {
+  readonly onEmit?: [Fact<S["spec"]>] extends [never] ? Record<string, never> : {
+    readonly [K in Fact<S["spec"]>["_tag"]]?:
+      ($: FrameContext<D>, event: Extract<Fact<S["spec"]>, { readonly _tag: K }>, state: State<S["spec"]>) =>
+        Result<D, Fact<D>, unknown> | Next<D> | undefined
   }
 }
 
 /**
  * Bind a child to a name returned by its parent's `children` function. Keeping
  * the name, scene and key preserves the instance. Change the key for new initial
- * props or return `false` to remove it. Map child facts to parent messages with `logic.onChild`.
+ * props or return `false` to remove it. Listen to the child's declared events
+ * with `onEmit`. Each handler receives the parent context, event and child
+ * state, and can update the parent directly before the tick commits.
  *
  * @example
  * ```ts
  * import { Schema } from "effect"
- * import { Message, Scene } from "arcadekit"
+ * import { Event, Message, Scene } from "arcadekit"
  *
  * class TogglePause extends Message.make("TogglePause") {}
- * const Track = Scene.define({ name: "Track" }).logic({})
+ * class Finished extends Event.make("Finished") {}
+ * const Track = Scene.define({ name: "Track", events: [Finished] }).logic({})
  * const Menu = Scene.define({ name: "Menu" }).logic({})
  * const Game = Scene.define({
  *   name: "Racer", model: Schema.Boolean, messages: [TogglePause],
  *   children: ({ model: paused }) => ({
- *     track: Scene.child(Track, { props: {}, status: paused ? "paused" : "active" }),
+ *     track: Scene.child(Track, {
+ *       props: {}, status: paused ? "paused" : "active",
+ *       onEmit: { Finished: $ => $.set(true) }
+ *     }),
  *     menu: paused && Scene.child(Menu, { props: {} })
  *   })
  * }).logic({
@@ -446,16 +443,23 @@ type ChildMappings<C extends Bindings, D extends Spec> = [C] extends [never] ? {
  *
  * @category Constructors
  */
-export function child<S extends Any>(scene: S, options: {
+export function child<S extends Any, D extends Spec = Spec>(scene: S, options: Handlers<S, D> & {
   readonly props: Props<S["spec"]>
   readonly key?: string
   /** Paused children stay visible. Sleeping children also suspend presentation. */
   readonly status?: Status
-}): Child<S> {
+}): Child<S, D> {
   if (!("props" in options) || "session" in options) throw new TypeError("A child needs local props")
-  if ("onEmit" in options) throw new TypeError("Map child events with logic.onChild")
-  const local: Child<S> = {
-    scene, ...options,
+  const onEmit = options.onEmit && Object.freeze({ ...options.onEmit })
+  if (onEmit) {
+    for (const [tag, handle] of Object.entries(onEmit)) {
+      if (!scene.spec.events?.some(event => event.tag === tag) || typeof handle !== "function") {
+        throw new TypeError(`Invalid child event ${scene.spec.name}.${tag}`)
+      }
+    }
+  }
+  const local: Child<S, D> = {
+    scene, ...options, ...(onEmit && { onEmit }),
     join: session => ({ _tag: "Join", target: local, session }),
     cancelJoin: () => ({ _tag: "CancelJoin", target: local }),
     leave: () => ({ _tag: "Leave", target: local })
@@ -464,7 +468,6 @@ export function child<S extends Any>(scene: S, options: {
 }
 
 export interface Tree<S extends Any = Any> extends Any {
-  readonly onChild?: Readonly<Record<string, Readonly<Record<string, (event: never, state: never) => unknown>>>>
   readonly bindings: (state: never) => Readonly<Record<string, Mount<S> | false | null | undefined>>
 }
 

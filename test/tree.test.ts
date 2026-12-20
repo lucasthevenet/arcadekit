@@ -6,7 +6,6 @@ import { Message, Event, Scene, Session, Tick } from "arcadekit"
 import { Replay } from "arcadekit/replay"
 
 class Done extends Event.make("Done", { score: Schema.Int }) {}
-class Scored extends Message.make("Scored", { input: { score: Schema.Int } }) {}
 class Finish extends Message.make("Finish") {}
 class Pause extends Message.make("Pause") {}
 class Resume extends Message.make("Resume") {}
@@ -22,26 +21,52 @@ const Level = Scene.define({
 const Menu = Scene.define({ name: "Menu" }).logic({})
 const Results = Scene.define({ name: "Results", props: Schema.Struct({ score: Schema.Int }) }).logic({})
 const Match = Scene.define({
-  name: "Match", clock: Level.spec.clock, messages: [Pause, Resume, Scored],
+  name: "Match", clock: Level.spec.clock, messages: [Pause, Resume],
   model: Schema.Struct({ paused: Schema.Boolean, score: Schema.NullOr(Schema.Int) }),
   children: ({ model }) => ({
     level: model.score === null && Scene.child(Level, {
-      props: {}, status: model.paused ? "paused" : "active"
+      props: {}, status: model.paused ? "paused" : "active",
+      onEmit: { Done: ($, { score }) => $.set({ score, paused: false }) }
     }),
     menu: model.paused && Scene.child(Menu, { props: {} }),
     results: model.score !== null && Scene.child(Results, { props: { score: model.score } })
   })
 }).logic({
   init: () => ({ score: null, paused: false }),
-  onChild: { level: { Done: ({ score }) => new Scored({ score }) } },
-  update: {
-    Scored: ($, { score }) => $.set({ score, paused: false }),
-    Pause: $ => $.evolve({ paused: true }), Resume: $ => $.evolve({ paused: false })
-  }
+  update: { Pause: $ => $.evolve({ paused: true }), Resume: $ => $.evolve({ paused: false }) }
 })
 const App = Scene.define({
   name: "App", clock: Match.spec.clock, children: () => ({ match: Scene.child(Match, { props: {} }) })
 }).logic({})
+
+it.effect("onEmit handles each child event in order without a parent message", () =>
+  Effect.gen(function*() {
+    const Round = Scene.define({
+      name: "Round", clock: Level.spec.clock, events: [Done]
+    }).logic({
+      step: $ => $.emit(new Done({ score: 5 }), new Done({ score: 3 }))
+    })
+    const Scoreboard = Scene.define({
+      name: "Scoreboard", clock: Round.spec.clock, model: Schema.Array(Schema.Int),
+      children: ({ model }) => ({
+        round: model.length === 0 && Scene.child(Round, {
+          props: {},
+          onEmit: { Done: ($, { score }) => $.set([...$.model, score]) }
+        })
+      })
+    }).logic({ init: () => [], step: $ => [...$.model, $.tick] })
+    const session = yield* Session.open(Scoreboard, {})
+    const tick = yield* session.step()
+    const parent = tick.frames.find(f => f.name === "Scoreboard")!
+    assert.deepEqual(parent.frame.state.model, [1, 5, 3])
+    assert.deepEqual(parent.frame.receipts, [])
+    assert.deepEqual(parent.frame.events, [])
+  }))
+
+it("checks onEmit handlers against the child's declared events for untyped callers", () => {
+  assert.throws(() => Scene.child(Level, { props: {}, onEmit: { Finish: () => 0 } as never }), /Invalid child event Level.Finish/)
+  assert.throws(() => Scene.child(Level, { props: {}, onEmit: { Done: 1 } as never }), /Invalid child event Level.Done/)
+})
 
 it.effect("each parent owns its children and consumes emitted facts in the same boundary", () =>
   Effect.scoped(Effect.gen(function*() {
@@ -94,9 +119,12 @@ it.effect("hosted children have a single driver and replay confirmed facts witho
   Effect.scoped(Effect.gen(function*() {
     const remote = yield* Session.open(Level, {})
     let joins = 0
-    const level = Scene.child(Level, { props: {} })
+    const level = Scene.child(Level, {
+      props: {},
+      onEmit: { Done: ($, { score }, child) => $.set({ score: score + child.model }) }
+    })
     const App = Scene.define({
-      name: "Hosted", clock: Level.spec.clock, messages: [Resume, Scored],
+      name: "Hosted", clock: Level.spec.clock, messages: [Resume],
       model: Schema.Struct({ score: Schema.NullOr(Schema.Int) }),
       children: ({ model }) => ({
         level: model.score === null && level,
@@ -104,11 +132,7 @@ it.effect("hosted children have a single driver and replay confirmed facts witho
       })
     }).logic({
       init: () => ({ score: null }),
-      onChild: { level: { Done: ({ score }, child) => new Scored({ score: score + child.model }) } },
-      update: {
-        Scored: ($, { score }) => $.set({ score }),
-        Resume: $ => $.run(level.join(Effect.sync(() => { joins++; return remote })))
-      }
+      update: { Resume: $ => $.run(level.join(Effect.sync(() => { joins++; return remote }))) }
     })
     const game = App
     const app = yield* Session.open(game, {})
@@ -146,16 +170,14 @@ it.effect("a failed join keeps the local child and reports the failure", () =>
 it.effect("cold restore validates event handlers derived from the parent", () =>
   Effect.scoped(Effect.gen(function*() {
     const withHandler = (listen: boolean) => Scene.define({
-      name: "Root", clock: Level.spec.clock, messages: [Resume, Pause], model: Schema.Boolean,
+      name: "Root", clock: Level.spec.clock, messages: [Resume], model: Schema.Boolean,
       children: ({ model }) => ({
         menu: !model && Scene.child(Menu, { props: {} }),
-        level: model && Scene.child(Level, { props: {} })
+        level: model && Scene.child(Level, {
+          props: {}, ...(listen && { onEmit: { Done: () => false } })
+        })
       })
-    }).logic({
-      init: () => false,
-      onChild: listen ? { level: { Done: () => new Pause() } } : {},
-      update: { Resume: $ => $.set(true), Pause: $ => $.set(false) }
-    })
+    }).logic({ init: () => false, update: { Resume: $ => $.set(true) } })
     const Root = withHandler(true)
     const app = yield* Session.open(Root, {})
     yield* app.send(Root, new Resume())
