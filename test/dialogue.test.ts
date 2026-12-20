@@ -179,8 +179,8 @@ const answer = (reply: typeof Radio.reply.Type) => new Answer({ reply })
 it.effect("a mid-quest save resumes at the same prompt, including rejected and repeated actions", () => Effect.gen(function*() {
   const [a, b, c] = lamps.map(lamp => new Signal({ lamp }))
   const begin = Ferry.step(Ferry.initial({}), { actions: [answer(help), a!, a!, answer(bell)].map(Ferry.local) })
-  assert.deepEqual(begin.receipts.map(r => r._tag === "Rejected" ? r.reason._tag : r._tag),
-    ["Accepted", "Accepted", "QuestBlocked", "RadioBlocked"])
+  assert.deepEqual(begin.events.map(e => e._tag),
+    ["Answered", "Accepted", "Flashed", "QuestBlocked", "RadioBlocked"])
   const saved = begin.state.model
   assert.equal(Log.status(saved.log, "Beacons"), "Active")
   assert.equal(Radio.view(saved.radio, context(saved)).choices[0]!.enabled, false)
@@ -193,7 +193,7 @@ it.effect("a mid-quest save resumes at the same prompt, including rejected and r
   assert.deepEqual(resume.model, model)
   const batch = { actions: [b!, c!, answer(bell), answer(bell)].map(Ferry.local) }
   const frame = Ferry.step(resume, batch)
-  assert.deepEqual(frame.receipts.map(r => r._tag), ["Accepted", "Accepted", "Accepted", "Rejected"])
+  assert.deepEqual(frame.events.map(e => e._tag), ["Flashed", "Flashed", "Answered", "Claimed", "RadioBlocked"])
   assert.equal(frame.state.model.badges, 1)
   assert.equal(Log.status(frame.state.model.log, "Crossing"), "Available")
   assert.equal(Ferry.checkpoint(frame.state), Ferry.checkpoint(Ferry.step(begin.state, batch).state))

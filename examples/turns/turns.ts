@@ -1,5 +1,5 @@
 import { Result, Schema } from "effect"
-import { Action, Event, Rejection, Scene, Tick } from "arcadekit"
+import { Action, Event, Scene, Tick } from "arcadekit"
 import { Turns } from "arcadekit/turns"
 
 export const fruit = ["Apple", "Pear", "Plum"] as const
@@ -26,10 +26,10 @@ const start = (): Model => ({
   turns: Draft.initial(), guesses: empty, picks: empty, left: null, scores: { Fox: 0, Hare: 0 }
 })
 class Submitted extends Event.make("Submitted", { choice: Draft.submission }) {}
-class Unavailable extends Rejection.make("Unavailable") {}
-class Denied extends Rejection.make("Denied", { reason: Draft.failure }) {}
+class Unavailable extends Event.make("Unavailable") {}
+class Denied extends Event.make("Denied", { reason: Draft.failure }) {}
 export class Choose extends Action.make("Choose", {
-  input: { choice: Draft.submission }, events: [Submitted], rejects: [Denied, Unavailable]
+  input: { choice: Draft.submission }, events: [Submitted, Denied, Unavailable]
 }) {}
 
 function apply(m: Model, choice: Choice, result: Result.Result.Success<ReturnType<typeof Draft.submit>>): Model {
@@ -59,9 +59,9 @@ export const Orchard = Scene.define({ name: "OrchardDraft", clock: Tick.fixed(1)
     Choose($, { choice }) {
       const { model } = $
       const result = Draft.submit(model.turns, choice)
-      if (Result.isFailure(result)) return $.reject(new Denied({ reason: result.failure }))
+      if (Result.isFailure(result)) return $.emit(new Denied({ reason: result.failure }))
       if (Draft.view(model.turns).phase === "Pick" && Object.values(model.picks).includes(choice.decision)) {
-        return $.reject(new Unavailable())
+        return $.emit(new Unavailable())
       }
       return $.set(apply(model, choice, result.success)).emit(new Submitted({ choice }))
     }

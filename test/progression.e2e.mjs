@@ -19,8 +19,12 @@ test("Reef Runner progression and replay agree across runtimes", async ({ browse
     const checkpoints = [], refusals = [], levels = [], unlocks = []
     for (const action of actions) {
       yield* game.send(action)
-      const { state, events, receipts: [receipt] } = yield* game.step()
-      if (receipt._tag === "Rejected") refusals.push(receipt.reason.reason?._tag ?? receipt.reason._tag)
+      const { state, events } = yield* game.step()
+      for (const e of events) {
+        if (["NeedFins", "Locked", "Finished", "Unreachable", "OutOfAir", "Blocked"].includes(e._tag)) {
+          refusals.push(e.reason?._tag ?? e._tag)
+        }
+      }
       for (const event of events) {
         if (event._tag === "LeveledUp") levels.push(event.level)
         if (event._tag === "Unlocked") unlocks.push(event.reward)

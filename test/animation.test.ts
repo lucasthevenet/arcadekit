@@ -88,7 +88,7 @@ test("the catch marker awards each on-time letter once and rejects a second jump
   for (let i = 0; i < end; i++) {
     const actions = i % flight === 26 ? [new Jump(), new Jump()] : []
     const frame = Post.step(state, { actions })
-    if (actions.length) assert.equal(frame.receipts[1]!._tag, "Rejected")
+    if (actions.length) assert.equal(frame.events[1]!._tag, "Busy")
     if (frame.events.some(e => e._tag === "Delivered")) ticks.push(frame.state.tick)
     state = frame.state
   }

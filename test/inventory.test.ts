@@ -211,7 +211,7 @@ it("random transfers and rearrangements conserve every item and agree with the c
 it("the same order cannot consume or pay twice, including multiple actions in one tick", () => {
   const brew = new Brew({ recipe: "Rose" }), deliver = new Deliver({ recipe: "Rose" })
   const frame = Moonbrew.step(Moonbrew.initial({}), { actions: [brew, brew, deliver, deliver, brew].map(Moonbrew.local) })
-  assert.deepEqual(frame.receipts.map(r => r._tag === "Accepted" ? r.events[0]!._tag : r.reason._tag),
+  assert.deepEqual(frame.events.map(e => e._tag),
     ["Brewed", "AlreadyBrewed", "Delivered", "Blocked", "AlreadyBrewed"])
   assert.equal(coins(frame.state.model), 15)
   assert.equal(Satchel.count(frame.state.model.bag, "Moonleaf"), 1)
@@ -241,7 +241,7 @@ it.effect("late multiplayer crafting rolls back a competing brew without spendin
     const expected = Moonbrew.step(Moonbrew.initial({}, { players: 2 }), { actions: [
       Moonbrew.local(new Brew({ recipe: "Rose" })), { player: { slot: 1 }, action: new Brew({ recipe: "Dew" }) }
     ] })
-    assert.equal(expected.receipts[1]!._tag, "Rejected")
+    assert.equal(expected.events[1]!._tag, "Blocked")
     assert.equal(Satchel.count(expected.state.model.bag, "Moonleaf"), 1)
     assert.equal(Satchel.count(expected.state.model.bag, "Dew"), 0)
     assert.equal(yield* host.checkpoint, Moonbrew.checkpoint(expected.state))

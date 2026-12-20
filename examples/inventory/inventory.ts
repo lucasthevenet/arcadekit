@@ -1,5 +1,5 @@
 import { Result, Schema } from "effect"
-import { Action, Event, Rejection, Scene, Tick } from "arcadekit"
+import { Action, Event, Scene, Tick } from "arcadekit"
 import { Crafting, Inventory } from "arcadekit/inventory"
 
 export const ingredients = ["Moonleaf", "Starcap", "Sunberry"] as const
@@ -39,24 +39,24 @@ class BagChanged extends Event.make("BagChanged", { bag: Satchel.schema }) {}
 class Brewed extends Event.make("Brewed", { recipe: Book.recipe, bag: Satchel.schema }) {}
 class Delivered extends Event.make("Delivered", { recipe: Book.recipe, ...stock }) {}
 class Restarted extends Event.make("Restarted") {}
-class Blocked extends Rejection.make("Blocked", { reason: Satchel.failure }) {}
-class AlreadyBrewed extends Rejection.make("AlreadyBrewed") {}
-class KeepPotion extends Rejection.make("KeepPotion") {}
+class Blocked extends Event.make("Blocked", { reason: Satchel.failure }) {}
+class AlreadyBrewed extends Event.make("AlreadyBrewed") {}
+class KeepPotion extends Event.make("KeepPotion") {}
 
 export class Gather extends Action.make("Gather", {
-  input: { item: ingredient }, events: [BagChanged], rejects: [Blocked]
+  input: { item: ingredient }, events: [BagChanged, Blocked]
 }) {}
 export class Move extends Action.make("Move", {
-  input: { from: Satchel.slot, to: Satchel.slot, one: Schema.Boolean }, events: [BagChanged], rejects: [Blocked]
+  input: { from: Satchel.slot, to: Satchel.slot, one: Schema.Boolean }, events: [BagChanged, Blocked]
 }) {}
 export class ReturnItem extends Action.make("ReturnItem", {
-  input: { slot: Satchel.slot }, events: [BagChanged], rejects: [Blocked, KeepPotion]
+  input: { slot: Satchel.slot }, events: [BagChanged, Blocked, KeepPotion]
 }) {}
 export class Brew extends Action.player("Brew", {
-  input: { recipe: Book.recipe }, events: [Brewed], rejects: [Blocked, AlreadyBrewed]
+  input: { recipe: Book.recipe }, events: [Brewed, Blocked, AlreadyBrewed]
 }) {}
 export class Deliver extends Action.make("Deliver", {
-  input: { recipe: Book.recipe }, events: [Delivered], rejects: [Blocked]
+  input: { recipe: Book.recipe }, events: [Delivered, Blocked]
 }) {}
 export class Reset extends Action.make("Reset", { events: [Restarted] }) {}
 
@@ -69,30 +69,30 @@ export const Moonbrew = Scene.define({
   update: {
     Gather($, { item }) {
       const result = Satchel.add($.model.bag, { [item]: 1 })
-      return Result.isFailure(result) ? $.reject(blocked(result.failure))
+      return Result.isFailure(result) ? $.emit(blocked(result.failure))
         : $.evolve({ bag: result.success }).emit(new BagChanged({ bag: result.success }))
     },
     Move($, { from, to, one }) {
       const result = Satchel.move($.model.bag, from, to, one ? 1 : undefined)
-      return Result.isFailure(result) ? $.reject(blocked(result.failure))
+      return Result.isFailure(result) ? $.emit(blocked(result.failure))
         : $.evolve({ bag: result.success }).emit(new BagChanged({ bag: result.success }))
     },
     ReturnItem($, { slot }) {
       const stack = $.model.bag.slots[slot]
-      if (stack && Schema.is(Book.recipe)(stack.item)) return $.reject(new KeepPotion())
+      if (stack && Schema.is(Book.recipe)(stack.item)) return $.emit(new KeepPotion())
       const result = Satchel.discard($.model.bag, slot, 1)
-      return Result.isFailure(result) ? $.reject(blocked(result.failure))
+      return Result.isFailure(result) ? $.emit(blocked(result.failure))
         : $.evolve({ bag: result.success }).emit(new BagChanged({ bag: result.success }))
     },
     Brew($, { recipe }) {
-      if (complete($.model, recipe) || ready($.model, recipe)) return $.reject(new AlreadyBrewed())
+      if (complete($.model, recipe) || ready($.model, recipe)) return $.emit(new AlreadyBrewed())
       const made = Book.craft($.model.bag, recipe, orders[recipe].batches)
-      return Result.isFailure(made) ? $.reject(blocked(made.failure))
+      return Result.isFailure(made) ? $.emit(blocked(made.failure))
         : $.evolve({ bag: made.success }).emit(new Brewed({ recipe, bag: made.success }))
     },
     Deliver($, { recipe }) {
       const sent = Satchel.transfer($.model.bag, $.model.delivered, { [recipe]: orders[recipe].batches })
-      if (Result.isFailure(sent)) return $.reject(blocked(sent.failure))
+      if (Result.isFailure(sent)) return $.emit(blocked(sent.failure))
       const { source: bag, target: delivered } = sent.success
       return $.set({ bag, delivered }).emit(new Delivered({ recipe, bag, delivered }))
     },

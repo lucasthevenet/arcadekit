@@ -21,8 +21,12 @@ test("The Last Ferry preserves dialogue choices across replay and reload", async
     const checkpoints = [], refusals = []
     for (const action of actions) {
       yield* game.send(action)
-      const { state, receipts: [receipt] } = yield* game.step()
-      if (receipt._tag === "Rejected") refusals.push(receipt.reason.reason?._tag ?? receipt.reason._tag)
+      const { state, events } = yield* game.step()
+      for (const e of events) {
+        if (["RadioBlocked", "QuestBlocked", "WrongSignal", "WaitForOrders"].includes(e._tag)) {
+          refusals.push(e.reason?._tag ?? e._tag)
+        }
+      }
       if ([5, 13, actions.length].includes(state.tick)) checkpoints.push(yield* game.checkpoint)
     }
     assert.deepEqual(refusals, ["Stale", "Unavailable", "WrongSignal", "Stale"])

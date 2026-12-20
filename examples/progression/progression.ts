@@ -1,5 +1,5 @@
 import { Result, Schema } from "effect"
-import { Action, Event, Rejection, Scene, Tick } from "arcadekit"
+import { Action, Event, Scene, Tick } from "arcadekit"
 import { Progression } from "arcadekit/progression"
 
 export const Diver = Progression.define({
@@ -58,21 +58,20 @@ export class Unlocked extends Event.make("Unlocked", { reward: Diver.unlock }) {
 class Trained extends Event.make("Trained", { skill: Diver.skill }) {}
 class Reassigned extends Event.make("Reassigned") {}
 class Restarted extends Event.make("Restarted") {}
-class Finished extends Rejection.make("Finished") {}
-class OutOfAir extends Rejection.make("OutOfAir") {}
-class Unreachable extends Rejection.make("Unreachable") {}
-class NeedFins extends Rejection.make("NeedFins") {}
-class Locked extends Rejection.make("Locked") {}
-class Blocked extends Rejection.make("Blocked", { reason: Diver.failure }) {}
+class Finished extends Event.make("Finished") {}
+class OutOfAir extends Event.make("OutOfAir") {}
+class Unreachable extends Event.make("Unreachable") {}
+class NeedFins extends Event.make("NeedFins") {}
+class Locked extends Event.make("Locked") {}
+class Blocked extends Event.make("Blocked", { reason: Diver.failure }) {}
 
 export class Move extends Action.player("Move", {
-  input: { to: cell }, events: [Moved, Collected, LeveledUp, Unlocked],
-  rejects: [Finished, OutOfAir, Unreachable, NeedFins, Locked]
+  input: { to: cell }, events: [Moved, Collected, LeveledUp, Unlocked, Finished, OutOfAir, Unreachable, NeedFins, Locked]
 }) {}
 export class Train extends Action.player("Train", {
-  input: { skill: Diver.skill }, events: [Trained], rejects: [Finished, Blocked]
+  input: { skill: Diver.skill }, events: [Trained, Finished, Blocked]
 }) {}
-export class Respec extends Action.make("Respec", { events: [Reassigned], rejects: [Finished] }) {}
+export class Respec extends Action.make("Respec", { events: [Reassigned, Finished] }) {}
 export class Restart extends Action.make("Restart", { events: [Restarted] }) {}
 
 export function blocked(m: Model, to: number) {
@@ -93,7 +92,7 @@ export const ReefRunner = Scene.define({
     Move($, { to }) {
       const { model } = $
       const reason = blocked(model, to)
-      if (reason) return $.reject(reason)
+      if (reason) return $.emit(reason)
       const moved = $.evolve({ position: to, moves: n => n + 1 }).emit(new Moved({ to }))
       const cells = model.remaining.filter(i => dx(i, to) + dy(i, to) <= model.diver.ranks.Magnet)
       if (!cells.length) return moved
@@ -104,12 +103,12 @@ export const ReefRunner = Scene.define({
           ...gain.unlocks.map(reward => new Unlocked({ reward })))
     },
     Train($, { skill }) {
-      if (won($.model)) return $.reject(new Finished())
+      if (won($.model)) return $.emit(new Finished())
       const result = Diver.train($.model.diver, skill)
-      return Result.isFailure(result) ? $.reject(new Blocked({ reason: result.failure }))
+      return Result.isFailure(result) ? $.emit(new Blocked({ reason: result.failure }))
         : $.evolve({ diver: result.success }).emit(new Trained({ skill }))
     },
-    Respec: $ => won($.model) ? $.reject(new Finished())
+    Respec: $ => won($.model) ? $.emit(new Finished())
       : $.evolve({ diver: Diver.respec($.model.diver) }).emit(new Reassigned()),
     Restart: $ => $.set(initial()).emit(new Restarted())
   },

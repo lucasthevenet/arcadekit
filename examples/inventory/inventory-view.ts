@@ -89,9 +89,9 @@ function render(note?: string) {
 function play(action: Scene.Intent<typeof Moonbrew.spec>) {
   const frame = Moonbrew.step(state, { actions: [action].map(Moonbrew.local) })
   state = frame.state
-  const receipt = frame.receipts[0]!
-  if (receipt._tag === "Rejected") {
-    const reason = receipt.reason
+  const reason = frame.events.find(e =>
+    e._tag === "Blocked" || e._tag === "AlreadyBrewed" || e._tag === "KeepPotion")
+  if (reason) {
     render(reason._tag === "Blocked" ? explain(reason.reason) : reason._tag === "AlreadyBrewed" ?
       "You already brewed that order." : "Deliver potions from the order book.")
     return

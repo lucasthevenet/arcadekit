@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { Action, Event, Rejection, Scene, Tick } from "arcadekit"
+import { Action, Event, Scene, Tick } from "arcadekit"
 import { Component, Field, Phase, Prefab, Query, Resource, System, World } from "arcadekit/ecs"
 
 export const Position = Component.struct("Position", { x: Field.i32(), y: Field.i32() })
@@ -11,10 +11,10 @@ export const Courier = Prefab.make("Courier", { position: Position, velocity: Ve
 
 export class Dispatched extends Event.make("Dispatched", { parcel: Schema.String, speed: Schema.Int }) {}
 export class Delivered extends Event.make("Delivered", { parcel: Schema.String, tick: Schema.Int }) {}
-export class InvalidSpeed extends Rejection.make("InvalidSpeed") {}
+export class InvalidSpeed extends Event.make("InvalidSpeed") {}
 export class Dispatch extends Action.make("Dispatch", {
   input: { parcel: Schema.String, speed: Schema.Int },
-  events: [Dispatched], rejects: [InvalidSpeed]
+  events: [Dispatched, InvalidSpeed]
 }) {}
 
 export const Movers = Query.make({ read: { v: Velocity }, write: { p: Position }, without: [Frozen] })
@@ -54,7 +54,7 @@ export const deliveryRoute = (distance: number) => Scene.define({
   },
   update: {
     Dispatch($, { parcel, speed }) {
-      if (speed <= 0 || speed > 12) return $.reject(new InvalidSpeed())
+      if (speed <= 0 || speed > 12) return $.emit(new InvalidSpeed())
       return $.write(world => {
         world.spawn(Courier, {
           position: { x: 0, y: 0 }, velocity: { x: speed, y: 0 }, cargo: { parcel }

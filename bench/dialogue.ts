@@ -22,7 +22,9 @@ function step(states: readonly State[], turn: number) {
   const next = states.map((state, i) => {
     const route = routes[i % routes.length]!
     const frame = Ferry.step(state, { actions: [route[(turn + i) % route.length]!].map(Ferry.local) })
-    if (frame.receipts[0]!._tag !== "Accepted") throw new Error("Unexpected refusal")
+    if (!frame.events.some(e => e._tag === "Answered" || e._tag === "Flashed" || e._tag === "Restarted")) {
+      throw new Error("Unexpected dialogue outcome")
+    }
     if (frame.events.some(e => e._tag === "Claimed")) claimed++
     return frame.state
   })

@@ -15,7 +15,7 @@ const blank = { name: "Test", clock: Tick.fixed(60), model: Schema.Struct({}) }
 
 it("decision facts spawn before motion, system facts drive the model and the existing story cursor", () => {
   const story = Story.start(Couriers, {})
-  story.send(new Dispatch({ parcel: "a", speed: 0 })).step().rejected(new InvalidSpeed())
+  story.send(new Dispatch({ parcel: "a", speed: 0 })).step().emitted(new InvalidSpeed())
   assert.equal(story.state.world.size, 0)
   story.send(send()).step().emitted(new Dispatched({ parcel: "a", speed: 3 }))
   const [parcel] = story.state.world.rows(Packages)
