@@ -286,7 +286,7 @@ it.effect("idle reservations wake at their deadline and preempt a later invitati
 it.effect("larger teams balance by roster order, protect reserved seats and transfer leadership", () =>
   Effect.gen(function*() {
     const rules = Multiplayer.bind(Multiplayer.define(Race.scene, {
-      maxPlayers: 4, input: {}
+      maxPlayers: 4
     }), ["a", "b", "c", "d"])
     const guests = yield* SessionAuth.guests()
     const rooms = yield* Rooms.open(rules, {}, {

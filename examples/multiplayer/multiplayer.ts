@@ -14,7 +14,7 @@ export const Track = Scene.define({
     coral: Schema.Finite, mint: Schema.Finite,
     ready: Schema.Struct({ coral: Schema.Int, mint: Schema.Int })
   }),
-  input: { coral: Input.axis(), mint: Input.axis() },
+  input: { move: Input.axis() },
   messages: [Dash],
   events: [Dashed, Tired]
 }).logic({
@@ -27,7 +27,7 @@ export const Track = Scene.define({
     }
   },
   step($) {
-    const move = (id: typeof Player.Type) => $.model[id] + $.input[id] +
+    const move = (id: typeof Player.Type) => $.model[id] + ($.players[id === "coral" ? 0 : 1]?.input.move ?? 0) +
       ($.model.ready[id] === $.tick + cooldown ? 6 + Math.floor($.random() * 3) : 0)
     return $.evolve({ coral: move("coral"), mint: move("mint") })
   }
@@ -35,7 +35,5 @@ export const Track = Scene.define({
 
 // Player identity comes from the connection. Each player can only move and dash for themselves.
 export const Race = Multiplayer.bind(Multiplayer.define(Track, {
-  maxPlayers: 2,
-  input: { move: Input.axis() },
-  controls: ({ seats }) => ({ coral: seats[0]!.move, mint: seats[1]?.move ?? 0 })
+  maxPlayers: 2
 }), ["coral", "mint"])

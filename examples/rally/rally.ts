@@ -33,7 +33,7 @@ export const ArenaLogic = Arena.logic({
   })
 })
 
-export const OnlineArena = Multiplayer.define(ArenaLogic, { maxPlayers: 2, input: {} })
+export const OnlineArena = Multiplayer.define(ArenaLogic, { maxPlayers: 2 })
 type Group = { readonly id: string }
 type Playlist = "race"
 type Assignment = ClientHost.Assignment<string, ClientHost.JoinError | Session.TickFailed>

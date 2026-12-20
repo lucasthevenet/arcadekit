@@ -7,15 +7,10 @@ Pass one scene to `Multiplayer.define`. A local parent can keep menus, practice 
 
 ```ts
 import { Effect } from "effect"
-import { Input } from "arcadekit"
 import { Multiplayer } from "arcadekit/multiplayer"
 import { Track, Dash } from "./examples/multiplayer/multiplayer.ts"
 
-const online = Multiplayer.define(Track, {
-  maxPlayers: 2,
-  input: { move: Input.axis() },
-  controls: ({ seats }) => ({ coral: seats[0]!.move, mint: seats[1]?.move ?? 0 })
-})
+const online = Multiplayer.define(Track, { maxPlayers: 2 })
 
 const run = Effect.scoped(Effect.gen(function*() {
   const race = Multiplayer.bind(online, ["coral", "mint"])
@@ -36,7 +31,7 @@ const run = Effect.scoped(Effect.gen(function*() {
 ## Define the rules
 
 - `maxPlayers` is the capacity. Use `ServerHost.start(online, props, { match, players })` or `Multiplayer.bind(online, labels)` for unique, nonempty slot labels. `Multiplayer.bind(online)` allocates every slot with decimal labels. Slot order stays fixed. Read public membership and presence from `$.players`. A reserved slot can have a member while absent.
-- `input` describes one player's sample. `controls({ seats, order, players, state, tick })` combines samples in slot order. `order[slot]` gives the stable label. `players[slot]` gives this tick's occupant and presence. `state` is the previous tick. `predict({ previous, player, tick })` fills missing samples for active players and defaults to holding the previous values. Both callbacks run during rewinds and must be pure.
+- Declare one player's input on the scene. Read per-slot controls through `$.players[slot].input` in the simulation. The optional `predict({ previous, player, tick })` fills missing samples and defaults to holding previous values. It runs again during rewinds and must be pure.
 - `Message.player` supplies the network codec from the scene registry. The decision gets `player.slot` separately from the payload. Keep authority-only requests on `Message.make`. Resolve requests in seat order and then send order.
 - Set `build` when rules or content change. The definition signature covers the scene version, tick rate, capacity, message tags, input layout, hash interval and build. Binding adds the ordered slot labels to the wire signature. Wire version 5 validates the roster, seat and prediction limit on admission and carries confirmed membership changes.
 - Only the host acquires policy services. A full simulation client can see the state needed to replay it. Use [replication](/guides/replication/) for private state.

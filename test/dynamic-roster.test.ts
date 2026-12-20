@@ -17,10 +17,10 @@ const arena = Scene.define({
     Earn: $ => $.evolve({ inventory: items =>
       items.map((item, i) => i === $.player.slot ? "prize-" + $.player.member : item) })
   },
-  step: $ => $.evolve({ distance: n => n + $.input.move })
+  step: $ => $.evolve({ distance: n => n + $.players[1]!.input.move })
 })
 const rules = Multiplayer.bind(Multiplayer.define(arena, {
-  maxPlayers: 2, hashInterval: 1, input: { move: Input.axis() }, controls: ({ seats }) => ({ move: seats[1]!.move })
+  maxPlayers: 2, hashInterval: 1
 }), ["left", "right"])
 
 it("validates membership, forbids absent senders and installs the roster before messages", () => {
@@ -56,7 +56,7 @@ it.effect("a player cannot put a membership change in an input packet", () =>
   }))
 
 it("allocates decimal slot labels up to capacity", () => {
-  const match = Multiplayer.bind(Multiplayer.define(arena, { maxPlayers: 64, input: {} }))
+  const match = Multiplayer.bind(Multiplayer.define(arena, { maxPlayers: 64 }))
   assert.equal(match.players.length, 64)
   assert.equal(match.players[63], "63")
 })

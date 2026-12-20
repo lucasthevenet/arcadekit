@@ -2,6 +2,7 @@ import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
 import { Event, Input, Message, Scene, Session, Tick } from "arcadekit"
+import { Multiplayer } from "arcadekit/multiplayer"
 import { Replay } from "arcadekit/replay"
 
 class Fire extends Message.player("Fire") {}
@@ -57,3 +58,18 @@ it("validates local frames, neutralizes absent slots and preserves slot zero sho
   assert.deepEqual(scene.step(state, { roster, players: [sample, sample] }).state.model, [0.5, 0])
   assert.throws(() => scene.step(state, { roster, players: [sample, { ...sample, commands: [new Fire()] }] }), /sender/)
 })
+
+it.effect("reconciles late controls and a command from slot 63 without packing scene controls", () =>
+  Effect.gen(function*() {
+    const game = Multiplayer.bind(Multiplayer.define(scene, { maxPlayers: 64, hashInterval: 1 }))
+    const host = yield* Multiplayer.host(game, {}, { match: "range" })
+    const player = yield* Multiplayer.client(game, "63", yield* host.snapshot("63"))
+    const ticket = yield* player.player.send(new Fire())
+    const sample = yield* player.step({ aim: 0.5 })
+    yield* host.step()
+    assert.equal((yield* host.receive("63", sample.packet)).rollback?.from, 1)
+    yield* player.receive(yield* host.confirm())
+    assert.equal((yield* ticket.awaitConfirmed).player.slot, 63)
+    assert.equal(yield* player.checkpoint, yield* host.checkpoint)
+    assert.deepEqual(yield* host.read(s => s.confirmed.model), [...Array(63).fill(0), 0.5])
+  }))

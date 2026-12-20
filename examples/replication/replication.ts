@@ -40,9 +40,7 @@ const clamp = (x: number, low: number, high: number) => Math.max(low, Math.min(x
 export const Reef = Scene.define({
   name: "LanternReef", clock: Tick.fixed(hz),
   model: Schema.Struct({ amber: vessel, aqua: vessel, sites: Schema.Array(site) }),
-  input: {
-    ax: axis(), ay: axis(), pointA: button(), bx: axis(), by: axis(), pointB: button()
-  }
+  input: { x: axis(), y: axis(), point: button() }
 }).logic({
   init($) {
     const offset = () => Math.floor($.random() * 17) - 8
@@ -55,7 +53,7 @@ export const Reef = Scene.define({
     }
   },
   step($) {
-    const { model, input, tick } = $
+    const { model, players: [first, second], tick } = $
     const sites = model.sites.slice()
     function move(p: typeof vessel.Type, dx: number, dy: number, steer: boolean) {
       if (steer) {
@@ -73,17 +71,14 @@ export const Reef = Scene.define({
       const target = kinds[(kinds.indexOf(p.target) + 1 + Math.floor($.random() * 2)) % kinds.length]!
       return { x, y, facing, target, count: p.count + 1 }
     }
-    const amber = move(model.amber, input.ax, input.ay, input.pointA)
-    const aqua = move(model.aqua, input.bx, input.by, input.pointB)
+    const amber = move(model.amber, first!.input.x, first!.input.y, first!.input.point)
+    const aqua = move(model.aqua, second?.input.x ?? 0, second?.input.y ?? 0, second?.input.point ?? false)
     return { amber, aqua, sites }
   }
 })
 
 export const Expedition = Multiplayer.bind(Multiplayer.define(Reef, {
-  maxPlayers: 2, input: { x: axis(), y: axis(), point: button() },
-  predict: () => ({}),
-  controls: ({ seats: [a, b] }) =>
-    ({ ax: a!.x, ay: a!.y, pointA: a!.point, bx: b?.x ?? 0, by: b?.y ?? 0, pointB: b?.point ?? false })
+  maxPlayers: 2, predict: () => ({})
 }), pilots)
 
 export const survey = Replica.project(Expedition, ChartView, {

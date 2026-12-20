@@ -221,7 +221,7 @@ it("the same order cannot consume or pay twice, including multiple messages in o
 it.effect("late multiplayer crafting rolls back a competing brew without spending the shared stock twice", () =>
   Effect.gen(function*() {
     const rules = Multiplayer.bind(Multiplayer.define(Moonbrew, {
-      maxPlayers: 2, input: {}, hashInterval: 1
+      maxPlayers: 2, hashInterval: 1
     }), ["first", "second"])
     const host = yield* Multiplayer.host(rules, {}, { match: "shop" })
     const snapshot = yield* host.snapshot("first")

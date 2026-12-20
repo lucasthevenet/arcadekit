@@ -2,7 +2,6 @@ import type * as Player from "../Player.js"
 import type * as Input from "../Input.js"
 import type * as Scene from "../Scene.js"
 import { TickFailed } from "../internal/errors.js"
-import { sync } from "../internal/simulation.js"
 import { measured, type Probe } from "../internal/trace.js"
 import { hash } from "../replay/Snapshot.js"
 import type { Bound } from "./definition.js"
@@ -80,13 +79,13 @@ export function timeline<D extends Scene.Spec, P extends string, L extends Input
         const input = actual?.input ?? wire.predict(player, tick, before.choices[i]!.input)
         return { input, commands: actual?.commands ?? [] }
       })
-      const seats = Object.freeze(choices.map(choice => choice.input))
-      const input = rules.controls({ tick, state, players, order, seats })
-      sync(input)
-      // Roster order, then send order: receipt i belongs to the i-th command of this tick.
-      const messages = choices.flatMap(({ commands }, slot) =>
-        commands.map(({ value: message }) => ({ message, player: { slot } })))
-      const batch = { input, messages, roster: players }
+      // The same slot-ordered frames drive local play, prediction and confirmation.
+      const batch = {
+        roster: players,
+        players: choices.map(({ input, commands }) => ({
+          input, commands: commands.map(command => command.value)
+        })) as readonly Scene.PlayerFrame<D>[]
+      }
       const meter = probe()
       const frame = meter ? measured(meter, scene.step, state, batch) : scene.step(state, batch)
       return { state: frame.state, frame, received, choices, missing: Object.freeze(missing) }

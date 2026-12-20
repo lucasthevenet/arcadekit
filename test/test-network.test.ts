@@ -179,7 +179,7 @@ it.effect("replica views converge despite loss, jitter, duplication and a tempor
       if (i === 120 || i === 160) link.partition(i === 120)
       link.advance()
       for (const ack of yield* link.server.drain) pub.control(ack)
-      state = Reef.step(state, { input: { ax: i % 100 < 50 ? 1 : -1 } }).state
+      state = Reef.step(state, { input: { x: i % 100 < 50 ? 1 : -1 } }).state
       states.push(state)
       const packet = pub.snapshot(state)
       if (packet) yield* link.server.send(packet)

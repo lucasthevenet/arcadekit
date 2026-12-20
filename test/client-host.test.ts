@@ -18,7 +18,7 @@ class Resume extends Message.player("Resume") {}
 const Field = Scene.define({
   name: "Field", clock: Tick.fixed(20),
   model: Schema.Struct({ paused: Schema.Boolean, a: Schema.Finite, b: Schema.Finite }),
-  input: { a: Input.axis(), b: Input.axis() },
+  input: { move: Input.axis() },
   messages: [Pause, Resume],
   events: [Paused, AlreadyPaused, Resumed]
 }).logic({
@@ -27,14 +27,11 @@ const Field = Scene.define({
     Pause: $ => $.model.paused ? $.emit(new AlreadyPaused()) : $.evolve({ paused: true }).emit(new Paused()),
     Resume: $ => $.evolve({ paused: false }).emit(new Resumed())
   },
-  step: $ => $.evolve({ a: $.model.a + $.input.a, b: $.model.b + $.input.b })
+  step: $ => $.evolve({ a: $.model.a + $.players[0]!.input.move, b: $.model.b + $.players[1]!.input.move })
 })
 
-const input = { move: Input.axis() }
 const Duel = Multiplayer.bind(Multiplayer.define(Field, {
-  maxPlayers: 2,
-  input,
-  controls: ({ seats }) => ({ a: seats[0]!.move, b: seats[1]!.move })
+  maxPlayers: 2
 }), ["a", "b"])
 
 const period = 1000 / Field.spec.clock.hz

@@ -18,9 +18,7 @@ export const Court = Scene.define({
   }),
   messages: [Serve],
   events: [Served],
-  input: {
-    coral: Input.axis(), blue: Input.axis(), left: Input.button(), right: Input.button()
-  }
+  input: { aim: Input.axis(), active: Input.button() }
 }).logic({
   init: () => ({
     coral: fresh(), blue: fresh(), playing: false, serveAt: 0, x: 400, y: 200, dx: 0, dy: 0, rally: 0
@@ -37,7 +35,7 @@ export const Court = Scene.define({
     }
   },
   step($) {
-    const { tick, model: m, input } = $
+    const { tick, model: m, players: [leftInput, rightInput] } = $
     function move(p: typeof paddle.Type, active: boolean, axis: number) {
       const last = active ? tick : p.last
       const target = active ? 200 + Math.round(axis * 152) : p.target
@@ -45,8 +43,8 @@ export const Court = Scene.define({
       const goal = live ? target : 200 + clamp(m.y - 200, 152)
       return { ...p, last, target, y: p.y + clamp(goal - p.y, live ? 20 : 7) }
     }
-    const coral = move(m.coral, input.left, input.coral)
-    const blue = move(m.blue, input.right, input.blue)
+    const coral = move(m.coral, leftInput!.input.active, leftInput!.input.aim)
+    const blue = move(m.blue, rightInput?.input.active ?? false, rightInput?.input.aim ?? 0)
     if (!human(tick, coral.last) && !human(tick, blue.last)) {
       return { ...m, coral: fresh(), blue: fresh(), playing: false, x: 400, y: 200, dx: 0, dy: 0, rally: 0 }
     }
@@ -82,12 +80,8 @@ export const Court = Scene.define({
 
 export const Rally = Multiplayer.bind(Multiplayer.define(Court, {
   maxPlayers: 2, build: "rally-1",
-  input: { aim: Input.axis(), active: Input.button() },
   // The model holds a target briefly, then hands an idle paddle to the computer.
-  predict: () => ({}),
-  controls: ({ seats: [coral, blue] }) => ({
-    coral: coral!.aim, blue: blue?.aim ?? 0, left: coral!.active, right: blue?.active ?? false
-  })
+  predict: () => ({})
 }), ["coral", "blue"])
 export type Player = typeof Rally.players[number]
 export type State = Scene.State<typeof Court.spec>

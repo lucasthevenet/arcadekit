@@ -7,7 +7,7 @@ import { Boost, Race } from "../examples/race/race.ts"
 
 const options = {
   message: Arbitrary.Constant(new Dash()),
-  input: Arbitrary.Constant({ mint: 1 })
+  input: Arbitrary.Constant({ move: 1 })
 }
 const batch = Property.batch(Track, options)
 const checking = Property.check(Track, {}, {
@@ -17,7 +17,7 @@ const prepared = Scene.define({
   name: "level", clock: Tick.fixed(60), prepared: Schema.String, model: Schema.String
 }).logic({ init: $ => $.prepared })
 Property.check(prepared, {}, { prepared: "map" })
-const devices = Devices.make(Track.spec.input, { bindings: { mint: Input.keys("KeyA", "KeyD") }, onPress: { Space: "go" } })
+const devices = Devices.make(Track.spec.input, { bindings: { move: Input.keys("KeyA", "KeyD") }, onPress: { Space: "go" } })
 const sample = devices.at(1, d => d.key("KeyD", true)).sample()
 const opening = TestNetwork.pair()
 declare const link: Effect.Success<typeof opening>
@@ -31,14 +31,14 @@ export type Checks = [
   Check<Equal<Effect.Error<typeof checking>, Property.Failure<typeof Track.spec>>>,
   Check<Equal<Effect.Services<typeof opening>, Scope.Scope>>,
   Check<Equal<typeof sample.commands[number], "go">>,
-  Check<Equal<typeof sample.input.mint, number>>,
+  Check<Equal<typeof sample.input.move, number>>,
   Check<Equal<Effect.Services<typeof test>, Meters>>,
   Check<Equal<Effect.Error<typeof test>, Leaks.Failure | "timeout">>
 ]
 // @ts-expect-error No messages from another scene
 Property.batch(Track, { message: Arbitrary.Constant(new Boost()) })
 // @ts-expect-error Control generators preserve the input layout
-Property.batch(Track, { input: Arbitrary.Constant({ mint: false }) })
+Property.batch(Track, { input: Arbitrary.Constant({ move: false }) })
 // @ts-expect-error Props are required even when generated messages are empty
 Property.check(Race, {})
 // @ts-expect-error Prepared scenes require their prepared payload
@@ -48,7 +48,7 @@ Property.run(prepared, {}, { gameSeed: 0, batches: [] }, { prepared: 12 })
 // @ts-expect-error Wrong model
 Property.check(Track, {}, { invariant: frame => frame.state.model.nonexistent })
 // @ts-expect-error Button binding for an axis
-Devices.make(Track.spec.input, { bindings: { mint: Input.key("KeyA") } })
+Devices.make(Track.spec.input, { bindings: { move: Input.key("KeyA") } })
 // @ts-expect-error Standard gamepad names are checked
 devices.button(0, "UpLeft", true)
 // @ts-expect-error Probes must count resources

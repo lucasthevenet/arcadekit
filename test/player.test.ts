@@ -21,7 +21,7 @@ const Arena = Scene.define({
   }
 })
 const arena = Arena
-const online = Multiplayer.bind(Multiplayer.define(arena, { maxPlayers: 2, input: {} }), ["red", "blue"])
+const online = Multiplayer.bind(Multiplayer.define(arena, { maxPlayers: 2 }), ["red", "blue"])
 
 it.effect("local and online player handles use the same declarations and sender-aware replay", () =>
   Effect.gen(function*() {

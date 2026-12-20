@@ -1,6 +1,5 @@
 import type WebSocket from "ws"
 import { type Effect, type Scope } from "effect"
-import { Input } from "arcadekit"
 import { Multiplayer } from "arcadekit/multiplayer"
 import { Replay } from "arcadekit/replay"
 import { ServerHost } from "arcadekit/server"
@@ -8,7 +7,7 @@ import { Transport } from "arcadekit/transport"
 import { Ranked, type Scores, type Unavailable } from "../examples/race/ranked.ts"
 
 const rules = Multiplayer.bind(Multiplayer.define(Ranked, {
-  maxPlayers: 2, input: { go: Input.button() }
+  maxPlayers: 2
 }), ["north", "south"])
 const started = ServerHost.start(rules, { runId: "1" }, { match: "ranked" })
 declare const host: Effect.Success<typeof started>
