@@ -9,7 +9,7 @@ export function interpolate<D extends Scene.Spec>(
 ): Renderer.Frame<D> {
   const { alpha, dropped, backlog } = timing
   return {
-    ...state, size, alpha, dropped, backlog,
+    ...state, slots: state.players.map(p => p.slot), size, alpha, dropped, backlog,
     lerp: read => {
       const start = read(previous.model)
       return start + alpha * (read(state.model) - start)

@@ -8,7 +8,7 @@ export const screen = Three.configure({ background: 0x246b7a, antialias: true, p
   .scene(Circuit)
   .make({
     size: [480, 200],
-    onPress: { Space: new Restart() },
+    profiles: [{ name: "Controls", onPress: { Space: new Restart() } }],
     view(h) {
       const toWorld = (pixel: number) => pixel / 50 - 4.8
       const x = toWorld(h.lerp(m => m.x) + 24)

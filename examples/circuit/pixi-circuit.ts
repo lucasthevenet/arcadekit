@@ -9,7 +9,7 @@ export const screen = Pixi.configure({ background: 0x12243e, pixelRatio: 2, scal
   .withAssets({ car: Art.car })
   .make({
     size: [480, 200],
-    onPress: { Space: new Restart() },
+    profiles: [{ name: "Controls", onPress: { Space: new Restart() } }],
     view(h, model) {
       const { name, start, finish } = h.prepared.course
       const x = h.lerp(m => m.x)

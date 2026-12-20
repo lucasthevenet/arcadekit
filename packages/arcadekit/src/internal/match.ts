@@ -34,7 +34,7 @@ export function openMatch<S extends Scene.Any, I extends S, E, R, P>(
     const definition = { initial, name: initial.spec.name, version: initial.spec.version ?? 1 }
     const start: Start<S, I> = "checkpoint" in source
       ? yield* restore<S, I>(definition, source.checkpoint)
-      : { props: source.props, seed: options.seed ?? 0 }
+      : { props: source.props, seed: options.seed ?? 0, players: options.players ?? 1 }
     const inputLimit = capacity(options.inputCapacity ?? 256)
     const eventLimit = capacity(options.eventCapacity ?? 256)
     const policyLimit = capacity(options.policyCapacity ?? 64)
@@ -65,7 +65,7 @@ export function openMatch<S extends Scene.Any, I extends S, E, R, P>(
     const lock = Semaphore.makeUnsafe(1)
 
     function send<T extends S, A extends Scene.Intent<T["spec"]>>(
-      scene: T, message: A, options?: { readonly instance: number }, playerOnly = false
+      scene: T, message: A, options?: { readonly instance: number; readonly slot?: number }, playerOnly = false
     ) {
       type Outcome = Scene.Receipt<Extract<Scene.Messages<T["spec"]>, { readonly tag: A["_tag"] }>>
       return lock.withPermit(Effect.suspend<Ticket<Outcome>, Closed | Inactive | InputFull, never>(() => {
@@ -85,7 +85,11 @@ export function openMatch<S extends Scene.Any, I extends S, E, R, P>(
           )
         }
         if (target.slot.external) return Effect.fail(new Closed())
-        return target.slot.input.enqueue(local<S["spec"]>(scene)(message, playerOnly)) as Effect.Effect<Ticket<Outcome>, InputFull>
+        const slot = options?.slot ?? 0
+        if (!Number.isSafeInteger(slot) || slot < 0 || slot >= (target.slot.state as Scene.State<S["spec"]>).players.length) {
+          return Effect.fail(new Inactive({ scene: scene.spec.name }))
+        }
+        return target.slot.input.enqueue(local<S["spec"]>(scene)(message, playerOnly, slot)) as Effect.Effect<Ticket<Outcome>, InputFull>
       }))
     }
 
@@ -215,7 +219,7 @@ export function openMatch<S extends Scene.Any, I extends S, E, R, P>(
       step, send,
       player: (scene, options) => {
         const target = walk(tree.roots).find(m => sameScene(m.slot.scene, scene) && (!options || options.instance === m.slot.id))
-        return { slot: target?.slot.link?.handle.player.slot ?? 0, send: message => send(scene, message, options, true) }
+        return { slot: target?.slot.link?.handle.player.slot ?? options?.slot ?? 0, send: message => send(scene, message, options, true) }
       },
       read: <A>(select: (s: Snapshot<S, P>) => A) =>
         Effect.suspend(() => match.closed ? Effect.fail(new Closed()) : Effect.succeed(select(state))),

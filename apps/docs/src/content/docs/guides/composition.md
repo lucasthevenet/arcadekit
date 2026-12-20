@@ -114,7 +114,7 @@ const Home = Canvas.scene(Lobby).make({
 })
 
 const Track = Canvas.scene(Race).make({
-  onPress: { Space: new Boost() },
+  profiles: [{ name: "Controls", onPress: { Space: new Boost() } }],
   view: h => h.circle("runner", {
     x: 24 + h.lerp(m => m.distance) * 4.32, y: 80, radius: 9, fill: "#7cedcf"
   })
@@ -137,13 +137,13 @@ const screen = Canvas.scene(WindRelay).make({
   size: [480, 160],
   view: (h, model) => [
     h.rect("sky", { x: 0, y: 0, width: h.size[0], height: h.size[1], fill: "#102a43" }),
-    h.children.lobby(Home, { onPress: { Enter: new Start({ runId: "practice" }) } }),
-    h.children.race(Track, { onPress: { KeyP: new PauseRun() } }),
+    h.children.lobby(Home, { profiles: [{ name: "Shortcuts", onPress: { Enter: new Start({ runId: "practice" }) } }] }),
+    h.children.race(Track, { profiles: [{ name: "Shortcuts", onPress: { Space: new Boost(), KeyP: new PauseRun() } }] }),
     model._tag === "Racing" && !model.paused ? h.text("hint", {
       x: 24, y: 132, font: "14px sans-serif", fill: "#fff", value: "P to pause"
     }) : null,
-    h.children.pause(Menu, { onPress: { Enter: new Continue() } }),
-    h.children.results(Finish, { onPress: { Enter: new ReturnHome() } })
+    h.children.pause(Menu, { profiles: [{ name: "Shortcuts", onPress: { Enter: new Continue() } }] }),
+    h.children.results(Finish, { profiles: [{ name: "Shortcuts", onPress: { Enter: new ReturnHome() } }] })
   ]
 })
 
@@ -158,6 +158,6 @@ Keep `view` pure. The host can call a parent view with the proposed state to pre
 
 In a browser app, start `Effect.runFork(mount(canvas))` and interrupt the returned fiber to unmount. Focus the canvas, press Enter to start, Space to boost, P to pause and Enter to resume or leave results.
 
-The active panel supplies input bindings. Messages go to the nearest scene that declares them, starting with the focused child and moving up the tree. The track binds Space to `Boost`. Its placement adds P for `PauseRun`. Race handles `Boost` and WindRelay handles `PauseRun`. A gamepad can send the same message with `triggers: [Input.press(Input.gamepad("Start"), new PauseRun())]`.
+The active panel supplies input bindings. Messages go to the nearest scene that declares them, starting with the focused child and moving up the tree. The track binds Space to `Boost`. Its placement replaces the defaults with Space for `Boost` and P for `PauseRun`. Race handles `Boost` and WindRelay handles `PauseRun`. A gamepad can send the same message with `triggers: [Input.press(Input.pad("Start"), new PauseRun())]`.
 
 Input clears on a foreground change. On Canvas 2D, set `crossfadeMs: 150` beside `size` for an optional visual transition. The host blends the prior canvas bitmap with the incoming scene without retaining the old instance or delaying input. The WebGL and WebGPU adapters use immediate switches and report `Renderer.Unavailable` if a crossfade is requested.

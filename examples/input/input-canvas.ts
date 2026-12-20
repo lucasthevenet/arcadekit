@@ -1,37 +1,39 @@
 import { Effect, Schema } from "effect"
-import { UiSchema } from "effect/ui"
-import { Html } from "effect/ui/html"
-import { Input } from "arcadekit"
+import { Input, Message } from "arcadekit"
 import { Browser, BrowserHost, Canvas } from "arcadekit/browser"
-import { finish, gates, halfGap, period, Rush, seats, Toggle } from "./input.ts"
+import { finish, gates, halfGap, period, Rush, lanes, Toggle } from "./input.ts"
 
-function lane(pad: number, keys: Input.Keys) {
-  const zone = { x: pad / 2, y: 0, width: 0.5, height: 1 }
-  return {
-    move: Input.strongest(keys, Input.analog(Input.gamepadAxis("LeftX", pad), { deadZone: 0.15, quantize: 64 })),
-    touching: Input.touch(zone), target: Input.touchAxis("x", zone)
-  }
-}
 const letters = Input.keys("KeyA", "KeyD")
 const arrows = Input.keys("ArrowLeft", "ArrowRight")
-const bindings = (swap: boolean) => seats.bindings({
-  coral: lane(0, swap ? arrows : letters), mint: lane(1, swap ? letters : arrows)
-})
+function profiles(swapped: boolean) {
+  return lanes.map((name, seat) => {
+    const zone = { x: seat / 2, y: 0, width: 0.5, height: 1 }
+    const keys = swapped === (seat === 0) ? arrows : letters
+    return Input.pair(Input.profile(Rush.spec.input, {
+      name,
+      bindings: {
+        move: Input.strongest(keys, Input.analog(Input.padAxis("LeftX"), { deadZone: 0.15 })),
+        touching: Input.touch(zone), target: Input.touchAxis("x", zone),
+        drag: Input.mouse(), cursor: Input.pointer("x")
+      },
+      triggers: [Input.press(seat ? Input.pad("South") : Input.any(Input.key("Space"), Input.pad("South")), new Toggle())]
+    }), { seat, gamepad: seat })
+  })
+}
 const colors = { coral: "#ff937b", mint: "#67e2c4" }
 const ship = ["    w    ", "    x    ", "   xwx   ", "  xxwxx  ", " xx...xx ", "xxx...xxx", "x  xxx  x"]
 const size = 480
 
 export const screen = Canvas.scene(Rush).make({
   size: [2 * size, 408],
-  bindings: { ...bindings(false), drag: Input.mouse(), cursor: Input.pointer("x") },
-  triggers: [Input.press(Input.any(Input.key("Space"), Input.gamepad("South"), Input.gamepad("South", 1)), new Toggle())],
+  profiles: profiles(false),
   view(h) {
     const nodes: Canvas.Node[] = []
     const rect = (x: number, y: number, width: number, height: number, fill: string) =>
       nodes.push(h.rect(String(nodes.length), { x, y, width, height, fill }))
     const time = h.lerp(m => m.time)
     const marker = 334
-    for (const [index, player] of seats.players.entries()) {
+    for (const [index, player] of lanes.entries()) {
       const left = index * size
       const color = colors[player]
       const at = (x: number) => left + (x + 1) * size / 2
@@ -70,19 +72,7 @@ export const screen = Canvas.scene(Rush).make({
   }
 })
 
-const Keys = UiSchema.TaggedEnum({ Swap: {} })
-const Keyboard = Html.component({
-  name: "Keyboard", model: Schema.Boolean, message: Keys, events: Schema.Boolean
-}).make({
-  init: () => false,
-  update: { Swap: $ => $.set(!$.model).emit(!$.model) },
-  view: (h, swapped) => h.aside(
-    h.span(h.kbd.attr("id", "left").children(swapped ? "← →" : "A D"), " Coral"),
-    h.button.attr("id", "swap").on("click", Keys.Swap()).children("Swap keys"),
-    h.span(h.kbd("Space"), " Start / pause"),
-    h.span(h.kbd.attr("id", "right").children(swapped ? "A D" : "← →"), " Mint")
-  )
-})
+class Swap extends Message.make("Swap") {}
 
 export const play = Effect.scoped(Effect.gen(function*() {
   let surface: Browser.Surface<typeof Rush.spec> | undefined
@@ -91,13 +81,17 @@ export const play = Effect.scoped(Effect.gen(function*() {
     Effect.sync(() => { surface = mounted; focus() }),
     () => Effect.sync(() => { surface = undefined })
   )
-  const Controls = Browser.scene(Rush).make({
+  const Controls = Browser.scene(Rush, {
+    model: Schema.Struct({ swapped: Schema.Boolean }), messages: [Swap]
+  }).make({
+    init: () => ({ swapped: false }),
+    update: { Swap: $ => $.evolve({ swapped: value => !value }) },
     view: (h, m) => {
       const toggle = m.running ? "Pause" : m.time === finish ? "Play again" : m.time ? "Resume" : "Start run"
       const status = m.time === finish
         ? m.coral.score === m.mint.score ? "Tie game" : m.coral.score > m.mint.score ? "Coral wins" : "Mint wins"
         : m.running ? "Gate " + (1 + Math.floor(m.time / period)) + " / " + gates.length : m.time ? "Paused" : gates.length + " gates"
-      const score = (id: typeof seats.players[number], name: string) =>
+      const score = (id: typeof lanes[number], name: string) =>
         h.article(h.strong.attr("id", id).children(String(m[id].score).padStart(2, "0")), " " + name)
       return h.div(
         h.header(
@@ -111,14 +105,16 @@ export const play = Effect.scoped(Effect.gen(function*() {
         h.div.class("track").children(h.div.attr("id", "progress").style({ width: (100 * m.time / finish) + "%" })),
         h.viewport(screen, {
           label: "Gate Rush. Coral on the left, Mint on the right. Steer through the glowing gaps.",
-          onMount: connect
+          profiles: profiles(h.local.swapped), onMount: connect
         }),
-        Keyboard(h, { onEmit: swapped => {
-          if (surface?.input) Effect.runSync(surface.input.rebind({ bindings: bindings(swapped) }))
-          focus()
-        } })
+        h.aside(
+          h.span(h.kbd.attr("id", "left").children(h.local.swapped ? "← →" : "A D"), " Coral"),
+          h.button.attr("id", "swap").on("click", () => { focus(); return new Swap() }).children("Swap keys"),
+          h.span(h.kbd("Space"), " Start / pause"),
+          h.span(h.kbd.attr("id", "right").children(h.local.swapped ? "A D" : "← →"), " Mint")
+        )
       )
     }
   })
-  yield* BrowserHost.run(Controls, {}, document.getElementById("ui")!)
+  yield* BrowserHost.run(Controls, {}, document.getElementById("ui")!, { players: 2 })
 }))

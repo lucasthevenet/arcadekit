@@ -11,7 +11,7 @@ const invalid = new Dispatch({ parcel: "overspeed", speed: 14 })
 export const Route = deliveryRoute(480)
 const screen = Canvas.scene(Route).make({
   size: [600, 228],
-  onPress: { Space: local, Enter: express, KeyX: invalid },
+  profiles: [{ name: "Controls", onPress: { Space: local, Enter: express, KeyX: invalid } }],
   view(h, model) {
     const rect = (key: string, x: number, y: number, width: number, height: number, fill: string) =>
       h.rect(key, { x, y, width, height, fill })

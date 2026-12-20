@@ -71,7 +71,7 @@ export function play(canvas: HTMLCanvasElement) {
       view: h => [
         h.rect("sky", { x: 0, y: 0, width: h.size[0], height: h.size[1], fill: "#102a43" }),
         h.children.landing(LandingView),
-        h.children.result(ResultView, { onPress: { Space: new DropAgain() } })
+        h.children.result(ResultView, { profiles: [{ name: "Shortcuts", onPress: { Space: new DropAgain() } }] })
       ]
     })
     return yield* BrowserHost.run(screen, {}, canvas)

@@ -2,28 +2,21 @@
 
 ## Several players on one device
 
-Import `Input` from `arcadekit`. Use `Input.seats(playerIds, layout)` to repeat a control layout for local players. Give `seats.layout` to the scene and use `seats.read(ctx.input, player)` in its rules. Bind each player's devices with `seats.bindings` in the browser.
-
-Use `Input.controller` or the `TestDevices` rig from `arcadekit/testing` to test two simultaneous inputs. Verify that each seat reads its own controls.
-
-In the harbor, both crew members hold ready to depart. The pilot uses the keyboard and the keeper uses a gamepad. During the run they have different jobs, so bind the pilot's steering to `move` and the keeper's lamp press to `LightBeacon`.
+Define one layout on the scene. Pass `{ players: 2 }` to the host or session and read each slot from `$.players`. Use paired profiles for local devices.
 
 ```ts
-// src/crew/Local.ts
 import { Input } from "arcadekit"
 
-export const crew = Input.seats(["pilot", "keeper"], Input.layout({ ready: Input.button() }))
-export const readyBindings = crew.bindings({
-  pilot: { ready: Input.key("Enter") },
-  keeper: { ready: Input.pad("South") }
-})
-
-export function bothReady(input: Input.State<typeof crew.layout>) {
-  return crew.read(input, "pilot").ready && crew.read(input, "keeper").ready
-}
+export const crew = Input.layout({ ready: Input.button() })
+export const profiles = [
+  Input.profile(crew, { name: "Pilot", bindings: { ready: Input.key("Enter") } }),
+  Input.pair(Input.profile(crew, { name: "Keeper", bindings: { ready: Input.pad("South") } }), {
+    seat: 1, gamepad: 0
+  })
+]
 ```
 
-Read [Local multiplayer](https://arcadekit.dev/guides/input/).
+Use `TestDevices.make(crew, profiles, { players: 2 })` to check simultaneous input. Read both frames with `rig.frames()`.
 
 ## Simulate the same game on clients and the authority
 

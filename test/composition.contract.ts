@@ -92,7 +92,7 @@ Canvas.scene(WindRelay).make({
     // @ts-expect-error there is no such binding
     h.children.missing(menu),
     // @ts-expect-error the lobby and its parent cannot boost
-    h.children.lobby(menu, { onPress: { Enter: new Boost() } })
+    h.children.lobby(menu, { profiles: [{ name: "Shortcuts", onPress: { Enter: new Boost() } }] })
   ]
 })
 // @ts-expect-error no steer field in the race
@@ -158,7 +158,7 @@ Canvas.scene(WindRelay).make({
     // @ts-expect-error a race view cannot occupy the lobby
     h.children.lobby(gameView)
     // @ts-expect-error shortcuts target messages belonging to the parent or child
-    h.children.lobby(Canvas.scene(Lobby).make({ view: () => null }), { onPress: { Enter: new Boost() } })
+    h.children.lobby(Canvas.scene(Lobby).make({ view: () => null }), { profiles: [{ name: "Shortcuts", onPress: { Enter: new Boost() } }] })
     const race = h.children.race
     return [
       race.active && race.status === "active" ? race(gameView) : null,

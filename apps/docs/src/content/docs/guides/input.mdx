@@ -31,17 +31,17 @@ import { Boost, Race } from "./examples/race/race.ts"
 
 const steer = Input.strongest(
   Input.keys("KeyA", "KeyD"),
-  Input.analog(Input.gamepadAxis("LeftX"), { deadZone: 0.15, curve: 1.4, quantize: 64 }),
+  Input.analog(Input.padAxis("LeftX"), { deadZone: 0.15, curve: 1.4, quantize: 64 }),
   Input.touchAxis("x")
 )
 const rink = Canvas.scene(Rink).make({
-  size: [320, 180], bindings: { steer },
+  size: [320, 180], profiles: [{ name: "Controls", bindings: { steer } }],
   view: (h, model) => h.circle("skater", { x: model.x, y: 90, radius: 8, fill: "teal" })
 })
 
-const boost = Input.any(Input.key("Space"), Input.mouse(), Input.touch(), Input.gamepad("South"))
+const boost = Input.any(Input.key("Space"), Input.mouse(), Input.touch(), Input.pad("South"))
 const run = Canvas.scene(Race).make({
-  size: [320, 180], triggers: [Input.press(boost, new Boost())],
+  size: [320, 180], profiles: [{ name: "Controls", triggers: [Input.press(boost, new Boost())] }],
   view: (h, model) => h.circle("runner", { x: model.distance, y: 90, radius: 8, fill: "coral" })
 })
 ```
@@ -54,12 +54,12 @@ Use `bindings` for held values. Use `triggers` for one-shot messages, including 
 | `mouse("left")`, `pointer("x")` | Mouse or pen buttons and position relative to the canvas. Left and top are −1, center is zero, right and bottom are 1. |
 | `delta("x", 80)`, `wheel("y", 100)` | Accumulate motion or scroll until the next tick, divide by the scale, clamp and reset. Wheel line and page units use 16 pixels and the canvas height. |
 | `touch(zone)`, `touchAxis("y", zone)` | The default zone spans the canvas. Set `{ x, y, width, height }` in fractions from the top left. The first finger that starts in a zone drives its axis, clamped to that zone even during a drag outside. |
-| `gamepad("South", 1)`, `gamepadAxis("LeftX", 1)`, `gamepadValue("RightTrigger", 1)` | Read a button, stick or analog button value from slot 1. The default slot is 0. Use standard names or numeric indices. Missing devices are neutral. |
+| `pad("South")`, `padAxis("LeftX")`, `padValue("RightTrigger")` | Read a button, stick or analog button value from the paired gamepad or any unclaimed gamepad. Use standard names or numeric indices. Missing devices are neutral. |
 | `buttons(negative, positive)`, `threshold(axis, -0.5)` | Convert two buttons to an axis or an axis to a button. A negative threshold selects the negative direction. |
 | `any(...)`, `chord(...)`, `strongest(...)` | Hold any button, hold every button, or select the largest absolute axis value. Earlier axes win ties. |
 | `analog(axis, options)` | Rescale after a dead zone, apply an exponent, optionally invert and quantize. The step count is per direction. |
 
-Click or tab into the canvas for keyboard and gamepad input. Gamepads are polled once per tick, so a tap entirely between polls can be missed. The host captures active pointers and disables browser touch gestures on the canvas while touch bindings are active. Blur, visibility changes, inspector suspension, foreground changes and rebinding clear held state and pending commands. A held gamepad button must be released before it can fire again.
+Click or tab into the canvas for keyboard input. The host polls gamepads on animation frames, so a tap entirely between polls can be missed. The host captures active pointers and disables browser touch gestures on the canvas while touch bindings are active. Blur, visibility changes, inspector suspension, foreground changes and rebinding clear held state and pending commands. A held gamepad button must be released before it can fire again.
 
 ## Pair profiles with local seats
 
@@ -80,55 +80,32 @@ const frames = reader.sample()
 
 Use `Input.rebind(keys, { move: Input.arrows })` to derive a new profile. Save patches with `Schema.Record(Schema.String, Schema.NullOr(Input.Binding))`. Each seat keeps the strongest axis or vector and combines held buttons. Later profiles take precedence for commands on the same physical source.
 
-## Rebind controls and open a context
+## Select active profiles
 
-```ts
-const handle = yield* BrowserHost.mountEffect(rink, {}, canvas)
-yield* handle.input.rebind({ bindings: { steer: Input.keys("ArrowLeft", "ArrowRight") } })
-yield* Effect.scoped(Effect.gen(function*() {
-  yield* handle.input.context({})
-  yield* showSettings
-}))
-yield* handle.input.reset
-```
+Give a renderer a list such as `profiles: [keys, pad]` or derive the list from confirmed state with `profiles: ({ model }) => model.paused ? [menu] : [keys, pad]`. A child placement can replace that list, including passing `[]` to disable controls. Use screen-local state for preferences like a keyboard swap. [Gate Rush](../../../../../../examples/input/input-canvas.ts) shows this with two players.
 
-Changes belong to one mount. A patch updates named bindings, with `null` clearing one. Supplying `triggers` or `onPress` replaces that list or table. A shortcut can send a message handled by the focused scene or its nearest ancestor that declares it. `reset` restores the original profile. For a stage, use `handle.input(Race)` to configure that panel, even while another scene is in front.
+Pass `{ players: 2 }` as the last argument to `BrowserHost.run` or `BrowserHost.mountEffect`. Read the local slots from `h.slots`. Each paired profile addresses one seat. A shortcut can target the nearest ancestor declaring its message.
 
-A context takes over controls for its Effect scope. Closing it restores the previous mapping, including changes made to the base while the context was open. The simulation keeps ticking. Pass `{ blockBelow: false }` as the second argument to keep lower bindings and triggers. Higher bindings override matching control names and both trigger lists run, top first.
-
-## Local players and custom drivers
-
-```ts
-const seats = Input.seats(["coral", "mint"], Input.layout({ move: Input.axis() }))
-const bindings = seats.bindings({
-  coral: { move: Input.keys("KeyA", "KeyD") },
-  mint: { move: Input.gamepadAxis("LeftX", 1) }
-})
-const controller = Input.controller(seats.layout, { bindings })
-controller.key("KeyD", true)
-const { input } = controller.sample()
-console.log(seats.read(input, "coral").move) // 1
-```
-
-Pass `seats.layout` as a scene's `input` and use `seats.read($.input, player)` in its rules. The layout uses flat names like `"mint.move"`. [Gate Rush](../../../../../../examples/input/input.ts) combines local seats with [shared pointer controls and a keyboard picker](../../../../../../examples/input/input-canvas.ts). The DOM-free controller accepts virtual key, pointer and wheel events and an optional array of gamepads at `sample(pads)`.
+## Custom drivers
 
 For your own tick loop, open a scoped reader from `arcadekit/browser`. With the [multiplayer race](../../../../../../examples/multiplayer/multiplayer.ts), step with the sample's controls and send each of its commands.
 
 ```ts
 import { BrowserInput } from "arcadekit/browser"
-import { Race as OnlineRace } from "./examples/multiplayer/multiplayer.ts"
+import { Dash, Race as OnlineRace } from "./examples/multiplayer/multiplayer.ts"
 
-const reader = yield* BrowserInput.open(canvas, OnlineRace.input, {
+const reader = yield* BrowserInput.open(canvas, OnlineRace.input, [{
+  name: "Online",
   bindings: { move: Input.keys("KeyA", "KeyD") },
-  triggers: [Input.press(Input.gamepad("South"), "dash")]
-})
+  triggers: [Input.press(Input.pad("South"), new Dash())]
+}])
 // Once per local prediction tick
 const { input, commands } = yield* reader.sample
-for (const command of commands) yield* client.send(command)
+for (const command of commands) yield* client.player.send(command)
 const frame = yield* client.step(input)
 ```
 
-`BrowserHost` already owns a reader. Only open a separate one for a canvas you drive yourself. Run `pnpm run test:input` for the Chromium checks, including touch cancellation, simulated gamepads and scope cleanup.
+`BrowserHost` already owns a reader. Only open a separate one for a canvas you drive yourself. Use `reader.frames` to sample every seat at once. Run `pnpm run test:input` for the Chromium checks, including touch cancellation, simulated gamepads and scope cleanup.
 
 ## Local players
 

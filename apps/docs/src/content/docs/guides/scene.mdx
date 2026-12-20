@@ -41,7 +41,7 @@ import { BrowserHost, Canvas } from "arcadekit/browser"
 
 const screen = Canvas.scene(Rink).make({
   size: [320, 180],
-  bindings: { steer: Input.keys("ArrowLeft", "ArrowRight") },
+  profiles: [{ name: "Controls", bindings: { steer: Input.keys("ArrowLeft", "ArrowRight") } }],
   view: h => h.circle("skater", {
     x: h.lerp(m => m.x), y: 90, radius: 8, fill: "#137c72"
   })

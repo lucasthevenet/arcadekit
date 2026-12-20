@@ -66,10 +66,13 @@ export const boardView = (scene: Logic, overhead: () => boolean) => Effect.gen(f
     }
   }).scene(scene).make({
     size: [1080, 540],
-    triggers: [
-      Input.press(Input.any(Input.key("Space"), Input.mouse(), Input.touch()), new Push()),
-      Input.press(Input.key("KeyR"), new Restart())
-    ],
+    profiles: [{
+      name: "Controls",
+      triggers: [
+        Input.press(Input.any(Input.key("Space"), Input.mouse(), Input.touch()), new Push()),
+        Input.press(Input.key("KeyR"), new Restart())
+      ]
+    }],
     view(h) {
       const { world } = h
       return h.group("table",

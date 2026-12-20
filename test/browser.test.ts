@@ -3,6 +3,8 @@ import { it } from "@effect/vitest"
 import { Deferred, Effect, Exit, Fiber, Schema, Scope } from "effect"
 import { BrowserHost, BrowserInput, Canvas, Renderer } from "arcadekit/browser"
 import { Message, Game, Session, Input, Scene } from "arcadekit"
+import { TestDevices } from "arcadekit/testing"
+import { Track, Dash } from "../examples/multiplayer/multiplayer.ts"
 import { Asset } from "arcadekit/assets"
 import { Profiler } from "arcadekit/inspector"
 import { RelayScreen } from "../examples/relay/relay-canvas.ts"
@@ -77,7 +79,7 @@ it("direct Canvas painting passes the model and contextual helper, skipping null
   })
   const state = Rink.initial({})
   const frame: Canvas.Frame<typeof Rink.spec> = {
-    ...state, size: view.size, alpha: 0, dropped: 0, backlog: 0, lerp: read => read(state.model)
+    ...state, slots: [0], size: view.size, alpha: 0, dropped: 0, backlog: 0, lerp: read => read(state.model)
   }
   const ctx = target.canvas.getContext("2d")!
   Canvas.render(ctx, view, frame)
@@ -134,10 +136,34 @@ it.live("background time is excluded when a browser suspends every hidden animat
   }
 }))
 
-it.live("an message consumes a key edge once across multiple ticks and cleans up with its scope", () => Effect.gen(function*() {
+it.live("a paired profile routes held controls and a single tap to its own local slot", () =>
+  Effect.scoped(Effect.gen(function*() {
+    const s = surface()
+    const keys = Input.profile(Track.spec.input, {
+      name: "Keys", bindings: { move: Input.keys("KeyA", "KeyD") }, onPress: { Space: new Dash() }
+    })
+    let slots: readonly number[] = []
+    const screen = Canvas.scene(Track).make({
+      size: [200, 40], profiles: [Input.pair(keys, { seat: 1 })],
+      view(h) { slots = h.slots; return null }
+    })
+    const handle = yield* BrowserHost.mountEffect(screen, {}, s.canvas, { players: 2 })
+    yield* Effect.promise(() => s.advance(0))
+    yield* TestDevices.key("KeyD", true)
+    yield* TestDevices.tap("Space")
+    yield* Effect.promise(() => s.advance(35))
+    assert.deepEqual(slots, [0, 1])
+    const model = yield* handle.read(s => s.model)
+    assert.equal(model.coral, 0)
+    assert.equal(model.ready.coral, 0)
+    assert.ok(model.ready.mint > 2)
+    assert.ok(model.mint >= 8 && model.mint <= 10)
+  })).pipe(Effect.provide(TestDevices.layer)))
+
+it.live("a message consumes a key edge once across multiple ticks and cleans up with its scope", () => Effect.gen(function*() {
   const s = surface()
   const screen = Canvas.scene(Race).make({
-    size: [200, 40], onPress: { Space: new Boost() },
+    size: [200, 40], profiles: [{ name: "Controls", onPress: { Space: new Boost() } }],
     view: (h, model) => h.rect("track", { x: 0, y: 0, width: model.distance, height: 8, fill: "blue" })
   })
   yield* Effect.scoped(Effect.gen(function*() {
@@ -161,79 +187,55 @@ it.live("interrupting a Layer cancels the scheduled frame and removes listeners"
   s.assertReleased()
 }))
 
-it.live("contexts isolate mounts, unwind out of order, clear held keys and preserve live rebinding", () => Effect.gen(function*() {
-  const a = surface()
-  const b = surface()
+it.live("derives profiles per mount from committed state without replaying a held command", () => Effect.gen(function*() {
+  const a = surface(), b = surface()
+  let enabled = true
+  const keys = Input.profile(Rink.spec.input, { name: "Keys", bindings: { steer: Input.keys("KeyA", "KeyD") } })
+  const panel = Canvas.scene(Rink).make({
+    size: [200, 80], profiles: ({ model }) => [enabled && model.x < 166 && keys], view: () => null
+  })
   yield* Effect.scoped(Effect.gen(function*() {
-    const left = yield* BrowserHost.mountEffect(Screen, {}, a.canvas)
+    const left = yield* BrowserHost.mountEffect(panel, {}, a.canvas)
     yield* BrowserHost.mountEffect(Screen, {}, b.canvas)
     const advance = (time: number) => Effect.promise(() => a.advance(time))
     yield* advance(0)
-    a.key("ArrowRight")
-    yield* left.input.rebind({ bindings: { steer: Input.keys("KeyA", "KeyD") } })
     assert.equal(a.key("ArrowRight"), false)
     assert.equal(b.key("ArrowRight"), true)
     assert.equal(a.key("KeyD"), true)
     yield* advance(17)
     assert.equal(yield* left.read(s => s.model.x), 162)
-    const bottom = yield* Scope.fork(yield* Effect.scope)
-    const top = yield* Scope.fork(yield* Effect.scope)
-    yield* left.input.context({}).pipe(Scope.provide(bottom))
-    assert.equal(a.key("KeyD"), false)
-    yield* left.input.context({ bindings: { steer: Input.keys("KeyJ", "KeyL") } }).pipe(Scope.provide(top))
-    yield* Scope.close(bottom, Exit.void)
-    assert.equal(a.key("KeyD"), false)
-    assert.equal(a.key("KeyJ"), true)
+    enabled = false
     yield* advance(34)
-    yield* Scope.close(top, Exit.void)
-    yield* advance(51)
-    assert.equal(yield* left.read(s => s.model.x), 160)
-    assert.equal(a.key("KeyD"), true)
-    yield* left.input.rebind({ bindings: { steer: null } })
     assert.equal(a.key("KeyD"), false)
-    yield* left.input.reset
-    assert.equal(a.key("ArrowRight"), true)
-    yield* left.stop
-    assert.ok((yield* Effect.flip(left.input.reset)) instanceof Session.Closed)
+    enabled = true
+    yield* advance(51)
+    assert.equal(yield* left.read(s => s.model.x), 162)
+    assert.equal(a.key("KeyD"), true)
   }))
   a.assertReleased()
   b.assertReleased()
 }))
 
-it.live("a stage supports parent messages on chords, message triggers and scoped bindings for an inactive panel", () => Effect.gen(function*() {
+it.live("a stage supports parent commands and changes profiles on focus", () => Effect.gen(function*() {
   const s = surface()
   yield* Effect.scoped(Effect.gen(function*() {
     const handle = yield* BrowserHost.mountEffect(RelayScreen, {}, s.canvas)
     const advance = (time: number) => Effect.promise(() => s.advance(time))
-    yield* handle.input(Race).rebind({
-      onPress: {},
-      triggers: [
-        Input.press(Input.key("KeyB"), new Boost()),
-        Input.press(Input.chord(Input.key("ShiftLeft"), Input.key("KeyP")), new PauseRun())
-      ]
-    })
-    yield* handle.input(Pause).context({ onPress: { Escape: new Continue() } })
     yield* advance(0)
     s.key("Enter")
     yield* advance(17)
-    assert.equal(s.key("Space"), false)
-    s.key("KeyB")
-    s.key("KeyP")
+    assert.equal(s.key("Space"), true)
     yield* advance(34)
     const race = yield* handle.read(s => s.current)
     assert.equal(race.name, "Race")
     if (race.name === "Race") assert.equal(race.state.model.charges, 1)
-    s.key("ShiftLeft")
+    s.key("KeyP")
     yield* advance(51)
     assert.equal(yield* handle.read(s => s.current.name), "Pause")
-    assert.equal(s.key("KeyB"), false)
-    assert.equal(s.key("Enter"), false)
-    s.key("Escape")
+    assert.equal(s.key("Space"), false)
+    assert.equal(s.key("Enter"), true)
     yield* advance(68)
     assert.equal(yield* handle.read(s => s.current.name), "Race")
-    assert.equal(s.key("KeyB"), true)
-    yield* handle.input(Race).reset
-    assert.equal(s.key("KeyB"), false)
     assert.equal(s.key("Space"), true)
     assert.equal(s.key("KeyP"), true)
   }))
@@ -243,21 +245,20 @@ it.live("a stage supports parent messages on chords, message triggers and scoped
 it.live("the scoped standalone reader shares the host's overflow and cleanup semantics", () => Effect.gen(function*() {
   const s = surface()
   const scope = Scope.makeUnsafe()
-  const reader = Effect.runSync(BrowserInput.open(s.canvas, Rink.spec.input, {
-    bindings: { steer: Input.keys("ArrowLeft", "ArrowRight") },
-    onPress: { Enter: "go", Space: "go" }
-  }, { inputCapacity: 1 }).pipe(Scope.provide(scope)))
+  const reader = Effect.runSync(BrowserInput.open(s.canvas, Rink.spec.input, [{
+      name: "Shortcuts",
+      bindings: { steer: Input.keys("ArrowLeft", "ArrowRight") },
+      onPress: { Enter: "go", Space: "go", KeyG: "go" }
+    }], { inputCapacity: 1 }).pipe(Scope.provide(scope)))
   s.key("Space")
   s.key("Enter")
   assert.ok(Effect.runSync(Effect.flip(reader.sample)) instanceof Session.InputFull)
   Effect.runSync(Effect.scoped(Effect.gen(function*() {
-    yield* reader.context({ onPress: { KeyG: "go" } }, { blockBelow: false })
     s.key("KeyG")
     s.key("ArrowRight")
     assert.deepEqual(yield* reader.sample, { input: { steer: 1 }, commands: ["go"] })
-    s.key("Enter")
   })))
-  assert.deepEqual(Effect.runSync(reader.sample), { input: { steer: 0 }, commands: [] })
+  assert.deepEqual(Effect.runSync(reader.sample), { input: { steer: 1 }, commands: [] })
   yield* Scope.close(scope, Exit.void)
   assert.ok(Effect.runSync(Effect.flip(reader.sample)) instanceof Session.Closed)
   s.assertReleased()
@@ -356,7 +357,7 @@ it.live("a sleeping scene is omitted and a replacement never interpolates from i
     }
   })
   const rink = Canvas.scene(Rink).make({
-    bindings: { steer: Input.keys("ArrowLeft", "ArrowRight") },
+    profiles: [{ name: "Controls", bindings: { steer: Input.keys("ArrowLeft", "ArrowRight") } }],
     view: h => h.circle("puck", { x: h.lerp(m => m.x), y: 20, radius: 2, fill: "red" })
   })
   const stage = Canvas.scene(Root).make({ size: [320, 180], view: h => h.children.rink(rink) })
@@ -540,7 +541,7 @@ it.live("a live view swap keeps the same child, its input and the previous pictu
       signal.addEventListener("abort", () => reject(new Error("cancelled")))
     }) })
     const alternate = Canvas.scene(Rink).withAssets({ label: Asset.text("label") }).make({
-      bindings: { steer: Input.keys("KeyA", "KeyD") },
+      profiles: [{ name: "Controls", bindings: { steer: Input.keys("KeyA", "KeyD") } }],
       view: h => h.circle("puck", { x: Number(h.assets.label), y: 0, radius: 1, fill: "#fff" })
     })
     let views = 0
@@ -552,7 +553,10 @@ it.live("a live view swap keeps the same child, its input and the previous pictu
         return [
           h.circle("before", { x: model, y: 0, radius: 1, fill: "red" }),
           model === 4 ? null : h.children.rink(model % 2 ? alternate : Screen, {
-            onPress: { KeyR: new Restart() }
+            profiles: [{
+              name: "Shortcuts", onPress: { KeyR: new Restart() },
+              bindings: { steer: model % 2 ? Input.keys("KeyA", "KeyD") : Input.keys("ArrowLeft", "ArrowRight") }
+            }]
           }),
           h.circle("after", { x: -1, y: 0, radius: 1, fill: "blue" })
         ]
@@ -622,7 +626,7 @@ it.live("a failed candidate leaves the previous placement and its shortcuts play
     const screen = Canvas.scene(WindRelay).make({
       size: [80, 40],
       view: (h, model) => model._tag === "Lobby"
-        ? h.children.lobby(menu, { onPress: { Enter: new Start({ runId: "run" }) } })
+        ? h.children.lobby(menu, { profiles: [{ name: "Shortcuts", onPress: { Enter: new Start({ runId: "run" }) } }] })
         : h.children.race(game)
     })
     const store = yield* Asset.make({ fetch: async () => new Response(null, { status: 404 }) })
@@ -740,7 +744,7 @@ it.live("a viewport owns one animation loop, clears old edges and leaves the ses
     const calls: string[] = []
     const live = (name: string) => ({ name, step: () => Effect.sync(() => { steps++ }) })
     const view = BrowserHost.view(s.canvas, {
-      layout: Input.empty, onPress: { Space: "boost" },
+      layout: Input.empty, profiles: [{ name: "Shortcuts", onPress: { Space: "boost" } }],
       mount: Effect.acquireRelease(
         Effect.sync(() => {
           mounts++
@@ -785,7 +789,7 @@ it.live("opening a viewport borrows a frame and scopes device and assets without
     const store = yield* Asset.make({ maxEntries: 0, fetch: async () => new Response("Borrowed") })
     yield* Effect.scoped(Effect.gen(function*() {
       const viewport = yield* screen.open(surface().canvas).pipe(Effect.provideService(Asset.Store, store))
-      viewport.draw(42, { ...frame, size: screen.size, lerp: f => f(frame.model), alpha: 1, dropped: 0, backlog: 0 }, 17)
+      viewport.draw(42, { ...frame, slots: [0], size: screen.size, lerp: f => f(frame.model), alpha: 1, dropped: 0, backlog: 0 }, 17)
       assert.equal(disposed, 0)
     }))
     assert.equal(disposed, 1)

@@ -12,6 +12,6 @@ export interface Receiver {
 
 /** Device observations shared by the surfaces of one host. */
 export class Devices extends Context.Service<Devices, {
-  readonly listen: (receiver: Receiver) => () => void
+  readonly listen: (receiver: Receiver, options?: { readonly gamepad: boolean }) => () => void
   readonly gamepads: () => readonly (GamepadState | null)[]
 }>()("arcadekit/Input/Devices") {}

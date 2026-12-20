@@ -4,8 +4,11 @@ import { PongLogic, Turn } from "./pong.ts"
 
 const Court = Canvas.scene(PongLogic).make({
   size: [800, 360],
-  onPress: { Space: new Turn() },
-  triggers: [Input.press(Input.mouse(), new Turn()), Input.press(Input.touch(), new Turn())],
+  profiles: [{
+    name: "Controls",
+    onPress: { Space: new Turn() },
+    triggers: [Input.press(Input.mouse(), new Turn()), Input.press(Input.touch(), new Turn())]
+  }],
   view: (h, model) => h.paint("court", ctx => court(ctx, model, h.tick))
 })
 

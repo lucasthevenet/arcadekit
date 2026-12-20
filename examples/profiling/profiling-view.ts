@@ -60,7 +60,7 @@ const play = Effect.gen(function*() {
   let aim = 280
   const rain = new Drop({ burst: true, x: 5.6 })
   const screen = Canvas.configure({ pixelRatio: 2 }).scene(scene).make({
-    size: [560, 420], onPress: { Space: rain },
+    size: [560, 420], profiles: [{ name: "Controls", onPress: { Space: rain } }],
     view(h) {
       const nodes = [h.image("board", { image: board, x: 0, y: 0, width: 560, height: 420 })]
       const marker = new Path2D()

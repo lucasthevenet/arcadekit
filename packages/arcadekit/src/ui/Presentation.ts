@@ -147,10 +147,10 @@ export class Frames extends Context.Service<Frames, {
 
 export type Live<L extends Scene.Any> = L extends Scene.Tree
   ? Pick<Session.Match<Scene.Members<L>, never, unknown>, "read" | "changes" | "send" | "player">
-  : Pick<Session.Session<L["spec"]>, "read" | "changes" | "send" | "player">
+  : Pick<Session.Session<L["spec"]>, "read" | "changes" | "send" | "player" | "players">
 export type Services<L extends Scene.Any> = Scene.Requirements<L>
 
-type Leaf = Pick<Session.Session<Scene.Spec>, "read" | "changes" | "send" | "player">
+type Leaf = Pick<Session.Session<Scene.Spec>, "read" | "changes" | "send" | "player" | "players">
 type Tree = Pick<Session.Match<Scene.Any>, "read" | "changes" | "send" | "player">
 
 // Erase only the heterogeneous simulation states inside the bridge.
@@ -201,19 +201,19 @@ export function attach<L extends Scene.Any, R, E>(
       read: id => current.flat.get(id)?.state,
       send: (id, message) => send({ _tag: "@arcadekit/dispatch", id, message })
     }))
-    const dispatch = (event: Input) => Effect.gen(function*() {
+    const dispatch = (event: Input, slot = 0) => Effect.gen(function*() {
       const target = current.flat.get(event.id)
       if (target?.status !== "active") return
       const message = yield* target.logic.decodeMessage(event.message) as Effect.Effect<Message, Scene.InvalidMessage>
       const player = target.logic.spec.messages?.find(a => a.tag === message._tag)?.source === "player"
-      const address = { instance: event.id }
+      const address = { instance: event.id, slot }
       if (Scene.isTree(logic)) {
         const tree = live as Tree
         if (player) yield* tree.player(target.logic, address).send(message as never)
         else yield* tree.send(target.logic, message as never, address)
       } else {
         const leaf = live as Leaf
-        if (player) yield* leaf.player.send(message as never)
+        if (player) yield* leaf.players[slot]!.send(message as never)
         else yield* leaf.send(message as never)
       }
     })
@@ -237,7 +237,7 @@ export function attach<L extends Scene.Any, R, E>(
       status: (id: number) => current.flat.get(id)?.status,
       current: (id: number) => current.flat.get(id)?.state,
       previous: (id: number) => previous.flat.get(id)?.state,
-      dispatch: (id: number, message: unknown) => dispatch({ _tag: "@arcadekit/dispatch", id, message })
+      dispatch: (id: number, message: unknown, slot = 0) => dispatch({ _tag: "@arcadekit/dispatch", id, message }, slot)
     }
   })
 }

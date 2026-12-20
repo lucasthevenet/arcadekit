@@ -22,10 +22,13 @@ export const play = Effect.scoped(Effect.gen(function*() {
   const choices = ([0, 1, 2] as const).map(flower => new Select({ flower }))
   const screen = Canvas.scene(Meadow).make({
     size: [width * 2, height * 2],
-    onPress: {
-      Space: new Pause(), KeyR: new Weather(), KeyN: new Advance(),
-      Digit1: choices[0]!, Digit2: choices[1]!, Digit3: choices[2]!
-    },
+    profiles: [{
+      name: "Controls",
+      onPress: {
+        Space: new Pause(), KeyR: new Weather(), KeyN: new Advance(),
+        Digit1: choices[0]!, Digit2: choices[1]!, Digit3: choices[2]!
+      }
+    }],
     view(h, m) {
       const board = m.bee.board
       const wet = Sky.matches(m.sky, "Wet")

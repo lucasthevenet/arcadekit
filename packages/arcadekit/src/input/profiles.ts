@@ -54,7 +54,8 @@ export interface Profile<L extends Layout, C = never> extends Mapping<L, C> {
   readonly seat?: number
   readonly gamepad?: number
 }
-export type Profiles<L extends Layout, C> = readonly (Profile<L, C> | false | null | undefined)[]
+export type Entry<L extends Layout, C> = Omit<Profile<L, C>, "controls"> & { readonly controls?: L["controls"] }
+export type Profiles<L extends Layout, C> = readonly (Entry<L, C> | false | null | undefined)[]
 
 const codecs = { Axis: Schema.is(axis), Vector: Schema.is(vector), Button: Schema.is(button) }
 

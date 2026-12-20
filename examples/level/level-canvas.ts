@@ -30,7 +30,7 @@ export const play = (sources: readonly string[]) => Effect.scoped(Effect.gen(fun
   const west = new Drive({ direction: -1 }), east = new Drive({ direction: 1 }), stop = new Drive({ direction: 0 })
   const screen = Canvas.configure({ pixelRatio: 2 }).scene(Alpine).make({
     size: [width, height],
-    onPress: { ArrowLeft: west, ArrowRight: east, Space: stop, KeyR: new Reset() },
+    profiles: [{ name: "Controls", onPress: { ArrowLeft: west, ArrowRight: east, Space: stop, KeyR: new Reset() } }],
     view: (h, model) => h.paint("route", ctx => paint(ctx, model, h, zoom / 100))
   })
   const Controls = Browser.scene(Alpine).make({

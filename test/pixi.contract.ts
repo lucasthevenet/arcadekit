@@ -6,7 +6,7 @@ import { Rink } from "../examples/rink/rink.ts"
 Pixi.scene(Rink).make({
   size: [320, 180],
   // @ts-expect-error an axis needs a key pair
-  bindings: { steer: Input.key("ArrowLeft") },
+  profiles: [{ name: "Controls", bindings: { steer: Input.key("ArrowLeft") } }],
   view(h, model) {
     // @ts-expect-error undeclared assets
     void h.assets
