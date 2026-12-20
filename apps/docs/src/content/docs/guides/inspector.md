@@ -25,7 +25,7 @@ export function debug(canvas: HTMLCanvasElement) {
 | Panel | What to look for |
 | --- | --- |
 | **Scenes** | Select a scene instance to see its status, local tick, model, sampled input, props, prepared data and random state. Changed scalar fields show the preceding value. |
-| **Activity** | Filter messages, events and transitions by kind, name or scene. Transitions show changes to the child tree and requests to join or leave a session. Select a row to inspect its tick and expand the payload or rejection reason. |
+| **Activity** | Filter messages, events and transitions by kind, name or scene. Transitions show changes to the child tree and requests to join or leave a session. Select a row to inspect its tick and expand the payload and inspect event sources, including the originating player slot. |
 | **World** | Enter an entity index or step between live entities. Inspect its generation, components, incoming and outgoing relations, resources and scheduled systems. |
 | **Profile** | Select a slow tick, inspect its system timings and compare display frames, memory and network samples. |
 

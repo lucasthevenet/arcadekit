@@ -15,7 +15,7 @@ Start at tick zero with `yield* Story.make(scene, props, options)` inside `it.ef
 | `at(tick)` | Asserts the current tick. It does not advance time. |
 | `expect(model)` | Checks the model. A record can specify just the top-level fields that matter. |
 | `emitted(event)` | Consume the next event. Check payloads as well as tags. |
-| `expectNoEvents()` | Checks for outstanding events. Refusals are tracked separately. |
+| `expectNoEvents()` | Checks for outstanding events, including feedback about blocked requests. |
 | `done()` | Fails on outstanding messages or events. `Story.make` runs this check automatically on successful scope exit. |
 
 For a synchronous story, use `Story.start(scene, props, options)` and call `done()` explicitly. For a specific receipt's message and tick, inspect `scene.step(state, batch).receipts` directly. For timer messages inspect `frame.scheduled`.
