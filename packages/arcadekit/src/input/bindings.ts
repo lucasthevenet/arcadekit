@@ -33,7 +33,7 @@ export type ButtonBinding =
   | Key
   | { readonly _tag: "Mouse"; readonly mask: number }
   | { readonly _tag: "Touch"; readonly zone: Zone }
-  | { readonly _tag: "PadButton"; readonly pad: number; readonly index: number }
+  | { readonly _tag: "PadButton"; readonly pad?: number; readonly index: number }
   | { readonly _tag: "Any" | "Chord"; readonly sources: readonly ButtonBinding[] }
   | { readonly _tag: "Threshold"; readonly source: AxisBinding; readonly at: number }
 
@@ -43,7 +43,7 @@ export type AxisBinding =
   | { readonly _tag: "Pointer"; readonly axis: Dimension }
   | { readonly _tag: "Delta" | "Wheel"; readonly axis: Dimension; readonly scale: number }
   | { readonly _tag: "TouchAxis"; readonly zone: Zone; readonly axis: Dimension }
-  | { readonly _tag: "PadAxis" | "PadValue"; readonly pad: number; readonly index: number }
+  | { readonly _tag: "PadAxis" | "PadValue"; readonly pad?: number; readonly index: number }
   | { readonly _tag: "Strongest"; readonly sources: readonly AxisBinding[] }
   | { readonly _tag: "Analog"; readonly source: AxisBinding; readonly options: AnalogOptions }
 
@@ -51,9 +51,9 @@ export type VectorBinding =
   | { readonly _tag: "XY"; readonly x: AxisBinding; readonly y: AxisBinding }
   | { readonly _tag: "Radial"; readonly source: VectorBinding; readonly options: AnalogOptions }
 
-type Binding<C> = C extends Axis ? AxisBinding : C extends Vector ? VectorBinding : ButtonBinding
+type Source<C> = C extends Axis ? AxisBinding : C extends Vector ? VectorBinding : ButtonBinding
 export type Bindings<L extends Layout> = {
-  readonly [K in keyof L["controls"]]?: Binding<L["controls"][K]> | null
+  readonly [K in keyof L["controls"]]?: Source<L["controls"][K]> | null
 }
 
 function code(value: string) {
@@ -96,6 +96,13 @@ function index(value: number) {
 function buttonIndex(button: PadButton | number) {
   return index(typeof button === "number" ? button : buttonsByName[button])
 }
+
+export const pad = (button: PadButton | number) =>
+  Object.freeze({ _tag: "PadButton" as const, index: buttonIndex(button) })
+export const padValue = (button: PadButton | number): AxisBinding =>
+  Object.freeze({ _tag: "PadValue", index: buttonIndex(button) })
+export const padAxis = (axis: PadAxis | number): AxisBinding =>
+  Object.freeze({ _tag: "PadAxis", index: index(typeof axis === "number" ? axis : axesByName[axis]) })
 
 /** The second argument selects the browser gamepad slot. Names use the standard mapping. */
 export const gamepad = (button: PadButton | number, pad = 0): ButtonBinding =>
@@ -147,7 +154,7 @@ export const xy = (x: AxisBinding, y: AxisBinding): VectorBinding => Object.free
 export const wasd = xy(keys("KeyA", "KeyD"), keys("KeyW", "KeyS"))
 export const arrows = xy(keys("ArrowLeft", "ArrowRight"), keys("ArrowUp", "ArrowDown"))
 export const stick = (side: "Left" | "Right"): VectorBinding =>
-  xy(gamepadAxis(side === "Left" ? "LeftX" : "RightX"), gamepadAxis(side === "Left" ? "LeftY" : "RightY"))
+  xy(padAxis(side === "Left" ? "LeftX" : "RightX"), padAxis(side === "Left" ? "LeftY" : "RightY"))
 
 export function analog(source: AxisBinding, options: AnalogOptions): AxisBinding
 export function analog(source: VectorBinding, options: AnalogOptions): VectorBinding
@@ -171,11 +178,14 @@ export function threshold(source: AxisBinding, at = 0.5): ButtonBinding {
 export interface Trigger<C> {
   readonly when: "press" | "release" | { readonly delay: number; readonly interval: number }
   readonly source: ButtonBinding
-  readonly command: C
+  readonly command: C | ((device: { readonly gamepad: number }) => C)
 }
 
-export const press = <const C>(source: ButtonBinding, command: C): Trigger<C> =>
-  Object.freeze({ when: "press", source, command })
+export function press<const C>(source: ReturnType<typeof pad>, command: (device: { readonly gamepad: number }) => C): Trigger<C>
+export function press<const C>(source: ButtonBinding, command: C): Trigger<C>
+export function press<C>(source: ButtonBinding, command: Trigger<C>["command"]): Trigger<C> {
+  return Object.freeze({ when: "press", source, command })
+}
 export const release = <const C>(source: ButtonBinding, command: C): Trigger<C> =>
   Object.freeze({ when: "release", source, command })
 
@@ -187,7 +197,7 @@ export function repeat<const C>(
   return Object.freeze({ when: Object.freeze({ delay, interval }), source, command })
 }
 
-export interface Profile<L extends Layout, C = never> {
+export interface Mapping<L extends Layout, C = never> {
   readonly bindings?: Bindings<L>
   /** Keyboard shorthand for press(key(code), command). */
   readonly onPress?: Readonly<Record<string, C>>

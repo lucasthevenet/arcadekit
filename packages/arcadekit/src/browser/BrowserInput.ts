@@ -14,7 +14,7 @@ export interface Reader<L extends Input.Layout, C> extends Settings<L, C> {
 
 /** For a custom tick driver or Multiplayer.client. BrowserHost already owns a reader for its canvas. */
 export function open<const L extends Input.Layout, const C = never>(
-  canvas: HTMLCanvasElement, layout: L, profile: Input.Profile<NoInfer<L>, C>,
+  canvas: HTMLCanvasElement, layout: L, profile: Input.Mapping<NoInfer<L>, C>,
   options: { readonly inputCapacity?: number; readonly onBlur?: () => void } = {}
 ): Effect.Effect<Reader<L, C>, CanvasUnavailable, Scope.Scope> {
   return Effect.gen(function*() {

@@ -30,7 +30,9 @@ export function signals() {
   const movement = point()
   const scroll = point()
   const devices = { keys, mouse: 0, pointer: false, touch: false, wheel: false, pads: new Set<number>() }
-  const pads = new Map<number, Array<(p: GamepadState | undefined, arm: boolean) => void>>()
+  type Pads = readonly (GamepadState | null)[]
+  const pads: Array<(list: Pads, arm: boolean, disconnect: boolean) => void> = []
+  let source: number | undefined
 
   function finger(zone: Zone) {
     for (const f of fingers.values()) {
@@ -38,18 +40,39 @@ export function signals() {
     }
   }
 
-  // Cache each referenced pad value at the tick boundary. Some browsers mutate Gamepad objects in place.
-  function pad(slot: number, read: (pad: GamepadState) => number) {
-    devices.pads.add(slot)
+  // Cache physical values on every poll. Browsers can mutate Gamepad objects in place.
+  function pad(slot: number | undefined, read: (pad: GamepadState) => number) {
+    devices.pads.add(slot ?? 0)
     let value = 0
-    let blocked = false
-    if (!pads.has(slot)) pads.set(slot, [])
-    pads.get(slot)!.push((p, arm) => {
-      const next = p ? clamp(read(p)) : 0
-      blocked = (arm || blocked) && Math.abs(next) >= 0.1
-      value = blocked ? 0 : next
+    let selected: number | undefined
+    const blocked = new Set<number>()
+    pads.push((list, arm, disconnect) => {
+      if (disconnect) {
+        if (selected !== undefined && !list[selected]) {
+          selected = undefined
+          value = 0
+        }
+        for (const id of blocked) if (!list[id]) blocked.delete(id)
+        return
+      }
+      value = 0
+      selected = undefined
+      for (let i = slot ?? 0; i < (slot !== undefined ? slot + 1 : list.length); i++) {
+        const gamepad = list[i]
+        if (!gamepad || gamepad.connected === false) continue
+        const next = clamp(read(gamepad))
+        if (arm && Math.abs(next) >= 0.1) blocked.add(i)
+        if (Math.abs(next) < 0.1) blocked.delete(i)
+        if (!blocked.has(i) && Math.abs(next) > Math.abs(value)) {
+          selected = i
+          value = next
+        }
+      }
     })
-    return () => value
+    return () => {
+      if (selected !== undefined) source = selected
+      return value
+    }
   }
 
   function axis(binding: AxisBinding): () => number {
@@ -165,5 +188,12 @@ export function signals() {
     movement.x = movement.y = scroll.x = scroll.y = 0
   }
 
-  return { axis, button, vector, held, fingers, mouse, movement, scroll, devices, pads, flush }
+  return {
+    axis, button, vector, held, fingers, mouse, movement, scroll, devices, flush,
+    poll(list: Pads, arm: boolean, disconnect: boolean) {
+      for (const poll of pads) poll(list, arm, disconnect)
+    },
+    start() { source = undefined },
+    get source() { return source }
+  }
 }
