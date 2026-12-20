@@ -2,21 +2,20 @@ import * as Data from "effect/Data"
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import { freeze } from "../internal/data.js"
+import { Emission } from "../internal/emission.js"
 import { Roster } from "../internal/roster.js"
 import * as Snapshot from "./Snapshot.js"
 
 const number = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 const hash = Schema.String.check(Schema.isPattern(/^[0-9a-f]{16}$/))
 const player = Schema.optionalKey(Schema.Struct({ slot: number }))
-const receipt = Schema.Union([
-  Schema.TaggedStruct("Accepted", { player, action: Schema.JsonObject, events: Schema.Array(Schema.JsonObject) }),
-  Schema.TaggedStruct("Rejected", { player, action: Schema.JsonObject, reason: Schema.JsonObject })
-])
+const receipt = Schema.Struct({ player, action: Schema.JsonObject })
 const frame = Schema.Struct({
   roster: Schema.optionalKey(Roster),
   name: Schema.String, id: number,
   input: Schema.Record(Schema.String, Schema.Union([Schema.Finite, Schema.Boolean])),
   receipts: Schema.Array(receipt),
+  emissions: Schema.optionalKey(Schema.Array(Emission)),
   scheduled: Schema.optionalKey(Schema.Array(Schema.Struct({ key: Schema.String, receipt }))),
   events: Schema.Array(Schema.JsonObject),
   state: Schema.Struct({
@@ -39,7 +38,7 @@ const tick = Schema.Struct({
   checkpoint: Schema.optionalKey(Schema.String)
 })
 const format = Schema.Struct({
-  format: Schema.Literal(5),
+  format: Schema.Literal(6),
   random: Schema.Literal("lcg32/1"),
   build: Schema.optionalKey(Schema.String),
   worlds: Schema.Literals(["hash", "full"]),

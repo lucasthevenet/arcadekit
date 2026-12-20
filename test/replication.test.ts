@@ -384,6 +384,6 @@ it.effect("a replicated player's late command applies once and a reconnect numbe
     yield* received(1)
     yield* server.advance
     yield* server.stop
-    const receipts = Array.from(yield* Fiber.join(frames), frame => frame.receipts.map(r => [r.tick, r._tag]))
-    assert.deepEqual(receipts.flat(), [[4, "Accepted"], [6, "Rejected"]])
+    const receipts = Array.from(yield* Fiber.join(frames), frame => frame.receipts.map(r => [r.tick, r.action._tag]))
+    assert.deepEqual(receipts.flat(), [[4, "Dash"], [6, "Dash"]])
   }), 5000)

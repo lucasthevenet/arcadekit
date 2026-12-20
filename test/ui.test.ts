@@ -56,7 +56,7 @@ it.effect("HUD selects props, preserves the mount while racing, sends intents an
     buttons[0]!()
     yield* Effect.yieldNow
     const frame = yield* session.step()
-    assert.equal(frame.receipts[0]?._tag, "Accepted")
+    assert.equal(frame.receipts[0]?.tick, frame.state.tick)
     yield* Effect.yieldNow
     assert.deepEqual(log, ["HUD 0 opened with 2", "remaining 1"])
     yield* session.stop

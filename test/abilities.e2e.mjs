@@ -21,8 +21,8 @@ test("Skybloom casts, cooldowns and replay agree across runtimes", async ({ brow
     const rejected = []
     for (let tick = 1; tick <= 520; tick++) {
       if (timeline[tick]) yield* game.send(timeline[tick])
-      const { state: { model }, receipts } = yield* game.step()
-      if (receipts[0]?._tag === "Rejected") rejected.push([tick, receipts[0].reason.reason._tag])
+      const { state: { model }, events } = yield* game.step()
+      for (const event of events) if (event._tag === "Blocked") rejected.push([tick, event.reason._tag])
       if (tick === 81) {
         assert.equal(model.spells.active, null)
         assert.equal(model.trees[0].growth, 1)

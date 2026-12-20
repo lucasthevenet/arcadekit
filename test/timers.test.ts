@@ -1,15 +1,15 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Action, Event, Session, Rejection, Scene, Tick } from "arcadekit"
+import { Action, Event, Session, Scene, Tick } from "arcadekit"
 import { Replay } from "arcadekit/replay"
 import { Multiplayer } from "arcadekit/multiplayer"
 import { Catch, Paint, Starfall, period, rounds } from "../examples/timers/timers.ts"
 
 class Added extends Event.make("Added", { value: Schema.Int }) {}
-class Zero extends Rejection.make("Zero") {}
+class Zero extends Event.make("Zero") {}
 class Add extends Action.make("Add", {
-  input: { value: Schema.NumberFromString }, events: [Added], rejects: [Zero]
+  input: { value: Schema.NumberFromString }, events: [Added, Zero]
 }) {}
 const add = (value: number) => new Add({ value })
 const clock = Tick.fixed(30)
@@ -23,7 +23,7 @@ const Counter = Scene.define({ name: "Counter", clock, model: Schema.Array(Schem
   },
   update: {
     Add($, { value }) {
-      if (!value) return $.reject(new Zero())
+      if (!value) return $.emit(new Zero())
       if (value === 2 && $.tick === 4) assert.equal($.cancel("b"), true)
       if (value === 1) $.after("d", 1, add(4))
       return $.set([...$.model, value]).emit(new Added({ value }))
@@ -41,8 +41,8 @@ it("one-shot and recurring timers run in key order before player actions and res
   const first = Counter.step(saved)
   assert.equal(first.state.timers, saved.timers)
   const due = Counter.step(first.state, { actions: [add(3)] })
-  assert.deepEqual(due.scheduled.map(t => [t.key, t.receipt._tag]),
-    [["a", "Accepted"], ["b", "Accepted"], ["c", "Rejected"]])
+  assert.deepEqual(due.scheduled.map(t => [t.key, t.receipt.action.value]), [["a", 1], ["b", 2], ["c", 0]])
+  assert.deepEqual(due.events.map(e => e._tag), ["Added", "Added", "Zero", "Added"])
   assert.deepEqual(due.state.model, [1, 2, 3])
   assert.deepEqual(due.state.timers.map(t => [t.at, t.key]), [[3, "d"], [4, "b"]])
   const end = Counter.step(Counter.step(due.state).state)

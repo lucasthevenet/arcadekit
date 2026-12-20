@@ -59,7 +59,7 @@ it.effect("the public Rally program releases searches before connecting and owns
       assert.equal(yield* match.read(s => s.current.hosted), true)
       const ticket = yield* match.player(Arena).send(new Boost())
       yield* TestClock.adjust(200)
-      assert.equal((yield* ticket.awaitConfirmed)._tag, "Accepted")
+      assert.ok((yield* ticket.awaitConfirmed).tick > 0)
       if (end === "interrupt") {
         const program = Rally
         const tape = yield* recording.stop

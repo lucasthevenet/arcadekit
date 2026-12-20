@@ -3,7 +3,7 @@ import { it } from "@effect/vitest"
 import { Effect, Fiber, Schema, Stream } from "effect"
 import type { Scope } from "effect"
 import { TestClock } from "effect/testing"
-import { Action, Event, Session, Input, Rejection, Scene, Tick } from "arcadekit"
+import { Action, Event, Session, Input, Scene, Tick } from "arcadekit"
 import { ClientHost } from "arcadekit/client"
 import { Multiplayer } from "arcadekit/multiplayer"
 import { ServerHost } from "arcadekit/server"
@@ -11,8 +11,8 @@ import { TestNetwork } from "arcadekit/testing"
 
 class Paused extends Event.make("Paused") {}
 class Resumed extends Event.make("Resumed") {}
-class AlreadyPaused extends Rejection.make("AlreadyPaused") {}
-class Pause extends Action.player("Pause", { events: [Paused], rejects: [AlreadyPaused] }) {}
+class AlreadyPaused extends Event.make("AlreadyPaused") {}
+class Pause extends Action.player("Pause", { events: [Paused, AlreadyPaused] }) {}
 class Resume extends Action.player("Resume", { events: [Resumed] }) {}
 
 const Field = Scene.define({
@@ -23,7 +23,7 @@ const Field = Scene.define({
 }).logic({
   init: () => ({ paused: false, a: 0, b: 0 }),
   update: {
-    Pause: $ => $.model.paused ? $.reject(new AlreadyPaused()) : $.evolve({ paused: true }).emit(new Paused()),
+    Pause: $ => $.model.paused ? $.emit(new AlreadyPaused()) : $.evolve({ paused: true }).emit(new Paused()),
     Resume: $ => $.evolve({ paused: false }).emit(new Resumed())
   },
   step: $ => $.evolve({ a: $.model.a + $.input.a, b: $.model.b + $.input.b })
@@ -83,25 +83,23 @@ it.effect("a command sent right after joining is accepted once over a slow link"
     const ticket = yield* client.player.send(new Pause())
     yield* TestClock.adjust(2000)
     const receipt = yield* ticket.awaitConfirmed
-    assert.ok(receipt._tag === "Accepted")
-    assert.deepEqual(receipt.events, [new Paused()])
+    assert.ok(receipt.action instanceof Pause)
     assert.equal(facts(frames).filter(fact => fact instanceof Paused).length, 1)
     assert.equal(yield* server.read(s => s.confirmed.model.paused), true)
     assert.equal(yield* client.read(s => s.model.paused), true)
   }), 10_000)
 
-it.effect("a rejected command resolves with its typed reason and is never applied again", () =>
+it.effect("a redundant pause is processed once and emits a confirmed event", () =>
   Effect.gen(function*() {
     const { link, frames, options } = yield* match({ latency: 5 })
     const client = yield* join(ClientHost.join(Duel.definition, reservation(link), options))
     const first = yield* client.player.send(new Pause())
     yield* TestClock.adjust(1000)
-    assert.equal((yield* first.awaitConfirmed)._tag, "Accepted")
+    assert.ok((yield* first.awaitConfirmed).tick > 0)
     const second = yield* client.player.send(new Pause())
     yield* TestClock.adjust(2000)
-    const refusal = yield* second.awaitConfirmed
-    assert.ok(refusal._tag === "Rejected" && refusal.reason instanceof AlreadyPaused)
-    assert.deepEqual(receipts(frames).map(receipt => receipt._tag), ["Accepted", "Rejected"])
+    assert.deepEqual(yield* second.awaitConfirmed, receipts(frames)[1])
+    assert.deepEqual(facts(frames), [new Paused(), new AlreadyPaused()])
   }), 10_000)
 
 it.effect("lost, duplicated and reordered packets still confirm every command once, in send order", () =>
@@ -118,7 +116,7 @@ it.effect("lost, duplicated and reordered packets still confirm every command on
     yield* TestClock.adjust(3000)
     const results = []
     for (const ticket of tickets) results.push(yield* ticket.awaitConfirmed)
-    assert.deepEqual(results.map(result => result._tag), Array(12).fill("Accepted"))
+    assert.deepEqual(results.map(result => result.action._tag), Array(6).fill(["Pause", "Resume"]).flat())
     for (let i = 1; i < results.length; i++) assert.ok(results[i]!.tick >= results[i - 1]!.tick)
     assert.equal(receipts(frames).length, 12)
     const order = Array.from({ length: 12 }, (_, i) => i % 2 ? "Resumed" : "Paused")
@@ -178,8 +176,8 @@ it.effect("after a render stall the client sends small bursts, regains its lead 
     }
     assert.ok((yield* ahead) >= lead - 2)
     for (let i = 0; i < 40; i++) yield* tick
-    assert.equal((yield* before.awaitConfirmed)._tag, "Accepted")
-    assert.equal((yield* during.awaitConfirmed)._tag, "Accepted")
+    assert.ok((yield* before.awaitConfirmed).tick > 0)
+    assert.ok((yield* during.awaitConfirmed).tick > 0)
     assert.deepEqual(facts(frames).map(fact => fact._tag), ["Paused", "Resumed"])
   }), 10_000)
 
@@ -196,7 +194,7 @@ it.effect("a round trip beyond maxPrediction caps the lead and lets the host pre
     yield* TestClock.adjust(3000)
     assert.equal(exit.pollUnsafe(), undefined, "advance never exceeds the window")
     assert.ok((yield* client.prediction.read(s => s.rollbacks)) > rollbacks, "the host keeps predicting the player")
-    assert.equal((yield* durable.awaitConfirmed)._tag, "Accepted")
+    assert.ok((yield* durable.awaitConfirmed).tick > 0)
     const expired = yield* Effect.flip(urgent.awaitConfirmed)
     assert.ok(expired instanceof Multiplayer.Expired && expired.id === urgent.id)
     assert.deepEqual(facts(frames).map(fact => fact._tag), ["Paused"])

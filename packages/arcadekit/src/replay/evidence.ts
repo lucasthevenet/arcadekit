@@ -33,9 +33,7 @@ export function evidence(
     const type = declaration(actions, r.action)
     const action = encode(type, r.action)
     const origin = "player" in r ? { player: r.player as { slot: number } } : {}
-    return r._tag === "Accepted"
-      ? { _tag: r._tag, ...origin, action, events: r.events.map(e => encode(declaration(type.events, e), e)) }
-      : { _tag: r._tag, ...origin, action, reason: encode(declaration(type.rejects, r.reason), r.reason) }
+    return { ...origin, action }
   }
   const receipts = frame.receipts.map(receipt)
   const scheduled = frame.scheduled.map(s => ({ key: s.key, receipt: receipt(s.receipt) }))
@@ -47,6 +45,7 @@ export function evidence(
     JSON.parse(checkpoint ?? scene.checkpoint(frame.state as never))
   return {
     name, id, ...(frame.roster && { roster: frame.roster }), input: frame.input, receipts, events: facts,
+    ...(frame.emissions && { emissions: frame.emissions }),
     ...(scheduled.length && { scheduled }),
     state: {
       tick, model, randomState, ...(randomSeed !== undefined && { randomSeed }),

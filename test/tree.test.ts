@@ -53,7 +53,7 @@ it.effect("each parent owns its children and consumes emitted facts in the same 
     assert.deepEqual(resumed.state.scenes.map(i => i.id), before)
     const ticket = yield* app.send(Level, new Finish())
     const after = yield* app.step()
-    assert.equal((yield* ticket.awaitConfirmed)._tag, "Accepted")
+    assert.ok((yield* ticket.awaitConfirmed).tick > 0)
     assert.equal(after.state.current.name, "Results")
     assert.deepEqual(after.state.current.state.props, { score: 1 })
     assert.deepEqual(after.state.scenes.slice(0, 2).map(i => i.id), before.slice(0, 2))

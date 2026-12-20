@@ -49,7 +49,7 @@ it.effect("practice stays playable until a valid snapshot arrives and resumes fr
     yield* Deferred.await(ready)
     const local = yield* current()!.player.send(new Dash())
     yield* TestClock.adjust(50)
-    assert.equal((yield* local.awaitConfirmed)._tag, "Accepted")
+    assert.ok((yield* local.awaitConfirmed).tick > 0)
     assert.ok((yield* current()!.read(s => s.model.coral)) > 0)
     const pending = yield* first.player.send(new Dash())
     yield* Deferred.succeed(accept, undefined)

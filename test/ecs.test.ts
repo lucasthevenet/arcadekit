@@ -45,7 +45,7 @@ it.effect("a system fact can route a live game, and a replacement owns a fresh w
     const first = (yield* match.step()).state.current
     assert.equal(first.name, "Couriers")
     const id = first.state.world.rows(Movers)[0]!.entity
-    assert.equal((yield* ticket.awaitConfirmed)._tag, "Accepted")
+    assert.ok((yield* ticket.awaitConfirmed).tick > 0)
     for (let t = 0; t < 3; t++) yield* match.step()
     assert.deepEqual(yield* match.read(s => s.current.state.props), { parcel: "a" })
     yield* match.send(game, new Again())

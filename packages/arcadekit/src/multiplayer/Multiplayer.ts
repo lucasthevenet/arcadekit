@@ -52,7 +52,7 @@ export interface Session<D extends Scene.Spec, P extends string, E = never> exte
   readonly changes: <A>(select: (state: State<D, P>) => A) => Stream.Stream<A, Closed>
   /** Confirmed facts only. Corrections never send compensating events. */
   readonly events: Stream.Stream<Runtime.Confirmed<D>, Closed | Runtime.Lagged>
-  /** All final frames in tick order, including rejected actions and ticks with no facts. */
+  /** All final frames in tick order, including ticks with no facts. */
   readonly frames: Stream.Stream<Scene.Frame<D>, Closed | Runtime.Lagged>
   /** Committed scene checkpoint for saves. Use a host snapshot to join the network session. */
   readonly checkpoint: Effect.Effect<string>

@@ -14,13 +14,12 @@ export interface Cursor<D extends Scene.Spec> {
   expect(model: Partial<Scene.Model<D>>): this
   emitted(event: Scene.Fact<D>): this
   requested(name: string): this
-  rejected(reason: Scene.Refusal<D>): this
   expectNoEvents(): this
   done(): void
 }
 
 /**
- * Drive a scene with an explicit clock. Queue actions with `send` and advance with `step`. Finish with `done` to check for unprocessed actions, events and rejections.
+ * Drive a scene with an explicit clock. Queue actions with `send` and advance with `step`. Finish with `done` to check for unprocessed actions and events.
  *
  * @example
  * ```ts
@@ -48,7 +47,6 @@ export function start<D extends Scene.Spec>(
   const pending: Scene.Intent<D>[] = []
   const events: Scene.Fact<D>[] = []
   const requests: string[] = []
-  const refusals: Scene.Refusal<D>[] = []
 
   function fail(message: string): never {
     throw new Error(`${scene.spec.name} at tick ${state.tick} — ${message}`)
@@ -75,9 +73,6 @@ export function start<D extends Scene.Spec>(
         state = frame.state
         events.push(...frame.events)
         for (const request of frame.commands ?? []) requests.push("_tag" in request ? request._tag : request.name)
-        for (const receipt of frame.receipts) {
-          if (receipt._tag === "Rejected") refusals.push(receipt.reason)
-        }
       }
       return this
     },
@@ -105,25 +100,19 @@ export function start<D extends Scene.Spec>(
       requests.shift()
       return this
     },
-    rejected(reason) {
-      compare("rejection", refusals[0], reason)
-      refusals.shift()
-      return this
-    },
     expectNoEvents() {
       if (events.length) fail(`unexpected events ${JSON.stringify(events)}`)
       return this
     },
     done() {
       this.expectNoEvents()
-      if (refusals.length) fail(`unacknowledged rejections ${JSON.stringify(refusals)}`)
       if (requests.length) fail("unacknowledged commands")
       if (pending.length) fail(`unprocessed actions ${JSON.stringify(pending)}`)
     }
   }
 }
 
-/** On a successful scope exit, require every action, event and rejection to be accounted for. */
+/** On a successful scope exit, require every action and event to be accounted for. */
 export function make<D extends Scene.Spec>(
   scene: Scene.Scene<D>,
   props: Scene.Props<D>,

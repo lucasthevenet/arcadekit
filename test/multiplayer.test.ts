@@ -140,7 +140,7 @@ it.effect("only confirmed events reach streams and only the host runs policies, 
     const events = yield* Effect.forkScoped(Stream.runCollect(mint.events), { startImmediately: true })
     const frames = yield* Effect.forkScoped(Stream.runCollect(mint.frames), { startImmediately: true })
     const tape = yield* Replay.record(host)
-    // Reverse arrival order. Each re-simulation must use roster order, including the rejected command.
+    // Reverse arrival order. Each re-simulation must use roster order, including the second dash.
     yield* mint.player.send(new Dash())
     yield* mint.player.send(new Dash())
     const m = yield* mint.step()
@@ -164,12 +164,13 @@ it.effect("only confirmed events reach streams and only the host runs policies, 
       { player: "mint", tick: 1, index: 1, instance: 0 }
     ])
     const confirmed = yield* Fiber.join(events)
-    assert.deepEqual(confirmed.map(e => e.event.player), ["coral", "mint"])
+    assert.deepEqual(confirmed.map(e => e.event.player), ["coral", "mint", "mint"])
     const results = yield* Fiber.join(frames)
     assert.equal(results.length, 1)
-    assert.deepEqual(results[0]!.receipts.map(r => r._tag), ["Accepted", "Accepted", "Rejected"])
-    const receipts = (yield* tape.stop).ticks[0]!.frames[0]!.receipts
-    assert.deepEqual(receipts.map(r => r._tag), ["Accepted", "Accepted", "Rejected"])
+    assert.deepEqual(results[0]!.receipts.map(r => r.player.slot), [0, 1, 1])
+    const recorded = (yield* tape.stop).ticks[0]!.frames[0]!
+    assert.deepEqual(recorded.receipts.map(r => r.player?.slot), [0, 1, 1])
+    assert.deepEqual(recorded.events.map(e => e._tag), ["Dashed", "Dashed", "Tired"])
     assert.equal(yield* mint.checkpoint, yield* host.checkpoint)
   }), 10000)
 
@@ -440,9 +441,8 @@ it.effect("a command whose packet misses its tick applies at the earliest open t
       yield* mint.receive(frame)
     }
     const receipt = yield* ticket.awaitConfirmed
-    assert.equal(receipt._tag, "Accepted")
+    assert.ok(receipt.action instanceof Dash)
     assert.equal(receipt.tick, 2)
-    assert.deepEqual(receipt._tag === "Accepted" && receipt.events, [new Dashed({ player: "coral" })])
     assert.equal(ticket.id, 1)
     yield* mint.stop
     const confirmed = yield* Fiber.join(facts)
@@ -472,14 +472,14 @@ it.effect("duplicated, reordered and stale packets never apply a command twice, 
     packets.push(yield* host.confirm())
     for (const packet of [packets[1]!, ...packets, packets[2]!]) yield* coral.receive(packet)
     const receipt = yield* ticket.awaitConfirmed
-    assert.equal(receipt._tag, "Accepted")
+    assert.ok(receipt.action instanceof Dash)
     assert.equal(receipt.tick, 2)
     yield* coral.stop
     const confirmed = yield* Fiber.join(frames)
     assert.deepEqual(confirmed.map(frame => frame.receipts.length), [0, 1, 0, 0])
   }), 10000)
 
-it.effect("a rejected command resolves with its typed reason and stops riding later packets", () =>
+it.effect("a blocked attempt confirms once and stops riding later packets", () =>
   Effect.gen(function*() {
     const { host, coral } = yield* pair
     const accepted = yield* coral.player.send(new Dash())
@@ -487,12 +487,12 @@ it.effect("a rejected command resolves with its typed reason and stops riding la
     const sent = yield* coral.step()
     assert.deepEqual(JSON.parse(sent.packet).commands, [{ id: 1, value: { _tag: "Dash" } }, { id: 2, value: { _tag: "Dash" } }])
     yield* host.receive("coral", sent.packet)
-    yield* host.step()
+    const { frame } = yield* host.step()
     yield* coral.receive(yield* host.confirm())
-    assert.equal((yield* accepted.awaitConfirmed)._tag, "Accepted")
-    const refusal = yield* rejected.awaitConfirmed
-    assert.ok(refusal._tag === "Rejected" && refusal.reason instanceof Tired)
-    assert.strictEqual(yield* rejected.awaitConfirmed, refusal)
+    assert.ok((yield* accepted.awaitConfirmed).tick > 0)
+    const receipt = yield* rejected.awaitConfirmed
+    assert.deepEqual(frame.events, [new Dashed({ player: "coral" }), new Tired({ player: "coral" })])
+    assert.strictEqual(yield* rejected.awaitConfirmed, receipt)
     assert.deepEqual(JSON.parse((yield* coral.step()).packet).commands, [])
   }), 10000)
 
@@ -537,11 +537,10 @@ it.effect("a client rejoining from a snapshot numbers above the host's cursor an
     const ticket = yield* fresh.player.send(new Dash())
     assert.equal(ticket.id, 2)
     assert.equal((yield* host.receive("coral", (yield* fresh.step()).packet))._tag, "Buffered")
-    yield* host.step()
+    const { frame } = yield* host.step()
     yield* fresh.receive(yield* host.confirm())
-    // The previous incarnation's dash takes the first receipt of the tick, so this one is refused.
-    const receipt = yield* ticket.awaitConfirmed
-    assert.ok(receipt._tag === "Rejected" && receipt.reason instanceof Tired)
+    assert.deepEqual(yield* ticket.awaitConfirmed, frame.receipts[1])
+    assert.ok(frame.events[1] instanceof Tired)
     assert.equal(yield* host.accepted("coral"), 2)
   }), 10000)
 
@@ -572,7 +571,7 @@ it.effect("receipts follow roster order when both players command the same tick"
     yield* mint.receive(frame)
     yield* coral.receive(frame)
     const outcome = (ticket: Multiplayer.Ticket<Scene.Receipt<typeof Dash>>) =>
-      Effect.map(ticket.awaitConfirmed, receipt => [Race.players[receipt.player.slot], receipt._tag])
-    assert.deepEqual(yield* Effect.forEach(corals, outcome), [["coral", "Accepted"]])
-    assert.deepEqual(yield* Effect.forEach(mints, outcome), [["mint", "Accepted"], ["mint", "Rejected"]])
+      Effect.map(ticket.awaitConfirmed, receipt => [Race.players[receipt.player.slot], receipt.action._tag])
+    assert.deepEqual(yield* Effect.forEach(corals, outcome), [["coral", "Dash"]])
+    assert.deepEqual(yield* Effect.forEach(mints, outcome), [["mint", "Dash"], ["mint", "Dash"]])
   }), 10000)

@@ -1,5 +1,5 @@
 import { Result, Schema } from "effect"
-import { Action, Event, Rejection } from "arcadekit"
+import { Action, Event } from "arcadekit"
 import { Component } from "arcadekit/ecs"
 import { Progression } from "arcadekit/progression"
 
@@ -24,9 +24,9 @@ if (Result.isFailure(change)) {
 }
 class Learned extends Event.make("Learned", { skill: Dive.skill, diver: Dive.schema }) {}
 class Unlocked extends Event.make("Unlocked", { reward: Dive.unlock, level: Dive.level }) {}
-class Blocked extends Rejection.make("Blocked", { reason: Dive.failure }) {}
+class Blocked extends Event.make("Blocked", { reason: Dive.failure }) {}
 class Train extends Action.make("Train", {
-  input: { skill: Dive.skill }, events: [Learned], rejects: [Blocked]
+  input: { skill: Dive.skill }, events: [Learned, Blocked]
 }) {}
 new Train({ skill: "Tank" })
 new Learned({ skill: "Sonar", diver: award.state })

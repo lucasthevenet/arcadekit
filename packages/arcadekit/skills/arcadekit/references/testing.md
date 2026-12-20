@@ -14,11 +14,11 @@ Start at tick zero with `yield* Story.make(scene, props, options)` inside `it.ef
 | `step(n, input)` | Applies controls for all n ticks. Queued actions run on the first. `step()` advances a single tick with neutral controls. |
 | `at(tick)` | Asserts the current tick. It does not advance time. |
 | `expect(model)` | Checks the model. A record can specify just the top-level fields that matter. |
-| `emitted(event)` and `rejected(reason)` | Consume the next outcome in their respective queues. Check payloads as well as tags. |
+| `emitted(event)` | Consume the next event. Check payloads as well as tags. |
 | `expectNoEvents()` | Checks for outstanding events. Refusals are tracked separately. |
-| `done()` | Fails on outstanding actions, events or refusals. `Story.make` runs this check automatically on successful scope exit. |
+| `done()` | Fails on outstanding actions or events. `Story.make` runs this check automatically on successful scope exit. |
 
-For a synchronous story, use `Story.start(scene, props, options)` and call `done()` explicitly. For a specific receipt's action, tick and reason, inspect `scene.step(state, batch).receipts` directly. For timer actions inspect `frame.scheduled`.
+For a synchronous story, use `Story.start(scene, props, options)` and call `done()` explicitly. For a specific receipt's action and tick, inspect `scene.step(state, batch).receipts` directly. For timer actions inspect `frame.scheduled`.
 
 In [Beacon Run](./building-blocks.md) the first cove beacon is at 280 with a reach of 12. At tick 114 the boat moves from 266 to 268. The lamp press still sees 266. At tick 115 the first press succeeds and the second sees the next target at 40.
 
@@ -36,9 +36,9 @@ it.effect("the keeper can light each beacon once, in course order", () =>
     const story = yield* Story.make(Run, { course: "cove" }, { seed: 7 })
     story.step(113, { move: 1 }).at(113).expect({ x: 266 })
       .send(new LightBeacon()).step(1, { move: 1 })
-      .rejected(new OutOfReach({ targetX: 280 })).expect({ x: 268, lit: 0 })
+      .emitted(new OutOfReach({ targetX: 280 })).expect({ x: 268, lit: 0 })
       .send(new LightBeacon()).send(new LightBeacon()).step()
-      .emitted(new BeaconLit({ index: 0 })).rejected(new OutOfReach({ targetX: 40 }))
+      .emitted(new BeaconLit({ index: 0 })).emitted(new OutOfReach({ targetX: 40 }))
       .step(114, { move: -1 }).send(new LightBeacon()).step()
       .emitted(new BeaconLit({ index: 1 }))
       .step(60, { move: 1 }).send(new LightBeacon()).step()
@@ -67,7 +67,7 @@ it.effect("the fog wins a tie with the lamp", () =>
     story.step(fogTick - 1, { move: 1 }).expect({ x: 280, finishedAt: null })
       .send(new LightBeacon()).step().at(fogTick)
       .emitted(new RunEnded({ course: "cove", ticks: fogTick, cleared: false }))
-      .rejected(new RunClosed()).expect({ lit: 0, finishedAt: fogTick })
+      .emitted(new RunClosed()).expect({ lit: 0, finishedAt: fogTick })
   }))
 ```
 

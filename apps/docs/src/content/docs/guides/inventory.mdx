@@ -20,14 +20,14 @@ Define the layout once and give each player, chest or merchant a separate state.
 
 ```ts
 import { Result, Schema } from "effect"
-import { Action, Event, Rejection, Scene, Tick } from "arcadekit"
+import { Action, Event, Scene, Tick } from "arcadekit"
 import { Pack, Pottery } from "./pottery"
 
 class Crafted extends Event.make("Crafted", { pack: Pack.schema }) {}
-class Blocked extends Rejection.make("Blocked", { reason: Pack.failure }) {}
+class Blocked extends Event.make("Blocked", { reason: Pack.failure }) {}
 class Craft extends Action.make("Craft", {
   input: { recipe: Pottery.recipe, batches: Schema.Literals([1, 2]) },
-  events: [Crafted], rejects: [Blocked]
+  events: [Crafted, Blocked]
 }) {}
 
 const Workshop = Scene.define({
@@ -38,7 +38,7 @@ const Workshop = Scene.define({
     Craft: ($, { recipe, batches }) =>
       Result.match(Pottery.craft($.model, recipe, batches), {
         onSuccess: pack => $.set(pack).emit(new Crafted({ pack })),
-        onFailure: reason => $.reject(new Blocked({ reason }))
+        onFailure: reason => $.emit(new Blocked({ reason }))
       })
   }
 })

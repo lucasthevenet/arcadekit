@@ -1,4 +1,4 @@
-/** Drive a scene one step at a time and assert its model, emitted events and rejections. */
+/** Drive a scene one step at a time and assert its model and emitted events. */
 export * as Story from "./Story.js"
 /** Generate simulation scenarios and check that a rule holds across many runs. */
 export * as Property from "./Property.js"

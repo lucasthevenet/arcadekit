@@ -19,8 +19,9 @@ it.effect("enqueue is bounded and each ticket confirms the corresponding outcome
     assert.equal(yield* a.awaitConfirmed, frame.receipts[0])
     assert.equal(yield* b.awaitConfirmed, frame.receipts[1])
     assert.deepEqual(yield* b.awaitConfirmed, {
-      _tag: "Rejected", tick: 1, action: new Boost(), reason: new CoolingDown({ remaining: 30 })
+      tick: 1, action: new Boost()
     })
+    assert.deepEqual(frame.events[1], new CoolingDown({ remaining: 30 }))
     const pending = yield* session.send(new Boost())
     yield* session.stop
     yield* session.stop
@@ -70,7 +71,7 @@ it.effect("a slow policy never suspends the tick and a full queue leaves the nex
     const one = yield* session.send(new Boost())
     yield* session.step()
     yield* Deferred.await(started)
-    assert.equal((yield* one.awaitConfirmed)._tag, "Accepted")
+    assert.ok((yield* one.awaitConfirmed).tick > 0)
     for (let i = 0; i < 29; i++) yield* session.step()
     yield* session.send(new Boost())
     yield* session.step()

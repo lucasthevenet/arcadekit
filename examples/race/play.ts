@@ -18,10 +18,10 @@ const play = Effect.gen(function*() {
     const ticket = tick === 1 || tick === 2 || tick === 31
       ? yield* match.send(new Boost())
       : undefined
-    const { state } = yield* match.step()
+    const { state, events } = yield* match.step()
     if (ticket) {
-      const receipt = yield* ticket.awaitConfirmed
-      const result = receipt._tag === "Rejected" ? receipt.reason._tag : "Boosted"
+      yield* ticket.awaitConfirmed
+      const result = events[0]!._tag
       yield* Console.log(`Tick ${tick} · ${result} · ${state.model.distance} m`)
     }
     if (state.model.finished) break

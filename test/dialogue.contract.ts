@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { Action, Event, Rejection } from "arcadekit"
+import { Action, Event } from "arcadekit"
 import { Dialogue } from "arcadekit/dialogue"
 import { Quest } from "arcadekit/quests"
 
@@ -14,8 +14,7 @@ const light = Log.view(log, "Light")
 const key: "fuel" | "wick" = light.objectives[0]!.id
 Log.advance(log, { quest: "Light", objective: key })
 const Report = Action.make("Report", {
-  input: { target: Log.objective }, events: [Event.make("Saved", { log: Log.schema })],
-  rejects: [Rejection.make("Blocked", { reason: Log.failure })]
+  input: { target: Log.objective }, events: [Event.make("Saved", { log: Log.schema }), Event.make("Blocked", { reason: Log.failure })]
 })
 new Report({ target: { quest: "Sail", objective: "flag" } })
 // @ts-expect-error only declared quests can be started

@@ -5,7 +5,7 @@ import { Multiplayer } from "arcadekit/multiplayer"
 import { Replay } from "arcadekit/replay"
 import { Ranked, type Scores, type Unavailable } from "../examples/race/ranked.ts"
 import { Boost } from "../examples/race/race.ts"
-import { Race, Dash, type Tired } from "../examples/multiplayer/multiplayer.ts"
+import { Race, Dash } from "../examples/multiplayer/multiplayer.ts"
 
 const net = Multiplayer.bind(Multiplayer.define(Ranked, {
   maxPlayers: 2,
@@ -36,7 +36,7 @@ export type Checks = [
   Check<Equal<Effect.Error<Effect.Success<typeof open>["awaitExit"]>, Unavailable | Session.TickFailed>>,
   Check<Equal<Effect.Error<Effect.Success<typeof join>["awaitExit"]>, Session.TickFailed>>,
   Check<Equal<Receipt, Scene.Receipt<typeof Dash>>>,
-  Check<Equal<Extract<Receipt, { _tag: "Rejected" }>["reason"], Tired>>,
+  Check<Equal<keyof Receipt, "tick" | "action" | "player">>,
   Check<Equal<Effect.Error<typeof ticket.awaitConfirmed>, Session.Closed | Multiplayer.Expired>>
 ]
 client.step({ axis: 1 })

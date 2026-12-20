@@ -1,12 +1,12 @@
 import { Schema } from "effect"
-import { Action, Event, Input, Rejection, Scene, Tick } from "arcadekit"
+import { Action, Event, Input, Scene, Tick } from "arcadekit"
 import { Multiplayer } from "arcadekit/multiplayer"
 
 const Player = Schema.Literals(["coral", "mint"])
 const cooldown = 30
 export class Dashed extends Event.make("Dashed", { player: Player }) {}
-export class Tired extends Rejection.make("Tired") {}
-export class Dash extends Action.player("Dash", { events: [Dashed], rejects: [Tired] }) {}
+export class Tired extends Event.make("Tired", { player: Player }) {}
+export class Dash extends Action.player("Dash", { events: [Dashed, Tired] }) {}
 
 export const Track = Scene.define({
   name: "Track", clock: Tick.fixed(60),
@@ -21,7 +21,7 @@ export const Track = Scene.define({
   update: {
     Dash($) {
       const player = $.player.slot === 0 ? "coral" : "mint"
-      if ($.model.ready[player] > $.tick) return $.reject(new Tired())
+      if ($.model.ready[player] > $.tick) return $.emit(new Tired({ player }))
       return $.evolve({ ready: ready => ({ ...ready, [player]: $.tick + cooldown }) }).emit(new Dashed({ player }))
     }
   },
