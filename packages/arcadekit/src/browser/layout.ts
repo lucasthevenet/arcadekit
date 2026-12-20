@@ -16,7 +16,7 @@ export function bind<S extends Scene.Any, I extends S, E, R, P, H, N, F>(
   screen: Renderer.Stage<S, I, E, R, P, H, N, F>, size: () => Renderer.Size
 ) {
   type D = S["spec"]
-  type Profile = Input.Profile<Scene.InputLayout<D>, Scene.Intent<D>>
+  type Profile = Input.Mapping<Scene.InputLayout<D>, Scene.Intent<D>>
   // The builder checks each binding before erasing the heterogeneous scene specs.
   type Part = Profile & {
     readonly scene: S

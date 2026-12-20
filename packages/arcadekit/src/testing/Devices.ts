@@ -43,7 +43,7 @@ function index(value: number) {
 
 /** Drive the production input controller without DOM events or global gamepad mocks. */
 export function make<const L extends Input.Layout, const C = never>(
-  layout: L, profile: Input.Profile<NoInfer<L>, C>, options: { readonly inputCapacity?: number } = {}
+  layout: L, profile: Input.Mapping<NoInfer<L>, C>, options: { readonly inputCapacity?: number } = {}
 ): Rig<L, C> {
   const controller = Input.controller(layout, profile, options)
   const pads: Array<Pad | null> = []

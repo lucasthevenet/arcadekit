@@ -1,7 +1,7 @@
 import { sample } from "./layout.js"
 import type { Layout, State } from "../Input.js"
 import { InputFull } from "../internal/errors.js"
-import { press, key, type AxisBinding, type ButtonBinding, type Profile } from "./bindings.js"
+import { press, key, type AxisBinding, type ButtonBinding, type Mapping } from "./bindings.js"
 import { signals, type GamepadState } from "./signals.js"
 
 export type { GamepadState }
@@ -36,13 +36,21 @@ export interface Controller<L extends Layout, C> {
   readonly pointer: (pointer: Pointer) => void
   readonly wheel: (x: number, y: number) => void
   readonly clear: () => void
+  readonly poll: (pads: readonly (GamepadState | null)[]) => void
   /** Advance once per simulation tick. Throws Session.InputFull on command overflow. */
   readonly sample: (pads?: readonly (GamepadState | null)[]) => Frame<L, C>
 }
 
 /** DOM-free input for a single driver. Events preserve short taps and their arrival order between ticks. */
 export function controller<const L extends Layout, const C = never>(
-  layout: L, profile: Profile<NoInfer<L>, C>, options: { readonly inputCapacity?: number } = {}
+  layout: L, profile: Mapping<NoInfer<L>, C>, options: { readonly inputCapacity?: number } = {}
+): Controller<L, C> {
+  return compile(layout, profile, options)
+}
+
+export function compile<L extends Layout, C>(
+  layout: L, profile: Mapping<L, C>, options: { readonly inputCapacity?: number },
+  collect?: (command: C, source: ButtonBinding, gamepad?: number) => void
 ): Controller<L, C> {
   const limit = options.inputCapacity ?? 256
   if (!Number.isSafeInteger(limit) || limit < 1) throw new RangeError("Invalid input capacity")
@@ -63,14 +71,18 @@ export function controller<const L extends Layout, const C = never>(
   })
   const shortcuts = Object.entries<C>(profile.onPress ?? {}).map(([code, command]) => press(key(code), command))
   const triggers = [...shortcuts, ...profile.triggers ?? []].map(({ source, command, when }) => ({
-    read: state.button(source), command, when, down: false, age: 0
+    read: state.button(source), source, command, when, down: false, age: 0, gamepad: undefined as number | undefined
   }))
   let pending: C[] = []
   let overflow = false
   let armPads = false
-  const connected = new Set<number>()
 
-  function enqueue(command: C) {
+  function enqueue(trigger: typeof triggers[number]) {
+    const { gamepad, source } = trigger
+    const command = typeof trigger.command === "function"
+      ? (trigger.command as (device: { gamepad: number }) => C)({ gamepad: gamepad! })
+      : trigger.command
+    if (collect) return collect(command, source, gamepad)
     if (pending.length === limit) overflow = true
     else pending.push(command)
   }
@@ -78,11 +90,13 @@ export function controller<const L extends Layout, const C = never>(
   // Re-evaluate chords after a complete event or gamepad poll, never between individual fields.
   function edges(cancel = false) {
     for (const trigger of triggers) {
+      state.start()
       const down = trigger.read()
+      if (down) trigger.gamepad = state.source
       if (trigger.down === down) continue
       trigger.down = down
       trigger.age = 0
-      if (!cancel && down === (trigger.when !== "release")) enqueue(trigger.command)
+      if (!cancel && down === (trigger.when !== "release")) enqueue(trigger)
     }
   }
 
@@ -109,8 +123,17 @@ export function controller<const L extends Layout, const C = never>(
     edges(type === "cancel")
   }
 
+  function poll(pads: readonly (GamepadState | null)[]) {
+    const list = pads.map(pad => pad?.connected === false ? null : pad)
+    state.poll(list, false, true)
+    edges(true)
+    state.poll(list, armPads, false)
+    if (list.length) armPads = false
+    edges()
+  }
+
   return {
-    devices: state.devices,
+    devices: state.devices, poll,
     key(code, down) {
       if (!state.devices.keys.has(code) || held.has(code) === down) return
       if (down) held.add(code)
@@ -128,33 +151,18 @@ export function controller<const L extends Layout, const C = never>(
       fingers.clear()
       mouse.x = mouse.y = mouse.buttons = 0
       state.flush()
-      for (const readers of state.pads.values()) for (const poll of readers) poll(undefined, false)
-      connected.clear()
+      state.poll([], false, true)
       armPads = true
       edges(true)
       pending.length = 0
       overflow = false
     },
     sample(pads = []) {
-      // Cancel only the missing devices before accepting live changes from the remaining players.
-      for (const slot of connected) {
-        if (pads[slot] && pads[slot].connected !== false) continue
-        connected.delete(slot)
-        for (const poll of state.pads.get(slot)!) poll(undefined, false)
-        edges(true)
-      }
-      for (const [slot, readers] of state.pads) {
-        const pad = pads[slot]
-        if (!pad || pad.connected === false) continue
-        connected.add(slot)
-        for (const poll of readers) poll(pad, armPads)
-      }
-      if (pads.length) armPads = false
-      edges()
+      poll(pads)
       for (const t of triggers) {
         if (!t.down || typeof t.when !== "object") continue
         const { delay, interval } = t.when
-        if (t.age >= delay && (t.age - delay) % interval === 0) enqueue(t.command)
+        if (t.age >= delay && (t.age - delay) % interval === 0) enqueue(t)
         t.age++
       }
       const commands = Object.freeze(pending)

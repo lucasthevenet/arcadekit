@@ -42,7 +42,7 @@ export interface Frame<D extends Scene.Spec> extends Scene.State<D> {
 }
 
 export type Bindings<D extends Scene.Spec> = Input.Bindings<Scene.InputLayout<D>>
-export type Controls<D extends Scene.Spec> = Input.Profile<Scene.InputLayout<D>, Scene.Intent<D>>
+export type Controls<D extends Scene.Spec> = Input.Mapping<Scene.InputLayout<D>, Scene.Intent<D>>
 
 /** The model is passed separately. All other state belongs to this instance's view helper. */
 export type Helper<D extends Scene.Spec, H, Extra = unknown, C = {}> =
@@ -99,7 +99,7 @@ type Children<L extends Scene.Any, H, N> = {
   readonly [K in keyof BindingsOf<L>]-?: ChildState & {
     <R, P>(
       child: Part<Target<BindingsOf<L>[K]>, H, N, R, P>,
-      controls?: Input.Profile<Scene.InputLayout<Target<BindingsOf<L>[K]>>,
+      controls?: Input.Mapping<Scene.InputLayout<Target<BindingsOf<L>[K]>>,
         Scene.Intent<Target<BindingsOf<L>[K]>> | Scene.Intent<L["spec"]>>
     ): Placement<R, P> | null
   }

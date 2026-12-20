@@ -61,6 +61,25 @@ Use `bindings` for held values. Use `triggers` for one-shot messages, including 
 
 Click or tab into the canvas for keyboard and gamepad input. Gamepads are polled once per tick, so a tap entirely between polls can be missed. The host captures active pointers and disables browser touch gestures on the canvas while touch bindings are active. Blur, visibility changes, inspector suspension, foreground changes and rebinding clear held state and pending commands. A held gamepad button must be released before it can fire again.
 
+## Pair profiles with local seats
+
+A named profile describes controls for a single player. Pair it with a seat to route the frame and with a gamepad to claim that device. Other profiles read the unclaimed gamepads. Keyboard and pointer sources can be shared.
+
+```ts
+const layout = Input.layout({ move: Input.vector(), sprint: Input.button() })
+const keys = Input.profile(layout, {
+  name: "Keys", bindings: { move: Input.wasd, sprint: Input.key("ShiftLeft") }
+})
+const pad = Input.profile(layout, {
+  name: "Pad", bindings: { move: Input.stick("Left"), sprint: Input.pad("West") }
+})
+const profiles = [keys, Input.pair(pad, { seat: 1, gamepad: 0 })]
+const reader = Input.controllers(layout, profiles, { players: 2 })
+const frames = reader.sample()
+```
+
+Use `Input.rebind(keys, { move: Input.arrows })` to derive a new profile. Save patches with `Schema.Record(Schema.String, Schema.NullOr(Input.Binding))`. Each seat keeps the strongest axis or vector and combines held buttons. Later profiles take precedence for commands on the same physical source.
+
 ## Rebind controls and open a context
 
 ```ts

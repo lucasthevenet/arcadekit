@@ -4,7 +4,7 @@ import { Closed, InputFull } from "../internal/errors.js"
 import { profiles } from "./profiles.js"
 
 export function attach<L extends Input.Layout, C>(
-  canvas: HTMLCanvasElement, layout: L, profile: Input.Profile<L, C>, limit: number, reset: () => void
+  canvas: HTMLCanvasElement, layout: L, profile: Input.Mapping<L, C>, limit: number, reset: () => void
 ) {
   return Effect.acquireRelease(Effect.sync(() => {
     const mapping = profiles<L, C, C>(layout, profile, limit, next => surface.bind(next), message => message)

@@ -232,7 +232,7 @@ export interface ViewFrame<L extends Input.Layout, A> extends Input.Frame<L, A> 
   readonly time: number
 }
 
-export interface ViewOptions<S, L extends Input.Layout, A, E, R> extends Input.Profile<L, A> {
+export interface ViewOptions<S, L extends Input.Layout, A, E, R> extends Input.Mapping<L, A> {
   readonly layout: L
   readonly inputCapacity?: number
   readonly onOverflow?: (error: Session.InputFull) => Effect.Effect<void>
