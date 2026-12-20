@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Message, Input, Scene, Tick } from "arcadekit"
+import { Event, Message, Input, Player, Scene, Tick } from "arcadekit"
 import { Multiplayer } from "arcadekit/multiplayer"
 
 class Earn extends Message.player("Earn") {}
@@ -60,3 +60,48 @@ it("allocates decimal slot labels up to capacity", () => {
   assert.equal(match.players.length, 64)
   assert.equal(match.players[63], "63")
 })
+
+class Start extends Message.make("Start") {}
+class SeatsChanged extends Event.make("SeatsChanged", { slots: Schema.Array(Schema.Int) }) {}
+const lobby = Scene.define({
+  name: "Lobby", clock: Tick.fixed(20), model: Schema.Array(Schema.String),
+  messages: [Player.RosterChanged, Start], events: [SeatsChanged]
+}).logic({
+  init($) {
+    $.after("start", 1, new Start())
+    return []
+  },
+  update: {
+    RosterChanged($, { changes }) {
+      const slots = changes.map(({ slot, previous, current }) => {
+        assert.equal($.players[slot]!.member, current.member)
+        assert.equal(previous.slot, slot)
+        return slot
+      })
+      return $.set([...$.model, "roster"]).emit(new SeatsChanged({ slots }))
+    },
+    Start: $ => $.set([...$.model, "start"])
+  }
+})
+
+it.effect("derives one ordered roster notification before due timers without a receipt or a synthetic join", () =>
+  Effect.gen(function*() {
+    const initial = lobby.initial({}, { players: 3 })
+    const roster = [
+      { slot: 0, member: "0", present: false }, initial.players[1]!,
+      { slot: 2, member: "replacement", present: true }
+    ] as const
+    const frame = lobby.step(initial, { roster, messages: [new Start()] })
+    assert.deepEqual(frame.events, [new SeatsChanged({ slots: [0, 2] })])
+    assert.deepEqual(frame.state.model, ["roster", "start", "start"])
+    assert.equal(frame.receipts.length, 1)
+    assert.equal(frame.scheduled.length, 1)
+    const restored = yield* lobby.restore(lobby.checkpoint(frame.state))
+    assert.deepEqual(lobby.step(restored, { roster }).events, [])
+    const forged = new Player.RosterChanged({ changes: [{ slot: 0, previous: initial.players[0]!, current: roster[0] }] })
+    assert.equal((yield* Effect.flip(lobby.decodeMessage(forged)))._tag, "InvalidMessage")
+    // @ts-expect-error engine messages can only originate from the simulation
+    assert.throws(() => lobby.step(restored, { messages: [forged] }), /Invalid message/)
+    // @ts-expect-error an engine notification is never a local submission
+    assert.throws(() => lobby.local(forged), /engine message/)
+  }))

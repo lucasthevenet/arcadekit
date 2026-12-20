@@ -121,3 +121,7 @@ Only the host runs authority policies, once per confirmed fact. If its policy qu
 - A session covers one simulation scene, including its ECS world, random state and prepared data. Handle loading, menus and scene changes outside the rollback window. Start a new match for a roster or scene change.
 
 Run `pnpm run test:multiplayer` for a Node host and two isolated Chromium clients exchanging delayed, duplicated and reordered frames over HTTP.
+
+## Membership changes
+
+Register `Player.RosterChanged` in `messages` for a single update before due timers when membership or presence changes. Read the complete new roster from `$.players`. Each entry in `changes` gives the slot and its previous and current public status. Keep per-member progress on a disconnect. Reset it when the member ID changes. Initialization and restore install the roster without synthesizing a join. The simulation derives this notification again during replay.

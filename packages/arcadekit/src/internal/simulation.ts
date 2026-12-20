@@ -2,6 +2,7 @@ import * as Pipeable from "effect/Pipeable"
 import { local } from "./dispatch.js"
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
+import { RosterChanged } from "../Player.js"
 import * as Input from "../Input.js"
 import type * as Scene from "../Scene.js"
 import * as Update from "./update.js"
@@ -80,7 +81,11 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
     if (!messageTypes.has(tag) && !(world && eventTypes.has(tag))) throw new TypeError("Unknown update " + tag)
   }
 
-  const routes = new Map(messages.map(a => [a.tag, {
+  for (const message of messages) {
+    if (message.source === "engine" && message !== RosterChanged) throw new TypeError("Unknown engine message " + message.tag)
+  }
+  const changed = messages.includes(RosterChanged) ? handler(updates, RosterChanged.tag) : undefined
+  const routes = new Map(messages.filter(a => a.source !== "engine").map(a => [a.tag, {
     player: a.source === "player",
     update: handler(updates, a.tag),
     decode: Schema.decodeUnknownSync(a, strict),
@@ -89,7 +94,7 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
   function verifyMessage(message: unknown) {
     const tag = tagOf(message)
     if (routes.get(tag)?.player) throw new TypeError("A timer cannot impersonate a player")
-    if (!messageTypes.get(tag)?.check(message)) throw new TypeError("Invalid message " + tag)
+    if (!routes.has(tag) || !messageTypes.get(tag)?.check(message)) throw new TypeError("Invalid message " + tag)
   }
   function decodeMessage(value: unknown) {
     const tag = tagOf(value)
@@ -274,6 +279,18 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
       }
 
       try {
+        if (changed && players !== previous.players) {
+          const changes = players.flatMap((current, slot) => {
+            const before = previous.players[slot]!
+            return current.member === before.member && current.present === before.present
+              ? [] : [{ slot, previous: before, current }]
+          })
+          const [first, ...rest] = changes
+          if (first) {
+            const notification = freeze(new RosterChanged({ changes: [first, ...rest] }))
+            accept(changed(context(reader) as unknown as Scene.Read<D>, notification), "Engine", 0)
+          }
+        }
         if (tx) {
           tx.execute({ tick, dt: clock.dt, random: timing.api.random, input: sampled, record, timer }, update, gameplay)
         } else {

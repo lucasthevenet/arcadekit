@@ -12,10 +12,11 @@ export function rosterSource<T extends object>(options: T & { readonly [RoomRost
 
 /** Only public member identifiers belong in deterministic state. */
 const member = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256))
-export const Roster = Schema.Array(Schema.Union([
+export const Status = Schema.Union([
   Schema.Struct({ slot: Schema.Int, member, present: Schema.Literal(true) }),
   Schema.Struct({ slot: Schema.Int, member: Schema.NullOr(member), present: Schema.Literal(false) })
-])).check(Schema.makeFilter(players => {
+])
+export const Roster = Schema.Array(Status).check(Schema.makeFilter(players => {
   const seen = new Set<string>()
   return players.length > 0 && players.every(({ slot, member }, index) => {
     if (slot !== index) return false

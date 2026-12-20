@@ -50,7 +50,7 @@ export type Start<D extends Scene.Spec> = { readonly checkpoint: string } |
 
 const strict = { onExcessProperty: "error" } as const
 function codecs(spec: Scene.Spec, build = "") {
-  const messages = new Map(spec.messages?.map(a => [a.tag, Schema.encodeUnknownSync(a, strict)]))
+  const messages = new Map(spec.messages?.filter(m => m.source !== "engine").map(a => [a.tag, Schema.encodeUnknownSync(a, strict)]))
   const events = spec.events ?? []
   const facts = new Map(events.map(e => [e.tag, {
     encode: Schema.encodeUnknownSync(e, strict), decode: Schema.decodeUnknownSync(e, strict)

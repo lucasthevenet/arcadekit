@@ -52,7 +52,7 @@ export function host<F extends TypeLambda, C extends TypeLambda = NoPlacement>()
     placeRenderer?: (h: View.WithTags<Message, Snapshot, V>, snapshot: Snapshot) =>
       (renderer: never, options?: never) => unknown
   ) => <L extends Scene.Any>(logic: L) => {
-    const messages = logic.spec.messages ?? []
+    const messages = logic.spec.messages?.filter(m => m.source !== "engine") ?? []
     if (messages.some(a => a.tag === "@arcadekit/dispatch")) throw new TypeError("Reserved message tag")
     const schema = Schema.Union([...(messages as unknown as readonly Schema.Codec<Message>[]), Forward])
     const control = Component.define({
