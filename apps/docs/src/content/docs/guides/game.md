@@ -158,6 +158,27 @@ The caller drives a headless session. `BrowserHost.mountEffect` drives a manual 
 
 One match-owned worker runs policies in fact order and then registration order. Its default queue holds 64 frames. Confirmation means the simulation committed the message. A policy can still be running or fail later. Wait for any required acknowledgment before leaving the scope. The queue is in memory. For persistent results see [durable results and delivery](/guides/outbox/).
 
+## Give each member a model
+
+When each runner needs its own timers and state, define the runner once with `Player.define`. The [relay example](../../../../../../examples/players/arena.ts) uses one arena clock for local play, a fixed duel and up to 64 online players.
+
+```ts
+import { Session } from "arcadekit"
+import { Arena, Sprint } from "./examples/players/arena.ts"
+
+const race = yield* Session.open(Arena, { length: 40 }, { players: 2 })
+const ticket = yield* race.players[1]!.send(new Sprint())
+yield* race.step()
+const receipt = yield* ticket.awaitConfirmed
+const runner = yield* race.read(state => state.players[1]?.model)
+```
+
+The arena declares `players: Runner` and gets its input layout from the runner. Bind the implementation in `Arena.logic` with `Scene.player`. Derive player props from arena props and the slot. A player can use `$.self`, its own input, timers and the arena's tick and delta. Opt in to independent random streams with `random: true` on the binding.
+
+The runner emits `Crossed`. Its `onEmit` mapper returns a `Finish` message with the source slot and member. The arena checks that identity, sends `Restart` to that slot and emits a public `Lap`. Only the runner can change its own model. Mapped messages and sends run immediately with a nesting limit of 32. Read player facts on `frame.playerEvents` and arena facts on `frame.events`. Every peer can see both.
+
+A reserved member keeps its model and paused timers. A vacant slot has no model. Replacing the member starts fresh. For delayed messages, check the original member ID before sending to a slot that might have changed hands.
+
 ## Migrate the alpha API
 
 Change `Scene.define(spec).make(program)` to `Scene.define(spec).logic(program)`. Move the inline view to `Browser.scene(logic).make({ view })` and pass the completed screen and a container element to `BrowserHost.run`.
