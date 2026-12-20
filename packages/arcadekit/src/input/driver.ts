@@ -1,13 +1,24 @@
 import * as Equal from "effect/Equal"
 import { InputFull } from "../internal/errors.js"
 import { compile, type Controller, type Frame, type GamepadState, type Pointer } from "./controller.js"
-import { key, press, type Bindings, type Trigger } from "./bindings.js"
+import { key, press, type AxisBinding, type Bindings, type ButtonBinding, type Trigger } from "./bindings.js"
 import type { Entry, Profiles } from "./profiles.js"
 import type { Layout, State } from "./layout.js"
 
 type Pads = readonly (GamepadState | null)[]
 type Value = number | boolean | { readonly x: number; readonly y: number }
 const strength = (value: Value) => typeof value === "object" ? Math.hypot(value.x, value.y) : Math.abs(Number(value))
+
+// A gamepad assignment only distinguishes triggers that actually read gamepads.
+function usesPad(source: ButtonBinding | AxisBinding): boolean {
+  switch (source._tag) {
+    case "PadAxis": case "PadValue": case "PadButton": return true
+    case "Analog": case "Threshold": return usesPad(source.source)
+    case "Buttons": return usesPad(source.negative) || usesPad(source.positive)
+    case "Any": case "Chord": case "Strongest": return source.sources.some(usesPad)
+    default: return false
+  }
+}
 
 /** Sample one frame per local seat. Replacing a list retains unchanged sources. */
 export function controllers<L extends Layout, const C = never>(
@@ -51,7 +62,7 @@ export function controllers<L extends Layout, const C = never>(
         ...Object.entries<C>(p.onPress ?? {}).map(([code, command]) => press(key(code), command)),
         ...p.triggers ?? []
       ]
-      const identity = (t: Trigger<C>) => JSON.stringify([seat, p.gamepad, t.source])
+      const identity = (t: Trigger<C>) => JSON.stringify([seat, usesPad(t.source) ? p.gamepad : null, t.source])
       for (const t of triggers) owners.set(identity(t), p)
       return { p, id, seat, triggers, identity }
     })
@@ -59,7 +70,7 @@ export function controllers<L extends Layout, const C = never>(
       function add(name: string, source: unknown, field?: string, trigger?: Trigger<C>) {
         const k = JSON.stringify([id, name])
         const old = units.get(k)
-        if (old && old.pad === p.gamepad && Equal.equals(old.source, source)) {
+        if (old && (!old.reader.devices.gamepad || old.pad === p.gamepad) && Equal.equals(old.source, source)) {
           next.set(k, old)
           return
         }
@@ -83,7 +94,8 @@ export function controllers<L extends Layout, const C = never>(
       }
     }
     const retained = new Set(next.values())
-    pending = pending.filter(item => retained.has(item.unit))
+    pending = pending.filter(({ unit, gamepad }) => retained.has(unit) &&
+      (gamepad === undefined || unit.pad === gamepad || !pads.has(gamepad)))
     if (!pending.length) overflow = false
     units = next
     claimed = pads

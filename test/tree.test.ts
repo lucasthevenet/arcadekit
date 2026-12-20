@@ -183,3 +183,14 @@ it.effect("a bound scene restores its own paused children without registering it
     assert.equal((yield* resumed.step()).state.current.name, "Level")
     assert.equal((yield* Replay.verify(Root, yield* tape.stop)).checkpoint, checkpoint)
   })))
+
+it.effect("retains local slots in restored scenes and newly mounted children", () =>
+  Effect.gen(function*() {
+    const session = yield* Session.open(App, {}, { players: 2 })
+    const copy = yield* Session.restore(App, yield* session.checkpoint)
+    assert.deepEqual(yield* copy.read(s => s.scenes.map(i => i.state.players.length)), [2, 2, 2])
+    yield* copy.send(Match, new Pause())
+    const paused = yield* copy.step()
+    assert.equal(paused.state.current.name, "Menu")
+    assert.deepEqual(paused.state.current.state.players.map(p => p.slot), [0, 1])
+  }))

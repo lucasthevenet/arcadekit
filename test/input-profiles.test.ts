@@ -72,3 +72,21 @@ it("round trips data-only binding patches and rejects mismatched controls", () =
   assert.throws(() => Input.rebind(keys, { nope: null } as never), /Invalid binding/)
   assert.ok(Object.isFrozen(keys) && Object.isFrozen(keys.bindings))
 })
+
+it("shares keyboard shortcuts across pad assignments and retires queued edges when a pad is claimed", () => {
+  const menu = Input.profile(layout, { name: "Menu", onPress: { Space: "confirm" } })
+  const reader = Input.controllers<typeof layout, string>(layout, [
+    Input.pair(keys, { gamepad: 0 }), Input.pair(menu, { gamepad: 1 }), pad
+  ], { players: 2 })
+  reader.key("Space", true)
+  reader.key("KeyD", true)
+  assert.deepEqual(reader.sample()[0]!.commands, ["confirm"])
+  reader.select([keys, pad])
+  assert.equal(reader.sample()[0]!.input.move.x, 1)
+  reader.poll([device(0, false)])
+  reader.poll([device(0, true)])
+  reader.select([keys, pad, Input.pair(pad, { seat: 1, gamepad: 0 })])
+  assert.deepEqual(reader.sample().map(f => f.commands), [[], []])
+  reader.poll([device(0, false)])
+  assert.deepEqual(reader.sample([device(0, true)]).map(f => f.commands), [[], ["pad0"]])
+})
