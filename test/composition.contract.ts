@@ -168,3 +168,24 @@ Canvas.scene(WindRelay).make({
     ]
   }
 })
+
+class Retry extends ArcadeKit.Message.make("Retry") {}
+class Press extends ArcadeKit.Message.player("Press") {}
+const Parent = Scene.define({
+  name: "Parent", messages: [Retry, Press],
+  children: () => ({ race: Scene.child(Race, { props: { runId: "demo" } }) })
+})
+const update = { Retry: () => ({}), Press: () => ({}) }
+Parent.logic({ update, onChild: { race: { Finished: ({ ticks }) => ticks > 0 ? new Retry() : undefined } } })
+// @ts-expect-error unknown child
+Parent.logic({ update, onChild: { other: { Finished: () => new Retry() } } })
+// @ts-expect-error unknown child event
+Parent.logic({ update, onChild: { race: { Other: () => new Retry() } } })
+// @ts-expect-error payload belongs to Finished
+Parent.logic({ update, onChild: { race: { Finished: ({ distance }) => new Retry() } } })
+// @ts-expect-error mappings can only send declared parent game messages
+Parent.logic({ update, onChild: { race: { Finished: () => new Boost() } } })
+// @ts-expect-error a child cannot impersonate a player
+Parent.logic({ update, onChild: { race: { Finished: () => new Press() } } })
+// @ts-expect-error a mapping runs synchronously
+Parent.logic({ update, onChild: { race: { Finished: async () => new Retry() } } })

@@ -25,6 +25,11 @@ export interface Frame {
   readonly scheduled: readonly { readonly key: string; readonly receipt: unknown }[]
 }
 
+export interface Binding extends Scene.Mount {
+  readonly target: Scene.Mount
+  readonly mapping?: NonNullable<Scene.Tree["onChild"]>[string]
+}
+
 export interface Participant<S extends Scene.Any> {
   readonly id: number
   readonly scene: S
@@ -33,7 +38,7 @@ export interface Participant<S extends Scene.Any> {
   readonly external?: State
   /** Parent snapshot selecting the installed children while a different selection loads. */
   selection?: State
-  binding?: Scene.Mount
+  binding?: Binding
   bound?: { readonly name: string; readonly key: string }
   /** Data-only copy of the parent binding for deferred checkpoints. */
   readonly handlers?: readonly string[]
@@ -99,24 +104,29 @@ export function walk<T extends Participant<Scene.Any>>(roots: Nodes<T>, postorde
 }
 
 export function bubble(slot: Participant<Scene.Any>, frame: Pick<Frame, "events"> & Partial<Pick<Frame, "state">>, pending: Map<number, Reaction[]>) {
-  const bindings = slot.binding?.onEmit
+  const bindings = slot.binding?.mapping
   if (!bindings || slot.parentId === undefined) return
   for (const fact of frame.events) {
     const handle = Object.hasOwn(bindings, fact._tag) && bindings[fact._tag]
     if (!handle) continue
     const reactions = pending.get(slot.parentId) ?? []
-    reactions.push(ctx => handle(ctx as never, fact as never, (frame.state ?? slot.state) as never))
+    const state = frame.state ?? slot.state
+    reactions.push(() => handle(fact as never, state as never))
     pending.set(slot.parentId, reactions)
   }
 }
 
 /** The sole resolver used for entry, reconciliation and checkpoint validation. */
 export function children(scene: Scene.Any, state: State) {
-  const active = new Map<string, Scene.Mount>()
+  const active = new Map<string, Binding>()
   if (Scene.isTree(scene)) {
     const unique = new Set<Scene.Mount>()
     const names = new Map<string, Scene.Any>()
-    for (const [name, binding] of Object.entries(scene.bindings(state as never))) {
+    const selected = scene.bindings(state as never)
+    for (const name of Object.keys(scene.onChild ?? {})) {
+      if (!Object.hasOwn(selected, name)) throw new TypeError(`Unknown child ${name}`)
+    }
+    for (const [name, binding] of Object.entries(selected)) {
       if (!binding) continue
       if (!name || unique.has(binding)) throw new TypeError("Expected a distinct named child binding")
       const sceneName = binding.scene.spec.name
@@ -128,7 +138,13 @@ export function children(scene: Scene.Any, state: State) {
         throw new TypeError("Invalid child status")
       }
       unique.add(binding)
-      active.set(name, binding)
+      const mapping = scene.onChild && Object.hasOwn(scene.onChild, name) ? scene.onChild[name] : undefined
+      for (const [tag, handler] of Object.entries(mapping ?? {})) {
+        if (!binding.scene.spec.events?.some(event => event.tag === tag) || typeof handler !== "function") {
+          throw new TypeError(`Invalid child event ${name}.${tag}`)
+        }
+      }
+      active.set(name, { ...binding, target: binding, ...(mapping && { mapping }) })
     }
   }
   return active

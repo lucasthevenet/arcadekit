@@ -15,7 +15,7 @@ import type { Emission } from "./emission.js"
 import type { Timer } from "./trace.js"
 import type { Named } from "./protocol.js"
 
-export type Reaction = (context: unknown) => unknown
+export type Reaction = () => unknown
 interface ReactionBatch { readonly reactions?: readonly Reaction[] }
 
 const strict = { onExcessProperty: "error" } as const
@@ -258,11 +258,11 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
         trace(source, index, start)
       }
 
-      function send(message: Message) {
+      function derived(message: Message, source: "System" | "Reaction", index: number) {
         const tag = tagOf(message)
         const route = routes.get(tag)
         if (!route || route.player || !messageTypes.get(tag)?.check(message)) throw new TypeError(`Invalid system message ${tag}`)
-        accept(route.update(context(reader), freeze(message)), "System", systems++)
+        accept(route.update(context(reader), freeze(message)), source, index)
       }
 
       const record = (event: Message) => {
@@ -327,7 +327,7 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
           }
         }
         if (tx) {
-          tx.execute({ tick, dt: clock.dt, random: timing.api.random, input: sampled, players: participants, record, send, engine, timer }, update, gameplay)
+          tx.execute({ tick, dt: clock.dt, random: timing.api.random, input: sampled, players: participants, record, send: message => derived(message, "System", systems++), engine, timer }, update, gameplay)
         } else {
           update()
           gameplay()
@@ -335,9 +335,10 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
         let reaction = systems
         for (const react of (batch as ReactionBatch).reactions ?? []) {
           const index = reaction++
-          const result = react(context())
+          const result = react()
+          sync(result)
           if (result === undefined) continue
-          accept(result, "Reaction", index)
+          derived(result as Message, "Reaction", index)
         }
         const state = commit(props, prepared, model, tick, timing.finish(), tx?.finish(), players)
         return Object.freeze({

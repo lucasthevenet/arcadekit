@@ -151,14 +151,14 @@ export function openMatch<S extends Scene.Any, I extends S, E, R, P>(
         if (!slot.link.ended) continue
         const parent = live.find(m => m.slot.id === slot.parentId)?.slot
         if (!parent || tree.loading(slot) ||
-            frames.find(f => f.slot === parent)?.frame.commands?.some(c => "_tag" in c && c.target === slot.binding)) continue
+            frames.find(f => f.slot === parent)?.frame.commands?.some(c => "_tag" in c && c.target === slot.binding?.target)) continue
         slot.link.ended = false
         yield* tree.request(parent, slot)
       }
       for (const { slot, frame } of frames) {
         for (const command of frame.commands ?? []) {
           if (!("_tag" in command)) continue
-          const target = slot.children?.find(m => m.slot.binding === command.target)?.slot
+          const target = slot.children?.find(m => m.slot.binding?.target === command.target)?.slot
           if (!target) return yield* match.fail(tick + 1, new TypeError("The command targets an unbound child"))
           if (commits.active) requested.push({
             owner: slot.id, child: target.bound!.name, instance: target.id, command: command._tag
