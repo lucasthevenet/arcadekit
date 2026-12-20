@@ -51,11 +51,11 @@ export type Controls<D extends Spec> = D extends { input: Input.Layout } ? Input
 export type Messages<D extends Spec> = D extends { messages: readonly Message.Any[] } ? D["messages"][number] : never
 export type Events<D extends Spec> =
   D extends { events: readonly Event.Any[] } ? D["events"][number] : never
-export type Intent<D extends Spec> = Messages<D>["Type"]
-export type SystemIntent<D extends Spec> = Exclude<Messages<D>, { readonly source: "player" }>["Type"]
+export type Intent<D extends Spec> = Exclude<Messages<D>, { readonly source: "engine" }>["Type"]
+export type SystemIntent<D extends Spec> = Exclude<Messages<D>, { readonly source: "player" | "engine" }>["Type"]
 export type Dispatch<D extends Spec> =
   | SystemIntent<D>
-  | { readonly player: Player.Seat; readonly message: Player.Intent<D> }
+  | { readonly player: Player.Ref; readonly message: Player.Intent<D> }
 
 export type Fact<D extends Spec> = Events<D>["Type"]
 
@@ -184,10 +184,10 @@ export interface Batch<D extends Spec> {
   readonly input?: Partial<Controls<D>>
 }
 
-export type Receipt<A extends Message.Any> = A extends Message.Any ? {
+export type Receipt<A extends Message.Any> = A extends { readonly source: "engine" } ? never : A extends Message.Any ? {
   readonly tick: number
   readonly message: A["Type"]
-} & (A extends { readonly source: "player" } ? { readonly player: Player.Seat } : {}) : never
+} & (A extends { readonly source: "player" } ? { readonly player: Player.Ref } : {}) : never
 
 /**
  * Result of one tick, including the new state, sampled controls, emitted facts and message receipts.

@@ -3,7 +3,7 @@ import type { Closed } from "./internal/errors.js"
 import { declaration, type Fields, type Named } from "./internal/protocol.js"
 
 export interface Any extends Named<"Message"> {
-  readonly source?: "player"
+  readonly source?: "player" | "engine"
 }
 
 /**

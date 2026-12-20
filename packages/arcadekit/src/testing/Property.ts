@@ -21,7 +21,8 @@ const seeds = Arbitrary.schema(Schema.Int.check(Schema.isBetween({ minimum: 0, m
 export function batch<D extends Scene.Spec>(
   scene: Scene.Scene<D>, options: BatchOptions<NoInfer<D>> = {}
 ): Arbitrary.Arbitrary<Scene.Batch<D>> {
-  const { messages, input = {} } = scene.spec
+  const { input = {} } = scene.spec
+  const messages = scene.spec.messages?.filter(m => m.source !== "engine")
   const max = options.maxMessages ?? 2
   if (!Number.isSafeInteger(max) || max < 0) throw new RangeError("Expected a nonnegative message limit")
   const controls = options.input ?? Arbitrary.all(Object.fromEntries(Object.entries(input).map(([name, control]) =>
