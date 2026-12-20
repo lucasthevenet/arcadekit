@@ -47,7 +47,10 @@ export const Arena = Scene.define({
 }).logic({
   players: Scene.player(running, {
     props: ({ props }) => props,
-    onEmit: { Crossed: (_, { slot, member }) => new Finish({ slot, member }) }
+    onEmit: {
+      Crossed: (_, { slot, member }) => new Finish({ slot, member }),
+      Tired: () => undefined
+    }
   }),
   init: () => 0,
   update: {

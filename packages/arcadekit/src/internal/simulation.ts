@@ -258,7 +258,7 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
         const tag = tagOf(message)
         const route = routes.get(tag)
         if (!route?.update || route.player || !messageTypes.get(tag)?.check(message)) {
-          throw new TypeError(source === "Reaction" ? `Invalid parent message from onEmit: ${tag}` : `Invalid system message ${tag}`)
+          throw new TypeError(source === "System" ? `Invalid system message ${tag}` : `Invalid parent message from onEmit: ${tag}`)
         }
         accept(route.update(context(reader), freeze(message)), source, index)
       }

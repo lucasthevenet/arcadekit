@@ -159,31 +159,62 @@ type ProgramServices<P> =
   | (P extends { step: infer F } ? Services<Returned<F>> : never)
   | (P extends { subscriptions: (...a: never[]) => readonly (Subscription<unknown, infer R> | false | undefined)[] } ? R : never)
 type Built<D extends Spec, P> = Scene<D & ([ProgramServices<P>] extends [never] ? {} : Requires<ProgramServices<P>>)>
-export interface PlayerOptions<P extends Player.Spec, Props, A> {
+
+type Tagged = { readonly _tag: string }
+type EmitHandler<E, Msg, Args extends readonly unknown[]> = (event: E, ...args: Args) => Msg | undefined
+type OnEmit<E extends Tagged, Msg, Args extends readonly unknown[]> =
+  | EmitHandler<E, Msg, Args>
+  | ([E] extends [never] ? never : string extends E["_tag"] ? never : {
+      readonly [K in E["_tag"]]: EmitHandler<Extract<E, { readonly _tag: K }>, Msg, Args>
+    })
+// Capture all returned messages, including bindings defined separately from their parent.
+type InferEmit<E extends Tagged, H> = {
+  readonly onEmit?: (H & Record<Exclude<keyof H, E["_tag"]>, never>) | undefined
+}
+type MappedMessage<H> = Exclude<H extends (...args: never[]) => infer M ? M : Returned<H[keyof H]>, undefined>
+
+function resolveOnEmit<E extends Tagged, Msg, Args extends readonly unknown[]>(
+  listener: OnEmit<E, Msg, Args> | undefined
+): EmitHandler<E, Msg, Args> | undefined {
+  if (listener === undefined || typeof listener === "function") return listener
+  const handlers: Record<string, EmitHandler<never, Msg, Args>> = listener
+  return (event, ...args) => handlers[event._tag]!(event as never, ...args)
+}
+
+type PlayerEvent<P extends Player.Spec> = Player.Events<P>["Type"]
+interface PlayerSettings<P extends Player.Spec, Props> {
   readonly props: (state: { readonly props: Props }, slot: number) => Player.Props<P>
   readonly random?: boolean
-  readonly onEmit?: {
-    readonly [K in Player.Events<P>["tag"]]?: (fact: Extract<Player.Events<P>, { tag: K }>["Type"], source: Player.Active) => A | undefined
-  }
+}
+
+export interface PlayerOptions<P extends Player.Spec, Props, A> extends PlayerSettings<P, Props> {
+  readonly onEmit?: OnEmit<PlayerEvent<P>, A, [source: Player.Active]> | undefined
 }
 
 export interface PlayerBinding<P extends Player.Spec, Props, A> {
   readonly logic: Player.Logic<P>
-  readonly options: PlayerOptions<P, Props, A>
+  readonly options: PlayerSettings<P, Props> & {
+    readonly onEmit?: EmitHandler<PlayerEvent<P>, A, [source: Player.Active]>
+  }
 }
 
 /**
  * Bind player behavior, derive props and map selected facts into arena messages.
+ * Supply one `onEmit` callback or a handler for every event tag. Each receives
+ * the event and its active player, and returns an arena message or `undefined`.
  *
  * @category Constructors
  * @since 1.0.0-alpha.3
  */
-export function player<P extends Player.Spec, Props, A>(
-  logic: Player.Logic<P>, options: PlayerOptions<P, Props, A>
-): PlayerBinding<P, Props, A> {
-  const copy: PlayerOptions<P, Props, A> = { ...options }
-  if (options.onEmit) Object.assign(copy, { onEmit: Object.freeze({ ...options.onEmit }) })
-  return Object.freeze({ logic, options: Object.freeze(copy) })
+export function player<P extends Player.Spec, Props, Msg extends Tagged = Tagged, const H = unknown>(
+  logic: Player.Logic<P>, options: PlayerOptions<P, Props, NoInfer<Msg>> & InferEmit<PlayerEvent<P>, H>
+): PlayerBinding<P, Props, Tagged extends Msg ? MappedMessage<H> : Msg>
+export function player<P extends Player.Spec, Props>(
+  logic: Player.Logic<P>, options: PlayerOptions<P, Props, Tagged>
+): PlayerBinding<P, Props, Tagged> {
+  const { onEmit: listener, ...settings } = options
+  const onEmit = resolveOnEmit(listener)
+  return Object.freeze({ logic, options: Object.freeze({ ...settings, ...(onEmit && { onEmit }) }) })
 }
 
 export type Program<D extends Spec> = {
@@ -400,22 +431,12 @@ type Binding<Msg> = (Mount<Any, Msg> & { readonly leave: () => ChildCommand }) |
 
 export type Command = ChildCommand | Request<{ readonly _tag: string } | void, never, unknown>
 
-type ChildEvent<S extends Any> = Fact<S["spec"]>
-type ChildTag<S extends Any> = ChildEvent<S>["_tag"]
-type EmitHandler<E> = (event: E) => { readonly _tag: string } | undefined
-type OnEmit<S extends Any> =
-  | EmitHandler<ChildEvent<S>>
-  | ([ChildTag<S>] extends [never] ? never : string extends ChildTag<S> ? never : {
-      readonly [K in ChildTag<S>]: EmitHandler<Extract<ChildEvent<S>, { readonly _tag: K }>>
-    })
-// Infer the union of messages returned by the callback or its individual tag handlers.
-type MappedMessage<H> = Exclude<H extends (...args: never[]) => infer M ? M : Returned<H[keyof H]>, undefined>
-type ChildOptions<S extends Any, H = unknown> = {
+type ChildOptions<S extends Any> = {
   readonly props: Props<S["spec"]>
   readonly key?: string
   /** Paused children stay visible. Sleeping children also suspend presentation. */
   readonly status?: Status
-  readonly onEmit?: (OnEmit<S> & H & Record<Exclude<keyof H, ChildTag<S>>, never>) | undefined
+  readonly onEmit?: OnEmit<Fact<S["spec"]>, Tagged, []> | undefined
 }
 
 /**
@@ -452,26 +473,12 @@ type ChildOptions<S extends Any, H = unknown> = {
  * @category Constructors
  */
 export function child<S extends Any, const H = unknown>(
-  scene: S, options: ChildOptions<S, H>
+  scene: S, options: ChildOptions<S> & InferEmit<Fact<S["spec"]>, H>
 ): Child<S, MappedMessage<H>>
 export function child<S extends Any>(scene: S, options: ChildOptions<S>): Child<S> {
   if (!("props" in options) || "session" in options) throw new TypeError("A child needs local props")
   const { onEmit: listener, ...placement } = options
-  let onEmit: Child<S>["onEmit"]
-  if (typeof listener === "function") onEmit = listener
-  else if (listener !== undefined) {
-    const handlers: Record<string, EmitHandler<never>> = { ...listener }
-    const events = scene.spec.events ?? []
-    for (const [tag, handle] of Object.entries(handlers)) {
-      if (!events.some(event => event.tag === tag) || typeof handle !== "function") {
-        throw new TypeError(`Invalid child event ${scene.spec.name}.${tag}`)
-      }
-    }
-    if (!events.length || Object.keys(handlers).length !== events.length) {
-      throw new TypeError(`Expected one onEmit handler per event of ${scene.spec.name}`)
-    }
-    onEmit = event => handlers[event._tag]!(event as never)
-  }
+  const onEmit = resolveOnEmit(listener)
   const local: Child<S> = {
     scene, ...placement, ...(onEmit && { onEmit }),
     join: session => ({ _tag: "Join", target: local, session }),

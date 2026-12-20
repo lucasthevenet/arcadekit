@@ -41,10 +41,10 @@ const Arena = Scene.define({
   messages: [Hit, ReadSpeed, Player.RosterChanged], events: [Scored],
   model: Schema.Array(Schema.Finite)
 })
-const game = Arena.logic({
+const bind = (onEmit?: Scene.PlayerOptions<typeof Pilot.spec, {}, Hit>["onEmit"]) => Arena.logic({
   players: Scene.player(rules, {
     props: (_, slot) => ({ start: slot * 10 }),
-    onEmit: { Dashed: (_, { slot, member }) => new Hit({ slot, member }) }
+    onEmit
   }),
   init: $ => $.players.map(p => p.model?.x ?? -1),
   update: {
@@ -61,6 +61,12 @@ const game = Arena.logic({
     }
   },
   step: $ => [...$.model, ...$.players.map(p => p.model?.x ?? -1)]
+})
+const game = bind((event, { slot, member }) => event._tag === "Dashed" ? new Hit({ slot, member }) : undefined)
+const byTag = bind({
+  Dashed: (_, { slot, member }) => new Hit({ slot, member }),
+  Tired: () => undefined,
+  Moved: () => undefined
 })
 const roster = (member: string | null, present = false): readonly Player.Status[] =>
   [{ slot: 0, member: "0", present: true }, present && member
@@ -83,6 +89,36 @@ it("routes mixed submissions, mapped facts and sends immediately, then steps pla
   assert.equal(frame.roster, undefined)
   assert.ok(Object.isFrozen(frame.state.players[0]!.model))
   assert.throws(() => game.local(new Bump() as never), /Unknown game message/)
+})
+
+it("onEmit uses the new member when a slot changes hands and preserves ignored events", () => {
+  for (const arena of [game, byTag]) {
+    const start = arena.initial({}, { players: roster("first", true) })
+    const frame = arena.step(start, { roster: roster("next", true), messages: [dash, dash] })
+    assert.deepEqual(frame.events, [new Scored({ slot: 1 })])
+    assert.deepEqual(frame.playerEvents, [[new Moved()], [new Dashed(), new Tired()]])
+    assert.equal(frame.receipts.length, 2)
+  }
+  const silent = bind()
+  const frame = silent.step(silent.initial({}, { players: 2 }), { messages: [dash] })
+  assert.deepEqual(frame.playerEvents, [[], [new Dashed()]])
+  assert.deepEqual(frame.events, [])
+})
+
+it("an untyped player map with a missing handler fails only when that tag is emitted", () => {
+  const arena = bind({ Dashed: () => undefined } as never)
+  const first = arena.step(arena.initial({}, { players: 2 }), { messages: [dash] })
+  assert.deepEqual(first.playerEvents?.[1], [new Dashed()])
+  assert.throws(() => arena.step(first.state, { messages: [dash] }), TypeError)
+})
+
+it("checks messages returned by player onEmit for untyped callers", () => {
+  for (const message of [new Bump(), new Dash(), new ReadSpeed(), { _tag: "RosterChanged" }]) {
+    const arena = bind(() => message as never)
+    assert.throws(() => arena.step(arena.initial({}), { messages: [arena.local(new Dash())] }), /Invalid parent message from onEmit/)
+  }
+  const arena = bind((async () => undefined) as never)
+  assert.throws(() => arena.step(arena.initial({}), { messages: [arena.local(new Dash())] }), /must be synchronous/)
 })
 
 it.effect("reservations preserve remaining timer duration, vacancy and replacement discard the prior state", () =>
@@ -137,6 +173,7 @@ it("bounds cyclic player and arena messages and leaves the previous state usable
       props: () => ({ start: 0 }),
       onEmit: {
         Dashed: (_, { slot, member }) => new Hit({ slot, member }),
+        Tired: () => undefined,
         Moved: (_, { slot, member }) => new Hit({ slot, member })
       }
     }),
@@ -147,12 +184,12 @@ it("bounds cyclic player and arena messages and leaves the previous state usable
   assert.equal(loop.step(before).state.players[0]!.model!.x, 0)
 })
 
-it.effect("a late slot 63 correction replays both processors, their provenance and nested sends once", () =>
+it.effect("both onEmit forms agree on a late slot 63 correction, nested sends and replay", () =>
   Effect.gen(function*() {
-    const match = Multiplayer.bind(Multiplayer.define(game, { maxPlayers: 64, hashInterval: 1 }))
-    const host = yield* Multiplayer.host(match, {}, { match: "arena" })
+    const options = { maxPlayers: 64, hashInterval: 1 }
+    const host = yield* Multiplayer.host(Multiplayer.bind(Multiplayer.define(game, options)), {}, { match: "arena" })
     const recording = yield* Replay.record(host)
-    const client = yield* Multiplayer.client(match, "63", yield* host.snapshot("63"))
+    const client = yield* Multiplayer.client(Multiplayer.bind(Multiplayer.define(byTag, options)), "63", yield* host.snapshot("63"))
     const first = yield* client.player.send(new Dash())
     const second = yield* client.player.send(new Dash())
     const read = yield* client.player.send(new ReadSpeed())
@@ -170,10 +207,10 @@ it.effect("a late slot 63 correction replays both processors, their provenance a
     assert.equal(frame.playerEmissions?.[62]?.[0]?.source, "Send")
     assert.equal(frame.emissions?.[0]?.source, "Player")
     assert.equal(frame.receipts.length, 3)
-    const verified = yield* Replay.verify(game, tape)
+    const verified = yield* Replay.verify(byTag, tape)
     assert.equal(verified.state.players[63]!.model!.x, 636)
     assert.equal(verified.state.players[62]!.model!.x, 617)
-    assert.equal(game.checkpoint(verified.state), yield* host.checkpoint)
+    assert.equal(byTag.checkpoint(verified.state), yield* host.checkpoint)
     const raw = JSON.parse(Replay.encode(tape))
     raw.ticks[0].frames[0].playerEmissions[63][1].index = 0
     const bad = yield* Replay.decode(JSON.stringify(raw))

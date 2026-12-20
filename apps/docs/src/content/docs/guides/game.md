@@ -175,7 +175,29 @@ const runner = yield* race.read(state => state.players[1]?.model)
 
 The arena declares `players: Runner` and gets its input layout from the runner. Bind the implementation in `Arena.logic` with `Scene.player`. Derive player props from arena props and the slot. A player can use `$.self`, its own input, timers and the arena's tick and delta. Opt in to independent random streams with `random: true` on the binding.
 
-The runner emits `Crossed`. Its `onEmit` mapper returns a `Finish` message with the source slot and member. The arena checks that identity, sends `Restart` to that slot and emits a public `Lap`. Only the runner can change its own model. Mapped messages and sends run immediately with a nesting limit of 32. Read player facts on `frame.playerEvents` and arena facts on `frame.events`. Every peer can see both.
+Listen to player events with `onEmit` on the binding. As with `Scene.child`, return a message for the parent's `update` or `undefined` to ignore the event. With `Scene.player`, the second argument identifies the active player who emitted it. The same callback handles every runner.
+
+```ts
+players: Scene.player(running, {
+  props: ({ props }) => props,
+  onEmit: (event, { slot, member }) =>
+    event._tag === "Crossed" ? new Finish({ slot, member }) : undefined
+})
+```
+
+You can also give one handler per event tag. TypeScript flags missing handlers when you add an event to the runner. In plain JavaScript, an incomplete map causes a `TypeError` when the runner emits a tag the map omits.
+
+```ts
+players: Scene.player(running, {
+  props: ({ props }) => props,
+  onEmit: {
+    Crossed: (_, { slot, member }) => new Finish({ slot, member }),
+    Tired: () => undefined
+  }
+})
+```
+
+The arena handles `Finish` on the same tick. It checks the runner's identity, sends `Restart` to that slot and emits a public `Lap`. Only the runner can change its own model. Mapped messages and sends have a nesting limit of 32. Both `Crossed` and `Tired` remain in `frame.playerEvents?.[slot]`, even when the listener returns `undefined`. Read arena events such as `Lap` on `frame.events`. Every peer can see both.
 
 A reserved member keeps its model and paused timers. A vacant slot has no model. Replacing the member starts fresh. For delayed messages, check the original member ID before sending to a slot that might have changed hands.
 
