@@ -9,7 +9,7 @@ class Fire extends Message.player("Fire") {}
 class Shot extends Event.make("Shot", { slot: Schema.Int, aim: Schema.Finite }) {}
 const scene = Scene.define({
   name: "Range", clock: Tick.fixed(20), model: Schema.Array(Schema.Finite),
-  input: { aim: Input.axis() }, messages: [Fire], events: [Shot]
+  input: Input.layout({ aim: Input.axis() }), messages: [Fire], events: [Shot]
 }).logic({
   init: () => [],
   update: {

@@ -3,7 +3,7 @@ import { Input, Scene, Tick } from "arcadekit"
 import { Phase, Query, System, World } from "arcadekit/ecs"
 import { Body, Groups, Joint, Physics2D, Shape } from "arcadekit/physics/2d"
 
-const input = { walk: Input.axis() }
+const input = Input.layout({ walk: Input.axis() })
 export const view = Query.make({ read: Body.parts })
 export const platforms = [[0, 3, 0], [3, 5, .2], [5, 10, .4]] as const
 export const pin = { x: 8, y: 3.2 }

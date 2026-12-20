@@ -1,7 +1,7 @@
 import type * as Player from "../Player.js"
 import * as Schema from "effect/Schema"
 import { settings } from "../internal/settings.js"
-import type * as Input from "../Input.js"
+import * as Input from "../Input.js"
 import * as Scene from "../Scene.js"
 import { hash } from "../replay/values.js"
 
@@ -65,10 +65,10 @@ export function define<D extends Scene.Spec, const L extends Input.Layout>(
     : undefined
   const hashInterval = rules.hashInterval ?? 30
   if (!Number.isSafeInteger(hashInterval) || hashInterval < 1) throw new RangeError("Expected a positive hash interval")
-  const input: Input.Layout = scene.spec.input ?? Object.freeze({})
+  const input: Input.Layout = scene.spec.input ?? Input.empty
   const signature = hash({
     name, version, hz: clock.hz, maxPlayers, hashInterval, build: rules.build ?? "",
-    messages: exposed.map(a => a.tag), input: Object.fromEntries(Object.entries(input).map(([key, value]) => [key, value._tag]))
+    messages: exposed.map(a => a.tag), input: Object.fromEntries(Object.entries(input.controls).map(([name, c]) => [name, { ...c }]))
   })
   return Object.freeze({
     maxPlayers, messages, scene, input, signature, hashInterval,

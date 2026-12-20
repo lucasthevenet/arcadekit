@@ -1,3 +1,4 @@
+import { sample } from "./layout.js"
 import type { Layout, State } from "../Input.js"
 import { InputFull } from "../internal/errors.js"
 import { press, key, type AxisBinding, type ButtonBinding, type Profile } from "./bindings.js"
@@ -47,13 +48,15 @@ export function controller<const L extends Layout, const C = never>(
   if (!Number.isSafeInteger(limit) || limit < 1) throw new RangeError("Invalid input capacity")
   const state = signals()
   const { held, mouse, fingers, movement, scroll } = state
-  const bindings: Readonly<Record<string, ButtonBinding | AxisBinding | null | undefined>> = profile.bindings ?? {}
+  const bindings: Readonly<Record<string, ButtonBinding | AxisBinding | import("./bindings.js").VectorBinding | null | undefined>> = profile.bindings ?? {}
   for (const name of Object.keys(bindings)) {
-    if (!Object.hasOwn(layout, name)) throw new TypeError(`Unknown input ${name}`)
+    if (!Object.hasOwn(layout.controls, name)) throw new TypeError(`Unknown input ${name}`)
   }
-  const readers = Object.entries(layout).map(([name, control]) => {
+  const readers = Object.entries(layout.controls).map(([name, control]) => {
     const source = Object.hasOwn(bindings, name) ? bindings[name] : null
-    const read = control._tag === "Axis"
+    const read = control._tag === "Vector"
+      ? source ? state.vector(source as import("./bindings.js").VectorBinding) : () => ({ x: 0, y: 0 })
+      : control._tag === "Axis"
       ? source ? state.axis(source as AxisBinding) : () => 0
       : source ? state.button(source as ButtonBinding) : () => false
     return { name, read }
@@ -156,7 +159,7 @@ export function controller<const L extends Layout, const C = never>(
       }
       const commands = Object.freeze(pending)
       pending = []
-      const input = Object.freeze(Object.fromEntries(readers.map(({ name, read }) => [name, read()]))) as State<L>
+      const input = sample(layout, Object.fromEntries(readers.map(({ name, read }) => [name, read()])) as State<L>)
       state.flush()
       edges()
       if (overflow) {

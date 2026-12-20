@@ -5,10 +5,10 @@ import { Input } from "arcadekit"
 import { BrowserInput } from "arcadekit/browser"
 
 const zone = { x: 0, y: 0, width: 0.5, height: 1 }
-const controls = (canvas: HTMLCanvasElement) => BrowserInput.open(canvas, {
+const controls = (canvas: HTMLCanvasElement) => BrowserInput.open(canvas, Input.layout({
   steer: Input.axis(), x: Input.axis(), y: Input.axis(), zoom: Input.axis(), drag: Input.button(),
   left: Input.axis(), right: Input.axis(), walk: Input.axis()
-}, {
+}), {
   bindings: {
     steer: Input.keys("KeyA", "KeyD"), drag: Input.mouse(),
     x: Input.pointer("x"), y: Input.pointer("y"), zoom: Input.wheel(),

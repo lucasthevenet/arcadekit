@@ -18,7 +18,7 @@ class Resume extends Message.player("Resume") {}
 const Field = Scene.define({
   name: "Field", clock: Tick.fixed(20),
   model: Schema.Struct({ paused: Schema.Boolean, a: Schema.Finite, b: Schema.Finite }),
-  input: { move: Input.axis() },
+  input: Input.layout({ move: Input.axis() }),
   messages: [Pause, Resume],
   events: [Paused, AlreadyPaused, Resumed]
 }).logic({

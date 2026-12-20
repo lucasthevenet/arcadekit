@@ -46,7 +46,7 @@ export type InitialArgs<D extends Spec> = D extends { prepared: Schema.Constrain
   ? [options: InitialOptions & { readonly prepared: Prepared<D> }]
   : [options?: InitialOptions & { readonly prepared?: never }]
 export type Model<D extends Spec> = D["model"] extends typeof EmptyModel ? {} : D["model"]["Type"]
-export type InputLayout<D extends Spec> = D extends { input: Input.Layout } ? D["input"] : Record<string, never>
+export type InputLayout<D extends Spec> = D extends { input: Input.Layout } ? D["input"] : Input.Layout<Record<string, never>>
 export type Controls<D extends Spec> = D extends { input: Input.Layout } ? Input.State<D["input"]> : Record<string, never>
 export type Messages<D extends Spec> = D extends { messages: readonly Message.Any[] } ? D["messages"][number] : never
 export type Events<D extends Spec> =
@@ -269,7 +269,7 @@ export function define<const S extends Definition, const C extends Bindings = ne
     ...(spec.clock && { clock: Object.freeze({ ...spec.clock }) }),
     ...(spec.messages && { messages: Object.freeze([...spec.messages]) }),
     ...(spec.events && { events: Object.freeze([...spec.events]) }),
-    ...(spec.input && { input: Object.freeze({ ...spec.input }) })
+    ...(spec.input && { input: spec.input })
   }) as unknown as D
   function logic<const P extends Program<D>>(program: P & Record<Exclude<keyof P, keyof Program<D>>, never>): Built<D, P> & (
     [C] extends [never] ? {} : Tree<Extract<C[keyof C], Mount>["scene"]> & {

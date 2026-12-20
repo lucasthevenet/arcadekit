@@ -4,7 +4,7 @@ import { Session, Input } from "arcadekit"
 import { Devices } from "arcadekit/testing"
 
 test("scheduled events run in order on absolute ticks, including taps between samples and repeats", () => {
-  const devices = Devices.make({ move: Input.axis() }, {
+  const devices = Devices.make(Input.layout({ move: Input.axis() }), {
     bindings: { move: Input.keys("ArrowLeft", "ArrowRight") },
     triggers: [Input.repeat(Input.key("KeyZ"), "zap", { delay: 2, interval: 2 })],
     onPress: { Space: "jump", Enter: "continue" }
@@ -25,9 +25,9 @@ test("scheduled events run in order on absolute ticks, including taps between sa
 test("pointer motion, multi-touch ownership, cancellation and scroll use production bindings", () => {
   const left = { x: 0, y: 0, width: 0.5, height: 1 }
   const right = { ...left, x: 0.5 }
-  const devices = Devices.make({
+  const devices = Devices.make(Input.layout({
     move: Input.axis(), held: Input.button(), drag: Input.axis(), zoom: Input.axis(), click: Input.button()
-  }, {
+  }), {
     bindings: { move: Input.touchAxis("x", left), held: Input.touch(right), drag: Input.delta("x", 10),
       zoom: Input.wheel(), click: Input.mouse() },
     triggers: [Input.release(Input.touch(right), "lift")]
@@ -43,7 +43,7 @@ test("pointer motion, multi-touch ownership, cancellation and scroll use product
 })
 
 test("pad snapshots copy mutable inputs, support multiple slots and require release after blur", () => {
-  const devices = Devices.make({ x: Input.axis(), thrust: Input.axis(), fire: Input.button() }, {
+  const devices = Devices.make(Input.layout({ x: Input.axis(), thrust: Input.axis(), fire: Input.button() }), {
     bindings: { x: Input.gamepadAxis("RightX", 1), thrust: Input.gamepadValue("LeftTrigger"),
       fire: Input.gamepad("South") },
     triggers: [Input.press(Input.gamepad("South"), "down"), Input.release(Input.gamepad("South"), "up")]
@@ -62,7 +62,7 @@ test("pad snapshots copy mutable inputs, support multiple slots and require rele
 })
 
 test("virtual keyboards preserve input overflow and focus-loss semantics", () => {
-  const devices = Devices.make({}, { onPress: { Space: "jump" } }, { inputCapacity: 1 })
+  const devices = Devices.make(Input.empty, { onPress: { Space: "jump" } }, { inputCapacity: 1 })
   assert.throws(() => devices.tap("Space").tap("Space").sample(), Session.InputFull)
   assert.deepEqual(devices.tap("Space").blur().sample().commands, [])
 })

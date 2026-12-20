@@ -11,7 +11,7 @@ export const gust = (tick: number) => Math.abs(tick % 48 - 24) / 24
 export const Course = Scene.define({
   name: "WindwardCup", clock: Tick.fixed(30),
   model: Schema.Struct({ red: boat, blue: boat, winner: Schema.Literals(["", "red", "blue", "tie"]) }),
-  input: { trim: Input.button() }
+  input: Input.layout({ trim: Input.button() })
 }).logic({
   init: () => ({ red: fresh(), blue: fresh(), winner: "" as const }),
   step({ model, players, tick }) {

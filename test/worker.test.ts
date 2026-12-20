@@ -25,7 +25,7 @@ it.live("transferred buffers, typed events and checkpoints agree with local simu
       previous = next
     }
     assert.equal(yield* host.checkpoint, Current.checkpoint(local))
-    assert.equal((yield* Effect.flip(host.step({ input: { dive: 9 } }))).reason, "invalid")
+    assert.equal((yield* Effect.flip(host.step({ input: { dive: NaN } }))).reason, "invalid")
     assert.equal((yield* host.step()).tick, 91)
     yield* host.stop
     assert.equal((yield* Effect.flip(host.checkpoint)).reason, "closed")

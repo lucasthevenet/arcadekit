@@ -9,7 +9,7 @@ class Moved extends Event.make("Moved") {}
 class Move extends Message.player("Move") {}
 const Arena = Scene.define({
   name: "Arena", clock: Tick.fixed(20), model: Schema.Finite,
-  input: { x: Input.axis() }, messages: [Move],
+  input: Input.layout({ x: Input.axis() }), messages: [Move],
   events: [Moved]
 }).logic({
   init: () => 0,

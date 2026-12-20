@@ -76,7 +76,7 @@ function jumper(change: "model" | "event" | "throw" | "none" = "none") {
   return Scene.define({
     name: "Jumper", clock: Tick.fixed(60), messages: [Jump],
     events: [Jumped], model: Schema.Struct({ x: Schema.Finite }),
-    input: { move: Input.axis(), jump: Input.button() }
+    input: Input.layout({ move: Input.axis(), jump: Input.button() })
   }).logic({
     init: () => ({ x: 0 }),
     update: { Jump: ($, message) => $.emit(new Jumped({ amount: message.amount + Number(change === "event") })) },

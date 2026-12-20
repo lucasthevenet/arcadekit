@@ -187,7 +187,7 @@ test("device acquisition failures reach the browser runner and release the tree"
 
 test("two placements of the same child logic isolate held controls and player commands by instance", async () => {
   const Driver = Scene.define({
-    name: "Driver", clock: Tick.fixed(60), input: { steer: Input.axis() }, messages: [Boost],
+    name: "Driver", clock: Tick.fixed(60), input: Input.layout({ steer: Input.axis() }), messages: [Boost],
     model: Schema.Struct({ x: Schema.Int, boosts: Schema.Int })
   }).logic({
     init: () => ({ x: 0, boosts: 0 }),

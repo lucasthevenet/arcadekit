@@ -241,7 +241,7 @@ it.effect("3D body changes and recycled entity slots end old contacts before sta
 it.effect("bad rotations, illegal impulses and a later system failure leave the original solver usable", () =>
   Effect.gen(function*() {
     const physics = yield* Rapier3D.make()
-    const input = { spin: Input.button(), broken: Input.button(), fail: Input.button() }
+    const input = Input.layout({ spin: Input.button(), broken: Input.button(), fail: Input.button() })
     const edit = System.define("Edit", {
       phase: Phase.intent, input, query: Query.make({ write: { p: Body.Pose, i: Body.Impulse } })
     }).make(({ input, rows }) => {

@@ -10,7 +10,7 @@ const arena = Scene.define({
   model: Schema.Struct({
     inventory: Schema.Array(Schema.String), distance: Schema.Number
   }),
-  input: { move: Input.axis() }, messages: [Earn]
+  input: Input.layout({ move: Input.axis() }), messages: [Earn]
 }).logic({
   init: ({ players }) => ({ inventory: players.map(() => ""), distance: 0 }),
   update: {

@@ -72,7 +72,7 @@ it.effect("custom generation can exclude internal timer messages while checking 
 }))
 
 const Switch = Scene.define({
-  name: "Switch", clock: Tick.fixed(30), prepared: Schema.Int, input: { enabled: Input.button() },
+  name: "Switch", clock: Tick.fixed(30), prepared: Schema.Int, input: Input.layout({ enabled: Input.button() }),
   model: Schema.Int
 }).logic({
   init: $ => $.prepared,

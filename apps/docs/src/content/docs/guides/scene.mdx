@@ -17,7 +17,7 @@ import { Input, Scene, Tick } from "arcadekit"
 const Rink = Scene.define({
   name: "Rink",
   clock: Tick.fixed(60),
-  input: { steer: Input.axis() },
+  input: Input.layout({ steer: Input.axis() }),
   model: Schema.Struct({ x: Schema.Finite })
 }).logic({
   init: () => ({ x: 160 }),

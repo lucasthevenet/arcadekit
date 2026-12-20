@@ -215,9 +215,9 @@ export function open<D extends Scene.Spec>(
       initial, stop,
       step: (batch = {}, buffer) => request(() => ({
         kind: "step", buffer, roster: batch.roster,
-        input: batch.input && Input.sample(scene.spec.input ?? {}, batch.input),
+        input: batch.input && Input.sample(scene.spec.input ?? Input.empty, batch.input),
         players: batch.players?.map(sample => sample && ({
-          input: Input.sample((scene.spec.input ?? {}) as Scene.InputLayout<D>, sample.input),
+          input: Input.sample((scene.spec.input ?? Input.empty) as Scene.InputLayout<D>, sample.input),
           commands: sample.commands.map(m => codec.messages.get(m._tag)!(m))
         })),
         messages: (batch.messages ?? []).map(a => "_tag" in a

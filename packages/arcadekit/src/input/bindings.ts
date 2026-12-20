@@ -1,4 +1,4 @@
-import type { Axis, Layout } from "../Input.js"
+import type { Axis, Layout, Vector } from "../Input.js"
 
 export interface Keys {
   readonly _tag: "Keys"
@@ -47,8 +47,13 @@ export type AxisBinding =
   | { readonly _tag: "Strongest"; readonly sources: readonly AxisBinding[] }
   | { readonly _tag: "Analog"; readonly source: AxisBinding; readonly options: AnalogOptions }
 
+export type VectorBinding =
+  | { readonly _tag: "XY"; readonly x: AxisBinding; readonly y: AxisBinding }
+  | { readonly _tag: "Radial"; readonly source: VectorBinding; readonly options: AnalogOptions }
+
+type Binding<C> = C extends Axis ? AxisBinding : C extends Vector ? VectorBinding : ButtonBinding
 export type Bindings<L extends Layout> = {
-  readonly [K in keyof L]?: [L[K]] extends [never] ? never : (L[K] extends Axis ? AxisBinding : ButtonBinding) | null
+  readonly [K in keyof L["controls"]]?: Binding<L["controls"][K]> | null
 }
 
 function code(value: string) {
@@ -138,11 +143,22 @@ export interface AnalogOptions {
   readonly quantize?: number
 }
 
-export function analog(source: AxisBinding, options: AnalogOptions): AxisBinding {
+export const xy = (x: AxisBinding, y: AxisBinding): VectorBinding => Object.freeze({ _tag: "XY", x, y })
+export const wasd = xy(keys("KeyA", "KeyD"), keys("KeyW", "KeyS"))
+export const arrows = xy(keys("ArrowLeft", "ArrowRight"), keys("ArrowUp", "ArrowDown"))
+export const stick = (side: "Left" | "Right"): VectorBinding =>
+  xy(gamepadAxis(side === "Left" ? "LeftX" : "RightX"), gamepadAxis(side === "Left" ? "LeftY" : "RightY"))
+
+export function analog(source: AxisBinding, options: AnalogOptions): AxisBinding
+export function analog(source: VectorBinding, options: AnalogOptions): VectorBinding
+export function analog(source: AxisBinding | VectorBinding, options: AnalogOptions): AxisBinding | VectorBinding {
   const { deadZone = 0, curve = 1, quantize = 1 } = options
   if (!Number.isFinite(deadZone) || deadZone < 0 || deadZone >= 1) throw new RangeError("Invalid dead zone")
   if (!Number.isFinite(curve) || curve <= 0) throw new RangeError("Invalid response curve")
   if (!Number.isSafeInteger(quantize) || quantize < 1) throw new RangeError("Invalid quantization")
+  if (source._tag === "XY" || source._tag === "Radial") {
+    return Object.freeze({ _tag: "Radial", source, options: Object.freeze({ ...options }) })
+  }
   return Object.freeze({ _tag: "Analog", source, options: Object.freeze({ ...options }) })
 }
 

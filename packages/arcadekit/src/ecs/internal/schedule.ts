@@ -49,8 +49,8 @@ export function schedule(
     plan,
     validate(input: Input.Layout, events: readonly Event.Any[]) {
       for (const { name, spec } of plan) {
-        for (const [key, control] of Object.entries(spec.input ?? {})) {
-          if (input[key]?._tag !== control._tag) throw new TypeError(`Missing or incompatible input ${key} in ${name}`)
+        for (const [key, control] of Object.entries(spec.input?.controls ?? {})) {
+          if (input.controls[key]?._tag !== control._tag) throw new TypeError(`Missing or incompatible input ${key} in ${name}`)
         }
         for (const event of spec.events ?? []) {
           if (!events.includes(event)) throw new TypeError(`Undeclared event ${event.tag} in ${name}`)
@@ -106,7 +106,7 @@ function run(system: System.System, draft: Draft, frame: Frame) {
     if (!spec.events?.some(type => type.tag === event._tag)) throw new TypeError(`Undeclared event in ${system.name}`)
     events.push(event)
   }
-  const keys = Object.keys(spec.input ?? {})
+  const keys = Object.keys(spec.input?.controls ?? {})
   const players = Object.freeze(frame.players.map(p => Object.freeze({
     ...p, input: Object.freeze(Object.fromEntries(keys.map(k => [k, p.input[k]])))
   })))

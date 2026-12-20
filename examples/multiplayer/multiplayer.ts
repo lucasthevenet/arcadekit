@@ -14,7 +14,7 @@ export const Track = Scene.define({
     coral: Schema.Finite, mint: Schema.Finite,
     ready: Schema.Struct({ coral: Schema.Int, mint: Schema.Int })
   }),
-  input: { move: Input.axis() },
+  input: Input.layout({ move: Input.axis() }),
   messages: [Dash],
   events: [Dashed, Tired]
 }).logic({

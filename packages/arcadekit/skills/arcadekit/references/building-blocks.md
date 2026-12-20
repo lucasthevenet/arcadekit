@@ -32,7 +32,7 @@ const race = Scene.define({
   name: "Run", clock: Tick.fixed(hz),
   props: Schema.Struct({ course: CourseId }),
   model: RunModel,
-  input: { move: Input.axis() },
+  input: Input.layout({ move: Input.axis() }),
   messages: [LightBeacon, CloseCourse],
   events: [BeaconLit, RunEnded, OutOfReach, RunClosed]
 })

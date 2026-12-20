@@ -3,6 +3,7 @@ import * as Data from "effect/Data"
 import * as Effect from "effect/Effect"
 import * as Equal from "effect/Equal"
 import * as Schema from "effect/Schema"
+import * as Input from "../Input.js"
 import type * as Scene from "../Scene.js"
 import * as Snapshot from "../replay/Snapshot.js"
 
@@ -21,12 +22,12 @@ const seeds = Arbitrary.schema(Schema.Int.check(Schema.isBetween({ minimum: 0, m
 export function batch<D extends Scene.Spec>(
   scene: Scene.Scene<D>, options: BatchOptions<NoInfer<D>> = {}
 ): Arbitrary.Arbitrary<Scene.Batch<D>> {
-  const { input = {} } = scene.spec
+  const { input = Input.empty } = scene.spec
   const messages = scene.spec.messages?.filter(m => m.source !== "engine")
   const max = options.maxMessages ?? 2
   if (!Number.isSafeInteger(max) || max < 0) throw new RangeError("Expected a nonnegative message limit")
-  const controls = options.input ?? Arbitrary.all(Object.fromEntries(Object.entries(input).map(([name, control]) =>
-    [name, control._tag === "Axis" ? axis : button]))) as Arbitrary.Arbitrary<Scene.Controls<D>>
+  const controls = options.input ?? Arbitrary.all(Object.fromEntries(Object.entries(input.controls as Input.Controls).map(([name, control]) =>
+    [name, control._tag === "Axis" ? axis : control._tag === "Vector" ? Arbitrary.all({ x: axis, y: axis }) : button]))) as Arbitrary.Arbitrary<Scene.Controls<D>>
   if (!max || !messages?.length) return Arbitrary.map(controls, input => ({ input }))
   const message = options.message ?? Arbitrary.schema(Schema.Union(messages)) as Arbitrary.Arbitrary<Scene.Intent<D>>
   return Arbitrary.all({ input: controls, messages: Arbitrary.array(Arbitrary.map(message, scene.local), { maxLength: max }) })

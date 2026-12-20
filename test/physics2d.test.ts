@@ -232,7 +232,7 @@ it.effect("despawn, slot reuse and shape changes retire contacts without transfe
 it.effect("a failed solver input or later system cannot advance the last published state", () =>
   Effect.gen(function*() {
     const physics = yield* Rapier2D.make(zero)
-    const input = { bad: Input.button(), fail: Input.button() }
+    const input = Input.layout({ bad: Input.button(), fail: Input.button() })
     const edit = System.define("Edit", {
       phase: Phase.motion, input, query: Query.make({ write: { impulse: Body.Impulse } })
     }).make(({ rows, input }) => {
