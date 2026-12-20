@@ -1,5 +1,6 @@
 import * as Pipeable from "effect/Pipeable"
 import type * as Input from "../Input.js"
+import type * as Message from "../Message.js"
 import type * as Event from "../Event.js"
 import type * as Scene from "../Scene.js"
 import type { Commands } from "./Commands.js"
@@ -21,6 +22,7 @@ export interface Spec<C extends Component.Any = Component.Any, R extends Resourc
   readonly write?: Readonly<Record<string, R>>
   readonly commands?: boolean
   readonly relations?: readonly L[]
+  readonly messages?: readonly (Message.Any & { readonly source?: never })[]
   readonly events?: readonly Event.Any[]
   readonly input?: Input.Layout
   readonly after?: readonly string[]
@@ -43,6 +45,7 @@ export type Context<S extends Spec> = Time & Relation.Reader<Relations<S>> & {
   readonly players: readonly (import("../Player.js").Status & { readonly input: S extends { input: Input.Layout } ? Input.State<S["input"]> : {} })[]
   readonly input: S extends { input: Input.Layout } ? Input.State<S["input"]> : {}
 } & (S extends { query: Query.Query } ? { readonly rows: Query.Rows<S["query"]> } : {}) &
+  (S extends { messages: readonly Message.Any[] } ? { readonly send: (message: S["messages"][number]["Type"]) => undefined } : {}) &
   (S extends { events: readonly Event.Any[] } ? { readonly emit: (event: S["events"][number]["Type"]) => undefined } : {}) &
   (S extends { commands: true } ? Commands<Component.Any, Relations<S>> : {})
 
@@ -83,6 +86,7 @@ export function define<const S extends Spec>(name: string, spec: S) {
     ...(spec.write && { write: Object.freeze({ ...spec.write }) }),
     ...(spec.input && { input: spec.input }),
     ...(spec.relations && { relations: Object.freeze([...spec.relations]) }),
+    ...(spec.messages && { messages: Object.freeze([...spec.messages]) }),
     ...(spec.events && { events: Object.freeze([...spec.events]) }),
     ...(spec.before && { before: Object.freeze([...spec.before]) }),
     ...(spec.after && { after: Object.freeze([...spec.after]) })

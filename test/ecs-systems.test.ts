@@ -3,7 +3,7 @@ import { it } from "@effect/vitest"
 import { Effect, Option, Schema } from "effect"
 import { Session, Input, Scene, Tick } from "arcadekit"
 import { Component, Field, Phase, Prefab, Query, Resource, System, World } from "arcadekit/ecs"
-import { Delivered, Drift, Frozen, Movers, Position, Velocity } from "../examples/couriers/couriers.ts"
+import { RecordDelivery, Delivered, Drift, Frozen, Movers, Position, Velocity } from "../examples/couriers/couriers.ts"
 
 const blank = { name: "Particle", clock: Tick.fixed(60), model: Schema.Struct({}) }
 const Particle = Prefab.make("Particle", { p: Position, v: Velocity })
@@ -157,19 +157,46 @@ it("packed fields validate on ingestion, and invalid runtime callbacks cannot by
   assert.throws(() => bad.step(bad.initial({})), /synchronous/)
 })
 
-it("late facts observe a frozen gameplay model and cannot hide an asynchronous step", () => {
-  const late = System.define("Late", { phase: Phase.cleanup, events: [Delivered] }).make(({ emit, tick }) => {
-    emit(new Delivered({ parcel: "box", tick }))
+it("delivers system output in order after return, with no external receipts", () => {
+  let running = false
+  const delivery = System.define("Delivery", {
+    phase: Phase.contacts, events: [Delivered], messages: [RecordDelivery]
+  }).make(({ send, emit, tick }) => {
+    running = true
+    send(new RecordDelivery({ parcel: "first" }))
+    emit(new Delivered({ parcel: "second", tick }))
+    send(new RecordDelivery({ parcel: "third" }))
+    running = false
+  })
+  const world = World.define({ components: [], systems: [delivery] })
+  const init = () => ({})
+  assert.throws(() => Scene.define({ ...blank, world, events: [Delivered] }).logic({ init }), /Undeclared game message/)
+  const scene = Scene.define({ ...blank, world, messages: [RecordDelivery], events: [Delivered] }).logic({
+    init, update: {
+      RecordDelivery($, { parcel }) {
+        assert.equal(running, false)
+        return $.emit(new Delivered({ parcel, tick: $.tick }))
+      }
+    }
+  })
+  const frame = scene.step(scene.initial({}))
+  assert.deepEqual(frame.events.map(e => e.parcel), ["first", "second", "third"])
+  assert.deepEqual(frame.receipts, [])
+})
+
+it("late game messages observe a frozen gameplay model and cannot hide an asynchronous step", () => {
+  const late = System.define("Late", { phase: Phase.cleanup, messages: [RecordDelivery] }).make(({ send }) => {
+    send(new RecordDelivery({ parcel: "box" }))
   })
   const definition = Scene.define({
-    ...blank, events: [Delivered], model: Schema.Struct({ n: Schema.Int }),
+    ...blank, messages: [RecordDelivery], model: Schema.Struct({ n: Schema.Int }),
     world: World.define({ components: [], systems: [late] })
   })
   const init = () => ({ n: 0 })
   const scene = definition.logic({
     init, step: $ => $.evolve({ n: 4 }),
     update: {
-      Delivered: ({ model }) => {
+      RecordDelivery: ({ model }) => {
         assert.ok(Object.isFrozen(model))
         return { n: model.n + 1 }
       }
@@ -177,7 +204,7 @@ it("late facts observe a frozen gameplay model and cannot hide an asynchronous s
   })
   assert.equal(scene.step(scene.initial({})).state.model.n, 5)
   const bad = definition.logic({
-    init, step: () => Effect.void as never, update: { Delivered: init }
+    init, step: () => Effect.void as never, update: { RecordDelivery: init }
   })
   assert.throws(() => bad.step(bad.initial({})), /synchronous/)
 })

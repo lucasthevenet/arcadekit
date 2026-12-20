@@ -1,8 +1,8 @@
 import { Effect, Schema } from "effect"
-import { Scene, Tick } from "arcadekit"
+import { Message, Player, Scene, Tick } from "arcadekit"
 import { Component, Entity, Field, Phase, Query, Relation, Resource, System, World } from "arcadekit/ecs"
 import {
-  Cargo, Courier, Couriers, Course, Delivered,
+  RecordDelivery, Cargo, Courier, Couriers, Course, Delivered,
   Drift, FinishLine, Frozen, Movers, Packages, Position
 } from "../examples/couriers/couriers.ts"
 
@@ -92,3 +92,14 @@ simple.logic({ init: () => ({}), step: $ => {
   $.world.rows(Movers)
   return $.model
 } })
+
+class Jump extends Message.player("Jump") {}
+// @ts-expect-error a system cannot supply an authenticated player identity
+System.define("Impersonate", { phase: Phase.motion, messages: [Jump] })
+// @ts-expect-error membership belongs to the engine
+System.define("Forge", { phase: Phase.motion, messages: [Player.RosterChanged] })
+System.define("Record", { phase: Phase.motion, messages: [RecordDelivery] }).make(({ send }) => {
+  send(new RecordDelivery({ parcel: "box" }))
+  // @ts-expect-error events are outputs
+  send(new Delivered({ parcel: "box", tick: 1 }))
+})

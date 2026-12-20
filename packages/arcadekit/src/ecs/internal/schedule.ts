@@ -1,5 +1,6 @@
 import type { Entity } from "../Entity.js"
 import type * as Relation from "../Relation.js"
+import type * as Message from "../../Message.js"
 import type * as Event from "../../Event.js"
 import type * as Input from "../../Input.js"
 import type { Frame } from "../../internal/world.js"
@@ -47,10 +48,15 @@ export function schedule(
 
   return {
     plan,
-    validate(input: Input.Layout, events: readonly Event.Any[]) {
+    validate(input: Input.Layout, events: readonly Event.Any[], messages: readonly Message.Any[]) {
       for (const { name, spec } of plan) {
         for (const [key, control] of Object.entries(spec.input?.controls ?? {})) {
           if (input.controls[key]?._tag !== control._tag) throw new TypeError(`Missing or incompatible input ${key} in ${name}`)
+        }
+        for (const message of spec.messages ?? []) {
+          if (message.source !== undefined || !messages.includes(message)) {
+            throw new TypeError(`Undeclared game message ${message.tag} in ${name}`)
+          }
         }
         for (const event of spec.events ?? []) {
           if (!events.includes(event)) throw new TypeError(`Undeclared event ${event.tag} in ${name}`)
@@ -100,11 +106,18 @@ function run(system: System.System, draft: Draft, frame: Frame) {
       })
     }
   }
-  const events: { readonly _tag: string }[] = []
+  // Preserve send/emit order while keeping handlers out of active row callbacks.
+  type Value = { readonly _tag: string }
+  const outputs: { deliver: (value: Value) => unknown; value: Value }[] = []
+  function send(message: Value) {
+    guard()
+    if (!spec.messages?.some(type => type.tag === message._tag)) throw new TypeError(`Undeclared message in ${system.name}`)
+    outputs.push({ deliver: frame.send, value: message })
+  }
   function emit(event: { readonly _tag: string }) {
     guard()
     if (!spec.events?.some(type => type.tag === event._tag)) throw new TypeError(`Undeclared event in ${system.name}`)
-    events.push(event)
+    outputs.push({ deliver: frame.record, value: event })
   }
   const keys = Object.keys(spec.input?.controls ?? {})
   const players = Object.freeze(frame.players.map(p => Object.freeze({
@@ -128,6 +141,7 @@ function run(system: System.System, draft: Draft, frame: Frame) {
     resources: Object.freeze(resources),
     ...(spec.query && { rows: rows(draft, spec.query, guard) }),
     ...(spec.commands && draft.commands(guard, spec.relations ?? [])),
+    ...(spec.messages && { send }),
     ...(spec.events && { emit })
   })
   try {
@@ -135,5 +149,5 @@ function run(system: System.System, draft: Draft, frame: Frame) {
   } finally {
     open = false
   }
-  for (const event of events) frame.record(event)
+  for (const { deliver, value } of outputs) deliver(value)
 }

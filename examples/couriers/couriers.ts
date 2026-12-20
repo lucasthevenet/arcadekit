@@ -12,6 +12,7 @@ export const Courier = Prefab.make("Courier", { position: Position, velocity: Ve
 export class Dispatched extends Event.make("Dispatched", { parcel: Schema.String, speed: Schema.Int }) {}
 export class Delivered extends Event.make("Delivered", { parcel: Schema.String, tick: Schema.Int }) {}
 export class InvalidSpeed extends Event.make("InvalidSpeed") {}
+export class RecordDelivery extends Message.make("RecordDelivery", { input: { parcel: Schema.String } }) {}
 export class Dispatch extends Message.make("Dispatch", { input: { parcel: Schema.String, speed: Schema.Int } }) {}
 
 export const Movers = Query.make({ read: { v: Velocity }, write: { p: Position }, without: [Frozen] })
@@ -24,11 +25,11 @@ export const Drift = System.define("Drift", { phase: Phase.motion, query: Movers
 
 export const Packages = Query.make({ read: { at: Position, cargo: Cargo } })
 const Delivery = System.define("Delivery", {
-  phase: Phase.contacts, query: Packages, read: { line: FinishLine }, commands: true, events: [Delivered]
-}).make(({ rows, resources, tick, emit, despawn }) => {
+  phase: Phase.contacts, query: Packages, read: { line: FinishLine }, commands: true, messages: [RecordDelivery]
+}).make(({ rows, resources, send, despawn }) => {
   rows.forEach(({ entity, at, cargo }) => {
     if (at.x >= resources.line) {
-      emit(new Delivered({ parcel: cargo.parcel, tick }))
+      send(new RecordDelivery({ parcel: cargo.parcel }))
       despawn(entity)
     }
   })
@@ -43,7 +44,7 @@ export const Course = World.define({
 export const deliveryRoute = (distance: number) => Scene.define({
   name: "Couriers", clock: Tick.fixed(60), world: Course,
   model: Schema.Struct({ delivered: Schema.Int }),
-  messages: [Dispatch], events: [Dispatched, InvalidSpeed, Delivered]
+  messages: [Dispatch, RecordDelivery], events: [Dispatched, InvalidSpeed, Delivered]
 }).logic({
   init({ world }) {
     world.setResource(FinishLine, distance)
@@ -58,7 +59,8 @@ export const deliveryRoute = (distance: number) => Scene.define({
         })
       }).emit(new Dispatched({ parcel, speed }))
     },
-    Delivered: $ => $.evolve({ delivered: n => n + 1 })
+    RecordDelivery: ($, { parcel }) => $.evolve({ delivered: n => n + 1 })
+      .emit(new Delivered({ parcel, tick: $.tick }))
   },
   invariants: {
     NoMissedDeliveries: (_, world) => world.rows(Packages).every(row => row.at.x < world.resource(FinishLine))
