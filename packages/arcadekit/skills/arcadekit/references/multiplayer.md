@@ -27,11 +27,11 @@ Read [Local multiplayer](https://arcadekit.dev/guides/input/).
 
 ## Simulate the same game on clients and the authority
 
-Use `Multiplayer.define` from `arcadekit/multiplayer` with a single-scene simulation, `maxPlayers` and the input layout for one player. Bind an ordered roster per match. The same simulation also runs locally.
+Use `Multiplayer.define` from `arcadekit/multiplayer` with a single-scene simulation and `maxPlayers`. The scene declares one player’s input layout. Bind an ordered roster per match. The same simulation also runs locally.
 
 1. Declare `LightBeacon` once with `Message.player` and list it in the scene's messages. Keep `CloseCourse` on `Message.make`. Use the runtime's `player.slot` for seat permissions in the decision. The wire codec and ticket types follow the player declarations.
 2. Bind manual peers with `Multiplayer.bind(Online, players)`. Open the authority with a unique `match` ID. For each newly authenticated connection, obtain `yield* host.snapshot(player)`. A fresh generation prevents stale input and confirmations crossing reconnects. Use `yield* host.snapshot()` for a spectator.
-3. Call `yield* client.step(input)` and deliver the packet through `host.receive(player, packet)`. The server supplies the authenticated sender. Use `client.player.send(message, { within })` for a one-shot request. Keep `controls` and `predict` pure during prediction and rewind.
+3. Call `yield* client.step(input)` and deliver the packet through `host.receive(player, packet)`. The server supplies the authenticated sender. Use `client.player.send(message, { within })` for a one-shot request. Keep `predict` pure during prediction and rewind.
 4. Call `yield* host.step()`, then `yield* host.confirm()`. Deliver the confirmed frame to all peers with `client.receive(packet)`. Only the host runs authority policies. Wait for `ticket.awaitConfirmed` to confirm processing. An expired request fails with `Multiplayer.Expired`. Ending the session closes pending tickets with `Session.Closed`.
 
 The online mode shares [the run rules](./building-blocks.md) with the solo campaign. The pilot occupies slot zero and the keeper occupies slot one.
@@ -43,9 +43,7 @@ import { Run } from "../run/Run.ts"
 
 export const Online = Multiplayer.define(Run, {
   maxPlayers: 2,
-  input: Run.spec.input,
-  build: "beacon-run-1",
-  controls: ({ seats }) => ({ move: seats[0]!.move })
+  build: "beacon-run-1"
 })
 ```
 

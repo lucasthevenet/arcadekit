@@ -23,7 +23,7 @@ const Field = Scene.define({
   update: { Pause: $ => $.set(true).emit(new Paused()), Resume: $ => $.set(false).emit(new Resumed()) }
 })
 const Match = Multiplayer.bind(Multiplayer.define(Field, {
-  maxPlayers: 1, input: {}
+  maxPlayers: 1
 }), ["a"])
 const setup = Effect.gen(function*() {
   const host = yield* Multiplayer.host(Match, {}, { match: "m" })

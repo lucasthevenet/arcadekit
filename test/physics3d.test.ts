@@ -320,7 +320,7 @@ it.effect("a late push rewinds the 3D host and client to the same solver, poses 
   Effect.scoped(Effect.gen(function*() {
     const { scene } = yield* dominoes
     const rules = Multiplayer.bind(Multiplayer.define(scene, {
-      maxPlayers: 2, input: {}, hashInterval: 1
+      maxPlayers: 2, hashInterval: 1
     }), ["red", "blue"])
     const host = yield* Multiplayer.host(rules, {}, { match: "domino", seed: 41, maxPrediction: 40 })
     const snapshot = yield* host.snapshot("red")

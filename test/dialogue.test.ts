@@ -208,7 +208,7 @@ it.effect("a late question retracts a predicted quest reward before the confirme
       yield* Deferred.succeed(paid, undefined)
     }))
     const rules = Multiplayer.bind(Multiplayer.define(Ferry.pipe(Scene.withPolicy(policy)), {
-      maxPlayers: 2, input: {}, hashInterval: 1
+      maxPlayers: 2, hashInterval: 1
     }), ["first", "second"])
     const host = yield* Multiplayer.host(rules, {}, { match: "pier" })
     const snapshot = yield* host.snapshot("first")

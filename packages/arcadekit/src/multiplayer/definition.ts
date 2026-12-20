@@ -5,10 +5,9 @@ import type * as Input from "../Input.js"
 import * as Scene from "../Scene.js"
 import { hash } from "../replay/values.js"
 
-export interface Rules<D extends Scene.Spec, L extends Input.Layout> {
+export interface Rules<L extends Input.Layout> {
   /** The roster is selected for each match, up to this capacity. */
   readonly maxPlayers: number
-  readonly input: L
   /** Bump when changing application rules, player message codecs or content. */
   readonly build?: string
   /** Check the authoritative state every N ticks. Defaults to 30. */
@@ -19,15 +18,6 @@ export interface Rules<D extends Scene.Spec, L extends Input.Layout> {
     readonly player: string
     readonly previous: Input.State<NoInfer<L>>
   }) => Partial<Input.State<NoInfer<L>>>
-  /** Map every player's sampled controls to the scene's controls. Pure. Runs again when a past prediction changes. */
-  readonly controls?: (context: {
-    readonly tick: number
-    readonly state: Scene.State<D>
-    /** Membership for this tick, including changes since the previous state. */
-    readonly players: readonly Player.Status[]
-    readonly order: readonly string[]
-    readonly seats: readonly Input.State<NoInfer<L>>[]
-  }) => Partial<Scene.Controls<D>>
 }
 
 /** Public input metadata also used by projection-only clients. */
@@ -37,16 +27,16 @@ export interface Protocol<P extends string, L extends Input.Layout, A> {
   readonly messages: Schema.ConstraintCodec<A, unknown> | undefined
   readonly signature: string
   readonly hashInterval: number
-  readonly predict?: Rules<Scene.Spec, L>["predict"]
+  readonly predict?: Rules<L>["predict"]
 }
 
-export type Definition<D extends Scene.Spec, L extends Input.Layout, E = never, R = never> = Rules<D, L> & {
+export type Definition<D extends Scene.Spec, L extends Input.Layout, E = never, R = never> = Rules<L> & {
   readonly scene: Scene.Scene<D>
   readonly "~arcadekit/Authority"?: { readonly error: E; readonly services: R }
   readonly messages: Schema.ConstraintCodec<Player.Intent<D>, unknown> | undefined
   readonly signature: string
   readonly hashInterval: number
-  readonly controls: NonNullable<Rules<D, L>["controls"]>
+  readonly input: L
 }
 
 /** One concrete seat order. Its wire fingerprint also covers the ordered roster. */
@@ -55,14 +45,12 @@ export type Bound<D extends Scene.Spec, P extends string, L extends Input.Layout
     readonly definition: Definition<D, L, E, R>
   }
 
-const still = () => ({})
-
 /** Describe a reusable single-scene ruleset. Only the authority acquires policy services. */
-export function define<S extends Scene.Any, const L extends Input.Layout>(
-  scene: S & Scene.Replicable<S>, rules: Rules<NoInfer<S>["spec"], L>
-): Definition<S["spec"], L, Scene.Failure<S>, Scene.Requirements<S>>
+export function define<S extends Scene.Any>(
+  scene: S & Scene.Replicable<S>, rules: Rules<Scene.InputLayout<NoInfer<S>["spec"]>>
+): Definition<S["spec"], Scene.InputLayout<S["spec"]>, Scene.Failure<S>, Scene.Requirements<S>>
 export function define<D extends Scene.Spec, const L extends Input.Layout>(
-  scene: Scene.Scene<D>, rules: Rules<D, L>
+  scene: Scene.Scene<D>, rules: Rules<L>
 ) {
   const config = settings(scene)
   if (Scene.isTree(scene) || config.preparations.length || (scene.spec.prepared && !("prepared" in config))) {
@@ -77,13 +65,13 @@ export function define<D extends Scene.Spec, const L extends Input.Layout>(
     : undefined
   const hashInterval = rules.hashInterval ?? 30
   if (!Number.isSafeInteger(hashInterval) || hashInterval < 1) throw new RangeError("Expected a positive hash interval")
-  const input = Object.freeze({ ...rules.input })
+  const input: Input.Layout = scene.spec.input ?? Object.freeze({})
   const signature = hash({
     name, version, hz: clock.hz, maxPlayers, hashInterval, build: rules.build ?? "",
     messages: exposed.map(a => a.tag), input: Object.fromEntries(Object.entries(input).map(([key, value]) => [key, value._tag]))
   })
   return Object.freeze({
-    maxPlayers, messages, controls: rules.controls ?? still, scene, input, signature, hashInterval,
+    maxPlayers, messages, scene, input, signature, hashInterval,
     ...(build === undefined ? {} : { build }), ...(predict === undefined ? {} : { predict })
   })
 }

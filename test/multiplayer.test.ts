@@ -76,7 +76,7 @@ it.effect("matching inputs reuse predictions, commands apply once and reordering
     assert.equal(yield* mint.read(s => s.rollbacks), 0)
     const late = yield* Multiplayer.client(Race, "mint", yield* host.snapshot("mint"))
     const forecast = yield* late.step()
-    assert.equal(forecast.frame.input.coral, 1)
+    assert.equal(forecast.frame.input.move, 1)
     assert.equal(forecast.frame.receipts.length, 0)
     assert.deepEqual(forecast.frame.state.model, (yield* host.step()).frame.state.model)
   }), 10000)
@@ -104,7 +104,8 @@ it.effect("deterministic packet jitter converges against an independent in-order
           const result = yield* client.step({ move })
           inputs.push([player, result.packet])
         }
-        reference = Track.step(reference, { messages: i === 6 ? messages : [], input }).state
+        reference = Track.step(reference, { messages: i === 6 ? messages : [],
+          players: Race.players.map(p => ({ input: { move: input[p] }, commands: [] })) }).state
         yield* host.step()
       }
       for (const [player, packet] of inputs.reverse()) yield* host.receive(player, packet)
@@ -200,7 +201,7 @@ it.effect("window limits, invalid wire values, spoofed senders, stale sessions a
     yield* host.receive("mint", packet)
     const changed = edit({ input: { move: -1 } })
     assert.ok((yield* Effect.flip(host.receive("mint", changed))) instanceof Multiplayer.Conflict)
-    assert.equal((yield* host.step()).frame.input.mint, 1)
+    assert.equal((yield* host.step()).frame.players[1]!.input.move, 1)
     assert.ok((yield* Effect.flip(host.receive("mint", changed))) instanceof Multiplayer.Conflict)
     yield* client.step()
     yield* host.step()
@@ -265,7 +266,8 @@ it.effect("late thrust rewinds ECS columns, solver bytes and contact history in 
         return 0
       },
       update: { Contact: ({ model: n }, e) => e.phase === "begin" ? n + 1 : n },
-      step({ model, world, input }) {
+      step({ model, world, players }) {
+        const input = players[1]!.input
         if (input.thrust !== 0) {
           for (const { entity, body } of world.rows(balls)) {
             if (body.kind === "dynamic") world.set(entity, Body.Impulse, { x: input.thrust, y: 1, angular: 0 })
@@ -275,20 +277,19 @@ it.effect("late thrust rewinds ECS columns, solver bytes and contact history in 
       }
     })
     const rules = Multiplayer.bind(Multiplayer.define(scene, {
-      maxPlayers: 2, input: { power: Input.axis() }, predict: () => ({}), hashInterval: 1,
-      controls: ({ seats }) => ({ thrust: seats[1]!.power })
+      maxPlayers: 2, predict: () => ({}), hashInterval: 1
     }), ["left", "right"])
     const host = yield* Multiplayer.host(rules, {}, options)
     const first = yield* host.snapshot("left")
     const left = yield* Multiplayer.client(rules, "left", first)
     const right = yield* Multiplayer.client(rules, "right", yield* host.snapshot("right"))
-    const send = yield* right.step({ power: 1 })
+    const send = yield* right.step({ thrust: 1 })
     const replay = yield* Replay.record(left)
     let target = scene.initial({}, { seed: options.seed, players: rules.players.length })
     for (let i = 1; i <= 10; i++) {
       yield* host.step()
       yield* left.step()
-      target = scene.step(target, { input: { thrust: i === 1 ? 1 : 0 } }).state
+      target = scene.step(target, { players: [undefined, { input: { thrust: i === 1 ? 1 : 0 }, commands: [] }] }).state
     }
     assert.equal(yield* host.read(s => s.predicted.model), 1)
     yield* host.receive("right", send.packet)
@@ -304,9 +305,9 @@ it.effect("a failed resimulation publishes no partial prediction and leaves the 
   Effect.gen(function*() {
     const rules = Multiplayer.bind(Multiplayer.define(Race.scene, {
       ...Race.definition,
-      controls: context => {
-        if (context.tick === 2 && context.state.model.mint > 0) throw new Error("Simulated failure")
-        return Race.controls(context)
+      predict: context => {
+        if (context.tick === 2 && context.previous.move > 0) throw new Error("Simulated failure")
+        return context.previous
       }
     }), Race.players)
     const host = yield* Multiplayer.host(rules, {}, options)
@@ -361,17 +362,15 @@ it.effect("prepared scenes, command codecs and custom prediction work across a j
     class Add extends Message.player("Add", { input: { amount: Schema.NumberFromString } }) {}
     const Counter = Scene.define({
       name: "Counter", model: Schema.Int, prepared: Schema.Int, clock: Tick.fixed(30),
-      input: { total: Input.axis() }, messages: [Add],
+      input: { held: Input.button() }, messages: [Add],
       events: [Added]
     }).logic({
       init: ({ prepared }) => prepared,
       update: { Add: ($, { amount }) => $.set($.model + amount).emit(new Added({ amount })) },
-      step: $ => $.set($.model + $.input.total * 10)
+      step: $ => $.set($.model + Number($.input.held))
     })
     const rules = Multiplayer.bind(Multiplayer.define(Counter.pipe(Scene.withPrepared(10)), {
-      maxPlayers: 2, input: { held: Input.button() },
-      predict: () => ({ held: false }),
-      controls: ({ seats }) => ({ total: seats[0]!.held ? 0.1 : 0 })
+      maxPlayers: 2, predict: () => ({ held: false })
     }), ["one", "two"])
     const host = yield* Multiplayer.host(rules, {}, { match: "count", seed: 7 })
     const client = yield* Multiplayer.client(rules, "one", yield* host.snapshot("one"))
@@ -391,7 +390,11 @@ it.effect("prepared scenes, command codecs and custom prediction work across a j
 it.effect("a client with divergent rules detects drift and can rejoin from a fresh host snapshot", () =>
   Effect.gen(function*() {
     const rules = Multiplayer.bind(Multiplayer.define(Race.scene, { ...Race.definition, hashInterval: 1 }), Race.players)
-    const drift = Multiplayer.bind(Multiplayer.define(Race.scene, { ...rules.definition, controls: () => ({ coral: -1 }) }), Race.players)
+    const other = Scene.define(Track.spec).logic({
+      init: () => Track.initial({}).model,
+      update: { Dash: $ => $.model }, step: $ => $.evolve({ coral: n => n - 1 })
+    })
+    const drift = Multiplayer.bind(Multiplayer.define(other, rules.definition), Race.players)
     const host = yield* Multiplayer.host(rules, {}, options)
     const client = yield* Multiplayer.client(drift, "mint", yield* host.snapshot("mint"))
     yield* host.step()
@@ -409,12 +412,11 @@ it.effect("a client with divergent rules detects drift and can rejoin from a fre
 it.effect("network rules must be synchronous and predicted controls use wire number semantics", () =>
   Effect.gen(function*() {
     const rules = Multiplayer.bind(Multiplayer.define(Race.scene, {
-      ...Race.definition, predict: () => ({ move: -0 }),
-      controls: ({ seats }) => ({ coral: Object.is(seats[0]!.move, -0) ? 1 : 0 })
+      ...Race.definition, predict: () => ({ move: -0 })
     }), Race.players)
     const host = yield* Multiplayer.host(rules, {}, options)
-    assert.equal((yield* host.step()).frame.input.coral, 0)
-    const bad = Multiplayer.bind(Multiplayer.define(Race.scene, { ...Race.definition, controls: () => Effect.void as never }), Race.players)
+    assert.equal((yield* host.step()).frame.input.move, 0)
+    const bad = Multiplayer.bind(Multiplayer.define(Race.scene, { ...Race.definition, predict: () => Effect.void as never }), Race.players)
     const session = yield* Multiplayer.host(bad, {}, options)
     assert.ok((yield* Effect.flip(session.step())) instanceof Session.TickFailed)
     assert.equal(yield* session.read(s => s.predicted.tick), 0)

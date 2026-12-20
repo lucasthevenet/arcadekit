@@ -1,5 +1,4 @@
 import type { Effect, Scope } from "effect"
-import { Input } from "arcadekit"
 import { ClientHost } from "arcadekit/client"
 import { Multiplayer } from "arcadekit/multiplayer"
 import { ServerHost } from "arcadekit/server"
@@ -9,8 +8,8 @@ import { Ranked, type Scores } from "../examples/race/ranked.ts"
 interface Device { readonly device: unique symbol }
 interface Credentials { readonly token: unique symbol }
 declare const connect: Effect.Effect<Transport.Connection, "auth", Credentials | Scope.Scope>
-declare const input: Effect.Effect<{ boost: boolean }, "unplugged", Device>
-const game = Multiplayer.define(Ranked, { maxPlayers: 2, input: { boost: Input.button() } })
+declare const input: Effect.Effect<Record<string, never>, "unplugged", Device>
+const game = Multiplayer.define(Ranked, { maxPlayers: 2 })
 const match = { match: "A", players: ["A", "B"] } as const
 const server = ServerHost.start(game, { runId: "x" }, match)
 const joining = ClientHost.join(game, { ...match, player: "A", connect }, { input })

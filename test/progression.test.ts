@@ -239,7 +239,7 @@ it.effect("a competing upgrade rolls back predicted movement and XP before confi
       if (paid.length === 2) yield* Deferred.succeed(done, undefined)
     }))
     const rules = Multiplayer.bind(Multiplayer.define(ReefRunner.pipe(Scene.withPolicy(rewards)), {
-      maxPlayers: 2, input: {}, hashInterval: 1
+      maxPlayers: 2, hashInterval: 1
     }), ["first", "second"])
     const host = yield* Multiplayer.host(rules, {}, { match: "reef" })
     const snapshot = yield* host.snapshot("first")

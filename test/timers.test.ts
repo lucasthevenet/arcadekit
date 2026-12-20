@@ -155,7 +155,7 @@ it("every star is catchable once across different skies and the last timer stops
 it.effect("a late multiplayer message replays the same scheduled star and stream cursor", () =>
   Effect.gen(function*() {
     const rules = Multiplayer.bind(Multiplayer.define(Starfall, {
-      maxPlayers: 1, input: {}
+      maxPlayers: 1
     }), ["P"])
     const host = yield* Multiplayer.host(rules, {}, { match: "sky" })
     const client = yield* Multiplayer.client(rules, "P", yield* host.snapshot("P"))

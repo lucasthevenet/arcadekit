@@ -8,16 +8,7 @@ import { Boost } from "../examples/race/race.ts"
 import { Race, Dash } from "../examples/multiplayer/multiplayer.ts"
 
 const net = Multiplayer.bind(Multiplayer.define(Ranked, {
-  maxPlayers: 2,
-  input: { turbo: Input.button(), axis: Input.axis() },
-  predict: ({ previous }) => ({ axis: previous.axis }),
-  controls: ({ seats }) => {
-    // @ts-expect-error seat inputs are ordered by the bound roster
-    seats.red
-    // @ts-expect-error samples cannot be changed by the game
-    seats[1]!.turbo = true
-    return {}
-  }
+  maxPlayers: 2
 }), ["blue", "gold"])
 const open = Multiplayer.host(net, { runId: "r1" }, { match: "match" })
 const join = Multiplayer.client(net, "blue", "snapshot")
@@ -39,7 +30,11 @@ export type Checks = [
   Check<Equal<keyof Receipt, "tick" | "message" | "player">>,
   Check<Equal<Effect.Error<typeof ticket.awaitConfirmed>, Session.Closed | Multiplayer.Expired>>
 ]
-client.step({ axis: 1 })
+client.step({})
+// @ts-expect-error the player layout is declared on the scene
+Multiplayer.define(Ranked, { maxPlayers: 2, input: { axis: Input.axis() } })
+// @ts-expect-error no manual packing of per-player controls
+Multiplayer.define(Ranked, { maxPlayers: 2, controls: () => ({}) })
 // @ts-expect-error trusted messages are not player requests
 client.player.send(new Boost())
 client.read(s => s.predicted.model.distance - s.confirmed.model.distance)
@@ -58,13 +53,13 @@ client.step({ commands: [{ amount: 3 }] })
 // @ts-expect-error player buttons are boolean
 client.step({ turbo: 1 })
 // @ts-expect-error a command needs the message it stands for
-Multiplayer.define(Ranked, { maxPlayers: 1, input: {}, command: Schema.Literal("boost") })
+Multiplayer.define(Ranked, { maxPlayers: 1, command: Schema.Literal("boost") })
 // @ts-expect-error an intent needs a command schema
-Multiplayer.define(Ranked, { maxPlayers: 1, input: {}, intent: () => new Boost() })
+Multiplayer.define(Ranked, { maxPlayers: 1, intent: () => new Boost() })
 // @ts-expect-error scene props are retained
 Multiplayer.host(net, {}, { match: "id" })
 // @ts-expect-error authority policy services must be provided
 Effect.runPromise(Effect.scoped(open))
 
 // @ts-expect-error replicate a single scene, such as the arena owned by the local parent
-Multiplayer.define(WindRelay, { maxPlayers: 2, input: {} })
+Multiplayer.define(WindRelay, { maxPlayers: 2 })

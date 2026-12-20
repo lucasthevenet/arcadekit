@@ -190,7 +190,7 @@ it.effect("a late authority frame rolls back across region activation and matche
   Effect.gen(function*() {
     // The host owns the dispatcher seat and announces each loaded chunk.
     const rules = Multiplayer.bind(Multiplayer.define(Alpine, {
-      maxPlayers: 2, input: {}, hashInterval: 1
+      maxPlayers: 2, hashInterval: 1
     }), ["dispatcher", "driver"])
     const host = yield* Multiplayer.host(rules, {}, { match: "alpine", maxPrediction: 32 })
     const snapshot = yield* host.snapshot("dispatcher")
