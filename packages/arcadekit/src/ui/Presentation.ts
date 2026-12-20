@@ -19,7 +19,7 @@ export interface Snapshot {
 
 const Props = Schema.declare<Snapshot>((value): value is Snapshot =>
   typeof value === "object" && value !== null && "children" in value && value.children instanceof Map)
-const Forward = Schema.TaggedStruct("@arcadekit/dispatch", { id: Schema.Int, action: Schema.Unknown })
+const Forward = Schema.TaggedStruct("@arcadekit/dispatch", { id: Schema.Int, message: Schema.Unknown })
 export type Input = typeof Forward.Type
 type Message = { readonly _tag: string }
 
@@ -52,15 +52,15 @@ export function host<F extends TypeLambda, C extends TypeLambda = NoPlacement>()
     placeRenderer?: (h: View.WithTags<Message, Snapshot, V>, snapshot: Snapshot) =>
       (renderer: never, options?: never) => unknown
   ) => <L extends Scene.Any>(logic: L) => {
-    const actions = logic.spec.actions ?? []
-    if (actions.some(a => a.tag === "@arcadekit/dispatch")) throw new TypeError("Reserved action tag")
-    const messages = Schema.Union([...(actions as unknown as readonly Schema.Codec<Message>[]), Forward])
+    const messages = logic.spec.messages ?? []
+    if (messages.some(a => a.tag === "@arcadekit/dispatch")) throw new TypeError("Reserved message tag")
+    const schema = Schema.Union([...(messages as unknown as readonly Schema.Codec<Message>[]), Forward])
     const control = Component.define({
-      name: logic.spec.name, model: Schema.Null, props: Props, message: messages, events: Forward
+      name: logic.spec.name, model: Schema.Null, props: Props, message: schema, events: Forward
     }).logic({
       init: () => null,
       update: ($, msg) => $.emit(Schema.is(Forward)(msg) ? msg :
-        { _tag: "@arcadekit/dispatch", id: $.props.id, action: msg })
+        { _tag: "@arcadekit/dispatch", id: $.props.id, message: msg })
     })
     return {
       make<A extends View.Content<Scene.Intent<L["spec"]>, any>>(options: {
@@ -104,7 +104,7 @@ export function host<F extends TypeLambda, C extends TypeLambda = NoPlacement>()
 /** Each attachment reads its own latest published frames, including during remounts. */
 export class Frames extends Context.Service<Frames, {
   readonly read: (id: number) => unknown
-  readonly send: (id: number, action: unknown) => void
+  readonly send: (id: number, message: unknown) => void
 }>()("arcadekit/Presentation/Frames") {}
 
 export type Live<L extends Scene.Any> = L extends Scene.Tree
@@ -161,22 +161,22 @@ export function attach<L extends Scene.Any, R, E>(
     }
     const root = yield* mount(current.root, send).pipe(Effect.provideService(Frames, {
       read: id => current.flat.get(id)?.state,
-      send: (id, action) => send({ _tag: "@arcadekit/dispatch", id, action })
+      send: (id, message) => send({ _tag: "@arcadekit/dispatch", id, message })
     }))
     const dispatch = (event: Input) => Effect.gen(function*() {
       const target = current.flat.get(event.id)
       if (target?.status !== "active") return
-      const action = yield* target.logic.decodeAction(event.action) as Effect.Effect<Message, Scene.InvalidAction>
-      const player = target.logic.spec.actions?.find(a => a.tag === action._tag)?.source === "player"
+      const message = yield* target.logic.decodeMessage(event.message) as Effect.Effect<Message, Scene.InvalidMessage>
+      const player = target.logic.spec.messages?.find(a => a.tag === message._tag)?.source === "player"
       const address = { instance: event.id }
       if (Scene.isTree(logic)) {
         const tree = live as Tree
-        if (player) yield* tree.player(target.logic, address).send(action as never)
-        else yield* tree.send(target.logic, action as never, address)
+        if (player) yield* tree.player(target.logic, address).send(message as never)
+        else yield* tree.send(target.logic, message as never, address)
       } else {
         const leaf = live as Leaf
-        if (player) yield* leaf.player.send(action as never)
-        else yield* leaf.send(action as never)
+        if (player) yield* leaf.player.send(message as never)
+        else yield* leaf.send(message as never)
       }
     })
     // FIFO for UI events. A retired ID cannot deliver to its replacement.
@@ -199,7 +199,7 @@ export function attach<L extends Scene.Any, R, E>(
       status: (id: number) => current.flat.get(id)?.status,
       current: (id: number) => current.flat.get(id)?.state,
       previous: (id: number) => previous.flat.get(id)?.state,
-      dispatch: (id: number, action: unknown) => dispatch({ _tag: "@arcadekit/dispatch", id, action })
+      dispatch: (id: number, message: unknown) => dispatch({ _tag: "@arcadekit/dispatch", id, message })
     }
   })
 }

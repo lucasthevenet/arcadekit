@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { Action, Event, Input, Scene, Tick } from "arcadekit"
+import { Message, Event, Input, Scene, Tick } from "arcadekit"
 
 // Each lane has the same contract, independent of who is holding a controller.
 export const seats = Input.seats(["coral", "mint"], {
@@ -14,13 +14,13 @@ const start = { x: 0, score: 0 }
 const initial = { time: 0, running: false, coral: start, mint: start }
 
 class Toggled extends Event.make("Toggled") {}
-export class Toggle extends Action.make("Toggle") {}
+export class Toggle extends Message.make("Toggle") {}
 
 export const Rush = Scene.define({
   name: "GateRush", clock: Tick.fixed(60),
   input: { ...seats.layout, drag: Input.button(), cursor: Input.axis() },
   model: Schema.Struct({ time: Schema.Int, running: Schema.Boolean, coral: Vehicle, mint: Vehicle }),
-  actions: [Toggle],
+  messages: [Toggle],
   events: [Toggled]
 }).logic({
   init: () => initial,

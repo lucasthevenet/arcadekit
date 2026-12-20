@@ -12,22 +12,22 @@ test("The Last Ferry preserves dialogue choices across replay and reload", async
     const recorder = yield* Replay.record(game, { checkpointInterval: 4 })
     const say = (node, turn, choice) => new Answer({ reply: { node, turn, choice } })
     const flash = lamp => new Signal({ lamp })
-    const actions = [
+    const messages = [
       say("welcome", 0, "ask"), say("passengers", 1, null), say("welcome", 0, "help"),
       say("welcome", 2, "help"), flash("A"), say("lights", 3, "bell"), flash("B"), flash("C"),
       say("lights", 3, "bell"), say("chart", 4, "village"), flash("A"), flash("C"), flash("B"), flash("A"),
       say("village", 5, "dock"), say("village", 5, "dock")
     ]
     const checkpoints = [], refusals = []
-    for (const action of actions) {
-      yield* game.send(action)
+    for (const message of messages) {
+      yield* game.send(message)
       const { state, events } = yield* game.step()
       for (const e of events) {
         if (["RadioBlocked", "QuestBlocked", "WrongSignal", "WaitForOrders"].includes(e._tag)) {
           refusals.push(e.reason?._tag ?? e._tag)
         }
       }
-      if ([5, 13, actions.length].includes(state.tick)) checkpoints.push(yield* game.checkpoint)
+      if ([5, 13, messages.length].includes(state.tick)) checkpoints.push(yield* game.checkpoint)
     }
     assert.deepEqual(refusals, ["Stale", "Unavailable", "WrongSignal", "Stale"])
     assert.equal(yield* game.read(s => s.model.badges), 2)

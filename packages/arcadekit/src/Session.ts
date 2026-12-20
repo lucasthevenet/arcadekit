@@ -2,7 +2,7 @@ import { empty, prepare, resources, settings } from "./internal/settings.js"
 import * as Exit from "effect/Exit"
 import type { Policy } from "./Policy.js"
 import { commands, Offline } from "./internal/commands.js"
-import type { Ticket } from "./Action.js"
+import type { Ticket } from "./Message.js"
 import type * as Player from "./Player.js"
 import { local } from "./internal/dispatch.js"
 import * as Effect from "effect/Effect"
@@ -36,14 +36,14 @@ export interface Options extends RestoreOptions {
   readonly seed?: number
 }
 
-type Outcome<D extends Scene.Spec> = Scene.Receipt<Scene.Actions<D>>
+type Outcome<D extends Scene.Spec> = Scene.Receipt<Scene.Messages<D>>
 type For<D extends Scene.Spec, A extends Scene.Intent<D>> =
-  Scene.Receipt<Extract<Scene.Actions<D>, { readonly tag: A["_tag"] }>>
+  Scene.Receipt<Extract<Scene.Messages<D>, { readonly tag: A["_tag"] }>>
 
 export interface Session<D extends Scene.Spec, E = never> extends Source {
   readonly scene: Scene.Scene<D>
   readonly player: Player.Player<D>
-  readonly send: <A extends Scene.Intent<D>>(action: A) => Effect.Effect<Ticket<For<D, A>>, Closed | InputFull>
+  readonly send: <A extends Scene.Intent<D>>(message: A) => Effect.Effect<Ticket<For<D, A>>, Closed | InputFull>
   readonly step: (input?: Partial<Scene.Controls<D>>) => Effect.Effect<Scene.Frame<D>, Closed | PolicyBusy | TickFailed>
   readonly read: <A>(select: (state: Scene.State<D>) => A) => Effect.Effect<A, Closed>
   readonly changes: <A>(select: (state: Scene.State<D>) => A) => Stream.Stream<A, Closed>
@@ -121,7 +121,7 @@ function openScene<D extends Scene.Spec, E, R>(
     }).pipe(Scope.provide(scope), Effect.onError(cause => Scope.close(scope, Exit.failCause(cause))))
     const bind = local(scene)
     const input = inbox<Scene.Dispatch<D>, Outcome<D>>(capacity(options.inputCapacity ?? 256))
-    const owner = yield* commands(scene, action => input.deliver(action as Scene.Intent<D>))
+    const owner = yield* commands(scene, message => input.deliver(message as Scene.Intent<D>))
     const confirmed = yield* confirmation(scene, policies, state, options, () => {
       owner.detach()
       input.close()
@@ -129,11 +129,11 @@ function openScene<D extends Scene.Spec, E, R>(
     yield* owner.commit(state)
     const { match, observers, commits } = confirmed
 
-    function send<A extends Scene.Intent<D>>(action: A, playerOnly = false) {
+    function send<A extends Scene.Intent<D>>(message: A, playerOnly = false) {
       return Effect.suspend<Ticket<For<D, A>>, Closed | InputFull, never>(() => {
         if (match.closed) return Effect.fail(new Closed())
         // A committed frame has exactly one receipt per intent, in enqueue order.
-        return input.enqueue(bind(action, playerOnly)) as Effect.Effect<Ticket<For<D, A>>, InputFull>
+        return input.enqueue(bind(message, playerOnly)) as Effect.Effect<Ticket<For<D, A>>, InputFull>
       })
     }
 
@@ -143,7 +143,7 @@ function openScene<D extends Scene.Spec, E, R>(
         if (match.busy) return Effect.fail(new PolicyBusy())
         let frame: Scene.Frame<D>
         try {
-          const batch = { actions: input.actions, input: controls }
+          const batch = { messages: input.messages, input: controls }
           frame = commits.probe ? measured(commits.probe, scene.step, confirmed.state, batch) : scene.step(confirmed.state, batch)
         } catch (cause) {
           return match.fail(confirmed.state.tick + 1, cause)
@@ -158,8 +158,8 @@ function openScene<D extends Scene.Spec, E, R>(
 
     return {
       scene,
-      player: { slot: 0, send: action => send(action, true) },
-      send: action => send(action),
+      player: { slot: 0, send: message => send(message, true) },
+      send: message => send(message),
       step,
       changes: observers.changes,
       events: observers.events,

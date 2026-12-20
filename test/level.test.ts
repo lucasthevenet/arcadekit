@@ -162,8 +162,8 @@ it("Alpine Post waits at inactive boundaries, ignores stale loads and clears a s
   const ready = (id: string) => new Ready({ chunks: [section(id)] })
   const east = new Drive({ direction: 1 }), west = new Drive({ direction: -1 })
   let state = Alpine.initial({})
-  const advance = (n: number, ...actions: (Drive | Ready | Reset)[]) => {
-    for (let i = 0; i < n; i++) state = Alpine.step(state, i ? {} : { actions: actions.map(Alpine.local) }).state
+  const advance = (n: number, ...messages: (Drive | Ready | Reset)[]) => {
+    for (let i = 0; i < n; i++) state = Alpine.step(state, i ? {} : { messages: messages.map(Alpine.local) }).state
   }
   advance(60, east)
   assert.equal(state.model.x, 190)

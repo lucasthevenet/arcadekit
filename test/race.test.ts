@@ -26,8 +26,8 @@ it("two intents in a tick see each other's changes and get separate receipts", (
   const initial = Race.initial({ runId: "same-tick" })
   const first = new Boost()
   const second = new Boost()
-  const { receipts, state, events } = Race.step(initial, { actions: [first, second] })
-  assert.deepEqual(receipts, [{ tick: 1, action: first }, { tick: 1, action: second }])
+  const { receipts, state, events } = Race.step(initial, { messages: [first, second] })
+  assert.deepEqual(receipts, [{ tick: 1, message: first }, { tick: 1, message: second }])
   assert.deepEqual(events, [new Boosted({ readyAt: 31 }), new CoolingDown({ remaining: 30 })])
   assert.equal(state.model.charges, 1)
   assert.equal(initial.model.charges, 2)
@@ -41,7 +41,7 @@ it("an overshoot emits both facts in order and clamps before checking invariants
 })
 
 it.effect("a successful story scope cannot leave work unobserved", () => Effect.gen(function*() {
-  for (const [count, pattern] of [[0, /unprocessed actions/], [1, /unexpected events/]] as const) {
+  for (const [count, pattern] of [[0, /unprocessed messages/], [1, /unexpected events/]] as const) {
     const program = Effect.gen(function*() {
       const s = yield* Story.make(Race, { runId: "strict" })
       s.send(new Boost()).step(count)
@@ -69,8 +69,8 @@ it("all 5,565 two-boost schedules agree with an arithmetic oracle across a check
       let state = start
       const finishes = []
       for (let t = 1; t <= 105; t++) {
-        const actions = t === a && t === b ? [boost, boost] : t === a || t === b ? [boost] : []
-        const frame = Race.step(state, { actions })
+        const messages = t === a && t === b ? [boost, boost] : t === a || t === b ? [boost] : []
+        const frame = Race.step(state, { messages })
         state = frame.state
         for (const event of frame.events) if (event._tag === "Finished") finishes.push(event.ticks)
         if (t === saveAt) state = Effect.runSync(Race.restore(Race.checkpoint(state)))

@@ -86,7 +86,7 @@ test("restore rejects malformed rows, slot references, unknown keys and incompat
 test("branching from the same state shares no writes, commands or cached query results", () => {
   const base = Couriers.initial({})
   const branch = (speed: number) =>
-    Couriers.step(base, { actions: [new Dispatch({ speed, parcel: "box" })] }).state
+    Couriers.step(base, { messages: [new Dispatch({ speed, parcel: "box" })] }).state
   const a = branch(3)
   const b = branch(8)
   assert.equal(base.world.count(Movers), 0)

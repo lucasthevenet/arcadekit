@@ -330,7 +330,7 @@ it.effect("a late push rewinds the 3D host and client to the same solver, poses 
     const { packet } = yield* red.step()
     let reference = scene.initial({}, { seed: 41, players: rules.players.length })
     for (let i = 0; i < 36; i++) {
-      reference = scene.step(reference, { actions: i === 0 ? [scene.local(new Push())] : [] }).state
+      reference = scene.step(reference, { messages: i === 0 ? [scene.local(new Push())] : [] }).state
       yield* host.step()
       yield* blue.step()
     }
@@ -346,7 +346,7 @@ it.effect("a late push rewinds the 3D host and client to the same solver, poses 
 it.effect("the full domino chain finishes from a mid-turn checkpoint on a fresh engine and resets", () => Effect.gen(function*() {
   const run = (saved?: string) => Effect.gen(function*() {
     const { scene } = yield* dominoes
-    let state = saved ? yield* scene.restore(saved) : scene.step(scene.initial({}), { actions: [scene.local(new Push())] }).state
+    let state = saved ? yield* scene.restore(saved) : scene.step(scene.initial({}), { messages: [scene.local(new Push())] }).state
     if (!saved) assert.equal(state.model.impacts, 0, "standing tiles should be outside the contact prediction distance")
     // The first bend starts after the opening row of 15 tiles.
     while (state.tick < 120 && state.model.fallen < 18) state = scene.step(state).state
@@ -355,7 +355,7 @@ it.effect("the full domino chain finishes from a mid-turn checkpoint on a fresh 
     while (state.tick < 4 * scene.spec.clock.hz && state.model.fallen < count) state = scene.step(state).state
     assert.equal(state.model.fallen, count)
     assert.ok(state.model.impacts >= count - 1)
-    const reset = scene.step(state, { actions: [new Restart()] }).state
+    const reset = scene.step(state, { messages: [new Restart()] }).state
     assert.deepEqual(reset.model, { running: false, elapsed: 0, fallen: 0, impacts: 0 })
     for (const { pose } of reset.world.rows(tiles)) close(pose.y, 0.025)
     return { turn, finish: scene.checkpoint(state) }

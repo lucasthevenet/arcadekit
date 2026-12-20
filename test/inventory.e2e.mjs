@@ -13,7 +13,7 @@ test("Moonbrew crafting and replay agree across runtimes", async ({ browser }) =
     const gather = item => new Gather({ item })
     const brew = recipe => new Brew({ recipe })
     const deliver = recipe => new Deliver({ recipe })
-    const actions = [
+    const messages = [
       new Move({ from: 0, to: 7, one: true }),
       new ReturnItem({ slot: 7 }),
       brew("Rose"), brew("Rose"), deliver("Rose"), deliver("Rose"),
@@ -23,15 +23,15 @@ test("Moonbrew crafting and replay agree across runtimes", async ({ browser }) =
     ]
     const checkpoints = []
     const rejected = []
-    for (const action of actions) {
-      yield* game.send(action)
+    for (const message of messages) {
+      yield* game.send(message)
       const { state, events } = yield* game.step()
       for (const e of events) {
         if (["Blocked", "AlreadyBrewed", "KeepPotion"].includes(e._tag)) {
           rejected.push(e._tag)
         }
       }
-      if ([3, 7, actions.length].includes(state.tick)) checkpoints.push(yield* game.checkpoint)
+      if ([3, 7, messages.length].includes(state.tick)) checkpoints.push(yield* game.checkpoint)
     }
     assert.deepEqual(rejected, ["AlreadyBrewed", "Blocked", "Blocked"])
     assert.equal(yield* game.read(s => coins(s.model)), 75)

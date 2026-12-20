@@ -10,8 +10,8 @@ const run = Effect.gen(function*() {
   let state = scene.initial({})
   // Keep measuring moving tiles after each tabletop run finishes.
   function advance(s: typeof state) {
-    if (s.model.fallen === count) return scene.step(s, { actions: [new Restart()] }).state
-    if (!s.model.running) return scene.step(s, { actions: [scene.local(new Push())] }).state
+    if (s.model.fallen === count) return scene.step(s, { messages: [new Restart()] }).state
+    if (!s.model.running) return scene.step(s, { messages: [scene.local(new Push())] }).state
     return scene.step(s).state
   }
   while (state.tick < 60) state = advance(state)

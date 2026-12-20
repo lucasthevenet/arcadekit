@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Effect, Schema, Stream } from "effect"
-import { Action, Scene, Session } from "arcadekit"
+import { Message, Scene, Session } from "arcadekit"
 import { Command, Subscription } from "arcadekit/commands"
 import { Story } from "arcadekit/testing"
 import { Forecast, Radio, Tune } from "../examples/commands/commands.ts"
@@ -24,15 +24,15 @@ it.effect("a child owns subscriptions and pending commands until replacement", (
   Effect.scoped(Effect.gen(function*() {
     let live = 0
     const active = Effect.acquireRelease(Effect.sync(() => { live++ }), () => Effect.sync(() => { live-- }))
-    class Load extends Action.make("Load") {}
-    class Hide extends Action.make("Hide") {}
-    const Page = Scene.define({ name: "Page", actions: [Load] }).logic({
+    class Load extends Message.make("Load") {}
+    class Hide extends Message.make("Hide") {}
+    const Page = Scene.define({ name: "Page", messages: [Load] }).logic({
       update: { Load: $ => $.run(Command.make("wait", Effect.andThen(active, Effect.never))) },
       subscriptions: () => [Subscription.make("feed", Stream.unwrap(Effect.as(active, Stream.never)))]
     })
     const Empty = Scene.define({ name: "Empty" }).logic({})
     const Parent = Scene.define({
-      name: "Parent", actions: [Hide], model: Schema.Boolean,
+      name: "Parent", messages: [Hide], model: Schema.Boolean,
       children: ({ model }) => ({
         page: !model && Scene.child(Page, { props: {} }), empty: model && Scene.child(Empty, { props: {} })
       })

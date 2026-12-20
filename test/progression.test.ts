@@ -194,16 +194,16 @@ const magnet = new Train({ skill: "Magnet" })
 
 it.effect("one catch can cross two levels, and backtracking or changing upgrades never duplicates rewards", () => Effect.gen(function*() {
   const start = ReefRunner.initial({})
-  const first = ReefRunner.step(start, { actions: [move(1), tank, fins, move(9)].map(ReefRunner.local) })
+  const first = ReefRunner.step(start, { messages: [move(1), tank, fins, move(9)].map(ReefRunner.local) })
   assert.deepEqual(first.events.map(e => e._tag),
     ["Moved", "Collected", "LeveledUp", "Trained", "Blocked", "NeedFins"])
-  const surface = ReefRunner.step(first.state, { actions: [new Respec(), tank, new Respec(), tank].map(ReefRunner.local) })
+  const surface = ReefRunner.step(first.state, { messages: [new Respec(), tank, new Respec(), tank].map(ReefRunner.local) })
   assert.equal(air(surface.state.model), 15)
-  const catchUp = ReefRunner.step(surface.state, { actions: [2, 9, 10, 9, 16].map(move).map(ReefRunner.local) })
+  const catchUp = ReefRunner.step(surface.state, { messages: [2, 9, 10, 9, 16].map(move).map(ReefRunner.local) })
   assert.deepEqual(catchUp.events.flatMap(e => e._tag === "LeveledUp" ? [e.level] : []), [3, 4])
   assert.equal(catchUp.state.model.diver.xp, 50)
   const resume = yield* ReefRunner.restore(ReefRunner.checkpoint(catchUp.state))
-  const finish = { actions: [tank, ...[23, 22, 23, 24, 31, 32, 33, 34, 33].map(move)].map(ReefRunner.local) }
+  const finish = { messages: [tank, ...[23, 22, 23, 24, 31, 32, 33, 34, 33].map(move)].map(ReefRunner.local) }
   const arrived = ReefRunner.step(resume, finish)
   assert.ok(won(arrived.state.model))
   assert.equal(arrived.state.model.diver.xp, 80)
@@ -215,18 +215,18 @@ it.effect("one catch can cross two levels, and backtracking or changing upgrades
 
 it("a magnet picks up neighbors, and an empty tank stops movement until capacity increases", () => {
   const start = ReefRunner.initial({})
-  const quick = ReefRunner.step(start, { actions: [move(1), fins, move(9), move(16), magnet, move(23)].map(ReefRunner.local) })
+  const quick = ReefRunner.step(start, { messages: [move(1), fins, move(9), move(16), magnet, move(23)].map(ReefRunner.local) })
   assert.equal(quick.state.model.diver.xp, 50)
   assert.equal(quick.state.model.remaining.includes(22), false)
-  const tired = ReefRunner.step(start, { actions: Array.from({ length: 13 }, (_, i) => move(1 - i % 2)).map(ReefRunner.local) })
+  const tired = ReefRunner.step(start, { messages: Array.from({ length: 13 }, (_, i) => move(1 - i % 2)).map(ReefRunner.local) })
   assert.equal(air(tired.state.model), 0)
   assert.ok(canExtend(tired.state.model))
   assert.equal(tired.events.at(-1)!._tag, "OutOfAir")
   assert.equal(tired.state.model.diver.xp, 10)
-  const extended = ReefRunner.step(tired.state, { actions: [tank, move(1), new Respec(), tank].map(ReefRunner.local) })
+  const extended = ReefRunner.step(tired.state, { messages: [tank, move(1), new Respec(), tank].map(ReefRunner.local) })
   assert.equal(air(extended.state.model), 3)
   assert.equal(extended.state.model.diver.xp, 10)
-  const exhausted = ReefRunner.step(extended.state, { actions: [move(0), move(1), move(0), new Respec()].map(ReefRunner.local) })
+  const exhausted = ReefRunner.step(extended.state, { messages: [move(0), move(1), move(0), new Respec()].map(ReefRunner.local) })
   assert.equal(canExtend(exhausted.state.model), false)
 })
 

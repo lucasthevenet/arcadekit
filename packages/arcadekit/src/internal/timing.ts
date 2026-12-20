@@ -9,7 +9,7 @@ export const fields = {
   randomSeed: Schema.optionalKey(uint),
   streams: Schema.optionalKey(Schema.Array(Schema.Tuple([key, uint]))),
   timers: Schema.optionalKey(Schema.Array(Schema.Struct({
-    key, at: positive, interval: Schema.NullOr(positive), action: Schema.Unknown
+    key, at: positive, interval: Schema.NullOr(positive), message: Schema.Unknown
   })))
 }
 type Timer = Scene.Timer<unknown>
@@ -59,7 +59,7 @@ export function restore<A>(data: {
     if (timer.at <= data.tick || keys.has(timer.key) || (i > 0 && byTime(list[i - 1]!, timer) >= 0) ||
       (timer.interval !== null && timer.at - data.tick > timer.interval)) throw new RangeError("Invalid timer")
     keys.add(timer.key)
-    return { ...timer, action: decode(timer.action) }
+    return { ...timer, message: decode(timer.message) }
   }) ?? empty
   return freeze({ randomState: data.randomState, randomSeed: data.randomSeed ?? data.randomState, streams, timers })
 }
@@ -96,11 +96,11 @@ export function begin<A>(tick: number, previous: Timing<A> | number, validate: (
   function edit() {
     return queue ??= new Map(timers.map(t => [t.key, t]))
   }
-  function schedule(key: string, ticks: number, action: A, interval: number | null) {
+  function schedule(key: string, ticks: number, message: A, interval: number | null) {
     check()
-    validate(action)
+    validate(message)
     const at = due(tick, ticks)
-    edit().set(name(key), freeze({ key, at, action, interval }))
+    edit().set(name(key), freeze({ key, at, message, interval }))
   }
   // Seal the due batch before handlers run. A new timer can only affect a future tick.
   let count = 0
@@ -114,8 +114,8 @@ export function begin<A>(tick: number, previous: Timing<A> | number, validate: (
     due: count ? timers.slice(0, count) : empty,
     api: {
       random,
-      after: (key: string, ticks: number, action: A) => schedule(key, ticks, action, null),
-      every: (key: string, ticks: number, action: A) => schedule(key, ticks, action, ticks),
+      after: (key: string, ticks: number, message: A) => schedule(key, ticks, message, null),
+      every: (key: string, ticks: number, message: A) => schedule(key, ticks, message, ticks),
       cancel(key: string) { check(); return edit().delete(name(key)) }
     },
     finish(): Timing<A> {

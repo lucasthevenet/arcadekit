@@ -7,7 +7,7 @@ export function attach<L extends Input.Layout, C>(
   canvas: HTMLCanvasElement, layout: L, profile: Input.Profile<L, C>, limit: number, reset: () => void
 ) {
   return Effect.acquireRelease(Effect.sync(() => {
-    const mapping = profiles<L, C, C>(layout, profile, limit, next => surface.bind(next), action => action)
+    const mapping = profiles<L, C, C>(layout, profile, limit, next => surface.bind(next), message => message)
     const surface = devices(canvas, mapping.controller, reset)
     return {
       input: mapping.settings,

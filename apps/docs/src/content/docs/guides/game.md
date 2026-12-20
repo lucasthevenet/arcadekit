@@ -18,7 +18,7 @@ const game = document.getElementById("game")!
 const running = Effect.runFork(BrowserHost.run(WebPong, {}, game))
 ```
 
-Interrupt the fiber to release the session and remove the UI. If the game must keep running between displays, start it in an outer scope with `Session.start(PongLogic, {})`. Call `yield* BrowserHost.attach(WebPong, session, game)` in the display scope. Closing that scope releases the canvas and its listeners. The session keeps its clock and progress. An attachment forwards discrete actions and exposes `awaitExit` for display failures. The caller supplies any continuous inputs to its own clock. Use `BrowserHost.run` or `BrowserHost.mountEffect` to sample held controls automatically.
+Interrupt the fiber to release the session and remove the UI. If the game must keep running between displays, start it in an outer scope with `Session.start(PongLogic, {})`. Call `yield* BrowserHost.attach(WebPong, session, game)` in the display scope. Closing that scope releases the canvas and its listeners. The session keeps its clock and progress. An attachment forwards discrete messages and exposes `awaitExit` for display failures. The caller supplies any continuous inputs to its own clock. Use `BrowserHost.run` or `BrowserHost.mountEffect` to sample held controls automatically.
 
 ## Keep practice playable while joining
 
@@ -29,7 +29,7 @@ const arena = Scene.child(ArenaLogic, { props: { map: "training" } })
 
 const Rally = Scene.define({
   name: "Rally", clock: Tick.fixed(30),
-  actions: [Play, CancelSearch, Leave],
+  messages: [Play, CancelSearch, Leave],
   children: () => ({ arena })
 })
 
@@ -42,11 +42,11 @@ const RallyLogic = Rally.logic({
 })
 ```
 
-Each running parent owns its arena and pending join. The scoped `matchmake` Effect releases the search before acquiring a client with `ClientHost.join`. A failed or cancelled join leaves the same practice instance playable. Once the client validates its first snapshot, the parent installs it at a tick boundary. Only the client advances its online clock. The viewport forwards player actions such as Boost. For continuous network controls, supply the sampler to `ClientHost.join` so it runs once per predicted tick. Leaving or disconnecting starts fresh practice. Restoring a save never starts a search or reconnects.
+Each running parent owns its arena and pending join. The scoped `matchmake` Effect releases the search before acquiring a client with `ClientHost.join`. A failed or cancelled join leaves the same practice instance playable. Once the client validates its first snapshot, the parent installs it at a tick boundary. Only the client advances its online clock. The viewport forwards player messages such as Boost. For continuous network controls, supply the sampler to `ClientHost.join` so it runs once per predicted tick. Leaving or disconnecting starts fresh practice. Restoring a save never starts a search or reconnects.
 
 ## Place the arena in a view
 
-In [Rally](../../../../../../examples/rally/rally-track.ts), the parent places two views of the same bound child. The track renders on a canvas and the scoreboard uses HTML. Both target the live arena. Only the search and leave buttons send actions to the parent.
+In [Rally](../../../../../../examples/rally/rally-track.ts), the parent places two views of the same bound child. The track renders on a canvas and the scoreboard uses HTML. Both target the live arena. Only the search and leave buttons send messages to the parent.
 
 ```ts
 import { Browser, BrowserHost, Canvas } from "arcadekit/browser"
@@ -156,18 +156,18 @@ The caller drives a headless session. `BrowserHost.mountEffect` drives a manual 
 | `checkpoint` | Serialize the last committed state, including after a tick failure. |
 | `awaitExit` and `stop` | Observe policy errors or a failed tick. Stopping interrupts outstanding work, closes pending tickets and ends active streams. |
 
-One match-owned worker runs policies in fact order and then registration order. Its default queue holds 64 frames. Confirmation means the simulation committed the action. A policy can still be running or fail later. Wait for any required acknowledgment before leaving the scope. The queue is in memory. For persistent results see [durable results and delivery](/guides/outbox/).
+One match-owned worker runs policies in fact order and then registration order. Its default queue holds 64 frames. Confirmation means the simulation committed the message. A policy can still be running or fail later. Wait for any required acknowledgment before leaving the scope. The queue is in memory. For persistent results see [durable results and delivery](/guides/outbox/).
 
 ## Migrate the alpha API
 
 Change `Scene.define(spec).make(program)` to `Scene.define(spec).logic(program)`. Move the inline view to `Browser.scene(logic).make({ view })` and pass the completed screen and a container element to `BrowserHost.run`.
 
-Move child selection to [`children` on the parent definition](/guides/composition/). Return a named entry for each child that should exist. Replace navigation commands with model changes and use `status` for pause and sleep. Bind keyboard shortcuts to actions with `onPress` and other button sources with `triggers`. The parent declaration handles restore automatically.
+Move child selection to [`children` on the parent definition](/guides/composition/). Return a named entry for each child that should exist. Replace navigation commands with model changes and use `status` for pause and sleep. Bind keyboard shortcuts to messages with `onPress` and other button sources with `triggers`. The parent declaration handles restore automatically.
 
 Replace `h.viewport(draw, options)` with a renderer built by `Canvas.scene(logic).make`. Move shortcuts and bindings into that renderer. For direct Canvas drawing, return `h.paint("board", ctx => draw(ctx, frame))` from its view. Replace a separately mounted board and attached controls with one browser scene containing `h.viewport(Board)` and the HTML controls.
 
-Pass the scene directly to `Session.open`, `Session.restore`, `Session.start` and the replay functions. Move modifiers to `Scene.withPolicy` and `Scene.withPreparation`. Use `scene.pipe(Scene.withPrepared(data))` for a fixture. Handle `Session.TickFailed` for tick errors and use `Action.Ticket` for confirmation.
+Pass the scene directly to `Session.open`, `Session.restore`, `Session.start` and the replay functions. Move modifiers to `Scene.withPolicy` and `Scene.withPreparation`. Use `scene.pipe(Scene.withPrepared(data))` for a fixture. Handle `Session.TickFailed` for tick errors and use `Message.Ticket` for confirmation.
 
 Use `Canvas.scene(root).make({ size, view })` for a [shared renderer surface](/guides/composition/#mount-the-relay). Place each child with `h.children`. Pixi, Three and Vgpu use the same convention.
 
-Declare player actions once with `Action.player`. Remove custom command schemas and intent mappings. Change client submissions to `client.player.send(action)` and move network-only selectors to `client.prediction.read` or `client.prediction.changes` on a managed client. Upgrade all peers together to wire version 5. Composed checkpoints use format 3. Replay format 5 records slot membership changes, player actions and named child requests. Make new saves and recordings for this release.
+Declare player messages once with `Message.player`. Remove custom command schemas and intent mappings. Change client submissions to `client.player.send(message)` and move network-only selectors to `client.prediction.read` or `client.prediction.changes` on a managed client. Upgrade all peers together to wire version 5. Composed checkpoints use format 3. Replay format 5 records slot membership changes, player messages and named child requests. Make new saves and recordings for this release.

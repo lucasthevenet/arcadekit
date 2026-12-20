@@ -1,15 +1,15 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Action, Event, Scene, Tick } from "arcadekit"
+import { Message, Event, Scene, Tick } from "arcadekit"
 
 class Added extends Event.make("Added", { n: Schema.Int }) {}
 class Bad extends Event.make("Bad") {}
-class Clear extends Action.make("Clear") {}
-class Add extends Action.player("Add", { input: { n: Schema.Int } }) {}
+class Clear extends Message.make("Clear") {}
+class Add extends Message.player("Add", { input: { n: Schema.Int } }) {}
 
 const Counter = Scene.define({
-  name: "Counter", model: Schema.Struct({ n: Schema.Int }), clock: Tick.fixed(10), actions: [Clear, Add],
+  name: "Counter", model: Schema.Struct({ n: Schema.Int }), clock: Tick.fixed(10), messages: [Clear, Add],
   events: [Added, Bad]
 }).logic({
   init: () => ({ n: 0 }),
@@ -30,8 +30,8 @@ const Counter = Scene.define({
 
 it("commits random draws and timers even when an attempt leaves the model unchanged", () => {
   const start = Counter.initial({}, { players: 2 })
-  const add = (n: number) => ({ player: { slot: 1 }, action: new Add({ n }) })
-  const frame = Counter.step(start, { actions: [add(1), add(-1), add(2)] })
+  const add = (n: number) => ({ player: { slot: 1 }, message: new Add({ n }) })
+  const frame = Counter.step(start, { messages: [add(1), add(-1), add(2)] })
   assert.deepEqual(frame.state.model, { n: 5 })
   assert.notEqual(frame.state.randomState, start.randomState)
   assert.deepEqual(frame.state.timers.map(t => t.key), ["discard"])
@@ -39,14 +39,14 @@ it("commits random draws and timers even when an attempt leaves the model unchan
   assert.deepEqual(frame.events, [new Added({ n: 1 }), new Bad(), new Added({ n: 2 })])
   assert.deepEqual(frame.receipts.map(r => r.tick), [1, 1, 1])
   const cleared = Counter.step(frame.state)
-  assert.equal(cleared.scheduled[0]?.receipt.action._tag, "Clear")
+  assert.equal(cleared.scheduled[0]?.receipt.message._tag, "Clear")
   assert.equal(cleared.state.model.n, 0)
   assert.deepEqual(cleared.events, [])
 })
 
 it("keeps destructured update methods bound to their own result", () => {
   const scene = Scene.define({
-    name: "Branches", model: Schema.Int, actions: [Add],
+    name: "Branches", model: Schema.Int, messages: [Add],
     events: [Added, Bad]
   }).logic({
     init: () => 0,
@@ -58,7 +58,7 @@ it("keeps destructured update methods bound to their own result", () => {
       }
     }
   })
-  const frame = scene.step(scene.initial({}), { actions: [{ player: { slot: 0 }, action: new Add({ n: 2 }) }] })
+  const frame = scene.step(scene.initial({}), { messages: [{ player: { slot: 0 }, message: new Add({ n: 2 }) }] })
   assert.equal(frame.state.model, 2)
   assert.deepEqual(frame.events, [new Added({ n: 2 })])
 })
@@ -70,17 +70,17 @@ it("allows a stateless scene with no identity handlers", () => {
 
 it("checks update output at the JavaScript boundary", () => {
   for (const handler of [() => Effect.void, () => Promise.resolve(2), ($: Scene.Update<typeof Counter.spec, typeof Add>) => $.emit(new Added({ n: 2 }))]) {
-    const scene = Scene.define({ name: "Invalid", actions: [Clear] }).logic({ update: { Clear: handler as never } })
-    assert.throws(() => scene.step(scene.initial({}), { actions: [new Clear()] }), /synchronous|Undeclared/)
+    const scene = Scene.define({ name: "Invalid", messages: [Clear] }).logic({ update: { Clear: handler as never } })
+    assert.throws(() => scene.step(scene.initial({}), { messages: [new Clear()] }), /synchronous|Undeclared/)
   }
 })
 
 it("shares the scene event registry across handlers and rejects duplicate registrations", () => {
-  const spec = { name: "Signals", actions: [Clear, Add], events: [Bad] } as const
+  const spec = { name: "Signals", messages: [Clear, Add], events: [Bad] } as const
   const game = Scene.define(spec).logic({
     update: { Clear: $ => $.emit(new Bad()), Add: $ => $.emit(new Bad()) }
   })
-  const frame = game.step(game.initial({}), { actions: [new Clear(), game.local(new Add({ n: 1 }))] })
+  const frame = game.step(game.initial({}), { messages: [new Clear(), game.local(new Add({ n: 1 }))] })
   assert.deepEqual(frame.events, [new Bad(), new Bad()])
   assert.throws(() => Scene.define({ name: "Duplicate", events: [Bad, Bad] }).logic({}), /Duplicate event/)
 })

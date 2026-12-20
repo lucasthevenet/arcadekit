@@ -2,12 +2,12 @@ import { Requests, RunRequested, Start as RequestRun } from "./requests.ts"
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Cause, Deferred, Effect, Fiber, Schema, Stream } from "effect"
-import { Action, Session, Policy, Scene, Tick } from "arcadekit"
+import { Message, Session, Policy, Scene, Tick } from "arcadekit"
 import { Boost, Finished, Race } from "../examples/race/race.ts"
 import { Continue, Lobby, Pause, PauseRun, ReturnHome, Start, WindRelay } from "../examples/relay/relay.ts"
 import { Rink } from "../examples/rink/rink.ts"
 
-it.effect("parent actions need no events and Race facts remain observable", () =>
+it.effect("parent messages need no events and Race facts remain observable", () =>
   Effect.gen(function*() {
     const match = yield* Session.open(WindRelay, {})
     const reader = yield* Effect.forkChild(Stream.runCollect(match.events), { startImmediately: true })
@@ -60,9 +60,9 @@ it.effect("Pausing keeps the original instance and resuming restores it without 
   }), 3000)
 
 const Mode = Schema.Literals(["solo", "split", "hidden", "covered", "focused", "overlay"])
-class Select extends Action.make("Select", { input: { mode: Mode } }) {}
+class Select extends Message.make("Select", { input: { mode: Mode } }) {}
 const Layers = Scene.define({
-  name: "Layers", model: Mode, actions: [Select],
+  name: "Layers", model: Mode, messages: [Select],
   children: ({ model }) => ({
     lobby: Scene.child(Lobby, { props: {}, status: model === "covered" ? "sleeping" : model === "focused" ? "paused" : "active" }),
     rink: model !== "solo" && model !== "overlay" && Scene.child(Rink, {

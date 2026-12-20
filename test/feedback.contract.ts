@@ -57,11 +57,11 @@ Ui.mount(session, Hud, "id")
 // @ts-expect-error this session runs a different scene
 Ui.mount(menu, Hud, element)
 // @ts-expect-error the selector must provide all props
-Ui.overlay(Race, RaceHud, { props: m => ({ charges: m.charges }), actions: { RequestedBoost: () => new Boost() } })
-// @ts-expect-error each emitted event needs an action mapping
+Ui.overlay(Race, RaceHud, { props: m => ({ charges: m.charges }), messages: { RequestedBoost: () => new Boost() } })
+// @ts-expect-error each emitted event needs an message mapping
 Ui.overlay(Race, RaceHud, { props: m => m })
-// @ts-expect-error the mapped action belongs to a different scene
-Ui.overlay(Race, RaceHud, { props: m => m, actions: { RequestedBoost: () => new Start({ runId: "foo" }) } })
+// @ts-expect-error the mapped message belongs to a different scene
+Ui.overlay(Race, RaceHud, { props: m => m, messages: { RequestedBoost: () => new Start({ runId: "foo" }) } })
 // @ts-expect-error the selector only sees the race model
 Ui.overlay(Race, Score, { props: Select.struct({ progress: m => m.gold }) })
 // @ts-expect-error clip must be a sound

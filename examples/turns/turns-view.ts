@@ -38,13 +38,13 @@ function render() {
 
 function play(f: Fruit) {
   const { turn, phase } = Draft.view(state.model.turns)
-  const action = new Choose({ choice: { turn, player: "Fox", decision: f } })
-  state = Orchard.step(state, { actions: [action] }).state
+  const message = new Choose({ choice: { turn, player: "Fox", decision: f } })
+  state = Orchard.step(state, { messages: [message] }).state
   // The bot uses only its own prediction, the visible picks and this round's prices.
   while (Draft.view(state.model.turns).pending.includes("Hare")) {
     const view = Draft.view(state.model.turns)
     if (phase === "Pick" && view.phase === "Predict") break
-    state = Orchard.step(state, { actions: [hare(state.model)] }).state
+    state = Orchard.step(state, { messages: [hare(state.model)] }).state
   }
   summary = phase === "Pick"
   render()

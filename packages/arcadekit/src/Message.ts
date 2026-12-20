@@ -2,23 +2,23 @@ import type * as Effect from "effect/Effect"
 import type { Closed } from "./internal/errors.js"
 import { declaration, type Fields, type Named } from "./internal/protocol.js"
 
-export interface Any extends Named<"Action"> {
+export interface Any extends Named<"Message"> {
   readonly source?: "player"
 }
 
 /**
- * Describe an intent. The resulting class validates the action payload.
+ * Describe an intent. The resulting class validates the message payload.
  *
  * @example
  * ```ts
  * import { Schema } from "effect"
- * import { Action } from "arcadekit"
+ * import { Message } from "arcadekit"
  *
- * class Collect extends Action.make("Collect", {
+ * class Collect extends Message.make("Collect", {
  *   input: { slot: Schema.Int }
  * }) {}
  *
- * export const action = new Collect({ slot: 2 })
+ * export const message = new Collect({ slot: 2 })
  * ```
  *
  * @category Constructors
@@ -28,7 +28,7 @@ export function make<
   const T extends string,
   const F extends Fields = {}
 >(tag: T, spec: { readonly input?: F } = {}) {
-  return declaration("Action", tag, spec.input ?? {} as F)
+  return declaration("Message", tag, spec.input ?? {} as F)
 }
 
 /** Declare a request that a player may submit. The runtime supplies the authenticated sender to the update handler. */

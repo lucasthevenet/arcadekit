@@ -1,11 +1,11 @@
 import { Schema } from "effect"
-import { Action, Scene } from "arcadekit"
+import { Message, Scene } from "arcadekit"
 import { Race } from "../race/race.ts"
 
-export class Start extends Action.make("Start", { input: { runId: Schema.String } }) {}
-export class PauseRun extends Action.make("PauseRun") {}
-export class Continue extends Action.make("Continue") {}
-export class ReturnHome extends Action.make("ReturnHome") {}
+export class Start extends Message.make("Start", { input: { runId: Schema.String } }) {}
+export class PauseRun extends Message.make("PauseRun") {}
+export class Continue extends Message.make("Continue") {}
+export class ReturnHome extends Message.make("ReturnHome") {}
 
 export const Lobby = Scene.define({ name: "Lobby" }).logic({})
 export const Pause = Scene.define({ name: "Pause" }).logic({})
@@ -23,7 +23,7 @@ const home = () => ({ _tag: "Lobby", paused: false } as const)
 
 export const WindRelay = Scene.define({
   name: "WindRelay", model: Model, clock: Race.spec.clock,
-  actions: [Start, PauseRun, Continue, ReturnHome],
+  messages: [Start, PauseRun, Continue, ReturnHome],
   children: ({ model }) => ({
     lobby: model._tag === "Lobby" && Scene.child(Lobby, {
       props: {}, status: model.paused ? "sleeping" : "active"

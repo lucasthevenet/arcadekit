@@ -2,7 +2,7 @@ import { Requests, RunRequested, Start as RequestRun } from "./requests.ts"
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Deferred, Effect, Fiber, Schema, Stream } from "effect"
-import { Action, Session, Policy, Scene, Tick } from "arcadekit"
+import { Message, Session, Policy, Scene, Tick } from "arcadekit"
 import { Boost, Race } from "../examples/race/race.ts"
 import { Continue, Lobby, Pause, PauseRun, Results, Start, WindRelay } from "../examples/relay/relay.ts"
 import { Rink } from "../examples/rink/rink.ts"
@@ -16,9 +16,9 @@ it.effect("a restored tree and uninterrupted play agree across nested covers, pa
       step: $ => $.set({ roll: $.random() })
     })
     const Mode = Schema.Literals(["split", "racing", "paused", "lobby", "restart"])
-    class Select extends Action.make("Select", { input: { mode: Mode } }) {}
+    class Select extends Message.make("Select", { input: { mode: Mode } }) {}
     const Root = Scene.define({
-      name: "Layers", model: Mode, actions: [Select],
+      name: "Layers", model: Mode, messages: [Select],
       children: ({ model }) => ({
         dice: Scene.child(Dice, { props: {}, key: model === "restart" ? "next" : "first",
           status: model === "paused" ? "sleeping" : model === "racing" ? "paused" : "active" }),
@@ -64,7 +64,7 @@ it.effect("checkpoints keep the committed tick, exclude pending work and never r
     const delivered = yield* Deferred.make<void>()
     const confirmations: Policy.Confirmation[] = []
     const Pending = Scene.define({
-      name: "Pending", model: Schema.Literals(["home", "loading", "paused"]), actions: [Start, PauseRun],
+      name: "Pending", model: Schema.Literals(["home", "loading", "paused"]), messages: [Start, PauseRun],
       children: ({ model }) => ({
         requests: Scene.child(Requests, { props: {} }),
         race: model === "loading" && Scene.child(Race, { props: { runId: "loading" } }),

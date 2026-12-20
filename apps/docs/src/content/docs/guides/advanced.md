@@ -7,7 +7,7 @@ topics: [testing]
 
 ## Generate and replay scene inputs
 
-`Property.check` starts each case from a fresh initial state. It derives actions from the scene's Effect schemas, generates buttons and signed axes, and submits an ordered batch each tick. The scene's built-in invariants run at initialization and on every tick. Add a synchronous `invariant` to check the resulting frame against its previous state. Return `false` or throw to report a violation.
+`Property.check` starts each case from a fresh initial state. It derives messages from the scene's Effect schemas, generates buttons and signed axes, and submits an ordered batch each tick. The scene's built-in invariants run at initialization and on every tick. Add a synchronous `invariant` to check the resulting frame against its previous state. Return `false` or throw to report a violation.
 
 ```ts
 import { Effect } from "effect"
@@ -22,11 +22,11 @@ const check = Property.check(Race, { runId: "final" }, {
 await Effect.runPromise(check)
 ```
 
-The default range is 1–60 ticks with up to two actions per tick. Set equal bounds for a fixed duration. `seed` controls Effect's generation and shrinking. `gameSeed` fixes the scene's random seed across cases. Otherwise each case includes its own generated seed. Supply `prepared` when the scene requires it. `checkpointEvery` optionally checks the encoded state after each restore and compares subsequent state, events, scheduled outcomes and receipts against uninterrupted play.
+The default range is 1–60 ticks with up to two messages per tick. Set equal bounds for a fixed duration. `seed` controls Effect's generation and shrinking. `gameSeed` fixes the scene's random seed across cases. Otherwise each case includes its own generated seed. Supply `prepared` when the scene requires it. `checkpointEvery` optionally checks the encoded state after each restore and compares subsequent state, events, scheduled outcomes and receipts against uninterrupted play.
 
-- Use `Property.batch(scene, { action, input, maxActions })` to customize generation. Pass the result as `batch` to `Property.check` or `Property.scenarios`. For example, provide an `Arbitrary` of player actions to exclude private timer actions. For correlated inputs and actions, provide your own `Arbitrary<Scene.Batch<D>>`. The default axis generator samples hundredths from −1 through 1.
+- Use `Property.batch(scene, { message, input, maxMessages })` to customize generation. Pass the result as `batch` to `Property.check` or `Property.scenarios`. For example, provide an `Arbitrary` of player messages to exclude private timer messages. For correlated inputs and messages, provide your own `Arbitrary<Scene.Batch<D>>`. The default axis generator samples hundredths from −1 through 1.
 - A failed check returns `Property.Failure` through the Effect error channel. For `error.result._tag === "Falsified"`, inspect `initialInput`, `shrunkInput`, `shrinks` and `replay`. The error message includes the failing tick. Pass the token as `replay` with the same generator and invariant to repeat the search path. To keep a regression test after fixing the bug, run the concrete `shrunkInput` with `Property.run(scene, props, scenario, options)`. A replay token can report `ReplayMismatch` once the property passes. Shrinking is bounded and may find a local minimum.
-- For asynchronous or service-dependent properties, pass `Property.scenarios(scene, options)` to `Arbitrary.checkEffect` from `effect/Arbitrary`. Create mutable fixtures inside each evaluation, including during shrinking. [Property tests](../../../../../../test/property.test.ts) cover custom actions, shrinking, replay, prepared data and checkpoint divergence.
+- For asynchronous or service-dependent properties, pass `Property.scenarios(scene, options)` to `Arbitrary.checkEffect` from `effect/Arbitrary`. Create mutable fixtures inside each evaluation, including during shrinking. [Property tests](../../../../../../test/property.test.ts) cover custom messages, shrinking, replay, prepared data and checkpoint divergence.
 
 ## Drive virtual devices
 

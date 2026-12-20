@@ -84,7 +84,7 @@ function bounded(text: string, limit: number) {
 }
 
 export function protocol<P extends string, L extends Input.Layout, C>(rules: Protocol<P, L, C>, maxPrediction = 12) {
-  const { actions: command, signature, players } = rules
+  const { messages: command, signature, players } = rules
   const encode = command && Schema.encodeUnknownSync(command, strict)
   const decode = command && Schema.decodeUnknownSync(command, strict)
   const keys = Object.keys(rules.input)

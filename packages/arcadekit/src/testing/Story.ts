@@ -8,7 +8,7 @@ export interface Cursor<D extends Scene.Spec> {
   readonly state: Scene.State<D>
   readonly model: Scene.Model<D>
   readonly tick: number
-  send(action: Scene.Intent<D>): this
+  send(message: Scene.Intent<D>): this
   step(count?: number, input?: Partial<Scene.Controls<D>>): this
   at(tick: number): this
   expect(model: Partial<Scene.Model<D>>): this
@@ -19,7 +19,7 @@ export interface Cursor<D extends Scene.Spec> {
 }
 
 /**
- * Drive a scene with an explicit clock. Queue actions with `send` and advance with `step`. Finish with `done` to check for unprocessed actions and events.
+ * Drive a scene with an explicit clock. Queue messages with `send` and advance with `step`. Finish with `done` to check for unprocessed messages and events.
  *
  * @example
  * ```ts
@@ -61,14 +61,14 @@ export function start<D extends Scene.Spec>(
     get state() { return state },
     get model() { return state.model },
     get tick() { return state.tick },
-    send(action) {
-      pending.push(action)
+    send(message) {
+      pending.push(message)
       return this
     },
     step(count = 1, input = {}) {
       if (!Number.isSafeInteger(count) || count < 0) fail("expected a nonnegative number of ticks")
       for (let i = 0; i < count; i++) {
-        const frame = scene.step(state, { actions: pending, input })
+        const frame = scene.step(state, { messages: pending, input })
         pending.length = 0
         state = frame.state
         events.push(...frame.events)
@@ -107,12 +107,12 @@ export function start<D extends Scene.Spec>(
     done() {
       this.expectNoEvents()
       if (requests.length) fail("unacknowledged commands")
-      if (pending.length) fail(`unprocessed actions ${JSON.stringify(pending)}`)
+      if (pending.length) fail(`unprocessed messages ${JSON.stringify(pending)}`)
     }
   }
 }
 
-/** On a successful scope exit, require every action and event to be accounted for. */
+/** On a successful scope exit, require every message and event to be accounted for. */
 export function make<D extends Scene.Spec>(
   scene: Scene.Scene<D>,
   props: Scene.Props<D>,

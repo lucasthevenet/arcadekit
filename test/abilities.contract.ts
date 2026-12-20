@@ -1,5 +1,5 @@
 import { Result, Schema } from "effect"
-import { Action, Event } from "arcadekit"
+import { Message, Event } from "arcadekit"
 import { Ability } from "arcadekit/abilities"
 import { Component } from "arcadekit/ecs"
 
@@ -34,7 +34,7 @@ if (Result.isFailure(glide) && glide.failure._tag === "InsufficientResource") {
   const pool: "energy" | "focus" = glide.failure.resource
   void pool
 }
-const Cast = Action.make("Cast", { input: { request: Flight.request } })
+const Cast = Message.make("Cast", { input: { request: Flight.request } })
 new Cast({ request: { _tag: "Beacon", target: "north" } })
 Component.value("Flight", Flight.schema)
 void [wire, pending]

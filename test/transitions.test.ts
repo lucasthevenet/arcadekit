@@ -139,7 +139,7 @@ it.effect("closing the outer scope cancels an outstanding child load", () => Eff
 it.effect("invalid child props fail preparation and keep the previous instance playable", () =>
   Effect.gen(function*() {
     const Dynamic = Scene.define({
-      name: "Dynamic", actions: [Start], model: Schema.Boolean,
+      name: "Dynamic", messages: [Start], model: Schema.Boolean,
       children: ({ model }) => ({
         lobby: !model && Scene.child(Lobby, { props: {} }),
         race: model && Scene.child(Race, { props: { runId: 42 } as never })

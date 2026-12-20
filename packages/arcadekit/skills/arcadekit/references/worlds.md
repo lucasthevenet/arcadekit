@@ -58,7 +58,7 @@ init(ctx) {
 
 ## Order changes within a tick
 
-The phases run in order from `input` through `decisions`, `intent`, `motion`, `physics`, `contacts`, `gameplay`, `cleanup` and `commit`. The [scene's action decisions](./building-blocks.md) run after the `input` systems and before the `decisions` systems. The scene's `step` runs after the `gameplay` systems.
+The phases run in order from `input` through `decisions`, `intent`, `motion`, `physics`, `contacts`, `gameplay`, `cleanup` and `commit`. The [scene's message decisions](./building-blocks.md) run after the `input` systems and before the `decisions` systems. The scene's `step` runs after the `gameplay` systems.
 
 - Order competing writers in one phase explicitly with `System.before`, `System.after` or `System.group`. Field writes are visible to the next system. Structural commands inside a system require `commands: true` and become visible at phase boundaries.
 - Declare system-emitted facts on the system and scene. Optional system fact handlers in `update` apply them in order when the system returns.
@@ -71,7 +71,7 @@ Read [ECS](https://arcadekit.dev/guides/ecs/) and [Plugins](https://arcadekit.de
 1. Decode authored map data with `Level` from `arcadekit/level`. Validate simulation data before initialization. Use `Partition` and `Region` for streaming when the whole level cannot stay active.
 2. Resolve parent transforms with `Transform2D` or `Transform3D` before building a spatial index. Query stable snapshots. Keep gameplay coordinates independent of screen pixels.
 3. Use `Nav.findPath` from `arcadekit/navigation` for an immediate route. For large searches, store the search state and call `Nav.advance` with a fixed budget per tick. Restart an affected search after a map edit. Use `Steering` for movement along a path.
-4. Use `Statechart` from `arcadekit/ai` for modes and `Behavior` for action selection. Share definitions, keep one state per actor and step in a stable order.
+4. Use `Statechart` from `arcadekit/ai` for modes and `Behavior` for message selection. Share definitions, keep one state per actor and step in a stable order.
 
 Read [Levels](https://arcadekit.dev/guides/level/), [Math and spatial queries](https://arcadekit.dev/guides/math/), [Navigation](https://arcadekit.dev/guides/navigation/) and [AI](https://arcadekit.dev/guides/ai/).
 

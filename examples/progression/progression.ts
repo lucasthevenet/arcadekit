@@ -1,5 +1,5 @@
 import { Result, Schema } from "effect"
-import { Action, Event, Scene, Tick } from "arcadekit"
+import { Message, Event, Scene, Tick } from "arcadekit"
 import { Progression } from "arcadekit/progression"
 
 export const Diver = Progression.define({
@@ -65,10 +65,10 @@ class NeedFins extends Event.make("NeedFins") {}
 class Locked extends Event.make("Locked") {}
 class Blocked extends Event.make("Blocked", { reason: Diver.failure }) {}
 
-export class Move extends Action.player("Move", { input: { to: cell } }) {}
-export class Train extends Action.player("Train", { input: { skill: Diver.skill } }) {}
-export class Respec extends Action.make("Respec") {}
-export class Restart extends Action.make("Restart") {}
+export class Move extends Message.player("Move", { input: { to: cell } }) {}
+export class Train extends Message.player("Train", { input: { skill: Diver.skill } }) {}
+export class Respec extends Message.make("Respec") {}
+export class Restart extends Message.make("Restart") {}
 
 export function blocked(m: Model, to: number) {
   if (won(m)) return new Finished()
@@ -81,7 +81,7 @@ export function blocked(m: Model, to: number) {
 }
 
 export const ReefRunner = Scene.define({
-  name: "ReefRunner", model, clock: Tick.fixed(30), actions: [Move, Train, Respec, Restart],
+  name: "ReefRunner", model, clock: Tick.fixed(30), messages: [Move, Train, Respec, Restart],
   events: [
     Moved, Collected, LeveledUp, Unlocked, Finished, OutOfAir, Unreachable,
     NeedFins, Locked, Trained, Blocked, Reassigned, Restarted

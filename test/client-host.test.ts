@@ -3,7 +3,7 @@ import { it } from "@effect/vitest"
 import { Effect, Fiber, Schema, Stream } from "effect"
 import type { Scope } from "effect"
 import { TestClock } from "effect/testing"
-import { Action, Event, Session, Input, Scene, Tick } from "arcadekit"
+import { Message, Event, Session, Input, Scene, Tick } from "arcadekit"
 import { ClientHost } from "arcadekit/client"
 import { Multiplayer } from "arcadekit/multiplayer"
 import { ServerHost } from "arcadekit/server"
@@ -12,14 +12,14 @@ import { TestNetwork } from "arcadekit/testing"
 class Paused extends Event.make("Paused") {}
 class Resumed extends Event.make("Resumed") {}
 class AlreadyPaused extends Event.make("AlreadyPaused") {}
-class Pause extends Action.player("Pause") {}
-class Resume extends Action.player("Resume") {}
+class Pause extends Message.player("Pause") {}
+class Resume extends Message.player("Resume") {}
 
 const Field = Scene.define({
   name: "Field", clock: Tick.fixed(20),
   model: Schema.Struct({ paused: Schema.Boolean, a: Schema.Finite, b: Schema.Finite }),
   input: { a: Input.axis(), b: Input.axis() },
-  actions: [Pause, Resume],
+  messages: [Pause, Resume],
   events: [Paused, AlreadyPaused, Resumed]
 }).logic({
   init: () => ({ paused: false, a: 0, b: 0 }),
@@ -84,7 +84,7 @@ it.effect("a command sent right after joining is accepted once over a slow link"
     const ticket = yield* client.player.send(new Pause())
     yield* TestClock.adjust(2000)
     const receipt = yield* ticket.awaitConfirmed
-    assert.ok(receipt.action instanceof Pause)
+    assert.ok(receipt.message instanceof Pause)
     assert.equal(facts(frames).filter(fact => fact instanceof Paused).length, 1)
     assert.equal(yield* server.read(s => s.confirmed.model.paused), true)
     assert.equal(yield* client.read(s => s.model.paused), true)
@@ -117,7 +117,7 @@ it.effect("lost, duplicated and reordered packets still confirm every command on
     yield* TestClock.adjust(3000)
     const results = []
     for (const ticket of tickets) results.push(yield* ticket.awaitConfirmed)
-    assert.deepEqual(results.map(result => result.action._tag), Array(6).fill(["Pause", "Resume"]).flat())
+    assert.deepEqual(results.map(result => result.message._tag), Array(6).fill(["Pause", "Resume"]).flat())
     for (let i = 1; i < results.length; i++) assert.ok(results[i]!.tick >= results[i - 1]!.tick)
     assert.equal(receipts(frames).length, 12)
     const order = Array.from({ length: 12 }, (_, i) => i % 2 ? "Resumed" : "Paused")

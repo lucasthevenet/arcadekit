@@ -48,7 +48,7 @@ console.log(sailed.node, Watch.status(log, "Crossing")) // sail Available
 
 `view` returns the speaker, text and choices in authored order. A line can have choices, a linear `next` or no outgoing link. Use `line.next` as the reply for a Continue button. A terminal line has `ended` set to true. Loops are allowed. Duplicate choice IDs within one line, missing destinations and unreachable nodes fail at definition time.
 
-Use `Captain.reply` as an action field and send the reply returned by the view. It carries the node, turn and choice ID. A delayed reply returns `Stale` even after looping back to the same line. A choice with `once: true` disappears after use. A guarded choice stays visible with `enabled: false` until its condition passes. `respond` checks again using the current context. Keep guards pure and synchronous. Omit `context` and the last argument to `view` and `respond` for a self-contained conversation.
+Use `Captain.reply` as a message field and send the reply returned by the view. It carries the node, turn and choice ID. A delayed reply returns `Stale` even after looping back to the same line. A choice with `once: true` disappears after use. A guarded choice stays visible with `enabled: false` until its condition passes. `respond` checks again using the current context. Keep guards pure and synchronous. Omit `context` and the last argument to `view` and `respond` for a self-contained conversation.
 
 ## Track progress and award rewards
 

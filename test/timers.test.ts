@@ -1,18 +1,18 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Action, Event, Session, Scene, Tick } from "arcadekit"
+import { Message, Event, Session, Scene, Tick } from "arcadekit"
 import { Replay } from "arcadekit/replay"
 import { Multiplayer } from "arcadekit/multiplayer"
 import { Catch, Paint, Starfall, period, rounds } from "../examples/timers/timers.ts"
 
 class Added extends Event.make("Added", { value: Schema.Int }) {}
 class Zero extends Event.make("Zero") {}
-class Add extends Action.make("Add", { input: { value: Schema.NumberFromString } }) {}
+class Add extends Message.make("Add", { input: { value: Schema.NumberFromString } }) {}
 const add = (value: number) => new Add({ value })
 const clock = Tick.fixed(30)
 const Counter = Scene.define({
-  name: "Counter", clock, model: Schema.Array(Schema.Int), actions: [Add],
+  name: "Counter", clock, model: Schema.Array(Schema.Int), messages: [Add],
   events: [Added, Zero]
 }).logic({
   init($) {
@@ -32,17 +32,17 @@ const Counter = Scene.define({
   }
 })
 
-it("one-shot and recurring timers run in key order before player actions and restore typed payloads", () => {
+it("one-shot and recurring timers run in key order before player messages and restore typed payloads", () => {
   const start = Counter.initial({})
   const json = Counter.checkpoint(start)
-  assert.equal(JSON.parse(json).timers[0].action.value, "1")
+  assert.equal(JSON.parse(json).timers[0].message.value, "1")
   const saved = Effect.runSync(Counter.restore(json))
-  assert.ok(saved.timers[0]!.action instanceof Add)
+  assert.ok(saved.timers[0]!.message instanceof Add)
   assert.deepEqual(saved, start)
   const first = Counter.step(saved)
   assert.equal(first.state.timers, saved.timers)
-  const due = Counter.step(first.state, { actions: [add(3)] })
-  assert.deepEqual(due.scheduled.map(t => [t.key, t.receipt.action.value]), [["a", 1], ["b", 2], ["c", 0]])
+  const due = Counter.step(first.state, { messages: [add(3)] })
+  assert.deepEqual(due.scheduled.map(t => [t.key, t.receipt.message.value]), [["a", 1], ["b", 2], ["c", 0]])
   assert.deepEqual(due.events.map(e => e._tag), ["Added", "Added", "Zero", "Added"])
   assert.deepEqual(due.state.model, [1, 2, 3])
   assert.deepEqual(due.state.timers.map(t => [t.at, t.key]), [[3, "d"], [4, "b"]])
@@ -52,7 +52,7 @@ it("one-shot and recurring timers run in key order before player actions and res
   assert.equal(Counter.checkpoint(start), json)
 })
 
-it.effect("scheduled actions are replay evidence and never consume an input ticket", () =>
+it.effect("scheduled messages are replay evidence and never consume an input ticket", () =>
   Effect.gen(function*() {
     const program = Counter
     const session = yield* Session.open(program, {})
@@ -76,7 +76,7 @@ it("malformed timer queues and random cursors fail checkpoint validation", () =>
   for (const patch of [
     { timers: [first, first] }, { timers: [...data.timers].reverse() },
     { timers: [{ ...first, at: 0 }] }, { timers: [{ ...first, interval: 1 }] },
-    { timers: [{ ...first, action: { _tag: "Other" } }] }, { timers: [{ ...first, action: { _tag: "Add", value: 3 } }] },
+    { timers: [{ ...first, message: { _tag: "Other" } }] }, { timers: [{ ...first, message: { _tag: "Add", value: 3 } }] },
     { streams: [["a", 1], ["a", 2]] }, { streams: [["", 1]] }, { streams: [["k", 2 ** 32]] }
   ]) assert.ok(Effect.runSync(Effect.flip(Counter.restore(JSON.stringify({ ...data, ...patch })))) instanceof Scene.InvalidCheckpoint)
 })
@@ -108,7 +108,7 @@ it("named streams start from the seed and are isolated from other streams and de
 it("invalid delays, leaks and failed ticks cannot mutate a published queue or cursor", () => {
   let draw: () => number, cancel: () => boolean
   const test = Scene.define({
-    name: "Clock", clock, model: Schema.Int, actions: [Add],
+    name: "Clock", clock, model: Schema.Int, messages: [Add],
     events: [Added, Zero]
   }).logic({
     init($) {
@@ -140,11 +140,11 @@ it("every star is catchable once across different skies and the last timer stops
   for (let i = 0; i < rounds * period; i++) {
     assert.equal(plain.model.star, colored.model.star)
     const hit = new Catch({ cell: plain.model.star })
-    const actions = i % period === 0 ? [hit, hit] : []
-    const frame = Starfall.step(plain, { actions })
-    if (actions.length) assert.equal(frame.events[1]!._tag, "Miss")
+    const messages = i % period === 0 ? [hit, hit] : []
+    const frame = Starfall.step(plain, { messages })
+    if (messages.length) assert.equal(frame.events[1]!._tag, "Miss")
     plain = frame.state
-    colored = Starfall.step(colored, { actions: [Starfall.local(new Paint()), ...actions] }).state
+    colored = Starfall.step(colored, { messages: [Starfall.local(new Paint()), ...messages] }).state
   }
   assert.deepEqual(plain.timers, [])
   assert.equal(plain.model.finished, true)
@@ -152,7 +152,7 @@ it("every star is catchable once across different skies and the last timer stops
   assert.equal(Starfall.step(plain).state.model, plain.model)
 })
 
-it.effect("a late multiplayer action replays the same scheduled star and stream cursor", () =>
+it.effect("a late multiplayer message replays the same scheduled star and stream cursor", () =>
   Effect.gen(function*() {
     const rules = Multiplayer.bind(Multiplayer.define(Starfall, {
       maxPlayers: 1, input: {}

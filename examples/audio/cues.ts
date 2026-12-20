@@ -1,4 +1,4 @@
-import { Action, Scene } from "arcadekit"
+import { Message, Scene } from "arcadekit"
 import { Schema } from "effect"
 import { Asset } from "arcadekit/assets"
 import { Audio } from "arcadekit/audio"
@@ -32,10 +32,10 @@ function tone(hz: number) {
 }
 
 export const Cues = Asset.bundle("sprint", { boost: tone(523.25), finish: tone(783.99) })
-export class Restart extends Action.make("Restart") {}
+export class Restart extends Message.make("Restart") {}
 const Training = Scene.define({
   name: "Training", model: Schema.Int, clock: Race.spec.clock,
-  props: Race.spec.props, actions: [Restart],
+  props: Race.spec.props, messages: [Restart],
   children: ({ props, model }) => ({ race: Scene.child(Race, { props, key: String(model) }) })
 }).logic({ init: () => 0, update: { Restart: $ => $.set($.model + 1) } })
 export const Practice = Training.pipe(

@@ -29,8 +29,8 @@ export function commands(scene: Scene.Any, receive: (message: unknown) => void) 
     let live = true
     function deliver(message: Reply | void) {
       if (!live || message === undefined) return
-      const action = scene.spec.actions?.find(a => a.tag === message._tag)
-      if (!action || action.source === "player") throw new TypeError("Expected a trusted command reply")
+      const declaration = scene.spec.messages?.find(a => a.tag === message._tag)
+      if (!declaration || declaration.source === "player") throw new TypeError("Expected a trusted command reply")
       receive(message)
     }
     function commit(state: State, frame?: Frame) {

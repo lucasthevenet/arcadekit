@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert"
 import { test } from "vitest"
 import { Effect, Schema } from "effect"
-import { Action, Event, Input, Scene, Tick } from "arcadekit"
+import { Message, Event, Input, Scene, Tick } from "arcadekit"
 import { Boost, Race } from "../examples/race/race.ts"
 
 test("absolute time produces exactly 60 ticks at common refresh rates", () => {
@@ -41,11 +41,11 @@ test("clock limits, reset and interpolation have explicit semantics", () => {
   assert.deepEqual(clock.advance(2), { steps: 0, backlog: 0, dropped: 0, alpha: 0 })
 })
 
-test("wire actions require the exact tag and reject extra fields", () => {
-  assert.ok(Effect.runSync(Race.decodeAction({ _tag: "Boost" })) instanceof Boost)
+test("wire messages require the exact tag and reject extra fields", () => {
+  assert.ok(Effect.runSync(Race.decodeMessage({ _tag: "Boost" })) instanceof Boost)
   for (const input of [null, {}, { _tag: "Boost", distance: 900 }, { _tag: "Finished" },
     { _tag: "constructor" }, Object.create({ _tag: "Boost" })]) {
-    assert.ok(Effect.runSync(Effect.flip(Race.decodeAction(input))) instanceof Scene.InvalidAction)
+    assert.ok(Effect.runSync(Effect.flip(Race.decodeMessage(input))) instanceof Scene.InvalidMessage)
   }
 })
 
@@ -96,17 +96,17 @@ test("seeded draws survive a checkpoint and held input resets every tick", () =>
 
 test("encoded data is decoded once at the boundary", () => {
   class Moved extends Event.make("Moved", { x: Schema.NumberFromString }) {}
-  class Move extends Action.make("Move", { input: { x: Schema.NumberFromString } }) {}
+  class Move extends Message.make("Move", { input: { x: Schema.NumberFromString } }) {}
   const scene = Scene.define({
-    name: "Move", clock: Tick.fixed(60), actions: [Move],
+    name: "Move", clock: Tick.fixed(60), messages: [Move],
     events: [Moved],
     model: Schema.Struct({ x: Schema.NumberFromString })
   }).logic({
     init: () => ({ x: 0 }),
     update: { Move: ($, { x }) => $.set({ x }).emit(new Moved({ x })) }
   })
-  const action = Effect.runSync(scene.decodeAction({ _tag: "Move", x: "11" }))
-  const { state } = scene.step(scene.initial({}), { actions: [action] })
+  const message = Effect.runSync(scene.decodeMessage({ _tag: "Move", x: "11" }))
+  const { state } = scene.step(scene.initial({}), { messages: [message] })
   assert.equal(state.model.x, 11)
   const serialized = scene.checkpoint(state)
   assert.equal(JSON.parse(serialized).model.x, "11")
@@ -115,14 +115,14 @@ test("encoded data is decoded once at the boundary", () => {
 
 test("dynamic callers cannot bypass protocol checks", () => {
   const definition = Scene.define({
-    name: "Dynamic", model: Schema.Struct({}), clock: Tick.fixed(60), actions: [Boost]
+    name: "Dynamic", model: Schema.Struct({}), clock: Tick.fixed(60), messages: [Boost]
   })
   assert.throws(() => definition.logic({ init: () => ({}) } as never), /Missing handler/)
   const scene = definition.logic({
     init: () => ({}),
     update: { Boost: $ => $.emit({ _tag: "Other" } as never) }
   })
-  assert.throws(() => scene.step(scene.initial({}), { actions: [new Boost()] }), /Undeclared outcome/)
+  assert.throws(() => scene.step(scene.initial({}), { messages: [new Boost()] }), /Undeclared outcome/)
   const empty = Scene.define({ name: "Empty", model: Schema.Struct({}), clock: Tick.fixed(60) })
   const suspended = empty.logic({ init: () => ({}), step: () => Effect.void as never })
   assert.throws(() => suspended.step(suspended.initial({})), /synchronous/)

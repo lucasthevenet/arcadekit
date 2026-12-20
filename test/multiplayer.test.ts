@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Deferred, Effect, Fiber, Schema, Stream } from "effect"
-import { Action, Event, Session, Input, Policy, Scene, Tick } from "arcadekit"
+import { Message, Event, Session, Input, Policy, Scene, Tick } from "arcadekit"
 import { Multiplayer } from "arcadekit/multiplayer"
 import { Query, World } from "arcadekit/ecs"
 import { Body, Physics2D, Shape } from "arcadekit/physics/2d"
@@ -90,7 +90,7 @@ it.effect("deterministic packet jitter converges against an independent in-order
     for (let group = 0; group < 30; group++) {
       const inputs: [typeof Race.players[number], string][] = []
       // Every unconfirmed command rides each packet. Reversed delivery applies the group's commands at its last tick.
-      const actions: Scene.Dispatch<typeof Track.spec>[] = []
+      const messages: Scene.Dispatch<typeof Track.spec>[] = []
       for (let i = 1; i <= 6; i++) {
         const tick = group * 6 + i
         const input = { coral: 0, mint: 0 }
@@ -98,13 +98,13 @@ it.effect("deterministic packet jitter converges against an independent in-order
           const move = ((tick * (player === "coral" ? 3 : 7)) % 11 - 5) / 5
           input[player] = move
           if (tick % (player === "coral" ? 10 : 15) === 1) {
-            actions.push({ player: { slot: Race.players.indexOf(player) }, action: new Dash() })
+            messages.push({ player: { slot: Race.players.indexOf(player) }, message: new Dash() })
             yield* client.player.send(new Dash())
           }
           const result = yield* client.step({ move })
           inputs.push([player, result.packet])
         }
-        reference = Track.step(reference, { actions: i === 6 ? actions : [], input }).state
+        reference = Track.step(reference, { messages: i === 6 ? messages : [], input }).state
         yield* host.step()
       }
       for (const [player, packet] of inputs.reverse()) yield* host.receive(player, packet)
@@ -358,10 +358,10 @@ it.effect("policy backpressure refuses confirmation without losing the frame", (
 it.effect("prepared scenes, command codecs and custom prediction work across a join without replaying commands", () =>
   Effect.gen(function*() {
     class Added extends Event.make("Added", { amount: Schema.NumberFromString }) {}
-    class Add extends Action.player("Add", { input: { amount: Schema.NumberFromString } }) {}
+    class Add extends Message.player("Add", { input: { amount: Schema.NumberFromString } }) {}
     const Counter = Scene.define({
       name: "Counter", model: Schema.Int, prepared: Schema.Int, clock: Tick.fixed(30),
-      input: { total: Input.axis() }, actions: [Add],
+      input: { total: Input.axis() }, messages: [Add],
       events: [Added]
     }).logic({
       init: ({ prepared }) => prepared,
@@ -442,7 +442,7 @@ it.effect("a command whose packet misses its tick applies at the earliest open t
       yield* mint.receive(frame)
     }
     const receipt = yield* ticket.awaitConfirmed
-    assert.ok(receipt.action instanceof Dash)
+    assert.ok(receipt.message instanceof Dash)
     assert.equal(receipt.tick, 2)
     assert.equal(ticket.id, 1)
     yield* mint.stop
@@ -473,7 +473,7 @@ it.effect("duplicated, reordered and stale packets never apply a command twice, 
     packets.push(yield* host.confirm())
     for (const packet of [packets[1]!, ...packets, packets[2]!]) yield* coral.receive(packet)
     const receipt = yield* ticket.awaitConfirmed
-    assert.ok(receipt.action instanceof Dash)
+    assert.ok(receipt.message instanceof Dash)
     assert.equal(receipt.tick, 2)
     yield* coral.stop
     const confirmed = yield* Fiber.join(frames)
@@ -572,7 +572,7 @@ it.effect("receipts follow roster order when both players command the same tick"
     yield* mint.receive(frame)
     yield* coral.receive(frame)
     const outcome = (ticket: Multiplayer.Ticket<Scene.Receipt<typeof Dash>>) =>
-      Effect.map(ticket.awaitConfirmed, receipt => [Race.players[receipt.player.slot], receipt.action._tag])
+      Effect.map(ticket.awaitConfirmed, receipt => [Race.players[receipt.player.slot], receipt.message._tag])
     assert.deepEqual(yield* Effect.forEach(corals, outcome), [["coral", "Dash"]])
     assert.deepEqual(yield* Effect.forEach(mints, outcome), [["mint", "Dash"], ["mint", "Dash"]])
   }), 10000)

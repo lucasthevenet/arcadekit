@@ -98,7 +98,7 @@ export function define<const N extends string, const P extends string, const F e
 ): Definition<N, P, F, A, I> {
   type Current = State<N, P, A>
   const { name, rounds } = spec
-  // Keep the decoded decision type in the constructors for actions and events.
+  // Keep the decoded decision type in the constructors for messages and events.
   const decision = spec.decision as ValueCodec<A, I>
   ids([name])
   const players = ids(spec.players)

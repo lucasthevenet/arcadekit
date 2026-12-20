@@ -5,7 +5,7 @@ topics: [core, browser]
 
 ## Bind children to a scene
 
-Declare the children a parent owns in `Scene.define`. Return a record of named children from `children({ model, props })`. An action or child event updates the parent model. The runtime evaluates the declaration after each parent tick and uses it again when restoring a save.
+Declare the children a parent owns in `Scene.define`. Return a record of named children from `children({ model, props })`. A message or child event updates the parent model. The runtime evaluates the declaration after each parent tick and uses it again when restoring a save.
 
 In [Wind Relay](../../../../../../examples/relay/relay.ts), the parent starts in the lobby. Starting a run selects the race. Pausing keeps the racer in place and adds a menu. The race reports `Finished` and the parent switches to results on the same tick.
 
@@ -24,7 +24,7 @@ const home = () => ({ _tag: "Lobby", paused: false } as const)
 
 const WindRelay = Scene.define({
   name: "WindRelay", model: Model, clock: Race.spec.clock,
-  actions: [Start, PauseRun, Continue, ReturnHome],
+  messages: [Start, PauseRun, Continue, ReturnHome],
   children: ({ model }) => ({
     lobby: model._tag === "Lobby" && Scene.child(Lobby, {
       props: {}, status: model.paused ? "sleeping" : "active"
@@ -82,7 +82,7 @@ const play = Effect.scoped(Effect.gen(function*() {
 await Effect.runPromise(play) // { menu: "Pause", sameRace: true }
 ```
 
-Children step before their parent. The committed state applies to the next tick. `snapshot.scenes` lists parents before children and siblings in declaration order. `snapshot.current` follows the last active child at each level. Give different scene definitions unique names and share one fixed tick rate across the local tree. For multiple instances of one scene, use `match.send(scene, action, { instance: id })`.
+Children step before their parent. The committed state applies to the next tick. `snapshot.scenes` lists parents before children and siblings in declaration order. `snapshot.current` follows the last active child at each level. Give different scene definitions unique names and share one fixed tick rate across the local tree. For multiple instances of one scene, use `match.send(scene, message, { instance: id })`.
 
 ## Place the child in a browser view
 
@@ -157,6 +157,6 @@ Keep `view` pure. The host can call a parent view with the proposed state to pre
 
 In a browser app, start `Effect.runFork(mount(canvas))` and interrupt the returned fiber to unmount. Focus the canvas, press Enter to start, Space to boost, P to pause and Enter to resume or leave results.
 
-The active panel supplies input bindings. Actions go to the nearest scene that declares them, starting with the focused child and moving up the tree. The track binds Space to `Boost`. Its placement adds P for `PauseRun`. Race handles `Boost` and WindRelay handles `PauseRun`. A gamepad can send the same action with `triggers: [Input.press(Input.gamepad("Start"), new PauseRun())]`.
+The active panel supplies input bindings. Messages go to the nearest scene that declares them, starting with the focused child and moving up the tree. The track binds Space to `Boost`. Its placement adds P for `PauseRun`. Race handles `Boost` and WindRelay handles `PauseRun`. A gamepad can send the same message with `triggers: [Input.press(Input.gamepad("Start"), new PauseRun())]`.
 
 Input clears on a foreground change. On Canvas 2D, set `crossfadeMs: 150` beside `size` for an optional visual transition. The host blends the prior canvas bitmap with the incoming scene without retaining the old instance or delaying input. The WebGL and WebGPU adapters use immediate switches and report `Renderer.Unavailable` if a crossfade is requested.

@@ -26,7 +26,7 @@ A player suspends a practice run at the edge of lamp range. Check that the resto
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { Run } from "../src/run/Run.ts"
-import { LightBeacon } from "../src/run/Run.actions.ts"
+import { LightBeacon } from "../src/run/Run.messages.ts"
 
 it.effect("resuming in lamp range preserves the next tick", () =>
   Effect.gen(function*() {
@@ -34,7 +34,7 @@ it.effect("resuming in lamp range preserves the next tick", () =>
     for (let i = 0; i < 114; i++) state = Run.step(state, { input: { move: 1 } }).state
 
     const restored = yield* Run.restore(Run.checkpoint(state))
-    const batch = { actions: [Run.local(new LightBeacon())] }
+    const batch = { messages: [Run.local(new LightBeacon())] }
     const next = Run.step(restored, batch)
     expect(next.state.model.lit).toBe(1)
     expect(Run.checkpoint(next.state)).toBe(Run.checkpoint(Run.step(state, batch).state))
@@ -85,8 +85,8 @@ Retry the whole read and comparison on `Save.Conflict`. Repeating the write alon
 Use `Replay` from `arcadekit/replay` to isolate a failure and reproduce it without live input.
 
 1. Attach `const recorder = yield* Replay.record(handle)` before the interaction. Capture `const recording = yield* recorder.stop` inside the scope.
-2. Run `yield* Replay.verify(game, recording)` to check every retained tick. On divergence, locate the first mismatched tick and field. Compare the seed, action order, prepared data, code and content versions.
-3. Use `Replay.seek` for one tick or `Replay.branch` to try new actions. Verification and seeking run rules without live policies or loaders. Supply compatible fixtures when branching into a scene that requires prepared data.
+2. Run `yield* Replay.verify(game, recording)` to check every retained tick. On divergence, locate the first mismatched tick and field. Compare the seed, message order, prepared data, code and content versions.
+3. Use `Replay.seek` for one tick or `Replay.branch` to try new messages. Verification and seeking run rules without live policies or loaders. Supply compatible fixtures when branching into a scene that requires prepared data.
 4. Bound the retained ticks and checkpoint interval. Only load trusted recordings. Check recorded props and model data before sharing a replay.
 
 To investigate a missed lamp press, record the [practice session](./runtime.md) through the suspect tick. This run presses on tick 114, one tick too early, just as in the [boundary test](./testing.md).
@@ -98,7 +98,7 @@ import { Effect } from "effect"
 import { Session } from "arcadekit"
 import { Replay } from "arcadekit/replay"
 import { Run } from "../src/run/Run.ts"
-import { LightBeacon } from "../src/run/Run.actions.ts"
+import { LightBeacon } from "../src/run/Run.messages.ts"
 
 it.effect("replay preserves a lamp press made one tick too early", () =>
   Effect.gen(function*() {

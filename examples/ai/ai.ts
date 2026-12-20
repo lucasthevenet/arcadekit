@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { Action, Event, Scene, Tick } from "arcadekit"
+import { Message, Event, Scene, Tick } from "arcadekit"
 import { Behavior, Statechart } from "arcadekit/ai"
 import { Vec2 } from "arcadekit/math"
 import { Steering } from "arcadekit/navigation"
@@ -16,7 +16,7 @@ const clock = Tick.fixed(hz)
 
 class Shower extends Event.make("Shower") {}
 class Sunshine extends Event.make("Sunshine") {}
-export class Weather extends Action.player("Weather") {}
+export class Weather extends Message.player("Weather") {}
 
 export const Sky = Statechart.make({
   name: "Sky", initial: "Sunny", events: [Shower, Sunshine],
@@ -65,10 +65,10 @@ class Selected extends Event.make("Selected", { flower }) {}
 class Paused extends Event.make("Paused") {}
 class Advanced extends Event.make("Advanced") {}
 class Restarted extends Event.make("Restarted") {}
-export class Select extends Action.make("Select", { input: { flower } }) {}
-export class Pause extends Action.make("Pause") {}
-export class Advance extends Action.make("Advance") {}
-export class Reset extends Action.make("Reset") {}
+export class Select extends Message.make("Select", { input: { flower } }) {}
+export class Pause extends Message.make("Pause") {}
+export class Advance extends Message.make("Advance") {}
+export class Reset extends Message.make("Reset") {}
 
 const model = Schema.Struct({
   sky: Sky.schema, bee: Bee.schema, flower, time: Schema.Int, paused: Schema.Boolean, advance: Schema.Boolean
@@ -80,7 +80,7 @@ const initial = (): Model => ({
 })
 
 export const Meadow = Scene.define({
-  name: "PollenPatrol", clock, model, actions: [Select, Weather, Pause, Advance, Reset],
+  name: "PollenPatrol", clock, model, messages: [Select, Weather, Pause, Advance, Reset],
   events: [Selected, Shower, Sunshine, Paused, Advanced, Restarted]
 }).logic({
   init: initial,

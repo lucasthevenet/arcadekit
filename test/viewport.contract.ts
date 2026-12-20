@@ -11,7 +11,7 @@ const board = Canvas.scene(ArenaLogic).withAssets({ sign: Asset.text("sign") }).
 const arena = Browser.scene(ArenaLogic).make({
   view: h => h.viewport(board, { onMount: ({ send }) => {
     send(new Boost())
-    // @ts-expect-error The arena cannot send a parent action.
+    // @ts-expect-error The arena cannot send a parent message.
     send(new Play({ playlist: "race" }))
     return Effect.void
   } })
@@ -45,7 +45,7 @@ const rally = Browser.scene(RallyLogic).make({
     h.children.arena(court)
     return h.children.arena(board, { onMount: ({ send }) => {
       send(new Boost())
-      // @ts-expect-error Viewport controls use the child action set.
+      // @ts-expect-error Viewport controls use the child message set.
       send(new Play({ playlist: "race" }))
       return Effect.void
     } })

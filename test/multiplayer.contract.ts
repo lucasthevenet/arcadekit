@@ -36,11 +36,11 @@ export type Checks = [
   Check<Equal<Effect.Error<Effect.Success<typeof open>["awaitExit"]>, Unavailable | Session.TickFailed>>,
   Check<Equal<Effect.Error<Effect.Success<typeof join>["awaitExit"]>, Session.TickFailed>>,
   Check<Equal<Receipt, Scene.Receipt<typeof Dash>>>,
-  Check<Equal<keyof Receipt, "tick" | "action" | "player">>,
+  Check<Equal<keyof Receipt, "tick" | "message" | "player">>,
   Check<Equal<Effect.Error<typeof ticket.awaitConfirmed>, Session.Closed | Multiplayer.Expired>>
 ]
 client.step({ axis: 1 })
-// @ts-expect-error trusted actions are not player requests
+// @ts-expect-error trusted messages are not player requests
 client.player.send(new Boost())
 client.read(s => s.predicted.model.distance - s.confirmed.model.distance)
 Replay.record(host)
@@ -57,7 +57,7 @@ client.player.send({ _tag: "Unregistered" })
 client.step({ commands: [{ amount: 3 }] })
 // @ts-expect-error player buttons are boolean
 client.step({ turbo: 1 })
-// @ts-expect-error a command needs the action it stands for
+// @ts-expect-error a command needs the message it stands for
 Multiplayer.define(Ranked, { maxPlayers: 1, input: {}, command: Schema.Literal("boost") })
 // @ts-expect-error an intent needs a command schema
 Multiplayer.define(Ranked, { maxPlayers: 1, input: {}, intent: () => new Boost() })

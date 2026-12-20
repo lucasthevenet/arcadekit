@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Deferred, Effect, Schema } from "effect"
-import { Action, Event, Session, Input, Policy, Scene, Tick } from "arcadekit"
+import { Message, Event, Session, Input, Policy, Scene, Tick } from "arcadekit"
 import { Replay, Snapshot } from "arcadekit/replay"
 import { Couriers, Dispatch, Packages } from "../examples/couriers/couriers.ts"
 import { Boost, Boosted, CoolingDown, Finished, Race } from "../examples/race/race.ts"
@@ -29,13 +29,13 @@ it.effect("record, encode, verify and seek preserve ordered facts, receipts, inp
     }
     yield* Deferred.await(finished)
     const tape = yield* Replay.decode(Replay.encode(yield* recording.stop))
-    assert.ok(Object.isFrozen(tape.ticks[0]!.frames[0]!.receipts[0]!.action))
+    assert.ok(Object.isFrozen(tape.ticks[0]!.frames[0]!.receipts[0]!.message))
     const first = tape.ticks[0]!.frames[0]!
     assert.deepEqual(first.emissions, [
       { source: "Submission", index: 0, start: 0, count: 1 },
       { source: "Submission", index: 1, start: 1, count: 1 }
     ])
-    assert.deepEqual(first.receipts, [{ action: { _tag: "Boost" } }, { action: { _tag: "Boost" } }])
+    assert.deepEqual(first.receipts, [{ message: { _tag: "Boost" } }, { message: { _tag: "Boost" } }])
     const raw = JSON.parse(Replay.encode(tape))
     raw.ticks[0].frames[0].emissions[1].index = 0
     const altered = yield* Replay.decode(JSON.stringify(raw))
@@ -56,7 +56,7 @@ it.effect("record, encode, verify and seek preserve ordered facts, receipts, inp
       if (tick === 31) assert.deepEqual(point.frame?.events, [new Boosted({ readyAt: 61 })])
     }
     const { frame } = yield* Replay.seek(game, tape, 1, options)
-    assert.deepEqual(frame!.receipts[1], { tick: 1, action: new Boost() })
+    assert.deepEqual(frame!.receipts[1], { tick: 1, message: new Boost() })
     assert.deepEqual(frame!.events[1], new CoolingDown({ remaining: 30 }))
     const branch = yield* Replay.branch(game, tape, 30, options)
     const original = yield* live.checkpoint
@@ -71,15 +71,15 @@ it.effect("record, encode, verify and seek preserve ordered facts, receipts, inp
   }), 5000)
 
 class Jumped extends Event.make("Jumped", { amount: Schema.NumberFromString }) {}
-class Jump extends Action.make("Jump", { input: { amount: Schema.NumberFromString } }) {}
+class Jump extends Message.make("Jump", { input: { amount: Schema.NumberFromString } }) {}
 function jumper(change: "model" | "event" | "throw" | "none" = "none") {
   return Scene.define({
-    name: "Jumper", clock: Tick.fixed(60), actions: [Jump],
+    name: "Jumper", clock: Tick.fixed(60), messages: [Jump],
     events: [Jumped], model: Schema.Struct({ x: Schema.Finite }),
     input: { move: Input.axis(), jump: Input.button() }
   }).logic({
     init: () => ({ x: 0 }),
-    update: { Jump: ($, action) => $.emit(new Jumped({ amount: action.amount + Number(change === "event") })) },
+    update: { Jump: ($, message) => $.emit(new Jumped({ amount: message.amount + Number(change === "event") })) },
     step: $ => {
       if (change === "throw" && $.tick === 4) throw new Error("oops")
       const extra = change === "model" && $.tick === 4 ? 1 : 0
@@ -101,7 +101,7 @@ it.effect("the first divergence names the field and tick even when later checkpo
     controls.move = -1
     const tape = yield* Replay.decode(Replay.encode(yield* recorder.stop))
     assert.deepEqual(tape.ticks[2]!.frames[0]!.input, { move: 0.5, jump: true })
-    assert.equal(tape.ticks[2]!.frames[0]!.receipts[0]!.action.amount, "7")
+    assert.equal(tape.ticks[2]!.frames[0]!.receipts[0]!.message.amount, "7")
     assert.deepEqual((yield* Replay.seek(game, tape, 3)).frame?.events, [new Jumped({ amount: 7 })])
     assert.equal((yield* Replay.verify(game, tape)).checkpoint, yield* live.checkpoint)
     const mismatch = yield* Effect.flip(Replay.verify(jumper("model"), tape))
@@ -151,7 +151,7 @@ it.effect("a bounded recorder rotates whole intervals, owns immutable snapshots 
 it.effect("composed playback checks declared children, active siblings, sleeping children and the original match clock", () =>
   Effect.gen(function*() {
     const tree = (move: boolean) => Scene.define({
-      name: "WindRelay", actions: [Start, PauseRun, Continue],
+      name: "WindRelay", messages: [Start, PauseRun, Continue],
       model: Schema.Struct({ run: Schema.NullOr(Schema.String), sleeping: Schema.Boolean }),
       children: ({ model: { run, sleeping } }) => {
         const status = sleeping ? "sleeping" : "active"
@@ -216,7 +216,7 @@ it.effect("async preparations replay at the recorded boundary without I/O, inclu
     let requests = 0
     let resources = 0
     const Loading = Scene.define({
-      name: "Loading", model: Schema.Int, actions: [Start],
+      name: "Loading", model: Schema.Int, messages: [Start],
       children: ({ model }) => ({
         lobby: model < 0 && Scene.child(Lobby, { props: {} }),
         course: model >= 0 && Scene.child(Course, { props: { index: model }, key: String(model) })
@@ -271,7 +271,7 @@ it.effect("async preparations replay at the recorded boundary without I/O, inclu
     assert.equal(resources, 1)
   }), 5000)
 
-it.effect("corrupt ticks, unknown actions and mismatched checkpoints report typed errors", () =>
+it.effect("corrupt ticks, unknown messages and mismatched checkpoints report typed errors", () =>
   Effect.gen(function*() {
     const live = yield* Session.open(practice, { runId: "bad" })
     const recorder = yield* Replay.record(live, { checkpointInterval: 2 })
@@ -289,9 +289,9 @@ it.effect("corrupt ticks, unknown actions and mismatched checkpoints report type
       const error = yield* Effect.flip(Replay.decode(typeof bad === "string" ? bad : JSON.stringify(bad)))
       assert.ok(error instanceof Replay.InvalidReplay)
     }
-    for (const action of [{ _tag: "unknown" }, { _tag: "Boost", extra: true }]) {
+    for (const message of [{ _tag: "unknown" }, { _tag: "Boost", extra: true }]) {
       const data = JSON.parse(json)
-      data.ticks[0].frames[0].receipts[0].action = action
+      data.ticks[0].frames[0].receipts[0].message = message
       const tape = yield* Replay.decode(JSON.stringify(data))
       const error = yield* Effect.flip(Replay.verify(practice, tape))
       assert.ok(error instanceof Replay.InvalidReplay)
@@ -299,7 +299,7 @@ it.effect("corrupt ticks, unknown actions and mismatched checkpoints report type
     }
   }), 5000)
 
-it.effect("failed ticks and queued actions never enter the recording, and capture failures stay outside gameplay", () =>
+it.effect("failed ticks and queued messages never enter the recording, and capture failures stay outside gameplay", () =>
   Effect.gen(function*() {
     const live = yield* Session.open(jumper("throw"), {})
     const recorder = yield* Replay.record(live)

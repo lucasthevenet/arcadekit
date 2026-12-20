@@ -313,7 +313,7 @@ export function sceneTree<S extends Scene.Any, I extends S, R, P>(
         last = Object.freeze({ _tag: "Applied", key })
         retired.add(target)
       }
-      // A final action can cause its own scene to exit. Confirm the staged
+      // A final message can cause its own scene to exit. Confirm the staged
       // receipts before closing its input queue or releasing the scene.
       const work: Effect.Effect<void>[] = []
       for (const root of retired) {

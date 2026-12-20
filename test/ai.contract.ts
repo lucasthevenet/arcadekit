@@ -64,11 +64,11 @@ wait.step(wait.initial(0), {})
 // @ts-expect-error wrong tree
 wait.step(state)
 Behavior.tree({ name: "Invalid", board: Schema.Int }, b =>
-  // @ts-expect-error actions must be synchronous
+  // @ts-expect-error messages must be synchronous
   b.action("Test", async ({ success }) => success())
 )
 Behavior.tree({ name: "Invalid", board: Schema.Int }, b =>
-  // @ts-expect-error actions must keep the board schema
+  // @ts-expect-error messages must keep the board schema
   b.action("Test", ({ success }) => success("wrong"))
 )
 const leaf: "Pick up" | null = work.state.active

@@ -1,6 +1,6 @@
 // Compile-only consumer. Every expected error must still be diagnosed by tsc.
 import { Effect, Schema, type Scope } from "effect"
-import { Action, Event, Session, Policy, Scene, Tick } from "arcadekit"
+import { Message, Event, Session, Policy, Scene, Tick } from "arcadekit"
 import { Story } from "arcadekit/testing"
 import { Boost, Finished, Race } from "../examples/race/race.ts"
 import { Ranked, Scores, type Unavailable } from "../examples/race/ranked.ts"
@@ -31,12 +31,12 @@ Effect.runPromise(Effect.scoped(session))
 Story.make(Race, { runId: 123 })
 // @ts-expect-error missing props
 Session.open(Ranked, {})
-// @ts-expect-error actions cannot provide outcomes
+// @ts-expect-error messages cannot provide outcomes
 new Boost({ distance: 999 })
 // @ts-expect-error an update cannot emit an unrelated event
 export const illegal: Rules["update"]["Boost"] = $ => $.emit({ _tag: "Unknown" })
 // @ts-expect-error events belong to the scene
-Action.make("Invalid", { events: [Finished] })
+Message.make("Invalid", { events: [Finished] })
 // @ts-expect-error outcomes use events
 export const badRefusal: Rules["update"]["Boost"] = $ => $.reject({ _tag: "Other" })
 // @ts-expect-error omitted update
@@ -63,12 +63,12 @@ empty.make({ init: () => ({}), step: async () => ({}) })
 empty.make({ init: () => ({}), step: () => Effect.void })
 
 class Changed extends Event.make("Changed", { value: Schema.Int }) {}
-class Change extends Action.make("Change", { input: { value: Schema.Int } }) {}
+class Change extends Message.make("Change", { input: { value: Schema.Int } }) {}
 // @ts-expect-error event is not in this scene
 Policy.on(Race, Changed)
 const counter = Scene.define({
   name: "Counter", model: Schema.Struct({ value: Schema.Int }),
-  actions: [Change, Boost],
+  messages: [Change, Boost],
   events: [Changed], clock: Tick.fixed(30)
 }).logic({
   init: () => ({ value: 0 }),
@@ -80,10 +80,10 @@ const counter = Scene.define({
 declare const opened: Session.Session<typeof counter.spec>
 const ticket = opened.send(new Change({ value: 4 }))
 type Receipt = Effect.Success<Effect.Success<typeof ticket>["awaitConfirmed"]>
-export type Narrowed = Check<Equal<Receipt["action"], Change>>
+export type Narrowed = Check<Equal<Receipt["message"], Change>>
 // @ts-expect-error input required
 new Change()
-// @ts-expect-error another scene's action
+// @ts-expect-error another scene's message
 Story.start(Race, { runId: "one" }).send(new Change({ value: 0 }))
 
 const solo = Session.start(Race, { runId: "type" })
@@ -101,9 +101,9 @@ Effect.map(solo, handle => handle.step())
 type Program = Scene.Program<D>
 // Any update can emit a declared scene event.
 export const finishFromBoost: Program["update"]["Boost"] = $ => $.emit(new Finished({ ticks: 42 }))
-// @ts-expect-error Boost is a system action
+// @ts-expect-error Boost is a system message
 export const noSender: Program["update"]["Boost"] = $ => $.player
-// @ts-expect-error actions are exhaustive
+// @ts-expect-error messages are exhaustive
 export const missingUpdate: Program["update"] = {}
 // @ts-expect-error update cannot suspend
 export const asyncUpdate: Program["update"]["Boost"] = async $ => $.model

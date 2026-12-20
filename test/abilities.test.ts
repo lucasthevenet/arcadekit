@@ -238,8 +238,8 @@ it("restarting a partly completed channel awards light only for new growth", () 
   const rain = new Cast({ request: { _tag: "Rain", target: 1 } })
   const beam = new Cast({ request: { _tag: "Sunbeam", target: 1 } })
   let state = Skybloom.initial({})
-  const step = (...actions: Array<Cast | Cancel>) => {
-    const frame = Skybloom.step(state, { actions: actions.map(Skybloom.local) })
+  const step = (...messages: Array<Cast | Cancel>) => {
+    const frame = Skybloom.step(state, { messages: messages.map(Skybloom.local) })
     state = frame.state
     return frame.events.map(e => e._tag === "Blocked" ? e.reason._tag : e._tag)
   }
@@ -272,7 +272,7 @@ it.effect("a late cancellation rolls back predicted growth and light for the hos
     for (let tick = 1; tick <= 60; tick++) {
       const commands: Array<typeof Spells.request.Type> = tick === 1 ? [{ _tag: "Rain", target: 0 }] :
         tick === 37 ? [{ _tag: "Sunbeam", target: 0 }] : []
-      reference = Skybloom.step(reference, { actions: commands.map(request => Skybloom.local(new Cast({ request }))) }).state
+      reference = Skybloom.step(reference, { messages: commands.map(request => Skybloom.local(new Cast({ request }))) }).state
       for (const command of commands) yield* keeper.player.send(new Cast({ request: command }))
       yield* host.receive("keeper", (yield* keeper.step()).packet)
       yield* host.step()
@@ -283,7 +283,7 @@ it.effect("a late cancellation rolls back predicted growth and light for the hos
     let delayed
     for (let tick = 61; tick <= 70; tick++) {
       const cancel = tick === 64
-      reference = Skybloom.step(reference, { actions: cancel ? [{ player: { slot: 1 }, action: new Cancel() }] : [] }).state
+      reference = Skybloom.step(reference, { messages: cancel ? [{ player: { slot: 1 }, message: new Cancel() }] : [] }).state
       if (cancel) yield* wind.player.send(new Cancel())
       const { packet } = yield* wind.step()
       if (cancel) delayed = packet

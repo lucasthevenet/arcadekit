@@ -9,7 +9,7 @@ import {
   type MatchFrame, type Snapshot
 } from "../Composition.js"
 import { local } from "./dispatch.js"
-import type { Ticket } from "../Action.js"
+import type { Ticket } from "../Message.js"
 import type { Options } from "../Session.js"
 import * as Scene from "../Scene.js"
 import { restore, type Start } from "./checkpoint.js"
@@ -65,9 +65,9 @@ export function openMatch<S extends Scene.Any, I extends S, E, R, P>(
     const lock = Semaphore.makeUnsafe(1)
 
     function send<T extends S, A extends Scene.Intent<T["spec"]>>(
-      scene: T, action: A, options?: { readonly instance: number }, playerOnly = false
+      scene: T, message: A, options?: { readonly instance: number }, playerOnly = false
     ) {
-      type Outcome = Scene.Receipt<Extract<Scene.Actions<T["spec"]>, { readonly tag: A["_tag"] }>>
+      type Outcome = Scene.Receipt<Extract<Scene.Messages<T["spec"]>, { readonly tag: A["_tag"] }>>
       return lock.withPermit(Effect.suspend<Ticket<Outcome>, Closed | Inactive | InputFull, never>(() => {
         if (match.closed) return Effect.fail(new Closed())
         const targets = walk(tree.roots).filter(m => sameScene(m.slot.scene, scene) && (!options || options.instance === m.slot.id))
@@ -77,7 +77,7 @@ export function openMatch<S extends Scene.Any, I extends S, E, R, P>(
         }
         if (target.slot.link) {
           const remote = target.slot.link.handle.player
-          return remote.send(action as never).pipe(
+          return remote.send(message as never).pipe(
             Effect.map(ticket => ({
               awaitConfirmed: ticket.awaitConfirmed.pipe(Effect.mapError(() => new Closed()))
             } as Ticket<Outcome>)),
@@ -85,7 +85,7 @@ export function openMatch<S extends Scene.Any, I extends S, E, R, P>(
           )
         }
         if (target.slot.external) return Effect.fail(new Closed())
-        return target.slot.input.enqueue(local<S["spec"]>(scene)(action, playerOnly)) as Effect.Effect<Ticket<Outcome>, InputFull>
+        return target.slot.input.enqueue(local<S["spec"]>(scene)(message, playerOnly)) as Effect.Effect<Ticket<Outcome>, InputFull>
       }))
     }
 
@@ -108,7 +108,7 @@ export function openMatch<S extends Scene.Any, I extends S, E, R, P>(
         }
         const name = slot.scene.spec.name
         const input = inputs[instanceInputs]?.get(slot.id) ?? (Object.hasOwn(inputs, name) ? inputs[name] : {})
-        const frame = simulate(slot, slot.input.actions, input, commits.probe, reactions.get(slot.id))
+        const frame = simulate(slot, slot.input.messages, input, commits.probe, reactions.get(slot.id))
         bubble(slot, frame, reactions)
         frames.push({ slot, frame })
         for (const event of frame.events) {
@@ -215,7 +215,7 @@ export function openMatch<S extends Scene.Any, I extends S, E, R, P>(
       step, send,
       player: (scene, options) => {
         const target = walk(tree.roots).find(m => sameScene(m.slot.scene, scene) && (!options || options.instance === m.slot.id))
-        return { slot: target?.slot.link?.handle.player.slot ?? 0, send: action => send(scene, action, options, true) }
+        return { slot: target?.slot.link?.handle.player.slot ?? 0, send: message => send(scene, message, options, true) }
       },
       read: <A>(select: (s: Snapshot<S, P>) => A) =>
         Effect.suspend(() => match.closed ? Effect.fail(new Closed()) : Effect.succeed(select(state))),

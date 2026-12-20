@@ -6,7 +6,7 @@ import { Track, Dash } from "../examples/multiplayer/multiplayer.ts"
 import { Boost, Race } from "../examples/race/race.ts"
 
 const options = {
-  action: Arbitrary.Constant(new Dash()),
+  message: Arbitrary.Constant(new Dash()),
   input: Arbitrary.Constant({ mint: 1 })
 }
 const batch = Property.batch(Track, options)
@@ -35,11 +35,11 @@ export type Checks = [
   Check<Equal<Effect.Services<typeof test>, Meters>>,
   Check<Equal<Effect.Error<typeof test>, Leaks.Failure | "timeout">>
 ]
-// @ts-expect-error No actions from another scene
-Property.batch(Track, { action: Arbitrary.Constant(new Boost()) })
+// @ts-expect-error No messages from another scene
+Property.batch(Track, { message: Arbitrary.Constant(new Boost()) })
 // @ts-expect-error Control generators preserve the input layout
 Property.batch(Track, { input: Arbitrary.Constant({ mint: false }) })
-// @ts-expect-error Props are required even when generated actions are empty
+// @ts-expect-error Props are required even when generated messages are empty
 Property.check(Race, {})
 // @ts-expect-error Prepared scenes require their prepared payload
 Property.check(prepared, {})

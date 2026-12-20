@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { Action, Event, Scene, Tick } from "arcadekit"
+import { Message, Event, Scene, Tick } from "arcadekit"
 import { Component, Prefab, Query, World } from "arcadekit/ecs"
 import { Level, Partition, Region } from "arcadekit/level"
 import { Bounds2, Vec2 } from "arcadekit/math"
@@ -45,14 +45,14 @@ export function request(m: Model) {
 }
 
 class Announced extends Event.make("Announced", { change: Region.changeSchema(Stops.schema) }) {}
-export class Ready extends Action.player("Ready", { input: { chunks: Schema.Array(Schema.Struct({ id: Schema.String, value: Stops.schema })) } }) {}
+export class Ready extends Message.player("Ready", { input: { chunks: Schema.Array(Schema.Struct({ id: Schema.String, value: Stops.schema })) } }) {}
 class Departed extends Event.make("Departed", { direction }) {}
 class Restarted extends Event.make("Restarted") {}
-export class Drive extends Action.make("Drive", { input: { direction } }) {}
-export class Reset extends Action.make("Reset") {}
+export class Drive extends Message.make("Drive", { input: { direction } }) {}
+export class Reset extends Message.make("Reset") {}
 
 export const Alpine = Scene.define({
-  name: "AlpinePost", clock: Tick.fixed(60), model, actions: [Drive, Ready, Reset],
+  name: "AlpinePost", clock: Tick.fixed(60), model, messages: [Drive, Ready, Reset],
   events: [Departed, Announced, Restarted],
   world: World.define({ components: [Station, Mail] })
 }).logic({

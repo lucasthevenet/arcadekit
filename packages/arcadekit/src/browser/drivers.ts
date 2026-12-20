@@ -77,7 +77,7 @@ export function composed<S extends Scene.Any, I extends S, E, R, P, H, N, F>(
         if (focus.status === "active" && sameScene(focus.scene, scene)) installController(next)
       }
       const mapping = profiles<L, A, A>(
-        (scene.spec.input ?? {}) as L, {}, options.inputCapacity ?? 256, install, action => action
+        (scene.spec.input ?? {}) as L, {}, options.inputCapacity ?? 256, install, message => message
       )
       mappings.set(scene.step, mapping)
       return mapping
@@ -114,13 +114,13 @@ export function composed<S extends Scene.Any, I extends S, E, R, P, H, N, F>(
     const tick = Effect.gen(function*() {
       const sample = yield* controls.sample
       const focus = current.current
-      for (const action of sample.commands) {
+      for (const message of sample.commands) {
         let target: Session.Instance<S> | undefined = focus
-        while (target && !target.scene.spec.actions?.some(a => a.tag === action._tag)) {
+        while (target && !target.scene.spec.messages?.some(a => a.tag === message._tag)) {
           const parentId: number | undefined = target.parentId
           target = current.scenes.find(entry => entry.id === parentId)
         }
-        if (target) yield* session.send(target.scene as S, action, { instance: target.id })
+        if (target) yield* session.send(target.scene as S, message, { instance: target.id })
       }
       const inputs: Samples = { [instanceInputs]: new Map([[focus.id, sample.input]]) }
       const result = yield* session.step(inputs as Session.Inputs<S>)

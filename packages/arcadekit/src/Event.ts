@@ -3,8 +3,8 @@ import { declaration, type Declaration, type Fields, type Named } from "./intern
 export type Any = Named<"Event">
 
 /**
- * Define a fact emitted by an accepted action or by the simulation. Declare it
- * in the action or scene so routes and policies can subscribe to it.
+ * Define a fact emitted by an accepted message or by the simulation. Declare it
+ * in the message or scene so routes and policies can subscribe to it.
  *
  * @example
  * ```ts

@@ -1,5 +1,5 @@
 import { Effect, Schema } from "effect"
-import { Action, Scene, Tick } from "arcadekit"
+import { Message, Scene, Tick } from "arcadekit"
 import { Asset, Manifest } from "arcadekit/assets"
 
 const Course = Schema.Struct({
@@ -19,9 +19,9 @@ export const Art = Asset.bundle("coral", {
 
 export const manifest = Manifest.version("1", Art)
 
-export class Restart extends Action.make("Restart") {}
+export class Restart extends Message.make("Restart") {}
 export const Sprint = Scene.define({
-  name: "Sprint", actions: [Restart], clock: Tick.fixed(60),
+  name: "Sprint", messages: [Restart], clock: Tick.fixed(60),
   prepared: Schema.Struct({ course: Course }),
   model: Schema.Struct({ x: Schema.Int })
 }).logic({

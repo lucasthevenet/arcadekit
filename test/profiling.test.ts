@@ -102,7 +102,7 @@ it.live("profile ownership, sampler failures, stop and scope exit are isolated p
 it.live("stacked scenes keep distinct instance spans, including the transition tick", () =>
   Effect.gen(function*() {
     const WindRelay = Scene.define({
-      name: "WindRelay", actions: [PauseRun], model: Schema.Boolean,
+      name: "WindRelay", messages: [PauseRun], model: Schema.Boolean,
       children: ({ model }) => ({
         lobby: Scene.child(Lobby, { props: {} }),
         menu: model && Scene.child(Pause, { props: {} })

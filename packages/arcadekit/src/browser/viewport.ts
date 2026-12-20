@@ -22,7 +22,7 @@ export class ViewportError extends Data.TaggedError("ViewportError")<{
 export interface Surface<D extends Scene.Spec> {
   readonly canvas: HTMLCanvasElement
   readonly input: Settings<Scene.InputLayout<D>, Scene.Intent<D>> | undefined
-  readonly send: (action: Scene.Intent<D>) => void
+  readonly send: (message: Scene.Intent<D>) => void
   readonly resize: (size: Renderer.Size) => void
 }
 
@@ -95,10 +95,10 @@ export function surfaces(reset: () => void, capacity = 256) {
         suspend(entry, paused || frames.status(entry.id) !== "active")
         if (suspended.has(entry)) continue
         const sample = yield* entry.controls.sample
-        for (const action of sample.commands) {
-          yield* frames.dispatch(entry.id, action).pipe(
+        for (const message of sample.commands) {
+          yield* frames.dispatch(entry.id, message).pipe(
             Effect.catchTag("Inactive", () => Effect.void),
-            Effect.catchTag("InvalidAction", Effect.die)
+            Effect.catchTag("InvalidMessage", Effect.die)
           )
         }
         if (!tree) return sample.input
@@ -163,7 +163,7 @@ export function viewport<D extends Scene.Spec, M>(
           ), time)
         })
         if (options.onMount) yield* options.onMount({
-          canvas, input: controls?.input, send: action => frames.send(id, action),
+          canvas, input: controls?.input, send: message => frames.send(id, message),
           resize: next => { Renderer.checkSize(next); device.resize(next); size = next }
         })
         yield* Effect.never

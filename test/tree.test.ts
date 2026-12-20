@@ -2,16 +2,16 @@ import { TestClock } from "effect/testing"
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Action, Event, Scene, Session, Tick } from "arcadekit"
+import { Message, Event, Scene, Session, Tick } from "arcadekit"
 import { Replay } from "arcadekit/replay"
 
 class Done extends Event.make("Done", { score: Schema.Int }) {}
-class Finish extends Action.make("Finish") {}
-class Pause extends Action.make("Pause") {}
-class Resume extends Action.make("Resume") {}
+class Finish extends Message.make("Finish") {}
+class Pause extends Message.make("Pause") {}
+class Resume extends Message.make("Resume") {}
 
 const Level = Scene.define({
-  name: "Level", clock: Tick.fixed(30), model: Schema.Int, actions: [Finish],
+  name: "Level", clock: Tick.fixed(30), model: Schema.Int, messages: [Finish],
   events: [Done]
 }).logic({
   init: () => 0,
@@ -21,7 +21,7 @@ const Level = Scene.define({
 const Menu = Scene.define({ name: "Menu" }).logic({})
 const Results = Scene.define({ name: "Results", props: Schema.Struct({ score: Schema.Int }) }).logic({})
 const Match = Scene.define({
-  name: "Match", clock: Level.spec.clock, actions: [Pause, Resume],
+  name: "Match", clock: Level.spec.clock, messages: [Pause, Resume],
   model: Schema.Struct({ paused: Schema.Boolean, score: Schema.NullOr(Schema.Int) }),
   children: ({ model }) => ({
     level: model.score === null && Scene.child(Level, {
@@ -95,7 +95,7 @@ it.effect("hosted children have a single driver and replay confirmed facts witho
       onEmit: { Done: ($, { score }, child) => $.set({ score: score + child.model }) }
     })
     const App = Scene.define({
-      name: "Hosted", clock: Level.spec.clock, actions: [Resume],
+      name: "Hosted", clock: Level.spec.clock, messages: [Resume],
       model: Schema.Struct({ score: Schema.NullOr(Schema.Int) }),
       children: ({ model }) => ({
         level: model.score === null && level,
@@ -128,7 +128,7 @@ it.effect("a failed join keeps the local child and reports the failure", () =>
   Effect.scoped(Effect.gen(function*() {
     const level = Scene.child(Level, { props: {} })
     const Root = Scene.define({
-      name: "Root", clock: Level.spec.clock, actions: [Resume], children: () => ({ level })
+      name: "Root", clock: Level.spec.clock, messages: [Resume], children: () => ({ level })
     }).logic({ update: { Resume: $ => $.run(level.join(Effect.fail("NoSeat"))) } })
     const app = yield* Session.open(Root, {})
     const initial = yield* app.read(s => s.current.id)
@@ -141,7 +141,7 @@ it.effect("a failed join keeps the local child and reports the failure", () =>
 it.effect("cold restore validates event handlers derived from the parent", () =>
   Effect.scoped(Effect.gen(function*() {
     const withHandler = (listen: boolean) => Scene.define({
-      name: "Root", clock: Level.spec.clock, actions: [Resume], model: Schema.Boolean,
+      name: "Root", clock: Level.spec.clock, messages: [Resume], model: Schema.Boolean,
       children: ({ model }) => ({
         menu: !model && Scene.child(Menu, { props: {} }),
         level: model && Scene.child(Level, {

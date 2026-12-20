@@ -29,7 +29,7 @@ browserTest("worker", async open => {
         const host = yield* WorkerHost.open(Current, new Worker(url), { props: {} })
         let state = Current.initial({}), frame = host.initial
         for (let i = 0; i < 60; i++) {
-          const batch = { input: { dive: i < 20 ? -1 : .5 }, actions: i % 13 ? [] : [new Turn()] }
+          const batch = { input: { dive: i < 20 ? -1 : .5 }, messages: i % 13 ? [] : [new Turn()] }
           const local = Current.step(state, batch)
           const prior = frame.buffer
           frame = yield* host.step(batch, prior)

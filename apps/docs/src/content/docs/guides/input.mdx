@@ -12,7 +12,7 @@ Move the stick toward the center. Inside the shaded dead zone, `steer` stays at 
 
 <Analog />
 
-Canvas, PixiJS, Three.js and vgpu all use the same controls. Replays store the sampled values and the actions that ran, so changing a binding leaves old recordings playable.
+Canvas, PixiJS, Three.js and vgpu all use the same controls. Replays store the sampled values and the messages that ran, so changing a binding leaves old recordings playable.
 
 ```ts
 import { Input } from "arcadekit"
@@ -37,7 +37,7 @@ const run = Canvas.scene(Race).make({
 })
 ```
 
-Use `bindings` for held values. Use `triggers` for one-shot actions, including taps that begin and end between ticks. A combined button fires when its overall value changes. Commands preserve event order. Browser key repeats are ignored. `Input.repeat(source, action, { delay: 18, interval: 4 })` fires immediately, again 18 ticks later, then every four ticks. `Input.release` fires on the falling edge. The command queue uses `inputCapacity` (default 256) and reports `Session.InputFull` on overflow.
+Use `bindings` for held values. Use `triggers` for one-shot messages, including taps that begin and end between ticks. A combined button fires when its overall value changes. Commands preserve event order. Browser key repeats are ignored. `Input.repeat(source, message, { delay: 18, interval: 4 })` fires immediately, again 18 ticks later, then every four ticks. `Input.release` fires on the falling edge. The command queue uses `inputCapacity` (default 256) and reports `Session.InputFull` on overflow.
 
 | Source | Behavior |
 | --- | --- |
@@ -64,7 +64,7 @@ yield* Effect.scoped(Effect.gen(function*() {
 yield* handle.input.reset
 ```
 
-Changes belong to one mount. A patch updates named bindings, with `null` clearing one. Supplying `triggers` or `onPress` replaces that list or table. A shortcut can send an action handled by the focused scene or its nearest ancestor that declares it. `reset` restores the original profile. For a stage, use `handle.input(Race)` to configure that panel, even while another scene is in front.
+Changes belong to one mount. A patch updates named bindings, with `null` clearing one. Supplying `triggers` or `onPress` replaces that list or table. A shortcut can send a message handled by the focused scene or its nearest ancestor that declares it. `reset` restores the original profile. For a stage, use `handle.input(Race)` to configure that panel, even while another scene is in front.
 
 A context takes over controls for its Effect scope. Closing it restores the previous mapping, including changes made to the base while the context was open. The simulation keeps ticking. Pass `{ blockBelow: false }` as the second argument to keep lower bindings and triggers. Higher bindings override matching control names and both trigger lists run, top first.
 

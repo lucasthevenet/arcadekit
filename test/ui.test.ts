@@ -69,8 +69,8 @@ it.effect("HUD follows active instances and ignores old controls after pause and
     const match = yield* Session.open(WindRelay, {})
     const { hud, log, buttons } = panel()
     const handle = yield* Ui.mount(match, hud, "HUD")
-    const move = (action: Scene.Intent<typeof WindRelay.spec>) => Effect.gen(function*() {
-      yield* match.send(WindRelay, action)
+    const move = (message: Scene.Intent<typeof WindRelay.spec>) => Effect.gen(function*() {
+      yield* match.send(WindRelay, message)
       yield* match.step()
       yield* Effect.yieldNow
     })

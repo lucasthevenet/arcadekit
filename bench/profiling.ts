@@ -6,14 +6,14 @@ import { Couriers, Dispatch } from "../examples/couriers/couriers.ts"
 import { Drop, pegDrop } from "../examples/profiling/profiling.ts"
 
 function compare<D extends Scene.Spec>(
-  open: Effect.Effect<Session.Session<D>, never, Scope.Scope>, action: Scene.Intent<D>, every: number, ticks: number
+  open: Effect.Effect<Session.Session<D>, never, Scope.Scope>, message: Scene.Intent<D>, every: number, ticks: number
 ) {
   const run = (enabled: boolean) => Effect.scoped(Effect.gen(function*() {
     const game = yield* open
     const profile = enabled ? yield* Profiler.attach(game, { maxTicks: 120 }) : undefined
     const start = performance.now()
     for (let i = 0; i < ticks; i++) {
-      if (i % every === 0) yield* game.send(action)
+      if (i % every === 0) yield* game.send(message)
       yield* game.step()
     }
     const us = (performance.now() - start) * 1000 / ticks

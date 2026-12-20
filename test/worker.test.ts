@@ -13,7 +13,7 @@ it.live("transferred buffers, typed events and checkpoints agree with local simu
     const host = yield* WorkerHost.open(Current, port2, { props: {}, seed: 86 })
     let local = Current.initial({}, { seed: 86 }), previous = host.initial
     for (let i = 0; i < 90; i++) {
-      const batch = { input: { dive: Math.sin(i) }, actions: i % 9 === 0 ? [new Turn()] : [] }
+      const batch = { input: { dive: Math.sin(i) }, messages: i % 9 === 0 ? [new Turn()] : [] }
       const next = yield* host.step(batch, previous.buffer)
       assert.equal(previous.buffer!.byteLength, 0)
       const frame = Current.step(local, batch)
@@ -40,10 +40,10 @@ it.live("checkpoint handoff preserves timers and random streams", () =>
     for (let i = 0; i < 35; i++) state = Starfall.step(state).state
     const host = yield* WorkerHost.open(Starfall, port2, { checkpoint: Starfall.checkpoint(state) })
     assert.equal(host.initial.tick, 35)
-    const actions = [Starfall.local(new Paint())]
-    const frame = yield* host.step({ actions })
+    const messages = [Starfall.local(new Paint())]
+    const frame = yield* host.step({ messages })
     assert.equal(frame.events.length, 2)
-    assert.equal(yield* host.checkpoint, Starfall.checkpoint(Starfall.step(state, { actions }).state))
+    assert.equal(yield* host.checkpoint, Starfall.checkpoint(Starfall.step(state, { messages }).state))
   }))
 
 it.live("rejects incompatible builds during handshake", () => Effect.gen(function*() {

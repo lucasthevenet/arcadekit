@@ -1,10 +1,10 @@
 # Browser input, drawing and cleanup
 
-Complete scene logic with `Browser.scene(logic).make({ view: (h, model) => ... })`. Use Effect UI for HTML and actions. Build a renderer once with `Canvas.scene(logic).make({ size, view })` or another adapter such as Three. Place the screen with `h.viewport(Board)`. For immediate Canvas drawing return `h.paint("board", ctx => draw(ctx, model, h))` from the Canvas view.
+Complete scene logic with `Browser.scene(logic).make({ view: (h, model) => ... })`. Use Effect UI for HTML and messages. Build a renderer once with `Canvas.scene(logic).make({ size, view })` or another adapter such as Three. Place the screen with `h.viewport(Board)`. For immediate Canvas drawing return `h.paint("board", ctx => draw(ctx, model, h))` from the Canvas view.
 
 Place a bound child's renderer and HUD as siblings with `h.children.arena(Track)` and `h.children.arena(ArenaHud)`. Both must use the arena's compiled logic. Changing the renderer replaces its canvas. Changing the child binding controls the lifetime of the game instance. Keep one interactive viewport per instance. Use `{ input: false }` for other cameras, and provide distinct keys when repeating a renderer. Use `onMount: ({ canvas, input, send, resize }) => ...` for scoped listeners and picking.
 
-Start the browser scene with `BrowserHost.run(screen, props, element)` or use `BrowserHost.mountEffect` to get its handle. With a caller-owned session, use `BrowserHost.attach(screen, session, element)` in a child scope. The attachment forwards discrete actions. The external driver samples held controls. Observe `awaitExit` for failures.
+Start the browser scene with `BrowserHost.run(screen, props, element)` or use `BrowserHost.mountEffect` to get its handle. With a caller-owned session, use `BrowserHost.attach(screen, session, element)` in a child scope. The attachment forwards discrete messages. The external driver samples held controls. Observe `awaitExit` for failures.
 
 ## Custom rendering loops
 
@@ -26,14 +26,14 @@ Read [Scenes and rendering](https://arcadekit.dev/guides/scene/) and [GPU render
 | --- | --- | --- |
 | Move while held | `Input.axis()` in the layout | `bindings` with `Input.keys(negative, positive)` or an analog axis |
 | Hold a brake | `Input.button()` in the layout | `bindings` with `Input.key(code)` or a combined button |
-| Activate once | A declared `Action` | `onPress` by physical key code or a trigger with `Input.press` |
-| Repeat a menu move | A declared `Action` | `Input.repeat` with delay and interval in ticks |
+| Activate once | A declared `Message` | `onPress` by physical key code or a trigger with `Input.press` |
+| Repeat a menu move | A declared `Message` | `Input.repeat` with delay and interval in ticks |
 
 Use `Input.strongest` to combine keyboard, gamepad and touch axes. Wrap `Input.gamepadAxis` with `Input.analog` for dead zones and response curves. Use `Input.any` to combine button sources. Define `Input.touch` and `Input.touchAxis` zones as fractions of the surface. Draw controls that show where to touch and update the prompts when bindings change.
 
 Keyboard codes are physical. A combined button fires when its overall value changes. Avoid registering the same press in both `onPress` and `triggers`. Click or tab into the canvas for keyboard and gamepad input. Blur clears held values and queued commands. Gamepads are polled once per tick. After refocus, release held buttons and center the stick before the next press or movement.
 
-For exact feedback, start observing confirmed events before sending. Carry a request ID through the action and its outcome event. Keep this work outside the view.
+For exact feedback, start observing confirmed events before sending. Carry a request ID through the message and its outcome event. Keep this work outside the view.
 
 For a single scene, use `yield* handle.input.rebind(patch)`. For a composition, select the scene with `yield* handle.input(Run).rebind(patch)`. A rebind merges named bindings and replaces any supplied trigger lists or shortcut tables.
 
@@ -44,7 +44,7 @@ The solo player controls both jobs. A drag on the left half steers the boat, and
 ```ts
 // src/web/controls.ts
 import { Input } from "arcadekit"
-import { LightBeacon } from "../run/Run.actions.ts"
+import { LightBeacon } from "../run/Run.messages.ts"
 
 const helm = { x: 0, y: 0, width: 0.5, height: 1 }
 const lamp = { ...helm, x: 0.5 }
@@ -70,7 +70,7 @@ Read [Input and local players](https://arcadekit.dev/guides/input/).
 - Use the second argument `model` for the committed state and `h.lerp(select)` for smooth display between ticks. Snap across teleports. Compute hits and score in the simulation. A redraw must leave both untouched.
 - Keep world, logical screen and backing pixels distinct. Resize with `yield* handle.resize([width, height])`. For picking, map the pointer through `Viewport.pointer` and the displayed `Camera2D` or `Camera3D` from `arcadekit/camera`. Use `arcadekit/quality` for resolution scaling and culling.
 - Step gameplay markers from `arcadekit/animation` once per tick and sample poses for display. Use `arcadekit/timeline` for sequences and `arcadekit/particles` for bounded effects with independent randomness.
-- Show the goal, available controls and the outcome of the last interaction. For a DOM HUD, use `Select` and `Ui` from `arcadekit/ui` to derive props and send actions. `arcadekit/accessibility` supports focus, preferences, localized messages and captions. Provide feedback beyond color and sound.
+- Show the goal, available controls and the outcome of the last interaction. For a DOM HUD, use `Select` and `Ui` from `arcadekit/ui` to derive props and send messages. `arcadekit/accessibility` supports focus, preferences, localized messages and captions. Provide feedback beyond color and sound.
 
 The [campaign](./runtime.md) selects its children from the model. Build `harborPanel`, `pausePanel` and `resultsPanel` with `Canvas.scene` for the corresponding child. Its run panel interpolates the boat for display. The lamp prompt uses [the decision's selector](./modeling.md) with the committed position. A new press can first be processed on `h.tick + 1`. Hide the prompt if the fog timer will close the course before that press is decided.
 

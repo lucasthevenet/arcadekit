@@ -43,9 +43,9 @@ const program = Effect.scoped(Effect.gen(function*() {
     if (paused) { last = now; continue }
     last = Math.max(last, now - 120)
     while (now - last >= 1000 / 30) {
-      const actions = turn ? [new Turn()] : []
+      const messages = turn ? [new Turn()] : []
       turn = false
-      result = yield* worker.step({ input: { dive }, actions }, result.buffer)
+      result = yield* worker.step({ input: { dive }, messages }, result.buffer)
       last += 1000 / 30
     }
   }

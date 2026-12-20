@@ -1,7 +1,7 @@
 import { it } from "@effect/vitest"
 import assert from "node:assert/strict"
 import { Effect, Latch, Schema, Stream } from "effect"
-import { Action, Session, Scene } from "arcadekit"
+import { Message, Session, Scene } from "arcadekit"
 import { Command, Subscription } from "arcadekit/commands"
 import { Rink } from "../examples/rink/rink.ts"
 import { forecast, Forecast, type Route } from "../examples/commands/commands.ts"
@@ -93,9 +93,9 @@ it.live("stable subscription keys retain one stream and release on removal", () 
 
 it.live("scene replacement retires the previous owner even for the same scene type", () => Effect.gen(function*() {
   const owners: Command.Owner<number>[] = []
-  class Reset extends Action.make("Reset") {}
+  class Reset extends Message.make("Reset") {}
   const Root = Scene.define({
-    name: "Root", actions: [Reset], model: Schema.Int, clock: Rink.spec.clock,
+    name: "Root", messages: [Reset], model: Schema.Int, clock: Rink.spec.clock,
     children: ({ model }) => ({ rink: Scene.child(Rink, { props: {}, key: String(model) }) })
   }).logic({ init: () => 0, update: { Reset: $ => $.set($.model + 1) } })
   const game = Root.pipe(Scene.withPreparation(Scene.resources(Rink, () => Effect.gen(function*() {

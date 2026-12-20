@@ -18,7 +18,7 @@ export interface Settings<L extends Input.Layout, C> {
 /** Profiles are owned by a mount, independent of the lifetime of an individual scene instance. */
 export function profiles<L extends Input.Layout, C, Out>(
   layout: L, defaults: Input.Profile<L, C>, inputCapacity: number, changed: (next: Input.Controller<L, Out>) => void,
-  action: (value: C) => Out
+  message: (value: C) => Out
 ) {
   type Mapping = Input.Profile<L, Out>
   type Layer = { readonly profile: Mapping; readonly block: boolean }
@@ -29,8 +29,8 @@ export function profiles<L extends Input.Layout, C, Out>(
 
   function normalize({ bindings, onPress = {}, triggers = [] }: Input.Profile<L, C>): Mapping {
     const all: Input.Trigger<Out>[] = []
-    for (const [code, value] of Object.entries<C>(onPress)) all.push(Input.press(Input.key(code), action(value)))
-    for (const t of triggers) all.push({ ...t, command: action(t.command) })
+    for (const [code, value] of Object.entries<C>(onPress)) all.push(Input.press(Input.key(code), message(value)))
+    for (const t of triggers) all.push({ ...t, command: message(t.command) })
     return { ...bindings && { bindings }, triggers: all }
   }
 

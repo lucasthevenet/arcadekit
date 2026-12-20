@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { Action, Event } from "arcadekit"
+import { Message, Event } from "arcadekit"
 import { Dialogue } from "arcadekit/dialogue"
 import { Quest } from "arcadekit/quests"
 
@@ -13,7 +13,7 @@ const log = Log.initial()
 const light = Log.view(log, "Light")
 const key: "fuel" | "wick" = light.objectives[0]!.id
 Log.advance(log, { quest: "Light", objective: key })
-const Report = Action.make("Report", { input: { target: Log.objective } })
+const Report = Message.make("Report", { input: { target: Log.objective } })
 new Report({ target: { quest: "Sail", objective: "flag" } })
 // @ts-expect-error only declared quests can be started
 Log.accept(log, "Unknown")
@@ -21,7 +21,7 @@ Log.accept(log, "Unknown")
 Quest.define({ name: "X", quests: { Light: { requires: ["Unknown"], objectives: { fuel: 1 } } } })
 // @ts-expect-error objective IDs belong to a specific quest
 Log.advance(log, { quest: "Light", objective: "flag" })
-// @ts-expect-error objective and quest stay paired inside actions
+// @ts-expect-error objective and quest stay paired inside messages
 new Report({ target: { quest: "Sail", objective: "fuel" } })
 // @ts-expect-error quest entries are immutable
 log.entries.Sail = "Completed"
@@ -46,7 +46,7 @@ const continuation: "tip" | undefined = prompt.next?.node
 void [choice, continuation]
 Pier.respond(state, { node: "hello", choice: "ask", turn: 0 }, context)
 Pier.respond(state, { node: "tip", choice: null, turn: 1 }, context)
-class Answer extends Action.make("Answer", { input: { reply: Pier.reply } }) {}
+class Answer extends Message.make("Answer", { input: { reply: Pier.reply } }) {}
 new Answer({ reply: { node: "hello", choice: "go", turn: 0 } })
 // @ts-expect-error guard inputs must match the context schema
 Pier.view(state, { lit: 1 })

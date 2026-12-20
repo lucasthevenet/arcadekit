@@ -33,12 +33,12 @@ Effect.map(Replay.branch(WindRelay, tape, 1), match => {
   match.send(WindRelay, new PauseRun())
   // @ts-expect-error branches retain the registered scenes
   match.send(Rink, new PauseRun())
-  // @ts-expect-error the lobby cannot accept race actions
+  // @ts-expect-error the lobby cannot accept race messages
   match.send(Lobby, new Boost())
 })
 // @ts-expect-error branch services do not include a live policy worker's dependencies but still require a scope
 Effect.runPromise(branch)
-// @ts-expect-error read-only inspection cannot send actions
+// @ts-expect-error read-only inspection cannot send messages
 Effect.map(result, value => value.send(new Boost()))
 // @ts-expect-error live handles are required to monitor committed ticks
 Replay.record(game)

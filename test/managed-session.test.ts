@@ -2,14 +2,14 @@ import assert from "node:assert/strict"
 import { it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
 import { TestClock } from "effect/testing"
-import { Action, Event, Input, Policy, Scene, Session, Tick } from "arcadekit"
+import { Message, Event, Input, Policy, Scene, Session, Tick } from "arcadekit"
 import { PauseRun, Start, WindRelay } from "../examples/relay/relay.ts"
 
 class Moved extends Event.make("Moved") {}
-class Move extends Action.player("Move") {}
+class Move extends Message.player("Move") {}
 const Arena = Scene.define({
   name: "Arena", clock: Tick.fixed(20), model: Schema.Finite,
-  input: { x: Input.axis() }, actions: [Move],
+  input: { x: Input.axis() }, messages: [Move],
   events: [Moved]
 }).logic({
   init: () => 0,

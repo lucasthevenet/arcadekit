@@ -2,7 +2,7 @@ import type * as Cause from "effect/Cause"
 import * as Data from "effect/Data"
 import type * as Effect from "effect/Effect"
 import type * as Stream from "effect/Stream"
-import type { Ticket } from "./Action.js"
+import type { Ticket } from "./Message.js"
 import type * as Player from "./Player.js"
 import type { Closed, InputFull, Lagged, PolicyBusy, TickFailed } from "./internal/errors.js"
 import type * as Scene from "./Scene.js"
@@ -66,8 +66,8 @@ export type MatchEvent<S extends Scene.Any> = S extends Scene.Any ? {
 export interface Match<S extends Scene.Any, E = never, P = never> extends Source {
   readonly player: <T extends S>(scene: T, options?: { readonly instance: number }) => Player.Player<T["spec"], Inactive>
   readonly send: <T extends S, A extends Scene.Intent<T["spec"]>>(
-    scene: T, action: A, options?: { readonly instance: number }
-  ) => Effect.Effect<Ticket<Scene.Receipt<Extract<Scene.Actions<T["spec"]>, { readonly tag: A["_tag"] }>>>, Closed | Inactive | InputFull>
+    scene: T, message: A, options?: { readonly instance: number }
+  ) => Effect.Effect<Ticket<Scene.Receipt<Extract<Scene.Messages<T["spec"]>, { readonly tag: A["_tag"] }>>>, Closed | Inactive | InputFull>
   readonly step: (inputs?: Inputs<S>) => Effect.Effect<MatchFrame<S, P>, Closed | PolicyBusy | TickFailed>
   readonly read: <A>(select: (state: Snapshot<S, P>) => A) => Effect.Effect<A, Closed>
   readonly changes: <A>(select: (state: Snapshot<S, P>) => A) => Stream.Stream<A, Closed>
