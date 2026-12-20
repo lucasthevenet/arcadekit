@@ -9,7 +9,7 @@ const byTopic = Map.groupBy(modules, mod => mod.topic)
 // Keep repository links usable on GitHub and pin them to the build commit on the site.
 export const guideLinks: RemarkPlugin = () => (tree, file) => {
   const folder = resolve("src/content/docs/guides")
-  if (file.dirname !== folder) return
+  if (!file.dirname || resolve(file.dirname) !== folder) return
   function linkSources(node: typeof tree | (typeof tree.children)[number]) {
     if (node.type === "link" && node.url.startsWith("../")) {
       const path = resolve(folder, node.url)

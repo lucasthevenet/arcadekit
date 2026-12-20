@@ -76,7 +76,7 @@ for (const [path, content] of files) {
 for (const dir of [output + "/api", "src/generated/examples"]) {
   if (!existsSync(dir)) continue
   for (const entry of readdirSync(dir, { recursive: true, withFileTypes: true })) {
-    const path = join(entry.parentPath, entry.name)
+    const path = join(entry.parentPath, entry.name).replaceAll("\\", "/")
     if (entry.isFile() && !files.has(path)) unlinkSync(path)
   }
 }
