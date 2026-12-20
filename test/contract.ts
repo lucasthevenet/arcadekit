@@ -148,3 +148,8 @@ bound.logic({ restoreChild: {} })
 Rally.pipe(Scene.withPreparation(Scene.resources(Pong, () => Effect.void)))
 // @ts-expect-error Policies can only observe the root and its own children.
 Rally.pipe(Scene.withPolicy(Policy.on(Race, Finished).make(() => Effect.void)))
+
+// @ts-expect-error report gameplay outcomes with events
+Scene.define({ name: "Old", rejections: [] })
+// @ts-expect-error outcomes are not declared on a player submission
+Message.player("Old", { rejects: [] })

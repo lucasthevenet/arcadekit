@@ -28,6 +28,9 @@ export function make<
   const T extends string,
   const F extends Fields = {}
 >(tag: T, spec: { readonly input?: F } = {}) {
+  for (const key of Object.keys(spec)) {
+    if (key !== "input") throw new TypeError("Unknown message option " + key)
+  }
   return declaration("Message", tag, spec.input ?? {} as F)
 }
 

@@ -301,11 +301,16 @@ export { InvalidMessage, InvalidCheckpoint, InvariantViolation } from "./interna
  * @since 1.0.0-alpha.0
  */
 export function define<const S extends Definition, const C extends Bindings = never>(
-  spec: { readonly [K in keyof S]: S[K] } & (S extends { players: unknown } ? { readonly input?: never; readonly clock: Tick.Fixed } : {}) & {
+  spec: { readonly [K in keyof S]: S[K] }
+    & Record<Exclude<keyof S, keyof Definition | "children">, never>
+    & (S extends { players: unknown } ? { readonly input?: never; readonly clock: Tick.Fixed } : {}) & {
     readonly children?: (state: { readonly model: Model<Resolved<S>>; readonly props: Props<Resolved<S>> }) => C
   }
 ) {
   type D = Resolved<S> extends Spec ? Resolved<S> : never
+  for (const key of ["rejections", "rejects", "actions"]) {
+    if (Object.hasOwn(spec, key)) throw new TypeError("Unknown scene option " + key)
+  }
   const playerSpec = spec.players?.spec
   if (spec.players && (!playerSpec || typeof spec.players.logic !== "function" || !spec.clock || spec.input)) {
     throw new TypeError("Player logic requires an arena clock and supplies the input layout")
