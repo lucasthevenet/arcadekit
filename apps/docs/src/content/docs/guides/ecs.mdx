@@ -79,7 +79,7 @@ The phases are `input`, `decisions`, `intent`, `motion`, `physics`, `contacts`, 
 
 - Inspect the compiled order with `Course.plan`. Registration order breaks ties. Order same-phase writers to the same component or resource explicitly with `System.before`, `System.after` or `System.group(A, B, C)`. Missing dependencies, cycles and ambiguous writes fail at definition time. Use `.pipe(System.every(3), System.when(({ tick }) => tick <= 60))` to limit a system's runs.
 - Numeric row writes and value replacements are visible to the next system. Structural commands such as `spawn`, `attach`, `detach`, `despawn` and link edits become visible at the end of the phase. A spawn reserves its handle immediately. Set `commands: true` to enable these operations inside a system.
-- `init` and `step` expose a world writer. Message handlers can inspect `$.world` and stage changes with `$.write(world => { ... })`. Only accepted messages apply their writes. If a handler throws or an invariant fails, the prior snapshot remains valid.
+- `init` and `step` expose a world writer. Message handlers can inspect `$.world` and stage changes with `$.write(world => { ... })`. The runtime applies the writes on the returned result. If a handler throws or an invariant fails, the prior snapshot remains valid.
 
 ## Reading and replaying a world
 

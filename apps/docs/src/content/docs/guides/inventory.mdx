@@ -67,4 +67,4 @@ Use `Pack.item`, `Pack.slot` and `Pottery.recipe` in input schemas. Slots are ze
 
 Put `Pack.schema` in a scene model, an ECS value component or a save profile. It validates the inventory name, slot count, item IDs and stack sizes. Migrate saved layouts when changing the catalogue. The game chooses who can transfer items and when a recipe finishes. [Moonbrew](../../../../../../examples/inventory/inventory.ts) uses a second inventory for deliveries and derives earnings from its contents so duplicate requests cannot pay twice.
 
-Run `pnpm run test:inventory` for the browser controls and a Node-to-Chromium replay with rejected messages. `pnpm run bench:inventory` measures 128 crafts and 128 transfers per turn across 256 inventories and repeats 300 turns from a checkpoint. Timings exclude serialization and rendering.
+Run `pnpm run test:inventory` for the browser controls and a Node-to-Chromium replay with blocked crafting attempts reported as events. `pnpm run bench:inventory` measures 128 crafts and 128 transfers per turn across 256 inventories and repeats 300 turns from a checkpoint. Timings exclude serialization and rendering.

@@ -21,7 +21,7 @@ import { Input, Scene, Tick } from "arcadekit"
 const Rink = Scene.define({
   name: "Rink",
   clock: Tick.fixed(60),
-  input: { steer: Input.axis() },
+  input: Input.layout({ steer: Input.axis() }),
   model: Schema.Struct({ x: Schema.Finite })
 }).logic({
   init: () => ({ x: 160 }),
@@ -118,7 +118,7 @@ For local debugging, import `Inspector` from `arcadekit/inspector` and run `yiel
 
 Open **Profile** to select a slow tick and inspect its ECS systems, display frames, memory and network counters. Supply `collisions.project` to draw Rapier geometry in screen coordinates. For a headless session, use `const profiler = yield* Profiler.attach(session)` and `yield* profiler.snapshot` from the same package. `Profiler.traffic()` measures successful transport packets without storing payloads. See the [profiling guide](https://github.com/lucasthevenet/arcadekit/blob/main/apps/docs/src/content/docs/guides/profiling.md) and [Peg Drop](https://github.com/lucasthevenet/arcadekit/blob/main/examples/profiling/profiling-view.ts).
 
-A game is a root scene. Use `Scene.define(spec).logic({ init, update, step })` to define it. Return a new model from an update, or chain `$.evolve(patch).emit(fact)`. Return `$.reject(reason)` for a refusal. A pause message can return `$.evolve({ paused: true })`. The parent selects its children from the model.
+A game is a root scene. Use `Scene.define(spec).logic({ init, update, step })` to define it. Return a new model from an update, or chain `$.evolve(patch).emit(fact)`. Emit a declared event for gameplay feedback or return `$.model` to ignore a request. A pause message can return `$.evolve({ paused: true })`. The parent selects its children from the model.
 
 ```ts
 children: ({ model }) => ({
@@ -130,7 +130,7 @@ children: ({ model }) => ({
 })
 ```
 
-The same name, scene and key keep the race alive. Pausing freezes it under the menu. A sleeping child is hidden too. The runtime uses the same declaration to restore each child and its `onEmit` handlers.
+The same name, scene and key keep the race alive. Pausing freezes it under the menu. A sleeping child is hidden too. Use `onChild` in the parent logic to map child events to parent messages. These mappings also run during replay.
 
 Declare a persistent child once with `const arena = Scene.child(ArenaLogic, { props: { map: "training" } })` and `children: () => ({ arena })` on the definition. The parent can return `$.run(arena.join(matchmake(playlist)))`, `$.run(arena.cancelJoin())` or `$.run(arena.leave())`. Practice stays playable during the search. See [Slipstream](https://github.com/lucasthevenet/arcadekit/blob/main/examples/rally/rally.ts) for the complete flow and [Wind Relay](https://github.com/lucasthevenet/arcadekit/blob/main/examples/relay/relay.ts) for a lobby, a pausable race and results.
 
@@ -144,13 +144,15 @@ Import `Browser` and `BrowserHost` from `arcadekit/browser`. Complete a view wit
 
 `BrowserHost.run(screen, props, element)` owns the session, renderer resources and input. Use `BrowserHost.mountEffect` for a scoped handle or `BrowserHost.attach(screen, session, element)` when the caller owns the clock and supplies continuous inputs.
 
-Use `Multiplayer.define` from `arcadekit/multiplayer` with `maxPlayers`, sampled `input` and `controls`. Supply the ordered roster at match startup or use `Multiplayer.bind` for manual peers. Declare requests once with `Message.player`. The update receives `player.slot`. `session.player.send(message)` returns a typed ticket for the confirmed acceptance or rejection. Expiration and closure fail the wait. Only the authority runs policies.
+Use `Multiplayer.define` from `arcadekit/multiplayer` with `maxPlayers`. It derives the layout and player messages from the scene. Supply the ordered roster at match startup or use `Multiplayer.bind` for manual peers. Declare requests once with `Message.player`. The update receives `player.slot`. The ticket from `yield* session.player.send(message)` confirms the processing tick. Observe events or state for the outcome. Expiration and closure fail the wait. Only the authority runs policies.
+
+For per-member models and timers, bind `Player.define` rules to the arena clock with `Scene.player`. The [relay](https://github.com/lucasthevenet/arcadekit/blob/main/examples/players/arena.ts) supports local play and up to 64 connected players. Run `pnpm run bench:rollback` for [capacity measurements](https://github.com/lucasthevenet/arcadekit/blob/main/bench/rollback.md).
 
 Use `ServerHost.start` from `arcadekit/server` for a dedicated fixed-tick authority, or `ServerHost.open` for manual steps. `Transport` from `arcadekit/transport` supports bounded WebSocket and in-memory connections. Acquire a member with `yield* server.claim()` and run `member.serve(connection)` per peer. On each player's device, `ClientHost.join(definition, assignment)` acquires the connection, validates the snapshot and drives prediction within `maxPrediction`. `read` and `changes` select confirmed state. Use `client.prediction` for network observations. [Rally Bay](https://github.com/lucasthevenet/arcadekit/blob/main/examples/server/server-node.ts) shows two browsers sharing one Node host.
 
 Use `SessionAuth` from `arcadekit/rooms` to verify sessions. Implement matchmaking, invitations and reconnect policy in application code using `ServerHost.claim`. [Windward Cup](https://github.com/lucasthevenet/arcadekit/blob/main/examples/rooms/rooms-service.ts) shows how a lobby starts a dedicated server and recovers a player connection.
 
-Use `Replica` and `Interest` from `arcadekit/replication` to send each connection a filtered view of confirmed state. [Lantern Reef](https://github.com/lucasthevenet/arcadekit/blob/main/examples/replication/replication.ts) combines acknowledged deltas, interpolated positions, sonar range and private collection targets. Pass the projection to `ServerHost` as `replication` or to `Rooms.open` as `server.replication`.
+Use `Replica` and `Interest` from `arcadekit/replication` to send each connection a filtered view of confirmed state. [Lantern Reef](https://github.com/lucasthevenet/arcadekit/blob/main/examples/replication/replication.ts) combines acknowledged deltas, interpolated positions, sonar range and private collection targets. Pass the projection to `ServerHost` as `replication` or pass `server.replication` to the [example room directory](https://github.com/lucasthevenet/arcadekit/blob/main/examples/rooms/directory.ts).
 
 Import `Story`, `Property`, `TestDevices`, `TestNetwork` and `Leaks` from `arcadekit/testing` to write scene assertions, shrink generated inputs, simulate device events and packet faults, and verify cleanup after scope exit. [Echo Pass](https://github.com/lucasthevenet/arcadekit/blob/main/examples/testing/testing.ts) runs the same checks in Node and a browser.
 
