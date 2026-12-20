@@ -28,7 +28,7 @@ const Counter = Scene.define({
 })
 
 it("applies each accepted plan once and rolls back the rejected handler's scheduler", () => {
-  const start = Counter.initial({})
+  const start = Counter.initial({}, { players: 2 })
   const add = (n: number) => ({ player: { slot: 1 }, action: new Add({ n }) })
   const frame = Counter.step(start, { actions: [add(1), add(-1), add(2)] })
   assert.deepEqual(frame.state.model, { n: 5 })

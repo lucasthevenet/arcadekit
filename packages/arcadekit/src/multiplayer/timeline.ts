@@ -56,6 +56,7 @@ export function timeline<D extends Scene.Spec, P extends string, L extends Input
   let rollbacks = 0
   let lastRollback: Rollback | undefined
   const { scene, players: order } = rules
+  const neutral = wire.neutral()
   const tip = () => pending.at(-1) ?? base
   const next = () => tip().state.tick + 1
   function check(tick: number) {
@@ -65,24 +66,27 @@ export function timeline<D extends Scene.Spec, P extends string, L extends Input
     }
   }
 
-  function simulate(before: Point, received: Received, authoritative?: readonly Choice<L, C>[]): Step {
+  function simulate(before: Point, received: Received, authoritative?: readonly Choice<L, C>[], players = before.state.players): Step {
     const { state } = before
     const tick = state.tick + 1
     try {
       const missing: P[] = []
       const choices = authoritative ?? order.map((player, i): Choice<L, C> => {
+        const current = players[i]!
+        const prior = state.players[i]!
+        if (!current.present || !prior.present || current.member !== prior.member) return neutral[i]!
         const actual = received.get(player)
         if (!actual?.input) missing.push(player)
         const input = actual?.input ?? wire.predict(player, tick, before.choices[i]!.input)
         return { input, commands: actual?.commands ?? [] }
       })
       const seats = Object.freeze(choices.map(choice => choice.input))
-      const input = rules.controls({ tick, state, order, seats })
+      const input = rules.controls({ tick, state, players, order, seats })
       sync(input)
       // Roster order, then send order: receipt i belongs to the i-th command of this tick.
       const actions = choices.flatMap(({ commands }, slot) =>
         commands.map(({ value: action }) => ({ action, player: { slot } })))
-      const batch = { input, actions }
+      const batch = { input, actions, roster: players }
       const meter = probe()
       const frame = meter ? measured(meter, scene.step, state, batch) : scene.step(state, batch)
       return { state: frame.state, frame, received, choices, missing: Object.freeze(missing) }
@@ -152,7 +156,7 @@ export function timeline<D extends Scene.Spec, P extends string, L extends Input
       const replacement = pending.slice(0, from)
       for (let i = from; i < pending.length; i++) {
         const step = pending[i]!
-        replacement.push(simulate(replacement.at(-1) ?? base, staged.get(step.state.tick) ?? step.received))
+        replacement.push(simulate(replacement.at(-1) ?? base, staged.get(step.state.tick) ?? step.received, undefined, step.frame.roster))
       }
       pending = replacement
     }
@@ -160,10 +164,10 @@ export function timeline<D extends Scene.Spec, P extends string, L extends Input
     return rollback ? update("Applied", rollback) : update("Buffered")
   }
 
-  function append(received?: Received): Prediction<D, P> {
+  function append(received?: Received, players?: readonly Player.Status[]): Prediction<D, P> {
     const tick = next()
     check(tick)
-    const result = simulate(tip(), received ?? queued.get(tick) ?? new Map())
+    const result = simulate(tip(), received ?? queued.get(tick) ?? new Map(), undefined, players)
     queued.delete(tick)
     pending.push(result)
     return Object.freeze({ frame: result.frame, missing: result.missing })
@@ -176,7 +180,7 @@ export function timeline<D extends Scene.Spec, P extends string, L extends Input
   function confirm(match: string, heard: readonly number[]) {
     const first = pending[0]
     if (!first) throw new NothingToConfirm()
-    const packet = wire.frame(match, first.state.tick, first.choices, heard, fingerprint(first))
+    const packet = wire.frame(match, first.state.tick, first.choices, heard, fingerprint(first), first.frame.roster)
     base = { state: first.state, choices: first.choices }
     pending.shift()
     return { packet, frame: first.frame }
@@ -192,10 +196,10 @@ export function timeline<D extends Scene.Spec, P extends string, L extends Input
     let rollback: Rollback | undefined
     for (const [i, data] of frames.entries()) {
       const old = pending[i]
-      if (old && !rollback && !old.choices.every((c, j) => same(c, data.players[j]!))) {
+      if (old && !rollback && (data.roster || !old.choices.every((c, j) => same(c, data.players[j]!)))) {
         rollback = { from: data.tick, through: tip().state.tick }
       }
-      const result = old && !rollback ? old : simulate(point, new Map(), data.players)
+      const result = old && !rollback ? old : simulate(point, new Map(), data.players, data.roster)
       if (data.hash !== undefined) {
         const actual = fingerprint(result)!
         if (data.hash !== actual) throw new Desync({ tick: data.tick, expected: data.hash, actual })
@@ -224,6 +228,15 @@ export function timeline<D extends Scene.Spec, P extends string, L extends Input
   return {
     get base() { return base },
     prediction: () => ({ lead: tip().state.tick - base.state.tick, rollbacks }),
+    discardQueued(player: P) {
+      for (const [tick, batch] of queued) {
+        if (!batch.has(player)) continue
+        const remaining = new Map(batch)
+        remaining.delete(player)
+        if (remaining.size) queued.set(tick, remaining)
+        else queued.delete(tick)
+      }
+    },
     pendingThrough(player: P) {
       let through = pending.findLast(step => step.received.has(player))?.state.tick ?? base.state.tick
       for (const [tick, batch] of queued) if (tick > through && batch.has(player)) through = tick

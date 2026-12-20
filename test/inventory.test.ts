@@ -238,7 +238,7 @@ it.effect("late multiplayer crafting rolls back a competing brew without spendin
     const packet = yield* host.confirm()
     yield* first.receive(packet)
     yield* second.receive(packet)
-    const expected = Moonbrew.step(Moonbrew.initial({}), { actions: [
+    const expected = Moonbrew.step(Moonbrew.initial({}, { players: 2 }), { actions: [
       Moonbrew.local(new Brew({ recipe: "Rose" })), { player: { slot: 1 }, action: new Brew({ recipe: "Dew" }) }
     ] })
     assert.equal(expected.receipts[1]!._tag, "Rejected")

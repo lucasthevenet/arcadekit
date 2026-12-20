@@ -37,9 +37,14 @@ export interface Spec {
 
 export type Props<D extends Spec> = D extends { props: Schema.Constraint } ? D["props"]["Type"] : Record<string, never>
 export type Prepared<D extends Spec> = D extends { prepared: Schema.Constraint } ? D["prepared"]["Type"] : undefined
+interface InitialOptions {
+  readonly seed?: number
+  /** Slot count, or initial membership in slot order. Defaults to one local player. */
+  readonly players?: number | readonly Player.Status[]
+}
 export type InitialArgs<D extends Spec> = D extends { prepared: Schema.Constraint }
-  ? [options: { readonly prepared: Prepared<D>; readonly seed?: number }]
-  : [options?: { readonly seed?: number; readonly prepared?: never }]
+  ? [options: InitialOptions & { readonly prepared: Prepared<D> }]
+  : [options?: InitialOptions & { readonly prepared?: never }]
 export type Model<D extends Spec> = D["model"] extends typeof EmptyModel ? {} : D["model"]["Type"]
 export type InputLayout<D extends Spec> = D extends { input: Input.Layout } ? D["input"] : Record<string, never>
 export type Controls<D extends Spec> = D extends { input: Input.Layout } ? Input.State<D["input"]> : Record<string, never>
@@ -63,6 +68,7 @@ export type Next<D extends Spec> = (unknown extends Model<D>
 type Patch<M> = { readonly [K in keyof M]?: M[K] | ((value: M[K]) => M[K]) }
 
 export interface Read<D extends Spec, W = World.Read<D>> {
+  readonly players: readonly Player.Status[]
   readonly world: W
   readonly model: Model<D>
   readonly props: Props<D>
@@ -95,6 +101,7 @@ export interface Scheduler<D extends Spec> {
 export interface Write<D extends Spec> extends Read<D, World.Write<D>>, Scheduler<D> {}
 
 export type Initialize<D extends Spec> = (ctx: {
+  readonly players: readonly Player.Status[]
   readonly props: Props<D>
   readonly prepared: Prepared<D>
   readonly world: World.Write<D>
@@ -120,7 +127,7 @@ export interface Result<D extends Spec, F extends Fact<D> = Fact<D>, R = never> 
 
 export type Update<D extends Spec, A extends Actions<D>> = Read<D> & Scheduler<D>
   & Result<D, A["events"][number]["Type"] & Fact<D>>
-  & (A extends { source: "player" } ? { readonly player: Player.Seat } : {})
+  & (A extends { source: "player" } ? { readonly player: Player.Active } : {})
   & { readonly reject: (reason: A["rejects"][number]["Type"]) => Refused<A> }
 
 export interface Refused<A extends Action.Any> {
@@ -166,6 +173,7 @@ const EmptyModel = Schema.Record(Schema.String, Schema.Never)
  * @since 1.0.0-alpha.0
  */
 export interface State<D extends Spec> {
+  readonly players: readonly Player.Status[]
   readonly world: World.Read<D>
   readonly tick: number
   readonly props: Props<D>
@@ -178,6 +186,8 @@ export interface State<D extends Spec> {
 }
 
 export interface Batch<D extends Spec> {
+  /** Authority-supplied membership for this tick. Omit to keep the previous roster. */
+  readonly roster?: readonly Player.Status[]
   readonly actions?: ReadonlyArray<Dispatch<D>>
   readonly input?: Partial<Controls<D>>
 }
@@ -198,6 +208,8 @@ export type Receipt<A extends Action.Any> = A extends Action.Any ? {
  */
 export interface Frame<D extends Spec> {
   readonly state: State<D>
+  /** Present on the tick a membership change took effect. */
+  readonly roster?: readonly Player.Status[]
   /** The complete input sample consumed by this tick. */
   readonly input: Controls<D>
   readonly events: ReadonlyArray<Fact<D>>

@@ -2,6 +2,7 @@ import * as Data from "effect/Data"
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import { freeze } from "../internal/data.js"
+import { Roster } from "../internal/roster.js"
 import * as Snapshot from "./Snapshot.js"
 
 const number = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
@@ -12,6 +13,7 @@ const receipt = Schema.Union([
   Schema.TaggedStruct("Rejected", { player, action: Schema.JsonObject, reason: Schema.JsonObject })
 ])
 const frame = Schema.Struct({
+  roster: Schema.optionalKey(Roster),
   name: Schema.String, id: number,
   input: Schema.Record(Schema.String, Schema.Union([Schema.Finite, Schema.Boolean])),
   receipts: Schema.Array(receipt),
@@ -37,7 +39,7 @@ const tick = Schema.Struct({
   checkpoint: Schema.optionalKey(Schema.String)
 })
 const format = Schema.Struct({
-  format: Schema.Literal(4),
+  format: Schema.Literal(5),
   random: Schema.Literal("lcg32/1"),
   build: Schema.optionalKey(Schema.String),
   worlds: Schema.Literals(["hash", "full"]),

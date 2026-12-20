@@ -269,7 +269,7 @@ it.effect("a late cancellation rolls back predicted growth and light for the hos
     const snapshot = yield* host.snapshot("keeper")
     const keeper = yield* Multiplayer.client(rules, "keeper", snapshot)
     const wind = yield* Multiplayer.client(rules, "wind", yield* host.snapshot("wind"))
-    let reference = Skybloom.initial({})
+    let reference = Skybloom.initial({}, { players: 2 })
     for (let tick = 1; tick <= 60; tick++) {
       const commands: Array<typeof Spells.request.Type> = tick === 1 ? [{ _tag: "Rain", target: 0 }] :
         tick === 37 ? [{ _tag: "Sunbeam", target: 0 }] : []

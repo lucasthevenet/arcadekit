@@ -30,7 +30,7 @@ function mismatch(tick: number, expected: Values.Json | undefined, actual: Value
 }
 
 function anchorAt(tape: Recording, target: number, seek: boolean, options: Compatibility): Recording["initial"] {
-  if (tape.format !== 4 || tape.random !== "lcg32/1" || tape.build !== options.build) {
+  if (tape.format !== 5 || tape.random !== "lcg32/1" || tape.build !== options.build) {
     throw new TypeError("Incompatible recording format, random algorithm or game build")
   }
   if (tape.endTick !== tape.initial.tick + tape.ticks.length || !Number.isSafeInteger(target) ||
@@ -126,7 +126,7 @@ export function play<G extends Program>(
           const input = Input.sample(scene.spec.input ?? {}, expected.input)
           let frame: Frame
           try {
-            frame = simulate(slot, actions, input, undefined, reactions.get(slot.id))
+            frame = simulate(slot, actions, input, undefined, reactions.get(slot.id), expected.roster)
             bubble(slot, frame, reactions)
           } catch (cause) {
             throw new SimulationFailed({ tick, scene: name, cause })

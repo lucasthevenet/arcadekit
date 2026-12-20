@@ -6,4 +6,4 @@ Define every child in `Scene.define({ children: ({ model, props }) => ... })`. R
 
 Preserve a child by keeping its name, scene and key stable. Set `status` to `"paused"` to freeze local play or `"sleeping"` to hide it too. Change the key to restart. New siblings prepare together while the previous children remain available.
 
-Create fresh composed saves and recordings. Composed checkpoints use format 3 and replays use format 4. Single-scene checkpoints keep their existing format.
+Create fresh saves and recordings. Composed checkpoints use format 3 and replays use format 5. Single-scene checkpoints now include player slots.

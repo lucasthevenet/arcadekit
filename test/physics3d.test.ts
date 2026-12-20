@@ -328,7 +328,7 @@ it.effect("a late push rewinds the 3D host and client to the same solver, poses 
     const blue = yield* Multiplayer.client(rules, "blue", yield* host.snapshot("blue"), { maxPrediction: 40 })
     yield* red.player.send(new Push())
     const { packet } = yield* red.step()
-    let reference = scene.initial({}, { seed: 41 })
+    let reference = scene.initial({}, { seed: 41, players: rules.players.length })
     for (let i = 0; i < 36; i++) {
       reference = scene.step(reference, { actions: i === 0 ? [scene.local(new Push())] : [] }).state
       yield* host.step()
