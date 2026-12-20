@@ -30,16 +30,20 @@ it.effect("a system fact can route a live game, and a replacement owns a fresh w
   Effect.gen(function*() {
     const done = Scene.define({ ...blank, name: "Done", props: Schema.Struct({ parcel: Schema.String }) })
       .logic({ init: () => ({}) })
+    class Complete extends Message.make("Complete", { input: { parcel: Schema.String } }) {}
     class Again extends Message.make("Again") {}
     const game = Scene.define({
-      name: "Delivery", messages: [Again], model: Schema.Struct({ parcel: Schema.NullOr(Schema.String) }),
+      name: "Delivery", messages: [Again, Complete], model: Schema.Struct({ parcel: Schema.NullOr(Schema.String) }),
       children: ({ model }) => ({
         couriers: model.parcel === null && Scene.child(Couriers, {
-          props: {}, onEmit: { Delivered: ($, { parcel }) => $.set({ parcel }) }
+          props: {}, onEmit: event => event._tag === "Delivered" ? new Complete({ parcel: event.parcel }) : undefined
         }),
         done: model.parcel !== null && Scene.child(done, { props: { parcel: model.parcel } })
       })
-    }).logic({ init: () => ({ parcel: null }), update: { Again: $ => $.set({ parcel: null }) } })
+    }).logic({
+      init: () => ({ parcel: null }),
+      update: { Complete: ($, { parcel }) => $.set({ parcel }), Again: $ => $.set({ parcel: null }) }
+    })
     const match = yield* Session.open(game, {})
     const ticket = yield* match.send(Couriers, send())
     const first = (yield* match.step()).state.current

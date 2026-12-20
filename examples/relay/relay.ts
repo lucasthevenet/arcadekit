@@ -6,6 +6,7 @@ export class Start extends Message.make("Start", { input: { runId: Schema.String
 export class PauseRun extends Message.make("PauseRun") {}
 export class Continue extends Message.make("Continue") {}
 export class ReturnHome extends Message.make("ReturnHome") {}
+class ShowResults extends Message.make("ShowResults", { input: { ticks: Schema.Int } }) {}
 
 export const Lobby = Scene.define({ name: "Lobby" }).logic({})
 export const Pause = Scene.define({ name: "Pause" }).logic({})
@@ -23,7 +24,7 @@ const home = () => ({ _tag: "Lobby", paused: false } as const)
 
 export const WindRelay = Scene.define({
   name: "WindRelay", model: Model, clock: Race.spec.clock,
-  messages: [Start, PauseRun, Continue, ReturnHome],
+  messages: [Start, PauseRun, Continue, ReturnHome, ShowResults],
   children: ({ model }) => ({
     lobby: model._tag === "Lobby" && Scene.child(Lobby, {
       props: {}, status: model.paused ? "sleeping" : "active"
@@ -31,9 +32,7 @@ export const WindRelay = Scene.define({
     race: model._tag === "Racing" && Scene.child(Race, {
       key: model.runId, props: { runId: model.runId },
       status: model.paused ? "paused" : "active",
-      onEmit: {
-        Finished: ($, { ticks }) => $.set({ _tag: "Results", runId: model.runId, ticks })
-      }
+      onEmit: event => event._tag === "Finished" ? new ShowResults({ ticks: event.ticks }) : undefined
     }),
     pause: model._tag !== "Results" && model.paused && Scene.child(Pause, { props: {} }),
     results: model._tag === "Results" && Scene.child(Results, {
@@ -44,6 +43,8 @@ export const WindRelay = Scene.define({
   init: home,
   update: {
     Start: ($, { runId }) => $.set({ _tag: "Racing", runId, paused: false }),
+    ShowResults: ($, { ticks }) => $.model._tag === "Racing"
+      ? $.set({ _tag: "Results", runId: $.model.runId, ticks }) : $.model,
     PauseRun: $ => $.model._tag === "Results" ? $.model : $.set({ ...$.model, paused: true }),
     Continue: $ => $.model._tag === "Results" ? $.model : $.set({ ...$.model, paused: false }),
     ReturnHome: $ => $.set(home())

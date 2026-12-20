@@ -108,17 +108,20 @@ export function sceneTree<S extends Scene.Any, I extends S, R, P>(
           // Require a snapshot of this exact scene before publishing the new player.
           yield* scene.restore(scene.checkpoint(state as never)).pipe(Effect.orDie)
           const link: NonNullable<Slot<S>["link"]> = { handle, facts: [], ended: false }
-          if (binding.onEmit) {
+          const slot = { scene, id, settings: config, state, external: state, link, scope, input: inbox(inputLimit), binding, bound,
+            ...(parentId !== undefined && { parentId }) } as Slot<S>
+          // A retained child can gain or lose a listener without rejoining the session.
+          if (scene.spec.events?.length) {
             yield* Effect.forkScoped(handle.events.pipe(
-              Stream.runForEach(({ event }) => Effect.sync(() => { link.facts.push(event) })),
+              Stream.runForEach(({ event }) => Effect.sync(() => {
+                if (slot.binding?.onEmit) link.facts.push(event)
+              })),
               Effect.catch(() => Effect.sync(() => { link.ended = true }))
             ), { startImmediately: true })
           }
           yield* Effect.forkScoped(Effect.andThen(Effect.exit(handle.awaitExit), Effect.sync(() => {
             link.ended = true
           })), { startImmediately: true })
-          const slot = { scene, id, settings: config, state, external: state, link, scope, input: inbox(inputLimit), binding, bound,
-            ...(parentId !== undefined && { parentId }) } as Slot<S>
           if (prepareView) yield* prepareView(slot, view)
           return slot
         }

@@ -100,17 +100,12 @@ export function walk<T extends Participant<Scene.Any>>(roots: Nodes<T>, postorde
   return result
 }
 
-export function bubble(slot: Participant<Scene.Any>, frame: Pick<Frame, "events"> & Partial<Pick<Frame, "state">>, pending: Map<number, Reaction[]>) {
-  const bindings = slot.binding?.onEmit
-  if (!bindings || slot.parentId === undefined) return
-  const state = frame.state ?? slot.state
-  for (const fact of frame.events) {
-    const handle = Object.hasOwn(bindings, fact._tag) && bindings[fact._tag]
-    if (!handle) continue
-    const reactions = pending.get(slot.parentId) ?? []
-    reactions.push(ctx => handle(ctx as never, fact as never, state as never))
-    pending.set(slot.parentId, reactions)
-  }
+export function bubble(slot: Participant<Scene.Any>, { events }: Pick<Frame, "events">, pending: Map<number, Reaction[]>) {
+  const onEmit = slot.binding?.onEmit
+  if (!onEmit || slot.parentId === undefined || !events.length) return
+  const reactions = pending.get(slot.parentId) ?? []
+  for (const event of events) reactions.push(() => onEmit(event as never))
+  pending.set(slot.parentId, reactions)
 }
 
 /** The sole resolver used for entry, reconciliation and checkpoint validation. */

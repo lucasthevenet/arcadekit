@@ -300,11 +300,12 @@ export { InvalidMessage, InvalidCheckpoint, InvariantViolation } from "./interna
  * @category Constructors
  * @since 1.0.0-alpha.0
  */
-export function define<const S extends Definition, const C extends Bindings<Resolved<S>> = never>(
+export function define<const S extends Definition, const C extends Readonly<Record<string, unknown>> = never>(
   spec: { readonly [K in keyof S]: S[K] }
     & Record<Exclude<keyof S, keyof Definition | "children">, never>
     & (S extends { players: unknown } ? { readonly input?: never; readonly clock: Tick.Fixed } : {}) & {
-    readonly children?: (state: { readonly model: Model<Resolved<S>>; readonly props: Props<Resolved<S>> }) => C
+    readonly children?: (state: { readonly model: Model<Resolved<S>>; readonly props: Props<Resolved<S>> }) =>
+      C & { readonly [K in keyof C]: Binding<SystemIntent<Resolved<NoInfer<S>>>> }
   }
 ) {
   type D = Resolved<S> extends Spec ? Resolved<S> : never
@@ -370,24 +371,21 @@ export interface Hosted<D extends Spec> {
 }
 
 /** The parent supplies bindings. Reusing a child never shares its running instance. */
-export interface Mount<S extends Any = Any> {
+export interface Mount<S extends Any = Any, Msg = unknown> {
   readonly scene: S
   readonly key?: string
   /** Paused children stay visible. Sleeping children also suspend presentation. */
   readonly status?: Status
   readonly props: unknown
-  readonly onEmit?: Readonly<Partial<Record<string, (context: never, event: never, state: never) => unknown>>>
+  readonly onEmit?: (event: never) => Msg | undefined
 }
-
-// Infer the parent context of inline onEmit handlers without retaining the parent at runtime.
-declare const Parent: unique symbol
-type ForParent<D> = { readonly [Parent]?: (spec: D) => void }
 
 /** A local child and pure commands for switching its session in the current parent.
  * @category Models
  * @since 1.0.0-alpha.0
  */
-export interface Child<S extends Any = Any, D = never> extends Mount<S>, ForParent<D> {
+export interface Child<S extends Any = Any, Msg = unknown> extends Mount<S, Msg> {
+  readonly onEmit?: (event: Fact<S["spec"]>) => Msg | undefined
   readonly join: <E, R>(session: Effect.Effect<Hosted<S["spec"]>, E, R>) => { readonly _tag: "Join"; readonly target: Mount<S>; readonly session: Effect.Effect<Hosted<S["spec"]>, E, R> }
   readonly cancelJoin: () => { readonly _tag: "CancelJoin"; readonly target: Mount<S> }
   readonly leave: () => { readonly _tag: "Leave"; readonly target: Mount<S> }
@@ -398,24 +396,34 @@ type ChildCommand = {
 } & ({ readonly _tag: "Join"; readonly session: Effect.Effect<unknown, unknown, unknown> }
   | { readonly _tag: "CancelJoin" | "Leave" })
 
-type Bindings<D> = Readonly<Record<string, (Mount & ForParent<D> & { readonly leave: () => ChildCommand }) | false | null | undefined>>
+type Binding<Msg> = (Mount<Any, Msg> & { readonly leave: () => ChildCommand }) | false | null | undefined
 
 export type Command = ChildCommand | Request<{ readonly _tag: string } | void, never, unknown>
 
-type Handlers<S extends Any, D extends Spec> = {
-  readonly onEmit?: [Fact<S["spec"]>] extends [never] ? Record<string, never> : {
-    readonly [K in Fact<S["spec"]>["_tag"]]?:
-      ($: FrameContext<D>, event: Extract<Fact<S["spec"]>, { readonly _tag: K }>, state: State<S["spec"]>) =>
-        Result<D, Fact<D>, unknown> | Next<D> | undefined
-  }
+type ChildEvent<S extends Any> = Fact<S["spec"]>
+type ChildTag<S extends Any> = ChildEvent<S>["_tag"]
+type EmitHandler<E> = (event: E) => { readonly _tag: string } | undefined
+type OnEmit<S extends Any> =
+  | EmitHandler<ChildEvent<S>>
+  | ([ChildTag<S>] extends [never] ? never : string extends ChildTag<S> ? never : {
+      readonly [K in ChildTag<S>]: EmitHandler<Extract<ChildEvent<S>, { readonly _tag: K }>>
+    })
+// Infer the union of messages returned by the callback or its individual tag handlers.
+type MappedMessage<H> = Exclude<H extends (...args: never[]) => infer M ? M : Returned<H[keyof H]>, undefined>
+type ChildOptions<S extends Any, H = unknown> = {
+  readonly props: Props<S["spec"]>
+  readonly key?: string
+  /** Paused children stay visible. Sleeping children also suspend presentation. */
+  readonly status?: Status
+  readonly onEmit?: (OnEmit<S> & H & Record<Exclude<keyof H, ChildTag<S>>, never>) | undefined
 }
 
 /**
  * Bind a child to a name returned by its parent's `children` function. Keeping
  * the name, scene and key preserves the instance. Change the key for new initial
  * props or return `false` to remove it. Listen to the child's declared events
- * with `onEmit`. Each handler receives the parent context, event and child
- * state, and can update the parent directly before the tick commits.
+ * with `onEmit`. Use one callback or a handler for every event tag. Each
+ * receives the event and returns a parent message or `undefined` to ignore it.
  *
  * @example
  * ```ts
@@ -431,7 +439,7 @@ type Handlers<S extends Any, D extends Spec> = {
  *   children: ({ model: paused }) => ({
  *     track: Scene.child(Track, {
  *       props: {}, status: paused ? "paused" : "active",
- *       onEmit: { Finished: $ => $.set(true) }
+ *       onEmit: { Finished: () => new TogglePause() }
  *     }),
  *     menu: paused && Scene.child(Menu, { props: {} })
  *   })
@@ -443,23 +451,29 @@ type Handlers<S extends Any, D extends Spec> = {
  *
  * @category Constructors
  */
-export function child<S extends Any, D extends Spec = Spec>(scene: S, options: Handlers<S, D> & {
-  readonly props: Props<S["spec"]>
-  readonly key?: string
-  /** Paused children stay visible. Sleeping children also suspend presentation. */
-  readonly status?: Status
-}): Child<S, D> {
+export function child<S extends Any, const H = unknown>(
+  scene: S, options: ChildOptions<S, H>
+): Child<S, MappedMessage<H>>
+export function child<S extends Any>(scene: S, options: ChildOptions<S>): Child<S> {
   if (!("props" in options) || "session" in options) throw new TypeError("A child needs local props")
-  const onEmit = options.onEmit && Object.freeze({ ...options.onEmit })
-  if (onEmit) {
-    for (const [tag, handle] of Object.entries(onEmit)) {
-      if (!scene.spec.events?.some(event => event.tag === tag) || typeof handle !== "function") {
+  const { onEmit: listener, ...placement } = options
+  let onEmit: Child<S>["onEmit"]
+  if (typeof listener === "function") onEmit = listener
+  else if (listener !== undefined) {
+    const handlers: Record<string, EmitHandler<never>> = { ...listener }
+    const events = scene.spec.events ?? []
+    for (const [tag, handle] of Object.entries(handlers)) {
+      if (!events.some(event => event.tag === tag) || typeof handle !== "function") {
         throw new TypeError(`Invalid child event ${scene.spec.name}.${tag}`)
       }
     }
+    if (!events.length || Object.keys(handlers).length !== events.length) {
+      throw new TypeError(`Expected one onEmit handler per event of ${scene.spec.name}`)
+    }
+    onEmit = event => handlers[event._tag]!(event as never)
   }
-  const local: Child<S, D> = {
-    scene, ...options, ...(onEmit && { onEmit }),
+  const local: Child<S> = {
+    scene, ...placement, ...(onEmit && { onEmit }),
     join: session => ({ _tag: "Join", target: local, session }),
     cancelJoin: () => ({ _tag: "CancelJoin", target: local }),
     leave: () => ({ _tag: "Leave", target: local })

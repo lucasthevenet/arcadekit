@@ -112,8 +112,8 @@ export function play<G extends Program>(
           if (slot.external) {
             const source = incoming.get(slot.id)
             if (source) {
-              const state = yield* slot.scene.restore(source.checkpoint).pipe(Effect.mapError(invalid))
-              bubble(slot, { state, events: source.events.map(e => decodeFact(slot.scene, e)) }, reactions)
+              yield* slot.scene.restore(source.checkpoint).pipe(Effect.mapError(invalid))
+              bubble(slot, { events: source.events.map(e => decodeFact(slot.scene, e)) }, reactions)
             }
             incoming.delete(slot.id)
             continue

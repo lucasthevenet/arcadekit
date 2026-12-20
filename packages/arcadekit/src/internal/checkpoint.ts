@@ -50,7 +50,7 @@ export type Start<S extends Scene.Any, I extends S> = Restored<S> | {
 }
 
 export function handlerTags(binding?: Scene.Mount) {
-  return binding?.onEmit && Object.keys(binding.onEmit).sort()
+  return binding?.onEmit && binding.scene.spec.events?.map(event => event.tag).sort()
 }
 
 // Preserve local status. A child's inherited status is derived when walking the tree.

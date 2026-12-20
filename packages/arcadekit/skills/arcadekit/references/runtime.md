@@ -52,7 +52,7 @@ Read [Run a match](https://arcadekit.dev/guides/game/) and [worker simulation](h
 
 ## Derive the scene tree from the model
 
-The parent handles navigation messages directly. Use `onEmit` for a reusable child fact such as the result of a run. The same fact can trigger a policy. Keep state that must outlive a child in the parent.
+Listen to child events with `onEmit` on a `Scene.child` binding. Supply a callback or one handler per tag. Each gets only the event and returns a parent message or `undefined`. Handle the message in the parent's `update`. The same event can trigger a policy. Keep state that must outlive a child in the parent.
 
 ```ts
 import { Schema } from "effect"
@@ -68,6 +68,9 @@ export class Depart extends Message.make("Depart", { input: { course: CourseId }
 export class PauseRun extends Message.make("PauseRun") {}
 export class Resume extends Message.make("Resume") {}
 export class Home extends Message.make("Home") {}
+class ShowResults extends Message.make("ShowResults", {
+  input: { course: CourseId, ticks: Schema.Int, cleared: Schema.Boolean }
+}) {}
 
 const Model = Schema.Union([
   Schema.TaggedStruct("Harbor", {}),
@@ -75,14 +78,13 @@ const Model = Schema.Union([
   Schema.TaggedStruct("Results", { course: CourseId, ticks: Schema.Int, cleared: Schema.Boolean })
 ])
 export const Root = Scene.define({
-  name: "BeaconRun", clock: Run.spec.clock, model: Model, messages: [Depart, PauseRun, Resume, Home],
+  name: "BeaconRun", clock: Run.spec.clock, model: Model, messages: [Depart, PauseRun, Resume, Home, ShowResults],
   children: ({ model }) => ({
     harbor: model._tag === "Harbor" && Scene.child(Harbor, { props: {} }),
     run: model._tag === "Running" && Scene.child(Run, {
       props: { course: model.course }, key: model.course, status: model.paused ? "paused" : "active",
-      onEmit: {
-        RunEnded: ($, { course, ticks, cleared }) => $.set({ _tag: "Results", course, ticks, cleared })
-      }
+      onEmit: event => event._tag === "RunEnded"
+        ? new ShowResults({ course: event.course, ticks: event.ticks, cleared: event.cleared }) : undefined
     }),
     pause: model._tag === "Running" && model.paused && Scene.child(Pause, { props: {} }),
     results: model._tag === "Results" && Scene.child(Results, {
@@ -93,6 +95,7 @@ export const Root = Scene.define({
   init: () => ({ _tag: "Harbor" }),
   update: {
     Depart: ($, { course }) => $.set({ _tag: "Running", course, paused: false }),
+    ShowResults: ($, { course, ticks, cleared }) => $.set({ _tag: "Results", course, ticks, cleared }),
     PauseRun: $ => $.model._tag === "Running" ? $.set({ ...$.model, paused: true }) : $.model,
     Resume: $ => $.model._tag === "Running" ? $.set({ ...$.model, paused: false }) : $.model,
     Home: $ => $.set({ _tag: "Harbor" })

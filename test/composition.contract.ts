@@ -60,27 +60,46 @@ Session.open(WindRelay, { runId: "race" })
 Scene.child(Race, { props: { runId: "test" }, onEmit: { Unknown: () => undefined } })
 // @ts-expect-error the child has no events
 Scene.child(Lobby, { props: {}, onEmit: { Finished: () => undefined } })
-// @ts-expect-error the event payload belongs to Finished
-Scene.child(Race, { props: { runId: "test" }, onEmit: { Finished: (_, { distance }) => distance } })
+// @ts-expect-error an object must handle all of Race's event tags
+Scene.child(Race, { props: { runId: "test" }, onEmit: { Finished: () => undefined } })
+// @ts-expect-error callbacks get the event alone
+Scene.child(Race, { props: { runId: "test" }, onEmit: (_, child) => child })
 // @ts-expect-error child reactions must be synchronous
-Scene.child(Race, { props: { runId: "test" }, onEmit: { Finished: async () => undefined } })
+Scene.child(Race, { props: { runId: "test" }, onEmit: async () => undefined })
+class ShowResults extends ArcadeKit.Message.make("ShowResults", { input: { ticks: Schema.Int } }) {}
+class Press extends ArcadeKit.Message.player("Press") {}
+const race = Scene.child(Race, {
+  props: { runId: "test" },
+  onEmit: {
+    Boosted: () => undefined, CoolingDown: () => undefined, Empty: () => undefined,
+    RaceOver: () => new Start({ runId: "next" }),
+    Finished(event) {
+      // @ts-expect-error Finished carries ticks, not distance
+      event.distance
+      return new ShowResults({ ticks: event.ticks })
+    }
+  }
+})
 Scene.define({
-  name: "ResultsBoard", model: Schema.Int,
-  children: ({ model }) => ({
-    race: model === 0 && Scene.child(Race, {
-      props: { runId: "test" },
-      onEmit: {
-        Finished($, event, child) {
-          // @ts-expect-error the parent owns the integer model
-          $.set(child.model)
-          // @ts-expect-error listening to a child event does not declare it on the parent
-          $.emit(event)
-          return $.set($.model + event.ticks + child.model.distance)
-        }
-      }
-    })
-  })
-}).logic({ init: () => 0 })
+  name: "ResultsBoard", model: Schema.Int, messages: [Start, ShowResults],
+  children: ({ model }) => ({ race: model === 0 && race })
+}).logic({ init: () => 0, update: { Start: () => 0, ShowResults: (_, { ticks }) => ticks } })
+Scene.define({
+  name: "IgnoreAll",
+  children: () => ({ race: Scene.child(Race, { props: { runId: "test" }, onEmit: () => undefined }) })
+}).logic({})
+// @ts-expect-error the receiving scene must declare ShowResults
+Scene.define({ name: "Unknown", messages: [Start], children: () => ({ race }) })
+// @ts-expect-error a callback may only produce the parent's messages
+Scene.define({ name: "Bad", children: () => ({ race: Scene.child(Race, { props: { runId: "test" }, onEmit: () => new Boost() }) }) })
+const impersonate = Scene.child(Race, { props: { runId: "test" }, onEmit: () => new Press() })
+// @ts-expect-error a child event cannot impersonate a player
+Scene.define({ name: "Player", messages: [Press], children: () => ({ race: impersonate }) })
+const notification = Scene.child(Race, { props: { runId: "test" }, onEmit: () => new ArcadeKit.Player.RosterChanged({
+  changes: [{ slot: 0, previous: { slot: 0, member: null, present: false }, current: { slot: 0, member: "p1", present: true } }]
+}) })
+// @ts-expect-error a child event cannot impersonate the engine
+Scene.define({ name: "Engine", messages: [ArcadeKit.Player.RosterChanged], children: () => ({ race: notification }) })
 // @ts-expect-error required child props
 Scene.child(Race, { props: {} })
 // @ts-expect-error policy belongs to a scene outside this game

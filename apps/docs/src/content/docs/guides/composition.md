@@ -11,10 +11,11 @@ In [Wind Relay](../../../../../../examples/relay/relay.ts), the parent starts in
 
 ```ts
 import { Effect, Schema } from "effect"
-import { Scene, Session } from "arcadekit"
+import { Message, Scene, Session } from "arcadekit"
 import { Race } from "./examples/race/race.ts"
 import { Lobby, Pause, Results, Start, PauseRun, Continue, ReturnHome } from "./examples/relay/relay.ts"
 
+class ShowResults extends Message.make("ShowResults", { input: { ticks: Schema.Int } }) {}
 const Model = Schema.Union([
   Schema.TaggedStruct("Lobby", { paused: Schema.Boolean }),
   Schema.TaggedStruct("Racing", { runId: Schema.String, paused: Schema.Boolean }),
@@ -24,7 +25,7 @@ const home = () => ({ _tag: "Lobby", paused: false } as const)
 
 const WindRelay = Scene.define({
   name: "WindRelay", model: Model, clock: Race.spec.clock,
-  messages: [Start, PauseRun, Continue, ReturnHome],
+  messages: [Start, PauseRun, Continue, ReturnHome, ShowResults],
   children: ({ model }) => ({
     lobby: model._tag === "Lobby" && Scene.child(Lobby, {
       props: {}, status: model.paused ? "sleeping" : "active"
@@ -32,9 +33,7 @@ const WindRelay = Scene.define({
     race: model._tag === "Racing" && Scene.child(Race, {
       key: model.runId, props: { runId: model.runId },
       status: model.paused ? "paused" : "active",
-      onEmit: {
-        Finished: ($, { ticks }) => $.set({ _tag: "Results", runId: model.runId, ticks })
-      }
+      onEmit: event => event._tag === "Finished" ? new ShowResults({ ticks: event.ticks }) : undefined
     }),
     pause: model._tag !== "Results" && model.paused && Scene.child(Pause, { props: {} }),
     results: model._tag === "Results" && Scene.child(Results, {
@@ -45,6 +44,8 @@ const WindRelay = Scene.define({
   init: home,
   update: {
     Start: ($, { runId }) => $.set({ _tag: "Racing", runId, paused: false }),
+    ShowResults: ($, { ticks }) => $.model._tag === "Racing"
+      ? $.set({ _tag: "Results", runId: $.model.runId, ticks }) : $.model,
     PauseRun: $ => $.model._tag === "Results" ? $.model : $.set({ ...$.model, paused: true }),
     Continue: $ => $.model._tag === "Results" ? $.model : $.set({ ...$.model, paused: false }),
     ReturnHome: $ => $.set(home())
@@ -52,11 +53,22 @@ const WindRelay = Scene.define({
 })
 ```
 
-Send messages to a scene to ask it to act. When the scene emits an event, its parent can listen with `onEmit` on that child binding. Each handler receives the parent context, the event and the child state. It can update the parent directly or return `undefined` to leave it unchanged. The parent needs no extra message or event declaration to listen.
+## Handle child events
 
-Handlers run in emission order after the parent's step and before the tick commits. Replay runs the same handlers. The original `Finished` event stays available to a score policy or an audio cue.
+The child reports what happened with `$.emit`. Its parent listens through `onEmit` on that child binding. The callback receives just the event. Return a message declared by the parent to run its `update`, or `undefined` to ignore the event. Wind Relay maps `Finished` to `ShowResults` and ignores the other race events. The same `Finished` event remains available to a score policy or an audio cue.
 
-For TypeScript to infer the parent model in an inline `onEmit` handler, keep the state parameter on `children`. If the binding is always active, `children: _ => ({ ... })` works even when you have no use for the parameter.
+You can also provide one handler for every event tag. In [Landing](../../../../../../examples/landing/landing-canvas.ts), the child emits only `Landed` and includes the elapsed ticks in its payload.
+
+```ts
+const landing = Scene.child(scene, {
+  props: {},
+  onEmit: {
+    Landed: ({ ticks }) => new ShowResult({ ticks })
+  }
+})
+```
+
+The parent processes mapped messages in emission order after its step and before the tick commits. Replay derives them from the child events, so they have no separate input receipts. Only ordinary parent messages can be returned. Player messages require an authenticated sender.
 
 ## Child lifetimes
 

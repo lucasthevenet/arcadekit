@@ -17,7 +17,7 @@ import type { Emission } from "./emission.js"
 import type { Timer } from "./trace.js"
 import { tagOf, handler, registry } from "./protocol.js"
 
-export type Reaction = (context: unknown) => unknown
+export type Reaction = () => unknown
 interface ReactionBatch { readonly reactions?: readonly Reaction[] }
 
 const strict = { onExcessProperty: "error" } as const
@@ -254,10 +254,12 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
         }
       }
 
-      function derived(message: Message, source: "System" | "Player", index: number) {
+      function derived(message: Message, source: "System" | "Player" | "Reaction", index: number) {
         const tag = tagOf(message)
         const route = routes.get(tag)
-        if (!route?.update || route.player || !messageTypes.get(tag)?.check(message)) throw new TypeError(`Invalid system message ${tag}`)
+        if (!route?.update || route.player || !messageTypes.get(tag)?.check(message)) {
+          throw new TypeError(source === "Reaction" ? `Invalid parent message from onEmit: ${tag}` : `Invalid system message ${tag}`)
+        }
         accept(route.update(context(reader), freeze(message)), source, index)
       }
 
@@ -341,9 +343,10 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
         let reaction = systems
         for (const react of (batch as ReactionBatch).reactions ?? []) {
           const index = reaction++
-          const result = react(context())
-          if (result === undefined) continue
-          accept(result, "Reaction", index)
+          const message = react()
+          if (message === undefined) continue
+          sync(message)
+          derived(message as Message, "Reaction", index)
         }
         const state = commit(props, prepared, model, tick, timing.finish(), tx?.finish(), players, turn?.finish())
         return Object.freeze({
