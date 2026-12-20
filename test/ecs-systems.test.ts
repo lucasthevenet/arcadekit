@@ -38,13 +38,13 @@ it("compilation orders phases and dependencies and rejects ambiguous schedules",
 
 it("systems must declare compatible scene inputs and facts", () => {
   const event = System.define("Emit", { phase: Phase.commit, events: [Delivered] }).make(() => {})
-  const drive = System.define("Drive", { phase: Phase.input, input: { x: Input.axis() } }).make(() => {})
+  const drive = System.define("Drive", { phase: Phase.input, input: Input.layout({ x: Input.axis() }) }).make(() => {})
   const init = () => ({})
   assert.throws(() => Scene.define({
     ...blank, world: World.define({ components: [], systems: [event] })
   }).logic({ init }), /Undeclared event/)
   assert.throws(() => Scene.define({
-    ...blank, input: { x: Input.button() }, world: World.define({ components: [], systems: [drive] })
+    ...blank, input: Input.layout({ x: Input.button() }), world: World.define({ components: [], systems: [drive] })
   }).logic({ init }), /incompatible input/)
 })
 

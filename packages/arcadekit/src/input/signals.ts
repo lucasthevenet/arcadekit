@@ -1,4 +1,4 @@
-import type { AxisBinding, ButtonBinding, Zone } from "./bindings.js"
+import type { AxisBinding, ButtonBinding, VectorBinding, Zone } from "./bindings.js"
 
 export interface GamepadState {
   readonly connected?: boolean
@@ -111,6 +111,25 @@ export function signals() {
     }
   }
 
+  function vector(binding: VectorBinding): () => Point {
+    if (binding._tag === "XY") {
+      const x = axis(binding.x), y = axis(binding.y)
+      return () => ({ x: x(), y: y() })
+    }
+    if (binding._tag !== "Radial") throw new TypeError("Expected a vector binding")
+    const get = vector(binding.source)
+    const { deadZone = 0, curve = 1, invert, quantize } = binding.options
+    return () => {
+      const { x, y } = get()
+      const length = Math.hypot(x, y)
+      if (length <= deadZone) return point()
+      const amount = ((Math.min(1, length) - deadZone) / (1 - deadZone)) ** curve
+      const magnitude = quantize ? Math.round(amount * quantize) / quantize : amount
+      const scale = (invert ? -magnitude : magnitude) / length
+      return { x: x * scale, y: y * scale }
+    }
+  }
+
   function button(binding: ButtonBinding): () => boolean {
     switch (binding._tag) {
       case "Key":
@@ -146,5 +165,5 @@ export function signals() {
     movement.x = movement.y = scroll.x = scroll.y = 0
   }
 
-  return { axis, button, held, fingers, mouse, movement, scroll, devices, pads, flush }
+  return { axis, button, vector, held, fingers, mouse, movement, scroll, devices, pads, flush }
 }

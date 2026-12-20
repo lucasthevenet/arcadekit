@@ -65,7 +65,7 @@ export function propCodec(spec: Scene.Spec) {
 }
 
 export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> & { init: Scene.Initialize<D> }): Scene.Scene<D> {
-  const { name, version = 1, clock, messages = [], events = [], input = {} } = spec
+  const { name, version = 1, clock, messages = [], events = [], input = Input.empty } = spec
   if (!name.trim() || !Number.isSafeInteger(version) || version < 1) throw new TypeError("Invalid scene name or version")
   const messageTypes = registry("Message", messages)
   if (messages.length !== messageTypes.size) throw new TypeError("Duplicate message")

@@ -6,7 +6,7 @@ import { Multiplayer } from "arcadekit/multiplayer"
 import { Replay } from "arcadekit/replay"
 import { Dash, Race } from "../examples/multiplayer/multiplayer.ts"
 
-const layout = { move: Input.axis(), boost: Input.button() }
+const layout = Input.layout({ move: Input.axis(), boost: Input.button() })
 const pad = (x: number, pressed = false): Input.GamepadState => ({
   axes: [x], buttons: [{ pressed, value: pressed ? 1 : 0 }]
 })
@@ -75,7 +75,7 @@ it("sticks rescale dead zones, apply curves and quantize before threshold crossi
 })
 
 it("a gamepad disconnect cancels that pad without dropping another player's press", () => {
-  const reader = Input.controller({}, {
+  const reader = Input.controller(Input.empty, {
     triggers: [Input.release(Input.gamepad(0), "one"), Input.press(Input.gamepad(0, 1), "two")]
   })
   reader.sample([pad(0, true), pad(0)])
@@ -107,7 +107,7 @@ it("touch zones follow each contact independently until lift or cancellation", (
 })
 
 it("pointer positions persist and deltas accumulate for exactly one tick", () => {
-  const reader = Input.controller({ x: Input.axis(), y: Input.axis(), dx: Input.axis(), zoom: Input.axis() }, {
+  const reader = Input.controller(Input.layout({ x: Input.axis(), y: Input.axis(), dx: Input.axis(), zoom: Input.axis() }), {
     bindings: { x: Input.pointer("x"), y: Input.pointer("y"), dx: Input.delta("x", 20), zoom: Input.wheel() },
     triggers: [Input.press(Input.mouse("right"), "look")]
   })
@@ -169,7 +169,7 @@ it("invalid bindings fail at setup and the input queue is bounded", () => {
   assert.throws(() => Input.seats(["a", "a"], layout), TypeError)
   assert.throws(() => Input.controller(layout, { bindings: { move: Input.key("KeyA") as never } }), /axis binding/)
   assert.throws(() => Input.controller(layout, { bindings: { missing: Input.key("KeyA") } as never }), /Unknown input/)
-  const reader = Input.controller({}, { onPress: { KeyA: "a" } }, { inputCapacity: 1 })
+  const reader = Input.controller(Input.empty, { onPress: { KeyA: "a" } }, { inputCapacity: 1 })
   reader.key("KeyA", true)
   reader.key("KeyA", false)
   reader.key("KeyA", true)

@@ -254,7 +254,7 @@ it.effect("the scoped client recovers an evicted baseline and sends input using 
     assert.equal(submitted.player, "coral")
     assert.equal(submitted.match, match)
     assert.deepEqual([submitted.input, submitted.commands], [{ move: 1 }, [{ id: 1, value: { _tag: "Dash" } }]])
-    assert.equal((yield* Effect.flip(reader.send(6, { move: 2 })))._tag, "ReplicationFailure")
+    assert.equal((yield* Effect.flip(reader.send(6, { move: Infinity })))._tag, "ReplicationFailure")
   }), 5000)
 
 it.effect("a blocked writer coalesces unsent views and receives a usable latest snapshot", () =>

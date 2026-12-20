@@ -69,7 +69,7 @@ test("seeded draws survive a checkpoint and held input resets every tick", () =>
   const scene = Scene.define({
     name: "Draw", version: 2, clock: Tick.fixed(50),
     model: Schema.Struct({ samples: Schema.Array(Schema.Finite), moving: Schema.Boolean, x: Schema.Finite }),
-    input: { x: Input.axis(), moving: Input.button() }
+    input: Input.layout({ x: Input.axis(), moving: Input.button() })
   }).logic({
     init: ({ random }) => ({ samples: [random()], moving: false, x: 0 }),
     step: $ => $.evolve({
@@ -90,7 +90,7 @@ test("seeded draws survive a checkpoint and held input resets every tick", () =>
   assert.equal(scene.step(copy).state.model.moving, false)
   assert.equal(scene.step(copy).state.model.x, -0.5)
   assert.throws(() => scene.step(initial, { input: { x: NaN } }), TypeError)
-  assert.throws(() => scene.step(initial, { input: { x: 1.01 } }), TypeError)
+  assert.equal(scene.step(initial, { input: { x: 1.01 } }).input.x, 1)
   assert.throws(() => scene.initial({}, { seed: -1 }), RangeError)
 })
 

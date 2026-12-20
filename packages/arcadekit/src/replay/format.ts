@@ -13,7 +13,7 @@ const receipt = Schema.Struct({ player, message: Schema.JsonObject })
 const frame = Schema.Struct({
   roster: Schema.optionalKey(Roster),
   name: Schema.String, id: number,
-  inputs: Schema.NonEmptyArray(Schema.Record(Schema.String, Schema.Union([Schema.Finite, Schema.Boolean]))),
+  inputs: Schema.NonEmptyArray(Schema.Record(Schema.String, Schema.Union([Schema.Finite, Schema.Boolean, Schema.Struct({ x: Schema.Finite, y: Schema.Finite })]))),
   receipts: Schema.Array(receipt),
   emissions: Schema.optionalKey(Schema.Array(Emission)),
   scheduled: Schema.optionalKey(Schema.Array(Schema.Struct({ key: Schema.String, receipt }))),

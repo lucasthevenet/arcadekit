@@ -81,7 +81,7 @@ export function define<const S extends Spec>(name: string, spec: S) {
     ...spec,
     ...(spec.read && { read: Object.freeze({ ...spec.read }) }),
     ...(spec.write && { write: Object.freeze({ ...spec.write }) }),
-    ...(spec.input && { input: Object.freeze({ ...spec.input }) }),
+    ...(spec.input && { input: spec.input }),
     ...(spec.relations && { relations: Object.freeze([...spec.relations]) }),
     ...(spec.events && { events: Object.freeze([...spec.events]) }),
     ...(spec.before && { before: Object.freeze([...spec.before]) }),

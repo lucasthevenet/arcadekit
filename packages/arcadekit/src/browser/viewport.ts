@@ -4,6 +4,7 @@ import { Mount, type View } from "effect/ui"
 import type { Html } from "effect/ui/html"
 import type * as Scene from "../Scene.js"
 import type * as Session from "../Session.js"
+import * as Input from "../Input.js"
 import { instanceInputs } from "../internal/inputs.js"
 import type { Sample } from "../internal/trace.js"
 import * as Presentation from "../ui/Presentation.js"
@@ -152,7 +153,7 @@ export function viewport<D extends Scene.Spec, M>(
       yield* Effect.scoped(Effect.gen(function*() {
         const device = yield* renderer.open(canvas)
         const controls = interactive ? yield* attach<Scene.InputLayout<D>, Scene.Intent<D>>(
-          canvas, (renderer.scene.spec.input ?? {}) as Scene.InputLayout<D>, renderer, registry.capacity, registry.reset
+          canvas, (renderer.scene.spec.input ?? Input.empty) as Scene.InputLayout<D>, renderer, registry.capacity, registry.reset
         ) : undefined
         let size = renderer.size
         yield* registry.add({

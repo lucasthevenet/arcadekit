@@ -29,7 +29,7 @@ export function single<D extends Scene.Spec, E, R, H, N, F>(
     let current = yield* session.read(s => s).pipe(Effect.orDie)
     let previous = current
     const controls = yield* attach<Scene.InputLayout<D>, Scene.Intent<D>>(
-      canvas, (screen.scene.spec.input ?? {}) as Scene.InputLayout<D>, screen, options.inputCapacity ?? 256, () => {
+      canvas, (screen.scene.spec.input ?? Input.empty) as Scene.InputLayout<D>, screen, options.inputCapacity ?? 256, () => {
         clock.reset()
         session[Trace].probe?.idle()
         previous = current
@@ -77,12 +77,12 @@ export function composed<S extends Scene.Any, I extends S, E, R, P, H, N, F>(
         if (focus.status === "active" && sameScene(focus.scene, scene)) installController(next)
       }
       const mapping = profiles<L, A, A>(
-        (scene.spec.input ?? {}) as L, {}, options.inputCapacity ?? 256, install, message => message
+        (scene.spec.input ?? Input.empty) as L, {}, options.inputCapacity ?? 256, install, message => message
       )
       mappings.set(scene.step, mapping)
       return mapping
     }
-    const idle = Input.controller({} as L, {})
+    const idle = Input.controller(Input.empty as L, {})
     function foreground() {
       const focus = current.current
       if (focus.status !== "active") return idle

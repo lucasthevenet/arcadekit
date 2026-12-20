@@ -12,7 +12,7 @@ const start = { x: 16, height: 0, vy: 0, collected: [] }
 export const Run = Scene.define({
   name: "Gem Run",
   clock: Tick.fixed(60),
-  input: { jump: Input.button() },
+  input: Input.layout({ jump: Input.button() }),
   model: Schema.Struct({
     x: Schema.Finite,
     height: Schema.Finite,

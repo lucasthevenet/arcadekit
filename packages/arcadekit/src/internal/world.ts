@@ -20,7 +20,7 @@ export interface Frame {
   readonly tick: number
   readonly dt: number
   readonly random: Scene.Random
-  readonly input: Readonly<Record<string, number | boolean>>
+  readonly input: Readonly<Record<string, number | boolean | import("../math/Vec2.js").Vec2>>
   readonly players: readonly (import("../Player.js").Status & { readonly input: Frame["input"] })[]
   readonly record: (fact: { readonly _tag: string }) => unknown
 }

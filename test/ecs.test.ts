@@ -119,7 +119,7 @@ it("same-phase structural changes wait for the barrier and later phases see them
 
 it("resource access, sparse values, inputs, frequency and system order are explicit", () => {
   const Total = Resource.make("Total", Schema.Int, () => 0)
-  const input = { boost: Input.button() }
+  const input = Input.layout({ boost: Input.button() })
   const Multiply = System.define("Multiply", {
     phase: Phase.motion, write: { total: Total }, query: Query.make({ write: { package: Cargo } })
   }).make(({ resources, rows }) => {

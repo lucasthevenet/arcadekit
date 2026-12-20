@@ -6,7 +6,16 @@ sidebar: { attrs: { data-interactive: "true", title: Includes an interactive exa
 
 import Analog from "../../../components/examples/Analog.astro"
 
-Describe a scene’s controls with `Input.axis()` and `Input.button()`. Choose the devices in the view. Each tick receives axes in `[-1, 1]` and boolean buttons.
+Define one player’s controls with `Input.layout`. Choose the devices in the view. Each tick receives axes in `[-1, 1]`, vectors inside the unit disk and boolean buttons.
+
+```ts
+import { Input } from "arcadekit"
+
+const Pilot = Input.layout({ move: Input.vector({ steps: 127 }), throttle: Input.axis(), brake: Input.button() })
+const turning = Input.sample(Pilot, { move: { x: 0.7, y: 0.7 } })
+```
+
+Missing controls take their neutral values. The optional `steps` quantizes each component per direction. The wire codec encodes a quantized vector as a pair of integers. Local play, rollback and replay use the same bounded values. Bind a vector with `Input.wasd`, `Input.arrows`, `Input.xy(x, y)` or `Input.analog(Input.stick("Left"), { deadZone: 0.15 })` for a radial dead zone.
 
 Move the stick toward the center. Inside the shaded dead zone, `steer` stays at zero. Outside it, the curve softens small movements. The dashed line shows the raw input.
 
@@ -71,7 +80,7 @@ A context takes over controls for its Effect scope. Closing it restores the prev
 ## Local players and custom drivers
 
 ```ts
-const seats = Input.seats(["coral", "mint"], { move: Input.axis() })
+const seats = Input.seats(["coral", "mint"], Input.layout({ move: Input.axis() }))
 const bindings = seats.bindings({
   coral: { move: Input.keys("KeyA", "KeyD") },
   mint: { move: Input.gamepadAxis("LeftX", 1) }

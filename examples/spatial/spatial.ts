@@ -32,9 +32,9 @@ function orbitAt(orbit: Component.Data<typeof Orbit>, time: number) {
 export const Survey = Scene.define({
   name: "OrbitSurvey", clock: Tick.fixed(60), world: space, messages: [Configure, Select],
   events: [Changed, Selected],
-  input: {
+  input: Input.layout({
     x: Input.axis(), y: Input.axis(), drag: Input.button(), touching: Input.button(), touchX: Input.axis(), touchY: Input.axis()
-  },
+  }),
   model: Schema.Struct({
     ...config, elapsed: Schema.Int, cursor: Vec2.schema, hits: Schema.Array(Schema.Int),
     closest: Schema.Int, distance: Schema.Finite

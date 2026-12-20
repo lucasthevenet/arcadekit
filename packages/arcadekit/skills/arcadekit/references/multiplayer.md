@@ -12,7 +12,7 @@ In the harbor, both crew members hold ready to depart. The pilot uses the keyboa
 // src/crew/Local.ts
 import { Input } from "arcadekit"
 
-export const crew = Input.seats(["pilot", "keeper"], { ready: Input.button() })
+export const crew = Input.seats(["pilot", "keeper"], Input.layout({ ready: Input.button() }))
 export const readyBindings = crew.bindings({
   pilot: { ready: Input.key("Enter") },
   keeper: { ready: Input.gamepad("South") }

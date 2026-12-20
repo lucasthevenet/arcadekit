@@ -185,14 +185,14 @@ it.effect("window limits, invalid wire values, spoofed senders, stale sessions a
     assert.ok((yield* bad(JSON.stringify({ ...JSON.parse(snapshot), match: "other" }))) instanceof Multiplayer.InvalidPacket)
     const wrong = Multiplayer.bind(Multiplayer.define(Race.scene, { ...Race.definition, build: "v2" }), Race.players)
     assert.ok((yield* Effect.flip(Multiplayer.client(wrong, "mint", snapshot, { maxPrediction: 2 }))) instanceof Multiplayer.InvalidPacket)
-    assert.ok((yield* Effect.flip(client.step({ move: 2 }))) instanceof Multiplayer.InvalidPacket)
+    assert.ok((yield* Effect.flip(client.step({ move: Infinity }))) instanceof Multiplayer.InvalidPacket)
     const { packet } = yield* client.step({ move: 1 })
     const data = JSON.parse(packet)
     const edit = (fields: object) => JSON.stringify({ ...data, ...fields })
     const spoof = yield* Effect.flip(host.receive("coral", packet))
     assert.ok(spoof instanceof Multiplayer.InvalidPacket)
     for (const value of ["", "a".repeat(65_537), edit({ tick: -1 }), edit({ tick: 1.2 }),
-      edit({ version: 1 }), edit({ match: "two" }), edit({ extra: "no" }), edit({ input: { move: 2 } }),
+      edit({ version: 1 }), edit({ match: "two" }), edit({ extra: "no" }), edit({ input: { move: "2" } }),
       edit({ commands: [{ id: 1, value: "not-dash" }] }), edit({ commands: [{ id: 0, value: { _tag: "Dash" } }] }),
       edit({ commands: [{ id: 2, value: { _tag: "Dash" } }, { id: 2, value: { _tag: "Dash" } }] })]) {
       assert.ok((yield* Effect.flip(host.receive("mint", value))) instanceof Multiplayer.InvalidPacket)
@@ -258,7 +258,7 @@ it.effect("late thrust rewinds ECS columns, solver bytes and contact history in 
     const floor = Body.fixed({ shape: Shape.box(12, 0.5) })
     const scene = Scene.define({
       name: "Bounce", clock: Tick.fixed(60), world: World.define(engine),
-      input: { thrust: Input.axis() }, events: [Physics2D.Contact], model: Schema.Int
+      input: Input.layout({ thrust: Input.axis() }), events: [Physics2D.Contact], model: Schema.Int
     }).logic({
       init({ world }) {
         world.spawn(Body.prefab, Body.at(floor, { x: 0, y: -0.25 }))
@@ -362,7 +362,7 @@ it.effect("prepared scenes, command codecs and custom prediction work across a j
     class Add extends Message.player("Add", { input: { amount: Schema.NumberFromString } }) {}
     const Counter = Scene.define({
       name: "Counter", model: Schema.Int, prepared: Schema.Int, clock: Tick.fixed(30),
-      input: { held: Input.button() }, messages: [Add],
+      input: Input.layout({ held: Input.button() }), messages: [Add],
       events: [Added]
     }).logic({
       init: ({ prepared }) => prepared,

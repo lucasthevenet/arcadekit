@@ -5,7 +5,7 @@ import { BrowserHost, Canvas } from "arcadekit/browser"
 export const Rink = Scene.define({
   name: "Rink",
   model: Schema.Struct({ x: Schema.Finite }),
-  input: { steer: Input.axis() },
+  input: Input.layout({ steer: Input.axis() }),
   clock: Tick.fixed(60)
 }).logic({
   init: () => ({ x: 160 }),

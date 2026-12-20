@@ -36,7 +36,7 @@ The default range is 1–60 ticks with up to two messages per tick. Set equal bo
 import { Input } from "arcadekit"
 import { Devices } from "arcadekit/testing"
 
-const rig = Devices.make({ move: Input.axis() }, {
+const rig = Devices.make(Input.layout({ move: Input.axis() }), {
   bindings: { move: Input.strongest(Input.keys("KeyA", "KeyD"), Input.gamepadAxis("LeftX")) },
   onPress: { Space: "dash" }
 })

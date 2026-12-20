@@ -124,7 +124,7 @@ export function play<G extends Program>(
           const messages = yield* Effect.forEach(expected.receipts, r =>
             Effect.map(scene.decodeMessage(r.message), message => r.player ? { player: r.player, message } : message)).pipe(Effect.mapError(invalid))
           // Receipts already carry every command in dispatch order. Only replay the controls here.
-          const input = expected.inputs.map(values => ({ input: Input.sample(scene.spec.input ?? {}, values), commands: [] }))
+          const input = expected.inputs.map(values => ({ input: Input.sample(scene.spec.input ?? Input.empty, values), commands: [] }))
           let frame: Frame
           try {
             frame = simulate(slot, messages, input, undefined, reactions.get(slot.id), expected.roster)

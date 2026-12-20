@@ -10,9 +10,9 @@ import type { Protocol } from "./definition.js"
 const strict = { onExcessProperty: "error" } as const
 const tick = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }))
 const count = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }))
-const version = 5
+const version = 6
 const header = { version: Schema.Literal(version), match: Schema.String, signature: Schema.String }
-const controls = Schema.Record(Schema.String, Schema.Union([Schema.Finite, Schema.Boolean]))
+const controls = Schema.Record(Schema.String, Schema.Union([Schema.Finite, Schema.Boolean, Schema.Tuple([Schema.Finite, Schema.Finite])]))
 const applied = Schema.Struct({ id: tick, generation: tick, value: Schema.Json })
 const input = Schema.TaggedStruct("Input", {
   ...header, tick, player: Schema.String, generation: tick, input: controls,
@@ -87,21 +87,19 @@ export function protocol<P extends string, L extends Input.Layout, C>(rules: Pro
   const { messages: command, signature, players } = rules
   const encode = command && Schema.encodeUnknownSync(command, strict)
   const decode = command && Schema.decodeUnknownSync(command, strict)
-  const keys = Object.keys(rules.input)
+  const keys = Object.keys(rules.input.controls)
   // The longest JSON number in every control, so a queue that fits beside them fits beside any controls.
-  const widest = Object.fromEntries(keys.map(key => [key, -Number.MAX_VALUE]))
+  const widest = Object.fromEntries(keys.map(key => [key,
+    rules.input.controls[key]!._tag === "Vector" ? [-Number.MAX_VALUE, -Number.MAX_VALUE] : -Number.MAX_VALUE
+  ]))
   // A player's entry holds at most one packet of controls and one of commands, plus its heard tick.
   const maxFrame = (2 * maxInput + 2048) * players.length + 256
-  // JSON encodes negative zero as zero. Apply the same normalization before predicting locally.
-  function normalized(values: Partial<Input.State<L>>) {
-    const result = Input.sample(rules.input, values)
-    if (!Object.values(result).some(v => Object.is(v, -0))) return result
-    return Object.freeze(Object.fromEntries(Object.entries(result).map(([k, v]) => [k, Object.is(v, -0) ? 0 : v]))) as Input.State<L>
-  }
+  const encodeControls = Schema.encodeUnknownSync(rules.input.schema, strict)
+  const decodeControls = Schema.decodeUnknownSync(rules.input.schema, strict)
 
   function readControls(values: typeof controls.Type) {
     if (Object.keys(values).length !== keys.length) throw new TypeError("Incomplete controls")
-    return normalized(values as Partial<Input.State<L>>)
+    return freeze(decodeControls(values)) as Input.State<L>
   }
 
   function readCommands(data: readonly { id: number; value: Schema.Json; generation?: number }[], generation?: number): Command<C>[] {
@@ -130,7 +128,7 @@ export function protocol<P extends string, L extends Input.Layout, C>(rules: Pro
       if (!rules.predict) return previous
       const values = rules.predict({ player, tick, previous })
       sync(values)
-      return normalized(values)
+      return Input.sample(rules.input, values)
     },
     command(generation: number, id: number, value: C): Command<C> {
       if (!encode) throw new TypeError("Commands need a schema")
@@ -149,7 +147,7 @@ export function protocol<P extends string, L extends Input.Layout, C>(rules: Pro
       return commands
     },
     submit(match: string, player: P, generation: number, tick: number, values: Partial<Input.State<L>>, commands: readonly Queued<C>[]) {
-      const packet = bounded(encodeInput(match, player, generation, tick, Input.sample(rules.input, values), commands), maxInput)
+      const packet = bounded(encodeInput(match, player, generation, tick, encodeControls(Input.sample(rules.input, values)), commands), maxInput)
       // Predict with the same decoded controls the authority will use.
       return { packet, input: readControls(readInput(JSON.parse(packet)).input) }
     },
@@ -164,7 +162,7 @@ export function protocol<P extends string, L extends Input.Layout, C>(rules: Pro
     frame(match: string, tick: number, choices: readonly Choice<L, C>[], heard: readonly number[], hash?: string, roster?: readonly Player.Status[]) {
       return bounded(JSON.stringify({
         _tag: "Frame", version, match, signature, tick, roster,
-        players: choices.map(({ input, commands }) => ({ input, commands: written(commands) })), heard, hash
+        players: choices.map(({ input, commands }) => ({ input: encodeControls(input), commands: written(commands) })), heard, hash
       }), maxFrame)
     },
     receiveFrame(match: string, packet: string): Authority<L, C> {
@@ -181,7 +179,7 @@ export function protocol<P extends string, L extends Input.Layout, C>(rules: Pro
       }
     },
     snapshot(match: string, checkpoint: string, previous: readonly Choice<L, C>[], player: P | null, generation: number, accepted: number) {
-      const payload = { match, signature, players, maxPrediction, checkpoint, previous: previous.map(c => c.input), player, generation, accepted }
+      const payload = { match, signature, players, maxPrediction, checkpoint, previous: previous.map(c => encodeControls(c.input)), player, generation, accepted }
       return JSON.stringify({ _tag: "Snapshot", version, ...payload, hash: hash(payload) })
     },
     join(player: P | null, packet: string) {

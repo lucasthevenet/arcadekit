@@ -740,11 +740,11 @@ it.live("a viewport owns one animation loop, clears old edges and leaves the ses
     const calls: string[] = []
     const live = (name: string) => ({ name, step: () => Effect.sync(() => { steps++ }) })
     const view = BrowserHost.view(s.canvas, {
-      layout: {}, onPress: { Space: "boost" },
+      layout: Input.empty, onPress: { Space: "boost" },
       mount: Effect.acquireRelease(
         Effect.sync(() => {
           mounts++
-          return (session: ReturnType<typeof live>, frame: BrowserHost.ViewFrame<{}, string>) =>
+          return (session: ReturnType<typeof live>, frame: BrowserHost.ViewFrame<typeof Input.empty, string>) =>
             Effect.sync(() => { calls.push([session.name, ...frame.commands].join(" ")) })
         }),
         () => Effect.sync(() => { releases++ })

@@ -32,7 +32,7 @@ export type Checks = [
 ]
 client.step({})
 // @ts-expect-error the player layout is declared on the scene
-Multiplayer.define(Ranked, { maxPlayers: 2, input: { axis: Input.axis() } })
+Multiplayer.define(Ranked, { maxPlayers: 2, input: Input.layout({ axis: Input.axis() }) })
 // @ts-expect-error no manual packing of per-player controls
 Multiplayer.define(Ranked, { maxPlayers: 2, controls: () => ({}) })
 // @ts-expect-error trusted messages are not player requests

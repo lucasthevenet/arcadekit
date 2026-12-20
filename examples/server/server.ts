@@ -18,7 +18,7 @@ export const Court = Scene.define({
   }),
   messages: [Serve],
   events: [Served],
-  input: { aim: Input.axis(), active: Input.button() }
+  input: Input.layout({ aim: Input.axis(), active: Input.button() })
 }).logic({
   init: () => ({
     coral: fresh(), blue: fresh(), playing: false, serveAt: 0, x: 400, y: 200, dx: 0, dy: 0, rally: 0

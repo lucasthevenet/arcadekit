@@ -13,7 +13,7 @@ export const links = {
 } as const
 
 export const Flight = Scene.define({
-  name: "EchoPass", clock: Tick.fixed(hz), input: { climb: Input.button() },
+  name: "EchoPass", clock: Tick.fixed(hz), input: Input.layout({ climb: Input.button() }),
   model: Schema.Struct({ y: Schema.Finite, velocity: Schema.Finite, passed: Schema.Int, score: Schema.Int })
 }).logic({
   init: () => ({ y: 183, velocity: 0, passed: 0, score: 0 }),

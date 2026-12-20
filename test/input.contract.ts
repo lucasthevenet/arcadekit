@@ -8,7 +8,7 @@ import { Continue, Pause, PauseRun, WindRelay } from "../examples/relay/relay.ts
 import { RelayScreen } from "../examples/relay/relay-canvas.ts"
 import { Screen } from "../examples/rink/rink.ts"
 
-const pair = Input.seats(["one", "two"], { move: Input.axis(), select: Input.button() })
+const pair = Input.seats(["one", "two"], Input.layout({ move: Input.axis(), select: Input.button() }))
 const controller = Input.controller(pair.layout, {
   bindings: pair.bindings({
     one: { move: Input.gamepadAxis("LeftX"), select: Input.gamepad("South") },

@@ -1,8 +1,9 @@
+import { layout as define } from "./layout.js"
 import type { Layout, State } from "../Input.js"
 import type { Bindings } from "./bindings.js"
 
 export type SeatLayout<P extends string, L extends Layout> = {
-  readonly [K in keyof L & string as `${P}.${K}`]: L[K]
+  readonly [K in keyof L["controls"] & string as `${P}.${K}`]: L["controls"][K]
 }
 
 /** Share one layout between local players. Flat names keep replay, ECS and wire formats unchanged. */
@@ -11,10 +12,10 @@ export function seats<const P extends string, const L extends Layout>(players: r
   if (!order.length || order.some(p => !p.trim() || p.includes(".")) || new Set(order).size !== order.length) {
     throw new TypeError("Expected unique seat names without dots")
   }
-  type Combined = SeatLayout<P, L>
-  const entries = Object.entries(controls)
-  const layout = Object.freeze(Object.fromEntries(order.flatMap(p =>
-    entries.map(([name, control]) => [`${p}.${name}`, control])))) as Combined
+  type Combined = Layout<SeatLayout<P, L>>
+  const entries = Object.entries(controls.controls)
+  const layout = define(Object.fromEntries(order.flatMap(p =>
+    entries.map(([name, control]) => [`${p}.${name}`, control]))) as SeatLayout<P, L>)
 
   function bindings(byPlayer: Readonly<Partial<Record<P, Bindings<L>>>>): Bindings<Combined> {
     return Object.freeze(Object.fromEntries(order.flatMap(p =>
@@ -24,7 +25,7 @@ export function seats<const P extends string, const L extends Layout>(players: r
   function read(input: State<Combined>, player: P): State<L> {
     if (!order.includes(player)) throw new TypeError(`Unknown seat ${player}`)
     return Object.freeze(Object.fromEntries(entries.map(([name]) =>
-      [name, input[`${player}.${name}` as keyof Combined]]))) as State<L>
+      [name, input[`${player}.${name}` as keyof Combined["controls"]]]))) as unknown as State<L>
   }
 
   return Object.freeze({ players: order, layout, bindings, read })

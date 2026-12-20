@@ -40,7 +40,7 @@ const clamp = (x: number, low: number, high: number) => Math.max(low, Math.min(x
 export const Reef = Scene.define({
   name: "LanternReef", clock: Tick.fixed(hz),
   model: Schema.Struct({ amber: vessel, aqua: vessel, sites: Schema.Array(site) }),
-  input: { x: axis(), y: axis(), point: button() }
+  input: Input.layout({ x: axis(), y: axis(), point: button() })
 }).logic({
   init($) {
     const offset = () => Math.floor($.random() * 17) - 8
