@@ -142,7 +142,7 @@ export function overlay(
       count += rows.length
       if (!marker) continue
       const position = Math.round(i / (entries.length - 1) * 400)
-      if (!marks.has(position) || marker === "Rejected" || marker === "Failed") marks.set(position, marker)
+      if (!marks.has(position) || marker === "Failed") marks.set(position, marker)
     }
     for (const [position, kind] of marks) {
       const mark = doc.createElement("i")

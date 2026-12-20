@@ -194,7 +194,7 @@ export function views(doc: Document, render: () => void, select: (index: number)
     if (!shown) {
       content.append(any
         ? empty("No matching activity", "Change the filter to see other actions, events or transitions.")
-        : empty("No activity yet", "Actions, rejections, events and transitions will appear here."))
+        : empty("No activity yet", "Actions, events and transitions will appear here."))
     }
   }
 

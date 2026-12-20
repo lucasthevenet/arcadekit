@@ -11,26 +11,24 @@ it.effect("a boost is legal on the exact cooldown boundary", () =>
       .emitted(new Boosted({ readyAt: 31 }))
       .expect({ distance: 13, charges: 1 })
     s.send(new Boost()).step()
-      .rejected(new CoolingDown({ remaining: 29 }))
+      .emitted(new CoolingDown({ remaining: 29 }))
       .expect({ distance: 14, charges: 1 })
     s.step(28).at(30).send(new Boost()).step()
       .emitted(new Boosted({ readyAt: 61 }))
       .expect({ distance: 55, charges: 0 })
-    s.send(new Boost()).step().rejected(new Empty())
+    s.send(new Boost()).step().emitted(new Empty())
     s.step(44).at(76).emitted(new Finished({ ticks: 76 }))
       .expect({ distance: 100, finished: true })
-    s.send(new Boost()).step().rejected(new RaceOver()).expectNoEvents()
+    s.send(new Boost()).step().emitted(new RaceOver()).expectNoEvents()
   }))
 
 it("two intents in a tick see each other's changes and get separate receipts", () => {
   const initial = Race.initial({ runId: "same-tick" })
   const first = new Boost()
   const second = new Boost()
-  const { receipts, state } = Race.step(initial, { actions: [first, second] })
-  assert.deepEqual(receipts, [
-    { _tag: "Accepted", tick: 1, action: first, events: [new Boosted({ readyAt: 31 })] },
-    { _tag: "Rejected", tick: 1, action: second, reason: new CoolingDown({ remaining: 30 }) }
-  ])
+  const { receipts, state, events } = Race.step(initial, { actions: [first, second] })
+  assert.deepEqual(receipts, [{ tick: 1, action: first }, { tick: 1, action: second }])
+  assert.deepEqual(events, [new Boosted({ readyAt: 31 }), new CoolingDown({ remaining: 30 })])
   assert.equal(state.model.charges, 1)
   assert.equal(initial.model.charges, 2)
 })
@@ -54,7 +52,7 @@ it.effect("a successful story scope cannot leave work unobserved", () => Effect.
   }
   const s = Story.start(Race, { runId: "refusal" })
   s.send(new Boost()).send(new Boost()).step().emitted(new Boosted({ readyAt: 31 }))
-  assert.throws(() => s.done(), /unacknowledged rejections/)
+  assert.throws(() => s.done(), /unexpected events/)
 }))
 
 it("all 5,565 two-boost schedules agree with an arithmetic oracle across a checkpoint", () => {

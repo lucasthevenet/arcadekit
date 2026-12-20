@@ -33,7 +33,7 @@ Use `Input.strongest` to combine keyboard, gamepad and touch axes. Wrap `Input.g
 
 Keyboard codes are physical. A combined button fires when its overall value changes. Avoid registering the same press in both `onPress` and `triggers`. Click or tab into the canvas for keyboard and gamepad input. Blur clears held values and queued commands. Gamepads are polled once per tick. After refocus, release held buttons and center the stick before the next press or movement.
 
-For a UI button that needs the exact refusal, send the action once from its handler. In the campaign, use `const ticket = yield* handle.player(Run).send(new LightBeacon())` and inspect `yield* ticket.awaitConfirmed`. The host advances the tick. Keep this work outside the view.
+For exact feedback, start observing confirmed events before sending. Carry a request ID through the action and its outcome event. Keep this work outside the view.
 
 For a single scene, use `yield* handle.input.rebind(patch)`. For a composition, select the scene with `yield* handle.input(Run).rebind(patch)`. A rebind merges named bindings and replaces any supplied trigger lists or shortcut tables.
 

@@ -1,20 +1,19 @@
 import { Schema } from "effect"
-import { Action, Event, Rejection, Scene, Tick } from "arcadekit"
+import { Action, Event, Scene, Tick } from "arcadekit"
 
 export class Boosted extends Event.make("Boosted", {
   readyAt: Schema.Int
 }) {}
 
-export class CoolingDown extends Rejection.make("CoolingDown", {
+export class CoolingDown extends Event.make("CoolingDown", {
   remaining: Schema.Int
 }) {}
-export class Empty extends Rejection.make("Empty") {}
-export class RaceOver extends Rejection.make("RaceOver") {}
+export class Empty extends Event.make("Empty") {}
+export class RaceOver extends Event.make("RaceOver") {}
 
 export class Boost extends Action.make("Boost", {
   input: {},
-  events: [Boosted],
-  rejects: [CoolingDown, Empty, RaceOver]
+  events: [Boosted, CoolingDown, Empty, RaceOver]
 }) {}
 
 export class Finished extends Event.make("Finished", {
@@ -41,9 +40,9 @@ export const Race = RaceDef.logic({
   update: {
     Boost: $ => {
       const { model: m, tick } = $
-      if (m.finished) return $.reject(new RaceOver())
-      if (m.charges === 0) return $.reject(new Empty())
-      if (tick < m.readyAt) return $.reject(new CoolingDown({ remaining: m.readyAt - tick }))
+      if (m.finished) return $.emit(new RaceOver())
+      if (m.charges === 0) return $.emit(new Empty())
+      if (tick < m.readyAt) return $.emit(new CoolingDown({ remaining: m.readyAt - tick }))
       const readyAt = tick + 30
       return $.evolve({ charges: n => n - 1, readyAt, distance: n => n + 12 })
         .emit(new Boosted({ readyAt }))

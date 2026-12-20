@@ -59,7 +59,6 @@ export type Dispatch<D extends Spec> =
   | { readonly player: Player.Seat; readonly action: Player.Intent<D> }
 
 export type Fact<D extends Spec> = Events<D>["Type"]
-export type Refusal<D extends Spec> = Actions<D>["rejects"][number]["Type"]
 
 /** Even a model with no fields must reject promises and suspended work. */
 export type Next<D extends Spec> = (unknown extends Model<D>
@@ -128,18 +127,12 @@ export interface Result<D extends Spec, F extends Fact<D> = Fact<D>, R = never> 
 export type Update<D extends Spec, A extends Actions<D>> = Read<D> & Scheduler<D>
   & Result<D, A["events"][number]["Type"] & Fact<D>>
   & (A extends { source: "player" } ? { readonly player: Player.Active } : {})
-  & { readonly reject: (reason: A["rejects"][number]["Type"]) => Refused<A> }
-
-export interface Refused<A extends Action.Any> {
-  readonly _tag: "Refused"
-  readonly reason: A["rejects"][number]["Type"]
-}
 
 export interface FrameContext<D extends Spec> extends Write<D>, Result<D> {}
 type Inputs<D extends Spec> = D extends { world: World.Plan; events: readonly Event.Any[] } ? D["events"][number] : never
 type Updates<D extends Spec> = {
   readonly [A in Actions<D> as A["tag"]]: ($: Update<D, A>, action: A["Type"]) =>
-    Next<D> | Result<D, A["events"][number]["Type"] & Fact<D>, unknown> | Refused<A>
+    Next<D> | Result<D, A["events"][number]["Type"] & Fact<D>, unknown>
 } & {
   readonly [F in Inputs<D> as F["tag"]]?: ($: FrameContext<D>, event: F["Type"]) => Next<D> | Result<D, Fact<D>, unknown>
 }
@@ -195,10 +188,7 @@ export interface Batch<D extends Spec> {
 export type Receipt<A extends Action.Any> = A extends Action.Any ? {
   readonly tick: number
   readonly action: A["Type"]
-} & (A extends { readonly source: "player" } ? { readonly player: Player.Seat } : {}) & (
-  | { readonly _tag: "Accepted"; readonly events: ReadonlyArray<A["events"][number]["Type"]> }
-  | { readonly _tag: "Rejected"; readonly reason: A["rejects"][number]["Type"] }
-) : never
+} & (A extends { readonly source: "player" } ? { readonly player: Player.Seat } : {}) : never
 
 /**
  * Result of one tick, including the new state, sampled controls, emitted facts and action receipts.

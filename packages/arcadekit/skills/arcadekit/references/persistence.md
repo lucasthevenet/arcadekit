@@ -109,7 +109,7 @@ it.effect("replay preserves a lamp press made one tick too early", () =>
     yield* session.step({ move: 1 })
     const receipt = yield* ticket.awaitConfirmed
     const end = yield* Replay.verify(Run, yield* recorder.stop)
-    expect(receipt._tag).toBe("Rejected")
+    expect(receipt.tick).toBe(114)
     expect(end.state.model).toEqual({ x: 268, lit: 0, finishedAt: null })
   }))
 ```

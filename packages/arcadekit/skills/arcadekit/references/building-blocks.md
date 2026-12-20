@@ -1,6 +1,6 @@
 # Implement scene rules
 
-Import `Scene`, `Tick`, `Input`, `Action`, `Event` and `Rejection` from `arcadekit` and `Schema` from `effect`. Use the scene's concrete inferred type throughout so TypeScript can check the handlers, bindings and tests against the same contract.
+Import `Scene`, `Tick`, `Input`, `Action` and `Event` from `arcadekit` and `Schema` from `effect`. Use the scene's concrete inferred type throughout so TypeScript can check the handlers, bindings and tests against the same contract.
 
 ## Declare the scene
 
@@ -46,8 +46,7 @@ Declare message classes by extending the corresponding factory. Use stable, dist
 | Declaration | Handler in `make` |
 | --- | --- |
 | `Event.make(tag, fields)` | Emit a fact with `$.emit(event)` for a parent, policy or observer. |
-| `Rejection.make(tag, fields)` | Return `$.reject(reason)` to discard the current action's edits. |
-| `Action.make(tag, { input, events, rejects })` | Implement `update[tag]($, action)` synchronously. Use `Action.player` for an authenticated request. |
+| `Action.make(tag, { input, events })` | Implement `update[tag]($, action)` synchronously. Use `Action.player` for an authenticated request. |
 
 Omit unused fields. The action's `input` describes its payload. The scene's `input` describes held controls. Returning `$.model` accepts a request without a change. Chain `.set`, `.evolve`, `.emit` and `.run` as needed.
 
@@ -58,18 +57,18 @@ A player asks to light the next beacon. The scene determines the index and elaps
 ```ts
 // src/run/Run.actions.ts
 import { Schema } from "effect"
-import { Action, Event, Rejection } from "arcadekit"
+import { Action, Event } from "arcadekit"
 import { CourseId } from "./Course.ts"
 
 export class BeaconLit extends Event.make("BeaconLit", { index: Schema.Int }) {}
 export class RunEnded extends Event.make("RunEnded", {
   course: CourseId, ticks: Schema.Int, cleared: Schema.Boolean
 }) {}
-export class OutOfReach extends Rejection.make("OutOfReach", { targetX: Schema.Finite }) {}
-export class RunClosed extends Rejection.make("RunClosed") {}
+export class OutOfReach extends Event.make("OutOfReach", { targetX: Schema.Finite }) {}
+export class RunClosed extends Event.make("RunClosed") {}
 
 export class LightBeacon extends Action.player("LightBeacon", {
-  events: [BeaconLit, RunEnded], rejects: [OutOfReach, RunClosed]
+  events: [BeaconLit, RunEnded, OutOfReach, RunClosed]
 }) {}
 export class CloseCourse extends Action.make("CloseCourse", { events: [RunEnded] }) {}
 ```
@@ -83,13 +82,13 @@ Read [Decisions and facts](https://arcadekit.dev/guides/actions/).
 `scene.step(previous, { input, actions })` advances one tick. Keep each returned `frame.state` for the next call.
 
 1. The scene samples the controls. Omitted axes are zero and omitted buttons are false. `ctx.tick` is the tick being simulated and `ctx.dt` is its duration in seconds.
-2. Due timers run in key order, followed by external actions in submission order. Each accepted result is applied immediately. The next action sees its model. A refusal produces a receipt and the tick continues.
+2. Due timers run in key order, followed by external actions in submission order. Each result is applied immediately. The next action sees its model. A blocked attempt can emit a fact and leave the model unchanged.
 3. The optional `program.step(ctx)` handles continuous changes. In an ECS world this hook runs after the gameplay systems. See [world phases](./worlds.md) for ordering with other systems.
 4. The scene validates the final model and named `invariants` before publishing. Each invariant reads the model and world and returns a boolean. A failed check leaves the previous snapshot intact.
 
 In `step`, return the existing model, a replacement or the result of `ctx.evolve(patch)`. A patch maps fields to values or updater functions. Treat nested data as immutable. Use `.emit(event)` for a declared fact. Model changes are explicit.
 
-Use `frame.events` for ordered facts, `frame.receipts` for external actions and `frame.scheduled` for timer keys and their receipts. Narrow a receipt by `_tag` to read `events` on `Accepted` or `reason` on `Rejected`.
+Use `frame.events` for ordered facts, `frame.receipts` for external actions and `frame.scheduled` for timer keys and their receipts. A receipt confirms processing. Use events or state for the outcome.
 
 On the last light, emit `BeaconLit` before `RunEnded`. A second request in that tick sees the finished run. On the deadline, the scheduled fog action sets `finishedAt` before the lamp update runs. That update can rely on the model without checking the deadline again.
 
@@ -104,8 +103,8 @@ export const Run = race.make({
     LightBeacon($) {
       const { props: { course }, model, tick } = $
       const target = lampTarget(course, model)
-      if (!target) return $.reject(new RunClosed())
-      if (!target.inReach) return $.reject(new OutOfReach({ targetX: target.x }))
+      if (!target) return $.emit(new RunClosed())
+      if (!target.inReach) return $.emit(new OutOfReach({ targetX: target.x }))
       const index = model.lit
       const lit = $.evolve({ lit: index + 1 }).emit(new BeaconLit({ index }))
       if (index + 1 !== beacons[course].length) return lit

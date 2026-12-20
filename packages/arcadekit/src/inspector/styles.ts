@@ -139,7 +139,7 @@ del { color: var(--muted) }
 .number, .Action { color: #8fc2ff }
 .boolean, .Transition { color: var(--accent) }
 .string, .Event { color: ${green} }
-.Rejected, .Failed { color: #ff9a94 }
+.Failed { color: #ff9a94 }
 .log { padding-inline: 5px; border-bottom-color: var(--edge); border-radius: 0; font-size: 12px }
 .log[aria-expanded=true] { background: var(--panel) }
 .log .muted:first-child { min-width: 45px; flex-shrink: 0 }

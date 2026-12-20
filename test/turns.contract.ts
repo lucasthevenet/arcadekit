@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { Action, Event, Rejection } from "arcadekit"
+import { Action, Event } from "arcadekit"
 import { Turns } from "arcadekit/turns"
 
 const Vote = Turns.define({
@@ -7,8 +7,8 @@ const Vote = Turns.define({
   decision: Schema.NumberFromString
 })
 class Closed extends Event.make("Closed", { from: Vote.phase, next: Vote.schema }) {}
-class Blocked extends Rejection.make("Blocked", { reason: Vote.failure }) {}
-class Offer extends Action.make("Offer", { input: { bid: Vote.submission }, events: [Closed], rejects: [Blocked] }) {}
+class Blocked extends Event.make("Blocked", { reason: Vote.failure }) {}
+class Offer extends Action.make("Offer", { input: { bid: Vote.submission }, events: [Closed, Blocked] }) {}
 new Offer({ bid: { turn: 1, player: "Ada", decision: 42 } })
 const value = Vote.initial({ Bea: 5 })
 const phases: "Bid" | "Buy" = Vote.view(value).phase

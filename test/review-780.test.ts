@@ -41,7 +41,7 @@ it.effect("an overtaking retry must not invalidate a packet delivered before its
     yield* host.step()
     yield* client.receive(yield* host.confirm())
     const outcome = yield* Effect.result(ticket.awaitConfirmed)
-    assert.equal(outcome._tag === "Success" ? outcome.success._tag : outcome.failure._tag, "Accepted")
+    assert.equal(outcome._tag, "Success")
   }))
 
 it.effect("an in-flight command from the previous join cannot settle a different ticket", () =>
@@ -97,7 +97,7 @@ it.effect("a single Serve press at join survives the server example's network wa
     }), { startImmediately: true })
     yield* TestClock.adjust(1000)
     const receipt = yield* Fiber.join(join)
-    assert.ok(receipt._tag === "Accepted" && receipt.events.length === 1)
+    assert.equal(receipt.action._tag, "Serve")
     const confirmed = yield* server.read(s => s.confirmed)
     assert.equal(human(confirmed.tick, confirmed.model.coral.last), true, "the player is active")
     assert.equal(confirmed.model.playing, true)

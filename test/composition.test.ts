@@ -16,7 +16,7 @@ it.effect("parent actions need no events and Race facts remain observable", () =
     assert.equal(frame.frames[0]!.name, "Lobby")
     assert.equal(frame.state.current.name, "Race")
     assert.equal(frame.state.current.state.tick, 0)
-    assert.equal((yield* ticket.awaitConfirmed)._tag, "Accepted")
+    assert.ok((yield* ticket.awaitConfirmed).tick > 0)
     assert.ok((yield* Effect.flip(match.send(WindRelay, new Start({ runId: "late" }), { instance: 999 }))) instanceof Session.Inactive)
     for (let tick = 1; tick <= 76; tick++) {
       if (tick === 1 || tick === 31) yield* match.send(Race, new Boost())

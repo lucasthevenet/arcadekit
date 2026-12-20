@@ -10,7 +10,7 @@ import { Rink } from "../examples/rink/rink.ts"
 
 const practice = Race
 
-it.effect("record, encode, verify and seek preserve ordered facts, rejections, inputs and policy isolation", () =>
+it.effect("record, encode, verify and seek preserve ordered facts, receipts, inputs and policy isolation", () =>
   Effect.gen(function*() {
     let published = 0
     const finished = yield* Deferred.make<void>()
@@ -30,6 +30,18 @@ it.effect("record, encode, verify and seek preserve ordered facts, rejections, i
     yield* Deferred.await(finished)
     const tape = yield* Replay.decode(Replay.encode(yield* recording.stop))
     assert.ok(Object.isFrozen(tape.ticks[0]!.frames[0]!.receipts[0]!.action))
+    const first = tape.ticks[0]!.frames[0]!
+    assert.deepEqual(first.emissions, [
+      { source: "Submission", index: 0, start: 0, count: 1 },
+      { source: "Submission", index: 1, start: 1, count: 1 }
+    ])
+    assert.deepEqual(first.receipts, [{ action: { _tag: "Boost" } }, { action: { _tag: "Boost" } }])
+    const raw = JSON.parse(Replay.encode(tape))
+    raw.ticks[0].frames[0].emissions[1].index = 0
+    const altered = yield* Replay.decode(JSON.stringify(raw))
+    const error = yield* Effect.flip(Replay.verify(game, altered, { build: "test" }))
+    assert.ok(error instanceof Replay.Diverged)
+    assert.deepEqual(error.path, ["emissions", 1, "index"])
     assert.equal(tape.endTick, 76)
     const options = { build: "test" }
     const end = yield* Replay.verify(game, tape, options)
@@ -44,9 +56,8 @@ it.effect("record, encode, verify and seek preserve ordered facts, rejections, i
       if (tick === 31) assert.deepEqual(point.frame?.events, [new Boosted({ readyAt: 61 })])
     }
     const { frame } = yield* Replay.seek(game, tape, 1, options)
-    const denied = frame!.receipts[1]!
-    assert.equal(denied._tag, "Rejected")
-    assert.deepEqual(denied.reason, new CoolingDown({ remaining: 30 }))
+    assert.deepEqual(frame!.receipts[1], { tick: 1, action: new Boost() })
+    assert.deepEqual(frame!.events[1], new CoolingDown({ remaining: 30 }))
     const branch = yield* Replay.branch(game, tape, 30, options)
     const original = yield* live.checkpoint
     for (let i = 31; i <= 88; i++) yield* branch.step()
@@ -269,7 +280,7 @@ it.effect("corrupt ticks, unknown actions and mismatched checkpoints report type
     const json = Replay.encode(yield* recorder.stop)
     const raw = JSON.parse(json)
     for (const bad of [
-      "{", { ...raw, version: 5 }, { ...raw, format: 3 }, { ...raw, random: "unknown" },
+      "{", { ...raw, version: 5 }, { ...raw, format: 5 }, { ...raw, random: "unknown" },
       { ...raw, endTick: 99 }, { ...raw, ticks: raw.ticks.slice(1) }, { ...raw, ticks: raw.ticks.toReversed() },
       { ...raw, initial: { ...raw.initial, checkpoint: "null" } },
       { ...raw, ticks: [raw.ticks[0], { ...raw.ticks[1], checkpoint: raw.initial.checkpoint }] }

@@ -35,7 +35,7 @@ Session.open(Ranked, {})
 new Boost({ distance: 999 })
 // @ts-expect-error an update cannot emit an unrelated event
 export const illegal: Rules["update"]["Boost"] = $ => $.emit(new Finished({ ticks: 1 }))
-// @ts-expect-error undeclared rejection
+// @ts-expect-error outcomes use events
 export const badRefusal: Rules["update"]["Boost"] = $ => $.reject({ _tag: "Other" })
 // @ts-expect-error omitted update
 export const missing: Rules["update"] = {}
@@ -77,7 +77,7 @@ const counter = Scene.define({
 declare const opened: Session.Session<typeof counter.spec>
 const ticket = opened.send(new Change({ value: 4 }))
 type Receipt = Effect.Success<Effect.Success<typeof ticket>["awaitConfirmed"]>
-export type Narrowed = Check<Equal<Extract<Receipt, { _tag: "Accepted" }>["events"][number], Changed>>
+export type Narrowed = Check<Equal<Receipt["action"], Change>>
 // @ts-expect-error input required
 new Change()
 // @ts-expect-error another scene's action

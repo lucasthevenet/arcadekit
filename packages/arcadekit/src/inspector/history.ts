@@ -15,7 +15,7 @@ export type Instance = Sample["scenes"][number]
 
 export interface Item {
   readonly tick: number
-  readonly kind: "Action" | "Rejected" | "Event" | "Transition" | "Failed"
+  readonly kind: "Action" | "Event" | "Transition" | "Failed"
   readonly name: string
   readonly scene: string
   readonly id?: number
@@ -29,7 +29,7 @@ export function items(entry: Entry) {
   const cached = activity.get(entry)
   if (cached) return cached
   const rows = collect(entry)
-  const marker = rows.find(a => a.kind === "Failed" || a.kind === "Rejected") ?? rows.at(-1)
+  const marker = rows.find(a => a.kind === "Failed") ?? rows.at(-1)
   const result = { rows, marker: marker?.kind }
   activity.set(entry, result)
   return result
@@ -45,17 +45,22 @@ function collect(entry: Entry): Item[] {
     for (const scheduled of frame.scheduled) {
       const r = scheduled.receipt as Scene.Receipt<Action.Any>
       result.push({
-        ...source, kind: r._tag === "Accepted" ? "Action" : "Rejected",
+        ...source, kind: "Action",
         name: scheduled.key + " → " + r.action._tag, value: scheduled
       })
     }
     for (const receipt of frame.receipts as readonly Scene.Receipt<Action.Any>[]) {
       result.push({
-        ...source, kind: receipt._tag === "Accepted" ? "Action" : "Rejected",
+        ...source, kind: "Action",
         name: receipt.action._tag, value: receipt
       })
     }
-    for (const event of frame.events) result.push({ ...source, kind: "Event", name: event._tag, value: event })
+    let range = 0
+    for (const [index, event] of frame.events.entries()) {
+      const origin = frame.emissions?.[range]
+      if (origin && index + 1 === origin.start + origin.count) range++
+      result.push({ ...source, kind: "Event", name: event._tag, value: { event, origin } })
+    }
   }
   const move = commit.frames.flatMap(f => f.frame.commands ?? []).find(c => "_tag" in c)
   if (move || commit.failed || commit.edited) {
@@ -120,7 +125,7 @@ export function recording(entries: readonly Entry[], build?: string): Recording 
       return encodeTick(commit!, sample.checkpoint(), match, "hash", (index + 1) % 60 === 0)
     })
     return freeze({
-      format: 5, random: "lcg32/1", worlds: "hash", ...(build === undefined ? {} : { build }),
+      format: 6, random: "lcg32/1", worlds: "hash", ...(build === undefined ? {} : { build }),
       initial: {
         tick: start.tick, checkpoint, hash: hash(checkpoint),
         ...(start.pending === undefined ? {} : { pending: start.pending })

@@ -51,14 +51,6 @@ export function unpack<M>(value: unknown): Plan<M> {
   return value instanceof Plan ? value : new Plan(value as M)
 }
 
-const rejected = Symbol("Scene.Rejected")
-export function reject(reason: Tag) {
-  return { [rejected]: true, _tag: "Refused", reason } as const
-}
-export function refused(value: unknown): value is ReturnType<typeof reject> {
-  return !!value && typeof value === "object" && rejected in value
-}
-
 export function apply<D extends Scene.Spec>(plan: Plan<Scene.Model<D>>, writer: unknown) {
   for (const write of plan.writes) {
     if (write(writer as never) !== undefined) throw new TypeError("World edits must be synchronous and return undefined")

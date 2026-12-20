@@ -60,7 +60,7 @@ Use `Captain.reply` as an action field and send the reply returned by the view. 
 | `Watch.abandon(log, "Lights")` | Clear an active or ready quest and its progress. It can be accepted again. |
 | `Watch.claim(log, "Lights")` | Mark a ready quest completed and unlock dependents. A second claim returns `AlreadyCompleted`. |
 
-Each change returns an Effect `Result`. Use `Watch.objective` for a typed quest and objective pair, and `Watch.failure` or `Captain.failure` for rejections. In the reply’s `update` handler, validate both changes before applying the reward. Emit the claim event alongside the updated model. Run external work from a confirmed policy so a predicted reward can be rolled back.
+Each change returns an Effect `Result`. Use `Watch.objective` for a typed quest and objective pair, and `Watch.failure` or `Captain.failure` for blocked attempts. In the reply’s `update` handler, validate both changes before applying the reward. Emit the claim event alongside the updated model. Run external work from a confirmed policy so a predicted reward can be rolled back.
 
 Store `Captain.schema` and `Watch.schema` in a model, ECS value component or save profile. They preserve the conversation position, used choices and quest progress. Keep IDs stable and migrate saved data when changing the graph or objectives.
 

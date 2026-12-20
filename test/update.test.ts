@@ -1,12 +1,12 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Action, Event, Rejection, Scene, Tick } from "arcadekit"
+import { Action, Event, Scene, Tick } from "arcadekit"
 
 class Added extends Event.make("Added", { n: Schema.Int }) {}
-class Bad extends Rejection.make("Bad") {}
+class Bad extends Event.make("Bad") {}
 class Clear extends Action.make("Clear") {}
-class Add extends Action.player("Add", { input: { n: Schema.Int }, events: [Added], rejects: [Bad] }) {}
+class Add extends Action.player("Add", { input: { n: Schema.Int }, events: [Added, Bad] }) {}
 
 const Counter = Scene.define({
   name: "Counter", model: Schema.Struct({ n: Schema.Int }), clock: Tick.fixed(10), actions: [Clear, Add]
@@ -19,7 +19,7 @@ const Counter = Scene.define({
         $.random()
         $.random.for("die")()
         $.after("discard", 1, new Clear())
-        return $.reject(new Bad())
+        return $.emit(new Bad())
       }
       return $.evolve({ n: value => value + n }).evolve({ n: value => value + $.player.slot })
         .emit(new Added({ n }))
@@ -27,17 +27,18 @@ const Counter = Scene.define({
   }
 })
 
-it("applies each accepted plan once and rolls back the rejected handler's scheduler", () => {
+it("commits random draws and timers even when an attempt leaves the model unchanged", () => {
   const start = Counter.initial({}, { players: 2 })
   const add = (n: number) => ({ player: { slot: 1 }, action: new Add({ n }) })
   const frame = Counter.step(start, { actions: [add(1), add(-1), add(2)] })
   assert.deepEqual(frame.state.model, { n: 5 })
-  assert.equal(frame.state.randomState, start.randomState)
-  assert.deepEqual(frame.state.timers, [])
-  assert.deepEqual(frame.state.streams, [])
-  assert.deepEqual(frame.events, [new Added({ n: 1 }), new Added({ n: 2 })])
-  assert.deepEqual(frame.receipts.map(r => r._tag), ["Accepted", "Rejected", "Accepted"])
-  const cleared = Counter.step(frame.state, { actions: [new Clear()] })
+  assert.notEqual(frame.state.randomState, start.randomState)
+  assert.deepEqual(frame.state.timers.map(t => t.key), ["discard"])
+  assert.equal(frame.state.streams.length, 1)
+  assert.deepEqual(frame.events, [new Added({ n: 1 }), new Bad(), new Added({ n: 2 })])
+  assert.deepEqual(frame.receipts.map(r => r.tick), [1, 1, 1])
+  const cleared = Counter.step(frame.state)
+  assert.equal(cleared.scheduled[0]?.receipt.action._tag, "Clear")
   assert.equal(cleared.state.model.n, 0)
   assert.deepEqual(cleared.events, [])
 })

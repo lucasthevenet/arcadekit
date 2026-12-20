@@ -1,5 +1,5 @@
 import { Result, Schema } from "effect"
-import { Action, Event, Rejection } from "arcadekit"
+import { Action, Event } from "arcadekit"
 import { Ability } from "arcadekit/abilities"
 import { Component } from "arcadekit/ecs"
 
@@ -36,8 +36,7 @@ if (Result.isFailure(glide) && glide.failure._tag === "InsufficientResource") {
 }
 const Cast = Action.make("Cast", {
   input: { request: Flight.request },
-  events: [Event.make("Fired", { pulse: Flight.pulse })],
-  rejects: [Rejection.make("Blocked", { reason: Flight.failure })]
+  events: [Event.make("Fired", { pulse: Flight.pulse }), Event.make("Blocked", { reason: Flight.failure })]
 })
 new Cast({ request: { _tag: "Beacon", target: "north" } })
 Component.value("Flight", Flight.schema)

@@ -1,20 +1,20 @@
 import assert from "node:assert/strict"
 import { it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Action, Event, Session, Rejection, Scene, Tick } from "arcadekit"
+import { Action, Event, Session, Scene, Tick } from "arcadekit"
 import { Multiplayer } from "arcadekit/multiplayer"
 import { Replay } from "arcadekit/replay"
 
 class Scored extends Event.make("Scored", { slot: Schema.Int }) {}
-class Empty extends Rejection.make("Empty") {}
-class Boost extends Action.player("Boost", { events: [Scored], rejects: [Empty] }) {}
+class Empty extends Event.make("Empty") {}
+class Boost extends Action.player("Boost", { events: [Scored, Empty] }) {}
 class Reset extends Action.make("Reset") {}
 const Arena = Scene.define({
   name: "Arena", clock: Tick.fixed(20), model: Schema.Array(Schema.Int), actions: [Boost, Reset]
 }).logic({
   init: () => [],
   update: {
-    Boost: $ => $.model.includes($.player.slot) ? $.reject(new Empty())
+    Boost: $ => $.model.includes($.player.slot) ? $.emit(new Empty())
       : $.set([...$.model, $.player.slot]).emit(new Scored($.player)),
     Reset: $ => $.model
   }
@@ -51,7 +51,7 @@ it.effect("local and online player handles use the same declarations and sender-
     assert.deepEqual(yield* first.awaitConfirmed, yield* zero.awaitConfirmed)
     assert.equal((yield* second.awaitConfirmed).player.slot, 1)
     const outcome = yield* refused.awaitConfirmed
-    assert.ok(outcome._tag === "Rejected" && outcome.reason instanceof Empty)
+    assert.equal(outcome.player.slot, 1)
     const tape = yield* Replay.decode(Replay.encode(yield* recording.stop))
     assert.deepEqual((yield* Replay.verify(arena, tape)).state.model, [0, 1])
     assert.deepEqual((yield* Replay.seek(arena, tape, 1)).state.model, [0, 1])

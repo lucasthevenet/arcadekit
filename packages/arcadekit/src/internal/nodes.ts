@@ -19,6 +19,7 @@ export interface Frame {
   readonly state: State
   readonly input: Readonly<Record<string, number | boolean>>
   readonly events: readonly { readonly _tag: string }[]
+  readonly emissions?: readonly import("./emission.js").Emission[]
   readonly receipts: readonly unknown[]
   readonly scheduled: readonly { readonly key: string; readonly receipt: unknown }[]
 }

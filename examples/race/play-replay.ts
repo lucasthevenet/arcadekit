@@ -26,12 +26,12 @@ const play = Effect.gen(function*() {
   const alternate = yield* Replay.verify(Race, delayed)
   const before = yield* Replay.seek(Race, original, 31)
   const after = yield* Replay.seek(Race, delayed, 31)
-  const receipt = after.frame?.receipts[0]
+  const cooldown = after.frame?.events.find(e => e._tag === "CoolingDown")
 
   yield* Console.log("First difference at tick", Replay.diff(original, delayed)?.tick)
   yield* Console.log("Distance at tick 31", before.state.model.distance, "vs", after.state.model.distance)
-  if (receipt?._tag === "Rejected" && receipt.reason._tag === "CoolingDown") {
-    yield* Console.log("Second boost refused with", receipt.reason.remaining, "ticks of cooldown left")
+  if (cooldown) {
+    yield* Console.log("Second boost refused with", cooldown.remaining, "ticks of cooldown left")
   }
   yield* Console.log("Finish ticks", finish.tick, "vs", alternate.tick)
 })

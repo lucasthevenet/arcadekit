@@ -1,4 +1,4 @@
-/** Describe the inputs to an update and the events or rejections it can produce. */
+/** Describe the inputs to an update and the events it can produce. */
 export * as Action from "./Action.js"
 /** Submit player-authorized requests to a local or remote session. */
 export * as Player from "./Player.js"
@@ -6,8 +6,6 @@ export * as Player from "./Player.js"
 export * as Event from "./Event.js"
 /** Describe the controls a scene reads each tick and bind them to physical devices at the host boundary. */
 export * as Input from "./Input.js"
-/** Name the reasons a scene can refuse a valid action and define the data returned to its sender. */
-export * as Rejection from "./Rejection.js"
 /** Define game rules, advance a deterministic tick and select named children from the parent model. */
 export * as Scene from "./Scene.js"
 /** Choose a fixed simulation rate and convert elapsed time into whole steps and an interpolation fraction. */

@@ -32,7 +32,7 @@ Use `Multiplayer.define` from `arcadekit/multiplayer` with a single-scene simula
 1. Declare `LightBeacon` once with `Action.player` and list it in the scene's actions. Keep `CloseCourse` on `Action.make`. Use the runtime's `player.slot` for seat permissions in the decision. The wire codec and ticket types follow the player declarations.
 2. Bind manual peers with `Multiplayer.bind(Online, players)`. Open the authority with a unique `match` ID. For each newly authenticated connection, obtain `yield* host.snapshot(player)`. A fresh generation prevents stale input and confirmations crossing reconnects. Use `yield* host.snapshot()` for a spectator.
 3. Call `yield* client.step(input)` and deliver the packet through `host.receive(player, packet)`. The server supplies the authenticated sender. Use `client.player.send(action, { within })` for a one-shot request. Keep `controls` and `predict` pure during prediction and rewind.
-4. Call `yield* host.step()`, then `yield* host.confirm()`. Deliver the confirmed frame to all peers with `client.receive(packet)`. Only the host runs authority policies. Wait for `ticket.awaitConfirmed` for acceptance or rejection. An expired request fails with `Multiplayer.Expired`. Ending the session closes pending tickets with `Session.Closed`.
+4. Call `yield* host.step()`, then `yield* host.confirm()`. Deliver the confirmed frame to all peers with `client.receive(packet)`. Only the host runs authority policies. Wait for `ticket.awaitConfirmed` to confirm processing. An expired request fails with `Multiplayer.Expired`. Ending the session closes pending tickets with `Session.Closed`.
 
 The online mode shares [the run rules](./building-blocks.md) with the solo campaign. The pilot occupies slot zero and the keeper occupies slot one.
 
@@ -80,7 +80,7 @@ it.effect("the keeper sees the pilot's late steering in the confirmed tick", () 
     yield* pilot.receive(packet)
     yield* keeper.receive(packet)
     expect(yield* keeper.read(s => s.confirmed.model.x)).toBe(42)
-    expect((yield* lamp.awaitConfirmed)._tag).toBe("Rejected")
+    expect((yield* lamp.awaitConfirmed).action._tag).toBe("LightBeacon")
   }))
 ```
 

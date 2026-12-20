@@ -10,6 +10,7 @@ import { freeze } from "./data.js"
 import { initialPlayers, Roster, updatePlayers } from "./roster.js"
 import { InvalidAction, InvalidCheckpoint, InvariantViolation } from "./errors.js"
 import type * as World from "./world.js"
+import type { Emission } from "./emission.js"
 import type { Timer } from "./trace.js"
 import type { Named } from "./protocol.js"
 
@@ -84,8 +85,7 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
     update: handler(updates, a.tag),
     decode: Schema.decodeUnknownSync(a, strict),
     encode: Schema.encodeUnknownSync(a, strict),
-    events: registry("Event", a.events),
-    rejects: registry("Rejection", a.rejects)
+    events: registry("Event", a.events)
   }]))
   function verifyAction(action: unknown) {
     const tag = tagOf(action)
@@ -206,6 +206,8 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
       const sampled = Input.sample(input, batch.input) as Scene.Controls<D>
       const timing = Timing.begin<Scene.Intent<D>>(tick, previous, verifyAction)
       const commands: Scene.Command[] = []
+      const emissions: Emission[] = []
+      let systems = 0
       const facts: Scene.Fact<D>[] = []
       const receipts: Scene.Receipt<Scene.Actions<D>>[] = []
       const scheduled: Array<Scene.Frame<D>["scheduled"][number]> = []
@@ -218,7 +220,13 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
         return Object.assign(Update.result(model), timing.api, { props, prepared, players, tick, input: sampled, dt: clock.dt, world })
       }
 
-      function accept(value: unknown, allowed = eventTypes) {
+      function trace(source: Emission["source"], index: number, start: number) {
+        const count = facts.length - start
+        if (count) emissions.push(Object.freeze({ source, index, start, count }))
+      }
+
+      function accept(value: unknown, source: Emission["source"], index: number, allowed = eventTypes) {
+        const start = facts.length
         sync(value)
         const plan = Update.unpack<Scene.Model<D>>(value)
         sync(plan.model)
@@ -228,18 +236,20 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
         }
         commands.push(...plan.commands)
         model = Update.apply<D>(plan, writer)
-        return plan.events
+        trace(source, index, start)
       }
 
       const record = (event: Message) => {
         const tag = tagOf(event)
         if (!eventTypes.get(tag)?.check(event)) throw new TypeError(`Invalid event ${tag}`)
         const fact = freeze(event) as Scene.Fact<D>
+        const index = systems++
         facts.push(fact)
-        if (Object.hasOwn(updates, tag)) accept(handler(updates, tag)(context() as unknown as Scene.Read<D>, fact))
+        trace("System", index, facts.length - 1)
+        if (Object.hasOwn(updates, tag)) accept(handler(updates, tag)(context() as unknown as Scene.Read<D>, fact), "Reaction", index)
       }
 
-      function dispatch(action: Scene.Intent<D>, sender?: { readonly slot: number }) {
+      function dispatch(source: "Timer" | "Submission", action: Scene.Intent<D>, sender?: { readonly slot: number }) {
         const tag = tagOf(action)
         const route = routes.get(tag)
         if (!route || !actionTypes.get(tag)?.check(action)) throw new TypeError(`Invalid action ${tag}`)
@@ -248,27 +258,20 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
           throw new TypeError(`Invalid sender for ${tag}`)
         }
         const origin = sender ? { player: Object.freeze({ slot: sender.slot }) } : {}
-        const rollback = route.rejects.size ? timing.savepoint() : undefined
-        const ctx = Object.assign(context(reader), sender && { player: players[sender.slot] }, { reject: Update.reject })
-        const value = route.update(ctx, freeze(action))
-        if (Update.refused(value)) {
-          rollback?.()
-          if (!route.rejects.get(tagOf(value.reason))?.check(value.reason)) throw new TypeError("Undeclared refusal for " + tag)
-          return freeze({ _tag: "Rejected", tick, action, ...origin, reason: value.reason }) as Scene.Receipt<Scene.Actions<D>>
-        }
-        const events = accept(value, route.events)
-        return freeze({ _tag: "Accepted", tick, action, ...origin, events }) as Scene.Receipt<Scene.Actions<D>>
+        const ctx = Object.assign(context(reader), sender && { player: players[sender.slot] })
+        accept(route.update(ctx, freeze(action)), source, source === "Timer" ? scheduled.length : receipts.length, route.events)
+        return freeze({ tick, action, ...origin }) as Scene.Receipt<Scene.Actions<D>>
       }
 
       function update() {
-        for (const { key, action } of timing.due) scheduled.push(Object.freeze({ key, receipt: dispatch(action) }))
+        for (const { key, action } of timing.due) scheduled.push(Object.freeze({ key, receipt: dispatch("Timer", action) }))
         for (const item of batch.actions ?? []) {
-          receipts.push("_tag" in item ? dispatch(item) : dispatch(item.action, item.player))
+          receipts.push("_tag" in item ? dispatch("Submission", item) : dispatch("Submission", item.action, item.player))
         }
       }
 
       function gameplay() {
-        if (step) accept(step(context() as unknown as Scene.FrameContext<D>))
+        if (step) accept(step(context() as unknown as Scene.FrameContext<D>), "Step", 0)
       }
 
       try {
@@ -278,15 +281,18 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
           update()
           gameplay()
         }
+        let reaction = systems
         for (const react of (batch as ReactionBatch).reactions ?? []) {
+          const index = reaction++
           const result = react(context())
           if (result === undefined) continue
-          accept(result)
+          accept(result, "Reaction", index)
         }
         const state = commit(props, prepared, model, tick, timing.finish(), tx?.finish(), players)
         return Object.freeze({
           state, ...(players !== previous.players && { roster: players }),
           ...(commands.length && { commands: Object.freeze(commands) }), input: sampled,
+          ...(emissions.length && { emissions: Object.freeze(emissions) }),
           events: Object.freeze(facts), scheduled: Object.freeze(scheduled), receipts: Object.freeze(receipts)
         })
       } finally {

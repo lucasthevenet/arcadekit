@@ -17,7 +17,7 @@ Read only the references relevant to the change. Their TypeScript snippets show 
 
 1. [Model the game](./references/modeling.md). Define the player's choices, timing, feedback and win or loss conditions. Decide which values to store and which to derive.
 2. [Lay out the project](./references/layout.md). Check package versions and separate rules from the host, renderer and services.
-3. [Implement the scene](./references/building-blocks.md). Define the model and fixed tick. Add typed actions, events, rejections, timers and seeded randomness as needed.
+3. [Implement the scene](./references/building-blocks.md). Define the model and fixed tick. Add typed actions, events, timers and seeded randomness as needed.
 4. [Test the rules](./references/testing.md). Use `Story` with `@effect/vitest`, check exact tick boundaries, exercise real bindings and reproduce failures.
 5. [Run the game](./references/runtime.md). Choose a clock owner, manage Effect scopes, compose scenes with separate lifetimes and run policies after confirmation.
 6. [Make it playable](./references/browser.md). Connect input, render the scene, load assets, add sound or a HUD and clean up on unmount.
@@ -33,7 +33,7 @@ For more specific requirements, see the following references.
 | What the player needs | Where it belongs |
 | --- | --- |
 | Continuous control such as steering or braking | A named `Input.axis()` or `Input.button()` sampled each tick. Bind devices in the host. |
-| A discrete request that can succeed or fail | Declare one action and implement its tag in `update`. Return the new model or `$.reject(reason)`. |
+| A discrete request that can succeed or fail | Declare one action and implement its tag in `update`. Return the new model or emit a fact with `$.emit(reason)`. |
 | An outcome other rules or policies need to observe | Chain `.emit(event)` after changing the model. For navigation alone, update the model and derive children from it. |
 | Motion, collisions or progress over time | The scene's `step` or a system in an ECS world. |
 | A prompt when an action becomes available | A pure eligibility check shared by the decision and view. |
