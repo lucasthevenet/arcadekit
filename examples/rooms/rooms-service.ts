@@ -1,6 +1,7 @@
 import { Effect, Exit, FiberSet, Schema, Scope } from "effect"
 import { Multiplayer } from "arcadekit/multiplayer"
-import { Rooms, SessionAuth } from "arcadekit/rooms"
+import { SessionAuth } from "arcadekit/rooms"
+import * as Rooms from "./directory.ts"
 import { Transport } from "arcadekit/transport"
 import { Cup, countdown, type Boat } from "./rooms.ts"
 

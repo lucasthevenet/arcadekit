@@ -2,13 +2,11 @@ import * as Data from "effect/Data"
 import type * as Effect from "effect/Effect"
 import type * as Scope from "effect/Scope"
 import type * as Stream from "effect/Stream"
-import type * as Session from "../Session.js"
-import type * as Scene from "../Scene.js"
-import type * as Tick from "../Tick.js"
-import type * as Multiplayer from "../multiplayer/Multiplayer.js"
-import type * as ServerHost from "../server/ServerHost.js"
-import type * as Transport from "../transport/Transport.js"
-import type * as SessionAuth from "./SessionAuth.js"
+import type { Scene, Session, Tick } from "arcadekit"
+import type { Multiplayer } from "arcadekit/multiplayer"
+import type { ServerHost } from "arcadekit/server"
+import type { Transport } from "arcadekit/transport"
+import type { SessionAuth } from "arcadekit/rooms"
 
 export class Failure extends Data.TaggedError("RoomFailure")<{
   readonly reason: "closed" | "invalid" | "missing" | "capacity" | "occupied" | "forbidden" | "full" |
@@ -77,8 +75,17 @@ export interface Member<P extends string, T extends string, E> {
   readonly awaitEnd: Effect.Effect<void, E | ServerHost.AdvanceError>
 }
 
+/** A search result contains no names, player IDs, assignments or reservation details. */
+export interface Listing {
+  readonly id: string
+  readonly pool: string
+  readonly phase: "lobby" | "playing"
+  readonly occupied: number
+  readonly capacity: number
+}
+
 export interface Directory<Proof, P extends string, T extends string, A, E> {
-  readonly list: Effect.Effect<readonly View<P, T>[], Failure>
+  readonly list: Effect.Effect<readonly Listing[], Failure>
   readonly create: (proof: Proof, options?: Search<T> & { readonly visibility?: "public" | "private" }) =>
     Admission<P, T, A, E>
   readonly matchmake: (proof: Proof, search?: Search<T>) => Admission<P, T, A, E>

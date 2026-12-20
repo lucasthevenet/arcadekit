@@ -4,19 +4,26 @@ import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Scope from "effect/Scope"
 import * as Semaphore from "effect/Semaphore"
-import type * as Input from "../Input.js"
-import type * as Scene from "../Scene.js"
-import { freeze } from "../internal/data.js"
-import { observations } from "../internal/observations.js"
-import { randomId } from "../internal/randomId.js"
-import { capacity } from "../internal/runtime.js"
-import type * as Multiplayer from "../multiplayer/Multiplayer.js"
-import * as ServerHost from "../server/ServerHost.js"
-import type * as Transport from "../transport/Transport.js"
-import type { Identity } from "./SessionAuth.js"
-import { Failure, type Directory, type Invitation, type Member, type Options, type Role, type View } from "./model.js"
+import type { Input, Scene } from "arcadekit"
+import type { Multiplayer } from "arcadekit/multiplayer"
+import { ServerHost } from "arcadekit/server"
+import type { Transport } from "arcadekit/transport"
+import type { SessionAuth } from "arcadekit/rooms"
+import { views } from "./views.ts"
 
-export * from "./model.js"
+import { Failure, type Directory, type Invitation, type Member, type Options, type Role, type View } from "./directory-model.ts"
+
+export * from "./directory-model.ts"
+
+function capacity(n: number) {
+  if (!Number.isSafeInteger(n) || n < 1) throw new RangeError("Expected a positive capacity")
+  return n
+}
+
+function randomId() {
+  const bytes = crypto.getRandomValues(new Uint8Array(16))
+  return Array.from(bytes, n => n.toString(16).padStart(2, "0")).join("")
+}
 
 function reject(reason: Failure["reason"]): never {
   throw new Failure({ reason })
@@ -55,7 +62,7 @@ export function open<D extends Scene.Spec, P extends string, L extends Input.Lay
     type RoleOf = Role<P, T>
     type Lease = {
       stop: Deferred.Deferred<void>
-      views: ReturnType<typeof observations<View<P, T>, never>>
+      views: ReturnType<typeof views<View<P, T>>>
     }
     type Person = {
       account: string
@@ -77,6 +84,7 @@ export function open<D extends Scene.Spec, P extends string, L extends Input.Lay
       members: Set<Person>
       invites: Map<string, { request: Invitation<T>; expires: number }>
       players?: Map<P, ServerHost.Member<P>>
+      launching?: boolean
       host?: ServerHost.Handle<D, P, E>
       end: Deferred.Deferred<void, E | ServerHost.AdvanceError>
     }
@@ -99,18 +107,18 @@ export function open<D extends Scene.Spec, P extends string, L extends Input.Lay
     }
 
     function view(room: Room): View<P, T> {
-      return freeze({
+      return Object.freeze({
         id: room.id, pool: room.pool, visibility: room.visibility, owner: room.owner,
         phase: room.host ? "playing" : "lobby", canStart: canStart(room),
-        members: Array.from(room.members, p => ({
+        members: Object.freeze(Array.from(room.members, p => Object.freeze({
           id: p.id, name: p.name, ...p.assignment, ready: p.ready, reservedUntil: p.until
-        }))
+        })))
       })
     }
 
     function publish(room: Room) {
       const state = view(room)
-      for (const p of room.members) p.lease?.views.publish(state, () => [])
+      for (const p of room.members) p.lease?.views.publish(state)
     }
 
     function detach(p: Person) {
@@ -225,7 +233,7 @@ export function open<D extends Scene.Spec, P extends string, L extends Input.Lay
         if (count >= spectators) reject("full")
         return { role: "spectator" }
       }
-      if (room.host) reject("started")
+      if (room.host || room.launching) reject("started")
       const player = vacant(room, request.team) ?? reject("full")
       return { role: "player", player, team: teams[player] }
     }
@@ -236,14 +244,18 @@ export function open<D extends Scene.Spec, P extends string, L extends Input.Lay
       return Effect.gen(function*() {
         const lifetime = yield* Scope.fork(scope)
         const host = yield* ServerHost.start(rules.definition, props, {
-          ...options.server, players: rules.players, maxSpectators: spectators, match: room.id
+          ...options.server, players: rules.players, maxSpectators: spectators, match: randomId()
         }).pipe(Scope.provide(lifetime), Effect.provideContext(context),
           Effect.onError(cause => Scope.close(lifetime, Exit.failCause(cause))))
         const claims = yield* Effect.forEach(rules.players, player => host.claim({ player })).pipe(
           Scope.provide(lifetime), Effect.orDie, Effect.onError(cause => Scope.close(lifetime, Exit.failCause(cause))))
-        room.players = new Map(claims.map(member => [member.player, member]))
-        room.host = host
-        publish(room)
+        yield* modify(() => {
+          if (rooms.get(room.id) !== room) reject("closed")
+          if (!canStart(room)) reject("notReady")
+          room.players = new Map(claims.map(member => [member.player, member]))
+          room.host = host
+          publish(room)
+        }).pipe(Effect.onError(cause => Scope.close(lifetime, Exit.failCause(cause))))
         yield* Effect.raceFirst(host.awaitExit, Deferred.await(room.end)).pipe(
           Effect.onExit(exit => gate.withPermit(Effect.sync(() => {
             retire(room, Exit.isFailure(exit) ? Effect.failCause(exit.cause) : Effect.void)
@@ -257,7 +269,7 @@ export function open<D extends Scene.Spec, P extends string, L extends Input.Lay
     function attach(p: Person): Member<P, T, E> {
       const { room } = p
       const lease: Lease = {
-        views: observations<View<P, T>, never>(() => view(room), 1),
+        views: views(() => view(room)),
         stop: Deferred.makeUnsafe()
       }
       p.lease = lease
@@ -275,7 +287,7 @@ export function open<D extends Scene.Spec, P extends string, L extends Input.Lay
       function player() {
         active()
         if (p.assignment.role !== "player") reject("forbidden")
-        if (room.host) reject("started")
+        if (room.host || room.launching) reject("started")
         return p.assignment
       }
       function reserve() {
@@ -326,7 +338,7 @@ export function open<D extends Scene.Spec, P extends string, L extends Input.Lay
           active()
           return view(room)
         }),
-        changes: lease.views.changes(state => state),
+        changes: lease.views.changes,
         setTeam: team => modify(() => {
           if (player().team === team) return
           p.assignment = role(room, { team })
@@ -343,7 +355,7 @@ export function open<D extends Scene.Spec, P extends string, L extends Input.Lay
           owner()
           if (room.invites.size >= inviteLimit) reject("capacity")
           if (request.role !== "spectator") {
-            if (room.host) reject("started")
+            if (room.host || room.launching) reject("started")
             if (request.team !== undefined && !slots.has(request.team)) reject("invalid")
           }
           const code = room.id + "." + randomId()
@@ -356,16 +368,22 @@ export function open<D extends Scene.Spec, P extends string, L extends Input.Lay
           owner()
           return room.invites.delete(code)
         }),
-        start: gate.withPermit(Effect.uninterruptible(Effect.andThen(check(() => {
-          owner()
-          if (room.host) reject("started")
-          if (!canStart(room)) reject("notReady")
-        }), launch(room)))),
+        // Mark just this room as starting. Acquiring a server may suspend.
+        start: Effect.acquireUseRelease(
+          modify(() => {
+            owner()
+            if (room.host || room.launching) reject("started")
+            if (!canStart(room)) reject("notReady")
+            room.launching = true
+          }),
+          () => launch(room),
+          () => gate.withPermit(Effect.sync(() => { delete room.launching }))
+        ),
         serve, disconnect: exit(false), leave: exit(true), awaitEnd: Deferred.await(room.end)
       }
     }
 
-    function admit(identity: Identity, room: Room, request: Invitation<T>) {
+    function admit(identity: SessionAuth.Identity, room: Room, request: Invitation<T>) {
       const assignment = role(room, request)
       const person: Person = {
         account: identity.id, name: identity.name, id: randomId(), assignment,
@@ -377,7 +395,7 @@ export function open<D extends Scene.Spec, P extends string, L extends Input.Lay
       return attach(person)
     }
 
-    function create(identity: Identity, pool: string, team: T | undefined, visibility: Room["visibility"]) {
+    function create(identity: SessionAuth.Identity, pool: string, team: T | undefined, visibility: Room["visibility"]) {
       if (visibility !== "public" && visibility !== "private") reject("invalid")
       if (rooms.size >= limit) reject("capacity")
       const room: Room = {
@@ -389,7 +407,7 @@ export function open<D extends Scene.Spec, P extends string, L extends Input.Lay
       return member
     }
 
-    function enter(proof: Proof, take: (identity: Identity) => Member<P, T, E>, resume = false) {
+    function enter(proof: Proof, take: (identity: SessionAuth.Identity) => Member<P, T, E>, resume = false) {
       return Effect.flatMap(options.authenticate(proof).pipe(Effect.provideContext(context)), identity =>
         Effect.acquireRelease(modify(() => {
           if (typeof identity.id !== "string" || !identity.id.trim()) reject("invalid")
@@ -406,12 +424,17 @@ export function open<D extends Scene.Spec, P extends string, L extends Input.Lay
     }
 
     const directory: Directory<Proof, P, T, A, E> = {
-      list: modify(() => Object.freeze(Array.from(rooms.values()).filter(r => r.visibility === "public").map(view))),
+      list: modify(() => Object.freeze(Array.from(rooms.values()).flatMap(room =>
+        room.visibility === "private" ? [] : [Object.freeze({
+          id: room.id, pool: room.pool, phase: room.host ? "playing" as const : "lobby" as const,
+          occupied: Array.from(room.members).filter(p => p.assignment.role === "player").length,
+          capacity: rules.players.length
+        })]))),
       create: (proof, { pool = "default", team, visibility = "public" } = {}) =>
         enter(proof, identity => create(identity, pool, team, visibility)),
       matchmake: (proof, { pool = "default", team } = {}) => enter(proof, identity => {
         for (const room of rooms.values()) {
-          if (room.visibility === "public" && room.pool === pool && !room.host && vacant(room, team) !== undefined) {
+          if (room.visibility === "public" && room.pool === pool && !room.host && !room.launching && vacant(room, team) !== undefined) {
             return admit(identity, room, team === undefined ? {} : { team })
           }
         }

@@ -4,7 +4,8 @@ import { Effect, Exit, Fiber, Scope, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import { Policy, Scene } from "arcadekit"
 import { Multiplayer } from "arcadekit/multiplayer"
-import { Rooms, SessionAuth } from "arcadekit/rooms"
+import { SessionAuth } from "arcadekit/rooms"
+import * as Rooms from "../examples/rooms/directory.ts"
 import { ServerHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
 import { Dash, Dashed, Race, Track } from "../examples/multiplayer/multiplayer.ts"
@@ -301,12 +302,33 @@ it.effect("larger teams balance by roster order, protect reserved seats and tran
     const second = yield* enter("Next")
     const invitation = yield* owner.invite()
     yield* second.disconnect
-    yield* enter("Third")
+    const third = yield* enter("Third")
     yield* enter("Last")
     assert.deepEqual((yield* owner.read).members.map(p => p.role === "player" && p.player), ["a", "c", "b", "d"])
     yield* owner.leave
-    const room = (yield* rooms.list)[0]!
+    const listing = (yield* rooms.list)[0]!
+    assert.equal(listing.occupied, 3)
+    assert.ok(!("members" in listing) && !("owner" in listing))
+    const room = yield* third.read
     assert.equal(room.owner, room.members[1]!.id)
     const extra = yield* guests.issue("Late")
     assert.equal((yield* Effect.flip(rooms.accept(extra.credential, invitation))).reason, "invitation")
   }), 5000)
+
+it.effect("failed startup leaves the lobby usable and releases the launch reservation", () =>
+  Effect.gen(function*() {
+    const guests = yield* SessionAuth.guests()
+    const rooms = yield* Rooms.open(Race, {}, {
+      authenticate: guests.authenticate, teams: { coral: "sun", mint: "sea" }, server: { seed: -1 }
+    })
+    const host = yield* rooms.create((yield* guests.issue("First")).credential)
+    const guest = yield* rooms.join((yield* guests.issue("Second")).credential, host.room)
+    yield* host.setReady(true)
+    yield* guest.setReady(true)
+    for (let i = 0; i < 2; i++) {
+      assert.equal((yield* Effect.flip(host.start))._tag, "TickFailed")
+      assert.equal((yield* host.read).phase, "lobby")
+    }
+    yield* guest.setReady(false)
+    assert.equal((yield* host.read).canStart, false)
+  }))

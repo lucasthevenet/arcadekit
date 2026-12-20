@@ -87,7 +87,7 @@ Read [Prediction and rollback](https://arcadekit.dev/guides/multiplayer/).
 ## Choose a transport and what to share
 
 - **Dedicated authority.** `ServerHost.start` from `arcadekit/server` drives its own fixed clock. Use `ServerHost.open` with `yield* server.advance` for manual control. Reserve a slot with `yield* server.claim()` and serve each authenticated connection with `member.serve(link)`. On the other end, `ClientHost.join` from `arcadekit/client` owns the connection and predicts at a measured lead.
-- **Connections and lobbies.** `Transport` from `arcadekit/transport` supplies WebSocket and in-memory links. Bound queues and packet sizes. Use `Rooms` and `SessionAuth` from `arcadekit/rooms` for matchmaking, spectators and reconnects.
+- **Connections and lobbies.** `Transport` from `arcadekit/transport` supplies WebSocket and in-memory links. Bound queues and packet sizes. Use `SessionAuth` from `arcadekit/rooms` for verification. Keep matchmaking, invitations and reconnect policy in the application, as in the rooms example.
 - **Private state.** A client running the full simulation receives state needed to reproduce it. For hidden objectives or per-player visibility, use `Replica.project` and `Interest` from `arcadekit/replication` to send filtered views of confirmed state instead. Test the payload each audience can actually read.
 - **Tests.** Simulate delayed and duplicate input with `TestNetwork` from `arcadekit/testing`, and change the latency mid-test with `link.shape`. Check that clients converge on confirmed state after correction, each command's ticket settles once, rewards are applied once, and reconnecting restores the right player and tick.
 

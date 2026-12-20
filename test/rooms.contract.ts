@@ -1,6 +1,7 @@
 import type { Effect, Scope } from "effect"
 import { Multiplayer } from "arcadekit/multiplayer"
-import { Rooms, SessionAuth } from "arcadekit/rooms"
+import { SessionAuth } from "arcadekit/rooms"
+import * as Rooms from "../examples/rooms/directory.ts"
 import { Replay } from "arcadekit/replay"
 import { Ranked, type Scores, type Unavailable } from "../examples/race/ranked.ts"
 
