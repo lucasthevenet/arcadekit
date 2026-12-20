@@ -72,7 +72,7 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
   const eventTypes = registry("Event", events)
   if (events.length !== eventTypes.size) throw new TypeError("Duplicate event")
   const world = spec.world?.["~arcadekit/World"]
-  world?.validate(input, events)
+  world?.validate(input, events, messages)
   const { init, step } = rules
   const updates = (rules.update ?? {}) as Updates<D>
   const checks = Object.entries(rules.invariants ?? {})
@@ -257,6 +257,13 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
         trace(source, index, start)
       }
 
+      function send(message: Message) {
+        const tag = tagOf(message)
+        const route = routes.get(tag)
+        if (!route || route.player || !messageTypes.get(tag)?.check(message)) throw new TypeError(`Invalid system message ${tag}`)
+        accept(route.update(context(reader), freeze(message)), "System", systems++)
+      }
+
       const record = (event: Message) => {
         const tag = tagOf(event)
         if (!eventTypes.get(tag)?.check(event)) throw new TypeError(`Invalid event ${tag}`)
@@ -310,7 +317,7 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
           }
         }
         if (tx) {
-          tx.execute({ tick, dt: clock.dt, random: timing.api.random, input: sampled, players: participants, record, timer }, update, gameplay)
+          tx.execute({ tick, dt: clock.dt, random: timing.api.random, input: sampled, players: participants, record, send, timer }, update, gameplay)
         } else {
           update()
           gameplay()

@@ -61,7 +61,7 @@ init(ctx) {
 The phases run in order from `input` through `decisions`, `intent`, `motion`, `physics`, `contacts`, `gameplay`, `cleanup` and `commit`. The [scene's message decisions](./building-blocks.md) run after the `input` systems and before the `decisions` systems. The scene's `step` runs after the `gameplay` systems.
 
 - Order competing writers in one phase explicitly with `System.before`, `System.after` or `System.group`. Field writes are visible to the next system. Structural commands inside a system require `commands: true` and become visible at phase boundaries.
-- Declare system-emitted facts on the system and scene. Optional system fact handlers in `update` apply them in order when the system returns.
+- Declare system-emitted facts on the system and scene. For a model change, declare a game message on both and call `send` in the system. The scene handles it when the system returns.
 - For modules that contribute related systems and resources, `Plugin.assemble` from `arcadekit/plugins` composes declarations and Layers.
 
 Read [ECS](https://arcadekit.dev/guides/ecs/) and [Plugins](https://arcadekit.dev/guides/plugins/).

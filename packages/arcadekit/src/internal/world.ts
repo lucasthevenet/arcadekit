@@ -1,3 +1,4 @@
+import type * as Message from "../Message.js"
 import type * as Event from "../Event.js"
 import type * as Input from "../Input.js"
 import type * as Scene from "../Scene.js"
@@ -22,6 +23,7 @@ export interface Frame {
   readonly random: Scene.Random
   readonly input: Readonly<Record<string, number | boolean | import("../math/Vec2.js").Vec2>>
   readonly players: readonly (import("../Player.js").Status & { readonly input: Frame["input"] })[]
+  readonly send: (message: { readonly _tag: string }) => void
   readonly record: (fact: { readonly _tag: string }) => unknown
 }
 
@@ -35,7 +37,7 @@ export interface Transaction<V, W> {
 
 export interface Plan<V = unknown, W = unknown> {
   readonly "~arcadekit/World": {
-    readonly validate: (input: Input.Layout, events: readonly Event.Any[]) => void
+    readonly validate: (input: Input.Layout, events: readonly Event.Any[], messages: readonly Message.Any[]) => void
     readonly begin: (previous?: unknown) => Transaction<V, W>
     readonly encode: (view: unknown) => unknown
     readonly decode: (data: unknown) => V
