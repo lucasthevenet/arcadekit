@@ -16,8 +16,10 @@ import { mount, Screen, Rink } from "../examples/rink/rink.ts"
 function surface() {
   let frame: FrameRequestCallback | undefined
   let ready: (() => void) | undefined
-  let id = 0
+  let id = 0, polls = 0
   const win = Object.assign(new EventTarget(), {
+    // Keyboard-only profiles must not start a second callback on gamepad-capable browsers.
+    navigator: { getGamepads() { polls++; return [] } },
     requestAnimationFrame(fn: FrameRequestCallback) {
       assert.equal(frame, undefined)
       frame = fn
@@ -58,6 +60,7 @@ function surface() {
       await wait()
     },
     assertReleased() {
+      assert.equal(polls, 0, "keyboard-only profiles should never poll gamepads")
       assert.equal(frame, undefined)
       assert.equal(canvas.tabIndex, -1)
       assert.equal(this.key("ArrowRight"), false)
