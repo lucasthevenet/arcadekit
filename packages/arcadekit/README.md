@@ -92,18 +92,21 @@ import { BrowserHost, Canvas } from "arcadekit/browser"
 
 const screen = Canvas.scene(Rink).make({
   size: [320, 180],
-  bindings: {
-    steer: Input.strongest(
-      Input.keys("ArrowLeft", "ArrowRight"),
-      Input.analog(Input.gamepadAxis("LeftX"), { deadZone: 0.15 }),
-      Input.touchAxis("x")
-    )
-  },
+  profiles: [{
+    name: "Controls",
+    bindings: {
+      steer: Input.strongest(
+        Input.keys("ArrowLeft", "ArrowRight"),
+        Input.analog(Input.padAxis("LeftX"), { deadZone: 0.15 }),
+        Input.touchAxis("x")
+      )
+    }
+  }],
   view: (h, model) => h.circle("skater", { x: model.x, y: 90, radius: 8, fill: "teal" })
 })
 ```
 
-Mount with `yield* BrowserHost.mountEffect(screen, {}, canvas)`. Use `handle.input.rebind` to change a binding or `yield* handle.input.context({})` to block controls until the enclosing scope closes. Use `Input.seats` to share a layout across local players. For custom loops, `BrowserInput.open` from `arcadekit/browser` gives you one scoped reader. Its `sample` effect returns the controls and ordered commands for one tick. See [Gate Rush](https://github.com/lucasthevenet/arcadekit/blob/main/examples/input/input.ts) for a complete two-player example.
+Mount with `yield* BrowserHost.mountEffect(screen, {}, canvas)`. Derive active profiles from the screen state and use `Input.rebind` for saved changes. For local multiplayer pass `{ players: 2 }` to the host and route profiles with `Input.pair`. For custom loops, `BrowserInput.open` from `arcadekit/browser` gives you one scoped reader. Its `sample` effect returns the controls and ordered commands for one tick. See [Gate Rush](https://github.com/lucasthevenet/arcadekit/blob/main/examples/input/input.ts) for a complete two-player example.
 
 Capture a single scene or a full match with `yield* handle.checkpoint`. Resume that JSON checkpoint with `yield* Session.restore(game, json)` headlessly or `yield* BrowserHost.restore(screen, json, canvas)` in the browser.
 

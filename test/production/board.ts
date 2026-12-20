@@ -66,10 +66,13 @@ const release = (bin: number) => new Drop({ x: (bin + .5) * 1.6, burst: false })
 export function board(scene: Effect.Success<typeof pegDrop>, image: HTMLCanvasElement) {
   return Canvas.configure({ pixelRatio: 2 }).scene(scene).make({
     size: [width, height],
-    onPress: { Space: release(3) },
-    triggers: [...scores.map((_, i) => Input.press(
-      Input.touch({ x: i / 7, width: 1 / 7, y: 0, height: 1 }), release(i)
-    )), Input.press(Input.mouse(), release(3))],
+    profiles: [{
+      name: "Controls",
+      onPress: { Space: release(3) },
+      triggers: [...scores.map((_, i) => Input.press(
+        Input.touch({ x: i / 7, width: 1 / 7, y: 0, height: 1 }), release(i)
+      )), Input.press(Input.mouse(), release(3))]
+    }],
     view(h) {
       const nodes = [h.image("board", { image, x: 0, y: 0, width, height })]
       for (const { entity, pose } of h.world.rows(marbles)) {

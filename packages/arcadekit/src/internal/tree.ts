@@ -51,6 +51,7 @@ export function sceneTree<S extends Scene.Any, I extends S, R, P>(
     const context = yield* Effect.context<R>()
     const { initial } = definition
     const { seed } = start
+    const players = "nodes" in start ? (start.nodes[0]!.slot.state as Scene.State<I["spec"]>).players.length : start.players
     let lastId = "nodes" in start ? start.lastId : 0
     let lastKey = "nodes" in start ? start.lastKey : 0
     type Selection = ReturnType<typeof children>
@@ -130,7 +131,7 @@ export function sceneTree<S extends Scene.Any, I extends S, R, P>(
           } else prepared = yield* prepare(scene, config, rawProps, id) as Effect.Effect<unknown, P, R>
         }
         if (!scene.spec.inherited && scene.spec.clock.hz !== initial.spec.clock.hz) throw new TypeError("Conflicting child clock")
-        const { state } = initialize(scene, rawProps, id, { seed, prepared })
+        const { state } = initialize(scene, rawProps, id, { seed, prepared, players })
         const slot = yield* acquire({ scene, id, state, settings: config, scope, input: inbox(inputLimit),
           ...(parentId !== undefined && { parentId }), ...(binding && { binding }), ...(bound && { bound }) }, view)
         if (Scene.isTree(scene)) yield* reconcile(slot, state, true)

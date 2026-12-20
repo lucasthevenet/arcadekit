@@ -1,30 +1,58 @@
 import * as Effect from "effect/Effect"
-import type * as Input from "../Input.js"
+import * as Input from "../Input.js"
 import { Closed, InputFull } from "../internal/errors.js"
-import { profiles } from "./profiles.js"
+import * as Option from "effect/Option"
 
-export function attach<L extends Input.Layout, C>(
-  canvas: HTMLCanvasElement, layout: L, profile: Input.Mapping<L, C>, limit: number, reset: () => void
-) {
-  return Effect.acquireRelease(Effect.sync(() => {
-    const mapping = profiles<L, C, C>(layout, profile, limit, next => surface.bind(next), message => message)
-    const surface = devices(canvas, mapping.controller, reset)
-    return {
-      input: mapping.settings,
-      clear: surface.clear,
-      suspend: surface.suspend,
-      sample: surface.sample,
-      dispose() {
-        mapping.close()
-        surface.dispose()
+/** The host shares gamepad observations. Keyboard and pointer events remain surface-relative. */
+export function live(win: Window): Input.Devices["Service"] {
+  const readers = new Set<Input.Receiver>()
+  let frame: number | undefined
+  function gamepads() {
+    try { return win.navigator?.getGamepads?.() ?? [] }
+    catch { return [] } // An embedded document can lack permission to access gamepads.
+  }
+  function poll() {
+    const pads = gamepads()
+    for (const reader of readers) reader.poll(pads)
+    frame = win.requestAnimationFrame(poll)
+  }
+  return {
+    gamepads,
+    listen(reader, options) {
+      if (options?.gamepad === false) return () => {}
+      readers.add(reader)
+      if (frame === undefined && typeof win.navigator?.getGamepads === "function") frame = win.requestAnimationFrame(poll)
+      return () => {
+        readers.delete(reader)
+        if (!readers.size && frame !== undefined) {
+          win.cancelAnimationFrame(frame)
+          frame = undefined
+        }
       }
     }
-  }), handle => Effect.sync(handle.dispose))
+  }
+}
+
+export function withDevices<A, E, R>(win: Window, effect: Effect.Effect<A, E, R>) {
+  return Effect.flatMap(Effect.serviceOption(Input.Devices), service =>
+    Option.isSome(service) ? effect : Effect.provideService(effect, Input.Devices, live(win)))
+}
+
+export function attach<L extends Input.Layout, C>(
+  canvas: HTMLCanvasElement, layout: L, profiles: Input.Profiles<L, C>, limit: number,
+  reset: () => void, players = 1
+) {
+  return Effect.gen(function*() {
+    const bus = Option.getOrElse(yield* Effect.serviceOption(Input.Devices), () => live(canvas.ownerDocument.defaultView!))
+    return yield* Effect.acquireRelease(Effect.sync(() =>
+      devices(canvas, Input.controllers(layout, profiles, { inputCapacity: limit, players }), reset, bus)
+    ), handle => Effect.sync(handle.dispose))
+  })
 }
 
 /** One set of listeners per surface. The active controller may change between ticks. */
 export function devices<L extends Input.Layout, C>(
-  canvas: HTMLCanvasElement, initial: Input.Controller<L, C>, reset: () => void
+  canvas: HTMLCanvasElement, initial: Input.Controllers<L, C>, reset: () => void, bus: Input.Devices["Service"]
 ) {
   const doc = canvas.ownerDocument
   const win = doc.defaultView!
@@ -103,14 +131,21 @@ export function devices<L extends Input.Layout, C>(
     current.wheel(event.deltaX * unit, event.deltaY * unit)
   }
 
-  function gamepads() {
-    if (!current.devices.pads.size || doc.activeElement !== canvas || !win.navigator.getGamepads) return []
-    try {
-      return win.navigator.getGamepads()
-    } catch {
-      // A Permissions Policy can forbid the Gamepad API in embedded games.
-      return []
-    }
+  const receiver: Input.Receiver = {
+    key(code, down) { if (!inactive()) current.key(code, down) },
+    pointer(event) { if (!inactive()) current.pointer(event) },
+    wheel(x, y) { if (!inactive()) current.wheel(x, y) },
+    poll(pads) { if (!inactive() && (current.devices.pads.size > 0)) current.poll(pads) },
+    clear: pause
+  }
+  let gamepad = (current.devices.pads.size > 0)
+  let detach = bus.listen(receiver, { gamepad })
+  function updateDevices() {
+    touchAction(current.devices.touch)
+    if ((current.devices.pads.size > 0) === gamepad) return
+    detach()
+    gamepad = (current.devices.pads.size > 0)
+    detach = bus.listen(receiver, { gamepad })
   }
 
   if (addedTabIndex) canvas.tabIndex = 0
@@ -131,26 +166,31 @@ export function devices<L extends Input.Layout, C>(
 
   return {
     clear,
-    bind(next: Input.Controller<L, C>) {
+    select(profiles: Input.Profiles<L, C>) {
+      current.select(profiles)
+      updateDevices()
+    },
+    bind(next: Input.Controllers<L, C>) {
       clear()
       current = next
       current.clear()
-      touchAction(next.devices.touch)
+      updateDevices()
     },
     suspend(value: boolean) {
       suspended = value
       pause()
     },
-    sample: Effect.suspend<Input.Frame<L, C>, Closed | InputFull, never>(() => {
+    sample: Effect.suspend<readonly Input.Frame<L, C>[], Closed | InputFull, never>(() => {
       if (signal.aborted) return Effect.fail(new Closed())
       try {
-        return Effect.succeed(current.sample(inactive() ? [] : gamepads()))
+        return Effect.succeed(current.sample(inactive() || !(current.devices.pads.size > 0) ? [] : bus.gamepads()))
       } catch (error) {
         if (error instanceof InputFull) return Effect.fail(error)
         throw error
       }
     }),
     dispose() {
+      detach()
       listeners.abort()
       clear()
       touchAction(false)

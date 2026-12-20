@@ -3,7 +3,6 @@ import type * as Scope from "effect/Scope"
 import type { State } from "../internal/nodes.js"
 import type { Instance } from "../Composition.js"
 import type * as Scene from "../Scene.js"
-import type * as Input from "../Input.js"
 import { sameScene } from "../internal/settings.js"
 import { childState, placement } from "../internal/children.js"
 import type { ViewParent, ViewChild, ViewSlot, PrepareView } from "../internal/tree.js"
@@ -16,7 +15,7 @@ export function bind<S extends Scene.Any, I extends S, E, R, P, H, N, F>(
   screen: Renderer.Stage<S, I, E, R, P, H, N, F>, size: () => Renderer.Size
 ) {
   type D = S["spec"]
-  type Profile = Input.Mapping<Scene.InputLayout<D>, Scene.Intent<D>>
+  type Profile = Renderer.Controls<D>
   // The builder checks each binding before erasing the heterogeneous scene specs.
   type Part = Profile & {
     readonly scene: S
@@ -39,13 +38,7 @@ export function bind<S extends Scene.Any, I extends S, E, R, P, H, N, F>(
   const root = screen as unknown as Part
 
   function profile(part?: Part, controls?: Profile): Profile {
-    if (!part) return {}
-    if (!controls) return part
-    return {
-      onPress: { ...part.onPress, ...controls.onPress },
-      bindings: { ...part.bindings, ...controls.bindings } as Input.Bindings<Scene.InputLayout<D>>,
-      triggers: [...part.triggers ?? [], ...controls.triggers ?? []]
-    }
+    return controls?.profiles ? controls : part ?? {}
   }
 
   function isChild(node: N | Child): node is Child {

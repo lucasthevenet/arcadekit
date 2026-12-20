@@ -11,7 +11,7 @@ const Arena = Scene.define({
   name: "Arena", messages: [Boost], model: Schema.Int
 }).logic({ init: () => 0, update: { Boost: $ => $.set($.model + 1) } })
 const Board = Canvas.scene(Arena).make({
-  size: [100, 40], onPress: { Space: new Boost() },
+  size: [100, 40], profiles: [{ name: "Controls", onPress: { Space: new Boost() } }],
   view: h => h.paint("board", ctx => {
     ctx.fillStyle = "red"
     ctx.fillRect(0, 0, 10, 10)
@@ -117,7 +117,7 @@ test("two cameras draw the same tick, one handles input, and changing a view pre
   })
   const camera = (name: string) => Canvas.scene(Game).make({
     size: [120, 60],
-    onPress: { Space: new Boost() },
+    profiles: [{ name: "Controls", onPress: { Space: new Boost() } }],
     view: (h, model) => h.paint("board", ctx => {
       ctx.canvas.dataset.camera = name
       ctx.canvas.dataset.frame = h.tick + "/" + model
@@ -201,8 +201,11 @@ test("two placements of the same child logic isolate held controls and player co
   }).logic({})
   const Lane = Canvas.scene(Driver).make({
     size: [150, 80],
-    bindings: { steer: Input.keys("ArrowLeft", "ArrowRight") },
-    onPress: { Space: new Boost() },
+    profiles: [{
+      name: "Controls",
+      bindings: { steer: Input.keys("ArrowLeft", "ArrowRight") },
+      onPress: { Space: new Boost() }
+    }],
     view: (h, model) => h.paint("lane", ctx => {
       ctx.canvas.dataset.x = String(model.x)
       ctx.canvas.dataset.boosts = String(model.boosts)

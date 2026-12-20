@@ -64,7 +64,7 @@ export type MatchEvent<S extends Scene.Any> = S extends Scene.Any ? {
 } : never
 
 export interface Match<S extends Scene.Any, E = never, P = never> extends Source {
-  readonly player: <T extends S>(scene: T, options?: { readonly instance: number }) => Player.Player<T["spec"], Inactive>
+  readonly player: <T extends S>(scene: T, options?: { readonly instance: number; readonly slot?: number }) => Player.Player<T["spec"], Inactive>
   readonly send: <T extends S, A extends Scene.Intent<T["spec"]>>(
     scene: T, message: A, options?: { readonly instance: number }
   ) => Effect.Effect<Ticket<Scene.Receipt<Extract<Scene.Messages<T["spec"]>, { readonly tag: A["_tag"] }>>>, Closed | Inactive | InputFull>

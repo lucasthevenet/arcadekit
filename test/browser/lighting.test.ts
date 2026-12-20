@@ -62,7 +62,7 @@ test("a preview and a borrowed session draw the same depth edge across resize, r
   const preview = (recover: boolean) => Effect.scoped(Effect.gen(function*() {
     const view = yield* Board.open(canvas)
     const draw = () => view.draw(1, {
-      ...state, size: [canvas.width, canvas.height], alpha: 1, dropped: 0, backlog: 0, lerp: f => f(state.model)
+      ...state, slots: [0], size: [canvas.width, canvas.height], alpha: 1, dropped: 0, backlog: 0, lerp: f => f(state.model)
     }, 0)
     draw()
     expect(pixel(canvas, 32, 32)).toEqual(green)

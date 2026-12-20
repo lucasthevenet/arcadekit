@@ -5,7 +5,7 @@ import { Art, Circuit, Restart } from "./assets.ts"
 
 export const screen = Canvas.scene(Circuit).withAssets({ car: Art.car }).make({
   size: [480, 160],
-  onPress: { Space: new Restart() },
+  profiles: [{ name: "Controls", onPress: { Space: new Restart() } }],
   view(h, model) {
     const { name, finish } = h.prepared.course
     const done = model.x === finish

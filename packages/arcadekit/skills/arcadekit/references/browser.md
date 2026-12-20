@@ -29,37 +29,37 @@ Read [Scenes and rendering](https://arcadekit.dev/guides/scene/) and [GPU render
 | Activate once | A declared `Message` | `onPress` by physical key code or a trigger with `Input.press` |
 | Repeat a menu move | A declared `Message` | `Input.repeat` with delay and interval in ticks |
 
-Use `Input.strongest` to combine keyboard, gamepad and touch axes. Wrap `Input.gamepadAxis` with `Input.analog` for dead zones and response curves. Use `Input.any` to combine button sources. Define `Input.touch` and `Input.touchAxis` zones as fractions of the surface. Draw controls that show where to touch and update the prompts when bindings change.
+Use `Input.strongest` to combine keyboard, gamepad and touch axes. Wrap `Input.padAxis` with `Input.analog` for dead zones and response curves. Use `Input.any` to combine button sources. Define `Input.touch` and `Input.touchAxis` zones as fractions of the surface. Draw controls that show where to touch and update the prompts when bindings change.
 
-Keyboard codes are physical. A combined button fires when its overall value changes. Avoid registering the same press in both `onPress` and `triggers`. Click or tab into the canvas for keyboard and gamepad input. Blur clears held values and queued commands. Gamepads are polled once per tick. After refocus, release held buttons and center the stick before the next press or movement.
+Keyboard codes are physical. A combined button fires when its overall value changes. Avoid registering the same press in both `onPress` and `triggers`. Click or tab into the canvas for keyboard input. Blur clears held values and queued commands. Gamepads are polled on animation frames. After refocus, release held buttons and center the stick before the next press or movement.
 
 For exact feedback, start observing confirmed events before sending. Carry a request ID through the message and its outcome event. Keep this work outside the view.
 
-For a single scene, use `yield* handle.input.rebind(patch)`. For a composition, select the scene with `yield* handle.input(Run).rebind(patch)`. A rebind merges named bindings and replaces any supplied trigger lists or shortcut tables.
-
-To block the run's controls temporarily, acquire `yield* handle.input(Run).context({})` in the dialog's scope. Closing that scope restores the previous profile. The clock keeps running. Set the run status to `"paused"` and show a [pause scene](./runtime.md) to freeze play. Use `BrowserInput.open` when a custom driver owns sampling.
+Pass a list of named profiles to the renderer. Derive the list from confirmed state to switch contexts and use `Input.rebind(profile, patch)` for saved preferences. A placement replaces the renderer's profiles. Pass an empty list to disable input. Pause the scene to freeze play. Use `BrowserInput.open` when a custom driver owns sampling.
 
 The solo player controls both jobs. A drag on the left half steers the boat, and a tap on the right half operates the lamp. The [device test](./testing.md) imports this same profile.
 
 ```ts
 // src/web/controls.ts
 import { Input } from "arcadekit"
+import { Run } from "../run/Run.ts"
 import { LightBeacon } from "../run/Run.messages.ts"
 
 const helm = { x: 0, y: 0, width: 0.5, height: 1 }
 const lamp = { ...helm, x: 0.5 }
-const press = Input.any(Input.key("Space"), Input.gamepad("South"), Input.touch(lamp))
+const press = Input.any(Input.key("Space"), Input.pad("South"), Input.touch(lamp))
 
-export const runControls = {
+export const runControls = Input.profile(Run.spec.input, {
+  name: "Run",
   bindings: {
     move: Input.strongest(
       Input.keys("ArrowLeft", "ArrowRight"),
-      Input.analog(Input.gamepadAxis("LeftX"), { deadZone: 0.15 }),
+      Input.analog(Input.padAxis("LeftX"), { deadZone: 0.15 }),
       Input.touchAxis("x", helm)
     )
   },
   triggers: [Input.press(press, new LightBeacon())]
-}
+})
 ```
 
 Read [Input and local players](https://arcadekit.dev/guides/input/).
@@ -84,7 +84,7 @@ import { runControls } from "./controls.ts"
 import { harborPanel, pausePanel, resultsPanel, drawCoast } from "./panels.ts"
 
 const Track = Canvas.scene(Run).make({
-  ...runControls,
+  profiles: [runControls],
   view(h, model) {
     const { props } = h
     const target = h.tick + 1 < fogTick ? lampTarget(props.course, model) : undefined
@@ -103,7 +103,7 @@ export const CampaignScreen = Canvas.scene(Campaign).make({
   view: h => [
     h.rect("sea", { x: 0, y: 0, width: h.size[0], height: h.size[1], fill: "#102a43" }),
     h.children.harbor(harborPanel),
-    h.children.run(Track, { onPress: { KeyP: new PauseRun() } }),
+    h.children.run(Track, { profiles: [runControls, { name: "Menu", onPress: { KeyP: new PauseRun() } }] }),
     h.children.pause(pausePanel),
     h.children.results(resultsPanel)
   ]

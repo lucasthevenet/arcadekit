@@ -53,7 +53,7 @@ import { Browser, BrowserHost, Canvas } from "arcadekit/browser"
 
 const track = (rivals: boolean) => Canvas.scene(ArenaLogic).make({
   size: [800, 360],
-  onPress: { Space: new Boost() },
+  profiles: [{ name: "Controls", onPress: { Space: new Boost() } }],
   view: (h, model) => h.paint("track", ctx => draw(ctx, model, h, rivals))
 })
 

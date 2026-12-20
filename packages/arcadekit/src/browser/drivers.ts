@@ -1,4 +1,4 @@
-import { sameScene } from "../internal/settings.js"
+import * as Option from "effect/Option"
 import { openMatch } from "../internal/match.js"
 import { bind } from "./layout.js"
 import { batch, interpolate } from "./drawing.js"
@@ -8,14 +8,17 @@ import * as Input from "../Input.js"
 import type * as Scene from "../Scene.js"
 import * as Tick from "../Tick.js"
 import type * as Renderer from "./Renderer.js"
-import { attach, devices } from "./devices.js"
-import { profiles, type Settings } from "./profiles.js"
+import { attach, devices, live } from "./devices.js"
 import { instanceInputs, type Samples } from "../internal/inputs.js"
 import { Trace, type Sample } from "../internal/trace.js"
 
 type Options = Tick.Options & Session.Options
 export type Start<Props> = { readonly props: Props } | { readonly checkpoint: string }
 type Timing = ReturnType<ReturnType<typeof Tick.driver>["advance"]>
+
+function profiles<D extends Scene.Spec>(view: Renderer.Controls<D>, state: Scene.State<D>) {
+  return typeof view.profiles === "function" ? view.profiles(state) : view.profiles ?? []
+}
 
 export function single<D extends Scene.Spec, E, R, H, N, F>(
   screen: Renderer.Screen<D, E, R, H, N, F>, start: Start<Scene.Props<D>>, canvas: HTMLCanvasElement, options: Options
@@ -29,23 +32,30 @@ export function single<D extends Scene.Spec, E, R, H, N, F>(
     let current = yield* session.read(s => s).pipe(Effect.orDie)
     let previous = current
     const controls = yield* attach<Scene.InputLayout<D>, Scene.Intent<D>>(
-      canvas, (screen.scene.spec.input ?? Input.empty) as Scene.InputLayout<D>, screen, options.inputCapacity ?? 256, () => {
+      canvas, (screen.scene.spec.input ?? Input.empty) as Scene.InputLayout<D>, profiles(screen, current), options.inputCapacity ?? 256, () => {
         clock.reset()
         session[Trace].probe?.idle()
         previous = current
-      }
+      }, session.players.length
     )
     const tick = Effect.gen(function*() {
-      const { input, commands } = yield* controls.sample
-      for (const command of commands) yield* session.send(command)
-      const result = yield* session.step(input as Scene.Controls<D>)
+      controls.select(profiles(screen, current))
+      const samples = yield* controls.sample
+      for (const [slot, sample] of samples.entries()) {
+        for (const command of sample.commands) {
+          if (screen.scene.spec.messages?.some(type => type.tag === command._tag && type.source === "player")) {
+            yield* session.players[slot]!.send(command as never)
+          } else yield* session.send(command)
+        }
+      }
+      const result = yield* session.step(samples.map(({ input }) => ({ input: input as Scene.Controls<D>, commands: [] })))
       previous = current
       current = result.state
     })
     const { scene, player, read, changes, events, send, checkpoint } = session
     return {
       clock, tick, session, controls,
-      handle: { scene, player, read, changes, events, send, checkpoint, input: controls.input, [Trace]: session[Trace] },
+      handle: { scene, player, players: session.players, read, changes, events, send, checkpoint, [Trace]: session[Trace] },
       draw: Effect.fnUntraced(function*(device: Renderer.Device<N>, timing: Timing, now: number, size: Renderer.Size, preview?: Sample) {
         const shown = preview ? preview.scenes[0]!.state as Scene.State<D> : current
         const frame = interpolate(shown, preview ? shown : previous, timing, size)
@@ -68,69 +78,49 @@ export function composed<S extends Scene.Any, I extends S, E, R, P, H, N, F>(
 
     type L = Scene.InputLayout<S["spec"]>
     type A = Scene.Intent<S["spec"]>
-    const mappings = new Map<object, ReturnType<typeof profiles<L, A, A>>>()
-    function mappingFor(scene: S) {
-      const existing = mappings.get(scene.step)
-      if (existing) return existing
-      const install = (next: Input.Controller<L, A>) => {
-        const focus = current.current
-        if (focus.status === "active" && sameScene(focus.scene, scene)) installController(next)
-      }
-      const mapping = profiles<L, A, A>(
-        (scene.spec.input ?? Input.empty) as L, {}, options.inputCapacity ?? 256, install, message => message
-      )
-      mappings.set(scene.step, mapping)
-      return mapping
-    }
-    const idle = Input.controller(Input.empty as L, {})
+    const bus = Option.getOrElse(yield* Effect.serviceOption(Input.Devices), () => live(canvas.ownerDocument.defaultView!))
     function foreground() {
       const focus = current.current
-      if (focus.status !== "active") return idle
-      const mapping = mappingFor(focus.scene as S)
-      mapping.setDefaults(binding.profile(focus.id))
-      return mapping.controller
+      return focus.status === "active" ? profiles<S["spec"]>(binding.profile(focus.id), focus.state) : []
     }
-    let installed = foreground()
-    function installController(next: Input.Controller<L, A>, reset = false) {
-      if (!reset && next === installed) return
-      controls.bind(next)
-      installed = next
+    function create() {
+      const focus = current.current
+      return Input.controllers<L, A>((focus.scene.spec.input ?? Input.empty) as L, foreground(), {
+        players: focus.state.players.length, inputCapacity: options.inputCapacity ?? 256
+      })
     }
     const controls = yield* Effect.acquireRelease(
-      Effect.sync(() => devices(canvas, installed, () => {
+      Effect.sync(() => devices(canvas, create(), () => {
         clock.reset()
         session[Trace].probe?.idle()
         previous = current
-      })),
-      surface => Effect.sync(() => {
-        for (const mapping of mappings.values()) mapping.close()
-        surface.dispose()
-      })
+      }, bus)),
+      surface => Effect.sync(surface.dispose)
     )
-    function input<U extends S>(scene: U) {
-      const mapping = mappingFor(scene)
-      return mapping.settings as Settings<Scene.InputLayout<U["spec"]>, Scene.Intent<U["spec"]> | Scene.Intent<Extract<S, Scene.Tree>["spec"]>>
-    }
     const tick = Effect.gen(function*() {
-      const sample = yield* controls.sample
+      controls.select(foreground())
+      const samples = yield* controls.sample
       const focus = current.current
-      for (const message of sample.commands) {
+      for (const [slot, sample] of samples.entries()) for (const message of sample.commands) {
         let target: Session.Instance<S> | undefined = focus
         while (target && !target.scene.spec.messages?.some(a => a.tag === message._tag)) {
           const parentId: number | undefined = target.parentId
           target = current.scenes.find(entry => entry.id === parentId)
         }
-        if (target) yield* session.send(target.scene as S, message, { instance: target.id })
+        if (!target) throw new TypeError("Unknown profile command " + message._tag)
+        if (target.scene.spec.messages?.find(m => m.tag === message._tag)?.source === "player") {
+          yield* session.player(target.scene as S, { instance: target.id, slot }).send(message as never)
+        } else yield* session.send(target.scene as S, message, { instance: target.id })
       }
-      const inputs: Samples = { [instanceInputs]: new Map([[focus.id, sample.input]]) }
+      const inputs: Samples = { [instanceInputs]: new Map([[focus.id, samples.map(({ input }) => ({ input, commands: [] }))]]) }
       const result = yield* session.step(inputs as Session.Inputs<S>)
       previous = current
       current = result.state
-      if (focus.id !== current.current.id || focus.status !== current.current.status) installController(foreground(), true)
+      if (focus.id !== current.current.id || focus.status !== current.current.status) controls.bind(create())
     })
     const { read, changes, events, send, checkpoint } = session
     return {
-      clock, tick, session, controls, handle: { read, changes, events, send, checkpoint, input, [Trace]: session[Trace] },
+      clock, tick, session, controls, handle: { read, changes, events, send, checkpoint, [Trace]: session[Trace] },
       draw: Effect.fnUntraced(function*(device: Renderer.Device<N>, timing: Timing, now: number, size: Renderer.Size, preview?: Sample) {
         const batches: Renderer.Batch<N>[] = []
         // A historical view may only borrow resources from instances still owned by the host.
@@ -140,7 +130,7 @@ export function composed<S extends Scene.Any, I extends S, E, R, P, H, N, F>(
           const from = !preview && entry.status === "active" && prior?.status === "active" ? prior.state : entry.state
           return interpolate<S["spec"]>(entry.state, from, timing, size)
         })
-        if (!preview) installController(foreground())
+        if (!preview) controls.select(foreground())
         device.present(batches, shown.current.id, now)
       })
     }

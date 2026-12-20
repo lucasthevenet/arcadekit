@@ -1,5 +1,5 @@
 import { sameScene } from "../internal/settings.js"
-import { Cause, Context, Data, Deferred, Effect, type Scope } from "effect"
+import { Cause, Context, Data, Deferred, Effect, Schema, Stream, type Scope } from "effect"
 import { Mount, type View } from "effect/ui"
 import type { Html } from "effect/ui/html"
 import type * as Scene from "../Scene.js"
@@ -11,7 +11,6 @@ import * as Presentation from "../ui/Presentation.js"
 import { attach } from "./devices.js"
 import { interpolate } from "./drawing.js"
 import type { Timing } from "./loop.js"
-import type { Settings } from "./profiles.js"
 import * as Renderer from "./Renderer.js"
 
 /** Failures from acquiring, painting or controlling an embedded renderer. */
@@ -22,12 +21,12 @@ export class ViewportError extends Data.TaggedError("ViewportError")<{
 
 export interface Surface<D extends Scene.Spec> {
   readonly canvas: HTMLCanvasElement
-  readonly input: Settings<Scene.InputLayout<D>, Scene.Intent<D>> | undefined
   readonly send: (message: Scene.Intent<D>) => void
   readonly resize: (size: Renderer.Size) => void
 }
 
 export interface Options<D extends Scene.Spec, R = never> {
+  readonly profiles?: Input.Profiles<Scene.InputLayout<D>, Scene.Intent<D>>
   readonly label?: string
   /** Distinguish repeated placements of a renderer among the same siblings. */
   readonly key?: string
@@ -42,7 +41,7 @@ interface Entry {
   readonly size: Renderer.Size
   readonly name: string
   readonly controls: {
-    readonly sample: Effect.Effect<{ readonly input: unknown; readonly commands: readonly unknown[] }, Session.Closed | Session.InputFull>
+    readonly sample: Effect.Effect<readonly { readonly input: unknown; readonly commands: readonly unknown[] }[], Session.Closed | Session.InputFull>
     readonly suspend: (paused: boolean) => void
   } | undefined
   readonly draw: (state: unknown, prior: unknown, timing: Timing, time: number) => void
@@ -95,15 +94,16 @@ export function surfaces(reset: () => void, capacity = 256) {
         if (!entry.controls) continue
         suspend(entry, paused || frames.status(entry.id) !== "active")
         if (suspended.has(entry)) continue
-        const sample = yield* entry.controls.sample
-        for (const message of sample.commands) {
-          yield* frames.dispatch(entry.id, message).pipe(
+        const samples = yield* entry.controls.sample
+        for (const [slot, sample] of samples.entries()) for (const message of sample.commands) {
+          yield* frames.dispatch(entry.id, message, slot).pipe(
             Effect.catchTag("Inactive", () => Effect.void),
             Effect.catchTag("InvalidMessage", Effect.die)
           )
         }
-        if (!tree) return sample.input
-        inputs.set(entry.id, sample.input)
+        const input = samples.map(({ input }) => ({ input, commands: [] }))
+        if (!tree) return input
+        inputs.set(entry.id, input)
       }
       return tree ? { [instanceInputs]: inputs } : {}
     }),
@@ -145,26 +145,39 @@ export function viewport<D extends Scene.Spec, M>(
     if (!sameScene(renderer.scene, snapshot.logic)) throw new TypeError("The viewport belongs to another scene")
     const { id } = snapshot
     const name = snapshot.logic.spec.name
-    const interactive = options.input ?? !!(renderer.bindings || renderer.onPress || renderer.triggers)
+    const interactive = options.input ?? !!(renderer.profiles || options.profiles)
     const key = "viewport/" + id + "/" + identity(renderer) + "/" + interactive + "/" + (options.key ?? "")
-    const open = Mount.make(key, {}, (canvas: HTMLCanvasElement) => Effect.gen(function*() {
+    const open = Mount.make(key, { args: { profiles: Schema.Unknown } }, (canvas: HTMLCanvasElement, args, changes) => Effect.gen(function*() {
       const registry = yield* Surfaces
       const frames = yield* Presentation.Frames
       yield* Effect.scoped(Effect.gen(function*() {
         const device = yield* renderer.open(canvas)
+        const state = () => frames.read(id) as Scene.State<D>
+        let selected = args.profiles as Options<D>["profiles"]
+        const profiles = () => selected ?? (typeof renderer.profiles === "function" ? renderer.profiles(state()) : renderer.profiles ?? [])
         const controls = interactive ? yield* attach<Scene.InputLayout<D>, Scene.Intent<D>>(
-          canvas, (renderer.scene.spec.input ?? Input.empty) as Scene.InputLayout<D>, renderer, registry.capacity, registry.reset
+          canvas, (renderer.scene.spec.input ?? Input.empty) as Scene.InputLayout<D>, profiles(), registry.capacity, registry.reset, state().players.length
         ) : undefined
+        if (controls) yield* Effect.forkScoped(Stream.runForEach(changes, next => Effect.sync(() => {
+          selected = next.profiles as Options<D>["profiles"]
+          controls.select(profiles())
+        })), { startImmediately: true })
         let size = renderer.size
         yield* registry.add({
-          id, canvas, name, controls,
+          id, canvas, name, controls: controls && {
+            suspend: controls.suspend,
+            sample: Effect.suspend(() => {
+              controls.select(profiles())
+              return controls.sample
+            })
+          },
           get size() { return size },
           draw: (state, prior, timing, time) => device.draw(id, interpolate(
             state as Scene.State<D>, prior as Scene.State<D>, timing, size
           ), time)
         })
         if (options.onMount) yield* options.onMount({
-          canvas, input: controls?.input, send: message => frames.send(id, message),
+          canvas, send: message => frames.send(id, message),
           resize: next => { Renderer.checkSize(next); device.resize(next); size = next }
         })
         yield* Effect.never
@@ -176,6 +189,6 @@ export function viewport<D extends Scene.Spec, M>(
     return h.canvas.key(key).attrs({
       "aria-label": options.label ?? name,
       "data-instance": String(id)
-    }).onMount(open())
+    }).onMount(open({ profiles: options.profiles }))
   }
 }

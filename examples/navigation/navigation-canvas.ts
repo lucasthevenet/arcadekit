@@ -35,7 +35,7 @@ export const play = Effect.scoped(Effect.gen(function*() {
   let tool: Edit["tool"] = "buoy"
   const screen = Canvas.scene(Harbor).make({
     size: [width * 2, height * 2],
-    onPress: { Space: new Toggle(), KeyR: new Reset() },
+    profiles: [{ name: "Controls", onPress: { Space: new Toggle(), KeyR: new Reset() } }],
     view(h, m) {
       const { tick } = h
       const nodes: Canvas.Node[] = []

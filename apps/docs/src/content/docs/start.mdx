@@ -78,7 +78,7 @@ import { Run, gems } from "./game"
 
 const screen = Canvas.scene(Run).make({
   size: [320, 84],
-  bindings: { jump: Input.any(Input.key("Space"), Input.mouse(), Input.touch()) },
+  profiles: [{ name: "Controls", bindings: { jump: Input.any(Input.key("Space"), Input.mouse(), Input.touch()) } }],
   view: (h, model) => [
     h.rect("sky", { x: 0, y: 0, width: 320, height: 84, fill: "#201c45" }),
     h.rect("grass", { x: 0, y: 72, width: 320, height: 12, fill: "#347772" }),

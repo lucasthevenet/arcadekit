@@ -5,21 +5,22 @@ import { Input } from "arcadekit"
 import { BrowserInput } from "arcadekit/browser"
 
 const zone = { x: 0, y: 0, width: 0.5, height: 1 }
-const controls = (canvas: HTMLCanvasElement) => BrowserInput.open(canvas, Input.layout({
+const layout = Input.layout({
   steer: Input.axis(), x: Input.axis(), y: Input.axis(), zoom: Input.axis(), drag: Input.button(),
   left: Input.axis(), right: Input.axis(), walk: Input.axis()
-}), {
-  bindings: {
+})
+const controls = (canvas: HTMLCanvasElement) => BrowserInput.open(canvas, layout, [Input.profile(layout, {
+  name: "Controls", bindings: {
     steer: Input.keys("KeyA", "KeyD"), drag: Input.mouse(),
     x: Input.pointer("x"), y: Input.pointer("y"), zoom: Input.wheel(),
     left: Input.touchAxis("x", zone), right: Input.touchAxis("x", { ...zone, x: 0.5 }),
-    walk: Input.gamepadAxis("LeftX")
+    walk: Input.padAxis("LeftX")
   },
   triggers: [
     Input.press(Input.mouse(), "down"), Input.release(Input.mouse(), "up"),
-    Input.press(Input.touch(zone), "tap"), Input.press(Input.gamepad("South"), "pad")
+    Input.press(Input.touch(zone), "tap"), Input.press(Input.pad("South"), "pad")
   ]
-})
+})])
 
 const surface = Effect.acquireRelease(Effect.sync(() => {
   const canvas = document.createElement("canvas")

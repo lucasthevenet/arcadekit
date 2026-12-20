@@ -4,8 +4,11 @@ import { ArenaLogic, Boost, CancelSearch, Leave, Play, RallyLogic } from "./rall
 
 const track = (rivals: boolean) => Canvas.scene(ArenaLogic).make({
   size: [800, 360],
-  onPress: { Space: new Boost() },
-  triggers: [Input.press(Input.mouse(), new Boost()), Input.press(Input.touch(), new Boost())],
+  profiles: [{
+    name: "Controls",
+    onPress: { Space: new Boost() },
+    triggers: [Input.press(Input.mouse(), new Boost()), Input.press(Input.touch(), new Boost())]
+  }],
   view: (h, model) => h.paint("draw", ctx => draw(ctx, model, h, rivals))
 })
 

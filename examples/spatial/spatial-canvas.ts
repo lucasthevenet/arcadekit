@@ -8,11 +8,14 @@ const stars = Array.from({ length: 235 }, (_, i) => ({
 
 export const screen = Canvas.scene(Survey).make({
   size,
-  bindings: {
-    x: Input.pointer("x"), y: Input.pointer("y"), drag: Input.mouse(), touching: Input.touch(),
-    touchX: Input.touchAxis("x"), touchY: Input.touchAxis("y")
-  },
-  triggers: [Input.press(Input.mouse(), new Select())],
+  profiles: [{
+    name: "Controls",
+    bindings: {
+      x: Input.pointer("x"), y: Input.pointer("y"), drag: Input.mouse(), touching: Input.touch(),
+      touchX: Input.touchAxis("x"), touchY: Input.touchAxis("y")
+    },
+    triggers: [Input.press(Input.mouse(), new Select())]
+  }],
   view(h, model) {
     const { world } = h
     const nodes: Canvas.Node[] = []

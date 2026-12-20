@@ -85,7 +85,7 @@ export function run(name: "Pixi" | "Three") {
       batch = sparks.particleChildren[0]
     }
   }).scene(Rink).withAssets({ car: Art.car }).make({
-    size, bindings,
+    size, profiles: [{ name: "Controls", bindings }],
     view: (h, model) => h.container("track",
       h.rect("marker", { x: model.x - 2, y: 88, width: 4, height: 4, fill: 0xff0000 }),
       h.sprite("car", h.assets.car, { x: 10, y: 20, frame: [0, 0, 12, 8] }),
@@ -110,7 +110,7 @@ export function run(name: "Pixi" | "Three") {
       batch = sparks.instanceMatrix
     }
   }).scene(Rink).withAssets({ triangle: model(triangle) }).make({
-    size, bindings,
+    size, profiles: [{ name: "Controls", bindings }],
     view: (h, model) => h.group("track",
       h.group("orientation", { quaternion: [0, Math.SQRT1_2, 0, Math.SQRT1_2] }),
       h.camera("camera", { projection: "orthographic", height: h.size[1] }),

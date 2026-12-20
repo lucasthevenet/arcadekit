@@ -36,7 +36,7 @@ export const screen = Vgpu.configure({ pixelRatio: 2, scaleMode: "nearest" })
   .withAssets({ car: Art.car })
   .make({
     size: [480, 200],
-    onPress: { Space: new Restart() },
+    profiles: [{ name: "Controls", onPress: { Space: new Restart() } }],
     view(h) {
       const { start, finish } = h.prepared.course
       const x = h.lerp(m => m.x)

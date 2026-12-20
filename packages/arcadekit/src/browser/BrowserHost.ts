@@ -18,7 +18,7 @@ import { CanvasUnavailable } from "./Canvas.js"
 import * as Renderer from "./Renderer.js"
 import { composed, single, type Start } from "./drivers.js"
 import type { Controlled } from "./controls.js"
-import type { Settings } from "./profiles.js"
+import { withDevices } from "./devices.js"
 import type { Source } from "../internal/trace.js"
 
 export { CanvasUnavailable }
@@ -27,15 +27,13 @@ export type RestoreOptions = Tick.Options & Session.RestoreOptions
 export type RuntimeError = Session.TickFailed | Session.InputFull | Session.PolicyBusy | Session.Closed | Session.Inactive
 
 export type Handle<D extends Scene.Spec, E> =
-  Pick<Session.Session<D, E>, "scene" | "player" | "read" | "changes" | "events" | "send" | "checkpoint" | "stop"> & Source & Controlled & {
-    readonly input: Settings<Scene.InputLayout<D>, Scene.Intent<D>>
+  Pick<Session.Session<D, E>, "scene" | "player" | "players" | "read" | "changes" | "events" | "send" | "checkpoint" | "stop"> & Source & Controlled & {
     readonly resize: (size: Renderer.Size) => Effect.Effect<void>
     readonly awaitExit: Effect.Effect<void, E | RuntimeError>
   }
 
 export type MatchHandle<S extends Scene.Any, E, P> =
   Omit<Session.Match<S, E, P>, "step" | "awaitExit"> & Controlled & {
-    readonly input: <T extends S>(scene: T) => Settings<Scene.InputLayout<T["spec"]>, Scene.Intent<T["spec"]> | Scene.Intent<Extract<S, Scene.Tree>["spec"]>>
     readonly resize: (size: Renderer.Size) => Effect.Effect<void>
     readonly awaitExit: Effect.Effect<void, E | RuntimeError>
   }
@@ -134,9 +132,9 @@ function connect<L extends Scene.Any, R>(
   registry: ReturnType<typeof surfaces>, mode: "drive" | "observe"
 ) {
   return Presentation.attach(screen.logic, session, (props, onEmit) =>
-    HtmlHost.mountEffect(screen.component, props, target, { onEmit, head: false }).pipe(
+    withDevices(target.ownerDocument.defaultView!, HtmlHost.mountEffect(screen.component, props, target, { onEmit, head: false }).pipe(
       Effect.provideService(Surfaces, registry.service)
-    ), mode)
+    )), mode)
 }
 
 function startWeb<L extends Scene.Any, R>(
@@ -232,7 +230,8 @@ export interface ViewFrame<L extends Input.Layout, A> extends Input.Frame<L, A> 
   readonly time: number
 }
 
-export interface ViewOptions<S, L extends Input.Layout, A, E, R> extends Input.Mapping<L, A> {
+export interface ViewOptions<S, L extends Input.Layout, A, E, R> {
+  readonly profiles?: Input.Profiles<L, A>
   readonly layout: L
   readonly inputCapacity?: number
   readonly onOverflow?: (error: Session.InputFull) => Effect.Effect<void>
@@ -254,7 +253,7 @@ export function view<S, const L extends Input.Layout, const A = never, E = never
     const win = canvas.ownerDocument.defaultView
     if (!win) return yield* Effect.fail(new CanvasUnavailable())
     const draw = yield* options.mount
-    const controls = yield* devices(canvas, options.layout, options, options.inputCapacity ?? 256, () => {})
+    const controls = yield* devices(canvas, options.layout, options.profiles ?? [], options.inputCapacity ?? 256, () => {})
     const next = animationFrame(win)
     let owner: S | undefined
     const frame = Effect.gen(function*() {
@@ -266,8 +265,8 @@ export function view<S, const L extends Input.Layout, const A = never, E = never
         owner = session
       }
       if (session === undefined || canvas.ownerDocument.hidden) return
-      const sample = yield* controls.sample
-      if (current() === session) yield* draw(session, { time, ...sample })
+      const [sample] = yield* controls.sample
+      if (current() === session) yield* draw(session, { time, ...sample! })
     }).pipe(
       Effect.catchTag("Closed", () => Effect.void),
       Effect.catchTag("InputFull", error => options.onOverflow?.(error) ?? Effect.logWarning(error))

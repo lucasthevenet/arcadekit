@@ -44,6 +44,7 @@ export interface Restored<S extends Scene.Any> extends Counters {
 
 export type Start<S extends Scene.Any, I extends S> = Restored<S> | {
   readonly props: Scene.Props<I["spec"]>
+  readonly players: number
   readonly seed: number
 }
 

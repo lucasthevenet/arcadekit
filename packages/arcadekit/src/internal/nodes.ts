@@ -61,7 +61,7 @@ export interface Slot<S extends Scene.Any> extends Participant<S> {
 
 export function initialize<S extends Scene.Any>(
   scene: S, props: unknown, id: number,
-  options: { readonly seed?: number; readonly prepared?: unknown }
+  options: { readonly seed?: number; readonly prepared?: unknown; readonly players?: number }
 ): Participant<S> {
   const initial = scene.initial as unknown as (props: unknown, args: typeof options) => State
   return { id, scene, state: initial(props, options) }

@@ -2,7 +2,7 @@ import * as Equal from "effect/Equal"
 import { InputFull } from "../internal/errors.js"
 import { compile, type Controller, type Frame, type GamepadState, type Pointer } from "./controller.js"
 import { key, press, type Bindings, type Trigger } from "./bindings.js"
-import type { Profile, Profiles } from "./profiles.js"
+import type { Entry, Profiles } from "./profiles.js"
 import type { Layout, State } from "./layout.js"
 
 type Pads = readonly (GamepadState | null)[]
@@ -33,8 +33,8 @@ export function controllers<L extends Layout, const C = never>(
     if (list === current || Equal.equals(list, current)) return
     const names = new Set<string>(), pads = new Set<number>()
     const next = new Map<string, Unit>()
-    const entries = list.filter((p): p is Profile<L, C> => !!p)
-    const owners = new Map<string, Profile<L, C>>()
+    const entries = list.filter((p): p is Entry<L, C> => !!p)
+    const owners = new Map<string, Entry<L, C>>()
     const configs = entries.map(p => {
       const seat = p.seat ?? 0
       if (!Number.isSafeInteger(seat) || seat < 0 || seat >= count) throw new RangeError("Unassigned local seat")
@@ -45,7 +45,7 @@ export function controllers<L extends Layout, const C = never>(
         if (pads.has(p.gamepad)) throw new TypeError("Duplicate gamepad claim")
         pads.add(p.gamepad)
       }
-      if (!Equal.equals(p.controls, layout.controls)) throw new TypeError("Incompatible input layout")
+      if (!p.name.trim() || (p.controls && !Equal.equals(p.controls, layout.controls))) throw new TypeError("Incompatible input layout")
       const triggers = [
         ...Object.entries<C>(p.onPress ?? {}).map(([code, command]) => press(key(code), command)),
         ...p.triggers ?? []
