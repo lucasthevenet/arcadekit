@@ -113,9 +113,24 @@ Only the host runs authority policies, once per confirmed fact. If its policy qu
 - The two directions need different transports. Input packets from client to host can be lost, duplicated or reordered. The host predicts missing controls, and every packet carries the unconfirmed commands again. Confirmed frames from host to client need an ordered, reliable transport. The client buffers early frames and ignores duplicates, but nothing sends a lost frame again. The client confirms nothing past the gap. Request a fresh snapshot and replace the client.
 - Use the same `maxPrediction` on both sides, 12 by default. It bounds the number of speculative ticks and the future packet window. At `WindowExceeded`, stop advancing and fill missing confirmations. Identical retransmissions are safe. A conflicting unconfirmed input for one tick returns `Conflict`. An input for a finalized tick is stale, but the host still accepts any new commands in its packet.
 - The host sends a state fingerprint every `hashInterval` ticks, 30 by default. The client checks it before committing the received frames. A `Desync` includes the tick and both fingerprints. Request a fresh snapshot and replace the client if a gap cannot be filled or state diverges. Fingerprints detect drift and provide no authentication.
-- A session covers one simulation scene, including its ECS world, random state and prepared data. Handle loading, menus and scene changes outside the rollback window. Start a new match for a roster or scene change.
+- A session covers one simulation scene, including its ECS world, random state and prepared data. Handle loading, menus and scene changes outside the rollback window. Start a new match to change capacity or scene. Membership can change during play.
 
 Run `pnpm run test:multiplayer` for a Node host and two isolated Chromium clients exchanging delayed, duplicated and reordered frames over HTTP.
+
+### Share an ordered connection
+
+Use dedicated connections by default. If both protocols use one server, call `Transport.multiplex` on both ends before handing either endpoint to a host.
+
+```ts
+import { Transport } from "arcadekit/transport"
+
+const socket = yield* Transport.connect(url)
+const { game, social } = yield* Transport.multiplex(socket, ["game", "social"])
+```
+
+Pass `game` to the rollback host and `social` to the application. The ordered names must match. The version 1 handshake allows 4 KiB and five seconds. A successful send accepts a packet into the local queue. The writer takes one packet per active route in rotation. Each route has a reserved close signal. The physical connection still shares one ordered byte stream.
+
+Each direction allows 1 MiB of UTF-8 per framed packet, 64 pending packets or 2 MiB per route, and 256 packets or 8 MiB total. The underlying connection can impose tighter limits. Route overflow closes that route with `backpressure`. A malformed frame or physical failure ends the split. Closing a route is permanent. Use a fresh connection for a later match. Releasing the parent scope closes every endpoint.
 
 ## Membership changes
 
