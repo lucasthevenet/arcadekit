@@ -185,7 +185,7 @@ players: Scene.player(running, {
 })
 ```
 
-You can also give one handler per event tag. With this form, adding a new event to the runner prompts you to handle it.
+You can also give one handler per event tag. TypeScript flags missing handlers when you add an event to the runner. In plain JavaScript, an incomplete map causes a `TypeError` when the runner emits a tag the map omits.
 
 ```ts
 players: Scene.player(running, {

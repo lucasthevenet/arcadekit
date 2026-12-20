@@ -74,10 +74,20 @@ it.effect("onEmit dispatches parent messages in order and skips undefined withou
     }
   }))
 
-it("checks onEmit handlers against the child's declared events for untyped callers", () => {
-  assert.throws(() => Scene.child(Level, { props: {}, onEmit: { Finish: () => 0 } as never }), /Invalid child event Level.Finish/)
-  assert.throws(() => Scene.child(Level, { props: {}, onEmit: { Done: 1 } as never }), /Invalid child event Level.Done/)
-  assert.throws(() => Scene.child(Level, { props: {}, onEmit: {} as never }), /one onEmit handler per event/)
+it("looks up the child handler only when its event is emitted", () => {
+  let reads = 0
+  const level = Scene.child(Level, {
+    props: {},
+    onEmit: {
+      get Done() {
+        reads++
+        return ({ score }: Done) => new Scored({ score })
+      }
+    }
+  })
+  assert.equal(reads, 0)
+  assert.deepEqual(level.onEmit!(new Done({ score: 5 })), new Scored({ score: 5 }))
+  assert.equal(reads, 1)
 })
 
 it.effect("onEmit cannot inject an undeclared message or a player submission", () =>

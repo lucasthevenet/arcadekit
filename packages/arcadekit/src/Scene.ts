@@ -174,21 +174,10 @@ type InferEmit<E extends Tagged, H> = {
 type MappedMessage<H> = Exclude<H extends (...args: never[]) => infer M ? M : Returned<H[keyof H]>, undefined>
 
 function resolveOnEmit<E extends Tagged, Msg, Args extends readonly unknown[]>(
-  kind: "child" | "player",
-  spec: { readonly name: string; readonly events?: readonly Event.Any[] },
   listener: OnEmit<E, Msg, Args> | undefined
 ): EmitHandler<E, Msg, Args> | undefined {
   if (listener === undefined || typeof listener === "function") return listener
-  const handlers: Record<string, EmitHandler<never, Msg, Args>> = { ...listener }
-  const events = spec.events ?? []
-  for (const [tag, handle] of Object.entries(handlers)) {
-    if (!events.some(event => event.tag === tag) || typeof handle !== "function") {
-      throw new TypeError(`Invalid ${kind} event ${spec.name}.${tag}`)
-    }
-  }
-  if (!events.length || Object.keys(handlers).length !== events.length) {
-    throw new TypeError(`Expected one onEmit handler per event of ${spec.name}`)
-  }
+  const handlers: Record<string, EmitHandler<never, Msg, Args>> = listener
   return (event, ...args) => handlers[event._tag]!(event as never, ...args)
 }
 
@@ -224,7 +213,7 @@ export function player<P extends Player.Spec, Props>(
   logic: Player.Logic<P>, options: PlayerOptions<P, Props, Tagged>
 ): PlayerBinding<P, Props, Tagged> {
   const { onEmit: listener, ...settings } = options
-  const onEmit = resolveOnEmit("player", logic.spec, listener)
+  const onEmit = resolveOnEmit(listener)
   return Object.freeze({ logic, options: Object.freeze({ ...settings, ...(onEmit && { onEmit }) }) })
 }
 
@@ -489,7 +478,7 @@ export function child<S extends Any, const H = unknown>(
 export function child<S extends Any>(scene: S, options: ChildOptions<S>): Child<S> {
   if (!("props" in options) || "session" in options) throw new TypeError("A child needs local props")
   const { onEmit: listener, ...placement } = options
-  const onEmit = resolveOnEmit("child", scene.spec, listener)
+  const onEmit = resolveOnEmit(listener)
   const local: Child<S> = {
     scene, ...placement, ...(onEmit && { onEmit }),
     join: session => ({ _tag: "Join", target: local, session }),

@@ -105,11 +105,14 @@ it("onEmit uses the new member when a slot changes hands and preserves ignored e
   assert.deepEqual(frame.events, [])
 })
 
-it("checks player onEmit handlers and returned messages for untyped callers", () => {
-  const props = () => ({ start: 0 })
-  assert.throws(() => Scene.player(rules, { props, onEmit: { Dash: () => undefined } as never }), /Invalid player event Pilot.Dash/)
-  assert.throws(() => Scene.player(rules, { props, onEmit: { Dashed: 1 } as never }), /Invalid player event Pilot.Dashed/)
-  assert.throws(() => Scene.player(rules, { props, onEmit: { Dashed: () => undefined } as never }), /one onEmit handler per event/)
+it("an untyped player map with a missing handler fails only when that tag is emitted", () => {
+  const arena = bind({ Dashed: () => undefined } as never)
+  const first = arena.step(arena.initial({}, { players: 2 }), { messages: [dash] })
+  assert.deepEqual(first.playerEvents?.[1], [new Dashed()])
+  assert.throws(() => arena.step(first.state, { messages: [dash] }), TypeError)
+})
+
+it("checks messages returned by player onEmit for untyped callers", () => {
   for (const message of [new Bump(), new Dash(), new ReadSpeed(), { _tag: "RosterChanged" }]) {
     const arena = bind(() => message as never)
     assert.throws(() => arena.step(arena.initial({}), { messages: [arena.local(new Dash())] }), /Invalid parent message from onEmit/)

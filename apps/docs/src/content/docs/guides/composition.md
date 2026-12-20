@@ -57,7 +57,7 @@ const WindRelay = Scene.define({
 
 The child reports what happened with `$.emit`. Its parent listens through `onEmit` on that child binding. The callback receives just the event. Return a message declared by the parent to run its `update`, or `undefined` to ignore the event. Wind Relay maps `Finished` to `ShowResults` and ignores the other race events. The same `Finished` event remains available to a score policy or an audio cue.
 
-You can also provide one handler for every event tag. In [Landing](../../../../../../examples/landing/landing-canvas.ts), the child emits only `Landed` and includes the elapsed ticks in its payload.
+You can also provide a handler map. TypeScript requires one handler for every event tag. ArcadeKit looks up the handler when the child emits the event. In [Landing](../../../../../../examples/landing/landing-canvas.ts), the child emits only `Landed` and includes the elapsed ticks in its payload.
 
 ```ts
 const landing = Scene.child(scene, {
