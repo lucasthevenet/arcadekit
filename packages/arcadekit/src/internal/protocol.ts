@@ -2,7 +2,7 @@ import * as Schema from "effect/Schema"
 
 export type Fields = Schema.Struct.Fields
 
-/** Preserve the constructor input when this codec is used in a tagged action or event. */
+/** Preserve the constructor input when this codec is used in a tagged message or event. */
 export type ValueCodec<A, E = A> = Schema.Codec<A, E> & {
   readonly "~type.make.in": A
   readonly "~type.make": A

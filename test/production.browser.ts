@@ -12,7 +12,7 @@ export const tabletop = () => Effect.runPromise(Effect.gen(function*() {
   let state = scene.initial({}, { seed: 25 })
   const hashes = []
   for (let i = 1; i <= 300; i++) {
-    state = scene.step(state, i === 1 ? { actions: [scene.local(new Push())] } : {}).state
+    state = scene.step(state, i === 1 ? { messages: [scene.local(new Push())] } : {}).state
     if (i % 60 === 0) hashes.push(Snapshot.hash(scene.checkpoint(state)))
     if (i === 120) state = yield* scene.restore(scene.checkpoint(state))
   }

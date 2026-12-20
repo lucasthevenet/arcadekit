@@ -1,11 +1,11 @@
 import { Schema } from "effect"
-import { Action, Scene, Tick } from "arcadekit"
+import { Message, Scene, Tick } from "arcadekit"
 
-export class Turn extends Action.player("Turn") {}
+export class Turn extends Message.player("Turn") {}
 const serve = { x: 400, y: 180, dx: 5, dy: 3 }
 
 export const Pong = Scene.define({
-  name: "LumenCourt", clock: Tick.fixed(60), actions: [Turn],
+  name: "LumenCourt", clock: Tick.fixed(60), messages: [Turn],
   model: Schema.Struct({
     x: Schema.Finite, y: Schema.Finite, dx: Schema.Finite, dy: Schema.Finite,
     left: Schema.Finite, right: Schema.Finite, direction: Schema.Int, you: Schema.Int, cpu: Schema.Int

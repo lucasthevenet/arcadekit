@@ -258,13 +258,13 @@ it("retargeting mid-gather cancels that wait and carrying keeps its load through
   let state = Meadow.initial({})
   for (let i = 0; i < 95; i++) state = Meadow.step(state).state
   assert.equal(state.model.bee.active, "Gather")
-  state = Meadow.step(state, { actions: [new Select({ flower: 1 })] }).state
+  state = Meadow.step(state, { messages: [new Select({ flower: 1 })] }).state
   assert.equal(state.model.bee.active, "Fly")
   assert.equal(state.model.bee.board.nectar, null)
   for (let i = 0; i < 120; i++) state = Meadow.step(state).state
   assert.equal(state.model.bee.active, "Carry")
   assert.equal(state.model.bee.board.nectar, 1)
-  state = Meadow.step(state, { actions: [Meadow.local(new Weather()), new Select({ flower: 2 })] }).state
+  state = Meadow.step(state, { messages: [Meadow.local(new Weather()), new Select({ flower: 2 })] }).state
   assert.equal(state.model.bee.active, "Shelter")
   for (let i = 0; i < 239; i++) state = Meadow.step(state).state
   assert.equal(state.model.sky.value, "Drizzle")
@@ -296,7 +296,7 @@ it.effect("late rain rolls a predicted harvest back and matches an in-order scen
       if (i === 0) yield* client.player.send(new Weather())
       packets.push((yield* client.step()).packet)
       yield* host.step()
-      expected = Meadow.step(expected, { actions: i === 0 ? [Meadow.local(new Weather())] : [] }).state
+      expected = Meadow.step(expected, { messages: i === 0 ? [Meadow.local(new Weather())] : [] }).state
     }
     assert.equal(yield* host.read(s => s.predicted.model.bee.active), "Carry")
     const correction = yield* host.receive("keeper", packets[0]!)

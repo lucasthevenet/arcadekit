@@ -36,7 +36,7 @@ In a browser, use `yield* handle.checkpoint` and `yield* BrowserHost.restore(scr
 
 - A composed checkpoint keeps the tree in declaration order, each binding name and key, local activity, instance IDs, the match tick, seed and counters. Each scene keeps its own tick, random state, props, prepared data, model and optional world, including Rapier snapshots.
 - During a load the parent can already describe its next children. The save also retains the earlier parent state that selected the installed children. Restore recovers those children first. A later tick can prepare the pending selection again.
-- Queued actions, tickets, live effects and outstanding policies stay with the original runtime. Wait for required confirmations before saving. Restore starts with clean queues and emits no past events.
+- Queued messages, tickets, live effects and outstanding policies stay with the original runtime. Wait for required confirmations before saving. Restore starts with clean queues and emits no past events.
 - A pending join leaves the local run intact. A hosted child returns to a fresh local session using the declared props. Restore never starts matchmaking.
 - Restore validates the tree before running resource hooks. For saved local instances it skips `init` and data preparation, then reacquires `Scene.resources`, resource-only `Scene.prepare` hooks and view assets. Failure or interruption releases resources for that attempt.
 - Use trusted checkpoints from a compatible build. Missing children, changed keys, incompatible versions and missing event handlers fail with `Session.InvalidCheckpoint`. Bump the root `version` (default 1) when changing the meaning of child selection or event handlers. Scene versions cover individual models and worlds.

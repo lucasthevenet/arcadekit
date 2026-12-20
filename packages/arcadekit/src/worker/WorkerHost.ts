@@ -50,7 +50,7 @@ export type Start<D extends Scene.Spec> = { readonly checkpoint: string } |
 
 const strict = { onExcessProperty: "error" } as const
 function codecs(spec: Scene.Spec, build = "") {
-  const actions = new Map(spec.actions?.map(a => [a.tag, Schema.encodeUnknownSync(a, strict)]))
+  const messages = new Map(spec.messages?.map(a => [a.tag, Schema.encodeUnknownSync(a, strict)]))
   const events = spec.events ?? []
   const facts = new Map(events.map(e => [e.tag, {
     encode: Schema.encodeUnknownSync(e, strict), decode: Schema.decodeUnknownSync(e, strict)
@@ -63,7 +63,7 @@ function codecs(spec: Scene.Spec, build = "") {
     decodeProps: Schema.decodeUnknownSync(props, strict),
     encodePrepared: prepared && Schema.encodeUnknownSync(prepared, strict),
     decodePrepared: prepared && Schema.decodeUnknownSync(prepared, strict),
-    actions, facts
+    messages, facts
   }
 }
 function describe(error: unknown) { return error instanceof Error ? error.message : String(error) }
@@ -90,12 +90,12 @@ export function serve<D extends Scene.Spec>(scene: Scene.Scene<D>, port: Port, o
           : scene.initial(codec.decodeProps(data.props) as Scene.Props<D>,
             ...[{ seed: data.seed, prepared: codec.decodePrepared?.(data.prepared) }] as Scene.InitialArgs<D>)
       } else if (data.kind === "step" && state) {
-        if (!Array.isArray(data.actions)) throw new TypeError("Invalid actions")
-        const actions = data.actions.map(({ action, player }: { action: unknown; player?: { slot: number } }) => {
-          const decoded = Effect.runSync(scene.decodeAction(action))
-          return player ? { action: decoded, player } : decoded
+        if (!Array.isArray(data.messages)) throw new TypeError("Invalid messages")
+        const messages = data.messages.map(({ message, player }: { message: unknown; player?: { slot: number } }) => {
+          const decoded = Effect.runSync(scene.decodeMessage(message))
+          return player ? { message: decoded, player } : decoded
         })
-        const frame = scene.step(state, { actions, input: data.input })
+        const frame = scene.step(state, { messages, input: data.input })
         next = frame.state
         events = frame.events
       } else if (data.kind === "checkpoint" && state) {
@@ -213,9 +213,9 @@ export function open<D extends Scene.Spec>(
       initial, stop,
       step: (batch = {}, buffer) => request(() => ({
         kind: "step", buffer, input: Input.sample(scene.spec.input ?? {}, batch.input ?? {}),
-        actions: (batch.actions ?? []).map(a => "_tag" in a
-          ? { action: codec.actions.get(a._tag)!(a) }
-          : { player: a.player, action: codec.actions.get(a.action._tag)!(a.action) })
+        messages: (batch.messages ?? []).map(a => "_tag" in a
+          ? { message: codec.messages.get(a._tag)!(a) }
+          : { player: a.player, message: codec.messages.get(a.message._tag)!(a.message) })
       }), buffer ? [buffer] : []).pipe(Effect.flatMap(frame)),
       checkpoint: request(() => ({ kind: "checkpoint" })).pipe(Effect.flatMap(data => {
         const value = (data as { checkpoint?: unknown }).checkpoint

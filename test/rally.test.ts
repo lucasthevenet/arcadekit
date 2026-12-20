@@ -131,7 +131,7 @@ it.effect("only a committed join can replace practice, even when both maps have 
       return yield* Session.open(Arena, { map: "training" })
     })
     const Root = Scene.define({
-      name: "Root", clock: Arena.spec.clock, actions: [Play, CancelSearch], children: () => ({ arena })
+      name: "Root", clock: Arena.spec.clock, messages: [Play, CancelSearch], children: () => ({ arena })
     }).logic({
       update: {
         Play: $ => $.run(arena.join(join)),

@@ -6,7 +6,7 @@ import { Rapier3D } from "@arcadekit/rapier/3d"
 import { count, dominoes, Push, Restart, settings } from "./dominoes.ts"
 import { boardView } from "./dominoes-three.ts"
 
-// Only the view knows about the camera. Changing it never queues a physics action.
+// Only the view knows about the camera. Changing it never queues a physics message.
 const Camera = UiSchema.TaggedEnum({ Toggle: {} })
 const Angle = Html.component({
   name: "Camera", model: Schema.Boolean, message: Camera, events: Schema.Boolean

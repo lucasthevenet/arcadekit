@@ -24,7 +24,7 @@ The snippets show selected files from a larger game. Start with the parts releva
 ```text
 beacon-run/
   src/
-    run/          Course.ts, Run.actions.ts, Run.ts    shared race rules
+    run/          Course.ts, Run.messages.ts, Run.ts    shared race rules
     harbor/       Harbor.ts, Traffic.ts                 course selection and ferry traffic
     game/         Campaign.ts, RecordBest.ts            routes and confirmed effects
                   Practice.ts, Pause.ts, Results.ts     practice mode and campaign screens

@@ -32,5 +32,5 @@ export const RaceHud = Html.component({
 
 export const Hud = Ui.overlay(Race, RaceHud, {
   props: Select.struct({ charges: m => m.charges, finished: m => m.finished }),
-  actions: { RequestedBoost: () => new Boost() }
+  messages: { RequestedBoost: () => new Boost() }
 })

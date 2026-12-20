@@ -104,17 +104,17 @@ it.effect("every Orchard Draft path can be restored halfway through a vote and s
       return
     }
     if (!view.pending.includes("Fox")) {
-      const action = { actions: [hare(m)] }
-      const next = Orchard.step(s, action)
+      const message = { messages: [hare(m)] }
+      const next = Orchard.step(s, message)
       if (view.phase === "Predict") {
         const restored = yield* Orchard.restore(Orchard.checkpoint(s))
-        assert.equal(Orchard.checkpoint(Orchard.step(restored, action).state), Orchard.checkpoint(next.state))
+        assert.equal(Orchard.checkpoint(Orchard.step(restored, message).state), Orchard.checkpoint(next.state))
       }
       return yield* visit(next.state)
     }
     for (const decision of fruit) {
       const choice = new Choose({ choice: { turn: view.turn, player: "Fox", decision } })
-      const next = Orchard.step(s, { actions: [choice] })
+      const next = Orchard.step(s, { messages: [choice] })
       if (view.phase === "Pick" && m.picks.Hare === decision) {
         assert.equal(next.events[0]!._tag, "Unavailable")
         assert.deepEqual(next.state.model, m)

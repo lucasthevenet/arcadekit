@@ -7,8 +7,8 @@ import type * as Scene from "../Scene.js"
 import * as Snapshot from "../replay/Snapshot.js"
 
 export interface BatchOptions<D extends Scene.Spec> {
-  readonly action?: Arbitrary.Arbitrary<Scene.Intent<D>>
-  readonly maxActions?: number
+  readonly message?: Arbitrary.Arbitrary<Scene.Intent<D>>
+  readonly maxMessages?: number
   readonly input?: Arbitrary.Arbitrary<Partial<Scene.Controls<D>>>
 }
 
@@ -17,18 +17,18 @@ const axis = Arbitrary.map(Arbitrary.schema(Schema.Int.check(Schema.isBetween({ 
 const button = Arbitrary.schema(Schema.Boolean)
 const seeds = Arbitrary.schema(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 0xffff_ffff })))
 
-/** Generate controls and ordered actions from the scene protocol, including same-tick collisions. */
+/** Generate controls and ordered messages from the scene protocol, including same-tick collisions. */
 export function batch<D extends Scene.Spec>(
   scene: Scene.Scene<D>, options: BatchOptions<NoInfer<D>> = {}
 ): Arbitrary.Arbitrary<Scene.Batch<D>> {
-  const { actions, input = {} } = scene.spec
-  const max = options.maxActions ?? 2
-  if (!Number.isSafeInteger(max) || max < 0) throw new RangeError("Expected a nonnegative action limit")
+  const { messages, input = {} } = scene.spec
+  const max = options.maxMessages ?? 2
+  if (!Number.isSafeInteger(max) || max < 0) throw new RangeError("Expected a nonnegative message limit")
   const controls = options.input ?? Arbitrary.all(Object.fromEntries(Object.entries(input).map(([name, control]) =>
     [name, control._tag === "Axis" ? axis : button]))) as Arbitrary.Arbitrary<Scene.Controls<D>>
-  if (!max || !actions?.length) return Arbitrary.map(controls, input => ({ input }))
-  const action = options.action ?? Arbitrary.schema(Schema.Union(actions)) as Arbitrary.Arbitrary<Scene.Intent<D>>
-  return Arbitrary.all({ input: controls, actions: Arbitrary.array(Arbitrary.map(action, scene.local), { maxLength: max }) })
+  if (!max || !messages?.length) return Arbitrary.map(controls, input => ({ input }))
+  const message = options.message ?? Arbitrary.schema(Schema.Union(messages)) as Arbitrary.Arbitrary<Scene.Intent<D>>
+  return Arbitrary.all({ input: controls, messages: Arbitrary.array(Arbitrary.map(message, scene.local), { maxLength: max }) })
 }
 
 export interface Scenario<D extends Scene.Spec> {

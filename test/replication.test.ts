@@ -228,9 +228,9 @@ it.effect("the scoped client recovers an evicted baseline and sends input using 
   Effect.gen(function*() {
     const [client, remote] = yield* Transport.pair()
     const pub = setup().open(match, "coral")
-    const { input, players, actions, hashInterval, signature } = Race
+    const { input, players, messages, hashInterval, signature } = Race
     yield* remote.send(pub.snapshot(initial)!)
-    const reader = yield* Replica.player(contract, { input, players, actions, hashInterval, signature },
+    const reader = yield* Replica.player(contract, { input, players, messages, hashInterval, signature },
       "coral", client, { history: 1 })
     pub.control(yield* remote.receive)
     yield* remote.send(pub.snapshot(state(1))!)
@@ -384,6 +384,6 @@ it.effect("a replicated player's late command applies once and a reconnect numbe
     yield* received(1)
     yield* server.advance
     yield* server.stop
-    const receipts = Array.from(yield* Fiber.join(frames), frame => frame.receipts.map(r => [r.tick, r.action._tag]))
+    const receipts = Array.from(yield* Fiber.join(frames), frame => frame.receipts.map(r => [r.tick, r.message._tag]))
     assert.deepEqual(receipts.flat(), [[4, "Dash"], [6, "Dash"]])
   }), 5000)

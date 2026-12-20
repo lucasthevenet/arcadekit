@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { Action, Event, Scene, Tick } from "arcadekit"
+import { Message, Event, Scene, Tick } from "arcadekit"
 import { Component, Field, Phase, Prefab, Query, Resource, System, World } from "arcadekit/ecs"
 
 export const Position = Component.struct("Position", { x: Field.i32(), y: Field.i32() })
@@ -12,7 +12,7 @@ export const Courier = Prefab.make("Courier", { position: Position, velocity: Ve
 export class Dispatched extends Event.make("Dispatched", { parcel: Schema.String, speed: Schema.Int }) {}
 export class Delivered extends Event.make("Delivered", { parcel: Schema.String, tick: Schema.Int }) {}
 export class InvalidSpeed extends Event.make("InvalidSpeed") {}
-export class Dispatch extends Action.make("Dispatch", { input: { parcel: Schema.String, speed: Schema.Int } }) {}
+export class Dispatch extends Message.make("Dispatch", { input: { parcel: Schema.String, speed: Schema.Int } }) {}
 
 export const Movers = Query.make({ read: { v: Velocity }, write: { p: Position }, without: [Frozen] })
 export const Drift = System.define("Drift", { phase: Phase.motion, query: Movers }).make(({ rows }) => {
@@ -43,7 +43,7 @@ export const Course = World.define({
 export const deliveryRoute = (distance: number) => Scene.define({
   name: "Couriers", clock: Tick.fixed(60), world: Course,
   model: Schema.Struct({ delivered: Schema.Int }),
-  actions: [Dispatch], events: [Dispatched, InvalidSpeed, Delivered]
+  messages: [Dispatch], events: [Dispatched, InvalidSpeed, Delivered]
 }).logic({
   init({ world }) {
     world.setResource(FinishLine, distance)

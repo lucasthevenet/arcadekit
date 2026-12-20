@@ -10,7 +10,7 @@ const spells = ["Rain", "Sunbeam", "Bloom"] as const
 const hz = Skybloom.spec.clock.hz
 
 const Target = Schema.Literals(islands)
-const Actions = Schema.Union(Skybloom.spec.actions)
+const Intents = Schema.Union(Skybloom.spec.messages)
 const Aim = Schema.TaggedStruct("Aim", { target: Target })
 const Grown = Schema.TaggedStruct("Grown", { target: Target })
 const request = (id: Spell, target: Island): typeof Spells.request.Type =>
@@ -51,7 +51,7 @@ function spell(m: Model, selected: Island, id: Spell) {
 // The chosen island is local to this player. Only Cast carries a target into the simulation.
 const Garden = Html.component({
   name: "Garden", props: Skybloom.spec.model, model: Target,
-  message: Schema.Union([Aim, Grown, Actions]), events: Schema.Union([Target, Actions])
+  message: Schema.Union([Aim, Grown, Intents]), events: Schema.Union([Target, Intents])
 }).make({
   init: () => 0,
   onPropsChange: (m, previous) => {

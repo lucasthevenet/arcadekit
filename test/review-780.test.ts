@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import { it } from "@effect/vitest"
 import { Effect, Fiber, Schema } from "effect"
 import { TestClock } from "effect/testing"
-import { Action, Event, Scene, Tick } from "arcadekit"
+import { Message, Event, Scene, Tick } from "arcadekit"
 import { Multiplayer } from "arcadekit/multiplayer"
 import { ClientHost } from "arcadekit/client"
 import { ServerHost } from "arcadekit/server"
@@ -13,10 +13,10 @@ import { human, Rally } from "../examples/server/server.ts"
 
 class Paused extends Event.make("Paused") {}
 class Resumed extends Event.make("Resumed") {}
-class Pause extends Action.player("Pause") {}
-class Resume extends Action.player("Resume") {}
+class Pause extends Message.player("Pause") {}
+class Resume extends Message.player("Resume") {}
 const Field = Scene.define({
-  name: "Field", clock: Tick.fixed(20), model: Schema.Boolean, actions: [Pause, Resume],
+  name: "Field", clock: Tick.fixed(20), model: Schema.Boolean, messages: [Pause, Resume],
   events: [Paused, Resumed]
 }).logic({
   init: () => false,
@@ -58,7 +58,7 @@ it.effect("an in-flight command from the previous join cannot settle a different
     yield* host.receive("a", fresh.packet)
     yield* host.step()
     yield* next.receive(yield* host.confirm())
-    assert.equal((yield* resume.awaitConfirmed).action._tag, "Resume")
+    assert.equal((yield* resume.awaitConfirmed).message._tag, "Resume")
   }))
 
 it.effect("one lost input preceding an idle renderer must not look like a slow network", () =>
@@ -98,7 +98,7 @@ it.effect("a single Serve press at join survives the server example's network wa
     }), { startImmediately: true })
     yield* TestClock.adjust(1000)
     const receipt = yield* Fiber.join(join)
-    assert.equal(receipt.action._tag, "Serve")
+    assert.equal(receipt.message._tag, "Serve")
     const confirmed = yield* server.read(s => s.confirmed)
     assert.equal(human(confirmed.tick, confirmed.model.coral.last), true, "the player is active")
     assert.equal(confirmed.model.playing, true)
@@ -130,11 +130,11 @@ it.effect("a fresh ClientHost may not execute a resume ahead of an accepted paus
     yield* waitFor(1)
     yield* server.advance
     yield* server.advance
-    assert.equal((yield* resume.awaitConfirmed).action._tag, "Resume")
+    assert.equal((yield* resume.awaitConfirmed).message._tag, "Resume")
     assert.equal(yield* server.read(s => s.confirmed.model), false)
   }))
 
-it.effect("identical actions in different seat generations cannot settle one another's tickets", () =>
+it.effect("identical messages in different seat generations cannot settle one another's tickets", () =>
   Effect.gen(function*() {
     const { host, client } = yield* setup
     const old = yield* client.player.send(new Pause())

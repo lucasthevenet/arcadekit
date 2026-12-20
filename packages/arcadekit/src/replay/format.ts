@@ -9,7 +9,7 @@ import * as Snapshot from "./Snapshot.js"
 const number = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 const hash = Schema.String.check(Schema.isPattern(/^[0-9a-f]{16}$/))
 const player = Schema.optionalKey(Schema.Struct({ slot: number }))
-const receipt = Schema.Struct({ player, action: Schema.JsonObject })
+const receipt = Schema.Struct({ player, message: Schema.JsonObject })
 const frame = Schema.Struct({
   roster: Schema.optionalKey(Roster),
   name: Schema.String, id: number,

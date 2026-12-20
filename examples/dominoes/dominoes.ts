@@ -1,5 +1,5 @@
 import { Effect, Schema } from "effect"
-import { Action, Event, Scene, Tick } from "arcadekit"
+import { Message, Event, Scene, Tick } from "arcadekit"
 import { Component, Field, Prefab, Query, World } from "arcadekit/ecs"
 import { Body, Physics3D, Shape } from "arcadekit/physics/3d"
 import { Quat, Scalar, Vec3 } from "arcadekit/math"
@@ -42,14 +42,14 @@ export const count = start.length
 const ready = { running: false, elapsed: 0, fallen: 0, impacts: 0 }
 class Started extends Event.make("Started") {}
 class Reset extends Event.make("Reset") {}
-export class Push extends Action.player("Push") {}
-export class Restart extends Action.make("Restart") {}
+export class Push extends Message.player("Push") {}
+export class Restart extends Message.make("Restart") {}
 
 export const dominoes = Effect.gen(function*() {
   const physics = yield* Physics3D.Engine
   const world = World.define({ ...physics, components: [...physics.components, Order] })
   const scene = Scene.define({
-    name: "DominoRun", clock: Tick.fixed(60), world, actions: [Push, Restart],
+    name: "DominoRun", clock: Tick.fixed(60), world, messages: [Push, Restart],
     events: [Started, Reset],
     model: Schema.Struct({ running: Schema.Boolean, elapsed: Schema.Int, fallen: Schema.Int, impacts: Schema.Int })
   }).logic({

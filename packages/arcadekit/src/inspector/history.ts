@@ -1,4 +1,4 @@
-import type * as Action from "../Action.js"
+import type * as Message from "../Message.js"
 import type * as Scene from "../Scene.js"
 import { freeze } from "../internal/data.js"
 import { Trace, type Commit, type Sample, type Source } from "../internal/trace.js"
@@ -15,7 +15,7 @@ export type Instance = Sample["scenes"][number]
 
 export interface Item {
   readonly tick: number
-  readonly kind: "Action" | "Event" | "Transition" | "Failed"
+  readonly kind: "Message" | "Event" | "Transition" | "Failed"
   readonly name: string
   readonly scene: string
   readonly id?: number
@@ -43,16 +43,16 @@ function collect(entry: Entry): Item[] {
   for (const { slot, frame } of commit.frames) {
     const source = { tick, id: slot.id, scene: slot.scene.spec.name }
     for (const scheduled of frame.scheduled) {
-      const r = scheduled.receipt as Scene.Receipt<Action.Any>
+      const r = scheduled.receipt as Scene.Receipt<Message.Any>
       result.push({
-        ...source, kind: "Action",
-        name: scheduled.key + " → " + r.action._tag, value: scheduled
+        ...source, kind: "Message",
+        name: scheduled.key + " → " + r.message._tag, value: scheduled
       })
     }
-    for (const receipt of frame.receipts as readonly Scene.Receipt<Action.Any>[]) {
+    for (const receipt of frame.receipts as readonly Scene.Receipt<Message.Any>[]) {
       result.push({
-        ...source, kind: "Action",
-        name: receipt.action._tag, value: receipt
+        ...source, kind: "Message",
+        name: receipt.message._tag, value: receipt
       })
     }
     let range = 0

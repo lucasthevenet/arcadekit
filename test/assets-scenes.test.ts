@@ -22,7 +22,7 @@ const prepare = Scene.prepare(Race, ({ props }) => Effect.gen(function*() {
   return { track: yield* Asset.acquire(track) }
 }))
 const Root = Scene.define({
-  name: "Race", model: Schema.String, actions: [Start, PauseRun, ReturnHome],
+  name: "Race", model: Schema.String, messages: [Start, PauseRun, ReturnHome],
   children: ({ model }) => ({
     lobby: model === "home" && Scene.child(Lobby, { props: {} }),
     pause: model === "pause" && Scene.child(Pause, { props: {} }),

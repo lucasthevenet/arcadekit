@@ -13,31 +13,31 @@ export function capacity(n: number) {
 
 /** Each instance owns its own input queue, even across a replacement by the same scene. */
 export function inbox<A, O>(limit: number) {
-  const actions: A[] = []
+  const messages: A[] = []
   const tickets: Deferred.Deferred<O, Closed>[] = []
   return {
-    actions,
-    deliver(action: A) {
-      if (actions.length >= limit) throw new InputFull()
-      actions.push(freeze(action))
+    messages,
+    deliver(message: A) {
+      if (messages.length >= limit) throw new InputFull()
+      messages.push(freeze(message))
       tickets.push(Deferred.makeUnsafe<O, Closed>())
     },
-    enqueue(action: A) {
-      if (actions.length >= limit) return Effect.fail(new InputFull())
+    enqueue(message: A) {
+      if (messages.length >= limit) return Effect.fail(new InputFull())
       const ticket = Deferred.makeUnsafe<O, Closed>()
-      actions.push(freeze(action))
+      messages.push(freeze(message))
       tickets.push(ticket)
       return Effect.succeed({ awaitConfirmed: Deferred.await(ticket) })
     },
     commit(receipts: readonly O[]) {
       if (!tickets.length) return
-      actions.length = 0
+      messages.length = 0
       const batch = tickets.splice(0)
       receipts.forEach((receipt, i) => Deferred.doneUnsafe(batch[i]!, Effect.succeed(receipt)))
     },
     close() {
       for (const ticket of tickets) Deferred.doneUnsafe(ticket, Effect.fail(new Closed()))
-      actions.length = tickets.length = 0
+      messages.length = tickets.length = 0
     }
   }
 }

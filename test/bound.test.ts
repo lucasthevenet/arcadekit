@@ -1,21 +1,21 @@
 import assert from "node:assert/strict"
 import { it } from "@effect/vitest"
 import { Deferred, Effect, Schema } from "effect"
-import { Action, Event, Policy, Scene, Session, Tick } from "arcadekit"
+import { Message, Event, Policy, Scene, Session, Tick } from "arcadekit"
 import { Replay } from "arcadekit/replay"
 
-class Select extends Action.make("Select", { input: { key: Schema.NullOr(Schema.String) } }) {}
-class Start extends Action.make("Start") {}
-class Cancel extends Action.make("Cancel") {}
-class Tap extends Action.player("Tap") {}
+class Select extends Message.make("Select", { input: { key: Schema.NullOr(Schema.String) } }) {}
+class Start extends Message.make("Start") {}
+class Cancel extends Message.make("Cancel") {}
+class Tap extends Message.player("Tap") {}
 const Track = Scene.define({
-  name: "Track", clock: Tick.fixed(60), actions: [Tap], model: Schema.Int
+  name: "Track", clock: Tick.fixed(60), messages: [Tap], model: Schema.Int
 }).logic({ init: () => 0, update: { Tap: $ => $.set($.model + 1) } })
 
 it.effect("a conditional child survives unchanged keys and restores and replays without a registry", () =>
   Effect.scoped(Effect.gen(function*() {
     const Menu = Scene.define({
-      name: "Menu", actions: [Select], model: Schema.Struct({ run: Schema.NullOr(Schema.String) }),
+      name: "Menu", messages: [Select], model: Schema.Struct({ run: Schema.NullOr(Schema.String) }),
       children: ({ model }) => ({
         race: model.run !== null && Scene.child(Track, { key: model.run, props: {} })
       })
@@ -52,7 +52,7 @@ it.effect("two bindings of one scene can join independently and retain their inp
     const right = Scene.child(Track, { props: {} })
     const ready = yield* Deferred.make<void>()
     const game = Scene.define({
-      name: "Split", actions: [Start, Cancel], children: () => ({ left, right })
+      name: "Split", messages: [Start, Cancel], children: () => ({ left, right })
     }).logic({
       update: {
         Start: $ => $.run(left.join(Effect.andThen(Deferred.await(ready), Session.open(Track, {}))),
@@ -99,16 +99,16 @@ it.effect("two bindings of one scene can join independently and retain their inp
 it.effect("a conditional child owns its preparation, resources and confirmed policies without a registry", () =>
   Effect.scoped(Effect.gen(function*() {
     class Collected extends Event.make("Collected", { value: Schema.Int }) {}
-    class Take extends Action.make("Take") {}
+    class Take extends Message.make("Take") {}
     const Item = Scene.define({
-      name: "Item", actions: [Take],
+      name: "Item", messages: [Take],
       events: [Collected], model: Schema.Int, prepared: Schema.Int
     }).logic({
       init: $ => $.prepared,
       update: { Take: $ => $.emit(new Collected({ value: $.model })) }
     })
     const Root = Scene.define({
-      name: "Root", actions: [Select], model: Schema.Struct({ key: Schema.NullOr(Schema.String) }),
+      name: "Root", messages: [Select], model: Schema.Struct({ key: Schema.NullOr(Schema.String) }),
       children: ({ model }) => ({ item: model.key !== null && Scene.child(Item, { props: {}, key: model.key }) })
     }).logic({ init: () => ({ key: null }), update: { Select: ($, { key }) => $.set({ key }) } })
     let opened = 0
@@ -144,13 +144,13 @@ it.effect("a conditional child owns its preparation, resources and confirmed pol
 it.effect("status preserves a subtree, suppresses input and survives save and replay", () =>
   Effect.scoped(Effect.gen(function*() {
     const Status = Schema.Literals(["active", "paused", "sleeping"])
-    class SetStatus extends Action.make("SetStatus", { input: { status: Status } }) {}
+    class SetStatus extends Message.make("SetStatus", { input: { status: Status } }) {}
     const Race = Scene.define({
       name: "Race", children: () => ({ track: Scene.child(Track, { props: {} }) })
     }).logic({})
     const Pause = Scene.define({ name: "Pause" }).logic({})
     const App = Scene.define({
-      name: "App", model: Status, actions: [SetStatus],
+      name: "App", model: Status, messages: [SetStatus],
       children: ({ model }) => ({
         race: Scene.child(Race, { props: {}, status: model }),
         menu: model !== "active" && Scene.child(Pause, { props: {} })
@@ -189,7 +189,7 @@ it.effect("a pending selection can be saved, interrupted, retried by key and ver
     const released: string[] = []
     const Course = Scene.define({ name: "Course", props: Schema.Struct({ key: Schema.String }) }).logic({})
     const App = Scene.define({
-      name: "App", model: Schema.Struct({ key: Schema.NullOr(Schema.String) }), actions: [Select],
+      name: "App", model: Schema.Struct({ key: Schema.NullOr(Schema.String) }), messages: [Select],
       children: ({ model: { key } }) => ({
         track: key === null && Scene.child(Track, { props: {} }),
         course: key !== null && Scene.child(Course, { key, props: { key } })

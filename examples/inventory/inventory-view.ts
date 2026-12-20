@@ -86,8 +86,8 @@ function render(note?: string) {
     name(stack.item) + " selected. Choose a destination.")
 }
 
-function play(action: Scene.Intent<typeof Moonbrew.spec>) {
-  const frame = Moonbrew.step(state, { actions: [action].map(Moonbrew.local) })
+function play(message: Scene.Intent<typeof Moonbrew.spec>) {
+  const frame = Moonbrew.step(state, { messages: [message].map(Moonbrew.local) })
   state = frame.state
   const reason = frame.events.find(e =>
     e._tag === "Blocked" || e._tag === "AlreadyBrewed" || e._tag === "KeepPotion")
@@ -99,12 +99,12 @@ function play(action: Scene.Intent<typeof Moonbrew.spec>) {
   selected = undefined
   split = false
   let note
-  switch (action._tag) {
+  switch (message._tag) {
     case "Reset":
       recipe = sequence[0]!
       break
     case "Gather":
-      note = "Added 1 " + action.item + " to your satchel."
+      note = "Added 1 " + message.item + " to your satchel."
       break
     case "Brew":
       note = orders[recipe].title + " is ready to deliver."

@@ -9,10 +9,10 @@ browserTest("turns", async open => {
   let index = 0
   while (!Draft.view(s.model.turns).finished) {
     const { pending, turn } = Draft.view(s.model.turns)
-    const action = pending.includes("Fox") ?
+    const message = pending.includes("Fox") ?
       new Choose({ choice: { player: "Fox", decision: fruit[Number(win[index++]) - 1], turn } }) : hare(s.model)
-    s = Orchard.step(s, { actions: [action] }).state
-    batches.push([action])
+    s = Orchard.step(s, { messages: [message] }).state
+    batches.push([message])
   }
   assert.deepEqual(s.model.scores, { Fox: 13, Hare: 12 })
   const page = await open()

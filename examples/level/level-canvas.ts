@@ -42,8 +42,8 @@ export const play = (sources: readonly string[]) => Effect.scoped(Effect.gen(fun
       const phase = remaining ? "Switch in " + remaining + (remaining === 1 ? " tick" : " ticks") :
         request(m).enter.length ? "Loading…" : active.length + (active.length === 1 ? " active section" : " active sections")
       const arrow = (d: string) => h.svg.attrs({ viewBox: "0 0 24 24", "aria-hidden": "true" }).children(h.path.attr("d", d))
-      const drive = (id: string, action: Drive) => h.button
-        .attrs({ id, "aria-pressed": m.direction === action.direction ? "true" : "false" }).on("click", action)
+      const drive = (id: string, message: Drive) => h.button
+        .attrs({ id, "aria-pressed": m.direction === message.direction ? "true" : "false" }).on("click", message)
       return h.div.class("hud").children(
         h.header(
           h.h1("Alpine Post"),
@@ -92,7 +92,7 @@ export const play = (sources: readonly string[]) => Effect.scoped(Effect.gen(fun
 
   const host = yield* BrowserHost.mountEffect(Controls, {}, document.getElementById("ui")!)
 
-  // Outside simulation time, only fetch the newly requested sections. Record a Ready action
+  // Outside simulation time, only fetch the newly requested sections. Record a Ready message
   // with immutable plans. Replays and restores never need the original editor files.
   const loading = host.changes(s => ({ ...request(s.model), restart: s.model.restart })).pipe(
     Stream.changesWith((a, b) =>

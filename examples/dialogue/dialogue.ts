@@ -1,5 +1,5 @@
 import { Result, Schema } from "effect"
-import { Action, Event, Scene, Tick } from "arcadekit"
+import { Message, Event, Scene, Tick } from "arcadekit"
 import { Dialogue } from "arcadekit/dialogue"
 import { Quest } from "arcadekit/quests"
 
@@ -81,12 +81,12 @@ class RadioBlocked extends Event.make("RadioBlocked", { reason: Radio.failure })
 class QuestBlocked extends Event.make("QuestBlocked", { reason: Log.failure }) {}
 class WaitForOrders extends Event.make("WaitForOrders") {}
 class WrongSignal extends Event.make("WrongSignal", { expected: lamp }) {}
-export class Answer extends Action.player("Answer", { input: { reply: Radio.reply } }) {}
-export class Signal extends Action.player("Signal", { input: { lamp } }) {}
-export class Restart extends Action.make("Restart") {}
+export class Answer extends Message.player("Answer", { input: { reply: Radio.reply } }) {}
+export class Signal extends Message.player("Signal", { input: { lamp } }) {}
+export class Restart extends Message.make("Restart") {}
 
 export const Ferry = Scene.define({
-  name: "LastFerry", clock: Tick.fixed(30), model, actions: [Answer, Signal, Restart],
+  name: "LastFerry", clock: Tick.fixed(30), model, messages: [Answer, Signal, Restart],
   events: [
     Answered, Accepted, Claimed, RadioBlocked, QuestBlocked, Flashed, WaitForOrders,
     WrongSignal, Restarted

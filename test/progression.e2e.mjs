@@ -12,13 +12,13 @@ test("Reef Runner progression and replay agree across runtimes", async ({ browse
     const recorder = yield* Replay.record(game, { checkpointInterval: 4 })
     const move = to => new Move({ to })
     const tank = new Train({ skill: "Tank" })
-    const actions = [
+    const messages = [
       move(1), tank, new Train({ skill: "Fins" }), move(9), new Respec(), tank,
       ...[2, 9, 10, 9, 16].map(move), tank, ...[23, 22, 23, 24, 31, 32, 33, 34, 33].map(move)
     ]
     const checkpoints = [], refusals = [], levels = [], unlocks = []
-    for (const action of actions) {
-      yield* game.send(action)
+    for (const message of messages) {
+      yield* game.send(message)
       const { state, events } = yield* game.step()
       for (const e of events) {
         if (["NeedFins", "Locked", "Finished", "Unreachable", "OutOfAir", "Blocked"].includes(e._tag)) {
@@ -29,7 +29,7 @@ test("Reef Runner progression and replay agree across runtimes", async ({ browse
         if (event._tag === "LeveledUp") levels.push(event.level)
         if (event._tag === "Unlocked") unlocks.push(event.reward)
       }
-      if ([5, 14, actions.length].includes(state.tick)) checkpoints.push(yield* game.checkpoint)
+      if ([5, 14, messages.length].includes(state.tick)) checkpoints.push(yield* game.checkpoint)
     }
     assert.deepEqual(refusals, ["InsufficientPoints", "NeedFins", "Finished"])
     assert.deepEqual(levels, [2, 3, 4, 5])

@@ -1,5 +1,5 @@
 import { Effect, Schema, Stream } from "effect"
-import { Action, Scene } from "arcadekit"
+import { Message, Scene } from "arcadekit"
 import { Command, Subscription } from "arcadekit/commands"
 
 export const routes = ["Marsh", "Ridge", "Gorge"] as const
@@ -22,17 +22,17 @@ export function forecast(route: Route) {
   )
 }
 
-export class Tune extends Action.make("Tune", { input: { route: Schema.Literals(routes) } }) {}
-export class Listen extends Action.make("Listen", { input: { enabled: Schema.Boolean } }) {}
-class Report extends Action.make("Report", { input: { weather: Schema.String } }) {}
-class Pulse extends Action.make("Pulse") {}
+export class Tune extends Message.make("Tune", { input: { route: Schema.Literals(routes) } }) {}
+export class Listen extends Message.make("Listen", { input: { enabled: Schema.Boolean } }) {}
+class Report extends Message.make("Report", { input: { weather: Schema.String } }) {}
+class Pulse extends Message.make("Pulse") {}
 
 export const Radio = Scene.define({
   name: "Radio",
   model: Schema.Struct({
     route: Schema.Literals(routes), weather: Schema.String, listening: Schema.Boolean, pulse: Schema.Int
   }),
-  actions: [Tune, Listen, Report, Pulse]
+  messages: [Tune, Listen, Report, Pulse]
 }).logic({
   init: () => ({ route: "Ridge" as const, weather: "", listening: true, pulse: 0 }),
   update: {

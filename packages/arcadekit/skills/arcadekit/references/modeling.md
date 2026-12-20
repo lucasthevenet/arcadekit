@@ -51,13 +51,13 @@ Read [A first scene](https://arcadekit.dev/guides/scene/) and [Load assets](http
 ## Name intent and outcomes
 
 - Use a control for a value sampled every tick. Name it for the player's intent so the same rule works with a keyboard, gamepad or touchscreen.
-- Use an action for a discrete request. Name it with a verb. List every condition that could refuse it. Give each blocked attempt a reason and enough data to explain it to the player.
+- Use a message for a discrete request. Name it with a verb. List every condition that could refuse it. Give each blocked attempt a reason and enough data to explain it to the player.
 - Name an event in the past tense. Include the result that later systems, policies or views need. For continuous motion, return the updated model from `step`. Emit a fact when something significant happens, such as crossing a finish line.
 - Reserve invariants for states that should be impossible. A missed jump or a refused move is ordinary play. Test that the player can recover from it.
 
 Here `LightBeacon` is the request, `OutOfReach` and `RunClosed` record blocked attempts, and `BeaconLit` is the fact. The last accepted press also records `RunEnded`. The [campaign](./runtime.md) listens for that fact to enter results and [save the best time](./persistence.md). Neither the controls nor the view write a score.
 
-Read [Decisions and facts](https://arcadekit.dev/guides/actions/).
+Read [Decisions and facts](https://arcadekit.dev/guides/messages/).
 
 ## Decide when a rule takes effect
 

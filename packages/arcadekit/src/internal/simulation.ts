@@ -8,7 +8,7 @@ import * as Update from "./update.js"
 import * as Timing from "./timing.js"
 import { freeze } from "./data.js"
 import { initialPlayers, Roster, updatePlayers } from "./roster.js"
-import { InvalidAction, InvalidCheckpoint, InvariantViolation } from "./errors.js"
+import { InvalidMessage, InvalidCheckpoint, InvariantViolation } from "./errors.js"
 import type * as World from "./world.js"
 import type { Emission } from "./emission.js"
 import type { Timer } from "./trace.js"
@@ -64,10 +64,10 @@ export function propCodec(spec: Scene.Spec) {
 }
 
 export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> & { init: Scene.Initialize<D> }): Scene.Scene<D> {
-  const { name, version = 1, clock, actions = [], events = [], input = {} } = spec
+  const { name, version = 1, clock, messages = [], events = [], input = {} } = spec
   if (!name.trim() || !Number.isSafeInteger(version) || version < 1) throw new TypeError("Invalid scene name or version")
-  const actionTypes = registry("Action", actions)
-  if (actions.length !== actionTypes.size) throw new TypeError("Duplicate action")
+  const messageTypes = registry("Message", messages)
+  if (messages.length !== messageTypes.size) throw new TypeError("Duplicate message")
   const eventTypes = registry("Event", events)
   if (events.length !== eventTypes.size) throw new TypeError("Duplicate event")
   const world = spec.world?.["~arcadekit/World"]
@@ -76,25 +76,25 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
   const updates = (rules.update ?? {}) as Updates<D>
   const checks = Object.entries(rules.invariants ?? {})
   for (const tag of Object.keys(updates)) {
-    if (world && actionTypes.has(tag) && eventTypes.has(tag)) throw new TypeError("Ambiguous action and system event " + tag)
-    if (!actionTypes.has(tag) && !(world && eventTypes.has(tag))) throw new TypeError("Unknown update " + tag)
+    if (world && messageTypes.has(tag) && eventTypes.has(tag)) throw new TypeError("Ambiguous message and system event " + tag)
+    if (!messageTypes.has(tag) && !(world && eventTypes.has(tag))) throw new TypeError("Unknown update " + tag)
   }
 
-  const routes = new Map(actions.map(a => [a.tag, {
+  const routes = new Map(messages.map(a => [a.tag, {
     player: a.source === "player",
     update: handler(updates, a.tag),
     decode: Schema.decodeUnknownSync(a, strict),
     encode: Schema.encodeUnknownSync(a, strict)
   }]))
-  function verifyAction(action: unknown) {
-    const tag = tagOf(action)
+  function verifyMessage(message: unknown) {
+    const tag = tagOf(message)
     if (routes.get(tag)?.player) throw new TypeError("A timer cannot impersonate a player")
-    if (!actionTypes.get(tag)?.check(action)) throw new TypeError("Invalid action " + tag)
+    if (!messageTypes.get(tag)?.check(message)) throw new TypeError("Invalid message " + tag)
   }
-  function decodeAction(value: unknown) {
+  function decodeMessage(value: unknown) {
     const tag = tagOf(value)
     const route = routes.get(tag)
-    if (!route) throw new TypeError("Unknown action " + tag)
+    if (!route) throw new TypeError("Unknown message " + tag)
     return freeze(route.decode(value)) as Scene.Intent<D>
   }
   const { schema: propsSchema, check: checkProps } = propCodec(spec)
@@ -137,14 +137,14 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
   return {
     pipe: Pipeable.Prototype.pipe,
     spec,
-    local: action => bind(action),
+    local: message => bind(message),
     initial(rawProps, ...options) {
       const seed = options[0]?.seed ?? 0
       if (!uint32(seed)) throw new RangeError("Seed must be an unsigned 32-bit integer")
       const props = freeze(checkProps(rawProps)) as Scene.Props<D>
       const players = initialPlayers(options[0]?.players)
       const prepared = freeze(checkPrepared?.(options[0]?.prepared)) as Scene.Prepared<D>
-      const timing = Timing.begin<Scene.Intent<D>>(0, seed, verifyAction)
+      const timing = Timing.begin<Scene.Intent<D>>(0, seed, verifyMessage)
       const tx = world?.begin()
       try {
         const model = init({ props, prepared, players, ...timing.api, world: tx?.writer as World.Write<D> })
@@ -154,10 +154,10 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
         tx?.revoke()
       }
     },
-    decodeAction(value) {
+    decodeMessage(value) {
       return Effect.try({
-        try: () => decodeAction(value),
-        catch: cause => new InvalidAction({ cause })
+        try: () => decodeMessage(value),
+        catch: cause => new InvalidMessage({ cause })
       })
     },
     checkpoint(state) {
@@ -168,7 +168,7 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
         ...(randomSeed !== rest.randomState && { randomSeed }),
         ...(streams.length && { streams }),
         ...(timers.length && { timers: timers.map(t => ({
-          ...t, action: routes.get(tagOf(t.action))!.encode(t.action)
+          ...t, message: routes.get(tagOf(t.message))!.encode(t.message)
         })) }),
         ...(spec.prepared && { prepared }),
         ...(world && { world: world.encode(snapshot) })
@@ -188,9 +188,9 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
           return commit(
             freeze(data.props) as Scene.Props<D>, freeze(data.prepared) as Scene.Prepared<D>,
             data.model, data.tick, Timing.restore(data, value => {
-              const action = decodeAction(value)
-              verifyAction(action)
-              return action
+              const message = decodeMessage(value)
+              verifyMessage(message)
+              return message
             }), world?.decode(data.world), freeze(data.players)
           )
         },
@@ -203,12 +203,12 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
       const players = updatePlayers(previous.players, batch.roster)
       const tick = previous.tick + 1
       const sampled = Input.sample(input, batch.input) as Scene.Controls<D>
-      const timing = Timing.begin<Scene.Intent<D>>(tick, previous, verifyAction)
+      const timing = Timing.begin<Scene.Intent<D>>(tick, previous, verifyMessage)
       const commands: Scene.Command[] = []
       const emissions: Emission[] = []
       let systems = 0
       const facts: Scene.Fact<D>[] = []
-      const receipts: Scene.Receipt<Scene.Actions<D>>[] = []
+      const receipts: Scene.Receipt<Scene.Messages<D>>[] = []
       const scheduled: Array<Scene.Frame<D>["scheduled"][number]> = []
       const tx = world?.begin(previous.world)
       const reader = tx?.reader as World.Read<D>
@@ -248,24 +248,24 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
         if (Object.hasOwn(updates, tag)) accept(handler(updates, tag)(context() as unknown as Scene.Read<D>, fact), "Reaction", index)
       }
 
-      function dispatch(source: "Timer" | "Submission", action: Scene.Intent<D>, sender?: { readonly slot: number }) {
-        const tag = tagOf(action)
+      function dispatch(source: "Timer" | "Submission", message: Scene.Intent<D>, sender?: { readonly slot: number }) {
+        const tag = tagOf(message)
         const route = routes.get(tag)
-        if (!route || !actionTypes.get(tag)?.check(action)) throw new TypeError(`Invalid action ${tag}`)
+        if (!route || !messageTypes.get(tag)?.check(message)) throw new TypeError(`Invalid message ${tag}`)
         if (route.player !== (sender !== undefined) ||
             (sender !== undefined && (!Number.isSafeInteger(sender?.slot) || !players[sender.slot]?.present))) {
           throw new TypeError(`Invalid sender for ${tag}`)
         }
         const origin = sender ? { player: Object.freeze({ slot: sender.slot }) } : {}
         const ctx = Object.assign(context(reader), sender && { player: players[sender.slot] })
-        accept(route.update(ctx, freeze(action)), source, source === "Timer" ? scheduled.length : receipts.length)
-        return freeze({ tick, action, ...origin }) as Scene.Receipt<Scene.Actions<D>>
+        accept(route.update(ctx, freeze(message)), source, source === "Timer" ? scheduled.length : receipts.length)
+        return freeze({ tick, message, ...origin }) as Scene.Receipt<Scene.Messages<D>>
       }
 
       function update() {
-        for (const { key, action } of timing.due) scheduled.push(Object.freeze({ key, receipt: dispatch("Timer", action) }))
-        for (const item of batch.actions ?? []) {
-          receipts.push("_tag" in item ? dispatch("Submission", item) : dispatch("Submission", item.action, item.player))
+        for (const { key, message } of timing.due) scheduled.push(Object.freeze({ key, receipt: dispatch("Timer", message) }))
+        for (const item of batch.messages ?? []) {
+          receipts.push("_tag" in item ? dispatch("Submission", item) : dispatch("Submission", item.message, item.player))
         }
       }
 

@@ -7,7 +7,7 @@ import { Dash, Track } from "../examples/multiplayer/multiplayer.ts"
 import { Boost, Race } from "../examples/race/race.ts"
 import { Catch, Paint, Starfall } from "../examples/timers/timers.ts"
 
-it.effect("arbitraries follow the scene's action classes, legal controls and supplied seed", () => Effect.gen(function*() {
+it.effect("arbitraries follow the scene's message classes, legal controls and supplied seed", () => Effect.gen(function*() {
   const cases = Property.scenarios(Track, { minTicks: 16, maxTicks: 16, gameSeed: 0xffff_ffff })
   const sample = Arbitrary.sampleEffect(cases, { seed: 29, count: 12, size: 25 })
   const scenarios = yield* sample
@@ -18,8 +18,8 @@ it.effect("arbitraries follow the scene's action classes, legal controls and sup
     assert.equal(scenario.batches.length, 16)
     for (const batch of scenario.batches) {
       assert.deepEqual(Input.sample(Track.spec.input, batch.input), { ...batch.input })
-      counts.add(batch.actions!.length)
-      for (const action of batch.actions!) assert.ok(action.action instanceof Dash && action.player.slot === 0)
+      counts.add(batch.messages!.length)
+      for (const message of batch.messages!) assert.ok(message.message instanceof Dash && message.player.slot === 0)
     }
     const end = yield* Property.run(Track, {}, scenario, { checkpointEvery: 4 })
     assert.equal(end.tick, 16)
@@ -28,7 +28,7 @@ it.effect("arbitraries follow the scene's action classes, legal controls and sup
   assert.deepEqual(counts, new Set([0, 1, 2]))
 }))
 
-it.effect("a falsification shrinks to a single action and replays with the original tick and cause", () => Effect.gen(function*() {
+it.effect("a falsification shrinks to a single message and replays with the original tick and cause", () => Effect.gen(function*() {
   const invariant = (frame: Scene.Frame<typeof Race.spec>) => assert.equal(frame.state.model.charges, 2)
   const check = (replay?: string) => Effect.flip(Property.check(Race, { runId: "r8" }, {
     seed: 19, runs: 60, maxTicks: 45, invariant, ...(replay && { replay })
@@ -41,7 +41,7 @@ it.effect("a falsification shrinks to a single action and replays with the origi
   assert.match(error.message, /Race invariant failed at tick 1/)
   assert.ok(error.message.includes(result.replay))
   assert.equal(result.shrunkInput.batches.length, 1)
-  assert.deepEqual(result.shrunkInput.batches[0]!.actions, [new Boost()])
+  assert.deepEqual(result.shrunkInput.batches[0]!.messages, [new Boost()])
   const replay = (yield* check(result.replay)).result
   assert.equal(replay._tag, "Falsified")
   assert.deepEqual(replay.shrunkInput, result.shrunkInput)
@@ -57,13 +57,13 @@ it.effect("a falsification shrinks to a single action and replays with the origi
   assert.equal(fixed.result._tag, "ReplayMismatch")
 }))
 
-it.effect("custom generation can exclude internal timer actions while checking restored branches", () => Effect.gen(function*() {
-  const actions = Arbitrary.map(Arbitrary.schema(Schema.Boolean), paint => paint ? new Paint() : new Catch({ cell: 1 }))
+it.effect("custom generation can exclude internal timer messages while checking restored branches", () => Effect.gen(function*() {
+  const messages = Arbitrary.map(Arbitrary.schema(Schema.Boolean), paint => paint ? new Paint() : new Catch({ cell: 1 }))
   const checked = yield* Property.check(Starfall, {}, {
     seed: "dawn", runs: 8, minTicks: 75, maxTicks: 100, checkpointEvery: 19,
-    batch: Property.batch(Starfall, { action: actions, maxActions: 1 }),
+    batch: Property.batch(Starfall, { message: messages, maxMessages: 1 }),
     invariant: ({ state, receipts }, previous) => {
-      assert.ok(receipts.every(r => r.action._tag === "Paint" || r.action._tag === "Catch"))
+      assert.ok(receipts.every(r => r.message._tag === "Paint" || r.message._tag === "Catch"))
       assert.ok(state.model.score >= previous.model.score)
       return state.model.round === Math.floor(state.tick / 36) + 1
     }
@@ -112,7 +112,7 @@ it.effect("checkpoint checks detect a restored branch that diverges after loadin
 it.effect("invalid generation settings fail early and a zero-tick scenario only initializes", () => Effect.gen(function*() {
   assert.throws(() => Property.scenarios(Track, { minTicks: 3, maxTicks: 1 }), RangeError)
   assert.throws(() => Property.scenarios(Track, { gameSeed: -1 }), RangeError)
-  assert.throws(() => Property.batch(Track, { maxActions: -1 }), RangeError)
+  assert.throws(() => Property.batch(Track, { maxMessages: -1 }), RangeError)
   assert.throws(() => Property.check(Track, {}, { checkpointEvery: 0 }), RangeError)
   const check = yield* Property.check(Track, {}, {
     runs: 4, seed: 9, minTicks: 0, maxTicks: 0, invariant: () => false

@@ -84,9 +84,9 @@ export function timeline<D extends Scene.Spec, P extends string, L extends Input
       const input = rules.controls({ tick, state, players, order, seats })
       sync(input)
       // Roster order, then send order: receipt i belongs to the i-th command of this tick.
-      const actions = choices.flatMap(({ commands }, slot) =>
-        commands.map(({ value: action }) => ({ action, player: { slot } })))
-      const batch = { input, actions, roster: players }
+      const messages = choices.flatMap(({ commands }, slot) =>
+        commands.map(({ value: message }) => ({ message, player: { slot } })))
+      const batch = { input, messages, roster: players }
       const meter = probe()
       const frame = meter ? measured(meter, scene.step, state, batch) : scene.step(state, batch)
       return { state: frame.state, frame, received, choices, missing: Object.freeze(missing) }

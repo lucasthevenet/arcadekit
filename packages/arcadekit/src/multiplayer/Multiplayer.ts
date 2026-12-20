@@ -1,5 +1,5 @@
 import { settings } from "../internal/settings.js"
-import type * as Action from "../Action.js"
+import type * as Message from "../Message.js"
 import type * as Player from "../Player.js"
 import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
@@ -82,14 +82,14 @@ export interface Spectator<D extends Scene.Spec, P extends string> extends Sessi
   readonly receive: (packet: string) => Effect.Effect<Update, InputError | Desync>
 }
 
-export interface Ticket<A> extends Action.Ticket<A, Expired> {
+export interface Ticket<A> extends Message.Ticket<A, Expired> {
   readonly id: number
 }
 
 export interface RemotePlayer<D extends Scene.Spec, P extends string> extends Player.Player<D, InvalidPacket, Expired> {
   readonly id: P
-  /** Submit a discrete action. The optional deadline starts with its first predicted tick. */
-  readonly send: <A extends Player.Intent<D>>(action: A, options?: { readonly within?: number }) =>
+  /** Submit a discrete message. The optional deadline starts with its first predicted tick. */
+  readonly send: <A extends Player.Intent<D>>(message: A, options?: { readonly within?: number }) =>
     Effect.Effect<Ticket<Player.Receipt<D, A>>, Closed | InputFull | InvalidPacket>
 }
 
@@ -182,7 +182,7 @@ export function host<D extends Scene.Spec, P extends string, L extends Input.Lay
       catch: cause => new TickFailed({ tick: 0, cause })
     })
     // Replies need a local owner. Only sampled controls and authenticated player
-    // actions can enter the replicated input log.
+    // messages can enter the replicated input log.
     const requests = yield* commands(scene, () => {
       throw new TypeError("Handle command replies in the local parent of a network scene")
     })
@@ -294,7 +294,7 @@ export function host<D extends Scene.Spec, P extends string, L extends Input.Lay
 interface Entry<D extends Scene.Spec, C> {
   readonly command: Command<C>
   readonly within: number | undefined
-  readonly ticket: Deferred.Deferred<Scene.Receipt<Scene.Actions<D>>, Closed | Expired>
+  readonly ticket: Deferred.Deferred<Scene.Receipt<Scene.Messages<D>>, Closed | Expired>
   /** The last tick the authority may apply it at, fixed when the command is first predicted. */
   until: number | undefined
   /** The tick it is predicted at, or undefined until the next step places it. */
@@ -351,7 +351,7 @@ function connect<D extends Scene.Spec, P extends string, L extends Input.Layout,
     }
 
     function send(value: C, { within }: { readonly within?: number } = {}) {
-      return Effect.suspend((): Effect.Effect<Ticket<Scene.Receipt<Scene.Actions<D>>>, Closed | InputFull | InvalidPacket> => {
+      return Effect.suspend((): Effect.Effect<Ticket<Scene.Receipt<Scene.Messages<D>>>, Closed | InputFull | InvalidPacket> => {
         if (within !== undefined && (!Number.isSafeInteger(within) || within < 1)) {
           throw new RangeError("Expected a deadline of at least one tick")
         }
@@ -366,7 +366,7 @@ function connect<D extends Scene.Spec, P extends string, L extends Input.Layout,
           return Effect.fail(invalid(cause))
         }
         cursor = command.id
-        const ticket = Deferred.makeUnsafe<Scene.Receipt<Scene.Actions<D>>, Closed | Expired>()
+        const ticket = Deferred.makeUnsafe<Scene.Receipt<Scene.Messages<D>>, Closed | Expired>()
         outbox.set(command.id, { command, within, ticket, until: undefined, at: undefined })
         return Effect.succeed({ id: command.id, awaitConfirmed: Deferred.await(ticket) })
       })
@@ -374,7 +374,7 @@ function connect<D extends Scene.Spec, P extends string, L extends Input.Layout,
 
     return {
       ...session,
-      // The queue uses the scene union. A matching generation, id and encoded action
+      // The queue uses the scene union. A matching generation, id and encoded message
       // are checked before resolving each ticket with its corresponding receipt.
       player: { id: player!, slot: seat, send: send as RemotePlayer<D, P>["send"] },
       lead: open(() => measure.value),

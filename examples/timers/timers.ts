@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { Action, Event, Scene, Tick } from "arcadekit"
+import { Message, Event, Scene, Tick } from "arcadekit"
 
 const model = Schema.Struct({
   round: Schema.Int, star: Schema.Int, score: Schema.Int, sky: Schema.Int, finished: Schema.Boolean
@@ -9,15 +9,15 @@ class Caught extends Event.make("Caught") {}
 class Painted extends Event.make("Painted") {}
 class Finished extends Event.make("Finished") {}
 class Miss extends Event.make("Miss") {}
-class Rise extends Action.make("Rise") {}
-class Dawn extends Action.make("Dawn") {}
-export class Catch extends Action.make("Catch", { input: { cell: Schema.Int } }) {}
-export class Paint extends Action.player("Paint") {}
+class Rise extends Message.make("Rise") {}
+class Dawn extends Message.make("Dawn") {}
+export class Catch extends Message.make("Catch", { input: { cell: Schema.Int } }) {}
+export class Paint extends Message.player("Paint") {}
 export const period = 36
 export const rounds = 12
 export const cells = 12
 export const Starfall = Scene.define({
-  name: "Starfall", clock: Tick.fixed(30), model, actions: [Rise, Dawn, Catch, Paint],
+  name: "Starfall", clock: Tick.fixed(30), model, messages: [Rise, Dawn, Catch, Paint],
   events: [Appeared, Finished, Caught, Miss, Painted]
 }).logic({
   init($) {

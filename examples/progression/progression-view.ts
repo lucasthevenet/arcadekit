@@ -68,9 +68,9 @@ function render(note?: string) {
   el("notice").classList.toggle("warn", stranded && !done)
 }
 
-function play(action: Scene.Intent<typeof ReefRunner.spec>) {
+function play(message: Scene.Intent<typeof ReefRunner.spec>) {
   const before = state.model
-  const frame = ReefRunner.step(state, { actions: [action].map(ReefRunner.local) })
+  const frame = ReefRunner.step(state, { messages: [message].map(ReefRunner.local) })
   state = frame.state
   const reason = frame.events.find(e =>
     e._tag === "NeedFins" || e._tag === "Locked" || e._tag === "Finished" ||
@@ -80,17 +80,17 @@ function play(action: Scene.Intent<typeof ReefRunner.spec>) {
     if (reason._tag === "Locked") render("Reach level 5 to unlock the vault.")
     return
   }
-  if (action._tag === "Restart") {
+  if (message._tag === "Restart") {
     sub.classList.remove("left")
     return render()
   }
-  if (action._tag === "Respec") return render("Points returned. Choose your new upgrades.")
-  if (action._tag === "Train") return render({
+  if (message._tag === "Respec") return render("Points returned. Choose your new upgrades.")
+  if (message._tag === "Train") return render({
     Fins: "Fins equipped! Tap a diagonal tile or use Q, E, Z and C.",
     Tank: "Tank upgraded! You can swim 4 more moves.",
     Magnet: "Magnet equipped! Each move also collects pearls directly beside you."
-  }[action.skill])
-  const delta = action.to % width - before.position % width
+  }[message.skill])
+  const delta = message.to % width - before.position % width
   if (delta) sub.classList.toggle("left", delta < 0)
   const earned = state.model.diver.xp - before.diver.xp
   const levels = frame.events.flatMap(e => e._tag === "LeveledUp" ? [e.level] : [])

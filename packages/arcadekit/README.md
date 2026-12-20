@@ -49,13 +49,13 @@ Use `Inventory.define` and `Crafting.define` from `arcadekit/inventory` for stac
 
 Use `Ability.define` from `arcadekit/abilities` for typed targets, resource costs, charges and shared cooldowns. Process casts and interruptions, then step each actor once per tick. The scene applies each pulse. [Skybloom](https://github.com/lucasthevenet/arcadekit/blob/main/examples/abilities/abilities.ts) shows instant rain, a three-pulse channel and a final bloom that spends the sunlight earned by growing trees.
 
-Use `Dialogue.define` from `arcadekit/dialogue` for branching conversations with guarded replies. Use `Quest.define` from `arcadekit/quests` for prerequisites, objective counts and one-time claims. Store each definition’s `schema` in your model or save profile. [The Last Ferry](https://github.com/lucasthevenet/arcadekit/blob/main/examples/dialogue/dialogue.ts) connects the two through typed scene actions and events.
+Use `Dialogue.define` from `arcadekit/dialogue` for branching conversations with guarded replies. Use `Quest.define` from `arcadekit/quests` for prerequisites, objective counts and one-time claims. Store each definition’s `schema` in your model or save profile. [The Last Ferry](https://github.com/lucasthevenet/arcadekit/blob/main/examples/dialogue/dialogue.ts) connects the two through typed scene messages and events.
 
 Use `Progression.define` from `arcadekit/progression` for XP thresholds, level rewards and ranked skills. Store the track's `schema` in your model or save profile. [Reef Runner](https://github.com/lucasthevenet/arcadekit/blob/main/examples/progression/progression.ts) lets a diver earn points, buy upgrades and reassign them while exploring a reef.
 
 Use `Turns.define` from `arcadekit/turns` for turn order, rounds, simultaneous choices and tick deadlines. [Orchard Draft](https://github.com/lucasthevenet/arcadekit/blob/main/examples/turns/turns.ts) switches from simultaneous predictions to sequential picks.
 
-Use `$.after`, `$.every` and `$.cancel` to schedule actions in simulation ticks. [Starfall](https://github.com/lucasthevenet/arcadekit/blob/main/examples/timers/timers.ts) uses `$.random.for(key)` to separate target placement from sky colors.
+Use `$.after`, `$.every` and `$.cancel` to schedule messages in simulation ticks. [Starfall](https://github.com/lucasthevenet/arcadekit/blob/main/examples/timers/timers.ts) uses `$.random.for(key)` to separate target placement from sky colors.
 
 Both Rapier adapters support constrained bodies through `Joint` and kinematic movement through `frame.moveCharacter`. [Bell Walk](https://github.com/lucasthevenet/arcadekit/blob/main/examples/constraints/constraints.ts) combines automatic steps and a hinged bell.
 
@@ -85,7 +85,7 @@ Use `Plugin.define` and `Plugin.assemble` from `arcadekit/plugins` to compose EC
 
 Canvas 2D ships with `arcadekit/browser`. Choose `@arcadekit/pixi`, `@arcadekit/three` or `@arcadekit/vgpu` for a separate GPU renderer.
 
-Use the same scene with a keyboard, gamepad or touchscreen. All renderers accept typed bindings and one-shot action triggers.
+Use the same scene with a keyboard, gamepad or touchscreen. All renderers accept typed bindings and one-shot message triggers.
 
 ```ts
 import { BrowserHost, Canvas } from "arcadekit/browser"
@@ -111,11 +111,11 @@ Use `Save.define` from `arcadekit/save` for schema-checked profiles, settings an
 
 Import `Replay` and `Snapshot` from `arcadekit/replay`. Attach `yield* Replay.record(handle)` inside a scope and capture a recording with `yield* recorder.stop`. Use `Replay.verify` to check every retained tick, `Replay.seek` to inspect one, and `Replay.branch` to try different inputs without running the original policies.
 
-For local debugging, import `Inspector` from `arcadekit/inspector` and run `yield* Inspector.mount(handle, { open: true })` in a browser scope. Pause and step a browser host, inspect scenes, actions and ECS entities, or export the selected checkpoint and retained replay. With a manually stepped session, the overlay freezes its history while your game continues. Scope exit removes the overlay.
+For local debugging, import `Inspector` from `arcadekit/inspector` and run `yield* Inspector.mount(handle, { open: true })` in a browser scope. Pause and step a browser host, inspect scenes, messages and ECS entities, or export the selected checkpoint and retained replay. With a manually stepped session, the overlay freezes its history while your game continues. Scope exit removes the overlay.
 
 Open **Profile** to select a slow tick and inspect its ECS systems, display frames, memory and network counters. Supply `collisions.project` to draw Rapier geometry in screen coordinates. For a headless session, use `const profiler = yield* Profiler.attach(session)` and `yield* profiler.snapshot` from the same package. `Profiler.traffic()` measures successful transport packets without storing payloads. See the [profiling guide](https://github.com/lucasthevenet/arcadekit/blob/main/apps/docs/src/content/docs/guides/profiling.md) and [Peg Drop](https://github.com/lucasthevenet/arcadekit/blob/main/examples/profiling/profiling-view.ts).
 
-A game is a root scene. Use `Scene.define(spec).logic({ init, update, step })` to define it. Return a new model from an update, or chain `$.evolve(patch).emit(fact)`. Return `$.reject(reason)` for a refusal. A pause action can return `$.evolve({ paused: true })`. The parent selects its children from the model.
+A game is a root scene. Use `Scene.define(spec).logic({ init, update, step })` to define it. Return a new model from an update, or chain `$.evolve(patch).emit(fact)`. Return `$.reject(reason)` for a refusal. A pause message can return `$.evolve({ paused: true })`. The parent selects its children from the model.
 
 ```ts
 children: ({ model }) => ({
@@ -141,7 +141,7 @@ Import `Browser` and `BrowserHost` from `arcadekit/browser`. Complete a view wit
 
 `BrowserHost.run(screen, props, element)` owns the session, renderer resources and input. Use `BrowserHost.mountEffect` for a scoped handle or `BrowserHost.attach(screen, session, element)` when the caller owns the clock and supplies continuous inputs.
 
-Use `Multiplayer.define` from `arcadekit/multiplayer` with `maxPlayers`, sampled `input` and `controls`. Supply the ordered roster at match startup or use `Multiplayer.bind` for manual peers. Declare requests once with `Action.player`. The update receives `player.slot`. `session.player.send(action)` returns a typed ticket for the confirmed acceptance or rejection. Expiration and closure fail the wait. Only the authority runs policies.
+Use `Multiplayer.define` from `arcadekit/multiplayer` with `maxPlayers`, sampled `input` and `controls`. Supply the ordered roster at match startup or use `Multiplayer.bind` for manual peers. Declare requests once with `Message.player`. The update receives `player.slot`. `session.player.send(message)` returns a typed ticket for the confirmed acceptance or rejection. Expiration and closure fail the wait. Only the authority runs policies.
 
 Use `ServerHost.start` from `arcadekit/server` for a dedicated fixed-tick authority, or `ServerHost.open` for manual steps. `Transport` from `arcadekit/transport` supports bounded WebSocket and in-memory connections. Run `server.serve(player, connection)` per peer. On each player's device, `ClientHost.join(definition, assignment)` acquires the connection, validates the snapshot and drives prediction within `maxPrediction`. `read` and `changes` select confirmed state. Use `client.prediction` for network observations. [Rally Bay](https://github.com/lucasthevenet/arcadekit/blob/main/examples/server/server-node.ts) shows two browsers sharing one Node host.
 

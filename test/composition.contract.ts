@@ -33,7 +33,7 @@ declare const match: Effect.Success<typeof opening>
 Session.restore(program, "json", { seed: 5 })
 // @ts-expect-error checkpoints must be serialized
 Session.restore(program, { runId: "wrong" })
-// @ts-expect-error only actions can change the model
+// @ts-expect-error only messages can change the model
 match.transition
 // @ts-expect-error stack commands are not part of the scene API
 Scene.push
@@ -44,7 +44,7 @@ match.read(({ current: active }) => {
   // @ts-expect-error a menu has no race state
   return active.state.model.distance
 })
-// @ts-expect-error the action must belong to the selected scene
+// @ts-expect-error the message must belong to the selected scene
 match.send(Lobby, new Boost())
 // @ts-expect-error the scene must belong to this game
 match.send(Rink, new Start({ runId: "other" }))
@@ -157,7 +157,7 @@ Canvas.scene(WindRelay).make({
     void h.children.track
     // @ts-expect-error a race view cannot occupy the lobby
     h.children.lobby(gameView)
-    // @ts-expect-error shortcuts target actions belonging to the parent or child
+    // @ts-expect-error shortcuts target messages belonging to the parent or child
     h.children.lobby(Canvas.scene(Lobby).make({ view: () => null }), { onPress: { Enter: new Boost() } })
     const race = h.children.race
     return [

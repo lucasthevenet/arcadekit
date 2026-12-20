@@ -43,7 +43,7 @@ window.addEventListener("keydown", e => {
 function frame(now: number) {
   const { steps, alpha } = driver.advance(now)
   if (started) for (let i = 0; i < steps && state.tick < end; i++) {
-    state = Post.step(state, { actions: queued ? [new Jump()] : [] }).state
+    state = Post.step(state, { messages: queued ? [new Jump()] : [] }).state
     queued = false
   }
   draw(alpha)

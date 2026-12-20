@@ -8,6 +8,6 @@ export const serveInput = Effect.gen(function*() {
   return {
     press: () => { Queue.offerUnsafe(presses, new Serve()) },
     next: (player: Multiplayer.RemotePlayer<typeof Court.spec, Player>) =>
-      Queue.take(presses).pipe(Effect.flatMap(action => player.send(action)))
+      Queue.take(presses).pipe(Effect.flatMap(message => player.send(message)))
   }
 })

@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { Action, Event, Scene, Tick } from "arcadekit"
+import { Message, Event, Scene, Tick } from "arcadekit"
 import { Vec2 } from "arcadekit/math"
 import { Nav, Steering } from "arcadekit/navigation"
 
@@ -33,10 +33,10 @@ class Edited extends Event.make("Edited", edit) {}
 class Toggled extends Event.make("Toggled") {}
 class Cleared extends Event.make("Cleared") {}
 class BudgetChanged extends Event.make("BudgetChanged", { budget }) {}
-export class Edit extends Action.make("Edit", { input: edit }) {}
-export class Toggle extends Action.make("Toggle") {}
-export class Reset extends Action.make("Reset") {}
-export class Budget extends Action.make("Budget", { input: { budget } }) {}
+export class Edit extends Message.make("Edit", { input: edit }) {}
+export class Toggle extends Message.make("Toggle") {}
+export class Reset extends Message.make("Reset") {}
+export class Budget extends Message.make("Budget", { input: { budget } }) {}
 
 export const arrived = (m: Model) => same(m.position, m.goal)
 
@@ -48,7 +48,7 @@ function depart(map: Nav.Grid, goal: Vec2.Vec2, budget: number, sailing: boolean
 const initial = () => depart(chart, destination, 2, false)
 
 export const Harbor = Scene.define({
-  name: "HarborPilot", clock: Tick.fixed(60), model, actions: [Edit, Toggle, Reset, Budget],
+  name: "HarborPilot", clock: Tick.fixed(60), model, messages: [Edit, Toggle, Reset, Budget],
   events: [Edited, Toggled, Cleared, BudgetChanged]
 }).logic({
   init: initial,

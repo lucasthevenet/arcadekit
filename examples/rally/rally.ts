@@ -1,13 +1,13 @@
 import { Context, Effect, Schema, type Scope } from "effect"
-import { Action, Event, Scene, type Session, Tick } from "arcadekit"
+import { Message, Event, Scene, type Session, Tick } from "arcadekit"
 import { ClientHost } from "arcadekit/client"
 import { Multiplayer } from "arcadekit/multiplayer"
 
 class Boosted extends Event.make("Boosted", { slot: Schema.Int }) {}
-export class Boost extends Action.player("Boost") {}
+export class Boost extends Message.player("Boost") {}
 
 export const Arena = Scene.define({
-  name: "Slipstream", clock: Tick.fixed(30), actions: [Boost],
+  name: "Slipstream", clock: Tick.fixed(30), messages: [Boost],
   events: [Boosted],
   props: Schema.Struct({ map: Schema.Literals(["training", "circuit"]) }),
   model: Schema.Struct({
@@ -46,9 +46,9 @@ export class Lobby extends Context.Service<Lobby, {
   readonly notify: (problem: "QueueFailed" | ClientHost.JoinError | ClientHost.Error | Session.TickFailed) => Effect.Effect<void>
 }>()("Rally/Lobby") {}
 
-export class Play extends Action.make("Play", { input: { playlist: Schema.Literal("race") } }) {}
-export class CancelSearch extends Action.make("CancelSearch") {}
-export class Leave extends Action.make("Leave") {}
+export class Play extends Message.make("Play", { input: { playlist: Schema.Literal("race") } }) {}
+export class CancelSearch extends Message.make("CancelSearch") {}
+export class Leave extends Message.make("Leave") {}
 
 const matchmake = (playlist: Playlist) => Effect.gen(function*() {
   const party = yield* Party
@@ -63,7 +63,7 @@ const arena = Scene.child(ArenaLogic, { props: { map: "training" } })
 export type RallySession = Session.Managed<Session.Match<typeof RallyLogic | typeof ArenaLogic>, never>
 
 export const Rally = Scene.define({
-  name: "Rally", clock: Tick.fixed(30), actions: [Play, CancelSearch, Leave],
+  name: "Rally", clock: Tick.fixed(30), messages: [Play, CancelSearch, Leave],
   children: () => ({ arena })
 })
 

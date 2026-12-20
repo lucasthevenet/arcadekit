@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { Action, Event, Scene, Tick } from "arcadekit"
+import { Message, Event, Scene, Tick } from "arcadekit"
 import { Animation } from "arcadekit/animation"
 
 export const sheet = Animation.sheet({ width: 160, height: 240, columns: 4, rows: 2 })
@@ -14,13 +14,13 @@ export const Pip = Animation.define({
 class Jumped extends Event.make("Jumped", { signal: Pip.signal }) {}
 class Delivered extends Event.make("Delivered", { marker: Pip.marker }) {}
 class Busy extends Event.make("Busy") {}
-export class Jump extends Action.make("Jump") {}
+export class Jump extends Message.make("Jump") {}
 export const flight = 72
 export const deliveries = 5
 export const end = flight * deliveries
 export const inReach = (tick: number) => Math.abs(tick % flight - 36) <= 7
 export const Post = Scene.define({
-  name: "PuffinPost", clock: Tick.fixed(30), actions: [Jump], events: [Jumped, Busy, Delivered],
+  name: "PuffinPost", clock: Tick.fixed(30), messages: [Jump], events: [Jumped, Busy, Delivered],
   model: Schema.Struct({ pip: Pip.schema, score: Schema.Int, last: Schema.Int })
 }).logic({
   init: () => ({ pip: Pip.initial(), score: 0, last: -1 }),

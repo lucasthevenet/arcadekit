@@ -9,7 +9,7 @@ export interface Rules<D extends Scene.Spec, L extends Input.Layout> {
   /** The roster is selected for each match, up to this capacity. */
   readonly maxPlayers: number
   readonly input: L
-  /** Bump when changing application rules, player action codecs or content. */
+  /** Bump when changing application rules, player message codecs or content. */
   readonly build?: string
   /** Check the authoritative state every N ticks. Defaults to 30. */
   readonly hashInterval?: number
@@ -34,7 +34,7 @@ export interface Rules<D extends Scene.Spec, L extends Input.Layout> {
 export interface Protocol<P extends string, L extends Input.Layout, A> {
   readonly players: readonly P[]
   readonly input: L
-  readonly actions: Schema.ConstraintCodec<A, unknown> | undefined
+  readonly messages: Schema.ConstraintCodec<A, unknown> | undefined
   readonly signature: string
   readonly hashInterval: number
   readonly predict?: Rules<Scene.Spec, L>["predict"]
@@ -43,7 +43,7 @@ export interface Protocol<P extends string, L extends Input.Layout, A> {
 export type Definition<D extends Scene.Spec, L extends Input.Layout, E = never, R = never> = Rules<D, L> & {
   readonly scene: Scene.Scene<D>
   readonly "~arcadekit/Authority"?: { readonly error: E; readonly services: R }
-  readonly actions: Schema.ConstraintCodec<Player.Intent<D>, unknown> | undefined
+  readonly messages: Schema.ConstraintCodec<Player.Intent<D>, unknown> | undefined
   readonly signature: string
   readonly hashInterval: number
   readonly controls: NonNullable<Rules<D, L>["controls"]>
@@ -71,8 +71,8 @@ export function define<D extends Scene.Spec, const L extends Input.Layout>(
   const { name, version = 1, clock } = scene.spec
   const { maxPlayers, build, predict } = rules
   if (!Number.isSafeInteger(maxPlayers) || maxPlayers < 1) throw new RangeError("Expected a positive player capacity")
-  const exposed = scene.spec.actions?.filter(a => a.source === "player") ?? []
-  const actions = exposed.length
+  const exposed = scene.spec.messages?.filter(a => a.source === "player") ?? []
+  const messages = exposed.length
     ? Schema.Union(exposed) as Schema.ConstraintCodec<Player.Intent<D>, unknown>
     : undefined
   const hashInterval = rules.hashInterval ?? 30
@@ -80,10 +80,10 @@ export function define<D extends Scene.Spec, const L extends Input.Layout>(
   const input = Object.freeze({ ...rules.input })
   const signature = hash({
     name, version, hz: clock.hz, maxPlayers, hashInterval, build: rules.build ?? "",
-    actions: exposed.map(a => a.tag), input: Object.fromEntries(Object.entries(input).map(([key, value]) => [key, value._tag]))
+    messages: exposed.map(a => a.tag), input: Object.fromEntries(Object.entries(input).map(([key, value]) => [key, value._tag]))
   })
   return Object.freeze({
-    maxPlayers, actions, controls: rules.controls ?? still, scene, input, signature, hashInterval,
+    maxPlayers, messages, controls: rules.controls ?? still, scene, input, signature, hashInterval,
     ...(build === undefined ? {} : { build }), ...(predict === undefined ? {} : { predict })
   })
 }

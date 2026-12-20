@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Deferred, Effect, Exit, Fiber, Schema, Scope } from "effect"
 import { BrowserHost, BrowserInput, Canvas, Renderer } from "arcadekit/browser"
-import { Action, Game, Session, Input, Scene } from "arcadekit"
+import { Message, Game, Session, Input, Scene } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Profiler } from "arcadekit/inspector"
 import { RelayScreen } from "../examples/relay/relay-canvas.ts"
@@ -134,7 +134,7 @@ it.live("background time is excluded when a browser suspends every hidden animat
   }
 }))
 
-it.live("an action consumes a key edge once across multiple ticks and cleans up with its scope", () => Effect.gen(function*() {
+it.live("an message consumes a key edge once across multiple ticks and cleans up with its scope", () => Effect.gen(function*() {
   const s = surface()
   const screen = Canvas.scene(Race).make({
     size: [200, 40], onPress: { Space: new Boost() },
@@ -200,7 +200,7 @@ it.live("contexts isolate mounts, unwind out of order, clear held keys and prese
   b.assertReleased()
 }))
 
-it.live("a stage supports parent actions on chords, action triggers and scoped bindings for an inactive panel", () => Effect.gen(function*() {
+it.live("a stage supports parent messages on chords, message triggers and scoped bindings for an inactive panel", () => Effect.gen(function*() {
   const s = surface()
   yield* Effect.scoped(Effect.gen(function*() {
     const handle = yield* BrowserHost.mountEffect(RelayScreen, {}, s.canvas)
@@ -337,12 +337,12 @@ it.live("a restored host draws the saved stack immediately, binds its foreground
   s.assertReleased()
 }))
 
-class Restart extends Action.make("Restart") {}
+class Restart extends Message.make("Restart") {}
 
 it.live("a sleeping scene is omitted and a replacement never interpolates from its predecessor", () => Effect.gen(function*() {
   const s = surface()
   const Root = Scene.define({
-    name: "Practice", clock: Rink.spec.clock, actions: [PauseRun, Continue, Restart],
+    name: "Practice", clock: Rink.spec.clock, messages: [PauseRun, Continue, Restart],
     model: Schema.Struct({ sleeping: Schema.Boolean, run: Schema.Int }),
     children: ({ model }) => ({
       rink: Scene.child(Rink, { props: {}, key: String(model.run), status: model.sleeping ? "sleeping" : "active" })
@@ -441,7 +441,7 @@ it.live("a crossfade holds pixels while the outgoing scene releases its owner", 
   let released = false
   const prep = Scene.prepare(Lobby, Effect.addFinalizer(() => Effect.sync(() => { released = true })))
   const Fade = Scene.define({
-    name: "Fade", model: Schema.Boolean, actions: [PauseRun],
+    name: "Fade", model: Schema.Boolean, messages: [PauseRun],
     children: ({ model }) => ({
       lobby: !model && Scene.child(Lobby, { props: {} }),
       menu: model && Scene.child(Pause, { props: {} })
@@ -476,7 +476,7 @@ it.live("view assets are isolated per mount and remain leased until a replacemen
   const frames: string[] = []
   const ready = yield* Deferred.make<void>()
   const Title = Scene.define({
-    name: "Title", model: Schema.Int, actions: [Restart],
+    name: "Title", model: Schema.Int, messages: [Restart],
     children: ({ model }) => ({
       lobby: Scene.child(Lobby, { props: {}, key: String(model) }),
       next: model > 0 && Scene.child(Pause, { props: {} })
@@ -531,7 +531,7 @@ it.live("a live view swap keeps the same child, its input and the previous pictu
   Effect.scoped(Effect.gen(function*() {
     const s = surface()
     const Shell = Scene.define({
-      name: "Shell", model: Schema.Int, actions: [Restart],
+      name: "Shell", model: Schema.Int, messages: [Restart],
       children: () => ({ rink: Scene.child(Rink, { props: {} }) })
     }).logic({ init: () => 0, update: { Restart: $ => $.set($.model + 1) } })
     const requests: { signal: AbortSignal; done: (value: Response) => void }[] = []
@@ -645,7 +645,7 @@ it.live("graphical parents see the pending and hosted states of a join and resto
     const ready = yield* Deferred.make<void>()
     const arena = Scene.child(Rink, { props: {} })
     const App = Scene.define({
-      name: "Arena", actions: [Restart], children: () => ({ arena })
+      name: "Arena", messages: [Restart], children: () => ({ arena })
     }).logic({
       update: { Restart: $ => $.run(arena.join(Effect.andThen(Deferred.await(ready), Session.open(Rink, {})))) }
     })

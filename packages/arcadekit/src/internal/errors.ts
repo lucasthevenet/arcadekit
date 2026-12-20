@@ -5,7 +5,7 @@ export class Lagged extends Data.TaggedError("Lagged")<{
   readonly tick: number
   readonly index: number
 }> {}
-export class InvalidAction extends Data.TaggedError("InvalidAction")<{ readonly cause: unknown }> {}
+export class InvalidMessage extends Data.TaggedError("InvalidMessage")<{ readonly cause: unknown }> {}
 export class InvalidCheckpoint extends Data.TaggedError("InvalidCheckpoint")<{ readonly cause: unknown }> {}
 export class InvariantViolation extends Data.TaggedError("InvariantViolation")<{
   readonly scene: string

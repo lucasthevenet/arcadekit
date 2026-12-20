@@ -23,7 +23,7 @@ Run the tree with `Session.start(rootLogic, props)` or complete a presentation w
 ## Drive a manual session
 
 1. Pass compiled logic to `yield* Session.open(scene, props)` in an Effect scope. Supply any required services around the scope.
-2. Queue an action with `const ticket = yield* session.send(action)`. This reserves a place for the next tick.
+2. Queue a message with `const ticket = yield* session.send(message)`. This reserves a place for the next tick.
 3. Advance with `yield* session.step(input)`. Read the receipt with `yield* ticket.awaitConfirmed` after stepping. Waiting on a ticket before a manual step would stall this driver.
 4. Use `session.read(select)` for the latest selection and `session.changes(select)` for distinct updates. A slow consumer can skip intermediate selections. Use `session.events` for confirmed facts and handle `Session.Lagged` if a reader falls behind.
 
@@ -36,7 +36,7 @@ A practice driver can check a player's first interaction without the campaign, a
 import { Effect } from "effect"
 import { Session } from "arcadekit"
 import { Run } from "../run/Run.ts"
-import { LightBeacon } from "../run/Run.actions.ts"
+import { LightBeacon } from "../run/Run.messages.ts"
 
 
 export const firstTick = Effect.scoped(Effect.gen(function*() {
@@ -52,11 +52,11 @@ Read [Run a match](https://arcadekit.dev/guides/game/) and [worker simulation](h
 
 ## Derive the scene tree from the model
 
-The parent handles navigation actions directly. Use `onEmit` for a reusable child fact such as the result of a run. The same fact can trigger a policy. Keep state that must outlive a child in the parent.
+The parent handles navigation messages directly. Use `onEmit` for a reusable child fact such as the result of a run. The same fact can trigger a policy. Keep state that must outlive a child in the parent.
 
 ```ts
 import { Schema } from "effect"
-import { Action, Scene } from "arcadekit"
+import { Message, Scene } from "arcadekit"
 import { Harbor } from "../harbor/Harbor.ts"
 import { CourseId } from "../run/Course.ts"
 import { Run } from "../run/Run.ts"
@@ -64,10 +64,10 @@ import { Pause } from "./Pause.ts"
 import { Results } from "./Results.ts"
 import { RecordBest } from "./RecordBest.ts"
 
-export class Depart extends Action.make("Depart", { input: { course: CourseId } }) {}
-export class PauseRun extends Action.make("PauseRun") {}
-export class Resume extends Action.make("Resume") {}
-export class Home extends Action.make("Home") {}
+export class Depart extends Message.make("Depart", { input: { course: CourseId } }) {}
+export class PauseRun extends Message.make("PauseRun") {}
+export class Resume extends Message.make("Resume") {}
+export class Home extends Message.make("Home") {}
 
 const Model = Schema.Union([
   Schema.TaggedStruct("Harbor", {}),
@@ -75,7 +75,7 @@ const Model = Schema.Union([
   Schema.TaggedStruct("Results", { course: CourseId, ticks: Schema.Int, cleared: Schema.Boolean })
 ])
 export const Root = Scene.define({
-  name: "BeaconRun", clock: Run.spec.clock, model: Model, actions: [Depart, PauseRun, Resume, Home],
+  name: "BeaconRun", clock: Run.spec.clock, model: Model, messages: [Depart, PauseRun, Resume, Home],
   children: ({ model }) => ({
     harbor: model._tag === "Harbor" && Scene.child(Harbor, { props: {} }),
     run: model._tag === "Running" && Scene.child(Run, {
@@ -116,7 +116,7 @@ An unhandled policy failure ends the session. Decide which effects are essential
 import { Effect } from "effect"
 import { Policy } from "arcadekit"
 import { Run } from "../run/Run.ts"
-import { RunEnded } from "../run/Run.actions.ts"
+import { RunEnded } from "../run/Run.messages.ts"
 import { recordBest } from "../profile/BestTimes.ts"
 
 export const RecordBest = Policy.on(Run, RunEnded).make(({ event }) => {
@@ -132,6 +132,6 @@ export const RecordBest = Policy.on(Run, RunEnded).make(({ event }) => {
 
 - **Data required by the rules.** Declare `prepared` and attach a loader with `Scene.withPreparation(Scene.prepare(scene, load))`. The result is validated before `init` and included in checkpoints. Use `scene.pipe(Scene.withPrepared(data))` for fixture data.
 - **Per-instance resources.** Attach `Scene.resources(scene, acquire)` with `Scene.withPreparation` on the scene or a parent. Use `Effect.acquireRelease` or `Effect.addFinalizer` inside the hook. Resources are acquired after initialization and reacquired on restore.
-- **Requests and streams.** Return `$.run(request)` and declare `subscriptions` on the scene. Map replies to actions with `Command.match`. The instance owns both commands and streams. `Command.latest` lets a new selection supersede an older request. Route accepted gameplay results back as typed actions so replay can reproduce them.
+- **Requests and streams.** Return `$.run(request)` and declare `subscriptions` on the scene. Map replies to messages with `Command.match`. The instance owns both commands and streams. `Command.latest` lets a new selection supersede an older request. Route accepted gameplay results back as typed messages so replay can reproduce them.
 
 Read [Load assets](https://arcadekit.dev/guides/assets/) and [Commands and subscriptions](https://arcadekit.dev/guides/commands/).

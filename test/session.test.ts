@@ -19,7 +19,7 @@ it.effect("enqueue is bounded and each ticket confirms the corresponding outcome
     assert.equal(yield* a.awaitConfirmed, frame.receipts[0])
     assert.equal(yield* b.awaitConfirmed, frame.receipts[1])
     assert.deepEqual(yield* b.awaitConfirmed, {
-      tick: 1, action: new Boost()
+      tick: 1, message: new Boost()
     })
     assert.deepEqual(frame.events[1], new CoolingDown({ remaining: 30 }))
     const pending = yield* session.send(new Boost())

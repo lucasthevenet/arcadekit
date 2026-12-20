@@ -13,7 +13,7 @@ import { Current, Turn } from "./examples/worker/worker.ts"
 const advance = Effect.scoped(Effect.gen(function*() {
   const port = new Worker(new URL("./worker-thread.js", import.meta.url), { type: "module" })
   const host = yield* WorkerHost.open(Current, port, { props: {}, seed: 12 })
-  const frame = yield* host.step({ actions: [new Turn()] }, host.initial.buffer)
+  const frame = yield* host.step({ messages: [new Turn()] }, host.initial.buffer)
   return { tick: frame.tick, events: frame.events, checkpoint: yield* host.checkpoint }
 }))
 ```

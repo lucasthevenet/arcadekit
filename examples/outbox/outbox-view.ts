@@ -54,8 +54,8 @@ const program = Effect.scoped(Effect.gen(function*() {
   })
   while (true) {
     const prior = yield* inspect()
-    const action = yield* choose
-    if (action === "sail") {
+    const message = yield* choose
+    if (message === "sail") {
       status.textContent = "Crossing the harbor…"
       yield* Effect.scoped(Effect.gen(function*() {
         const race = yield* Session.open(game, { runId: crossing })
@@ -71,7 +71,7 @@ const program = Effect.scoped(Effect.gen(function*() {
       if (prior?.status === "dead") yield* queue.redrive(crossing)
       const outcome = yield* queue.deliver(entry => Effect.gen(function*() {
         yield* ledger.commit(entry)
-        if (action === "lose") return yield* Effect.fail("Lost reply")
+        if (message === "lose") return yield* Effect.fail("Lost reply")
       }))
       status.textContent = outcome._tag === "Retry" ? "The stamp arrived, but the reply was lost."
         : outcome._tag === "Idle" ? "Retry in a moment." : "Delivery confirmed."

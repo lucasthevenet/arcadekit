@@ -6,7 +6,7 @@ const tiles = Array.from(document.querySelectorAll<HTMLButtonElement>(".tile"))
 const driver = Tick.driver(Starfall.spec.clock)
 let state = Starfall.initial({})
 let running = false
-const actions: Array<Catch | Paint> = []
+const messages: Array<Catch | Paint> = []
 function render() {
   const m = state.model
   get("score").textContent = String(m.score)
@@ -28,7 +28,7 @@ function frame(now: number) {
   if (running) {
     const { steps } = driver.advance(now)
     for (let i = 0; i < steps && running; i++) {
-      state = Starfall.step(state, { actions: actions.splice(0).map(Starfall.local) }).state
+      state = Starfall.step(state, { messages: messages.splice(0).map(Starfall.local) }).state
       if (state.model.finished) running = false
     }
     if (steps) render()
@@ -38,7 +38,7 @@ function frame(now: number) {
 function pause() {
   if (!running) return
   running = false
-  actions.length = 0
+  messages.length = 0
   render()
 }
 get("go").onclick = () => {
@@ -48,8 +48,8 @@ get("go").onclick = () => {
   render()
 }
 get("pause").onclick = pause
-get("sky").onclick = () => actions.push(new Paint())
-tiles.forEach((b, cell) => { b.onclick = () => actions.push(new Catch({ cell })) })
+get("sky").onclick = () => messages.push(new Paint())
+tiles.forEach((b, cell) => { b.onclick = () => messages.push(new Catch({ cell })) })
 document.addEventListener("visibilitychange", () => { if (document.hidden) pause() })
 window.addEventListener("keydown", e => {
   if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return

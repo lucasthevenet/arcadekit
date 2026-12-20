@@ -1,5 +1,5 @@
 import { Result, Schema } from "effect"
-import { Action, Event } from "arcadekit"
+import { Message, Event } from "arcadekit"
 import { Component } from "arcadekit/ecs"
 import { Progression } from "arcadekit/progression"
 
@@ -25,7 +25,7 @@ if (Result.isFailure(change)) {
 class Learned extends Event.make("Learned", { skill: Dive.skill, diver: Dive.schema }) {}
 class Unlocked extends Event.make("Unlocked", { reward: Dive.unlock, level: Dive.level }) {}
 class Blocked extends Event.make("Blocked", { reason: Dive.failure }) {}
-class Train extends Action.make("Train", { input: { skill: Dive.skill } }) {}
+class Train extends Message.make("Train", { input: { skill: Dive.skill } }) {}
 new Train({ skill: "Tank" })
 new Learned({ skill: "Sonar", diver: award.state })
 new Unlocked({ reward: "Cave", level: 3 })
@@ -34,7 +34,7 @@ const encoded: typeof Dive.schema.Encoded = Schema.encodeSync(Dive.schema)(from)
 void [unlocks, before, encoded]
 // @ts-expect-error skills and rewards have distinct IDs
 Dive.unlocked(from, "Tank")
-// @ts-expect-error an action accepts only declared skills
+// @ts-expect-error an message accepts only declared skills
 new Train({ skill: "Cave" })
 // @ts-expect-error only authored unlocks are valid
 new Unlocked({ reward: "Castle", level: 2 })

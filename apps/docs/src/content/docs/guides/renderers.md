@@ -43,7 +43,7 @@ const front = Three.scene(Rink).make({
 })
 ```
 
-The [PixiJS](../../../../../../examples/circuit/pixi-circuit.ts), [Three.js](../../../../../../examples/circuit/three-circuit.ts) and [vgpu](../../../../../../examples/circuit/vgpu-circuit.ts) versions of Coral Loop share one game, course and restart action. Import `play` from any example and run `Effect.runFork(play(canvas))` on localhost or HTTPS. Focus the canvas and press Space to restart. Interrupt the fiber to close the host.
+The [PixiJS](../../../../../../examples/circuit/pixi-circuit.ts), [Three.js](../../../../../../examples/circuit/three-circuit.ts) and [vgpu](../../../../../../examples/circuit/vgpu-circuit.ts) versions of Coral Loop share one game, course and restart message. Import `play` from any example and run `Effect.runFork(play(canvas))` on localhost or HTTPS. Focus the canvas and press Space to restart. Interrupt the fiber to close the host.
 
 ## Draw several scenes together
 

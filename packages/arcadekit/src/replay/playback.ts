@@ -121,12 +121,12 @@ export function play<G extends Program>(
           const { scene, id } = slot
           const { name } = scene.spec
           if (id !== expected.id || name !== expected.name) throw new TypeError("Wrong scene instance or order")
-          const actions = yield* Effect.forEach(expected.receipts, r =>
-            Effect.map(scene.decodeAction(r.action), action => r.player ? { player: r.player, action } : action)).pipe(Effect.mapError(invalid))
+          const messages = yield* Effect.forEach(expected.receipts, r =>
+            Effect.map(scene.decodeMessage(r.message), message => r.player ? { player: r.player, message } : message)).pipe(Effect.mapError(invalid))
           const input = Input.sample(scene.spec.input ?? {}, expected.input)
           let frame: Frame
           try {
-            frame = simulate(slot, actions, input, undefined, reactions.get(slot.id), expected.roster)
+            frame = simulate(slot, messages, input, undefined, reactions.get(slot.id), expected.roster)
             bubble(slot, frame, reactions)
           } catch (cause) {
             throw new SimulationFailed({ tick, scene: name, cause })

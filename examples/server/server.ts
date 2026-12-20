@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { Action, Event, Input, Scene, Tick } from "arcadekit"
+import { Message, Event, Input, Scene, Tick } from "arcadekit"
 import { Multiplayer } from "arcadekit/multiplayer"
 
 const paddle = Schema.Struct({ y: Schema.Int, target: Schema.Int, last: Schema.Int, score: Schema.Int })
@@ -8,7 +8,7 @@ const clamp = (n: number, limit: number) => Math.max(-limit, Math.min(n, limit))
 export const human = (tick: number, last: number) => tick - last < 24
 
 export class Served extends Event.make("Served", { slot: Schema.Int }) {}
-export class Serve extends Action.player("Serve") {}
+export class Serve extends Message.player("Serve") {}
 
 export const Court = Scene.define({
   name: "RallyBay", clock: Tick.fixed(30),
@@ -16,7 +16,7 @@ export const Court = Scene.define({
     coral: paddle, blue: paddle, playing: Schema.Boolean, serveAt: Schema.Int,
     x: Schema.Int, y: Schema.Int, dx: Schema.Int, dy: Schema.Int, rally: Schema.Int
   }),
-  actions: [Serve],
+  messages: [Serve],
   events: [Served],
   input: {
     coral: Input.axis(), blue: Input.axis(), left: Input.button(), right: Input.button()

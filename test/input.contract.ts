@@ -34,7 +34,7 @@ Input.gamepad("LeftX")
 
 Canvas.scene(Race).make({
   size: [1, 1],
-  // @ts-expect-error only registered actions
+  // @ts-expect-error only registered messages
   triggers: [Input.press(Input.touch(), new Continue())],
   view: () => []
 })
@@ -54,7 +54,7 @@ Effect.gen(function*() {
   yield* stage.input(WindRelay).context({
     triggers: [Input.press(Input.key("Escape"), new PauseRun())]
   })
-  // @ts-expect-error cannot send race actions to Pause
+  // @ts-expect-error cannot send race messages to Pause
   yield* stage.input(Pause).rebind({ onPress: { Space: new Boost() } })
   // @ts-expect-error the scene must be registered
   stage.input(Screen.scene)

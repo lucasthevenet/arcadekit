@@ -1,14 +1,14 @@
 import { expect, test } from "vitest"
 import { Effect, Exit, Schema, Scope } from "effect"
-import { Action, Input, Scene, Session, Tick } from "arcadekit"
+import { Message, Input, Scene, Session, Tick } from "arcadekit"
 import { Browser, BrowserHost, Canvas, Renderer } from "arcadekit/browser"
 
-class Boost extends Action.player("Boost") {}
-class Join extends Action.make("Join") {}
-class Cancel extends Action.make("Cancel") {}
+class Boost extends Message.player("Boost") {}
+class Join extends Message.make("Join") {}
+class Cancel extends Message.make("Cancel") {}
 
 const Arena = Scene.define({
-  name: "Arena", actions: [Boost], model: Schema.Int
+  name: "Arena", messages: [Boost], model: Schema.Int
 }).logic({ init: () => 0, update: { Boost: $ => $.set($.model + 1) } })
 const Board = Canvas.scene(Arena).make({
   size: [100, 40], onPress: { Space: new Boost() },
@@ -54,7 +54,7 @@ test("the HTML tree can be removed for ten ticks during a single search", async 
     Effect.sync(() => { starts++ }), () => Effect.sync(() => { releases++ })
   ).pipe(Effect.andThen(Effect.never))
   const Rally = Scene.define({
-    name: "Rally", actions: [Join, Cancel], children: () => ({ arena })
+    name: "Rally", messages: [Join, Cancel], children: () => ({ arena })
   }).logic({
     update: { Join: $ => $.run(arena.join(pending)), Cancel: $ => $.run(arena.cancelJoin()) }
   })
@@ -81,7 +81,7 @@ test("the HTML tree can be removed for ten ticks during a single search", async 
     expect(target.querySelector("canvas")!.getContext("2d")!.getImageData(2, 2, 1, 1).data[0]).toBe(255)
     const click = async (text: string) => {
       button(text)!.click()
-      // Effect UI is free to schedule its flush. Observe the action receipt
+      // Effect UI is free to schedule its flush. Observe the message receipt
       // rather than assuming dispatch is synchronous with a DOM click.
       await expect.poll(async () => (await run(game.step())).frames.some(f => f.frame.receipts.length > 0)).toBe(true)
       return run(game.read(s => s.current))
@@ -111,7 +111,7 @@ test("the HTML tree can be removed for ten ticks during a single search", async 
 test("two cameras draw the same tick, one handles input, and changing a view preserves the game", async () => {
   let starts = 0
   let releases = 0
-  const Game = Scene.define({ name: "Board", model: Schema.Int, actions: [Boost] }).logic({
+  const Game = Scene.define({ name: "Board", model: Schema.Int, messages: [Boost] }).logic({
     init: () => { starts++; return 0 },
     update: { Boost: $ => $.set($.model + 1) }
   })
@@ -187,7 +187,7 @@ test("device acquisition failures reach the browser runner and release the tree"
 
 test("two placements of the same child logic isolate held controls and player commands by instance", async () => {
   const Driver = Scene.define({
-    name: "Driver", clock: Tick.fixed(60), input: { steer: Input.axis() }, actions: [Boost],
+    name: "Driver", clock: Tick.fixed(60), input: { steer: Input.axis() }, messages: [Boost],
     model: Schema.Struct({ x: Schema.Int, boosts: Schema.Int })
   }).logic({
     init: () => ({ x: 0, boosts: 0 }),
@@ -276,7 +276,7 @@ test("the active camera can change without a new game", async () => {
 
 test("a paused child keeps its canvas and a sleeping child resumes the same game", async () => {
   const App = Scene.define({
-    name: "App", model: Schema.Int, actions: [Join],
+    name: "App", model: Schema.Int, messages: [Join],
     children: ({ model }) => ({
       arena: Scene.child(Arena, {
         props: {}, status: model === 1 ? "paused" : model === 2 ? "sleeping" : "active"

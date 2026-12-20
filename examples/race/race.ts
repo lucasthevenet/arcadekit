@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { Action, Event, Scene, Tick } from "arcadekit"
+import { Message, Event, Scene, Tick } from "arcadekit"
 
 export class Boosted extends Event.make("Boosted", {
   readyAt: Schema.Int
@@ -11,7 +11,7 @@ export class CoolingDown extends Event.make("CoolingDown", {
 export class Empty extends Event.make("Empty") {}
 export class RaceOver extends Event.make("RaceOver") {}
 
-export class Boost extends Action.make("Boost") {}
+export class Boost extends Message.make("Boost") {}
 
 export class Finished extends Event.make("Finished", {
   ticks: Schema.Int
@@ -25,7 +25,7 @@ const RaceDef = Scene.define({
     readyAt: Schema.Int, finished: Schema.Boolean
   }),
   clock: Tick.fixed(60),
-  actions: [Boost],
+  messages: [Boost],
   events: [Boosted, CoolingDown, Empty, RaceOver, Finished]
 })
 

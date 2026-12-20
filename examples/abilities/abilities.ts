@@ -1,5 +1,5 @@
 import { Result, Schema } from "effect"
-import { Action, Event, Scene, Tick } from "arcadekit"
+import { Message, Event, Scene, Tick } from "arcadekit"
 import { Ability } from "arcadekit/abilities"
 
 export const islands = [0, 1, 2] as const
@@ -34,9 +34,9 @@ class Restarted extends Event.make("Restarted") {}
 class Pulsed extends Event.make("Pulsed", { pulse: Spells.pulse }) {}
 class Blocked extends Event.make("Blocked", { reason: Spells.failure }) {}
 class InvalidTarget extends Event.make("InvalidTarget") {}
-export class Cast extends Action.player("Cast", { input: request }) {}
-export class Cancel extends Action.player("Cancel") {}
-export class Reset extends Action.make("Reset") {}
+export class Cast extends Message.player("Cast", { input: request }) {}
+export class Cancel extends Message.player("Cancel") {}
+export class Reset extends Message.make("Reset") {}
 
 // Target selection belongs to the view. The exact island is part of the recorded intent.
 export function validTarget(m: Model, r: typeof Spells.request.Type) {
@@ -48,7 +48,7 @@ export function validTarget(m: Model, r: typeof Spells.request.Type) {
 
 export const Skybloom = Scene.define({
   name: "Skybloom", clock: Tick.fixed(60), model,
-  actions: [Cast, Cancel, Reset], events: [Started, Blocked, InvalidTarget, Interrupted, Restarted, Pulsed]
+  messages: [Cast, Cancel, Reset], events: [Started, Blocked, InvalidTarget, Interrupted, Restarted, Pulsed]
 }).logic({
   init: initial,
   update: {

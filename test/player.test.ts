@@ -1,16 +1,16 @@
 import assert from "node:assert/strict"
 import { it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Action, Event, Session, Scene, Tick } from "arcadekit"
+import { Message, Event, Session, Scene, Tick } from "arcadekit"
 import { Multiplayer } from "arcadekit/multiplayer"
 import { Replay } from "arcadekit/replay"
 
 class Scored extends Event.make("Scored", { slot: Schema.Int }) {}
 class Empty extends Event.make("Empty") {}
-class Boost extends Action.player("Boost") {}
-class Reset extends Action.make("Reset") {}
+class Boost extends Message.player("Boost") {}
+class Reset extends Message.make("Reset") {}
 const Arena = Scene.define({
-  name: "Arena", clock: Tick.fixed(20), model: Schema.Array(Schema.Int), actions: [Boost, Reset],
+  name: "Arena", clock: Tick.fixed(20), model: Schema.Array(Schema.Int), messages: [Boost, Reset],
   events: [Scored, Empty]
 }).logic({
   init: () => [],
@@ -63,7 +63,7 @@ it.effect("local and online player handles use the same declarations and sender-
 it("the pure tick rejects missing or forged dispatch context", () => {
   const state = Arena.initial({})
   // @ts-expect-error dispatches must bind a player
-  assert.throws(() => Arena.step(state, { actions: [new Boost()] }), /sender/)
-  // @ts-expect-error trusted actions carry no player identity
-  assert.throws(() => Arena.step(state, { actions: [{ player: { slot: 0 }, action: new Reset() }] }), /sender/)
+  assert.throws(() => Arena.step(state, { messages: [new Boost()] }), /sender/)
+  // @ts-expect-error trusted messages carry no player identity
+  assert.throws(() => Arena.step(state, { messages: [{ player: { slot: 0 }, message: new Reset() }] }), /sender/)
 })

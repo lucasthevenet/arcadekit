@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Effect, Option, Schema } from "effect"
-import { Action, Session, Input, Scene, Tick } from "arcadekit"
+import { Message, Session, Input, Scene, Tick } from "arcadekit"
 import { Entity, Phase, Query, Resource, System, World } from "arcadekit/ecs"
 import { Story } from "arcadekit/testing"
 import {
@@ -30,9 +30,9 @@ it.effect("a system fact can route a live game, and a replacement owns a fresh w
   Effect.gen(function*() {
     const done = Scene.define({ ...blank, name: "Done", props: Schema.Struct({ parcel: Schema.String }) })
       .logic({ init: () => ({}) })
-    class Again extends Action.make("Again") {}
+    class Again extends Message.make("Again") {}
     const game = Scene.define({
-      name: "Delivery", actions: [Again], model: Schema.Struct({ parcel: Schema.NullOr(Schema.String) }),
+      name: "Delivery", messages: [Again], model: Schema.Struct({ parcel: Schema.NullOr(Schema.String) }),
       children: ({ model }) => ({
         couriers: model.parcel === null && Scene.child(Couriers, {
           props: {}, onEmit: { Delivered: ($, { parcel }) => $.set({ parcel }) }

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Action, Scene } from "arcadekit"
+import { Message, Scene } from "arcadekit"
 import { Browser, BrowserHost, Canvas } from "arcadekit/browser"
 import { Pixi } from "@arcadekit/pixi"
 import { Three } from "@arcadekit/three"
@@ -109,13 +109,13 @@ it.live("all GPU hosts paint two instances of one scene in placement order on th
 
 it.live("a child can switch from Three to Canvas without replacing its parallel overview", () =>
   Effect.scoped(Effect.gen(function*() {
-    class Switch extends Action.make("Switch") {}
+    class Switch extends Message.make("Switch") {}
     let starts = 0
     const Table = Scene.define({ name: "Table", model: Schema.Int }).logic({
       init: () => ++starts
     })
     const Lobby = Scene.define({
-      name: "Lobby", actions: [Switch], model: Schema.Boolean,
+      name: "Lobby", messages: [Switch], model: Schema.Boolean,
       children: () => ({ table: Scene.child(Table, { props: {} }) })
     }).logic({ init: () => false, update: { Switch: $ => $.set(true) } })
     let rendered = -1

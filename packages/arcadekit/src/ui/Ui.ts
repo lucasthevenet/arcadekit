@@ -20,7 +20,7 @@ interface Selection<D extends Scene.Spec, Props> {
 export interface Overlay<D extends Scene.Spec, Props, Target, R> extends Selection<D, Props> {
   readonly scene: Scene.Scene<D>
   readonly mount: (
-    target: Target, props: Props, send: (action: Scene.Intent<D>) => void, instance: number
+    target: Target, props: Props, send: (message: Scene.Intent<D>) => void, instance: number
   ) => Effect.Effect<(next: Props) => void, never, R>
 }
 
@@ -32,7 +32,7 @@ export function custom<D extends Scene.Spec, Props, Target, R>(
 }
 
 type Message = { readonly _tag: string }
-type Actions<D extends Scene.Spec, Events extends Message> = {
+type Messages<D extends Scene.Spec, Events extends Message> = {
   readonly [E in Events as E["_tag"]]: (event: E) => Scene.Intent<D> | undefined
 }
 
@@ -44,18 +44,18 @@ export function overlay<
   component: Component.Members<Name, Props, Model, Msg, Events, R, V, L> & BrowserHost.HtmlRoot<V>,
   options: Selection<NoInfer<D>, NoInfer<Props>> & {
     readonly key?: string
-  } & ([Events] extends [never] ? { readonly actions?: never } : { readonly actions: Actions<NoInfer<D>, NoInfer<Events>> })
+  } & ([Events] extends [never] ? { readonly messages?: never } : { readonly messages: Messages<NoInfer<D>, NoInfer<Events>> })
 ): Overlay<D, Props, Element, Exclude<R, Html.Host> | Scope.Scope> {
   return {
     scene, props: options.props, ...(options.equals && { equals: options.equals }),
     mount(target, props, send, instance) {
-      const actions = options.actions as Record<string, (event: Events) => Scene.Intent<D> | undefined> | undefined
+      const messages = options.messages as Record<string, (event: Events) => Scene.Intent<D> | undefined> | undefined
       return Effect.map(BrowserHost.mountEffect(component, Effect.succeed(props), target, {
         key: options.key ?? `${scene.spec.name}-${instance}`,
         head: false,
         onEmit(event) {
-          if (!actions || !Object.hasOwn(actions, event._tag)) return
-          const intent = actions[event._tag]!(event)
+          if (!messages || !Object.hasOwn(messages, event._tag)) return
+          const intent = messages[event._tag]!(event)
           if (intent !== undefined) send(intent)
         }
       }), root => root.setProps)
@@ -93,7 +93,7 @@ export function mount<S extends Scene.Any, P, D extends Scene.Spec, Props, Targe
     : handle.changes(s => s.scenes.find(item => sameScene(item.scene, scene) && item.status === "active") as Current<D> | undefined)
   const run = Effect.scoped(Effect.gen(function*() {
     const owner = yield* Effect.scope
-    const queue = yield* Queue.dropping<{ id: number; action: Scene.Intent<D> }, Session.InputFull>(64)
+    const queue = yield* Queue.dropping<{ id: number; message: Scene.Intent<D> }, Session.InputFull>(64)
     yield* Effect.addFinalizer(() => Queue.shutdown(queue))
     let current: { id: number; scope: Scope.Closeable; props: Props; update: (props: Props) => void } | undefined
     const equals = hud.equals ?? Equal.equals
@@ -114,20 +114,20 @@ export function mount<S extends Scene.Any, P, D extends Scene.Spec, Props, Targe
       }
       const scope = yield* Scope.fork(owner)
       const id = next.id
-      const send = (action: Scene.Intent<D>) => {
+      const send = (message: Scene.Intent<D>) => {
         if (scope.state._tag === "Closed") return
-        if (!Queue.offerUnsafe(queue, { id, action })) Queue.failCauseUnsafe(queue, Cause.fail(new Session.InputFull()))
+        if (!Queue.offerUnsafe(queue, { id, message })) Queue.failCauseUnsafe(queue, Cause.fail(new Session.InputFull()))
       }
       const update = yield* hud.mount(target, props, send, id).pipe(Scope.provide(scope))
       current = { id, scope, props, update }
     }))
     const dispatch = Effect.forever(Effect.gen(function*() {
-      const { id, action } = yield* Queue.take(queue)
-      if ("scene" in handle) yield* handle.send(action)
+      const { id, message } = yield* Queue.take(queue)
+      if ("scene" in handle) yield* handle.send(message)
       else {
         // The snapshot can already be stale by the time we take the match lock.
         const send = handle.send as Session.Match<Scene.Scene<D>>["send"]
-        yield* send(scene, action, { instance: id }).pipe(Effect.catchTag("Inactive", () => Effect.void))
+        yield* send(scene, message, { instance: id }).pipe(Effect.catchTag("Inactive", () => Effect.void))
       }
     }))
     yield* Effect.raceFirst(render, dispatch)

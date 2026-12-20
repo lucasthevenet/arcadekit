@@ -5,8 +5,8 @@ import { Answer, context, Ferry, lamps, Log, Radio, Restart, route, Signal, sign
 let state = Ferry.initial({})
 const el = (id: string) => document.getElementById(id)!
 const button = (id: string) => el(id) as HTMLButtonElement
-const play = (action: Scene.Intent<typeof Ferry.spec>) => {
-  const frame = Ferry.step(state, { actions: [action].map(Ferry.local) })
+const play = (message: Scene.Intent<typeof Ferry.spec>) => {
+  const frame = Ferry.step(state, { messages: [message].map(Ferry.local) })
   state = frame.state
   const reason = frame.events.find(e =>
     e._tag === "RadioBlocked" || e._tag === "QuestBlocked" || e._tag === "WrongSignal" || e._tag === "WaitForOrders")
@@ -17,8 +17,8 @@ const play = (action: Scene.Intent<typeof Ferry.spec>) => {
     return
   }
   render()
-  if (action._tag === "Signal") {
-    const lamp = button(action.lamp)
+  if (message._tag === "Signal") {
+    const lamp = button(message.lamp)
     lamp.getAnimations().forEach(a => a.cancel())
     if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
       lamp.animate([{ filter: "brightness(1.9)" }, { filter: "brightness(1)" }], 440)
@@ -26,12 +26,12 @@ const play = (action: Scene.Intent<typeof Ferry.spec>) => {
   }
 }
 const reset = () => play(new Restart())
-function addChoice(id: string, text: string, enabled: boolean, action: () => void) {
+function addChoice(id: string, text: string, enabled: boolean, message: () => void) {
   const choice = document.createElement("button")
   choice.id = id
   choice.disabled = !enabled
   choice.textContent = text
-  choice.onclick = action
+  choice.onclick = message
   el("answers").append(choice)
 }
 function render() {

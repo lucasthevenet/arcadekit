@@ -1,12 +1,12 @@
 import { Effect, Schema } from "effect"
-import { Action, Scene, Tick } from "arcadekit"
+import { Message, Scene, Tick } from "arcadekit"
 import { BrowserHost, Canvas } from "arcadekit/browser"
 import { Query } from "arcadekit/ecs"
 import { Body } from "arcadekit/physics/2d"
 import { Rapier2D } from "@arcadekit/rapier/2d"
 import { landing, settings } from "./landing.ts"
 
-class DropAgain extends Action.make("DropAgain") {}
+class DropAgain extends Message.make("DropAgain") {}
 const Result = Scene.define({
   name: "Result", clock: Tick.fixed(60), props: Schema.Struct({ ticks: Schema.Int }), model: Schema.Struct({})
 }).logic({ init: () => ({}) })
@@ -15,7 +15,7 @@ const visible = Query.make({ read: { pose: Body.Pose, body: Body.Config } })
 export const drop = Effect.gen(function*() {
   const { scene } = yield* landing
   const Drop = Scene.define({
-    name: "Drop", clock: scene.spec.clock, actions: [DropAgain],
+    name: "Drop", clock: scene.spec.clock, messages: [DropAgain],
     model: Schema.Struct({ ticks: Schema.NullOr(Schema.Int) }),
     children: ({ model }) => ({
       landing: model.ticks === null && Scene.child(scene, {

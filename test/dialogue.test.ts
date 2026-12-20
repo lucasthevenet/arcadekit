@@ -176,9 +176,9 @@ const help = { node: "welcome", turn: 0, choice: "help" } as const
 const bell = { node: "lights", turn: 1, choice: "bell" } as const
 const answer = (reply: typeof Radio.reply.Type) => new Answer({ reply })
 
-it.effect("a mid-quest save resumes at the same prompt, including rejected and repeated actions", () => Effect.gen(function*() {
+it.effect("a mid-quest save resumes at the same prompt, including rejected and repeated messages", () => Effect.gen(function*() {
   const [a, b, c] = lamps.map(lamp => new Signal({ lamp }))
-  const begin = Ferry.step(Ferry.initial({}), { actions: [answer(help), a!, a!, answer(bell)].map(Ferry.local) })
+  const begin = Ferry.step(Ferry.initial({}), { messages: [answer(help), a!, a!, answer(bell)].map(Ferry.local) })
   assert.deepEqual(begin.events.map(e => e._tag),
     ["Answered", "Accepted", "Flashed", "QuestBlocked", "RadioBlocked"])
   const saved = begin.state.model
@@ -191,7 +191,7 @@ it.effect("a mid-quest save resumes at the same prompt, including rejected and r
   }).pipe(Effect.provide(Save.memory))
   const resume = yield* Ferry.restore(Ferry.checkpoint(begin.state))
   assert.deepEqual(resume.model, model)
-  const batch = { actions: [b!, c!, answer(bell), answer(bell)].map(Ferry.local) }
+  const batch = { messages: [b!, c!, answer(bell), answer(bell)].map(Ferry.local) }
   const frame = Ferry.step(resume, batch)
   assert.deepEqual(frame.events.map(e => e._tag), ["Flashed", "Flashed", "Answered", "Claimed", "RadioBlocked"])
   assert.equal(frame.state.model.badges, 1)

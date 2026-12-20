@@ -6,16 +6,16 @@ import type { Subscription } from "./commands/Subscription.js"
 import type * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import type * as Player from "./Player.js"
-import type * as Action from "./Action.js"
+import type * as Message from "./Message.js"
 import type * as Event from "./Event.js"
 import type * as Input from "./Input.js"
 import * as Tick from "./Tick.js"
-import type { InvalidAction, InvalidCheckpoint } from "./internal/errors.js"
+import type { InvalidMessage, InvalidCheckpoint } from "./internal/errors.js"
 import type * as World from "./internal/world.js"
 import { compile } from "./internal/simulation.js"
 
 /**
- * The schema and clock shared by every instance of a scene. The spec also declares which actions, facts, controls and ECS systems the rules can use.
+ * The schema and clock shared by every instance of a scene. The spec also declares which messages, facts, controls and ECS systems the rules can use.
  *
  * @category Models
  * @since 1.0.0-alpha.0
@@ -29,7 +29,7 @@ export interface Spec {
   /** Immutable simulation data obtained before init, included in checkpoints. */
   readonly prepared?: Schema.ConstraintCodec<unknown, unknown>
   readonly model: Schema.ConstraintCodec<unknown, unknown>
-  readonly actions?: readonly Action.Any[]
+  readonly messages?: readonly Message.Any[]
   readonly events?: readonly Event.Any[]
   readonly input?: Input.Layout
   readonly world?: World.Plan
@@ -48,14 +48,14 @@ export type InitialArgs<D extends Spec> = D extends { prepared: Schema.Constrain
 export type Model<D extends Spec> = D["model"] extends typeof EmptyModel ? {} : D["model"]["Type"]
 export type InputLayout<D extends Spec> = D extends { input: Input.Layout } ? D["input"] : Record<string, never>
 export type Controls<D extends Spec> = D extends { input: Input.Layout } ? Input.State<D["input"]> : Record<string, never>
-export type Actions<D extends Spec> = D extends { actions: readonly Action.Any[] } ? D["actions"][number] : never
+export type Messages<D extends Spec> = D extends { messages: readonly Message.Any[] } ? D["messages"][number] : never
 export type Events<D extends Spec> =
   D extends { events: readonly Event.Any[] } ? D["events"][number] : never
-export type Intent<D extends Spec> = Actions<D>["Type"]
-export type SystemIntent<D extends Spec> = Exclude<Actions<D>, { readonly source: "player" }>["Type"]
+export type Intent<D extends Spec> = Messages<D>["Type"]
+export type SystemIntent<D extends Spec> = Exclude<Messages<D>, { readonly source: "player" }>["Type"]
 export type Dispatch<D extends Spec> =
   | SystemIntent<D>
-  | { readonly player: Player.Seat; readonly action: Player.Intent<D> }
+  | { readonly player: Player.Seat; readonly message: Player.Intent<D> }
 
 export type Fact<D extends Spec> = Events<D>["Type"]
 
@@ -86,13 +86,13 @@ export interface Timer<A> {
   readonly key: string
   readonly at: number
   readonly interval: number | null
-  readonly action: A
+  readonly message: A
 }
 
 export interface Scheduler<D extends Spec> {
   readonly random: Random
-  readonly after: (key: string, ticks: number, action: SystemIntent<D>) => void
-  readonly every: (key: string, ticks: number, action: SystemIntent<D>) => void
+  readonly after: (key: string, ticks: number, message: SystemIntent<D>) => void
+  readonly every: (key: string, ticks: number, message: SystemIntent<D>) => void
   readonly cancel: (key: string) => boolean
 }
 
@@ -123,14 +123,14 @@ export interface Result<D extends Spec, F extends Fact<D> = Fact<D>, R = never> 
   readonly write: (change: (world: World.Write<D>) => undefined) => Chained<D, F, R>
 }
 
-export type Update<D extends Spec, A extends Actions<D>> = Read<D> & Scheduler<D>
+export type Update<D extends Spec, A extends Messages<D>> = Read<D> & Scheduler<D>
   & Result<D, Fact<D>>
   & (A extends { source: "player" } ? { readonly player: Player.Active } : {})
 
 export interface FrameContext<D extends Spec> extends Write<D>, Result<D> {}
 type Inputs<D extends Spec> = D extends { world: World.Plan; events: readonly Event.Any[] } ? D["events"][number] : never
 type Updates<D extends Spec> = {
-  readonly [A in Actions<D> as A["tag"]]: ($: Update<D, A>, action: A["Type"]) =>
+  readonly [A in Messages<D> as A["tag"]]: ($: Update<D, A>, message: A["Type"]) =>
     Next<D> | Result<D, Fact<D>, unknown>
 } & {
   readonly [F in Inputs<D> as F["tag"]]?: ($: FrameContext<D>, event: F["Type"]) => Next<D> | Result<D, Fact<D>, unknown>
@@ -153,7 +153,7 @@ export type Program<D extends Spec> = {
   readonly subscriptions?: (state: State<D>) => readonly (Subscription<SystemIntent<D>, unknown> | false | undefined)[]
   readonly step?: ($: FrameContext<D>) => Next<D> | Result<D, Fact<D>, unknown>
   readonly invariants?: Readonly<Record<string, (model: Model<D>, world: World.Read<D>) => boolean>>
-} & ([Actions<D>] extends [never] ? { readonly update?: Updates<D> } : { readonly update: Updates<D> })
+} & ([Messages<D>] extends [never] ? { readonly update?: Updates<D> } : { readonly update: Updates<D> })
   & (D["model"] extends typeof EmptyModel ? { readonly init?: Initialize<D> } : { readonly init: Initialize<D> })
 
 const EmptyModel = Schema.Record(Schema.String, Schema.Never)
@@ -180,17 +180,17 @@ export interface State<D extends Spec> {
 export interface Batch<D extends Spec> {
   /** Authority-supplied membership for this tick. Omit to keep the previous roster. */
   readonly roster?: readonly Player.Status[]
-  readonly actions?: ReadonlyArray<Dispatch<D>>
+  readonly messages?: ReadonlyArray<Dispatch<D>>
   readonly input?: Partial<Controls<D>>
 }
 
-export type Receipt<A extends Action.Any> = A extends Action.Any ? {
+export type Receipt<A extends Message.Any> = A extends Message.Any ? {
   readonly tick: number
-  readonly action: A["Type"]
+  readonly message: A["Type"]
 } & (A extends { readonly source: "player" } ? { readonly player: Player.Seat } : {}) : never
 
 /**
- * Result of one tick, including the new state, sampled controls, emitted facts and action receipts.
+ * Result of one tick, including the new state, sampled controls, emitted facts and message receipts.
  *
  * @category Models
  * @since 1.0.0-alpha.0
@@ -202,23 +202,23 @@ export interface Frame<D extends Spec> {
   /** The complete input sample consumed by this tick. */
   readonly input: Controls<D>
   readonly events: ReadonlyArray<Fact<D>>
-  readonly receipts: ReadonlyArray<Receipt<Actions<D>>>
+  readonly receipts: ReadonlyArray<Receipt<Messages<D>>>
   readonly commands?: readonly Command[]
-  readonly scheduled: ReadonlyArray<{ readonly key: string; readonly receipt: Receipt<Actions<D>> }>
+  readonly scheduled: ReadonlyArray<{ readonly key: string; readonly receipt: Receipt<Messages<D>> }>
 }
 
 export interface Scene<D extends Spec> extends Pipeable {
   readonly spec: D
   readonly initial: (props: Props<D>, ...options: InitialArgs<D>) => State<D>
   /** Bind a local intent to slot zero for direct simulation and test batches. */
-  readonly local: (action: Intent<D>) => Dispatch<D>
+  readonly local: (message: Intent<D>) => Dispatch<D>
   readonly step: (previous: State<D>, batch?: Batch<D>) => Frame<D>
-  readonly decodeAction: (input: unknown) => Effect.Effect<Intent<D>, InvalidAction>
+  readonly decodeMessage: (input: unknown) => Effect.Effect<Intent<D>, InvalidMessage>
   readonly checkpoint: (state: State<D>) => string
   readonly restore: (checkpoint: string) => Effect.Effect<State<D>, InvalidCheckpoint>
 }
 
-export { InvalidAction, InvalidCheckpoint, InvariantViolation } from "./internal/errors.js"
+export { InvalidMessage, InvalidCheckpoint, InvariantViolation } from "./internal/errors.js"
 
 /**
  * Define the contract of a scene and call `.logic` to supply its behavior.
@@ -261,7 +261,7 @@ export function define<const S extends Definition, const C extends Bindings = ne
     ...(!spec.clock && { inherited: true }),
     ...spec,
     ...(spec.clock && { clock: Object.freeze({ ...spec.clock }) }),
-    ...(spec.actions && { actions: Object.freeze([...spec.actions]) }),
+    ...(spec.messages && { messages: Object.freeze([...spec.messages]) }),
     ...(spec.events && { events: Object.freeze([...spec.events]) }),
     ...(spec.input && { input: Object.freeze({ ...spec.input }) })
   }) as unknown as D
@@ -291,7 +291,7 @@ export interface Any extends Pipeable {
   readonly spec: Spec
   readonly initial: (...args: never[]) => unknown
   readonly step: (state: never) => unknown
-  readonly decodeAction: (input: unknown) => Effect.Effect<unknown, InvalidAction>
+  readonly decodeMessage: (input: unknown) => Effect.Effect<unknown, InvalidMessage>
   readonly checkpoint: (state: never) => string
   readonly restore: (checkpoint: string) => Effect.Effect<{ readonly tick: number }, InvalidCheckpoint>
 }
@@ -347,13 +347,13 @@ type Handlers<S extends Any, D extends Spec> = {
  * @example
  * ```ts
  * import { Schema } from "effect"
- * import { Action, Scene } from "arcadekit"
+ * import { Message, Scene } from "arcadekit"
  *
- * class TogglePause extends Action.make("TogglePause") {}
+ * class TogglePause extends Message.make("TogglePause") {}
  * const Track = Scene.define({ name: "Track" }).logic({})
  * const Menu = Scene.define({ name: "Menu" }).logic({})
  * const Game = Scene.define({
- *   name: "Racer", model: Schema.Boolean, actions: [TogglePause],
+ *   name: "Racer", model: Schema.Boolean, messages: [TogglePause],
  *   children: ({ model: paused }) => ({
  *     track: Scene.child(Track, { props: {}, status: paused ? "paused" : "active" }),
  *     menu: paused && Scene.child(Menu, { props: {} })

@@ -1,13 +1,13 @@
 import assert from "node:assert/strict"
 import { it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Action, Scene, Session } from "arcadekit"
+import { Message, Scene, Session } from "arcadekit"
 import { Presentation } from "arcadekit/ui"
 
-it.effect("dispatches the original action to the producing sibling and detaches without stopping it", () =>
+it.effect("dispatches the original message to the producing sibling and detaches without stopping it", () =>
   Effect.scoped(Effect.gen(function*() {
-    class Tap extends Action.player("Tap") {}
-    const Button = Scene.define({ name: "Button", actions: [Tap], model: Schema.Int }).logic({
+    class Tap extends Message.player("Tap") {}
+    const Button = Scene.define({ name: "Button", messages: [Tap], model: Schema.Int }).logic({
       init: () => 0,
       update: { Tap: $ => $.set($.model + 1) }
     })
@@ -24,7 +24,7 @@ it.effect("dispatches the original action to the producing sibling and detaches 
     yield* Effect.scoped(Effect.gen(function*() {
       yield* Presentation.attach(Root, live, (initial, send) => Effect.sync(() => {
         latest = initial
-        press = () => send({ _tag: "@arcadekit/dispatch", id: initial.children.get("b")!.id, action: new Tap() })
+        press = () => send({ _tag: "@arcadekit/dispatch", id: initial.children.get("b")!.id, message: new Tap() })
         return { setProps: (s: Presentation.Snapshot) => { latest = s } }
       }))
       press()

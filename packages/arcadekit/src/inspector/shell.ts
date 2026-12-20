@@ -69,7 +69,7 @@ export const shell = `
   <div class="filters" hidden>
     <input type="search" id="query" placeholder="Filter by name or scene" aria-label="Filter activity"/>
     <select id="kind" aria-label="Activity kind">
-      <option value="">All activity</option><option>Action</option>
+      <option value="">All activity</option><option>Message</option>
       <option>Event</option><option>Transition</option><option>Failed</option>
     </select>
   </div>

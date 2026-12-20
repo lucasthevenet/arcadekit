@@ -40,7 +40,7 @@ The cast starts on tick 1. Its two-tick windup puts the first pulse on tick 3. T
 
 ## Decide and apply a cast
 
-Use `Flight.request` as an action field. The ability tag determines the target type. Here `Land` takes a numeric pad in memory and encodes it as a string. `Boost` takes no target. Check range, ownership and other world rules in the scene. Each pulse carries the original request, a zero-based index and the total pulse count. Recheck the target when the pulse arrives if it can move or disappear.
+Use `Flight.request` as a message field. The ability tag determines the target type. Here `Land` takes a numeric pad in memory and encodes it as a string. `Boost` takes no target. Check range, ownership and other world rules in the scene. Each pulse carries the original request, a zero-based index and the total pulse count. Recheck the target when the pulse arrives if it can move or disappear.
 
 | Operation | Behavior |
 | --- | --- |

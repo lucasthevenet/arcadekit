@@ -8,7 +8,7 @@ import { BrowserHost } from "arcadekit/browser"
 import { Boost, Lobby, Matchmaking, OnlineArena, Party } from "./rally.ts"
 import { WebRally } from "./rally-track.ts"
 
-// The test server sits outside WebRally. Its controls never send gameplay actions.
+// The test server sits outside WebRally. Its controls never send gameplay messages.
 const Stage = Schema.Literals(["practice", "search", "join", "race", "ended"])
 const Message = UiSchema.TaggedEnum({
   Scenario: { value: Schema.String }, Status: { stage: Stage, text: Schema.String },
