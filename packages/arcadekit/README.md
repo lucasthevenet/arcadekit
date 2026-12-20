@@ -152,6 +152,6 @@ Use `SessionAuth` from `arcadekit/rooms` to verify sessions. Implement matchmaki
 
 Use `Replica` and `Interest` from `arcadekit/replication` to send each connection a filtered view of confirmed state. [Lantern Reef](https://github.com/lucasthevenet/arcadekit/blob/main/examples/replication/replication.ts) combines acknowledged deltas, interpolated positions, sonar range and private collection targets. Pass the projection to `ServerHost` as `replication` or to `Rooms.open` as `server.replication`.
 
-Import `Story`, `Property`, `Devices`, `TestNetwork` and `Leaks` from `arcadekit/testing` to write scene assertions, shrink generated inputs, simulate device events and packet faults, and verify cleanup after scope exit. [Echo Pass](https://github.com/lucasthevenet/arcadekit/blob/main/examples/testing/testing.ts) runs the same checks in Node and a browser.
+Import `Story`, `Property`, `TestDevices`, `TestNetwork` and `Leaks` from `arcadekit/testing` to write scene assertions, shrink generated inputs, simulate device events and packet faults, and verify cleanup after scope exit. [Echo Pass](https://github.com/lucasthevenet/arcadekit/blob/main/examples/testing/testing.ts) runs the same checks in Node and a browser.
 
 See the [Arcadekit guides](https://github.com/lucasthevenet/arcadekit/tree/main/apps/docs/src/content/docs/guides/) and [examples](https://github.com/lucasthevenet/arcadekit/tree/main/examples) for scene composition, scoped sessions, rendering and testing.

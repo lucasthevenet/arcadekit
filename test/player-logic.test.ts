@@ -1,4 +1,5 @@
 import { Multiplayer } from "arcadekit/multiplayer"
+import { Arena as Relay, Lap, Sprint, duel } from "../examples/players/arena.ts"
 import { WorkerHost } from "arcadekit/worker"
 import { Replay } from "arcadekit/replay"
 import assert from "node:assert/strict"
@@ -220,4 +221,15 @@ it("distinguishes player messages with the same tag and a different encoded payl
   }
   assert.equal(score(Schema.Int), score(Schema.Int))
   assert.notEqual(score(Schema.Int), score(Schema.String))
+})
+
+it("the same relay rules run locally, reset the finisher and preserve the other runner", () => {
+  assert.equal(duel.scene, Relay)
+  const start = Relay.initial({ length: 5 }, { players: 2 })
+  const result = Relay.step(start, { messages: [{ player: { slot: 1 }, message: new Sprint() }] })
+  assert.deepEqual(result.events, [new Lap({ slot: 1, member: "1" })])
+  assert.equal(result.state.model, 1)
+  assert.deepEqual(result.state.players.map(p => p.model), [
+    { distance: 0, ready: true }, { distance: 0, ready: false }
+  ])
 })
