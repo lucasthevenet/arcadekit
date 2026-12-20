@@ -30,22 +30,23 @@ The default range is 1–60 ticks with up to two messages per tick. Set equal bo
 
 ## Drive virtual devices
 
-`Devices.make` accepts the same layout, bindings, triggers and command capacity as `Input.controller`. Schedule device changes at absolute ticks starting at one, or apply them immediately before the next sample.
+`TestDevices.make` accepts the same layout, profile list and command capacity as `Input.controllers`. Schedule device changes at absolute ticks starting at one, or apply them immediately before the next sample.
 
 ```ts
 import { Input } from "arcadekit"
-import { Devices } from "arcadekit/testing"
+import { TestDevices } from "arcadekit/testing"
 
-const rig = Devices.make(Input.layout({ move: Input.axis() }), {
-  bindings: { move: Input.strongest(Input.keys("KeyA", "KeyD"), Input.gamepadAxis("LeftX")) },
+const layout = Input.layout({ move: Input.axis() })
+const rig = TestDevices.make(layout, [Input.profile(layout, { name: "Default",
+  bindings: { move: Input.strongest(Input.keys("KeyA", "KeyD"), Input.padAxis("LeftX")) },
   onPress: { Space: "dash" }
-})
+})])
 rig.at(1, d => d.key("KeyD", true).tap("Space"))
    .at(3, d => d.key("KeyD", false).axis(0, "LeftX", -0.5))
 const frames = rig.advance(3)
 ```
 
-`sample()` advances one tick and returns `{ input, commands }`. Equal-tick callbacks run in insertion order. `pointer`, `touch` and `wheel` use the production coordinate conventions. Set individual gamepad axes or buttons by name or index, replace a full snapshot with `pad(slot, state)`, or unplug it with `pad(slot, null)`. `blur()` cancels held inputs and pending commands. [Device tests](../../../../../../test/devices.test.ts) cover focus changes, short taps, multiple touch contacts and controller disconnection.
+For multiple seats, pass `{ players: 2 }` and call `frames()` once per tick. For a single seat, `sample()` advances one tick and returns `{ input, commands }`. Equal-tick callbacks run in insertion order. `pointer`, `touch` and `wheel` use the production coordinate conventions. Set individual gamepad axes or buttons by name or index, replace a full snapshot with `pad(slot, state)`, or unplug it with `pad(slot, null)`. `blur()` cancels held inputs and pending commands. [Device tests](../../../../../../test/devices.test.ts) cover focus changes, short taps, multiple touch contacts and controller disconnection.
 
 ## Simulate a connection
 

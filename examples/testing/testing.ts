@@ -1,6 +1,6 @@
 import { Effect, Schema } from "effect"
 import { Input, Scene, Tick } from "arcadekit"
-import { Devices, Leaks, Property, TestNetwork } from "arcadekit/testing"
+import { TestDevices, Leaks, Property, TestNetwork } from "arcadekit/testing"
 
 export const hz = 30, speed = 5, height = 370, radius = 42
 export const gates = [130, 235, 108, 150, 248, 190, 96, 215] as const
@@ -36,7 +36,7 @@ export type State = Scene.State<typeof Flight.spec>
 
 export const openFlight = (mode: Mode) => Effect.gen(function*() {
   const network = yield* TestNetwork.pair({ seed: 21, downstream: links[mode] })
-  const devices = Devices.make(Flight.spec.input, { bindings: { climb: Input.key("Space") } })
+  const devices = TestDevices.make(Flight.spec.input, [Input.profile(Flight.spec.input, { name: "Default", bindings: { climb: Input.key("Space") } })])
   let state = Flight.initial({})
   let echo: Pose = { tick: 0, y: state.model.y, velocity: 0 }
   const step = (held: boolean | "auto") => Effect.gen(function*() {

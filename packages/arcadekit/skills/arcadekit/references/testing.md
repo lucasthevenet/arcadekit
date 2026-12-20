@@ -1,6 +1,6 @@
 # Test gameplay
 
-Choose the smallest test that can observe the failure. Use direct steps for exact frames, stories for behavior over time, a real session for policies and a browser for focus, rendering and teardown. Import `Story`, `Property`, `Devices`, `Leaks` and `TestNetwork` from `arcadekit/testing`.
+Choose the smallest test that can observe the failure. Use direct steps for exact frames, stories for behavior over time, a real session for policies and a browser for focus, rendering and teardown. Import `Story`, `Property`, `TestDevices`, `Leaks` and `TestNetwork` from `arcadekit/testing`.
 
 Import `it` and `expect` from `@effect/vitest`. Use `it.effect` for Effect tests and return the Effect from the callback. Each test gets a fresh scope and test services. Advance simulation ticks explicitly with `step`, even when using Effect's `TestClock`. Plain `it` works for synchronous checks such as sampling device bindings.
 
@@ -94,7 +94,7 @@ Read [Advanced testing](https://arcadekit.dev/guides/advanced/).
 
 ## Check actual controls
 
-Drive the same profile used by the game with `Devices.make(scene.spec.input, profile)`. Use the rig's `key`, `tap`, `touch`, `axis` and `button` operations. Schedule changes with `rig.at(tick, event)` and take one `rig.sample()` per tick. Pass `sample.input` as controls and `sample.commands` as messages to a direct step.
+Drive the same profile used by the game with `TestDevices.make(scene.spec.input, profiles)`. Use the rig's `key`, `tap`, `touch`, `axis` and `button` operations. Schedule changes with `rig.at(tick, event)` and take one `rig.sample()` per tick. Pass `sample.input` as controls and `sample.commands` as messages to a direct step.
 
 Check a held control across ticks, a tap between ticks, and cancellation with `rig.blur()`. A held gamepad control at refocus must return to neutral before it can activate again. Test actual focus and pointer capture in a browser.
 
@@ -103,13 +103,13 @@ Import the [production profile](./browser.md). A second copy of the bindings in 
 ```ts
 // test/controls.test.ts
 import { expect, it } from "@effect/vitest"
-import { Devices } from "arcadekit/testing"
+import { TestDevices } from "arcadekit/testing"
 import { Run } from "../src/run/Run.ts"
 import { LightBeacon } from "../src/run/Run.messages.ts"
 import { runControls } from "../src/web/controls.ts"
 
 it("holding right steers continuously and tapping Space sends one request", () => {
-  const rig = Devices.make(Run.spec.input, runControls)
+  const rig = TestDevices.make(Run.spec.input, [runControls])
   rig.key("ArrowRight", true).tap("Space")
   expect(rig.sample()).toEqual({ input: { move: 1 }, commands: [new LightBeacon()] })
   expect(rig.sample()).toEqual({ input: { move: 1 }, commands: [] })

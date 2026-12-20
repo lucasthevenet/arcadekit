@@ -1,6 +1,6 @@
 import { Arbitrary, Effect, Schema, type Scope } from "effect"
 import { Input, Scene, Tick } from "arcadekit"
-import { Devices, Leaks, Property, TestNetwork } from "arcadekit/testing"
+import { TestDevices, Leaks, Property, TestNetwork } from "arcadekit/testing"
 import type { Transport } from "arcadekit/transport"
 import { Track, Dash } from "../examples/multiplayer/multiplayer.ts"
 import { Boost, Race } from "../examples/race/race.ts"
@@ -17,7 +17,7 @@ const prepared = Scene.define({
   name: "level", clock: Tick.fixed(60), prepared: Schema.String, model: Schema.String
 }).logic({ init: $ => $.prepared })
 Property.check(prepared, {}, { prepared: "map" })
-const devices = Devices.make(Track.spec.input, { bindings: { move: Input.keys("KeyA", "KeyD") }, onPress: { Space: "go" } })
+const devices = TestDevices.make(Track.spec.input, [Input.profile(Track.spec.input, { name: "Default", bindings: { move: Input.keys("KeyA", "KeyD") }, onPress: { Space: "go" } })])
 const sample = devices.at(1, d => d.key("KeyD", true)).sample()
 const opening = TestNetwork.pair()
 declare const link: Effect.Success<typeof opening>
@@ -48,7 +48,7 @@ Property.run(prepared, {}, { gameSeed: 0, batches: [] }, { prepared: 12 })
 // @ts-expect-error Wrong model
 Property.check(Track, {}, { invariant: frame => frame.state.model.nonexistent })
 // @ts-expect-error Button binding for an axis
-Devices.make(Track.spec.input, { bindings: { move: Input.key("KeyA") } })
+TestDevices.make(Track.spec.input, [Input.profile(Track.spec.input, { name: "Default", bindings: { move: Input.key("KeyA") } })])
 // @ts-expect-error Standard gamepad names are checked
 devices.button(0, "UpLeft", true)
 // @ts-expect-error Probes must count resources
