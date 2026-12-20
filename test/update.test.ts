@@ -84,3 +84,13 @@ it("shares the scene event registry across handlers and rejects duplicate regist
   assert.deepEqual(frame.events, [new Bad(), new Bad()])
   assert.throws(() => Scene.define({ name: "Duplicate", events: [Bad, Bad] }).logic({}), /Duplicate event/)
 })
+
+it("reports retired message and scene options to callers without TypeScript", () => {
+  for (const key of ["events", "rejects"]) {
+    assert.throws(() => Message.make("Old", { [key]: [] } as never), /Unknown message option/)
+    assert.throws(() => Message.player("Old", { [key]: [] } as never), /Unknown message option/)
+  }
+  for (const key of ["actions", "rejections", "rejects"]) {
+    assert.throws(() => Scene.define({ name: "Old", [key]: [] } as never), /Unknown scene option/)
+  }
+})
