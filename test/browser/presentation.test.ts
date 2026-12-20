@@ -314,3 +314,54 @@ test("a paused child keeps its canvas and a sleeping child resumes the same game
     target.remove()
   }
 })
+
+class Toggle extends Message.make("Toggle") {}
+const panel = { model: Schema.Struct({ open: Schema.Boolean }), messages: [Toggle] } as const
+const Local = Browser.scene(Arena, panel).make({
+  init: () => ({ open: false }),
+  update: { Toggle: $ => $.evolve({ open: value => !value }) },
+  view: (h, score) => h.div(
+    h.button.on("click", new Toggle()).children(h.local.open ? "Hide" : "Show"),
+    h.button.on("click", new Boost()).children("Boost " + score)
+  )
+})
+
+test("local messages stay on one keyed screen while a game button dispatches once", async () => {
+  const owner = Scope.makeUnsafe()
+  const a = document.createElement("div"), b = document.createElement("div")
+  document.body.append(a, b)
+  const run = Effect.runPromise
+  try {
+    const game = await run(Scope.provide(Session.open(Arena, {}), owner))
+    const checkpoint = await run(game.checkpoint)
+    const ui = await run(Scope.fork(owner))
+    await run(Scope.provide(BrowserHost.attach(Local, game, a), ui))
+    await run(Scope.provide(BrowserHost.attach(Local, game, b), owner))
+    await expect.poll(() => a.textContent).toBe("ShowBoost 0")
+    a.querySelector("button")!.click()
+    await expect.poll(() => a.textContent).toBe("HideBoost 0")
+    expect(b.textContent).toBe("ShowBoost 0")
+    expect(await run(game.checkpoint)).toBe(checkpoint)
+    expect((await run(game.step())).receipts).toHaveLength(0)
+    b.querySelectorAll("button")[1]!.click()
+    await expect.poll(async () => (await run(game.step())).receipts.length).toBe(1)
+    await expect.poll(() => a.textContent).toBe("HideBoost 1")
+    expect(b.textContent).toBe("ShowBoost 1")
+    await run(Scope.close(ui, Exit.void))
+    await run(Scope.provide(BrowserHost.attach(Local, game, a), owner))
+    await expect.poll(() => a.textContent).toBe("ShowBoost 1")
+  } finally {
+    await run(Scope.close(owner, Exit.void))
+    a.remove()
+    b.remove()
+  }
+})
+
+test("screen registration rejects duplicate, reserved, player and game tags at runtime", () => {
+  expect(() => Arena.local(new Toggle() as never)).toThrow(/Unknown game message/)
+  class Shadow extends Message.make("Boost") {}
+  class Reserved extends Message.make("@arcadekit/dispatch") {}
+  for (const messages of [[Toggle, Toggle], [Boost], [Shadow], [Reserved]]) {
+    expect(() => Browser.scene(Arena, { ...panel, messages } as never)).toThrow(TypeError)
+  }
+})

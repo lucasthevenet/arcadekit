@@ -1,3 +1,5 @@
+import { Message, Player } from "arcadekit"
+import { Schema } from "effect"
 import type { TypeLambda } from "effect/HKT"
 import { Html } from "effect/ui/html"
 import { Presentation } from "arcadekit/ui"
@@ -24,3 +26,28 @@ screen(Rally).make({
     return h.main(h.children.arena(web), h.button.on("click", new Play({ playlist: "race" })).children("Play"))
   }
 })
+
+class Turn extends Message.make("Turn", { input: { by: Schema.Int } }) {}
+class LocalBoost extends Message.make("Boost") {}
+class Reserved extends Message.make("@arcadekit/dispatch") {}
+const model = Schema.Struct({ angle: Schema.Int })
+const local = screen(Arena, { model, messages: [Turn] })
+const init = () => ({ angle: 0 })
+local.make({
+  init, update: { Turn: ($, { by }) => $.evolve({ angle: n => n + by }) },
+  view: (h, state) => h.button.on("click", new Turn({ by: 1 })).children(String(h.local.angle) + String(state))
+})
+// @ts-expect-error screen messages cannot cross the gameplay bridge
+Arena.local(new Turn({ by: 1 }))
+// @ts-expect-error a screen message cannot shadow game messages
+screen(Arena, { model, messages: [LocalBoost] })
+// @ts-expect-error the dispatch envelope belongs to the host
+screen(Arena, { model, messages: [Reserved] })
+// @ts-expect-error player declarations are gameplay only
+screen(Arena, { model, messages: [Boost] })
+// @ts-expect-error engine declarations are gameplay only
+screen(Arena, { model, messages: [Player.RosterChanged] })
+// @ts-expect-error missing handler
+local.make({ init, update: {}, view: h => h.div() })
+// @ts-expect-error extra handler
+local.make({ init, update: { Turn: init, Extra: init }, view: h => h.div() })
