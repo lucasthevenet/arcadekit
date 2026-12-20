@@ -16,17 +16,18 @@ export const marbles = Query.make({ read: { pose: Body.Pose, born: Born } })
 export const pegs = Array.from({ length: 6 }, (_, row) =>
   Array.from({ length: row % 2 ? 8 : 9 }, (_, i) => ({ x: 1.2 + 1.1 * i + (row % 2) * .55, y: 1.65 + row * .99 }))).flat()
 
+class AddScore extends Message.make("AddScore", { input: { points: Schema.Int } }) {}
 export class Scored extends Event.make("Scored", { points: Schema.Int }) {}
 class Released extends Event.make("Released", { x: Schema.Number, burst: Schema.Boolean }) {}
 export class Drop extends Message.make("Drop", { input: { x: Schema.Number, burst: Schema.Boolean } }) {}
 
 const collect = System.define("Collect", {
-  query: marbles, phase: Phase.contacts, events: [Scored], commands: true
-}).make(({ rows, despawn, emit, tick }) => {
+  query: marbles, phase: Phase.contacts, messages: [AddScore], commands: true
+}).make(({ rows, despawn, send, tick }) => {
   rows.forEach(({ pose, entity, born }) => {
     if (pose.y >= 7.78) {
       const bin = Math.max(0, Math.min(6, Math.floor(pose.x / 1.6)))
-      emit(new Scored({ points: scores[bin]! }))
+      send(new AddScore({ points: scores[bin]! }))
       despawn(entity)
     } else if (tick - born.tick > 480) despawn(entity)
   })
@@ -43,7 +44,7 @@ export const pegDrop = Effect.gen(function*() {
     ...physics, components: [...physics.components, Born], systems: [feeder, ...physics.systems, collect]
   })
   return Scene.define({
-    name: "PegDrop", clock: Tick.fixed(60), world, messages: [Drop], events: [Released, Scored],
+    name: "PegDrop", clock: Tick.fixed(60), world, messages: [Drop, AddScore], events: [Released, Scored],
     model: Schema.Struct({ score: Schema.Int, landed: Schema.Int })
   }).logic({
     init({ world }) {
@@ -65,7 +66,7 @@ export const pegDrop = Effect.gen(function*() {
           }
         }).emit(new Released({ x, burst }))
       },
-      Scored: ($, { points }) => $.evolve({ score: n => n + points, landed: n => n + 1 })
+      AddScore: ($, { points }) => $.evolve({ score: n => n + points, landed: n => n + 1 }).emit(new Scored({ points }))
     }
   })
 })

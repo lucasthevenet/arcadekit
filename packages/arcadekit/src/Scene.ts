@@ -128,12 +128,9 @@ export type Update<D extends Spec, A extends Messages<D>> = Read<D> & Scheduler<
   & (A extends { source: "player" } ? { readonly player: Player.Sender<D> } : {})
 
 export interface FrameContext<D extends Spec> extends Write<D>, Result<D> {}
-type Inputs<D extends Spec> = D extends { world: World.Plan; events: readonly Event.Any[] } ? D["events"][number] : never
-type Updates<D extends Spec> = {
+type Updates<D extends Spec> = [Messages<D>] extends [never] ? Record<string, never> : {
   readonly [A in Messages<D> as A["tag"]]: ($: Update<D, A>, message: A["Type"]) =>
     Next<D> | Result<D, Fact<D>, unknown>
-} & {
-  readonly [F in Inputs<D> as F["tag"]]?: ($: FrameContext<D>, event: F["Type"]) => Next<D> | Result<D, Fact<D>, unknown>
 }
 
 export interface Requires<R> { readonly "~arcadekit/Requires": R }

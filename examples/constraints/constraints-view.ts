@@ -51,6 +51,6 @@ const play = Effect.gen(function*() {
   yield* Effect.addFinalizer(() => Effect.sync(() => { controller.abort(); cancelAnimationFrame(raf) }))
   raf = requestAnimationFrame(draw)
   return yield* Effect.never
-}).pipe(Effect.provide(Rapier2D.layer({ events: true, substeps: 2 })))
+}).pipe(Effect.provide(Rapier2D.layer({ substeps: 2 })))
 const fiber = Effect.runFork(Effect.scoped(play))
 window.addEventListener("pagehide", () => Effect.runFork(Fiber.interrupt(fiber)), { once: true })

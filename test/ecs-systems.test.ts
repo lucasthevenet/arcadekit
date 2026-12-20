@@ -184,6 +184,13 @@ it("delivers system output in order after return, with no external receipts", ()
   assert.deepEqual(frame.receipts, [])
 })
 
+it("does not route output events back to update", () => {
+  const world = World.define({ components: [] })
+  const scene = Scene.define({ ...blank, world, events: [Delivered] })
+  // @ts-expect-error an output event is never an update handler
+  assert.throws(() => scene.logic({ init: () => ({}), update: { Delivered: () => ({}) } }), /Unknown update/)
+})
+
 it("late game messages observe a frozen gameplay model and cannot hide an asynchronous step", () => {
   const late = System.define("Late", { phase: Phase.cleanup, messages: [RecordDelivery] }).make(({ send }) => {
     send(new RecordDelivery({ parcel: "box" }))

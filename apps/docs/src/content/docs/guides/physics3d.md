@@ -85,6 +85,6 @@ const dumbbell = Shape.compound([
 ])
 ```
 
-Compound parts accept local positions and quaternion rotations. They share material, sensor settings, collision masks and one entity reference. Parts must be primitives. For a sweep or overlap, pass either a packed pose or `{ x, y, z, rotation }`. Omit the rotation for an axis-aligned query. The [frame methods](/guides/physics2d/#filtering-and-queries) return 3D points and normals. To emit contacts into scene logic use `events: true` on the solver, `events: [Physics3D.Contact]` on the scene and an `update.Contact` handler.
+Compound parts accept local positions and quaternion rotations. They share material, sensor settings, collision masks and one entity reference. Parts must be primitives. For a sweep or overlap, pass either a packed pose or `{ x, y, z, rotation }`. Omit the rotation for an axis-aligned query. The [frame methods](/guides/physics2d/#filtering-and-queries) return 3D points and normals. To handle contacts in scene logic, declare `messages: [Physics3D.Contact]` on the scene and implement `update.Contact`.
 
 Run `pnpm run test:physics3d` to replay 300 recorded ticks in Chromium and exercise the Three.js controls. `pnpm run bench:physics3d` measures 600 simulation ticks with ECS, contacts and binary snapshots, then repeats those ticks from a checkpoint and checks the final state. Rendering and explicit JSON serialization are excluded from the timing.

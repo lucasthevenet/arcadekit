@@ -112,6 +112,6 @@ for (let i = 0; i < 180; i++) {
 }
 ```
 
-To route contacts through scene handlers, enable `events: true` and declare `Physics2D.Contact` or `Physics3D.Contact` on the scene. Keep the solver alive for queries, restored branches and replay. Match the engine version and settings when restoring.
+To route contacts through scene handlers, declare `Physics2D.Contact` or `Physics3D.Contact` in scene `messages`. Emit gameplay events explicitly for observers. Keep the solver alive for queries, restored branches and replay. Match the engine version and settings when restoring.
 
 Read [2D physics](https://arcadekit.dev/guides/physics2d/), [3D physics](https://arcadekit.dev/guides/physics3d/) and [Constraints](https://arcadekit.dev/guides/constraints/).

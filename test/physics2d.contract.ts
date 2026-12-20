@@ -5,7 +5,7 @@ import { Rapier2D } from "@arcadekit/rapier/2d"
 
 declare const engine: Physics2D.Integration
 declare const ref: Entity.Ref
-const config = Physics2D.define({ gravity: { x: 0, y: -10 }, events: true })
+const config = Physics2D.define({ gravity: { x: 0, y: -10 } })
 const acquire: Effect.Effect<Physics2D.Integration, Rapier2D.InitializationError, Scope.Scope> = Rapier2D.make(config)
 void acquire
 const orb = Body.dynamic({ shape: Shape.circle(0.5), groups: Groups.make(1, 2) })

@@ -77,12 +77,13 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
   const updates = (rules.update ?? {}) as Updates<D>
   const checks = Object.entries(rules.invariants ?? {})
   for (const tag of Object.keys(updates)) {
-    if (world && messageTypes.has(tag) && eventTypes.has(tag)) throw new TypeError("Ambiguous message and system event " + tag)
-    if (!messageTypes.has(tag) && !(world && eventTypes.has(tag))) throw new TypeError("Unknown update " + tag)
+    if (!messageTypes.has(tag)) throw new TypeError("Unknown update " + tag)
   }
 
   for (const message of messages) {
-    if (message.source === "engine" && message !== RosterChanged) throw new TypeError("Unknown engine message " + message.tag)
+    if (message.source !== "engine") continue
+    if (message !== RosterChanged && !world?.produces(message)) throw new TypeError("Missing engine producer for " + message.tag)
+    handler(updates, message.tag)
   }
   const changed = messages.includes(RosterChanged) ? handler(updates, RosterChanged.tag) : undefined
   const routes = new Map(messages.filter(a => a.source !== "engine").map(a => [a.tag, {
@@ -271,7 +272,16 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
         const index = systems++
         facts.push(fact)
         trace("System", index, facts.length - 1)
-        if (Object.hasOwn(updates, tag)) accept(handler(updates, tag)(context() as unknown as Scene.Read<D>, fact), "Reaction", index)
+      }
+
+      let notification = 1 // index zero belongs to RosterChanged
+      const engine: World.Frame["engine"] = (type, read) => {
+        if (messageTypes.get(type.tag)?.schema !== type) return
+        const update = handler(updates, type.tag)
+        for (const message of read()) {
+          if (!messageTypes.get(type.tag)!.check(message)) throw new TypeError(`Invalid engine message ${type.tag}`)
+          accept(update(context(reader), freeze(message)), "Engine", notification++)
+        }
       }
 
       function dispatch(source: "Timer" | "Submission", message: Scene.Intent<D>, sender?: { readonly slot: number }) {
@@ -317,7 +327,7 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
           }
         }
         if (tx) {
-          tx.execute({ tick, dt: clock.dt, random: timing.api.random, input: sampled, players: participants, record, send, timer }, update, gameplay)
+          tx.execute({ tick, dt: clock.dt, random: timing.api.random, input: sampled, players: participants, record, send, engine, timer }, update, gameplay)
         } else {
           update()
           gameplay()

@@ -8,7 +8,7 @@ const play = Effect.gen(function*() {
   for (let tick = 1; tick <= 90; tick++) {
     const next = scene.step(state)
     state = next.state
-    for (const contact of next.events) {
+    for (const contact of state.world.resource(physics.frame).contacts) {
       if (contact.phase !== "stay") console.log(`Tick ${tick} · ${contact.sensor ? "gate" : "floor"} · ${contact.phase}`)
     }
     if (tick === 42) {
