@@ -1,3 +1,4 @@
+import { gameCheckpoint } from "./formats.js"
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import type { Definition } from "../Composition.js"
@@ -19,7 +20,7 @@ const entry = Schema.Struct({
   checkpoint: Schema.String
 })
 const envelope = Schema.Struct({
-  format: Schema.Literal(3),
+  format: Schema.Literal(gameCheckpoint),
   game: Schema.String,
   version: positive,
   seed: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 0xffff_ffff })),
@@ -71,7 +72,7 @@ export function checkpoint<S extends Scene.Any, I extends S>(
     }
   }
   encode(tree)
-  return JSON.stringify({ format: 3, game: definition.name, version: definition.version ?? 1, ...counters, nodes })
+  return JSON.stringify({ format: gameCheckpoint, game: definition.name, version: definition.version ?? 1, ...counters, nodes })
 }
 
 const invalid = (cause: unknown) => new InvalidCheckpoint({ cause })

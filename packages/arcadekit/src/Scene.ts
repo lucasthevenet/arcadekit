@@ -31,6 +31,7 @@ export interface Spec {
   readonly model: Schema.ConstraintCodec<unknown, unknown>
   readonly messages?: readonly Message.Any[]
   readonly events?: readonly Event.Any[]
+  readonly players?: { readonly spec: Player.Spec; readonly logic: (...args: never[]) => unknown }
   readonly input?: Input.Layout
   readonly world?: World.Plan
 }
@@ -99,14 +100,26 @@ export interface Scheduler<D extends Spec> {
 export interface Write<D extends Spec> extends Read<D, World.Write<D>>, Scheduler<D> {}
 
 export type Initialize<D extends Spec> = (ctx: {
-  readonly players: readonly Player.Status[]
+  readonly players: readonly Player.Snapshot<D>[]
   readonly props: Props<D>
   readonly prepared: Prepared<D>
   readonly world: World.Write<D>
 } & Scheduler<D>) => Next<D>
 
 export type Definition = Omit<Spec, "model" | "clock"> & Partial<Pick<Spec, "clock" | "model">>
-export type Resolved<D extends Definition> = D &
+type Owned<D extends Spec> = D extends { players: { spec: infer P extends Player.Spec } }
+  ? Extract<Player.Messages<P>, { source: "player" }> : never
+type ArenaMessages<D extends Spec> = Exclude<Messages<D>, Owned<D>>
+type WithPlayers<D extends Definition> = D extends { players: { spec: infer P extends Player.Spec } }
+  ? Omit<D, "messages"> & {
+      readonly input: P["input"]
+      readonly messages: readonly (
+        (D extends { messages: readonly Message.Any[] } ? D["messages"][number] : never) |
+        Extract<Player.Messages<P>, { source: "player" }>
+      )[]
+    }
+  : D
+export type Resolved<D extends Definition> = WithPlayers<D> &
   (D extends { model: Schema.Constraint } ? {} : { readonly model: typeof EmptyModel }) &
   (D extends { clock: Tick.Fixed } ? {} : { readonly clock: Tick.Fixed; readonly inherited: true })
 
@@ -114,6 +127,9 @@ export type Resolved<D extends Definition> = D &
 type Chained<D extends Spec, F extends Fact<D>, R> = Result<D, F, R> & Requires<R>
 
 export interface Result<D extends Spec, F extends Fact<D> = Fact<D>, R = never> {
+  readonly send: D extends { players: { spec: infer P extends Player.Spec } }
+    ? (slot: number, message: Player.GameMessage<P>) => Chained<D, F, R>
+    : never
   readonly set: (model: Next<D>) => Chained<D, F, R>
   readonly evolve: (patch: Patch<Model<D>>) => Chained<D, F, R>
   readonly run: <const C extends readonly (ChildCommand | Request<SystemIntent<D> | void, never, unknown>)[]>(
@@ -128,8 +144,8 @@ export type Update<D extends Spec, A extends Messages<D>> = Read<D> & Scheduler<
   & (A extends { source: "player" } ? { readonly player: Player.Sender<D> } : {})
 
 export interface FrameContext<D extends Spec> extends Write<D>, Result<D> {}
-type Updates<D extends Spec> = [Messages<D>] extends [never] ? Record<string, never> : {
-  readonly [A in Messages<D> as A["tag"]]: ($: Update<D, A>, message: A["Type"]) =>
+type Updates<D extends Spec> = [ArenaMessages<D>] extends [never] ? Record<string, never> : {
+  readonly [A in ArenaMessages<D> as A["tag"]]: ($: Update<D, A>, message: A["Type"]) =>
     Next<D> | Result<D, Fact<D>, unknown>
 }
 
@@ -143,6 +159,33 @@ type ProgramServices<P> =
   | (P extends { step: infer F } ? Services<Returned<F>> : never)
   | (P extends { subscriptions: (...a: never[]) => readonly (Subscription<unknown, infer R> | false | undefined)[] } ? R : never)
 type Built<D extends Spec, P> = Scene<D & ([ProgramServices<P>] extends [never] ? {} : Requires<ProgramServices<P>>)>
+export interface PlayerOptions<P extends Player.Spec, Props, A> {
+  readonly props: (state: { readonly props: Props }, slot: number) => Player.Props<P>
+  readonly random?: boolean
+  readonly onEmit?: {
+    readonly [K in Player.Events<P>["tag"]]?: (fact: Extract<Player.Events<P>, { tag: K }>["Type"], source: Player.Active) => A | undefined
+  }
+}
+
+export interface PlayerBinding<P extends Player.Spec, Props, A> {
+  readonly logic: Player.Logic<P>
+  readonly options: PlayerOptions<P, Props, A>
+}
+
+/**
+ * Bind player behavior, derive props and map selected facts into arena messages.
+ *
+ * @category Constructors
+ * @since 1.0.0-alpha.3
+ */
+export function player<P extends Player.Spec, Props, A>(
+  logic: Player.Logic<P>, options: PlayerOptions<P, Props, A>
+): PlayerBinding<P, Props, A> {
+  const copy: PlayerOptions<P, Props, A> = { ...options }
+  if (options.onEmit) Object.assign(copy, { onEmit: Object.freeze({ ...options.onEmit }) })
+  return Object.freeze({ logic, options: Object.freeze(copy) })
+}
+
 export type Program<D extends Spec> = {
   /** Complete the compiled logic with a platform host. */
   readonly view?: never
@@ -150,7 +193,9 @@ export type Program<D extends Spec> = {
   readonly subscriptions?: (state: State<D>) => readonly (Subscription<SystemIntent<D>, unknown> | false | undefined)[]
   readonly step?: ($: FrameContext<D>) => Next<D> | Result<D, Fact<D>, unknown>
   readonly invariants?: Readonly<Record<string, (model: Model<D>, world: World.Read<D>) => boolean>>
-} & ([Messages<D>] extends [never] ? { readonly update?: Updates<D> } : { readonly update: Updates<D> })
+} & (D extends { players: { spec: infer P extends Player.Spec } }
+  ? { readonly players: PlayerBinding<P, Props<D>, SystemIntent<D>> } : { readonly players?: never })
+  & ([ArenaMessages<D>] extends [never] ? { readonly update?: Updates<D> } : { readonly update: Updates<D> })
   & (D["model"] extends typeof EmptyModel ? { readonly init?: Initialize<D> } : { readonly init: Initialize<D> })
 
 const EmptyModel = Schema.Record(Schema.String, Schema.Never)
@@ -162,7 +207,7 @@ const EmptyModel = Schema.Record(Schema.String, Schema.Never)
  * @since 1.0.0-alpha.0
  */
 export interface State<D extends Spec> {
-  readonly players: readonly Player.Status[]
+  readonly players: readonly Player.Snapshot<D>[]
   readonly world: World.Read<D>
   readonly tick: number
   readonly props: Props<D>
@@ -204,6 +249,9 @@ export interface Frame<D extends Spec> {
   readonly players: readonly PlayerFrame<D>[]
   /** Slot zero shorthand. */
   readonly input: Controls<D>
+  /** Facts emitted by player rules in slot order, separate from arena events. */
+  readonly playerEvents?: readonly (readonly (D extends { players: { spec: infer P extends Player.Spec } }
+    ? Player.Events<P>["Type"] : never)[])[]
   readonly events: ReadonlyArray<Fact<D>>
   readonly receipts: ReadonlyArray<Receipt<Messages<D>>>
   readonly commands?: readonly Command[]
@@ -253,11 +301,17 @@ export { InvalidMessage, InvalidCheckpoint, InvariantViolation } from "./interna
  * @since 1.0.0-alpha.0
  */
 export function define<const S extends Definition, const C extends Bindings = never>(
-  spec: { readonly [K in keyof S]: S[K] } & {
+  spec: { readonly [K in keyof S]: S[K] } & (S extends { players: unknown } ? { readonly input?: never; readonly clock: Tick.Fixed } : {}) & {
     readonly children?: (state: { readonly model: Model<Resolved<S>>; readonly props: Props<Resolved<S>> }) => C
   }
 ) {
   type D = Resolved<S> extends Spec ? Resolved<S> : never
+  const playerSpec = spec.players?.spec
+  if (spec.players && (!playerSpec || typeof spec.players.logic !== "function" || !spec.clock || spec.input)) {
+    throw new TypeError("Player logic requires an arena clock and supplies the input layout")
+  }
+  const declared = spec.messages ?? []
+  if (playerSpec?.messages?.some(m => declared.some(a => a.tag === m.tag))) throw new TypeError("Ambiguous player message")
   const definition = Object.freeze({
     model: EmptyModel,
     clock: Tick.fixed(60),
@@ -266,7 +320,10 @@ export function define<const S extends Definition, const C extends Bindings = ne
     ...(spec.clock && { clock: Object.freeze({ ...spec.clock }) }),
     ...(spec.messages && { messages: Object.freeze([...spec.messages]) }),
     ...(spec.events && { events: Object.freeze([...spec.events]) }),
-    ...(spec.input && { input: spec.input })
+    ...(playerSpec && {
+      input: playerSpec.input,
+      messages: Object.freeze([...declared, ...(playerSpec.messages ?? []).filter(m => m.source === "player")])
+    })
   }) as unknown as D
   type Logic = Program<D> & ChildMappings<C, D>
   function logic<const P extends Logic>(

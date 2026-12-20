@@ -30,7 +30,7 @@ function name(value: string) {
 }
 
 // FNV-1a over UTF-16 code units with a final avalanche to spread similar keys.
-function split(seed: number, key: string) {
+export function split(seed: number, key: string) {
   let n = seed ^ 0x811c9dc5
   for (let i = 0; i < key.length; i++) n = Math.imul(n ^ key.charCodeAt(i), 0x01000193)
   n = Math.imul(n ^ n >>> 16, 0x7feb352d)

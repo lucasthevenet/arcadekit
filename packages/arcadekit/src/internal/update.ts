@@ -10,12 +10,13 @@ class Plan<M> {
     readonly model: M,
     readonly events: readonly Tag[] = empty,
     readonly writes: readonly ((world: never) => void)[] = empty,
-    readonly commands: readonly Scene.Command[] = empty
+    readonly commands: readonly Scene.Command[] = empty,
+    readonly sends: readonly { readonly slot: number; readonly message: Tag }[] = empty
   ) {}
 
   // Allocate only the methods a handler uses. A destructured method keeps its plan.
   get set() {
-    return (model: M) => new Plan(model, this.events, this.writes, this.commands)
+    return (model: M) => new Plan(model, this.events, this.writes, this.commands, this.sends)
   }
 
   get evolve() {
@@ -24,22 +25,27 @@ class Plan<M> {
         const previous = (this.model as Record<string, unknown>)[key]
         return [key, typeof change === "function" ? change(previous) : change]
       })
-      return new Plan({ ...this.model, ...Object.fromEntries(entries) }, this.events, this.writes, this.commands)
+      return new Plan({ ...this.model, ...Object.fromEntries(entries) }, this.events, this.writes, this.commands, this.sends)
     }
   }
 
   get emit() {
     return (...facts: Tag[]) =>
-      new Plan(this.model, this.events.length ? [...this.events, ...facts] : facts, this.writes, this.commands)
+      new Plan(this.model, this.events.length ? [...this.events, ...facts] : facts, this.writes, this.commands, this.sends)
   }
 
   get run() {
     return (...moves: Scene.Command[]) =>
-      new Plan(this.model, this.events, this.writes, this.commands.length ? [...this.commands, ...moves] : moves)
+      new Plan(this.model, this.events, this.writes, this.commands.length ? [...this.commands, ...moves] : moves, this.sends)
+  }
+
+  get send() {
+    return (slot: number, message: Tag) =>
+      new Plan(this.model, this.events, this.writes, this.commands, [...this.sends, { slot, message }])
   }
 
   get write() {
-    return (change: (world: never) => void) => new Plan(this.model, this.events, [...this.writes, change], this.commands)
+    return (change: (world: never) => void) => new Plan(this.model, this.events, [...this.writes, change], this.commands, this.sends)
   }
 }
 
