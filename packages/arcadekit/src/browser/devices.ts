@@ -135,16 +135,16 @@ export function devices<L extends Input.Layout, C>(
     key(code, down) { if (!inactive()) current.key(code, down) },
     pointer(event) { if (!inactive()) current.pointer(event) },
     wheel(x, y) { if (!inactive()) current.wheel(x, y) },
-    poll(pads) { if (!inactive() && (current.devices.pads.size > 0)) current.poll(pads) },
+    poll(pads) { if (!inactive() && current.devices.gamepad) current.poll(pads) },
     clear: pause
   }
-  let gamepad = (current.devices.pads.size > 0)
+  let gamepad = current.devices.gamepad
   let detach = bus.listen(receiver, { gamepad })
   function updateDevices() {
     touchAction(current.devices.touch)
-    if ((current.devices.pads.size > 0) === gamepad) return
+    if (current.devices.gamepad === gamepad) return
     detach()
-    gamepad = (current.devices.pads.size > 0)
+    gamepad = current.devices.gamepad
     detach = bus.listen(receiver, { gamepad })
   }
 
@@ -183,7 +183,7 @@ export function devices<L extends Input.Layout, C>(
     sample: Effect.suspend<readonly Input.Frame<L, C>[], Closed | InputFull, never>(() => {
       if (signal.aborted) return Effect.fail(new Closed())
       try {
-        return Effect.succeed(current.sample(inactive() || !(current.devices.pads.size > 0) ? [] : bus.gamepads()))
+        return Effect.succeed(current.sample(inactive() || !current.devices.gamepad ? [] : bus.gamepads()))
       } catch (error) {
         if (error instanceof InputFull) return Effect.fail(error)
         throw error

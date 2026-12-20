@@ -6,29 +6,29 @@ import { Dash, Race as Network } from "../examples/multiplayer/multiplayer.ts"
 import { Race } from "../examples/race/race.ts"
 import { Continue } from "../examples/relay/relay.ts"
 
-const pair = Input.seats(["one", "two"], Input.layout({ move: Input.axis(), select: Input.button() }))
-const controller = Input.controller(pair.layout, {
-  bindings: pair.bindings({
-    one: { move: Input.gamepadAxis("LeftX"), select: Input.gamepad("South") },
-    two: { move: Input.gamepadAxis("LeftX", 1), select: Input.gamepad("South", 1) }
-  })
+const layout = Input.layout({ move: Input.axis(), select: Input.button() })
+const profile = Input.profile(layout, {
+  name: "Pad", bindings: { move: Input.padAxis("LeftX"), select: Input.pad("South") }
 })
-const state = controller.sample().input
-const x: number = pair.read(state, "one").move
-const pressed: boolean = state["two.select"]
+const controller = Input.controllers(layout, [
+  Input.pair(profile, { seat: 0, gamepad: 0 }), Input.pair(profile, { seat: 1, gamepad: 1 })
+], { players: 2 })
+const state = controller.sample()
+const x: number = state[0]!.input.move
+const pressed: boolean = state[1]!.input.select
 void [x, pressed]
-// @ts-expect-error seats are a closed set
-pair.read(state, "three")
-// @ts-expect-error bindings must match the seat layout
-pair.bindings({ two: { move: Input.key("Space") } })
+// @ts-expect-error use pair to select a physical device
+Input.pad("South", 1)
+// @ts-expect-error bindings must match the layout
+Input.rebind(profile, { move: Input.key("Space") })
 // @ts-expect-error a button requires a digital signal
-Input.controller(pair.layout, { bindings: { "one.select": Input.wheel() } })
+Input.controller(layout, { bindings: { select: Input.wheel() } })
 // @ts-expect-error unknown names cannot expand a layout
-Input.controller(pair.layout, { bindings: { "one.typo": Input.pointer("x") } })
+Input.controller(layout, { bindings: { typo: Input.pointer("x") } })
 // @ts-expect-error a chord requires buttons
 Input.chord(Input.mouse(), Input.pointer("x"))
 // @ts-expect-error gamepad axes and buttons have different standard names
-Input.gamepad("LeftX")
+Input.pad("LeftX")
 
 Canvas.scene(Race).make({
   size: [1, 1],
