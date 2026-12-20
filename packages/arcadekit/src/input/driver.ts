@@ -20,7 +20,7 @@ export function controllers<L extends Layout, const C = never>(
     seat: number; pad: number | undefined; field: string | undefined; source: unknown
     reader: Controller<L, C>
   }
-  const devices = { keys: new Set<string>(), pads: new Set<number>(), mouse: 0, pointer: false, touch: false, wheel: false }
+  const devices = { keys: new Set<string>(), gamepad: false, mouse: 0, pointer: false, touch: false, wheel: false }
   const held = new Set<string>()
   let units = new Map<string, Unit>()
   let claimed = new Set<number>()
@@ -42,6 +42,7 @@ export function controllers<L extends Layout, const C = never>(
       if (names.has(id)) throw new TypeError("Duplicate profile on seat " + seat)
       names.add(id)
       if (p.gamepad !== undefined) {
+        if (!Number.isSafeInteger(p.gamepad) || p.gamepad < 0) throw new RangeError("Invalid gamepad index")
         if (pads.has(p.gamepad)) throw new TypeError("Duplicate gamepad claim")
         pads.add(p.gamepad)
       }
@@ -88,13 +89,13 @@ export function controllers<L extends Layout, const C = never>(
     claimed = pads
     current = list
     devices.keys.clear()
-    devices.pads.clear()
+    devices.gamepad = false
     devices.mouse = 0
     devices.pointer = devices.touch = devices.wheel = false
     for (const { reader } of units.values()) {
       const d = reader.devices
       for (const code of d.keys) devices.keys.add(code)
-      if (d.pads.size) devices.pads.add(0)
+      devices.gamepad ||= d.gamepad
       devices.mouse |= d.mouse
       devices.pointer ||= d.pointer
       devices.touch ||= d.touch

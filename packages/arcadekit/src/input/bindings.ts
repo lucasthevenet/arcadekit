@@ -33,7 +33,7 @@ export type ButtonBinding =
   | Key
   | { readonly _tag: "Mouse"; readonly mask: number }
   | { readonly _tag: "Touch"; readonly zone: Zone }
-  | { readonly _tag: "PadButton"; readonly pad?: number; readonly index: number }
+  | { readonly _tag: "PadButton"; readonly index: number }
   | { readonly _tag: "Any" | "Chord"; readonly sources: readonly ButtonBinding[] }
   | { readonly _tag: "Threshold"; readonly source: AxisBinding; readonly at: number }
 
@@ -43,7 +43,7 @@ export type AxisBinding =
   | { readonly _tag: "Pointer"; readonly axis: Dimension }
   | { readonly _tag: "Delta" | "Wheel"; readonly axis: Dimension; readonly scale: number }
   | { readonly _tag: "TouchAxis"; readonly zone: Zone; readonly axis: Dimension }
-  | { readonly _tag: "PadAxis" | "PadValue"; readonly pad?: number; readonly index: number }
+  | { readonly _tag: "PadAxis" | "PadValue"; readonly index: number }
   | { readonly _tag: "Strongest"; readonly sources: readonly AxisBinding[] }
   | { readonly _tag: "Analog"; readonly source: AxisBinding; readonly options: AnalogOptions }
 
@@ -103,14 +103,6 @@ export const padValue = (button: PadButton | number): AxisBinding =>
   Object.freeze({ _tag: "PadValue", index: buttonIndex(button) })
 export const padAxis = (axis: PadAxis | number): AxisBinding =>
   Object.freeze({ _tag: "PadAxis", index: index(typeof axis === "number" ? axis : axesByName[axis]) })
-
-/** The second argument selects the browser gamepad slot. Names use the standard mapping. */
-export const gamepad = (button: PadButton | number, pad = 0): ButtonBinding =>
-  Object.freeze({ _tag: "PadButton", pad: index(pad), index: buttonIndex(button) })
-export const gamepadValue = (button: PadButton | number, pad = 0): AxisBinding =>
-  Object.freeze({ _tag: "PadValue", pad: index(pad), index: buttonIndex(button) })
-export const gamepadAxis = (axis: PadAxis | number, pad = 0): AxisBinding =>
-  Object.freeze({ _tag: "PadAxis", pad: index(pad), index: index(typeof axis === "number" ? axis : axesByName[axis]) })
 
 const masks = { left: 1, right: 2, middle: 4, back: 8, forward: 16 }
 export const mouse = (button: keyof typeof masks = "left"): ButtonBinding =>

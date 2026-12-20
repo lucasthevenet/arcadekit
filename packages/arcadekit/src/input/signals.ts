@@ -29,7 +29,7 @@ export function signals() {
   const mouse = { x: 0, y: 0, buttons: 0 }
   const movement = point()
   const scroll = point()
-  const devices = { keys, mouse: 0, pointer: false, touch: false, wheel: false, pads: new Set<number>() }
+  const devices = { keys, mouse: 0, pointer: false, touch: false, wheel: false, gamepad: false }
   type Pads = readonly (GamepadState | null)[]
   const pads: Array<(list: Pads, arm: boolean, disconnect: boolean) => void> = []
   let source: number | undefined
@@ -41,8 +41,8 @@ export function signals() {
   }
 
   // Cache physical values on every poll. Browsers can mutate Gamepad objects in place.
-  function pad(slot: number | undefined, read: (pad: GamepadState) => number) {
-    devices.pads.add(slot ?? 0)
+  function pad(read: (pad: GamepadState) => number) {
+    devices.gamepad = true
     let value = 0
     let selected: number | undefined
     const blocked = new Set<number>()
@@ -57,7 +57,7 @@ export function signals() {
       }
       value = 0
       selected = undefined
-      for (let i = slot ?? 0; i < (slot !== undefined ? slot + 1 : list.length); i++) {
+      for (let i = 0; i < list.length; i++) {
         const gamepad = list[i]
         if (!gamepad || gamepad.connected === false) continue
         const next = clamp(read(gamepad))
@@ -106,8 +106,8 @@ export function signals() {
           return f ? clamp(2 * (f[axis] - zone[axis]) / length - 1) : 0
         }
       }
-      case "PadAxis": return pad(binding.pad, p => p.axes[binding.index] ?? 0)
-      case "PadValue": return pad(binding.pad, p => p.buttons[binding.index]?.value ?? 0)
+      case "PadAxis": return pad(p => p.axes[binding.index] ?? 0)
+      case "PadValue": return pad(p => p.buttons[binding.index]?.value ?? 0)
       case "Strongest": {
         const sources = binding.sources.map(axis)
         return () => {
@@ -165,7 +165,7 @@ export function signals() {
         devices.touch = true
         return () => finger(binding.zone) !== undefined
       case "PadButton": {
-        const get = pad(binding.pad, p => p.buttons[binding.index]?.pressed ? 1 : 0)
+        const get = pad(p => p.buttons[binding.index]?.pressed ? 1 : 0)
         return () => get() === 1
       }
       case "Any": {

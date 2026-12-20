@@ -30,7 +30,7 @@ export interface Controller<L extends Layout, C> {
     readonly pointer: boolean
     readonly touch: boolean
     readonly wheel: boolean
-    readonly pads: ReadonlySet<number>
+    readonly gamepad: boolean
   }
   readonly key: (code: string, down: boolean) => void
   readonly pointer: (pointer: Pointer) => void
