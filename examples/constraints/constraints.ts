@@ -28,7 +28,7 @@ export const bellWalk = Effect.gen(function*() {
   })
   const world = World.define({ ...physics, systems: [walk, ...physics.systems] })
   return Scene.define({
-    name: "BellWalk", world, input, clock: Tick.fixed(60), model: Schema.Int, events: [Physics2D.Contact]
+    name: "BellWalk", world, input, clock: Tick.fixed(60), model: Schema.Int, messages: [Physics2D.Contact]
   }).logic({
     init({ world }) {
       for (const [from, to, top] of platforms) {

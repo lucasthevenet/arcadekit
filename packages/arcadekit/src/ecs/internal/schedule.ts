@@ -3,13 +3,17 @@ import type * as Relation from "../Relation.js"
 import type * as Message from "../../Message.js"
 import type * as Event from "../../Event.js"
 import type * as Input from "../../Input.js"
-import type { Frame } from "../../internal/world.js"
+import { PhysicsContacts, type ContactSource, type Frame } from "../../internal/world.js"
 import type * as Component from "../Component.js"
 import * as Phase from "../Phase.js"
 import type * as Resource from "../Resource.js"
 import * as System from "../System.js"
 import { rows, synchronous } from "./rows.js"
 import { type Draft, related } from "./storage.js"
+
+function producer(system: System.System) {
+  return (system.spec as { readonly [PhysicsContacts]?: ContactSource })[PhysicsContacts]
+}
 
 function unique(list: readonly { readonly name: string }[], kind: string) {
   if (new Set(list.map(item => item.name)).size !== list.length) throw new TypeError(`Duplicate ${kind} name`)
@@ -48,6 +52,7 @@ export function schedule(
 
   return {
     plan,
+    produces: (type: Message.Any) => plan.some(system => producer(system)?.type === type),
     validate(input: Input.Layout, events: readonly Event.Any[], messages: readonly Message.Any[]) {
       for (const { name, spec } of plan) {
         for (const [key, control] of Object.entries(spec.input?.controls ?? {})) {
@@ -150,4 +155,6 @@ function run(system: System.System, draft: Draft, frame: Frame) {
     open = false
   }
   for (const { deliver, value } of outputs) deliver(value)
+  const source = producer(system)
+  if (source) frame.engine(source.type, () => source.read(draft.store.resources.get(source.resource)))
 }

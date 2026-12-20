@@ -258,7 +258,7 @@ it.effect("late thrust rewinds ECS columns, solver bytes and contact history in 
     const floor = Body.fixed({ shape: Shape.box(12, 0.5) })
     const scene = Scene.define({
       name: "Bounce", clock: Tick.fixed(60), world: World.define(engine),
-      input: Input.layout({ thrust: Input.axis() }), events: [Physics2D.Contact], model: Schema.Int
+      input: Input.layout({ thrust: Input.axis() }), messages: [Physics2D.Contact], model: Schema.Int
     }).logic({
       init({ world }) {
         world.spawn(Body.prefab, Body.at(floor, { x: 0, y: -0.25 }))
@@ -299,7 +299,7 @@ it.effect("late thrust rewinds ECS columns, solver bytes and contact history in 
     assert.equal(yield* left.checkpoint, expected)
     assert.equal(yield* host.checkpoint, expected)
     assert.equal((yield* Replay.verify(rules.scene, yield* replay.stop)).checkpoint, expected)
-  }).pipe(Effect.provide(Rapier2D.layer(Physics2D.define({ substeps: 2, events: true })))), 10000)
+  }).pipe(Effect.provide(Rapier2D.layer(Physics2D.define({ substeps: 2 })))), 10000)
 
 it.effect("a failed resimulation publishes no partial prediction and leaves the tick open for another input", () =>
   Effect.gen(function*() {

@@ -1,4 +1,5 @@
 import R from "@dimforge/rapier3d-compat"
+import { Physics } from "arcadekit/physics"
 import { Phase, System } from "arcadekit/ecs"
 import { Body, Physics3D } from "arcadekit/physics/3d"
 import { initialize, runtime } from "../../internal/runtime.js"
@@ -23,16 +24,14 @@ export async function open(config: Physics3D.Definition) {
     synchronize, publish, queries
   })
   const step = System.define("Rapier3D", {
-    phase: Phase.physics, query: bodies, write: { frame },
-    events: config.events ? [Physics3D.Contact] : []
-  }).make(({ rows, dt, resources, emit }) => {
+    phase: Phase.physics, query: bodies, write: { frame }
+  }).make(({ rows, dt, resources }) => {
     const next = advance(resources.frame, rows, dt)
     resources.frame = next
-    if (config.events) for (const contact of next.contacts) emit(contact)
   })
   const api: Physics3D.Integration = Object.freeze({
     frame, components: Object.freeze(Object.values(Body.parts)),
-    resources: Object.freeze([frame] as const), systems: Object.freeze([step])
+    resources: Object.freeze([frame] as const), systems: Object.freeze([Physics.withContacts(step, frame, Physics3D.Contact)])
   })
   return { api, close }
 }

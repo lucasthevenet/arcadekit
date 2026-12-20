@@ -14,7 +14,7 @@ browserTest("constraints", async open => {
     const checkpoint = scene.checkpoint(s)
     for (let i = 0; i < 90; i++) s = scene.step(s, { input: { walk: -1 } }).state
     return { checkpoint, end: scene.checkpoint(s) }
-  }).pipe(Effect.provide(Rapier2D.layer({ events: true, substeps: 2 }))))
+  }).pipe(Effect.provide(Rapier2D.layer({ substeps: 2 }))))
   const bundle = await build({
     stdin: {
       resolveDir: process.cwd(),
@@ -26,7 +26,7 @@ browserTest("constraints", async open => {
           let s = yield* scene.restore(checkpoint)
           for (let i = 0; i < 90; i++) s = scene.step(s, { input: { walk: -1 } }).state
           return scene.checkpoint(s)
-        }).pipe(Effect.provide(Rapier2D.layer({ events: true, substeps: 2 }))))`
+        }).pipe(Effect.provide(Rapier2D.layer({ substeps: 2 }))))`
     },
     bundle: true, globalName: "testBell", write: false
   })

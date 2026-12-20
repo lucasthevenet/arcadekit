@@ -22,4 +22,4 @@ await Effect.runPromise(Effect.gen(function*() {
   times.sort((a, b) => a - b)
   const ms = (p: number) => +times[Math.ceil(p * times.length) - 1]!.toFixed(3)
   console.table({ ticks: times.length, rings: s.model, p50ms: ms(.5), p95ms: ms(.95), p99ms: ms(.99) })
-}).pipe(Effect.provide(Rapier2D.layer({ events: true, substeps: 2 }))))
+}).pipe(Effect.provide(Rapier2D.layer({ substeps: 2 }))))

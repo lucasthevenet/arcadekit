@@ -21,8 +21,7 @@ export const drop = Effect.gen(function*() {
       landing: model.ticks === null && Scene.child(scene, {
         props: {},
         onEmit: {
-          Contact: ($, event, state) => event.phase === "begin" && !event.sensor
-            ? $.set({ ticks: state.tick }) : undefined
+          Landed: ($, _, state) => $.set({ ticks: state.tick })
         }
       }),
       result: model.ticks !== null && Scene.child(Result, { props: { ticks: model.ticks } })

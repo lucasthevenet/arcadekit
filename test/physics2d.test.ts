@@ -4,6 +4,7 @@ import { Effect, Option, Schema } from "effect"
 import { Session, Input, Scene, Tick } from "arcadekit"
 import { Entity, Phase, Query, System, World } from "arcadekit/ecs"
 import { Body, Groups, Physics2D, Shape } from "arcadekit/physics/2d"
+import { Physics3D } from "arcadekit/physics/3d"
 import { Rapier2D } from "@arcadekit/rapier/2d"
 import { landing, settings } from "../examples/landing/landing.ts"
 import { drop } from "../examples/landing/landing-canvas.ts"
@@ -27,11 +28,21 @@ it.effect("a sensor admits the ball, a solid stops it and mid-contact restore pr
   Effect.gen(function*() {
     const { scene, physics } = yield* landing
     let live = scene.initial({})
+    assert.throws(() => Scene.define({
+      ...plain, world: World.define(physics), messages: [Physics3D.Contact]
+    }).logic({ init: () => ({}), update: { Contact: $ => $.model } }), /Missing engine producer/)
+    const forged = new Physics2D.Contact({
+      phase: "begin", sensor: false, substep: 0,
+      a: { index: 0, generation: 1 }, b: { index: 1, generation: 1 }
+    })
+    assert.equal((yield* Effect.flip(scene.decodeMessage(forged)))._tag, "InvalidMessage")
+    // @ts-expect-error the solver is the sole producer of contacts
+    assert.throws(() => scene.step(live, { messages: [forged] }), /Invalid message/)
     const report: [number, boolean, string][] = []
     for (let i = 0; i < 42; i++) {
       const next = scene.step(live)
       live = next.state
-      for (const e of next.events) if (e.phase !== "stay") report.push([live.tick, e.sensor, e.phase])
+      for (const e of live.world.resource(physics.frame).contacts) if (e.phase !== "stay") report.push([live.tick, e.sensor, e.phase])
     }
     const checkpoint = scene.checkpoint(live)
     assert.equal(live.world.resource(physics.frame).contacts[0]!.phase, "stay")
@@ -46,8 +57,9 @@ it.effect("a sensor admits the ball, a solid stops it and mid-contact restore pr
       clone = restored.state
       assert.deepEqual(restored.events, next.events)
       assert.equal(scene.checkpoint(clone), scene.checkpoint(live))
-      assert.deepEqual(live.world.resource(physics.frame).contacts, next.events)
-      for (const e of next.events) {
+      assert.deepEqual(live.world.resource(physics.frame).contacts, clone.world.resource(physics.frame).contacts)
+      assert.deepEqual(next.events.map(e => e._tag), live.tick === 60 ? ["Landed"] : [])
+      for (const e of live.world.resource(physics.frame).contacts) {
         assert.equal(e.a.index < e.b.index, true)
         if (e.phase !== "stay") report.push([live.tick, e.sensor, e.phase])
       }
@@ -307,8 +319,9 @@ it.effect("invalid dimensions, collision groups, settings and undeclared contact
     assert.throws(() => Body.dynamic({ shape: Shape.circle(1), restitution: 1.2 }))
     assert.throws(() => Physics2D.define({ substeps: 0 }))
     assert.throws(() => Physics2D.define({ gravity: { x: 0, y: NaN } }))
-    const physics = yield* Rapier2D.make({ events: true })
-    assert.throws(() => arena(physics), /Undeclared event Contact/)
+    assert.throws(() => Scene.define({ ...plain, messages: [Physics2D.Contact] }).logic({
+      init: () => ({}), update: { Contact: $ => $.model }
+    }), /Missing engine producer/)
   }))
 
 it.effect("a physical contact routes a match after the sensor has updated the scene model", () =>

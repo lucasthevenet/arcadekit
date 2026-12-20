@@ -1,9 +1,10 @@
 import type * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
-import * as Event from "../Event.js"
+import * as Message from "../Message.js"
+import type * as System from "../ecs/System.js"
 import type * as Entity from "../ecs/Entity.js"
 import type * as Resource from "../ecs/Resource.js"
-import { PhysicsDebug, type Geometry } from "../internal/world.js"
+import { PhysicsContacts, PhysicsDebug, type Geometry } from "../internal/world.js"
 
 export type { Geometry } from "../internal/world.js"
 
@@ -19,11 +20,25 @@ export const entityRef = Schema.Struct({
 })
 
 /** Stable, portable references. Resolve against the scene world for live handles. */
-export class Contact extends Event.make("Contact", {
+export class Contact extends Message.make("Contact", { input: {
   phase: Schema.Literals(["begin", "stay", "end"]),
   a: entityRef, b: entityRef, sensor: Schema.Boolean,
   substep: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
-}) {}
+} }) {
+  static readonly source = "engine"
+}
+
+/** Associate the solver's frame resource with its dimension-specific contact message. */
+export function withContacts<S extends System.System, R extends Resource.Any>(
+  system: S, resource: R, type: typeof Contact
+): S {
+  if (!Object.values(system.spec.write ?? {}).includes(resource)) throw new TypeError("Expected a writable physics frame")
+  const source = Object.freeze({
+    resource, type,
+    read: (frame: { readonly contacts: readonly Contact[] }) => frame.contacts.map(contact => new type(contact))
+  })
+  return Object.freeze({ ...system, spec: Object.freeze({ ...system.spec, [PhysicsContacts]: source }) })
+}
 
 export interface Filter {
   readonly groups?: number

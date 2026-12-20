@@ -6,7 +6,7 @@ import { Rapier3D } from "@arcadekit/rapier/3d"
 
 declare const engine: Physics3D.Integration
 declare const ref: Entity.Ref
-const settings = Physics3D.define({ gravity: Vec3.make(0, -9.81, 0), events: true })
+const settings = Physics3D.define({ gravity: Vec3.make(0, -9.81, 0) })
 const acquire: Effect.Effect<Physics3D.Integration, Rapier3D.InitializationError, Scope.Scope> = Rapier3D.make(settings)
 void acquire
 const rotation = Quat.fromAxisAngle(Vec3.unitZ, 0.6)

@@ -23,11 +23,11 @@ function arena(physics: Physics3D.Integration, ...items: ReturnType<typeof Body.
   })
 }
 
-it.effect("a 3D sensor lets a sphere through, the floor supports it and events match the frame", () =>
+it.effect("a 3D sensor lets a sphere through, the floor supports it and contacts stay private", () =>
   Effect.gen(function*() {
-    const physics = yield* Rapier3D.make({ substeps: 2, events: true })
+    const physics = yield* Rapier3D.make({ substeps: 2 })
     const scene = Scene.define({
-      ...spec, world: World.define(physics), events: [Physics3D.Contact],
+      ...spec, world: World.define(physics), messages: [Physics3D.Contact],
       model: Schema.Struct({ hits: Schema.Int })
     }).logic({
       init({ world }) {
@@ -47,7 +47,8 @@ it.effect("a 3D sensor lets a sphere through, the floor supports it and events m
       const next = scene.step(state)
       state = next.state
       const frame = state.world.resource(physics.frame)
-      assert.deepEqual(next.events, frame.contacts)
+      assert.deepEqual(next.events, [])
+      assert.deepEqual(next.receipts, [])
       for (const e of frame.contacts) {
         if (e.phase !== "stay") trace.push([e.a.index, e.b.index, e.phase].join("/"))
         if (e.sensor) assert.deepEqual(frame.manifolds(e.a, e.b), [])
@@ -312,8 +313,8 @@ it.effect("invalid 3D shapes, body options, engine settings and undeclared event
     for (const lengthUnit of [0, -1, 1e-50, 1e50, NaN]) {
       assert.throws(() => Physics3D.define({ lengthUnit }), RangeError)
     }
-    const engine = yield* Rapier3D.make({ events: true })
-    assert.throws(() => arena(engine), /Undeclared event Contact/)
+    const engine = yield* Rapier3D.make({})
+    assert.doesNotThrow(() => arena(engine))
   }))
 
 it.effect("a late push rewinds the 3D host and client to the same solver, poses and contact history", () =>

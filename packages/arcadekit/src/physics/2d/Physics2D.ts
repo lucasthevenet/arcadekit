@@ -1,6 +1,6 @@
 import * as Context from "effect/Context"
 import type * as Schema from "effect/Schema"
-import type * as Physics from "../Physics.js"
+import * as Physics from "../Physics.js"
 import { settings } from "../internal/definition.js"
 import type * as System from "../../ecs/System.js"
 import type * as Body from "./Body.js"
@@ -19,17 +19,16 @@ export interface Options {
   readonly gravity?: Vector
   /** Equal solver steps per simulation tick. Defaults to one. */
   readonly substeps?: number
-  /** Also emit each contact as a scene fact. Register Contact on the scene. */
-  readonly events?: boolean
 }
 
-export function define({ gravity = { x: 0, y: -9.81 }, substeps = 1, events = false }: Options = {}) {
+export function define({ gravity = { x: 0, y: -9.81 }, substeps = 1 }: Options = {}) {
   settings([gravity.x, gravity.y], substeps)
-  return Object.freeze({ gravity: Object.freeze({ x: gravity.x, y: gravity.y }), substeps, events })
+  return Object.freeze({ gravity: Object.freeze({ x: gravity.x, y: gravity.y }), substeps })
 }
 export type Definition = ReturnType<typeof define>
 
-export { Contact, type Filter } from "../Physics.js"
+export class Contact extends Physics.Contact {}
+export { type Filter } from "../Physics.js"
 export type Hit = Physics.Hit<Vector>
 export type Manifold = Physics.Manifold<Vector>
 export type CharacterOptions = Physics.CharacterOptions<Vector>
