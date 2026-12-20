@@ -79,7 +79,9 @@ Read [Prediction and rollback](https://arcadekit.dev/guides/multiplayer/).
 
 ## Optional player logic
 
-Use `Player.define` when each member owns a model, timers or random streams. Give the arena the player definition with `players` and bind the implementation with `Scene.player` in logic. The player supplies the layout and the arena supplies the clock. Use `Message.player` for authenticated submissions, ordinary messages for arena sends, and `onEmit` to map a player fact into an arena message. Check both slot and member before delayed sends. Reserved members retain their model and paused timers. A replacement starts fresh. See the [relay example](https://github.com/lucasthevenet/arcadekit/blob/main/examples/players/arena.ts).
+Use `Player.define` when each member owns a model, timers or random streams. Give the arena the player definition with `players` and bind the implementation with `Scene.player` in logic. The player supplies the layout and the arena supplies the clock. Use `Message.player` for authenticated submissions and ordinary messages for arena sends.
+
+Listen with `onEmit` on `Scene.player`. Supply a callback or one handler per event tag. Each receives `(event, { slot, member })` and returns an arena message for the same tick or `undefined` to ignore the event. Check both slot and member before delayed sends. Reserved members retain their model and paused timers. A replacement starts fresh. See the [relay example](https://github.com/lucasthevenet/arcadekit/blob/main/examples/players/arena.ts).
 
 ## Choose a transport and what to share
 

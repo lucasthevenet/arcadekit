@@ -7,11 +7,8 @@ import * as Update from "./update.js"
 
 export function compile(binding: Binding) {
   const state = lifecycle(binding)
-  const { logic: { spec, program }, options: { onEmit = {} } } = binding
+  const { logic: { spec, program }, options: { onEmit } } = binding
   const facts = registry("Event", spec.events ?? [])
-  for (const [tag, fn] of Object.entries(onEmit)) {
-    if (!facts.has(tag) || typeof fn !== "function") throw new TypeError("Unknown player event mapping " + tag)
-  }
   const updates = program.update ?? {}
 
   function begin(
@@ -60,9 +57,9 @@ export function compile(binding: Binding) {
           events[slot]!.push(freeze(fact))
         }
         emissions[slot]!.push({ source, index, start, count: plan.events.length })
+        if (!onEmit) return
         for (const fact of plan.events) {
-          if (!Object.hasOwn(onEmit, fact._tag)) continue
-          const mappedMessage = onEmit[fact._tag]!(fact, self)
+          const mappedMessage = onEmit(fact, self)
           sync(mappedMessage)
           if (mappedMessage !== undefined) react(mappedMessage, mapped++)
         }

@@ -20,7 +20,7 @@ export interface Binding {
   readonly options: {
     readonly props: (state: { props: unknown }, slot: number) => unknown
     readonly random?: boolean
-    readonly onEmit?: Record<string, (fact: Tagged, source: Player.Active) => Tagged | undefined>
+    readonly onEmit?: (event: Tagged, source: Player.Active) => Tagged | undefined
   }
 }
 
