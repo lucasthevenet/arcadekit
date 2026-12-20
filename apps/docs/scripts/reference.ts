@@ -19,7 +19,9 @@ function entryPoints() {
       const topic = pkg.name === "arcadekit"
         ? (key === "." ? "core" : key.slice(2))
         : basename(pkg.name) + key.slice(1)
-      entries.set(resolve(dir, target.types.replace("./dist/", "./src/").replace(/\.d\.ts$/, ".ts")), { specifier, topic })
+      const file = resolve(dir, target.types.replace("./dist/", "./src/").replace(/\.d\.ts$/, ".ts"))
+      // TypeDoc reads entry points as globs and returns slash-separated source paths on Windows.
+      entries.set(file.replaceAll("\\", "/"), { specifier, topic })
     }
   }
   return entries
