@@ -6,6 +6,7 @@ import { Body } from "arcadekit/physics/2d"
 import { Rapier2D } from "@arcadekit/rapier/2d"
 import { landing, settings } from "./landing.ts"
 
+class ShowResult extends Message.make("ShowResult", { input: { ticks: Schema.Int } }) {}
 class DropAgain extends Message.make("DropAgain") {}
 const Result = Scene.define({
   name: "Result", clock: Tick.fixed(60), props: Schema.Struct({ ticks: Schema.Int }), model: Schema.Struct({})
@@ -15,20 +16,19 @@ const visible = Query.make({ read: { pose: Body.Pose, body: Body.Config } })
 export const drop = Effect.gen(function*() {
   const { scene } = yield* landing
   const Drop = Scene.define({
-    name: "Drop", clock: scene.spec.clock, messages: [DropAgain],
+    name: "Drop", clock: scene.spec.clock, messages: [DropAgain, ShowResult],
     model: Schema.Struct({ ticks: Schema.NullOr(Schema.Int) }),
     children: ({ model }) => ({
-      landing: model.ticks === null && Scene.child(scene, {
-        props: {},
-        onEmit: {
-          Landed: ($, _, state) => $.set({ ticks: state.tick })
-        }
-      }),
+      landing: model.ticks === null && Scene.child(scene, { props: {} }),
       result: model.ticks !== null && Scene.child(Result, { props: { ticks: model.ticks } })
     })
   }).logic({
     init: () => ({ ticks: null }),
-    update: { DropAgain: $ => $.set({ ticks: null }) }
+    onChild: { landing: { Landed: (_, state) => new ShowResult({ ticks: state.tick }) } },
+    update: {
+      ShowResult: ($, { ticks }) => $.set({ ticks }),
+      DropAgain: $ => $.set({ ticks: null })
+    }
   })
   return { Drop, scene }
 })

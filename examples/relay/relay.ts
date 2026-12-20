@@ -14,6 +14,7 @@ export const Results = Scene.define({
   props: Schema.Struct({ runId: Schema.String, ticks: Schema.Int })
 }).logic({})
 
+class RaceFinished extends Message.make("RaceFinished", { input: { ticks: Schema.Int } }) {}
 const Model = Schema.Union([
   Schema.TaggedStruct("Lobby", { paused: Schema.Boolean }),
   Schema.TaggedStruct("Racing", { runId: Schema.String, paused: Schema.Boolean }),
@@ -23,17 +24,14 @@ const home = () => ({ _tag: "Lobby", paused: false } as const)
 
 export const WindRelay = Scene.define({
   name: "WindRelay", model: Model, clock: Race.spec.clock,
-  messages: [Start, PauseRun, Continue, ReturnHome],
+  messages: [Start, PauseRun, Continue, ReturnHome, RaceFinished],
   children: ({ model }) => ({
     lobby: model._tag === "Lobby" && Scene.child(Lobby, {
       props: {}, status: model.paused ? "sleeping" : "active"
     }),
     race: model._tag === "Racing" && Scene.child(Race, {
       key: model.runId, props: { runId: model.runId },
-      status: model.paused ? "paused" : "active",
-      onEmit: {
-        Finished: ($, { ticks }) => $.set({ _tag: "Results", runId: model.runId, ticks })
-      }
+      status: model.paused ? "paused" : "active"
     }),
     pause: model._tag !== "Results" && model.paused && Scene.child(Pause, { props: {} }),
     results: model._tag === "Results" && Scene.child(Results, {
@@ -42,7 +40,10 @@ export const WindRelay = Scene.define({
   })
 }).logic({
   init: home,
+  onChild: { race: { Finished: ({ ticks }) => new RaceFinished({ ticks }) } },
   update: {
+    RaceFinished: ($, { ticks }) => $.model._tag === "Racing"
+      ? $.set({ _tag: "Results", runId: $.model.runId, ticks }) : $.model,
     Start: ($, { runId }) => $.set({ _tag: "Racing", runId, paused: false }),
     PauseRun: $ => $.model._tag === "Results" ? $.model : $.set({ ...$.model, paused: true }),
     Continue: $ => $.model._tag === "Results" ? $.model : $.set({ ...$.model, paused: false }),
