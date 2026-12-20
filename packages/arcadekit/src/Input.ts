@@ -5,3 +5,4 @@ export * from "./input/seats.js"
 
 export * from "./input/layout.js"
 export * from "./input/profiles.js"
+export * from "./input/Devices.js"

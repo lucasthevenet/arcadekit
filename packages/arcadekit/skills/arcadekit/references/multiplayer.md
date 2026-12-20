@@ -4,7 +4,7 @@
 
 Import `Input` from `arcadekit`. Use `Input.seats(playerIds, layout)` to repeat a control layout for local players. Give `seats.layout` to the scene and use `seats.read(ctx.input, player)` in its rules. Bind each player's devices with `seats.bindings` in the browser.
 
-Use `Input.controller` or the `Devices` rig from `arcadekit/testing` to test two simultaneous inputs. Verify that each seat reads its own controls.
+Use `Input.controller` or the `TestDevices` rig from `arcadekit/testing` to test two simultaneous inputs. Verify that each seat reads its own controls.
 
 In the harbor, both crew members hold ready to depart. The pilot uses the keyboard and the keeper uses a gamepad. During the run they have different jobs, so bind the pilot's steering to `move` and the keeper's lamp press to `LightBeacon`.
 
@@ -15,7 +15,7 @@ import { Input } from "arcadekit"
 export const crew = Input.seats(["pilot", "keeper"], Input.layout({ ready: Input.button() }))
 export const readyBindings = crew.bindings({
   pilot: { ready: Input.key("Enter") },
-  keeper: { ready: Input.gamepad("South") }
+  keeper: { ready: Input.pad("South") }
 })
 
 export function bothReady(input: Input.State<typeof crew.layout>) {

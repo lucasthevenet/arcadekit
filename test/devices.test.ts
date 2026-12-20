@@ -1,14 +1,16 @@
 import assert from "node:assert/strict"
+import { Effect } from "effect"
 import { test } from "vitest"
 import { Session, Input } from "arcadekit"
-import { Devices } from "arcadekit/testing"
+import { TestDevices } from "arcadekit/testing"
 
 test("scheduled events run in order on absolute ticks, including taps between samples and repeats", () => {
-  const devices = Devices.make(Input.layout({ move: Input.axis() }), {
+  const layout = Input.layout({ move: Input.axis() })
+  const devices = TestDevices.make(layout, [Input.profile(layout, { name: "Default",
     bindings: { move: Input.keys("ArrowLeft", "ArrowRight") },
     triggers: [Input.repeat(Input.key("KeyZ"), "zap", { delay: 2, interval: 2 })],
     onPress: { Space: "jump", Enter: "continue" }
-  })
+  })])
   devices.at(3, d => d.tap("Space").key("ArrowLeft", false))
     .at(1, d => d.key("ArrowLeft", true).key("KeyZ", true))
     .at(3, d => d.tap("Enter"))
@@ -25,13 +27,14 @@ test("scheduled events run in order on absolute ticks, including taps between sa
 test("pointer motion, multi-touch ownership, cancellation and scroll use production bindings", () => {
   const left = { x: 0, y: 0, width: 0.5, height: 1 }
   const right = { ...left, x: 0.5 }
-  const devices = Devices.make(Input.layout({
+  const layout = Input.layout({
     move: Input.axis(), held: Input.button(), drag: Input.axis(), zoom: Input.axis(), click: Input.button()
-  }), {
+  })
+  const devices = TestDevices.make(layout, [Input.profile(layout, { name: "Default",
     bindings: { move: Input.touchAxis("x", left), held: Input.touch(right), drag: Input.delta("x", 10),
       zoom: Input.wheel(), click: Input.mouse() },
     triggers: [Input.release(Input.touch(right), "lift")]
-  })
+  })])
   const frame = devices.touch(1, "down", 0.125, 0.5).touch(2, "down", 0.75, 0.5)
     .pointer({ type: "move", id: 3, device: "pen", x: 0.8, y: 1, dx: 4, buttons: 1 })
     .wheel(0, -35).sample()
@@ -43,11 +46,12 @@ test("pointer motion, multi-touch ownership, cancellation and scroll use product
 })
 
 test("pad snapshots copy mutable inputs, support multiple slots and require release after blur", () => {
-  const devices = Devices.make(Input.layout({ x: Input.axis(), thrust: Input.axis(), fire: Input.button() }), {
-    bindings: { x: Input.gamepadAxis("RightX", 1), thrust: Input.gamepadValue("LeftTrigger"),
-      fire: Input.gamepad("South") },
-    triggers: [Input.press(Input.gamepad("South"), "down"), Input.release(Input.gamepad("South"), "up")]
-  })
+  const layout = Input.layout({ x: Input.axis(), thrust: Input.axis(), fire: Input.button() })
+  const devices = TestDevices.make(layout, [Input.profile(layout, { name: "Default",
+    bindings: { x: Input.padAxis("RightX"), thrust: Input.padValue("LeftTrigger"),
+      fire: Input.pad("South") },
+    triggers: [Input.press(Input.pad("South"), "down"), Input.release(Input.pad("South"), "up")]
+  })])
   const axes = [0, 0, -0.8]
   devices.pad(1, { axes, buttons: [] }).button(0, "LeftTrigger", 0.7).button(0, "South", true)
   axes[2] = 0.2
@@ -62,7 +66,31 @@ test("pad snapshots copy mutable inputs, support multiple slots and require rele
 })
 
 test("virtual keyboards preserve input overflow and focus-loss semantics", () => {
-  const devices = Devices.make(Input.empty, { onPress: { Space: "jump" } }, { inputCapacity: 1 })
+  const devices = TestDevices.make(Input.empty, [Input.profile(Input.empty, { name: "Default", onPress: { Space: "jump" } })], { inputCapacity: 1 })
   assert.throws(() => devices.tap("Space").tap("Space").sample(), Session.InputFull)
   assert.deepEqual(devices.tap("Space").blur().sample().commands, [])
+})
+
+test("the host service and headless rig latch the same pad taps and release their listeners", async () => {
+  const layout = Input.layout({ fire: Input.button() })
+  const profile = Input.profile(layout, {
+    name: "Pad", bindings: { fire: Input.pad("South") },
+    triggers: [Input.press(Input.pad("South"), ({ gamepad }) => gamepad)]
+  })
+  const list = [Input.pair(profile, { seat: 1 })]
+  const rig = TestDevices.make(layout, list, { players: 2 })
+  const expected = rig.button(3, "South", true).button(3, "South", false).frames()
+  assert.deepEqual(expected[1], { input: { fire: false }, commands: [3] })
+  await Effect.runPromise(Effect.gen(function*() {
+    const bus = yield* Input.Devices
+    const reader = Input.controllers(layout, list, { players: 2 })
+    const detach = bus.listen(reader)
+    yield* TestDevices.button(3, "South", true)
+    yield* TestDevices.button(3, "South", false)
+    assert.deepEqual(reader.sample(bus.gamepads()), expected)
+    detach()
+    yield* TestDevices.button(3, "South", true)
+    yield* TestDevices.button(3, "South", false)
+    assert.deepEqual(reader.sample(bus.gamepads())[1]!.commands, [])
+  }).pipe(Effect.provide(TestDevices.layer)))
 })

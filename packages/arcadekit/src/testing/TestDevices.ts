@@ -1,8 +1,9 @@
+import { Context, Effect, Layer } from "effect"
 import * as Input from "../Input.js"
 import { sync } from "../internal/simulation.js"
 
-type Axis = Parameters<typeof Input.gamepadAxis>[0]
-type Button = Parameters<typeof Input.gamepad>[0]
+type Axis = Parameters<typeof Input.padAxis>[0]
+type Button = Parameters<typeof Input.pad>[0]
 
 export interface Hardware {
   key(code: string, down: boolean): this
@@ -23,6 +24,7 @@ export interface Rig<L extends Input.Layout, C> extends Hardware {
   readonly tick: number
   /** Apply events before sampling this absolute tick. Equal ticks preserve insertion order. */
   at(tick: number, event: (devices: Hardware) => void): this
+  frames(): readonly Input.Frame<L, C>[]
   sample(): Input.Frame<L, C>
   advance(ticks: number): readonly Input.Frame<L, C>[]
 }
@@ -41,23 +43,10 @@ function index(value: number) {
   return value
 }
 
-/** Drive the production input controller without DOM events or global gamepad mocks. */
-export function make<const L extends Input.Layout, const C = never>(
-  layout: L, profile: Input.Mapping<NoInfer<L>, C>, options: { readonly inputCapacity?: number } = {}
-): Rig<L, C> {
-  const controller = Input.controller(layout, profile, options)
+function hardware(controller: Input.Receiver) {
   const pads: Array<Pad | null> = []
   const connected = (slot: number): Pad => pads[index(slot)] ??= { axes: [], buttons: [] }
-  const pending = new Map<number, ((devices: Hardware) => void)[]>()
-  let tick = 0
-  function sample() {
-    const events = pending.get(++tick)
-    pending.delete(tick)
-    if (events) for (const event of events) sync(event(rig))
-    return controller.sample(pads)
-  }
-  const rig: Rig<L, C> = {
-    get tick() { return tick },
+  const device: Hardware = {
     key(code, down) {
       controller.key(code, down)
       return this
@@ -79,15 +68,17 @@ export function make<const L extends Input.Layout, const C = never>(
       return this
     },
     axis(slot, axis, value) {
-      const source = Input.gamepadAxis(axis, slot)
+      const source = Input.padAxis(axis)
       const n = range(value, -1)
       if (source._tag === "PadAxis") connected(slot).axes[index(source.index)] = n
+      controller.poll(pads)
       return this
     },
     button(slot, button, value) {
-      const source = Input.gamepad(button, slot)
+      const source = Input.pad(button)
       const n = range(Number(value), 0)
       if (source._tag === "PadButton") connected(slot).buttons[index(source.index)] = { pressed: n >= 0.5, value: n }
+      controller.poll(pads)
       return this
     },
     pad(slot, state) {
@@ -95,26 +86,81 @@ export function make<const L extends Input.Layout, const C = never>(
         axes: state.axes.map(n => range(n, -1)),
         buttons: state.buttons.map(b => ({ pressed: b.pressed, value: range(b.value, 0) }))
       }
+      controller.poll(pads)
       return this
     },
     blur() {
       controller.clear()
       return this
     },
-    at(time, event) {
+  }
+  return { device, pads }
+}
+
+export class Controls extends Context.Service<Controls, Hardware>()("arcadekit/testing/TestDevices") {}
+
+/** Inject virtual hardware into a browser host or standalone reader. */
+export const layer = Layer.effectContext(Effect.sync(() => {
+  const readers = new Set<Input.Receiver>()
+  const { device, pads } = hardware({
+    key: (code, down) => readers.forEach(r => r.key(code, down)),
+    pointer: event => readers.forEach(r => r.pointer(event)),
+    wheel: (x, y) => readers.forEach(r => r.wheel(x, y)),
+    poll: states => readers.forEach(r => r.poll(states)),
+    clear: () => readers.forEach(r => r.clear())
+  })
+  return Context.make(Controls, device).pipe(Context.add(Input.Devices, {
+    listen(receiver) {
+      readers.add(receiver)
+      return () => { readers.delete(receiver) }
+    },
+    gamepads: () => pads
+  }))
+}))
+
+const control = (run: (device: Hardware) => void) => Effect.map(Controls, device => { run(device) })
+export const key = (code: string, down: boolean) => control(d => d.key(code, down))
+export const tap = (code: string) => control(d => d.tap(code))
+export const pointer = (event: Input.Pointer) => control(d => d.pointer(event))
+export const touch = (...args: Parameters<Hardware["touch"]>) => control(d => d.touch(...args))
+export const wheel = (x: number, y: number) => control(d => d.wheel(x, y))
+export const axis = (...args: Parameters<Hardware["axis"]>) => control(d => d.axis(...args))
+export const button = (...args: Parameters<Hardware["button"]>) => control(d => d.button(...args))
+export const pad = (...args: Parameters<Hardware["pad"]>) => control(d => d.pad(...args))
+export const blur = control(d => d.blur())
+
+/** Drive the same profiles as a browser host, one absolute tick at a time. */
+export function make<const L extends Input.Layout, const C = never>(
+  layout: L, profiles: Input.Profiles<NoInfer<L>, C>, options: { readonly inputCapacity?: number; readonly players?: number } = {}
+): Rig<L, C> {
+  const controller = Input.controllers(layout, profiles, options)
+  const { device, pads } = hardware(controller)
+  const pending = new Map<number, ((devices: Hardware) => void)[]>()
+  let tick = 0
+  function frames() {
+    const events = pending.get(++tick)
+    pending.delete(tick)
+    if (events) for (const event of events) sync(event(rig))
+    return controller.sample(pads)
+  }
+  const sample = () => frames()[0]!
+  const rig: Rig<L, C> = Object.assign({
+    frames,
+    get tick() { return tick },
+    at(time: number, event: (devices: Hardware) => void) {
       if (!Number.isSafeInteger(time) || time <= tick) throw new RangeError("Expected a future device tick")
       const events = pending.get(time) ?? []
       events.push(event)
       pending.set(time, events)
-      return this
+      return rig
     },
     sample,
-    advance(ticks) {
+    advance(ticks: number) {
       if (!Number.isSafeInteger(ticks) || ticks < 0 || !Number.isSafeInteger(tick + ticks)) {
         throw new RangeError("Invalid device tick count")
       }
       return Array.from({ length: ticks }, sample)
     }
-  }
+  }, device)
   return rig
 }
