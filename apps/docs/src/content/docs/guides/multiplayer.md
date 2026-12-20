@@ -132,6 +132,10 @@ Pass `game` to the rollback host and `social` to the application. The ordered na
 
 Each direction allows 1 MiB of UTF-8 per framed packet, 64 pending packets or 2 MiB per route, and 256 packets or 8 MiB total. The underlying connection can impose tighter limits. Route overflow closes that route with `backpressure`. A malformed frame or physical failure ends the split. Closing a route is permanent. Use a fresh connection for a later match. Releasing the parent scope closes every endpoint.
 
+### Keep private notices outside gameplay
+
+The [social example](../../../../../../examples/social/social.ts) uses one Effect RPC group for a post request and an inbox stream. The [socket adapter](../../../../../../examples/social/socket.ts) uses JSON on both endpoints. The [party service](../../../../../../examples/social/party.ts) takes the author from an authenticated admission and checks membership before delivery. Run the panel in a separate unrecorded local session. Every rollback peer has the gameplay state, and recording even a local panel can capture its model, commands and messages.
+
 ## Membership changes
 
 Register `Player.RosterChanged` in `messages` for a single update before due timers when membership or presence changes. Read the complete new roster from `$.players`. Each entry in `changes` gives the slot and its previous and current public status. Keep per-member progress on a disconnect. Reset it when the member ID changes. Initialization and restore install the roster without synthesizing a join. The simulation derives this notification again during replay.
