@@ -358,10 +358,11 @@ it.effect("policy backpressure refuses confirmation without losing the frame", (
 it.effect("prepared scenes, command codecs and custom prediction work across a join without replaying commands", () =>
   Effect.gen(function*() {
     class Added extends Event.make("Added", { amount: Schema.NumberFromString }) {}
-    class Add extends Action.player("Add", { input: { amount: Schema.NumberFromString }, events: [Added] }) {}
+    class Add extends Action.player("Add", { input: { amount: Schema.NumberFromString } }) {}
     const Counter = Scene.define({
       name: "Counter", model: Schema.Int, prepared: Schema.Int, clock: Tick.fixed(30),
-      input: { total: Input.axis() }, actions: [Add]
+      input: { total: Input.axis() }, actions: [Add],
+      events: [Added]
     }).logic({
       init: ({ prepared }) => prepared,
       update: { Add: ($, { amount }) => $.set($.model + amount).emit(new Added({ amount })) },

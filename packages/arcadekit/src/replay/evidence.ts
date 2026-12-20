@@ -38,7 +38,7 @@ export function evidence(
   const receipts = frame.receipts.map(receipt)
   const scheduled = frame.scheduled.map(s => ({ key: s.key, receipt: receipt(s.receipt) }))
   const facts = frame.events.map(event => {
-    const type = events.find(e => e.tag === event._tag) ?? declaration(actions.flatMap(a => a.events), event)
+    const type = declaration(events, event)
     return encode(type, event)
   })
   const { tick, model, randomState, world, randomSeed, streams, timers } =
@@ -56,7 +56,7 @@ export function evidence(
 }
 
 function eventSchema(scene: Scene.Any, tag: string) {
-  return declaration([...(scene.spec.events ?? []), ...(scene.spec.actions ?? []).flatMap(a => a.events)], { _tag: tag })
+  return declaration(scene.spec.events ?? [], { _tag: tag })
 }
 
 export function decodeFact(scene: Scene.Any, fact: Schema.JsonObject) {

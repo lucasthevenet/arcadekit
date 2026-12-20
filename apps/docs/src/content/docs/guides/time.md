@@ -10,9 +10,9 @@ import { Schema } from "effect"
 import { Action, Event, Scene, Tick } from "arcadekit"
 
 class Grew extends Event.make("Grew") {}
-class Grow extends Action.make("Grow", { events: [Grew] }) {}
+class Grow extends Action.make("Grow") {}
 const Garden = Scene.define({
-  name: "Garden", clock: Tick.fixed(30), model: Schema.Int, actions: [Grow]
+  name: "Garden", clock: Tick.fixed(30), model: Schema.Int, actions: [Grow], events: [Grew]
 }).logic({
   init($) {
     $.after("first", 1, new Grow())

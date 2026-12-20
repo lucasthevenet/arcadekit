@@ -96,9 +96,10 @@ test("seeded draws survive a checkpoint and held input resets every tick", () =>
 
 test("encoded data is decoded once at the boundary", () => {
   class Moved extends Event.make("Moved", { x: Schema.NumberFromString }) {}
-  class Move extends Action.make("Move", { input: { x: Schema.NumberFromString }, events: [Moved] }) {}
+  class Move extends Action.make("Move", { input: { x: Schema.NumberFromString } }) {}
   const scene = Scene.define({
     name: "Move", clock: Tick.fixed(60), actions: [Move],
+    events: [Moved],
     model: Schema.Struct({ x: Schema.NumberFromString })
   }).logic({
     init: () => ({ x: 0 }),

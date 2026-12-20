@@ -19,9 +19,9 @@ const point = Bounds2.point(Vec2.zero)
 const radius = Schema.Finite.check(Schema.isBetween({ minimum: 25, maximum: 300 }))
 const config = { paused: Schema.Boolean, radius, mode: Schema.Literals(["grid", "bvh"]) }
 class Changed extends Event.make("Changed", config) {}
-export class Configure extends Action.make("Configure", { input: config, events: [Changed] }) {}
+export class Configure extends Action.make("Configure", { input: config }) {}
 class Selected extends Event.make("Selected", { point: Vec2.schema }) {}
-export class Select extends Action.make("Select", { events: [Selected] }) {}
+export class Select extends Action.make("Select") {}
 
 const screenPoint = (x: number, y: number) => Vec2.make(size[0] * (1 + x) / 2, size[1] * (1 + y) / 2)
 function orbitAt(orbit: Component.Data<typeof Orbit>, time: number) {
@@ -31,6 +31,7 @@ function orbitAt(orbit: Component.Data<typeof Orbit>, time: number) {
 
 export const Survey = Scene.define({
   name: "OrbitSurvey", clock: Tick.fixed(60), world: space, actions: [Configure, Select],
+  events: [Changed, Selected],
   input: {
     x: Input.axis(), y: Input.axis(), drag: Input.button(), touching: Input.button(), touchX: Input.axis(), touchY: Input.axis()
   },

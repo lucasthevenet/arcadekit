@@ -71,10 +71,11 @@ it.effect("record, encode, verify and seek preserve ordered facts, receipts, inp
   }), 5000)
 
 class Jumped extends Event.make("Jumped", { amount: Schema.NumberFromString }) {}
-class Jump extends Action.make("Jump", { input: { amount: Schema.NumberFromString }, events: [Jumped] }) {}
+class Jump extends Action.make("Jump", { input: { amount: Schema.NumberFromString } }) {}
 function jumper(change: "model" | "event" | "throw" | "none" = "none") {
   return Scene.define({
-    name: "Jumper", clock: Tick.fixed(60), actions: [Jump], model: Schema.Struct({ x: Schema.Finite }),
+    name: "Jumper", clock: Tick.fixed(60), actions: [Jump],
+    events: [Jumped], model: Schema.Struct({ x: Schema.Finite }),
     input: { move: Input.axis(), jump: Input.button() }
   }).logic({
     init: () => ({ x: 0 }),

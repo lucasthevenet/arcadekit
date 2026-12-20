@@ -3,9 +3,10 @@ import { Effect, Schema } from "effect"
 import { Action, Event, Scene, Tick } from "arcadekit"
 
 class Drew extends Event.make("Drew", { stream: Schema.String }) {}
-class Draw extends Action.make("Draw", { input: { stream: Schema.String }, events: [Drew] }) {}
+class Draw extends Action.make("Draw", { input: { stream: Schema.String } }) {}
 const scene = Scene.define({
-  name: "Timers", clock: Tick.fixed(60), model: Schema.Finite, actions: [Draw]
+  name: "Timers", clock: Tick.fixed(60), model: Schema.Finite, actions: [Draw],
+  events: [Drew]
 }).logic({
   init($) {
     for (let i = 0; i < 512; i++) $.every(String(i), 12 + i % 60, new Draw({ stream: String(i % 16) }))

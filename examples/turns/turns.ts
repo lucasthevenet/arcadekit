@@ -28,9 +28,7 @@ const start = (): Model => ({
 class Submitted extends Event.make("Submitted", { choice: Draft.submission }) {}
 class Unavailable extends Event.make("Unavailable") {}
 class Denied extends Event.make("Denied", { reason: Draft.failure }) {}
-export class Choose extends Action.make("Choose", {
-  input: { choice: Draft.submission }, events: [Submitted, Denied, Unavailable]
-}) {}
+export class Choose extends Action.make("Choose", { input: { choice: Draft.submission } }) {}
 
 function apply(m: Model, choice: Choice, result: Result.Result.Success<ReturnType<typeof Draft.submit>>): Model {
   const { state: turns, resolved } = result
@@ -53,7 +51,13 @@ function apply(m: Model, choice: Choice, result: Result.Result.Success<ReturnTyp
   return { ...m, turns: Result.getOrThrow(Draft.submit(ordered, choice)).state, picks, scores, left }
 }
 
-export const Orchard = Scene.define({ name: "OrchardDraft", clock: Tick.fixed(1), model, actions: [Choose] }).logic({
+export const Orchard = Scene.define({
+
+  name: "OrchardDraft", clock: Tick.fixed(1), model, actions: [Choose],
+
+  events: [Submitted, Denied, Unavailable]
+
+}).logic({
   init: start,
   update: {
     Choose($, { choice }) {

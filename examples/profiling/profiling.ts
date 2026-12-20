@@ -18,9 +18,7 @@ export const pegs = Array.from({ length: 6 }, (_, row) =>
 
 export class Scored extends Event.make("Scored", { points: Schema.Int }) {}
 class Released extends Event.make("Released", { x: Schema.Number, burst: Schema.Boolean }) {}
-export class Drop extends Action.make("Drop", {
-  input: { x: Schema.Number, burst: Schema.Boolean }, events: [Released]
-}) {}
+export class Drop extends Action.make("Drop", { input: { x: Schema.Number, burst: Schema.Boolean } }) {}
 
 const collect = System.define("Collect", {
   query: marbles, phase: Phase.contacts, events: [Scored], commands: true
@@ -45,7 +43,7 @@ export const pegDrop = Effect.gen(function*() {
     ...physics, components: [...physics.components, Born], systems: [feeder, ...physics.systems, collect]
   })
   return Scene.define({
-    name: "PegDrop", clock: Tick.fixed(60), world, actions: [Drop], events: [Scored],
+    name: "PegDrop", clock: Tick.fixed(60), world, actions: [Drop], events: [Released, Scored],
     model: Schema.Struct({ score: Schema.Int, landed: Schema.Int })
   }).logic({
     init({ world }) {

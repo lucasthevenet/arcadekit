@@ -34,7 +34,9 @@ Session.open(Ranked, {})
 // @ts-expect-error actions cannot provide outcomes
 new Boost({ distance: 999 })
 // @ts-expect-error an update cannot emit an unrelated event
-export const illegal: Rules["update"]["Boost"] = $ => $.emit(new Finished({ ticks: 1 }))
+export const illegal: Rules["update"]["Boost"] = $ => $.emit({ _tag: "Unknown" })
+// @ts-expect-error events belong to the scene
+Action.make("Invalid", { events: [Finished] })
 // @ts-expect-error outcomes use events
 export const badRefusal: Rules["update"]["Boost"] = $ => $.reject({ _tag: "Other" })
 // @ts-expect-error omitted update
@@ -61,12 +63,13 @@ empty.make({ init: () => ({}), step: async () => ({}) })
 empty.make({ init: () => ({}), step: () => Effect.void })
 
 class Changed extends Event.make("Changed", { value: Schema.Int }) {}
-class Change extends Action.make("Change", { input: { value: Schema.Int }, events: [Changed] }) {}
+class Change extends Action.make("Change", { input: { value: Schema.Int } }) {}
 // @ts-expect-error event is not in this scene
 Policy.on(Race, Changed)
 const counter = Scene.define({
   name: "Counter", model: Schema.Struct({ value: Schema.Int }),
-  actions: [Change, Boost], clock: Tick.fixed(30)
+  actions: [Change, Boost],
+  events: [Changed], clock: Tick.fixed(30)
 }).logic({
   init: () => ({ value: 0 }),
   update: {
@@ -96,8 +99,8 @@ Session.open(Race, {})
 Effect.map(solo, handle => handle.step())
 
 type Program = Scene.Program<D>
-// @ts-expect-error Boost cannot report a finish directly
-export const wrongOutput: Program["update"]["Boost"] = $ => $.emit(new Finished({ ticks: 42 }))
+// Any update can emit a declared scene event.
+export const finishFromBoost: Program["update"]["Boost"] = $ => $.emit(new Finished({ ticks: 42 }))
 // @ts-expect-error Boost is a system action
 export const noSender: Program["update"]["Boost"] = $ => $.player
 // @ts-expect-error actions are exhaustive

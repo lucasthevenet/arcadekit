@@ -12,14 +12,15 @@ import { TestNetwork } from "arcadekit/testing"
 class Paused extends Event.make("Paused") {}
 class Resumed extends Event.make("Resumed") {}
 class AlreadyPaused extends Event.make("AlreadyPaused") {}
-class Pause extends Action.player("Pause", { events: [Paused, AlreadyPaused] }) {}
-class Resume extends Action.player("Resume", { events: [Resumed] }) {}
+class Pause extends Action.player("Pause") {}
+class Resume extends Action.player("Resume") {}
 
 const Field = Scene.define({
   name: "Field", clock: Tick.fixed(20),
   model: Schema.Struct({ paused: Schema.Boolean, a: Schema.Finite, b: Schema.Finite }),
   input: { a: Input.axis(), b: Input.axis() },
-  actions: [Pause, Resume]
+  actions: [Pause, Resume],
+  events: [Paused, AlreadyPaused, Resumed]
 }).logic({
   init: () => ({ paused: false, a: 0, b: 0 }),
   update: {

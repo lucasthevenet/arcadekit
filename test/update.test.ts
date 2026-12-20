@@ -6,10 +6,11 @@ import { Action, Event, Scene, Tick } from "arcadekit"
 class Added extends Event.make("Added", { n: Schema.Int }) {}
 class Bad extends Event.make("Bad") {}
 class Clear extends Action.make("Clear") {}
-class Add extends Action.player("Add", { input: { n: Schema.Int }, events: [Added, Bad] }) {}
+class Add extends Action.player("Add", { input: { n: Schema.Int } }) {}
 
 const Counter = Scene.define({
-  name: "Counter", model: Schema.Struct({ n: Schema.Int }), clock: Tick.fixed(10), actions: [Clear, Add]
+  name: "Counter", model: Schema.Struct({ n: Schema.Int }), clock: Tick.fixed(10), actions: [Clear, Add],
+  events: [Added, Bad]
 }).logic({
   init: () => ({ n: 0 }),
   update: {
@@ -44,7 +45,10 @@ it("commits random draws and timers even when an attempt leaves the model unchan
 })
 
 it("keeps destructured update methods bound to their own result", () => {
-  const scene = Scene.define({ name: "Branches", model: Schema.Int, actions: [Add] }).logic({
+  const scene = Scene.define({
+    name: "Branches", model: Schema.Int, actions: [Add],
+    events: [Added, Bad]
+  }).logic({
     init: () => 0,
     update: {
       Add: ({ set }, { n }) => {
@@ -69,4 +73,14 @@ it("checks update output at the JavaScript boundary", () => {
     const scene = Scene.define({ name: "Invalid", actions: [Clear] }).logic({ update: { Clear: handler as never } })
     assert.throws(() => scene.step(scene.initial({}), { actions: [new Clear()] }), /synchronous|Undeclared/)
   }
+})
+
+it("shares the scene event registry across handlers and rejects duplicate registrations", () => {
+  const spec = { name: "Signals", actions: [Clear, Add], events: [Bad] } as const
+  const game = Scene.define(spec).logic({
+    update: { Clear: $ => $.emit(new Bad()), Add: $ => $.emit(new Bad()) }
+  })
+  const frame = game.step(game.initial({}), { actions: [new Clear(), game.local(new Add({ n: 1 }))] })
+  assert.deepEqual(frame.events, [new Bad(), new Bad()])
+  assert.throws(() => Scene.define({ name: "Duplicate", events: [Bad, Bad] }).logic({}), /Duplicate event/)
 })

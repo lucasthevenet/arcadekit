@@ -43,27 +43,18 @@ class Blocked extends Event.make("Blocked", { reason: Satchel.failure }) {}
 class AlreadyBrewed extends Event.make("AlreadyBrewed") {}
 class KeepPotion extends Event.make("KeepPotion") {}
 
-export class Gather extends Action.make("Gather", {
-  input: { item: ingredient }, events: [BagChanged, Blocked]
-}) {}
-export class Move extends Action.make("Move", {
-  input: { from: Satchel.slot, to: Satchel.slot, one: Schema.Boolean }, events: [BagChanged, Blocked]
-}) {}
-export class ReturnItem extends Action.make("ReturnItem", {
-  input: { slot: Satchel.slot }, events: [BagChanged, Blocked, KeepPotion]
-}) {}
-export class Brew extends Action.player("Brew", {
-  input: { recipe: Book.recipe }, events: [Brewed, Blocked, AlreadyBrewed]
-}) {}
-export class Deliver extends Action.make("Deliver", {
-  input: { recipe: Book.recipe }, events: [Delivered, Blocked]
-}) {}
-export class Reset extends Action.make("Reset", { events: [Restarted] }) {}
+export class Gather extends Action.make("Gather", { input: { item: ingredient } }) {}
+export class Move extends Action.make("Move", { input: { from: Satchel.slot, to: Satchel.slot, one: Schema.Boolean } }) {}
+export class ReturnItem extends Action.make("ReturnItem", { input: { slot: Satchel.slot } }) {}
+export class Brew extends Action.player("Brew", { input: { recipe: Book.recipe } }) {}
+export class Deliver extends Action.make("Deliver", { input: { recipe: Book.recipe } }) {}
+export class Reset extends Action.make("Reset") {}
 
 const blocked = (reason: typeof Satchel.failure.Type) => new Blocked({ reason })
 
 export const Moonbrew = Scene.define({
-  name: "Moonbrew", clock: Tick.fixed(30), model, actions: [Gather, Move, ReturnItem, Brew, Deliver, Reset]
+  name: "Moonbrew", clock: Tick.fixed(30), model, actions: [Gather, Move, ReturnItem, Brew, Deliver, Reset],
+  events: [BagChanged, Blocked, KeepPotion, Brewed, AlreadyBrewed, Delivered, Restarted]
 }).logic({
   init: initial,
   update: {

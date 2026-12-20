@@ -6,10 +6,11 @@ import { Action, Event, Input, Policy, Scene, Session, Tick } from "arcadekit"
 import { PauseRun, Start, WindRelay } from "../examples/relay/relay.ts"
 
 class Moved extends Event.make("Moved") {}
-class Move extends Action.player("Move", { events: [Moved] }) {}
+class Move extends Action.player("Move") {}
 const Arena = Scene.define({
   name: "Arena", clock: Tick.fixed(20), model: Schema.Finite,
-  input: { x: Input.axis() }, actions: [Move]
+  input: { x: Input.axis() }, actions: [Move],
+  events: [Moved]
 }).logic({
   init: () => 0,
   update: { Move: $ => $.set($.model + 1).emit(new Moved()) },

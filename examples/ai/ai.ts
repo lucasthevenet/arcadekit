@@ -16,7 +16,7 @@ const clock = Tick.fixed(hz)
 
 class Shower extends Event.make("Shower") {}
 class Sunshine extends Event.make("Sunshine") {}
-export class Weather extends Action.player("Weather", { events: [Shower, Sunshine] }) {}
+export class Weather extends Action.player("Weather") {}
 
 export const Sky = Statechart.make({
   name: "Sky", initial: "Sunny", events: [Shower, Sunshine],
@@ -65,10 +65,10 @@ class Selected extends Event.make("Selected", { flower }) {}
 class Paused extends Event.make("Paused") {}
 class Advanced extends Event.make("Advanced") {}
 class Restarted extends Event.make("Restarted") {}
-export class Select extends Action.make("Select", { input: { flower }, events: [Selected] }) {}
-export class Pause extends Action.make("Pause", { events: [Paused] }) {}
-export class Advance extends Action.make("Advance", { events: [Advanced] }) {}
-export class Reset extends Action.make("Reset", { events: [Restarted] }) {}
+export class Select extends Action.make("Select", { input: { flower } }) {}
+export class Pause extends Action.make("Pause") {}
+export class Advance extends Action.make("Advance") {}
+export class Reset extends Action.make("Reset") {}
 
 const model = Schema.Struct({
   sky: Sky.schema, bee: Bee.schema, flower, time: Schema.Int, paused: Schema.Boolean, advance: Schema.Boolean
@@ -80,7 +80,8 @@ const initial = (): Model => ({
 })
 
 export const Meadow = Scene.define({
-  name: "PollenPatrol", clock, model, actions: [Select, Weather, Pause, Advance, Reset]
+  name: "PollenPatrol", clock, model, actions: [Select, Weather, Pause, Advance, Reset],
+  events: [Selected, Shower, Sunshine, Paused, Advanced, Restarted]
 }).logic({
   init: initial,
   update: {

@@ -33,10 +33,10 @@ class Edited extends Event.make("Edited", edit) {}
 class Toggled extends Event.make("Toggled") {}
 class Cleared extends Event.make("Cleared") {}
 class BudgetChanged extends Event.make("BudgetChanged", { budget }) {}
-export class Edit extends Action.make("Edit", { input: edit, events: [Edited] }) {}
-export class Toggle extends Action.make("Toggle", { events: [Toggled] }) {}
-export class Reset extends Action.make("Reset", { events: [Cleared] }) {}
-export class Budget extends Action.make("Budget", { input: { budget }, events: [BudgetChanged] }) {}
+export class Edit extends Action.make("Edit", { input: edit }) {}
+export class Toggle extends Action.make("Toggle") {}
+export class Reset extends Action.make("Reset") {}
+export class Budget extends Action.make("Budget", { input: { budget } }) {}
 
 export const arrived = (m: Model) => same(m.position, m.goal)
 
@@ -48,7 +48,8 @@ function depart(map: Nav.Grid, goal: Vec2.Vec2, budget: number, sailing: boolean
 const initial = () => depart(chart, destination, 2, false)
 
 export const Harbor = Scene.define({
-  name: "HarborPilot", clock: Tick.fixed(60), model, actions: [Edit, Toggle, Reset, Budget]
+  name: "HarborPilot", clock: Tick.fixed(60), model, actions: [Edit, Toggle, Reset, Budget],
+  events: [Edited, Toggled, Cleared, BudgetChanged]
 }).logic({
   init: initial,
   update: {

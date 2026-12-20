@@ -3,17 +3,19 @@ title: "Actions and facts"
 topics: [core]
 ---
 
-[The race](../../../../../../examples/race/race.ts) declares the facts that each action can emit including cooldown feedback.
+[The race](../../../../../../examples/race/race.ts) declares all its outward facts once on the scene. Any update or step can emit them, including cooldown feedback.
 
 ```ts
 import { Schema } from "effect"
-import { Action, Event } from "arcadekit"
+import { Action, Event, Scene } from "arcadekit"
 
 class Boosted extends Event.make("Boosted", { readyAt: Schema.Int }) {}
 class CoolingDown extends Event.make("CoolingDown", { remaining: Schema.Int }) {}
-class Boost extends Action.make("Boost", {
-  events: [Boosted, CoolingDown]
-}) {}
+class Boost extends Action.make("Boost") {}
+const Race = Scene.define({
+  name: "Race", model: Schema.Struct({ distance: Schema.Int, readyAt: Schema.Int }),
+  actions: [Boost], events: [Boosted, CoolingDown]
+})
 ```
 
 An action has one synchronous handler. Return the new model directly, or use the result helpers when you also want to emit a fact or request work. For instance, an accepted boost can update the model and tell audio when the next boost is available.
@@ -39,12 +41,9 @@ Use `scene.decodeAction(unknown)` at input boundaries. It checks the tag and rej
 Use `Action.player` for a request a local or remote player can submit. Include the class once in `Scene.define({ actions: [...] })`. The same declaration supplies input validation, receipt inference and the wire codec. See [Dash](../../../../../../examples/multiplayer/multiplayer.ts) for cooldown feedback.
 
 ```ts
-import { Schema } from "effect"
-import { Action, Event } from "arcadekit"
+import { Action } from "arcadekit"
 
-class Boosted extends Event.make("Boosted") {}
-class Empty extends Event.make("Empty") {}
-class Boost extends Action.player("Boost", { events: [Boosted, Empty] }) {}
+class Boost extends Action.player("Boost") {}
 ```
 
 Call `yield* session.player.send(new Boost())` and wait for `ticket.awaitConfirmed`. The receipt identifies the tick and action. Observe the confirmed stream before sending to see gameplay feedback. Include a request ID in the action and its outcome events if the UI needs an exact match. A stopped session fails a pending ticket with `Session.Closed`. An online deadline can fail with `Multiplayer.Expired`.
