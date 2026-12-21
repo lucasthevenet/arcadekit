@@ -61,12 +61,13 @@ try {
         reconcile: [quantile(r.reconcile, 0.5), quantile(r.reconcile, 0.95)],
         render: [quantile(r.render, 0.5), quantile(r.render, 0.95)],
         interval: quantile(r.interval, 0.5),
+        gap: r.gap.length ? [quantile(r.gap, 0.5), quantile(r.gap, 0.95)] : undefined,
         heapKiB: (after - before) / 1024, unreclaimedKiB: (raw - before) / 1024, check: r.check
       }
       runs.push(row)
       console.log(`${side.padEnd(7)} n=${String(n).padStart(4)} rep ${rep}  total ${fmt(row.total[0])}/${fmt(row.total[1])}  ` +
         `view ${fmt(row.view[0])}  reconcile ${fmt(row.reconcile[0])}/${fmt(row.reconcile[1])}  render ${fmt(row.render[0])}/${fmt(row.render[1])}  ` +
-        `frame ${fmt(row.interval)}ms  heap ${row.heapKiB.toFixed(0)}KiB`)
+        `${row.gap ? `gap ${fmt(row.gap[0])}/${fmt(row.gap[1])}  ` : ""}frame ${fmt(row.interval)}ms  heap ${row.heapKiB.toFixed(0)}KiB`)
     }
   }
 } finally {

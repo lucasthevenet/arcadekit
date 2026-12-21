@@ -2,7 +2,6 @@
 // (b) the current @arcadekit/pixi adapter. One side per page load: #side=ui|adapter&n=2000.
 import * as P from "pixi.js"
 import { Effect, Schema } from "effect"
-import { View } from "effect/ui"
 import { Scene, Tick } from "arcadekit"
 import { Pixi as Adapter } from "@arcadekit/pixi"
 import * as Pixi from "./pixi-ui.ts"
@@ -35,38 +34,18 @@ const X = (i: number, tick: number) => cx[i]! + r[i]! * Math.cos(tick * w[i]! + 
 const Y = (i: number, tick: number) => cy[i]! + r[i]! * Math.sin(tick * w[i]! + phase[i]!)
 const ids = Array.from({ length: N }, (_, i) => i)
 
-let viewMs = 0
+let viewMs = 0, viewStart = 0
 type Model = { readonly tick: number }
 
-// build=data skips the element builders: the view returns View.Element records directly,
-// which a game vocabulary could offer as h.rect(key, props).
-const data = params.get("build") === "data"
-const viaProps = params.get("build") === "props"
-const none = (View as unknown as { noFields: object }).noFields
-const leaf: never[] = []
-
+// Plain View.Element records from the vocabulary's typed constructors. No builders.
 const UiView = scene(Bench).make({
   view: h => {
-    const start = performance.now()
-    if (data) {
-      const lerp = h.viewport.lerp
-      const rects = ids.map(i => ({
-        _tag: "Element", tag: "rect", elementKey: keyed ? keys[i] : undefined, attrs: none, handlers: none, eventOptions: none,
-        refKey: undefined, mount: undefined, children: leaf,
-        props: { x: lerp(m => X(i, m.tick)), y: lerp(m => Y(i, m.tick)), width: 6, height: 6, fill: fill[i]! }
-      }) as unknown as View.Element<never>)
-      const out = h.stage(rects)
-      viewMs = performance.now() - start
-      return out
-    }
-    // build=props calls the inherited ElementBuilder.props, to compare with the typed set() wrapper.
-    const rects = ids.map(i => {
-      const rect = keyed ? h.rect.key(keys[i]!) : h.rect
-      return (viaProps ? rect.props : rect.set).call(rect, {
-        x: h.viewport.lerp(m => X(i, m.tick)), y: h.viewport.lerp(m => Y(i, m.tick)), width: 6, height: 6, fill: fill[i]!
-      })
-    })
-    const out = h.stage(rects)
+    const start = viewStart = performance.now()
+    const lerp = h.viewport.lerp
+    const rects = ids.map(i => Pixi.rect(keyed ? keys[i] : undefined, {
+      x: lerp(m => X(i, m.tick)), y: lerp(m => Y(i, m.tick)), width: 6, height: 6, fill: fill[i]!
+    }))
+    const out = Pixi.stage("stage", rects)
     viewMs = performance.now() - start
     return out
   }
@@ -92,12 +71,12 @@ function state(tick: number) {
 
 interface Result {
   side: string; n: number; keyed: boolean; frames: number
-  view: number[]; reconcile: number[]; render: number[]; total: number[]; interval: number[]
+  view: number[]; reconcile: number[]; render: number[]; total: number[]; interval: number[]; gap: number[]
   check: Record<string, unknown>
 }
 
 const canvas = document.querySelector("canvas")!
-const out: Result = { side, n: N, keyed, frames: FRAMES, view: [], reconcile: [], render: [], total: [], interval: [], check: {} }
+const out: Result = { side, n: N, keyed, frames: FRAMES, view: [], reconcile: [], render: [], total: [], interval: [], gap: [], check: {} }
 const win = window as unknown as { bench?: { done: boolean; result?: Result; error?: string } }
 win.bench = { done: false }
 
@@ -110,45 +89,39 @@ async function setup(): Promise<(time: number, tick: number, alpha: number) => v
       id: 1, logic: Bench, state: state(tick), previous: state(Math.max(0, tick - 1)), alpha,
       status: "active" as const, hosted: false, pending: false, children: new Map()
     })
-    // flush=microtask leaves effect/ui's default schedule alone and renders from the host's commit.
-    const microtask = params.get("flush") === "microtask"
-    let t0 = 0, commits = 0
-    out.check.commitsPerFrame = {} as Record<number, number>
-    const onCommit = microtask ? () => {
+    // Render on commit: setProps schedules effect/ui's flush on a microtask, and the host's commit renders.
+    let t0 = 0, commits = 0, tick = 0, alpha = 0
+    const seen: Record<number, number> = {}
+    out.check.commitsPerFrame = seen
+    const probeAt = N >> 1
+    const onCommit = () => {
       commits++
       const t1 = performance.now()
       renderer.render(stage)
-      record(t0, t1, performance.now())
-    } : undefined
-    const ui = await new Promise<{ root: { setProps: (props: never) => void }; drain: () => number; stats: Pixi.Stats }>(resolve => {
+      const t2 = performance.now()
+      if (t0 > 0) record(t0, t1, t2)
+      t0 = 0
+      const probe = stage.children[0]?.children[probeAt]
+      out.check.children = stage.children[0]?.children.length
+      out.check.probe = probe && [probe.x, probe.y]
+      out.check.expected = [X(probeAt, tick - 1) + alpha * (X(probeAt, tick) - X(probeAt, tick - 1)), Y(probeAt, tick - 1) + alpha * (Y(probeAt, tick) - Y(probeAt, tick - 1))]
+    }
+    const ui = await new Promise<{ root: { setProps: (props: ReturnType<typeof snapshot>) => void }; stats: Pixi.Stats }>(resolve => {
       Effect.runFork(Effect.scoped(Effect.gen(function*() {
-        resolve(yield* Pixi.mount(UiView.component, snapshot(0, 0), stage, { sync: !microtask, onCommit }))
+        resolve(yield* Pixi.mount(UiView.component, snapshot(0, 0), stage, { onCommit }))
         return yield* Effect.never
       })))
     })
     out.check.mountStats = { ...ui.stats }
-    if (microtask) return (_time, tick, alpha) => {
+    return (_time, nextTick, nextAlpha) => {
       // How many flushes ran between the previous animation frame and this one.
-      const seen = out.check.commitsPerFrame as Record<number, number>
-      seen[commits] = (seen[commits] ?? 0) + 1
+      if (measuring) seen[commits] = (seen[commits] ?? 0) + 1
       commits = 0
+      tick = nextTick
+      alpha = nextAlpha
       t0 = performance.now()
-      ui.root.setProps(snapshot(tick, alpha) as never)
+      ui.root.setProps(snapshot(tick, alpha))
       out.check.stats = ui.stats
-    }
-    return (_time, tick, alpha) => {
-      t0 = performance.now()
-      ui.root.setProps(snapshot(tick, alpha) as never)
-      ui.drain()
-      const t1 = performance.now()
-      renderer.render(stage)
-      const t2 = performance.now()
-      record(t0, t1, t2)
-      out.check.stats = ui.stats
-      out.check.children = stage.children[0]?.children.length
-      const probe = stage.children[0]?.children[N >> 1]
-      out.check.probe = probe && [probe.x, probe.y]
-      out.check.expected = [X(N >> 1, tick - 1) + alpha * (X(N >> 1, tick) - X(N >> 1, tick - 1)), Y(N >> 1, tick - 1) + alpha * (Y(N >> 1, tick) - Y(N >> 1, tick - 1))]
     }
   }
   const device = await new Promise<{ draw: (id: number, frame: never, time: number) => void }>((resolve, reject) => {
@@ -181,6 +154,8 @@ function record(t0: number, t1: number, t2: number) {
   out.reconcile.push(t1 - t0 - viewMs)
   out.render.push(t2 - t1)
   out.total.push(t2 - t0)
+  // Host only: setProps to the start of the scene's view, i.e. the microtask wait and the wrapper component.
+  if (side === "ui") out.gap.push(viewStart - t0)
 }
 
 setup().then(draw => {

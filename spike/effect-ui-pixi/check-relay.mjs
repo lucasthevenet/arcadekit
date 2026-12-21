@@ -76,6 +76,9 @@ try {
   const t = await page.evaluate(() => window.relayTimings)
   const q = (xs, p) => [...xs].sort((a, b) => a - b)[Math.floor(p * xs.length)].toFixed(3)
   console.log(`relay frames ${t.view.length}: view+diff+commit p50 ${q(t.view, 0.5)} ms p95 ${q(t.view, 0.95)} ms, render p50 ${q(t.render, 0.5)} ms p95 ${q(t.render, 0.95)} ms`)
+  // Render on commit: count the flushes that ran between consecutive animation frames.
+  const perFrame = (await state()).commitsPerFrame
+  console.log("commits per animation frame (count -> frames):", JSON.stringify(perFrame))
   console.log("relay ok: lobby -> race -> pause -> resume -> results -> lobby")
 } finally {
   await browser.close()

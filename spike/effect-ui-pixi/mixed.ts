@@ -9,7 +9,7 @@ import * as Pixi from "./pixi-ui.ts"
 const Dot = Pixi.component({ name: "Dot", model: Schema.Struct({}), props: Schema.Struct({ x: Schema.Number }), message: Schema.Never }).make({
   init: () => ({}),
   update: $ => $.model,
-  view: h => h.container(h.circle.key("dot").set({ x: h.props.x, y: 60, radius: 20, fill: 0xff3060 }))
+  view: h => Pixi.container("dot", Pixi.circle("dot", { x: h.props.x, y: 60, radius: 20, fill: 0xff3060 }))
 })
 
 const Shell = Html.component({

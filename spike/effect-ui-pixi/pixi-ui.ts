@@ -1,14 +1,9 @@
-// Throwaway spike: a PixiJS host and element vocabulary for effect/ui.
+// Throwaway spike: a PixiJS host and element vocabulary for effect/ui, on its public API only.
 import * as P from "pixi.js"
-import { Context, Effect, Layer, type Scope } from "effect"
+import { Context, Effect, Layer } from "effect"
 import { Component, Renderer, View } from "effect/ui"
-// Internal and blocked by effect's export map: the only way to run a flush synchronously
-// instead of on a microtask. Imported by file path, which resolves to the module the runtime uses.
-import * as Executor from "../../node_modules/effect/dist/ui/internal/executor.js"
-// Its declaration file strips @internal members, so the type is restated here.
-const CurrentExecutor = (Executor as unknown as { CurrentExecutor: Context.Reference<{ scheduler: undefined; schedule: (task: () => void) => void }> }).CurrentExecutor
 
-export interface Transform {
+export type Transform = {
   readonly x?: number
   readonly y?: number
   readonly alpha?: number
@@ -16,14 +11,15 @@ export interface Transform {
   readonly rotation?: number
   readonly scale?: number
 }
-export interface RectProps extends Transform {
+// Type aliases, not interfaces: an interface is not assignable to View.Element's props record.
+export type RectProps = Transform & {
   readonly width: number
   readonly height: number
   readonly fill: number
   readonly fillAlpha?: number
 }
-export interface CircleProps extends Transform { readonly radius: number; readonly fill: number }
-export interface TextProps extends Transform {
+export type CircleProps = Transform & { readonly radius: number; readonly fill: number }
+export type TextProps = Transform & {
   readonly value: string
   readonly fill?: number
   readonly fontSize?: number
@@ -31,51 +27,49 @@ export interface TextProps extends Transform {
 }
 
 /** Keyboard events go to every element with a handler. There is no focus on a canvas. */
-export interface Events { readonly keydown: { readonly code: string } }
+export type KeyEvent = { readonly code: string }
+export type Handlers<Msg> = { readonly keydown?: View.Handler<Msg, KeyEvent> }
 
-// A vocabulary cannot narrow ElementBuilder.props (its parameter is a Record), so typed props get their own method.
-interface Leaf<Msg, Props, Tag extends string> extends View.ElementBuilder<Msg, never, Events, P.Container, Tag> {
-  set(props: Props): this
-}
-interface Group<Msg, Tag extends string> extends View.ContainerBuilder<Msg, never, Events, P.Container, Tag> {
-  set(props: Transform): this
-}
-class LeafBuilder extends View.ElementBuilder<unknown> {
-  set(props: object) { return this.props(props as Record<string, unknown>) }
-}
-class GroupBuilder extends View.ContainerBuilder<unknown> {
-  set(props: object) { return this.props(props as Record<string, unknown>) }
+// Shared empties. The kernel skips a field whose record is the same object as last frame's.
+const NONE: Readonly<Record<string, never>> = Object.freeze({})
+const LEAF: ReadonlyArray<never> = Object.freeze([])
+
+function element<Msg, R>(
+  tag: string, key: string | undefined, props: Readonly<Record<string, unknown>>,
+  handlers: Handlers<Msg>, children: ReadonlyArray<View.Node<Msg, R>>
+): View.Element<Msg, R> {
+  return {
+    _tag: "Element", tag, elementKey: key, attrs: NONE, props, handlers, eventOptions: NONE,
+    refKey: undefined, mount: undefined, children
+  }
 }
 
-export type Tags<Msg> = {
-  readonly stage: View.Shorthand<Group<Msg, "stage">>
-  /** A stacking context: its children never interleave with a sibling layer's. */
-  readonly layer: View.Shorthand<Group<Msg, "layer">>
-  readonly container: View.Shorthand<Group<Msg, "container">>
-  readonly rect: Leaf<Msg, RectProps, "rect">
-  readonly circle: Leaf<Msg, CircleProps, "circle">
-  readonly text: Leaf<Msg, TextProps, "text">
-}
+// Leaves send nothing, so they are Element<never> and fit under any parent.
+export const rect = (key: string | undefined, props: RectProps): View.Element<never> => element("rect", key, props, NONE, LEAF)
+export const circle = (key: string | undefined, props: CircleProps): View.Element<never> => element("circle", key, props, NONE, LEAF)
+export const text = (key: string | undefined, props: TextProps): View.Element<never> => element("text", key, props, NONE, LEAF)
+
+// Groups take holes and arrays, normalised by the public View.children.
+const group = (tag: string) =>
+  <Msg = never, R = never>(key: string | undefined, ...children: ReadonlyArray<View.Input<Msg, R>>): View.Element<Msg, R> =>
+    element(tag, key, NONE, NONE, View.children(children))
+export const stage = group("stage")
+/** A stacking context: its children never interleave with a sibling layer's. */
+export const layer = group("layer")
+export const container = group("container")
+/** A container whose handlers receive keys while it is attached and visible. */
+export const on = <Msg, R = never>(key: string | undefined, handlers: Handlers<Msg>, ...children: ReadonlyArray<View.Input<Msg, R>>): View.Element<Msg, R> =>
+  element("container", key, NONE, handlers, View.children(children))
 
 export class Host extends Context.Service<Host, { readonly stage: P.Container }>()("spike/PixiHost") {}
 
+/** No tags on `h`: View.Vocabulary types `tags` as ElementBuilders, so the constructors live in this module. */
 export interface Elements extends View.Elements {
-  readonly Tags: Tags<this["Msg"]>
+  readonly Tags: {}
   readonly Host: Host
 }
 
-export const vocabulary: View.Vocabulary<Elements> = {
-  name: "pixi",
-  textParents: [],
-  tags: {
-    stage: View.shorthand(new GroupBuilder("stage")),
-    layer: View.shorthand(new GroupBuilder("layer")),
-    container: View.shorthand(new GroupBuilder("container")),
-    rect: new LeafBuilder("rect"),
-    circle: new LeafBuilder("circle"),
-    text: new LeafBuilder("text")
-  }
-}
+export const vocabulary: View.Vocabulary<Elements> = { name: "pixi", tags: {}, textParents: [] }
 
 export const component = Component.withElements(vocabulary)
 
@@ -227,33 +221,17 @@ export function makeHost(onCommit?: () => void) {
   return { host, stats, key }
 }
 
-/** Run flushes when asked, not on a microtask: one synchronous render per animation frame. */
-export function manualExecutor() {
-  const tasks: (() => void)[] = []
-  return {
-    executor: { scheduler: undefined, schedule: (task: () => void) => { tasks.push(task) } },
-    drain() {
-      let ran = 0
-      while (tasks.length > 0) { tasks.shift()!(); ran++ }
-      return ran
-    }
-  }
-}
-
-/** Mount a component on a Pixi container for the life of the Scope. */
+/** Mount a component on a Pixi container for the life of the Scope. `onCommit` runs once at the end of each flush. */
 export function mount<Props, Model, Msg, Events, R>(
   root: Component.Members<string, Props, Model, Msg, Events, R, Elements, any>,
-  props: Props, stage: P.Container,
-  options: { readonly onEmit?: (event: Events) => void; readonly sync?: boolean; readonly onCommit?: (() => void) | undefined } = {}
+  props: Component.PropsInput<Props>, stage: P.Container,
+  options: { readonly onEmit?: (event: Events) => void; readonly onCommit?: (() => void) | undefined } = {}
 ) {
   return Effect.gen(function*() {
     const pixi = makeHost(options.onCommit)
-    const manual = manualExecutor()
-    let mounted = Renderer.mount(root, props as never, stage, { onEmit: options.onEmit, head: false }).pipe(
+    const handle = yield* Renderer.mount(root, props, stage, { onEmit: options.onEmit, head: false }).pipe(
       Effect.provide(Layer.mergeAll(Renderer.layer(pixi.host), Layer.succeed(Host, { stage })))
     )
-    if (options.sync !== false) mounted = mounted.pipe(Effect.provideService(CurrentExecutor, manual.executor))
-    const handle = yield* (mounted as Effect.Effect<Renderer.Root<Model, Msg, Props>, never, Scope.Scope>)
-    return { root: handle, drain: manual.drain, stats: pixi.stats, key: (code: string) => pixi.key(stage, code) }
+    return { root: handle, stats: pixi.stats, key: (code: string) => pixi.key(stage, code) }
   })
 }
