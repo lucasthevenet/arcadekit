@@ -2,7 +2,7 @@
 
 Goal: find every place in `examples/` where code routes around a missing or awkward library feature. Use that evidence to name the rough spots in the API and how to fix them. Arcadekit is in alpha, so the fixes prefer removing and reworking over adding. The rendering layer gets the deepest treatment.
 
-Method: four read-only agents each read a quarter of the 46 example folders in full. Their slice reports are in this folder (`audit-A.md` to `audit-D.md`), with `file:line` evidence for every finding. I read the whole rendering layer myself: `packages/arcadekit/src/browser`, `ui/Presentation.ts` and the Pixi, Three and vgpu adapters. I re-checked the claims this report depends on against the source. Nothing was run. Findings are labelled *verified* (traced in code by me) or *reported* (from a slice report).
+Method: four read-only agents each read a quarter of the 46 example folders in full. Their slice reports are in this folder (`audit-A.md` to `audit-D.md`), with `file:line` evidence for every finding. I read the whole rendering layer myself: `packages/arcadekit/src/browser`, `ui/Presentation.ts` and the Pixi, Three and vgpu adapters. I re-checked the claims this report depends on against the source. The audit itself ran nothing. The spike in `spike/effect-ui-pixi/` was run, and its numbers are in its `FINDINGS.md`. Findings are labelled *verified* (traced in code by me) or *reported* (from a slice report).
 
 Paths are relative to the repo root. `src/` means `packages/arcadekit/src/`.
 
@@ -108,6 +108,8 @@ Profiles are declared in three places: the renderer, the viewport options and th
 
 ### 3.3 Proposed redesign
 
+> **Partly superseded.** Step 1 below deletes in-renderer composition and layers canvases with CSS. That is withdrawn, because layers are the point of the pattern: game, HUD and pause menu stack without extra logic. The spike in `spike/effect-ui-pixi/` keeps layers by making each renderer an Effect UI host, and section 3.7 gives the resulting structure. The Canvas half of Step 4 (Canvas as a pure painter) is also withdrawn, because a painter can't hold layers or child views. Canvas gets the shared 2D vocabulary plus a `paint` node instead. Steps 2, 3 and 5, and the Pixi, vgpu and Three parts of Step 4, still stand.
+
 The principle is one host pipeline, one view contract, and a vocabulary that matches how each backend actually draws. Most steps delete code. The additions are listed separately in 3.4.
 
 **Step 1. Delete in-renderer composition (`Renderer.Stage`).** Composition happens in exactly one place, which is `Browser.scene`. It already places renderers for the scene itself (`h.viewport`) and for children (`h.children.race(RaceView)`). The three Stage users (relay, landing, audio) become a `Browser.scene` that stacks child viewports with CSS.
@@ -199,6 +201,91 @@ Each step is one PR that ends in green tests and migrated examples, with no comp
 
 Steps 1 and 2 are pure subtraction and unblock the rest.
 
+### 3.6 What web games do for UI
+
+This is research on how games built on Three.js, Pixi, Phaser, Babylon and PlayCanvas draw their HUD, menus and pause screens. Claims are labelled *source* (the primary source was read: docs, official templates or a game's own code) or *inferred*. Forum posts were not used as evidence.
+
+**No survey or count of UI approaches exists that we could find.** The evidence is engine docs, official templates and the source of real games. npm downloads are a weak proxy and can't see HTML overlays at all, since those need no package.
+
+| Engine | Default for menus and HUD | Evidence |
+|---|---|---|
+| Three.js | HTML over the canvas | The manual calls HTML "generally the easiest and fastest manner", "used for descriptive overlays in most three.js examples" (`manual/pages/creating-text.html`). Krunker's HUD and menus are DOM. Bruno Simon's 2025 portfolio uses DOM modals. HexGL draws its HUD on a second 2D canvas and its menus in DOM. In-canvas options exist: a second scene with an orthographic camera (`examples/webgl_sprites.html`), CSS2D/CSS3D renderers and pmndrs/uikit. *source* |
+| Pixi | In the canvas, from Pixi display objects | The official create-pixi "Game" template ships `@pixi/ui`. In pixijs/open-games, `Navigation` keeps one current screen and one current popup. `presentPopup` turns off `interactiveChildren` on the screen below and awaits `screen.pause()`. The pause popup blurs the screen beneath it, which keeps drawing (`puzzling-potions/src/utils/navigation.ts`). The newer open games still put a hidden `<input>` and a `pointer-events: none` DOM overlay over the canvas for text entry and keyboard handling. *source* |
+| Phaser | A parallel UI scene in the canvas | The docs call it "common practice to have a Scene which only handles the UI". The official pause example runs `this.scene.pause(); this.scene.launch('sceneB')`. A paused scene keeps rendering and stops updating. DOM elements sit in one container above the canvas and can't interleave with sprites. *source* |
+| Babylon | Babylon GUI, drawn into a texture | One fullscreen GUI per scene, "not intended to be used with WebVR". In VR the GUI goes on a mesh. *source* |
+| PlayCanvas | Both, chosen by purpose | "HTML suits menus, settings, forms, chat, text entry, long text and anything that needs to be accessible. In-canvas UI suits HUDs and interfaces in the scene or in XR, anything that must be drawn in the same frame as the scene or appear in a capture of the canvas" (developer.playcanvas.com, user-interface/html-and-css). *source* |
+
+Patterns every engine shares:
+
+- **A pause is two steps.** One shows the menu. The other stops game time: Phaser's `pause()`, PlayCanvas's `app.timeScale = 0`, Pixi's `screen.pause()`. The game keeps drawing under the menu everywhere. *source*
+- **A modal blocks input to what is under it.** Pixi turns off `interactiveChildren` on the screen below. HTML overlays use `pointer-events: none` on the container and `auto` on controls. Keys typed into an HTML field still reach the game's keyboard listeners unless the overlay stops them. PlayCanvas documents a player typing their name and walking forward at once. *source*
+- **Even canvas-first games use DOM for text entry and focus.** Pixi's open games use hidden inputs, and Phaser's DOM elements exist for forms. *source*
+- **Accessibility pushes menus to HTML.** In-canvas UI can't be read by screen readers or reached with Tab. *source*
+- **HTML-in-canvas isn't ready to build on.** The WICG proposal draws DOM into a canvas or a GPU texture, and Three.js and PlayCanvas already wrap it. PlayCanvas's docs say it is on by default only in Chrome 157 and later, so a fallback is still required. *source*
+
+What follows for arcadekit:
+
+1. In-canvas layers match Pixi, Phaser and Babylon practice. They are also the only option that works in XR and appears in canvas captures. Keep them. *inferred*
+2. "The pause menu shows when its child scene exists" is Phaser's `launch` plus `pause` and Pixi's `presentPopup`. Arcadekit already stops game time through scene state, so the second step comes free. *inferred*
+3. The missing piece is input. A modal child has to block input to the layers under it. The spike delivers every key to every element with a handler, so it doesn't do this yet. *source* for the spike, *inferred* for the requirement
+4. HTML over the canvas has to be first-class, not a workaround. It's what Three.js games ship, and every engine needs it for text entry. Section 3.7 gives it one place to live. *inferred*
+
+### 3.7 Two kinds of view and one seam
+
+The spike makes every renderer an Effect UI host (`spike/effect-ui-pixi/FINDINGS.md`, round 2, public API only). That raises a structural question. If an HTML screen and a Pixi view are both Effect UI components, what may a Pixi view do? HTML screens have all of Effect UI: a Model, Commands, queries, the kit, forms, focus and accessibility. A canvas can't support most of that. A user who sees one component model will expect one set of features.
+
+Three shapes were considered.
+
+| Shape | What it is | Why not, or why |
+|---|---|---|
+| A. One component model | Canvas vocabularies are just more Effect UI tags. A Pixi view gets a Model, `update`, Commands and queries. | Features that can't work in a canvas (focus, forms, accessibility, the kit) would type-check and then fail. Every adapter would have to support the whole Effect UI surface. This is the confusion to avoid. |
+| B. Canvas tree with DOM nodes inside | Like Phaser's DOM elements or drei's `<Html>`, a view tree can hold HTML nodes. | DOM can't sit between canvas layers, as Phaser's docs say. So the tree would claim an order it can't draw. Three.js games, which mostly use DOM, would get the weaker path. |
+| C. Two kinds and one seam (recommended) | HTML screens and canvas views are different things, with typed placement between them. | Each kind only offers what it can do, and the compiler rejects mixing them. |
+
+Shape C in detail:
+
+- **A screen** is an Effect UI HTML component bound to a scene. It has all of Effect UI. It places child screens with `h.children` and canvas views with `h.viewport`.
+- **A view** is a pure drawing of one scene into one renderer, `(h, model) => tree`. It has no Model, Commands or queries. Effect UI is how the host reconciles the tree, not something the view's author programs against. `h` carries `children`, `previous`, `alpha`, `time`, `props` and `size`. Input goes through profiles, as today.
+- **The seam is the viewport.** Its children are HTML drawn over the canvas, in the canvas's logical coordinates. Arcadekit owns the overlay container. It sizes it to the canvas and sets `pointer-events: none` with `auto` on controls. It keeps keys typed into overlay controls away from game input. An overlay child placed with `modal: true` turns off the input profiles of the canvas under it while it is present. A HUD-style overlay isn't modal and leaves game input alone. The same rule applies to a canvas `menu` layer.
+- **The names differ.** Today both kinds are written `X.scene(L).make({ view })`. Rename them so the two read differently, for example `Browser.screen(L)` and `Pixi.view(L)`.
+- **The types enforce the split.** A view's tree takes only its renderer's elements and child views of the same renderer. A screen's tree takes HTML, viewports and child screens. Passing a screen into a Pixi layer, or a Pixi view into a `div`, fails to compile.
+
+A child scene's parent chooses where the child draws by what it passes. The same `Pause` scene can be a canvas layer:
+
+```ts
+export const RelayView = Pixi.view(WindRelay).make({
+  size: [480, 160],
+  view: (h, model) => stage(
+    layer("game", rect("surface", { width: 480, height: 160, fill: 0x102a43 }), h.children.race(RaceView)),
+    layer("hud", model._tag === "Racing" && !model.paused && text("hint", { x: 24, y: 120, value: "P to pause" })),
+    layer("menu", h.children.pause(PauseView)))
+})
+```
+
+Or HTML over the canvas:
+
+```ts
+export const RelayScreen = Browser.screen(WindRelay).make({
+  view: h => h.viewport(RelayView,
+    h.children.pause(PauseMenu),      // an Effect UI screen: real buttons, focus, Tab, screen readers
+    h.children.results(ResultsMenu))
+})
+```
+
+Where each belongs, following PlayCanvas's documented split and the practice in 3.6. Canvas layers are for the HUD, labels in the world, XR and anything that must appear in a capture. The HTML overlay is for menus, settings, forms, text entry, long text and anything that must be accessible. The docs should show that default, and keep the canvas `menu` layer for games that want menus drawn in the art style.
+
+What it adds and removes:
+
+- **Adds** HTML children on `h.viewport`, plus the input rules for them.
+- **Removes** `Ui.overlay`, `Ui.mount` and `Ui.custom` (`src/ui/Ui.ts`), the separate HTML-over-game path that only `examples/audio/hud.ts` uses. It also removes every hand-positioned HTML overlay and `canvas.focus()` workaround once Step 5's host-owned input root lands.
+
+Two open questions remain:
+
+- **Where in-canvas menus keep cursor state.** A canvas menu's state (which item is highlighted) has to live in its scene, because a view has no Model. An HTML menu can keep it in Effect UI. That seems right, since the sim already owns menus in relay, but it should be confirmed against a real menu.
+- **Whether a view may ever use a Command**, for example to play a sound on a button. Shape C says no and routes it through an intent. This needs checking against the audio example.
+
+The overlay and the type split are a proposal and are not prototyped. The spike only measured the canvas side.
+
 ---
 
 ## 4. Rough spots outside rendering
@@ -234,5 +321,7 @@ Shorter, because the user asked for depth on rendering. Each item lists its evid
 ## 5. Where the evidence is thin
 
 - The Pixi and vgpu claims rest on one example each (`circuit`), plus the adapter source and the docs. The shared-vocabulary proposal is driven by the adapter code more than by example pain.
-- The context-limit tradeoff in Step 1 is from general WebGL knowledge, not measured here.
+- The context-limit tradeoff in Step 1 is from general WebGL knowledge, not measured here. Step 1 is withdrawn (see 3.3).
+- Section 3.6 rests on docs, official templates and a handful of games read in source. No survey of UI approaches exists that we could find, so "most Three.js games use DOM" rests on the manual and four games.
+- The two-kinds structure and the viewport overlay in 3.7 have not been prototyped.
 - No example was run. Bug 1 is a code trace. A browser check that counts `WebGLRenderer.info.memory.textures`, or watches the shadow map's identity across frames, would confirm it.
