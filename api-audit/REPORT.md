@@ -240,14 +240,14 @@ Three shapes were considered.
 |---|---|---|
 | A. One component model | Canvas vocabularies are just more Effect UI tags. A Pixi view gets a Model, `update`, Commands and queries. | Features that can't work in a canvas (focus, forms, accessibility, the kit) would type-check and then fail. Every adapter would have to support the whole Effect UI surface. This is the confusion to avoid. |
 | B. Canvas tree with DOM nodes inside | Like Phaser's DOM elements or drei's `<Html>`, a view tree can hold HTML nodes. | DOM can't sit between canvas layers, as Phaser's docs say. So the tree would claim an order it can't draw. Three.js games, which mostly use DOM, would get the weaker path. |
-| C. Two kinds and one seam (recommended) | HTML screens and canvas views are different things, with typed placement between them. | Each kind only offers what it can do, and the compiler rejects mixing them. |
+| C. Two kinds and one seam (recommended) | HTML screens and canvas views are different things, with typed placement between them. | Each kind only offers what it can do. The compiler rejects mixing them once canvas nodes have their own type (change 1 below). |
 
 Shape C in detail:
 
 - **A screen** is an Effect UI HTML component bound to a scene. It has all of Effect UI. It places child screens with `h.children` and canvas views with `h.viewport`.
 - **A view** is a pure drawing of one scene into one renderer, `(h, model) => tree`. It has no Model, Commands or queries. Effect UI is how the host reconciles the tree, not something the view's author programs against. `h` carries `children`, `previous`, `alpha`, `time`, `props` and `size`. Input goes through profiles, as today.
 - **The seam is the viewport.** Its children are HTML drawn over the canvas, in the canvas's logical coordinates. Arcadekit owns the overlay container. It sizes it to the canvas and sets `pointer-events: none` with `auto` on controls. It keeps keys typed into overlay controls away from game input. An overlay child placed with `modal: true` turns off the input profiles of the canvas under it while it is present. A HUD-style overlay isn't modal and leaves game input alone. The same rule applies to a canvas `menu` layer.
-- **The names differ.** Today both kinds are written `X.scene(L).make({ view })`. Rename them so the two read differently, for example `Browser.screen(L)` and `Pixi.view(L)`.
+- **The names differ.** Today both kinds are written `X.scene(L).make({ view })`. Rename them to `Browser.screen(L).make({ view })` and `Pixi.view(L).make({ size, draw })` (change 2 below).
 - **The types enforce the split.** A view's tree takes only its renderer's elements and child views of the same renderer. A screen's tree takes HTML, viewports and child screens. Passing a screen into a Pixi layer, or a Pixi view into a `div`, fails to compile.
 
 A child scene's parent chooses where the child draws by what it passes. The same `Pause` scene can be a canvas layer:
@@ -255,7 +255,7 @@ A child scene's parent chooses where the child draws by what it passes. The same
 ```ts
 export const RelayView = Pixi.view(WindRelay).make({
   size: [480, 160],
-  view: (h, model) => stage(
+  draw: (h, model) => stage(
     layer("game", rect("surface", { width: 480, height: 160, fill: 0x102a43 }), h.children.race(RaceView)),
     layer("hud", model._tag === "Racing" && !model.paused && text("hint", { x: 24, y: 120, value: "P to pause" })),
     layer("menu", h.children.pause(PauseView)))
@@ -266,11 +266,14 @@ Or HTML over the canvas:
 
 ```ts
 export const RelayScreen = Browser.screen(WindRelay).make({
-  view: h => h.viewport(RelayView,
-    h.children.pause(PauseMenu),      // an Effect UI screen: real buttons, focus, Tab, screen readers
-    h.children.results(ResultsMenu))
+  view: (h, model) => h.viewport(RelayView, { label: "Wind Relay", scale: 2 },
+    model._tag === "Racing" && Browser.overlay(Chat(h, {})),          // non-modal: game input stays on
+    h.children.pause.active && Browser.modal("Paused", PauseMenu(h)),   // real buttons, focus, Tab, screen readers
+    model._tag === "Results" && Browser.modal("Results", ResultsMenu(h, model.ticks)))
 })
 ```
+
+This second snippet is the code the overlay spike ran (`spike/effect-ui-pixi/relay-overlay.ts`). `PauseMenu` and `ResultsMenu` are plain functions of the parent's `h`, not child screens. Change 3 below explains why.
 
 Where each belongs, following PlayCanvas's documented split and the practice in 3.6. Canvas layers are for the HUD, labels in the world, XR and anything that must appear in a capture. The HTML overlay is for menus, settings, forms, text entry, long text and anything that must be accessible. The docs should show that default, and keep the canvas `menu` layer for games that want menus drawn in the art style.
 
@@ -284,7 +287,29 @@ Two open questions remain:
 - **Where in-canvas menus keep cursor state.** A canvas menu's state (which item is highlighted) has to live in its scene, because a view has no Model. An HTML menu can keep it in Effect UI. That seems right, since the sim already owns menus in relay, but it should be confirmed against a real menu.
 - **Whether a view may ever use a Command**, for example to play a sound on a button. Shape C says no and routes it through an intent. This needs checking against the audio example.
 
-The overlay and the type split are a proposal and are not prototyped. The spike only measured the canvas side.
+#### What the overlay spike changed
+
+The overlay spike ported relay to this shape (`spike/effect-ui-pixi/FINDINGS.md`, round 3). Its browser check passed the full flow lobby → race → chat → pause → Tab to Continue → results → Back to lobby. Its input counters showed these results (*measured*):
+
+- **The chat field kept its keys.** 6 keys typed into it never reached the game.
+- **The modal blocked game input.** Space under the pause modal never reached the game.
+- **Tab reached the menu.** A single Tab landed on Continue, and the chat under the modal couldn't take focus.
+- **Rendering stayed in one frame.** The canvas committed once per frame, 138 of 138. The HTML root committed just before each canvas commit, so both paint in the same frame.
+- **The compiler rejected each mix.** A tsc check confirms 13 expected type errors, each on its intended line.
+
+Six changes follow from it.
+
+1. **The split needs an arcadekit node type.** Effect UI's `View.Element` doesn't record which renderer it belongs to. With plain constructors, an HTML button compiled inside a Pixi layer and a Pixi rect compiled inside a `div`. An opaque `Pixi.Node<Msg, R>` type closes that gap. Without it, the claim that the compiler rejects mixing is false (*measured*).
+2. **The canvas kind uses `draw`, not `view`.** `Browser.screen(L).make({ view })` keeps Effect UI's own key, so it reads as Effect UI. `Pixi.view(L).make({ size, draw })` has no `init`, `update` or `view`, which makes it visibly a different kind. Type errors then name the kind (*judgment*).
+3. **A child screen can't send its parent's messages.** Pause's Continue is a WindRelay message, so a screen bound to the logic-free `Pause` scene can't send it. The spike made the menus plain functions inside WindRelay's screen, shown while `h.children.pause.active` is true. The type error for the mistake is unreadable ("not assignable to '(payload: PointerPayload) => undefined'"). The likely fix is Effect UI's own child events, mapped at the placement, as relay's Canvas version maps keys today. A child screen would emit `Continue`, and `onEmit` would turn it into the parent's intent. This is not yet tried (*inferred*).
+4. **`overlay` and `modal` accept `null`** and vanish with an absent child. A first version wrapped `null`, which left a modal blocking input with nothing on screen (*measured*).
+5. **Game input needs a focus policy.**
+   - Escape in an overlay field should give keys back to the game. Today focus stays in the chat after sending, and only Shift+Tab leaves it.
+   - `preventDefault` should apply only to keys a binding used. The spike prevents only scrolling keys, because its key broadcast can't report use.
+   - A modal should take focus when it opens, for screen-reader users.
+6. **Memoise the HTML root's props.** It re-renders every frame, at 0.300 ms p50 (*measured*). This is optional.
+
+What stays awkward is that one scene needs two definitions to use an HTML menu, `RelayScreen` and `RelayView`, both bound to WindRelay. `h.children` takes screens on one helper and views on the other. The scene tree and the drawing tree also diverge. Pause is a child scene, but on the HTML side nothing draws "the Pause scene". The parent checks `.active` and draws a menu itself. That gives up the property layers were kept for, where a child's view shows because the child exists.
 
 ---
 
@@ -323,5 +348,5 @@ Shorter, because the user asked for depth on rendering. Each item lists its evid
 - The Pixi and vgpu claims rest on one example each (`circuit`), plus the adapter source and the docs. The shared-vocabulary proposal is driven by the adapter code more than by example pain.
 - The context-limit tradeoff in Step 1 is from general WebGL knowledge, not measured here. Step 1 is withdrawn (see 3.3).
 - Section 3.6 rests on docs, official templates and a handful of games read in source. No survey of UI approaches exists that we could find, so "most Three.js games use DOM" rests on the manual and four games.
-- The two-kinds structure and the viewport overlay in 3.7 have not been prototyped.
+- The two-kinds structure and the viewport overlay in 3.7 were prototyped on relay only. Mapping child screen events (3.7, change 3) has not been tried.
 - No example was run. Bug 1 is a code trace. A browser check that counts `WebGLRenderer.info.memory.textures`, or watches the shadow map's identity across frames, would confirm it.
