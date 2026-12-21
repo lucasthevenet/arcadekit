@@ -22,7 +22,7 @@ ${body}
 
 await page("relay", "relay-pixi.ts", `<canvas width="480" height="160" aria-label="Wind Relay"></canvas>`)
 // Round 3. The game's own CSS for its overlay HTML, in the canvas's logical pixels.
-await page("overlay", "relay-overlay.ts", `<style>
+const overlayCss = `<style>
 #app{font:12px system-ui,sans-serif;color:#fff}
 .chat{position:absolute;right:8px;bottom:8px;width:168px;margin:0;display:grid;gap:2px}
 .chat ul{list-style:none;margin:0;padding:0;display:grid;gap:2px}
@@ -32,7 +32,10 @@ await page("overlay", "relay-overlay.ts", `<style>
 .menu h2{margin:0 0 4px;font-size:22px}
 .menu button{font:inherit;font-weight:600;min-width:120px;padding:4px 12px;border:0;border-radius:4px;background:#7cedcf;color:#071c2b}
 .menu button:focus-visible{outline:2px solid #fff;outline-offset:2px}
-</style><div id="app"></div>`)
+</style><div id="app"></div>`
+await page("overlay", "relay-overlay.ts", overlayCss)
+// Round 4. The same game CSS, so the shots compare.
+await page("layers", "relay-layers.ts", overlayCss)
 if (!process.argv.includes("--relay")) {
   await page("bench", "bench.ts", `<canvas width="800" height="600"></canvas>`)
   await page("mixed", "mixed.ts", `<div id="app"></div>`)

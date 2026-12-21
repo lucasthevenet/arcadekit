@@ -1,10 +1,231 @@
 # Spike: arcadekit renderers as effect/ui Hosts (Pixi)
 
+Verdict after round 4: **adopt candidate 1, the layer as the boundary.** Each scene has one view of one kind, and the root stage stacks Pixi layers under Html layers. Menu scenes take their own messages and the parent maps their events with `Scene.child`'s `onEmit`. The root shrank from two definitions to one, every child is placed the same way, and type errors name the layer kind. It runs on round 3's runtime unchanged. The costs are under Round 4.
+
 Verdict after round 3: **shape C works, with six changes.** HTML screens and Pixi views stay apart at compile time. The overlay input rules hold with no input code in the game. Both roots paint in the same frame. The changes are listed under Round 3.
 
 Verdict after round 2: **viable on effect/ui's public API alone.** Every remaining change is on arcadekit's side. Round 1 verdict, kept for the record: **viable with changes.** The tree model works for game views. Wind Relay runs end to end on an effect/ui Pixi host with child scenes as components in three layers. The cost is per-frame allocation in effect/ui's element builders. With plain data nodes the host path matches `@arcadekit/pixi` within noise at 2000 and 5000 rects. With the builder API it costs 1.3x to 1.9x as much, in four runs.
 
 Claims are labelled **measured** (a run in this folder produced it), **inferred** (read from source, not run) or **guess**.
+
+## Round 4: layer as the boundary (candidate 1)
+
+Round 4 builds Wind Relay a second way, so the same game can be read in both shapes. Each scene has one view of one kind, Pixi or Html. The root is a stage that stacks Pixi layers under Html layers over one canvas. A layer takes only content of its own kind. The menus became Html views of their own scenes, because Pause, Results and Lobby now take their own messages and WindRelay maps their events with `Scene.child`'s `onEmit`. Research into Effect-library patterns ranked this shape first. It traced most of shape C's pain to the menus having no messages of their own.
+
+The scenes are in `relay-scenes.ts`, copied from `examples/relay/relay.ts` with menu messages added. `relay-layers.ts` is the game. `arcade-stage.ts` is arcadekit's side. The proofs are `sim-layers.ts`, `check-layers.mjs`, `types-layers.ts` and `types-layers.mjs`. Round 3's files are unchanged. `build.mjs` gained a `layers` page that uses round 3's CSS.
+
+### The shape as built
+
+```ts
+const LobbyView = Pixi.view(Lobby).make({
+	draw: () => on("lobby", { keydown: key("Enter", new Begin()) }, text("title", ...), text("start", ...))
+})
+
+const PauseMenu = Html.view(Pause).make({
+	view: h => h.section.class("menu").children(
+		h.h2("Paused"),
+		h.button.on("click", new Resume()).children("Continue"),
+		h.button.on("click", new Leave()).children("Quit to lobby"))
+})
+
+export const RelayView = Browser.stage(WindRelay).make({
+	size: [480, 160], label: "Wind Relay",
+	layers: (h, model) => [
+		Pixi.layer("game", rect("surface", SURFACE), h.children.lobby(LobbyView), h.children.race(RaceView)),
+		Pixi.layer("hud", model._tag === "Racing" && !model.paused &&
+			on("hint", { keydown: key("KeyP", new PauseRun()) }, text("hint", HINT))),
+		Html.layer("chat", model._tag === "Racing" && Chat(h, {})),
+		Html.modal("menu", h.children.pause(PauseMenu), h.children.results(ResultsMenu))]
+})
+```
+
+- **Names.** The target names held, so I kept them. `Pixi.view(L).make({ draw })` and `Html.view(L).make({ view })` say the kind where the view is written. Pixi keeps `draw` from round 3, because a Pixi view has no Model. `Browser.stage(L).make({ size, label, layers })` is the root. `Html.component` is effect/ui's own, re-exported on arcadekit's `Html`, so the game has one `Html`. A real package would re-export all of effect/ui's `Html` there.
+- **Menu messages.** Lobby takes `Begin` and emits `Began`. Pause takes `Resume` and `Leave` and emits `Resumed` and `Left`. Results takes `Back` and emits `WentBack`. WindRelay maps `Began` to `Start`, `Resumed` to `Continue`, and `Left` and `WentBack` to `ReturnHome`. Each child view sends only its own scene's messages.
+- **The P binding** sits in the HUD layer, around the hint that says "P to pause". The binding exists exactly while the hint shows, which is while the race runs unpaused. Round 3 wrapped it around the race placement, which hid it from a reader looking at the HUD. Race keeps its Space binding in `RaceView`.
+- **Layers.** `Pixi.layer` and `Html.layer` exist only in the stage. The stage's `layers` returns a list typed Pixi first, then Html. `Html.modal` turns off game input while it holds anything. With nothing in it, it renders nothing and blocks nothing.
+- **The runtime is round 3's.** `Browser.stage` compiles to round 3's two definitions: a sized Pixi view that draws the Pixi layers, and a screen whose viewport holds the Html layers as round 3 overlays. `Browser.play` is round 3's loop. So the canvas mount, the overlay container, the input rules and the `Viewports` registration are round 3's code, unchanged.
+
+### The premise, with no renderer
+
+`sim-layers.ts` drives a `Session` in node with no renderer. It sends each menu message to its child instance, as the browser loop does, and reads WindRelay's state after each step (**measured**, `node spike/effect-ui-pixi/sim-layers.ts`).
+
+| step | WindRelay's model after it | instances |
+|---|---|---|
+| open | `Lobby`, not paused | WindRelay, Lobby |
+| `Lobby.Begin`, then one step | `Racing`, run `practice`, not paused | WindRelay, Race |
+| WindRelay's `PauseRun`, one step | `Racing`, paused | WindRelay, Race paused, Pause |
+| `Pause.Resume`, one step | `Racing`, not paused | WindRelay, Race |
+| `PauseRun`, `Pause.Leave`, steps | `Lobby` | WindRelay, Lobby |
+| `Lobby.Begin`, 101 steps | `Results`, 100 ticks | WindRelay, Results |
+| `Results.Back`, one step | `Lobby` | WindRelay, Lobby |
+
+Each child message changes WindRelay's model in the step that delivers it, with no extra step for the event. So the menus' input is now sim logic that a test can replay without a renderer.
+
+### What held
+
+The browser flow passed five times out of five (**measured**, `check-layers.mjs`). It runs check-overlay.mjs's flow with the same counters and adds layer checks.
+
+| step | asserted |
+|---|---|
+| lobby | The overlay box equals the canvas box, 960×320 CSS px. No chat layer and no modal are on the page. |
+| Enter | The race starts. The chat layer is present and the modal is still absent. |
+| click chat, type `a b p`, Enter | The field holds `a b p`, then sends it. Charges stay 2 and the race isn't paused. The overlay counted 6 keys and the game none. |
+| click canvas, P | Focus is on the body. The dialog "Pause" opens and holds the `menu` layer. The game counted the key. |
+| Space | Charges unchanged. The modal counted 1 key and the game none. |
+| Tab | One Tab lands on Continue. The chat under the modal never takes focus. |
+| Enter | Pause's `Resume` reaches WindRelay as `Continue`. The race resumes, the distance grows, and the Pause instance and the modal are gone. |
+| race ends, click Back to lobby | The dialog "Results" reads "Finished in 100 ticks". Then the lobby shows, with no chat and no modal. |
+
+- **One commit per frame for both roots.** Pixi commits per animation frame were `{1: 138}`, `{1: 146}`, `{1: 144}`, `{1: 140}` and `{1: 138}`. In every frame the HTML root committed once before the Pixi commit. The one other Pixi commit is the root's mount, which no HTML commit precedes (**measured**).
+- **The compiler rejects each mix.** `types-layers.ts` has 15 directives and passes `tsc`. `types-layers.mjs` strips them and confirms each error lands on its own line. The errors are listed below.
+- **Screenshots.** `shots/layers-race-chat.png`, `layers-pause.png` and `layers-results.png`. I looked at all three. The race shot shows the track, the runner, the boost count, "P to pause", and the chat at the bottom right holding "a b p". The pause shot shows "Paused" over the dimmed race, Continue with its focus ring, Quit to lobby, and the inert chat beneath. The hint is gone. The results shot shows "Finished in 100 ticks" over Back to lobby. Compared pixel for pixel with round 3's shots, the race and pause shots differ only in a box around the runner, and the results shots are identical (**measured**).
+
+### What didn't, or costs more
+
+1. **`layers` runs twice per frame.** Round 3's runtime has two roots, so each root evaluates `layers` and keeps the layers of its kind. The HTML pass builds the Pixi nodes and drops them, and the Pixi pass builds the Html content and drops it. The Pixi pass needs Html tags on `h` for that, so `arcade-stage.ts` puts effect/ui's public `Html.tags` in front of the Pixi helper with a `Proxy`. The HTML root's setProps to commit was 0.4, 0.4, 0.4, 0.4 and 0.3 ms p50 over five runs. Round 3 gave 0.3 and 0.3 ms in two runs on the same machine (**measured**). The timer's resolution is 0.1 ms, so the difference is at most one step. A real build should evaluate once and split the result (**inferred**).
+2. **Html layers aren't interpolated.** In the HTML pass `h.alpha` is 1 and `h.lerp` returns the latest value. The Html layers only see that pass, so a DOM HUD would not interpolate. The stage's `h` still offers both fields everywhere.
+3. **A wrong-scene placement gives two errors on one line.** The first is right: `'PixiView<"Lobby", never>' is not assignable to parameter of type 'HtmlView<"Race", any> | PixiView<"Race", any>'`. The failed call then returns either kind, so the layer also reports "Html content goes in an Html layer", which is wrong for that mistake.
+4. **Menu messages cost lines and names.** The scenes grew from 48 to 63 code lines. Each button now has three names. Continue sends `Resume`, Pause emits `Resumed`, and WindRelay maps it to `Continue`. That indirection is what lets Pause be reused by another parent.
+5. **The modal's label.** One modal layer holds Pause or Results, so its label can't be a fixed string. The stage names the dialog after the scene it shows, "Pause" or "Results". Round 3's dialogs were "Paused" and "Results". Labelling the dialog by its heading would need an id the view and the seam share.
+6. **The stage is root only.** Pixi layers exist only in the stage, so a child Pixi view can't make its own stacking context. It can still use `container`. An Html view has no canvas of its own. An Html-only root and a second canvas inside an Html view were not built.
+7. **Type machinery.** The order check and the kind hints take 13 lines of types in `arcade-stage.ts`. The hints hide each argument from inference, so those lines also pull the message and requirement types back out by hand. The order check relies on a `const` type parameter inferring `layers`' list as a tuple.
+
+### Side by side with round 3
+
+Code lines, without blanks and comments.
+
+| | round 3 `relay-overlay.ts` | round 4 `relay-layers.ts` |
+|---|---|---|
+| Lobby and race views | 13 | 11 |
+| Pause and results | 9, two functions of WindRelay's `h` | 11, two Html views |
+| Root | 25: `RelayView` 18, `RelayScreen` 7 | 11: the stage 9, two constants 2 |
+| Chat | 15 | 14 |
+| View code | 62, or 47 without the chat | 47, or 33 without the chat |
+| Imports and helpers | 12 | 7 |
+| Whole file | 76 | 56 |
+| Scenes | 48, `examples/relay/relay.ts` | 63, `relay-scenes.ts` |
+| Arcadekit side | 262: `arcade-screen.ts` 198, `arcade-view.ts` 64 | 177 in `arcade-stage.ts`, on top of round 3's 262 |
+
+The lobby, race and chat rows differ only because round 3 put closing parens on their own lines. The root is the real change. Game and scenes together are 124 lines in round 3 and 119 in round 4.
+
+Definitions bound to each scene:
+
+| scene | round 3 | round 4 |
+|---|---|---|
+| WindRelay | 2, `RelayView` and `RelayScreen` | 1, the stage |
+| Lobby, Race | 1 each, Pixi views | 1 each, Pixi views |
+| Pause, Results | 0. Two functions in WindRelay's screen, shown while `h.children.pause.active` | 1 each, Html views |
+
+Names a game author writes:
+
+| job | round 3 | round 4 |
+|---|---|---|
+| root | `Browser.screen(L).make({ view })` and `Pixi.view(L).make({ size, draw })` | `Browser.stage(L).make({ size, label, layers })` |
+| canvas view of a child | `Pixi.view(L).make({ draw })` | `Pixi.view(L).make({ draw })` |
+| Html view of a child | none | `Html.view(L).make({ view })` |
+| canvas stacking | `stage` and `layer` nodes | `Pixi.layer(name, ...)` in the stage |
+| HTML over the canvas | `h.viewport(view, options, ...)`, `Browser.overlay(content)`, `Browser.modal(label, content)` | `Html.layer(name, ...)`, `Html.modal(name, ...)` |
+| child placement | `h.children.x(view)`, typed differently on the screen and the view, and `h.children.x.active` | `h.children.x(view)`, one typing. The result's kind follows the view's kind. |
+| Effect UI component | `Html.component` from effect/ui | `Html.component`, re-exported |
+| run | `Browser.play(screen, props, element)` | `Browser.play(stage, props, element)` |
+
+How child placement reads. Round 3 places children in two definitions, one of them by checking a flag:
+
+```ts
+bind("race", h.children.race(RaceView), "KeyP", new PauseRun())       // in RelayView
+h.children.pause.active && Browser.modal("Paused", PauseMenu(h)),    // in RelayScreen
+```
+
+Round 4 places every child the same way, in the layer that draws it. A child's view shows because the child exists:
+
+```ts
+Pixi.layer("game", rect("surface", SURFACE), h.children.lobby(LobbyView), h.children.race(RaceView)),
+Html.modal("menu", h.children.pause(PauseMenu), h.children.results(ResultsMenu))
+```
+
+### Type errors and how they read
+
+The first error on each directed line, from `node types-layers.mjs` (**measured**). `Value<...>` is how tsc prints WindRelay's five messages.
+
+| mistake | error | reads |
+|---|---|---|
+| An Html view in a Pixi layer | `Argument of type 'Child<Value<...> \| ..., never> \| null' is not assignable to parameter of type '"Html content goes in an Html layer"'` | Well. The hint says where it goes. |
+| An HTML element in a Pixi layer | `'Element<..., HTMLParagraphElement, "p">' is not assignable to parameter of type '"Html content goes in an Html layer"'` | Well. |
+| An Effect UI component in a Pixi layer | `'Child<...>' is not assignable to parameter of type '"Html content goes in an Html layer"'` | Well. |
+| A Pixi view in an Html layer | `'Node<...> \| null' is not assignable to parameter of type '"Pixi content goes in a Pixi layer"'` | Well. |
+| A Pixi node in an Html layer | `'Node<never, never>' is not assignable to parameter of type '"Pixi content goes in a Pixi layer"'` | Well. |
+| A Pixi layer after an Html layer | `Type 'PixiLayer<never, never>' is not assignable to type 'PixiLayer<never, never> & "Pixi layers draw under Html layers: move this layer above the first Html layer"'` | Well, though the intersection is odd. |
+| A Pixi node outside any layer | `Type 'Node<never, never>' is not assignable to type 'Layer<Value<...> \| ..., any>'` | Fair. It says what fits, not why. |
+| The lobby's view placed as the race | `Argument of type 'PixiView<"Lobby", never>' is not assignable to parameter of type 'HtmlView<"Race", any> \| PixiView<"Race", any>'` | Well, but a wrong second error follows (point 3 above). |
+| The results menu placed as the pause menu | `'HtmlView<"Results", never>' is not assignable to parameter of type 'HtmlView<"Pause", any> \| PixiView<"Pause", any>'` | Same. |
+| Pause's view sends WindRelay's `Continue` | `Argument of type 'Continue' is not assignable to parameter of type 'Handler<Value<"Leave", {}> \| Value<"Resume", {}>, PointerPayload>'` | Well. It lists Pause's messages. Round 3's read `'(payload: PointerPayload) => undefined'`, because Pause had none. |
+| Lobby's Pixi view sends WindRelay's `Start` | `Type 'Node<Start, never>' is not assignable to type 'Input<Value<"Begin", {}>, never>'` | Well. |
+| The stage sends Lobby's `Begin` from a Pixi layer | `Type 'PixiLayer<Begin, never>' is not assignable to type 'Layer<Value<...> \| ..., any>'` | Fair. WindRelay's messages are elided. |
+| The stage sends Pause's `Resume` from an Html layer | `Argument of type 'Resume' is not assignable to parameter of type 'Handler<Value<...> \| ..., PointerPayload>'` | Fair, for the same reason. |
+| Html markup in a Pixi view | `Property 'p' does not exist on type 'Draw<{ name: "Race"; props: ...; model: ...; ... }>'` | Clear, but it prints the whole spec. |
+| A Pixi view placed in an Html view | `Argument of type 'PixiView<"Race", never>' is not assignable to parameter of type 'HtmlView<"Race", any>'` | Well. |
+
+Two choices made these readable. Views are typed by scene name, `PixiView<"Race">`, instead of by spec, which round 3's errors printed in full. Each layer maps its arguments through a type that swaps content of the wrong kind for a hint string, so the error names the layer kind.
+
+### Remaining pain points
+
+- `layers` runs twice per frame, and Html layers aren't interpolated (points 1 and 2).
+- A wrong-scene placement reports a second, wrong error (point 3).
+- Three names per menu button (point 4).
+- The modal's label comes from the scene name (point 5).
+- Round 3's focus policy is still open. Escape doesn't leave an Html field, `preventDefault` covers only scrolling keys, and the modal doesn't take focus when it opens.
+- The HTML root still re-renders every frame, because `project()` makes fresh props.
+
+### Verdict
+
+**Adopt candidate 1, the layer as the boundary.**
+
+1. **One definition per scene, one placement helper.** The root went from two definitions and 25 lines to one and 9. `h.children.x(view)` reads the same in the stage and in both kinds of view. The view decides the kind, and the layer accepts it or not.
+2. **The drawing tree matches the scene tree.** Pause's view shows because Pause exists. Round 3 gave that up for HTML menus, the property report 3.7 kept layers for.
+3. **The kind is spelled where it matters.** A reader sees `Pixi.view`, `Html.view`, `Pixi.layer` or `Html.layer` at each use, and the compiler error names the layer kind. In round 3 a reader had to know which `h` they were in.
+4. **No new runtime risk.** The stage compiles to round 3's runtime, so the input rules and the one commit per frame are round 3's, re-measured.
+
+Candidate 2, shape C plus menu messages, would also turn the menus into child screens with `onEmit`. That fixes points 3 and 4 of round 3's awkward list. It keeps two definitions for the root, two typings of `h.children`, and `h.viewport`, `overlay` and `modal` as a second vocabulary for the same job. Its advantages are that its authoring matches the runtime with no compile step, and that a child screen could hold its own viewport. Neither advantage was tested.
+
+For the real build, carry these: evaluate `layers` once per frame, re-export all of effect/ui's `Html` on arcadekit's `Html`, decide how a modal gets its label, and fix the cascading error. The menu messages are worth keeping under either shape, since `sim-layers.ts` tests menu input with no renderer.
+
+Not tested: a second canvas, an Html-only root, pointer input on the canvas, a view's requirements reaching its root, and HiDPI.
+
+### Casts
+
+None in `relay-layers.ts` or `relay-scenes.ts`. The `as const` in `relay-scenes.ts` came with the copy of `relay.ts`. The rest are at boundaries (**measured** by grep).
+
+| file | count | where | why |
+|---|---|---|---|
+| `arcade-stage.ts` | 2 | `pixiLayer` and `htmlLayer` content | The hint type leaves each argument as written once it compiles, but tsc can't see that. |
+| `arcade-stage.ts` | 1 | the Pixi view's drawing, `as V.Node<..., R>` | Round 3's `make` reads `R` off the whole recursive `Input` union and fails with TS2589, "Type instantiation is excessively deep". `R` is already known here. |
+| `arcade-stage.ts` | 1 | `h.viewport as unknown as ...` | Round 3 resolves the viewport's type per scene, which a generic `L` can't reach. |
+| `arcade-stage.ts` | 1 | `key as string` in the tags proxy | A proxy key can be a symbol. |
+| `arcade-stage.ts` | 6 `any` | `Object.create` 4 times, `Reflect.get` twice | The placement wrappers over Presentation's helper. |
+| `sim-layers.ts` | 3 | `as never` on `match.send` | `Session.send` is typed per scene, and the test sends to a child instance by id. |
+
+There are two non-null assertions, `roots.get(stage)!` and `named.get(shown)!`.
+
+### Grep proof
+
+```sh
+$ grep -nE "effect/dist|ui/internal|html/internal|node_modules" spike/effect-ui-pixi/*.ts spike/effect-ui-pixi/*.mjs
+(no output)
+```
+
+Round 4 imports `effect`, `effect/ui`, `effect/ui/html`, `arcadekit` and `arcadekit/ui`, all public entry points.
+
+### Other checks and rerun
+
+`check-relay.mjs` (`{1: 151}`), `check-overlay.mjs` (`{1: 137}`), `check-mixed.mjs` and `types-overlay.mjs` (13 errors on their lines) still pass. Round 2's and round 3's shots changed only in the runner's position, so they were restored.
+
+```sh
+node spike/effect-ui-pixi/build.mjs
+node spike/effect-ui-pixi/sim-layers.ts
+node spike/effect-ui-pixi/check-layers.mjs
+node spike/effect-ui-pixi/types-layers.mjs
+npx tsc -p spike/effect-ui-pixi/tsconfig.json
+```
 
 ## Round 3: HTML overlay (shape C)
 
