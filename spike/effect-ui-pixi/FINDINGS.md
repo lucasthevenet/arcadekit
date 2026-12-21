@@ -1,8 +1,151 @@
 # Spike: arcadekit renderers as effect/ui Hosts (Pixi)
 
+Verdict after round 3: **shape C works, with six changes.** HTML screens and Pixi views stay apart at compile time. The overlay input rules hold with no input code in the game. Both roots paint in the same frame. The changes are listed under Round 3.
+
 Verdict after round 2: **viable on effect/ui's public API alone.** Every remaining change is on arcadekit's side. Round 1 verdict, kept for the record: **viable with changes.** The tree model works for game views. Wind Relay runs end to end on an effect/ui Pixi host with child scenes as components in three layers. The cost is per-frame allocation in effect/ui's element builders. With plain data nodes the host path matches `@arcadekit/pixi` within noise at 2000 and 5000 rects. With the builder API it costs 1.3x to 1.9x as much, in four runs.
 
 Claims are labelled **measured** (a run in this folder produced it), **inferred** (read from source, not run) or **guess**.
+
+## Round 3: HTML overlay (shape C)
+
+Round 3 asks whether shape C from `api-audit/REPORT.md` section 3.7 reads clearly and works. HTML screens have all of Effect UI. Canvas views are pure drawings into one Pixi root. The viewport is the only seam between them. The worry is that people will expect the Pixi side to have what the HTML side has. Arcadekit's side is in `arcade-view.ts` and `arcade-screen.ts`. The game is `relay-overlay.ts`. The proofs are `check-overlay.mjs`, `types-overlay.ts` and `types-overlay.mjs`. Round 2's files are unchanged, apart from a new page in `build.mjs`.
+
+### The shape as built
+
+```ts
+export const RelayView = Pixi.view(WindRelay).make({
+  size: SIZE,
+  draw: (h, model) => stage("stage",
+    layer("game",
+      rect("surface", { x: 0, y: 0, width: SIZE[0], height: SIZE[1], fill: 0x102a43 }),
+      bind("lobby", h.children.lobby(LobbyView), "Enter", new Start({ runId: "practice" })),
+      bind("race", h.children.race(RaceView), "KeyP", new PauseRun())),
+    layer("hud",
+      model._tag === "Racing" && !model.paused && text("pause", { x: 24, y: 120, value: "P to pause" })))
+})
+
+export const RelayScreen = Browser.screen(WindRelay).make({
+  view: (h, model) => h.viewport(RelayView, { label: "Wind Relay", scale: 2 },
+    model._tag === "Racing" && Browser.overlay(Chat(h, {})),
+    h.children.pause.active && Browser.modal("Paused", PauseMenu(h)),
+    model._tag === "Results" && Browser.modal("Results", ResultsMenu(h, model.ticks)))
+})
+```
+
+- **Names.** HTML is `Browser.screen(L).make({ view })` and canvas is `Pixi.view(L).make({ size, draw })`. The screen keeps effect/ui's own `view` key, the one `Html.component(...).make({ init, update, view })` uses, so it reads as Effect UI. The canvas `make` has no `init` or `update`, and its function is `draw`. The report suggested `Pixi.view(L).make({ view })`, which puts the same key on both kinds at the exact spot people write them. Type errors name the kinds as well: "Argument of type 'Screen<"screen", ...>' is not assignable to parameter of type 'View<...>'". This is a judgment from writing and reading the code, not a measurement.
+- **The viewport.** `h.viewport(view, options, ...overlays)` renders a `div` with the canvas and an overlay container. The container is the canvas's logical size (480×160) scaled by `scale` with a CSS transform, so overlay CSS is in canvas pixels. A `Mount.make` on the canvas creates the Pixi renderer, mounts the Pixi root and registers the root with the frame loop.
+- **Overlays** stack in argument order, each a full-size layer. `overlay(content)` is a plain layer and `modal(label, content)` a modal one. Both pass `null` through, so an overlay vanishes with an absent child.
+- **The menus** are HTML view functions with real buttons: Continue and Quit to lobby on pause, Back to lobby on results. The chat is an Effect UI component with its own Model.
+
+### What worked
+
+All three input rules held with no input code in the game (**measured**, `check-overlay.mjs`, three passing runs).
+
+| step | asserted |
+|---|---|
+| lobby | The overlay box equals the canvas box, 960×320 CSS px. `elementFromPoint` over the overlay hits the canvas. |
+| Enter | The race starts and the chat textbox is present. |
+| click chat, type `a b p`, Enter | The field holds `a b p`, then sends it as a chat line. Charges are still 2 and the race isn't paused. The overlay counted 6 keys and the game 0. |
+| click canvas, P | Focus is on the body. The pause dialog opens. The game counted 1 key. |
+| Space | Charges unchanged. The modal counted 1 key and the game 0. |
+| Tab | One Tab lands on Continue. `getByRole("button", { name: "Continue" })` finds exactly one. The chat under the modal never takes focus. |
+| Enter | The race resumes, the distance grows and the dialog is gone. |
+| race ends, click Back to lobby | The Results dialog reads "Finished in 100 ticks". Then the lobby shows and the chat is gone. |
+
+How the rules are enforced, all in `arcade-screen.ts`:
+
+1. **Keys typed into overlay controls.** The canvas mount adds one `keydown` listener on the document. A key whose target is inside the viewport's overlay container never reaches the Pixi root.
+2. **Modal.** At each key the listener looks for a modal layer in the overlay container (`:scope > [data-arcade-modal]`). The DOM is the record, so "while present" is exact: the flush that adds the dialog also turns game input off. The seam sets `inert` on overlays placed before a modal, which is why Tab skips the chat.
+3. **Non-modal.** A plain overlay changes nothing for keys outside its controls. P reached the race with the chat on screen.
+4. **Pointer.** The overlay container has `pointer-events: none`. A stylesheet the mount injects gives `auto` to buttons, fields and other controls, and to modal layers, which therefore block the canvas.
+
+Two roots fed from one frame works (**measured**). Each animation frame the loop steps the session and builds one frame with `project()`. It calls `html.setProps(frame)`, then `setProps` on each registered Pixi root. A probe on effect/ui's public `Renderer.onFlush` showed the HTML root had committed exactly once before each per-frame Pixi commit, in 148 of 148, 140 of 140 and 138 of 138 frames. The one other Pixi commit is the root's mount. So both roots commit in the same microtask checkpoint, HTML first, and paint together. Pixi commits per animation frame were `{1: 148}`, `{1: 140}` and `{1: 138}`, and the Pixi root mounted once per run.
+
+The compiler enforces the split (**measured**). `types-overlay.ts` has 13 `@ts-expect-error` lines and passes `tsc`. `types-overlay.mjs` strips the directives, recompiles, and checks that every error lands on a directed line and nowhere else.
+
+- In a Pixi layer, a child screen (`h.children.pause(PauseScreen)`), an Effect UI component, an HTML element and an overlay all fail.
+- In HTML, a child view (`h.children.race(RaceView)`), the view object, a Pixi node, `RelayView.component` and a Pixi node inside an overlay all fail.
+- The viewport rejects an unsized view, another scene's view and a screen.
+- A child screen can't send its parent's message (awkward point 2).
+
+Typing into the chat while the HTML root re-rendered every frame lost no characters.
+
+### What was awkward
+
+1. **effect/ui can't enforce the split by itself.** `View.Element` and `View.Child` carry no vocabulary, and a component call takes any `View.HelperBase`. With round 2's constructors, `layer("menu", html.button("Continue"))`, `layer("menu", Note(html, {}))` and `html.div(rect(...))` all compile (**measured**, a throwaway file under `tsc`, deleted). Only the runtime would catch them. So `arcade-view.ts` types Pixi nodes as an opaque `Node<Msg, R>` that is not a `View.Node`. That costs two casts where the constructors hand round 2's records to effect/ui. Every rejection in the type check except the screen-versus-view placements rests on this type.
+2. **A child screen can't drive its parent.** Continue and Back to lobby send WindRelay's messages. A screen bound to Pause sends only Pause's messages, and Pause has none, so the menus can't be child screens. They are view functions in WindRelay's screen, shown while `h.children.pause.active` is true. That reads fine, but Pause and Results now have no view of their own anywhere. The type error for trying reads badly: "Argument of type 'Continue' is not assignable to parameter of type '(payload: PointerPayload) => undefined'". Round 2's canvas menus hit the same wall and wrapped a parent key binding around the child placement.
+3. **One scene with a screen and a view.** `RelayScreen` and `RelayView` are both bound to WindRelay and read the same frame. The screen is what you mount, and the view is what its viewport shows. That part reads clearly. The confusing part is that `h.children` exists on both helpers with different rules: on the screen it takes screens, on the view it takes views. `h.children.race` is placed only in the view, and `h.children.pause` is only read (`.active`) in the screen. The view's HUD still reads `model.paused` for the same fact. A reader has to know which `h` they are in. The compiler does catch the wrong kind.
+4. **Overlays around child placements.** A child placement is `null` while the child is absent. The first `modal()` wrapped that `null` in a layer, so a modal would have blocked game input with nothing on screen. The type check exposed it, and `overlay` and `modal` now pass `null` through.
+5. **The Pixi root needs a registry.** The root is created inside the HTML tree's canvas mount, but its props can't flow through the HTML flush without a frame of lag. So the mount registers the root with a `Viewports` service and the loop feeds it directly, in about 10 lines. Two places now know about each Pixi root. The HTML root also re-renders every frame, because `project()` makes fresh props (round 1, friction 8). Its setProps to commit was 0.300 ms p50 in all three runs, and 0.600 to 0.700 ms p95 (**measured**). The Pixi root only exists after the first HTML commit plus Pixi's async `init`, so the canvas is blank for the first frames (**inferred**, not counted).
+6. **Focus and default actions.**
+   - The Pixi key broadcast can't say whether a binding used a key, so the viewport can't call `preventDefault` only for used keys. It prevents the scrolling keys (Space, arrows, Page Up, Page Down) and keeps every other default, which keeps Tab working. Round 2 prevented every key, which would break Tab here.
+   - A HUD field keeps focus. After sending a line, focus stays in the chat. Escape does nothing. Shift+Tab gets back to the page, and Space then boosts (**measured**, a scratch run). The flow clicks the canvas instead.
+   - The modal doesn't take focus when it opens. The flow needs that, since Space under the modal must be blocked rather than press Continue. A screen-reader user expects focus inside an `aria-modal` dialog, though. effect/ui's `dialog.modal(true)` moves focus, but it uses the top layer, which leaves the overlay's logical coordinates and makes the whole page inert.
+
+### Line counts
+
+Code lines, without blanks and comments.
+
+| | round 2 `relay-pixi.ts` | round 3 `relay-overlay.ts` |
+|---|---|---|
+| Lobby and race views | 13 | 13 |
+| Pause and results | 12, two Pixi views | 9, two HTML view functions |
+| Root | 22, one Pixi view with three layers | 25: `RelayView` 18, `RelayScreen` 7 |
+| Chat | none | 15, an Effect UI component |
+| View and screen code | 47 | 62, or 47 without the chat |
+| Loop and boot | 75 | 2 |
+| Whole file | 134 | 76 |
+| Game CSS | none | 9 rules, in `build.mjs` |
+
+Without the chat, the view and screen code is the same size. The loop moved to arcadekit's side. `arcade-screen.ts` is 198 code lines and `arcade-view.ts` 64. They hold the screen constructor, the seam, the input rules, the view constructor, the opaque nodes and the loop.
+
+### Verdict on shape C
+
+Yes. The two kinds read differently, mixing them fails to compile, the input rules hold with no game code, and both roots paint in the same frame. Change these parts.
+
+1. **Make the split an arcadekit type.** Canvas nodes need an opaque type, because effect/ui's own types allow every mix (awkward point 1). Section 3.7 says the compiler rejects mixing. That holds only with this type.
+2. **Rename as built.** `Browser.screen(L).make({ view })` and `Pixi.view(L).make({ size, draw })`.
+3. **Decide how a child screen reaches its parent.** The cheapest answer is documentation: a menu that sends the parent's messages lives in the parent's screen, gated on the child slot. The alternative is a child screen `onEmit` mapped at the placement, which needs screens to declare events. Either way, the type error for a parent message in a child screen needs a better message.
+4. **Overlays take `null`** and vanish with absent children.
+5. **Give the input root a focus policy.** Escape in an overlay field should return keys to the game. Call `preventDefault` only for keys a binding used, which needs key routing that reports use (round 1, item 5).
+6. **Optional: memoise the HTML root's props**, so it re-renders only when its scene or a child's status changes. It costs 0.3 ms per frame now.
+
+Not tested: a child screen placed in an overlay at runtime (only in the type check), a second viewport, pointer input on the canvas, a view's requirements (`R`) reaching the Pixi root, and HiDPI (`devicePixelRatio` was 1).
+
+### Casts
+
+None in `relay-overlay.ts`. Thirteen at boundaries (**measured** by grep).
+
+| file | count | where | why |
+|---|---|---|---|
+| `arcade-view.ts` | 4 | `node`, `inputs`, the draw result, `Object.create` (returns `any`) | The opaque `Node` over round 2's records, and Presentation's helper retyped as `Draw`. |
+| `arcade-screen.ts` | 4 | the loop's `send` and `step` | As in round 2: arcadekit's `Session` API. |
+| `arcade-screen.ts` | 3 | the `Schema.Any` mount arg (`any`), `child as Frame`, `logic as L & Runnable<L>` | The mount carries the view by identity. Presentation types children as plain snapshots. `Session.open` on a generic scene. |
+| `arcade-screen.ts` | 2 | `window.arcade`, `state as { model }` | Test hooks. |
+
+`seam` also takes `Html.H<any>`, because Presentation's message type isn't exported. There are five non-null assertions, on `defaultView`, `nextElementSibling` and two lookups.
+
+### Grep proof
+
+```sh
+$ grep -nE "effect/dist|ui/internal|html/internal|node_modules" spike/effect-ui-pixi/*.ts spike/effect-ui-pixi/*.mjs
+(no output)
+```
+
+Every effect import is a public entry point: `effect`, `effect/HKT`, `effect/ui` and `effect/ui/html`.
+
+### Shots and other checks
+
+`shots/overlay-race-chat.png`, `overlay-pause.png` and `overlay-results.png`. I looked at all three. The race shot shows the Pixi track, runner, boost count and "P to pause", with the chat at the canvas's bottom right holding the sent line "a b p". The pause shot shows the dimmed race under "Paused", Continue with its focus ring, and the inert chat beneath. The results shot shows "Finished in 100 ticks" over a Back to lobby button.
+
+`check-relay.mjs` still passes (`{1: 151}` and `{1: 158}`), and so do `check-mixed.mjs` and a one-rep bench smoke at 500 and 2000 rects. Round 2's shots changed only in the runner's position, so they were restored.
+
+```sh
+node spike/effect-ui-pixi/build.mjs
+node spike/effect-ui-pixi/check-overlay.mjs
+node spike/effect-ui-pixi/types-overlay.mjs
+npx tsc -p spike/effect-ui-pixi/tsconfig.json
+```
 
 ## Round 2: public API only
 
@@ -117,6 +260,11 @@ Cost: matches the adapter at 5000 rects, about 0.1 ms per frame slower at 2000 a
 | `bench.ts`, `run-bench.mjs` | N interpolated rects on the effect/ui host and on `@arcadekit/pixi`. |
 | `check-relay.mjs`, `check-mixed.mjs` | Playwright drivers. Screenshots land in `shots/`. |
 | `profile.mjs` | CDP sampling profile of one bench page. |
+| `arcade-view.ts` | Round 3. Canvas views: `Pixi.view(L).make({ size, draw })`, opaque Pixi nodes, the `Draw` helper. |
+| `arcade-screen.ts` | Round 3. HTML screens: `Browser.screen(L)`, `h.viewport`, `overlay` and `modal`, the overlay input rules, and the loop that feeds both roots. |
+| `relay-overlay.ts` | Round 3. Wind Relay as shape C: Pixi views for lobby and race, HTML pause and results menus, a chat. |
+| `check-overlay.mjs` | Round 3. Playwright flow with the input-rule and per-frame assertions. Shots are `shots/overlay-*.png`. |
+| `types-overlay.ts`, `types-overlay.mjs` | Round 3. The type split as `@ts-expect-error` lines, and a script that shows each error lands on its own line. |
 | `build.mjs`, `browser.mjs` | esbuild to `dist/*.html`. Launch helper (the repo's Playwright lacks its browser, so it falls back to the global one). |
 
 Rerun:
