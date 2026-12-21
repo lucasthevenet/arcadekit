@@ -17,17 +17,17 @@ const contract = Replica.define({
   interpolate: (a, b, t) => ({ x: a.x + (b.x - a.x) * t })
 })
 const setup = (options: Replica.Limits & { every?: number; keyframeEvery?: number } = {}) =>
-  Replica.project(Race, contract, {
+  contract.make({ game: Race,
     ...options,
     shared: () => "cup",
-    owner: ({ model }, player) => ({ secret: player + "-only", ready: model.ready[player] }),
+    owner: ({ model }, { player }) => ({ secret: player + "-only", ready: model.ready[player] }),
     entities: ({ model }) => Race.players.map(id => ({ id, x: model[id], y: 0, hidden: "server-only" })),
     id: car => car.id,
     interest: ({ model }, player) => player === null ? () => true :
       Interest.radius({ x: model[player], y: 0 }, { enter: 4, exit: 6 }),
     entity: car => ({ x: car.x })
   })
-const initial = Track.initial({})
+const initial = Track.initial({}, { players: Race.players.length })
 const state = (tick: number, coral = tick, mint = 0) =>
   ({ ...initial, tick, model: { ...initial.model, coral, mint } })
 const decoder = (history = 32) => Replica.receiver(contract, { player: "coral", match, signature: Race.signature, history })
@@ -175,7 +175,7 @@ it("cross-session, forged or malformed messages cannot mutate a view or select a
 
 it("projections reject excess fields, duplicate IDs and oversized packets before publication", () => {
   const plain = Replica.define({ name: "x", version: 1, shared: Schema.Int, entity: Schema.Struct({ x: Schema.Int }) })
-  const publish = (extra: boolean) => Replica.project(Race, plain, {
+  const publish = (extra: boolean) => plain.make({ game: Race,
     entities: () => [1, 2], interest: () => () => true, id: () => "repeat",
     shared: () => 0, entity: x => extra ? { x, leak: "unexpected" } : { x }
   }).open(match, null)
@@ -279,9 +279,9 @@ it.effect("a blocked writer coalesces unsent views and receives a usable latest 
 
 it.effect("a failed projection closes just that peer and never falls back to a raw checkpoint", () =>
   Effect.gen(function*() {
-    const replication = Replica.project(Race, contract, {
+    const replication = contract.make({ game: Race,
       entities: () => [], interest: () => () => false, id: () => "", entity: () => ({ x: 0 }), shared: () => "cup",
-      owner(state, player) {
+      owner(state, { player }) {
         if (player === "mint" || state.tick > 2) throw new Error("projection")
         return { secret: player, ready: 0 }
       }

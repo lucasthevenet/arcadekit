@@ -1,5 +1,7 @@
 /** Describe the inputs to an update and the events it can produce. */
 export * as Message from "./Message.js"
+/** Read membership independently from scene state. */
+export * as Roster from "./Roster.js"
 /** Submit player-authorized requests to a local or remote session. */
 export * as Player from "./Player.js"
 /** Declare a fact that scene rules can emit and policies can act on after confirmation. */

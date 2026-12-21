@@ -1,3 +1,4 @@
+import { describe, member as runtime } from "../internal/keyed.js"
 import { replay as replayFormat } from "../internal/formats.js"
 import * as Effect from "effect/Effect"
 import type { Definition } from "../Composition.js"
@@ -5,7 +6,7 @@ import * as Input from "../Input.js"
 import * as Scene from "../Scene.js"
 import * as Checkpoint from "../internal/checkpoint.js"
 import {
-  bubble, children, inspect, node, walk, simulate, type Frame, type Nodes, type Participant
+  assemble, bubble, children, expand, inspect, node, walk, simulate, stageTree, type Submission, type Frame, type Nodes, type Participant
 } from "../internal/nodes.js"
 import { type Reaction } from "../internal/simulation.js"
 import { decodeFact, evidence } from "./evidence.js"
@@ -76,7 +77,7 @@ export function play<G extends Program>(
       tick = anchor.tick
       validateAnchor(anchor)
       let checkpoint = anchor.checkpoint
-      const game: Game | undefined = Scene.isTree(program)
+      const game: Game | undefined = "nodes" in JSON.parse(checkpoint)
         ? { initial: program, name: program.spec.name, version: program.spec.version ?? 1 }
         : undefined
       let roots: Nodes<Slot>
@@ -108,6 +109,7 @@ export function play<G extends Program>(
         frames = []
         const incoming = new Map(item.boundary?.incoming?.map(source => [source.id, source]))
         if (incoming.size !== (item.boundary?.incoming?.length ?? 0)) throw new TypeError("Duplicate hosted source")
+        const batches = new Map<number, Submission>()
         for (const { slot } of participants) {
           if (slot.external) {
             const source = incoming.get(slot.id)
@@ -118,7 +120,7 @@ export function play<G extends Program>(
             incoming.delete(slot.id)
             continue
           }
-          const expected = item.frames[frames.length]!
+          const expected = item.frames[batches.size]!
           const { scene, id } = slot
           const { name } = scene.spec
           if (id !== expected.id || name !== expected.name) throw new TypeError("Wrong scene instance or order")
@@ -126,13 +128,22 @@ export function play<G extends Program>(
             Effect.map(scene.decodeMessage(r.message), message => r.player ? { player: r.player, message } : message)).pipe(Effect.mapError(invalid))
           // Receipts already carry every command in dispatch order. Only replay the controls here.
           const input = expected.inputs.map(values => ({ input: Input.sample(scene.spec.input ?? Input.empty, values), commands: [] }))
-          let frame: Frame
-          try {
-            frame = simulate(slot, messages, input, undefined, reactions.get(slot.id), expected.roster)
-            bubble(slot, frame, reactions)
-          } catch (cause) {
-            throw new SimulationFailed({ tick, scene: name, cause })
-          }
+          batches.set(slot.id, { messages, input, roster: expected.roster })
+        }
+        const root = roots[0]!.slot
+        const first = batches.get(root.id)!
+        let staged: Map<number, Frame>
+        try {
+          staged = game ? stageTree(root, batches, reactions)
+            : new Map([[root.id, simulate(root, first.messages, first.input, undefined, undefined, first.roster)]])
+        } catch (cause) {
+          throw new SimulationFailed({ tick, scene: root.scene.spec.name, cause })
+        }
+        for (const { slot } of active) {
+          const expected = item.frames[frames.length]!
+          const { scene, id } = slot
+          const { name } = scene.spec
+          const frame = staged.get(id)!
           mismatch(tick, expected, evidence(slot, frame, tape.worlds), name)
           for (const command of frame.commands ?? []) {
             if (!("_tag" in command)) continue
@@ -147,7 +158,7 @@ export function play<G extends Program>(
         if (incoming.size) throw new TypeError("Unrecognized hosted source")
         if (game && item.boundary) {
           const b = item.boundary
-          const tree = Scene.isTree(game.initial)
+          const tree = Scene.hasChildren(game.initial)
           checkBoundary(b, lastId, lastKey, tree)
           mismatch(tick, b.requested ?? [], requested)
           if (b.tree !== undefined) {
@@ -169,15 +180,16 @@ export function play<G extends Program>(
                   old.bound?.name !== slot.bound?.name || old.bound?.key !== slot.bound?.key) {
                 throw new TypeError("Changed identity")
               }
-              mismatch(tick, slot.scene.checkpoint(slot.state as never), old.scene.checkpoint(old.state as never))
+              mismatch(tick, runtime(slot.scene).save(slot.state as never), runtime(old.scene).save(old.state as never))
             }
             roots = next.nodes
           } else {
             // Rebuild closures using the new parent model even when membership
             // did not change. A closure retained from an older tick is stale.
             for (const { slot } of walk(roots)) {
-              if (!Scene.isTree(slot.scene) || slot.external) continue
+              if (!Scene.hasChildren(slot.scene) || slot.external) continue
               const bindings = children(slot.scene, slot.selection ?? slot.state)
+              slot.selected = bindings.selected
               const active = slot.children ?? []
               if (bindings.size !== active.length) throw new TypeError("Missing child edit")
               for (const member of active) {
@@ -191,6 +203,15 @@ export function play<G extends Program>(
               }
             }
           }
+          const committed = new Map<number, Frame["state"]>()
+          for (const { slot } of walk(roots, true)) {
+            assemble(slot)
+            if (slot.selected) committed.set(slot.id, slot.state)
+          }
+          frames = frames.map(entry => {
+            const state = committed.get(entry.id)
+            return state ? Object.freeze({ ...entry, frame: Object.freeze({ ...entry.frame, state }) }) : entry
+          })
           lastId = b.lastId
           lastKey = b.lastKey
           pending = b.pending
@@ -203,9 +224,13 @@ export function play<G extends Program>(
       }
       const common = { tick, checkpoint, hash: Snapshot.hash(checkpoint) }
       // The declaring scene owns the restored state and frame paired with its name and id.
-      const position = game
-        ? Object.freeze({ ...common, state: Object.freeze({ tick, ...inspect(roots), pending }), frames: Object.freeze(frames) })
-        : Object.freeze({ ...common, state: roots[0]!.slot.state, frame: frames[0]?.frame })
+      const state = roots[0]!.slot.state
+      const position = Scene.hasChildren(program)
+        ? Object.freeze({
+          ...common, frames: Object.freeze(frames),
+          state: describe(program, state, { ...inspect(game ? roots : expand(program, state).nodes), pending })
+        })
+        : Object.freeze({ ...common, state, frame: frames[0]?.frame })
       return position as unknown as Position<G>
     } catch (cause) {
       return yield* Effect.fail(cause instanceof Diverged || cause instanceof SimulationFailed ? cause : invalid(cause))

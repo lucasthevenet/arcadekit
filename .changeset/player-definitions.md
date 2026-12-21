@@ -2,4 +2,4 @@
 "arcadekit": minor
 ---
 
-Add Player.define and typed player programs. A player owns a single model, input layout, messages, events and deterministic timers. An arena supplies the simulation clock.
+Store `Player.Id` in ordinary game state and read `$.inputOf(id)` in scene updates, steps and ECS systems. A disconnected or unassigned player gives neutral controls. Get the sender ID from `$.player.member` and use `Player.Id.make(value)` for custom rosters.

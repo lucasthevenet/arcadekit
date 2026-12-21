@@ -10,7 +10,7 @@ import * as Stream from "effect/Stream"
 import type { Component, View } from "effect/ui"
 import { BrowserHost, type Html } from "effect/ui/html"
 import * as Session from "../Session.js"
-import type * as Scene from "../Scene.js"
+import * as Scene from "../Scene.js"
 
 interface Selection<D extends Scene.Spec, Props> {
   readonly props: (model: Scene.Model<D>, state: Scene.State<D>) => Props
@@ -70,6 +70,10 @@ export interface Handle {
 
 type Single<D extends Scene.Spec> = Pick<Session.Session<D>, "scene" | "changes" | "send">
 type Match<S extends Scene.Any, P> = Pick<Session.Match<S, never, P>, "changes" | "send">
+function single<D extends Scene.Spec, S extends Scene.Any, P>(handle: Single<D> | Match<S, P>): handle is Single<D> {
+  return "scene" in handle && !Scene.hasChildren(handle.scene)
+}
+
 interface Current<D extends Scene.Spec> {
   readonly id: number
   readonly state: Scene.State<D>
@@ -87,8 +91,9 @@ export function mount<S extends Scene.Any, P, D extends Scene.Spec, Props, Targe
   handle: Single<D> | Match<S, P>, hud: Overlay<D, Props, Target, R>, target: Target
 ) {
   const { scene } = hud
-  if ("scene" in handle && !sameScene(handle.scene, scene)) throw new TypeError("Overlay belongs to a different scene")
-  const snapshots: Stream.Stream<Current<D> | undefined, Session.Closed> = "scene" in handle
+  const leaf = single<D, S, P>(handle)
+  if (leaf && !sameScene(handle.scene, scene)) throw new TypeError("Overlay belongs to a different scene")
+  const snapshots: Stream.Stream<Current<D> | undefined, Session.Closed> = leaf
     ? handle.changes(state => ({ id: 0, state }))
     : handle.changes(s => s.scenes.find(item => sameScene(item.scene, scene) && item.status === "active") as Current<D> | undefined)
   const run = Effect.scoped(Effect.gen(function*() {
@@ -123,7 +128,7 @@ export function mount<S extends Scene.Any, P, D extends Scene.Spec, Props, Targe
     }))
     const dispatch = Effect.forever(Effect.gen(function*() {
       const { id, message } = yield* Queue.take(queue)
-      if ("scene" in handle) yield* handle.send(message)
+      if (leaf) yield* handle.send(message)
       else {
         // The snapshot can already be stale by the time we take the match lock.
         const send = handle.send as Session.Match<Scene.Scene<D>>["send"]

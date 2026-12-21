@@ -56,7 +56,11 @@ it.effect("a restored tree and uninterrupted play agree across nested covers, pa
       if (mode === "racing") assert.deepEqual(yield* statuses, ["paused", "paused", "active"])
       if (mode === "lobby") assert.equal(replay.state.current.id, 6)
     }
-    assert.deepEqual(yield* copy.read(s => s.current.state), Dice.initial({}, { seed: 0xfeed }))
+    let direct = Root.initial({}, { seed: 0xfeed })
+    for (const mode of ["racing", "paused", "racing", "split", "lobby", "split", "restart"] as const) {
+      direct = Root.step(direct, { messages: [new Select({ mode })] }).state
+    }
+    assert.deepEqual(yield* copy.read(s => s.current.state), direct.children.dice)
   }), 4000)
 
 it.effect("checkpoints keep the committed tick, exclude pending work and never replay confirmed policies", () =>

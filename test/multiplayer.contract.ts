@@ -1,6 +1,6 @@
 import { WindRelay } from "../examples/relay/relay.ts"
 import { Effect, Schema, type Scope } from "effect"
-import { Session, Input, type Scene } from "arcadekit"
+import { Session, Input, Scene } from "arcadekit"
 import { Multiplayer } from "arcadekit/multiplayer"
 import { Replay } from "arcadekit/replay"
 import { Ranked, type Scores, type Unavailable } from "../examples/race/ranked.ts"
@@ -61,5 +61,14 @@ Multiplayer.host(net, {}, { match: "id" })
 // @ts-expect-error authority policy services must be provided
 Effect.runPromise(Effect.scoped(open))
 
-// @ts-expect-error replicate a single scene, such as the arena owned by the local parent
-Multiplayer.define(WindRelay, { maxPlayers: 2 })
+// A scene with conditional children is a valid rollback root.
+Multiplayer.rollback(WindRelay, { maxPlayers: 2 })
+
+const Prepared = Scene.define({ name: "Prepared", prepared: Schema.Int }).logic({})
+const asyncChild = Prepared.pipe(Scene.withPreparation(Scene.prepare(Prepared, Effect.succeed(7))))
+const asyncParent = Scene.define({
+  name: "AsyncParent", children: () => ({ counter: Scene.child(asyncChild, {}) })
+}).logic({})
+Session.open(asyncParent, {})
+// @ts-expect-error rollback cannot await a loader when a child enters during prediction
+Multiplayer.rollback(asyncParent, { maxPlayers: 2 })

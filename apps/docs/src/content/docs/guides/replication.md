@@ -3,7 +3,7 @@ title: "State replication"
 topics: [replication]
 ---
 
-Use `Replica.define` to specify exactly what a client can receive. `Replica.project` runs on the authority and selects the data for each connection. With a projection installed, the server sends views of **confirmed state**. Scene checkpoints, input batches, random state and rollback history stay on the server. The host still supports prediction, rollback, policies and `Replay.record`. Clients render the received views without running the simulation locally.
+Use `Replica.define` to specify exactly what a client can receive. The projection you supply to `view.make` runs on the authority and selects the data for each connection. With a projection installed, the server sends views of **confirmed state**. Scene checkpoints, input batches, random state and rollback history stay on the server. The host still supports prediction, rollback, policies and `Replay.record`. Clients render the received views without running the simulation locally.
 
 ```ts
 import { Effect, Schema } from "effect"
@@ -19,10 +19,11 @@ const standings = Replica.define({
   interpolate: (a, b, t) => ({ x: a.x + (b.x - a.x) * t })
 })
 
-const replication = Replica.project(Race, standings, {
+const replication = standings.make({
+  game: Race,
   every: 3,
   shared: () => "Final",
-  owner: ({ model }, player) => ({ dashReady: model.ready[player] }),
+  owner: ({ model }, { player }) => ({ dashReady: model.ready[player] }),
   entities: ({ model }) => Race.players.map(id => ({ id, x: model[id], y: 0 })),
   id: car => car.id,
   interest({ model }, player) {
@@ -44,9 +45,30 @@ const session = Effect.scoped(Effect.gen(function*() {
 }))
 ```
 
+## Keep a hand private
+
+A view can omit entities entirely. For a card game, keep the deck and hands on the server. Publish a count to everyone and select a hand by the confirmed member ID.
+
+```ts
+const DuelView = Replica.define({
+  name: "Duel", version: 1, messages: [PlayCard],
+  shared: Schema.Int, owner: Schema.Array(Schema.String)
+})
+
+const replication = DuelView.make({
+  scene: Duel,
+  shared: ({ model }) => model.played,
+  owner: ({ model }, { member }) => model.hands[member] ?? []
+})
+```
+
+Pass this projection to `ServerHost.start` or `ServerHost.open`. The host binds the seat order. The optional `scene` field lets TypeScript infer the model when the projection is declared separately. Inline projections can infer it from the host. Use `game` for a pre-bound game when you need to call `.open` on the plan yourself. If the public contract lists messages, they must match the player messages declared by the authority.
+
+A spectator never receives an owner payload. A private publisher rejects a change of member. Reconnecting creates a new publisher. The [seat and view tests](../../../../../../test/seat-views.test.ts) check the packets for two players, a replacement and a spectator. The current host still schedules inputs by tick and can roll back unconfirmed state.
+
 ## Choose a view
 
-- `shared` carries match data. `owner` is optional and receives the player ID assigned by `member.serve`. Supply its schema and projection together. A spectator has player ID `null`. The server skips `owner` for spectators, including on joins and full refreshes. Decide explicitly which entities a spectator may see.
+- `shared` carries match data. `owner` is optional and receives the confirmed recipient as `{ member, slot, player }`. The `player` field is the seat label. Supply its schema and projection together. A spectator has player ID `null`. The server skips `owner` for spectators, including on joins and full refreshes. Decide explicitly which entities a spectator may see.
 - `entities(state, player)` can enumerate model rows, ECS results or nearby candidates from a spatial index. Give each row a stable string ID. Include a generation if an ID can be reused. The server constructs `interest` once per view and checks each candidate before calling `entity`. The second predicate argument tells you whether the previous published view included this ID.
 - `Interest.radius` supports circles and spheres. A larger exit radius reduces churn at the boundary. `Interest.box` supports rectangles and 3D boxes. `Interest.regions(ids)` tests a region ID against a subscription. Apply team or permission checks on every update, including to previously visible IDs.
 - Keep projections synchronous and explicit. The codecs check for unexpected fields, but a field deliberately included in `shared` or `entity` is visible to its recipients. Clients can retain anything previously sent. Never rely on hiding UI or removing an entity to revoke knowledge. Keep sensitive rules and content out of client bundles.

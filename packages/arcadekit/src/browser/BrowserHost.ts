@@ -154,7 +154,7 @@ function startWeb<L extends Scene.Any, R>(
     }).pipe(Scope.provide(lifetime), Effect.onError(cause => Scope.close(lifetime, Exit.failCause(cause))))
     const { step, ...handle } = session
     const tick = Effect.gen(function*() {
-      const input = yield* registry.sample(frames, Scene.isTree(screen.logic))
+      const input = yield* registry.sample(frames, Scene.hasChildren(screen.logic))
       const result = yield* step(input as never)
       frames.publish(result.state)
     })
@@ -179,7 +179,7 @@ export function attach<L extends Scene.Any, R>(
     const repaint = Effect.gen(function*() {
       const time = yield* next
       if (target.ownerDocument.hidden) return
-      yield* registry.sample(frames, Scene.isTree(screen.logic))
+      yield* registry.sample(frames, Scene.hasChildren(screen.logic))
       registry.draw(frames, { alpha: 1, steps: 0, dropped: 0, backlog: 0 }, time)
     })
     const fiber = yield* Effect.forkScoped(Effect.raceFirst(Effect.forever(repaint), registry.failure))

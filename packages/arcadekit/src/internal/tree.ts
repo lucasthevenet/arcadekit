@@ -8,7 +8,8 @@ import {
 } from "../Composition.js"
 import * as Scene from "../Scene.js"
 import { checkpoint, handlerTags, type Start } from "./checkpoint.js"
-import { children, initialize, node, walk, type Slot, type Tree, type Participant, type Nodes, type State } from "./nodes.js"
+import { assemble, children, initialize, type Binding, node, walk, type Slot, type Tree, type Participant, type Nodes, type State } from "./nodes.js"
+import { childSeed, type Parent } from "./keyed.js"
 import { commands, Offline, Fixtures } from "./commands.js"
 import { inbox } from "./runtime.js"
 import { empty, prepare, resources, settings, type Settings } from "./settings.js"
@@ -81,16 +82,24 @@ export function sceneTree<S extends Scene.Any, I extends S, R, P>(
 
     function acquire(slot: Slot<S>, parent?: ViewParent) {
       return Effect.gen(function*() {
-        if (!offline) yield* resources(slot.scene, slot.settings, slot.state, slot.id) as Effect.Effect<void, P, R>
+        if (!offline && !Scene.hasChildren(slot.scene)) yield* resources(slot.scene, slot.settings, slot.state, slot.id) as Effect.Effect<void, P, R>
         if (prepareView) yield* prepareView(slot, parent)
         const owner = yield* commands(slot.scene, slot.input.deliver)
         return Object.assign(slot, { commands: owner })
       })
     }
 
+    function complete(slot: Slot<S>) {
+      assemble(slot)
+      if (offline || slot.external) return Effect.void
+      return resources(slot.scene, slot.settings, slot.state, slot.id).pipe(Scope.provide(slot.scope)) as Effect.Effect<void, P, R>
+    }
+
     interface Origin {
+      readonly players: number
+      readonly seed?: number
       readonly parentId: number
-      readonly binding: Scene.Mount
+      readonly binding: Binding
       readonly bound: NonNullable<Participant<S>["bound"]>
       readonly view: ViewParent | undefined
       readonly session?: Effect.Effect<unknown, unknown, unknown>
@@ -129,15 +138,20 @@ export function sceneTree<S extends Scene.Any, I extends S, R, P>(
         if (scene.spec.prepared) {
           if (offline) {
             const fixture = Object.hasOwn(fixtures, scene.spec.name) && fixtures[scene.spec.name]
-            if (!fixture) throw new TypeError("Missing replay fixture for " + scene.spec.name)
-            prepared = fixture(rawProps as never)
+            const config = settings(scene)
+            if (fixture) prepared = fixture(rawProps as never)
+            else if ("prepared" in config) prepared = config.prepared
+            else throw new TypeError("Missing replay fixture for " + scene.spec.name)
           } else prepared = yield* prepare(scene, config, rawProps, id) as Effect.Effect<unknown, P, R>
         }
         if (!scene.spec.inherited && scene.spec.clock.hz !== initial.spec.clock.hz) throw new TypeError("Conflicting child clock")
-        const { state } = initialize(scene, rawProps, id, { seed, prepared, players })
+        const { state } = initialize(scene, rawProps, id, { seed: origin?.seed ?? seed, prepared, players: origin?.players ?? players })
         const slot = yield* acquire({ scene, id, state, settings: config, scope, input: inbox(inputLimit),
           ...(parentId !== undefined && { parentId }), ...(binding && { binding }), ...(bound && { bound }) }, view)
-        if (Scene.isTree(scene)) yield* reconcile(slot, state, true)
+        if (Scene.hasChildren(scene)) {
+          yield* reconcile(slot, state, true)
+          yield* complete(slot)
+        }
         return slot
       }).pipe(Scope.provide(scope), Effect.provideContext(context))
     }
@@ -148,7 +162,7 @@ export function sceneTree<S extends Scene.Any, I extends S, R, P>(
         if (saved.external && !offline) {
           const local = saved.binding!
           const slot = yield* enter(local.scene as S, local.props, scope, inherited, {
-            parentId: saved.parentId!, binding: local, bound: saved.bound!, view
+            players: (saved.state as Parent).players.length, parentId: saved.parentId!, binding: local, bound: saved.bound!, view
           })
           return { slot, status }
         }
@@ -156,6 +170,7 @@ export function sceneTree<S extends Scene.Any, I extends S, R, P>(
         const config = offline ? inherited : settings(identity.scene, inherited)
         const slot = yield* acquire({ ...identity, scope, settings: config, input: inbox(inputLimit) }, view).pipe(Scope.provide(scope))
         if (children) slot.children = yield* hydrate(children, scope, config, selection(saved, saved.selection ?? saved.state))
+        if (children) yield* complete(slot)
         return { slot, status }
       }))
     }
@@ -190,7 +205,7 @@ export function sceneTree<S extends Scene.Any, I extends S, R, P>(
     function same(a: Selection, b: Selection) {
       return a.size === b.size && [...a].every(([name, binding]) => {
         const next = b.get(name)
-        return next?.scene === binding.scene && (next.key ?? "") === (binding.key ?? "")
+        return next?.scene === binding.scene && next.key === binding.key
       })
     }
 
@@ -200,12 +215,12 @@ export function sceneTree<S extends Scene.Any, I extends S, R, P>(
       return Effect.gen(function*() {
         const active = children(parent.scene, state)
         const old = parent.children ?? []
+        const installed = new Map(old.map(({ slot }) => [slot.bound!.name, slot]))
         const retained = new Map<string, Slot<S>>()
-        const fresh = new Map<string, Scene.Mount>()
+        const fresh = new Map<string, Binding>()
         for (const [name, binding] of active) {
-          const member = old.find(({ slot }) => slot.bound?.name === name &&
-            slot.bound.key === (binding.key ?? "") && slot.scene === binding.scene)
-          if (member) retained.set(name, member.slot)
+          const slot = installed.get(name)
+          if (slot && slot.bound!.key === binding.key && slot.scene === binding.scene) retained.set(name, slot)
           else fresh.set(name, binding)
         }
         const load = (scopes: Scope.Closeable[]) => Effect.gen(function*() {
@@ -214,14 +229,15 @@ export function sceneTree<S extends Scene.Any, I extends S, R, P>(
             id: parent.id, state,
             children: new Map([...active].map(([name, binding]) => {
               const slot = retained.get(name)
-              return [name, { status: binding.status ?? "active", hosted: !!slot?.external, pending: !!slot && loads.has(slot.id) }]
+              return [name, { status: binding.status, hosted: !!slot?.external, pending: !!slot && loads.has(slot.id) }]
             }))
           }
           for (const [name, binding] of fresh) {
             const scope = yield* Scope.fork(parent.scope)
             scopes.push(scope)
             const child = yield* enter(binding.scene as S, binding.props, scope, parent.settings, {
-              parentId: parent.id, binding, bound: { name, key: binding.key ?? "" }, view
+              players: (state as Parent).players.length, seed: childSeed(state as Parent, name, binding.key),
+              parentId: parent.id, binding, bound: { name, key: binding.key }, view
             })
             ready.set(name, child)
           }
@@ -259,10 +275,11 @@ export function sceneTree<S extends Scene.Any, I extends S, R, P>(
           last = Object.freeze({ _tag: "Applied", key: change.key })
         }
 
+        parent.selected = active.selected
         const next = [...active].map(([name, binding]) => {
           const slot = retained.get(name) ?? ready!.get(name)!
           slot.binding = binding
-          return { slot, status: binding.status ?? "active" }
+          return { slot, status: binding.status }
         })
         if (parent.selection) {
           delete parent.selection
@@ -273,7 +290,7 @@ export function sceneTree<S extends Scene.Any, I extends S, R, P>(
         if (!initial) edited = true
         parent.children = next
         for (const member of old) {
-          if (next.some(item => item.slot === member.slot)) continue
+          if (retained.get(member.slot.bound!.name) === member.slot) continue
           retired.add(member.slot)
           for (const { slot } of walk([node(member.slot)])) {
             yield* cancel(slot.id)
@@ -292,6 +309,7 @@ export function sceneTree<S extends Scene.Any, I extends S, R, P>(
         const binding = target.binding!
         const view = selection(parent, state, target, !!session)
         const load = enter(target.scene, binding.props, scope, parent.settings, {
+          players: (state as Parent).players.length, seed: childSeed(state as Parent, target.bound!.name, binding.key),
           parentId: parent.id, binding, bound: target.bound!, view, ...(session && { session })
         }).pipe(
           Effect.interruptible, Effect.onError(cause => Scope.close(scope, Exit.failCause(cause)))

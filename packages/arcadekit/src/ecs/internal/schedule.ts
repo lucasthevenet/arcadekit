@@ -2,7 +2,8 @@ import type { Entity } from "../Entity.js"
 import type * as Relation from "../Relation.js"
 import type * as Message from "../../Message.js"
 import type * as Event from "../../Event.js"
-import type * as Input from "../../Input.js"
+import * as Input from "../../Input.js"
+import { inputReader } from "../../internal/roster.js"
 import { PhysicsContacts, type ContactSource, type Frame } from "../../internal/world.js"
 import type * as Component from "../Component.js"
 import * as Phase from "../Phase.js"
@@ -136,6 +137,7 @@ function run(system: System.System, draft: Draft, frame: Frame) {
   const context = Object.freeze({
     targets: links("forward"), sources: links("reverse"),
     tick: frame.tick, dt: frame.dt, players, input: players[0]!.input,
+    inputOf: inputReader(frame.roster, players, (spec.input ?? Input.empty).neutral),
     random: Object.assign(() => { guard(); return frame.random() }, {
       for(key: string) {
         guard()

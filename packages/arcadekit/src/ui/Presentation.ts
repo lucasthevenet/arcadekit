@@ -1,4 +1,4 @@
-import { childState, type ChildState, type Bindings } from "../internal/children.js"
+import { views, childState, type ChildState, type Bindings } from "../internal/children.js"
 import { sameScene } from "../internal/settings.js"
 import { Context, Effect, Queue, Schema, Stream, type Scope } from "effect"
 import type { Kind, TypeLambda } from "effect/HKT"
@@ -59,8 +59,8 @@ type Distinct<L extends Scene.Any, X> = X extends Extension
 /** The vocabulary comes from the host. Only child placement and world drawing belong to ArcadeKit. */
 export type Helper<K, V extends View.Elements, F extends TypeLambda, L extends Scene.Any, C extends TypeLambda = NoPlacement, X = undefined> =
   View.WithTags<Scene.Intent<L["spec"]> | LocalIntent<X>, Scene.Props<L["spec"]>, V> & (X extends Extension ? { readonly local: Local<X> } : {}) & {
-    readonly children: {
-      readonly [N in keyof Bindings<L>]-?: Child<K, Extract<Bindings<L>[N], Scene.Mount>["scene"], Scene.Intent<L["spec"]> | LocalIntent<X>, C>
+    readonly children: Scene.Children<L["spec"]> & {
+      readonly [N in keyof Bindings<L>]-?: Child<K, Extract<Bindings<L>[N], { scene: Scene.Any }>["scene"], Scene.Intent<L["spec"]> | LocalIntent<X>, C>
     }
     readonly viewport: Kind<F, never, never, never, L["spec"]>
   }
@@ -99,22 +99,19 @@ export function host<F extends TypeLambda, C extends TypeLambda = NoPlacement>()
           const snapshot = h.props
           const state = snapshot.state as Scene.State<L["spec"]>
           // Conditional entries can be absent. Reading a placer never creates an instance.
-          const children = new Proxy({}, {
-            get(_, name) {
-              if (typeof name !== "string") return undefined
-              const bound = snapshot.children.get(name)
-              const place = (child: Screen<K, Scene.Any, unknown> | object, options?: unknown) => {
-                if (!bound || bound.status === "sleeping") return null
-                // The same typed host operation can target the bound instance instead of the parent.
-                if (!("component" in child)) {
-                  if (!placeRenderer) throw new TypeError("Wrong child view for " + name)
-                  return placeRenderer(h, bound)(child as never, options as never)
-                }
-                if (!("kind" in child) || !("logic" in child) || child.kind !== kind || !sameScene(child.logic, bound.logic)) throw new TypeError("Wrong child view for " + name)
-                return (child as Screen<K, Scene.Any, unknown>).component(h, { key: String(bound.id), props: bound, onEmit: event => event })
+          const children = views(state.children, name => {
+            const bound = snapshot.children.get(name)
+            const place = (child: Screen<K, Scene.Any, unknown> | object, options?: unknown) => {
+              if (!bound || bound.status === "sleeping") return null
+              // The same typed host operation can target the bound instance instead of the parent.
+              if (!("component" in child)) {
+                if (!placeRenderer) throw new TypeError("Wrong child view for " + name)
+                return placeRenderer(h, bound)(child as never, options as never)
               }
-              return Object.assign(place, childState(bound))
+              if (!("kind" in child) || !("logic" in child) || child.kind !== kind || !sameScene(child.logic, bound.logic)) throw new TypeError("Wrong child view for " + name)
+              return (child as Screen<K, Scene.Any, unknown>).component(h, { key: String(bound.id), props: bound, onEmit: event => event })
             }
+            return Object.assign(place, childState(bound))
           })
           const helper = Object.create(h, {
             ...(extension && { local: { value: local } }), props: { value: state.props }, children: { value: children },
@@ -145,7 +142,7 @@ export class Frames extends Context.Service<Frames, {
   readonly send: (id: number, message: unknown) => void
 }>()("arcadekit/Presentation/Frames") {}
 
-export type Live<L extends Scene.Any> = L extends Scene.Tree
+export type Live<L extends Scene.Any> = L extends Scene.WithChildren
   ? Pick<Session.Match<Scene.Members<L>, never, unknown>, "read" | "changes" | "send" | "player">
   : Pick<Session.Session<L["spec"]>, "read" | "changes" | "send" | "player" | "players">
 export type Services<L extends Scene.Any> = Scene.Requirements<L>
@@ -161,7 +158,7 @@ function project(logic: Scene.Any, value: unknown) {
     flat.set(id, node)
     return node
   }
-  if (!Scene.isTree(logic)) return { root: append(logic, 0, value), flat }
+  if (!Scene.hasChildren(logic)) return { root: append(logic, 0, value), flat }
   const snapshot = value as Session.Snapshot<Scene.Any>
   for (const item of snapshot.scenes) {
     const node = append(item.scene, item.id, item.state, !!item.hosted, item.pending !== undefined, item.status)
@@ -207,7 +204,7 @@ export function attach<L extends Scene.Any, R, E>(
       const message = yield* target.logic.decodeMessage(event.message) as Effect.Effect<Message, Scene.InvalidMessage>
       const player = target.logic.spec.messages?.find(a => a.tag === message._tag)?.source === "player"
       const address = { instance: event.id, slot }
-      if (Scene.isTree(logic)) {
+      if (Scene.hasChildren(logic)) {
         const tree = live as Tree
         if (player) yield* tree.player(target.logic, address).send(message as never)
         else yield* tree.send(target.logic, message as never, address)

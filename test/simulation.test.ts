@@ -65,6 +65,20 @@ test("checkpoint identity, schema, RNG state and game invariants are all recheck
   assert.throws(() => Race.step({ ...start }), /Expected state from this scene/)
 })
 
+test("only the scene that issued a snapshot can use it directly", () => {
+  const spec = Scene.define({ name: "Counter", model: Schema.Int, clock: Tick.fixed(30) })
+  const first = spec.logic({ init: () => 0 })
+  const second = spec.logic({ init: () => 0 })
+  const state = first.step(first.initial({})).state
+  assert.ok(Object.isFrozen(state))
+  assert.throws(() => second.step(state), /Expected state from this scene/)
+  assert.throws(() => first.checkpoint(structuredClone(state)), /Expected state from this scene/)
+  const saved = first.checkpoint(state)
+  const restored = Effect.runSync(second.restore(saved))
+  assert.equal(second.checkpoint(restored), saved)
+  assert.throws(() => first.step(restored), /Expected state from this scene/)
+})
+
 test("seeded draws survive a checkpoint and held input resets every tick", () => {
   const scene = Scene.define({
     name: "Draw", version: 2, clock: Tick.fixed(50),

@@ -4,7 +4,8 @@ import * as Schema from "effect/Schema"
 import type { Definition } from "../Composition.js"
 import * as Scene from "../Scene.js"
 import { InvalidCheckpoint } from "./errors.js"
-import { children, type Nodes, type Participant } from "./nodes.js"
+import { member as runtime } from "./keyed.js"
+import { assemble, children, expand, type Binding, type Nodes, type Participant } from "./nodes.js"
 
 const counter = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER - 1 }))
 const positive = Schema.Int.check(Schema.isGreaterThan(0))
@@ -49,7 +50,7 @@ export type Start<S extends Scene.Any, I extends S> = Restored<S> | {
   readonly seed: number
 }
 
-export function handlerTags(binding?: Scene.Mount) {
+export function handlerTags(binding?: Binding) {
   return binding?.onEmit && binding.scene.spec.events?.map(event => event.tag).sort()
 }
 
@@ -65,8 +66,8 @@ export function checkpoint<S extends Scene.Any, I extends S>(
         name: slot.scene.spec.name, id: slot.id, status,
         ...(parentId !== undefined && { parentId }), ...(slot.bound && { bound: slot.bound }),
         ...(handlers && { handlers }), ...(slot.external && { disconnected: true as const }),
-        ...(slot.selection && { selection: slot.scene.checkpoint(slot.selection as never) }),
-        checkpoint: slot.scene.checkpoint((slot.external ?? slot.state) as never)
+        ...(slot.selection && { selection: runtime(slot.scene).save(slot.selection as never) }),
+        checkpoint: slot.external ? slot.scene.checkpoint(slot.external as never) : runtime(slot.scene).save(slot.state as never)
       })
       if (slot.children) encode(slot.children, slot.id)
     }
@@ -82,14 +83,19 @@ export function restore<S extends Scene.Any, I extends S>(
   definition: Definition<S, I>, json: string
 ): Effect.Effect<Restored<S>, InvalidCheckpoint> {
   return Effect.gen(function*() {
-    const data = yield* Effect.try({ try: () => decode(JSON.parse(json)), catch: invalid })
+    const parsed = yield* Effect.try({ try: () => JSON.parse(json) as unknown, catch: invalid })
+    if (parsed && typeof parsed === "object" && "scene" in parsed) {
+      const root = yield* definition.initial.restore(json)
+      return yield* Effect.try({ try: () => expand<S>(definition.initial, root), catch: invalid })
+    }
+    const data = yield* Effect.try({ try: () => decode(parsed), catch: invalid })
     if (data.game !== definition.name || data.version !== (definition.version ?? 1)) {
       return yield* Effect.fail(invalid(new TypeError("Incompatible game version")))
     }
     const { tick, seed, lastId, lastKey } = data
     const ids = new Set<number>()
     let index = 0
-    function read(scene: S, parentId?: number, name?: string, source?: Scene.Mount):
+    function read(scene: S, parentId?: number, name?: string, source?: Binding):
       Effect.Effect<Participant<S>, InvalidCheckpoint> {
       return Effect.gen(function*() {
         const member = data.nodes[index++]
@@ -103,22 +109,24 @@ export function restore<S extends Scene.Any, I extends S>(
           return yield* Effect.fail(invalid(new TypeError("Missing or incompatible child binding")))
         }
         ids.add(member.id)
-        const state = yield* scene.restore(member.checkpoint)
+        const state = yield* (member.disconnected ? scene.restore(member.checkpoint) : runtime(scene).load(member.checkpoint))
         if (!member.disconnected && state.tick > tick) return yield* Effect.fail(invalid(new RangeError("Scene ahead of match")))
         const slot: Participant<S> = {
           scene, id: member.id, state, ...(source && { bound: member.bound!, binding: source }),
           ...(member.disconnected && { external: state }), ...(parentId !== undefined && { parentId })
         }
         if (member.selection !== undefined) {
-          if (!Scene.isTree(scene) || member.disconnected) return yield* Effect.fail(invalid(new TypeError("Unexpected selection")))
-          slot.selection = yield* scene.restore(member.selection)
+          if (!Scene.hasChildren(scene) || member.disconnected) return yield* Effect.fail(invalid(new TypeError("Unexpected selection")))
+          slot.selection = yield* runtime(scene).load(member.selection)
           if (slot.selection.tick > state.tick) return yield* Effect.fail(invalid(new TypeError("Invalid selection tick")))
         }
-        if (Scene.isTree(scene) && !slot.external) {
+        if (Scene.hasChildren(scene) && !slot.external) {
           const active = yield* Effect.try({ try: () => children(scene, slot.selection ?? state), catch: invalid })
+          slot.selected = active.selected
           slot.children = yield* Effect.forEach(active, ([name, binding]) => Effect.map(
             read(binding.scene as S, slot.id, name, binding), child => ({ slot: child, status: binding.status ?? "active" })
           ))
+          assemble(slot)
         }
         return slot
       })

@@ -67,7 +67,8 @@ it.effect("onEmit dispatches parent messages in order and skips undefined withou
       const recorder = yield* Replay.record(session)
       const tick = yield* session.step()
       const parent = tick.frames.find(f => f.name === "Scoreboard")!
-      assert.deepEqual(parent.frame.state.model, [1, 5, 3])
+      assert.deepEqual(parent.frame.state.model, [5, 3, 1])
+      assert.deepEqual(parent.frame.state.model, Scoreboard.step(Scoreboard.initial({})).state.model)
       assert.deepEqual(parent.frame.receipts, [])
       assert.deepEqual(parent.frame.events, [])
       assert.equal((yield* Replay.verify(Scoreboard, yield* recorder.stop)).checkpoint, yield* session.checkpoint)

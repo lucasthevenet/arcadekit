@@ -158,9 +158,35 @@ The caller drives a headless session. `BrowserHost.mountEffect` drives a manual 
 
 One match-owned worker runs policies in fact order and then registration order. Its default queue holds 64 frames. Confirmation means the simulation committed the message. A policy can still be running or fail later. Wait for any required acknowledgment before leaving the scope. The queue is in memory. For persistent results see [durable results and delivery](/guides/outbox/).
 
-## Give each member a model
+## Read controls by player ID
 
-When each runner needs its own timers and state, define the runner once with `Player.define`. The [relay example](../../../../../../examples/players/arena.ts) uses one arena clock for local play, a fixed duel and up to 64 online players.
+Store a `Player.Id` in the model wherever a rule needs to remember who controls something. For example, a car can start empty and take its driver from the first authenticated `Drive` message.
+
+```ts
+import { Schema } from "effect"
+import { Input, Message, Player, Scene } from "arcadekit"
+
+class Drive extends Message.player("Drive") {}
+
+const Car = Scene.define({
+  name: "Car",
+  input: Input.layout({ move: Input.axis() }),
+  model: Schema.Struct({ driver: Schema.NullOr(Player.Id), x: Schema.Finite }),
+  messages: [Drive]
+}).logic({
+  init: () => ({ driver: null, x: 0 }),
+  update: {
+    Drive: $ => $.model.driver === null ? $.evolve({ driver: $.player.member }) : $.model
+  },
+  step: $ => $.evolve({ x: x => x + $.inputOf($.model.driver).move })
+})
+```
+
+`$.inputOf(id)` reads the controls already sampled for this tick. An empty car gets neutral controls. A driver who disconnects stops moving the car and can resume after reconnecting. If someone else takes the seat, the old ID stays neutral. The game decides when to release the car or assign another driver.
+
+Use `$.input` for slot zero, `$.player.input` for the sender of a player message and `$.players` for all slots in order. Scene updates and steps can read any member's controls by ID. ECS systems can use the same lookup for the controls they declare.
+
+The [relay example](../../../../../../examples/players/arena.ts) stores an array of runners in one scene. The race starts with `roster.members` and handles `Player.RosterChanged` to preserve runners on disconnect and start new admissions at the line.
 
 ```ts
 import { Session } from "arcadekit"
@@ -170,42 +196,15 @@ const race = yield* Session.open(Arena, { length: 40 }, { players: 2 })
 const ticket = yield* race.players[1]!.send(new Sprint())
 yield* race.step()
 const receipt = yield* ticket.awaitConfirmed
-const runner = yield* race.read(state => state.players[1]?.model)
+const runner = yield* race.read(({ model, players }) =>
+  model.runners.find(r => r.owner === players[receipt.player.slot]!.member))
 ```
-
-The arena declares `players: Runner` and gets its input layout from the runner. Bind the implementation in `Arena.logic` with `Scene.player`. Derive player props from arena props and the slot. A player can use `$.self`, its own input, timers and the arena's tick and delta. Opt in to independent random streams with `random: true` on the binding.
-
-Listen to player events with `onEmit` on the binding. As with `Scene.child`, return a message for the parent's `update` or `undefined` to ignore the event. With `Scene.player`, the second argument identifies the active player who emitted it. The same callback handles every runner.
-
-```ts
-players: Scene.player(running, {
-  props: ({ props }) => props,
-  onEmit: (event, { slot, member }) =>
-    event._tag === "Crossed" ? new Finish({ slot, member }) : undefined
-})
-```
-
-You can also give one handler per event tag. TypeScript flags missing handlers when you add an event to the runner. In plain JavaScript, an incomplete map causes a `TypeError` when the runner emits a tag the map omits.
-
-```ts
-players: Scene.player(running, {
-  props: ({ props }) => props,
-  onEmit: {
-    Crossed: (_, { slot, member }) => new Finish({ slot, member }),
-    Tired: () => undefined
-  }
-})
-```
-
-The arena handles `Finish` on the same tick. It checks the runner's identity, sends `Restart` to that slot and emits a public `Lap`. Only the runner can change its own model. Mapped messages and sends have a nesting limit of 32. Both `Crossed` and `Tired` remain in `frame.playerEvents?.[slot]`, even when the listener returns `undefined`. Read arena events such as `Lap` on `frame.events`. Every peer can see both.
-
-A reserved member keeps its model and paused timers. A vacant slot has no model. Replacing the member starts fresh. For delayed messages, check the original member ID before sending to a slot that might have changed hands.
 
 ## Migrate the alpha API
 
 Change `Scene.define(spec).make(program)` to `Scene.define(spec).logic(program)`. Move the inline view to `Browser.scene(logic).make({ view })` and pass the completed screen and a container element to `BrowserHost.run`.
 
-Move child selection to [`children` on the parent definition](/guides/composition/). Return a named entry for each child that should exist. Replace navigation commands with model changes and use `status` for pause and sleep. Bind keyboard shortcuts to messages with `onPress` and other button sources with `triggers`. The parent declaration handles restore automatically.
+Declare all local children in [`children` on the parent definition](/guides/composition/). Return a named entry for each child that should exist. Replace navigation commands with model changes and use `status` for pause and sleep. Bind keyboard shortcuts to messages with `onPress` and other button sources with `triggers`. The parent declaration handles restore automatically.
 
 Replace `h.viewport(draw, options)` with a renderer built by `Canvas.scene(logic).make`. Move shortcuts and bindings into that renderer. For direct Canvas drawing, return `h.paint("board", ctx => draw(ctx, frame))` from its view. Replace a separately mounted board and attached controls with one browser scene containing `h.viewport(Board)` and the HTML controls.
 

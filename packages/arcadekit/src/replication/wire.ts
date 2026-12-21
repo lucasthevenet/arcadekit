@@ -43,7 +43,7 @@ function codec<A>(schema: Schema.ConstraintCodec<A, unknown>) {
 }
 
 export function codecs<S, V, O>(contract: Contract<S, V, O>) {
-  return { shared: codec(contract.shared), entity: codec(contract.entity),
+  return { shared: codec(contract.shared), entity: codec<V>(contract.entity ?? Schema.Never),
     owner: contract.owner && codec(contract.owner) }
 }
 

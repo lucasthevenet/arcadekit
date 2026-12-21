@@ -45,7 +45,7 @@ export type Bound<D extends Scene.Spec, P extends string, L extends Input.Layout
     readonly definition: Definition<D, L, E, R>
   }
 
-/** Describe a reusable single-scene ruleset. Only the authority acquires policy services. */
+/** Describe a rollback simulation and its child scenes. Only the authority acquires policy services. */
 export function define<S extends Scene.Any>(
   scene: S & Scene.Replicable<S>, rules: Rules<Scene.InputLayout<NoInfer<S>["spec"]>>
 ): Definition<S["spec"], Scene.InputLayout<S["spec"]>, Scene.Failure<S>, Scene.Requirements<S>>
@@ -53,8 +53,8 @@ export function define<D extends Scene.Spec, const L extends Input.Layout>(
   scene: Scene.Scene<D>, rules: Rules<L>
 ) {
   const config = settings(scene)
-  if (Scene.isTree(scene) || config.preparations.length || (scene.spec.prepared && !("prepared" in config))) {
-    throw new TypeError("Replication requires a single scene with synchronous initialization")
+  if (config.preparations.some(hook => hook.phase === "data") || (scene.spec.prepared && !("prepared" in config))) {
+    throw new TypeError("Replication requires synchronous initialization")
   }
   const { name, version = 1, clock } = scene.spec
   const { maxPlayers, build, predict } = rules
@@ -67,15 +67,9 @@ export function define<D extends Scene.Spec, const L extends Input.Layout>(
   if (!Number.isSafeInteger(hashInterval) || hashInterval < 1) throw new RangeError("Expected a positive hash interval")
   const input: Input.Layout = scene.spec.input ?? Input.empty
   // Tags alone cannot distinguish a payload change. Custom transforms and game behavior still require a build bump.
-  const player = scene.spec.players?.spec
   const asJson = Schema.decodeUnknownSync(Schema.Json)
   const codecs = exposed.map(m => asJson(Schema.toJsonSchemaDocument(Schema.toEncoded(m))))
   const signature = hash({
-    ...(player && { player: {
-      name: player.name, version: player.version ?? 1,
-      messages: player.messages?.map(m => [m.tag, m.source ?? "game"]) ?? [],
-      events: player.events?.map(e => e.tag) ?? []
-    } }),
     name, version, hz: clock.hz, maxPlayers, hashInterval, build: rules.build ?? "",
     messages: codecs, input: Object.fromEntries(Object.entries(input.controls).map(([name, c]) => [name, { ...c }]))
   })

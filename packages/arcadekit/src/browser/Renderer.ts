@@ -50,7 +50,7 @@ export interface Controls<D extends Scene.Spec, A = Scene.Intent<D>> {
 
 /** The model is passed separately. All other state belongs to this instance's view helper. */
 export type Helper<D extends Scene.Spec, H, Extra = unknown, C = {}> =
-  (H extends null ? {} : H) & Omit<Frame<D>, "model"> & Extra & { readonly children: C }
+  (H extends null ? {} : H) & Omit<Frame<D>, "model" | "children"> & Extra & { readonly children: C & Scene.Children<D> }
 
 export type Content<N> = N | null | readonly (N | null)[]
 
@@ -91,7 +91,7 @@ export interface Placement<R, P> {
   readonly _assets?: { readonly services: R; readonly error: P }
 }
 
-type Target<C> = Extract<C, Scene.Mount>["scene"]["spec"]
+type Target<C> = Extract<C, { scene: Scene.Any }>["scene"]["spec"]
 type Output<N> = Content<N | Placement<unknown, unknown>>
 type Item<A> = A extends readonly (infer T)[] ? T : A
 type Needs<T> = T extends Placement<infer R, unknown> ? R : never
@@ -122,11 +122,11 @@ export function checkSize(size: Size) {
   if (size.length !== 2 || !size.every(n => Number.isSafeInteger(n) && n > 0)) throw new RangeError("Invalid surface size")
 }
 
-type Sized<L extends Scene.Any, H, N, F, R, P> = L extends Scene.Tree
-  ? Stage<Scene.Members<L>, L, Scene.Failure<L>, Scene.Requirements<L> | R, Scene.LoadError<L> | P, H, N, F>
+type Sized<L extends Scene.Any, H, N, F, R, P> = L extends Scene.WithChildren
+  ? Stage<Scene.Members<L>, L, Scene.Failure<L>, Scene.Requirements<L> | R, Scene.LoadError<L> | P, H, N, F> & View<L["spec"], H, N>
   : Screen<L["spec"], Scene.Failure<L>, Scene.Requirements<L> | R, H, N, F | P | Scene.LoadError<L>>
 
-type Definition<L extends Scene.Any, H, N, Extra, A> = L extends Scene.Tree
+type Definition<L extends Scene.Any, H, N, Extra, A> = L extends Scene.WithChildren
   ? Controls<L["spec"]> & {
     readonly view: (h: Helper<L["spec"], H, Extra, Children<L, H, N>>, model: Scene.Model<L["spec"]>) => A
     readonly crossfadeMs?: number
@@ -160,7 +160,7 @@ export function define<H, N, F>(adapter: Adapter<H, N, F>): Builder<H, N, F> {
         if (size) checkSize(size)
         if (!Number.isFinite(crossfadeMs) || crossfadeMs < 0) throw new RangeError("Expected a nonnegative crossfade duration")
         const part = { ...panel, scene, adapter, ...(load && { load }) }
-        if (Scene.isTree(scene)) return { ...part, tree: true }
+        if (Scene.hasChildren(scene)) return { ...part, tree: true }
         if (!size) return part
         return {
           ...part,

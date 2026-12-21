@@ -1,4 +1,4 @@
-import { settings } from "../internal/settings.js"
+import { sameScene, settings } from "../internal/settings.js"
 import type * as Message from "../Message.js"
 import type * as Player from "../Player.js"
 import * as Deferred from "effect/Deferred"
@@ -9,7 +9,8 @@ import type * as Runtime from "../Session.js"
 import type * as Input from "../Input.js"
 import type * as Policy from "../Policy.js"
 import type * as Scene from "../Scene.js"
-import { commands } from "../internal/commands.js"
+import { authority } from "./commit.js"
+import * as Semaphore from "effect/Semaphore"
 import { confirmation } from "../internal/confirmation.js"
 import { Closed, InputFull, PolicyBusy, TickFailed } from "../internal/errors.js"
 import { observations } from "../internal/observations.js"
@@ -22,7 +23,7 @@ import { lead } from "./lead.js"
 import { timeline, type Prediction, type State, type Update } from "./timeline.js"
 import { checkMatch, protocol, same, sameCommand, type Authority, type Choice, type Command, type Queued } from "./wire.js"
 
-export { bind, define, type Bound, type Definition, type Rules, type Protocol } from "./definition.js"
+export { bind, define, define as rollback, type Bound, type Definition, type Rules, type Protocol } from "./definition.js"
 export { Conflict, Desync, Expired, InvalidPacket, NothingToConfirm, WindowExceeded } from "./errors.js"
 export type { Prediction, Rollback, State, Update } from "./timeline.js"
 
@@ -43,7 +44,7 @@ export interface HostOptions extends Options {
 
 export type StepError = Closed | TickFailed | WindowExceeded
 export type InputError = StepError | InvalidPacket | Conflict
-export type ConfirmError = Closed | PolicyBusy | InvalidPacket | NothingToConfirm
+export type ConfirmError = TickFailed | Closed | PolicyBusy | InvalidPacket | NothingToConfirm
 export type Error = InputError | ConfirmError | Desync
 
 export interface Session<D extends Scene.Spec, P extends string, E = never> extends Source {
@@ -111,11 +112,11 @@ const confirmError = (cause: unknown) =>
 function start<D extends Scene.Spec, P extends string, L extends Input.Layout, E, R, E0 = never, R0 = never>(
   rules: Bound<D, P, L, E, R>, wire: ReturnType<typeof protocol<P, L, Player.Intent<D>>>,
   initial: Scene.State<D>, previous: readonly Choice<L, Player.Intent<D>>[], match: string,
-  policies: readonly Policy.Policy<D, E0, R0>[], options: Options, clear: () => void
+  policies: readonly Policy.Policy<D, E0, R0>[], options: Options, clear: () => void, owner?: { readonly close: Effect.Effect<void> }
 ) {
   return Effect.gen(function*() {
     const history = timeline(
-      rules, wire, initial, previous, capacity(options.maxPrediction ?? 12), (): Probe | undefined => commits.probe
+      rules, wire, initial, previous, capacity(options.maxPrediction ?? 12), (): Probe | undefined => commits.probe, !!owner && "children" in rules.scene.spec
     )
     type Item = { tick: number; index: number; frame: Scene.Frame<D> }
     const views = observations<State<D, P>, Item>(history.state, capacity(options.eventCapacity ?? 256))
@@ -124,7 +125,7 @@ function start<D extends Scene.Spec, P extends string, L extends Input.Layout, E
         history.clear()
         views.close()
         clear()
-      }
+      }, owner?.close
     )
     commits.network.prediction = history.prediction
     const open = <A>(read: () => A) =>
@@ -151,7 +152,7 @@ function start<D extends Scene.Spec, P extends string, L extends Input.Layout, E
       })
     }
     return {
-      session, history, publish, operation, open,
+      session, history, publish, operation, open, fail: runtime.fail,
       refresh: (frames: readonly Scene.Frame<D>[] = []) => views.publish(history.state(), () =>
         frames.map(frame => ({ tick: frame.state.tick, index: 0, frame }))),
       get busy() { return runtime.busy },
@@ -168,7 +169,7 @@ export function host<D extends Scene.Spec, P extends string, L extends Input.Lay
     const { match, seed } = options
     const { scene } = rules
     const config = settings(scene)
-    const policies = config.policies as readonly Policy.Policy<D, E, R>[]
+    const policies = config.policies.filter(policy => sameScene(policy.scene, scene)) as unknown as readonly Policy.Policy<D, E, R>[]
     const wire = protocol(rules, options.maxPrediction)
     const membership = rosterSource(options)
     let roster = membership?.()
@@ -181,13 +182,13 @@ export function host<D extends Scene.Spec, P extends string, L extends Input.Lay
       },
       catch: cause => new TickFailed({ tick: 0, cause })
     })
-    // Replies need a local owner. Only sampled controls and authenticated player
-    // messages can enter the replicated input log.
-    const requests = yield* commands(scene, () => {
-      throw new TypeError("Handle command replies in the local parent of a network scene")
-    })
-    const live = yield* start(rules, wire, initial, wire.neutral(), match, policies, options, () => {})
+    const owner = yield* authority<E, R>(scene, config)
+    const live = yield* start(rules, wire, initial, wire.neutral(), match, policies, options, () => {}, owner)
     const { session, history, operation, publish, refresh, open } = live
+    const lock = Semaphore.makeUnsafe(1)
+    const apply = (tick: number, effect: Effect.Effect<void, unknown>) =>
+      Effect.catchCause(effect, cause => live.fail(tick, cause))
+    yield* apply(initial.tick, owner.commit(initial).apply)
     const order = rules.players
     // Per roster seat: the last command id accepted, and the newest input tick heard, stale packets included.
     const accepted = order.map(() => 0)
@@ -209,7 +210,6 @@ export function host<D extends Scene.Spec, P extends string, L extends Input.Lay
 
     return {
       ...session,
-      stop: Effect.andThen(session.stop, requests.close),
       admit: player => operation(() => admit(player), invalid),
       accepted: (player: P) => open(() => accepted[order.indexOf(player)]!),
       awaitInputs: (player: P) => Effect.suspend(() => {
@@ -268,14 +268,15 @@ export function host<D extends Scene.Spec, P extends string, L extends Input.Lay
         if (cause instanceof WindowExceeded || cause instanceof TickFailed) return cause
         throw cause
       }),
-      confirm: () => operation(() => {
+      confirm: () => lock.withPermit(Effect.uninterruptible(operation(() => {
         if (live.busy) throw new PolicyBusy()
-        const { packet, frame } = history.confirm(match, heard)
-        publish(frame)
+        const { packet, frame, completed } = history.confirm(match, heard)
+        const work = owner.commit(frame.state, frame, completed)
+        publish(frame, work.policies)
         refresh([frame])
-        return { packet, frame }
-      }, confirmError).pipe(Effect.flatMap(({ packet, frame }) =>
-        Effect.as(requests.commit(frame.state, frame), packet))),
+        return { packet, frame, work }
+      }, confirmError).pipe(Effect.flatMap(({ packet, frame, work }) =>
+        Effect.as(apply(frame.state.tick, work.apply), packet))))),
       snapshot: player => Effect.try({
         try: () => {
           if (live.closed) throw new Closed()

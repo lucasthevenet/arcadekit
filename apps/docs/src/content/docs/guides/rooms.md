@@ -3,7 +3,7 @@ title: "Rooms and matchmaking"
 topics: [rooms]
 ---
 
-The [example directory](../../../../../../examples/rooms/directory.ts) implements the game’s lobby rules using `ServerHost.claim`. Open one directory for a multiplayer definition in the server scope. Each room gets its own authority when the lobby starts. The directory owns the match clock, policy services and reservation deadlines. Each connection owns a scoped membership. [Windward Cup](../../../../../../examples/rooms/rooms-service.ts) shows the lobby protocol and handoff to `ServerHost`.
+The [example directory](../../../../../../examples/rooms/directory.ts) reserves the assigned seats with `Seats.make` before starting the host, then connects each player with `host.serve`. Open one directory for a multiplayer definition in the server scope. Each room gets its own authority when the lobby starts. The directory owns the match clock, policy services and reservation deadlines. Each connection owns a scoped membership. [Windward Cup](../../../../../../examples/rooms/rooms-service.ts) shows the lobby protocol and handoff to `ServerHost`.
 
 ```ts
 import { Effect } from "effect"

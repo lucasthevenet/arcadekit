@@ -35,7 +35,7 @@ it("validates membership, forbids absent senders and installs the roster before 
   assert.throws(() => arena.step(waiting, { roster: [first, { ...vacant, present: true }] }))
   assert.throws(() => arena.step(waiting, { roster: [first, { ...first, slot: 1 }] }))
   assert.throws(() => arena.step(waiting, { roster: [vacant, first] }))
-  const joined = arena.step(waiting, { roster: [first, { slot: 1, member: "new", present: true }], messages })
+  const joined = arena.step(waiting, { roster: [first, { slot: 1, member: Player.Id.make("new"), present: true }], messages })
   assert.ok(Object.isFrozen(joined.state.players[1]))
   assert.equal(joined.state.model.inventory[1], "prize-new")
   assert.equal(arena.step(joined.state, { roster: [...joined.state.players] }).roster, undefined)
@@ -88,8 +88,8 @@ it.effect("derives one ordered roster notification before due timers without a r
   Effect.gen(function*() {
     const initial = lobby.initial({}, { players: 3 })
     const roster = [
-      { slot: 0, member: "0", present: false }, initial.players[1]!,
-      { slot: 2, member: "replacement", present: true }
+      { slot: 0, member: initial.players[0]!.member, present: false }, initial.players[1]!,
+      { slot: 2, member: Player.Id.make("replacement"), present: true }
     ] as const
     const frame = lobby.step(initial, { roster, messages: [new Start()] })
     assert.deepEqual(frame.events, [new SeatsChanged({ slots: [0, 2] })])

@@ -4,7 +4,7 @@ import type { State } from "../internal/nodes.js"
 import type { Instance } from "../Composition.js"
 import type * as Scene from "../Scene.js"
 import { sameScene } from "../internal/settings.js"
-import { childState, placement } from "../internal/children.js"
+import { childState, placement, views } from "../internal/children.js"
 import type { ViewParent, ViewChild, ViewSlot, PrepareView } from "../internal/tree.js"
 import type * as Renderer from "./Renderer.js"
 import { batch, helper, interpolate, items } from "./drawing.js"
@@ -46,14 +46,11 @@ export function bind<S extends Scene.Any, I extends S, E, R, P, H, N, F>(
   }
 
   function describe(mount: Mounted, frame: Renderer.Frame<D>, bindings: ReadonlyMap<string, ViewChild | Instance<S>>) {
-    const children = new Proxy({}, {
-      get(_, name) {
-        if (typeof name !== "string") return
-        const bound = bindings.get(name)
-        const place = (part: Part, controls?: Profile) =>
-          !bound || bound.status === "sleeping" ? null : { [placement]: true, name, part, controls }
-        return Object.assign(place, childState(bound))
-      }
+    const children = views(frame.children, name => {
+      const bound = bindings.get(name)
+      const place = (part: Part, controls?: Profile) =>
+        !bound || bound.status === "sleeping" ? null : { [placement]: true, name, part, controls }
+      return Object.assign(place, childState(bound))
     })
     const h = helper(screen.adapter.draw, frame, mount.view.assets, children)
     const nodes = items<N | Child>(mount.view.part!.view(h, frame.model))

@@ -9,8 +9,8 @@ const contract = Replica.define({
   name: "race", version: 1, entity: Schema.Finite, shared: Schema.Int, owner: Schema.String,
   interpolate: (a, b, t) => a + (b - a) * t
 })
-const plan = Replica.project(Race, contract, {
-  shared: state => state.tick, owner: (state, slot) => String(state.model.ready[slot]),
+const plan = contract.make({ game: Race,
+  shared: state => state.tick, owner: (state, { player: slot }) => String(state.model.ready[slot]),
   entities: () => Race.players, id: id => id,
   interest: (_, slot) => id => slot === null || id === slot,
   entity: (id, state) => state.model[id]
@@ -42,9 +42,24 @@ player.send(2, { move: false })
 // @ts-expect-error A projection cannot be installed on a different game
 ServerHost.open(Rally, {}, { match: "test", replication: plan })
 // @ts-expect-error A private schema requires a private projection
-Replica.project(Race, contract, { shared: () => 0, entities: () => [], id: () => "", interest: () => () => true, entity: () => 0 })
-Replica.project(Race, contract, {
+contract.make({ game: Race, shared: () => 0, entities: () => [], id: () => "", interest: () => () => true, entity: () => 0 })
+contract.make({ game: Race,
   owner: () => "ok", shared: () => 0, entities: () => Race.players, id: id => id, interest: () => () => true,
   // @ts-expect-error The entity projection must match the declared wire type
   entity: id => id
 })
+
+const RaceView = Replica.define({
+  name: "public-race", version: 1, messages: [Dash], shared: Schema.Finite, owner: Schema.Int
+})
+ServerHost.open(Race, {}, {
+  match: "race",
+  replication: RaceView.make({
+    shared: ({ model }) => model.coral,
+    owner: ({ model }, { slot }) => model.ready[Race.players[slot]!]
+  })
+})
+// @ts-expect-error the private view needs its owner projection
+RaceView.make({ scene: Race.scene, shared: ({ model }) => model.mint })
+// @ts-expect-error only player-sourced messages belong in the public protocol
+Replica.define({ name: "bad", version: 1, messages: [Schema.Int], shared: Schema.Int })

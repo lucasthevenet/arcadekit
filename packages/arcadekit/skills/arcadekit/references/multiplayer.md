@@ -20,7 +20,7 @@ Use `TestDevices.make(crew, profiles, { players: 2 })` to check simultaneous inp
 
 ## Simulate the same game on clients and the authority
 
-Use `Multiplayer.define` from `arcadekit/multiplayer` with a single-scene simulation and `maxPlayers`. The scene declares one player’s input layout. Bind an ordered roster per match. The same simulation also runs locally.
+Use `Multiplayer.rollback` from `arcadekit/multiplayer` with a root scene and its children and `maxPlayers`. The scene declares one player’s input layout. Bind an ordered roster per match. The same simulation also runs locally.
 
 1. Declare `LightBeacon` once with `Message.player` and list it in the scene's messages. Keep `CloseCourse` on `Message.make`. Use the runtime's `player.slot` for seat permissions in the decision. The wire codec and ticket types follow the player declarations.
 2. Bind manual peers with `Multiplayer.bind(Online, players)`. Open the authority with a unique `match` ID. For each newly authenticated connection, obtain `yield* host.snapshot(player)`. A fresh generation prevents stale input and confirmations crossing reconnects. Use `yield* host.snapshot()` for a spectator.
@@ -77,17 +77,17 @@ it.effect("the keeper sees the pilot's late steering in the confirmed tick", () 
 
 Read [Prediction and rollback](https://arcadekit.dev/guides/multiplayer/).
 
-## Optional player logic
+## Member identity and controls
 
-Use `Player.define` when each member owns a model, timers or random streams. Give the arena the player definition with `players` and bind the implementation with `Scene.player` in logic. The player supplies the layout and the arena supplies the clock. Use `Message.player` for authenticated submissions and ordinary messages for arena sends.
+Store a `Player.Id` in the model, for example `driver: Schema.NullOr(Player.Id)`. Use `$.player.member` for the authenticated sender of a `Message.player` request. Read `$.inputOf($.model.driver)` in updates and steps. An unassigned, missing or disconnected driver gets neutral controls. ECS systems see only their declared controls.
 
-Listen with `onEmit` on `Scene.player`. Supply a callback or one handler per event tag. Each receives `(event, { slot, member })` and returns an arena message for the same tick or `undefined` to ignore the event. Check both slot and member before delayed sends. Reserved members retain their model and paused timers. A replacement starts fresh. See the [relay example](https://github.com/lucasthevenet/arcadekit/blob/main/examples/players/arena.ts).
+Use `roster.members` in `init` to create initial game state. Handle `Player.RosterChanged` to decide which data to keep, reset or remove. A reservation keeps its ID across reconnects. A new admission gets a fresh ID even when it reuses a seat. See the [relay example](https://github.com/lucasthevenet/arcadekit/blob/main/examples/players/arena.ts).
 
 ## Choose a transport and what to share
 
 - **Dedicated authority.** `ServerHost.start` from `arcadekit/server` drives its own fixed clock. Use `ServerHost.open` with `yield* server.advance` for manual control. Reserve a slot with `yield* server.claim()` and serve each authenticated connection with `member.serve(link)`. On the other end, `ClientHost.join` from `arcadekit/client` owns the connection and predicts at a measured lead.
 - **Connections and lobbies.** `Transport` from `arcadekit/transport` supplies WebSocket and in-memory links. Bound queues and packet sizes. Use `SessionAuth` from `arcadekit/rooms` for verification. Keep matchmaking, invitations and reconnect policy in the application, as in the rooms example.
-- **Private state.** A client running the full simulation receives state needed to reproduce it. For hidden objectives or per-player visibility, use `Replica.project` and `Interest` from `arcadekit/replication` to send filtered views of confirmed state instead. Test the payload each audience can actually read.
+- **Private state.** A client running the full simulation receives state needed to reproduce it. For hidden objectives or per-player visibility, use `Replica.define(...).make({ shared, owner })` and optional entity filters from `arcadekit/replication` to send filtered views of confirmed state instead. Test the payload each audience can actually read.
 - **Tests.** Simulate delayed and duplicate input with `TestNetwork` from `arcadekit/testing`, and change the latency mid-test with `link.shape`. Check that clients converge on confirmed state after correction, each command's ticket settles once, rewards are applied once, and reconnecting restores the right player and tick.
 
 For live play the room service owns the match scope. It starts the clock once, then attaches each authenticated crew member to their assigned seat.

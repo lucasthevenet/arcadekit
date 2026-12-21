@@ -1,66 +1,101 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
-import { Schema } from "effect"
-import { Event, Input, Message, Player, Tick } from "arcadekit"
+import { Effect, Schema } from "effect"
+import { Event, Input, Message, Scene, Session, Tick } from "arcadekit"
 
-class Jump extends Message.player("Jump") {}
-class Land extends Message.make("Land") {}
-class Jumped extends Event.make("Jumped") {}
-const options = {
-  name: "Pilot", model: Schema.Int, input: Input.layout({ move: Input.axis() }),
-  messages: [Jump, Land], events: [Jumped]
-} as const
-
-it("binds deterministic player behavior separately from the contract", () => {
-  const Pilot = Player.define(options)
-  const logic = Pilot.logic({
-    init: $ => $.self.slot,
-    update: {
-      Jump($) {
-        $.after("ground", 3, new Land())
-        return $.set(10).emit(new Jumped())
-      },
-      Land: () => 0
-    },
-    step: $ => $.model + $.input.move
+class Rolled extends Event.make("Rolled", { value: Schema.Finite }) {}
+class Show extends Message.make("Show", { input: { value: Schema.Finite } }) {}
+class Restart extends Message.make("Restart") {}
+const die = Scene.define({ name: "Die", model: Schema.Finite, events: [Rolled] }).logic({
+  init: $ => $.random(),
+  step($) {
+    const value = $.random.for("roll")()
+    return $.set(value).emit(new Rolled({ value }))
+  }
+})
+const table = Scene.define({
+  name: "Table", model: Schema.Finite, messages: [Show], events: [Rolled],
+  children: () => ({
+    die: Scene.child(die, { onEmit: ({ value }) => new Show({ value }) }),
+    spare: Scene.child(die, { status: "paused" })
   })
-  assert.equal(logic.spec, Pilot.spec)
-  assert.ok(Object.isFrozen(logic.program.update))
-  assert.equal("clock" in Pilot.spec, false)
-  assert.equal("init" in Pilot.spec, false)
+}).logic({
+  init: () => 0,
+  update: { Show: ($, { value }) => $.set(value).emit(new Rolled({ value })) }
 })
 
-it("checks unsupported fields and ambiguous handlers from JavaScript", () => {
-  for (const extra of [
-    { clock: Tick.fixed(60) }, { world: {} }, { children: {} }, { prepared: Schema.Int },
-    { rejections: [] }, { messages: [Player.RosterChanged] }, { messages: [Jump, Jump] }, { events: [Jumped, Jumped] }
-  ]) assert.throws(() => Player.define({ ...options, ...extra } as never), TypeError)
-  const Pilot = Player.define(options)
-  assert.throws(() => Pilot.logic({ init: () => 0, update: { Jump: () => 1 } } as never), TypeError)
-  assert.throws(() => Pilot.logic({ init: () => 0, subscriptions: () => [] } as never), TypeError)
-})
+it.effect("nested onEmit reactions, child identity and random streams survive a checkpoint", () =>
+  Effect.gen(function*() {
+    const root = Scene.define({
+      name: "Root", clock: Tick.fixed(20), messages: [Show, Restart],
+      model: Schema.Struct({ value: Schema.Finite, round: Schema.Int }),
+      children: ({ model }) => ({
+        table: Scene.child(table, { key: String(model.round), onEmit: { Rolled: ({ value }) => new Show({ value }) } })
+      })
+    }).logic({
+      init: () => ({ value: 0, round: 1 }),
+      update: { Show: ($, { value }) => $.evolve({ value }), Restart: $ => $.evolve({ round: n => n + 1 }) }
+    })
+    const state = root.initial({}, { seed: 42 })
+    const before = state.children.table.children
+    assert.notEqual(before.die.model, before.spare.model)
+    const frame = root.step(state)
+    const after = frame.state.children.table.children
+    assert.notEqual(after.die.model, before.die.model)
+    assert.equal(after.spare, before.spare)
+    assert.equal(after.die.model, frame.state.children.table.model)
+    assert.equal(frame.state.model.value, after.die.model)
+    assert.deepEqual(frame.childEvents?.map(group => group.path), [
+      [{ name: "table", key: "1" }, { name: "die", key: "" }], [{ name: "table", key: "1" }]
+    ])
+    const stored = root.checkpoint(frame.state)
+    const restored = yield* root.restore(stored)
+    assert.deepEqual(root.step(restored), root.step(frame.state))
+    const reset = root.step(restored, { messages: [new Restart()] })
+    assert.equal(reset.state.children.table.tick, 0)
+    assert.equal(reset.state.children.table.children.die.tick, 0)
+    const corrupt = JSON.parse(stored)
+    corrupt.children[0].state.children[0].key = "unexpected"
+    assert.ok((yield* Effect.flip(root.restore(JSON.stringify(corrupt)))) instanceof Scene.InvalidCheckpoint)
+  }))
 
-if (false) {
-  // @ts-expect-error the arena owns time
-  Player.define({ ...options, clock: Tick.fixed(30) })
-  // @ts-expect-error roster notifications belong to the arena
-  Player.define({ ...options, messages: [Player.RosterChanged] })
-  const Pilot = Player.define(options)
-  // @ts-expect-error every declared message has a handler
-  Pilot.logic({ init: () => 0, update: { Jump: () => 1 } })
-  Pilot.logic({
-    init: () => 0,
-    update: { Jump: $ => $.model, Land: () => 0 },
+it("rejects obsolete child options and leaves subscriptions to a session", () => {
+  assert.equal("childMany" in Scene, false)
+  assert.throws(() => Scene.child(die, { keys: ["a"] } as never), /Unknown child option keys/)
+  assert.throws(() => Scene.child(die, { input: () => ({}) } as never), /Unknown child option input/)
+  const scoped = Scene.define({ name: "Scoped" }).logic({ subscriptions: () => { throw new Error("unexpected subscription") } })
+  const root = Scene.define({ name: "Parent", children: () => ({ nested: Scene.child(scoped, {}) }) }).logic({
     step($) {
-      // @ts-expect-error a timer cannot impersonate a player
-      $.after("jump", 1, new Jump())
-      // @ts-expect-error only declared facts
-      $.emit(new Land())
-      // @ts-expect-error no ECS access
-      $.world
-      // @ts-expect-error no requests, including on chained results
-      $.set(1).run()
+      assert.equal("children" in $, false)
+      assert.equal("children" in $.set($.model), false)
       return $.model
     }
   })
-}
+  assert.equal(root.step(root.initial({})).state.children.nested.tick, 1)
+  assert.throws(() => Scene.define({ name: "Old", players: die } as never), /Unknown scene option/)
+})
+
+it.effect("keeps a child's own session controls independent of parent input", () =>
+  Effect.gen(function*() {
+    const input = Input.layout({ x: Input.axis() })
+    const paddle = Scene.define({ name: "Paddle", input, model: Schema.Number })
+      .logic({ init: () => 0, step: $ => $.input.x })
+    const board = Scene.define({
+      name: "Board", input, model: Schema.Number, children: () => ({ paddle: Scene.child(paddle, {}) })
+    }).logic({ init: () => 0, step: $ => $.input.x })
+    const direct = board.step(board.initial({}), { input: { x: 1 } })
+    assert.equal(direct.state.model, 1)
+    assert.equal(direct.state.children.paddle.model, 0)
+    const local = yield* Session.open(board, {})
+    const { state } = yield* local.step({ Board: { x: 1 }, Paddle: { x: -1 } })
+    assert.equal(state.model, 1)
+    assert.equal(state.children.paddle.model, -1)
+  }))
+
+it("rejects a different fixed clock", () => {
+  const slow = Scene.define({ name: "Slow", clock: Tick.fixed(5) }).logic({})
+  const fast = Scene.define({
+    name: "Fast", clock: Tick.fixed(30), children: () => ({ slow: Scene.child(slow, {}) })
+  }).logic({})
+  assert.throws(() => fast.initial({}), /Conflicting child clock/)
+})

@@ -3,7 +3,7 @@ import * as Data from "effect/Data"
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import { freeze } from "../internal/data.js"
-import { Emission } from "../internal/emission.js"
+import { ChildEvents, Emission } from "../internal/emission.js"
 import { Roster } from "../internal/roster.js"
 import * as Snapshot from "./Snapshot.js"
 
@@ -16,13 +16,12 @@ const frame = Schema.Struct({
   name: Schema.String, id: number,
   inputs: Schema.NonEmptyArray(Schema.Record(Schema.String, Schema.Union([Schema.Finite, Schema.Boolean, Schema.Struct({ x: Schema.Finite, y: Schema.Finite })]))),
   receipts: Schema.Array(receipt),
-  playerEvents: Schema.optionalKey(Schema.Array(Schema.Array(Schema.JsonObject))),
-  playerEmissions: Schema.optionalKey(Schema.Array(Schema.Array(Emission))),
+  childEvents: Schema.optionalKey(Schema.Array(ChildEvents)),
   emissions: Schema.optionalKey(Schema.Array(Emission)),
   scheduled: Schema.optionalKey(Schema.Array(Schema.Struct({ key: Schema.String, receipt }))),
   events: Schema.Array(Schema.JsonObject),
   state: Schema.Struct({
-    playerState: Schema.optionalKey(Schema.Json),
+    children: Schema.optionalKey(Schema.Json),
     tick: number, model: Schema.Json, randomState: number, world: Schema.optionalKey(Schema.Json),
     randomSeed: Schema.optionalKey(number), streams: Schema.optionalKey(Schema.Json), timers: Schema.optionalKey(Schema.Json)
   })

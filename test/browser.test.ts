@@ -91,6 +91,51 @@ it("direct Canvas painting passes the model and contextual helper, skipping null
   assert.equal("children" in frame, false)
 })
 
+it("exposes committed child state to a single Canvas view", () => {
+  const counter = Scene.define({ name: "Counter", model: Schema.Int }).logic({ init: () => 40, step: $ => $.model + 1 })
+  const root = Scene.define({
+    name: "Board", children: () => ({ counter: Scene.child(counter, {}) })
+  }).logic({})
+  const view = Canvas.scene(root).make({
+    size: [320, 180],
+    view: h => {
+      assert.deepEqual(Object.keys(h.children), ["counter"])
+      return h.circle("piece", { x: h.children.counter.model, y: 30, radius: 2, fill: "red" })
+    }
+  })
+  const target = surface()
+  const { state } = root.step(root.initial({}))
+  Canvas.render(target.canvas.getContext("2d")!, view, {
+    ...state, slots: [0], size: view.size, alpha: 0, dropped: 0, backlog: 0, lerp: read => read(state.model)
+  })
+  assert.deepEqual(target.positions, [41])
+})
+
+it.live("places named Canvas children in view order and exposes their state on the same helper", () =>
+  Effect.scoped(Effect.gen(function*() {
+    const piece = Scene.define({ name: "Piece", props: Schema.Int, model: Schema.Int }).logic({ init: $ => $.props })
+    const board = Scene.define({
+      name: "Board", children: () => ({
+        west: Scene.child(piece, { props: 12 }),
+        east: Scene.child(piece, { props: 58 })
+      })
+    }).logic({})
+    const part = Canvas.scene(piece).make({
+      view: (h, x) => h.circle("piece", { x, y: 8, radius: 2, fill: "red" })
+    })
+    const view = Canvas.scene(board).make({
+      size: [80, 40],
+      view: h => {
+        const { west, east } = h.children
+        return [east(part), west(part)]
+      }
+    })
+    const s = surface()
+    const host = yield* BrowserHost.mountEffect(view, {}, s.canvas)
+    assert.deepEqual(s.positions, [58, 12])
+    assert.deepEqual(yield* host.read(s => s.scenes.map(item => item.childName)), [undefined, "west", "east"])
+  })))
+
 it.live("interpolation, visibility changes and explicit stop", () => Effect.gen(function*() {
   const s = surface()
   const handle = yield* BrowserHost.mountEffect(Screen, {}, s.canvas)

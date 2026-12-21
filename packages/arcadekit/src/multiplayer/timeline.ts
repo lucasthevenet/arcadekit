@@ -1,3 +1,4 @@
+import { Capture, type Completed } from "../internal/keyed.js"
 import type * as Player from "../Player.js"
 import type * as Input from "../Input.js"
 import type * as Scene from "../Scene.js"
@@ -43,12 +44,12 @@ export interface Contribution<L extends Input.Layout, C> {
 /** The committed point, a bounded replaceable suffix and data queued for later ticks. Edits stage before publishing. */
 export function timeline<D extends Scene.Spec, P extends string, L extends Input.Layout, E, R>(
   rules: Bound<D, P, L, E, R>, wire: ReturnType<typeof protocol<P, L, Player.Intent<D>>>,
-  initial: Scene.State<D>, previous: readonly Choice<L, Player.Intent<D>>[], limit: number, probe: () => Probe | undefined
+  initial: Scene.State<D>, previous: readonly Choice<L, Player.Intent<D>>[], limit: number, probe: () => Probe | undefined, capture = false
 ) {
   type C = Player.Intent<D>
   type Point = { readonly state: Scene.State<D>; readonly choices: readonly Choice<L, C>[] }
   type Received = ReadonlyMap<P, Contribution<L, C>>
-  type Step = Point & Prediction<D, P> & { readonly received: Received }
+  type Step = Point & Prediction<D, P> & { readonly received: Received; readonly completed: Completed | undefined }
   let base: Point = { state: initial, choices: previous }
   let pending: Step[] = []
   const queued = new Map<number, Received>()
@@ -80,15 +81,16 @@ export function timeline<D extends Scene.Spec, P extends string, L extends Input
         return { input, commands: actual?.commands ?? [] }
       })
       // The same slot-ordered frames drive local play, prediction and confirmation.
+      const completed: Completed | undefined = capture ? new Map() : undefined
       const batch = {
-        roster: players,
+        [Capture]: completed, roster: players,
         players: choices.map(({ input, commands }) => ({
           input, commands: commands.map(command => command.value)
         })) as readonly Scene.PlayerFrame<D>[]
       }
       const meter = probe()
       const frame = meter ? measured(meter, scene.step, state, batch) : scene.step(state, batch)
-      return { state: frame.state, frame, received, choices, missing: Object.freeze(missing) }
+      return { state: frame.state, frame, received, choices, completed, missing: Object.freeze(missing) }
     } catch (cause) {
       throw new TickFailed({ tick, cause })
     }
@@ -182,7 +184,7 @@ export function timeline<D extends Scene.Spec, P extends string, L extends Input
     const packet = wire.frame(match, first.state.tick, first.choices, heard, fingerprint(first), first.frame.roster)
     base = { state: first.state, choices: first.choices }
     pending.shift()
-    return { packet, frame: first.frame }
+    return { packet, frame: first.frame, completed: first.completed }
   }
 
   /**

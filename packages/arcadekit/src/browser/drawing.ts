@@ -1,3 +1,4 @@
+import { views, childState } from "../internal/children.js"
 import type * as Scene from "../Scene.js"
 import type * as Tick from "../Tick.js"
 import type * as Renderer from "./Renderer.js"
@@ -33,6 +34,6 @@ export function items<N>(output: Renderer.Content<N>): readonly N[] {
 export function batch<D extends Scene.Spec, H, N>(
   id: number, panel: Renderer.Panel<D, H, N>, draw: H, frame: Renderer.Frame<D>, assets: unknown
 ): Renderer.Batch<N> {
-  const output = panel.view(helper(draw, frame, assets, {}), frame.model)
+  const output = panel.view(helper(draw, frame, assets, frame.children ? views(frame.children, () => Object.assign(() => null, childState())) : {}), frame.model)
   return { id, nodes: items<N>(output) }
 }

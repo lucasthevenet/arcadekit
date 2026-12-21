@@ -81,10 +81,10 @@ export const Expedition = Multiplayer.bind(Multiplayer.define(Reef, {
   maxPlayers: 2, predict: () => ({})
 }), pilots)
 
-export const survey = Replica.project(Expedition, ChartView, {
+export const survey = ChartView.make({ game: Expedition,
   every: interval, keyframeEvery: hz * 5,
   shared: ({ model }) => ({ amber: Math.floor(model.amber.count / 5), aqua: Math.floor(model.aqua.count / 5) }),
-  owner({ model }, player) {
+  owner({ model }, { player }) {
     const { target, count } = model[player]
     return { target, count: count % 5 }
   },

@@ -2,6 +2,6 @@
 "arcadekit": minor
 ---
 
-Bind player behavior with `Scene.player`, derive the effective input layout and route submissions, events, arena sends and player timers on the arena clock. Checkpoints now capture per-admission state. Composed checkpoint format 4 requires a new save.
+Declare authenticated requests on the scene that handles them. Compose named scenes with `Scene.child` and map child events to parent messages with `onEmit`. Children share the parent tick and checkpoint. Read their state from `state.children`. Use `child.join(session)` to attach an external session at a single child.
 
-Listen to player events with a single `onEmit` callback or one handler per tag. Each receives the event and the active player. Return an arena message or `undefined` to ignore the event. Replace partial maps with a callback or add handlers for the remaining tags.
+Choose `Multiplayer.rollback` for prediction. Reserve seats before the match with `Seats.make` and attach a connection with `match.serve`. Create server projections with `view.make` on the definition returned by `Replica.define`. Entity projections are optional. The owner callback receives the confirmed member ID, slot and seat label.

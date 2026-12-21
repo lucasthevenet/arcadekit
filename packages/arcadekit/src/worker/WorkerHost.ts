@@ -1,11 +1,11 @@
+import { ChildEvents } from "../internal/emission.js"
 import * as Data from "effect/Data"
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import * as Input from "../Input.js"
-import { tagOf } from "../internal/protocol.js"
 import type * as Scene from "../Scene.js"
 
-export const protocol = "arcadekit/worker/3"
+export const protocol = "arcadekit/worker/4"
 export interface Port {
   postMessage(message: unknown, transfer: Transferable[]): void
   addEventListener(type: "message", listener: (event: MessageEvent) => void): void
@@ -23,7 +23,7 @@ export interface ClientPort extends Port {
 export interface Frame<D extends Scene.Spec> {
   readonly tick: number
   readonly events: readonly Scene.Fact<D>[]
-  readonly playerEvents?: NonNullable<Scene.Frame<D>["playerEvents"]>
+  readonly childEvents?: NonNullable<Scene.Frame<D>["childEvents"]>
   readonly buffer: ArrayBuffer | undefined
 }
 export class Failure extends Data.TaggedError("WorkerFailure")<{
@@ -56,16 +56,15 @@ function codecs(spec: Scene.Spec, build = "") {
   const facts = (events: NonNullable<Scene.Spec["events"]> = []) => new Map(events.map(e => [e.tag, {
     encode: Schema.encodeUnknownSync(e, strict), decode: Schema.decodeUnknownSync(e, strict)
   }]))
-  const player = spec.players?.spec
   const props = spec.props ?? Schema.Record(Schema.String, Schema.Never)
   const prepared = spec.prepared
   return {
-    identity: JSON.stringify([spec.name, spec.version ?? 1, spec.clock, build, player && [player.name, player.version ?? 1]]),
+    identity: JSON.stringify([spec.name, spec.version ?? 1, spec.clock, build]),
     encodeProps: Schema.encodeUnknownSync(props, strict),
     decodeProps: Schema.decodeUnknownSync(props, strict),
     encodePrepared: prepared && Schema.encodeUnknownSync(prepared, strict),
     decodePrepared: prepared && Schema.decodeUnknownSync(prepared, strict),
-    messages, facts: facts(spec.events), playerFacts: facts(player?.events)
+    messages, facts: facts(spec.events)
   }
 }
 function describe(error: unknown) { return error instanceof Error ? error.message : String(error) }
@@ -84,7 +83,7 @@ export function serve<D extends Scene.Spec>(scene: Scene.Scene<D>, port: Port, o
       sequence++
       let next: Scene.State<D>
       let events: readonly Scene.Fact<D>[] = []
-      let players: Scene.Frame<D>["playerEvents"]
+      let childEvents: Scene.Frame<D>["childEvents"]
       if (data.kind === "start" && !state) {
         if (data.canvas && !options.draw) throw new TypeError("Missing offscreen renderer")
         canvas = data.canvas
@@ -103,17 +102,16 @@ export function serve<D extends Scene.Spec>(scene: Scene.Scene<D>, port: Port, o
         const frame = scene.step(state, { messages, input: data.input, players: inputs, roster: data.roster })
         next = frame.state
         events = frame.events
-        players = frame.playerEvents
+        childEvents = frame.childEvents
       } else if (data.kind === "checkpoint" && state) {
         reply({ checkpoint: scene.checkpoint(state) })
         return
       } else throw new TypeError("Invalid worker request")
       const facts = events.map(e => codec.facts.get(e._tag)!.encode(e))
-      const playerEvents = players?.map(list => list.map(e => codec.playerFacts.get(tagOf(e))!.encode(e)))
       const buffer = options.project?.(next, data.buffer)
       if (buffer !== undefined && !(buffer instanceof ArrayBuffer)) throw new TypeError("Expected a render buffer")
       if (canvas) options.draw!(canvas, next)
-      reply({ tick: next.tick, events: facts, playerEvents, buffer }, buffer ? [buffer] : [])
+      reply({ tick: next.tick, events: facts, childEvents, buffer }, buffer ? [buffer] : [])
       state = next
     } catch (cause) {
       reply({ error: describe(cause) })
@@ -199,17 +197,15 @@ export function open<D extends Scene.Spec>(
       return Effect.try({
         try: (): Frame<D> => {
           type Fact = { _tag: string }
-          const data = reply as { tick: number; events: Fact[]; playerEvents?: Fact[][]; buffer?: ArrayBuffer }
+          const data = reply as { tick: number; events: Fact[]; childEvents?: unknown; buffer?: ArrayBuffer }
           if (!Number.isSafeInteger(data.tick) || data.tick < 0 || tick >= 0 && data.tick !== tick + 1 ||
             !Array.isArray(data.events) || data.buffer !== undefined && !(data.buffer instanceof ArrayBuffer)) {
             throw new TypeError("Invalid worker frame")
           }
           const events = data.events.map(e => codec.facts.get(e._tag)!.decode(e) as Scene.Fact<D>)
-          const playerEvents = data.playerEvents?.map(list => list.map(e =>
-            codec.playerFacts.get(e._tag)!.decode(e)
-          )) as Scene.Frame<D>["playerEvents"]
+          const childEvents = data.childEvents === undefined ? undefined : Schema.decodeUnknownSync(Schema.Array(ChildEvents), strict)(data.childEvents)
           tick = data.tick
-          return { tick, events, ...(playerEvents && { playerEvents }), buffer: data.buffer }
+          return { tick, events, ...(childEvents && { childEvents }), buffer: data.buffer }
         },
         catch: cause => new Failure({ reason: "invalid", detail: describe(cause) })
       }).pipe(Effect.onError(() => stop))

@@ -1,3 +1,4 @@
+import { describe } from "./keyed.js"
 import { sameScene } from "./settings.js"
 import { instanceInputs, type Samples } from "./inputs.js"
 import * as Effect from "effect/Effect"
@@ -14,7 +15,7 @@ import type { Options } from "../Session.js"
 import * as Scene from "../Scene.js"
 import { restore, type Start } from "./checkpoint.js"
 import { Closed, InputFull, PolicyBusy, type InvalidCheckpoint } from "./errors.js"
-import { bubble, inspect, walk, simulate, type Frame, type Slot } from "./nodes.js"
+import { assemble, bubble, inspect, walk, stageTree, type Submission, type Frame, type Slot } from "./nodes.js"
 import { observations } from "./observations.js"
 import { capacity, runtime } from "./runtime.js"
 import type { Reaction } from "./simulation.js"
@@ -23,7 +24,7 @@ import { trace, Trace, type ChildRequest } from "./trace.js"
 
 interface Staged<S extends Scene.Any> {
   readonly slot: Slot<S>
-  readonly frame: Frame
+  frame: Frame
 }
 
 export function openMatch<S extends Scene.Any, I extends S, E, R, P>(
@@ -45,8 +46,8 @@ export function openMatch<S extends Scene.Any, I extends S, E, R, P>(
     let tick = "tick" in start ? start.tick : 0
 
     function snapshot(): Snapshot<S, P> {
-      return Object.freeze({
-        tick, ...inspect(tree.roots, tree.pendingFor),
+      return describe(initial, tree.roots[0]!.slot.state, {
+        ...inspect(tree.roots, tree.pendingFor),
         pending: tree.pending, lastTransition: tree.last
       })
     }
@@ -100,7 +101,9 @@ export function openMatch<S extends Scene.Any, I extends S, E, R, P>(
       const incoming: { slot: Slot<S>; events: Frame["events"] }[] = []
       let eventIndex = 0
       const reactions = new Map<number, Reaction[]>()
-      for (const { slot, status } of walk(tree.roots, true)) {
+      const batches = new Map<number, Submission>()
+      const active = walk(tree.roots, true)
+      for (const { slot, status } of active) {
         if (status !== "active") continue
         if (slot.external) {
           if (slot.link?.facts.length) {
@@ -112,15 +115,20 @@ export function openMatch<S extends Scene.Any, I extends S, E, R, P>(
         }
         const name = slot.scene.spec.name
         const input = inputs[instanceInputs]?.get(slot.id) ?? (Object.hasOwn(inputs, name) ? inputs[name] : {})
-        const frame = simulate(slot, slot.input.messages, input, commits.probe, reactions.get(slot.id))
-        bubble(slot, frame, reactions)
-        frames.push({ slot, frame })
+        batches.set(slot.id, { input, messages: slot.input.messages })
+      }
+      const staged = stageTree(tree.roots[0]!.slot, batches, reactions, commits.probe)
+      for (const { slot, status } of active) {
+        if (status !== "active" || slot.external) continue
+        const frame = staged.get(slot.id)!
+        const entry = { slot, frame }
+        frames.push(entry)
         for (const event of frame.events) {
           const index = eventIndex++
           for (const policy of slot.settings.policies) {
             if (sameScene(policy.scene, slot.scene) && policy.tag === event._tag) {
               const confirmation = Object.freeze({ instance: slot.id, tick: tick + 1, index })
-              jobs.push(Effect.suspend(() => policy.run(frame.state as never, event as never, confirmation) as Effect.Effect<void, E, R>))
+              jobs.push(Effect.suspend(() => policy.run(entry.frame.state as never, event as never, confirmation) as Effect.Effect<void, E, R>))
             }
           }
         }
@@ -172,7 +180,7 @@ export function openMatch<S extends Scene.Any, I extends S, E, R, P>(
         }
       }
       for (const { slot, frame } of frames) {
-        if (!Scene.isTree(slot.scene)) continue
+        if (!Scene.hasChildren(slot.scene)) continue
         const edit = yield* Effect.exit(tree.reconcile(slot, frame.state))
         if (Exit.isFailure(edit)) return yield* match.fail(tick + 1, edit.cause)
       }
@@ -184,6 +192,11 @@ export function openMatch<S extends Scene.Any, I extends S, E, R, P>(
       tick++
       for (const { slot, frame } of frames) slot.state = frame.state
       const finish = tree.commit()
+      for (const entry of frames) {
+        if (!entry.slot.selected) continue
+        assemble(entry.slot)
+        entry.frame = Object.freeze({ ...entry.frame, state: entry.slot.state })
+      }
       state = snapshot()
       if (commits.active) commits.publish({
         tick, frames, incoming, requested, edited: tree.edited, pending: tree.pending,
