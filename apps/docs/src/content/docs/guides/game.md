@@ -158,9 +158,35 @@ The caller drives a headless session. `BrowserHost.mountEffect` drives a manual 
 
 One match-owned worker runs policies in fact order and then registration order. Its default queue holds 64 frames. Confirmation means the simulation committed the message. A policy can still be running or fail later. Wait for any required acknowledgment before leaving the scope. The queue is in memory. For persistent results see [durable results and delivery](/guides/outbox/).
 
-## Give each member a scene
+## Read controls by player ID
 
-Use the same `Scene.define(...).logic(...)` that you use for a whole game. The [relay example](../../../../../../examples/players/arena.ts) runs on one device, in a fixed duel or with up to 64 online players.
+Store a `Player.Id` in the model wherever a rule needs to remember who controls something. For example, a car can start empty and take its driver from the first authenticated `Drive` message.
+
+```ts
+import { Schema } from "effect"
+import { Input, Message, Player, Scene } from "arcadekit"
+
+class Drive extends Message.player("Drive") {}
+
+const Car = Scene.define({
+  name: "Car",
+  input: Input.layout({ move: Input.axis() }),
+  model: Schema.Struct({ driver: Schema.NullOr(Player.Id), x: Schema.Finite }),
+  messages: [Drive]
+}).logic({
+  init: () => ({ driver: null, x: 0 }),
+  update: {
+    Drive: $ => $.model.driver === null ? $.evolve({ driver: $.player.member }) : $.model
+  },
+  step: $ => $.evolve({ x: x => x + $.inputOf($.model.driver).move })
+})
+```
+
+`$.inputOf(id)` reads the controls already sampled for this tick. An empty car gets neutral controls. A driver who disconnects stops moving the car and can resume after reconnecting. If someone else takes the seat, the old ID stays neutral. The game decides when to release the car or assign another driver.
+
+Use `$.input` for slot zero, `$.player.input` for the sender of a player message and `$.players` for all slots in order. Scene updates and steps can read any member's controls by ID. ECS systems can use the same lookup for the controls they declare.
+
+The [relay example](../../../../../../examples/players/arena.ts) stores an array of runners in one scene. The race starts with `roster.members` and handles `Player.RosterChanged` to preserve runners on disconnect and start new admissions at the line.
 
 ```ts
 import { Session } from "arcadekit"
@@ -170,29 +196,9 @@ const race = yield* Session.open(Arena, { length: 40 }, { players: 2 })
 const ticket = yield* race.players[1]!.send(new Sprint())
 yield* race.step()
 const receipt = yield* ticket.awaitConfirmed
-const runner = yield* race.read(state => state.children.runners["1"]?.model)
+const runner = yield* race.read(({ model, players }) =>
+  model.runners.find(r => r.owner === players[receipt.player.slot]!.member))
 ```
-
-`$.players` carries the ordered roster and sampled controls. Local sessions use decimal slot numbers as member IDs. On a server, use the member ID from the reservation. The arena chooses how to map those IDs to child scenes.
-
-```ts
-children: ({ props, roster }) => ({
-  runners: Scene.childMany(running, {
-    keys: roster.members,
-    props: () => props,
-    status: id => roster.present(id) ? "active" : "paused",
-    input: (frame, id) => frame.inputOf(id),
-    onEmit: {
-      Crossed: (_, member) => new Finish({ slot: roster.get(member)!.slot, member }),
-      Tired: () => undefined
-    }
-  })
-})
-```
-
-Declare `Sprint` with `Message.player` on the arena. Its handler gets the authenticated sender and returns `$.children.runners.send($.player.member, new Boost())`. The runner handles `Boost` as an ordinary message. When a runner crosses the line the arena handles `Finish` immediately, checks the member, sends `Restart` and emits a public `Lap`. Read the current runner model during a tick with `$.children.runners.get(member)`.
-
-The roster includes reservations. Pausing an absent member preserves the runner and its remaining timer durations. Releasing the seat removes its key. A new occupant gets a fresh instance. A game can instead key children by team, board or any stable string independent of membership.
 
 ## Migrate the alpha API
 

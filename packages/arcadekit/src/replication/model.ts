@@ -1,6 +1,7 @@
 import * as Data from "effect/Data"
 import type * as Schema from "effect/Schema"
 import type * as Message from "../Message.js"
+import type * as Player from "../Player.js"
 import type * as Scene from "../Scene.js"
 
 export class Failure extends Data.TaggedError("ReplicationFailure")<{
@@ -51,7 +52,7 @@ export type Projection<D extends Scene.Spec, P extends string, X, S, V, O> = Lim
 export interface Recipient<P extends string> {
   readonly player: P
   readonly slot: number
-  readonly member: string
+  readonly member: Player.Id
 }
 
 export interface EntityProjection<D extends Scene.Spec, P extends string, X, V> {

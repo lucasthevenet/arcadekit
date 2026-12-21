@@ -1,10 +1,12 @@
 import * as Schema from "effect/Schema"
 import { declaration } from "./internal/protocol.js"
-import { Status as StatusSchema } from "./internal/roster.js"
+import { Id, Status as StatusSchema } from "./internal/roster.js"
 import type * as Effect from "effect/Effect"
 import type * as Message from "./Message.js"
 import type * as Scene from "./Scene.js"
 import type { Closed, InputFull } from "./internal/errors.js"
+
+export { Id }
 
 /** A stable slot in the simulation. Its occupant can change during a match. */
 export interface Ref {
@@ -13,12 +15,12 @@ export interface Ref {
 
 /** A player allowed to act on this tick. Fixed and local sessions use the decimal slot number. */
 export interface Active extends Ref {
-  readonly member: string
+  readonly member: Id
   readonly present: true
 }
 
 /** A disconnected member stays assigned. Only a vacant slot has a null member. */
-export type Status = Active | (Ref & { readonly member: string | null; readonly present: false })
+export type Status = Active | (Ref & { readonly member: Id | null; readonly present: false })
 
 const Change = Schema.Struct({ slot: Schema.Int, previous: StatusSchema, current: StatusSchema })
 

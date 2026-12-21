@@ -79,7 +79,7 @@ function collect(entry: Entry): Item[] {
       value: {
         status: commit.failed ? "Failed" : !commit.pending ? "Applied" : "Pending",
         ...(commit.edited && { scenes: entry.sample.scenes.map(({ id, name, status }) => ({ id, name, status })) }),
-        ...(move && "target" in move && { key: move.target.keys[0] })
+        ...(move && "target" in move && { key: move.target.key })
       }
     })
   }

@@ -41,8 +41,8 @@ export function authority<E, R>(root: Scene.Any, config: Settings) {
         }
         const current = instance
         const layout = layoutOf(value)
-        if (layout) for (const { binding, instances } of layout.values()) {
-          for (const child of instances.values()) visit(child.identity, binding.scene, child.state, current.config)
+        if (layout) for (const child of layout.values()) {
+          visit(child.identity, child.binding.scene, child.state, current.config)
         }
         const frame = key === rootId ? rootFrame : completed?.get(key)
         const prepare = entered && current.config.preparations.some(p => p.phase === "resources" && sameScene(p.scene, scene))

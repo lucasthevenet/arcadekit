@@ -33,7 +33,6 @@ export interface ViewParent {
   readonly id: number
   readonly state: State
   readonly children: ReadonlyMap<string, ViewChild>
-  readonly groups?: ReadonlyMap<string, readonly string[]>
 }
 
 /** Selection tracks the installed children while a different binding is loading. */
@@ -146,7 +145,7 @@ export function sceneTree<S extends Scene.Any, I extends S, R, P>(
           } else prepared = yield* prepare(scene, config, rawProps, id) as Effect.Effect<unknown, P, R>
         }
         if (!scene.spec.inherited && scene.spec.clock.hz !== initial.spec.clock.hz) throw new TypeError("Conflicting child clock")
-        const { state } = initialize(scene, rawProps, id, { seed: origin?.seed ?? seed, prepared, players: binding?.source.many ? 1 : origin?.players ?? players })
+        const { state } = initialize(scene, rawProps, id, { seed: origin?.seed ?? seed, prepared, players: origin?.players ?? players })
         const slot = yield* acquire({ scene, id, state, settings: config, scope, input: inbox(inputLimit),
           ...(parentId !== undefined && { parentId }), ...(binding && { binding }), ...(bound && { bound }) }, view)
         if (Scene.hasChildren(scene)) {
@@ -206,7 +205,7 @@ export function sceneTree<S extends Scene.Any, I extends S, R, P>(
     function same(a: Selection, b: Selection) {
       return a.size === b.size && [...a].every(([name, binding]) => {
         const next = b.get(name)
-        return next?.scene === binding.scene && (next.key ?? "") === (binding.key ?? "")
+        return next?.scene === binding.scene && next.key === binding.key
       })
     }
 
@@ -228,19 +227,17 @@ export function sceneTree<S extends Scene.Any, I extends S, R, P>(
           const ready = new Map<string, Slot<S>>()
           const view: ViewParent | undefined = prepareView && {
             id: parent.id, state,
-            groups: new Map(Object.entries(active.selected).flatMap(([group, binding]) =>
-              binding && binding.many ? [[group, binding.keys] as const] : [])),
             children: new Map([...active].map(([name, binding]) => {
               const slot = retained.get(name)
-              return [name, { status: binding.status ?? "active", hosted: !!slot?.external, pending: !!slot && loads.has(slot.id) }]
+              return [name, { status: binding.status, hosted: !!slot?.external, pending: !!slot && loads.has(slot.id) }]
             }))
           }
           for (const [name, binding] of fresh) {
             const scope = yield* Scope.fork(parent.scope)
             scopes.push(scope)
             const child = yield* enter(binding.scene as S, binding.props, scope, parent.settings, {
-              players: (state as Parent).players.length, seed: childSeed(state as Parent, binding.group, binding.key),
-              parentId: parent.id, binding, bound: { name, key: binding.key ?? "" }, view
+              players: (state as Parent).players.length, seed: childSeed(state as Parent, name, binding.key),
+              parentId: parent.id, binding, bound: { name, key: binding.key }, view
             })
             ready.set(name, child)
           }
@@ -282,7 +279,7 @@ export function sceneTree<S extends Scene.Any, I extends S, R, P>(
         const next = [...active].map(([name, binding]) => {
           const slot = retained.get(name) ?? ready!.get(name)!
           slot.binding = binding
-          return { slot, status: binding.status ?? "active" }
+          return { slot, status: binding.status }
         })
         if (parent.selection) {
           delete parent.selection
@@ -312,7 +309,7 @@ export function sceneTree<S extends Scene.Any, I extends S, R, P>(
         const binding = target.binding!
         const view = selection(parent, state, target, !!session)
         const load = enter(target.scene, binding.props, scope, parent.settings, {
-          players: (state as Parent).players.length, seed: childSeed(state as Parent, binding.group, binding.key),
+          players: (state as Parent).players.length, seed: childSeed(state as Parent, target.bound!.name, binding.key),
           parentId: parent.id, binding, bound: target.bound!, view, ...(session && { session })
         }).pipe(
           Effect.interruptible, Effect.onError(cause => Scope.close(scope, Exit.failCause(cause)))

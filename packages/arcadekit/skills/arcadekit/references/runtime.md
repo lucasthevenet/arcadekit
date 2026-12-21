@@ -52,7 +52,7 @@ Read [Run a match](https://arcadekit.dev/guides/game/) and [worker simulation](h
 
 ## Derive the scene tree from the model
 
-Listen to child events with `onEmit` on a `Scene.child` binding. Supply a callback or one handler per tag. Each gets the event and child key and returns a parent message or `undefined`. Handle the message in the parent's `update`. The same event can trigger a policy. Keep state that must outlive a child in the parent.
+Listen to child events with `onEmit` on a `Scene.child` binding. Supply a callback or one handler per tag. Each receives the event and returns a parent message or `undefined`. Handle the message in the parent's `update`. The same event can trigger a policy. Keep state that must outlive a child in the parent.
 
 ```ts
 import { Schema } from "effect"

@@ -1,4 +1,5 @@
 import type * as Schema from "effect/Schema"
+import type * as Player from "../Player.js"
 import type * as Scene from "../Scene.js"
 import { randomId } from "../internal/randomId.js"
 import { capacity } from "../internal/runtime.js"
@@ -39,7 +40,7 @@ export function project<D extends Scene.Spec, P extends string, S, V, O, X>(
       if (player !== null && (!players.includes(player) || player.length > 256)) throw new Failure({ reason: "protocol" })
       const stream = randomId()
       const slot = player === null ? -1 : players.indexOf(player)
-      let member: string | undefined
+      let member: Player.Id | undefined
       const sent = new Map<number, Encoded>()
       let previous: Encoded | undefined, base: Encoded | undefined
       let lastFull = -Infinity, resetThrough = -1

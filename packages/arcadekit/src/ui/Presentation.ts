@@ -1,4 +1,4 @@
-import { address, views, type Placements, childState, type ChildState, type Bindings } from "../internal/children.js"
+import { views, childState, type ChildState, type Bindings } from "../internal/children.js"
 import { sameScene } from "../internal/settings.js"
 import { Context, Effect, Queue, Schema, Stream, type Scope } from "effect"
 import type { Kind, TypeLambda } from "effect/HKT"
@@ -60,7 +60,7 @@ type Distinct<L extends Scene.Any, X> = X extends Extension
 export type Helper<K, V extends View.Elements, F extends TypeLambda, L extends Scene.Any, C extends TypeLambda = NoPlacement, X = undefined> =
   View.WithTags<Scene.Intent<L["spec"]> | LocalIntent<X>, Scene.Props<L["spec"]>, V> & (X extends Extension ? { readonly local: Local<X> } : {}) & {
     readonly children: Scene.Children<L["spec"]> & {
-      readonly [N in keyof Bindings<L>]-?: Placements<Bindings<L>[N], Child<K, Extract<Bindings<L>[N], { scene: Scene.Any }>["scene"], Scene.Intent<L["spec"]> | LocalIntent<X>, C>>
+      readonly [N in keyof Bindings<L>]-?: Child<K, Extract<Bindings<L>[N], { scene: Scene.Any }>["scene"], Scene.Intent<L["spec"]> | LocalIntent<X>, C>
     }
     readonly viewport: Kind<F, never, never, never, L["spec"]>
   }
@@ -164,7 +164,7 @@ function project(logic: Scene.Any, value: unknown) {
     const node = append(item.scene, item.id, item.state, !!item.hosted, item.pending !== undefined, item.status)
     if (item.parentId !== undefined && item.childName !== undefined) {
       const children = flat.get(item.parentId)!.children
-      children.set(address(item.childName, item.childKey), node)
+      children.set(item.childName, node)
     }
   }
   const root = flat.get(snapshot.scenes[0]!.id)!

@@ -1,5 +1,5 @@
-import { address } from "./children.js"
 import * as Keyed from "./keyed.js"
+import type { Binding } from "./keyed.js"
 import { sameScene, type Settings } from "./settings.js"
 import type * as Scope from "effect/Scope"
 import type { Instance } from "../Composition.js"
@@ -28,16 +28,7 @@ export interface Frame {
   readonly scheduled: readonly { readonly key: string; readonly receipt: unknown }[]
 }
 
-/** A single instance of a named child or keyed group, ready for the session to enter. */
-export interface Binding {
-  readonly source: Keyed.Binding
-  readonly group: string
-  readonly scene: Scene.Any
-  readonly key: string
-  readonly status: Scene.Status
-  readonly props: unknown
-  readonly onEmit?: (event: never) => { readonly _tag: string } | undefined
-}
+export type { Binding } from "./keyed.js"
 
 export interface Participant<S extends Scene.Any> {
   readonly id: number
@@ -117,7 +108,7 @@ export function bubble(slot: Participant<Scene.Any>, { events }: Pick<Frame, "ev
   const onEmit = slot.binding?.onEmit
   if (!onEmit || slot.parentId === undefined || !events.length) return
   const reactions = pending.get(slot.parentId) ?? []
-  for (const event of events) reactions.push(() => onEmit(event as never))
+  for (const event of events) reactions.push(() => onEmit(event))
   pending.set(slot.parentId, reactions)
 }
 
@@ -127,26 +118,17 @@ export function children(scene: Scene.Any, state: State) {
   const active = new Map<string, Binding>()
   const unique = new Set<Keyed.Binding>()
   const names = new Map<string, Scene.Any>()
-  for (const [group, binding] of Object.entries(selected)) {
+  for (const [name, binding] of Object.entries(selected)) {
     if (!binding) continue
-    if (!group || unique.has(binding)) throw new TypeError("Expected a distinct named child binding")
+    if (unique.has(binding)) throw new TypeError("Expected a distinct named child binding")
     unique.add(binding)
-    Keyed.validate(scene.spec, binding)
     const child = binding.scene
-    const name = child.spec.name
-    if (name === scene.spec.name || (names.has(name) && !sameScene(names.get(name)!, child))) {
-      throw new TypeError("Duplicate scene " + name)
+    const sceneName = child.spec.name
+    if (sceneName === scene.spec.name || (names.has(sceneName) && !sameScene(names.get(sceneName)!, child))) {
+      throw new TypeError("Duplicate scene " + sceneName)
     }
-    names.set(name, child)
-    for (const key of binding.keys) {
-      const id = address(group, binding.many ? key : undefined)
-      const status = Keyed.statusOf(group, binding, key, active.has(id))
-      active.set(id, {
-        source: binding, group, scene: child, key, status,
-        get props() { return binding.props(key) },
-        ...(binding.onEmit && { onEmit: (event: never) => binding.onEmit!(event, key) })
-      })
-    }
+    names.set(sceneName, child)
+    active.set(name, binding)
   }
   return Object.assign(active, { selected })
 }
@@ -155,13 +137,10 @@ export function children(scene: Scene.Any, state: State) {
 export function assemble(slot: Participant<Scene.Any>) {
   if (!slot.selected || slot.external) return
   const layout: Keyed.Layout = new Map()
-  for (const [name, binding] of Object.entries(slot.selected)) {
-    if (binding) layout.set(name, { binding, instances: new Map() })
-  }
-  for (const { slot: child, status } of slot.children ?? []) {
-    const { group, key } = child.binding!
-    layout.get(group)!.instances.set(key, {
-      identity: Symbol(key), state: child.state as Keyed.Instance["state"], active: status === "active", ...(child.external && { external: true })
+  for (const { slot: child } of slot.children ?? []) {
+    const { name } = child.bound!
+    layout.set(name, {
+      binding: child.binding!, identity: Symbol(name), state: child.state, ...(child.external && { external: true })
     })
   }
   slot.state = Keyed.attach(slot.scene, slot.state, layout, slot.selected)
@@ -173,7 +152,7 @@ export interface Submission {
   readonly roster?: readonly Player.Status[] | undefined
 }
 
-/** The host supplies slot inboxes. The scene runtime owns ordering, sends and reactions. */
+/** The host supplies slot inboxes. The scene runtime owns ordering and reactions. */
 export function stageTree(
   root: Participant<Scene.Any>, batches: Map<number, Submission>, reactions: Map<number, Reaction[]>, probe?: Probe
 ) {
@@ -188,7 +167,7 @@ export function stageTree(
     return {
       ...(Array.isArray(input) ? { players: input } : { input }),
       messages, reactions: reactions.get(slot.id) ?? [], probe,
-      child: (name, key) => children.get(address(name, key))!,
+      child: name => children.get(name)!,
       finish(frame) {
         frames.set(slot.id, frame)
       }
@@ -217,7 +196,7 @@ export function expand<S extends Scene.Any>(root: S, state: State) {
       const layout = Keyed.layoutOf(state)!
       slot.children = Array.from(active, ([name, binding]) => ({
         status: binding.status,
-        slot: visit(binding.scene as S, layout.get(binding.group)!.instances.get(binding.key)!.state, slot.id, name, binding)
+        slot: visit(binding.scene as S, layout.get(name)!.state, slot.id, name, binding)
       }))
     }
     return slot
@@ -236,8 +215,8 @@ export function inspect<S extends Scene.Any>(roots: Nodes<Participant<S>>, pendi
   }
   const scenes = walk(roots).map(({ slot, status }) =>
     Object.freeze({ id: slot.id, ...(slot.parentId !== undefined && { parentId: slot.parentId }), scene: slot.scene,
-      ...(slot.bound && { childName: slot.binding?.group ?? slot.bound.name }),
-      ...(slot.binding?.source.many && { childKey: slot.bound!.key }), ...(pending?.(slot.id) && { pending: pending(slot.id) }),
+      ...(slot.bound && { childName: slot.bound.name }),
+      ...(pending?.(slot.id) && { pending: pending(slot.id) }),
       name: slot.scene.spec.name, ...(slot.external && { hosted: true }), state: slot.state, status }) as Instance<S>
   )
   return { current: scenes.find(s => s.id === current.id)!, scenes: Object.freeze(scenes) }

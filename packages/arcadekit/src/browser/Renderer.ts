@@ -1,4 +1,4 @@
-import type { Bindings as BindingsOf, ChildState, Placements, placement } from "../internal/children.js"
+import type { Bindings as BindingsOf, ChildState, placement } from "../internal/children.js"
 import { batch } from "./drawing.js"
 import * as Data from "effect/Data"
 import * as Effect from "effect/Effect"
@@ -100,13 +100,13 @@ type Services<A> = Needs<Item<A>>
 type Failure<A> = Fails<Item<A>>
 
 type Children<L extends Scene.Any, H, N> = {
-  readonly [K in keyof BindingsOf<L>]-?: Placements<BindingsOf<L>[K], ChildState & {
+  readonly [K in keyof BindingsOf<L>]-?: ChildState & {
     <R, P>(
       child: Part<Target<BindingsOf<L>[K]>, H, N, R, P>,
       controls?: Controls<Target<BindingsOf<L>[K]>,
         Scene.Intent<Target<BindingsOf<L>[K]>> | Scene.Intent<L["spec"]>>
     ): Placement<R, P> | null
-  }>
+  }
 }
 
 export interface Stage<S extends Scene.Any, I extends S, E, R, P, H, N, F> extends Controls<I["spec"]> {

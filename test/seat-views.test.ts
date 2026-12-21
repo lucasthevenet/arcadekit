@@ -123,7 +123,7 @@ it("a private publisher cannot follow a replacement into a new hand", () => {
   const encoder = view.bind(rules).open("cards", "left")
   const state = Duel.initial({}, { players: 2 })
   assert.ok(encoder.snapshot(state))
-  const next = Duel.step(state, { roster: [{ slot: 0, member: "new", present: true }, state.players[1]!] })
+  const next = Duel.step(state, { roster: [{ slot: 0, member: Player.Id.make("new"), present: true }, state.players[1]!] })
   assert.throws(() => encoder.snapshot(next.state), Replica.Failure)
 })
 

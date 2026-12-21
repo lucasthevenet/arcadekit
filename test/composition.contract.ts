@@ -96,7 +96,7 @@ const impersonate = Scene.child(Race, { props: { runId: "test" }, onEmit: () => 
 // @ts-expect-error a child event cannot impersonate a player
 Scene.define({ name: "Player", messages: [Press], children: () => ({ race: impersonate }) })
 const notification = Scene.child(Race, { props: { runId: "test" }, onEmit: () => new ArcadeKit.Player.RosterChanged({
-  changes: [{ slot: 0, previous: { slot: 0, member: null, present: false }, current: { slot: 0, member: "p1", present: true } }]
+  changes: [{ slot: 0, previous: { slot: 0, member: null, present: false }, current: { slot: 0, member: ArcadeKit.Player.Id.make("p1"), present: true } }]
 }) })
 // @ts-expect-error a child event cannot impersonate the engine
 Scene.define({ name: "Engine", messages: [ArcadeKit.Player.RosterChanged], children: () => ({ race: notification }) })

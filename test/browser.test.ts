@@ -94,13 +94,13 @@ it("direct Canvas painting passes the model and contextual helper, skipping null
 it("exposes committed child state to a single Canvas view", () => {
   const counter = Scene.define({ name: "Counter", model: Schema.Int }).logic({ init: () => 40, step: $ => $.model + 1 })
   const root = Scene.define({
-    name: "Board", children: () => ({ counters: Scene.childMany(counter, { keys: ["west"] }) })
+    name: "Board", children: () => ({ counter: Scene.child(counter, {}) })
   }).logic({})
   const view = Canvas.scene(root).make({
     size: [320, 180],
     view: h => {
-      assert.deepEqual(Object.keys(h.children), ["counters"])
-      return h.circle("piece", { x: h.children.counters.west!.model, y: 30, radius: 2, fill: "red" })
+      assert.deepEqual(Object.keys(h.children), ["counter"])
+      return h.circle("piece", { x: h.children.counter.model, y: 30, radius: 2, fill: "red" })
     }
   })
   const target = surface()
@@ -111,12 +111,13 @@ it("exposes committed child state to a single Canvas view", () => {
   assert.deepEqual(target.positions, [41])
 })
 
-it.live("places keyed Canvas children by their keys and exposes their state on the same helper", () =>
+it.live("places named Canvas children in view order and exposes their state on the same helper", () =>
   Effect.scoped(Effect.gen(function*() {
     const piece = Scene.define({ name: "Piece", props: Schema.Int, model: Schema.Int }).logic({ init: $ => $.props })
     const board = Scene.define({
       name: "Board", children: () => ({
-        pieces: Scene.childMany(piece, { keys: ["west", "east"], props: key => key === "west" ? 12 : 58 })
+        west: Scene.child(piece, { props: 12 }),
+        east: Scene.child(piece, { props: 58 })
       })
     }).logic({})
     const part = Canvas.scene(piece).make({
@@ -125,14 +126,14 @@ it.live("places keyed Canvas children by their keys and exposes their state on t
     const view = Canvas.scene(board).make({
       size: [80, 40],
       view: h => {
-        const { west, east } = h.children.pieces
-        return [east!(part), west!(part)]
+        const { west, east } = h.children
+        return [east(part), west(part)]
       }
     })
     const s = surface()
     const host = yield* BrowserHost.mountEffect(view, {}, s.canvas)
     assert.deepEqual(s.positions, [58, 12])
-    assert.deepEqual(yield* host.read(s => s.scenes.map(item => item.childKey)), [undefined, "west", "east"])
+    assert.deepEqual(yield* host.read(s => s.scenes.map(item => item.childName)), [undefined, "west", "east"])
   })))
 
 it.live("interpolation, visibility changes and explicit stop", () => Effect.gen(function*() {

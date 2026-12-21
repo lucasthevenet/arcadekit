@@ -3,7 +3,7 @@ import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
 import type * as Scope from "effect/Scope"
 import * as Semaphore from "effect/Semaphore"
-import type * as Player from "../Player.js"
+import * as Player from "../Player.js"
 import type * as Scene from "../Scene.js"
 import { Closed } from "../internal/errors.js"
 import { randomId } from "../internal/randomId.js"
@@ -28,7 +28,7 @@ export class PlayerUnavailable extends Data.TaggedError("PlayerUnavailable")<{
 
 /** A server-side capability. The public member id alone cannot attach a connection. */
 export interface Reservation<P extends string> extends Player.Ref {
-  readonly id: string
+  readonly id: Player.Id
   readonly player: P
 }
 
@@ -45,7 +45,7 @@ export interface Member<P extends string> extends Reservation<P> {
 interface Admission<P extends string> {
   reservation: Reservation<P>
   readonly local: boolean
-  readonly id: string
+  readonly id: Player.Id
   readonly slot: number
   readonly player: P
   attachment?: {
@@ -101,7 +101,7 @@ export function directory<P extends string>(labels: readonly P[]) {
         if (slot < 0) return yield* Effect.fail(new ClaimRejected({ reason: player === undefined ? "full" : "unknown" }))
         if (entries.has(slot)) return yield* Effect.fail(new ClaimRejected({ reason: "occupied" }))
         if (check && (yield* check) !== true) return yield* Effect.fail(new ClaimRejected({ reason: "denied" }))
-        const reservation = Object.freeze({ id: randomId(), player: labels[slot]!, slot })
+        const reservation = Object.freeze({ id: Player.Id.make(randomId()), player: labels[slot]!, slot })
         const entry: Admission<P> = { ...reservation, reservation, local: !!match }
         entries.set(slot, entry)
         set(slot, { slot, member: entry.id, present: false })

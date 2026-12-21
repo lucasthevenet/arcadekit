@@ -111,4 +111,4 @@ const frame = yield* client.step(input)
 
 Pass `{ players: 2 }` to `Session.open` to allocate two stable slots. The first handle is also available as `session.player`. Send a discrete request from `session.players[1]!.send(message)` to bind the second player. Pass an array of `{ input, commands }` frames to `session.step`. Omitted slots receive neutral controls. Queued messages run first, followed by sampled commands in slot order.
 
-During a tick, `$.players` holds the complete roster with input for each slot. A player message handler can read `$.player.input` directly. `$.input` is always the first slot. Use either `input` or `players` in a batch.
+During a tick, `$.players` holds the complete roster with input for each slot. A player message handler can read `$.player.input` directly. `$.input` is always the first slot. Use [`$.inputOf(id)`](/guides/game/#read-controls-by-player-id) for a `Player.Id` stored in the model. An absent, unknown, `null` or `undefined` ID gives the layout’s neutral values. Use either `input` or `players` in a batch.

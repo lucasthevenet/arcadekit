@@ -6,32 +6,30 @@ import { Command, Subscription } from "arcadekit/commands"
 import { Multiplayer } from "arcadekit/multiplayer"
 import { Replay } from "arcadekit/replay"
 
-class Add extends Message.make("Add") {}
-class Added extends Event.make("Added") {}
+class Advanced extends Event.make("Advanced") {}
 class Boost extends Message.player("Boost") {}
 const axis = Input.layout({ move: Input.axis() })
 const Runner = Scene.define({
-  name: "Runner", input: axis, model: Schema.Number, messages: [Add], events: [Added]
+  name: "Runner", input: axis, model: Schema.Number, events: [Advanced]
 }).logic({
   init: ({ random }) => random(),
-  update: { Add: $ => $.set($.model + 1).emit(new Added()) },
-  step: $ => $.model + $.input.move
+  step: $ => $.set($.model + 1 + $.input.move).emit(new Advanced())
 })
 const Badge = Scene.define({ name: "Badge", model: Schema.Int }).logic({
   init: () => 0, step: $ => $.model + 1
 })
 const Race = Scene.define({
   name: "Race", input: axis, model: Schema.Boolean, messages: [Boost],
-  children: ({ roster, model }) => ({
-    runners: Scene.childMany(Runner, { keys: roster.members, input: (frame, key) => frame.inputOf(key) }),
+  children: ({ model }) => ({
+    track: Scene.child(Runner, { key: "practice" }),
     badge: model && Scene.child(Badge, {})
   })
 }).logic({
   init: () => false,
-  update: { Boost: $ => $.children.runners.send($.player.member, new Add()).set(true) }
+  update: { Boost: $ => $.set(true) }
 })
 
-it.effect("one selector gives direct, session and replay steps the same keyed and conditional children", () =>
+it.effect("one selector gives direct, session and replay steps the same named and conditional children", () =>
   Effect.gen(function*() {
     const options = { seed: 91, players: 2 }
     const session = yield* Session.open(Race, {}, options)
@@ -43,16 +41,15 @@ it.effect("one selector gives direct, session and replay steps the same keyed an
     const direct = Race.step(Race.initial({}, options), { players: input })
     assert.equal(Race.checkpoint(first.state), Race.checkpoint(direct.state))
     assert.deepEqual(first.childEvents, direct.childEvents)
-    assert.deepEqual(first.childEvents?.[0]?.path, [{ name: "runners", key: "1" }])
-    assert.deepEqual(first.state.scenes.map(s => [s.name, s.childKey]),
-      [["Race", undefined], ["Runner", "0"], ["Runner", "1"], ["Badge", undefined]])
+    assert.deepEqual(first.childEvents?.[0]?.path, [{ name: "track", key: "practice" }])
+    assert.deepEqual(first.state.scenes.map(s => [s.name, s.childName]),
+      [["Race", undefined], ["Runner", "track"], ["Badge", "badge"]])
     assert.equal(first.state.children.badge?.tick, 0)
     const ticket = yield* session.players[1]!.send(new Boost())
     const next = yield* session.step({ move: 0.5 })
     assert.equal((yield* ticket.awaitConfirmed).player.slot, 1)
     assert.equal(next.state.children.badge?.model, 1)
-    assert.equal(next.state.children.runners["0"]!.model, first.state.children.runners["0"]!.model + 0.5)
-    assert.equal(next.state.children.runners["1"]!.model, first.state.children.runners["1"]!.model + 1)
+    assert.equal(next.state.children.track.model, first.state.children.track.model + 1)
     const point = yield* Replay.verify(Race, yield* tape.stop)
     assert.equal(Race.checkpoint(point.state), Race.checkpoint(next.state))
     const copy = yield* Session.restore(Race, point.checkpoint)
@@ -115,7 +112,7 @@ it.effect("a corrected prediction never mounts, confirmed work runs once, and re
     assert.deepEqual(calls, before)
   }))
 
-it.effect("keyed children keep their scope across pauses, release removed keys and expose prepared state on entry", () =>
+it.effect("named children keep their scope across pauses, release removed siblings and expose prepared state on entry", () =>
   Effect.gen(function*() {
     const calls: string[] = []
     const Piece = Scene.define({
@@ -127,25 +124,23 @@ it.effect("keyed children keep their scope across pauses, release removed keys a
     const Board = Scene.define({
       name: "Board", model: Schema.Int,
       children: ({ model }) => ({
-        pieces: Scene.childMany(piece, {
-          keys: model === 0 ? ["a", "b"] : ["b"], props: id => ({ id }),
-          status: () => model === 1 ? "paused" : "active"
-        })
+        a: model === 0 && Scene.child(piece, { props: { id: "a" } }),
+        b: Scene.child(piece, { props: { id: "b" }, status: model === 1 ? "paused" : "active" })
       })
     }).logic({ init: () => 0, step: $ => $.model + 1 })
     const board = Board.pipe(Scene.withPreparation(Scene.resources(Board, state =>
-      Effect.sync(() => { calls.push("board " + state.children.pieces.b!.model) })
+      Effect.sync(() => { calls.push("board " + state.children.b.model) })
     )))
     const local = yield* Session.open(board, {})
     const start = yield* local.read(s => s.scenes.at(-1)!.id)
     const first = yield* local.step()
     assert.equal(first.state.scenes.at(-1)!.id, start)
     assert.equal(first.state.scenes.at(-1)!.status, "paused")
-    assert.deepEqual(Object.keys(first.state.children.pieces), ["b"])
+    assert.equal(first.state.children.a, undefined)
     const paused = yield* local.step()
-    assert.equal(paused.state.children.pieces.b!.model, 8)
+    assert.equal(paused.state.children.b.model, 8)
     const resumed = yield* local.step()
-    assert.equal(resumed.state.children.pieces.b!.model, 9)
+    assert.equal(resumed.state.children.b.model, 9)
     yield* local.stop
     assert.deepEqual(calls, ["+a", "+b", "board 7", "-a", "-b"])
     calls.length = 0
@@ -159,7 +154,7 @@ it.effect("keyed children keep their scope across pauses, release removed keys a
     yield* host.confirm()
     yield* host.step()
     yield* host.confirm()
-    assert.equal(yield* host.read(s => s.confirmed.children.pieces.b!.model), 9)
+    assert.equal(yield* host.read(s => s.confirmed.children.b.model), 9)
     yield* host.stop
     assert.deepEqual(calls, ["+a", "+b", "board 7", "-a", "-b"])
   }))

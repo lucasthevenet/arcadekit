@@ -15,7 +15,9 @@ Each case warms up for 20 ticks and measures the next 180. The run checks every 
 - The host counts every rollback. The depth sample uses the last rollback observed per tick.
 - The heap delta covers the whole process, including all clients, the recorder and profiler, after forced GC at both boundaries. It cannot isolate server memory or establish steady-state consumption.
 
-## Local comparison
+## Local comparison with the previous relay
+
+These measurements used a separate child scene for each runner. The current relay stores runners in one model and reads their controls by ID. Run the benchmark again to measure that workload.
 
 On Windows with Node 26.15.1, three alternating runs of each runtime used the same relay and benchmark. The table gives the median of each measurement across the three runs, including the median of the per-run percentiles. Wall time for the whole command after the build, including both player counts, warmup and replay, fell from 28.25 s to 12.57 s.
 
@@ -33,7 +35,7 @@ On Windows with Node 26.15.1, three alternating runs of each runtime used the sa
 
 Each peer predicts the whole scene. When a confirmed frame differs, that peer also replays the ticks still open. Receiving and reconciling across all peers accounted for about three quarters of the measured time. A separate CPU profile of the original runtime attributed 23% of samples to recursive freezing and 25% to garbage collection. Every authority tick over budget in that profile overlapped a major collection in the shared process.
 
-The runtime now skips flat records in the deep-freeze cache and freezes just the new frame containers around immutable inputs and commands. Each snapshot carries its scene identity in a private field. Child turns read the current model through a function, avoiding a fresh getter on each turn.
+The runtime skips flat records in the deep-freeze cache and freezes just the new frame containers around immutable inputs and commands. Each snapshot carries its scene identity in a private field.
 
 Across the three runs, the authority exceeded 33.3 ms on 9 of 540 ticks before and 1 of 540 after. Each run had 502 rollbacks, a maximum observed depth of two and about 3,229 bytes per active client tick. All clients and the replay matched the authority. The two-player case had no rollbacks, with authority p99 moving from 1.27 ms to 0.70 ms.
 

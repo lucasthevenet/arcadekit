@@ -1,4 +1,5 @@
-import { Event, Input, Message, Scene, Tick } from "arcadekit"
+import { Event, Input, Message, Player, Scene, Tick } from "arcadekit"
+import { Phase, System } from "arcadekit/ecs"
 import { Schema } from "effect"
 
 class Dash extends Message.player("Dash") {}
@@ -17,13 +18,11 @@ const logic = Pilot.logic({
 const Arena = Scene.define({
   name: "Arena", clock: Tick.fixed(30), input: Pilot.spec.input, messages: [Score, Dash],
   props: Schema.Struct({ speed: Schema.Number }), model: Schema.Int,
-  children: ({ props, roster }) => ({
-    pilots: Scene.childMany(logic, {
-      keys: roster.members,
-      props: id => ({ speed: props.speed + roster.get(id)!.slot }),
-      input: (frame, id) => frame.inputOf(id),
+  children: ({ props }) => ({
+    pilot: Scene.child(logic, {
+      props,
       onEmit: {
-        Dashed: ({ distance }, id) => distance > 0 ? new Score({ slot: roster.get(id)!.slot }) : undefined,
+        Dashed: ({ distance }) => distance > 0 ? new Score({ slot: 0 }) : undefined,
         Tired(event) {
           // @ts-expect-error only Dashed carries distance
           event.distance
@@ -36,35 +35,45 @@ const Arena = Scene.define({
 const game = Arena.logic({
   init: () => 0,
   update: {
-    Dash: $ => $.children.pilots.send($.player.member, new Rest()),
+    Dash($) {
+      const sender: Player.Id = $.player.member
+      // @ts-expect-error a raw seat label is not a member ID
+      $.inputOf("0")
+      // @ts-expect-error slots are not member IDs
+      $.inputOf($.player.slot)
+      // @ts-expect-error a sample only exposes declared controls
+      $.inputOf(sender).fire
+      // @ts-expect-error samples are immutable
+      $.inputOf(sender).x = 0
+      return $.set($.inputOf(sender).x)
+    },
     Score($, { slot }) {
-      const speed: number = $.players[slot]?.input.x ?? 0
-      const prev: number = $.children.pilots.get(String(slot)) ?? 0
-      // @ts-expect-error slots are separate from scene identity
+      const speed: number = $.inputOf($.players[slot]?.member).x
+      // @ts-expect-error slots only expose membership and controls
       $.players[slot]!.model
-      // @ts-expect-error a child send cannot impersonate a player
-      $.children.pilots.send("1", new Dash())
-      // @ts-expect-error keys are string ids
-      $.children.pilots.send(slot, new Rest())
-      return $.set(prev + speed).children.pilots.send(String(slot), new Rest())
+      // @ts-expect-error child state is only available on committed snapshots
+      $.children.pilot.get()
+      // @ts-expect-error update plans cannot send to child scenes
+      $.set(speed).children.pilot.send(new Rest())
+      return $.set(speed)
     }
   }
 })
 game.local(new Dash())
 const state = game.initial({ speed: 1 })
-const speed: number | undefined = state.children.pilots["0"]?.model
+const speed: number | undefined = state.children.pilot.model
 void speed
 // @ts-expect-error child state is immutable
-state.children.pilots["0"]!.model = 1
+state.children.pilot.model = 1
 const props = { speed: 1 }
 // @ts-expect-error child props are required
 Scene.child(logic, {})
 // @ts-expect-error a map must cover all child events
 Scene.child(logic, { props, onEmit: { Dashed: () => undefined } })
 const extra = { Dashed: () => undefined, Tired: () => undefined, Typo: () => undefined }
-// @ts-expect-error the player never emits Typo
+// @ts-expect-error the child never emits Typo
 Scene.child(logic, { props, onEmit: extra })
-// @ts-expect-error player reactions must be synchronous
+// @ts-expect-error child reactions must be synchronous
 Scene.child(logic, { props, onEmit: async () => undefined })
 const impersonate = Scene.child(logic, { props, onEmit: () => new Dash() })
 // @ts-expect-error a child event cannot submit a player message
@@ -78,11 +87,11 @@ Scene.define({ name: "Bad", input: Pilot.spec.input, messages: [Score], children
 Scene.define({
   name: "Race", input: Pilot.spec.input, messages: [Score, Pause], children: () => ({ multiple })
 }).logic({
-  update: { Score: $ => $.model, Pause: $ => $.children.multiple.send(new Rest()) }
+  update: { Score: $ => $.model, Pause: $ => $.model }
 })
 // @ts-expect-error child messages are internal
 game.local(new Rest())
-// @ts-expect-error use keyed children instead of installing player behavior
+// @ts-expect-error a scene does not install separate player behavior
 Scene.define({ name: "Extra", clock: Tick.fixed(30), players: Pilot })
 const other = Scene.define({ name: "Other" }).logic({})
 // @ts-expect-error there are no events to handle
@@ -94,15 +103,43 @@ Scene.define({
   name: "Different", input: Pilot.spec.input, children: () => ({ plain: Scene.child(other, {}) })
 }).logic({})
 
-Scene.define({
-  name: "Literal", messages: [Rest],
-  children: () => ({ pads: Scene.childMany(logic, { keys: ["north", "south"], props: () => props }) })
+// @ts-expect-error only single named children can be declared
+Scene.childMany(logic, { keys: ["north", "south"] })
+// @ts-expect-error a child accepts one key
+Scene.child(logic, { props, keys: ["north"] })
+// @ts-expect-error input belongs to the scene or host
+Scene.child(logic, { props, input: () => ({ x: 1 }) })
+// @ts-expect-error onEmit receives the declared event alone
+Scene.child(logic, { props, onEmit: (_event: Scene.Fact<typeof Pilot.spec>, _key: string) => undefined })
+
+const Car = Scene.define({
+  name: "Car", input: Pilot.spec.input, model: Schema.Struct({ driver: Schema.NullOr(Player.Id) }),
+  messages: [Player.RosterChanged]
 }).logic({
+  init($) {
+    // @ts-expect-error initialization has no input frame
+    $.inputOf(null)
+    return { driver: $.roster.members[0] ?? null }
+  },
   update: {
-    Rest($) {
-      // @ts-expect-error literal keys constrain the available targets
-      $.children.pads.send("unknown", new Rest())
-      return $.children.pads.send("north", new Rest())
-    }
+    RosterChanged: ($, { changes }) => $.set({ driver: changes[0].current.member })
+  },
+  step($) {
+    const speed: number = $.inputOf($.model.driver).x
+    return speed === 0 ? { driver: null } : $.model
   }
+})
+// @ts-expect-error regular strings cannot be used as stored player IDs
+const driver: Scene.Model<typeof Car.spec>["driver"] = "left"
+void driver
+
+System.define("Steer", { phase: Phase.motion, input: Pilot.spec.input }).make($ => {
+  const speed: number = $.inputOf($.players[0]?.member).x
+  // @ts-expect-error a system can only read its declared controls
+  $.inputOf(null).boost
+  void speed
+})
+System.define("NoControls", { phase: Phase.motion }).make($ => {
+  // @ts-expect-error a system that declares no input gets an empty sample
+  $.inputOf(null).x
 })

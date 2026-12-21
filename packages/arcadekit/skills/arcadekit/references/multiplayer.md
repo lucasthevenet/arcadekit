@@ -77,11 +77,11 @@ it.effect("the keeper sees the pilot's late steering in the confirmed tick", () 
 
 Read [Prediction and rollback](https://arcadekit.dev/guides/multiplayer/).
 
-## Per-member scenes
+## Member identity and controls
 
-Select a scene per member with `children: ({ roster }) => ({ runners: Scene.childMany(running, { keys: roster.members, status: id => roster.present(id) ? "active" : "paused", input: (frame, id) => frame.inputOf(id) }) })`. Declare player submissions on the parent with `Message.player` and route them to a child with `$.children.runners.send($.player.member, new Boost())`. Child sends carry ordinary messages.
+Store a `Player.Id` in the model, for example `driver: Schema.NullOr(Player.Id)`. Use `$.player.member` for the authenticated sender of a `Message.player` request. Read `$.inputOf($.model.driver)` in updates and steps. An unassigned, missing or disconnected driver gets neutral controls. ECS systems see only their declared controls.
 
-Map child events back to parent messages with `onEmit(event, key)` or one handler per tag. Reserved members keep their model and paused timers. A different member gets a fresh instance. See the [relay example](https://github.com/lucasthevenet/arcadekit/blob/main/examples/players/arena.ts).
+Use `roster.members` in `init` to create initial game state. Handle `Player.RosterChanged` to decide which data to keep, reset or remove. A reservation keeps its ID across reconnects. A new admission gets a fresh ID even when it reuses a seat. See the [relay example](https://github.com/lucasthevenet/arcadekit/blob/main/examples/players/arena.ts).
 
 ## Choose a transport and what to share
 

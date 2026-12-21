@@ -15,7 +15,7 @@ export const Round = Scene.define({
   name: "Round", clock,
   model: Schema.Struct({
     phase: Schema.Literals(["Waiting", "Countdown", "Playing"]),
-    participants: Schema.Array(Schema.NullOr(Schema.String)),
+    participants: Schema.Array(Schema.NullOr(Player.Id)),
     plays: Schema.Int
   }),
   messages: [Player.RosterChanged, Launch, Play],

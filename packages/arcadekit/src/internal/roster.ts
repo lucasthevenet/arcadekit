@@ -1,5 +1,6 @@
 import * as Schema from "effect/Schema"
 import type * as Player from "../Player.js"
+import type { Roster as Index } from "../Roster.js"
 import { freeze } from "./data.js"
 import { capacity } from "./runtime.js"
 
@@ -10,11 +11,15 @@ export function rosterSource<T extends object>(options: T & { readonly [HostRost
   return options[HostRoster]
 }
 
-/** Only public member identifiers belong in deterministic state. */
-const member = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256))
+/** Public identity of one admission. A reservation keeps its ID across reconnects. */
+export const Id = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256)).pipe(
+  Schema.brand("arcadekit/Player/Id")
+)
+export type Id = typeof Id.Type
+
 export const Status = Schema.Union([
-  Schema.Struct({ slot: Schema.Int, member, present: Schema.Literal(true) }),
-  Schema.Struct({ slot: Schema.Int, member: Schema.NullOr(member), present: Schema.Literal(false) })
+  Schema.Struct({ slot: Schema.Int, member: Id, present: Schema.Literal(true) }),
+  Schema.Struct({ slot: Schema.Int, member: Schema.NullOr(Id), present: Schema.Literal(false) })
 ])
 export const Roster = Schema.Array(Status).check(Schema.makeFilter(players => {
   const seen = new Set<string>()
@@ -28,12 +33,12 @@ export const Roster = Schema.Array(Status).check(Schema.makeFilter(players => {
 }))
 
 const decode = Schema.decodeUnknownSync(Roster, { onExcessProperty: "error" })
-const single = freeze([{ slot: 0, member: "0", present: true }])
+const single = freeze([{ slot: 0, member: Id.make("0"), present: true }])
 
 export function initialPlayers(players: number | readonly Player.Status[] = 1): readonly Player.Status[] {
   if (players === 1) return single
   if (typeof players !== "number") return freeze(decode(players))
-  return freeze(Array.from({ length: capacity(players) }, (_, slot) => ({ slot, member: String(slot), present: true })))
+  return freeze(Array.from({ length: capacity(players) }, (_, slot) => ({ slot, member: Id.make(String(slot)), present: true })))
 }
 
 export function sameRoster(a?: readonly Player.Status[], b?: readonly Player.Status[]) {
@@ -46,4 +51,12 @@ export function updatePlayers(previous: readonly Player.Status[], players?: read
   if (players.length !== previous.length) throw new RangeError("Cannot change the slot count of a running scene")
   const next = initialPlayers(players)
   return sameRoster(previous, next) ? previous : next
+}
+
+/** Resolve against this tick's membership and the caller's declared controls. */
+export function inputReader<I>(roster: Index, players: readonly { readonly input: I }[], neutral: I) {
+  return (id: Id | null | undefined): I => {
+    const player = id == null ? undefined : roster.get(id)
+    return player?.present ? players[player.slot]!.input : neutral
+  }
 }

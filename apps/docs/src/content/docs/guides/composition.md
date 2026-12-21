@@ -5,42 +5,48 @@ topics: [core, browser]
 
 ## Share a simulation tick
 
-Select one instance with `Scene.child` or a group with `Scene.childMany`. Each child has its own model, timers and random streams. The parent supplies the tick duration. A composed scene still has one `initial`, `step` and `checkpoint`, so you can use it directly with rollback, replay and workers.
+Give each child a name in `children` and select its scene with `Scene.child`. Each child has its own model, timers and random streams. The parent supplies the tick duration. A composed scene still has one `initial`, `step` and `checkpoint`, so you can use it directly with rollback, replay and workers.
+
+This board uses the same counter twice. Restarting the round changes its key while the match counter keeps running.
 
 ```ts
 import { Schema } from "effect"
 import { Message, Scene, Tick } from "arcadekit"
 
-class Reset extends Message.make("Reset") {}
+class Restart extends Message.make("Restart") {}
 const Counter = Scene.define({
-  name: "Counter", model: Schema.Int, messages: [Reset]
+  name: "Counter", model: Schema.Int
 }).logic({
   init: () => 0,
-  step: $ => $.model + 1,
-  update: { Reset: () => 0 }
+  step: $ => $.model + 1
 })
 
 const Board = Scene.define({
-  name: "Board", clock: Tick.fixed(30), messages: [Reset],
-  children: () => ({
-    round: Scene.child(Counter, {}),
-    lanes: Scene.childMany(Counter, { keys: ["north", "south"] })
+  name: "Board", clock: Tick.fixed(30), model: Schema.Int, messages: [Restart],
+  children: ({ model }) => ({
+    match: Scene.child(Counter, {}),
+    round: Scene.child(Counter, { key: String(model) })
   })
 }).logic({
-  update: { Reset: $ => $.children.lanes.send("north", new Reset()) }
+  init: () => 1,
+  update: { Restart: $ => $.model + 1 }
 })
 
-const frame = Board.step(Board.initial({}))
-const north = frame.state.children.lanes.north?.model
+const first = Board.step(Board.initial({}))
+const next = Board.step(first.state, { messages: [new Restart()] })
+next.state.children.match.model // 2
+next.state.children.round.model // 0
 ```
 
-The selector receives `{ model, props, roster }`. Keep the binding name, scene and key stable to retain an instance. Props apply at creation. Changes to the roster take effect before submissions. Changes to the parent model select the children for the next tick. Keys must be unique within each group and run in the supplied order. A paused child keeps its state and skips timers, sends and steps. Removing a key discards its state.
+The selector receives `{ model, props }`. Keeping the name, scene and key stable retains the instance. Props apply at creation. Return `false` to remove the child. Changes to the parent model select the children for the next tick.
 
-Each active child steps before its parent. Use `$.children.round.get()` or `$.children.lanes.get(key)` to read a child's current model. Sends and `onEmit` reactions run in the same tick with a nesting limit of 32. An error aborts the whole tick. Child facts remain in `frame.childEvents` as encoded events with their paths and producer information. The parent can expose a fact to its own consumers with `$.emit`. Read committed children from `h.children` in a view. For example, `h.children.lanes.north?.model` reads one instance and `h.children.lanes.north?.(LaneView)` places its renderer. See [per-member scenes](/guides/game/#give-each-member-a-scene) for input routing and reconnects.
+Active children step in declaration order before their parent. Use `onEmit` to map a child event into a parent message. Include any data the parent needs in the event. The frame retains the encoded events, paths and producer information in `frame.childEvents`. Read committed state from `state.children` or `h.children` in a view.
+
+A local session can supply controls for each scene, for example `session.step({ Race: { move: 1 } })` for a child scene named `Race`. Root controls stay with the root. See [Read controls by player ID](/guides/game/#read-controls-by-player-id) for handling multiple players in a single scene.
 
 ## Run the same tree in a session
 
-A single `children({ model, props, roster })` declaration can mix conditional children, keyed groups and children with subscriptions. Direct calls to `step` compute state, events and command requests synchronously. A session owns the effects associated with each committed instance.
+A single `children({ model, props })` declaration can mix conditional children and children with subscriptions. Direct calls to `step` compute state, events and command requests synchronously. A session owns the effects associated with each committed instance.
 
 - Local play commits a successful tick immediately. Each child can own resources, policies, command requests and subscriptions. A failed tick publishes no partial state.
 - In rollback, the authority commits those effects on confirmation. A prediction discarded before confirmation never opens a subscription or runs a command. Clients reconstruct the same child state without acquiring authority resources.
@@ -96,7 +102,7 @@ const WindRelay = Scene.define({
 
 ## Handle child events
 
-The child reports what happened with `$.emit`. Its parent listens through `onEmit` on that child binding. The callback receives the event and the child key. Return a message declared by the parent to run its `update`, or `undefined` to ignore the event. Wind Relay maps `Finished` to `ShowResults` and ignores the other race events. The same `Finished` event remains available to a score policy or an audio cue.
+The child reports what happened with `$.emit`. Its parent listens through `onEmit` on that child binding. The callback receives the event. Return a message declared by the parent to run its `update`, or `undefined` to ignore the event. Wind Relay maps `Finished` to `ShowResults` and ignores the other race events. The same `Finished` event remains available to a score policy or an audio cue.
 
 You can also provide a handler map. TypeScript requires one handler for every event tag. ArcadeKit looks up the handler when the child emits the event. In [Landing](../../../../../../examples/landing/landing-canvas.ts), the child emits only `Landed` and includes the elapsed ticks in its payload.
 
@@ -143,7 +149,7 @@ Children step before their parent. The committed state applies to the next tick.
 
 ## Place the child in a browser view
 
-The parent owns the child even if its view is absent. In `Browser.scene`, place a renderer or an Effect UI view alongside HTML. Use `h.children.race(Track)` for a renderer and `h.children.race(WebRace)` for an HTML scene. Both can present the same instance, as in [Rally](/guides/game/#place-the-arena-in-a-view). `h.children.race.active` reports whether the child exists. Read `h.children.race.status` for its activity. Keyed groups use the same paths. For example, `h.children.lanes.north?.model` reads the north lane, and `h.children.lanes.north?.(LaneView)` places its view when present. A temporary tooltip can be an ordinary Effect UI component.
+The parent owns the child even if its view is absent. In `Browser.scene`, place a renderer or an Effect UI view alongside HTML. Use `h.children.race(Track)` for a renderer and `h.children.race(WebRace)` for an HTML scene. Both can present the same instance, as in [Rally](/guides/game/#place-the-arena-in-a-view). `h.children.race.active` reports whether the child exists. Read `h.children.race.status` for its activity. A temporary tooltip can be an ordinary Effect UI component.
 
 ## Load and switch safely
 

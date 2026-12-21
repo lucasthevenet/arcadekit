@@ -30,6 +30,7 @@ export interface Frame {
   readonly random: Scene.Random
   readonly input: Readonly<Record<string, number | boolean | import("../math/Vec2.js").Vec2>>
   readonly players: readonly (import("../Player.js").Status & { readonly input: Frame["input"] })[]
+  readonly roster: import("../Roster.js").Roster
   readonly engine: (type: Message.Any, read: () => readonly { readonly _tag: string }[]) => void
   readonly send: (message: { readonly _tag: string }) => void
   readonly record: (fact: { readonly _tag: string }) => unknown

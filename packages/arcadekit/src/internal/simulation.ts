@@ -10,7 +10,7 @@ import { fromPlayers } from "../Roster.js"
 import * as Update from "./update.js"
 import * as Timing from "./timing.js"
 import { freeze, sync } from "./data.js"
-import { initialPlayers, Roster, updatePlayers } from "./roster.js"
+import { initialPlayers, inputReader, Roster, updatePlayers } from "./roster.js"
 import { InvalidMessage, InvalidCheckpoint, InvariantViolation } from "./errors.js"
 import type * as World from "./world.js"
 import type { Emission } from "./emission.js"
@@ -256,14 +256,11 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
     })
     const participants = Object.freeze(players.map(p => Object.freeze({ ...p, input: samples[p.slot]!.input })))
     const sampled = samples[0]!.input
+    const inputOf = inputReader(roster, samples, input.neutral as Scene.Controls<D>)
     const stage = (batch as ReactionBatch)[Children.Local]
     const completed = (batch as ReactionBatch)[Children.Capture]
-    const turn = children?.begin(previous, players, {
-      input: sampled, inputOf: id => {
-        const player = roster.get(id)
-        return player ? samples[player.slot]!.input : Input.sample(input)
-      }
-    }, dt, (message, index) => derived(message, "Reaction", index), stage, completed)
+    const turn = children?.begin(previous, dt,
+      (message, index) => derived(message, "Reaction", index), stage, completed)
     const timing = Timing.begin<Scene.Intent<D>>(tick, previous, verifyMessage)
     const commands: Scene.Command[] = []
     const emissions: Emission[] = []
@@ -277,7 +274,9 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
     let model = previous.model
 
     function context(world: World.Read<D> = writer as World.Read<D>) {
-      return Object.assign(Update.result(model, turn?.channels), timing.api, { props, prepared, players: participants, roster, tick, input: sampled, dt, world })
+      return Object.assign(Update.result(model), timing.api, {
+        props, prepared, players: participants, roster, tick, input: sampled, inputOf, dt, world
+      })
     }
 
     function trace(source: Emission["source"], index: number, start: number) {
@@ -301,14 +300,13 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
       model = Update.apply<D>(plan, writer)
       trace(source, index, start)
       if (emit) for (const event of plan.events) emit(event)
-      for (const send of plan.sends) turn?.send(send.name, send.key, send.message)
     }
 
-    function derived(message: Message, source: "System" | "Send" | "Reaction", index: number) {
+    function derived(message: Message, source: "System" | "Reaction", index: number) {
       const tag = tagOf(message)
       const route = routes.get(tag)
       if (!route?.update || route.player || !messageTypes.get(tag)?.check(message)) {
-        throw new TypeError(source === "Reaction" ? `Invalid parent message from onEmit: ${tag}` : `Invalid ${source === "Send" ? "child" : "system"} message ${tag}`)
+        throw new TypeError(source === "Reaction" ? `Invalid parent message from onEmit: ${tag}` : `Invalid system message ${tag}`)
       }
       accept(route.update(context(reader), freeze(message)), source, index)
     }
@@ -390,7 +388,7 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
       }
       if (tx) {
         tx.execute({
-          tick, dt, random: timing.api.random, input: sampled, players: participants,
+          tick, dt, random: timing.api.random, input: sampled, players: participants, roster,
           record, send: message => derived(message, "System", systems++), engine, timer: timer ?? span
         }, update, gameplay)
       } else {
@@ -439,11 +437,7 @@ export function compile<D extends Scene.Spec>(spec: D, rules: Scene.Program<D> &
       timing.close()
       tx?.revoke()
     }
-    // Use a function-valued property so speculative turns share an object shape in V8.
-    return {
-      readModel: () => model, timers, run, finish, frame, close,
-      send: (message: Message, index: number) => derived(message, "Send", index)
-    }
+    return { timers, run, finish, frame, close }
   }
 
   const encoders = new Map(events.map(e => [e.tag, Schema.encodeUnknownSync(e, strict)]))

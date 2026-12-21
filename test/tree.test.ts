@@ -87,7 +87,7 @@ it("looks up the child handler only when its event is emitted", () => {
     }
   })
   assert.equal(reads, 0)
-  assert.deepEqual(level.onEmit!(new Done({ score: 5 }), ""), new Scored({ score: 5 }))
+  assert.deepEqual(level.onEmit!(new Done({ score: 5 })), new Scored({ score: 5 }))
   assert.equal(reads, 1)
 })
 

@@ -8,176 +8,135 @@ import { Effect, Schema } from "effect"
 import { Event, Input, Message, Player, Scene, Tick } from "arcadekit"
 
 class Dash extends Message.player("Dash") {}
-class Boost extends Message.make("Boost") {}
 class Recover extends Message.make("Recover") {}
-class Bump extends Message.make("Bump") {}
-class Dashed extends Event.make("Dashed") {}
+class Dashed extends Event.make("Dashed", { distance: Schema.Int }) {}
 class Tired extends Event.make("Tired") {}
-class Moved extends Event.make("Moved") {}
-class Hit extends Message.make("Hit", { input: { slot: Schema.Int, member: Schema.String } }) {}
-class ReadSpeed extends Message.player("ReadSpeed") {}
-class Scored extends Event.make("Scored", { slot: Schema.Int }) {}
+class Hit extends Message.make("Hit", { input: { distance: Schema.Int } }) {}
+class Scored extends Event.make("Scored", { distance: Schema.Int }) {}
 
-const Pilot = Scene.define({
-  name: "Pilot", input: Input.layout({ move: Input.axis() }),
-  props: Schema.Struct({ start: Schema.Int }),
-  model: Schema.Struct({ x: Schema.Finite, ready: Schema.Boolean, time: Schema.Finite }),
-  messages: [Boost, Bump, Recover], events: [Dashed, Tired, Moved]
-})
-const rules = Pilot.logic({
-  init: $ => ({ x: $.props.start, ready: true, time: 0 }),
-  update: {
-    Boost($) {
-      if (!$.model.ready) return $.emit(new Tired())
-      $.after("recharge", 2, new Recover())
-      return $.evolve({ x: x => x + 5, ready: false }).emit(new Dashed())
-    },
-    Recover: $ => $.evolve({ ready: true }),
-    Bump: $ => $.evolve({ x: x => x - 3 }).emit(new Moved())
-  },
-  step: $ => $.evolve({ x: x => x + $.input.move, time: $.tick * $.dt })
-})
-type Reaction = (event: Scene.Fact<typeof Pilot.spec>, member: string) => Hit | undefined
-const bind = (handler?: Reaction | "callback" | "map") => Scene.define({
-  name: "Arena", clock: Tick.fixed(20), input: Pilot.spec.input,
-  messages: [Dash, Hit, ReadSpeed, Player.RosterChanged], events: [Scored],
-  model: Schema.Array(Schema.Finite),
-  children: ({ roster }) => {
-    const hit = (member: string) => new Hit({ slot: roster.get(member)!.slot, member })
-    const placement = {
-      keys: roster.members,
-      props: (id: string) => ({ start: roster.get(id)!.slot * 10 }),
-      status: (id: string) => roster.present(id) ? "active" as const : "paused" as const,
-      input: (frame: Scene.InputFrame<Scene.Controls<typeof Pilot.spec>>, id: string) => frame.inputOf(id)
-    }
-    const pilots = handler === "map"
-      ? Scene.childMany(rules, {
-          ...placement,
-          onEmit: { Dashed: (_, id) => hit(id), Tired: () => undefined, Moved: () => undefined }
-        })
-      : Scene.childMany(rules, {
-          ...placement,
-          ...(handler && { onEmit: handler === "callback"
-            ? (event, id) => event._tag === "Dashed" ? hit(id) : undefined
-            : handler })
-        })
-    return { pilots }
-  }
+const pilot = Scene.define({
+  name: "Pilot", props: Schema.Struct({ start: Schema.Int }),
+  model: Schema.Struct({ x: Schema.Int, ready: Schema.Boolean, time: Schema.Finite }),
+  messages: [Recover], events: [Dashed, Tired]
 }).logic({
-  init: $ => $.players.map(p => p.slot * 10),
-  update: {
-    Dash: $ => $.children.pilots.send($.player.member, new Boost()),
-    Hit($, { slot, member }) {
-      const attacker = $.players[slot]
-      if (!attacker?.present || attacker.member !== member) return $.model
-      const hit = $.players[slot ^ 1]
-      return hit?.present ? $.children.pilots.send(hit.member, new Bump()).emit(new Scored({ slot })) : $.model
-    },
-    ReadSpeed: $ => [...$.model, $.children.pilots.get($.player.member)!.x],
-    RosterChanged($, { changes }) {
-      assert.equal("model" in changes[0].previous, false)
-      return $.players.map(p => p.member ? $.children.pilots.get(p.member)!.x : -1)
-    }
-  },
-  step: $ => [...$.model, ...$.players.map(p => p.member ? $.children.pilots.get(p.member)!.x : -1)]
+  init: $ => ({ x: $.props.start, ready: true, time: 0 }),
+  update: { Recover: $ => $.evolve({ ready: true }) },
+  step($) {
+    const time = $.tick * $.dt
+    if (!$.model.ready) return $.evolve({ time }).emit(new Tired())
+    $.after("recharge", 2, new Recover())
+    const x = $.model.x + 5
+    return $.set({ x, ready: false, time }).emit(new Dashed({ distance: x }))
+  }
 })
-const game = bind("callback")
+
+type Reaction = (event: Scene.Fact<typeof pilot.spec>) => Hit | undefined
+const react: Reaction = event => event._tag === "Dashed" ? new Hit({ distance: event.distance }) : undefined
+const bind = (listener?: Reaction | "map") => Scene.define({
+  name: "Arena", clock: Tick.fixed(20), input: Input.layout({ move: Input.axis() }),
+  messages: [Dash, Hit], events: [Scored], model: Schema.Array(Schema.Finite),
+  children: () => ({
+    lane: Scene.child(pilot, {
+      props: { start: 10 },
+      onEmit: listener === "map"
+        ? { Dashed: ({ distance }) => new Hit({ distance }), Tired: () => undefined }
+        : listener
+    })
+  })
+}).logic({
+  init: () => [],
+  update: {
+    Dash: $ => [...$.model, $.inputOf($.player.member).move],
+    Hit: ($, { distance }) => $.set([...$.model, distance]).emit(new Scored({ distance }))
+  },
+  step: $ => [...$.model, $.tick]
+})
+const game = bind(react)
 const byTag = bind("map")
-const facts = (frame: Pick<Scene.Frame<typeof game.spec>, "childEvents">, id: string) =>
-  frame.childEvents?.find(group => group.path[0].key === id)?.events.map(event => event._tag)
-const roster = (member: string | null, present = false): readonly Player.Status[] =>
-  [{ slot: 0, member: "0", present: true }, present && member
-    ? { slot: 1, member, present: true } : { slot: 1, member, present: false }]
 const dash = { player: { slot: 1 }, message: new Dash() }
 
-it("routes mixed submissions, mapped facts and sends immediately, then steps players before the arena", () => {
-  assert.equal(game.spec.input, Pilot.spec.input)
-  const start = game.initial({}, { players: 2 })
-  const frame = game.step(start, { players: [
-    { input: { move: 1 }, commands: [new Dash(), new Dash()] },
-    { input: { move: -1 }, commands: [new ReadSpeed()] }
-  ] })
-  assert.deepEqual(facts(frame, "0"), ["Dashed", "Tired"])
-  assert.deepEqual(facts(frame, "1"), ["Moved"])
-  assert.deepEqual(frame.events, [new Scored({ slot: 0 })])
-  assert.deepEqual(frame.receipts.map(r => r.message._tag), ["Dash", "Dash", "ReadSpeed"])
-  assert.deepEqual(frame.state.model, [0, 10, 7, 6, 6])
-  assert.equal(frame.state.children.pilots["0"]!.model.time, 0.05)
-  assert.equal(start.children.pilots["1"]!.model.x, 10)
-  assert.equal(frame.roster, undefined)
-  assert.ok(Object.isFrozen(frame.state.children.pilots["0"]!.model))
-  assert.throws(() => game.local(new Bump() as never), /Unknown game message/)
-})
-
-it("onEmit uses the new member when a slot changes hands and preserves ignored events", () => {
+it("maps child events into parent messages before the parent step and preserves ignored facts", () => {
   for (const arena of [game, byTag]) {
-    const start = arena.initial({}, { players: roster("first", true) })
-    const frame = arena.step(start, { roster: roster("next", true), messages: [dash, dash] })
-    assert.deepEqual(frame.events, [new Scored({ slot: 1 })])
-    assert.deepEqual(facts(frame, "0"), ["Moved"])
-    assert.deepEqual(facts(frame, "next"), ["Dashed", "Tired"])
+    const start = arena.initial({}, { players: 2 })
+    const frame = arena.step(start, { players: [
+      { input: { move: 1 }, commands: [new Dash()] },
+      { input: { move: -1 }, commands: [new Dash()] }
+    ] })
+    assert.deepEqual(frame.childEvents?.[0]?.events, [{ _tag: "Dashed", distance: 15 }])
+    assert.deepEqual(frame.events, [new Scored({ distance: 15 })])
     assert.equal(frame.receipts.length, 2)
+    assert.deepEqual(frame.state.model, [1, -1, 15, 1])
+    assert.equal(frame.state.children.lane.model.time, 0.05)
+    assert.equal(start.children.lane.model.x, 10)
+    assert.ok(Object.isFrozen(frame.state.children.lane.model))
+    const second = arena.step(frame.state)
+    assert.deepEqual(second.events, [])
+    assert.deepEqual(second.childEvents?.[0]?.events, [{ _tag: "Tired" }])
   }
   const silent = bind()
-  const frame = silent.step(silent.initial({}, { players: 2 }), { messages: [dash] })
-  assert.deepEqual(facts(frame, "1"), ["Dashed"])
+  const frame = silent.step(silent.initial({}))
+  assert.deepEqual(frame.childEvents?.[0]?.events, [{ _tag: "Dashed", distance: 15 }])
   assert.deepEqual(frame.events, [])
 })
 
-it("an untyped player map with a missing handler fails only when that tag is emitted", () => {
+it("an untyped event map with a missing handler fails only when that tag is emitted", () => {
   const arena = bind({ Dashed: () => undefined } as never)
-  const first = arena.step(arena.initial({}, { players: 2 }), { messages: [dash] })
-  assert.deepEqual(facts(first, "1"), ["Dashed"])
-  assert.throws(() => arena.step(first.state, { messages: [dash] }), TypeError)
+  const first = arena.step(arena.initial({}))
+  assert.throws(() => arena.step(first.state), TypeError)
+  assert.equal(first.state.children.lane.tick, 1)
 })
 
-it("checks messages returned by player onEmit for untyped callers", () => {
-  for (const message of [new Bump(), new Dash(), new ReadSpeed(), { _tag: "RosterChanged" }]) {
+it("checks messages returned by child onEmit for untyped callers", () => {
+  for (const message of [new Recover(), new Dash(), { _tag: "RosterChanged" }]) {
     const arena = bind(() => message as never)
-    assert.throws(() => arena.step(arena.initial({}), { messages: [arena.local(new Dash())] }), /Invalid parent message from onEmit/)
+    assert.throws(() => arena.step(arena.initial({})), /Invalid parent message from onEmit/)
   }
   const arena = bind((async () => undefined) as never)
-  assert.throws(() => arena.step(arena.initial({}), { messages: [arena.local(new Dash())] }), /must be synchronous/)
+  assert.throws(() => arena.step(arena.initial({})), /must be synchronous/)
 })
 
-it.effect("reservations preserve remaining timer duration, vacancy and replacement discard the prior state", () =>
+it.effect("a paused lane keeps its remaining timer duration across restore", () =>
   Effect.gen(function*() {
-    const start = game.initial({}, { players: 2 })
-    const moved = game.step(start, { messages: [dash] }).state
-    const paused = game.step(moved, { roster: roster("1") }).state
-    const stored = game.checkpoint(game.step(paused).state)
-    const restored = yield* game.restore(stored)
-    assert.equal(game.checkpoint(restored), stored)
-    assert.equal(restored.children.pilots["1"]!.model.time, 0.05)
-    const back = game.step(restored, { roster: roster("1", true), messages: [dash] })
-    assert.deepEqual(facts(back, "1"), ["Tired"])
-    assert.deepEqual(facts(game.step(back.state, { messages: [dash] }), "1"), ["Dashed"])
-    const replacement = game.step(restored, { roster: roster("new", true) })
-    assert.equal(replacement.state.children.pilots.new!.model.ready, true)
-    assert.equal(replacement.state.children.pilots.new!.model.x, 10)
-    assert.equal(replacement.state.children.pilots.new!.model.time, 0.05)
-    assert.equal(game.step(moved, { roster: roster(null) }).state.children.pilots["1"], undefined)
-    const corrupt = JSON.parse(stored)
-    corrupt.children[1].key = "new"
-    assert.ok((yield* Effect.flip(game.restore(JSON.stringify(corrupt)))) instanceof Scene.InvalidCheckpoint)
+    class Pause extends Message.make("Pause") {}
+    const board = Scene.define({
+      name: "Board", messages: [Pause], model: Schema.Boolean,
+      children: ({ model }) => ({
+        lane: Scene.child(pilot, { props: { start: 0 }, status: model ? "paused" : "active" })
+      })
+    }).logic({ init: () => false, update: { Pause: $ => !$.model } })
+    const first = board.step(board.initial({}), { messages: [new Pause()] })
+    const paused = board.step(first.state)
+    const stored = yield* board.restore(board.checkpoint(paused.state))
+    const resumed = board.step(stored, { messages: [new Pause()] })
+    assert.equal(resumed.state.children.lane.tick, 1)
+    const second = board.step(resumed.state)
+    assert.equal(second.state.children.lane.model.x, 5)
+    assert.equal(board.step(second.state).state.children.lane.model.x, 10)
   }))
 
-it("bounds cyclic child messages and leaves the previous state usable", () => {
-  const loop = Scene.define({
-    name: "Loop", clock: Tick.fixed(60), input: Pilot.spec.input, messages: [Hit],
-    children: () => ({
-      pilot: Scene.child(rules, {
-        props: { start: 0 },
-        onEmit: () => new Hit({ slot: 0, member: "0" })
-      })
+it.effect("the relay preserves a disconnected runner and replaces it on a fresh admission", () =>
+  Effect.gen(function*() {
+    const initial = Relay.initial({ length: 30 }, { players: 2 })
+    const sprint = { player: { slot: 1 }, message: new Sprint() }
+    const moved = Relay.step(initial, { messages: [sprint, sprint] }).state
+    const [left, right] = moved.players
+    const paused = Relay.step(moved, { roster: [left!, { ...right!, present: false }] }).state
+    const stored = Relay.checkpoint(Relay.step(paused).state)
+    const restored = yield* Relay.restore(stored)
+    assert.equal(Relay.checkpoint(restored), stored)
+    assert.deepEqual(restored.model.runners[1], { owner: "1", distance: 5, cooldown: 11 })
+    const back = Relay.step(restored, { roster: moved.players, messages: [sprint] })
+    assert.deepEqual(back.state.model.runners[1], { owner: "1", distance: 5, cooldown: 10 })
+    const vacant = Relay.step(restored, { roster: [left!, { slot: 1, member: null, present: false }] }).state
+    assert.deepEqual(vacant.model.runners, [moved.model.runners[0]])
+    const fresh = { slot: 1, member: Player.Id.make("fresh"), present: true } as const
+    const replacement = Relay.step(restored, {
+      roster: [left!, fresh], players: [undefined, { input: { move: 1 }, commands: [new Sprint()] }]
     })
-  }).logic({ update: { Hit: $ => $.children.pilot.send(new Bump()) } })
-  const before = loop.initial({})
-  assert.throws(() => loop.step(before, { messages: [new Hit({ slot: 0, member: "0" })] }), /cycle/)
-  assert.equal(loop.step(before).state.children.pilot.model.x, 0)
-})
+    assert.deepEqual(replacement.state.model.runners[1], { owner: "fresh", distance: 6, cooldown: 11 })
+  }))
 
-it.effect("both onEmit forms agree on a late slot 63 correction, nested sends and replay", () =>
+it.effect("both onEmit forms agree on a late slot 63 correction and replay", () =>
   Effect.gen(function*() {
     const options = { maxPlayers: 64, hashInterval: 1 }
     const host = yield* Multiplayer.host(Multiplayer.bind(Multiplayer.define(game, options)), {}, { match: "arena" })
@@ -185,34 +144,31 @@ it.effect("both onEmit forms agree on a late slot 63 correction, nested sends an
     const client = yield* Multiplayer.client(Multiplayer.bind(Multiplayer.define(byTag, options)), "63", yield* host.snapshot("63"))
     const first = yield* client.player.send(new Dash())
     const second = yield* client.player.send(new Dash())
-    const read = yield* client.player.send(new ReadSpeed())
     const sample = yield* client.step({ move: 1 })
     yield* host.step()
     assert.equal((yield* host.receive("63", sample.packet)).rollback?.from, 1)
     yield* client.receive(yield* host.confirm())
-    for (const ticket of [first, second, read]) assert.equal((yield* ticket.awaitConfirmed).player.slot, 63)
+    for (const ticket of [first, second]) assert.equal((yield* ticket.awaitConfirmed).player.slot, 63)
     assert.equal(yield* client.checkpoint, yield* host.checkpoint)
     const tape = yield* Replay.decode(Replay.encode(yield* recording.stop))
     const frame = tape.ticks[0]!.frames[0]!
-    assert.deepEqual(facts(frame, "63"), ["Dashed", "Tired"])
-    assert.deepEqual(facts(frame, "62"), ["Moved"])
-    assert.deepEqual(frame.childEvents?.[1]?.emissions.map(e => e.index), [0, 2])
-    assert.equal(frame.childEvents?.[0]?.emissions[0]?.source, "Send")
+    assert.deepEqual(frame.childEvents?.[0]?.path, [{ name: "lane", key: "" }])
+    assert.equal(frame.childEvents?.[0]?.emissions[0]?.source, "Step")
     assert.equal(frame.emissions?.[0]?.source, "Reaction")
-    assert.equal(frame.receipts.length, 3)
+    assert.equal(frame.receipts.length, 2)
     const verified = yield* Replay.verify(byTag, tape)
-    assert.equal(verified.state.children.pilots["63"]!.model.x, 636)
-    assert.equal(verified.state.children.pilots["62"]!.model.x, 617)
+    assert.deepEqual(verified.state.model, [1, 1, 15, 1])
+    assert.equal(verified.state.children.lane.model.x, 15)
     assert.equal(byTag.checkpoint(verified.state), yield* host.checkpoint)
     const raw = JSON.parse(Replay.encode(tape))
-    raw.ticks[0].frames[0].childEvents[1].emissions[1].index = 0
+    raw.ticks[0].frames[0].childEvents[0].emissions[0].index = 1
     const bad = yield* Replay.decode(JSON.stringify(raw))
     const failure = yield* Effect.flip(Replay.verify(game, bad))
     assert.equal(failure._tag, "Diverged")
-    if (failure._tag === "Diverged") assert.deepEqual(failure.path, ["childEvents", 1, "emissions", 1, "index"])
+    if (failure._tag === "Diverged") assert.deepEqual(failure.path, ["childEvents", 0, "emissions", 0, "index"])
   }))
 
-it.effect("a player version mismatch fails at the rollback handshake", () =>
+it.effect("a child version mismatch fails at the rollback handshake", () =>
   Effect.gen(function*() {
     const build = (version: number) => {
       const Pilot = Scene.define({ name: "Pilot", version, input: Input.empty, model: Schema.Int })
@@ -228,7 +184,7 @@ it.effect("a player version mismatch fails at the rollback handshake", () =>
     assert.ok(result instanceof Scene.InvalidCheckpoint)
   }))
 
-it.live("worker frames keep keyed child events separate from arena facts and transfer checkpoint state", () =>
+it.live("worker frames keep named child events separate from arena facts and transfer checkpoint state", () =>
   Effect.gen(function*() {
     const { port1, port2 } = new MessageChannel()
     const detach = WorkerHost.serve(game, port1)
@@ -239,7 +195,7 @@ it.live("worker frames keep keyed child events separate from arena facts and tra
     const local = game.step(game.initial({}, { players: 2 }), batch)
     assert.deepEqual(actual.events, local.events)
     assert.deepEqual(actual.childEvents, local.childEvents)
-    assert.deepEqual(facts(actual, "1"), ["Dashed", "Tired"])
+    assert.deepEqual(actual.childEvents?.[0]?.events, [{ _tag: "Dashed", distance: 15 }])
     assert.equal(yield* worker.checkpoint, game.checkpoint(local.state))
   }))
 
@@ -259,9 +215,9 @@ it("the same relay rules run locally, reset the finisher and preserve the other 
   assert.equal(duel.scene, Relay)
   const start = Relay.initial({ length: 5 }, { players: 2 })
   const result = Relay.step(start, { messages: [{ player: { slot: 1 }, message: new Sprint() }] })
-  assert.deepEqual(result.events, [new Lap({ slot: 1, member: "1" })])
-  assert.equal(result.state.model, 1)
-  assert.deepEqual(Object.values(result.state.children.runners).map(p => p!.model), [
-    { distance: 0, ready: true }, { distance: 0, ready: false }
+  assert.deepEqual(result.events, [new Lap({ slot: 1, member: Player.Id.make("1") })])
+  assert.equal(result.state.model.laps, 1)
+  assert.deepEqual(result.state.model.runners, [
+    { owner: "0", distance: 0, cooldown: 0 }, { owner: "1", distance: 0, cooldown: 11 }
   ])
 })

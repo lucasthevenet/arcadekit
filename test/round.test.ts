@@ -1,12 +1,12 @@
 import assert from "node:assert/strict"
 import { it } from "@effect/vitest"
 import { Effect } from "effect"
-import type { Player } from "arcadekit"
+import { Player } from "arcadekit"
 import { countdown, Play, Round, RoundStarted } from "../examples/players/round.ts"
 
 const roster = (count: number, first = "0"): readonly Player.Status[] =>
   Array.from({ length: 64 }, (_, slot) => slot < count
-    ? { slot, member: slot === 0 ? first : String(slot), present: true }
+    ? { slot, member: Player.Id.make(slot === 0 ? first : String(slot)), present: true }
     : { slot, member: null, present: false })
 
 function beforeLaunch() {

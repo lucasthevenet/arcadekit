@@ -2,4 +2,4 @@
 "arcadekit": minor
 ---
 
-Use `Scene.define(...).logic(...)` for reusable behavior. Select a single instance with `Scene.child` or independent instances with `Scene.childMany`. Replace player-specific definitions with ordinary scenes keyed by `roster.members`.
+Store `Player.Id` in ordinary game state and read `$.inputOf(id)` in scene updates, steps and ECS systems. A disconnected or unassigned player gives neutral controls. Get the sender ID from `$.player.member` and use `Player.Id.make(value)` for custom rosters.

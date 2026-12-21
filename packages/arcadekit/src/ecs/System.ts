@@ -1,5 +1,6 @@
 import * as Pipeable from "effect/Pipeable"
 import type * as Input from "../Input.js"
+import type * as Player from "../Player.js"
 import type * as Message from "../Message.js"
 import type * as Event from "../Event.js"
 import type * as Scene from "../Scene.js"
@@ -38,12 +39,15 @@ type Resources<S extends Spec> = {
 }
 
 type Relations<S extends Spec> = S extends { relations: readonly Relation.Any[] } ? S["relations"][number] : never
+type Controls<S extends Spec> = S extends { input: Input.Layout } ? Input.State<S["input"]> : {}
 
 export type Context<S extends Spec> = Time & Relation.Reader<Relations<S>> & {
   readonly random: Scene.Random
   readonly resources: Resources<S>
-  readonly players: readonly (import("../Player.js").Status & { readonly input: S extends { input: Input.Layout } ? Input.State<S["input"]> : {} })[]
-  readonly input: S extends { input: Input.Layout } ? Input.State<S["input"]> : {}
+  readonly players: readonly (Player.Status & { readonly input: Controls<S> })[]
+  readonly input: Controls<S>
+  /** Read only the controls declared by this system, with neutral values for absent IDs. */
+  readonly inputOf: (id: Player.Id | null | undefined) => Controls<S>
 } & (S extends { query: Query.Query } ? { readonly rows: Query.Rows<S["query"]> } : {}) &
   (S extends { messages: readonly Message.Any[] } ? { readonly send: (message: S["messages"][number]["Type"]) => undefined } : {}) &
   (S extends { events: readonly Event.Any[] } ? { readonly emit: (event: S["events"][number]["Type"]) => undefined } : {}) &
