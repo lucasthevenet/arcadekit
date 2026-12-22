@@ -58,31 +58,7 @@ await writeFile("dist/rollback.html", `<!doctype html>
     #pause { min-width: 75px }
   }
 </style>
-<main>
-  <small>ARCADEKIT / MULTIPLAYER</small>
-  <header>
-    <h1>Rollback lab</h1>
-    <button id="pause">Pause</button><button id="step" disabled>Step</button>
-  </header>
-  <div class="legend"><span>Coral · You</span><span>Mint · Bot</span><span>Confirmed position</span></div>
-  <canvas width="960" height="300" aria-label="Predicted and confirmed race positions"></canvas>
-  <dl>
-    <div><dt>Predicted tick</dt><dd id="predicted">0</dd></div>
-    <div><dt>Confirmed tick</dt><dd id="confirmed">0</dd></div>
-    <div><dt>Client rollbacks</dt><dd id="count">0</dd></div>
-    <div><dt>Mispredicted ticks</dt><dd id="last">—</dd></div>
-  </dl>
-  <div class="controls">
-    <label>Input delay <input id="delay" type="range" min="0" max="18" value="9"><output id="latency" for="delay"></output></label>
-    <div class="actions">
-      <button id="KeyA"><kbd>A</kbd> Brake</button>
-      <button id="KeyD"><kbd>D</kbd> Accelerate</button>
-      <button id="dash"><kbd>Space</kbd> Dash</button>
-    </div>
-  </div>
-  <p>Both clients and the room run in this page at 30 Hz. Increase the delay to see how far ahead Coral predicts.
-    Pause and step through a correction: the dashed box is the position the room has confirmed.</p>
-</main>
+<div id="game"></div>
 <script>${bundle.outputFiles[0].text}</script>
 </html>`)
 console.log("Open dist/rollback.html in a browser.")
