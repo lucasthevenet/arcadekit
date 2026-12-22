@@ -17,6 +17,8 @@ import { hash } from "../../replay/values.js"
 
 const strict = { onExcessProperty: "error" } as const
 const tick = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }))
+/** A tick a peer has been heard up to, where zero means it has not been heard at all. */
+const horizon = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }))
 const text = Schema.String.check(Schema.isNonEmpty())
 const digest = Schema.String.check(Schema.isPattern(/^[0-9a-f]{16}$/))
 
@@ -30,6 +32,8 @@ const commit = Schema.TaggedStruct("Commit", {
   tick,
   frames: Schema.Record(Schema.String, FrameCodec),
   roster: Schema.optionalKey(Schema.Array(Schema.String)),
+  /** The newest tick the authority holds a real frame for, per member. A peer measures its lead from it. */
+  heard: Schema.optionalKey(Schema.Record(Schema.String, horizon)),
   hash: Schema.optionalKey(digest)
 })
 /** What a joining peer needs before its first tick. */
@@ -42,6 +46,8 @@ const start = Schema.TaggedStruct("Start", {
   roster: Schema.Array(Schema.String),
   authority: Schema.NullOr(Schema.String),
   maxPrediction: tick,
+  /** Seconds one tick stands for. Two peers whose clocks disagree would simulate two different games. */
+  rate: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThan(0))),
   /** The member this packet is addressed to, or null for a spectator. */
   player: Schema.NullOr(Schema.String),
   digest
@@ -54,7 +60,8 @@ const readFrame = Schema.decodeUnknownSync(FrameCodec, strict)
 
 export type Input = typeof input.Type
 export type Commit = Omit<typeof commit.Type, keyof typeof header | "_tag" | "tick">
-export type Start = Omit<typeof start.Type, keyof typeof header | "_tag" | "digest" | "scene" | "maxPrediction">
+export type Start =
+  Omit<typeof start.Type, keyof typeof header | "_tag" | "digest" | "scene" | "maxPrediction" | "rate">
 
 const maxInput = 65_536
 
@@ -71,6 +78,8 @@ export interface ProtocolOptions {
   /** Members of the session. The frame record of a commit may name no one else. */
   readonly maxPlayers?: number
   readonly maxPrediction?: number
+  /** Seconds one tick stands for. A peer whose clock runs at another rate is refused at the first packet. */
+  readonly dt?: number
 }
 
 /**
@@ -80,7 +89,7 @@ export interface ProtocolOptions {
  * @since 1.0.0-alpha.3
  */
 export function sessionProtocol(options: ProtocolOptions) {
-  const { scene, signature, maxPlayers = 16, maxPrediction = 12 } = options
+  const { scene, signature, maxPlayers = 16, maxPrediction = 12, dt = 1 / 60 } = options
   const maxCommit = maxInput * maxPlayers + 1024
 
   const guard = (data: { readonly match: string; readonly signature: string }, match: string) => {
@@ -107,6 +116,7 @@ export function sessionProtocol(options: ProtocolOptions) {
       return bounded(JSON.stringify({
         _tag: "Commit", version: sessionWire, match, signature, tick: at, frames: commit.frames,
         ...(commit.roster && { roster: commit.roster }),
+        ...(commit.heard && { heard: commit.heard }),
         ...(commit.hash !== undefined && { hash: commit.hash })
       }), maxCommit)
     },
@@ -119,11 +129,12 @@ export function sessionProtocol(options: ProtocolOptions) {
         tick: data.tick,
         frames: Object.fromEntries(Object.entries(data.frames).map(([player, frame]) => [player, readFrame(frame)])),
         ...(data.roster && { roster: data.roster }),
+        ...(data.heard && { heard: data.heard }),
         ...(data.hash !== undefined && { hash: data.hash })
       })
     },
     start(match: string, payload: Start) {
-      const body = { match, signature, scene, maxPrediction, ...payload }
+      const body = { match, signature, scene, maxPrediction, rate: dt, ...payload }
       return JSON.stringify({ _tag: "Start", version: sessionWire, ...body, digest: hash(body as never) })
     },
     receiveStart(packet: string, player: string | null) {
@@ -131,6 +142,11 @@ export function sessionProtocol(options: ProtocolOptions) {
       if (data.scene !== scene || data.signature !== signature || data.maxPrediction !== maxPrediction ||
           data.player !== player || hash(data as never) !== expected) {
         throw new TypeError("Incompatible session or player")
+      }
+      // Two clocks that disagree run two different simulations, and no fingerprint would ever match again. A peer
+      // that states no rate is a build from before the field, which the signature already pins to one clock.
+      if (data.rate !== undefined && Math.abs(data.rate - dt) > 1e-9) {
+        throw new TypeError(`Expected ${dt} seconds a tick, not ${data.rate}`)
       }
       return freeze(data)
     }

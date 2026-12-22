@@ -222,6 +222,8 @@ const race = <E, R>(client: SessionHost.Client<E, R>, server: SessionHost.Host<E
         yield* Effect.sleep("1 millis")
         yield* server.advance()
       }
+      // A client holds a bounded prediction, so it takes each commit as it lands instead of running away.
+      yield* client.settle
     }
     for (let tries = 0; tries < 100 && client.session.confirmed.tick < server.session.confirmed.tick; tries++) {
       yield* Effect.sleep("1 millis")

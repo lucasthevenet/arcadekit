@@ -61,11 +61,11 @@ const sabotages: readonly Sabotage[] = [
   // Confirmed events
   { rule: "confirmed events are delivered twice", breaks: "hears each lap of its own player once",
     file: "internal/kernel/local.ts",
-    edits: [["confirmed.push(...running.drain())",
-      "confirmed.push(...running.heard, ...running.drain())"]] },
+    edits: [["        }\n        confirmed.push(...running.drain())",
+      "        }\n        confirmed.push(...running.heard, ...running.drain())"]] },
   { rule: "confirmed events are never delivered", breaks: "hears each lap of its own player once",
     file: "internal/kernel/local.ts",
-    edits: [["        confirmed.push(...running.drain())", "        running.drain()"]] },
+    edits: [["        }\n        confirmed.push(...running.drain())", "        }\n        running.drain()"]] },
 
   // Effects and hosting
   { rule: "a later life of a scene hears an old effect", breaks: "delivers an effect's result to the life",
@@ -79,11 +79,11 @@ const sabotages: readonly Sabotage[] = [
   { rule: "a room the tree stopped wanting still installs its session",
     breaks: "reports connecting, then runs the match",
     file: "internal/kernel/local.ts",
-    edits: [["        asked.add(live.node.path)", "        asked.delete(live.node.path)"]] },
+    edits: [["      if (wanted.get(path) !== mounted) release(path)", "      if (wanted.get(path) === mounted) release(path)"]] },
   { rule: "a lost link keeps its session in the tree", breaks: "takes the simulation out of the tree",
     file: "internal/kernel/local.ts",
-    edits: [["    sessions.delete(path)\n    clients.delete(path)\n  }",
-      "    clients.delete(path)\n  }"]] },
+    edits: [["    sessions.delete(path)\n    clients.delete(path)\n    talking.delete(path)\n    // The node keeps",
+      "    clients.delete(path)\n    talking.delete(path)\n    // The node keeps"]] },
   { rule: "a link never says it is connecting", breaks: "leaves an online session out of the tree",
     file: "internal/kernel/local.ts",
     edits: [["status: \"connecting\", member: null }", "status: \"live\", member: null }"]] },
@@ -104,12 +104,27 @@ const sabotages: readonly Sabotage[] = [
     breaks: "keeps only the retained window of confirmed input",
     file: "internal/kernel/timeline.ts",
     edits: [["    inputAt: tick => confirmedInputs[tick - oldest],",
-      "    inputAt: tick => confirmedInputs[tick - oldest] ?? confirmedInputs.at(-1),"]] }
+      "    inputAt: tick => confirmedInputs[tick - oldest] ?? confirmedInputs.at(-1),"]] },
+
+  // The lifetime of a link, phase 5: one join per life of its node, released with that life
+  { rule: "a join outlives the node that asked for it",
+    breaks: "leaves the room when its session child is deselected", file: "internal/kernel/local.ts",
+    edits: [[
+      "        const scope = yield* Scope.fork(yield* Effect.scope)\n        scopes.set(next.path, scope)",
+      "        const scope = yield* Scope.fork(yield* Effect.scope)"
+    ]] },
+  { rule: "a released link is not closed", breaks: "leaves the room when its session child is deselected",
+    file: "internal/kernel/local.ts",
+    edits: [["      for (const scope of closing.splice(0)) yield* Scope.close(scope, Exit.void)", "      closing.length = 0"]] },
+  { rule: "a session node is remounted on every commit of the tree",
+    breaks: "leaves the room when its session child is deselected", file: "internal/kernel/program.ts",
+    edits: [["  const before = new Map(here.map(live => [live.node.path, live]))",
+      "  const before = new Map(order.map(live => [live.node.path, live]))"]] }
 ]
 
 const suites = [
   "test/harbor-local.test.ts", "test/scene-local.test.ts", "test/scene-kernel.test.ts",
-  "test/scene-online.test.ts", "test/scene-memory.test.ts"
+  "test/scene-online.test.ts", "test/scene-memory.test.ts", "test/scene-link.test.ts"
 ]
 
 const root = join(dirname(import.meta.dirname), "")

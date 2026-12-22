@@ -44,6 +44,9 @@ export interface Child<out L> {
 
 const seatIds = (count: number) => Array.from({ length: count }, (_, slot) => PlayerId.make(String(slot)) as string)
 
+/** How far a prediction may run ahead of the confirmed tick when nobody says otherwise. */
+export const defaultWindow = 12
+
 export interface OpenOptions<E = never, R = never> {
   /** Policies of this session. They run only when this machine is the authority. */
   readonly policies?: readonly Policy.Authority<E, R>[]
@@ -60,6 +63,12 @@ export interface OpenOptions<E = never, R = never> {
   readonly checkpointInterval?: number
   /** How far a prediction may run ahead of the confirmed tick. Online only. */
   readonly maxPrediction?: number
+  /**
+   * Online authority only. How many ticks it holds open for a member whose frame has not arrived. It confirms a tick
+   * as soon as every member's frame is in, and after this many ticks it confirms anyway with what it predicted, so
+   * that one stalled or departed peer cannot freeze the match. Half the prediction window by default.
+   */
+  readonly confirmationDelay?: number
   /**
    * How many confirmed ticks of input and how many fingerprints the timeline keeps, so a session of any length
    * holds bounded memory. Ten seconds at 60 Hz by default.
@@ -117,6 +126,11 @@ export function open<E = never, R = never>(child: Child<AnyLogic>, options: Open
   if (record === undefined) throw new TypeError("Expected the logic of a Scene.simulation")
   const plan = child.session
   const { policies = [], record: keep = false, checkpointInterval = 60, maxPrediction, retain, dt } = options
+  const window = maxPrediction ?? defaultWindow
+  const grace = options.confirmationDelay ?? Math.max(1, Math.floor(window / 2))
+  if (!Number.isSafeInteger(grace) || grace < 1 || grace > window) {
+    throw new RangeError("Expected a grace between one tick and the prediction window")
+  }
   const role = plan.mode === "local" ? "authority" : options.role ?? "client"
   const authority = options.authority ?? (plan.mode === "local" ? seatIds(Math.max(plan.seats, 1))[0] : undefined)
   const game = program(record as Record_, { tier: "simulation", props: plan.props, ...(dt !== undefined && { dt }) })
@@ -134,7 +148,7 @@ export function open<E = never, R = never>(child: Child<AnyLogic>, options: Open
 
   const line = sessionTimeline(game, start, {
     ...(authority !== undefined && { authority }),
-    ...(maxPrediction !== undefined && { maxPrediction }),
+    maxPrediction: window,
     ...(retain !== undefined && { retain }),
     hashInterval: checkpointInterval,
     onConfirmed: confirmed => {
@@ -144,7 +158,11 @@ export function open<E = never, R = never>(child: Child<AnyLogic>, options: Open
     }
   })
 
-  /** The newest tick every member of the roster has really sent a frame for. */
+  /**
+   * How far the authority may confirm: every tick whose frames are all in, and then, once the tail has filled the
+   * grace, the ticks behind it anyway. A member who stalled or left is predicted for those, exactly as the old
+   * `Multiplayer` host predicted a player whose packet never came, so one silent peer cannot stop the match.
+   */
   function complete() {
     const { confirmed, predicted } = line.progress()
     let through = confirmed
@@ -154,7 +172,7 @@ export function open<E = never, R = never>(child: Child<AnyLogic>, options: Open
       if (!line.confirmed.roster.every(player => heard.includes(player))) break
       through = next
     }
-    return through
+    return Math.max(through, predicted - grace)
   }
 
   const queue = (player: string) => {

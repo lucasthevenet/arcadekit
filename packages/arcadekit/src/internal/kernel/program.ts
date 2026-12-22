@@ -559,7 +559,9 @@ export function program(
         open.revoke()
       }
     }
-    const before = new Map(order.map(live => [live.node.path, live]))
+    // Only this tier's own nodes. A session node and the simulation root it stands for share one path, so a tree
+    // that held both would look its session node up and find the simulation, and mount it again on every commit.
+    const before = new Map(here.map(live => [live.node.path, live]))
     const next = commit({ tick: now, seed: state.seed, roster, spent }, before, desk, changed, order)
     for (const event of events) probe.emitted?.(event)
     return next

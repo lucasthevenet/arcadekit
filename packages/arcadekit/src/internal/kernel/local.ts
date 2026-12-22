@@ -8,7 +8,7 @@
 import * as Cause from "effect/Cause"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
-import type * as Scope from "effect/Scope"
+import * as Scope from "effect/Scope"
 import { type Frame, neutral } from "../../input/frame.js"
 import { TickFailed } from "../errors.js"
 import { Id as PlayerId } from "../roster.js"
@@ -76,9 +76,16 @@ export function shell(screen: AnyScreen, options: Options = {}): Shell {
   /** The online sessions, which are driven through their link instead of ticked alone. */
   const clients = new Map<string, Client>()
   const links = new Map<string, Link>()
-  /** Rooms this tree has asked to join, so one node asks once. */
-  const asked = new Set<string>()
-  const joining: { readonly path: string; readonly child: Parameters<typeof open>[0] }[] = []
+  /**
+   * The life of each session node that has a session, or has asked a room for one: its mount serial. A node that is
+   * deselected and selected again is another life, so it joins once more and the first join can no longer land.
+   */
+  const life = new Map<string, number>()
+  /** The scope one join holds its link in. Closing it leaves the room and releases whatever the transport opened. */
+  const scopes = new Map<string, Scope.Closeable>()
+  /** Scopes whose node is gone. The next tick closes them, outside the fibers that run in them. */
+  const closing: Scope.Closeable[] = []
+  const joining: { readonly path: string; readonly mounted: number; readonly child: Parameters<typeof open>[0] }[] = []
   const plans = new Map<string, unknown>()
   const given = new Map<string, Input>()
   /** Which station of this machine speaks for the roster member an online session was given. */
@@ -121,36 +128,42 @@ export function shell(screen: AnyScreen, options: Options = {}): Shell {
     return made
   }
 
+  /** Forget one life of a session node and queue the scope its link lives in for closing. */
+  function release(path: string) {
+    life.delete(path)
+    sessions.delete(path)
+    clients.delete(path)
+    talking.delete(path)
+    links.delete(path)
+    const scope = scopes.get(path)
+    if (scope === undefined) return
+    scopes.delete(path)
+    closing.push(scope)
+  }
+
   /** Open a session for every session node the commit selected, and close the ones it dropped. */
   function reconcile() {
-    const wanted = new Set<string>()
+    const wanted = new Map<string, number>()
     for (const live of game.nodes(state)) {
       if (live.session === undefined) continue
-      wanted.add(live.node.path)
-      if (sessions.has(live.node.path)) continue
+      const { path, mounted } = live.node
+      wanted.set(path, mounted)
+      // Another life of the same path is another session: the old one goes before the new one opens.
+      if (life.get(path) === mounted) continue
+      release(path)
+      life.set(path, mounted)
       const child = live.session as Parameters<typeof open>[0]
       if (child.session.mode === "online") {
         // The room answers out of tick, so the session's subtree stays unmounted until it does.
-        if (asked.has(live.node.path)) continue
-        asked.add(live.node.path)
-        links.set(live.node.path, { room: child.session.room ?? null, status: "connecting", member: null })
-        joining.push({ path: live.node.path, child })
+        links.set(path, { room: child.session.room ?? null, status: "connecting", member: null })
+        joining.push({ path, mounted, child })
         continue
       }
-      sessions.set(live.node.path, open(child, { record: keep, ...(dt !== undefined && { dt }) }))
-      links.set(live.node.path, { room: null, status: "live", member: seats[0] ?? null })
+      sessions.set(path, open(child, { record: keep, ...(dt !== undefined && { dt }) }))
+      links.set(path, { room: null, status: "live", member: seats[0] ?? null })
     }
-    for (const path of [...asked]) {
-      if (!wanted.has(path)) asked.delete(path)
-    }
-    for (const path of [...sessions.keys()]) {
-      if (wanted.has(path)) continue
-      sessions.delete(path)
-      clients.delete(path)
-      links.delete(path)
-    }
-    for (const path of [...links.keys()]) {
-      if (!wanted.has(path)) links.delete(path)
+    for (const [path, mounted] of [...life]) {
+      if (wanted.get(path) !== mounted) release(path)
     }
   }
 
@@ -160,10 +173,16 @@ export function shell(screen: AnyScreen, options: Options = {}): Shell {
     if (link) links.set(path, { ...link, status, reason })
     sessions.delete(path)
     clients.delete(path)
+    talking.delete(path)
+    // The node keeps its life, so nothing retries by itself, but the room hears that this peer has gone.
+    const scope = scopes.get(path)
+    if (scope === undefined) return
+    scopes.delete(path)
+    closing.push(scope)
   }
 
-  /** Ask the room for a link, then run the match on it. One node asks once; losing the link does not retry. */
-  function joinRoom(path: string, child: Parameters<typeof open>[0]) {
+  /** Ask the room for a link, then run the match on it. One life asks once; losing the link does not retry. */
+  function joinRoom(path: string, mounted: number, child: Parameters<typeof open>[0]) {
     return Effect.gen(function*() {
       const transport = yield* Transport
       const room = child.session.room ?? ""
@@ -176,7 +195,8 @@ export function shell(screen: AnyScreen, options: Options = {}): Shell {
         record: keep,
         ...(dt !== undefined && { dt })
       })
-      if (!asked.has(path)) return
+      // The node may have been deselected while the room answered. That join belongs to a life that is over.
+      if (life.get(path) !== mounted) return
       clients.set(path, client)
       sessions.set(path, client.session)
       talking.set(path, given.seat ?? 0)
@@ -186,7 +206,9 @@ export function shell(screen: AnyScreen, options: Options = {}): Shell {
       if (Cause.hasInterruptsOnly(cause)) return Effect.void
       const error = Cause.squash(cause)
       const desync = (error as { readonly _tag?: string } | null)?._tag === "Desync"
-      return Effect.sync(() => ended(path, desync ? "desynced" : "lost", String(error)))
+      return Effect.sync(() => {
+        if (life.get(path) === mounted) ended(path, desync ? "desynced" : "lost", String(error))
+      })
     }))
   }
 
@@ -207,11 +229,11 @@ export function shell(screen: AnyScreen, options: Options = {}): Shell {
         else {
           // An online session speaks for one station of this machine, the one the room gave a roster member.
           const seat = seats[talking.get(path) ?? 0] ?? seats[0]!
-          const outcome = yield* Effect.exit(Effect.andThen(
-            client.tick(passed.get(path)?.[seat] ?? neutral), client.settle
-          ))
+          const outcome = yield* Effect.exit(client.advance(passed.get(path)?.[seat] ?? neutral))
           if (Exit.isFailure(outcome)) {
             const error = Cause.squash(outcome.cause) as { readonly _tag?: string }
+            // What the session confirmed before it broke is still a fact, so the tree hears it before it goes.
+            confirmed.push(...running.drain())
             ended(path, error?._tag === "Desync" ? "desynced" : "lost", String(error))
             continue
           }
@@ -242,11 +264,19 @@ export function shell(screen: AnyScreen, options: Options = {}): Shell {
         )
       }
       reconcile()
+      // A node that is gone takes its link with it, which is what leaves the room.
+      for (const scope of closing.splice(0)) yield* Scope.close(scope, Exit.void)
       // A room answers out of tick, so a join runs beside the tree and installs its session when it lands.
       while (joining.length > 0) {
         const next = joining.shift()!
+        if (life.get(next.path) !== next.mounted) continue
+        // Each join owns a scope, so deselecting the child closes exactly that link and nothing else.
+        const scope = yield* Scope.fork(yield* Effect.scope)
+        scopes.set(next.path, scope)
         // `Session.online` declares `Transport` in its own requirements, so the screen already carries it here.
-        yield* Effect.forkScoped(joinRoom(next.path, next.child) as Effect.Effect<void, never, Scope.Scope>)
+        const run = (joinRoom(next.path, next.mounted, next.child) as Effect.Effect<void, never, Scope.Scope>)
+          .pipe(Scope.provide(scope))
+        yield* Effect.forkIn(run, scope)
       }
       // An Effect runs outside the tick. Its result comes back as a message in a later frame of the seat it ran for.
       // The scene may be gone by then. Another life of the same path never hears it.

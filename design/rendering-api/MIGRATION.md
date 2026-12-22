@@ -135,6 +135,8 @@ Behaviour that is fixed by the kernel, not by the scene:
 | `Multiplayer.client(rules, player, snapshot)` | `SessionHost.join(logic, connection, { match, signature, player })` |
 | `ServerHost.open(scene, props, options)` | `SessionHost.host(...)` with the room's own connection handling |
 | `ClientHost` | a `Session.online` child plus a `Session.Transport` layer |
+| `ClientHost.advance` (0/1/2 steps to a measured lead) | `SessionHost.join(...).advance(frame)`, same pacing and cap |
+| `ServerHost` `confirmationDelay` | `SessionHost.host(..., { confirmationDelay })`, half the window by default |
 | `host.receive(player, packet)` / `host.confirm()` | the wire does this: `serve(player, connection)` and `advance(frames)` |
 | nothing | `h.links.<name>` on a view: `{ room, status, member, reason? }` |
 
@@ -160,6 +162,20 @@ Design choices this phase made, where the design was silent:
 - A lost link or a desync takes the simulation out of the tree and leaves `status: "lost"` / `"desynced"` with a
   `reason`. Nothing retries by itself: an application retries by unmounting and re-placing the child, which is a new
   node and a new join.
+- **A link lives as long as the node that asked for it.** Each join owns a scope: deselecting the session child,
+  losing the link, a desync or closing the tree closes that scope and nothing else, which is what leaves the room. A
+  join belongs to one life of its node, so a child deselected and selected again while the room is still thinking
+  joins once, and the older join can never install itself over the newer one.
+- **The client paces itself against the authority.** `advance` takes 0, 1 or 2 ticks of the session per tick of the
+  tree to hold the lead the round trip measures, bounded by `maxPrediction` (12 by default). A tick it skips folds
+  its frame into the next one it takes, so no press is lost, and a tick it doubles sends a prediction of the frame,
+  so no press is repeated. Without this a tree whose clock runs faster than the room's runs away from it.
+- **The authority never waits forever.** A tick is confirmed as soon as every member's frame is in, and in any case
+  `confirmationDelay` ticks later (half the prediction window by default), so one stalled peer does not freeze the
+  match. A member with no live connection is submitted as neutral rather than predicted: a peer that left holds
+  nothing down. A link that breaks takes its peer out of the broadcast instead of ending the match for everyone.
+- **Both ends must agree on the rate.** The start packet carries the authority's seconds a tick and a peer whose
+  clock disagrees is refused at the handshake, because two rates are two simulations and no fingerprint would match.
 - **One roster member per machine online.** The room names which station speaks for it (`seat`, default 0); other
   stations of the same machine drive local scenes but not the online session. Couch co-op over one connection would
   need the protocol to carry several members per peer.
@@ -218,13 +234,13 @@ window of the last `retain` confirmed ticks (default 600, ten seconds at 60 Hz),
 | progression | scene | — |
 | quality | `Quality.*`, camera | **quality** has no kernel equivalent |
 | race | `Policy`, `Replay`, `Session.open` | Policy (above); replay recording works |
-| rally | `ClientHost`, `ServerHost`, `Multiplayer` | §5 covers the link; **ClientHost** itself does not exist |
+| rally | `ClientHost`, `ServerHost`, `Multiplayer` | §5 covers the link and the pacing; matchmaking belongs in the `Session.Transport` layer; the family is **not yet migrated** |
 | relay | `Session.open`, canvas | — |
 | replication | `Multiplayer`, projections | **replication projections and interest** for kernel nodes |
 | rink | canvas, layouts | — |
 | rollback | `Multiplayer`, `Inspector` | inspector (above) |
 | rooms | `Multiplayer`, `ServerHost` | §5 covers it; the family is **not yet migrated** |
-| server | `ServerHost`, `ClientHost` | ClientHost (above) |
+| server | `ServerHost`, `ClientHost` | §5 covers both; the family is **not yet migrated** |
 | shared | shared scenes | — |
 | social | scene | — |
 | spatial | world, canvas | — |
@@ -233,9 +249,9 @@ window of the last `retain` confirmed ticks (default 600, ten seconds at 60 Hz),
 | timeline | replay | — |
 | timers | timers | — |
 | turns | scene | — |
-| worker | worker transport | `SessionHost` serves a `MessagePort`; the family is **not yet migrated** |
+| worker | worker transport | `SessionHost` serves a `MessagePort` (`Transport.port`); the family is **not yet migrated** |
 
-What no kernel scene can express yet, in one list: audio, `Policy` and command tickets, the outbox, `ClientHost`,
-`Inspector`, replication projections and interest, save/load of a whole session checkpoint from a tree, plugins,
+What no kernel scene can express yet, in one list: audio, `Policy` and command tickets, the outbox,
+`Inspector`, replication projections and interest, scene subscriptions (a stream of messages into a scene), save/load of a whole session checkpoint from a tree, plugins,
 accessibility announcements, `Quality`, asset manifests on a panel, and scene transitions (crossfade between two
 scenes of one surface).
