@@ -13,6 +13,7 @@ import {
   MaxRounds, type Model, type Node, type Note, type Placement, type Probe, type Record_, type Seat, type Sight,
   type State, type Timer
 } from "./records.js"
+import { sightOf } from "./sights.js"
 import { blank, type Call, draftOf, lookup, type Mail, Turn } from "./turn.js"
 import { fromPlayers } from "../../Roster.js"
 import { type Ground, grounds, initial, moveWorld, streams, type WorldFrame } from "./world.js"
@@ -125,7 +126,7 @@ function select(
   // A view that opened a surface with `h.viewport` draws its children on that one, not on the surface above it.
   const on = drawn?.surface ?? at.surface
   return once([...named, ...drawn?.placed ?? []].map(child => {
-    const view = child.view ?? (child.name === undefined ? undefined : drawn?.drawn.get(child.name))
+    const view = child.view ?? sightOf(drawn?.drawn, child.name, child.key)
     const surface = surfaceOf(view, on)
     return { ...child, ...(view && { view }), ...(surface && { surface }), path: pathOf(at.path, child) }
   }))
@@ -279,7 +280,7 @@ export function program(root: Record_, {
         if (foreign.under !== undefined && up === undefined) continue
         // The session's view draws the simulation's root; deeper nodes are drawn by the view above them.
         const drawing = foreign.under === undefined ? at.view
-          : foreign.slot === undefined ? undefined : up!.drawn?.drawn.get(foreign.slot)
+          : sightOf(up!.drawn?.drawn, foreign.slot, foreign.node.key)
         const here: Place = {
           path: shownAt(at.path, foreign),
           view: drawing,

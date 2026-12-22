@@ -27,6 +27,7 @@ import type {
 } from "./contract.js"
 import { hash } from "./records.js"
 import type { Child, Link, Model, Placement, Seen, Sight } from "./records.js"
+import { draw } from "./sights.js"
 import { Sent } from "./screen.js"
 import type { AlreadySelected, Seat, Screen, Snapshot } from "./screen.js"
 
@@ -245,6 +246,7 @@ function flatten<N>(
 ): readonly N[] {
   const items = content === null ? [] : Array.isArray(content) ? content : [content as N | Mark]
   const nodes: N[] = []
+  const drawn = new Map<string, number>()
   const own = self === on.surface ? undefined : identity(self)
   for (const item of items) {
     if (item === null) continue
@@ -254,7 +256,11 @@ function flatten<N>(
       continue
     }
     const { panel, snapshot } = item[Drew]
-    nodes.push(...(panel as Panel<unknown, unknown, unknown, N>).paint(snapshot, at, size, on))
+    const child = (panel as Panel<unknown, unknown, unknown, N>).paint(snapshot, at, size, on)
+    // A second view of the same child, such as its dot on a map, needs keys of its own.
+    const nth = drawn.get(identity(snapshot)) ?? 0
+    drawn.set(identity(snapshot), nth + 1)
+    nodes.push(...nth === 0 ? child : child.map(node => ({ ...node, key: `${nth}+${(node as N & Keyed).key}` })))
   }
   return nodes
 }
@@ -394,8 +400,8 @@ export function painter<H, N, F>(adapter: Adapter<H, N, F>) {
           const drawn = new Map<string, Sight>()
           const placed: Child[] = []
           const children = new Proxy({}, {
-            get: (_target, name) => (panel: AnyPanel) => {
-              if (typeof name === "string" && panel?.scene) drawn.set(name, panel as unknown as Sight)
+            get: (_target, name) => (panel: AnyPanel, given?: { readonly key?: unknown }) => {
+              if (typeof name === "string" && panel?.scene) draw(drawn, name, given?.key, panel as unknown as Sight)
               return nothing
             }
           })

@@ -19,6 +19,7 @@ type Source =
   | "internal/kernel/program.ts"
   | "internal/kernel/routing.ts"
   | "internal/kernel/session.ts"
+  | "internal/kernel/sights.ts"
   | "internal/kernel/timeline.ts"
   | "input/sampler.ts"
 
@@ -55,7 +56,7 @@ const sabotages: readonly Sabotage[] = [
 
   // A replicated peer: what it sends, and what the tree is given of what it hears
   { rule: "a peer skips the ticks between its first view and its lead",
-    breaks: "shows the chart its member was sent", file: "replication/peer.ts",
+    breaks: "sends a frame for every tick after its first view", file: "replication/peer.ts",
     edits: [["          sent = Math.max(sent + 1, view!.tick + 1)", "          sent = Math.max(sent + 1, view!.tick + lead)"]] },
   { rule: "a held peer forgets what the held ticks would have sent",
     breaks: "reaches a shared scene once, and is not lost while the peer holds", file: "replication/peer.ts",
@@ -217,7 +218,17 @@ const sabotages: readonly Sabotage[] = [
     breaks: "shows a view inside the match the one station this machine plays",
     file: "internal/kernel/local.ts",
     edits: [["        : client.player === null ? [] : [{ seat: talking.get(path) ?? 0, player: client.player }]",
-      "        : client.player === null ? [] : [{ seat: talking.get(path) ?? 0, player: running.state.roster[0]! }]"]] }
+      "        : client.player === null ? [] : [{ seat: talking.get(path) ?? 0, player: running.state.roster[0]! }]"]] },
+  // One scene may be drawn by several views
+  { rule: "only the last view of a child is asked", breaks: "asks every view of a child",
+    file: "internal/kernel/sights.ts",
+    edits: [["  drawn.set(slot, together(drawn.get(slot), view))\n}\n\n/** Add", "  drawn.set(slot, view)\n}\n\n/** Add"]] },
+  { rule: "a child two views place is two children", breaks: "asks every view of a child",
+    file: "internal/kernel/sights.ts",
+    edits: [["    if (same === undefined) placed.push(child)", "    if (same === undefined || at >= 0) placed.push(child)"]] },
+  { rule: "a view drawn for one member is asked about all of them", breaks: "asks a view only about the members",
+    file: "internal/kernel/sights.ts",
+    edits: [["key === undefined ? name : `${name}\\0${key}`", "key === undefined ? name : name"]] }
 ]
 
 const suites = [

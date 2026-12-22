@@ -177,3 +177,43 @@ it.effect("a view inside a session places a child on the action its own simulati
     yield* story.tick()
     expect(placed()).toEqual([])
   }))
+
+const Sign = Scene.local({ name: "Sign", key: Schema.String })
+const SignView = Screen.scene(Sign.logic({})).make({ view: h => h.p.children(h.key) })
+const signs = (story: { readonly state: { readonly nodes: readonly { readonly path: string }[] } }) =>
+  story.state.nodes.flatMap(node => node.path.includes("/Sign:") ? [node.path.split("/").slice(-2).join("/")] : [])
+
+it.effect("asks every view of a child, whether its parent or an HTML view beside a surface draws it", () =>
+  Effect.gen(function*() {
+    const board = (name: string, shared: string) => Screen.scene(DotLogic).make({
+      view: h => h.div(h.place(SignView, { key: name }), h.place(SignView, { key: shared }))
+    })
+    const Near = board("near", "both"), Far = board("far", "both")
+    const View = Screen.scene(ShellLogic).make({ view: h => h.main(h.children.dot(Near), h.children.dot(Far)) })
+    const story = yield* Story.run(View, { actions: [Pad] })
+    yield* story.tick(2)
+    // The sign both of them place is one scene.
+    expect(signs(story)).toEqual(["Dot/Sign:near", "Dot/Sign:both", "Dot/Sign:far"])
+  }))
+
+it.effect("asks a view only about the members it draws", () =>
+  Effect.gen(function*() {
+    const Car = Scene.simulation({ name: "Car", key: Schema.String })
+    const CarLogic = Car.logic({})
+    const Track = Scene.simulation({ name: "Track" })
+    const TrackLogic = Track.logic({
+      children: () => ({ cars: ["mint", "coral", "teal"].map(key => Scene.child(CarLogic, { key })) })
+    })
+    const car = (sign: string) => Screen.scene(CarLogic).make({ view: h => h.b(h.place(SignView, { key: sign })) })
+    const Mine = car("mine"), Theirs = car("theirs")
+    const TrackView = Screen.scene(TrackLogic).make({
+      view: h => h.div(h.children.cars(Mine, { key: "mint" }), h.children.cars(Theirs, { key: "coral" }))
+    })
+    const Garage = Scene.local({ name: "Garage" })
+    const View = Screen.scene(Garage.logic({ children: () => ({ track: Session.local(TrackLogic) }) })).make({
+      view: h => h.main(h.children.track(TrackView))
+    })
+    const story = yield* Story.run(View)
+    yield* story.tick(2)
+    expect(signs(story)).toEqual(["Car:mint/Sign:mine", "Car:coral/Sign:theirs"])
+  }))

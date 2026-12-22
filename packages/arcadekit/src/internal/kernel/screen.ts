@@ -15,6 +15,7 @@ import type {
   AnyContract, Contract, Logic, LogicIn, Placement as Put, Provides, Reading, SelectedNames, Shape, ShapeOfLogic
 } from "./contract.js"
 import type { Child, Link, Model, Placement, Record_, Seat as Station, Seen, Sight } from "./records.js"
+import { draw, merge, shared } from "./sights.js"
 import type { Id as PlayerId } from "../roster.js"
 
 /** A station of this machine and the roster member it plays. */
@@ -192,12 +193,12 @@ export function host<V extends View.Elements>(define: Component.Define<V>) {
         /** What the commit asks: the view of each slot, and the local children this view adds. */
         const place = (at: Seen): Placement => {
           const drawn = new Map<string, Sight>()
-          const placed: Child[] = []
+          let placed: Child[] = []
           /** The surface `h.viewport` opened on this node, which the children drawn inside it sit on. */
           let surface: readonly [number, number] | undefined
           const children = new Proxy({}, {
-            get: (_target, name) => (screen: AnyScreen) => {
-              if (typeof name === "string" && screen?.scene) drawn.set(name, screen)
+            get: (_target, name) => (screen: AnyScreen, given?: { readonly key?: unknown }) => {
+              if (typeof name === "string" && screen?.scene) draw(drawn, name, given?.key, screen)
               return nothing
             }
           })
@@ -209,8 +210,8 @@ export function host<V extends View.Elements>(define: Component.Define<V>) {
               // The panel draws the same node, so its own slots and placements belong to this one.
               surface = panel.size ?? surface
               const within = panel.place({ ...at, ...(panel.size && { surface: panel.size }) })
-              for (const [name, sight] of within.drawn) drawn.set(name, sight)
-              placed.push(...within.placed)
+              merge(drawn, within.drawn)
+              placed = shared(placed, within.placed)
               return nothing
             },
             place: (screen: AnyScreen, given?: { readonly key?: unknown; readonly props?: Model }) => {
@@ -227,12 +228,13 @@ export function host<V extends View.Elements>(define: Component.Define<V>) {
 
         const view = (h: View.WithTags<Tagged, Snapshot, V>) => {
           const snapshot = h.props
+          const mount = mounts()
           const children = new Proxy({}, {
             get: (_target, name) => (screen: AnyScreen, given?: { readonly key?: unknown; readonly label?: string }) => {
               if (typeof name !== "string") return null
               const found = snapshot.children.get(name) ?? []
               const one = given?.key === undefined ? found[0] : found.find(it => it.key === String(given.key))
-              return one === undefined ? null : drawn(h, screen, named(one, given?.label))
+              return one === undefined ? null : drawn(h, screen, named(one, given?.label), mount)
             }
           })
           const helper = Object.create(h, {
@@ -248,7 +250,7 @@ export function host<V extends View.Elements>(define: Component.Define<V>) {
             viewport: {
               value: (panel: AnyScreen, given?: { readonly label?: string }) =>
                 (panel as unknown as Screen<unknown, never, V>).component(h as never, {
-                  key: `viewport/${snapshot.path}`,
+                  key: `viewport/${mount(snapshot.path, panel)}`,
                   props: given?.label === undefined ? snapshot : { ...snapshot, label: given.label },
                   onEmit: (event: Sent) => event as unknown as Tagged
                 })
@@ -258,7 +260,7 @@ export function host<V extends View.Elements>(define: Component.Define<V>) {
                 screen: AnyScreen, given?: { readonly key?: unknown; readonly props?: Model; readonly label?: string }
               ) => {
                 const one = snapshot.placed.get(pathOf(snapshot.path, childOf(screen, given)))
-                return one === undefined ? null : drawn(h, screen, named(one, given?.label))
+                return one === undefined ? null : drawn(h, screen, named(one, given?.label), mount)
               }
             }
           }) as Helper<S, U, B, V, Also>
@@ -276,11 +278,29 @@ export function host<V extends View.Elements>(define: Component.Define<V>) {
 const named = (snapshot: Snapshot, label: string | undefined) =>
   label === undefined ? snapshot : { ...snapshot, label }
 
+const identities = new WeakMap<AnyScreen, number>()
+let views = 0
+
+/**
+ * Name the components of one drawing. A node may be drawn by several views at once, so a component is one view of one
+ * node: showing the same views in another order moves them, and showing another view replaces what was there.
+ */
+function mounts() {
+  const seen = new Map<string, number>()
+  return (path: string, screen: AnyScreen) => {
+    if (!identities.has(screen)) identities.set(screen, ++views)
+    const key = `${path}@${identities.get(screen)!}`
+    const nth = seen.get(key) ?? 0
+    seen.set(key, nth + 1)
+    return nth === 0 ? key : `${key}+${nth}`
+  }
+}
+
 /** Mount a child's component on its own committed node. */
 const drawn = <V extends View.Elements>(
-  h: View.WithTags<Tagged, Snapshot, V>, screen: AnyScreen, snapshot: Snapshot
+  h: View.WithTags<Tagged, Snapshot, V>, screen: AnyScreen, snapshot: Snapshot, mount: ReturnType<typeof mounts>
 ) => (screen as unknown as Screen<unknown, never, V>).component(h as never, {
-  key: snapshot.path,
+  key: mount(snapshot.path, screen),
   props: snapshot,
   onEmit: (event: Sent) => event as unknown as Tagged
 })

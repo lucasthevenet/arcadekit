@@ -365,3 +365,57 @@ it.live("the view of a simulation reads a scene of its own machine that the simu
     element.querySelector<HTMLButtonElement>("#turn")!.click()
     yield* until(() => expect(seen()).toEqual([0, 255, "from above"]))
   }))
+
+class Swap extends Message.make("Swap") {}
+const lens = (name: string) => Canvas.scene(DotLogic).make({
+  size: [40, 20], view: h => h.paint("dot", ctx => { ctx.canvas.dataset["lens"] = name })
+})
+const Near = lens("near"), Far = lens("far")
+const Theatre = Scene.local({ name: "Theatre", model: Schema.Struct({ swapped: Schema.Boolean }), messages: [Swap] })
+const TheatreLogic = Theatre.logic({
+  init: () => ({ swapped: false }),
+  children: () => ({ dot: Session.local(DotLogic) }),
+  update: { Swap: $ => $.evolve({ swapped: swapped => !swapped }) }
+})
+const TheatreView = Screen.scene(TheatreLogic).make({
+  view: (h, model) => h.main(
+    h.button.on("click", new Swap()).children("Swap"),
+    ...(model.swapped ? [Far, Near] : [Near, Far]).map(view => h.children.dot(view)),
+    // The same view once more, which is a third surface.
+    h.children.dot(Near)
+  )
+})
+
+it.live("shows one scene through several cameras and keeps each canvas when they trade places", () =>
+  Effect.gen(function*() {
+    const element = yield* mount
+    yield* Effect.forkScoped(Screen.run(TheatreView, element, { actions: [Pad] }).pipe(Effect.provide(memory)))
+    const lenses = () => [...element.querySelectorAll("canvas")].map(canvas => canvas.dataset["lens"])
+    yield* until(() => expect(lenses()).toEqual(["near", "far", "near"]))
+    const far = element.querySelectorAll("canvas")[1]
+    element.querySelector("button")!.click()
+    yield* until(() => expect(lenses()).toEqual(["far", "near", "near"]))
+    expect(element.querySelectorAll("canvas")[0]).toBe(far)
+  }))
+
+it.live("gives a child drawn twice on one surface keys of its own", () =>
+  Effect.gen(function*() {
+    const Marker = Scene.simulation({ name: "Marker" })
+    const MarkerLogic = Marker.logic({})
+    const Field = Scene.simulation({ name: "Field" })
+    const FieldLogic = Field.logic({ children: () => ({ marker: Scene.child(MarkerLogic) }) })
+    const pin = (x: number, fill: string) => Canvas.scene(MarkerLogic).make({
+      view: h => h.rect("pin", { x, y: 0, width: 10, height: 10, fill })
+    })
+    const Pin = pin(0, "#f00"), Blip = pin(20, "#00f")
+    const FieldPanel = Canvas.scene(FieldLogic).make({
+      size: [40, 20], view: h => [h.children.marker(Pin), h.children.marker(Blip)]
+    })
+    const element = yield* mount
+    yield* Effect.forkScoped(Screen.run(Screen.game(FieldPanel), element, {}).pipe(Effect.provide(memory)))
+    yield* until(() => {
+      const ink = element.querySelector("canvas")!.getContext("2d")!
+      expect([...ink.getImageData(5, 5, 1, 1).data]).toEqual([255, 0, 0, 255])
+      expect([...ink.getImageData(25, 5, 1, 1).data]).toEqual([0, 0, 255, 255])
+    })
+  }))

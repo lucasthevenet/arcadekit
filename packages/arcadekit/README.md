@@ -168,7 +168,7 @@ const CupLogic = Cup.logic({
 - `uses` names the scenes a logic reads. `$.get(Race)` reads what the scene `shares`, `on` hears its events and `$.send(Race, message)` sends it a message.
 - `captures` on a contract makes a dialog modal. The scenes outside it stop hearing the actions it captures.
 - A local scene runs Effects with `$.run` and streams with `$.watch`. A `Policy` runs one for a confirmed event of a simulation, on the authority alone.
-- Several views can show one scene. Place them with `h.children.<name>(View)`, and pass `{ input: false }` to a second camera.
+- Several views can show one scene. Place each with `h.children.<name>(View)`.
 
 See [Wind Relay](https://github.com/lucasthevenet/arcadekit/blob/main/examples/relay/relay.ts) for a lobby, a pausable race and results.
 
