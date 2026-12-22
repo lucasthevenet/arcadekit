@@ -9,7 +9,7 @@ import { InvalidCheckpoint, InvalidState, InvariantViolation } from "../errors.j
 import { neutral } from "../../input/frame.js"
 import { received, route, strongest } from "./routing.js"
 import {
-  byText, type Child, draw, type Fact, type Foreign, type Frame, hash, type Input, type Inside, type Link, type Live,
+  byText, type Child, draw, dueIn, type Fact, type Foreign, type Frame, hash, type Input, type Inside, type Link, type Live,
   MaxRounds, type Model, type Node, type Note, type Placement, type Probe, type Record_, type Seat, type Sight,
   type State, type Timer
 } from "./records.js"
@@ -441,7 +441,7 @@ export function program(root: Record_, {
         const after = (key: string, ticks: number, tag: string, body?: unknown) => {
           timers = [
             ...timers.filter(timer => timer.key !== key),
-            { key, due: state.tick + Math.max(1, ticks), tag, ...(body !== undefined && { body }) }
+            { key, due: dueIn(state.tick, ticks), tag, ...(body !== undefined && { body }) }
           ].sort((a, b) => byText(a.key, b.key))
         }
         const fill = (world: unknown) => {

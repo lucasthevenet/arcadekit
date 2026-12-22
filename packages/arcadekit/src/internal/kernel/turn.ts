@@ -5,7 +5,7 @@
  * transition are instances of one class, and a run allocates only what its handler touched.
  */
 import {
-  byText, draw, type Fact, type Live, type Model, type Record_, type Timer, type Transition, type Turn as Turn_
+  byText, draw, dueIn, type Fact, type Live, type Model, type Record_, type Timer, type Transition, type Turn as Turn_
 } from "./records.js"
 
 export interface Mail {
@@ -136,7 +136,7 @@ class Step implements Transition {
     return this.next(to && run ? { mail: [...mail, { to, label: tag, run, from: null, body }] } : {})
   }
   after(key: string, ticks: number, tag: string, body?: unknown) {
-    const due = this.call.tick + Math.max(1, ticks)
+    const due = dueIn(this.call.tick, ticks)
     return this.next({
       timers: [...this.without(key), { key, due, tag, ...(body !== undefined && { body }) }]
         .sort((a, b) => byText(a.key, b.key))

@@ -321,6 +321,17 @@ export interface Live {
 
 export const MaxRounds = 64
 
+/**
+ * The tick a timer set now runs at. A delay that is not a whole number of ticks would never compare as due, and a
+ * checkpoint would write it as `null`, so it is refused where it is set.
+ */
+export function dueIn(now: number, ticks: number): number {
+  if (!Number.isSafeInteger(ticks) || ticks < 1 || !Number.isSafeInteger(now + ticks)) {
+    throw new RangeError(`Expected a timer of one tick or more, not ${ticks}`)
+  }
+  return now + ticks
+}
+
 export const byText = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0
 
 export const inside = (live: Live | undefined, top: Live): boolean =>

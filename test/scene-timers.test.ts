@@ -8,10 +8,11 @@
 import { strict as assert } from "node:assert"
 import { it } from "vitest"
 import { Schema } from "effect"
-import { Message, Scene } from "arcadekit"
+import { Message, type Player, Scene } from "arcadekit"
 import { Story } from "arcadekit/testing"
 
 class Ping extends Message.make("Ping") {}
+class Ask extends Message.player("Ask", { input: { ticks: Schema.Number } }) {}
 
 const Late = Scene.simulation({
   name: "Late",
@@ -62,4 +63,30 @@ it("a timer set in init is saved and restored once, not set again", () => {
   story.tick(1)
   assert.equal(story.model(Late)!.pings, 1)
   assert.equal(story.checkpoint(), after)
+})
+
+it("refuses a delay that is not a whole number of ticks, and keeps the commit before it", () => {
+  const Delay = Scene.simulation({
+    name: "Delay", props: Schema.Struct({ first: Schema.Any }), model: Schema.Struct({}), messages: [Ping, Ask]
+  })
+  const DelayLogic = Delay.logic({
+    init: $ => {
+      $.after("ping", $.props.first, new Ping())
+      return {}
+    },
+    update: { Ping: $ => $, Ask: ($, { ticks }) => $.after("late", ticks, new Ping()) }
+  })
+  const bad = [0, -1, 1.5, Infinity, NaN, Number.MAX_SAFE_INTEGER]
+  for (const first of bad.slice(0, 5)) {
+    assert.throws(() => Story.simulate(DelayLogic, { props: { first } }), /timer of one tick or more/)
+  }
+  const story = Story.simulate(DelayLogic, { props: { first: 5 } })
+  story.tick()
+  const before = story.checkpoint()
+  for (const ticks of bad) {
+    story.submit(story.state.roster[0]! as Player.Id, Delay, new Ask({ ticks }))
+    assert.throws(() => story.tick(), /timer of one tick or more/)
+    assert.equal(story.checkpoint(), before)
+    story.restore(before)
+  }
 })

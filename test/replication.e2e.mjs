@@ -61,7 +61,7 @@ test("two pilots and a spectator are each told their own survey, and the authori
     assert.equal(await watch.page.textContent("#status"), "Spectating")
     // Each pilot is sent its own order and its own sonar: neither is told what the other is looking for or can see.
     assert.equal(a.first.owner.target, "Starfish")
-    assert.equal(b.first.owner.target, "Starfish")
+    assert.equal(b.first.owner.target, "Scallop")
     assert.equal(new Set([a.first.stream, b.first.stream, watch.first.stream]).size, 3)
     const site = (page, id) => page.first.put.some(([row]) => row === id)
     assert.notDeepEqual(

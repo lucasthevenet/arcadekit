@@ -61,6 +61,7 @@ export const Reef = Scene.simulation({
 export const Pilot = Scene.simulation({
   name: "Pilot",
   key: Player.Id,
+  props: Schema.Struct({ slot: Schema.Int }),
   model: Schema.Struct({ ...hull, target: kind, count: Schema.Int }),
   input: { x: Dive.x, y: Dive.y, aimX: Dive.aimX, aimY: Dive.aimY, point: Dive.point },
   shares: ({ model }) => ({ x: model.x, y: model.y, facing: model.facing }),
@@ -69,7 +70,10 @@ export const Pilot = Scene.simulation({
 
 export const PilotLogic = Pilot.logic({
   uses: [Reef],
-  init: $ => ({ x: $.random() < 0.5 ? 300 : 660, y: 240, facing: 1, target: "Starfish" as const, count: 0 }),
+  // Each seat dives on its own side of the reef, with a first order of its own.
+  init: $ => $.props.slot === 0
+    ? { x: 300, y: 240, facing: 1, target: "Starfish" as const, count: 0 }
+    : { x: 660, y: 240, facing: -1, target: "Scallop" as const, count: 0 },
   step($) {
     const steering = $.input.point
     const dx = steering ? (($.input.aimX + 1) * width / 2 - $.model.x) / 6 : $.input.x
@@ -89,7 +93,7 @@ export const PilotLogic = Pilot.logic({
 
 export const ReefLogic = Reef.logic({
   uses: [Pilot],
-  children: ({ players }) => ({ pilots: players.map(key => Scene.child(PilotLogic, { key })) }),
+  children: ({ players }) => ({ pilots: players.map((key, slot) => Scene.child(PilotLogic, { key, props: { slot } })) }),
   init: $ => {
     const offset = () => Math.floor($.random() * 17) - 8
     return { sites: places.map(([x, y], i) => ({ x: x + offset(), y: y + offset(), kind: kinds[i % 3]!, ready: 0 })) }
