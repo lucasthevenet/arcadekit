@@ -419,7 +419,7 @@ export interface ReplicaOptions {
   readonly seats?: number
   /**
    * How far ahead of the newest view received this peer sends its frames, so they reach the authority before it
-   * confirms those ticks. Four by default; a slower link wants more.
+   * confirms those ticks. Eight by default. A slower link wants more.
    */
   readonly lead?: number
   /** Tells two children of one parent apart. Changing it closes the link and asks the room again. */

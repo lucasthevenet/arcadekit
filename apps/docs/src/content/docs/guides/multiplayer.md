@@ -3,119 +3,135 @@ title: "Multiplayer prediction and rollback"
 topics: [multiplayer]
 ---
 
-Pass one scene to `Multiplayer.define`. A local parent can keep menus, practice and matchmaking active while the replicated child joins a match, as in [Rally](/guides/game/). Supply any required initial data with `Scene.withPrepared`. A replicated scene cannot acquire live preparation hooks. The authority assigns player IDs to ordered seats for each match. Use sampled controls for movement and declare one-shot requests on the scene with `Message.player`. The [race](../../../../../../examples/multiplayer/multiplayer.ts) uses the authenticated seat to decide which car can dash.
+A multiplayer game is a `Scene.simulation` that several machines run at the same time. One machine is the authority. It decides which input belongs to each tick and confirms the tick. The other machines predict ahead of it, so a player sees their own input at once, and they correct the past when a confirmed tick disagrees. The scenes are the same ones you play on one machine. Only the way you place them changes.
+
+The [race](../../../../../../examples/multiplayer/multiplayer.ts) gives every member of the match one car. `Car` is keyed by its player, so `$.input` holds that member's controls and nobody can dash for somebody else.
 
 ```ts
 import { Effect } from "effect"
-import { Multiplayer } from "arcadekit/multiplayer"
-import { Track, Dash } from "./examples/multiplayer/multiplayer.ts"
+import { Player, Session } from "arcadekit"
+import { SessionHost } from "arcadekit/server"
+import { Transport } from "arcadekit/transport"
+import { Car, CarLogic, Dash, lanes, Pad, TrackLogic } from "./examples/multiplayer/multiplayer.ts"
 
-const online = Multiplayer.define(Track, { maxPlayers: 2 })
+const wire = { match: "practice", signature: "race/1" }
+const forward = { actions: { [Pad.move.id]: 1 }, groups: [], messages: [] }
 
 const run = Effect.scoped(Effect.gen(function*() {
-  const race = Multiplayer.bind(online, ["coral", "mint"])
-  const host = yield* Multiplayer.host(race, {}, { match: "practice-1", seed: 17 })
-  const coral = yield* Multiplayer.client(race, "coral", yield* host.snapshot("coral"))
-  const mint = yield* Multiplayer.client(race, "mint", yield* host.snapshot("mint"))
-  const ticket = yield* coral.player.send(new Dash(), { within: 6 })
-  yield* host.receive("coral", (yield* coral.step({ move: 1 })).packet)
-  yield* host.receive("mint", (yield* mint.step()).packet)
-  yield* host.step()
-  const frame = yield* host.confirm()
-  yield* coral.receive(frame)
-  yield* mint.receive(frame)
-  return yield* ticket.awaitConfirmed
+  const host = yield* SessionHost.host(Session.online(TrackLogic, { room: wire.match, seats: 2 }), wire)
+  const enter = Effect.gen(function*() {
+    const seat = yield* host.admit()
+    const [mine, theirs] = yield* Transport.pair()
+    yield* seat.serve(theirs)
+    return yield* SessionHost.join(TrackLogic, mine, { ...wire, player: seat.player })
+  })
+  const coral = yield* enter
+  const mint = yield* enter
+  const me = Player.Id.make(coral.player!)
+  coral.session.send(me, Car, new Dash(), me)
+  yield* coral.advance(forward)
+  yield* mint.advance()
+  yield* host.advance()
+  yield* Effect.sleep(1) // Both readers take what the host just sent.
+  yield* coral.settle
+  return Session.at(coral.session.confirmed).model(Car, me)?.x
 }))
 ```
 
+A page writes none of this. Its tree selects the session and a layer supplies the link.
+
+## Join from a scene tree
+
+`Session.online` places a simulation under a local scene. Menus, settings and the end screen stay in local scenes around it and never reach the network. Selecting the child joins the room. Deselecting it, or changing its key, leaves the room.
+
+```ts
+import { Layer, Schema } from "effect"
+import { Message, Scene } from "arcadekit"
+
+class Enter extends Message.make("Enter") {}
+const Lobby = Scene.local({
+  name: "Lobby", model: Schema.Struct({ playing: Schema.Boolean }), messages: [Enter]
+})
+const LobbyLogic = Lobby.logic({
+  init: () => ({ playing: false }),
+  update: { Enter: $ => $.evolve({ playing: true }) },
+  children: ({ model }) => ({ race: model.playing && Session.online(TrackLogic, { room: "practice", seats: 2 }) })
+})
+
+const Room = Layer.succeed(Session.Transport)(Session.Transport.of({
+  join: room => Effect.map(Transport.connect("wss://example.com/" + room), connection => ({
+    connection, member: "0", signature: "race/1"
+  }))
+}))
+```
+
+The room answers with the connection and the member this machine plays. It decides the member after it has authenticated the caller. A `member` of `null` watches the match.
+
+The room answers between ticks. Until then the simulation is not mounted, `$.get(Track)` is `undefined`, and `h.links.race.status` is `"connecting"` in a view. The status becomes `"live"` when the match runs. It becomes `"lost"` when the link ends and `"desynced"` when this machine disagrees with the authority about a confirmed tick. `reason` says why. Nothing retries by itself. Deselect the child and select it again to join afresh.
+
 ## Define the rules
 
-- `maxPlayers` is the capacity. Use `ServerHost.start(online, props, { match, players })` or `Multiplayer.bind(online, labels)` for unique, nonempty slot labels. `Multiplayer.bind(online)` allocates every slot with decimal labels. Slot order stays fixed. Read public membership and presence from `$.players`. A reserved slot can have a member while absent.
-- Declare one player's input on the scene. Read controls with `$.inputOf(id)` for a member or `$.players[slot].input` for a specific seat. The optional `predict({ previous, player, tick })` fills missing samples and defaults to holding previous values. It runs again during rewinds and must be pure.
-- `Message.player` supplies the network codec from the scene registry. The decision gets `player.slot` separately from the payload. Keep authority-only requests on `Message.make`. Resolve requests in seat order and then send order.
-- Set `build` when rules or content change. The definition signature covers the scene version, tick rate, capacity, encoded player message schemas, input layout, hash interval and build. Binding adds the ordered slot labels to the wire signature. Restore also checks the scene version of each child in the checkpoint. Wire version 7 validates the roster, seat and prediction limit on admission and carries confirmed membership changes.
-- Only the host acquires policy services. A full simulation client can see the state needed to replay it. Use [replication](/guides/replication/) for private state.
+- `seats` is the number of members the match starts with. `maxPlayers` lets the room admit more. See [membership](#membership-changes).
+- Key a scene by `Player.Id` to give each member a scene of their own. `$.input` then holds that member's actions, and only that member can send it a message.
+- Declare one-shot requests with `Message.player`. A message a scene sends to another scene is `Message.make`, which no client can submit.
+- `signature` names your rules and content. The start packet also carries the scene name, the tick rate and the prediction window. A peer that disagrees on any of them is refused before its first tick.
+- Only the authority runs [policies](/guides/server/). Their answers travel in its frames as `Message.authority`, so every machine and every replay sees the same answer.
+- Every peer of a rollback session can run the whole simulation, so it holds the whole state. Use [replication](/guides/replication/) when a player must not know something.
 
-## Send controls every tick and commands once
+## How input travels
 
-| Channel | Send with | Delivery |
-| --- | --- | --- |
-| Controls | `client.step(input)` | One complete sample per tick, in that tick's packet only. The host predicts a late or lost sample and corrects the tick if the sample arrives before confirmation. |
-| Commands | `client.player.send(message, { within })` | Every input packet carries the command until a confirmed frame contains it or its deadline passes. The host applies each command ID at most once. A ticket reports the outcome. |
+Every tick of every member has one frame. A frame holds the actions that are down, the value of each axis, the buttons pressed since the last tick, and the player messages sent in it.
 
-`send` queues the command and returns a `Multiplayer.Ticket`. The next `client.step` predicts the command at that tick. Read the following fields on the ticket.
+The host waits for the frames of all members and then confirms the tick. After `confirmationDelay` ticks it stops waiting and confirms with a prediction. The prediction repeats what the member held. It never repeats a press or a message. The delay is half the prediction window unless you set it. A member with no live link gets a neutral frame at once, so nobody sails on after dropping out.
 
-- `id` identifies the request within one seat generation. The snapshot supplies the floor for accepted IDs. Unaccepted IDs may recur after a reconnect under a different generation.
-- `awaitConfirmed` succeeds with the receipt from the confirmed frame. The receipt identifies the tick, sender and submitted message. Read gameplay outcomes from confirmed events. It fails with `Multiplayer.Expired` when the deadline passes first, and with `Session.Closed` when the session stops. A ticket settles once.
+A frame that arrives before its tick is confirmed corrects the prediction. Every machine rolls back to that tick and runs forward again.
 
-The authority identifies a request by match, seat, join generation and sequence. A reconnect rotates that seat's generation. A delayed request from a previous connection cannot submit new work or settle a fresh ticket. The authority can still commit previously accepted work. Never resubmit it automatically on reconnect. The host respects send order across gaps and reconnects. A late request targets the earliest available open tick. If a retry overtakes an earlier packet and crosses a deadline, the host places that message and its predecessors within their remaining legal ticks. Sampled controls stay on the packet tick. A request expires when no legal tick remains. Resent, duplicated and reordered packets never apply a command twice, and neither do rollbacks on either side. When a confirmed frame passes the client's predicted tick without the command, the client moves the command to the next open tick and simulates the tail again.
+A frame that arrives after its tick was confirmed cannot change the past. What it held is ignored. Its presses and messages happen in the next open tick, one late frame per tick, so a jump that was late is a late jump and not a lost one. A repeated packet does nothing twice.
 
-`within` sets a deadline in ticks, counted from the first tick that predicts the command. With `within: 2`, a command first predicted at tick 5 can apply at tick 5 or 6. The host drops it after that. `Expired.tick` names the last tick that the command could have used. Pass a positive whole number, or `send` dies with a `RangeError`. Without `within`, a command waits until it applies or the session stops.
-
-Use `within` when a late command must not apply. `Effect.timeout` on `awaitConfirmed` only stops your fiber from waiting. The command keeps riding later packets and can still apply after the timeout.
-
-A client holds up to `commandCapacity` unconfirmed commands, 32 by default. At the limit, `send` fails with `Session.InputFull`. `send` fails with `Multiplayer.InvalidPacket` when the command does not encode, or when the unconfirmed commands would no longer fit in one 65,536-character input packet.
+There is no receipt for a message. A scene shows the outcome through its model or a confirmed event. Give a message a payload that lets the scene reject it when it no longer applies. A `round` number does that for a card played as a round ends.
 
 ## Drive the two clocks
 
-[`ClientHost` and `ServerHost`](/guides/server/) run these steps over a connection on each side. Use these steps when driving both clocks manually.
+The browser host and [`SessionHost.pace`](/guides/server/) do this for you. Do it by hand for a shared clock or a test.
 
-1. Start the host with a unique match ID. Give each client a fresh `yield* host.snapshot(player)` with its assigned seat, generation, last confirmed checkpoint, previous controls and accepted sequence. Use `yield* host.snapshot()` for a spectator.
-2. On each client tick, call `client.step(input)`. Render `result.frame.state` immediately and send `result.packet` to the host. Hold the [measured lead](#hold-a-measured-lead) between the predicted and confirmed ticks. Read `s.predicted` again after corrections. Keep one fixed-tick driver per session.
-3. Call `host.receive(player, packet)` with the identity assigned by your connection. Packets can arrive before or after `host.step()`. The host buffers future inputs. A changed past input replaces the unconfirmed suffix starting at that tick. A matching input pins the value in case an earlier tick changes later.
-4. Call `host.confirm()` once per tick you want to finalize, oldest first. Broadcast each returned string to every client, including the sender. Confirm immediately for the lowest latency or keep a few ticks open for late inputs. A confirmed tick is final.
-5. Call `client.receive(frame)` for each authority packet. Clients buffer gaps, validate the contiguous prefix and replay the affected predictions with the original local inputs. `update.rollback` holds the inclusive `from` and `through` ticks when work was repeated. The update tag is `Applied`, `Buffered`, `Duplicate` or `Stale`. A ticket settles when the client commits the frame that holds its command or passes its deadline.
+1. Call `host.advance(frames)` once per tick. `frames` holds the frames of the members this process plays itself, if any. The call runs one tick, confirms what it can and queues each confirmed tick for every peer.
+2. Call `client.advance(frame)` once per tick with the frame sampled from the device. It applies what the host confirmed. Then it predicts zero, one or two ticks to hold the measured lead. The frame of a skipped tick is folded into the next one, so no press is lost. A doubled tick repeats what is held and no press.
+3. Draw `client.session.model(Scene)`. It reads the prediction. `Session.at(client.session.confirmed)` reads the commit every machine agrees on.
+
+`client.tick(frame)` always runs one tick and leaves the pace to you. `client.settle` only applies what has arrived. `session.progress()` reports the confirmed and the predicted tick, the rollbacks, the number of ticks a correction changed, and the members whose frames are missing.
 
 ## Hold a measured lead
 
-An input arrives in time only if the client predicts its tick before the host confirms that tick. The client therefore runs ahead of its confirmed tick by about one round trip, counted in ticks. `yield* client.lead` returns that distance.
+A frame arrives in time only if the client predicts its tick before the host confirms it. The client therefore runs ahead of the confirmed tick by about one round trip, counted in ticks. `client.lead()` returns that distance.
 
-Each confirmed frame carries `heard`, the newest input tick that the host had from each player when it confirmed the frame. Stale packets count. For each tick that it predicts, the client records its own confirmed tick at that moment. When a frame for tick `F` reports a higher `heard` for this player than any earlier frame, the client looks up the exact input tick acknowledged by that frame and discards superseded samples. If the client predicted that tick while its confirmed tick was `K`, it samples a round trip of `F - K` ticks. A lead of `F - K` would have landed that input just in time.
+Each confirmed tick reports the newest tick the host has heard from each member. The client remembers what was confirmed when it predicted each tick. The difference between the two is one sample of the round trip.
 
-The lead is `min(maxPrediction, worst + 2)`. `worst` is the longest round trip sampled in the last `2 * hz` confirmed ticks, which is two seconds of play. The two extra ticks are margin.
+The lead is `min(maxPrediction, worst + 2)`. `worst` is the longest round trip sampled in the last two seconds of play. The two extra ticks are margin.
 
-- **At startup** the client has no sample, so the lead is 2. Inputs sent before the first sample can reach the host late. The host predicts them, and their commands still apply once at the earliest open tick. The lead rises when a frame first reports hearing this player.
-- **During a stall** the client sends nothing, for example while its render loop is paused. The host has nothing new to hear, so the client takes no sample and the lead keeps its last value. An old sample expires only when a newer one arrives.
-- **When the link improves**, the long round trips leave the two-second window and the lead falls.
-
-`ClientHost` reads the lead once per fixed tick. It predicts two ticks when the client is more than two ticks short of the lead, none when the client is past the lead and one otherwise. It never predicts past `maxPrediction`. After a stall it catches up two ticks at a time, so it sends at most two packets per fixed tick. When confirmations stop arriving, prediction pauses at the smaller of the lead plus one tick and the window limit. Apply the same rule in a manual driver.
+- **At the start** there is no sample, so the lead is two. The first frames can be late. Their presses and messages still happen, a few ticks later.
+- **During a stall** the client sends nothing and takes no sample, so the lead keeps its last value. An old sample expires only when a newer one arrives.
+- **When the link improves**, the long round trips leave the window and the lead falls.
+- **In a hidden page** the browser stops the clock. After half a second the client follows the match by itself with nothing held down, so the match is current when the player returns.
 
 ## When the connection exceeds the prediction window
 
-The lead never exceeds `maxPrediction`. When a round trip takes `maxPrediction` ticks or more, the client cannot predict far enough ahead to land its inputs in time. The client never predicts past the window, so it keeps running. The following changes become visible to players.
+The lead never exceeds `maxPrediction`, 12 ticks by default. When a round trip takes longer than that, the player's frames arrive late.
 
-- Inputs reach the host after their ticks are confirmed. The host ignores stale input and predicts the player with `predict`. By default the player holds the last controls that the host applied.
-- The client rolls back to each confirmed frame, so the player's own movement snaps to the host's prediction.
-- Commands still apply once, at the earliest open tick, later than the player sent them.
-- A command sent with `within` fails with `Expired` once its deadline passes.
+- The host predicts the player from the last frame it had, and the client's own movement snaps to that prediction.
+- Presses and messages still happen, later than the player made them.
+- When confirmations stop arriving, the client predicts to the end of its window and waits there.
 
-To give the player more room, raise `maxPrediction` on the host and on every client. Keep the values equal. A mismatched prediction window fails the initial handshake. A larger window also lets one correction replay more ticks.
-
-## Read state and handle corrections
-
-On a `ClientHost.join` handle, `read` and `changes` select the confirmed scene state just like local sessions. Use `client.prediction.read(s => s.predicted)` for speculative rendering. The table describes the lower-level `Multiplayer` peers.
-
-
-| API | Behavior |
-| --- | --- |
-| `session.read(select)` and `session.changes(select)` | Observe `predicted`, `confirmed`, the latest tick's `missing` players, `rollbacks` and `lastRollback`. State streams coalesce changes. |
-| `session.frames` and `session.events` | Receive final frames with receipts or individual confirmed facts in order. The default subscriber capacity is 256 items. A slow subscriber fails with `Session.Lagged`. |
-| `session.checkpoint`, `Replay.record(session)` and `Inspector.mount(session)` | Operate on confirmed state. Preview a speculative state with `session.read(s => s.predicted)`. |
-| `host.snapshot(player)` | Produce a join or reconnect packet. A reconnect starts a fresh client from the latest confirmation and discards old speculation. |
-| `host.accepted(player)` | Read the highest command ID accepted from that player, including commands that are not confirmed yet. |
-| `session.stop` and `session.awaitExit` | Release the session or observe shutdown and policy failures. Closing the scope also stops the session and fails pending tickets with `Session.Closed`. |
-
-Only the host runs authority policies, once per confirmed fact. If its policy queue is full, `host.confirm()` fails with `Session.PolicyBusy` and leaves the frame available to retry. No loader or policy runs during resimulation. A failed simulation reports `Session.TickFailed` and preserves the previous timeline. Keep the Rapier scope alive for physics rewinds.
+Raise `maxPrediction` on the host and on every client to give the player more room. The values must be equal. A larger window also lets one correction re-run more ticks.
 
 ## Transport and recovery
 
-- The packets are JSON strings. [`ClientHost` and `ServerHost`](/guides/server/) own one connection on each side. Authenticate senders and validate game-specific permissions in your rules. Treat snapshots and authority frames as trusted server data. Input packets are capped at 65,536 characters. Enforce transport limits before buffering data.
-- The two directions need different transports. Input packets from client to host can be lost, duplicated or reordered. The host predicts missing controls, and every packet carries the unconfirmed commands again. Confirmed frames from host to client need an ordered, reliable transport. The client buffers early frames and ignores duplicates, but nothing sends a lost frame again. The client confirms nothing past the gap. Request a fresh snapshot and replace the client.
-- Use the same `maxPrediction` on both sides, 12 by default. It bounds the number of speculative ticks and the future packet window. At `WindowExceeded`, stop advancing and fill missing confirmations. Identical retransmissions are safe. A conflicting unconfirmed input for one tick returns `Conflict`. An input for a finalized tick is stale, but the host still accepts any new commands in its packet.
-- The host sends a state fingerprint every `hashInterval` ticks, 30 by default. The client checks it before committing the received frames. A `Desync` includes the tick and both fingerprints. Request a fresh snapshot and replace the client if a gap cannot be filled or state diverges. Fingerprints detect drift and provide no authentication.
-- A match can predict a whole scene tree, including timers and ECS worlds. The authority starts subscriptions, command requests, resources and policies only for confirmed instances. Supply initialization data before entering the simulation. Keep asynchronous loaders, independent connections and command replies outside the rollback window. Start a new match to change capacity or the root scene. Membership can change during play.
+- Authenticate the caller before you call `host.admit`. The host drops a frame that names another member, and a message for a scene that does not accept it from that member.
+- Commits from host to client need an ordered, reliable transport. Frames from client to host may arrive out of order or more than once. A frame that never arrives is gone, with the presses in it. A WebSocket satisfies both directions.
+- A frame can take 65,536 characters. A host gives up a peer that sends too many packets between two ticks or whose link falls too far behind. The [limits](/guides/server/#bound-network-work) are listed with the server.
+- The host fingerprints the state every `checkpointInterval` ticks, 60 by default, and the client compares. A difference stops the client, and its link reports `desynced`. Join again to recover. A fingerprint detects drift. It does not authenticate anybody.
+- To reconnect, open a new connection and serve it on the same [seat](/guides/server/). The start packet carries the current checkpoint.
 
-Run `pnpm run test:multiplayer` for a Node host and two isolated Chromium clients exchanging delayed, duplicated and reordered frames over HTTP.
+Run `pnpm run test:multiplayer` for a Node host and two Chromium clients exchanging delayed, duplicated and reordered frames over HTTP.
 
 ### Share an ordered connection
 
@@ -128,7 +144,7 @@ const socket = yield* Transport.connect(url)
 const { game, social } = yield* Transport.multiplex(socket, ["game", "social"])
 ```
 
-Pass `game` to the rollback host and `social` to the application. The ordered names must match. The version 1 handshake allows 4 KiB and five seconds. A successful send accepts a packet into the local queue. The writer takes one packet per active route in rotation. Each route has a reserved close signal. The physical connection still shares one ordered byte stream.
+Pass `game` to `SessionHost` and `social` to the application. The ordered names must match. The version 1 handshake allows 4 KiB and five seconds. A successful send accepts a packet into the local queue. The writer takes one packet per active route in rotation. Each route has a reserved close signal. The physical connection still shares one ordered byte stream.
 
 Each direction allows 1 MiB of UTF-8 per framed packet, 64 pending packets or 2 MiB per route, and 256 packets or 8 MiB total. The underlying connection can impose tighter limits. Route overflow closes that route with `backpressure`. A malformed frame or physical failure ends the split. Closing a route is permanent. Use a fresh connection for a later match. Releasing the parent scope closes every endpoint.
 
@@ -138,8 +154,19 @@ The [social example](../../../../../../examples/social/social.ts) uses one Effec
 
 ## Membership changes
 
-Register `Player.RosterChanged` in `messages` for a single update before due timers when membership or presence changes. Read slots from `$.players` and stable member IDs from `$.roster.members`. Store a [player ID](/guides/game/#read-controls-by-player-id) in your model to associate game state with an admission. Each entry in `changes` gives the slot and its previous and current public status. Keep per-member progress on a disconnect. Reset it when the member ID changes. Initialization and restore install the roster without synthesizing a join. The simulation derives this notification again during replay.
+`host.admit` hands out the members of a match. The members it was opened with stay in the roster whoever holds them. A member admitted beyond them joins the roster at the next tick and leaves it when the seat closes. Select one child per player and a member gets a scene when they join and loses it when they leave.
 
-`Player.Id` is a branded string schema. Use `$.player.member` in a player message handler or `reservation.id` on the server. Fixed and local rosters use decimal slot numbers as IDs. If you supply your own roster, use `Player.Id.make(value)` and issue a fresh ID for each new admission. The wire and checkpoint representation stays a string.
+```ts
+const Fleet = Scene.simulation({ name: "Fleet" })
+const FleetLogic = Fleet.logic({
+  children: ({ players }) => ({
+    cars: players.map((key, slot) => Scene.child(CarLogic, { key, props: { lane: lanes[slot] ?? "mint" } }))
+  })
+})
+```
+
+State that belongs to a member lives in that scene and goes with it. Keep in the parent whatever must outlive a member. A player who drops and reconnects to the same seat finds their scene as it was. When an admitted member's seat closes and somebody else takes the same ID, the member is out of the roster for one tick, so the newcomer starts with a fresh scene. The opening members never leave, so whoever takes one of those plays on with its scene.
+
+`Player.Id` is a branded string schema. The members a match opens with are the slot numbers as strings. Use `Player.Id.make(value)` for an ID of your own.
 
 The [64-player round](../../../../../../examples/players/round.ts) starts a 30-second timer when 40 members are in the match. More arrivals keep the deadline, and a drop below 40 cancels it. Eligibility lives in each entrant, a scene keyed by `Player.Id`: an entrant is eligible once it has heard `RoundStarted`, so a member admitted after the launch, or handed to somebody else, sits the round out. A kernel scene sees a roster change at the commit that follows it, so the round reads the roster of the tick before.

@@ -61,7 +61,9 @@ const sabotages: readonly Sabotage[] = [
   { rule: "a model its own schema refuses is committed", breaks: "refuses a model or props its own schema refuses",
     file: "internal/kernel/program.ts", edits: [["check?.(value)", "void check"]] },
   { rule: "a handler can write into a commit", breaks: "freezes a commit",
-    file: "internal/kernel/program.ts", edits: [["freeze(value)", "void freeze"]] },
+    file: "internal/kernel/program.ts", edits: [
+      ["        freeze(value)\n", ""], ["own.model = freeze(end.model)", "own.model = end.model"]
+    ] },
   { rule: "a checkpoint is not held to the rules of its scenes", breaks: "refuses a checkpoint that breaks a rule",
     file: "internal/kernel/checkpoint.ts", edits: [["  program.judge(loaded)\n", ""]] },
 
