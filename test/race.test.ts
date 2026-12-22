@@ -54,8 +54,10 @@ it("an overshoot emits both facts in order and clamps before checking invariants
   assert.equal(race.model.distance, 100)
 })
 
-it("all 5,565 two-boost schedules agree with an arithmetic oracle across a checkpoint", () => {
-  for (let a = 1; a <= 105; a++) {
+// 5,565 schedules in all. The slices are of about equal size, so a slow machine stays inside the limit of one test.
+it.each([[1, 14], [15, 30], [31, 50], [51, 105]])(
+  "every two-boost schedule from tick %i to %i agrees with an arithmetic oracle across a checkpoint", (from, to) => {
+  for (let a = from; a <= to; a++) {
     // A story keeps every frame it ran, so one for the whole grid would hold over half a million.
     const { story } = start("grid")
     const beginning = story.checkpoint()
