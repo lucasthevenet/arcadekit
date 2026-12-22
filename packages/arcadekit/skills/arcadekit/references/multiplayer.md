@@ -2,7 +2,7 @@
 
 ## Several players on one device
 
-A session has one member per seat. Pass `seats: 2` to `Session.local` and to `Screen.run`. Give an action other keys for a second player on the same keyboard. Each gamepad plays one seat.
+A session has one member per seat. Pass `seats: 2` to `Session.local` and to `Screen.run`. Give an action other keys for a second player on the same keyboard. Pair gamepads with seats through `pads: { 0: 0, 1: 1 }` on `Screen.run`. An unpaired seat reads every gamepad.
 
 ```ts
 import { Actions } from "arcadekit"
