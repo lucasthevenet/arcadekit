@@ -134,3 +134,28 @@ it.live("text typed into a field stays in the field", () => Effect.gen(function*
   expect(field.value).toBe("l")
   expect(element.querySelector(".root")?.textContent).toBe("none")
 }))
+
+const Slider = Scene.local({
+  name: "Slider", input: { load: Pad.load }, model: Schema.Struct({ taps: Schema.Int })
+})
+const SliderLogic = Slider.logic({ init: () => ({ taps: 0 }), press: { load: $ => $.evolve({ taps: n => n + 1 }) } })
+const SliderView = Screen.scene(SliderLogic).make({
+  view: (h, model) => h.div(
+    // `h.input` is the HTML element; a scene's actions are `h.actions`, so the two never shadow each other.
+    h.input.attrs({ type: "range", id: "dial", min: "0", max: "9" }).value(String(model.taps)),
+    h.output.attrs({ id: "held" }).children(h.actions.load ? "down" : "up")
+  )
+})
+
+it.live("an HTML view of a scene with actions keeps the input element and reads the action beside it", () =>
+  Effect.gen(function*() {
+    const element = yield* mount
+    yield* Effect.forkScoped(Screen.run(SliderView, element, { actions: [Pad] }).pipe(Effect.provide(memory)))
+    yield* until(() => expect(element.querySelector("#dial")).not.toBeNull())
+    expect(element.querySelector<HTMLInputElement>("#dial")!.type).toBe("range")
+    expect(element.querySelector("#held")!.textContent).toBe("up")
+    yield* Effect.promise(() => userEvent.keyboard("{l>}"))
+    yield* until(() => expect(element.querySelector("#held")!.textContent).toBe("down"))
+    yield* Effect.promise(() => userEvent.keyboard("{/l}"))
+    yield* until(() => expect(element.querySelector("#held")!.textContent).toBe("up"))
+  }))

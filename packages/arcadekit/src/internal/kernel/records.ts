@@ -151,13 +151,24 @@ export interface Sight {
   readonly place: (at: Seen) => Placement
 }
 
-/** What a view reads while the commit asks it for its children. */
+/**
+ * What a view reads while the commit asks it for its children. It is everything the commit itself knows, so a view
+ * that places a child on an action, a link, a world or the tick places it on the same value the host will draw.
+ */
 export interface Seen {
   readonly model: unknown
   readonly props: Model
   readonly key: string | null
+  /** The commit being decided. */
+  readonly tick: number
   /** The stations of this machine and the roster member each one plays. */
   readonly seats: readonly Seat[]
+  /** The routed value of one action at this node, by action id. Routing uses the last commit, as the tick does. */
+  readonly input: (action: string) => number
+  /** This scene's ECS world at this commit, or `undefined` when it declared none. */
+  readonly world: unknown
+  /** How each session child of this node stands with its room, by the entry of `children` it came from. */
+  readonly links: ReadonlyMap<string, Link>
   readonly get: (scene: string, key?: string) => unknown
   readonly all: (scene: string) => ReadonlyMap<string | null, unknown>
 }

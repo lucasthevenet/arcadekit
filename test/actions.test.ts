@@ -153,3 +153,48 @@ test("a stored binding of the wrong kind or for an unknown action is ignored", (
   const seats = TestDevices.seats({ actions: [Sail], bindings: { 0: stored } })
   assert.deepEqual(seats.key("KeyD", true).tap("KeyB").sample()[0]!.actions, { "sail.steer": 1 })
 })
+
+const left = { x: 0, y: 0, width: 0.5, height: 1 } as const
+const right = { x: 0.5, y: 0, width: 0.5, height: 1 } as const
+const Lane = Actions.actions("lane", {
+  mine: Actions.button([Actions.press({ device: "touch", zone: left })]),
+  yours: Actions.button([Actions.press({ device: "touch", zone: right })]),
+  target: Actions.axis([Actions.pointer("x", { zone: left })])
+})
+
+test("a zoned press answers only inside its own part of the surface", () => {
+  const seats = TestDevices.seats({ actions: [Lane] })
+  const touch = (x: number, type: "down" | "up") =>
+    seats.pointer({ type, id: 1, device: "touch", x, y: 0.5, buttons: 0 })
+  assert.deepEqual(touch(0.125, "down").sample()[0]!.actions, {
+    "lane.mine": { held: true, pressed: true }, "lane.target": -0.5
+  })
+  assert.deepEqual(touch(0.125, "up").sample()[0]!.actions, {})
+  // The same finger in the other half drives the other action, and nothing of this one.
+  const other = touch(0.8, "down").sample()[0]!.actions
+  assert.deepEqual(other["lane.yours"], { held: true, pressed: true })
+  assert.equal(other["lane.mine"], undefined)
+  assert.equal(other["lane.target"], undefined)
+})
+
+test("a zoned axis follows a finger dragged across its own half", () => {
+  const seats = TestDevices.seats({ actions: [Lane] })
+  const drag = (x: number) => seats.pointer({ type: "move", id: 2, device: "touch", x, y: 0.5, buttons: 1 })
+  assert.equal(drag(0).sample()[0]!.actions["lane.target"], -1)
+  assert.equal(drag(0.5).sample()[0]!.actions["lane.target"], 1)
+  // Past the zone the finger no longer steers this lane.
+  assert.equal(drag(0.9).sample()[0]!.actions["lane.target"], undefined)
+})
+
+test("every physical source a seat can be bound to round trips through the binding codec", () => {
+  const sources: readonly Actions.Source[] = [
+    Actions.key("Space"), Actions.pad("South"), Actions.press({ device: "touch", zone: left }),
+    Actions.keys("KeyA", "KeyD"), Actions.padAxis("LeftX"), Actions.pointer("x", { zone: right }),
+    Actions.wheel("y")
+  ]
+  for (const source of sources) {
+    const text = JSON.stringify(Schema.encodeUnknownSync(Schema.Array(Actions.Source))([source]))
+    assert.deepEqual(Schema.decodeUnknownSync(Schema.Array(Actions.Source))(JSON.parse(text)), [source])
+  }
+  assert.throws(() => Actions.press({ zone: { x: 0.8, y: 0, width: 0.5, height: 1 } }), RangeError)
+})

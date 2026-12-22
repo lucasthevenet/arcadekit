@@ -101,8 +101,11 @@ export type Helper<S extends Shape, U, B, V extends View.Elements> =
     readonly key: S["key"]
     /** The stations of this machine and the roster member each one plays. */
     readonly seats: readonly Seat[]
-    /** The value of each action this scene listens to, after routing. */
-    readonly input: { readonly [K in keyof S["input"]]: Value<S["input"][K]> }
+    /**
+     * The value of each action this scene listens to, after routing. It is `actions` and not `input` here, because
+     * `h.input` is the HTML element of the same name; a renderer view, which has no elements, reads `h.input`.
+     */
+    readonly actions: { readonly [K in keyof S["input"]]: Value<S["input"][K]> }
     /** Children selected by logic, by name. */
     readonly children: { readonly [K in keyof B]-?: Draw<B[K], V> }
     /** How each session child stands with its room. A child that is not a session has no link. */
@@ -183,7 +186,7 @@ export function host<V extends View.Elements>(define: Component.Define<V>) {
           })
           const helper = {
             key: at.key ?? undefined, props: at.props, seats: at.seats, get: byName(at.get), all: byName(at.all),
-            input: reading(compiled.ids, () => undefined), children, links: {},
+            actions: reading(compiled.ids, at.input), children, links: Object.fromEntries(at.links),
             viewport: (panel: Sight) => {
               // The panel draws the same node, so its own slots and placements belong to this one.
               const within = panel.place(at)
@@ -217,7 +220,7 @@ export function host<V extends View.Elements>(define: Component.Define<V>) {
             key: { value: snapshot.key ?? undefined },
             props: { value: snapshot.props },
             seats: { value: snapshot.seats },
-            input: { value: reading(compiled.ids, action => snapshot.input[action]) },
+            actions: { value: reading(compiled.ids, action => snapshot.input[action]) },
             get: { value: byName(snapshot.get) },
             all: { value: byName(snapshot.all) },
             children: { value: children },

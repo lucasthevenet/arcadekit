@@ -127,6 +127,7 @@ export function shell<E = never, R = never>(screen: AnyScreen, options: Options<
     ...(dt !== undefined && { dt }),
     ...(above.length === 0 && { view: screen }),
     checkpointOf: path => sessions.get(path)?.checkpoint(),
+    linkAt: path => links.get(path),
     inside: (path, plan) => {
       plans.set(path, plan)
       const running = sessions.get(path)

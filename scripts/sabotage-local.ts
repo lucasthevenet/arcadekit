@@ -60,6 +60,17 @@ const sabotages: readonly Sabotage[] = [
     edits: [["        const found = before.get(path), live = found?.scene === scene ? found : undefined",
       "        const found = before.get(path), live = found?.scene === scene ? undefined : found"]] },
 
+  // What a view is asked for its children with
+  { rule: "a view is asked for its children again after the commit decided them",
+    breaks: "the commit asks each view once a host tick",
+    file: "internal/kernel/program.ts",
+    edits: [["    const views = placements.of === state\n      ? reusing(placements.at, state.tick)\n      : asking(new Map(), state.tick, () => 0)",
+      "    const views = placements.of === undefined\n      ? asking(new Map(), state.tick, () => 0)\n      : asking(new Map(), state.tick, () => 0)\n    void reusing"]] },
+  { rule: "the commit asks a view for its children with nothing routed",
+    breaks: "a view that places a child on a held action",
+    file: "internal/kernel/program.ts",
+    edits: [["order, routed)", "order, () => 0 * routed(\"\", \"\"))"]] },
+
   // Confirmed events
   { rule: "confirmed events are delivered twice", breaks: "hears each lap of its own player once",
     file: "internal/kernel/local.ts",
@@ -154,7 +165,8 @@ const sabotages: readonly Sabotage[] = [
 const suites = [
   "test/harbor-local.test.ts", "test/scene-local.test.ts", "test/scene-kernel.test.ts",
   "test/scene-online.test.ts", "test/scene-memory.test.ts", "test/scene-link.test.ts",
-  "test/scene-policy.test.ts", "test/scene-feeds.test.ts", "test/scene-save.test.ts"
+  "test/scene-policy.test.ts", "test/scene-feeds.test.ts", "test/scene-save.test.ts",
+  "test/scene-paint.test.ts", "test/scene-audio.test.ts"
 ]
 
 const root = join(dirname(import.meta.dirname), "")

@@ -3,12 +3,32 @@ title: "Add a HUD"
 topics: [ui]
 ---
 
-[RaceHud](../../../../../../examples/audio/hud.ts) is a standard `Html.component` from `effect/ui/html`. It displays two props and emits a tagged request when the player clicks a native button. The component's status text announces changes to the boost count and the finish without reading every tick aloud.
+`RaceHud` below is a standard `Html.component` from `effect/ui/html`. It displays two props and emits a tagged request when the player clicks a native button. The component's status text announces changes to the boost count and the finish without reading every tick aloud.
 
 ```ts
+import { Schema } from "effect"
+import { UiSchema } from "effect/ui"
+import { Html } from "effect/ui/html"
 import { Select, Ui } from "arcadekit/ui"
 import { Boost, Race } from "./examples/race/race.ts"
-import { RaceHud } from "./examples/audio/hud.ts"
+
+const Click = UiSchema.TaggedEnum({ Boost: {} })
+const Requests = UiSchema.TaggedEnum({ RequestedBoost: {} })
+
+const RaceHud = Html.component({
+  name: "RaceHud",
+  props: Schema.Struct({ charges: Schema.Int, finished: Schema.Boolean }),
+  model: Schema.Struct({}),
+  message: Click,
+  events: Requests
+}).make({
+  init: () => ({}),
+  update: { Boost: $ => $.emit(Requests.RequestedBoost()) },
+  view: h => h.div(
+    h.span.attr("role", "status").children(h.props.finished ? "Finished!" : `${h.props.charges} boosts left`),
+    h.button.disabled(h.props.finished || h.props.charges === 0).on("click", Click.Boost()).children("Boost")
+  )
+})
 
 const Hud = Ui.overlay(Race, RaceHud, {
   props: Select.struct({

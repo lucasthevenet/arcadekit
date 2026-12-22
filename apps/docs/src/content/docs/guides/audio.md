@@ -39,4 +39,36 @@ Provide `devices` around the whole host. Call `yield* WebAudio.unlockOn(canvas.o
 
 The mixer defaults to 32 voices. `maxPending` separately bounds downloads and decodes awaiting playback and defaults to the voice limit. Configure individual buses with `buses: { effects: { maxVoices: 12, gain: 0.8 } }`. When full, the mixer retires the oldest voice at the lowest eligible priority. A lower-priority request fails with reason `"limit"`. Encoded clips use the asset budget. Each Web Audio device caches decoded buffers by the corresponding asset value, with decoded memory outside that budget.
 
-To try both features, run `Effect.runFork(play(canvas, panel))` from [feedback-canvas.ts](../../../../../../examples/audio/feedback-canvas.ts) with a canvas and a separate empty div. Click Boost or focus the canvas and press Space. Press R with the canvas focused to restart. Interrupt the fiber to remove the controls and release the device. For a headless run, substitute `Audio.silent({ trace })` for the Web Audio layer. It simulates short clips with the Effect clock and leaves loops running until stopped.
+To try both features, run `Effect.runFork(play(element))` from [feedback-canvas.ts](../../../../../../examples/audio/feedback-canvas.ts) with one empty element. Click Boost or focus the track and press Space. Press R with the track focused to restart. Interrupt the fiber to remove the view and release the device. For a headless run, substitute `Audio.silent({ trace })` for the Web Audio layer, as [play-audio.ts](../../../../../../examples/audio/play-audio.ts) does. It simulates short clips with the Effect clock and leaves loops running until stopped.
+
+## Cue a scene on the tree
+
+A scene on the kernel needs no policy. A simulation emits what happened; the local scene above it hears the event
+once the session confirms it and starts the sound with `$.run`.
+
+```ts
+import { Scene, Session } from "arcadekit"
+import { Audio } from "arcadekit/audio"
+import { Boost, Sprint, SprintLogic } from "./examples/audio/cues.ts"
+
+const Practice = Scene.local({ name: "Practice" })
+const PracticeLogic = Practice.logic({
+  uses: [Scene.optional(Sprint)],
+  on: {
+    Sprint: {
+      Boosted: $ => $.run(Audio.cue(boost, { bus: "effects" })),
+      Finished: $ => $.run(Audio.cue(finish, { bus: "effects", priority: 5 }))
+    }
+  },
+  children: () => ({ sprint: Session.local(SprintLogic) })
+})
+```
+
+`Audio.cue` starts one sound and returns. It never fails the scene, releases its voice when the sound ends, and
+outlives the scene that started it, so the last shot of a level that has just ended is still heard. A cue from `on`
+sounds a confirmed event exactly once: a tick the session rolls back never confirms, so a prediction that is taken
+back is never heard at all. Cue from `press` or `step` instead when the sound should follow what this machine
+believes right now, such as the click of a button.
+
+`yield* WebAudio.pauseWhileHidden(document)` suspends the device while the page is hidden and resumes it when the
+player comes back. It only resumes a device it suspended itself, so a page the player never unlocked stays silent.

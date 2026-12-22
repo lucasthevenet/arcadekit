@@ -1,5 +1,6 @@
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
+import type * as Scope from "effect/Scope"
 import { Audio } from "../audio/index.js"
 import type { Asset } from "../assets/index.js"
 
@@ -218,6 +219,43 @@ export function unlockOn(target: EventTarget, onError?: (error: Audio.AudioError
         for (const name of events) target.addEventListener(name, resume, true)
       }),
       () => Effect.sync(remove)
+    )
+  })
+}
+
+/**
+ * Stop the device while the page is hidden and resume it when the page comes back.
+ *
+ * A browser throttles a hidden tab, so a game that keeps playing in the background both wastes the device and
+ * arrives out of step when the player returns. This holds for this scope and leaves the mixer's own gains alone, so
+ * music and ducking are exactly as the player left them.
+ *
+ * @category Lifetime
+ * @since 1.0.0-alpha.3
+ */
+export function pauseWhileHidden(
+  doc: Document = document,
+  onError?: (error: Audio.AudioError) => void
+): Effect.Effect<void, never, Audio.Mixer | Scope.Scope> {
+  return Effect.gen(function*() {
+    const mixer = yield* Audio.Mixer
+    const scope = yield* Effect.scope
+    // Only a device this hook suspended is resumed: a page the player never unlocked stays silent until they act.
+    let ours = false
+    const change = () => {
+      const task = doc.hidden
+        ? Effect.flatMap(mixer.stats, ({ state }) =>
+          state === "running" ? Effect.andThen(mixer.suspend, Effect.sync(() => { ours = true })) : Effect.void)
+        : ours
+        ? Effect.andThen(mixer.unlock, Effect.sync(() => { ours = false }))
+        : Effect.void
+      Effect.runSync(Effect.forkIn(
+        Effect.catch(task, error => Effect.sync(() => onError?.(error))), scope, { startImmediately: true }
+      ))
+    }
+    yield* Effect.acquireRelease(
+      Effect.sync(() => doc.addEventListener("visibilitychange", change)),
+      () => Effect.sync(() => doc.removeEventListener("visibilitychange", change))
     )
   })
 }

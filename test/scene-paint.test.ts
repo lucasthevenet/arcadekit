@@ -1,0 +1,147 @@
+/**
+ * What the commit asks a view, and what the view is told while it answers.
+ *
+ * A view is evaluated twice: once by the commit, to learn which view draws each slot and which local children it
+ * places, and once by the host, to draw. These checks pin the values the first pass sees, because a child placed on
+ * a value the first pass cannot read would appear and vanish on every tick.
+ */
+import { expect, it } from "@effect/vitest"
+import { Effect, Schema } from "effect"
+import { Actions, Scene, Session } from "arcadekit"
+import { Screen } from "arcadekit/browser"
+import { Story } from "arcadekit/testing"
+
+const Pad = Actions.actions("probe", {
+  open: Actions.button([Actions.key("KeyO")]),
+  slide: Actions.axis([Actions.keys("KeyA", "KeyD")])
+})
+
+const Panel = Scene.local({ name: "Panel", props: Schema.Struct({ why: Schema.String }) })
+const PanelLogic = Panel.logic({})
+const PanelView = Screen.scene(PanelLogic).make({ view: h => h.p.attrs({ id: "panel" }).children(h.props.why) })
+
+const Dot = Scene.simulation({ name: "Dot", model: Schema.Struct({ x: Schema.Int }) })
+const DotLogic = Dot.logic({ init: () => ({ x: 0 }), step: $ => $.evolve({ x: n => n + 1 }) })
+
+/** A shell whose view places a panel while an action is held, and another once the tick passes two. */
+const Shell = Scene.local({ name: "Shell", input: { open: Pad.open, slide: Pad.slide } })
+const ShellLogic = Shell.logic({ children: () => ({ dot: Session.local(DotLogic) }) })
+const ShellView = Screen.scene(ShellLogic).make({
+  view: h => h.main(
+    h.actions.open ? h.place(PanelView, { key: "held", props: { why: "held" } }) : null,
+    h.actions.slide > 0.5 ? h.place(PanelView, { key: "slid", props: { why: "slid" } }) : null,
+    h.children.dot(DotView)
+  )
+})
+
+const DotView = Screen.scene(DotLogic).make({
+  view: (h, model) => h.section(
+    model.x > 2 ? h.place(PanelView, { key: "late", props: { why: "late" } }) : null,
+    h.p(String(model.x))
+  )
+})
+
+it.effect("a view that places a child on a held action keeps that child while the action is held", () =>
+  Effect.gen(function*() {
+    const story = yield* Story.run(ShellView, { seats: 1, actions: [Pad] })
+    yield* story.hold(0, Pad.open, true)
+    yield* story.tick()
+    const placed = () => story.state.nodes.filter(node => node.path.includes("Panel:held")).length
+    expect(placed()).toBe(1)
+    const mounted = story.state.nodes.find(node => node.path.includes("Panel:held"))!.mounted
+    // The child must survive the next tick: the commit and the revival of the tree must see the same input.
+    yield* story.tick()
+    expect(placed()).toBe(1)
+    expect(story.state.nodes.find(node => node.path.includes("Panel:held"))!.mounted).toBe(mounted)
+    yield* story.hold(0, Pad.open, false)
+    yield* story.tick()
+    expect(placed()).toBe(0)
+  }))
+
+it.effect("a view that places a child on an axis keeps it while the axis is pushed", () =>
+  Effect.gen(function*() {
+    const story = yield* Story.run(ShellView, { seats: 1, actions: [Pad] })
+    yield* story.hold(0, Pad.slide, 1)
+    yield* story.tick(3)
+    const placed = story.state.nodes.filter(node => node.path.includes("Panel:slid"))
+    expect(placed.length).toBe(1)
+    expect(placed[0]!.mounted).toBeLessThan(story.state.tick)
+  }))
+
+it.effect("a view of a simulation node places a local child on the committed model", () =>
+  Effect.gen(function*() {
+    const story = yield* Story.run(ShellView, { seats: 1, actions: [Pad] })
+    yield* story.tick(6)
+    const placed = story.state.nodes.filter(node => node.path.includes("Panel:late"))
+    expect(placed.length).toBe(1)
+    // Mounted once, on the commit after the model passed two, and kept since.
+    expect(placed[0]!.mounted).toBeLessThan(story.state.tick)
+  }))
+
+const Linked = Scene.local({ name: "Linked" })
+const LinkedLogic = Linked.logic({ children: () => ({ dot: Session.local(DotLogic) }) })
+const LinkedView = Screen.scene(LinkedLogic).make({
+  view: h => h.main(
+    h.span.attrs({ id: "status" }).children(h.links.dot?.status ?? "none"),
+    h.links.dot?.status === "live" ? h.place(PanelView, { key: "live", props: { why: "live" } }) : null,
+    h.children.dot(DotView)
+  )
+})
+
+it.effect("a view may read h.links while the commit asks it for children", () =>
+  Effect.gen(function*() {
+    const story = yield* Story.run(LinkedView, { seats: 1 })
+    yield* story.tick(2)
+    expect(story.state.nodes.some(node => node.path.includes("Panel:live"))).toBe(true)
+  }))
+
+let asked = 0
+
+const Twice = Scene.local({ name: "Twice" })
+const TwiceLogic = Twice.logic({
+  children: () => ({ one: Session.local(DotLogic), two: Session.local(DotLogic, { key: "b" }) })
+})
+const TwiceView = Screen.scene(TwiceLogic).make({
+  view: h => {
+    asked++
+    return h.main(h.children.one(DotView), h.children.two(DotView))
+  }
+})
+
+it.effect("the commit asks each view once a host tick, whatever else reads the tree", () =>
+  Effect.gen(function*() {
+    const story = yield* Story.run(TwiceView, { seats: 3 })
+    asked = 0
+    yield* story.tick(4)
+    // Routing a frame into each session, reviving the tree and reading a snapshot must not run the views again.
+    expect(asked).toBe(4)
+  }))
+
+const Dial = Scene.simulation({ name: "Dial", input: { open: Pad.open }, model: Schema.Struct({ held: Schema.Int }) })
+const DialLogic = Dial.logic({
+  init: () => ({ held: 0 }),
+  step: $ => $.input.open ? $.evolve({ held: n => n + 1 }) : $
+})
+const DialView = Screen.scene(DialLogic).make({
+  view: h => h.section(h.actions.open ? h.place(PanelView, { key: "dial", props: { why: "dial" } }) : null)
+})
+const Desk = Scene.local({ name: "Desk" })
+const DeskLogic = Desk.logic({ children: () => ({ dial: Session.local(DialLogic) }) })
+const DeskView = Screen.scene(DeskLogic).make({ view: h => h.main(h.children.dial(DialView)) })
+
+it.effect("a view inside a session places a child on the action its own simulation hears", () =>
+  Effect.gen(function*() {
+    const story = yield* Story.run(DeskView, { seats: 1, actions: [Pad] })
+    const placed = () => story.state.nodes.filter(node => node.path.includes("Panel:dial"))
+    yield* story.tick(2)
+    expect(placed()).toEqual([])
+    yield* story.hold(0, Pad.open, true)
+    yield* story.tick(4)
+    // One mount for the whole press, and never the session node instead of the simulation it stands for.
+    expect(placed().length).toBe(1)
+    expect(placed()[0]!.mounted).toBe(story.state.tick - 3)
+    expect((yield* story.model(Dial))?.held).toBe(4)
+    yield* story.hold(0, Pad.open, false)
+    yield* story.tick()
+    expect(placed()).toEqual([])
+  }))

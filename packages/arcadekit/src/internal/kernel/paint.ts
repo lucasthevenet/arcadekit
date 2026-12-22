@@ -22,6 +22,7 @@ import { compiledOf, recordOf } from "./contract.js"
 import type {
   Logic, LogicIn, Placement as Put, Provides, Reader, SelectedNames, Shape, ShapeOfLogic
 } from "./contract.js"
+import { hash } from "./records.js"
 import type { Child, Link, Model, Placement, Seen, Sight } from "./records.js"
 import { Sent } from "./screen.js"
 import type { AlreadySelected, Seat, Screen, Snapshot } from "./screen.js"
@@ -31,6 +32,8 @@ export interface Timing {
   readonly alpha: number
   readonly dropped: number
   readonly backlog: number
+  /** Milliseconds the previous draw of this surface took, which is what adaptive quality measures. Zero at first. */
+  readonly cost?: number
 }
 
 /** A painted view threw while drawing. The host stops rather than failing again on every frame. */
@@ -43,9 +46,25 @@ export class PaintFailed extends Data.TaggedError("PaintFailed")<{
 
 /** What an adapter's surface does with the nodes a painted scene produced. */
 interface Device {
-  readonly present: (nodes: readonly unknown[], id: number, time: number) => void
+  /** `behind` names the scene that draws the bottom layer; a change in it is what starts a crossfade. */
+  readonly present: (nodes: readonly unknown[], id: number, behind: number, time: number) => void
   readonly resize: (size: Size) => void
 }
+
+/**
+ * One drawing of one surface.
+ *
+ * `behind` is the scene that draws the bottom layer, which is what a crossfade follows: a surface outlives the scene
+ * on it only when one panel owns the surface and draws the scenes inside it. What is drawn over that scene, a score
+ * that never leaves or a toast that comes and goes, neither holds a fade back nor starts one.
+ */
+interface Drawing {
+  readonly surface: Snapshot
+  behind?: string
+}
+
+/** One mounted scene. A replacement at the same path is another one, so nothing native outlives its scene. */
+const identity = (snapshot: Snapshot) => `${snapshot.path}#${snapshot.mounted}`
 
 /** One mounted surface of the tree. */
 export interface Surface {
@@ -99,6 +118,11 @@ interface Mark {
   readonly [Drew]: { readonly panel: AnyPanel; readonly snapshot: Snapshot }
 }
 
+/** Every renderer's node carries a key that is unique among its siblings. */
+interface Keyed {
+  readonly key: string
+}
+
 const isMark = (value: unknown): value is Mark =>
   typeof value === "object" && value !== null && Drew in value
 
@@ -123,6 +147,8 @@ export type Helper<S extends Shape, U, B, H, N> =
     readonly alpha: number
     readonly dropped: number
     readonly backlog: number
+    /** Milliseconds the previous draw of this surface took. Feed it to `Quality.adaptive` to scale the resolution. */
+    readonly cost: number
     /** Read one number of the model at `alpha` between the previous commit and this one. */
     readonly lerp: (read: (model: S["model"]) => number) => number
     /** The stations of this machine and the roster member each one plays. */
@@ -153,7 +179,7 @@ export interface Panel<out L, out R, H, N> extends Sight {
   /** The adapter's drawing vocabulary. A child must use its parent's. */
   readonly draw: H
   /** The nodes this panel contributes, with its children already in place. */
-  readonly paint: (snapshot: Snapshot, at: Timing, size: Size) => readonly N[]
+  readonly paint: (snapshot: Snapshot, at: Timing, size: Size, on: Drawing) => readonly N[]
   readonly "~arcadekit/Requirements"?: (_: never) => R
 }
 
@@ -197,18 +223,25 @@ const byName = <A>(read: (scene: string, key?: string) => A) =>
   (scene: { readonly name: string }, key?: unknown) =>
     read(scene.name, key === undefined ? undefined : String(key))
 
-/** One list of drawn things, with every child's nodes already spliced in. */
-function flatten<N>(content: Content<N | Mark>, at: Timing, size: Size): readonly N[] {
+/**
+ * One list of drawn things, with every child's nodes already spliced in. A renderer wants keys that are unique in one
+ * list, so a child's keys carry its identity: two players drawn by the same panel never collide.
+ */
+function flatten<N>(
+  content: Content<N | Mark>, at: Timing, size: Size, self: Snapshot, on: Drawing
+): readonly N[] {
   const items = content === null ? [] : Array.isArray(content) ? content : [content as N | Mark]
   const nodes: N[] = []
+  const own = self === on.surface ? undefined : identity(self)
   for (const item of items) {
     if (item === null) continue
     if (!isMark(item)) {
-      nodes.push(item as N)
+      on.behind ??= own ?? identity(self)
+      nodes.push(own === undefined ? item as N : { ...item as N & Keyed, key: `${own}/${(item as N & Keyed).key}` })
       continue
     }
     const { panel, snapshot } = item[Drew]
-    nodes.push(...(panel as Panel<unknown, unknown, unknown, N>).paint(snapshot, at, size))
+    nodes.push(...(panel as Panel<unknown, unknown, unknown, N>).paint(snapshot, at, size, on))
   }
   return nodes
 }
@@ -231,13 +264,20 @@ const Paint = Mount.make(
       )
       yield* Effect.scoped(Effect.gen(function*() {
         const device = yield* panel.open(canvas)
+        // What the previous draw of this surface cost, so that a view can feed `Quality.adaptive` a real number.
+        let cost = 0
         yield* registry.add({
           path: snapshot.path,
           draw: (at, time) => {
+            const started = performance.now()
             try {
-              device.present(panel.paint(snapshot, at, panel.size), snapshot.mounted, time)
+              const on: Drawing = { surface: snapshot }
+              const nodes = panel.paint(snapshot, { ...at, cost }, panel.size, on)
+              device.present(nodes, snapshot.mounted, hash(on.behind ?? identity(snapshot)), time)
             } catch (cause) {
               registry.fail(new PaintFailed({ scene: name, cause }))
+            } finally {
+              cost = performance.now() - started
             }
           }
         })
@@ -303,7 +343,11 @@ export function painter<H, N, F>(adapter: Adapter<H, N, F>) {
           const helper = {
             key: at.key ?? undefined, props: at.props, seats: at.seats,
             get: byName(at.get), all: byName(at.all),
-            input: reading(compiled.ids, () => undefined), children, links: {},
+            tick: at.tick, world: at.world, size: size ?? [0, 0],
+            // No display has drawn this commit yet, so it is all of the way to the model the commit settled on.
+            alpha: 1, dropped: 0, backlog: 0, cost: 0,
+            lerp: (read: (model: unknown) => number) => read(at.model),
+            input: reading(compiled.ids, at.input), children, links: Object.fromEntries(at.links),
             place: (panel: AnyPanel, given?: { readonly key?: unknown; readonly props?: Model }) => {
               placed.push(childOf(panel, given))
               return nothing
@@ -316,7 +360,7 @@ export function painter<H, N, F>(adapter: Adapter<H, N, F>) {
           return { drawn, placed }
         }
 
-        const paint = (snapshot: Snapshot, at: Timing, surface: Size): readonly N[] => {
+        const paint = (snapshot: Snapshot, at: Timing, surface: Size, on: Drawing): readonly N[] => {
           const children = new Proxy({}, {
             get: (_target, name) => (panel: AnyPanel, given?: { readonly key?: unknown }) => {
               if (typeof name !== "string") return null
@@ -337,6 +381,7 @@ export function painter<H, N, F>(adapter: Adapter<H, N, F>) {
             alpha: at.alpha,
             dropped: at.dropped,
             backlog: at.backlog,
+            cost: at.cost ?? 0,
             seats: snapshot.seats,
             world: snapshot.world,
             input: reading(compiled.ids, action => snapshot.input[action]),
@@ -354,7 +399,7 @@ export function painter<H, N, F>(adapter: Adapter<H, N, F>) {
             }
           })
           return flatten<N>(
-            options.view(helper as never, snapshot.model as S["model"]) as Content<N | Mark>, at, surface
+            options.view(helper as never, snapshot.model as S["model"]) as Content<N | Mark>, at, surface, snapshot, on
           )
         }
 
@@ -368,8 +413,8 @@ export function painter<H, N, F>(adapter: Adapter<H, N, F>) {
             size,
             open: (canvas: HTMLCanvasElement) => Effect.map(adapter.open(canvas, size, crossfadeMs), device => ({
               resize: device.resize,
-              present: (nodes: readonly N[], id: number, time: number) =>
-                device.present(nodes.length === 0 ? [] : [{ id, nodes }], id, time)
+              present: (nodes: readonly N[], id: number, behind: number, time: number) =>
+                device.present(nodes.length === 0 ? [] : [{ id, nodes }], behind, time)
             }))
           })
         } as unknown as Painted<Logic<S, U, B, R>, R, H, N>

@@ -4,17 +4,33 @@ import { pad as padBinding, padAxis as padAxisBinding } from "./bindings.js"
 type PadButtonName = Parameters<typeof padBinding>[0]
 type PadAxisName = Parameters<typeof padAxisBinding>[0]
 
+/**
+ * A region of the surface, in fractions of its width and height from the top left. This is the new `Input.zone`: an
+ * on-screen control is a press or an axis that only answers inside its own part of the surface.
+ */
+export interface Zone {
+  readonly x: number
+  readonly y: number
+  readonly width: number
+  readonly height: number
+}
+
 /** A physical source that is down or up. */
 export type ButtonSource =
   | { readonly _tag: "Key"; readonly code: string }
   | { readonly _tag: "Pad"; readonly button: number }
-  | { readonly _tag: "PointerDown"; readonly device: PointerDevice; readonly button: number }
+  | {
+    readonly _tag: "PointerDown"
+    readonly device: PointerDevice
+    readonly button: number
+    readonly zone?: Zone
+  }
 
 /** A physical source that reads between -1 and 1. */
 export type AxisSource =
   | { readonly _tag: "Keys"; readonly negative: string; readonly positive: string }
   | { readonly _tag: "PadAxis"; readonly axis: number }
-  | { readonly _tag: "Pointer"; readonly axis: "x" | "y" }
+  | { readonly _tag: "Pointer"; readonly axis: "x" | "y"; readonly zone?: Zone }
   | { readonly _tag: "Wheel"; readonly axis: "x" | "y" }
 
 export type Source = ButtonSource | AxisSource
@@ -68,13 +84,36 @@ export function padAxis(axis: PadAxisName): AxisSource {
   return Object.freeze({ _tag: "PadAxis" as const, axis: source.index })
 }
 
+function region(zone: Zone | undefined) {
+  if (zone === undefined) return undefined
+  const { x, y, width, height } = zone
+  if (![x, y].every(n => Number.isFinite(n) && n >= 0 && n <= 1) ||
+    ![width, height].every(n => Number.isFinite(n) && n > 0 && n <= 1) ||
+    x + width > 1.0000001 || y + height > 1.0000001) {
+    throw new RangeError("A zone is a region of the surface, in fractions from its top left")
+  }
+  return Object.freeze({ x, y, width, height })
+}
+
 /**
- * Mouse or pen position from -1 to 1, with positive Y pointing down.
+ * Mouse or pen position from -1 to 1, with positive Y pointing down. Given a `zone`, it is the position inside that
+ * region only, and a finger down in the region moves it too, which is how an on-screen control reads.
+ *
+ * @example
+ * ```ts
+ * import { Actions } from "arcadekit"
+ *
+ * const left = { x: 0, y: 0, width: 0.5, height: 1 }
+ * const Lane = Actions.actions("lane", { target: Actions.axis([Actions.pointer("x", { zone: left })]) })
+ * ```
  *
  * @category Sources
  * @since 1.0.0-alpha.3
  */
-export const pointer = (axis: "x" | "y"): AxisSource => Object.freeze({ _tag: "Pointer" as const, axis })
+export const pointer = (axis: "x" | "y", options: { readonly zone?: Zone } = {}): AxisSource => {
+  const zone = region(options.zone)
+  return Object.freeze({ _tag: "Pointer" as const, axis, ...(zone && { zone }) })
+}
 
 /**
  * A press of a pointing device over the surface: a click, a pen tap or a finger. This is the new `Input.mouse` and
@@ -90,12 +129,15 @@ export const pointer = (axis: "x" | "y"): AxisSource => Object.freeze({ _tag: "P
  * @category Sources
  * @since 1.0.0-alpha.3
  */
-export function press(options: { readonly device?: PointerDevice; readonly button?: number } = {}): ButtonSource {
+export function press(
+  options: { readonly device?: PointerDevice; readonly button?: number; readonly zone?: Zone } = {}
+): ButtonSource {
   const button = options.button ?? 0
   if (!Number.isSafeInteger(button) || button < 0 || button > 4) throw new RangeError("Invalid pointer button")
   const device = options.device ?? "any"
   if (!devices.includes(device)) throw new TypeError("Unknown pointing device " + String(device))
-  return Object.freeze({ _tag: "PointerDown" as const, device, button })
+  const zone = region(options.zone)
+  return Object.freeze({ _tag: "PointerDown" as const, device, button, ...(zone && { zone }) })
 }
 
 /**
@@ -296,13 +338,22 @@ export function bind<C extends Control>(
 const name = Schema.String.check(Schema.isNonEmpty())
 const index = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 
-/** Persist bindings only. Declarations live in code. */
+const fraction = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0), Schema.isLessThanOrEqualTo(1))
+const Region = Schema.Struct({ x: fraction, y: fraction, width: fraction, height: fraction })
+
+/** Persist bindings only. Declarations live in code. Every source a seat can be bound to is here. */
 export const Source: Schema.Codec<Source> = Schema.Union([
   Schema.TaggedStruct("Key", { code: name }),
   Schema.TaggedStruct("Pad", { button: index }),
+  Schema.TaggedStruct("PointerDown", {
+    device: Schema.Literals(["any", "mouse", "touch", "pen"]),
+    button: index,
+    zone: Schema.optionalKey(Region)
+  }),
   Schema.TaggedStruct("Keys", { negative: name, positive: name }),
   Schema.TaggedStruct("PadAxis", { axis: index }),
-  Schema.TaggedStruct("Pointer", { axis: Schema.Literals(["x", "y"]) })
+  Schema.TaggedStruct("Pointer", { axis: Schema.Literals(["x", "y"]), zone: Schema.optionalKey(Region) }),
+  Schema.TaggedStruct("Wheel", { axis: Schema.Literals(["x", "y"]) })
 ])
 
 export const Binding: Schema.Codec<Binding> = Schema.Struct({

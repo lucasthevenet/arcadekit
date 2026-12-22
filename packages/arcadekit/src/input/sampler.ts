@@ -1,5 +1,5 @@
 import { freeze } from "../internal/data.js"
-import { type Action, type AxisSource, type Binding, type ButtonSource, type Group, sourcesOf } from "./actions.js"
+import { type Action, type AxisSource, type Binding, type ButtonSource, type Group, sourcesOf, type Zone } from "./actions.js"
 import type { Frame, Press } from "./frame.js"
 import type { Pointer } from "./controller.js"
 import type { Receiver } from "./Devices.js"
@@ -35,12 +35,19 @@ interface Tracked {
   age: number
 }
 
+const zoneKey = (zone: Zone | undefined) =>
+  zone === undefined ? "" : `:${zone.x},${zone.y},${zone.width},${zone.height}`
+
 const sourceKey = (source: ButtonSource) =>
   source._tag === "Key"
     ? "Key:" + source.code
     : source._tag === "Pad"
       ? "Pad:" + source.button
-      : `PointerDown:${source.device}:${source.button}`
+      : `PointerDown:${source.device}:${source.button}${zoneKey(source.zone)}`
+
+/** Whether a point of the surface, in fractions from its top left, lies in a region of it. */
+const within = (zone: Zone, at: { readonly x: number; readonly y: number }) =>
+  at.x >= zone.x && at.x <= zone.x + zone.width && at.y >= zone.y && at.y <= zone.y + zone.height
 
 /** A notch of a typical wheel, in CSS pixels. One notch is a full step of a wheel axis. */
 const notch = 100
@@ -86,7 +93,6 @@ export function sampler(options: SamplerOptions): Sampler {
     throw new RangeError("Invalid gamepad index")
   }
   const declared = options.actions.flatMap(entry => isAction(entry) ? [entry] : Object.values(entry))
-  let pointers = false
   let wheeled = false
   const codes = new Set<string>()
   const buttonIndices = new Set<number>()
@@ -126,7 +132,6 @@ export function sampler(options: SamplerOptions): Sampler {
           drives(source)
           break
         case "PointerDown":
-          pointers = true
           pointerSources.push(source)
           drives(source)
           break
@@ -143,8 +148,15 @@ export function sampler(options: SamplerOptions): Sampler {
 
   const held = new Set<string>()
   const down = new Set<number>()
-  /** Which pointers are down, and what each one is, so a press can ask for a mouse, a pen or a finger. */
-  const touching = new Map<number, { readonly device: Pointer["device"]; readonly buttons: number }>()
+  /**
+   * Which pointers are down, what each one is and where it is, so a press can ask for a mouse, a pen or a finger,
+   * and a zoned source can ask whether it is in its own region of the surface.
+   */
+  const touching = new Map<number, {
+    readonly device: Pointer["device"]; readonly buttons: number; readonly x: number; readonly y: number
+  }>()
+  /** Where a mouse or a pen rests, in fractions of the surface, which is what a zoned axis reads while hovering. */
+  const hover = { x: 0.5, y: 0.5, seen: false }
   const edges = new Set<string>()
   const went: string[] = []
   const mouse = { x: 0, y: 0 }
@@ -189,24 +201,41 @@ export function sampler(options: SamplerOptions): Sampler {
     }
   }
 
-  const matches = (source: ButtonSource & { readonly _tag: "PointerDown" }, device: Pointer["device"], buttons: number) =>
-    (source.device === "any" || source.device === device) && (buttons & (1 << source.button)) !== 0
+  const matches = (
+    source: ButtonSource & { readonly _tag: "PointerDown" },
+    at: { readonly device: Pointer["device"]; readonly buttons: number; readonly x: number; readonly y: number }
+  ) =>
+    (source.device === "any" || source.device === at.device) && (at.buttons & (1 << source.button)) !== 0 &&
+    (source.zone === undefined || within(source.zone, at))
 
   const isDown = (source: ButtonSource) => {
     switch (source._tag) {
       case "Key": return held.has(source.code)
       case "Pad": return down.has(source.button)
       case "PointerDown":
-        for (const { device, buttons } of touching.values()) if (matches(source, device, buttons)) return true
+        for (const at of touching.values()) if (matches(source, at)) return true
         return false
     }
+  }
+
+  /** The pointer a zoned axis follows: one that is down in the region, else a mouse or pen resting in it. */
+  const pointing = (zone: Zone) => {
+    for (const at of touching.values()) if (within(zone, at)) return at
+    return hover.seen && within(zone, hover) ? hover : undefined
   }
 
   function value(source: AxisSource) {
     switch (source._tag) {
       case "Keys": return Number(held.has(source.positive)) - Number(held.has(source.negative))
       case "PadAxis": return padValue(source.axis)
-      case "Pointer": return mouse[source.axis]
+      case "Pointer": {
+        if (source.zone === undefined) return mouse[source.axis]
+        const at = pointing(source.zone)
+        if (at === undefined) return 0
+        const start = source.zone[source.axis]
+        const span = source.axis === "x" ? source.zone.width : source.zone.height
+        return clamp(2 * (at[source.axis] - start) / span - 1)
+      }
       case "Wheel": return scroll[source.axis] / notch
     }
   }
@@ -225,18 +254,21 @@ export function sampler(options: SamplerOptions): Sampler {
         const cancel = event.type === "cancel"
         mouse.x = cancel ? 0 : clamp(2 * event.x - 1)
         mouse.y = cancel ? 0 : clamp(2 * event.y - 1)
+        hover.x = event.x
+        hover.y = event.y
+        hover.seen = !cancel
       }
-      if (!pointers) return
       // A touch reports no buttons, so a finger counts as the primary one.
       const buttons = event.type === "up" || event.type === "cancel"
         ? 0
         : event.buttons === 0 && event.device === "touch" ? 1 : event.buttons
       const was = touching.get(event.id)
+      const now = { device: event.device, buttons, x: event.x, y: event.y }
       if (buttons === 0) touching.delete(event.id)
-      else touching.set(event.id, { device: event.device, buttons })
+      else touching.set(event.id, now)
       for (const source of pointerSources) {
-        const before = was !== undefined && matches(source, was.device, was.buttons)
-        if (!before && matches(source, event.device, buttons)) edge(sourceKey(source))
+        const before = was !== undefined && matches(source, was)
+        if (!before && matches(source, now)) edge(sourceKey(source))
       }
     },
     wheel(x, y) {
@@ -251,6 +283,8 @@ export function sampler(options: SamplerOptions): Sampler {
       edges.clear()
       went.length = 0
       mouse.x = mouse.y = 0
+      hover.x = hover.y = 0.5
+      hover.seen = false
       scroll.x = scroll.y = 0
       touching.clear()
       pads = []

@@ -45,9 +45,9 @@ one machine and may run Effects (`$.run`) is a `Scene.local`. A local scene is t
 | `Input.touch()` | `Actions.press({ device: "touch" })` **(new in this phase)** |
 | `Input.any(a, b)` as a press trigger | one `Actions.button([a, b])`: any listed source holds it |
 | `Input.wheel("y")` | `Actions.wheel("y")` **(new in this phase)**, clamped to ±1 per 100 px |
-| `Input.zone(...)` (a region of the surface) | read `Actions.pointer("x")` / `Actions.pointer("y")` in the handler and compare |
+| `Input.zone(...)` (a region of the surface) | `Actions.press({ device, zone })` and `Actions.pointer("x", { zone })` **(new in this phase)**: a zone is a region in fractions of the surface from its top left |
 | `profiles: [{ triggers: [Input.press(src, new Msg())] }]` on a renderer view | declare the action on the scene (`input: { ... }`) and act in `step`/`press` |
-| `$.input.turn` in a scene | `$.input.turn` (unchanged), and `h.input.turn` in a view |
+| `$.input.turn` in a scene | `$.input.turn` (unchanged); `h.actions.turn` in an HTML view, `h.input.turn` in a renderer view (`h.input` is the HTML element of that name) |
 | `inputOf(player, action)` in a system | `input.seats` on the system context, when it declares `actions` |
 
 A press trigger on a view is gone: the old `profiles` turned a device event into a message. In the new kernel the
@@ -204,12 +204,12 @@ window of the last `retain` confirmed ticks (default 600, ten seconds at 60 Hz),
 | Family | Constructs | Still missing |
 | --- | --- | --- |
 | abilities | scene, HTML view | — |
-| accessibility | announcements from a view | **accessibility announcements** have no kernel equivalent |
+| accessibility | announcements from a view | **accessibility announcements** have no kernel equivalent; the family is **not yet migrated** |
 | ai | scene, canvas view | — |
 | animation | scene | — |
-| assets | `Asset.*`, canvas view, `Session.open` | **asset manifests / `withAssets`** on a kernel panel |
-| audio | `Audio.*`, assets | **audio** has no kernel equivalent |
-| camera | `Camera2D` | camera nodes work; **`Quality`-driven camera** does not |
+| assets | `Asset.*`, canvas view, `Session.open` | **asset manifests / `withAssets`** on a kernel panel, and the scoped lease a scene would hold for its lifetime (`$.run` cannot hold one) |
+| audio | `Audio.*`, assets | **migrated** (`examples/audio/cues.ts`): `Audio.cue` from `on`, `press` or `step`, and `WebAudio.pauseWhileHidden` |
+| camera | `Camera2D` | camera nodes work; a quality-driven camera can read `h.cost` and feed `Quality.adaptive`, but the family is **not yet migrated** |
 | circuit | Pixi, Three, assets | assets (above) |
 | commands | scene, `$.run`, commands | `$.run` takes an Effect or a `Command.Request` in a local scene; feeds are `$.watch` / `$.unwatch` |
 | constraints | world, `Input.layout` | — |
@@ -232,7 +232,7 @@ window of the last `retain` confirmed ticks (default 600, ten seconds at 60 Hz),
 | pong | scene, canvas | **migrated** (`examples/pong/court.ts`) |
 | profiling | `Inspector.*`, world | inspector (above) |
 | progression | scene | — |
-| quality | `Quality.*`, camera | **quality** has no kernel equivalent |
+| quality | `Quality.*`, camera | `h.cost` reports what the previous draw of the surface took, which is what `Quality.adaptive` samples; the family is **not yet migrated** |
 | race | `Policy`, `Replay`, `Session.open` | `Policy` and replay recording both work from a tree |
 | rally | `ClientHost`, `ServerHost`, `Multiplayer` | §5 covers the link and the pacing; matchmaking belongs in the `Session.Transport` layer; the family is **not yet migrated** |
 | relay | `Session.open`, canvas | — |
@@ -251,9 +251,8 @@ window of the last `retain` confirmed ticks (default 600, ten seconds at 60 Hz),
 | turns | scene | — |
 | worker | worker transport | `SessionHost` serves a `MessagePort` (`Transport.port`); the family is **not yet migrated** |
 
-What no kernel scene can express yet, in one list: audio, the outbox, `Inspector`, replication
-projections and interest, plugins, accessibility announcements, `Quality`, asset manifests on a panel, and scene
-transitions (crossfade between two scenes of one surface).
+What no kernel scene can express yet, in one list: the outbox, `Inspector`, replication projections and interest,
+plugins, and asset manifests on a panel (with the scoped lease a scene would hold for its lifetime).
 
 Done since: a `Policy` runs on the authority of any session a local tree opens, `Screen.run` and `Story.run` take
 `policies`; `$.run` in a local scene takes a command ticket as well as an Effect, and `$.watch` / `$.unwatch` hold a
@@ -261,3 +260,8 @@ long-lived feed with cleanup on unmount; a tree saves a whole session with `$.ch
 `Session.local(logic, { resume })`, where a checkpoint the logic refuses leaves that subtree unmounted and the link
 `rejected`; and a replay is recorded from a tree with `record`, written with `Replay.encodeSession` and scrubbed with
 `Replay.run`'s `at` and `seek`.
+
+Closed in this phase: audio (`Audio.cue` driven by `on`, `press` or `step`, with `WebAudio.pauseWhileHidden`),
+adaptive quality's frame cost (`h.cost`), on-screen input zones (`Actions.press({ zone })`,
+`Actions.pointer(axis, { zone })`), and scene transitions, which now blend: a crossfade follows the scene that
+draws the surface's bottom layer, so replacing that scene crossfades on the Canvas 2D adapter and a toast over it does not.

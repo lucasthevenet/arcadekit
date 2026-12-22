@@ -2,13 +2,13 @@ import assert from "node:assert/strict"
 import { build } from "esbuild"
 import { browserTest, test } from "./example-browser.mjs"
 
-test("Rally and Pong only include presentation code in the browser entry points", async () => {
+test("a view module pulls in presentation code and a headless simulation module does not", async () => {
   const { metafile } = await build({
-    entryPoints: ["examples/rally/rally.ts", "examples/pong/pong.ts", "examples/rally/rally-track.ts", "examples/pong/pong-court.ts"],
+    entryPoints: ["examples/rally/rally.ts", "examples/rally/rally-track.ts", "examples/pong/court.ts"],
     platform: "neutral", format: "esm", bundle: true, metafile: true, outdir: "dist", write: false
   })
   for (const output of Object.values(metafile.outputs)) {
-    const fromView = output.entryPoint.endsWith("-track.ts") || output.entryPoint.endsWith("-court.ts")
+    const fromView = output.entryPoint.endsWith("-track.ts") || output.entryPoint.endsWith("/court.ts")
     const ui = Object.keys(output.inputs).filter(file => /\/(?:dist|src)\/(?:ui|browser)\//.test(file))
     if (fromView) assert.ok(ui.length > 0, output.entryPoint)
     else assert.deepEqual(ui, [], output.entryPoint)

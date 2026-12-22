@@ -136,7 +136,7 @@ The [inspector example](inspector/inspector.ts) builds a self-contained `dist/in
 
 ## `pnpm run example:pong`
 
-[Lumen Court](pong/pong.ts) builds `dist/pong.html`. Turn the paddle with a click, tap or Space. The [browser view](pong/pong-court.ts) draws the court and displays the score. The Turn action updates the model directly.
+[Lumen Court](pong/court.ts) builds `dist/pong.html`. Turn the paddle with a click, tap or Space. One module holds the simulation, the canvas view that draws the court and the HTML page that displays the score. The turn action reverses the paddle on the tick it is pressed.
 
 ## `pnpm run example:rally`
 
@@ -184,4 +184,4 @@ The [asset example](assets/play-assets.ts) verifies and loads a course, clears t
 
 ## `pnpm run example:audio`
 
-The [audio example](audio/play-audio.ts) runs the same race cues on a silent mixer and reports what played. The [browser example](audio/feedback-canvas.ts) adds Web Audio and an Effect UI control.
+The [audio example](audio/play-audio.ts) runs Wind Sprint on a silent mixer and reports what played, then shows that closing the tree releases every voice and lease. [Its scenes](audio/cues.ts) emit the events and the local scene above them turns each confirmed event into a cue; [its views](audio/feedback-canvas.ts) draw the track on a canvas with the HUD in HTML over the same scene.

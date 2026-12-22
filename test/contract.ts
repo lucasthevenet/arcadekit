@@ -6,9 +6,7 @@ import { Boost, Finished, Race } from "../examples/race/race.ts"
 import { Ranked, Scores, type Unavailable } from "../examples/race/ranked.ts"
 
 import { ArenaLogic as Arena, RallyLogic as Rally, type Lobby, type Matchmaking, type Party } from "../examples/rally/rally.ts"
-import { WebPong } from "../examples/pong/pong-court.ts"
 import { WebRally } from "../examples/rally/rally-track.ts"
-import { PongLogic as Pong } from "../examples/pong/pong.ts"
 import { Browser, BrowserHost } from "arcadekit/browser"
 
 type Check<T extends true> = T
@@ -113,7 +111,8 @@ counter.spec.model && Scene.define({ name: "Missing", model: Schema.Int }).logic
 declare const surface: HTMLCanvasElement
 const rally = Session.open(Rally, {})
 const hosted = BrowserHost.run(WebRally, {}, surface)
-const local = BrowserHost.run(WebPong, {}, surface)
+const WebRace = Browser.scene(Race).make({ view: (h, model) => h.div(String(model.distance)) })
+const local = BrowserHost.run(WebRace, { runId: "type" }, surface)
 export type RootServices = [
   Check<Equal<Effect.Services<typeof rally>, Scope.Scope | Party | Lobby | Matchmaking>>,
   Check<Equal<Effect.Services<typeof hosted>, Party | Lobby | Matchmaking>>,
@@ -124,7 +123,7 @@ export type RootServices = [
 // @ts-expect-error local props and an independent session are mutually exclusive
 Scene.child(Arena, { props: { map: "training" }, session: Effect.never })
 // @ts-expect-error a hosted child needs a player, confirmed observations and state of the chosen scene
-Scene.child(Arena, { session: Session.open(Pong, {}) })
+Scene.child(Arena, { session: Session.open(Race, { runId: "wrong" }) })
 
 const training = Scene.child(Arena, { props: { map: "training" } })
 // @ts-expect-error Joining requires a session for this exact arena
@@ -135,7 +134,7 @@ Scene.child(Arena, { props: { map: "missing" } })
 // @ts-expect-error The host supplies the view after the game logic is complete.
 Scene.define({ name: "Pure" }).logic({ view: () => 0 })
 // @ts-expect-error A raw simulation has no HTML view.
-BrowserHost.run(Pong, {}, surface)
+BrowserHost.run(Race, { runId: "wrong" }, surface)
 
 const bound = Scene.define({ name: "Bound", children: () => ({ training }) })
 // @ts-expect-error A bound scene owns its declared children without a manual stack.
@@ -145,7 +144,7 @@ bound.logic({ children: () => ({ training }) })
 // @ts-expect-error Recovery is derived from the definition.
 bound.logic({ restoreChild: {} })
 // @ts-expect-error The scene with this resource hook is not a member of Rally.
-Rally.pipe(Scene.withPreparation(Scene.resources(Pong, () => Effect.void)))
+Rally.pipe(Scene.withPreparation(Scene.resources(Race, () => Effect.void)))
 // @ts-expect-error Policies can only observe the root and its own children.
 Rally.pipe(Scene.withPolicy(Policy.on(Race, Finished).make(() => Effect.void)))
 

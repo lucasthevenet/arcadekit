@@ -7,18 +7,22 @@ A root scene can own a party, a search and several matches. Define its contract 
 
 ## Play one session
 
-[Play Lumen Court](/play/pong/). The [Pong module](../../../../../../examples/pong/pong.ts) exports the contract and the compiled `PongLogic`. Its [browser view](../../../../../../examples/pong/pong-court.ts) adds the court, input and score. The [entry point](../../../../../../examples/pong/pong-view.ts) owns both lifetimes.
+[Play Lumen Court](/play/pong/). The [court module](../../../../../../examples/pong/court.ts) holds the contract, the compiled `CourtLogic`, the canvas view of the court and the HTML page around it. The [entry point](../../../../../../examples/pong/pong-view.ts) owns the lifetime of all of them.
 
 ```ts
 import { Effect } from "effect"
-import { BrowserHost } from "arcadekit/browser"
-import { WebPong } from "./examples/pong/pong-court.ts"
+import { Actions } from "arcadekit"
+import { Screen } from "arcadekit/browser"
+import { Pad, WebCourt } from "./examples/pong/court.ts"
 
 const game = document.getElementById("game")!
-const running = Effect.runFork(BrowserHost.run(WebPong, {}, game))
+const running = Effect.runFork(Effect.scoped(Screen.run(WebCourt, game, { actions: [Pad] })))
 ```
 
-Interrupt the fiber to release the session and remove the UI. If the game must keep running between displays, start it in an outer scope with `Session.start(PongLogic, {})`. Call `yield* BrowserHost.attach(WebPong, session, game)` in the display scope. Closing that scope releases the canvas and its listeners. The session keeps its clock and progress. An attachment forwards discrete messages and exposes `awaitExit` for display failures. The caller supplies any continuous inputs to its own clock. Use `BrowserHost.run` or `BrowserHost.mountEffect` to sample held controls automatically.
+`Screen.run` owns the clock, the devices and the surfaces of one tree. The root is a local scene that holds the one
+session this game plays, and `h.viewport(CourtView)` draws the same scene the HTML around it reads.
+
+Interrupt the fiber to release the session and remove the UI. If a game on the old runtime must keep running between displays, start it in an outer scope with `Session.start(logic, {})` and call `yield* BrowserHost.attach(screen, session, game)` in the display scope. Closing that scope releases the canvas and its listeners. The session keeps its clock and progress. An attachment forwards discrete messages and exposes `awaitExit` for display failures. The caller supplies any continuous inputs to its own clock. Use `BrowserHost.run` or `BrowserHost.mountEffect` to sample held controls automatically.
 
 ## Keep practice playable while joining
 
