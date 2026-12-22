@@ -309,6 +309,22 @@ export function program(root: Record_, {
     step({ scene: root, path: root.name, props: given, ...(view && { view }) }, start, undefined)
   }
 
+  /** The newest commit of a simulation with the tree it was made of, so the tick after it need not find it again. */
+  let derived: { readonly of: State | undefined; readonly order: readonly Live[] } = { of: undefined, order: [] }
+
+  /** A node of this tier in its place, under the parent it was selected by. */
+  const liveOf = (child: Picked, node: Node, at: Place, parent: Live | undefined): Live => {
+    const { scene, props = {} } = child
+    const live: Live = {
+      node, scene, props, parent, owner: scene.owned ? node.key : parent?.owner ?? null, children: [],
+      ...(child.name !== undefined && { slot: child.name }), ...(at.view && { view: at.view }),
+      ...(at.seats.length > 0 && { seats: at.seats }),
+      ...(child.session !== undefined && { session: child.session })
+    }
+    parent?.children.push(live)
+    return live
+  }
+
   /**
    * Find the logic of every node again by asking each parent what it selects. No registry is needed.
    *
@@ -316,6 +332,7 @@ export function program(root: Record_, {
    * A local tree has no checkpoint, so it is revived by path and tolerates a node the tree no longer reaches.
    */
   function revive(state: State, restore?: (scene: Record_, node: Node) => Node): readonly Live[] {
+    if (restore === undefined && derived.of === state) return derived.order
     const order: Live[] = []
     const saved = new Map(state.nodes.map(node => [node.path, node]))
     let taken = 0
@@ -327,7 +344,7 @@ export function program(root: Record_, {
     walk<Live>(state.roster, sight(find, live => live.node.model), views, {
       arrive: (seen, parent) => arrival(parent, seen).forEach((live, path) => arrived.set(path, live)),
       own(child, at, parent) {
-        const { scene, props = {}, path } = child
+        const { scene, path } = child
         let own = state.nodes[taken]
         if (tier === "local") {
           own = saved.get(path)
@@ -338,14 +355,8 @@ export function program(root: Record_, {
         }
         taken++
         const node = restore ? restore(scene, own) : own
-        const live: Live = {
-          node, scene, props, parent, owner: scene.owned ? node.key : parent?.owner ?? null, children: [],
-          ...(child.name !== undefined && { slot: child.name }), ...(at.view && { view: at.view }),
-          ...(at.seats.length > 0 && { seats: at.seats }),
-          ...(child.session !== undefined && { session: child.session })
-        }
+        const live = liveOf(child, node, at, parent)
         order.push(live)
-        parent?.children.push(live)
         return { node, next: live }
       },
       remote(foreign, at, parent) {
@@ -379,7 +390,8 @@ export function program(root: Record_, {
       if (value === held) return
       try {
         check?.(value)
-        freeze(value)
+        // A node that lived through this tick had its model frozen by the handler that returned it.
+        if (part === "props" || last === undefined) freeze(value)
       } catch (cause) {
         throw new InvalidState({ scene: node.path, tick: at, part, cause })
       }
@@ -400,6 +412,8 @@ export function program(root: Record_, {
     readonly at: Live | undefined
     readonly opener: string | null
     readonly owner: string | null
+    /** Simulation tier only: the node in the commit being made. */
+    readonly now?: Live
   }
 
   /** Keep, mount and unmount from the root down. `changed` names the seat that last changed a node's model this tick. */
@@ -412,6 +426,7 @@ export function program(root: Record_, {
     routed: (path: string, action: string) => number = () => 0
   ): State {
     const nodes: Node[] = []
+    const order: Live[] = []
     const record = new Map<string, Placement | undefined>()
     const views = asking(record, state.tick, routed)
     /** Nodes this commit mounts, made once whether a view above them asks first or the walk reaches them first. */
@@ -482,11 +497,14 @@ export function program(root: Record_, {
     }
     const find = (path: string) => arrived.get(path) ?? born.get(path)?.next.at ?? shown.get(path)
     walk<Above>(state.roster, sight(find, live => desk.get(live)?.model ?? live.node.model), views, {
-      own(child, _at, parent) {
+      own(child, at, parent) {
         const made = make(child, parent)
         judge(child.scene, made.node, child.props ?? {}, state.tick, made.next.live)
         nodes.push(made.node)
-        return made
+        if (tier === "local") return made
+        const now = liveOf(child, made.node, at, parent?.now)
+        order.push(now)
+        return { node: made.node, next: { ...made.next, now } }
       },
       ahead,
       arrive: (seen, parent) => {
@@ -499,6 +517,8 @@ export function program(root: Record_, {
     })
     const next = { ...state, nodes }
     placements = { of: next, at: record }
+    // The next tick would ask every parent again and be told the same: a simulation has no view and no clock but this.
+    if (tier !== "local") derived = { of: next, order }
     return next
   }
 
@@ -683,6 +703,8 @@ export function program(root: Record_, {
     const events: Fact[] = []
     /** Between rounds: reads move forward, and what was sent becomes the next inbox. */
     function turn() {
+      // Nothing sent and nothing told: there is no round to read in, and the commit reads the desk.
+      if (outbox.length === 0 && facts.length === 0) return outbox
       settled = new Map(order.map(live => [live, desk.get(live)!.model]))
       const inbox = ordered(outbox)
       events.push(...ordered(facts).map(({ sender: _sender, ...fact }) => fact))
@@ -709,7 +731,7 @@ export function program(root: Record_, {
     const before = new Map(here.map(live => [live.node.path, live]))
     // A view is asked for its children on this tick's routing, which is the routing of the last commit, as the tick's.
     // A simulation node a session shows has a view too, so here the path names that node and not its session.
-    const shown = new Map(order.map(live => [live.node.path, live]))
+    const shown = tier === "local" ? new Map(order.map(live => [live.node.path, live])) : before
     const routed = (path: string, action: string) => {
       const live = shown.get(path)
       return live === undefined ? 0 : strongest(hears, input, live, action)

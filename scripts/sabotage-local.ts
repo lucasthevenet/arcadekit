@@ -88,7 +88,7 @@ const sabotages: readonly Sabotage[] = [
   { rule: "a view inside a session hears nothing its simulation hears",
     breaks: "a view inside a session places a child on the action its own simulation hears",
     file: "internal/kernel/program.ts",
-    edits: [["    const shown = new Map(order.map(", "    const shown = new Map(here.map("]] },
+    edits: [["? new Map(order.map(live => [live.node.path, live])) : before", "? new Map(here.map(live => [live.node.path, live])) : before"]] },
 
   // What a view is asked for its children with
   { rule: "a view is asked for its children again after the commit decided them",

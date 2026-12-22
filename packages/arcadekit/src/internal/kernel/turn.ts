@@ -114,7 +114,9 @@ class Step implements Transition {
     for (const field of Object.keys(patch)) {
       const change = patch[field]
       const value = typeof change === "function" ? (change as (value: unknown) => unknown)(previous[field]) : change
-      Object.defineProperty(model, field, { value, enumerable: true, configurable: true, writable: true })
+      // Defined only when it is new, so that a field named `__proto__` is data here as well.
+      if (Object.hasOwn(model, field)) (model as Record<string, unknown>)[field] = value
+      else Object.defineProperty(model, field, { value, enumerable: true, configurable: true, writable: true })
     }
     return this.next({ model })
   }
