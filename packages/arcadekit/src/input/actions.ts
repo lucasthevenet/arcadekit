@@ -1,0 +1,271 @@
+import * as Schema from "effect/Schema"
+import { pad as padBinding, padAxis as padAxisBinding } from "./bindings.js"
+
+type PadButtonName = Parameters<typeof padBinding>[0]
+type PadAxisName = Parameters<typeof padAxisBinding>[0]
+
+/** A physical source that is down or up. */
+export type ButtonSource =
+  | { readonly _tag: "Key"; readonly code: string }
+  | { readonly _tag: "Pad"; readonly button: number }
+
+/** A physical source that reads between -1 and 1. */
+export type AxisSource =
+  | { readonly _tag: "Keys"; readonly negative: string; readonly positive: string }
+  | { readonly _tag: "PadAxis"; readonly axis: number }
+  | { readonly _tag: "Pointer"; readonly axis: "x" | "y" }
+
+export type Source = ButtonSource | AxisSource
+
+function code(value: string) {
+  if (!value.trim()) throw new TypeError("Expected a keyboard code")
+  return value
+}
+
+/**
+ * A keyboard key, read from the document rather than from a focused element.
+ *
+ * @category Sources
+ * @since 1.0.0-alpha.3
+ */
+export const key = (value: string): ButtonSource => Object.freeze({ _tag: "Key" as const, code: code(value) })
+
+/**
+ * A gamepad button by its standard name or index.
+ *
+ * @category Sources
+ * @since 1.0.0-alpha.3
+ */
+export function pad(button: PadButtonName): ButtonSource {
+  return Object.freeze({ _tag: "Pad" as const, button: padBinding(button).index })
+}
+
+/**
+ * Two keyboard keys as the negative and positive directions of an axis.
+ *
+ * @category Sources
+ * @since 1.0.0-alpha.3
+ */
+export const keys = (negative: string, positive: string): AxisSource =>
+  Object.freeze({ _tag: "Keys" as const, negative: code(negative), positive: code(positive) })
+
+/**
+ * A gamepad stick or trigger axis by its standard name or index.
+ *
+ * @category Sources
+ * @since 1.0.0-alpha.3
+ */
+export function padAxis(axis: PadAxisName): AxisSource {
+  const source = padAxisBinding(axis)
+  if (source._tag !== "PadAxis") throw new TypeError("Expected a gamepad axis")
+  return Object.freeze({ _tag: "PadAxis" as const, axis: source.index })
+}
+
+/**
+ * Mouse or pen position from -1 to 1, with positive Y pointing down.
+ *
+ * @category Sources
+ * @since 1.0.0-alpha.3
+ */
+export const pointer = (axis: "x" | "y"): AxisSource => Object.freeze({ _tag: "Pointer" as const, axis })
+
+/** Extra presses while a button is held, measured in ticks. */
+export interface Repeat {
+  readonly delay: number
+  readonly interval: number
+}
+
+/** The first extra press lands 20 ticks after the press, then one every 6 ticks. At 60 Hz that is 333 ms, then 100 ms. */
+export const repeatDefault: Repeat = Object.freeze({ delay: 20, interval: 6 })
+
+interface Defaults<S> {
+  /** Replacement defaults for a seat, for two players sharing one keyboard. Other seats use `sources`. */
+  readonly seats?: Readonly<Record<number, readonly S[]>>
+}
+
+/** A continuous value in [-1, 1]. The strongest source wins. */
+export interface Axis {
+  readonly _tag: "Axis"
+  readonly sources: readonly AxisSource[]
+  readonly seats: Readonly<Record<number, readonly AxisSource[]>>
+  /** Steps between zero and full deflection. Without it the value is continuous. */
+  readonly steps?: number
+}
+
+/**
+ * A button. A frame carries it as `{ held, pressed }`, with the press found when the device is sampled.
+ * A global button reaches every scene that lists it, and no scene can capture it.
+ */
+export interface Button<out Global extends boolean = boolean> {
+  readonly _tag: "Button"
+  readonly global: Global
+  readonly sources: readonly ButtonSource[]
+  readonly seats: Readonly<Record<number, readonly ButtonSource[]>>
+  readonly repeat?: Repeat
+}
+
+export type Control = Axis | Button
+
+export interface AxisOptions extends Defaults<AxisSource> {
+  readonly steps?: number
+}
+
+export interface ButtonOptions extends Defaults<ButtonSource> {
+  /** `true` for `repeatDefault`, or the delay and interval to use instead. */
+  readonly repeat?: boolean | { readonly delay?: number; readonly interval?: number }
+  readonly global?: boolean
+}
+
+function steps(value: number | undefined) {
+  if (value !== undefined && (!Number.isSafeInteger(value) || value < 1)) {
+    throw new RangeError("Expected a positive safe integer for steps")
+  }
+  return value
+}
+
+function seatDefaults<S extends Source>(value: Readonly<Record<number, readonly S[]>> | undefined, of: (source: S) => boolean) {
+  const entries = Object.entries(value ?? {}).map(([seat, sources]) => {
+    const index = Number(seat)
+    if (!Number.isSafeInteger(index) || index < 0) throw new RangeError("Invalid seat")
+    if (!sources.every(of)) throw new TypeError("Source of the wrong kind for this control")
+    return [index, Object.freeze([...sources])] as const
+  })
+  return Object.freeze(Object.fromEntries(entries)) as Readonly<Record<number, readonly S[]>>
+}
+
+const isAxisSource = (source: Source): source is AxisSource =>
+  source._tag === "Keys" || source._tag === "PadAxis" || source._tag === "Pointer"
+const isButtonSource = (source: Source): source is ButtonSource => source._tag === "Key" || source._tag === "Pad"
+
+/**
+ * Declare a continuous control. `steps` quantizes it so that frames stay small and compare exactly.
+ *
+ * @category Controls
+ * @since 1.0.0-alpha.3
+ */
+export function axis(sources: readonly AxisSource[], options: AxisOptions = {}): Axis {
+  if (!sources.every(isAxisSource)) throw new TypeError("Expected axis sources")
+  const quantization = steps(options.steps)
+  return Object.freeze({
+    _tag: "Axis" as const, sources: Object.freeze([...sources]),
+    seats: seatDefaults(options.seats, isAxisSource),
+    ...(quantization !== undefined && { steps: quantization })
+  })
+}
+
+/**
+ * Declare a button. `repeat` presses it again while it is held.
+ *
+ * @example
+ * ```ts
+ * import { Actions } from "arcadekit"
+ *
+ * const Ui = Actions.actions("ui", { up: Actions.button([Actions.key("ArrowUp")], { repeat: true }) })
+ * ```
+ *
+ * @category Controls
+ * @since 1.0.0-alpha.3
+ */
+export function button(sources: readonly ButtonSource[], options?: ButtonOptions & { readonly global?: false }): Button<false>
+export function button(sources: readonly ButtonSource[], options: ButtonOptions & { readonly global: true }): Button<true>
+export function button(sources: readonly ButtonSource[], options: ButtonOptions = {}): Button<boolean> {
+  if (!sources.every(isButtonSource)) throw new TypeError("Expected button sources")
+  const { repeat } = options
+  const timing = repeat === true ? repeatDefault : repeat ? { ...repeatDefault, ...repeat } : undefined
+  if (timing && ![timing.delay, timing.interval].every(n => Number.isSafeInteger(n) && n > 0)) {
+    throw new RangeError("Invalid repeat timing")
+  }
+  return Object.freeze({
+    _tag: "Button" as const, global: options.global === true, sources: Object.freeze([...sources]),
+    seats: seatDefaults(options.seats, isButtonSource),
+    ...(timing && { repeat: Object.freeze(timing) })
+  })
+}
+
+/** A named control. Its id is the wire, recording and persistence key. */
+export interface Action<out Id extends string = string, out C extends Control = Control> {
+  readonly id: Id
+  readonly control: C
+}
+
+/** Actions declared together. `Sail.steer` is an action, `Sail` is a group. */
+export type Group = Readonly<Record<string, Action>>
+
+/**
+ * Declare a feature's controls next to the feature. Each id is the group name, a dot and the control name.
+ *
+ * @example
+ * ```ts
+ * import { Actions } from "arcadekit"
+ *
+ * export const Sail = Actions.actions("sail", {
+ *   steer: Actions.axis([Actions.keys("KeyA", "KeyD")], { steps: 127 }),
+ *   boost: Actions.button([Actions.key("Space")])
+ * })
+ * ```
+ *
+ * @category Constructors
+ * @since 1.0.0-alpha.3
+ */
+export function actions<const N extends string, const C extends Readonly<Record<string, Control>>>(
+  name: N, controls: C
+): { readonly [K in keyof C & string]: Action<`${N}.${K}`, C[K]> } {
+  if (!name.trim() || name.includes(".")) throw new TypeError("Expected an action name without a dot")
+  const entries = Object.entries(controls).map(([control, value]) => {
+    if (value?._tag !== "Axis" && value?._tag !== "Button") throw new TypeError(`Invalid control ${control}`)
+    if (!control.trim() || control.includes(".")) throw new TypeError("Expected a control name without a dot")
+    return [control, Object.freeze({ id: `${name}.${control}`, control: value })] as const
+  })
+  return Object.freeze(Object.fromEntries(entries)) as unknown as {
+    readonly [K in keyof C & string]: Action<`${N}.${K}`, C[K]>
+  }
+}
+
+/** What a frame carries for an action: a number for an axis, a held button for a button. */
+export type Value<A> = A extends Action<string, infer C> ? C extends Axis ? number : boolean : never
+
+/** The names of a group that are buttons. */
+export type Buttons<G> = { [K in keyof G]: G[K] extends Action<string, Button> ? K : never }[keyof G]
+
+type SourceOf<C> = C extends Axis ? AxisSource : ButtonSource
+
+/** One action paired with the sources a seat drives it with. */
+export interface Binding {
+  readonly action: string
+  readonly sources: readonly Source[]
+}
+
+/**
+ * Pair an action with sources of the matching kind, replacing its declared defaults.
+ *
+ * @category Bindings
+ * @since 1.0.0-alpha.3
+ */
+export function bind<C extends Control>(
+  action: Action<string, C>, ...sources: readonly SourceOf<NoInfer<C>>[]
+): Binding {
+  return Object.freeze({ action: action.id, sources: Object.freeze([...sources]) as readonly Source[] })
+}
+
+const name = Schema.String.check(Schema.isNonEmpty())
+const index = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
+
+/** Persist bindings only. Declarations live in code. */
+export const Source: Schema.Codec<Source> = Schema.Union([
+  Schema.TaggedStruct("Key", { code: name }),
+  Schema.TaggedStruct("Pad", { button: index }),
+  Schema.TaggedStruct("Keys", { negative: name, positive: name }),
+  Schema.TaggedStruct("PadAxis", { axis: index }),
+  Schema.TaggedStruct("Pointer", { axis: Schema.Literals(["x", "y"]) })
+])
+
+export const Binding: Schema.Codec<Binding> = Schema.Struct({ action: name, sources: Schema.Array(Source) })
+
+/** The sources a seat drives an action with: its binding if it has one, else the declared default for that seat. */
+export function sourcesOf(action: Action, seat: number, bindings: readonly Binding[] = []): readonly Source[] {
+  const binding = bindings.find(entry => entry.action === action.id)
+  const kind = action.control._tag === "Axis" ? isAxisSource : isButtonSource
+  // A stored binding can outlive a control that changed kind, so ignore sources that no longer fit.
+  if (binding) return binding.sources.filter(kind)
+  return action.control.seats[seat] ?? action.control.sources
+}

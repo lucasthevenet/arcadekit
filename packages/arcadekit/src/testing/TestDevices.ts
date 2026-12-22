@@ -1,4 +1,5 @@
 import { Context, Effect, Layer } from "effect"
+import * as Actions from "../Actions.js"
 import * as Input from "../Input.js"
 import { sync } from "../internal/simulation.js"
 
@@ -129,38 +130,117 @@ export const button = (...args: Parameters<Hardware["button"]>) => control(d => 
 export const pad = (...args: Parameters<Hardware["pad"]>) => control(d => d.pad(...args))
 export const blur = control(d => d.blur())
 
-/** Drive the same profiles as a browser host, one absolute tick at a time. */
-export function make<const L extends Input.Layout, const C = never>(
-  layout: L, profiles: Input.Profiles<NoInfer<L>, C>, options: { readonly inputCapacity?: number; readonly players?: number } = {}
-): Rig<L, C> {
-  const controller = Input.controllers(layout, profiles, options)
-  const { device, pads } = hardware(controller)
+/** Absolute device ticks with the events each one applies before sampling. */
+function clock() {
   const pending = new Map<number, ((devices: Hardware) => void)[]>()
   let tick = 0
-  function frames() {
-    const events = pending.get(++tick)
-    pending.delete(tick)
-    if (events) for (const event of events) sync(event(rig))
-    return controller.sample(pads)
-  }
-  const sample = () => frames()[0]!
-  const rig: Rig<L, C> = Object.assign({
-    frames,
+  return {
     get tick() { return tick },
     at(time: number, event: (devices: Hardware) => void) {
       if (!Number.isSafeInteger(time) || time <= tick) throw new RangeError("Expected a future device tick")
       const events = pending.get(time) ?? []
       events.push(event)
       pending.set(time, events)
-      return rig
     },
-    sample,
-    advance(ticks: number) {
+    /** Enter the next tick and apply what was scheduled for it. */
+    next(rig: Hardware) {
+      const events = pending.get(++tick)
+      pending.delete(tick)
+      if (events) for (const event of events) sync(event(rig))
+    },
+    span(ticks: number) {
       if (!Number.isSafeInteger(ticks) || ticks < 0 || !Number.isSafeInteger(tick + ticks)) {
         throw new RangeError("Invalid device tick count")
       }
-      return Array.from({ length: ticks }, sample)
+      return { length: ticks }
     }
+  }
+}
+
+/** Drive the same profiles as a browser host, one absolute tick at a time. */
+export function make<const L extends Input.Layout, const C = never>(
+  layout: L, profiles: Input.Profiles<NoInfer<L>, C>, options: { readonly inputCapacity?: number; readonly players?: number } = {}
+): Rig<L, C> {
+  const controller = Input.controllers(layout, profiles, options)
+  const { device, pads } = hardware(controller)
+  const time = clock()
+  function frames() {
+    time.next(rig)
+    return controller.sample(pads)
+  }
+  const sample = () => frames()[0]!
+  const rig: Rig<L, C> = Object.assign({
+    frames,
+    get tick() { return time.tick },
+    at(when: number, event: (devices: Hardware) => void) {
+      time.at(when, event)
+      return rig
+    },
+    sample,
+    advance: (ticks: number) => Array.from(time.span(ticks), sample)
+  }, device)
+  return rig
+}
+
+export interface Seats extends Hardware {
+  readonly tick: number
+  /** Apply events before sampling this absolute tick. Equal ticks preserve insertion order. */
+  at(tick: number, event: (devices: Hardware) => void): this
+  /** One raw frame per seat, in seat order. */
+  sample(): readonly Actions.Frame[]
+  advance(ticks: number): readonly (readonly Actions.Frame[])[]
+}
+
+/**
+ * Drive the action samplers of one or more seats with virtual hardware, one absolute tick at a time.
+ *
+ * @example
+ * ```ts
+ * import { Actions } from "arcadekit"
+ * import { TestDevices } from "arcadekit/testing"
+ *
+ * const Sail = Actions.actions("sail", { boost: Actions.button([Actions.key("Space")]) })
+ * const seats = TestDevices.seats({ actions: [Sail] })
+ * seats.tap("Space").sample()[0]!.actions // { "sail.boost": { held: false, pressed: true } }
+ * ```
+ *
+ * @category Constructors
+ * @since 1.0.0-alpha.3
+ */
+export function seats(options: {
+  readonly actions: readonly (Actions.Action | Actions.Group)[]
+  /** Stations on this machine. One by default. */
+  readonly count?: number
+  /** Replacements for the declared defaults, by seat. */
+  readonly bindings?: Readonly<Record<number, readonly Actions.Binding[]>>
+}): Seats {
+  const count = options.count ?? 1
+  if (!Number.isSafeInteger(count) || count < 1) throw new RangeError("Invalid local player count")
+  const samplers = Array.from({ length: count }, (_, seat) => {
+    const bindings = options.bindings?.[seat]
+    return Actions.sampler({ actions: options.actions, seat, ...(bindings && { bindings }) })
+  })
+  const every = (run: (sampler: Actions.Sampler) => void) => { for (const sampler of samplers) run(sampler) }
+  const { device, pads } = hardware({
+    key: (code, down) => every(s => s.key(code, down)),
+    pointer: event => every(s => s.pointer(event)),
+    wheel: (x, y) => every(s => s.wheel(x, y)),
+    poll: states => every(s => s.poll(states)),
+    clear: () => every(s => s.clear())
+  })
+  const time = clock()
+  function sample() {
+    time.next(rig)
+    return Object.freeze(samplers.map(sampler => sampler.sample(pads)))
+  }
+  const rig: Seats = Object.assign({
+    sample,
+    get tick() { return time.tick },
+    at(when: number, event: (devices: Hardware) => void) {
+      time.at(when, event)
+      return rig
+    },
+    advance: (ticks: number) => Array.from(time.span(ticks), sample)
   }, device)
   return rig
 }
