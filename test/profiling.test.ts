@@ -16,7 +16,7 @@ import { Couriers, Dispatch } from "./legacy-couriers.ts"
 import { dominoes, settings as settings3D } from "./legacy-dominoes.ts"
 import { landing, settings } from "./legacy-landing.ts"
 import { Race } from "./legacy-track.ts"
-import { Drop, pegDrop } from "../examples/profiling/profiling.ts"
+import { Drop, pegDrop } from "./legacy-profiling.ts"
 import { Lobby, Pause, PauseRun } from "./legacy-relay.ts"
 
 it.live("a bounded, immutable window captures ordered spans without model, input or replay data", () =>

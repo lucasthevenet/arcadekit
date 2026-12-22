@@ -317,7 +317,25 @@ const sabotages: readonly Sabotage[] = [
   { rule: "a body that does not fit its schema fails the tick",
     breaks: "drops a message body that does not fit its schema and goes on with the tick",
     file: "internal/kernel/program.ts",
-    edits: [["  } catch {\n    made = Dropped\n  }", "  } catch (cause) {\n    throw cause\n  }"]] }
+    edits: [["  } catch {\n    made = Dropped\n  }", "  } catch (cause) {\n    throw cause\n  }"]] },
+
+  // The seam a development tool watches a session through
+  { rule: "the timeline asks the watching tool for a probe once per tick",
+    breaks: "keeps one entry per tick, with the commit of the session in it",
+    file: "internal/kernel/timeline.ts",
+    edits: [
+      ["  const step = (from: State, input: Input): Step => {", "  let asked = 0\n  const step = (from: State, input: Input): Step => {"],
+      ["    const watching = watch?.()", "    const watching = asked++ === 0 ? watch?.() : undefined"]
+    ] },
+  { rule: "the timeline keeps collecting its own facts while a tool watches",
+    breaks: "leaves the session's own confirmed events alone while it watches",
+    file: "internal/kernel/timeline.ts",
+    edits: [["          facts.push(fact)\n          watching.emitted?.(fact)", "          watching.emitted?.(fact)"]] },
+  { rule: "a session lets one tool watch it at a time",
+    breaks: "lets one tool watch a session at a time",
+    file: "internal/kernel/session.ts",
+    edits: [["      if (open !== undefined && watching !== undefined) throw new Error(\"A tool already watches this session\")",
+      "      if (false) throw new Error(\"A tool already watches this session\")"]] }
 ]
 
 const suites = [
@@ -332,7 +350,8 @@ const suites = [
   "test/scene-seats.test.ts",
   "test/server-court.test.ts",
   "test/worker.test.ts",
-  "test/scene-replica.test.ts"
+  "test/scene-replica.test.ts",
+  "test/inspect.test.ts"
 ]
 
 const root = join(dirname(import.meta.dirname), "")

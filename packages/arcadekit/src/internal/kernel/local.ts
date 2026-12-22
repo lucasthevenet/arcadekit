@@ -17,7 +17,7 @@ import { TickFailed } from "../errors.js"
 import { Id as PlayerId } from "../roster.js"
 import { recordOf } from "./contract.js"
 import { program } from "./program.js"
-import type { Fact, Foreign, Inside, Input, Link, Live, Node, Note, Record_, Seat, State } from "./records.js"
+import type { Fact, Foreign, Inside, Input, Link, Live, Node, Note, Probe, Record_, Seat, State } from "./records.js"
 import { receive, shownBy, type Peer } from "../../replication/peer.js"
 import { inside } from "./records.js"
 import { route, strongest } from "./routing.js"
@@ -65,12 +65,23 @@ export interface Shell<E = never, R = never> {
   readonly state: State
   /** Every node of the tree, local and simulated, as its view sees it. */
   readonly snapshots: () => ReadonlyMap<string, Snapshot>
+  /**
+   * Every node of one commit of the local tree, with the logic, props and place each one derives from it. A tool
+   * reads a retained commit this way; the tree itself reads `state`.
+   */
+  readonly nodes: (state: State) => readonly Live[]
   /** The root of the tree, for a host that mounts one component. */
   readonly root: () => Snapshot
   /** One host tick from the raw frame of each seat. */
   readonly tick: (raw: Readonly<Record<string, Frame>>) => Effect.Effect<void, TickFailed | E, Scope.Scope | R>
   /** Deliver what a view raised. An inert view is ignored, as a capture of everything makes it. */
   readonly raise: (raised: Raised) => void
+  /**
+   * Watch every tick of the local tree. `open` is asked once before each host tick and answers with the probe for
+   * it. The sessions below are watched through `Running.watch`, one by one, because each has a clock of its own.
+   * Only one tool may watch a tree at a time.
+   */
+  readonly watch: (open: (() => Probe | undefined) | undefined) => void
   /** The sessions behind the tree, by the path of the node that selected them. */
   readonly sessions: ReadonlyMap<string, Running<E, R>>
   /** How each session stands with its room, by the path of the node that selected it. */
@@ -176,6 +187,7 @@ export function shell<E = never, R = never>(screen: AnyScreen, options: Options<
   let before = state
   const previous = new Map<string, State>()
   let last: Input = { roster: seats, frames: {} }
+  let watching: (() => Probe | undefined) | undefined
   reconcile()
 
   const queue = (seat: string) => {
@@ -388,11 +400,14 @@ export function shell<E = never, R = never>(screen: AnyScreen, options: Options<
       last = { roster: seats, frames, confirmed }
       const nodes = new Map(state.nodes.map(node => [node.path, node]))
       before = state
+      const seen = watching?.()
       try {
         state = game.tick(state, last, {
+          ...seen,
           ran: (path, effect, seat) => started.push({ node: nodes.get(path)!, effect, seat }),
           watched: (path, key, stream, seat) => feeds.push({ node: nodes.get(path)!, key, stream, seat }),
           submitted: (at, note, seat) => {
+            seen?.submitted?.(at, note, seat)
             const shown = replicas.get(at)
             if (shown) shown.notes.push(note)
             else sessions.get(at)?.post(seat, note)
@@ -556,7 +571,12 @@ export function shell<E = never, R = never>(screen: AnyScreen, options: Options<
     get sessions() { return sessions },
     get links() { return links },
     seats: seats.map((player, seat) => Object.freeze({ seat, player })),
+    watch(open) {
+      if (open !== undefined && watching !== undefined) throw new Error("A tool already watches this tree")
+      watching = open
+    },
     snapshots: () => snapshots(taken()),
+    nodes: game.nodes,
     root() {
       // The application's own root, not the host's: a view asks for the slots its logic selected.
       return snapshots(taken()).get(where)!

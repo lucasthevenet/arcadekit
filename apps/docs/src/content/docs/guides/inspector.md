@@ -3,39 +3,60 @@ title: "Inspect a running game"
 topics: [inspector]
 ---
 
-Mount the inspector in the same Effect scope as your game during development. It works with any renderer hosted by `BrowserHost`. The overlay runs in a local iframe and has no server, network connection or dependency on Effect UI.
+Mount the inspector in the same Effect scope as your page during development. It works with any handle `Screen.attach` returns, whatever the view draws. The panel runs in a local iframe and has no server, network connection or dependency on Effect UI.
 
 ```ts
 import { Effect } from "effect"
-import { BrowserHost } from "arcadekit/browser"
-import { Inspector } from "arcadekit/inspector"
-import { RelayScreen } from "./examples/relay/relay-canvas.ts"
+import { Screen } from "arcadekit/browser"
+import { Inspect } from "arcadekit/inspector"
+import { Pad, SorterView } from "./examples/inspector/inspector.ts"
 
-export function debug(canvas: HTMLCanvasElement) {
+export function debug(element: HTMLElement) {
   return Effect.scoped(Effect.gen(function*() {
-    const game = yield* BrowserHost.mountEffect(RelayScreen, {}, canvas)
-    yield* Inspector.mount(game, { open: true, maxTicks: 600 })
-    yield* game.awaitExit
+    const handle = yield* Screen.attach(SorterView, element, { actions: [Pad] })
+    yield* Inspect.mount(handle, { open: true, maxTicks: 600 })
+    yield* Screen.drive(handle, element)
   }))
 }
 ```
 
-**Pause** stops simulation ticks. Use the arrows to browse history or advance one tick at the live edge. Dragging the timeline previews a committed tick without running policies or changing live state. The host redraws historical scenes while their original instances still own their resources. If an instance has retired, the canvas stays at the latest tick and the panel labels the difference. **Resume** and Escape return to the latest simulation state, clear held keys and reset the frame clock. Background effects and loading can still finish while paused.
+A page is a tree: the local scenes of the page itself, and the sessions they select as children. The transport bar's picker says which part the panel reads. **Local tree** shows every node, the sessions included; a session shows that board on its own, with the clock, the checkpoint and the recording that belong to it.
 
-| Panel | What to look for |
+**Pause** stops the host clock, so every session under it stops with it. Use the arrows to browse the window or advance one tick while paused. Scrubbing the timeline reads a committed tick: models, worlds, events and messages come from that commit, while the canvas keeps drawing the live state. **Resume** returns to the live edge.
+
+| Tab | What to look for |
 | --- | --- |
-| **Scenes** | Select a scene instance to see its status, local tick, model, sampled input, props, prepared data and random state. Changed scalar fields show the preceding value. |
-| **Activity** | Filter messages, events and transitions by kind, name or scene. Transitions show changes to the child tree and requests to join or leave a session. Select a row to inspect its tick and expand the payload and inspect event sources, including the originating player slot. |
-| **World** | Enter an entity index or step between live entities. Inspect its generation, components, incoming and outgoing relations, resources and scheduled systems. |
+| **Tree** | Select a node to see its path, key, model, props, place in the tree and random state. Changed scalar fields show the preceding value. |
+| **Activity** | Filter messages, events and transitions by kind, name or scene. Transitions show nodes the tree mounted or unmounted. Select a row to read its payload and the seat that submitted it. |
+| **World** | Enter an entity index or step between live entities. Inspect its generation, components, relations, resources and the systems that ran. |
 | **Profile** | Select a slow tick, inspect its system timings and compare display frames, memory and network samples. |
 
-Pass a `Session.open` handle instead to follow a manually stepped game in a browser. **Freeze history** pins the displayed window while the simulation continues. Return to live to see new commits.
+Pass a `Session.Running` instead of a handle to follow a game you step yourself, in a browser or in a test. It has no display frames and no clock of its own, so the transport only browses what the tool has seen.
 
-The default launcher starts in `"BottomRight"`. Set `position` to another corner or use the panel menu. `yield* inspector.open` expands the panel, `yield* inspector.close` minimizes it and `yield* inspector.stop` removes it. Scope exit releases history and resumes a paused host. `Inspector.layer(game, options)` mounts for a layer's lifetime. Mounting twice on the same handle, passing an invalid history size or mounting without a browser document fails with `Inspector.Unavailable`.
+The launcher starts in `"BottomRight"`. Set `position` to another corner or move it from the panel menu. `yield* panel.open` expands the panel, `yield* panel.close` minimizes it and `yield* panel.stop` removes it and hands the clock back. `Inspect.layer(source, options)` mounts for a layer's lifetime. Mounting twice over one tree, or mounting without a browser document, fails with `Inspect.Unavailable`: the kernel lets one tool watch a session at a time, so `Profile.attach` over a page the panel already watches fails the same way.
 
-History holds references to the last `maxTicks` completed ticks (default 300) and their starting state, even when minimized. Lower the limit for memory-heavy worlds. **Clear history** starts a new window at the live tick. Encoding happens on export, so large replays can take time.
+The window holds the last `maxTicks` ticks (default 300), their commits and their timings, even when minimized. Lower it for memory-heavy worlds. **Clear** starts a new window at the live tick and leaves a paused game paused. Nothing is measured while no tool watches, so a page without the panel pays one call per tick and allocates nothing.
 
-- **Checkpoint** downloads the selected state. `yield* inspector.checkpoint` returns its JSON for `Session.restore`.
-- **Replay** downloads the whole retained window. `yield* inspector.recording` returns a `Replay.Recording` for `Replay.verify`, `Replay.seek` or `Replay.branch`. Use the same optional `build` key during playback. Encoding failures surface as `Replay.RecordingError` and leave the game running.
+- **Checkpoint** downloads the selected tick of the selected session. `yield* panel.checkpoint` returns the same JSON, which `Session.run` accepts as `checkpoint`.
+- **Replay** downloads what the session recorded. `yield* panel.recording` returns a `Replay.Recording` for `Replay.verifySession` or `Replay.over`. A session only records when it was asked to.
+- **Load** opens a checkpoint or a recording from disk and browses it against the selected session's logic, without touching the live game. The live edge is one click away.
 
-Review checkpoints and replays before sharing files. They include full simulation data even when a value is collapsed or shortened on screen. Run `pnpm run test:inspector` to exercise the overlay in Chromium and check an exported replay in Node.
+Review checkpoints and replays before sharing files. They include full simulation data even when a value is collapsed or shortened on screen.
+
+```ts
+import type { Colliders } from "arcadekit/inspector"
+
+const surface = () => {
+  const canvas = document.querySelector("canvas")
+  return canvas === null ? undefined : { canvas, size: [12, 9] as const }
+}
+
+export const collisions = {
+  surface,
+  project: ({ size, x, y }: Colliders.Point) => ({ x: size[0] / 2 + x, y })
+}
+```
+
+Pass `collisions` to draw solver geometry over your own canvas: the panel asks for the canvas each frame, you say where a point in world space lands on it, and the overlay follows the tick the panel shows. `Profile.attach(source, options)` is the profiler alone, without a panel, for a bench or a test: `yield* profile.snapshot` returns the same JSON the **Report** button downloads, and `Profile.traffic()` wraps a `Transport.Connection` to count the bytes a session sends and receives.
+
+Run `pnpm run test:inspector` to exercise the panel in Chromium and check an exported replay in Node.

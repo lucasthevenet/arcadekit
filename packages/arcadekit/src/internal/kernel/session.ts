@@ -19,7 +19,7 @@ import { type AnyLogic, compiledOf, recordOf } from "./contract.js"
 import { load, save } from "./checkpoint.js"
 import { program, type Program } from "./program.js"
 import { type Reads, reads } from "./reading.js"
-import { type Fact, type Model, nodeAt, type Note, type Record_, type State } from "./records.js"
+import { type Fact, type Model, nodeAt, type Note, type Probe, type Record_, type State } from "./records.js"
 import { type Progress, sessionTimeline, type Timeline } from "./timeline.js"
 
 /**
@@ -116,6 +116,13 @@ export interface Running<E = never, R = never> extends Reads {
   readonly outgoing: (player: string, frame: Frame) => Frame
   /** Raise or lower the seat count of a local session. Raising admits a player, lowering lets one leave. */
   readonly seat: (count: number) => void
+  /**
+   * Watch every tick this session runs, rollbacks included. `open` is asked once before each tick and answers with
+   * the probe for it, so a tool also learns where one tick ends and the next begins. Pass `undefined` to stop
+   * watching; while nobody watches, a tick costs one call and allocates nothing more than it always did. Only one
+   * tool may watch a session at a time.
+   */
+  readonly watch: (open: (() => Probe | undefined) | undefined) => void
   /** Stop or start the clock of a local session, which is how a tree pauses a game only this machine plays. */
   readonly freeze: (frozen: boolean) => void
   /**
@@ -159,8 +166,10 @@ export function open<E = never, R = never>(child: Child<AnyLogic>, options: Open
     ? recorder(game, start, { props: plan.props, checkpointInterval, ...(authority !== undefined && { authority }) })
     : undefined
   const confirmations: { readonly tick: number; readonly facts: readonly Fact[] }[] = []
+  let watching: (() => Probe | undefined) | undefined
 
   const line = sessionTimeline(game, start, {
+    watch: () => watching?.(),
     ...(authority !== undefined && { authority }),
     maxPrediction: window,
     ...(retain !== undefined && { retain }),
@@ -285,6 +294,10 @@ export function open<E = never, R = never>(child: Child<AnyLogic>, options: Open
     freeze(next) {
       if (plan.mode !== "local") throw new TypeError("Only a local session owns its clock")
       frozen = next
+    },
+    watch(open) {
+      if (open !== undefined && watching !== undefined) throw new Error("A tool already watches this session")
+      watching = open
     },
     tick(frames = {}, home) {
       return Effect.suspend<State, TickFailed | E, R>(() => {

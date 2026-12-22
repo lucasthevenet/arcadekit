@@ -1,3 +1,7 @@
+/** Byte and packet counters for a transport link, shared by both profilers. Payloads are never retained. */
+import * as Effect from "effect/Effect"
+import type { Connection, Failure } from "../transport/Transport.js"
+
 const encoder = new TextEncoder()
 
 export function counters() {
@@ -16,5 +20,18 @@ export function counters() {
     pressure() { backpressure++ },
     read: () => ({ sentPackets, receivedPackets, sentBytes, receivedBytes, backpressure }),
     reset() { sentPackets = receivedPackets = sentBytes = receivedBytes = backpressure = 0 }
+  }
+}
+
+/** Wrap a link so that every accepted packet and every backpressure failure is counted. */
+export const measuring = (tally: ReturnType<typeof counters>) => (connection: Connection): Connection => {
+  const observe = <A>(effect: Effect.Effect<A, Failure>) =>
+    Effect.tapError(effect, error => Effect.sync(() => {
+      if (error.reason === "backpressure") tally.pressure()
+    }))
+  return {
+    receive: Effect.tap(observe(connection.receive), packet => Effect.sync(() => tally.packet("received", packet))),
+    send: packet => Effect.tap(observe(connection.send(packet)), () => Effect.sync(() => tally.packet("sent", packet))),
+    close: connection.close
   }
 }

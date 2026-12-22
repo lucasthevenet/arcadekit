@@ -13,7 +13,7 @@ import { hash } from "../../replay/values.js"
 import { Desync, WindowExceeded } from "../../multiplayer/errors.js"
 import { save } from "./checkpoint.js"
 import type { Program } from "./program.js"
-import type { Fact, Input, Note, State } from "./records.js"
+import type { Fact, Input, Note, Probe, State } from "./records.js"
 
 /** One tick: what entered it, the commit it produced, and the events that commit emitted. */
 interface Step {
@@ -59,6 +59,11 @@ export interface Options {
   readonly maxPrediction?: number
   /** The member whose frame may carry a `Message.authority`. */
   readonly authority?: string
+  /**
+   * What opens each simulated tick, asked once before the tick runs, rollbacks included. A development tool sets it
+   * and takes it away again, so a session nobody watches pays one call and allocates nothing more.
+   */
+  readonly watch?: () => Probe | undefined
 }
 
 export interface Progress {
@@ -116,7 +121,9 @@ export interface Timeline {
  * @since 1.0.0-alpha.3
  */
 export function sessionTimeline(program: Program, start: State, options: Options = {}): Timeline {
-  const { onConfirmed, hashInterval = 0, maxPrediction = Number.MAX_SAFE_INTEGER, authority, retain = 600 } = options
+  const {
+    onConfirmed, hashInterval = 0, maxPrediction = Number.MAX_SAFE_INTEGER, authority, retain = 600, watch
+  } = options
   if (!Number.isSafeInteger(retain) || retain < 1) throw new RangeError("Invalid retention window")
   /** Two runs of one tick are the same when their commits are, worlds included. */
   const same = (a: State, b: State) => program.compare(a) === program.compare(b)
@@ -124,7 +131,17 @@ export function sessionTimeline(program: Program, start: State, options: Options
   /** Run one tick and keep what it emitted, which is all a later confirmation of that tick needs. */
   const step = (from: State, input: Input): Step => {
     const facts: Fact[] = []
-    return { input, state: program.tick(from, input, { emitted: fact => facts.push(fact) }), facts }
+    const watching = watch?.()
+    const probe: Probe = watching === undefined
+      ? { emitted: fact => facts.push(fact) }
+      : {
+        ...watching,
+        emitted: fact => {
+          facts.push(fact)
+          watching.emitted?.(fact)
+        }
+      }
+    return { input, state: program.tick(from, input, probe), facts }
   }
   const tail: Step[] = []
   const sent = new Map<number, Draft>()

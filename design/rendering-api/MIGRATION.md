@@ -238,7 +238,7 @@ window of the last `retain` confirmed ticks (default 600, ten seconds at 60 Hz),
 | dominoes | world, Three, rapier 3D | **migrated** (`examples/dominoes/dominoes.ts`): the camera is a local scene the page places, and the Three.js view reads it through its own `uses` |
 | harbor | kernel already (phase 3) | — |
 | input | layouts, rebinding, canvas | **migrated** (`examples/input/input.ts`): per-seat default sources on the action, `Actions.Bindings` for rebinding; an axis cannot be rebound by listening, and a zone is a fraction of the page rather than of the canvas |
-| inspector | `Inspector.*` | **inspector**: node paths and the profiler hook exist (`Probe.timing`), the module does not |
+| inspector | `Inspector.*` | **migrated** (`examples/inspector/inspector.ts`): `Inspect.mount` watches a `Screen.attach` handle or a `Session.Running`, with the whole tree, its worlds, its history and its profile. `Screen.Handle.clock` pauses, steps and reports what a tick and a frame cost |
 | inventory | scene | **migrated** (`examples/inventory/inventory.ts`): the shop owns the items, the local bench holds the selection until the shop says how the attempt ended |
 | landing | world, canvas | **migrated** (`examples/landing/`): a kernel simulation holds the solver's world, and `Physics2D.Contact` reaches `update` like any other message. `test/scene-physics.test.ts` covers rollback and restore |
 | level | `Level.*`, assets | **migrated** (`examples/level/level.ts`): spawned links live in a world resource because `$.write` runs after the handler, and a `Dispatcher` local scene loads maps with `$.run` |
@@ -250,7 +250,7 @@ window of the last `retain` confirmed ticks (default 600, ten seconds at 60 Hz),
 | players | roster, per-player input, `ServerHost` | **migrated** (`examples/players/arena.ts`, `round.ts`): a `Scene.simulation` keyed by `Player.Id` per member, laps banked by the scene above, and eligibility held by each entrant instead of a list saved at launch |
 | plugins | `Plugin.*` | **migrated** (`examples/plugins/plugins.ts`) with no new API: a plugin is a scene a build selects, `uses` is its dependency, and a checkpoint from a build with the kite is refused by one without it. Lost: dependency versions, `owns`, capability and host claims, one schedule from several packages, and a `build` fingerprint in a recording |
 | pong | scene, canvas | **migrated** (`examples/pong/court.ts`) |
-| profiling | `Inspector.*`, world | inspector (above) |
+| profiling | `Inspector.*`, world | **migrated** (`examples/profiling/profiling-view.ts`): Peg Drop under `Inspect.mount` with the profile tab and the collision overlay; `bench/profiling.ts` measures `Profile.attach` against a bare session |
 | progression | scene | **migrated** (`examples/progression/progression.ts`): the reef is the game, the local scene keeps the last thing it said |
 | quality | `Quality.*`, camera | **migrated** (`examples/quality/quality.ts`): the view samples `h.cost` into `Quality.adaptive` and `Canvas.configure({ resolution })` reads the chosen step |
 | race | `Policy`, `Replay`, `Session.open` | **migrated** (`examples/race/race.ts`, `ranked.ts`): `Policy.onConfirmed` sees the event alone, so the event carries the run id |
@@ -258,7 +258,7 @@ window of the last `retain` confirmed ticks (default 600, ten seconds at 60 Hz),
 | relay | scene, canvas | **migrated** (`examples/relay/relay.ts`) |
 | replication | `Multiplayer`, projections | **migrated** (`examples/replication/replication.ts`): `Replica.define(...).project(logic, …)` on `SessionHost.host({ replication })`, shown by `Session.replica` |
 | rink | canvas | **migrated** (`examples/rink/rink.ts`) |
-| rollback | `Multiplayer`, `Inspector` | **migrated** (`examples/rollback/*`): the lab hosts a kernel session and two clients in the page and reads prediction, correction and rollback counts out of Coral's own `session.progress()`, so it keeps no copy of the simulation. It carries its own two-lane sprint (`examples/rollback/rollback-scene.ts`) instead of the online race. `Inspector` has no kernel equivalent, so the page's own readout replaced it, and the last rewind range became the count of mispredicted ticks, which is what `Progress` reports |
+| rollback | `Multiplayer`, `Inspector` | **migrated** (`examples/rollback/*`): the lab hosts a kernel session and two clients in the page and reads prediction, correction and rollback counts out of Coral's own `session.progress()`, so it keeps no copy of the simulation. It carries its own two-lane sprint (`examples/rollback/rollback-scene.ts`) instead of the online race. The page's own readout replaced the inspector, and the last rewind range became the count of mispredicted ticks, which is what `Progress` reports |
 | rooms | `Multiplayer`, `ServerHost` | **migrated** (`examples/rooms/*`): one kernel session per room, `teams` in seat order sizes the match, `host.admit` holds every member for the room's lifetime so a dropped page reconnects to its own seat, and the lobby hands its socket to the tree through `Session.Transport`. |
 | server | `ServerHost`, `ClientHost` | **migrated** (`examples/server/server.ts`): `SessionHost.host` with `admit`, `Seat.serve` and `SessionHost.pace` |
 | shared | shared scenes | — |
@@ -271,7 +271,7 @@ window of the last `retain` confirmed ticks (default 600, ten seconds at 60 Hz),
 | turns | scene | **migrated** (`examples/turns/turns.ts`): the bot plays in `step`, and the local table covers the cards between rounds |
 | worker | worker transport | **migrated** (`examples/worker/*`): the thread hosts the session on `Transport.port(self)` and paces it, the page joins that match through `Session.Transport` and draws the shoal from the model. `WorkerHost` keeps serving old scenes until phase 6 |
 
-What no kernel scene can express yet, in one list: the outbox, `Inspector`, and plugins.
+What no kernel scene can express yet, in one list: nothing on this list is left. The outbox, plugins, the inspector and replication projections all have a kernel form.
 
 Done since: a projection of a committed session reaches one member alone (`Replica.define(contract).project(logic,
 options)` reads a `Replica.Commit`, `SessionHost.Options.replication` serves every connection one, and
@@ -286,6 +286,9 @@ Closed in this phase: audio (`Audio.cue` driven by `on`, `press` or `step`, with
 adaptive quality's frame cost (`h.cost`), on-screen input zones (`Actions.press({ zone })`,
 `Actions.pointer(axis, { zone })`), and scene transitions, which now blend: a crossfade follows the scene that
 draws the surface's bottom layer, so replacing that scene crossfades on the Canvas 2D adapter and a toast over it does not.
+Also closed: the inspector. `arcadekit/inspector` reads a tree through `Screen.attach`'s handle or a bare
+`Session.Running`, with no hook of its own: the per-tick `watch` seam on a session, a tree and a host hands it the
+`Probe` the kernel already fills, so a page nobody watches pays one call a tick. One tool watches one tree at a time.
 Also closed: asset manifests on a renderer panel (`withAssets` on all four renderers, with the surface owning each
 lease and a load failure ending the host with `Asset.LoadError`), the surface size a panel without its own `size`
 reads while the commit asks it for children, and the accessible name a view gives a panel it draws with

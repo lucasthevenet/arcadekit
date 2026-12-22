@@ -100,6 +100,11 @@ nav button[aria-pressed=true] #count { background: var(--tint) }
 #clear { margin-left: auto }
 .filters { padding: 12px 14px 6px }
 .filters > * { border: 1px solid var(--rim); border-radius: 6px; padding: 6px 9px; background: var(--panel); font-size: 12px }
+#session {
+  border: 1px solid var(--rim); border-radius: 6px; padding: 3px 6px; background: var(--panel);
+  font: 11px var(--mono); max-width: 45%; margin-left: 6px
+}
+#session:empty, #session:has(option:only-child) { display: none }
 #query { flex: 1 }
 #query::placeholder { color: var(--muted) }
 #content {

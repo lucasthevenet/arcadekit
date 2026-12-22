@@ -91,9 +91,47 @@ export type Hosted = InScope<"Bindings"> | Painting | Scope.Scope
 
 const sixty = Tick.fixed(60)
 
+/** What one display frame of a host cost, for a development tool that watches it. */
+export interface Drawn {
+  /** The commit this frame presented. */
+  readonly tick: number
+  /** Milliseconds since the previous frame, or `null` for the first frame after a pause or a hidden page. */
+  readonly intervalMs: number | null
+  readonly drawMs: number
+  /** Host ticks run since the previous frame. */
+  readonly steps: number
+  readonly dropped: number
+  readonly backlog: number
+}
+
+/** What a development tool hears from a running host. Nothing is measured while nobody listens. */
+export interface Watcher {
+  /** One host tick: the commit it produced and what it cost, the sessions it advanced included. */
+  readonly ticked?: (tick: number, ms: number) => void
+  readonly drawn?: (frame: Drawn) => void
+}
+
+/**
+ * The clock of a mounted tree, for a development tool. Pausing stops the simulation and leaves drawing, the devices
+ * and the effects scenes started alone, so a paused game still answers the page.
+ */
+export interface Clock {
+  /** Simulation steps per second, whatever the display does. */
+  readonly hz: number
+  readonly paused: boolean
+  readonly pause: () => void
+  readonly resume: () => void
+  /** Run one host tick while paused. It happens on the next tick the host asks for. */
+  readonly step: () => void
+  /** Hear what each host tick and each display frame cost. One listener at a time. */
+  readonly watch: (listener: Watcher | undefined) => void
+}
+
 /** A mounted tree. A test ticks it by hand; `run` ticks it on animation frames. */
 export interface Handle<E = never, PR = never> {
   readonly shell: Shell<E, PR>
+  /** Stop, step and resume the clock, and watch what each display frame cost. */
+  readonly clock: Clock
   /** One host tick: sample the devices, run the tree, redraw. */
   readonly tick: Effect.Effect<void, TickFailed | E, Scope.Scope | PR>
   /** Hand a physical source to the seat waiting for a binding. The real devices do this themselves. */
@@ -173,8 +211,21 @@ export function attach<S extends Shape, U, B, R, R2, E = never, PR = never>(
       }
     ), Painting, surfaces.service)
 
+    // A development tool stops the clock. The host keeps asking for ticks, and each one is refused until it steps.
+    let paused = false
+    let due = 0
+    let watching: Watcher | undefined
+    let shown: number | undefined
+    let steps = 0
     const tick = Effect.gen(function*() {
+      if (paused) {
+        if (due === 0) return
+        due--
+      }
+      const started = watching?.ticked === undefined ? 0 : performance.now()
       yield* tree.tick(seats.frames(devices.gamepads()))
+      watching?.ticked?.(tree.state.tick, performance.now() - started)
+      steps++
       const before = seats.seats
       seats.refresh()
       if (seats.seats !== before) listen() // A rebind changed what every sampler reads.
@@ -183,10 +234,42 @@ export function attach<S extends Shape, U, B, R, R2, E = never, PR = never>(
     yield* tick
     return {
       shell: tree,
+      clock: {
+        hz: (options.clock ?? sixty).hz,
+        get paused() { return paused },
+        pause() {
+          paused = true
+          shown = undefined
+        },
+        resume() {
+          paused = false
+          due = 0
+          shown = undefined
+        },
+        step() { due++ },
+        watch(listener) {
+          if (listener !== undefined && watching !== undefined) throw new Error("A tool already watches this host")
+          watching = listener
+          shown = undefined
+        }
+      },
       tick,
       tap: (seat, source) => void seats.tap(seat, source),
       draw(at, time) {
+        const started = watching?.drawn === undefined ? 0 : performance.now()
         surfaces.draw(at, time)
+        if (watching?.drawn !== undefined) {
+          watching.drawn({
+            tick: tree.state.tick,
+            intervalMs: shown === undefined ? null : time - shown,
+            drawMs: performance.now() - started,
+            steps,
+            dropped: at.dropped,
+            backlog: at.backlog
+          })
+          shown = time
+        }
+        steps = 0
         return surfaces.failure
       }
     }
@@ -205,6 +288,21 @@ export function run<S extends Shape, U, B, R, R2, E = never, PR = never>(
 ): Effect.Effect<never, Asset.LoadError, Exclude<R | R2, Hosted> | Scope.Scope | PR> {
   return Effect.gen(function*() {
     const handle = yield* attach(screen, element, options)
+    return yield* drive(handle, element, options)
+  }) as Effect.Effect<never, Asset.LoadError, Exclude<R | R2, Hosted> | Scope.Scope | PR>
+}
+
+/**
+ * Run a tree `attach` mounted at a fixed rate until the scope closes, which is what `run` does with the handle it
+ * keeps. A page that also mounts a development tool attaches, mounts the tool on the handle, and drives it here.
+ *
+ * @category Hosts
+ * @since 1.0.0-alpha.3
+ */
+export function drive<E, PR>(
+  handle: Handle<E, PR>, element: Element, options: Pick<Options<E, PR>, "clock"> = {}
+): Effect.Effect<never, Asset.LoadError, Scope.Scope | PR> {
+  return Effect.gen(function*() {
     const win = element.ownerDocument.defaultView!
     const clock = Tick.driver(options.clock ?? sixty)
     const next = animationFrame(win)
@@ -219,5 +317,5 @@ export function run<S extends Shape, U, B, R, R2, E = never, PR = never>(
       // An asset the store could not load is not: it ends the run with the store's own error, never swallowed.
       if (failed) return yield* failed._tag === "AssetLoadError" ? Effect.fail(failed) : Effect.die(failed)
     }))
-  }) as Effect.Effect<never, Asset.LoadError, Exclude<R | R2, Hosted> | Scope.Scope | PR>
+  }) as Effect.Effect<never, Asset.LoadError, Scope.Scope | PR>
 }

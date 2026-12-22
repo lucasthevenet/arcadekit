@@ -228,7 +228,14 @@ const sabotages: readonly Sabotage[] = [
     edits: [["    if (same === undefined) placed.push(child)", "    if (same === undefined || at >= 0) placed.push(child)"]] },
   { rule: "a view drawn for one member is asked about all of them", breaks: "asks a view only about the members",
     file: "internal/kernel/sights.ts",
-    edits: [["key === undefined ? name : `${name}\\0${key}`", "key === undefined ? name : name"]] }
+    edits: [["key === undefined ? name : `${name}\\0${key}`", "key === undefined ? name : name"]] },
+
+  // The seam a development tool watches a tree through
+  { rule: "a watching tool's probe does not replace the tier's own keys",
+    breaks: "delivers an effect's result to the life of the scene that started it",
+    file: "internal/kernel/local.ts",
+    edits: [["          ...seen,\n          ran: (path, effect, seat) => started.push({ node: nodes.get(path)!, effect, seat }),",
+      "          ran: () => {},"]] }
 ]
 
 const suites = [

@@ -1,3 +1,9 @@
+/**
+ * Phase 5 of `design/rendering-api/PLAN.md`: Peg Drop on the scene kernel, under the kernel inspector.
+ *
+ * The page is a local scene with one session under it, so the panel's clock, profile and collision overlay all act
+ * on the board, and the score in the page comes from the events the session emitted.
+ */
 import assert from "node:assert/strict"
 import { readFile } from "node:fs/promises"
 import { browserTest } from "./example-browser.mjs"
@@ -38,7 +44,9 @@ browserTest("profiling", async open => {
   await mode("Memory")
   assert.match(await byId("content").innerText(), /Physics snapshots\s+\d+\.\d KiB/)
   await mode("Network")
-  assert.match(await byId("content").innerText(), /Packets sent \/ received\s+[1-9]/)
+  // A local session has no link of its own, so the counters it does have are the ones the timeline keeps.
+  assert.match(await byId("content").innerText(), /Prediction lead\s+0/)
+  assert.match(await byId("content").innerText(), /Rollbacks\s+0/)
   const ready = page.waitForEvent("download")
   await byId("report").click()
   const file = await ready
@@ -47,8 +55,9 @@ browserTest("profiling", async open => {
   const { ticks, frames, summary } = JSON.parse(json)
   assert.ok(ticks.length > 0 && ticks.length <= 240)
   assert.ok(frames.some(frame => frame.intervalMs > 0 && frame.drawMs >= 0))
-  assert.ok(ticks.some(tick => tick.network.receivedBytes > 0 && tick.memory.bodies >= 59))
-  assert.ok(ticks.some(tick => tick.scenes[0].systems.some(s => s.name === "Collect")))
+  assert.ok(ticks.some(tick => tick.memory.bodies >= 59), "no solver bodies in the report")
+  assert.ok(ticks.some(tick => tick.nodes.some(node => node.systems.some(s => s.name === "Collect"))))
+  assert.ok(ticks.every(tick => tick.ms !== null), "a host tick was not measured")
   assert.equal(summary.sampleErrors, 0)
   assert.doesNotMatch(json, /model|randomSeed|packet":|vertices|checkpoint|Released/)
   await byId("collisions").click()
@@ -59,6 +68,7 @@ browserTest("profiling", async open => {
   await page.evaluate(() => window.dispatchEvent(new Event("pagehide")))
   await page.locator("#burst").waitFor({ state: "detached" })
   assert.equal(await page.locator("#score").count(), 0)
+  assert.equal(await page.locator("iframe").count(), 0)
   await page.close()
 
   const phone = await open(385, true)

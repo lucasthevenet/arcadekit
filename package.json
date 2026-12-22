@@ -102,7 +102,7 @@
     "test:renderers": "pnpm run build && vitest run --project browser test/browser/renderers.test.ts test/browser/lighting.test.ts",
     "test:save": "pnpm run build:core && vitest run --project browser test/browser/save.test.ts",
     "test:replay": "pnpm run build:physics && vitest run --project e2e test/replay.e2e.mjs",
-    "test:inspector": "pnpm run build:core && vitest run --project e2e test/inspector.e2e.mjs",
+    "test:inspector": "pnpm run build:core && vitest run --project e2e test/inspect.e2e.mjs test/inspector.e2e.mjs",
     "test:harbor": "pnpm run build:core && vitest run --project e2e test/harbor.e2e.mjs",
     "test:input": "pnpm run build:core && vitest run --project browser --project e2e test/browser/input.test.ts test/input.e2e.mjs",
     "test:spatial": "pnpm run build:core && vitest run --project e2e test/spatial.e2e.mjs",

@@ -15,10 +15,12 @@ Dispositions:
 - **covered by `<file>: <test>`** — a named kernel test already asserts it. Every such claim names a test whose
   assertion was read, not a test whose title sounded right.
 - **gone because `<reason>`** — the rule itself does not exist on the kernel. Each cites a DESIGN.md section.
-- **delete in phase 6** — the old module is still in use by a family another worker is migrating (online: `server`,
-  `rooms`, `worker`, `rally`, `rollback`, `social`, `replication`, `multiplayer`, `membership`, `client-host`;
-  runtime: `inspector`, `profiling`, `physics`, `timers`, `turns`, `inventory`, `abilities`, `progression`,
-  `outbox`, `testing`, `spatial`, `dominoes`, `landing`, `constraints`). The old test stays green until then.
+- **delete in phase 6** — the old module is still in use by a family another worker is migrating, or by the old
+  tests of a family already migrated (online: `server`, `rooms`, `worker`, `rally`, `rollback`, `social`,
+  `replication`, `multiplayer`, `membership`, `client-host`; runtime: `inspector`, `profiling`, `physics`, `timers`,
+  `turns`, `inventory`, `abilities`, `progression`, `outbox`, `testing`, `spatial`, `dominoes`, `landing`,
+  `constraints`). The old test stays green until then: `inspector` and `profiling` now run the old `Inspector` and
+  `Profiler` over `test/legacy-profiling.ts` while `Inspect` and `Profile` cover the kernel beside them.
 
 `scene-kernel.test.ts` runs the 49 conformance checks of `model/checks.ts` against the production kernel; rows that
 cite it name the check as DESIGN.md section 13 lists it.

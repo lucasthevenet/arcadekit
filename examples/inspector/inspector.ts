@@ -1,17 +1,36 @@
-import { Effect } from "effect"
-import { BrowserHost, Canvas } from "arcadekit/browser"
-import { Inspector } from "arcadekit/inspector"
-import { deliveryRoute, Dispatch, Packages } from "../../test/legacy-couriers.ts"
+/**
+ * The inspector over a kernel tree: a local page that selects one courier session and dispatches parcels into it.
+ *
+ * The page is a local scene, so its keys and its buttons belong to the machine; the parcels live in a session, which
+ * has the clock, the checkpoint and the recording the panel exports. Open the panel to walk the tree, read the ECS
+ * world of the session's node, scrub the window, and export a checkpoint or the recording.
+ */
+import { Effect, Layer, Schema } from "effect"
+import { KeyValueStore } from "effect/persistence"
+import { Actions, Scene, Session } from "arcadekit"
+import { Canvas, Screen } from "arcadekit/browser"
+import { Inspect } from "arcadekit/inspector"
+import { Couriers, CouriersLogic, Dispatch, Packages } from "../couriers/couriers.ts"
 
-const local = new Dispatch({ parcel: "local", speed: 1 })
-const express = new Dispatch({ parcel: "express", speed: 2 })
-const invalid = new Dispatch({ parcel: "overspeed", speed: 14 })
+/** One key per route. The page lists them; the keys reach the seat that owns the page. */
+export const Pad = Actions.actions("sorter", {
+  local: Actions.button([Actions.key("Space")]),
+  express: Actions.button([Actions.key("Enter")]),
+  invalid: Actions.button([Actions.key("KeyX")])
+})
 
-// A longer course gives us eight seconds to inspect a parcel on the local route.
-export const Route = deliveryRoute(480)
-const screen = Canvas.scene(Route).make({
+/** A longer course gives eight seconds to inspect a parcel on the local route. */
+export const distance = 480
+
+const Sorter = Scene.local({
+  name: "Sorter",
+  model: Schema.Struct({ sent: Schema.Int, refused: Schema.Int }),
+  input: Pad,
+  shares: ({ model }) => model
+})
+
+export const CourierPanel = Canvas.scene(CouriersLogic).make({
   size: [600, 228],
-  profiles: [{ name: "Controls", onPress: { Space: local, Enter: express, KeyX: invalid } }],
   view(h, model) {
     const rect = (key: string, x: number, y: number, width: number, height: number, fill: string) =>
       h.rect(key, { x, y, width, height, fill })
@@ -48,14 +67,51 @@ const screen = Canvas.scene(Route).make({
   }
 })
 
-/** Both the inspector and the browser game belong to this one scope. */
-export function play(canvas: HTMLCanvasElement) {
+const RouteStage = Screen.scene(CouriersLogic).make({
+  view: h => h.viewport(CourierPanel, { label: "Courier routes. Press space to dispatch a parcel." })
+})
+
+const SorterLogic = Sorter.logic({
+  uses: [Scene.optional(Couriers)],
+  children: () => ({ route: Session.local(CouriersLogic, { props: { distance }, seats: 1 }) }),
+  init: () => ({ sent: 0, refused: 0 }),
+  press: {
+    local: $ => $.evolve({ sent: n => n + 1 }).send(Couriers, new Dispatch({ parcel: "local", speed: 1 })),
+    express: $ => $.evolve({ sent: n => n + 1 }).send(Couriers, new Dispatch({ parcel: "express", speed: 2 })),
+    // The session refuses this one, which is what the Activity tab shows as an InvalidSpeed event.
+    invalid: $ => $.evolve({ refused: n => n + 1 }).send(Couriers, new Dispatch({ parcel: "overspeed", speed: 14 }))
+  }
+})
+
+export const SorterView = Screen.scene(SorterLogic).make({
+  view: (h, model) =>
+    h.main.children(
+      h.header("ARCADEKIT / INSPECTOR"),
+      h.h1("Couriers"),
+      h.children.route(RouteStage),
+      h.ul.children(
+        h.li(h.kbd("Space"), " Local"),
+        h.li(h.kbd("Enter"), " Express"),
+        h.li(h.kbd("X"), " Invalid speed")
+      ),
+      h.p.attrs({ id: "sent", role: "status" }).children(
+        `${model.sent} dispatched · ${model.refused} refused`
+      ),
+      h.p(
+        "Click the game to send parcels with the keyboard. Pause the inspector and open ",
+        h.b("World"),
+        " to find a parcel. Drag the timeline to trace its route, or open ",
+        h.b("Activity"),
+        " to see why a dispatch was refused."
+      )
+    )
+})
+
+/** The page and the panel belong to one scope: interrupt the fiber and both go. */
+export function play(element: HTMLElement) {
   return Effect.scoped(Effect.gen(function*() {
-    const game = yield* BrowserHost.mountEffect(screen, {}, canvas)
-    yield* Inspector.mount(game, { open: true, maxTicks: 600 })
-    yield* game.send(local)
-    yield* game.send(express)
-    canvas.focus()
-    yield* game.awaitExit
-  }))
+    const handle = yield* Screen.attach(SorterView, element, { actions: [Pad] })
+    yield* Inspect.mount(handle, { open: true, maxTicks: 600 })
+    yield* Screen.drive(handle, element)
+  })).pipe(Effect.provide(Layer.provide(Actions.layerBindings({ key: "sorter" }), KeyValueStore.layerMemory)))
 }
