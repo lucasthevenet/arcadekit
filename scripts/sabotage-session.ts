@@ -13,6 +13,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 
 type Source =
+  | "internal/kernel/program.ts"
   | "internal/kernel/timeline.ts"
   | "internal/kernel/session.ts"
   | "internal/kernel/wire.ts"
@@ -43,16 +44,18 @@ const sabotages: readonly Sabotage[] = [
   { rule: "late frames do not correct the past", breaks: "corrects a tick that arrives after it was predicted",
     file: "internal/kernel/timeline.ts",
     edits: [[
-      "      if (held === undefined || JSON.stringify(held) !== JSON.stringify(frame)) mark(tick)",
-      "      if (held !== undefined && JSON.stringify(held) === JSON.stringify(frame)) mark(tick)"
+      "      if (ran === undefined || JSON.stringify(ran) !== JSON.stringify(frame)) mark(tick)",
+      "      if (ran !== undefined && JSON.stringify(ran) === JSON.stringify(frame)) mark(tick)"
     ]] },
   { rule: "a rollback does not re-run the corrected ticks", breaks: "converges with input delay",
     file: "internal/kernel/timeline.ts",
-    edits: [["    for (let tick = from; tick <= through; tick++) {", "    for (let tick = through + 1; tick <= through; tick++) {"]] },
-  { rule: "a confirmation leaves the predictions that rested on it",
+    edits: [["    for (let tick = from; tick <= through; tick++) tail.push(step(",
+      "    for (let tick = through + 1; tick <= through; tick++) tail.push(step("]] },
+  { rule: "a rollback keeps the predictions above the tick it restarts from",
     breaks: "re-runs the predictions that rested on a confirmed tick",
     file: "internal/kernel/timeline.ts",
-    edits: [["          dirty = tick + 1\n          resolve(false)\n", ""]] },
+    edits: [["    tail.length = Math.max(0, from - base.state.tick - 1)",
+      "    tail.length = Math.max(0, tip().state.tick - base.state.tick - 1)"]] },
   { rule: "a rollback restarts from the wrong tick", breaks: "corrects a tick that arrives after it was predicted",
     file: "internal/kernel/timeline.ts",
     edits: [["    tail.length = Math.max(0, from - base.state.tick - 1)", "    tail.length = Math.max(0, from - base.state.tick)"]] },
@@ -174,13 +177,40 @@ const sabotages: readonly Sabotage[] = [
       "    inputAt: tick => confirmedInputs[tick - oldest - 1] ?? confirmedInputs[tick - oldest],"]] },
   { rule: "the retained window forgets a tick the host still owes",
     breaks: "serves a kernel session and joins a client", file: "internal/kernel/timeline.ts",
-    edits: [["        while (confirmedInputs.length > retain) {", "        while (confirmedInputs.length > 0) {"]] }
+    edits: [["        while (confirmedInputs.length > retain) {", "        while (confirmedInputs.length > 0) {"]] },
+
+  // Confirming a tick: the prediction is reused only while it is still the simulation's own answer.
+  { rule: "a confirmed tick is run again even when its prediction still holds",
+    breaks: "runs a predicted tick once when the frames it guessed turn out to be the real ones",
+    file: "internal/kernel/timeline.ts",
+    edits: [["        const ahead = tail[0] ?? step(base.state, plan(tick))",
+      "        const ahead = step(base.state, plan(tick))"]] },
+  { rule: "a frame equal to the one the prediction ran with still leaves the tick stale",
+    breaks: "leaves a tail that rested on a prediction that held exactly where it was",
+    file: "internal/kernel/timeline.ts",
+    edits: [["      const ran = stepAt(tick)?.input.frames[player]", "      const ran = undefined as Frame | undefined"]] },
+  { rule: "a prediction a late frame contradicts is kept anyway",
+    breaks: "runs it again, once, when a frame contradicts the guess",
+    file: "internal/kernel/timeline.ts",
+    edits: [["        const guess = dirty === tick ? tail[0]?.state : undefined",
+      "        const guess = dirty === tick ? undefined : tail[0]?.state"]] },
+  { rule: "a confirmed tick never reports that its prediction was wrong",
+    breaks: "runs it again, once, when a frame contradicts the guess",
+    file: "internal/kernel/timeline.ts",
+    edits: [["        if (corrected) mispredicted++", "        if (!corrected) void mispredicted"]] },
+
+  // A handler keeps one chain of transitions, so a world edit cannot be built into one it drops.
+  { rule: "a transition the handler built and dropped passes unnoticed",
+    breaks: "never reaches the world, and is a tick failure rather than a silent loss",
+    file: "internal/kernel/program.ts",
+    edits: [["      if (end.depth !== built) throw new Error(", "      if (false as boolean) throw new Error("]] }
 ]
 
 const suites = [
   "test/scene-link.test.ts",
   "test/scene-session.test.ts",
   "test/scene-multiplayer.test.ts",
+  "test/scene-world-rollback.test.ts",
   "test/harbor.test.ts",
   "test/server.test.ts"
 ]

@@ -279,6 +279,12 @@ export interface LocalOptions {
   readonly seed?: number
   /** Stop the clock. Only a local session has this: nobody may stop a simulation others share. */
   readonly frozen?: boolean
+  /**
+   * A format 5 checkpoint to resume from instead of running `init`. The seed, the roster and the tick come from it,
+   * so `seed` is ignored. A checkpoint that does not follow from this logic leaves the subtree unmounted and the
+   * link `rejected`; the tree reads the reason through `h.links`.
+   */
+  readonly resume?: string
 }
 
 export interface OnlineOptions {

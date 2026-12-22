@@ -54,7 +54,7 @@ export const keyDown = keyOf
 export const declared = (actions: readonly (Action | Group)[] = []): readonly Action[] =>
   actions.flatMap(entry => "id" in entry ? [entry as Action] : Object.values(entry as Group))
 
-export function stations(tree: Shell, options: Options = {}): Stations {
+export function stations(tree: Pick<Shell, "snapshots" | "raise">, options: Options = {}): Stations {
   const count = options.seats ?? 1
   const own = declared(options.actions)
   const path = [...tree.snapshots().keys()].find(at => at.endsWith("/Bindings"))

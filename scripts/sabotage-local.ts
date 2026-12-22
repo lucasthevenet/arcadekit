@@ -17,6 +17,8 @@ type Source =
   | "internal/kernel/local.ts"
   | "internal/kernel/program.ts"
   | "internal/kernel/routing.ts"
+  | "internal/kernel/session.ts"
+  | "internal/kernel/timeline.ts"
 
 type Edits = readonly (readonly [from: string, to: string])[]
 
@@ -70,7 +72,8 @@ const sabotages: readonly Sabotage[] = [
   // Effects and hosting
   { rule: "a later life of a scene hears an old effect", breaks: "delivers an effect's result to the life",
     file: "internal/kernel/local.ts",
-    edits: [["node.path === path && node.mounted === mounted", "node.path === path && node.mounted >= mounted"]] },
+    edits: [["            if (state.nodes.some(node => node.path === path && node.mounted === mounted)) {",
+      "            if (state.nodes.some(node => node.path === path && node.mounted >= mounted)) {"]] },
   // Online sessions
   { rule: "an online session is ticked alone instead of through its link",
     breaks: "reports connecting, then runs the match",
@@ -87,6 +90,32 @@ const sabotages: readonly Sabotage[] = [
   { rule: "a link never says it is connecting", breaks: "leaves an online session out of the tree",
     file: "internal/kernel/local.ts",
     edits: [["status: \"connecting\", member: null }", "status: \"live\", member: null }"]] },
+
+  // Policies, command tickets and feeds
+  { rule: "the policies of a tree never reach the sessions it opens",
+    breaks: "runs on the confirmed event and submits its result into the simulation",
+    file: "internal/kernel/local.ts",
+    edits: [["record: keep, ...(dt !== undefined && { dt }), ...(policies.length > 0 && { policies })",
+      "record: keep, ...(dt !== undefined && { dt })"]] },
+  { rule: "a command ticket is started as a plain Effect, so its schedule is lost",
+    breaks: "keeps one lane per key",
+    file: "internal/kernel/local.ts",
+    edits: [["if (effect instanceof Command.Request) {", "if (false as boolean) {"]] },
+  { rule: "an unmounted scene keeps the lanes and feeds it opened",
+    breaks: "stops a pending ticket when the scene that started it unmounts",
+    file: "internal/kernel/local.ts",
+    edits: [["      yield* retire()", "      void retire"]] },
+
+  // Saving and resuming a whole session from a tree
+  { rule: "a session ignores the checkpoint its plan told it to resume from",
+    breaks: "autosaves and resumes after a reload",
+    file: "internal/kernel/session.ts",
+    edits: [["const anchor = options.checkpoint ?? plan.resume", "const anchor = options.checkpoint"]] },
+  { rule: "a refused checkpoint takes down the tree instead of its own subtree",
+    breaks: "leaves the session unmounted and says why when the checkpoint is not this logic's",
+    file: "internal/kernel/local.ts",
+    edits: [["links.set(live.node.path, { room: null, status: \"rejected\", member: null, reason: String(cause) })",
+      "throw cause"]] },
 
   // Bounded memory
   { rule: "a drained fact is kept", breaks: "hands each confirmed fact to the tree exactly once",
@@ -124,7 +153,8 @@ const sabotages: readonly Sabotage[] = [
 
 const suites = [
   "test/harbor-local.test.ts", "test/scene-local.test.ts", "test/scene-kernel.test.ts",
-  "test/scene-online.test.ts", "test/scene-memory.test.ts", "test/scene-link.test.ts"
+  "test/scene-online.test.ts", "test/scene-memory.test.ts", "test/scene-link.test.ts",
+  "test/scene-policy.test.ts", "test/scene-feeds.test.ts", "test/scene-save.test.ts"
 ]
 
 const root = join(dirname(import.meta.dirname), "")

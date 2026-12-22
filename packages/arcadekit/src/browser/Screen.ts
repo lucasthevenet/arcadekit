@@ -34,7 +34,9 @@ export type { Helper, Screen, Snapshot } from "../internal/kernel/screen.js"
  */
 export const scene = host<Html.Elements>(Html.component as never)
 
-export interface Options extends Omit<ShellOptions, "above" | "dt">, SeatOptions, SurfaceOptions {
+export interface Options<E = never, PR = never>
+  extends Omit<ShellOptions<E, PR>, "above" | "dt">, SeatOptions, SurfaceOptions
+{
   /** Simulation steps per second, whatever the display does. Defaults to 60. */
   readonly clock?: Tick.Fixed
 }
@@ -45,10 +47,10 @@ export type Hosted = InScope<"Bindings"> | Painting | Scope.Scope
 const sixty = Tick.fixed(60)
 
 /** A mounted tree. A test ticks it by hand; `run` ticks it on animation frames. */
-export interface Handle {
-  readonly shell: Shell
+export interface Handle<E = never, PR = never> {
+  readonly shell: Shell<E, PR>
   /** One host tick: sample the devices, run the tree, redraw. */
-  readonly tick: Effect.Effect<void, TickFailed, Scope.Scope>
+  readonly tick: Effect.Effect<void, TickFailed | E, Scope.Scope | PR>
   /** Hand a physical source to the seat waiting for a binding. The real devices do this themselves. */
   readonly tap: (seat: number, source: ButtonSource) => void
   /** Paint every mounted renderer surface once, between host ticks. `run` does this on every animation frame. */
@@ -61,15 +63,15 @@ export interface Handle {
  * @category Hosts
  * @since 1.0.0-alpha.3
  */
-export function attach<S extends Shape, U, B, R, R2>(
-  screen: Screen<RootLogic<S, U, B, R>, R2, Html.Elements>, element: Element, options: Options = {}
-): Effect.Effect<Handle, never, Exclude<R | R2, Hosted> | BindingStore | Scope.Scope> {
+export function attach<S extends Shape, U, B, R, R2, E = never, PR = never>(
+  screen: Screen<RootLogic<S, U, B, R>, R2, Html.Elements>, element: Element, options: Options<E, PR> = {}
+): Effect.Effect<Handle<E, PR>, never, Exclude<R | R2, Hosted> | BindingStore | Scope.Scope> {
   return Effect.gen(function*() {
     const store = yield* BindingStore
     const saved = yield* store.load
     const surfaces = painting()
     const actions = declared(options.actions)
-    const tree = shell(screen as AnyScreen, {
+    const tree = shell<E, PR>(screen as AnyScreen, {
       ...options,
       dt: (options.clock ?? sixty).dt,
       above: [{ scene: recordOf(BindingsLogic)!, props: { actions, saved } }]
@@ -138,7 +140,7 @@ export function attach<S extends Shape, U, B, R, R2>(
         return surfaces.failure
       }
     }
-  }) as Effect.Effect<Handle, never, Exclude<R | R2, Hosted> | BindingStore | Scope.Scope>
+  }) as Effect.Effect<Handle<E, PR>, never, Exclude<R | R2, Hosted> | BindingStore | Scope.Scope>
 }
 
 /**
@@ -148,9 +150,9 @@ export function attach<S extends Shape, U, B, R, R2>(
  * @category Hosts
  * @since 1.0.0-alpha.3
  */
-export function run<S extends Shape, U, B, R, R2>(
-  screen: Screen<RootLogic<S, U, B, R>, R2, Html.Elements>, element: Element, options: Options = {}
-): Effect.Effect<never, never, Exclude<R | R2, Hosted> | BindingStore | Scope.Scope> {
+export function run<S extends Shape, U, B, R, R2, E = never, PR = never>(
+  screen: Screen<RootLogic<S, U, B, R>, R2, Html.Elements>, element: Element, options: Options<E, PR> = {}
+): Effect.Effect<never, never, Exclude<R | R2, Hosted> | BindingStore | Scope.Scope | PR> {
   return Effect.gen(function*() {
     const handle = yield* attach(screen, element, options)
     const win = element.ownerDocument.defaultView!
@@ -166,5 +168,5 @@ export function run<S extends Shape, U, B, R, R2>(
       // A view that throws while drawing is a bug in the game, so it ends the run instead of failing every frame.
       if (failed) return yield* Effect.die(failed)
     }))
-  }) as Effect.Effect<never, never, Exclude<R | R2, Hosted> | BindingStore | Scope.Scope>
+  }) as Effect.Effect<never, never, Exclude<R | R2, Hosted> | BindingStore | Scope.Scope | PR>
 }

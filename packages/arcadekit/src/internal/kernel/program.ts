@@ -33,11 +33,15 @@ interface Draft {
   readonly timers: readonly Timer[]
   readonly mail: readonly Mail[]
   readonly facts: readonly Fact[]
-  /** Local tier only: Effects to start and messages for a simulation behind a session. */
+  /** Local tier only: Effects and command tickets to start, and messages for a simulation behind a session. */
   readonly effects: readonly unknown[]
+  /** Local tier only: feeds to open, or to cancel when the stream is null. */
+  readonly feeds: readonly { readonly key: string; readonly stream: unknown | null }[]
   readonly posted: readonly Posted[]
   /** Simulation tier only: edits of this scene's ECS world, applied once the transition is accepted. */
   readonly writes: readonly ((world: never) => undefined)[]
+  /** How many transitions this one was built from. The handler keeps one chain, so the last link counts them all. */
+  readonly depth: number
 }
 
 /** What a view reads when the commit asks it for its children. */
@@ -132,11 +136,13 @@ export interface ProgramOptions {
   readonly view?: Sight
   /** Local tier only: what a session node shows of the simulation inside it, as it stands when asked. */
   readonly inside?: (path: string, plan: unknown) => Inside | undefined
+  /** Local tier only: the format 5 checkpoint of the session a node selected, by that node's path. */
+  readonly checkpointOf?: (path: string) => string | undefined
 }
 
-export function program(
-  root: Record_, { tier = "simulation", globals = [], dt = 1 / 60, props: given = {}, view, inside }: ProgramOptions = {}
-) {
+export function program(root: Record_, {
+  tier = "simulation", globals = [], dt = 1 / 60, props: given = {}, view, inside, checkpointOf
+}: ProgramOptions = {}) {
   const start: Place = { path: root.name, view, seats: [] }
 
   /** What a view may read when the commit asks it for children: the tree as it stood when that commit began. */
@@ -362,11 +368,16 @@ export function program(
       const { cause = null, player = null, from = null, body = null } = given
       const soil = ground(live)
       const start: Draft = {
-        model: own.model, timers: own.timers, mail: [], facts: [], effects: [], posted: [], writes: []
+        model: own.model, timers: own.timers, mail: [], facts: [], effects: [], feeds: [], posted: [], writes: [],
+        depth: 0
       }
-      let latest = start
+      /** Every transition the handler built, so one it branched off and threw away cannot pass unnoticed. */
+      let built = 0
       const transition = (draft: Draft): Transition => {
-        const next = (change: Partial<Draft>) => transition(latest = { ...draft, ...change })
+        const next = (change: Partial<Draft>) => {
+          built++
+          return transition({ ...draft, ...change, depth: draft.depth + 1 })
+        }
         const without = (key: string) => draft.timers.filter(timer => timer.key !== key)
         const made: Transition & { readonly [DraftOf]: Draft } = {
           [DraftOf]: draft,
@@ -403,6 +414,8 @@ export function program(
           }),
           cancel: key => next({ timers: without(key) }),
           run: effect => next({ effects: [...draft.effects, effect] }),
+          watch: (key, stream) => next({ feeds: [...draft.feeds, { key, stream }] }),
+          unwatch: key => next({ feeds: [...draft.feeds, { key, stream: null }] }),
           write: change => next({ writes: [...draft.writes, change] })
         }
         return made
@@ -422,10 +435,17 @@ export function program(
           return value
         },
         world: soil?.view(),
-        inputOf: (player, action) => received(hears, input, live, player, action)
+        inputOf: (player, action) => received(hears, input, live, player, action),
+        // A session is a child of this node, so one name of its own `children` addresses it.
+        checkpoint: name => {
+          const child = live.children.find(it => it.slot === name && it.session !== undefined)
+          return child && checkpointOf?.(child.node.path)
+        }
       } satisfies Turn)
       const end = draftOf(returned) ?? { ...start, model: returned }
-      if (latest !== start && end !== latest) throw new Error(`${live.scene.name}.${label} discarded a transition`)
+      // A handler keeps one chain of transitions. Any other link it built is work it dropped: a lost `evolve`, or a
+      // world edit that would never reach the world.
+      if (end.depth !== built) throw new Error(`${live.scene.name}.${label} discarded a transition`)
       if (end.writes.length > 0 && soil === undefined) {
         throw new TypeError(`${live.scene.name} has no world to write`)
       }
@@ -439,6 +459,7 @@ export function program(
       const seat = live.owner ?? live.node.opener ?? cause ?? player ?? roster[0]
       if (seat === undefined) return
       for (const effect of end.effects) probe.ran?.(live.node.path, effect, seat)
+      for (const { key, stream } of end.feeds) probe.watched?.(live.node.path, key, stream, seat)
       for (const { to, tag, body } of end.posted) {
         probe.submitted?.(to.remote!.at, { to: to.remote!.within, tag, body }, seat)
       }

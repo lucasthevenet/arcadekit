@@ -29,6 +29,8 @@ export interface Plan {
   readonly frozen: boolean
   /** Online only: the room this session joins. */
   readonly room: string | undefined
+  /** A format 5 checkpoint to start from instead of `init`, which is how a tree resumes a saved game. */
+  readonly resume: string | undefined
   readonly props: Model
   readonly key: string | undefined
 }
@@ -136,9 +138,8 @@ export function open<E = never, R = never>(child: Child<AnyLogic>, options: Open
   const game = program(record as Record_, { tier: "simulation", props: plan.props, ...(dt !== undefined && { dt }) })
 
   let seats = plan.seats
-  const start = options.checkpoint === undefined
-    ? game.start(seatIds(seats), plan.seed)
-    : load(game, options.checkpoint)
+  const anchor = options.checkpoint ?? plan.resume
+  const start = anchor === undefined ? game.start(seatIds(seats), plan.seed) : load(game, anchor)
   const heard: Fact[] = []
   const pending = new Map<string, Note[]>()
   const tape = keep
@@ -191,10 +192,13 @@ export function open<E = never, R = never>(child: Child<AnyLogic>, options: Open
       : { ...frame, messages: [...frame.messages, ...notes] as Frame["messages"] }
   }
 
-  /** Run the policies of every confirmed tick that carried events, then submit what they answered. */
+  /**
+   * Run the policies of every confirmed tick that carried events, then submit what they answered. Only the authority
+   * does. A client also knows who the authority is, and a policy that ran on every machine would act once per player.
+   */
   const settled = Effect.suspend<void, E, R>(() => {
     const due = confirmations.splice(0)
-    if (policies.length === 0 || due.length === 0 || authority === undefined) return Effect.void
+    if (role !== "authority" || policies.length === 0 || due.length === 0 || authority === undefined) return Effect.void
     return Effect.forEach(due, ({ tick, facts }) =>
       Effect.forEach(facts, fact =>
         Effect.forEach(
@@ -280,6 +284,7 @@ export function declare(
     readonly seed?: number
     readonly frozen?: boolean
     readonly room?: string
+    readonly resume?: string
     readonly props?: Model
     readonly key?: string | number
   }
@@ -298,6 +303,7 @@ export function declare(
       seed: options.seed ?? 1,
       frozen: options.frozen ?? false,
       room: options.room,
+      resume: options.resume,
       props: options.props ?? {},
       key: options.key === undefined ? undefined : String(options.key)
     }

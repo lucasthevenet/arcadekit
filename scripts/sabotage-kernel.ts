@@ -200,7 +200,10 @@ const sabotages: readonly Sabotage[] = [
 
   // Transitions, random, checkpoint
   { rule: "no check for discarded transitions", breaks: "a handler that drops", file: "internal/kernel/program.ts",
-    edits: [["if (latest !== start && end !== latest) throw", "if (latest !== start && end !== latest && false) throw"]] },
+    edits: [["if (end.depth !== built) throw", "if (end.depth !== built && false) throw"]] },
+  { rule: "only a handler that returns the untouched context counts as dropping one",
+    breaks: "a handler that drops", file: "internal/kernel/program.ts",
+    edits: [["if (end.depth !== built) throw", "if (built > 0 && end.depth === 0) throw"]] },
   { rule: "random streams depend on the scenes mounted before", breaks: "another scene's draws",
     file: "internal/kernel/program.ts",
     edits: [["hash(`${state.seed}/${path}/${state.tick}`)", "hash(`${state.seed}/${nodes.length}/${state.tick}`)"]] },
@@ -233,13 +236,10 @@ const sabotages: readonly Sabotage[] = [
   { rule: "local scenes hear predicted events", breaks: "rollback with 9 ticks",
     file: "internal/kernel/timeline.ts",
     edits: [[
-      "      const input = plan(tick)\n      const state = program.tick(tip().state, input)\n" +
-        "      tail.push({ input, state })\n      return state",
-      "      const input = plan(tick)\n      const facts: Fact[] = []\n" +
-        "      const state = program.tick(tip().state, input, { emitted: fact => facts.push(fact) })\n" +
-        "      tail.push({ input, state })\n" +
-        "      onConfirmed?.(Object.freeze({ tick, state, input, hash: undefined, facts: Object.freeze(facts),\n" +
-        "        corrected: false }))\n      return state"
+      "      const made = step(tip().state, plan(tick))\n      tail.push(made)\n      return made.state",
+      "      const made = step(tip().state, plan(tick))\n      tail.push(made)\n" +
+        "      onConfirmed?.(Object.freeze({ tick, state: made.state, input: made.input, hash: undefined,\n" +
+        "        facts: Object.freeze(made.facts), corrected: false }))\n      return made.state"
     ]] },
   { rule: "a HUD hears every player's laps", breaks: "a HUD hears", file: "internal/kernel/host.ts",
     edits: [[

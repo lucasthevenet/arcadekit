@@ -15,7 +15,7 @@ import type { ButtonSource } from "../input/actions.js"
 import type { GamepadState } from "../input/signals.js"
 import type { TickFailed } from "../internal/errors.js"
 import { BindingsLogic, BindingStore } from "../input/rebinding.js"
-import { shell } from "../internal/kernel/local.js"
+import { type Options as LocalOptions, shell } from "../internal/kernel/local.js"
 import type { InScope } from "../internal/kernel/contract.js"
 import type { AnyScreen, RootLogic, Screen, Snapshot } from "../internal/kernel/screen.js"
 import { declared, type Options as StationOptions, stations } from "../internal/kernel/station.js"
@@ -398,16 +398,16 @@ export function simulate<S extends Scene.Shape, U, B, R>(
 }
 
 /** Virtual devices over a whole local tree. Every method is an Effect, because a local handler may start one. */
-export interface Local {
+export interface Local<E = never, R = never> {
   /** The last local commit. */
   readonly state: State
-  readonly tick: (ticks?: number) => Effect.Effect<void, TickFailed, Scope.Scope>
+  readonly tick: (ticks?: number) => Effect.Effect<void, TickFailed | E, Scope.Scope | R>
   /** Hold a control on a seat until it is set again. It goes through the same routing as hardware. */
   readonly hold: <const A extends Action>(seat: number, action: A, value: ActionValue<A>) => Effect.Effect<void>
   /** Hold for one tick, release for one tick. */
-  readonly press: (seat: number, action: Action<string, Button>) => Effect.Effect<void, TickFailed, Scope.Scope>
+  readonly press: (seat: number, action: Action<string, Button>) => Effect.Effect<void, TickFailed | E, Scope.Scope | R>
   /** Press a physical button through the seat's bindings, for rebinding screens and buttons bound to two actions. */
-  readonly tap: (seat: number, source: ButtonSource) => Effect.Effect<void, TickFailed, Scope.Scope>
+  readonly tap: (seat: number, source: ButtonSource) => Effect.Effect<void, TickFailed | E, Scope.Scope | R>
   /** Raise a message as this node's view would. */
   readonly send: <C extends Scene.AnyContract>(
     scene: C, message: { readonly _tag: string }, ...key: Address<C>
@@ -442,11 +442,11 @@ const forgets: BindingStore["Service"] = { load: Effect.succeed([]), save: () =>
  * @category Constructors
  * @since 1.0.0-alpha.3
  */
-export function run<S extends Scene.Shape, U, B, R, R2>(
-  screen: Screen<RootLogic<S, U, B, R>, R2>, options: Settings & StationOptions = {}
-): Effect.Effect<Local, never, Exclude<R | R2, InScope<"Bindings"> | Scope.Scope | BindingStore> | Scope.Scope> {
+export function run<S extends Scene.Shape, U, B, R, R2, E = never, PR = never>(
+  screen: Screen<RootLogic<S, U, B, R>, R2>, options: Settings & StationOptions & Pick<LocalOptions<E, PR>, "policies"> = {}
+): Effect.Effect<Local<E, PR>, never, Exclude<R | R2, InScope<"Bindings"> | Scope.Scope | BindingStore> | Scope.Scope> {
   return Effect.gen(function*() {
-    const tree = shell(screen as AnyScreen, {
+    const tree = shell<E, PR>(screen as AnyScreen, {
       ...options,
       record: true,
       above: [{ scene: recordOf(BindingsLogic)!, props: { actions: declared(options.actions), saved: [] } }]
@@ -531,6 +531,6 @@ export function run<S extends Scene.Shape, U, B, R, R2>(
       view: (scene, ...key) => Effect.sync(() => node(scene, key[0] === undefined ? undefined : String(key[0]))),
       recording: scene => Effect.sync(() => sessionAt(scene)?.recording()),
       checkpoint: scene => Effect.sync(() => sessionAt(scene)?.checkpoint())
-    } satisfies Local
-  }) as Effect.Effect<Local, never, Exclude<R | R2, InScope<"Bindings"> | Scope.Scope | BindingStore> | Scope.Scope>
+    } satisfies Local<E, PR>
+  }) as Effect.Effect<Local<E, PR>, never, Exclude<R | R2, InScope<"Bindings"> | Scope.Scope | BindingStore> | Scope.Scope>
 }

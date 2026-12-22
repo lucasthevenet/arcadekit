@@ -84,6 +84,7 @@
     "bench:worker": "pnpm run build:core && node bench/worker.ts",
     "bench:outbox": "pnpm run build:core && node bench/outbox.ts",
     "bench:rollback": "pnpm run build:core && node --expose-gc bench/rollback.ts",
+  "bench:scene-world": "pnpm run build:core && node --expose-gc bench/scene-world.ts",
     "bench:server": "pnpm run build:core && node bench/server.ts",
     "bench:rooms": "pnpm run build:core && node bench/rooms.ts",
     "bench:replication": "pnpm run build:core && node bench/replication.ts",

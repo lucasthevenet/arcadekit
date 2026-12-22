@@ -211,7 +211,7 @@ window of the last `retain` confirmed ticks (default 600, ten seconds at 60 Hz),
 | audio | `Audio.*`, assets | **audio** has no kernel equivalent |
 | camera | `Camera2D` | camera nodes work; **`Quality`-driven camera** does not |
 | circuit | Pixi, Three, assets | assets (above) |
-| commands | scene, `$.run`, commands | `$.run` works in a local scene; **command tickets / `Policy`** do not |
+| commands | scene, `$.run`, commands | `$.run` takes an Effect or a `Command.Request` in a local scene; feeds are `$.watch` / `$.unwatch` |
 | constraints | world, `Input.layout` | — |
 | couriers | world | — |
 | dialogue | scene | — |
@@ -225,7 +225,7 @@ window of the last `retain` confirmed ticks (default 600, ten seconds at 60 Hz),
 | lighting | Three | — |
 | multiplayer | `Multiplayer.*` | §5 covers it; the family is **not yet migrated** |
 | navigation | scene, canvas | — |
-| outbox | `Outbox.*`, `Policy` | **outbox** and **Policy** have no kernel equivalent |
+| outbox | `Outbox.*`, `Policy` | `Policy` reaches a session a tree opens; **the outbox itself** has no kernel equivalent |
 | particles | drawing only | — |
 | players | roster, per-player input, `ServerHost` | roster and per-player input work; the family is **not yet migrated** |
 | plugins | `Plugin.*` | **plugins** have no kernel equivalent |
@@ -233,7 +233,7 @@ window of the last `retain` confirmed ticks (default 600, ten seconds at 60 Hz),
 | profiling | `Inspector.*`, world | inspector (above) |
 | progression | scene | — |
 | quality | `Quality.*`, camera | **quality** has no kernel equivalent |
-| race | `Policy`, `Replay`, `Session.open` | Policy (above); replay recording works |
+| race | `Policy`, `Replay`, `Session.open` | `Policy` and replay recording both work from a tree |
 | rally | `ClientHost`, `ServerHost`, `Multiplayer` | §5 covers the link and the pacing; matchmaking belongs in the `Session.Transport` layer; the family is **not yet migrated** |
 | relay | `Session.open`, canvas | — |
 | replication | `Multiplayer`, projections | **replication projections and interest** for kernel nodes |
@@ -251,7 +251,13 @@ window of the last `retain` confirmed ticks (default 600, ten seconds at 60 Hz),
 | turns | scene | — |
 | worker | worker transport | `SessionHost` serves a `MessagePort` (`Transport.port`); the family is **not yet migrated** |
 
-What no kernel scene can express yet, in one list: audio, `Policy` and command tickets, the outbox,
-`Inspector`, replication projections and interest, scene subscriptions (a stream of messages into a scene), save/load of a whole session checkpoint from a tree, plugins,
-accessibility announcements, `Quality`, asset manifests on a panel, and scene transitions (crossfade between two
-scenes of one surface).
+What no kernel scene can express yet, in one list: audio, the outbox, `Inspector`, replication
+projections and interest, plugins, accessibility announcements, `Quality`, asset manifests on a panel, and scene
+transitions (crossfade between two scenes of one surface).
+
+Done since: a `Policy` runs on the authority of any session a local tree opens, `Screen.run` and `Story.run` take
+`policies`; `$.run` in a local scene takes a command ticket as well as an Effect, and `$.watch` / `$.unwatch` hold a
+long-lived feed with cleanup on unmount; a tree saves a whole session with `$.checkpoint(name)` and resumes one with
+`Session.local(logic, { resume })`, where a checkpoint the logic refuses leaves that subtree unmounted and the link
+`rejected`; and a replay is recorded from a tree with `record`, written with `Replay.encodeSession` and scrubbed with
+`Replay.run`'s `at` and `seek`.

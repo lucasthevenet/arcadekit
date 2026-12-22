@@ -48,8 +48,12 @@ export interface Transition {
   readonly send: (scene: string, tag: string, body?: unknown, key?: string) => Transition
   readonly after: (key: string, ticks: number, tag: string, body?: unknown) => Transition
   readonly cancel: (key: string) => Transition
-  /** Local tier only: an Effect whose result comes back as a message to this scene. */
+  /** Local tier only: an Effect or a command ticket whose result comes back as a message to this scene. */
   readonly run: (effect: unknown) => Transition
+  /** Local tier only: keep a stream of messages for this scene alive under a key. A running key is kept as it is. */
+  readonly watch: (key: string, stream: unknown) => Transition
+  /** Local tier only: stop the feed under this key. Unmounting the scene stops every feed it opened. */
+  readonly unwatch: (key: string) => Transition
   /** Simulation tier only: edit this scene's ECS world once the handler's transition is accepted. */
   readonly write: (change: (world: never) => undefined) => Transition
 }
@@ -75,6 +79,8 @@ export interface Turn extends Transition {
   readonly world: unknown
   /** The routed value of one action for one member of the roster. */
   readonly inputOf: (player: string, action: string) => number
+  /** Local tier only: the checkpoint of the session this node selected under one name of its `children`. */
+  readonly checkpoint: (name: string) => string | undefined
 }
 
 export type Handler = ($: Turn) => Transition | unknown
@@ -194,10 +200,11 @@ export interface Link {
   /** The room an online session joined. A local session has none. */
   readonly room: string | null
   /**
-   * `connecting` while the room has not answered, `live` once the match is running, `lost` when the link ended and
-   * `desynced` when this machine and its peers disagreed about a confirmed tick. A local session is always `live`.
+   * `connecting` while the room has not answered, `live` once the match is running, `lost` when the link ended,
+   * `desynced` when this machine and its peers disagreed about a confirmed tick, and `rejected` when a checkpoint
+   * the session was told to resume from does not belong to this logic. A local session is otherwise always `live`.
    */
-  readonly status: "connecting" | "live" | "lost" | "desynced"
+  readonly status: "connecting" | "live" | "lost" | "desynced" | "rejected"
   /** The roster member this machine plays, once the room assigned one. */
   readonly member: string | null
   /** Why the link is no longer live. */
@@ -236,8 +243,10 @@ export interface Probe {
   readonly mail?: (round: number, from: string, to: string, tag: string) => void
   /** Events of the committed tick, by round, then by the emitter's place in the tree. */
   readonly emitted?: (fact: Fact) => void
-  /** Local tier only: an Effect a handler started, with the node that started it. */
+  /** Local tier only: an Effect or command ticket a handler started, with the node that started it. */
   readonly ran?: (path: string, effect: unknown, seat: string) => void
+  /** Local tier only: a feed a handler opened, or cancelled when `stream` is null, with the node that owns it. */
+  readonly watched?: (path: string, key: string, stream: unknown | null, seat: string) => void
   /** Local tier only: a message for a simulation behind a session, which travels in a seat's next frame. */
   readonly submitted?: (session: string, note: Note, seat: string) => void
   /** A profiler for the ECS systems of one node, by path. */

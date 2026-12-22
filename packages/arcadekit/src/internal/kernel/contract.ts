@@ -6,6 +6,9 @@
  */
 import type * as Effect from "effect/Effect"
 import type * as Schema from "effect/Schema"
+import type * as Scope from "effect/Scope"
+import type * as Stream from "effect/Stream"
+import type * as Command from "../../commands/Command.js"
 import type * as Event from "../../Event.js"
 import type { Action, Buttons, Captures, Group, Value } from "../../input/actions.js"
 import type * as Message from "../../Message.js"
@@ -188,8 +191,22 @@ export interface Transition<S extends Shape, U = readonly [], R = never> {
 
 /** Only local scenes start effects. A simulation is re-run by every peer, so it can only be told a result. */
 interface Effectful<S extends Shape, U, R> {
-  /** Run an Effect outside the tick. Its result comes back as a message to this scene. */
-  readonly run: <A extends S["message"] | void, R2>(effect: Effect.Effect<A, never, R2>) => Step<S, U, R | R2>
+  /**
+   * Run an Effect or a command ticket outside the tick. Its result comes back as a message to this scene, in a later
+   * frame of the seat the handler ran for. A ticket's schedule (`Command.latest` and the rest) is kept per scene.
+   */
+  readonly run: <A extends S["message"] | void, R2>(
+    work: Effect.Effect<A, never, R2> | Command.Request<A, never, R2>
+  ) => Step<S, U, R | Exclude<R2, Scope.Scope>>
+  /**
+   * Keep a stream of messages for this scene alive under a key: a timer, a socket, a store. A key that already runs
+   * keeps its feed, so `step` may watch on every tick; a different key is a different feed. Unmounting the scene,
+   * or `unwatch`, stops it. Include whatever the feed depends on in the key.
+   */
+  readonly watch: <A extends S["message"], R2>(key: string, stream: Stream.Stream<A, never, R2>) =>
+    Step<S, U, R | Exclude<R2, Scope.Scope>>
+  /** Stop the feed under this key. */
+  readonly unwatch: (key: string) => Step<S, U, R>
 }
 
 /** Only a scene that declares a world can edit one. The edit runs once this transition is the one the handler keeps. */
@@ -201,6 +218,15 @@ interface Common<S extends Shape> {
   readonly props: S["props"]
   readonly key: S["key"]
   readonly random: () => number
+}
+
+/** Only a local scene may ask: a simulation cannot see the session it is inside, let alone save it. */
+interface Saving {
+  /**
+   * The format 5 checkpoint of the session this scene selected under one name of its `children`, or `undefined`
+   * while that entry is not a live session. Hand it to `Save` with `$.run`, and back to `Session.local` to resume.
+   */
+  readonly checkpoint: (name: string) => string | undefined
 }
 
 interface Worlded<S extends Shape> {
@@ -221,6 +247,7 @@ export type Context<S extends Shape, U> =
   & Own<S>
   & Reader<U>
   & Step<S, U>
+  & (S["tier"] extends "local" ? Saving : unknown)
   & ([S["world"]] extends [undefined] ? unknown : Worlded<S>)
 
 /** Who pressed: a roster member inside the simulation, a seat outside it. */
@@ -421,6 +448,8 @@ function faced(core: Change | Turn, compiled: Compiled): Record<string, unknown>
       faced(core.after(key, ticks, message._tag, message), compiled),
     cancel: (key: string) => faced(core.cancel(key), compiled),
     run: (effect: unknown) => faced(core.run(effect), compiled),
+    watch: (key: string, stream: unknown) => faced(core.watch(key, stream), compiled),
+    unwatch: (key: string) => faced(core.unwatch(key), compiled),
     write: (change: (world: never) => undefined) => faced(core.write(change), compiled)
   }
   if ("get" in core) {
@@ -431,6 +460,7 @@ function faced(core: Change | Turn, compiled: Compiled): Record<string, unknown>
     made["all"] = (scene: { readonly name: string }) => turn.all(scene.name)
     made["player"] = turn.player ?? undefined
     made["seat"] = turn.seat
+    made["checkpoint"] = turn.checkpoint
     const input: Record<string, unknown> = {}
     for (const [name, action] of Object.entries(compiled.ids)) {
       Object.defineProperty(input, name, {

@@ -15,10 +15,12 @@ import { save } from "./checkpoint.js"
 import type { Program } from "./program.js"
 import type { Fact, Input, Note, State } from "./records.js"
 
-/** One tick: what entered it and the commit it produced. */
+/** One tick: what entered it, the commit it produced, and the events that commit emitted. */
 interface Step {
   readonly input: Input
   readonly state: State
+  /** Collected while the tick runs, so confirming a prediction that still holds needs no second run. */
+  readonly facts: readonly Fact[]
 }
 
 /** What members have actually sent for one tick, and the roster the authority gave it. */
@@ -109,7 +111,12 @@ export function sessionTimeline(program: Program, start: State, options: Options
   if (!Number.isSafeInteger(retain) || retain < 1) throw new RangeError("Invalid retention window")
   /** Two runs of one tick are the same when their commits are, worlds included. */
   const same = (a: State, b: State) => program.compare(a) === program.compare(b)
-  let base: Step = { input: { roster: start.roster, frames: {} }, state: start }
+  let base: Step = { input: { roster: start.roster, frames: {} }, state: start, facts: [] }
+  /** Run one tick and keep what it emitted, which is all a later confirmation of that tick needs. */
+  const step = (from: State, input: Input): Step => {
+    const facts: Fact[] = []
+    return { input, state: program.tick(from, input, { emitted: fact => facts.push(fact) }), facts }
+  }
   const tail: Step[] = []
   const sent = new Map<number, Draft>()
   const fingerprints = new Map<number, string>()
@@ -161,10 +168,7 @@ export function sessionTimeline(program: Program, start: State, options: Options
     const through = tip().state.tick
     tail.length = Math.max(0, from - base.state.tick - 1)
     if (count) rollbacks++
-    for (let tick = from; tick <= through; tick++) {
-      const input = plan(tick)
-      tail.push({ input, state: program.tick(stepAt(tick - 1)!.state, input) })
-    }
+    for (let tick = from; tick <= through; tick++) tail.push(step(stepAt(tick - 1)!.state, plan(tick)))
   }
 
   const mark = (tick: number) => {
@@ -190,16 +194,19 @@ export function sessionTimeline(program: Program, start: State, options: Options
     },
     submit(tick, player, frame) {
       if (tick <= base.state.tick) return // Its past is settled; a late copy changes nothing.
-      const held = draft(tick).frames.get(player)
       draft(tick).frames.set(player, frame)
-      if (held === undefined || JSON.stringify(held) !== JSON.stringify(frame)) mark(tick)
+      // A frame that has not arrived is predicted by repeating the held one, and players hold an input for many
+      // ticks at a time, so the tail has usually run this tick with exactly this frame. Then nothing it produced is
+      // stale, and confirming the tick needs neither a second run nor a comparison of the two commits.
+      const ran = stepAt(tick)?.input.frames[player]
+      if (ran === undefined || JSON.stringify(ran) !== JSON.stringify(frame)) mark(tick)
     },
     enroll(tick, roster) {
       if (tick <= base.state.tick) return
-      const held = draft(tick).roster
       draft(tick).roster = roster
       // A roster holds for the ticks after it too, so re-running from here covers them all.
-      if (held === undefined || held.join() !== roster.join()) mark(tick)
+      const ran = stepAt(tick)?.input.roster
+      if (ran === undefined || ran.join() !== roster.join()) mark(tick)
     },
     advance() {
       resolve(true)
@@ -207,24 +214,24 @@ export function sessionTimeline(program: Program, start: State, options: Options
       if (tick - base.state.tick > maxPrediction) {
         throw new WindowExceeded({ tick, confirmed: base.state.tick, maxPrediction })
       }
-      const input = plan(tick)
-      const state = program.tick(tip().state, input)
-      tail.push({ input, state })
-      return state
+      const made = step(tip().state, plan(tick))
+      tail.push(made)
+      return made.state
     },
     settle(through) {
       while (base.state.tick < through) {
         const tick = base.state.tick + 1
-        const guess = tail[0]?.state
-        const input = plan(tick)
-        const facts: Fact[] = []
-        const state = program.tick(base.state, input, { emitted: fact => facts.push(fact) })
+        // A frame that arrived after this tick was predicted leaves that prediction stale, so run the tail again
+        // before reading it. Everything else in the tail chains from a commit this loop has not changed.
+        const guess = dirty === tick ? tail[0]?.state : undefined
+        if (guess !== undefined) resolve(true)
+        // Otherwise the prediction ran with the frames this tick is now confirmed with, and the simulation is a
+        // function of those, so running it again would only repeat the work and encode every world twice to prove it.
+        const ahead = tail[0] ?? step(base.state, plan(tick))
+        const { facts, input, state } = ahead
         const corrected = guess !== undefined && !same(guess, state)
-        if (corrected) {
-          mispredicted++
-          rollbacks++
-        }
-        base = { input, state }
+        if (corrected) mispredicted++
+        base = ahead
         tail.shift()
         sent.delete(tick)
         confirmedInputs.push(input)
@@ -244,11 +251,6 @@ export function sessionTimeline(program: Program, start: State, options: Options
           }
         }
         onConfirmed?.(Object.freeze({ tick, state, input, hash: digest, facts: Object.freeze(facts), corrected }))
-        // Every prediction after this tick rested on frames that are now known, so the tail runs again.
-        if (tail.length > 0) {
-          dirty = tick + 1
-          resolve(false)
-        }
       }
     },
     checkpoint: () => save(program, base.state),
