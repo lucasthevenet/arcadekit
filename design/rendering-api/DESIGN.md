@@ -203,10 +203,13 @@ For one action of one player:
 
 1. A `global` action reaches every scene that lists it. Capturing one does not compile.
 2. Otherwise find the **captors**: live scenes whose `captures` covers the action. A scene owned by a player captures only that player's actions.
-3. If there are several, one wins. **A captor without an owner beats a player-owned one. Then the most recently mounted wins. Then the later in tree order.**
+3. If there are several, the winner is found from the outside in:
+   1. Take the captors that no other captor contains.
+   2. Among those, **a captor without an owner beats a player-owned one. Then the most recently mounted wins. Then the later in tree order.**
+   3. Keep only the captors inside that one's subtree and repeat from 1. The captor that wins with nothing left inside it wins the action.
 4. With a winner, only the winner and its subtree receive the action. Everybody else reads `0` or `false` and gets no press. Without a winner, every scene that lists it receives it.
 
-Step 3 uses the **mount serial**, the tick of the commit that created the node, which is part of the checkpoint. Tree order only separates captors of the same commit, and it puts a child in front of its parent. Declaration order decides nothing else: `Race` declares `countdown` first, and it still blocks the boats. The first part of the rule is for late joiners. A race-wide dialog must also hold for a player whose inventory opened after it.
+Step 3 uses the **mount serial**, the tick of the commit that created the node, which is part of the checkpoint. Tree order only separates captors of the same commit, and it puts a child in front of its parent. Declaration order decides nothing else: `Race` declares `countdown` first, and it still blocks the boats. The preference for an unowned captor is for late joiners: a race-wide dialog must also hold for a player whose inventory opened after it. It reaches outside the dialog's own subtree only, so a panel the dialog places for a player takes that player's actions back, while the dialog keeps every player it has no panel for. The descent follows the winner alone, so a captor inside a captor that lost receives nothing.
 
 Routing uses the last commit. A scene that opens on tick `T` captures from `T + 1`. When a capture ends, held values return at once, and a press made meanwhile is not delivered later.
 
@@ -353,7 +356,7 @@ Create a transition in the branch that returns it. `const hit = $.evolve(...)` f
 ## 12. Known limits
 
 1. **`step` sees siblings as of the last commit.** A scene that needs a sibling's value from this tick must handle an event.
-2. **An unowned captor beats a player-owned one inside its own subtree too.** In a race-wide dialog with one capturing panel per player, the panels' captures do nothing: each panel still hears only its own player, but so does the rest of the dialog. Give the panels their own actions.
+2. **A capturing panel must sit inside the dialog it should survive.** An unowned captor still beats player-owned captors outside its own subtree, so an inventory that opens beside a race-wide dialog hears nothing while the dialog is up. Only a panel within the dialog's subtree takes its player's actions back.
 3. **Shared scenes drop simultaneous presses.** A ready check needs one scene per player, or one player's press is lost when two press on the same tick.
 4. **One scene can still make two choices.** Its owner can press `confirm` and `back` on the same tick, or press `confirm` again if the modal stays open for a closing animation. Such a modal needs a flag in its model.
 5. **Two actions of one press group that the same scene captures both arrive.** That is a conflict within one feature's bindings.
@@ -378,7 +381,7 @@ The options include `strict`, `exactOptionalPropertyTypes` and `noUncheckedIndex
 
 ### Model
 
-`model/kernel.ts` runs both tiers with one `tick`. `host.ts` adds sampling, the local pass, recording and a rollback peer. The long race in `run.ts` has 48 ticks and three players: one joins on 14, one leaves on 26 with an inventory open, and a shared button, timers and player messages are in use.
+`model/kernel.ts` runs both tiers with one `tick`. `host.ts` adds sampling, the local pass, recording and a rollback peer. `model/checks.ts` holds the checks as data: a name and a `run` that takes a `KernelDriver`, the smallest kernel surface they need. `model/driver.ts` defines that interface and the driver over the model, and the production kernel implements it as the second driver in phase 2 of [PLAN.md](PLAN.md). `run.ts` prints the list under Node, and `test/scene-kernel.test.ts` runs the same list under vitest. The long race has 48 ticks and three players: one joins on 14, one leaves on 26 with an inventory open, and a shared button, timers and player messages are in use.
 
 ```text
 $ node --experimental-strip-types design/rendering-api/model/run.ts
@@ -396,6 +399,7 @@ ok   an inventory takes its owner's steering and menu keys, and nothing else
 ok   the modal opened last is in front, wherever it is declared
 ok   two modals of one commit: the later in tree order is in front
 ok   a race-wide modal beats the inventory of a player who joined after it opened
+ok   a player's panel inside a race-wide dialog keeps that player's input inside the panel
 ok   handling a press does not consume it: a sibling and an ancestor hear it too
 ok   when a capture ends, held values return and a press made meanwhile does not
 ok   a tap shorter than a tick is still a press
@@ -432,11 +436,19 @@ ok   rollback with 4 ticks of input delay converges, and each event is confirmed
 ok   rollback with 9 ticks of input delay converges, and each event is confirmed once
 ```
 
+The same list runs in `pnpm test`:
+
+```text
+$ pnpm exec vitest run --project unit test/scene-kernel.test.ts
+ Test Files  1 passed (1)
+      Tests  49 passed (49)
+```
+
 The model leaves out `repeat`, `shares`, views, `Input.Bindings`, effects, reads across the session boundary, and the filter that keeps unlisted actions out of a frame.
 
 ### Sabotage
 
-`model/sabotage.ts` breaks one rule at a time in a temporary copy and expects a named check to fail. All 49 are caught, and every check is broken by at least one of them. The first run missed two, which showed that two checks were too weak. Both were strengthened.
+`model/sabotage.ts` breaks one rule at a time in a temporary copy and expects a named check to fail. All 50 are caught, and every check is broken by at least one of them. The first run missed two, which showed that two checks were too weak. Both were strengthened.
 
 | Check that fails | Rules broken, one at a time |
 | --- | --- |
@@ -452,6 +464,7 @@ The model leaves out `repeat`, `shares`, views, `Input.Bindings`, effects, reads
 | the modal opened last is in front, wherever it is declared | tree order decides instead of recency |
 | two modals of one commit: the later in tree order is in front | the earlier in tree order wins a tie |
 | a race-wide modal beats the inventory of a player who joined after it opened | unowned does not beat player-owned |
+| a player's panel inside a race-wide dialog keeps that player's input inside the panel | an unowned captor beats player-owned captors inside its subtree too |
 | handling a press does not consume it: a sibling and an ancestor hear it too | handling a press consumes it |
 | a tap shorter than a tick is still a press | sampling misses short taps |
 | a held button is pressed once, and a prediction repeats the hold and not the press | a press is any tick a button is held; a prediction repeats the press |

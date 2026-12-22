@@ -1,5 +1,9 @@
 /** Harbor Rush reduced to what crosses scene boundaries. The API version is in `../game`. */
-import { type Child, type Model, program, type Scene } from "./kernel.ts"
+import type { KernelDriver } from "./driver.ts"
+import type { Child, Model, Scene } from "./kernel.ts"
+
+/** Every fixture is built through the driver under test, never through one kernel. */
+type Build = KernelDriver["program"]
 
 export const Sail = ["sail.steer", "sail.throttle", "sail.boost", "sail.inventory"]
 export const Ui = ["ui.down", "ui.confirm", "ui.back"]
@@ -81,7 +85,7 @@ const Countdown: Scene = {
   step: $ => $.model["left"] === 1 ? $.evolve({ left: 0 }).emit("Go") : $.evolve({ left: num($.model, "left") - 1 })
 }
 /** `flip` declares the same children in another order. */
-export const race = (flip = false) => {
+export const race = (program: Build, flip = false) => {
   const Race: Scene = {
     name: "Race", uses: ["Countdown", "Course"],
     init: () => ({ phase: "Start", winner: null }),
@@ -149,7 +153,7 @@ const Title: Scene = {
   name: "Title", owner: "shared", uses: ["Game"], input: Ui, press: { "ui.confirm": $ => $.send("Game", "NewRace") }
 }
 /** The shell. `shared` is the owner of the pause menu, and `title` starts on the title screen. */
-export const shell = ({ shared = false, title = false } = {}) => {
+export const shell = (program: Build, { shared = false, title = false } = {}) => {
   const menu = PauseMenu(shared), pause = Pause(menu)
   // Stands for the session. It belongs to its roster and not to the seat that started it, and so does what its view places.
   const Session: Scene = {

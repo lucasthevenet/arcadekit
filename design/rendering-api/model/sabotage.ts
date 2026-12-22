@@ -39,7 +39,12 @@ const sabotages: readonly Sabotage[] = [
   { rule: "only the captor hears, not its subtree", breaks: "an owned modal: two seats confirm on the same tick",
     edits: [["return winner === undefined || inside(live, winner)", "return winner === undefined || live === winner"]] },
   { rule: "unowned does not beat player-owned", breaks: "a race-wide modal beats",
-    edits: [["    if ((best.owner === null) !== (next.owner === null)) return best.owner === null ? best : next\n", ""]] },
+    edits: [["      if ((best.owner === null) !== (next.owner === null)) return best.owner === null ? best : next\n", ""]] },
+  { rule: "an unowned captor beats player-owned captors inside its subtree too", breaks: "a player's panel inside a race-wide dialog",
+    edits: [
+      ["const outer = captors.filter(live => !captors.some(other => other !== live && inside(live, other)))", "const outer = captors"],
+      ["return nested.length > 0 ? front(nested) : winner", "return winner"]
+    ] },
   { rule: "tree order decides instead of recency", breaks: "the modal opened last",
     edits: [["return best.node.mounted > next.node.mounted ? best : next", "return next"]] },
   { rule: "the earlier in tree order wins a tie", breaks: "two modals of one commit",

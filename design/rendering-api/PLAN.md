@@ -43,7 +43,7 @@ The package is `1.0.0-alpha.2` in changeset `pre` mode, and it promises no stabi
 
 **Build the new runtime beside the old one, then move callers, then delete.** A big-bang rewrite would leave about 100 test and example files red for weeks. Two runtimes side by side cost some duplication, but every phase can be released and every regression shows up in the phase that caused it.
 
-**The model is the specification.** `design/rendering-api/model/kernel.ts` (415 lines) already runs every rule. Phase 0 turns its 48 checks into a conformance suite with a small driver interface. The production kernel must pass the same suite, so the semantics cannot drift during the port.
+**The model is the specification.** `design/rendering-api/model/kernel.ts` (415 lines) already runs every rule. Phase 0 turned its checks (49 after D4) into a conformance suite with a small driver interface. The production kernel must pass the same suite, so the semantics cannot drift during the port.
 
 **One tick function.** The new kernel exposes one `tick(state, roster, frames)`. Local hosts, sessions, multiplayer rollback, replay and `Story` all call it. This removes couplings 1 and 2 instead of porting them.
 
@@ -62,7 +62,7 @@ The surveys found four conflicts that DESIGN.md did not settle. All four recomme
 
 Sizes are relative: S fits in a day, M in a few days, L in a week or more. Each phase ends with a changeset and docs for what it adds.
 
-### Phase 0: a conformance suite from the model (S)
+### Phase 0: a conformance suite from the model (S, done)
 
 - Move the checks of `model/run.ts` into a list that takes a kernel driver. `model/run.ts` keeps running that list under Node for `sabotage.ts`, and `test/scene-kernel.test.ts` runs it in the `unit` project. The first driver wraps `model/kernel.ts`, so the suite is green before any package code changes.
 - Write D1 to D4 into DESIGN.md. D4 changes the model, its checks and `sabotage.ts`.

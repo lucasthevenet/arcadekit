@@ -153,12 +153,22 @@ function route(order: readonly Live[], spent: State["spent"], { roster, frames }
   const withholds = ({ owner, scene: { captures } }: Live, player: string, action: string) =>
     (owner === null || owner === player) && !globals.includes(action) &&
     (captures === "all" || captures?.includes(action) === true)
-  /** Unowned beats player-owned, then the most recent mount wins, then the later in tree order. */
-  const front = (captors: readonly Live[]) => captors.reduce<Live | undefined>((best, next) => {
-    if (!best) return next
-    if ((best.owner === null) !== (next.owner === null)) return best.owner === null ? best : next
-    return best.node.mounted > next.node.mounted ? best : next
-  }, undefined)
+  /**
+   * From the outside in. Among the captors no other captor contains, unowned beats player-owned, then the most recent
+   * mount wins, then the later in tree order. The captors inside that one compete again by the same rule, so a player's
+   * panel keeps its own player inside a race-wide dialog, and the dialog still beats a panel outside it.
+   */
+  const front = (captors: readonly Live[]): Live | undefined => {
+    const outer = captors.filter(live => !captors.some(other => other !== live && inside(live, other)))
+    const winner = outer.reduce<Live | undefined>((best, next) => {
+      if (!best) return next
+      if ((best.owner === null) !== (next.owner === null)) return best.owner === null ? best : next
+      return best.node.mounted > next.node.mounted ? best : next
+    }, undefined)
+    if (winner === undefined) return undefined
+    const nested = captors.filter(live => live !== winner && inside(live, winner))
+    return nested.length > 0 ? front(nested) : winner
+  }
   const captor = (player: string, action: string) => front(order.filter(live => withholds(live, player, action)))
 
   const blocked = new Map(roster.map(player => {
