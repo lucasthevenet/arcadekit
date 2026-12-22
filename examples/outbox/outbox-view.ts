@@ -1,85 +1,134 @@
-import { Effect } from "effect"
-import { Session } from "arcadekit"
+import { Effect, Fiber, Layer, Schema } from "effect"
+import { KeyValueStore } from "effect/persistence"
+import { Input, Message, Scene, Session } from "arcadekit"
+import { Browser } from "arcadekit/browser"
 import { Outbox, IndexedDB } from "arcadekit/outbox"
 import { Crossing, crossing, CrossingLogic, harbor, length } from "./outbox.ts"
 
-const sail = document.querySelector<HTMLButtonElement>("#sail")!
-const lose = document.querySelector<HTMLButtonElement>("#lose")!
-const retry = document.querySelector<HTMLButtonElement>("#retry")!
-const local = document.querySelector("#local")!
-const award = document.querySelector("#award")!
-const status = document.querySelector("div")!
-const boat = document.querySelector("#boat")!
-const water = document.querySelector("#water")!
-for (let i = 0; i < 110; i++) {
-  const line = document.createElementNS("http://www.w3.org/2000/svg", "path")
-  line.setAttribute("stroke", i % 3 ? "#9fdad86e" : "#78cdc8")
-  line.setAttribute("stroke-width", "3")
-  line.setAttribute("d", `M${(i * 397) % 820} ${185 + i * 39 % 125}h${10 + i % 24}`)
-  water.append(line)
-}
-function position(tick: number) {
-  boat.setAttribute("transform", `translate(${80 + tick * 5.85} ${223 + Math.sin(tick * .3) * 4})`)
-}
-position(0)
-const program = Effect.scoped(Effect.gen(function*() {
-  const store = yield* IndexedDB.make("arcadekit-parcel-pier").pipe(Effect.catch(() => {
-    document.querySelector("p")!.textContent = "Browser storage is unavailable. You can try a lost reply and retry during this visit."
-    document.querySelector("output")!.value = "Temporary memory"
-    return Effect.succeed(Outbox.memory())
-  }))
+/** What the store holds about the crossing, which outlives the page. */
+const Stored = Schema.Struct({
+  parcel: Schema.NullOr(Schema.Struct({
+    status: Schema.Literals(["pending", "leased", "delivered", "dead"]), attempts: Schema.Int
+  })),
+  stamped: Schema.Boolean
+})
+class Look extends Message.make("Look") {}
+class Sail extends Message.make("Sail") {}
+class Deliver extends Message.make("Deliver", { input: { lose: Schema.Boolean } }) {}
+class Report extends Message.make("Report", { input: { stored: Stored, said: Schema.String } }) {}
+class Failed extends Message.make("Failed") {}
+
+const Pier = Scene.local({
+  name: "Pier",
+  model: Schema.Struct({
+    /** The crossing under way, and how many there were before it. */
+    run: Schema.Int, sailing: Schema.Boolean,
+    /** The store is being read or written, so no button may start anything else. */
+    busy: Schema.Boolean,
+    /** Null until the store was read once. */
+    stored: Schema.NullOr(Stored), said: Schema.String
+  }),
+  messages: [Look, Sail, Deliver, Report, Failed]
+})
+
+const play = Effect.gen(function*() {
+  const { store, storage, hint } = yield* IndexedDB.make("arcadekit-parcel-pier").pipe(
+    Effect.map(store => ({
+      store: store as Outbox.Store, storage: "IndexedDB",
+      hint: "Sail once, then lose the reply. Reload and deliver again. The harbor issues one stamp per crossing."
+    })),
+    Effect.catch(() => Effect.succeed({
+      store: Outbox.memory(), storage: "Temporary memory",
+      hint: "Browser storage is unavailable. You can try a lost reply and retry during this visit."
+    }))
+  )
   const { queue, ledger, record } = harbor(store)
-  if (!document.querySelector("output")!.value) document.querySelector("output")!.value = "IndexedDB"
-  function inspect() {
-    return Effect.gen(function*() {
-      const row = yield* queue.read(crossing)
-      const stamp = yield* ledger.read(crossing)
-      local.textContent = row ? `${row.status} · ${row.attempts} ${row.attempts === 1 ? "attempt" : "attempts"}` : "Ready to sail"
-      award.textContent = stamp ? "1 stamp" : "0 stamps"
-      position(row ? 100 : 0)
-      sail.disabled = false
-      sail.textContent = row ? "Sail again" : "Sail"
-      lose.disabled = !row || row.status !== "pending" || !!stamp
-      retry.disabled = !row || row.status === "delivered"
-      retry.textContent = row?.status === "dead" ? "Redrive" : "Deliver"
-      return row
+
+  /** Do some work on the store, then report what it holds now. A failure leaves the pier closed. */
+  const report = <E, R>(work: Effect.Effect<string, E, R>) => Effect.gen(function*() {
+    const said = yield* work
+    const row = yield* queue.read(crossing)
+    const stamp = yield* ledger.read(crossing)
+    return new Report({
+      said, stored: { parcel: row ? { status: row.status, attempts: row.attempts } : null, stamped: stamp !== undefined }
     })
-  }
-  const choose = Effect.callback<string>(resume => {
-    for (const b of [sail, lose, retry]) b.onclick = () => {
-      sail.disabled = lose.disabled = retry.disabled = true
-      resume(Effect.succeed(b.id))
-    }
-    return Effect.sync(() => { for (const b of [sail, lose, retry]) b.onclick = null })
+  }).pipe(Effect.catch(error => Effect.sync(() => {
+    console.error(error)
+    return new Failed()
+  })))
+
+  const deliver = (lose: boolean, dead: boolean) => Effect.gen(function*() {
+    if (dead) yield* queue.redrive(crossing)
+    const outcome = yield* queue.deliver(entry => Effect.gen(function*() {
+      yield* ledger.commit(entry)
+      if (lose) return yield* Effect.fail("Lost reply")
+    }))
+    return outcome._tag === "Retry" ? "The stamp arrived, but the reply was lost."
+      : outcome._tag === "Idle" ? "Retry in a moment." : "Delivery confirmed."
   })
-  while (true) {
-    const prior = yield* inspect()
-    const message = yield* choose
-    if (message === "sail") {
-      status.textContent = "Crossing the harbor…"
-      yield* Effect.scoped(Effect.gen(function*() {
-        const race = Session.run(Session.local(CrossingLogic), { policies: [record] })
-        for (let tick = 1; tick <= length; tick++) {
-          yield* race.tick()
-          position(race.model(Crossing)!.distance)
-          yield* Effect.sleep(14)
-        }
-        yield* queue.awaitStored(crossing).pipe(Effect.timeout("3 seconds"))
-      }))
-      status.textContent = prior ? "This crossing already has a result." : "Crossing saved. The parcel is ready."
-    } else {
-      if (prior?.status === "dead") yield* queue.redrive(crossing)
-      const outcome = yield* queue.deliver(entry => Effect.gen(function*() {
-        yield* ledger.commit(entry)
-        if (message === "lose") return yield* Effect.fail("Lost reply")
-      }))
-      status.textContent = outcome._tag === "Retry" ? "The stamp arrived, but the reply was lost."
-        : outcome._tag === "Idle" ? "Retry in a moment." : "Delivery confirmed."
+
+  const PierLogic = Pier.logic({
+    uses: [Scene.optional(Crossing)],
+    children: ({ model }) => ({
+      crossing: model.sailing ? Session.local(CrossingLogic, { key: String(model.run) }) : null
+    }),
+    init: $ => {
+      $.after("open", 1, new Look())
+      return { run: 0, sailing: false, busy: true, stored: null, said: "" }
+    },
+    on: {
+      Crossing: {
+        // The policy records the parcel beside the ticks, so the boat waits at the pier until it is on disk.
+        Finished: $ => $.run(report(queue.awaitStored(crossing).pipe(
+          Effect.timeout("3 seconds"),
+          Effect.as($.model.stored?.parcel ? "This crossing already has a result." : "Crossing saved. The parcel is ready.")
+        )))
+      }
+    },
+    update: {
+      Look: $ => $.run(report(Effect.succeed(""))),
+      Sail: $ => $.evolve({ run: n => n + 1, sailing: true, busy: true, said: "Crossing the harbor…" }),
+      Deliver: ($, { lose }) =>
+        $.evolve({ busy: true }).run(report(deliver(lose, $.model.stored?.parcel?.status === "dead"))),
+      Report: ($, { stored, said }) => $.evolve({ stored, said, busy: false, sailing: false }),
+      Failed: $ => $.evolve({ said: "Unable to save this delivery." })
     }
-  }
-}))
-const fiber = Effect.runFork(program.pipe(Effect.catch(error => Effect.sync(() => {
-  status.textContent = "Unable to save this delivery."
-  console.error(error)
-}))))
-window.addEventListener("pagehide", () => fiber.interruptUnsafe())
+  })
+
+  /** The boat moves. The rest of the harbor is art the page defines once. */
+  const PierView = Browser.scene(PierLogic).make({
+    view(h, { sailing, busy, stored, said }) {
+      const parcel = stored?.parcel, stamped = stored?.stamped === true
+      const distance = sailing ? h.get(Crossing)?.distance ?? 0 : parcel ? length : 0
+      return h.div(
+        h.header(h.h1("Parcel Pier"), h.output(storage)),
+        h.svg.attrs({ viewBox: "0 0 820 310", "aria-label": "A mail boat crossing the harbor" }).children(
+          h.use.attr("href", "#harbor"),
+          h.g.attrs({
+            id: "boat", transform: `translate(${80 + distance * 5.85} ${223 + Math.sin(distance * .3) * 4})`
+          }).children(h.use.attr("href", "#mailboat"))
+        ),
+        h.aside(
+          h.span.attr("id", "local").children(
+            parcel ? `${parcel.status} · ${parcel.attempts} ${parcel.attempts === 1 ? "attempt" : "attempts"}`
+              : stored && "Ready to sail"),
+          h.span.attr("id", "award").children(stored && (stamped ? "1 stamp" : "0 stamps"))
+        ),
+        h.nav(
+          h.button.attr("id", "sail").disabled(busy).on("click", new Sail()).children(parcel ? "Sail again" : "Sail"),
+          h.button.attr("id", "lose").disabled(busy || parcel?.status !== "pending" || stamped)
+            .on("click", new Deliver({ lose: true })).children("Lose reply"),
+          h.button.attr("id", "retry").disabled(busy || !parcel || parcel.status === "delivered")
+            .on("click", new Deliver({ lose: false })).children(parcel?.status === "dead" ? "Redrive" : "Deliver")
+        ),
+        h.div.attr("role", "status").children(said),
+        h.p(hint)
+      )
+    }
+  })
+
+  return yield* Browser.run(PierView, document.getElementById("ui")!, { policies: [record], swallow: [] })
+}).pipe(Effect.provide(Layer.provide(Input.layerBindings({ key: "outbox" }), KeyValueStore.layerMemory)))
+
+const fiber = Effect.runFork(Effect.scoped(play))
+window.addEventListener("pagehide", () => Effect.runFork(Fiber.interrupt(fiber)), { once: true })
