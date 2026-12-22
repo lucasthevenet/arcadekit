@@ -85,7 +85,7 @@ const DeckView = Screen.scene(DeckLogic).make({
 const WatchView = Screen.scene(WatchLogic).make({ view: h => h.div(h.children.reef(ChartScreen)) })
 
 function reefRoom() {
-  const served: { current?: SessionHost.Host; asked?: number } = {}
+  const served: { current?: SessionHost.Host; asked?: number; readonly frames: number[] } = { frames: [] }
   const layer = Layer.effect(Session.Transport)(Effect.succeed(Session.Transport.of({
     join: (_, options) =>
       Effect.gen(function*() {
@@ -98,7 +98,15 @@ function reefRoom() {
         // A tree that asked for no station is served without one, exactly as a page that asked to watch is.
         const seat = options.seats === 0 ? undefined : yield* Effect.orDie(host.admit())
         yield* seat === undefined ? host.serve(null, there) : seat.serve(there)
-        return { connection: here, member: seat?.player ?? null, signature }
+        const connection: Transport.Connection = {
+          ...here,
+          send: packet => {
+            const { _tag, tick } = JSON.parse(packet) as { readonly _tag: string; readonly tick: number }
+            if (_tag === "Input") served.frames.push(tick)
+            return here.send(packet)
+          }
+        }
+        return { connection, member: seat?.player ?? null, signature }
       })
   })))
   const advance = Effect.suspend(() => served.current === undefined ? Effect.void : Effect.orDie(served.current.advance()))
@@ -192,6 +200,27 @@ describe("a replicated peer", () => {
       const moved = (yield* story.model(Chart.contract))!.entities.find(row => row.value._tag === "Sub")!.value
       expect(moved.x).toBeGreaterThan(started.x)
       expect(yield* story.model(Pilot, Player.Id.make("0"))).toBeUndefined()
+    })).pipe(Effect.provide(reef.layer)))
+  }, 20_000)
+
+  it("sends a frame for every tick after its first view, because the authority waits for each of them", () => {
+    const reef = reefRoom()
+    return Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+      const story = yield* Story.run(DeckView, { actions: [Dive], seats: 1 })
+      yield* story.tick()
+      yield* Effect.sleep("30 millis")
+      for (let i = 0; i < 4; i++) yield* reef.advance
+      yield* Effect.sleep("20 millis")
+      yield* story.tick(2)
+      const { frames } = reef.served
+      // A view tells of a confirmed tick, and the very next one is the first this machine can still play.
+      expect(frames[0]).toBe(reef.served.current!.session.confirmed.tick + 1)
+      for (let i = 0; i < 12; i++) {
+        yield* story.tick()
+        yield* reef.advance
+      }
+      expect(frames.length).toBeGreaterThan(6)
+      expect(frames).toEqual(frames.map((_, i) => frames[0]! + i))
     })).pipe(Effect.provide(reef.layer)))
   }, 20_000)
 
