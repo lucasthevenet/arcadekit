@@ -93,8 +93,12 @@ test("two pages share one court over a WebSocket", async ({ browser }) => {
     assert.ok(host.peers.every(peer => peer.received > 20 && peer.sent > 20))
 
     // One page goes away for five seconds. Its clock stops, the room goes on, and the page is current when it returns.
+    // The tick that was running when the page went away may still be drawn, so the clock is read two frames later.
+    await left.page.evaluate(async () => {
+      Object.defineProperty(document, "hidden", { get: () => true, configurable: true })
+      for (let i = 0; i < 2; i++) await new Promise(resolve => requestAnimationFrame(resolve))
+    })
     const away = await shown(left.page)
-    await left.page.evaluate(() => Object.defineProperty(document, "hidden", { get: () => true, configurable: true }))
     await new Promise(resolve => setTimeout(resolve, 5000))
     assert.equal(await shown(left.page), away, "a hidden page runs no ticks of its own")
     await left.page.evaluate(() => Reflect.deleteProperty(document, "hidden"))
@@ -102,7 +106,12 @@ test("two pages share one court over a WebSocket", async ({ browser }) => {
       before => Number(document.querySelector("output").textContent.match(/\d+$/)[0]) > before + 100,
       away
     )
-    assert.equal(await score(left.page), await score(right.page))
+    // Two pages are read one after the other, so a point scored between the reads shows on one of them first.
+    let scores = []
+    for (let i = 0; i < 40 && (i === 0 || scores[0] !== scores[1]); i++) {
+      scores = [await score(left.page), await score(right.page)]
+    }
+    assert.equal(scores[0], scores[1])
     assert.equal(host.peers.filter(peer => peer.live).length, 2)
 
     // Every commit either page received for the same tick is the same packet, because both read one match.
