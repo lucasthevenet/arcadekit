@@ -1,39 +1,12 @@
-/// <reference types="node" />
 /**
- * Break one rule of the local tier at a time and confirm that a check fails.
+ * The rules of the local tier: the local pass, the captor descent, ownership of a view's children, inert views, the
+ * confirmed events a session hands its local scenes, and what a page samples and draws.
  *
- * `sabotage-kernel.ts` covers the tick and `sabotage-session.ts` the rollback timeline. This is their sibling for what
- * phase 4 of `design/rendering-api/PLAN.md` added: the local pass, the captor descent, ownership of a view's children,
- * inert views and the confirmed events a session hands its local scenes. Every edit is applied in place and restored in
- * a `finally`, so an interrupted run leaves the tree as it found it.
- *
- * node --experimental-strip-types scripts/sabotage-local.ts [--only <text>]
+ * node --experimental-strip-types scripts/sabotage-local.ts [--only <text>] [--from <text>] [--check]
  */
-import { spawnSync } from "node:child_process"
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
-import { dirname, join } from "node:path"
+import { sabotage, type Sabotage } from "./sabotage.ts"
 
-type Source =
-  | "internal/kernel/local.ts"
-  | "replication/peer.ts"
-  | "internal/kernel/program.ts"
-  | "internal/kernel/routing.ts"
-  | "internal/kernel/session.ts"
-  | "internal/kernel/sights.ts"
-  | "internal/kernel/timeline.ts"
-  | "input/sampler.ts"
-
-type Edits = readonly (readonly [from: string, to: string])[]
-
-interface Sabotage {
-  readonly rule: string
-  /** The start of the check that must fail. */
-  readonly breaks: string
-  readonly file: Source
-  readonly edits: Edits
-}
-
-const sabotages: readonly Sabotage[] = [
+const rules: readonly Sabotage[] = [
   // The local pass: what a session is left of a raw frame
   { rule: "routing runs after framing instead of before", breaks: "blocks boats while the countdown",
     file: "internal/kernel/local.ts",
@@ -176,7 +149,7 @@ const sabotages: readonly Sabotage[] = [
     edits: [["    inputAt: tick => confirmedInputs[tick - oldest],",
       "    inputAt: tick => confirmedInputs[tick - oldest] ?? confirmedInputs.at(-1),"]] },
 
-  // The lifetime of a link, phase 5: one join per life of its node, released with that life
+  // The lifetime of a link: one join per life of its node, released with that life
   { rule: "a join outlives the node that asked for it",
     breaks: "leaves the room when its session child is deselected", file: "internal/kernel/local.ts",
     edits: [[
@@ -196,7 +169,7 @@ const sabotages: readonly Sabotage[] = [
     breaks: "a surface pointer reads the canvas under it and ignores the page around it",
     file: "input/sampler.ts",
     edits: [
-      ["(source.surface !== true || at.on !== undefined)", "(source.surface !== true || at.x !== undefined)"],
+      ["(source.surface !== true || at.on !== undefined)", "(source.surface !== true || at.buttons !== 0)"],
       ["          const at = onSurface()\n", "          const at = onSurface() ?? { x: mouse.x, y: mouse.y }\n"]
     ] },
   { rule: "a surface axis measures from the page rather than from the surface",
@@ -235,7 +208,27 @@ const sabotages: readonly Sabotage[] = [
     breaks: "delivers an effect's result to the life of the scene that started it",
     file: "internal/kernel/local.ts",
     edits: [["          ...seen,\n          ran: (path, effect, seat) => started.push({ node: nodes.get(path)!, effect, seat }),",
-      "          ran: () => {},"]] }
+      "          ran: () => {},"]] },
+
+  // What a page samples and draws
+  { rule: "the button that opened a rebind answers it", breaks: "the button that opened a rebind is not its answer",
+    page: true, file: "internal/kernel/station.ts",
+    edits: [["!known?.has(index)", "index >= 0 || !known"]] },
+  { rule: "a pad the browser lists late loses its first press", breaks: "the first press of a pad the browser had not listed yet",
+    page: true, file: "internal/kernel/station.ts",
+    edits: [["!known?.has(index)", "known !== undefined && !known.has(index)"]] },
+  { rule: "a drag is lost at the edge of the game", breaks: "a drag that leaves the game still steers", page: true,
+    file: "browser/surface.ts",
+    edits: [["if (grabbed.has(event.pointerId) && !event.composedPath()", "if (grabbed.size < 0 && !event.composedPath()"]] },
+  { rule: "a missing renderer is a bug of the game", breaks: "a renderer the machine does not have", page: true,
+    file: "internal/kernel/paint.ts",
+    edits: [["yield* Effect.mapError(panel.open(canvas), cause =>\n          cause instanceof Unavailable ? cause : new Unavailable({ backend: name, cause }))",
+      "yield* panel.open(canvas)"]] },
+  { rule: "each draws the first child only", breaks: "two placements of one scene hear only their own player", page: true,
+    file: "internal/kernel/screen.ts", edits: [["found.map(one => show(", "found.slice(0, 1).map(one => show("]] },
+  { rule: "a frame draws the commit before its own tick", breaks: "a frame draws the commit its own tick just made",
+    page: true, file: "internal/kernel/paint.ts",
+    edits: [["if (now?.mounted === snapshot.mounted) snapshot = now", "if (now?.mounted === -1) snapshot = now"]] }
 ]
 
 const suites = [
@@ -247,85 +240,6 @@ const suites = [
   "test/timers.test.ts", "test/actions.test.ts"
 ]
 
-const root = join(dirname(import.meta.dirname), "")
-const pathOf = (file: Source) => join(root, "packages/arcadekit/src", file)
-const report = join(root, "node_modules/.cache/sabotage-session.json")
-mkdirSync(dirname(report), { recursive: true })
+const pages = ["test/browser/input.test.ts", "test/browser/scene-renderers.test.ts"]
 
-/** Build the package, then read which checks failed. A build error is reported, never ignored. */
-function run(): { readonly failed: readonly string[]; readonly passed: readonly string[]; readonly error?: string } {
-  const built = spawnSync("pnpm", ["--filter", "arcadekit", "run", "build"], {
-    cwd: root, encoding: "utf8", timeout: 300_000
-  })
-  if (built.status !== 0) return { failed: [], passed: [], error: `build failed\n${built.stdout}${built.stderr}` }
-  const tested = spawnSync("pnpm", [
-    "exec", "vitest", "run", "--project", "unit", ...suites, "--reporter=json", `--outputFile=${report}`
-  ], { cwd: root, encoding: "utf8", timeout: 600_000 })
-  let results: {
-    readonly testResults: readonly {
-      readonly assertionResults: readonly { readonly title: string; readonly status: string }[]
-    }[]
-  }
-  try {
-    results = JSON.parse(readFileSync(report, "utf8"))
-  } catch {
-    return { failed: [], passed: [], error: `no report\n${tested.stdout}${tested.stderr}` }
-  }
-  const mine = results.testResults.flatMap(file => file.assertionResults)
-  return {
-    failed: mine.filter(test => test.status !== "passed").map(test => test.title),
-    passed: mine.filter(test => test.status === "passed").map(test => test.title)
-  }
-}
-
-const only = process.argv.includes("--only") ? process.argv[process.argv.indexOf("--only") + 1] : undefined
-const chosen = only === undefined ? sabotages : sabotages.filter(it => it.rule.includes(only))
-
-/** `--check` only verifies that every edit still matches its file, which is cheap and catches a stale sabotage. */
-if (process.argv.includes("--check")) {
-  const stale = chosen.filter(({ file, edits }) => {
-    const source = readFileSync(pathOf(file), "utf8")
-    return edits.some(([from]) => source.split(from).length !== 2)
-  })
-  for (const { rule, file } of stale) console.log(`STALE ${rule} (${file})`)
-  if (stale.length > 0) throw new Error(`${stale.length} sabotages no longer match`)
-  console.log(`${chosen.length} sabotages match their sources`)
-  process.exit(0)
-}
-
-const healthy = run()
-if (healthy.error) throw new Error(`The unbroken local tier does not run: ${healthy.error}`)
-if (healthy.failed.length > 0) throw new Error(`The unbroken local tier fails: ${healthy.failed.join(", ")}`)
-if (healthy.passed.length === 0) throw new Error("The suites reported no checks")
-console.log(`${healthy.passed.length} local checks pass before any sabotage\n`)
-
-let missed = 0
-try {
-  for (const { rule, breaks, file, edits } of chosen) {
-    const target = pathOf(file)
-    const original = readFileSync(target, "utf8")
-    try {
-      let source = original
-      for (const [from, to] of edits) {
-        if (source.split(from).length !== 2) throw new Error(`"${rule}" no longer matches ${file}: ${from}`)
-        source = source.replace(from, () => to)
-      }
-      writeFileSync(target, source)
-      const { failed, error } = run()
-      if (error) throw new Error(`"${rule}" could not be checked: ${error}`)
-      const hit = failed.find(name => name.startsWith(breaks))
-      if (!hit) missed++
-      console.log(
-        `${hit ? "caught" : "MISSED"} ${rule}\n         ${hit ?? "expected: " + breaks}` +
-        `${failed.length > 1 ? ` (and ${failed.length - 1} more)` : ""}`
-      )
-    } finally {
-      writeFileSync(target, original)
-    }
-  }
-} finally {
-  // The tree is restored, so leave a matching build behind however the run ended.
-  spawnSync("pnpm", ["--filter", "arcadekit", "run", "build"], { cwd: root, encoding: "utf8", timeout: 300_000 })
-}
-if (missed > 0) throw new Error(`${missed} sabotages were not caught`)
-console.log(`\n${chosen.length} rules broken, ${chosen.length} caught`)
+sabotage({ name: "local", rules, suites, pages })

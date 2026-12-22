@@ -1,37 +1,11 @@
-/// <reference types="node" />
 /**
- * Break one rule of the session layer at a time and confirm that a check fails.
+ * The rules of the session layer around the tick: the rollback timeline, recordings, the wire and the server host.
  *
- * `sabotage-kernel.ts` covers the tick itself through the conformance suite. This is its sibling for what phase 3 of
- * `design/rendering-api/PLAN.md` added around it: the rollback timeline, replay format 9 and wire version 8. Every
- * edit is applied in place and restored in a `finally`, so an interrupted run leaves the tree as it found it.
- *
- * node --experimental-strip-types scripts/sabotage-session.ts [--only <text>] [--from <text>]
+ * node --experimental-strip-types scripts/sabotage-session.ts [--only <text>] [--from <text>] [--check]
  */
-import { spawnSync } from "node:child_process"
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
-import { dirname, join } from "node:path"
+import { sabotage, type Sabotage } from "./sabotage.ts"
 
-type Source =
-  | "internal/kernel/program.ts"
-  | "internal/kernel/timeline.ts"
-  | "internal/kernel/session.ts"
-  | "internal/kernel/wire.ts"
-  | "replay/session.ts"
-  | "server/SessionHost.ts"
-  | "input/frame.ts"
-
-type Edits = readonly (readonly [from: string, to: string])[]
-
-interface Sabotage {
-  readonly rule: string
-  /** The start of the check that must fail. */
-  readonly breaks: string
-  readonly file: Source
-  readonly edits: Edits
-}
-
-const sabotages: readonly Sabotage[] = [
+const rules: readonly Sabotage[] = [
   // Prediction
   { rule: "a prediction repeats the press", breaks: "repeats a held button and never its press",
     file: "input/frame.ts",
@@ -80,34 +54,37 @@ const sabotages: readonly Sabotage[] = [
     file: "internal/kernel/session.ts",
     edits: [["{ tier: \"simulation\", props: plan.props, ", "{ tier: \"simulation\", "]] },
   { rule: "a replay starts its root without props", breaks: "gives the root its props in the session",
-    file: "replay/session.ts",
+    file: "replay/recording.ts",
     edits: [["program(record, { props: recording.props as Model })", "program(record, { props: {} as Model })"]] },
 
   // Recording and replay
   { rule: "a recording leaves out the roster changes", breaks: "carries the roster changes a replay needs",
-    file: "replay/session.ts",
+    file: "replay/recording.ts",
     edits: [[
       "      if (last === undefined || last.join() !== input.roster.join()) {",
       "      if (last === undefined) {"
     ]] },
   { rule: "a recording is one tick out of step", breaks: "replays a recorded race",
-    file: "replay/session.ts",
+    file: "replay/recording.ts",
     edits: [["        frames: input.frames,", "        frames: ticks.at(-1)?.frames ?? input.frames,"]] },
   { rule: "a replay does not admit the recorded authority", breaks: "records the result as an input",
-    file: "replay/session.ts",
+    file: "replay/recording.ts",
     edits: [[
       "  ...(recording.authority !== undefined && { authority: recording.authority })\n})",
       "  ...(recording.authority !== undefined && { authority: \"nobody\" })\n})"
     ]] },
   { rule: "a replay ignores the recorded roster", breaks: "carries the roster changes a replay needs",
-    file: "replay/session.ts",
+    file: "replay/recording.ts",
     edits: [[
       "  recording.roster.findLast(item => item.at <= tick)?.members ?? recording.roster[0].members",
       "  recording.roster.find(item => item.at <= tick)?.members ?? recording.roster[0].members"
     ]] },
   { rule: "an anchor holds a state of the wrong tick", breaks: "replays a recorded race",
-    file: "replay/session.ts",
+    file: "replay/recording.ts",
     edits: [["hash: fingerprint(program, state), checkpoint: save(program, state)", "hash: fingerprint(program, state), checkpoint: anchor"]] },
+
+  { rule: "a recording may seat one member twice", breaks: "is refused in a recording", file: "replay/recording.ts",
+    edits: [["Schema.Array(Schema.String).check(Schema.isUnique())", "Schema.Array(Schema.String)"]] },
 
   // The session around them
   { rule: "a policy result is never submitted", breaks: "submits a policy result as a Message.authority",
@@ -133,14 +110,14 @@ const sabotages: readonly Sabotage[] = [
   { rule: "the wire drops press groups", breaks: "carries a press group across the wire",
     file: "internal/kernel/wire.ts",
     edits: [[
-      "        _tag: \"Input\", version: sessionWire, match, signature, tick: at, player, frame",
-      "        _tag: \"Input\", version: sessionWire, match, signature, tick: at, player,\n        frame: { ...frame, groups: [] }"
+      "        _tag: \"Input\", version: wireFormat, match, signature, tick: at, player, frame",
+      "        _tag: \"Input\", version: wireFormat, match, signature, tick: at, player,\n        frame: { ...frame, groups: [] }"
     ]] },
   { rule: "the wire drops player messages", breaks: "carries a player message in the frame",
     file: "internal/kernel/wire.ts",
     edits: [[
-      "        _tag: \"Input\", version: sessionWire, match, signature, tick: at, player, frame",
-      "        _tag: \"Input\", version: sessionWire, match, signature, tick: at, player,\n        frame: { ...frame, messages: [] }"
+      "        _tag: \"Input\", version: wireFormat, match, signature, tick: at, player, frame",
+      "        _tag: \"Input\", version: wireFormat, match, signature, tick: at, player,\n        frame: { ...frame, messages: [] }"
     ]] },
   { rule: "a packet of another match is accepted", breaks: "rejects a packet of the old protocol",
     file: "internal/kernel/wire.ts",
@@ -168,7 +145,7 @@ const sabotages: readonly Sabotage[] = [
     edits: [["peer.live && peer.player !== null && (peer.publisher === undefined || peer.sent > 0) ? [peer.player] : []",
       "peer.live && peer.player !== null ? [peer.player] : []"]] },
 
-  // Pacing and the confirmation grace, phase 5: a client holds a bounded lead and the authority never waits forever.
+  // Pacing and the confirmation grace: a client holds a bounded lead and the authority never waits forever.
   { rule: "the client takes a tick for every tick of its own clock",
     breaks: "keeps a press for the next tick it takes when it skips one", file: "server/SessionHost.ts",
     edits: [["        const steps = Math.max(0, Math.min(window - ahead, ahead < want - 2 ? 2 : ahead > want ? 0 : 1))",
@@ -202,7 +179,7 @@ const sabotages: readonly Sabotage[] = [
   { rule: "the authority drops the frames its peers send",
     breaks: "takes a serve pressed on the first tick after the link opens", file: "server/SessionHost.ts",
     edits: [["      if (tick > confirmed.tick) return session.line.submit(tick, from, given)", "      if (tick > confirmed.tick) return void given"]] },
-  // Seats, phase 5: a room admits and releases members of a running match over the same host.
+  // Seats: a room admits and releases members of a running match over the same host.
   { rule: "a roster change is never enrolled",
     breaks: "admits a member beyond the match and takes it out again when its seat closes",
     file: "server/SessionHost.ts",
@@ -292,7 +269,7 @@ const sabotages: readonly Sabotage[] = [
     file: "internal/kernel/timeline.ts",
     edits: [["        if (corrected) mispredicted++", "        if (!corrected) void mispredicted"]] },
 
-  // Phase 3 of the online examples: one page or worker plays one member, and the room is what names it.
+  // One page or worker plays one member, and the room is what names it.
   { rule: "a seat attaches its holder as a spectator",
     breaks: "a worker thread hosts the match over its port and the page plays the member it is given",
     file: "server/SessionHost.ts",
@@ -352,91 +329,8 @@ const suites = [
   "test/server-court.test.ts",
   "test/worker.test.ts",
   "test/scene-replica.test.ts",
-  "test/inspect.test.ts"
+  "test/inspect.test.ts",
+  "test/scene-roster.test.ts"
 ]
 
-const root = join(dirname(import.meta.dirname), "")
-const pathOf = (file: Source) => join(root, "packages/arcadekit/src", file)
-const report = join(root, "node_modules/.cache/sabotage-session.json")
-mkdirSync(dirname(report), { recursive: true })
-
-/** Build the package, then read which checks failed. A build error is reported, never ignored. */
-function run(): { readonly failed: readonly string[]; readonly passed: readonly string[]; readonly error?: string } {
-  const built = spawnSync("pnpm", ["--filter", "arcadekit", "run", "build"], {
-    cwd: root, encoding: "utf8", timeout: 300_000
-  })
-  if (built.status !== 0) return { failed: [], passed: [], error: `build failed\n${built.stdout}${built.stderr}` }
-  const tested = spawnSync("pnpm", [
-    "exec", "vitest", "run", "--project", "unit", ...suites, "--reporter=json", `--outputFile=${report}`
-  ], { cwd: root, encoding: "utf8", timeout: 600_000 })
-  let results: {
-    readonly testResults: readonly {
-      readonly assertionResults: readonly { readonly title: string; readonly status: string }[]
-    }[]
-  }
-  try {
-    results = JSON.parse(readFileSync(report, "utf8"))
-  } catch {
-    return { failed: [], passed: [], error: `no report\n${tested.stdout}${tested.stderr}` }
-  }
-  const mine = results.testResults.flatMap(file => file.assertionResults)
-  return {
-    failed: mine.filter(test => test.status !== "passed").map(test => test.title),
-    passed: mine.filter(test => test.status === "passed").map(test => test.title)
-  }
-}
-
-const only = process.argv.includes("--only") ? process.argv[process.argv.indexOf("--only") + 1] : undefined
-/** Carry on from one rule, after a run that stopped there. */
-const from = process.argv.includes("--from") ? process.argv[process.argv.indexOf("--from") + 1] : undefined
-const chosen = (from === undefined ? sabotages : sabotages.slice(sabotages.findIndex(it => it.rule.includes(from))))
-  .filter(it => only === undefined || it.rule.includes(only))
-
-/** `--check` only verifies that every edit still matches its file, which is cheap and catches a stale sabotage. */
-if (process.argv.includes("--check")) {
-  const stale = chosen.filter(({ file, edits }) => {
-    const source = readFileSync(pathOf(file), "utf8")
-    return edits.some(([from]) => source.split(from).length !== 2)
-  })
-  for (const { rule, file } of stale) console.log(`STALE ${rule} (${file})`)
-  if (stale.length > 0) throw new Error(`${stale.length} sabotages no longer match`)
-  console.log(`${chosen.length} sabotages match their sources`)
-  process.exit(0)
-}
-
-const healthy = run()
-if (healthy.error) throw new Error(`The unbroken session layer does not run: ${healthy.error}`)
-if (healthy.failed.length > 0) throw new Error(`The unbroken session layer fails: ${healthy.failed.join(", ")}`)
-if (healthy.passed.length === 0) throw new Error("The suites reported no checks")
-console.log(`${healthy.passed.length} session checks pass before any sabotage\n`)
-
-let missed = 0
-try {
-  for (const { rule, breaks, file, edits } of chosen) {
-    const target = pathOf(file)
-    const original = readFileSync(target, "utf8")
-    try {
-      let source = original
-      for (const [from, to] of edits) {
-        if (source.split(from).length !== 2) throw new Error(`"${rule}" no longer matches ${file}: ${from}`)
-        source = source.replace(from, () => to)
-      }
-      writeFileSync(target, source)
-      const { failed, error } = run()
-      if (error) throw new Error(`"${rule}" could not be checked: ${error}`)
-      const hit = failed.find(name => name.startsWith(breaks))
-      if (!hit) missed++
-      console.log(
-        `${hit ? "caught" : "MISSED"} ${rule}\n         ${hit ?? "expected: " + breaks}` +
-        `${failed.length > 1 ? ` (and ${failed.length - 1} more)` : ""}`
-      )
-    } finally {
-      writeFileSync(target, original)
-    }
-  }
-} finally {
-  // The tree is restored, so leave a matching build behind however the run ended.
-  spawnSync("pnpm", ["--filter", "arcadekit", "run", "build"], { cwd: root, encoding: "utf8", timeout: 300_000 })
-}
-if (missed > 0) throw new Error(`${missed} sabotages were not caught`)
-console.log(`\n${chosen.length} rules broken, ${chosen.length} caught`)
+sabotage({ name: "session", rules, suites })
