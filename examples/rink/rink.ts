@@ -1,9 +1,9 @@
 import { Effect, Fiber, Schema } from "effect"
-import { Actions, Scene } from "arcadekit"
-import { Canvas, Screen } from "arcadekit/browser"
+import { Input, Scene } from "arcadekit"
+import { Canvas, Browser } from "arcadekit/browser"
 
-export const Pad = Actions.actions("rink", {
-  steer: Actions.axis([Actions.keys("ArrowLeft", "ArrowRight")])
+export const Pad = Input.actions("rink", {
+  steer: Input.axis([Input.keys("ArrowLeft", "ArrowRight")])
 })
 
 export const Rink = Scene.simulation({
@@ -26,6 +26,6 @@ export const RinkView = Canvas.scene(RinkLogic).make({
 
 /** Play under an element. Call the result to stop and release everything. */
 export function mount(element: HTMLElement) {
-  const fiber = Effect.runFork(Effect.scoped(Screen.run(Screen.game(RinkView), element, { actions: [Pad] })))
+  const fiber = Effect.runFork(Effect.scoped(Browser.run(Browser.game(RinkView), element, { actions: [Pad] })))
   return () => Effect.runPromise(Fiber.interrupt(fiber))
 }

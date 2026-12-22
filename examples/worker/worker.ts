@@ -5,7 +5,7 @@
  * of them from the model it already has and nothing but input and confirmed commits crosses the port.
  */
 import { Schema } from "effect"
-import { Actions, Event, Message, Scene } from "arcadekit"
+import { Input, Event, Message, Scene } from "arcadekit"
 import { Scalar } from "arcadekit/math"
 
 /** The thread is the room. Both ends name the same match and sign with the same build. */
@@ -17,8 +17,8 @@ export class Turn extends Message.player("Turn") {}
 export class Pause extends Message.player("Pause") {}
 export class Dive extends Message.player("Dive", { input: { by: Schema.Int } }) {}
 
-export const Pad = Actions.actions("current", {
-  dive: Actions.axis([Actions.keys("ArrowUp", "ArrowDown"), Actions.padAxis("LeftY")], { steps: 127 })
+export const Pad = Input.actions("current", {
+  dive: Input.axis([Input.keys("ArrowUp", "ArrowDown"), Input.padAxis("LeftY")], { steps: 127 })
 })
 
 const shoal = Schema.Struct({

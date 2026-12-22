@@ -1,7 +1,7 @@
 import { Cause, Effect, Layer, Schema } from "effect"
 import { KeyValueStore } from "effect/persistence"
-import { Actions, Message, Scene, Session } from "arcadekit"
-import { Screen } from "arcadekit/browser"
+import { Input, Message, Scene, Session } from "arcadekit"
+import { Browser } from "arcadekit/browser"
 import { builds, Kite, Weather } from "./plugins.ts"
 
 class Pack extends Message.make("Pack") {}
@@ -45,7 +45,7 @@ const flowers = Array.from({ length: 180 }, (_, i) => ({
 }))
 
 /** A view of the festival reads the scenes the festival selected, kite or no kite. */
-export const FestivalView = Screen.scene(builds.full).make({
+export const FestivalView = Browser.scene(builds.full).make({
   view(h) {
     const wind = h.get(Weather)
     const height = h.get(Kite)
@@ -75,7 +75,7 @@ export const FestivalView = Screen.scene(builds.full).make({
   }
 })
 
-export const FieldView = Screen.scene(FieldLogic).make({
+export const FieldView = Browser.scene(FieldLogic).make({
   view(h, model) {
     const link = h.links.festival
     const refused = link?.status === "rejected"
@@ -106,9 +106,9 @@ export const FieldView = Screen.scene(FieldLogic).make({
 
 const panel = document.getElementById("ui")!
 
-const play = Screen.run(FieldView, panel, {}).pipe(
+const play = Browser.run(FieldView, panel, {}).pipe(
   Effect.scoped,
-  Effect.provide(Layer.provide(Actions.layerBindings({ key: "plugins" }), KeyValueStore.layerMemory))
+  Effect.provide(Layer.provide(Input.layerBindings({ key: "plugins" }), KeyValueStore.layerMemory))
 )
 
 const run = Effect.runFork(play.pipe(Effect.catchCause(cause =>

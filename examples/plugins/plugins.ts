@@ -3,7 +3,7 @@ import { Scene } from "arcadekit"
 import { Scalar } from "arcadekit/math"
 
 /**
- * A plugin on the scene kernel is a module: a scene with its own model, world and actions, and whatever it needs
+ * A plugin here is a module: a scene with its own model, world and actions, and whatever it needs
  * from the scenes around it. There is no plugin API here, because a tree already selects scenes, `uses` already
  * declares what a scene depends on, and a checkpoint already describes the tree it came from.
  */

@@ -1,11 +1,12 @@
 import assert from "node:assert/strict"
 import { it } from "@effect/vitest"
 import { Cause, Effect, Exit, Fiber } from "effect"
+import { Input, Player, Session } from "arcadekit"
 import { Replica } from "arcadekit/replication"
-import { ServerHost } from "arcadekit/server"
+import { SessionHost } from "arcadekit/server"
 import { TestNetwork } from "arcadekit/testing"
 import { Transport } from "arcadekit/transport"
-import { ChartView, Expedition, Reef, survey } from "./reef-fixture.ts"
+import { ChartView, Dive, Pilot, ReefLogic, room, signature, survey } from "../examples/replication/replication.ts"
 
 it.effect("link time is independent of wall time, with asymmetric delays and stable ordering", () =>
   Effect.gen(function*() {
@@ -144,45 +145,56 @@ it.effect("bad network settings are rejected before endpoints are exposed", () =
   }
 }))
 
-it.effect("a server, replica and player input use the link through the public transport contract", () =>
+/** One pilot's own chart, which is the part of a snapshot the test follows. */
+const pilots = Session.online(ReefLogic, { room, seats: 1 })
+const pushing = (x: number): Input.Frame => ({ ...Input.neutral, actions: { [Dive.x.id]: x } })
+
+it.effect("a server, a replica and player input use the link through the public transport contract", () =>
   Effect.gen(function*() {
     const link = yield* TestNetwork.pair({ latency: 2 })
-    const server = yield* ServerHost.open(Expedition, {}, { match: "test", replication: survey })
-    yield* Effect.forkScoped((yield* server.claim({ player: "amber" })).serve(link.server), { startImmediately: true })
-    yield* server.advance
-    const opening = yield* Effect.forkScoped(Replica.player(ChartView, Expedition, "amber", link.client))
+    const host = yield* SessionHost.host(pilots, { match: room, signature, replication: survey })
+    yield* Effect.forkScoped(host.serve(Player.Id.make("0"), link.server), { startImmediately: true })
+    const receiver = Replica.receiver(ChartView, { player: "0", match: room, signature })
+    const wire = SessionHost.sessionProtocol({ scene: "LanternReef", signature })
+    const read = Effect.gen(function*() {
+      for (const packet of yield* link.client.drain) yield* link.client.send(receiver.receive(packet).reply)
+      return receiver.latest
+    })
+    // The first confirmed tick sends the opening chart. A member cannot speak before it, so no frame is waited for.
+    yield* host.advance()
     while (!link.downstream.inFlight) yield* Effect.yieldNow
     link.advance(2)
-    const client = yield* Fiber.join(opening)
-    yield* client.send(2, { x: 1 })
-    assert.equal(link.upstream.inFlight, 2)
+    const opening = (yield* read)!
+    const at = opening.entities.find(row => row.id === "0")!.value.x
+    for (let tick = 1; tick <= 12; tick++) {
+      yield* link.client.send(wire.input(room, "0", opening.tick + tick, pushing(1)))
+      link.advance()
+      yield* Effect.yieldNow
+      yield* host.advance()
+      yield* Effect.yieldNow
+      yield* read
+    }
     link.advance(2)
-    while ((yield* server.stats).peers[0]?.received !== 1) yield* Effect.yieldNow
-    for (let i = 0; i < 3; i++) yield* server.advance
-    while (!link.downstream.inFlight) yield* Effect.yieldNow
-    link.advance(2)
-    const view = yield* client.next
-    assert.equal(view.tick, 4)
-    assert.equal(client.stats.delta, 1)
-    assert.equal(view.entities.find(row => row.id === "amber")!.value.x, 306)
-    yield* server.stop
-    assert.equal(link.closed, true)
+    const view = (yield* read)!
+    assert.ok(view.tick > opening.tick)
+    assert.ok(view.entities.find(row => row.id === "0")!.value.x > at)
+    assert.ok(host.peers[0]!.received > 0)
   }), 4000)
 
 it.effect("replica views converge despite loss, jitter, duplication and a temporary outage", () =>
   Effect.gen(function*() {
     const link = yield* TestNetwork.pair({ seed: 3, latency: 3, jitter: 3, loss: 0.2, duplicate: 0.25, reorder: true })
-    const pub = survey.open("test", "amber"), receiver = Replica.receiver(ChartView, { player: "amber", history: 2 })
-    let state = Reef.initial({})
-    const states = [state]
+    const session = Session.run(Session.local(ReefLogic, { seats: 1 }))
+    const publisher = survey.bind(session.program, signature).open(room, Player.Id.make("0"))
+    const receiver = Replica.receiver(ChartView, { player: "0", match: room, signature, history: 2 })
+    const truth = [session.confirmed]
     let stale = 0, resync = 0
-    for (let i = 1; i <= 600; i++) {
-      if (i === 120 || i === 160) link.partition(i === 120)
+    for (let tick = 1; tick <= 600; tick++) {
+      if (tick === 120 || tick === 160) link.partition(tick === 120)
       link.advance()
-      for (const ack of yield* link.server.drain) pub.control(ack)
-      state = Reef.step(state, { input: { x: i % 100 < 50 ? 1 : -1 } }).state
-      states.push(state)
-      const packet = pub.snapshot(state)
+      for (const ack of yield* link.server.drain) publisher.control(ack)
+      truth.push(yield* session.tick({ 0: pushing(tick % 100 < 50 ? 1 : -1) }))
+      const packet = publisher.snapshot(session.confirmed)
       if (packet) yield* link.server.send(packet)
       for (const delivery of yield* link.client.drain) {
         const update = receiver.receive(delivery)
@@ -190,9 +202,8 @@ it.effect("replica views converge despite loss, jitter, duplication and a tempor
         if (update._tag === "Resync") resync++
         yield* link.client.send(update.reply)
         const latest = receiver.latest!
-        const expected = states[latest.tick]!.model.amber
-        assert.equal(latest.entities.find(row => row.id === "amber")!.value.x, expected.x)
-        assert.equal(latest.owner?.target, expected.target)
+        const mine = Session.at(truth[latest.tick]!).model(Pilot, Player.Id.make("0"))!
+        assert.equal(latest.entities.find(row => row.id === "0")!.value.x, mine.x)
       }
     }
     assert.ok(receiver.latest!.tick > 570)

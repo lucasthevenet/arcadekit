@@ -15,7 +15,7 @@ export interface Settings extends Renderer.Resolution {
   readonly beforeRender?: (gpu: V.Gpu, surface: V.Surface) => void
 }
 
-type Builder = Renderer.Builder<Draw, Node, Renderer.Unavailable>
+type Builder = Renderer.Builder<Draw, Node>
 
 /**
  * Create WebGPU builders with shared settings. Select antialiasing, texture filtering and the background for each new surface.

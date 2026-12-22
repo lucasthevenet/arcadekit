@@ -25,8 +25,6 @@ export interface Contract<S, V = never, O = never> {
   readonly messages?: readonly Command[]
   readonly entity?: Schema.ConstraintCodec<V, unknown>
   readonly owner?: Schema.ConstraintCodec<O, unknown>
-  /** Blend continuous fields of an entity that stayed visible between ticks. */
-  readonly interpolate?: (from: NoInfer<V>, to: NoInfer<V>, alpha: number) => V
 }
 
 export interface View<S, V, O = never> {
@@ -46,8 +44,8 @@ export interface Limits {
 }
 
 /**
- * What a view selects out of one committed state. `T` is whatever the authority commits: an old scene's state, or a
- * kernel session's `Replica.Commit`, which reads the committed tree by contract.
+ * What a view selects out of one committed state. `T` is what the authority commits, a `Replica.Commit`,
+ * which reads the committed tree by contract.
  */
 export type Projection<T, P extends string, X, S, V, O> = Limits & {
   /** Publish once per N confirmed ticks. The first snapshot is immediate. */
@@ -76,27 +74,10 @@ export interface EntityProjection<T, P extends string, X, V> {
   readonly entity: (item: X, state: T, player: P | null) => V
 }
 
-export interface Authority<D extends Scene.Spec, P extends string> {
-  readonly signature: string
-  readonly players: readonly P[]
-  readonly scene: Scene.Scene<D>
-}
-
-/** A projection can be defined before the match acquires its seats. */
-export interface ProjectionPlan<D extends Scene.Spec> {
-  readonly bind: <P extends string>(authority: Authority<D, P>) => Plan<Scene.State<D>, P>
-}
-
 /** Public view definition. Only server code needs to supply the projection. */
 export interface Definition<S, V, O, M extends readonly Command[] = readonly []> extends Contract<S, V, O> {
-  readonly make: {
-    <D extends Scene.Spec, P extends string, X>(options: { readonly game: Authority<D, P> } &
-      Projection<Scene.State<NoInfer<D>>, NoInfer<P>, X, S, V, O>): Plan<Scene.State<D>, P>
-    <D extends Scene.Spec, X = never>(options: { readonly scene?: Scene.Scene<D> } &
-      Projection<Scene.State<D>, string, X, S, V, O>): ProjectionPlan<D>
-  }
   /**
-   * Project the commits of a kernel session. `SessionHost.host(..., { replication })` installs the result, and from
+   * Project the commits of a session. `SessionHost.host(..., { replication })` installs the result, and from
    * then on each peer of that host receives this view of its own member instead of the committed tree.
    */
   readonly project: <L extends Scene.AnyLogic, X = never>(
@@ -110,7 +91,7 @@ type ShapeIn<C> = C extends Scene.Contract<infer S> ? S : never
 type Keyed<C> = ShapeIn<C>["key"] extends undefined ? [] : [key: ShapeIn<C>["key"]]
 
 /**
- * One commit of a kernel session, as a projection reads it: the tick, the roster and the committed tree addressed by
+ * One commit of a session, as a projection reads it: the tick, the roster and the committed tree addressed by
  * contract, exactly as a scene reads its neighbours.
  */
 export interface Commit<M> {

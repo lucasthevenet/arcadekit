@@ -1,6 +1,6 @@
 import { Schema } from "effect"
 import { Event, Scene } from "arcadekit"
-import { Screen } from "arcadekit/browser"
+import { Browser } from "arcadekit/browser"
 import { App, ToTitle } from "./app-contract.ts"
 import { System } from "./controls.ts"
 import { Menu, MenuLogic, MenuView } from "./menu.ts"
@@ -43,7 +43,7 @@ const PauseMenuLogic = PauseMenu.logic({
   }
 })
 
-const PauseMenuView = Screen.scene(PauseMenuLogic).make({
+const PauseMenuView = Browser.scene(PauseMenuLogic).make({
   view: h =>
     h.div.attrs({ class: "pause", "data-open": "yes" }).children(
       h.children.menu(MenuView),
@@ -66,6 +66,6 @@ const PauseLogic = Pause.logic({
   on: { PauseMenu: { Resumed: $ => $.set({ open: false }) } }
 })
 
-export const PauseView = Screen.scene(PauseLogic).make({
+export const PauseView = Browser.scene(PauseLogic).make({
   view: h => h.div.attrs({ class: "pause-slot" }).children(h.children.menu(PauseMenuView))
 })

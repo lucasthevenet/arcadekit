@@ -1,44 +1,18 @@
-/// <reference types="node" />
 /**
- * Break one rule of the shipped kernel at a time and confirm that the matching conformance check fails.
+ * The rules of the shipped kernel.
  *
  * This is `design/rendering-api/model/sabotage.ts` for the production kernel: the same rules, edited in the package
  * source instead of a copy of the model, and checked through the `production` half of `test/scene-kernel.test.ts`.
- * Every edit is applied in place and restored in a `finally`, so an interrupted run leaves the tree as it found it.
  *
- * node --experimental-strip-types scripts/sabotage-kernel.ts [--only <text>]
+ * node --experimental-strip-types scripts/sabotage-kernel.ts [--only <text>] [--from <text>] [--check]
  */
-import { spawnSync } from "node:child_process"
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
-import { dirname, join } from "node:path"
+import { sabotage, type Sabotage } from "./sabotage.ts"
 
-type Source =
-  | "internal/kernel/program.ts"
-  | "internal/kernel/routing.ts"
-  | "internal/kernel/records.ts"
-  | "internal/kernel/host.ts"
-  | "internal/kernel/timeline.ts"
-  | "internal/kernel/world.ts"
-  | "internal/kernel/paint.ts"
-  | "internal/kernel/checkpoint.ts"
-  | "input/frame.ts"
-  | "input/sampler.ts"
-  /** A fixture of the suite, not of the kernel: it proves the kernel reads `owner` from the record it is given. */
-  | "harbor.ts"
+/** Fixtures of the suite: what surrounds a simulation there, and a record the kernel must read `owner` from. */
+const scenePeers = "./test/scene-peers.ts"
+const harbor = "./design/rendering-api/model/harbor.ts"
 
-type Edits = readonly (readonly [from: string, to: string])[]
-
-interface Sabotage {
-  readonly rule: string
-  /** The start of the check that must fail. */
-  readonly breaks: string
-  readonly file: Source
-  readonly edits: Edits
-  /** A rule that needs two files at once, such as a captor that hears every seat and counts every press. */
-  readonly also?: { readonly file: Source; readonly edits: Edits }
-}
-
-const sabotages: readonly Sabotage[] = [
+const rules: readonly Sabotage[] = [
   // Rounds and reads
   { rule: "reads see live models", breaks: "in round 0 every scene reads", file: "internal/kernel/program.ts",
     edits: [["      const model = settled.get(target)", "      const model = desk.get(target)!.model ?? settled.get(target)"]] },
@@ -195,7 +169,7 @@ const sabotages: readonly Sabotage[] = [
     file: "internal/kernel/program.ts", edits: [[" || handled.has(action)", ""]] },
   { rule: "`owner: \"shared\"` is ignored", breaks: "`owner: \"shared\"`", file: "internal/kernel/program.ts",
     edits: [[' || scene.owner === "shared"', ""]] },
-  { rule: "a session belongs to the seat that started it", breaks: "a race that one seat started", file: "harbor.ts",
+  { rule: "a session belongs to the seat that started it", breaks: "a race that one seat started", file: harbor,
     edits: [['name: "Race", owner: "shared",', 'name: "Race",']] },
   { rule: "events do not carry the seat that caused them", breaks: "a scene opened by a chain of events",
     file: "internal/kernel/program.ts",
@@ -260,10 +234,10 @@ const sabotages: readonly Sabotage[] = [
   { rule: "a checkpoint is trusted without looking at its tree", breaks: "a checkpoint whose tree",
     file: "internal/kernel/program.ts", edits: [["if (orphan) throw", 'if (orphan && orphan.path === "") throw']] },
   { rule: "the recording is taken before local routing", breaks: "the recording replays",
-    file: "internal/kernel/host.ts", edits: [["recording.push(passed)", "recording.push(input)"]] },
+    file: scenePeers, edits: [["recording.push(passed)", "recording.push(input)"]] },
 
   // Rollback
-  { rule: "late frames do not correct the past", breaks: "rollback with 4 ticks", file: "internal/kernel/host.ts",
+  { rule: "late frames do not correct the past", breaks: "rollback with 4 ticks", file: scenePeers,
     edits: [[
       "for (const player of roster) line.submit(tickOf(late), player, frames[player] ?? neutral)",
       "for (const player of roster) line.submit(tickOf(late), player, player === own ? frames[player] ?? neutral : neutral)"
@@ -276,11 +250,21 @@ const sabotages: readonly Sabotage[] = [
         "      onConfirmed?.(Object.freeze({ tick, state: made.state, input: made.input, hash: undefined,\n" +
         "        facts: Object.freeze(made.facts), corrected: false }))\n      return made.state"
     ]] },
-  { rule: "a HUD hears every player's laps", breaks: "a HUD hears", file: "internal/kernel/host.ts",
+  { rule: "a HUD hears every player's laps", breaks: "a HUD hears", file: scenePeers,
     edits: [[
       "{ ...input, confirmed }",
       "{ ...input, confirmed: confirmed.flatMap(fact => seats.map(key => ({ ...fact, key }))) }"
     ]] },
+
+  // Devices
+  { rule: "a zoned pointer is read where it is and not where it went down",
+    breaks: "a zoned axis follows a finger dragged across its own half", file: "input/sampler.ts",
+    edits: [["for (const at of touching.values()) if (within(zone, at.from)) return at",
+      "for (const at of touching.values()) if (within(zone, at)) return at"]] },
+  { rule: "a pad button held through a lost focus presses again", breaks: "a gamepad button held through a lost focus",
+    file: "input/sampler.ts", edits: [["      for (const index of down) stale.add(index)\n", ""]] },
+  { rule: "a rebind starts a held button's repeat again", breaks: "a rebind keeps what is held", file: "input/sampler.ts",
+    edits: [["action.age = ages.get(action.id) ?? 0", "action.age = ages.size * 0"]] },
 
   // What arrives from outside the types
   { rule: "a checkpoint may hold a timer no tick could have left", breaks: "refuses a timer already due and keeps the game it had",
@@ -317,7 +301,7 @@ const sabotages: readonly Sabotage[] = [
       "      if (false && end.writes.length > 0 && soil === undefined) {"]] },
   { rule: "every system sees only the first member's input",
     breaks: "gives every system the routed actions of each member", file: "internal/kernel/program.ts",
-    edits: [["        seats: players as never,", "        seats: [] as never,"]] },
+    edits: [["        seats,\n", "        seats: seats.slice(0, 1),\n"]] },
   { rule: "the commit keeps the open reader instead of the finished world",
     breaks: "saves, restores and replays the world with its node", file: "internal/kernel/world.ts",
     edits: [["      return transaction.finish()", "      transaction.finish()\n      return transaction.reader"]] },
@@ -327,100 +311,19 @@ const sabotages: readonly Sabotage[] = [
       "{ key, due: dueIn(0, ticks), tag, ...(body !== undefined && { body }) }"]] }
 ]
 
-const root = join(dirname(import.meta.dirname), "")
-const pathOf = (file: Source) => file === "harbor.ts"
-  ? join(root, "design/rendering-api/model/harbor.ts")
-  : join(root, "packages/arcadekit/src", file)
+/** The conformance half of `scene-kernel` that runs the shipped kernel, and the suites only the shipped kernel has. */
+const groups = ["scene invariants", "scene rounds", "scene checkpoint"]
+const whole = ["scene-timers.test.ts", "actions.test.ts", "devices.test.ts"]
 
-const report = join(root, "node_modules/.cache/sabotage-kernel.json")
-mkdirSync(dirname(report), { recursive: true })
-
-/** Build the package, then read which production checks failed. A build error is reported, never ignored. */
-function run(): { readonly failed: readonly string[]; readonly passed: readonly string[]; readonly error?: string } {
-  const built = spawnSync("pnpm", ["--filter", "arcadekit", "run", "build"], {
-    cwd: root, encoding: "utf8", timeout: 300_000
-  })
-  if (built.status !== 0) return { failed: [], passed: [], error: `build failed\n${built.stdout}${built.stderr}` }
-  const tested = spawnSync("pnpm", [
-    "exec", "vitest", "run", "--project", "unit", "test/scene-kernel.test.ts", "test/scene-world.test.ts",
-    "test/scene-timers.test.ts", "test/actions.test.ts",
-    "test/scene-invariants.test.ts", "test/scene-rounds.test.ts", "test/scene-checkpoint.test.ts",
-    "test/scene-paint.test.ts",
-    "--reporter=json",
-    `--outputFile=${report}`
-  ], { cwd: root, encoding: "utf8", timeout: 300_000 })
-  let results: {
-    readonly testResults: readonly {
-      readonly name: string
-      readonly assertionResults: readonly {
-        readonly ancestorTitles: readonly string[]
-        readonly title: string
-        readonly status: string
-      }[]
-    }[]
-  }
-  try {
-    results = JSON.parse(readFileSync(report, "utf8"))
-  } catch {
-    return { failed: [], passed: [], error: `no report\n${tested.stdout}${tested.stderr}` }
-  }
-  // The conformance half of `scene-kernel`, the world suite, which only the production kernel has, and the one
-  // check of `scene-paint` that pins what a renderer panel knows about its surface.
-  const surfaces = "a panel drawn inside another reads that surface's size"
-  // The timers a scene sets in `init` and the sampler's edges are checked by suites of their own.
-  const mine = results.testResults.flatMap(file =>
-    file.assertionResults.filter(test =>
-      file.name.endsWith("scene-timers.test.ts") || file.name.endsWith("actions.test.ts") || test.title.startsWith(surfaces) ||
-      test.ancestorTitles.some(title => title.includes("(production)") || title.includes("ECS world") ||
-        ["scene invariants", "scene rounds", "scene checkpoint"].includes(title))))
-  return {
-    failed: mine.filter(test => test.status !== "passed").map(test => test.title),
-    passed: mine.filter(test => test.status === "passed").map(test => test.title)
-  }
-}
-
-const only = process.argv.includes("--only") ? process.argv[process.argv.indexOf("--only") + 1] : undefined
-const chosen = only === undefined ? sabotages : sabotages.filter(it => it.rule.includes(only))
-
-const healthy = run()
-if (healthy.error) throw new Error(`The unbroken kernel does not run: ${healthy.error}`)
-if (healthy.failed.length > 0) throw new Error(`The unbroken kernel fails: ${healthy.failed.join(", ")}`)
-if (healthy.passed.length === 0) throw new Error("The suite reported no production checks")
-console.log(`${healthy.passed.length} production checks pass before any sabotage\n`)
-
-const untouched = new Set(healthy.passed)
-let missed = 0
-try {
-  for (const { rule, breaks, file, edits, also } of chosen) {
-    const parts = [{ file, edits }, ...(also ? [also] : [])]
-    const originals = new Map(parts.map(({ file }) => [pathOf(file), readFileSync(pathOf(file), "utf8")]))
-    try {
-      for (const part of parts) {
-        const target = pathOf(part.file)
-        let source = originals.get(target)!
-        for (const [from, to] of part.edits) {
-          if (source.split(from).length !== 2) throw new Error(`"${rule}" no longer matches ${part.file}: ${from}`)
-          source = source.replace(from, () => to)
-        }
-        writeFileSync(target, source)
-      }
-      const { failed, error } = run()
-      if (error) throw new Error(`"${rule}" could not be checked: ${error}`)
-      const hit = failed.find(name => name.startsWith(breaks))
-      if (!hit) missed++
-      for (const name of untouched) if (failed.some(it => it.startsWith(name))) untouched.delete(name)
-      console.log(
-        `${hit ? "caught" : "MISSED"} ${rule}\n         ${hit ?? "expected: " + breaks}` +
-        `${failed.length > 1 ? ` (and ${failed.length - 1} more)` : ""}`
-      )
-    } finally {
-      for (const [target, original] of originals) writeFileSync(target, original)
-    }
-  }
-} finally {
-  // The tree is restored, so leave a matching build behind however the run ended.
-  spawnSync("pnpm", ["--filter", "arcadekit", "run", "build"], { cwd: root, encoding: "utf8", timeout: 300_000 })
-}
-if (only === undefined) for (const name of untouched) console.log(`No sabotage breaks: ${name}`)
-if (missed > 0) throw new Error(`${missed} sabotages were not caught`)
-console.log(`\n${chosen.length} rules broken, ${chosen.length} caught`)
+sabotage({
+  name: "kernel",
+  rules,
+  suites: [
+    "test/scene-kernel.test.ts", "test/scene-world.test.ts", "test/scene-timers.test.ts", "test/actions.test.ts",
+    "test/devices.test.ts", "test/scene-invariants.test.ts", "test/scene-rounds.test.ts",
+    "test/scene-checkpoint.test.ts", "test/scene-paint.test.ts"
+  ],
+  keep: (file, { title, ancestorTitles }) =>
+    whole.some(name => file.endsWith(name)) || title.startsWith("a panel drawn inside another reads that surface's size") ||
+    ancestorTitles.some(group => group.includes("(production)") || group.includes("ECS world") || groups.includes(group))
+})

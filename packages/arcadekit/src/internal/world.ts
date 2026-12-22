@@ -1,13 +1,23 @@
 import type * as Message from "../Message.js"
-import type * as Event from "../Event.js"
-import type * as Input from "../Input.js"
-import type * as Scene from "../Scene.js"
-import type { Timer } from "./trace.js"
+import type * as Resource from "../ecs/Resource.js"
+import type { Id } from "../Player.js"
+
+/** Measures one system of one tick. A world has one only while something asks for it. */
+export interface Timer {
+  readonly now: () => number
+  readonly system: (name: string, phase: string, start: number, end: number) => void
+}
+
+/** Draws from the node's own generator. `for` gives a stream of its own to a key, seeded anew each tick. */
+export interface Random {
+  (): number
+  readonly for: (key: string) => () => number
+}
 
 export const PhysicsContacts = Symbol("arcadekit/PhysicsContacts")
 export interface ContactSource {
   readonly type: Message.Any
-  readonly resource: import("../ecs/Resource.js").Any
+  readonly resource: Resource.Any
   readonly read: (value: unknown) => readonly { readonly _tag: string }[]
 }
 
@@ -27,14 +37,13 @@ export interface Frame {
   readonly timer?: Timer | undefined
   readonly tick: number
   readonly dt: number
-  readonly random: Scene.Random
-  readonly input: Readonly<Record<string, number | boolean | import("../math/Vec2.js").Vec2>>
-  readonly players: readonly (import("../Player.js").Status & { readonly input: Frame["input"] })[]
-  readonly roster: import("../Roster.js").Roster
-  /** Kernel scenes only: one entry per roster slot, with that member's routed action values. */
-  readonly seats?: readonly {
+  readonly random: Random
+  /** The strongest value any member gave each action, by action id. */
+  readonly input: Readonly<Record<string, number>>
+  /** One entry per roster slot, with that member's routed action values. */
+  readonly seats: readonly {
     readonly slot: number
-    readonly player: import("../Player.js").Id
+    readonly player: Id
     readonly input: Readonly<Record<string, number>>
   }[]
   readonly engine: (type: Message.Any, read: () => readonly { readonly _tag: string }[]) => void
@@ -53,9 +62,8 @@ export interface Transaction<V, W> {
 export interface Plan<V = unknown, W = unknown> {
   readonly "~arcadekit/World": {
     readonly produces: (type: Message.Any) => boolean
-    readonly validate: (input: Input.Layout, events: readonly Event.Any[], messages: readonly Message.Any[]) => void
     /**
-     * Check a kernel scene's declarations against what this world's systems read, and answer with the action ids the
+     * Check a scene's declarations against what this world's systems read, and answer with the action ids the
      * systems need routed to the node. A system that names something the scene does not declare is a type error here.
      */
     readonly scene: (declared: {

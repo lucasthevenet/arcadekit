@@ -42,7 +42,7 @@ const record = Effect.gen(function*() {
   assert.equal(end.delivered.slots.filter(Boolean).length, 3, "every order was delivered")
   const taken = yield* story.recording(Moonbrew)
   assert.ok(taken, "the shift recorded nothing")
-  return Replay.encodeSession(taken)
+  return Replay.encode(taken)
 })
 
 browserTest("inventory", async open => {

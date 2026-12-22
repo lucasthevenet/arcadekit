@@ -105,7 +105,7 @@ const renderer = Three.configure({ graph, shadows: true })
 
 Replace the named pass table and output key with image references. A scene pass covering every panel becomes `RenderGraph.surface()`. Replace each shader's string inputs with those images in `uniforms`, and pass the last shader to the root renderer. Choose `panel()` and bind the matching camera when an effect needs depth or must run before overlays.
 
-The host scopes targets, textures and materials to the mounted renderer. A canvas placed with [`h.viewport`](/guides/scene/#put-html-around-the-canvas) and a scene run on its own with `Screen.game` use the same graph. Targets follow the drawing buffer on resize. Context loss pauses presentation and releases GPU resources. The next restored draw recreates them. Closing the scope releases the current resources.
+The host scopes targets, textures and materials to the mounted renderer. A canvas placed with [`h.viewport`](/guides/scene/#put-html-around-the-canvas) and a scene run on its own with `Browser.game` use the same graph. Targets follow the drawing buffer on resize. Context loss pauses presentation and releases GPU resources. The next restored draw recreates them. Closing the scope releases the current resources.
 
 ## Lights and shadows
 

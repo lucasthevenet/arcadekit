@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { Actions, Event, Message, Scene, Session, Tick } from "arcadekit"
+import { Input, Event, Message, Scene, Session, Tick } from "arcadekit"
 import { Behavior, Statechart } from "arcadekit/ai"
 import { Vec2 } from "arcadekit/math"
 import { Steering } from "arcadekit/navigation"
@@ -75,16 +75,16 @@ export class Reset extends Message.player("Reset") {}
  * The keeper's controls. The meadow is a canvas inside the page, so the pointer reads that surface: a click on a
  * flower is a click on the painting, and one on the buttons around it is not.
  */
-export const Controls = Actions.actions("meadow", {
-  x: Actions.axis([Actions.pointer("x", { surface: true })]),
-  y: Actions.axis([Actions.pointer("y", { surface: true })]),
-  tap: Actions.button([Actions.press({ surface: true })]),
-  pause: Actions.button([Actions.key("Space")]),
-  weather: Actions.button([Actions.key("KeyR")]),
-  advance: Actions.button([Actions.key("KeyN")]),
-  first: Actions.button([Actions.key("Digit1")]),
-  second: Actions.button([Actions.key("Digit2")]),
-  third: Actions.button([Actions.key("Digit3")])
+export const Controls = Input.actions("meadow", {
+  x: Input.axis([Input.pointer("x", { surface: true })]),
+  y: Input.axis([Input.pointer("y", { surface: true })]),
+  tap: Input.button([Input.press({ surface: true })]),
+  pause: Input.button([Input.key("Space")]),
+  weather: Input.button([Input.key("KeyR")]),
+  advance: Input.button([Input.key("KeyN")]),
+  first: Input.button([Input.key("Digit1")]),
+  second: Input.button([Input.key("Digit2")]),
+  third: Input.button([Input.key("Digit3")])
 })
 
 const model = Schema.Struct({

@@ -7,14 +7,14 @@ These helpers use the production scene, input and transport code, in Node and in
 
 ## Generate and replay play
 
-`SceneProperty.check` plays a simulation with generated input. Each member of the roster holds controls at values their devices can produce and submits player messages. Both come from the contracts, so a case never does something a player could not do. The `invariants` a contract declares hold on every tick. Add an `invariant` to compare a commit with the one before it. Return `false` or throw to report a violation.
+`Property.check` plays a simulation with generated input. Each member of the roster holds controls at values their devices can produce and submits player messages. Both come from the contracts, so a case never does something a player could not do. The `invariants` a contract declares hold on every tick. Add an `invariant` to compare a commit with the one before it. Return `false` or throw to report a violation.
 
 ```ts
 import { Effect } from "effect"
-import { SceneProperty } from "arcadekit/testing"
+import { Property } from "arcadekit/testing"
 import { Race, RaceLogic } from "./examples/race/race.ts"
 
-const check = SceneProperty.check(RaceLogic, {
+const check = Property.check(RaceLogic, {
   props: { runId: "final" },
   seed: "race-21", runs: 100, minTicks: 1, maxTicks: 110,
   checkpointEvery: 20,
@@ -27,30 +27,30 @@ The default is 1 to 60 ticks, two members, and up to two messages from each memb
 
 - Input is generated for the root scene. Pass `scenes: [Race, Boat]` to include the controls and messages of its descendants. A message to a scene that is not there at that tick does nothing.
 - Pass `post` to generate your own messages, or `turn` when controls and messages depend on each other. A message that only a timer or the authority may send is never generated.
-- A failed check returns `SceneProperty.Failure` through the Effect error channel. When `error.result._tag` is `"Falsified"`, inspect `initialInput`, `shrunkInput`, `shrinks` and `replay`. The error message names the failing tick. Pass the token as `replay` with the same options to repeat the search. To keep a regression test after fixing the bug, run the concrete `shrunkInput` with `SceneProperty.run(logic, scenario, options)`. Shrinking is bounded and may find a local minimum.
-- For a property that needs services, pass `SceneProperty.scenarios(logic, options)` to `Arbitrary.checkEffect` from `effect`. Create mutable fixtures inside each evaluation, because shrinking evaluates many. [The property tests](../../../../../../test/scene-property.test.ts) cover custom messages, shrinking, replay and checkpoint divergence.
+- A failed check returns `Property.Failure` through the Effect error channel. When `error.result._tag` is `"Falsified"`, inspect `initialInput`, `shrunkInput`, `shrinks` and `replay`. The error message names the failing tick. Pass the token as `replay` with the same options to repeat the search. To keep a regression test after fixing the bug, run the concrete `shrunkInput` with `Property.run(logic, scenario, options)`. Shrinking is bounded and may find a local minimum.
+- For a property that needs services, pass `Property.scenarios(logic, options)` to `Arbitrary.checkEffect` from `effect`. Create mutable fixtures inside each evaluation, because shrinking evaluates many. [The property tests](../../../../../../test/scene-property.test.ts) cover custom messages, shrinking, replay and checkpoint divergence.
 
 ## Drive virtual devices
 
 `TestDevices.seats` turns device changes into the frames a session receives. Give it the action groups of the game. Schedule a change for a tick, counted from one, or make it now for the next sample.
 
 ```ts
-import { Actions } from "arcadekit"
+import { Input } from "arcadekit"
 import { TestDevices } from "arcadekit/testing"
 
-const Dash = Actions.actions("dash", {
-  move: Actions.axis([Actions.keys("KeyA", "KeyD"), Actions.padAxis("LeftX")]),
-  jump: Actions.button([Actions.key("Space")])
+const Dash = Input.actions("dash", {
+  move: Input.axis([Input.keys("KeyA", "KeyD"), Input.padAxis("LeftX")]),
+  jump: Input.button([Input.key("Space")])
 })
 const seats = TestDevices.seats({ actions: [Dash] })
 seats.at(1, d => d.key("KeyD", true).tap("Space"))
   .at(3, d => d.key("KeyD", false).axis(0, "LeftX", -0.5))
-const moves = seats.advance(3).map(([frame]) => Actions.read(frame!, Dash.move)) // [1, 1, -0.5]
+const moves = seats.advance(3).map(([frame]) => Input.read(frame!, Dash.move)) // [1, 1, -0.5]
 ```
 
 `sample()` advances one tick and returns one frame per seat. Pass `count: 2` for two seats and `bindings` to replace the defaults of a seat. `pointer`, `touch` and `wheel` use the production coordinates. Set one gamepad axis or button by name or index, replace a whole pad with `pad(slot, state)`, or unplug it with `pad(slot, null)`. `blur()` releases everything. [The action tests](../../../../../../test/actions.test.ts) cover short taps, repeats, rebinding and quantized axes.
 
-To press the keys of a game mounted in a page, provide `TestDevices.layer` around `Screen.run` or `Screen.attach` and use `yield* TestDevices.tap("Space")`. Without a page, `Story.run` has [its own `tap`](/guides/testing/#test-the-whole-application).
+To press the keys of a game mounted in a page, provide `TestDevices.layer` around `Browser.run` or `Browser.attach` and use `yield* TestDevices.tap("Space")`. Without a page, `Story.run` has [its own `tap`](/guides/testing/#test-the-whole-application).
 
 ## Simulate a connection
 

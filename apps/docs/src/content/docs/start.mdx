@@ -68,11 +68,11 @@ Run the test with `pnpm add -D vitest` followed by `pnpm exec vitest run`. You c
 
 ## Play with live input
 
-Replace `src/main.ts` with this entry point. `Screen.run` samples the keyboard, mouse or touch screen on each tick. `Screen.game` makes the whole page this one game. This Canvas view draws simple shapes so you can run it without downloading any artwork.
+Replace `src/main.ts` with this entry point. `Browser.run` samples the keyboard, mouse or touch screen on each tick. `Browser.game` makes the whole page this one game. This Canvas view draws simple shapes so you can run it without downloading any artwork.
 
 ```ts
 import { Effect, Fiber } from "effect"
-import { Canvas, Screen } from "arcadekit/browser"
+import { Canvas, Browser } from "arcadekit/browser"
 import { Pad, RunLogic, gems } from "./game"
 
 const view = Canvas.scene(RunLogic).make({
@@ -91,7 +91,7 @@ const view = Canvas.scene(RunLogic).make({
 
 const app = document.querySelector("#app")!
 app.replaceChildren()
-const game = Effect.runFork(Effect.scoped(Screen.run(Screen.game(view), app, { actions: [Pad] })))
+const game = Effect.runFork(Effect.scoped(Browser.run(Browser.game(view), app, { actions: [Pad] })))
 if (import.meta.hot) import.meta.hot.dispose(() => Effect.runPromise(Fiber.interrupt(game)))
 ```
 

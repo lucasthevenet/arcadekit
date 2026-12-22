@@ -10,7 +10,7 @@ import type { Action, Group } from "../../input/actions.js"
 import { type Frame, neutral } from "../../input/frame.js"
 import { Rebind } from "../../input/rebinding.js"
 import { type Sampler, sampler } from "../../input/sampler.js"
-import type { GamepadState } from "../../input/controller.js"
+import type { GamepadState } from "../../input/Devices.js"
 import type { Shell } from "./local.js"
 
 export interface Options {
@@ -27,7 +27,7 @@ export interface Stations {
   readonly seats: readonly Sampler[]
   /** Raw frames for one host tick. A seat waiting for a binding is mute. */
   readonly frames: (pads?: Parameters<Sampler["sample"]>[0]) => Record<string, Frame>
-  /** Rebuild the samplers when a rebind changed what they read. */
+  /** Tell every sampler when a rebind changed what it reads. */
   readonly refresh: () => void
   /** Hand a physical button to a seat: its next binding while it listens, nothing otherwise. */
   readonly tap: (seat: number, source: ButtonSource) => boolean
@@ -42,10 +42,24 @@ interface Bound {
   readonly sources: readonly Binding[]
 }
 
-/** The first pad button that is down, for a seat waiting for one. */
-export const padDown = (pads: readonly (GamepadState | null)[], slot = 0) => {
-  const found = pads[slot]?.buttons.findIndex(button => button.pressed || button.value > 0.5) ?? -1
-  return found < 0 ? undefined : padOf(found as never)
+/**
+ * The next pad button of one slot to go down, for a seat waiting for one. A button that was down before is not an
+ * answer: a menu opens the question with a button that is still held.
+ */
+export function padPresses() {
+  const before = new Map<number, ReadonlySet<number>>()
+  return (pads: readonly (GamepadState | null)[]) => {
+    const fresh = new Map<number, ButtonSource>()
+    for (const [slot, pad] of pads.entries()) {
+      const down = new Set<number>()
+      for (const [index, button] of pad?.buttons.entries() ?? []) if (button.pressed || button.value > 0.5) down.add(index)
+      const known = before.get(slot)
+      const next = [...down].find(index => !known?.has(index))
+      if (next !== undefined) fresh.set(slot, padOf(next))
+      before.set(slot, down)
+    }
+    return fresh
+  }
 }
 
 export const keyDown = keyOf
@@ -60,21 +74,18 @@ export function stations(tree: Pick<Shell, "snapshots" | "raise">, options: Opti
   const path = [...tree.snapshots().keys()].find(at => at.endsWith("/Bindings"))
   if (path === undefined) throw new TypeError("The host did not mount Bindings above the root")
   const model = () => tree.snapshots().get(path)?.model as Bound | undefined
-  const made = (bindings: readonly Binding[]) =>
-    Array.from({ length: count }, (_, seat) =>
-      sampler({
-        actions: own,
-        seat,
-        bindings,
-        ...(options.pads?.[seat] !== undefined && { pad: options.pads[seat]! })
-      }))
-
   let bindings = model()?.sources ?? []
-  let seats = made(bindings)
+  const seats = Array.from({ length: count }, (_, seat) =>
+    sampler({
+      actions: own,
+      seat,
+      bindings,
+      ...(options.pads?.[seat] !== undefined && { pad: options.pads[seat]! })
+    }))
 
   return {
     path,
-    get seats() { return seats },
+    seats,
     listening: () => model()?.listening ?? null,
     frames(pads) {
       const waiting = model()?.listening
@@ -89,7 +100,7 @@ export function stations(tree: Pick<Shell, "snapshots" | "raise">, options: Opti
       const now = model()?.sources ?? bindings
       if (now === bindings) return
       bindings = now
-      seats = made(bindings)
+      for (const seat of seats) seat.rebind(bindings)
     },
     tap(seat, source) {
       const waiting = model()?.listening

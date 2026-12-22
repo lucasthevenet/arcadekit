@@ -35,16 +35,16 @@ A cue from `on` sounds each confirmed event once. A tick the session rolls back 
 
 ```ts
 import { Effect, Layer } from "effect"
-import { Screen, WebAudio } from "arcadekit/browser"
+import { Browser, WebAudio } from "arcadekit/browser"
 
-const PracticeView = Screen.scene(PracticeLogic).make({ view: h => h.main("Listen") })
+const PracticeView = Browser.scene(PracticeLogic).make({ view: h => h.main("Listen") })
 
 export const play = (element: HTMLElement) =>
   Effect.scoped(Effect.gen(function*() {
     yield* WebAudio.unlockOn(element.ownerDocument)
     yield* WebAudio.pauseWhileHidden(element.ownerDocument)
     yield* Audio.prepare(finish)
-    return yield* Screen.run(PracticeView, element)
+    return yield* Browser.run(PracticeView, element)
   })).pipe(Effect.provide(Layer.merge(Asset.layer(), WebAudio.layer({ maxVoices: 32 }))))
 ```
 

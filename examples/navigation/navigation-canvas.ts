@@ -1,7 +1,7 @@
 import { Effect, Layer } from "effect"
 import { KeyValueStore } from "effect/persistence"
-import { Actions } from "arcadekit"
-import { Canvas, Screen } from "arcadekit/browser"
+import { Input } from "arcadekit"
+import { Canvas, Browser } from "arcadekit/browser"
 import { Vec2 } from "arcadekit/math"
 import { Nav } from "arcadekit/navigation"
 import { arrived, Budget, chart, Controls, HarborLogic, Pick, PilotLogic, Reset, Toggle } from "./navigation.ts"
@@ -70,7 +70,7 @@ export const MapView = Canvas.scene(HarborLogic).make({
 })
 
 /** The page around the chart. It reads the same scene the canvas draws and sends the pilot's messages to it. */
-export const ChartView = Screen.scene(HarborLogic).make({
+export const ChartView = Browser.scene(HarborLogic).make({
   view(h, m) {
     const blocked = m.route._tag === "Unreachable"
     const status = blocked ? "No route" : m.route._tag === "Searching" ? "Plotting…" : arrived(m) ? "Arrived"
@@ -129,13 +129,13 @@ export const ChartView = Screen.scene(HarborLogic).make({
 })
 
 /** The root view: the session lives under the local scene the screen mounts. */
-export const PilotView = Screen.scene(PilotLogic).make({
+export const PilotView = Browser.scene(PilotLogic).make({
   view: h => h.div.attrs({ class: "pilot" }).children(h.children.chart(ChartView))
 })
 
 /** The browser entry: one element holds the chart and the page around it, because both are one view tree. */
 export const play = (element: HTMLElement) =>
-  Screen.run(PilotView, element, { actions: [Controls] }).pipe(
+  Browser.run(PilotView, element, { actions: [Controls] }).pipe(
     Effect.scoped,
-    Effect.provide(Layer.provide(Actions.layerBindings({ key: "navigation" }), KeyValueStore.layerMemory))
+    Effect.provide(Layer.provide(Input.layerBindings({ key: "navigation" }), KeyValueStore.layerMemory))
   )

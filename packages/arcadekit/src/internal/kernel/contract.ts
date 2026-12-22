@@ -14,7 +14,7 @@ import type { Action, Buttons, Captures, Group, Value } from "../../input/action
 import type * as Message from "../../Message.js"
 import type * as World from "../world.js"
 import { sync } from "../data.js"
-import { Id as PlayerId } from "../roster.js"
+import { Id as PlayerId } from "../../Player.js"
 import type { Child as Selection_, Model, Record_, Transition as Change, Turn } from "./records.js"
 import { DraftOf, draftOf } from "./turn.js"
 
@@ -242,7 +242,7 @@ interface Common<S extends Shape> {
 /** Only a local scene may ask: a simulation cannot see the session it is inside, let alone save it. */
 interface Saving {
   /**
-   * The format 5 checkpoint of the session this scene selected under one name of its `children`, or `undefined`
+   * The checkpoint of the session this scene selected under one name of its `children`, or `undefined`
    * while that entry is not a live session. Hand it to `Save` with `$.run`, and back to `Session.local` to resume.
    */
   readonly checkpoint: (name: string) => string | undefined
@@ -443,10 +443,6 @@ interface Implemented {
 
 export const compiledOf = (contract: unknown): Compiled | undefined => (contract as Partial<Carrier>)[Held]
 export const recordOf = (logic: unknown): Record_ | undefined => (logic as Partial<Implemented>)[Rules]
-
-/** A logic is a value with a contract. Tells the new `Scene.child` from the one it will replace in phase 6. */
-export const isLogic = (value: unknown): value is AnyLogic =>
-  typeof value === "object" && value !== null && Rules in value
 
 const idsOf = (group: Group | undefined) => Object.freeze({ ...group }) as Readonly<Record<string, Action>>
 
@@ -876,7 +872,7 @@ export function optional<C extends AnyContract>(scene: C): Optional<C> {
  * @category Constructors
  * @since 1.0.0-alpha.3
  */
-export function pick<S extends Shape, U, B, R>(
+export function child<S extends Shape, U, B, R>(
   logic: Logic<S, U, B, R>,
   ...options: {} extends Placement<S> ? [options?: Placement<S>] : [options: Placement<S>]
 ): Pick_<Logic<S, U, B, R>> {

@@ -1,11 +1,13 @@
 import * as Data from "effect/Data"
 
-export class Closed extends Data.TaggedError("Closed") {}
-export class Lagged extends Data.TaggedError("Lagged")<{
-  readonly tick: number
-  readonly index: number
-}> {}
-export class InvalidMessage extends Data.TaggedError("InvalidMessage")<{ readonly cause: unknown }> {}
+/** A renderer could not open its surface: the machine has no WebGPU, or a canvas handed out no context. */
+export class Unavailable extends Data.TaggedError("RendererUnavailable")<{
+  readonly backend: string
+  readonly cause: unknown
+}> {
+  override get message() { return `Unable to initialize ${this.backend}` }
+}
+
 export class InvalidCheckpoint extends Data.TaggedError("InvalidCheckpoint")<{ readonly cause: unknown }> {
   override get message() {
     return `InvalidCheckpoint: ${this.cause instanceof Error ? this.cause.message : String(this.cause)}`
@@ -34,8 +36,24 @@ export class InvalidState extends Data.TaggedError("InvalidState")<{
   }
 }
 
-export class InputFull extends Data.TaggedError("InputFull") {}
+/** A session predicted further ahead of its last confirmed tick than its window allows. */
+export class WindowExceeded extends Data.TaggedError("WindowExceeded")<{
+  readonly tick: number
+  readonly confirmed: number
+  readonly maxPrediction: number
+}> {}
+
+/** Two peers of one session computed different states for the same tick. */
+export class Desync extends Data.TaggedError("Desync")<{
+  readonly tick: number
+  readonly expected: string
+  readonly actual: string
+}> {}
+
+/** The policies of a session fell further behind than its queue holds. */
 export class PolicyBusy extends Data.TaggedError("PolicyBusy") {}
+
+/** A rule of a scene threw during a tick. */
 export class TickFailed extends Data.TaggedError("TickFailed")<{
   readonly tick: number
   readonly cause: unknown

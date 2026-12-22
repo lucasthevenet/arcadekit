@@ -10,7 +10,7 @@ import * as Schema from "effect/Schema"
 import { KeyValueStore } from "effect/persistence"
 import * as Message from "../Message.js"
 import { local } from "../internal/kernel/contract.js"
-import { Seat } from "../internal/roster.js"
+import { Seat } from "../Player.js"
 import { type Action, type Binding, Binding as BindingSchema, type Source, sourcesOf } from "./actions.js"
 
 /** The next physical source this seat activates becomes the action's binding. The seat is mute until then. */

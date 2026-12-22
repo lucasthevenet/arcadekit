@@ -1,6 +1,6 @@
 import { Effect } from "effect"
 import { Scene } from "arcadekit"
-import { Canvas, Screen } from "arcadekit/browser"
+import { Canvas, Browser } from "arcadekit/browser"
 import { Boost, Race, RaceLogic } from "../race/race.ts"
 import { Keys, LobbyLogic, PauseLogic, ResultsLogic, WindRelayLogic } from "./relay.ts"
 
@@ -61,4 +61,4 @@ export const RelayScreen = Canvas.scene(WindRelayLogic).make({
 
 /** Run with Effect.runFork(play(element)). Interrupt the fiber to unmount. */
 export const play = (element: Element) =>
-  Effect.scoped(Screen.run(RelayScreen, element, { actions: [Keys] }))
+  Effect.scoped(Browser.run(RelayScreen, element, { actions: [Keys] }))

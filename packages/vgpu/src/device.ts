@@ -78,7 +78,6 @@ function surface(gpu: V.Gpu, canvas: HTMLCanvasElement, initial: Renderer.Size, 
   const layers = Retained.layers<Node, ReturnType<typeof panel>>(() => panel(gpu, pool))
   return {
     lost: gpu.lost,
-    resize: (size: Renderer.Size) => target.resize(physical(size)),
     present(batches: readonly Renderer.Batch<Node>[], size: Renderer.Size) {
       if (settings.resolution) {
         const next = Renderer.pixelRatio(settings)
@@ -110,13 +109,12 @@ function surface(gpu: V.Gpu, canvas: HTMLCanvasElement, initial: Renderer.Size, 
 }
 
 export function open(
-  canvas: HTMLCanvasElement, initial: Renderer.Size, fade: number, settings: Settings
+  canvas: HTMLCanvasElement, size: Renderer.Size, fade: number, settings: Settings
 ): Effect.Effect<Renderer.Device<Node>, Renderer.Unavailable, Scope.Scope> {
   const fail = (cause: unknown) => new Renderer.Unavailable({ backend: "vgpu", cause })
   try { Renderer.pixelRatio(settings) } catch (cause) { return Effect.fail(fail(cause)) }
   if (fade > 0) return Effect.fail(fail("Crossfades require the Canvas 2D adapter"))
   return Effect.gen(function*() {
-    let size = initial
     let current: ReturnType<typeof surface> | undefined
     let failure: Renderer.Unavailable | undefined
     const connect = Effect.tryPromise({
@@ -145,10 +143,6 @@ export function open(
       yield* Effect.uninterruptible(connect)
     })).pipe(Effect.catch(error => Effect.sync(() => { failure = error }))), { startImmediately: true })
     const device: Renderer.Device<Node> = {
-      resize(next) {
-        current?.resize(next)
-        size = next
-      },
       present(batches) {
         if (failure) throw failure
         current?.present(batches, size)

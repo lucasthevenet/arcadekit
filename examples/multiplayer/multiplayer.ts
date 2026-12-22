@@ -5,7 +5,7 @@
  * connection plays, and `$.input` holds only that member's controls.
  */
 import { Schema } from "effect"
-import { Actions, Event, Message, Player, Scene } from "arcadekit"
+import { Input, Event, Message, Player, Scene } from "arcadekit"
 
 export const lanes = ["coral", "mint"] as const
 const cooldown = 30
@@ -14,8 +14,8 @@ export class Dash extends Message.player("Dash") {}
 export class Dashed extends Event.make("Dashed") {}
 export class Tired extends Event.make("Tired") {}
 
-export const Pad = Actions.actions("race", {
-  move: Actions.axis([Actions.keys("KeyD", "KeyA"), Actions.padAxis("LeftX", { deadZone: 0.15 })], { steps: 127 })
+export const Pad = Input.actions("race", {
+  move: Input.axis([Input.keys("KeyD", "KeyA"), Input.padAxis("LeftX", { deadZone: 0.15 })], { steps: 127 })
 })
 
 export const Car = Scene.simulation({

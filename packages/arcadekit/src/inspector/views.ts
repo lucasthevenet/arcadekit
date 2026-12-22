@@ -1,16 +1,26 @@
+/**
+ * The tree, world and activity panels of the inspector.
+ *
+ * Values are read as own data properties only: a model's getters never run, and nothing is stringified whole.
+ */
 import * as Redacted from "effect/Redacted"
-import { items, type Entry, type Instance } from "./history.js"
-import { icon } from "./shell.js"
+import type { Shown } from "./source.js"
+import { icon } from "./icons.js"
+import type { Entry, Item } from "./tracking.js"
 
 export type Tab = "scenes" | "activity" | "world"
 
-function state(instance: Instance) {
-  return instance.state as { tick: number; model: unknown; props: unknown; prepared: unknown; randomState: number; world: unknown }
+/** What the panel hands each draw: the nodes of the selected tick and how to reach the one before it. */
+export interface Frame {
+  readonly tick: number
+  readonly nodes: readonly Shown[]
+  /** The model one tick earlier, by `at` and path, for the fields that changed. */
+  readonly before: ReadonlyMap<string, unknown>
+  readonly entries: readonly Entry[]
 }
 
-function record(value: unknown): value is object {
-  return typeof value === "object" && value !== null && !Redacted.isRedacted(value)
-}
+const record = (value: unknown): value is object =>
+  typeof value === "object" && value !== null && !Redacted.isRedacted(value)
 
 function field(value: unknown, key: string): unknown {
   if (!record(value)) return
@@ -25,12 +35,14 @@ function format(value: unknown): string {
   return String(value)
 }
 
-export function views(doc: Document, render: () => void, select: (index: number) => void) {
+export const keyOf = (node: Pick<Shown, "at" | "path">) => node.at + "|" + node.path
+
+export function views(doc: Document, render: () => void, select: (tick: number) => void) {
   const content = doc.getElementById("content")!
   const query = doc.querySelector<HTMLInputElement>("#query")!
   const kind = doc.querySelector<HTMLSelectElement>("#kind")!
-  let sceneId: number | undefined
-  let worldId: number | undefined
+  let chosen: string | undefined
+  let worldOf: string | undefined
   let entityIndex: number | undefined
   let selected: string | undefined
   let limit = 80
@@ -50,9 +62,8 @@ export function views(doc: Document, render: () => void, select: (index: number)
     return element
   }
 
-  function empty(title: string, hint: string) {
-    return node("div", "empty", node("strong", "", title), node("p", "", hint))
-  }
+  const empty = (title: string, hint: string) =>
+    node("div", "empty", node("strong", "", title), node("p", "", hint))
 
   // Read only own data properties. Never run a model's getters or stringify an entire subtree.
   function tree(name: string, value: unknown, prior?: unknown, open = false, path = "", depth = 0): HTMLElement {
@@ -78,114 +89,121 @@ export function views(doc: Document, render: () => void, select: (index: number)
     row.setAttribute("aria-expanded", String(expanded))
     row.disabled = !keys.length || depth >= 14
     const group = node("div", depth ? "nested" : "group", row)
-    if (expanded) {
-      const body = node("div", "children")
-      for (const property of keys.slice(0, 100)) {
-        body.append(tree(property, field(value, property), field(prior, property), false, key, depth + 1))
-      }
-      if (keys.length > 100) body.append(node("div", "muted", String(keys.length - 100) + " more fields in checkpoint"))
-      group.append(body)
+    if (!expanded) return group
+    const body = node("div", "children")
+    for (const property of keys.slice(0, 100)) {
+      body.append(tree(property, field(value, property), field(prior, property), false, key, depth + 1))
     }
+    if (keys.length > 100) body.append(node("div", "muted", String(keys.length - 100) + " more fields in checkpoint"))
+    group.append(body)
     return group
   }
 
-  function scenes(entry: Entry, previous: Entry | undefined, tab: Tab) {
-    const { sample, commit } = entry
-    const { scenes, current } = sample
-    if (!scenes.some(s => s.id === sceneId)) sceneId = undefined
-    const instance = scenes.find(s => s.id === (sceneId ?? current.id))!
-    const data = state(instance)
-    const prior = previous?.sample.scenes.find(s => s.id === instance.id)
-    const stack = node("div", "stack")
-    for (const scene of scenes) {
-      const row = button("scene" + scene.id, "scene", () => {
-        sceneId = scene.id === current.id ? undefined : scene.id
+  /** The node list, and the one node the other tabs read. */
+  function stack(frame: Frame): Shown | undefined {
+    if (!frame.nodes.some(it => keyOf(it) === chosen)) chosen = undefined
+    const current = frame.nodes.find(it => keyOf(it) === chosen) ?? frame.nodes[0]
+    const list = node("div", "stack")
+    for (const it of frame.nodes) {
+      const key = keyOf(it)
+      const row = button("node" + key, "scene", () => {
+        chosen = key
         render()
-      }, node("span", "lamp " + scene.status), node("strong", "", scene.name),
-      node("span", "muted", "#" + scene.id), node("span", "status", scene.status),
-      node("span", "muted", "t " + scene.state.tick))
-      row.setAttribute("aria-pressed", String(instance.id === scene.id))
-      if (scene.id === current.id) row.title = "Foreground scene"
-      stack.append(row)
+      }, node("span", "lamp " + (it.tier === "local" ? "" : "active"), ""), node("strong", "", it.name),
+      node("span", "muted", it.key === null ? it.path : ":" + it.key),
+      node("span", "status", it.link ? it.link.status : it.tier),
+      node("span", "muted", "t " + it.mounted))
+      row.setAttribute("aria-pressed", String(current !== undefined && keyOf(current) === key))
+      row.title = it.path
+      list.append(row)
     }
-    if (sample.pending !== undefined) stack.append(node("div", "pending", "Loading transition #" + sample.pending))
-    content.append(stack)
-    if (tab === "world") {
-      const inspect = instance.scene.spec.world?.["~arcadekit/World"].inspect
-      if (!inspect) {
-        content.append(empty("No ECS world", "Select a scene with a world to inspect entities and systems."))
-        return
-      }
-      if (worldId !== instance.id) {
-        worldId = instance.id
-        entityIndex = undefined
-      }
-      const world = inspect(data.world, entityIndex)
-      const { entity, size, components, relations, resources, systems } = world
-      const step = (title: "previous" | "next") => {
-        const index = world[title]
-        const control = button(title, "icon", () => { entityIndex = index!; render() })
-        control.innerHTML = icon(title)
-        control.setAttribute("aria-label", (title === "next" ? "Next" : "Previous") + " entity")
-        control.disabled = index === undefined
-        return control
-      }
-      const jump = node("input", "entity")
-      jump.type = "number"
-      jump.min = "0"
-      jump.placeholder = "–"
-      jump.setAttribute("aria-label", "Entity index")
-      jump.value = String(entityIndex ?? entity?.index ?? "")
-      jump.onfocus = () => jump.select()
-      jump.onchange = () => {
-        const target = jump.valueAsNumber
-        entityIndex = Number.isSafeInteger(target) && target >= 0 ? target : undefined
-        render()
-      }
-      jump.onkeydown = event => { if (event.key === "Enter") jump.blur() }
-      content.append(node("div", "entities", node("strong", "", "Entity #"), jump,
-        node("span", "muted", entity ? "gen " + entity.generation : "not live"),
-        node("span", "total", String(size) + " live"), step("previous"), step("next")))
-      if (entity) {
-        for (const [name, fields] of Object.entries(components)) {
-          content.append(tree(name, fields, undefined, true, "component"))
-        }
-        if (Object.keys(relations).length) content.append(tree("Relations", relations, undefined, true))
-      }
-      if (Object.keys(resources).length) content.append(tree("Resources", resources, undefined, true))
-      if (systems.length) {
-        const plan = Object.fromEntries(systems.map(s => [s.name, s.phase + (s.every > 1 ? " / " + s.every : "")]))
-        content.append(tree("Systems", plan, undefined, true))
-      }
-      return
-    }
-    content.append(tree("Model", data.model, prior && state(prior).model, true))
-    const input = commit?.frames.find(f => f.slot.id === instance.id)?.frame.input
-    if (input && Object.keys(input).length) content.append(tree("Input", input, undefined, true))
-    if (instance.scene.spec.props) content.append(tree("Props", data.props))
-    if (instance.scene.spec.prepared) content.append(tree("Prepared", data.prepared))
-    content.append(tree("Random state", data.randomState))
+    content.append(list)
+    return current
   }
 
-  function activity(entries: readonly Entry[]) {
+  function world(current: Shown) {
+    const inspect = current.plan?.["~arcadekit/World"].inspect
+    if (!inspect || current.world === undefined) {
+      content.append(empty("No ECS world", "Select a scene with a world to inspect entities and systems."))
+      return
+    }
+    if (worldOf !== keyOf(current)) {
+      worldOf = keyOf(current)
+      entityIndex = undefined
+    }
+    const seen = inspect(current.world, entityIndex)
+    const { entity, size, components, relations, resources, systems } = seen
+    const step = (title: "previous" | "next") => {
+      const index = seen[title]
+      const control = button(title, "icon", () => {
+        entityIndex = index!
+        render()
+      })
+      control.innerHTML = icon(title)
+      control.setAttribute("aria-label", (title === "next" ? "Next" : "Previous") + " entity")
+      control.disabled = index === undefined
+      return control
+    }
+    const jump = node("input", "entity")
+    jump.type = "number"
+    jump.min = "0"
+    jump.placeholder = "–"
+    jump.setAttribute("aria-label", "Entity index")
+    jump.value = String(entityIndex ?? entity?.index ?? "")
+    jump.onfocus = () => jump.select()
+    jump.onchange = () => {
+      const target = jump.valueAsNumber
+      entityIndex = Number.isSafeInteger(target) && target >= 0 ? target : undefined
+      render()
+    }
+    jump.onkeydown = event => { if (event.key === "Enter") jump.blur() }
+    content.append(node("div", "entities", node("strong", "", "Entity #"), jump,
+      node("span", "muted", entity ? "gen " + entity.generation : "not live"),
+      node("span", "total", String(size) + " live"), step("previous"), step("next")))
+    if (entity) {
+      for (const [name, fields] of Object.entries(components)) content.append(tree(name, fields, undefined, true, "component"))
+      if (Object.keys(relations).length) content.append(tree("Relations", relations, undefined, true))
+    }
+    if (Object.keys(resources).length) content.append(tree("Resources", resources, undefined, true))
+    if (systems.length) {
+      const plan = Object.fromEntries(systems.map(s => [s.name, s.phase + (s.every > 1 ? " / " + s.every : "")]))
+      content.append(tree("Systems", plan, undefined, true))
+    }
+  }
+
+  function scene(frame: Frame, current: Shown) {
+    content.append(tree("Model", current.model, frame.before.get(keyOf(current)), true))
+    if (Object.keys(current.props).length) content.append(tree("Props", current.props))
+    if (current.timers.length) {
+      content.append(tree("Timers", Object.fromEntries(current.timers.map(t => [t.key, t.tag + " at " + t.due]))))
+    }
+    if (current.link) content.append(tree("Link", current.link))
+    content.append(tree("Random state", current.random))
+  }
+
+  function activity(frame: Frame) {
     const search = query.value.trim().toLowerCase()
     let shown = 0
     let any = false
-    for (let i = entries.length - 1; i >= 1; i--) {
-      for (const [j, item] of items(entries[i]!).rows.entries()) {
+    for (let i = frame.entries.length - 1; i >= 0; i--) {
+      const entry = frame.entries[i]!
+      for (const [j, item] of entry.rows.entries()) {
         any = true
         if (kind.value && item.kind !== kind.value) continue
         if (search && !(item.name + " " + item.scene).toLowerCase().includes(search)) continue
         if (shown++ === limit) {
-          content.append(button("more", "more", () => { limit += 80; render() }, "Show older activity"))
+          content.append(button("more", "more", () => {
+            limit += 80
+            render()
+          }, "Show older activity"))
           return
         }
         const key = item.tick + "-" + j
         const control = button(key, "log", () => {
           selected = selected === key ? undefined : key
-          select(i)
+          select(item.tick)
         }, node("span", "muted", "t " + item.tick), node("span", "badge " + item.kind, item.kind),
-        node("strong", "", item.name), node("span", "muted", item.scene + (item.id ? " #" + item.id : "")))
+        node("strong", "", item.name), node("span", "muted", item.scene))
         control.setAttribute("aria-expanded", String(key === selected))
         content.append(control)
         if (key === selected) content.append(tree(item.kind, item.value, undefined, true, "log"))
@@ -198,13 +216,18 @@ export function views(doc: Document, render: () => void, select: (index: number)
     }
   }
 
-  function draw(tab: Tab, entries: readonly Entry[], index: number) {
+  function draw(tab: Tab, frame: Frame) {
     const top = content.scrollTop
     const focus = (doc.activeElement as HTMLElement | null)?.dataset.key
     content.replaceChildren()
     try {
-      if (tab === "activity") activity(entries)
-      else scenes(entries[index]!, entries[index - 1], tab)
+      if (tab === "activity") activity(frame)
+      else {
+        const current = stack(frame)
+        if (!current) content.append(empty("No nodes", "The tree has not committed a tick yet."))
+        else if (tab === "world") world(current)
+        else scene(frame, current)
+      }
     } catch {
       content.replaceChildren(empty("Cannot display this value", "Try another tick or export a checkpoint."))
     }
@@ -214,9 +237,22 @@ export function views(doc: Document, render: () => void, select: (index: number)
     }
     content.scrollTop = top
   }
+
+  /** The item rows of one entry, for the timeline marks. */
+  const marker = (rows: readonly Item[]) => rows.at(-1)?.kind
+
   return {
     draw,
-    reset() { selected = undefined; limit = 80; content.scrollTop = 0 },
-    get active() { return content.matches(":active") || doc.activeElement?.className === "entity" }
+    marker,
+    /** The node the other panels read, so the collision overlay follows the selection. */
+    get chosen() { return chosen },
+    reset() {
+      selected = undefined
+      limit = 80
+      content.scrollTop = 0
+    },
+    get active() {
+      return content.matches(":active") || doc.activeElement?.className === "entity"
+    }
   }
 }

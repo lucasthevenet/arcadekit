@@ -358,7 +358,7 @@ function layer(id: number, plan: ReturnType<typeof Passes.plan> | undefined) {
   }
 }
 
-type Builder = Renderer.Builder<Draw, Node, Renderer.Unavailable>
+type Builder = Renderer.Builder<Draw, Node>
 
 /**
  * Create Three.js builders with shared settings. Enable shadows here before configuring lights and meshes that cast them.

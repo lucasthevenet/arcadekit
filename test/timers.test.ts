@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Actions, Event, Message, Player, Scene, Session } from "arcadekit"
+import { Input, Event, Message, Player, Scene, Session } from "arcadekit"
 import { Story } from "arcadekit/testing"
 import {
   Catch, Go, Keys, letters, Night, NightView, Paint, period, rounds, Sky, Starfall, StarfallLogic
@@ -9,7 +9,7 @@ import {
 
 
 
-const empty: Actions.Frame = { actions: {}, groups: [], messages: [] }
+const empty: Input.Frame = { actions: {}, groups: [], messages: [] }
 const me = Player.Id.make("P")
 const other = Player.Id.make("Q")
 const both = [me, other]
@@ -103,7 +103,7 @@ it("a repaint that arrives late replays the same scheduled star and stream curso
   const painted = period - 1
 
   /** What one member's frame looks like once it has crossed a network. */
-  const received = (frame: Actions.Frame): Actions.Frame => JSON.parse(JSON.stringify(frame))
+  const received = (frame: Input.Frame): Input.Frame => JSON.parse(JSON.stringify(frame))
   const source = open()
   source.send(other, "Sky", new Paint())
   const repaint = received(source.outgoing(other, empty))

@@ -14,7 +14,7 @@ test("the domino chain matches 300 Rapier ticks and renders in Three", async ({ 
     match.send("0", DominoRun.name, new Push())
     for (let i = 0; i < 300; i++) yield* match.tick()
     return {
-      json: Replay.encodeSession(match.recording()), checkpoint: match.checkpoint(),
+      json: Replay.encode(match.recording()), checkpoint: match.checkpoint(),
       fallen: match.model(DominoRun).fallen
     }
   }).pipe(Effect.provide(Rapier3D.layer(settings))))
@@ -28,7 +28,7 @@ test("the domino chain matches 300 Rapier ticks and renders in Three", async ({ 
         import { dominoes, settings } from "./examples/dominoes/dominoes.ts"
         export const verify = json => Effect.runPromise(Effect.gen(function*() {
           const { DominoRunLogic } = yield* dominoes
-          const tape = yield* Replay.decodeSession(json)
+          const tape = yield* Replay.decode(json)
           const result = yield* Replay.run(DominoRunLogic, tape)
           if (result.diverged.length > 0) throw new Error("Diverged at " + result.diverged.join())
           return result.checkpoint

@@ -19,19 +19,19 @@ const run = (firstBoost: number, resume?: string) => Effect.gen(function*() {
 
 const play = Effect.gen(function*() {
   // A recording is data. It holds the seed, the props and what each player did, not what the race made of it.
-  const original = yield* Replay.decodeSession(Replay.encodeSession(yield* run(1)))
-  const finish = yield* Replay.verifySession(RaceLogic, original)
+  const original = yield* Replay.decode(Replay.encode(yield* run(1)))
+  const finish = yield* Replay.verify(RaceLogic, original)
 
   // The checkpoint of any tick starts another timeline.
   const start = yield* Replay.run(RaceLogic, original, { at: 0 })
   const delayed = yield* run(3, start.checkpoint)
-  const alternate = yield* Replay.verifySession(RaceLogic, delayed)
+  const alternate = yield* Replay.verify(RaceLogic, delayed)
 
   const before = yield* Replay.run(RaceLogic, original, { at: 31, seek: true })
   const after = yield* Replay.run(RaceLogic, delayed, { at: 31, seek: true })
   const cooldown = after.facts.find(fact => fact.tag === CoolingDown.tag)
 
-  yield* Console.log("First difference at tick", Replay.diffSession(original, delayed)?.tick)
+  yield* Console.log("First difference at tick", Replay.diff(original, delayed)?.tick)
   yield* Console.log("Distance at tick 31", before.model(Race)!.distance, "vs", after.model(Race)!.distance)
   if (cooldown) {
     const { remaining } = cooldown.body as CoolingDown

@@ -6,7 +6,7 @@ import { Event, Message, Scene, Session } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Audio } from "arcadekit/audio"
 import { WebAudio } from "arcadekit/browser"
-import { Screen } from "arcadekit/browser"
+import { Browser } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
 
 const boop = Asset.sound("data:audio/wav,boop")
@@ -47,7 +47,7 @@ const BandLogic = Band.logic({
   children: ({ model }) => ({ drum: Session.local(DrumLogic, { key: String(model) }) })
 })
 
-const BandView = Screen.scene(BandLogic).make({ view: (h, model) => h.p(String(model)) })
+const BandView = Browser.scene(BandLogic).make({ view: (h, model) => h.p(String(model)) })
 
 /** Every clip the device was asked to play, in order. */
 const played = () => {
@@ -143,7 +143,7 @@ it.live("a cue whose clip cannot load reports the failure and leaves the tree ti
     },
     children: () => ({ drum: Session.local(DrumLogic) })
   })
-  const BrokenView = Screen.scene(BrokenLogic).make({ view: h => h.p("broken") })
+  const BrokenView = Browser.scene(BrokenLogic).make({ view: h => h.p("broken") })
   const { device } = played()
   return withTree(
     Effect.gen(function*() {

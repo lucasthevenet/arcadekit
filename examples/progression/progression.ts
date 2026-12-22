@@ -5,7 +5,7 @@
  * thing the reef said, which is the only part of this page that is not the game.
  */
 import { Result, Schema } from "effect"
-import { Actions, Event, Message, Scene, Session } from "arcadekit"
+import { Input, Event, Message, Scene, Session } from "arcadekit"
 import { Progression } from "arcadekit/progression"
 
 export const Diver = Progression.define({
@@ -139,19 +139,19 @@ export const ReefRunnerLogic = ReefRunner.logic({
 })
 
 /** One button for every way to swim, because a direction a handler reads off an axis is gone by the next tick. */
-export const Keys = Actions.actions("reef", {
-  west: Actions.button([Actions.key("ArrowLeft"), Actions.key("KeyA")]),
-  east: Actions.button([Actions.key("ArrowRight"), Actions.key("KeyD")]),
-  north: Actions.button([Actions.key("ArrowUp"), Actions.key("KeyW")]),
-  south: Actions.button([Actions.key("ArrowDown"), Actions.key("KeyS")]),
-  northwest: Actions.button([Actions.key("KeyQ")]),
-  northeast: Actions.button([Actions.key("KeyE")]),
-  southwest: Actions.button([Actions.key("KeyZ")]),
-  southeast: Actions.button([Actions.key("KeyC")]),
-  fins: Actions.button([Actions.key("Digit1")]),
-  tank: Actions.button([Actions.key("Digit2")]),
-  magnet: Actions.button([Actions.key("Digit3")]),
-  restart: Actions.button([Actions.key("KeyR")])
+export const Keys = Input.actions("reef", {
+  west: Input.button([Input.key("ArrowLeft"), Input.key("KeyA")]),
+  east: Input.button([Input.key("ArrowRight"), Input.key("KeyD")]),
+  north: Input.button([Input.key("ArrowUp"), Input.key("KeyW")]),
+  south: Input.button([Input.key("ArrowDown"), Input.key("KeyS")]),
+  northwest: Input.button([Input.key("KeyQ")]),
+  northeast: Input.button([Input.key("KeyE")]),
+  southwest: Input.button([Input.key("KeyZ")]),
+  southeast: Input.button([Input.key("KeyC")]),
+  fins: Input.button([Input.key("Digit1")]),
+  tank: Input.button([Input.key("Digit2")]),
+  magnet: Input.button([Input.key("Digit3")]),
+  restart: Input.button([Input.key("KeyR")])
 })
 
 export class Swim extends Message.make("Swim", { input: { to: cell } }) {}

@@ -1,7 +1,7 @@
 import { Cause, Effect, Layer } from "effect"
 import { KeyValueStore } from "effect/persistence"
-import { Actions, Tick } from "arcadekit"
-import { Canvas, Screen } from "arcadekit/browser"
+import { Input, Tick } from "arcadekit"
+import { Canvas, Browser } from "arcadekit/browser"
 import { Quality } from "arcadekit/quality"
 import { DisplayLogic, Load, Mode, Pan, stars, Survey, survey } from "./quality.ts"
 
@@ -84,7 +84,7 @@ export const OverView = Canvas.scene(DisplayLogic).make({
   }
 })
 
-export const StarCensus = Screen.scene(DisplayLogic).make({
+export const StarCensus = Browser.scene(DisplayLogic).make({
   view(h, m) {
     const resolution = scale()
     const option = (value: string, label: string) =>
@@ -122,10 +122,10 @@ const play = Effect.gen(function*() {
   const choice = yield* Quality.select(caps, [{ name: "Canvas", requires: ["canvas"] }])
   support = [choice.name, caps.webgl2 && "WebGL 2", caps.webgpu && "WebGPU", caps.offscreen && "OffscreenCanvas"]
     .filter(Boolean).join("  ·  ")
-  yield* Screen.run(StarCensus, panel, { clock: Tick.fixed(30) })
+  yield* Browser.run(StarCensus, panel, { clock: Tick.fixed(30) })
 }).pipe(
   Effect.scoped,
-  Effect.provide(Layer.provide(Actions.layerBindings({ key: "quality" }), KeyValueStore.layerMemory))
+  Effect.provide(Layer.provide(Input.layerBindings({ key: "quality" }), KeyValueStore.layerMemory))
 )
 
 const run = Effect.runFork(play.pipe(Effect.catchCause(cause => Effect.sync(() => {

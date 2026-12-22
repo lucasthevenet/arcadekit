@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Actions, Message, Player, Scene, Session } from "arcadekit"
+import { Input, Message, Player, Scene, Session } from "arcadekit"
 import { Component, Prefab, Query, World } from "arcadekit/ecs"
 import { Body, Physics2D, Shape } from "arcadekit/physics/2d"
 import { Rapier2D } from "@arcadekit/rapier/2d"
@@ -40,7 +40,7 @@ const nudge = (physics: Physics2D.Integration) => {
 
 const pusher = Player.Id.make("pusher")
 const idle = Player.Id.make("idle")
-const empty: Actions.Frame = { actions: {}, groups: [], messages: [] }
+const empty: Input.Frame = { actions: {}, groups: [], messages: [] }
 const roster = [pusher, idle]
 
 it.effect("a prediction the solver has to re-simulate lands on the same bytes as a match that never guessed", () =>
@@ -49,7 +49,7 @@ it.effect("a prediction the solver has to re-simulate lands on the same bytes as
     const NudgeLogic = nudge(physics)
     const open = () =>
       Session.run(Session.online(NudgeLogic, { room: "yard", seats: 2 }), { role: "client", authority: idle })
-    const framed = (): Actions.Frame => {
+    const framed = (): Input.Frame => {
       const source = open()
       source.send(pusher, "Nudge", new Shove())
       return JSON.parse(JSON.stringify(source.outgoing(pusher, empty)))

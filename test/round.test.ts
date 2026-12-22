@@ -1,8 +1,8 @@
 /**
- * The 64-player round on the scene kernel: a quorum of forty members, a countdown, and who may play this round.
+ * The 64-player round: a quorum of forty members, a countdown, and who may play this round.
  *
- * A kernel scene sees a roster change at the commit that follows it, so the quorum the round reads is the roster of
- * the tick before. The old scene was told on the same tick by `Player.RosterChanged`.
+ * A scene sees a roster change at the commit that follows it, so the quorum the round reads is the roster of
+ * the tick before.
  */
 import { describe, expect, it } from "vitest"
 import { Player } from "arcadekit"

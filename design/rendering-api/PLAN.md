@@ -132,6 +132,12 @@ Migrate in this order. Each step is a PR that leaves CI green.
 - Add one breaking changeset that lists the new formats (checkpoint 5, replay 9, wire 8) and points to the migration guide.
 - **Done when** `pnpm test`, `test:browser`, `test:rooms`, `test:worker`, `test:profiling`, the validation suites and `docs:build` all pass. The bench suite shows no slowdown for a tick in which nothing is sent.
 
+What came out differently:
+
+- `runtime.ts` kept one function, and `observations.ts`, `confirmation.ts`, `settings.ts`, `dispatch.ts` and the `Roster` module went too. The kernel left them nothing to do.
+- `Actions` was folded into `Input`, `Screen` became `Browser`, `Inspect` became `Inspector`, `Profile` became `Profiler` and `Colliders` became `Collisions`.
+- [COVERAGE.md](COVERAGE.md) lists what every deleted test protected, where that rule is checked now and the rules the new runtime gives up.
+
 ## Order and parallel work
 
 ```text

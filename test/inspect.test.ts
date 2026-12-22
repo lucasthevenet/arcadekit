@@ -1,5 +1,5 @@
 /**
- * Phase 5 of `design/rendering-api/PLAN.md`: the inspector on the scene kernel.
+ * What the inspector and the profiler read from a session, tick by tick.
  *
  * These checks are about what the panel reads, not about the panel: the probe the tracker installs, the window it
  * keeps, the exclusivity the kernel enforces, and the cost of a tick nobody watches. The panel itself is checked in
@@ -8,7 +8,7 @@
 import { Effect, Schema } from "effect"
 import { describe, expect, it } from "vitest"
 import { Message, Scene, Session } from "arcadekit"
-import { Colliders, Profile } from "arcadekit/inspector"
+import { Collisions, Profiler } from "arcadekit/inspector"
 import { track } from "../packages/arcadekit/src/inspector/tracking.js"
 import { Couriers, CouriersLogic } from "../examples/couriers/couriers.ts"
 
@@ -25,7 +25,7 @@ const dispatch = (game: Session.Running, parcel: string, speed: number) =>
     "0": { actions: {}, groups: [], messages: [{ to: "Couriers", tag: "Dispatch", body: { _tag: "Dispatch", parcel, speed } }] }
   }))
 
-describe("the kernel inspector's tracker", () => {
+describe("the inspector's tracker", () => {
   it("keeps one entry per tick, with the commit of the session in it", () => {
     const game = racing()
     const log = track(game)
@@ -113,6 +113,17 @@ describe("the kernel inspector's tracker", () => {
     log.close()
   })
 
+  it("clears the tick that has just committed with the rest", () => {
+    const game = racing()
+    const log = track(game)
+    sail(game, 3)
+    log.clear()
+    expect(log.report().ticks).toHaveLength(0)
+    sail(game, 1)
+    expect(log.entries().map(entry => entry.tick)).toEqual([4])
+    log.close()
+  })
+
   it("reads the memory of the worlds in the commit", () => {
     const game = racing()
     const log = track(game)
@@ -134,11 +145,11 @@ describe("the kernel inspector's tracker", () => {
   })
 })
 
-describe("Profile.attach", () => {
+describe("Profiler.attach", () => {
   it("summarizes the ticks it watched", () => {
     const game = racing()
     const report = run(Effect.scoped(Effect.gen(function*() {
-      const profile = yield* Profile.attach(game, { hz: 50 })
+      const profile = yield* Profiler.attach(game, { hz: 50 })
       sail(game, 6)
       return yield* profile.snapshot
     })))
@@ -153,7 +164,7 @@ describe("Profile.attach", () => {
   it("stops watching at the end of its scope", () => {
     const game = racing()
     run(Effect.scoped(Effect.gen(function*() {
-      yield* Profile.attach(game)
+      yield* Profiler.attach(game)
       sail(game, 2)
     })))
     // The session is free again, which is only true if the probe was taken away.
@@ -163,11 +174,11 @@ describe("Profile.attach", () => {
 
   it("adds the traffic a reader counts to what the session knows", () => {
     const game = racing()
-    const tally = Profile.traffic()
+    const tally = Profiler.traffic()
     tally.packet("sent", "hello")
     tally.packet("received", "hi")
     const report = run(Effect.scoped(Effect.gen(function*() {
-      const profile = yield* Profile.attach(game, { network: tally.read })
+      const profile = yield* Profiler.attach(game, { network: tally.read })
       sail(game, 3)
       return yield* profile.snapshot
     })))
@@ -177,7 +188,7 @@ describe("Profile.attach", () => {
   it("counts a reader that throws as a sample error instead of failing the panel", () => {
     const game = racing()
     const report = run(Effect.scoped(Effect.gen(function*() {
-      const profile = yield* Profile.attach(game, {
+      const profile = yield* Profiler.attach(game, {
         network: () => {
           throw new Error("no link")
         }
@@ -190,14 +201,14 @@ describe("Profile.attach", () => {
   })
 })
 
-describe("Colliders.lines", () => {
+describe("Collisions.lines", () => {
   it("answers with the solvers of a world, and with nothing at all without one", () => {
     const game = racing()
     dispatch(game, "a", 2)
     const node = game.program.nodes(game.state).find(live => live.scene.name === "Couriers")!
     // The courier world has no physics solver, so there is nothing to draw and nothing to throw.
-    expect(Colliders.lines(Couriers, node.node.world as never)).toEqual([])
-    expect(Colliders.lines(Couriers, undefined)).toEqual([])
+    expect(Collisions.lines(Couriers, node.node.world as never)).toEqual([])
+    expect(Collisions.lines(Couriers, undefined)).toEqual([])
   })
 })
 

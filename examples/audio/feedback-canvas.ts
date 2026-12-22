@@ -1,14 +1,14 @@
 /** The views of Wind Sprint: the track on a canvas, and the HTML page that reads the same scenes around it. */
 import { Effect, Layer } from "effect"
-import { Actions } from "arcadekit"
+import { Input } from "arcadekit"
 import { Asset } from "arcadekit/assets"
-import { Canvas, Screen, WebAudio } from "arcadekit/browser"
+import { Canvas, Browser, WebAudio } from "arcadekit/browser"
 import { Boost, PracticeLogic, Restart, SprintLogic } from "./cues.ts"
 
 /** The keys the page offers. A click on the button sends the same message the key press does. */
-export const Pad = Actions.actions("sprint", {
-  boost: Actions.button([Actions.key("Space"), Actions.press()]),
-  restart: Actions.button([Actions.key("KeyR")])
+export const Pad = Input.actions("sprint", {
+  boost: Input.button([Input.key("Space"), Input.press()]),
+  restart: Input.button([Input.key("KeyR")])
 })
 
 export const TrackView = Canvas.scene(SprintLogic).make({
@@ -23,7 +23,7 @@ export const TrackView = Canvas.scene(SprintLogic).make({
 })
 
 /** The HUD is HTML over the same scene the canvas draws, so it reads the model without a bridge. */
-export const SprintHud = Screen.scene(SprintLogic).make({
+export const SprintHud = Browser.scene(SprintLogic).make({
   view: (h, model) => h.div.attrs({ class: "hud" }).children(
     h.viewport(TrackView, { label: "Wind Sprint. Space or a tap boosts, R starts again." }),
     h.span.attrs({ role: "status", id: "charges" }).children(
@@ -34,7 +34,7 @@ export const SprintHud = Screen.scene(SprintLogic).make({
   )
 })
 
-export const PracticeView = Screen.scene(PracticeLogic).make({
+export const PracticeView = Browser.scene(PracticeLogic).make({
   view: h => h.main.attrs({ class: "sprint" }).children(
     h.children.sprint(SprintHud),
     h.p("Focus the track · Space to boost · R to restart"),
@@ -51,7 +51,7 @@ export function play(element: HTMLElement) {
   return Effect.scoped(Effect.gen(function*() {
     yield* WebAudio.unlockOn(element.ownerDocument)
     yield* WebAudio.pauseWhileHidden(element.ownerDocument)
-    yield* Screen.run(PracticeView, element, { actions: [Pad] })
+    yield* Browser.run(PracticeView, element, { actions: [Pad] })
   })).pipe(Effect.provide(Layer.mergeAll(
     Asset.layer(),
     WebAudio.layer()

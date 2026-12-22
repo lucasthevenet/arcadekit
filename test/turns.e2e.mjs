@@ -26,7 +26,7 @@ const record = Effect.gen(function*() {
   assert.deepEqual(draft?.scores, { Fox: 13, Hare: 12 })
   const taken = yield* story.recording(Orchard)
   assert.ok(taken)
-  return Replay.encodeSession(taken)
+  return Replay.encode(taken)
 })
 
 browserTest("turns", async open => {

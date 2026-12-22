@@ -1,17 +1,14 @@
 /**
- * Wire version 8: what two peers of a kernel session exchange. Frames, roster changes and authority messages.
+ * What two peers of a session exchange: frames, roster changes and authority messages.
  *
- * A peer tells the two protocols apart by the `version` field, which every packet of either carries as a literal: 7 is
- * a scene on the old runtime (`multiplayer/wire.ts`), 8 is a session on the kernel. A decoder rejects the other
- * number before it reads anything else, so an old client and a new one cannot half-understand each other. The tags
- * differ too, `Commit` and `Start` against the old `Frame` and `Snapshot`, which keeps a mismatch readable in a log.
- * Phase 6 of `design/rendering-api/PLAN.md` deletes version 7 and this note with it.
+ * Every packet carries the wire version as a literal, and a decoder rejects another number before it reads anything
+ * else, so a client of another release cannot half-understand this one.
  *
  * A `Message.authority` needs no packet of its own: it travels in the authority's frame, beside the player messages.
  */
 import * as Schema from "effect/Schema"
 import { type Frame, Frame as FrameCodec } from "../../input/frame.js"
-import { sessionWire } from "../formats.js"
+import { wire as wireFormat } from "../formats.js"
 import { freeze } from "../data.js"
 import { hash } from "../../replay/values.js"
 
@@ -22,7 +19,7 @@ const horizon = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: Number.
 const text = Schema.String.check(Schema.isNonEmpty())
 const digest = Schema.String.check(Schema.isPattern(/^[0-9a-f]{16}$/))
 
-const header = { version: Schema.Literal(sessionWire), match: Schema.String, signature: Schema.String }
+const header = { version: Schema.Literal(wireFormat), match: Schema.String, signature: Schema.String }
 
 /** One member's frame for one tick, on its way to the authority. */
 const input = Schema.TaggedStruct("Input", { ...header, tick, player: text, frame: FrameCodec })
@@ -83,7 +80,7 @@ export interface ProtocolOptions {
 }
 
 /**
- * The codec of one kernel session. It validates, it does not decide: the timeline decides what to do with a packet.
+ * The codec of one session. It validates, it does not decide: the timeline decides what to do with a packet.
  *
  * @category Multiplayer
  * @since 1.0.0-alpha.3
@@ -98,14 +95,14 @@ export function sessionProtocol(options: ProtocolOptions) {
   }
 
   return {
-    version: sessionWire,
+    version: wireFormat,
     scene,
     maxPrediction,
     input(match: string, player: string, at: number, frame: Frame) {
       // A frame is written with `JSON.stringify` and read with the codec, as a recording is: a player message carries
       // a declared class, which only its contract's codec knows how to encode.
       return bounded(JSON.stringify({
-        _tag: "Input", version: sessionWire, match, signature, tick: at, player, frame
+        _tag: "Input", version: wireFormat, match, signature, tick: at, player, frame
       }), maxInput)
     },
     receiveInput(match: string, packet: string) {
@@ -115,7 +112,7 @@ export function sessionProtocol(options: ProtocolOptions) {
     },
     commit(match: string, at: number, commit: Commit) {
       return bounded(JSON.stringify({
-        _tag: "Commit", version: sessionWire, match, signature, tick: at, frames: commit.frames,
+        _tag: "Commit", version: wireFormat, match, signature, tick: at, frames: commit.frames,
         ...(commit.roster && { roster: commit.roster }),
         ...(commit.heard && { heard: commit.heard }),
         ...(commit.hash !== undefined && { hash: commit.hash })
@@ -136,7 +133,7 @@ export function sessionProtocol(options: ProtocolOptions) {
     },
     start(match: string, payload: Start) {
       const body = { match, signature, scene, maxPrediction, rate: dt, ...payload }
-      return JSON.stringify({ _tag: "Start", version: sessionWire, ...body, digest: hash(body as never) })
+      return JSON.stringify({ _tag: "Start", version: wireFormat, ...body, digest: hash(body as never) })
     },
     receiveStart(match: string, packet: string, player: string | null) {
       const { _tag: _tag, version: _version, digest: expected, ...data } = readStart(JSON.parse(packet))

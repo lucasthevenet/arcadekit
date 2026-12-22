@@ -14,7 +14,7 @@ pnpm add @dimforge/rapier3d-compat@0.21.0
 [Domino Run](../../../../../../examples/dominoes/dominoes.ts) runs headlessly. Its [Three.js board](../../../../../../examples/dominoes/dominoes-three.ts) draws the tiles. Its [HTML view](../../../../../../examples/dominoes/dominoes-view.ts) uses Effect UI for the buttons and counters. Both use the same scene logic.
 
 ```ts
-const DominoRunView = Screen.scene(DominoRunLogic).make({
+const DominoRunView = Browser.scene(DominoRunLogic).make({
   view: (h, model) => h.section(
     h.place(Angle),
     h.viewport(Board, { label: "Domino Run" }),
@@ -23,7 +23,7 @@ const DominoRunView = Screen.scene(DominoRunLogic).make({
     h.output(String(model.fallen))
   )
 })
-yield* Screen.run(Screen.game(DominoRunView), panel, { actions: [Tabletop] })
+yield* Browser.run(Browser.game(DominoRunView), panel, { actions: [Tabletop] })
 ```
 
 The host advances the simulation once per fixed tick. The Three.js viewport draws the tiles, and the HTML controls are a second view of the same scene. A timer overlays the canvas with CSS and lets pointer events reach the board. The camera toggle is a local scene that the view places beside the board. The Three.js view reads it through its own `uses`, so turning the camera stays out of physics recordings.

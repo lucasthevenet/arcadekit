@@ -9,8 +9,8 @@ import { Deferred, Effect, Layer, Schema, Stream } from "effect"
 import { KeyValueStore } from "effect/persistence"
 import { UiSchema } from "effect/ui"
 import { BrowserHost as HtmlHost, Html, HtmlHead } from "effect/ui/html"
-import { Actions, Session, Tick } from "arcadekit"
-import { Screen } from "arcadekit/browser"
+import { Input, Session, Tick } from "arcadekit"
+import { Browser } from "arcadekit/browser"
 import { SessionHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
 import { ArenaLogic, Found, Matchmaking, Pad, Parted, Party } from "./rally.ts"
@@ -61,7 +61,7 @@ const ServerPanel = Html.component({
 })
 
 /** One sampled tick with the boost going down, which is how the pacer plays its member. */
-const tap: Actions.Frame = Object.freeze({
+const tap: Input.Frame = Object.freeze({
   actions: { [Pad.boost.id]: { held: true, pressed: true } }, groups: [], messages: []
 })
 
@@ -117,7 +117,7 @@ const demo = Effect.scoped(Effect.gen(function*() {
       yield* Effect.forkScoped(Effect.orDie(Effect.forever(Effect.gen(function*() {
         yield* Effect.sleep(1000 / host.rate)
         beat++
-        yield* host.advance(pacer === undefined ? {} : { [pacer]: beat % 23 === 0 ? tap : Actions.neutral })
+        yield* host.advance(pacer === undefined ? {} : { [pacer]: beat % 23 === 0 ? tap : Input.neutral })
       }))))
       disconnect = yield* Deferred.make<void>()
       yield* Effect.forkScoped(Effect.andThen(Deferred.await(disconnect), theirs.close))
@@ -177,9 +177,9 @@ const demo = Effect.scoped(Effect.gen(function*() {
     }))
   )
 
-  const bindings = Layer.provide(Actions.layerBindings({ key: "slipstream" }), KeyValueStore.layerMemory)
+  const bindings = Layer.provide(Input.layerBindings({ key: "slipstream" }), KeyValueStore.layerMemory)
   const game = Effect.scoped(
-    Screen.run(WebRally, document.getElementById("game")!, { actions: [Pad], clock: Tick.fixed(30) }).pipe(
+    Browser.run(WebRally, document.getElementById("game")!, { actions: [Pad], clock: Tick.fixed(30) }).pipe(
       Effect.provide(services), Effect.provide(bindings)
     )
   )

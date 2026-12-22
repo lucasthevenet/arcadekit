@@ -1,10 +1,10 @@
 import { Effect, Option, Schema } from "effect"
-import { Actions, Scene } from "arcadekit"
+import { Input, Scene } from "arcadekit"
 import { Phase, Query, System, World } from "arcadekit/ecs"
 import { Body, Groups, Joint, Physics2D, Shape } from "arcadekit/physics/2d"
 
-export const Hike = Actions.actions("hike", {
-  walk: Actions.axis([Actions.keys("ArrowLeft", "ArrowRight"), Actions.keys("KeyA", "KeyD")])
+export const Hike = Input.actions("hike", {
+  walk: Input.axis([Input.keys("ArrowLeft", "ArrowRight"), Input.keys("KeyA", "KeyD")])
 })
 export const view = Query.make({ read: Body.parts })
 export const platforms = [[0, 3, 0], [3, 5, .2], [5, 10, .4]] as const

@@ -6,7 +6,7 @@
  * not the model's, so the canvas panel declares it with `withAssets` and the surface holds that lease.
  */
 import { Effect, Schema } from "effect"
-import { Actions, Message, Scene, Session } from "arcadekit"
+import { Input, Message, Scene, Session } from "arcadekit"
 import { Asset, Manifest } from "arcadekit/assets"
 
 export const Course = Schema.Struct({
@@ -27,8 +27,8 @@ export const Art = Asset.bundle("coral", {
 export const manifest = Manifest.version("1", Art)
 
 /** Sending the car back to the start line is a press, so the sprint reads it as an action, not a DOM event. */
-export const Pad = Actions.actions("sprint", {
-  restart: Actions.button([Actions.key("Space"), Actions.press()])
+export const Pad = Input.actions("sprint", {
+  restart: Input.button([Input.key("Space"), Input.press()])
 })
 
 export class Restart extends Message.player("Restart") {}

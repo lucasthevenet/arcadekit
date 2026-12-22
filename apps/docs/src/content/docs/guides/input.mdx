@@ -10,11 +10,11 @@ Declare a feature's controls beside the feature. An action has a name and defaul
 
 ```ts
 import { Schema } from "effect"
-import { Actions, Scene } from "arcadekit"
+import { Input, Scene } from "arcadekit"
 
-export const Skate = Actions.actions("skate", {
-  steer: Actions.axis([Actions.keys("KeyA", "KeyD"), Actions.padAxis("LeftX", { deadZone: 0.15 })], { steps: 64 }),
-  jump: Actions.button([Actions.key("Space"), Actions.pad("South"), Actions.press()])
+export const Skate = Input.actions("skate", {
+  steer: Input.axis([Input.keys("KeyA", "KeyD"), Input.padAxis("LeftX", { deadZone: 0.15 })], { steps: 64 }),
+  jump: Input.button([Input.key("Space"), Input.pad("South"), Input.press()])
 })
 
 export const Skater = Scene.simulation({
@@ -40,7 +40,7 @@ Give the host the groups it should sample.
 
 ```ts
 import { Effect } from "effect"
-import { Canvas, Screen } from "arcadekit/browser"
+import { Canvas, Browser } from "arcadekit/browser"
 import { Skate, SkaterLogic } from "./skate.ts"
 
 const Rink = Canvas.scene(SkaterLogic).make({
@@ -48,7 +48,7 @@ const Rink = Canvas.scene(SkaterLogic).make({
   view: (h, model) => h.circle("skater", { x: 160 + 150 * model.x, y: 140 - 60 * model.height, radius: 8, fill: "teal" })
 })
 
-const play = (element: Element) => Effect.scoped(Screen.run(Screen.game(Rink), element, { actions: [Skate] }))
+const play = (element: Element) => Effect.scoped(Browser.run(Browser.game(Rink), element, { actions: [Skate] }))
 ```
 
 ## Sources
@@ -82,16 +82,16 @@ The value leaves the dead zone from zero, and full deflection stays full. The ho
 
 ## Several players on one machine
 
-A **seat** is a place to play at this machine. Pass `{ seats: 2 }` to `Screen.run`. Give a seat its own defaults where two players share a device.
+A **seat** is a place to play at this machine. Pass `{ seats: 2 }` to `Browser.run`. Give a seat its own defaults where two players share a device.
 
 ```ts
-import { Actions } from "arcadekit"
+import { Input } from "arcadekit"
 
 const half = (seat: number) => ({ x: seat / 2, y: 0, width: 0.5, height: 1 })
 
-export const Pilot = Actions.actions("pilot", {
-  move: Actions.axis([Actions.keys("KeyA", "KeyD")], { seats: { 1: [Actions.keys("ArrowLeft", "ArrowRight")] } }),
-  fire: Actions.button([Actions.press({ zone: half(0) })], { seats: { 1: [Actions.press({ zone: half(1) })] } })
+export const Pilot = Input.actions("pilot", {
+  move: Input.axis([Input.keys("KeyA", "KeyD")], { seats: { 1: [Input.keys("ArrowLeft", "ArrowRight")] } }),
+  fire: Input.button([Input.press({ zone: half(0) })], { seats: { 1: [Input.press({ zone: half(1) })] } })
 })
 ```
 
@@ -101,11 +101,11 @@ export const Pilot = Actions.actions("pilot", {
 
 ## Rebind controls
 
-The host mounts one local scene, `Actions.Bindings`, that holds the bindings of every seat. Read it and message it like any other scene.
+The host mounts one local scene, `Input.Bindings`, that holds the bindings of every seat. Read it and message it like any other scene.
 
 ```ts
-import { Actions, Message, Scene } from "arcadekit"
-import { Screen } from "arcadekit/browser"
+import { Input, Message, Scene } from "arcadekit"
+import { Browser } from "arcadekit/browser"
 import { Pilot } from "./pilot.ts"
 
 class Change extends Message.make("Change") {}
@@ -113,19 +113,19 @@ class Arrows extends Message.make("Arrows") {}
 
 const Keys = Scene.local({ name: "Keys", messages: [Change, Arrows] })
 const KeysLogic = Keys.logic({
-  uses: [Actions.Bindings],
+  uses: [Input.Bindings],
   update: {
     // The next key or button that seat 0 presses becomes its fire button.
-    Change: $ => $.send(Actions.Bindings, new Actions.Listen({ seat: 0, action: Pilot.fire.id })),
-    Arrows: $ => $.send(Actions.Bindings, new Actions.Rebind({
-      seat: 0, binding: Actions.bind(Pilot.move, Actions.keys("ArrowLeft", "ArrowRight"))
+    Change: $ => $.send(Input.Bindings, new Input.Listen({ seat: 0, action: Pilot.fire.id })),
+    Arrows: $ => $.send(Input.Bindings, new Input.Rebind({
+      seat: 0, binding: Input.bind(Pilot.move, Input.keys("ArrowLeft", "ArrowRight"))
     }))
   }
 })
 
-export const KeysView = Screen.scene(KeysLogic).make({
+export const KeysView = Browser.scene(KeysLogic).make({
   view: h => {
-    const { label, listening } = h.get(Actions.Bindings)
+    const { label, listening } = h.get(Input.Bindings)
     return h.div(
       h.button.on("click", new Change()).children(listening ? "Press a key" : label(0, Pilot.fire)),
       h.button.on("click", new Arrows()).children("Use the arrow keys")
@@ -134,9 +134,9 @@ export const KeysView = Screen.scene(KeysLogic).make({
 })
 ```
 
-`new Actions.ResetBindings({ seat: 0 })` restores a seat's defaults. Listening works for buttons. Set an axis with `Rebind`.
+`new Input.ResetBindings({ seat: 0 })` restores a seat's defaults. Listening works for buttons. Set an axis with `Rebind`.
 
-Bindings last as long as the page unless you store them. `Actions.layerBindings({ key: "controls" })` keeps them in Effect's `KeyValueStore`. A stored binding that no longer decodes is ignored, and the seat falls back to its defaults.
+Bindings last as long as the page unless you store them. `Input.layerBindings({ key: "controls" })` keeps them in Effect's `KeyValueStore`. A stored binding that no longer decodes is ignored, and the seat falls back to its defaults.
 
 ## Decide who receives input
 
@@ -146,22 +146,22 @@ Several scenes can list the same action, and each of them receives it. A scene t
 
 ## Drive a page of your own
 
-`Actions.sampler` turns device events into frames without a host. Tests and custom loops use it.
+`Input.sampler` turns device events into frames without a host. Tests and custom loops use it.
 
 ```ts
 import { Effect } from "effect"
-import { Actions, Session } from "arcadekit"
+import { Input, Session } from "arcadekit"
 import { Skate, Skater, SkaterLogic } from "./skate.ts"
 
 const run = Effect.gen(function*() {
   const session = Session.run(Session.local(SkaterLogic))
-  const seat = Actions.sampler({ actions: [Skate] })
+  const seat = Input.sampler({ actions: [Skate] })
   seat.key("KeyD", true)
   for (let i = 0; i < 60; i++) yield* session.tick({ 0: seat.sample() })
   return session.model(Skater)
 })
 ```
 
-`Actions.read(frame, Skate.steer)` reads one action from a frame. In a test, [`Story`](/guides/testing/) holds and presses actions directly.
+`Input.read(frame, Skate.steer)` reads one action from a frame. In a test, [`Story`](/guides/testing/) holds and presses actions directly.
 
 Run `pnpm run test:input` for the Chromium checks, including touch cancellation, simulated gamepads and cleanup.

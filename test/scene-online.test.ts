@@ -1,8 +1,8 @@
 /** A local tree joining a room: connecting, predicting, hearing a confirmed event, and losing the link. */
 import { Effect, Layer, Schema } from "effect"
 import { describe, expect, it } from "vitest"
-import { Actions, Event, Message, Scene, Session } from "arcadekit"
-import { Screen } from "arcadekit/browser"
+import { Input, Event, Message, Scene, Session } from "arcadekit"
+import { Browser } from "arcadekit/browser"
 import { SessionHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
 import { Story } from "arcadekit/testing"
@@ -10,7 +10,7 @@ import { Story } from "arcadekit/testing"
 class Push extends Message.player("Push") {}
 class Pushed extends Event.make("Pushed", { by: Schema.String }) {}
 
-const Pad = Actions.actions("room", { go: Actions.button([Actions.key("KeyG")]) })
+const Pad = Input.actions("room", { go: Input.button([Input.key("KeyG")]) })
 
 const Race = Scene.simulation({
   name: "Race",
@@ -34,10 +34,10 @@ const LobbyLogic = Lobby.logic({
   children: () => ({ race: Session.online(RaceLogic, { room: "harbor", seats: 2 }) }),
   on: { Race: { Pushed: ($, { by }) => $.evolve({ said: said => [...said, by] }) } }
 })
-const RaceView = Screen.scene(RaceLogic).make({
+const RaceView = Browser.scene(RaceLogic).make({
   view: (h, model) => h.p.attrs({ class: "race" }).children(`${model.ticks}/${model.pushes}`)
 })
-const LobbyView = Screen.scene(LobbyLogic).make({
+const LobbyView = Browser.scene(LobbyLogic).make({
   view: (h, model) => h.div(
     h.p.attrs({ id: "status" }).children(`${h.links.race?.status ?? "none"}:${h.links.race?.member ?? "-"}`),
     h.p.attrs({ id: "said" }).children(model.said.join(",")),
@@ -65,7 +65,7 @@ function room(member: string | null) {
   })))
   /** One tick of the match as the room sees it: the other member idles. */
   const advance = Effect.suspend(() =>
-    served.current === undefined ? Effect.void : Effect.orDie(served.current.advance({ "1": Actions.neutral })))
+    served.current === undefined ? Effect.void : Effect.orDie(served.current.advance({ "1": Input.neutral })))
   return { layer, advance }
 }
 

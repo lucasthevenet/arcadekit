@@ -1,6 +1,6 @@
 import { Schema } from "effect"
 import { Event, Scene } from "arcadekit"
-import { Screen } from "arcadekit/browser"
+import { Browser } from "arcadekit/browser"
 import { Ui } from "./controls.ts"
 
 export class Chosen extends Event.make("Chosen", { item: Schema.String, seat: Schema.Int }) {}
@@ -26,7 +26,7 @@ export const MenuLogic = Menu.logic({
   }
 })
 
-export const MenuView = Screen.scene(MenuLogic).make({
+export const MenuView = Browser.scene(MenuLogic).make({
   view: (h, model) =>
     h.ul.attrs({ class: "menu" }).children(
       ...h.props.items.map((item, i) =>

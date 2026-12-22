@@ -1,6 +1,6 @@
 import { Schema } from "effect"
 import { Message, Player, Scene } from "arcadekit"
-import { Screen } from "arcadekit/browser"
+import { Browser } from "arcadekit/browser"
 import { Boat, TapBoost } from "./boat.ts"
 import { Countdown } from "./countdown.ts"
 import { Course } from "./course.ts"
@@ -32,7 +32,7 @@ export const HudLogic = Hud.logic({
   }
 })
 
-export const HudView = Screen.scene(HudLogic).make({
+export const HudView = Browser.scene(HudLogic).make({
   view: (h, model) => {
     const boat = h.get(Boat, h.key), course = h.get(Course)
     if (!boat || course === undefined || h.get(Countdown) !== undefined) {

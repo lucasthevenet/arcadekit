@@ -7,10 +7,10 @@
  * anyone else, and a spectator is told nothing of either pilot's orders at all.
  */
 import { Schema } from "effect"
-import { Actions, Message, Player, Scene } from "arcadekit"
+import { Input, Message, Player, Scene } from "arcadekit"
 import { Interest, Replica } from "arcadekit/replication"
 
-/** The room both ends name. A kernel session takes its match id from the room the tree asked for. */
+/** The room both ends name. A session takes its match id from the room the tree asked for. */
 export const room = "reef"
 export const signature = "lantern-reef/1"
 export const width = 960, height = 480, range = 210, hz = 30
@@ -25,13 +25,13 @@ export type Treasure = typeof kind.Type
 const sonar = { x: 0, y: 0.2, width: 1, height: 0.72 }
 
 /** Steering. A drag on the sonar aims the submarine; the keys push it. */
-export const Dive = Actions.actions("reef", {
-  x: Actions.axis([Actions.keys("ArrowLeft", "ArrowRight"), Actions.keys("KeyA", "KeyD"), Actions.padAxis("LeftX")]),
-  y: Actions.axis([Actions.keys("ArrowUp", "ArrowDown"), Actions.keys("KeyW", "KeyS"), Actions.padAxis("LeftY")]),
-  aimX: Actions.axis([Actions.pointer("x", { zone: sonar })], { steps: 255 }),
-  aimY: Actions.axis([Actions.pointer("y", { zone: sonar })], { steps: 255 }),
+export const Dive = Input.actions("reef", {
+  x: Input.axis([Input.keys("ArrowLeft", "ArrowRight"), Input.keys("KeyA", "KeyD"), Input.padAxis("LeftX")]),
+  y: Input.axis([Input.keys("ArrowUp", "ArrowDown"), Input.keys("KeyW", "KeyS"), Input.padAxis("LeftY")]),
+  aimX: Input.axis([Input.pointer("x", { zone: sonar })], { steps: 255 }),
+  aimY: Input.axis([Input.pointer("y", { zone: sonar })], { steps: 255 }),
   /** Held while a finger or the mouse is on the sonar, which is when the submarine steers to it. */
-  point: Actions.button([Actions.press({ zone: sonar })])
+  point: Input.button([Input.press({ zone: sonar })])
 })
 
 /** One pilot took one specimen, so the reef puts that site on its cooldown. */

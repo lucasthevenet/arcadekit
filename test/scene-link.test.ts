@@ -6,8 +6,8 @@
  */
 import { Cause, Deferred, Effect, Exit, Layer, Schema } from "effect"
 import { describe, expect, it } from "vitest"
-import { Actions, Event, Message, Scene, Session } from "arcadekit"
-import { Screen } from "arcadekit/browser"
+import { Input, Event, Message, Scene, Session } from "arcadekit"
+import { Browser } from "arcadekit/browser"
 import { SessionHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
 import { Story } from "arcadekit/testing"
@@ -16,7 +16,7 @@ class Toggle extends Message.make("Toggle") {}
 class Wave extends Message.player("Wave") {}
 class Bumped extends Event.make("Bumped", { at: Schema.Int }) {}
 
-const Pad = Actions.actions("link", { go: Actions.button([Actions.key("KeyG")]) })
+const Pad = Input.actions("link", { go: Input.button([Input.key("KeyG")]) })
 
 const Race = Scene.simulation({
   name: "Race",
@@ -45,8 +45,8 @@ const LobbyLogic = Lobby.logic({
   on: { Race: { Bumped: ($, { at }) => $.evolve({ heard: heard => [...heard, at] }) } },
   children: ({ model }) => ({ race: model.on && Session.online(RaceLogic, { room: "harbor", seats: 2 }) })
 })
-const RaceView = Screen.scene(RaceLogic).make({ view: (h, model) => h.p.children(`${model.ticks}/${model.taps}`) })
-const LobbyView = Screen.scene(LobbyLogic).make({ view: h => h.div(h.children.race(RaceView)) })
+const RaceView = Browser.scene(RaceLogic).make({ view: (h, model) => h.p.children(`${model.ticks}/${model.taps}`) })
+const LobbyView = Browser.scene(LobbyLogic).make({ view: h => h.div(h.children.race(RaceView)) })
 
 interface Room {
   readonly layer: Layer.Layer<Session.Transport>
@@ -113,7 +113,7 @@ const connected = (story: Story.Local, at: Room) =>
 const beat = (at: Room, times = 1) =>
   Effect.forEach(Array.from({ length: times }), () =>
     Effect.suspend(() =>
-      at.host() === undefined ? Effect.void : Effect.orDie(at.host()!.advance({ "1": Actions.neutral }))
+      at.host() === undefined ? Effect.void : Effect.orDie(at.host()!.advance({ "1": Input.neutral }))
     ), { discard: true })
 
 describe("a tree that holds a link", () => {
@@ -273,7 +273,7 @@ describe("a tree paced against its room", () => {
 })
 
 /** One sampled tick of the pad with `go` going down. */
-const tap: Actions.Frame = Object.freeze({
+const tap: Input.Frame = Object.freeze({
   actions: { [Pad.go.id]: { held: true, pressed: true } }, groups: [], messages: []
 })
 
@@ -303,14 +303,14 @@ describe("the authority and a member it stops hearing", () => {
       const { client, host, link } = yield* open
       // Both members speak, so the match confirms at the pace of the slower one.
       for (let at = 0; at < 4; at++) {
-        yield* client.advance(Actions.neutral)
-        yield* host.advance({ "1": Actions.neutral })
+        yield* client.advance(Input.neutral)
+        yield* host.advance({ "1": Input.neutral })
       }
       const together = host.session.confirmed.tick
       expect(together).toBeGreaterThan(0)
       if (cut) yield* link.close
       // The peer says nothing from here on. The match must not stop for it.
-      for (let at = 0; at < 20; at++) yield* host.advance({ "1": Actions.neutral })
+      for (let at = 0; at < 20; at++) yield* host.advance({ "1": Input.neutral })
       expect(host.session.confirmed.tick).toBeGreaterThan(together + 10)
     }))))
 
@@ -318,11 +318,11 @@ describe("the authority and a member it stops hearing", () => {
     Effect.runPromise(Effect.scoped(Effect.gen(function*() {
       const { client, host } = yield* open
       // The host runs three ticks before the peer says anything, and still takes its frame for the oldest of them.
-      yield* host.advance({ "1": Actions.neutral })
-      yield* host.advance({ "1": Actions.neutral })
+      yield* host.advance({ "1": Input.neutral })
+      yield* host.advance({ "1": Input.neutral })
       expect(host.session.confirmed.tick).toBe(0)
-      yield* client.advance(Actions.neutral)
-      yield* host.advance({ "1": Actions.neutral })
+      yield* client.advance(Input.neutral)
+      yield* host.advance({ "1": Input.neutral })
       expect(host.session.confirmed.tick).toBeGreaterThan(0)
       expect(host.peers[0]!.heard).toBeGreaterThan(0)
     }))))
@@ -331,7 +331,7 @@ describe("the authority and a member it stops hearing", () => {
     Effect.runPromise(Effect.scoped(Effect.gen(function*() {
       const { host, link } = yield* open
       yield* link.send("{ not a packet")
-      for (let at = 0; at < 20; at++) yield* host.advance({ "1": Actions.neutral })
+      for (let at = 0; at < 20; at++) yield* host.advance({ "1": Input.neutral })
       expect(host.peers[0]!.live).toBe(false)
       expect(host.session.confirmed.tick).toBeGreaterThan(10)
     }))))
@@ -364,8 +364,8 @@ describe("the authority and a member it stops hearing", () => {
       yield* host.serve("0", remote)
       const client = yield* SessionHost.join(RaceLogic, link, { match: "harbor", signature: "link/1", player: "0" })
       const tick = Effect.gen(function*() {
-        yield* client.tick(Actions.neutral)
-        yield* host.advance({ "1": Actions.neutral })
+        yield* client.tick(Input.neutral)
+        yield* host.advance({ "1": Input.neutral })
         yield* Effect.sleep(1)
         yield* client.settle
       })
@@ -389,23 +389,23 @@ describe("the authority and a member it stops hearing", () => {
       })
       const [link, remote] = yield* Transport.pair()
       yield* host.serve("0", remote)
-      const packet = host.wire.input("harbor", "0", 1, Actions.neutral)
+      const packet = host.wire.input("harbor", "0", 1, Input.neutral)
       const send = (count: number) =>
         Effect.andThen(Effect.repeat(link.send(packet), { times: count - 1 }), Effect.sleep(5))
       yield* send(3)
-      yield* host.advance({ "1": Actions.neutral })
+      yield* host.advance({ "1": Input.neutral })
       yield* send(3)
       expect(host.peers[0]).toMatchObject({ live: true, received: 6 })
       yield* send(1)
       expect(host.peers[0]!.live).toBe(false)
-      yield* host.advance({ "1": Actions.neutral })
+      yield* host.advance({ "1": Input.neutral })
       expect(host.session.confirmed.tick).toBe(2)
     }))))
 
   it("stores no frame for a tick no honest peer could have reached", () =>
     Effect.runPromise(Effect.scoped(Effect.gen(function*() {
       const { host, link } = yield* open
-      for (const at of [5, 1_000, 1_000_000]) yield* link.send(host.wire.input("harbor", "0", at, Actions.neutral))
+      for (const at of [5, 1_000, 1_000_000]) yield* link.send(host.wire.input("harbor", "0", at, Input.neutral))
       // The host reads beside its clock, so look only once it has taken all three.
       while (host.peers[0]!.received < 3) yield* Effect.yieldNow
       expect(host.session.line.arrived(5)).toEqual(["0"])
@@ -418,11 +418,11 @@ describe("the authority and a member it stops hearing", () => {
   it("lets a tap and a message that came after their tick was confirmed happen in the next open tick, once", () =>
     Effect.runPromise(Effect.scoped(Effect.gen(function*() {
       const { client, host, link } = yield* open
-      const run = (times: number) => Effect.repeat(host.advance({ "1": Actions.neutral }), { times: times - 1 })
+      const run = (times: number) => Effect.repeat(host.advance({ "1": Input.neutral }), { times: times - 1 })
       const taps = () => host.session.model(Race)?.taps
-      const tap: Actions.Frame = { actions: { "link.go": { held: true, pressed: true } }, groups: [], messages: [] }
+      const tap: Input.Frame = { actions: { "link.go": { held: true, pressed: true } }, groups: [], messages: [] }
       const wave = { to: "Race", tag: "Wave", body: { _tag: "Wave" } } as never
-      const send = (tick: number, frame: Actions.Frame) => link.send(host.wire.input("harbor", "0", tick, frame))
+      const send = (tick: number, frame: Input.Frame) => link.send(host.wire.input("harbor", "0", tick, frame))
       const heard = (count: number) =>
         Effect.gen(function*() { while (host.peers[0]!.received < count) yield* Effect.yieldNow })
       yield* run(20)
@@ -456,11 +456,11 @@ describe("the authority and a member it stops hearing", () => {
       const host = yield* SessionHost.host(plan, {
         match: "harbor", signature: "link/1", authority: "1", maxPrediction: 4, inputBudget: 100
       })
-      const run = (times: number) => Effect.repeat(host.advance({ "1": Actions.neutral }), { times: times - 1 })
+      const run = (times: number) => Effect.repeat(host.advance({ "1": Input.neutral }), { times: times - 1 })
       yield* run(10)
       const [link, remote] = yield* Transport.pair()
       yield* host.serve("0", remote)
-      const tap: Actions.Frame = { actions: { "link.go": { held: false, pressed: true } }, groups: [], messages: [] }
+      const tap: Input.Frame = { actions: { "link.go": { held: false, pressed: true } }, groups: [], messages: [] }
       const send = (tick: number) => link.send(host.wire.input("harbor", "0", tick, tap))
       yield* send(5)
       while (host.peers[0]!.received < 1) yield* Effect.yieldNow
@@ -481,7 +481,7 @@ describe("the authority and a member it stops hearing", () => {
     Effect.runPromise(Effect.scoped(Effect.gen(function*() {
       const host = yield* SessionHost.host(plan, { match: "harbor", signature: "link/1", authority: "1" })
       // Nobody ever plays member "0". A prediction would repeat whatever it last held; neutral holds nothing.
-      for (let at = 0; at < 6; at++) yield* host.advance({ "1": Actions.neutral })
+      for (let at = 0; at < 6; at++) yield* host.advance({ "1": Input.neutral })
       expect(host.session.confirmed.tick).toBe(6)
       const inputs = host.session.line.confirmedInputs
       expect(inputs.every(input => Object.keys(input.frames["0"]!.actions).length === 0)).toBe(true)
@@ -491,12 +491,12 @@ describe("the authority and a member it stops hearing", () => {
     Effect.runPromise(Effect.scoped(Effect.gen(function*() {
       const { client, host } = yield* open
       // Three ticks of the peer against six of the room: the lead it measures is more than one tick.
-      for (let at = 0; at < 3; at++) yield* client.advance(Actions.neutral)
-      for (let at = 0; at < 6; at++) yield* host.advance({ "1": Actions.neutral })
+      for (let at = 0; at < 3; at++) yield* client.advance(Input.neutral)
+      for (let at = 0; at < 6; at++) yield* host.advance({ "1": Input.neutral })
       const before = client.session.progress().predicted
       yield* client.advance(tap)
       expect(client.session.progress().predicted - before).toBeGreaterThan(1)
-      for (let at = 0; at < 8; at++) yield* host.advance({ "1": Actions.neutral })
+      for (let at = 0; at < 8; at++) yield* host.advance({ "1": Input.neutral })
       // The device was sampled once, so the further ticks of this one repeat the hold and not the press.
       expect(pressed(host)).toBe(1)
     }))))
@@ -505,13 +505,13 @@ describe("the authority and a member it stops hearing", () => {
     Effect.runPromise(Effect.scoped(Effect.gen(function*() {
       const { client, host } = yield* open
       // The peer is already further ahead than its measured lead, so this tick of the tree takes no session tick.
-      for (let at = 0; at < 3; at++) yield* client.advance(Actions.neutral)
+      for (let at = 0; at < 3; at++) yield* client.advance(Input.neutral)
       const before = client.session.progress().predicted
       yield* client.advance(tap)
       expect(client.session.progress().predicted).toBe(before)
-      for (let at = 0; at < 6; at++) yield* host.advance({ "1": Actions.neutral })
-      yield* client.advance(Actions.neutral)
-      for (let at = 0; at < 8; at++) yield* host.advance({ "1": Actions.neutral })
+      for (let at = 0; at < 6; at++) yield* host.advance({ "1": Input.neutral })
+      yield* client.advance(Input.neutral)
+      for (let at = 0; at < 8; at++) yield* host.advance({ "1": Input.neutral })
       // The tick it skipped folded its frame into the next one it took, so the press is late but not lost.
       expect(pressed(host)).toBe(1)
     }))))
@@ -536,25 +536,25 @@ describe("a frame folded from two samples", () => {
   const hold = { held: true, pressed: false }
 
   it("keeps the later hold and a press of either sample", () => {
-    expect(Actions.merge({ actions: { go: press }, groups: [], messages: [] }, {
+    expect(Input.merge({ actions: { go: press }, groups: [], messages: [] }, {
       actions: {}, groups: [], messages: []
     }).actions["go"]).toEqual({ held: false, pressed: true })
-    expect(Actions.merge({ actions: { go: hold }, groups: [], messages: [] }, {
+    expect(Input.merge({ actions: { go: hold }, groups: [], messages: [] }, {
       actions: { go: press }, groups: [], messages: []
     }).actions["go"]).toEqual({ held: true, pressed: true })
-    expect(Actions.merge({ actions: { steer: 0.5 }, groups: [], messages: [] }, {
+    expect(Input.merge({ actions: { steer: 0.5 }, groups: [], messages: [] }, {
       actions: { steer: -1 }, groups: [], messages: []
     }).actions["steer"]).toBe(-1)
   })
 
   it("carries every press group and every message once", () => {
-    const folded = Actions.merge(
+    const folded = Input.merge(
       { actions: {}, groups: [["ui.confirm", "sail.boost"]], messages: [{ to: "a", tag: "A" }] },
       { actions: {}, groups: [], messages: [{ to: "b", tag: "B" }] }
     )
     expect(folded.groups).toEqual([["ui.confirm", "sail.boost"]])
     expect(folded.messages).toEqual([{ to: "a", tag: "A" }, { to: "b", tag: "B" }])
     // A doubled tick repeats the hold and nothing else, which is what keeps one tap one press.
-    expect(Actions.predict(folded)).toEqual(Actions.neutral)
+    expect(Input.predict(folded)).toEqual(Input.neutral)
   })
 })

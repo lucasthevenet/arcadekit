@@ -1,6 +1,6 @@
 import { Schema } from "effect"
-import { Actions, Event, Scene } from "arcadekit"
-import { Screen } from "arcadekit/browser"
+import { Input, Event, Scene } from "arcadekit"
+import { Browser } from "arcadekit/browser"
 import { Ui } from "./controls.ts"
 
 export class Done extends Event.make("Done", {}) {}
@@ -15,22 +15,22 @@ export const Settings = Scene.local({
 })
 
 export const SettingsLogic = Settings.logic({
-  uses: [Actions.Bindings],
+  uses: [Input.Bindings],
   init: () => ({ row: 0 }),
   press: {
     up: $ => $.evolve({ row: i => Math.max(0, i - 1) }),
-    down: $ => $.evolve({ row: i => Math.min($.get(Actions.Bindings).actions.length - 1, i + 1) }),
+    down: $ => $.evolve({ row: i => Math.min($.get(Input.Bindings).actions.length - 1, i + 1) }),
     confirm: $ => {
-      const action = $.get(Actions.Bindings).actions[$.model.row]
-      return action ? $.send(Actions.Bindings, new Actions.Listen({ seat: $.seat, action: action.id })) : $
+      const action = $.get(Input.Bindings).actions[$.model.row]
+      return action ? $.send(Input.Bindings, new Input.Listen({ seat: $.seat, action: action.id })) : $
     },
     back: $ => $.emit(new Done())
   }
 })
 
-export const SettingsView = Screen.scene(SettingsLogic).make({
+export const SettingsView = Browser.scene(SettingsLogic).make({
   view: (h, model) => {
-    const { actions, label, listening } = h.get(Actions.Bindings)
+    const { actions, label, listening } = h.get(Input.Bindings)
     return h.table.attrs({ class: "settings" }).children(
       h.tbody(...actions.map((action, i) =>
         h.tr.key(action.id).attrs({ "data-action": action.id, "data-at": i === model.row ? "on" : "off" }).children(

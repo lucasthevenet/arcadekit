@@ -85,9 +85,9 @@ test("two clients reconcile out-of-order input with the authority and replay", a
     for (const result of results) {
       assert.ok(result.rollbacks > 0)
       assert.equal(result.checkpoint, expected)
-      const tape = await Effect.runPromise(Replay.decodeSession(result.replay))
-      assert.equal(Replay.diffSession(recorded, tape), undefined)
-      await Effect.runPromise(Replay.verifySession(TrackLogic, tape))
+      const tape = await Effect.runPromise(Replay.decode(result.replay))
+      assert.equal(Replay.diff(recorded, tape), undefined)
+      await Effect.runPromise(Replay.verify(TrackLogic, tape))
     }
   } finally {
     server.close()

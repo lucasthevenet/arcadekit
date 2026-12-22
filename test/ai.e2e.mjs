@@ -28,7 +28,7 @@ test("the garden simulation matches Node for 610 ticks and reacts to pointer and
       }
       if ([78, 388, 610].includes(tick)) checkpoints.push(session.checkpoint())
     }
-    return { json: Replay.encodeSession(session.recording()), checkpoints }
+    return { json: Replay.encode(session.recording()), checkpoints }
   }))
 
   const bundle = await build({
@@ -37,7 +37,7 @@ test("the garden simulation matches Node for 610 ticks and reacts to pointer and
         import { Replay } from "arcadekit/replay"
         import { MeadowLogic } from "./examples/ai/ai.ts"
         export const verify = json => Effect.runPromise(Effect.gen(function*() {
-          const tape = yield* Replay.decodeSession(json)
+          const tape = yield* Replay.decode(json)
           const gather = yield* Replay.run(MeadowLogic, tape, { at: 78, seek: true })
           const shower = yield* Replay.run(MeadowLogic, tape, { at: 388, seek: true })
           const final = yield* Replay.run(MeadowLogic, tape)

@@ -1,8 +1,6 @@
 /**
- * Phase 5 of `design/rendering-api/PLAN.md`: the kernel inspector on a real page.
- *
- * The old panel's own suite is `test/inspector.e2e.mjs`, which still drives the old runtime on its legacy fixtures.
- * This one drives `examples/inspector`, which is a local scene with one session under it.
+ * The inspector on the page of its guide, `examples/inspector`, which is a local scene with one session under it.
+ * `test/inspector.e2e.mjs` covers the panel over a page whose clock the test turns by hand.
  */
 import { strict as assert } from "node:assert"
 import { readFile } from "node:fs/promises"

@@ -1,6 +1,6 @@
 import { Effect, Fiber } from "effect"
 import { Asset } from "arcadekit/assets"
-import { Canvas, Screen } from "arcadekit/browser"
+import { Canvas, Browser } from "arcadekit/browser"
 import { Art, GarageLogic, Pad, SprintLogic } from "./assets.ts"
 
 /**
@@ -26,12 +26,12 @@ export const track = Canvas.scene(SprintLogic).withAssets({ car: Art.car }).make
 })
 
 /** The page around the track. The canvas and this HTML are two views of one scene. */
-export const sprint = Screen.scene(SprintLogic).make({
+export const sprint = Browser.scene(SprintLogic).make({
   view: h => h.div(h.viewport(track, { label: "Coral Loop. Press Space to send the car back to the start." }))
 })
 
 /** The root. It shows nothing until the garage has the course, because the sprint has no props before then. */
-export const screen = Screen.scene(GarageLogic).make({
+export const screen = Browser.scene(GarageLogic).make({
   view: (h, model) => h.main(
     model.course === undefined
       ? h.p.attrs({ id: "loading" }).children("Loading the course…")
@@ -41,7 +41,7 @@ export const screen = Screen.scene(GarageLogic).make({
 
 /** Mount on localhost or HTTPS so Web Crypto can verify the course. */
 export const play = (element: HTMLElement) =>
-  Screen.run(screen, element, { actions: [Pad] }).pipe(Effect.provide(Asset.layer()))
+  Browser.run(screen, element, { actions: [Pad] }).pipe(Effect.provide(Asset.layer()))
 
 /** Interrupting the host on `pagehide` closes the surface, which gives every lease back. */
 export const mount = (element: HTMLElement) => {

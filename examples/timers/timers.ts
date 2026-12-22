@@ -6,8 +6,8 @@
  * never move the stars, however late the message that repaints it arrives.
  */
 import { Schema } from "effect"
-import { Actions, Event, Message, Scene, Session } from "arcadekit"
-import { Screen } from "arcadekit/browser"
+import { Input, Event, Message, Scene, Session } from "arcadekit"
+import { Browser } from "arcadekit/browser"
 
 export const period = 36
 export const rounds = 12
@@ -81,20 +81,20 @@ export const StarfallLogic = Starfall.logic({
 /** The letter under each tile, in the order the grid reads. */
 export const letters = "qwerasdfzxcv"
 
-export const Keys = Actions.actions("starfall", {
-  q: Actions.button([Actions.key("KeyQ")]),
-  w: Actions.button([Actions.key("KeyW")]),
-  e: Actions.button([Actions.key("KeyE")]),
-  r: Actions.button([Actions.key("KeyR")]),
-  a: Actions.button([Actions.key("KeyA")]),
-  s: Actions.button([Actions.key("KeyS")]),
-  d: Actions.button([Actions.key("KeyD")]),
-  f: Actions.button([Actions.key("KeyF")]),
-  z: Actions.button([Actions.key("KeyZ")]),
-  x: Actions.button([Actions.key("KeyX")]),
-  c: Actions.button([Actions.key("KeyC")]),
-  v: Actions.button([Actions.key("KeyV")]),
-  pause: Actions.button([Actions.key("Escape")])
+export const Keys = Input.actions("starfall", {
+  q: Input.button([Input.key("KeyQ")]),
+  w: Input.button([Input.key("KeyW")]),
+  e: Input.button([Input.key("KeyE")]),
+  r: Input.button([Input.key("KeyR")]),
+  a: Input.button([Input.key("KeyA")]),
+  s: Input.button([Input.key("KeyS")]),
+  d: Input.button([Input.key("KeyD")]),
+  f: Input.button([Input.key("KeyF")]),
+  z: Input.button([Input.key("KeyZ")]),
+  x: Input.button([Input.key("KeyX")]),
+  c: Input.button([Input.key("KeyC")]),
+  v: Input.button([Input.key("KeyV")]),
+  pause: Input.button([Input.key("Escape")])
 })
 
 export class Go extends Message.make("Go") {}
@@ -138,11 +138,11 @@ export const NightLogic = Night.logic({
 })
 
 /** The one button that repaints the sky, drawn by the scene that owns the colour. */
-export const SkyView = Screen.scene(SkyLogic).make({
+export const SkyView = Browser.scene(SkyLogic).make({
   view: h => h.button.attrs({ id: "sky" }).on("click", new Paint()).children("✧ Change sky")
 })
 
-export const StarfallView = Screen.scene(StarfallLogic).make({
+export const StarfallView = Browser.scene(StarfallLogic).make({
   view: (h, seen) => {
     const star = () => h.svg.attrs({ viewBox: "0 0 100 100", "aria-hidden": "true" }).children(
       h.path.attrs({
@@ -185,7 +185,7 @@ export const StarfallView = Screen.scene(StarfallLogic).make({
   }
 })
 
-export const NightView = Screen.scene(NightLogic).make({
+export const NightView = Browser.scene(NightLogic).make({
   view: (h, seen) => {
     const game = h.get(Starfall)
     const over = game?.finished === true

@@ -23,7 +23,7 @@ const play = Effect.gen(function*() {
   while ((yield* game.model(Sprint))!.x < course.finish) yield* game.tick(30)
   console.log("Finished on tick", game.state.tick, "with", (yield* Asset.stats).resident, "cached assets")
 
-  // A session in a running tree can be saved. Restoring one into a running tree is not in the kernel yet.
+  // A session in a running tree can be saved. Restoring one starts another session with `resume`.
   const saved = yield* game.checkpoint(Sprint)
   console.log("The sprint's checkpoint is", saved?.length, "bytes")
 })

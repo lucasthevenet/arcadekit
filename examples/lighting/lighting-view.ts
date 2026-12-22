@@ -1,7 +1,7 @@
 import { Cause, Effect, Layer } from "effect"
 import { KeyValueStore } from "effect/persistence"
-import { Actions } from "arcadekit"
-import { Screen } from "arcadekit/browser"
+import { Input } from "arcadekit"
+import { Browser } from "arcadekit/browser"
 import { HillsideLogic, Sunset, Zoom } from "./lighting.ts"
 import { detail, island } from "./lighting-three.ts"
 
@@ -9,7 +9,7 @@ const panel = document.getElementById("ui")!
 const Island = island()
 
 /** The page: a sky toggle and a camera distance, which change the renderer and never the mill. */
-export const LanternHill = Screen.scene(HillsideLogic).make({
+export const LanternHill = Browser.scene(HillsideLogic).make({
   view: (h, { night, distance }) => h.div(
     h.h1("Lantern Hill"),
     h.viewport(Island, { label: "Windmill on a floating island" }),
@@ -22,9 +22,9 @@ export const LanternHill = Screen.scene(HillsideLogic).make({
   )
 })
 
-const play = Screen.run(LanternHill, panel).pipe(
+const play = Browser.run(LanternHill, panel).pipe(
   Effect.scoped,
-  Effect.provide(Layer.provide(Actions.layerBindings({ key: "lighting" }), KeyValueStore.layerMemory))
+  Effect.provide(Layer.provide(Input.layerBindings({ key: "lighting" }), KeyValueStore.layerMemory))
 )
 
 const run = Effect.runFork(play.pipe(Effect.catchCause(cause => Effect.sync(() => {

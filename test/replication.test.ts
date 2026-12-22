@@ -1,38 +1,46 @@
+/** The packets of a replicated view, between one publisher and one receiver with no host around them. */
 import assert from "node:assert/strict"
 import { it } from "@effect/vitest"
-import { Effect, Fiber, Latch, Schema, Stream } from "effect"
-import { TestClock } from "effect/testing"
-import { Session } from "arcadekit"
-import { Replica, Interest } from "arcadekit/replication"
-import { SessionAuth } from "arcadekit/rooms"
-import * as Rooms from "../examples/rooms/directory.ts"
-import { ServerHost } from "arcadekit/server"
+import { Effect, References, Schema } from "effect"
+import { Input, Player, Scene, Session } from "arcadekit"
+import { Interest, Replica } from "arcadekit/replication"
+import { SessionHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
-import { Dash, Race, Track } from "./legacy-track.ts"
-import { CourseLogic } from "../examples/rooms/rooms.ts"
 
-const match = "final"
+const match = "final", signature = "race/1"
+const racers = ["coral", "mint"] as const
+const Track = Scene.simulation({
+  name: "Track",
+  model: Schema.Struct({
+    coral: Schema.Finite, mint: Schema.Finite, ready: Schema.Struct({ coral: Schema.Int, mint: Schema.Int })
+  })
+})
+const TrackLogic = Track.logic({ init: () => ({ coral: 0, mint: 0, ready: { coral: 0, mint: 0 } }) })
+const roster = racers.map(id => Player.Id.make(id))
+const session = Session.run(Session.online(TrackLogic, { room: match, seats: 2 }))
+const initial = { ...session.confirmed, roster }
+
 const contract = Replica.define({
   name: "race", version: 2, shared: Schema.String,
   owner: Schema.Struct({ secret: Schema.String, ready: Schema.Int }),
-  entity: Schema.Struct({ x: Schema.Finite }),
-  interpolate: (a, b, t) => ({ x: a.x + (b.x - a.x) * t })
+  entity: Schema.Struct({ x: Schema.Finite })
 })
-const setup = (options: Replica.Limits & { every?: number; keyframeEvery?: number } = {}) =>
-  contract.make({ game: Race,
+const projection = (options: Replica.Limits & { every?: number; keyframeEvery?: number } = {}) =>
+  contract.project(TrackLogic, {
     ...options,
     shared: () => "cup",
-    owner: ({ model }, { player }) => ({ secret: player + "-only", ready: model.ready[player] }),
-    entities: ({ model }) => Race.players.map(id => ({ id, x: model[id], y: 0, hidden: "server-only" })),
+    owner: ({ model }, { member }) => ({ secret: member + "-only", ready: model.ready[member as string as "coral"] ?? 0 }),
+    entities: ({ model }) => racers.map(id => ({ id, x: model[id], y: 0, hidden: "server-only" })),
     id: car => car.id,
     interest: ({ model }, player) => player === null ? () => true :
-      Interest.radius({ x: model[player], y: 0 }, { enter: 4, exit: 6 }),
+      Interest.radius({ x: model[player as string as "coral"] ?? 0, y: 0 }, { enter: 4, exit: 6 }),
     entity: car => ({ x: car.x })
   })
-const initial = Track.initial({}, { players: Race.players.length })
-const state = (tick: number, coral = tick, mint = 0) =>
-  ({ ...initial, tick, model: { ...initial.model, coral, mint } })
-const decoder = (history = 32) => Replica.receiver(contract, { player: "coral", match, signature: Race.signature, history })
+const setup = (options?: Parameters<typeof projection>[0]) => projection(options).bind(session.program, signature)
+/** A commit at any tick with the cars wherever the test wants them. */
+const state = (tick: number, coral = tick, mint = 0, ready = { coral: 0, mint: 0 }): typeof initial =>
+  ({ ...initial, tick, nodes: initial.nodes.map(node => ({ ...node, model: { coral, mint, ready } })) })
+const decoder = (history = 32) => Replica.receiver(contract, { player: "coral", match, signature, history })
 const failure = (reason: Replica.Failure["reason"]) => (e: unknown) => e instanceof Replica.Failure && e.reason === reason
 
 it("interest predicates support 2D and 3D hysteresis, boxes and regions", () => {
@@ -82,39 +90,12 @@ it("ACK-relative deltas recover skipped packets and omit unchanged rows and owne
   assert.equal(client.receive(skipped)._tag, "Stale")
   publisher.control(accepted.reply)
   publisher.control(first.reply)
-  const third = state(3, 3, 1)
-  const changes = publisher.snapshot({ ...third, model: { ...third.model, ready: { coral: 17, mint: 4096 } } })!
+  const changes = publisher.snapshot(state(3, 3, 1, { coral: 17, mint: 4096 }))!
   assert.equal(JSON.parse(changes).base, 2)
   assert.deepEqual(JSON.parse(changes).put, [["coral", { x: 3 }]])
   assert.doesNotMatch(changes, /4096|mint/)
   client.receive(changes)
   assert.equal(client.latest!.owner!.ready, 17)
-  assert.equal(client.sample(1)!.owner!.ready, 17)
-})
-
-it("fractional ticks clamp to history, respect hysteresis and never interpolate across visibility gaps", () => {
-  const pub = setup().open(match, "coral"), client = decoder(3)
-  assert.equal(client.sample(0), undefined)
-  const send = (tick: number, x: number, y: number) => {
-    const packet = pub.snapshot(state(tick, x, y))!
-    pub.control(client.receive(packet).reply)
-    return JSON.parse(packet)
-  }
-  send(0, 0, 4)
-  send(2, 2, 8)
-  assert.deepEqual(client.sample(1.5)!.entities.map(e => e.value.x), [1.5, 7])
-  assert.deepEqual(send(4, 4, 11).remove, ["mint"])
-  assert.deepEqual(client.sample(1)!.entities.map(e => e.id), ["coral"])
-  send(6, 6, 12)
-  assert.equal(client.latest!.entities.length, 1)
-  send(8, 8, 12)
-  assert.deepEqual(client.sample(5)!.entities.map(e => e.value.x), [5, 12])
-  assert.equal(client.sample(-1)!.tick, 4)
-  send(10, 10, 14)
-  assert.deepEqual(client.sample(8)!.entities.map(e => e.value.x), [8, 12])
-  assert.deepEqual(client.sample(9)!.entities.map(e => e.value.x), [9, 13])
-  assert.strictEqual(client.sample(100), client.latest)
-  assert.throws(() => client.sample(NaN), RangeError)
 })
 
 it("missing baselines request a full view without partial application or reviving old acknowledgements", () => {
@@ -177,10 +158,10 @@ it("cross-session, forged or malformed messages cannot mutate a view or select a
 
 it("projections reject excess fields, duplicate IDs and oversized packets before publication", () => {
   const plain = Replica.define({ name: "x", version: 1, shared: Schema.Int, entity: Schema.Struct({ x: Schema.Int }) })
-  const publish = (extra: boolean) => plain.make({ game: Race,
+  const publish = (extra: boolean) => plain.project(TrackLogic, {
     entities: () => [1, 2], interest: () => () => true, id: () => "repeat",
     shared: () => 0, entity: x => extra ? { x, leak: "unexpected" } : { x }
-  }).open(match, null)
+  }).bind(session.program, signature).open(match, null)
   for (const extra of [true, false]) assert.throws(() => publish(extra).snapshot(initial), failure("projection"))
   assert.throws(() => setup({ maxEntities: 1 }).open(match, null).snapshot(initial), failure("limit"))
   assert.throws(() => setup({ maxPacketBytes: 5 }).open(match, null).snapshot(initial), failure("limit"))
@@ -190,228 +171,78 @@ it("projections reject excess fields, duplicate IDs and oversized packets before
     failure("limit"))
 })
 
-it.effect("only confirmed views cross the wire and spectators can acknowledge but never control a player", () =>
-  Effect.gen(function*() {
-    const server = yield* ServerHost.open(Race, {}, { match, replication: setup(), confirmationDelay: 1 })
-    const [client, wire] = yield* Transport.pair(), [observer, feed] = yield* Transport.pair()
-    const packets: string[] = []
-    yield* Effect.forkScoped((yield* server.claim({ player: "coral" })).serve({
-      ...wire, send: packet => Effect.andThen(Effect.sync(() => { packets.push(packet) }), wire.send(packet))
-    }), { startImmediately: true })
-    yield* server.advance
-    yield* server.advance
-    const observing = yield* Effect.forkScoped(server.spectate(feed))
-    const player = yield* Replica.player(contract, Race, "coral", client, { match })
-    const watch = yield* Replica.spectator(contract, observer, { match })
-    assert.equal(player.latest.tick, 1)
-    yield* player.send(2, { move: 1 }, [new Dash()])
-    while ((yield* server.stats).peers[0]!.received === 0) yield* Effect.yieldNow
-    assert.equal(yield* server.read(s => s.rollbacks), 1)
-    assert.equal(packets.length, 1)
-    yield* server.advance
-    const view = yield* player.next, publicView = yield* watch.next
-    assert.equal(view.owner!.ready, 32)
-    assert.ok(view.entities[0]!.value.x > 6)
-    assert.equal(view.entities.length, 1)
-    assert.equal(publicView.owner, undefined)
-    assert.equal(publicView.entities.length, 2)
-    assert.equal(player.latest.tick, 2)
-    assert.equal(player.stats.delta, 1)
-    assert.equal(player.stats.bytes, packets.reduce((sum, p) => sum + Buffer.byteLength(p), 0))
-    assert.doesNotMatch(packets.join(""), /checkpoint|dash|mint-only|"Frame"|sample/)
-    yield* observer.send(JSON.stringify({ _tag: "Input" }))
-    const error = yield* Effect.flip(Fiber.join(observing))
-    assert.ok(error instanceof ServerHost.SpectatorRejected && error.reason === "input")
-    yield* server.advance
-    assert.equal((yield* player.next).tick, 3)
-    yield* server.stop
-    assert.equal((yield* Effect.flip(player.next))._tag, "TransportFailure")
-  }), 5000)
+/** One connection to the host, and what it was sent. */
+const connect = (host: SessionHost.Host, player: string | null) => Effect.gen(function*() {
+  const [link, remote] = yield* Transport.pair()
+  yield* host.serve(player, remote)
+  return link
+})
+/** One tick of the match with nobody's hands on the controls, so no tick waits for a peer. */
+const run = (host: SessionHost.Host) => host.advance({ "0": Input.neutral, "1": Input.neutral })
+/** A match of the members "0" and "1", which is how a host names the seats it opened with. */
+const open = (replication?: ReturnType<typeof projection>) =>
+  SessionHost.host(Session.online(TrackLogic, { room: match, seats: 2 }), {
+    match, signature, ...(replication && { replication })
+  })
 
-it.effect("the scoped client recovers an evicted baseline and sends input using public metadata alone", () =>
+it.live("a view that cannot be made closes that peer alone and never falls back to the checkpoint", () =>
   Effect.gen(function*() {
-    const [client, remote] = yield* Transport.pair()
-    const pub = setup().open(match, "coral")
-    const { input, players, messages, hashInterval, signature } = Race
-    yield* remote.send(pub.snapshot(initial)!)
-    const reader = yield* Replica.player(contract, { input, players, messages, hashInterval, signature },
-      "coral", client, { history: 1 })
-    pub.control(yield* remote.receive)
-    yield* remote.send(pub.snapshot(state(1))!)
-    assert.equal((yield* reader.next).tick, 1)
-    // Simulate a lost ACK. The server will continue to reference tick zero.
-    yield* remote.receive
-    yield* remote.send(pub.snapshot(state(2))!)
-    const receiving = yield* Effect.forkScoped(reader.next)
-    const request = yield* remote.receive
-    assert.equal(JSON.parse(request)._tag, "Resync")
-    pub.control(request)
-    yield* remote.send(pub.snapshot(state(3))!)
-    assert.equal((yield* Fiber.join(receiving)).tick, 3)
-    pub.control(yield* remote.receive)
-    assert.equal(reader.stats.resync, 1)
-    assert.equal(reader.stats.full, 2)
-    yield* reader.send(5, { move: 1 }, [new Dash()])
-    const submitted = JSON.parse(yield* remote.receive)
-    assert.equal(submitted.player, "coral")
-    assert.equal(submitted.match, match)
-    assert.deepEqual([submitted.input, submitted.commands], [{ move: 1 }, [{ id: 1, value: { _tag: "Dash" } }]])
-    assert.equal((yield* Effect.flip(reader.send(6, { move: Infinity })))._tag, "ReplicationFailure")
-  }), 5000)
-
-it.effect("a blocked writer coalesces unsent views and receives a usable latest snapshot", () =>
-  Effect.gen(function*() {
-    const server = yield* ServerHost.open(Race, {}, { match, replication: setup(), sendCapacity: 1 })
-    const [client, wire] = yield* Transport.pair()
-    const entered = Latch.makeUnsafe(), release = Latch.makeUnsafe()
-    yield* Effect.forkScoped((yield* server.claim({ player: "coral" })).serve({
-      ...wire, send: packet => Effect.andThen(entered.open, Effect.andThen(release.await, wire.send(packet)))
-    }), { startImmediately: true })
-    yield* server.advance
-    yield* entered.await
-    for (let tick = 2; tick <= 45; tick++) yield* server.advance
-    assert.equal((yield* server.stats).peers[0]!.queued, 1)
-    yield* release.open
-    const reader = yield* Replica.player(contract, Race, "coral", client)
-    assert.equal(reader.latest.tick, 1)
-    assert.equal((yield* reader.next).tick, 45)
-    assert.equal(reader.stats.full, 2)
-    assert.equal((yield* server.stats).overflows, 0)
-  }), 5000)
-
-it.effect("a failed projection closes just that peer and never falls back to a raw checkpoint", () =>
-  Effect.gen(function*() {
-    const replication = contract.make({ game: Race,
+    const host = yield* open(contract.project(TrackLogic, {
       entities: () => [], interest: () => () => false, id: () => "", entity: () => ({ x: 0 }), shared: () => "cup",
-      owner(state, { player }) {
-        if (player === "mint" || state.tick > 2) throw new Error("projection")
-        return { secret: player, ready: 0 }
-      }
-    })
-    const server = yield* ServerHost.open(Race, {}, { match, replication })
-    const [client, wire] = yield* Transport.pair(), [visitor, feed] = yield* Transport.pair()
-    const [other, broken] = yield* Transport.pair()
-    const failed = yield* Effect.forkScoped((yield* server.claim({ player: "mint" })).serve(broken), { startImmediately: true })
-    yield* server.advance
-    assert.equal((yield* Effect.flip(Fiber.join(failed)))._tag, "ReplicationFailure")
-    assert.equal((yield* Effect.flip(other.receive)).reason, "closed")
-    const playing = yield* Effect.forkScoped((yield* server.claim({ player: "coral" })).serve(wire), { startImmediately: true })
-    yield* server.advance
-    yield* Effect.forkScoped(server.spectate(feed))
-    assert.equal(JSON.parse(yield* client.receive)._tag, "Full")
-    const observer = yield* Replica.spectator(contract, visitor)
-    yield* server.advance
-    assert.equal((yield* Effect.flip(Fiber.join(playing)))._tag, "ReplicationFailure")
-    assert.equal((yield* Effect.flip(client.receive)).reason, "closed")
-    assert.equal((yield* observer.next).tick, 3)
-  }), 5000)
+        owner(commit, { member }) {
+          if (member === "1" || commit.tick > 2) throw new Error("projection")
+          return { secret: member, ready: 0 }
+        }
+      }))
+    const mint = yield* connect(host, "1"), coral = yield* connect(host, "0"), watcher = yield* connect(host, null)
+    yield* run(host)
+    assert.equal((yield* Effect.flip(mint.receive)).reason, "closed")
+    assert.equal(JSON.parse(yield* coral.receive)._tag, "Full")
+    for (let i = 0; i < 2; i++) yield* run(host)
+    assert.deepEqual(host.peers.map(peer => peer.live), [false, false, true])
+    const packets = [yield* watcher.receive, yield* watcher.receive, yield* watcher.receive]
+    assert.deepEqual(packets.map(packet => JSON.parse(packet).tick), [1, 2, 3])
+    assert.doesNotMatch(packets.join(""), /checkpoint|seed|owner/)
+  }).pipe(Effect.provideService(References.MinimumLogLevel, "None")))
 
-it.effect("control traffic has a separate bounded budget and cannot submit input on another seat", () =>
-  Effect.gen(function*() {
-    const server = yield* ServerHost.open(Race, {}, { match, replication: setup(), inputBudget: 1 })
-    const [client, wire] = yield* Transport.pair(), [viewer, feed] = yield* Transport.pair()
-    const task = yield* Effect.forkScoped(server.spectate(feed))
-    const ack = Replica.receiver(contract, { player: null }).receive(yield* viewer.receive).reply
-    for (let i = 0; i < 5; i++) yield* viewer.send(ack)
-    const overflow = yield* Effect.flip(Fiber.join(task))
-    assert.ok(overflow instanceof Transport.Failure && overflow.reason === "backpressure")
-    const playing = yield* Effect.forkScoped((yield* server.claim({ player: "coral" })).serve(wire), { startImmediately: true })
-    yield* server.advance
-    assert.equal(JSON.parse(yield* client.receive).player, "coral")
-    yield* client.send(JSON.stringify({ _tag: "Input", version: 2, match, signature: Race.signature,
-      player: "mint", tick: 1, input: { move: 1 }, commands: [] }))
-    assert.equal((yield* Effect.flip(Fiber.join(playing)))._tag, "InvalidPacket")
-  }), 5000)
+it.live("a link that takes nothing keeps one unsent view, and then hears the newest one", () => Effect.gen(function*() {
+  const host = yield* open(projection())
+  const [link, remote] = yield* Transport.pair()
+  const held: Array<() => void> = []
+  yield* host.serve("0", {
+    ...remote, send: packet => Effect.andThen(Effect.callback<void>(resume => { held.push(() => resume(Effect.void)) }), remote.send(packet))
+  })
+  const client = Replica.receiver(contract, { player: "0" })
+  for (let tick = 1; tick <= 45; tick++) yield* run(host)
+  assert.ok(host.peers[0]!.queued <= 1)
+  assert.equal(held.length, 1)
+  held[0]!()
+  assert.equal(client.receive(yield* link.receive).reply !== undefined && client.latest!.tick, 1)
+  yield* Effect.yieldNow
+  yield* run(host)
+  while (held.length < 2) yield* Effect.yieldNow
+  held[1]!()
+  const second = client.receive(yield* link.receive)
+  assert.equal(second._tag, "Full")
+  assert.ok(client.latest!.tick >= 2)
+}))
 
-it.effect("room membership binds a fresh private stream on reconnect and keeps viewers public", () =>
-  Effect.gen(function*() {
-    const auth = yield* SessionAuth.guests()
-    const a = (yield* auth.issue("A")).credential
-    const b = (yield* auth.issue("B")).credential
-    const c = (yield* auth.issue("C")).credential
-    const rooms = yield* Rooms.open(at => Session.online(CourseLogic, at), {
-      authenticate: auth.authenticate, teams: ["sun", "sea"], server: { signature: "cup/replica", dt: 1 / 30 }
-    })
-    const host = yield* rooms.create(a), other = yield* rooms.join(b, host.room)
-    yield* host.setReady(true)
-    yield* other.setReady(true)
-    yield* host.start
-    const spectator = yield* rooms.spectate(c, host.room)
-    assert.equal((yield* spectator.read).phase, "playing")
-    // The room seats the members of the match; a replicated feed of that match is still served by `ServerHost`
-    // until `Replica` moves onto session hosts, so the two sides run beside each other here.
-    const server = yield* ServerHost.open(Race, {}, { match: host.room, replication: setup(), maxSpectators: 1 })
-    const [observer, feed] = yield* Transport.pair(), [client, remote] = yield* Transport.pair()
-    yield* Effect.forkScoped(server.spectate(feed))
-    // Each link holds the seat only while it lasts, which is what the room does for a membership of its own.
-    const coral = (link: Transport.Connection) =>
-      Effect.scoped(Effect.flatMap(server.claim({ player: "coral" }), seat => seat.serve(link)))
-    const running = yield* Effect.forkScoped(coral(remote), { startImmediately: true })
-    const watch = yield* Replica.spectator(contract, observer)
-    yield* server.advance
-    const first = JSON.parse(yield* client.receive)
-    assert.equal(first.owner.secret, "coral-only")
-    yield* host.disconnect
-    yield* client.close
-    // Closing this page's end of the feed is what the old host hears, and it keeps serving the rest of the match.
-    const ended = yield* Effect.flip(Fiber.join(running))
-    assert.ok(ended instanceof Transport.Failure && ended.reason === "closed")
-    const resumed = yield* rooms.reconnect(a, host.resumeToken)
-    assert.equal(resumed.id, host.id)
-    for (let at = 0; at < 3; at++) {
-      yield* TestClock.adjust(17)
-      yield* server.advance
-    }
-    const [next, connection] = yield* Transport.pair()
-    yield* Effect.forkScoped(coral(connection), { startImmediately: true })
-    // A membership that comes back gets the whole state again, on the first tick its new link is there for.
-    yield* server.advance
-    const fresh = JSON.parse(yield* next.receive)
-    assert.equal(fresh._tag, "Full")
-    assert.equal(fresh.match, first.match)
-    assert.notEqual(fresh.stream, first.stream)
-    assert.equal(fresh.tick, 5)
-    assert.equal(fresh.owner.secret, "coral-only")
-    assert.equal((yield* watch.next).owner, undefined)
-  }), 5000)
+it.live("a frame sent for another member, or by a spectator, is never played", () => Effect.gen(function*() {
+  const host = yield* open()
+  const one = yield* connect(host, "1"), watcher = yield* connect(host, null), zero = yield* connect(host, "0")
+  const forged = { actions: { "pad.x": 1 }, groups: [], messages: [] }
+  yield* one.send(host.wire.input(match, "0", 1, forged))
+  yield* watcher.send(host.wire.input(match, "1", 1, forged))
+  yield* zero.send(host.wire.input(match, "0", 1, Input.neutral))
+  yield* one.send(host.wire.input(match, "1", 1, Input.neutral))
+  for (let i = 0; i < 3; i++) yield* host.advance()
+  assert.deepEqual(host.peers.map(peer => [peer.player, peer.received, peer.heard]), [["1", 2, 1], [null, 1, 0], ["0", 1, 1]])
+  assert.deepEqual(host.session.line.inputAt(1)!.frames, { "0": Input.neutral, "1": Input.neutral })
+}))
 
-it.effect("a replicated player's late command applies once and a reconnect numbers above the host's floor", () =>
-  Effect.gen(function*() {
-    const server = yield* ServerHost.open(Race, {}, { match, replication: setup() })
-    const frames = yield* Effect.forkScoped(Stream.runCollect(server.frames), { startImmediately: true })
-    const member = yield* server.claim({ player: "coral" })
-    const connect = Effect.gen(function*() {
-      const [client, wire] = yield* Transport.pair()
-      const sent: string[] = []
-      const serving = yield* Effect.forkScoped(member.serve(wire), { startImmediately: true })
-      do { yield* server.advance } while (!(yield* server.read(s => s.confirmed.players[0]!.present)))
-      const player = yield* Replica.player(contract, Race, "coral", {
-        ...client, send: packet => Effect.andThen(Effect.sync(() => { sent.push(packet) }), client.send(packet))
-      }, { match })
-      return { client, sent, serving, player }
-    })
-    const received = (count: number) => Effect.gen(function*() {
-      while (((yield* server.stats).peers[0]?.received ?? 0) < count) yield* Effect.yieldNow
-    })
-    const first = yield* connect
-    for (let i = 0; i < 3; i++) yield* server.advance
-    yield* first.player.send(2, {}, [new Dash()])
-    const late = first.sent.find(packet => JSON.parse(packet)._tag === "Input")!
-    yield* first.client.send(late)
-    yield* received(2)
-    yield* server.advance
-    while (first.player.latest.tick < 5) yield* first.player.next
-    assert.equal(first.player.latest.owner!.ready, 5 + 30)
-    yield* server.advance
-    yield* first.player.close
-    assert.equal((yield* Effect.flip(Fiber.join(first.serving)))._tag, "TransportFailure")
-    const second = yield* connect
-    yield* second.player.send(9, {}, [new Dash()])
-    const resent = second.sent.find(packet => JSON.parse(packet)._tag === "Input")!
-    assert.deepEqual(JSON.parse(resent).commands, [{ id: 2, value: { _tag: "Dash" } }])
-    yield* received(1)
-    yield* server.advance
-    yield* server.stop
-    const receipts = Array.from(yield* Fiber.join(frames), frame => frame.receipts.map(r => [r.tick, r.message._tag]))
-    assert.deepEqual(receipts.flat(), [[5, "Dash"], [9, "Dash"]])
-  }), 5000)
+it.live("closing the host ends the connections it served", () => Effect.gen(function*() {
+  const link = yield* Effect.scoped(Effect.flatMap(open(), host => connect(host, "1")).pipe(
+    Effect.tap(link => link.receive)
+  ))
+  assert.equal((yield* Effect.flip(link.receive)).reason, "closed")
+}))

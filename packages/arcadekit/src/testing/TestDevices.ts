@@ -1,7 +1,6 @@
 import { Context, Effect, Layer } from "effect"
-import * as Actions from "../Actions.js"
 import * as Input from "../Input.js"
-import { sync } from "../internal/simulation.js"
+import { axisIndex, buttonIndex } from "../input/pads.js"
 
 type Axis = Parameters<typeof Input.padAxis>[0]
 type Button = Parameters<typeof Input.pad>[0]
@@ -17,17 +16,8 @@ export interface Hardware {
   button(slot: number, button: Button, value: number | boolean): this
   /** Replace all controls on a slot, or pass null to unplug it. */
   pad(slot: number, state: Input.GamepadState | null): this
-  /** Cancel unconsumed commands and held inputs using the controller's focus-loss rules. */
+  /** Cancel unconsumed commands and held inputs as losing focus does. */
   blur(): this
-}
-
-export interface Rig<L extends Input.Layout, C> extends Hardware {
-  readonly tick: number
-  /** Apply events before sampling this absolute tick. Equal ticks preserve insertion order. */
-  at(tick: number, event: (devices: Hardware) => void): this
-  frames(): readonly Input.Frame<L, C>[]
-  sample(): Input.Frame<L, C>
-  advance(ticks: number): readonly Input.Frame<L, C>[]
 }
 
 interface Pad {
@@ -69,16 +59,14 @@ function hardware(controller: Input.Receiver) {
       return this
     },
     axis(slot, axis, value) {
-      const source = Input.padAxis(axis)
       const n = range(value, -1)
-      if (source._tag === "PadAxis") connected(slot).axes[index(source.index)] = n
+      connected(slot).axes[index(axisIndex(axis))] = n
       controller.poll(pads)
       return this
     },
     button(slot, button, value) {
-      const source = Input.pad(button)
       const n = range(Number(value), 0)
-      if (source._tag === "PadButton") connected(slot).buttons[index(source.index)] = { pressed: n >= 0.5, value: n }
+      connected(slot).buttons[index(buttonIndex(button))] = { pressed: n >= 0.5, value: n }
       controller.poll(pads)
       return this
     },
@@ -100,7 +88,7 @@ function hardware(controller: Input.Receiver) {
 
 export class Controls extends Context.Service<Controls, Hardware>()("arcadekit/testing/TestDevices") {}
 
-/** Inject virtual hardware into a browser host or standalone reader. */
+/** Inject virtual hardware into every surface of one host. */
 export const layer = Layer.effectContext(Effect.sync(() => {
   const readers = new Set<Input.Receiver>()
   const { device, pads } = hardware({
@@ -146,7 +134,7 @@ function clock() {
     next(rig: Hardware) {
       const events = pending.get(++tick)
       pending.delete(tick)
-      if (events) for (const event of events) sync(event(rig))
+      if (events) for (const event of events) event(rig)
     },
     span(ticks: number) {
       if (!Number.isSafeInteger(ticks) || ticks < 0 || !Number.isSafeInteger(tick + ticks)) {
@@ -157,38 +145,13 @@ function clock() {
   }
 }
 
-/** Drive the same profiles as a browser host, one absolute tick at a time. */
-export function make<const L extends Input.Layout, const C = never>(
-  layout: L, profiles: Input.Profiles<NoInfer<L>, C>, options: { readonly inputCapacity?: number; readonly players?: number } = {}
-): Rig<L, C> {
-  const controller = Input.controllers(layout, profiles, options)
-  const { device, pads } = hardware(controller)
-  const time = clock()
-  function frames() {
-    time.next(rig)
-    return controller.sample(pads)
-  }
-  const sample = () => frames()[0]!
-  const rig: Rig<L, C> = Object.assign({
-    frames,
-    get tick() { return time.tick },
-    at(when: number, event: (devices: Hardware) => void) {
-      time.at(when, event)
-      return rig
-    },
-    sample,
-    advance: (ticks: number) => Array.from(time.span(ticks), sample)
-  }, device)
-  return rig
-}
-
 export interface Seats extends Hardware {
   readonly tick: number
   /** Apply events before sampling this absolute tick. Equal ticks preserve insertion order. */
   at(tick: number, event: (devices: Hardware) => void): this
   /** One raw frame per seat, in seat order. */
-  sample(): readonly Actions.Frame[]
-  advance(ticks: number): readonly (readonly Actions.Frame[])[]
+  sample(): readonly Input.Frame[]
+  advance(ticks: number): readonly (readonly Input.Frame[])[]
 }
 
 /**
@@ -196,10 +159,10 @@ export interface Seats extends Hardware {
  *
  * @example
  * ```ts
- * import { Actions } from "arcadekit"
+ * import { Input } from "arcadekit"
  * import { TestDevices } from "arcadekit/testing"
  *
- * const Sail = Actions.actions("sail", { boost: Actions.button([Actions.key("Space")]) })
+ * const Sail = Input.actions("sail", { boost: Input.button([Input.key("Space")]) })
  * const seats = TestDevices.seats({ actions: [Sail] })
  * seats.tap("Space").sample()[0]!.actions // { "sail.boost": { held: false, pressed: true } }
  * ```
@@ -208,19 +171,24 @@ export interface Seats extends Hardware {
  * @since 1.0.0-alpha.3
  */
 export function seats(options: {
-  readonly actions: readonly (Actions.Action | Actions.Group)[]
+  readonly actions: readonly (Input.Action | Input.Group)[]
   /** Stations on this machine. One by default. */
   readonly count?: number
   /** Replacements for the declared defaults, by seat. */
-  readonly bindings?: Readonly<Record<number, readonly Actions.Binding[]>>
+  readonly bindings?: Readonly<Record<number, readonly Input.Binding[]>>
+  /** The gamepad slot each seat reads, as `Browser.run` takes it. A seat with none reads every pad. */
+  readonly pads?: Readonly<Record<number, number>>
 }): Seats {
   const count = options.count ?? 1
   if (!Number.isSafeInteger(count) || count < 1) throw new RangeError("Invalid local player count")
   const samplers = Array.from({ length: count }, (_, seat) => {
     const bindings = options.bindings?.[seat]
-    return Actions.sampler({ actions: options.actions, seat, ...(bindings && { bindings }) })
+    const pad = options.pads?.[seat]
+    return Input.sampler({
+      actions: options.actions, seat, ...(bindings && { bindings }), ...(pad !== undefined && { pad })
+    })
   })
-  const every = (run: (sampler: Actions.Sampler) => void) => { for (const sampler of samplers) run(sampler) }
+  const every = (run: (sampler: Input.Sampler) => void) => { for (const sampler of samplers) run(sampler) }
   const { device, pads } = hardware({
     key: (code, down) => every(s => s.key(code, down)),
     pointer: event => every(s => s.pointer(event)),

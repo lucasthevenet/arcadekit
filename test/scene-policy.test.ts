@@ -2,8 +2,8 @@
 import * as Context from "effect/Context"
 import { Deferred, Effect, Layer, Ref, Schema } from "effect"
 import { describe, expect, it } from "vitest"
-import { Actions, Event, Message, Policy, Scene, Session } from "arcadekit"
-import { Screen } from "arcadekit/browser"
+import { Input, Event, Message, Policy, Scene, Session } from "arcadekit"
+import { Browser } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
 
 class Crossed extends Event.make("Crossed", { lap: Schema.Int }) {}
@@ -26,7 +26,7 @@ const HarborLogic = Harbor.logic({
 
 const Dock = Scene.local({ name: "Dock" })
 const DockLogic = Dock.logic({ children: () => ({ sea: Session.local(HarborLogic) }) })
-const DockView = Screen.scene(DockLogic).make({ view: h => h.div.children("dock") })
+const DockView = Browser.scene(DockLogic).make({ view: h => h.div.children("dock") })
 
 /** A service the policy needs, so the test also proves the requirement reaches the host that runs the tree. */
 class Ledger extends Context.Service<Ledger, {
@@ -108,7 +108,7 @@ describe("a policy of a session a local tree opened", () => {
     Effect.runPromise(Effect.gen(function*() {
       const log: string[] = []
       const Pier = Scene.local({ name: "Pier", model: Schema.Struct({ open: Schema.Boolean }) })
-      const PierView = Screen.scene(Pier.logic({
+      const PierView = Browser.scene(Pier.logic({
         init: () => ({ open: true }),
         children: ({ model }) => ({ sea: model.open && Session.local(HarborLogic) }),
         step: $ => $.tick === 4 ? $.set({ open: false }) : $
@@ -143,7 +143,7 @@ describe("a policy of a session a local tree opened", () => {
           role, authority: "0", policies: [record(role)]
         })
         for (let at = 1; at <= 4; at++) {
-          yield* session.tick({ "0": Actions.neutral })
+          yield* session.tick({ "0": Input.neutral })
           if (role === "client") yield* session.confirm(at)
         }
         expect(session.confirmed.tick).toBe(4)

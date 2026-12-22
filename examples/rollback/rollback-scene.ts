@@ -5,7 +5,7 @@
  * so every member steers one racer and the track adds up what the racers did.
  */
 import { Schema } from "effect"
-import { Actions, Event, Message, Player, Scene } from "arcadekit"
+import { Input, Event, Message, Player, Scene } from "arcadekit"
 
 export const lanes = ["coral", "mint"] as const
 export type Lane = typeof lanes[number]
@@ -13,8 +13,8 @@ export type Lane = typeof lanes[number]
 export class Dashed extends Event.make("Dashed", { lane: Schema.Literals(lanes) }) {}
 export class Dash extends Message.player("Dash") {}
 
-export const Pad = Actions.actions("lab", {
-  move: Actions.axis([Actions.keys("KeyD", "KeyA"), Actions.padAxis("LeftX")], { steps: 127 })
+export const Pad = Input.actions("lab", {
+  move: Input.axis([Input.keys("KeyD", "KeyA"), Input.padAxis("LeftX")], { steps: 127 })
 })
 
 export const Racer = Scene.simulation({

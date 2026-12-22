@@ -1,0 +1,147 @@
+---
+title: "Upgrade from alpha 2"
+topics: [core, browser, server]
+---
+
+This release replaces the scene runtime. A game is now one tree of scenes. A scene is a **simulation**, which every machine runs and agrees on, or **local**, which exists on one machine. [Compose scenes](/guides/composition/) explains the two.
+
+Every game needs edits. Saves, recordings and network packets from earlier versions are refused, so finish running matches and drop old recordings before you deploy. Checkpoints use format 5, recordings use format 9 and peers speak wire version 8.
+
+The tables list the names from the main branch before this change. Where the published `1.0.0-alpha.2` used another name, [the last section](#names-only-alpha-2-had) has it.
+
+The math, spatial, navigation, camera, animation, timeline, particle, inventory, dialogue, quest, progression and turn modules did not change.
+
+## Move one game
+
+1. Turn each `Scene.define` into `Scene.simulation` or `Scene.local`. Rules, physics and anything a replay must reproduce go into a simulation. Menus, HUDs, dialogs, loading and sound go into a local scene.
+2. Declare controls as named actions beside the scene that reads them. Delete the layouts and the profiles on views.
+3. Add a local root that selects the simulation with `Session.local`, or with `Session.online` for a match. `Browser.game(View)` makes that root for a page with nothing else on it.
+4. Replace `BrowserHost.run` with `Browser.run`, `Session.open` with `Session.run` and the match hosts with `SessionHost`.
+5. Move tests to `Story`.
+
+Here is a small game after the move.
+
+```ts
+import { Effect, Schema } from "effect"
+import { Input, Scene } from "arcadekit"
+import { Browser, Canvas } from "arcadekit/browser"
+
+// Was: input: Input.layout({ turn: Input.button() }) and profiles on the view
+const Pad = Input.actions("court", { turn: Input.button([Input.key("Space"), Input.press()]) })
+
+// Was: Scene.define({ name, clock: Tick.fixed(60), model, ... })
+const Court = Scene.simulation({
+  name: "Court", input: Pad, model: Schema.Struct({ y: Schema.Finite, speed: Schema.Finite })
+})
+const CourtLogic = Court.logic({
+  init: () => ({ y: 90, speed: 2 }),
+  press: { turn: $ => $.evolve({ speed: speed => -speed }) },
+  step: $ => $.evolve({ y: y => Math.max(20, Math.min(160, y + $.model.speed)) })
+})
+
+const CourtView = Canvas.scene(CourtLogic).make({
+  size: [320, 180],
+  view: h => h.rect("paddle", { x: 12, y: h.lerp(m => m.y) - 20, width: 6, height: 40, fill: "teal" })
+})
+
+// Was: BrowserHost.run(CourtView, {}, element). The host owns the clock now, 60 ticks a second by default.
+const play = (element: Element) => Effect.scoped(Browser.run(Browser.game(CourtView), element, { actions: [Pad] }))
+```
+
+## Scenes
+
+| Before | Now |
+| --- | --- |
+| `Scene.define({ name, clock, model })` | `Scene.simulation({ name, model })` or `Scene.local({ name, model })` |
+| `clock` on the scene | `clock` on the host, or `dt` on `Session.run` and `SessionHost.host` |
+| `children: ({ model }) => ({ race: Scene.child(Race) })` on the contract | `children` on the logic. Return `false` for a child that should not exist. |
+| `Scene.child(Race, { onEmit })` | `uses: [Race]` with `on: { Race: { Finished: ($, event) => ... } }` |
+| `state.children.race` | `$.get(Race)`, which returns what the contract `shares` |
+| `status: "paused"` on a child | `frozen` on `Session.local`, or a scene that `captures` controls. See [pausing](/guides/composition/#pause-with-a-scene-that-captures). |
+| `Scene.withPreparation` | A local scene loads with `$.run` and passes the result as `props` |
+| `Scene.withPolicy` | `policies` on `Browser.run`, `Session.run` or `SessionHost.host` |
+| `$.every(key, ticks, message)` | `$.after(key, ticks, message)`, set again by the message's own handler |
+| `$.random.for(key)` | `$.random()`. Give a draw that must not move another one its own scene. Systems keep the keyed form. |
+| `subscriptions` | `$.watch(key, stream)` and `$.unwatch(key)` in a local scene |
+| `arena.join(effect)`, `Session` handles as children | `Session.online(logic, { room })` as a child, with a `Session.Transport` layer |
+| `Game`, `Roster` | Removed. The root scene and `Session` options take their place. |
+
+A press used to submit a message. It now reaches a `press` handler, or `$.input` in `step`. Messages remain for requests with a payload, buttons in HTML and requests between scenes.
+
+## Input
+
+| Before | Now |
+| --- | --- |
+| `Input.layout({ turn: Input.button() })` with `profiles` | `Input.actions("court", { turn: Input.button([Input.key("Space")]) })` |
+| `Input.vector()` | Two axes. Clamp the pair in the scene when diagonals must not be faster. |
+| `onPress`, `triggers` on a view | `press: { turn: $ => ... }` on the logic |
+| `Input.mouse()`, `Input.touch()` | `Input.press({ device: "mouse" })`, `Input.press({ device: "touch" })` |
+| `Input.any(a, b)`, `Input.strongest(a, b)` | List both sources |
+| `Input.analog(source, options)` | `deadZone` and `curve` on `Input.padAxis` |
+| `Input.touch(zone)`, `Input.touchAxis(axis, zone)` | `zone` on `Input.press` and `Input.pointer`, in fractions of the mounted element |
+| `$.inputOf(id)`, `$.player.input` | A scene keyed by `Player.Id` reads its own player in `$.input`. A system declares `actions` and reads `input.seats`. |
+| Profile selection and patches | `Input.Bindings`, a local scene you read and message. See [rebinding](/guides/input/#rebind-controls). |
+
+## Views
+
+| Before | Now |
+| --- | --- |
+| `BrowserHost.run(view, props, element)` | `Browser.run(view, element, { actions, seats })` |
+| `BrowserHost.attach` | `Browser.attach`, whose handle also pauses and steps the clock |
+| `h.viewport(Track)` inside HTML | Unchanged |
+| `h.children.race(Track)` | Unchanged. `h.children.boats.each(Boat)` draws every child of a list. |
+| `h.local` with `Browser.scene(logic, { model })` | A local scene the view adds with `h.place(View)` |
+| `h.viewport(Track, { input: false })` | `pointer-events: none` in CSS |
+
+Canvas, Pixi, Three and vgpu views keep their drawing commands and `make({ size, view })`. They no longer take `profiles`. A renderer view reads actions from `h.input` and an HTML view reads them from `h.actions`, because `h.input` is an HTML element there.
+
+A custom renderer no longer implements `resize`. Its `open` receives the size once.
+
+## Sessions and tests
+
+| Before | Now |
+| --- | --- |
+| `Session.open(logic, props)` | `Session.run(Session.local(logic, { props }))` |
+| `Session.restore(logic, checkpoint)` | `Session.run(Session.local(logic, { resume: checkpoint }))` |
+| `session.step(frame)` | `session.tick({ [player]: frame })` |
+| `scene.initial()`, `scene.step(state)` | `Story.simulate(logic)` and `story.tick()` |
+| `Replay.record`, `Replay.branch` | `record: true` on `Session.run`, then `Replay.run` with `at` and `seek` |
+| `session.player.send` with a receipt | `Message.player`. Read the outcome from the model or from a confirmed event. |
+
+In a tree, `$.checkpoint("race")` reads the checkpoint of a session the scene selected. [Save and resume](/guides/save/) shows the whole round trip.
+
+## Multiplayer
+
+| Before | Now |
+| --- | --- |
+| `Multiplayer.rollback`, `Multiplayer.define`, `ServerHost.open` | `SessionHost.host(Session.online(logic, { room, seats }), { match, signature })` |
+| `ServerHost.start` | The same host with `SessionHost.pace(host)` |
+| `Seats.make`, `server.claim`, `member.serve` | `host.admit({ player })` and `seat.serve(connection)` |
+| `ClientHost` in a page | A `Session.online` child and a `Session.Transport` layer |
+| `ClientHost` without a page | `SessionHost.join(logic, connection, { match, signature, player })` |
+| `prediction` and `lead` on a client host | `h.links.<child>` in a view and `session.progress()` on a session |
+| `Player.RosterChanged` | Key a scene by `Player.Id`. It opens when the player joins and closes when they leave. |
+| `WorkerHost` | A session host in the worker. See [worker simulation](/guides/worker/). |
+
+The imports `arcadekit/client`, `arcadekit/multiplayer`, `arcadekit/worker` and `arcadekit/ui` are gone.
+
+`SessionHost.join` leaves the clock to you. `advance` keeps the peer ahead of the room by the lead it measures, and a tree does this for its own sessions. The name of the match is the name of the room, so a random id per process no longer works.
+
+## What has no replacement
+
+- Chords, trigger thresholds and pointer deltas as sources. Read the sampled actions and combine them in the scene.
+- Rebinding an axis by listening for a key. Send `Input.Rebind` with the sources instead.
+- Deadlines on a request. A press or a message that reaches the authority late happens in the next open tick.
+- Drawing from a worker onto an `OffscreenCanvas`. The worker runs the match and the page draws it.
+- Interpolation settings of a replica. A view uses `h.lerp`.
+- One subtree that stops while its siblings go on. Freeze the whole session, or skip the work in `step`.
+
+## Names only alpha 2 had
+
+| Alpha 2 | Now |
+| --- | --- |
+| `Action.make` and `actions` | `Message.player` for a request a player sends, `Message.make` for one a scene sends, and `messages` on the contract |
+| `Rejection` | Emit an event, or leave the model as it is |
+| `Scene.replace`, `Scene.push`, `Scene.pop`, `Scene.parallel` | `children` on the logic, selected from the model |
+| `Route.on` | `on` in the scene that decides, which changes the model that `children` reads |
+| `Game.open`, `Game.restore`, `Game.withPolicy` | `Session.run`, `resume` and `policies` |

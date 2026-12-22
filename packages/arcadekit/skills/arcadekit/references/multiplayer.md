@@ -2,14 +2,14 @@
 
 ## Several players on one device
 
-A session has one member per seat. Pass `seats: 2` to `Session.local` and to `Screen.run`. Give an action other keys for a second player on the same keyboard. Pair gamepads with seats through `pads: { 0: 0, 1: 1 }` on `Screen.run`. An unpaired seat reads every gamepad.
+A session has one member per seat. Pass `seats: 2` to `Session.local` and to `Browser.run`. Give an action other keys for a second player on the same keyboard. Pair gamepads with seats through `pads: { 0: 0, 1: 1 }` on `Browser.run`. An unpaired seat reads every gamepad.
 
 ```ts
-import { Actions } from "arcadekit"
+import { Input } from "arcadekit"
 
-export const Boat = Actions.actions("boat", {
-  steer: Actions.axis([Actions.keys("ArrowLeft", "ArrowRight"), Actions.padAxis("LeftX")], {
-    seats: { 1: [Actions.keys("KeyA", "KeyD")] }
+export const Boat = Input.actions("boat", {
+  steer: Input.axis([Input.keys("ArrowLeft", "ArrowRight"), Input.padAxis("LeftX")], {
+    seats: { 1: [Input.keys("KeyA", "KeyD")] }
   })
 })
 ```
@@ -70,15 +70,15 @@ Test a match without a socket. `TestNetwork` delays, loses, repeats and reorders
 // test/Crew.test.ts
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { Actions, Session } from "arcadekit"
+import { Input, Session } from "arcadekit"
 import { SessionHost } from "arcadekit/server"
 import { TestNetwork } from "arcadekit/testing"
 import { online, wire } from "../src/crew/Online.ts"
 import { Boat } from "../src/run/controls.ts"
 import { Run, RunLogic } from "../src/run/Run.ts"
 
-const steer: Actions.Frame = { actions: { [Boat.steer.id]: 1 }, groups: [], messages: [] }
-const lamp: Actions.Frame = {
+const steer: Input.Frame = { actions: { [Boat.steer.id]: 1 }, groups: [], messages: [] }
+const lamp: Input.Frame = {
   actions: { [Boat.lamp.id]: { held: false, pressed: true } }, groups: [], messages: []
 }
 
@@ -98,8 +98,8 @@ it.effect("both crew members end on the same run although the pilot's link is sl
     const crew = [pilot, keeper]
 
     for (let tick = 0; tick < 240; tick++) {
-      yield* pilot.client.advance(tick < 150 ? steer : Actions.neutral)
-      yield* keeper.client.advance(tick === 200 ? lamp : Actions.neutral)
+      yield* pilot.client.advance(tick < 150 ? steer : Input.neutral)
+      yield* keeper.client.advance(tick === 200 ? lamp : Input.neutral)
       for (const { link } of crew) link.advance()
       yield* Effect.yieldNow
       yield* host.advance()

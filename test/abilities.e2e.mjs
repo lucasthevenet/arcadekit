@@ -38,7 +38,7 @@ const record = Effect.gen(function*() {
   }
   assert.deepEqual(rejected, [[2, "Cooldown"], [450, "Uninterruptible"]])
   assert.equal(read(game).bloomedAt, 508)
-  return Replay.encodeSession(game.recording())
+  return Replay.encode(game.recording())
 })
 
 browserTest("abilities", async open => {

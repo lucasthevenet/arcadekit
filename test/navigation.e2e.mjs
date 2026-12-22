@@ -30,7 +30,7 @@ test("route changes during a search survive checkpoint restore and replay", asyn
     assert.ok(arrived(model))
     assert.equal(model.route._tag, "Found")
     assert.ok(model.route.path.some(p => p.x === 8 && p.y === 2))
-    return { json: Replay.encodeSession(session.recording()), midway, checkpoint: session.checkpoint() }
+    return { json: Replay.encode(session.recording()), midway, checkpoint: session.checkpoint() }
   }))
 
   const bundle = await build({
@@ -39,7 +39,7 @@ test("route changes during a search survive checkpoint restore and replay", asyn
         import { Replay } from "arcadekit/replay"
         import { HarborLogic } from "./examples/navigation/navigation.ts"
         export const verify = json => Effect.runPromise(Effect.gen(function*() {
-          const tape = yield* Replay.decodeSession(json)
+          const tape = yield* Replay.decode(json)
           const midway = yield* Replay.run(HarborLogic, tape, { at: 75, seek: true })
           const result = yield* Replay.run(HarborLogic, tape)
           if (result.diverged.length > 0) throw new Error("Diverged at " + result.diverged.join())

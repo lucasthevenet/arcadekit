@@ -5,7 +5,7 @@
  * rules decides the gust, the cooldown and the finish, and a lane the room has seated nobody on sails at idle speed.
  */
 import { Schema } from "effect"
-import { Actions, Message, Player, Scene } from "arcadekit"
+import { Input, Message, Player, Scene } from "arcadekit"
 
 /** Which lane a seat of the match sails. Seat zero is Coral. */
 export const sides = ["red", "blue"] as const
@@ -20,8 +20,8 @@ export const gust = (tick: number) => Math.abs(tick % 48 - 24) / 24
 /** The trim button of a skipper's own view. A press of the control is the same ask on any device. */
 export class Trim extends Message.player("Trim") {}
 
-export const Pad = Actions.actions("cup", {
-  trim: Actions.button([Actions.key("Space"), Actions.pad("South")])
+export const Pad = Input.actions("cup", {
+  trim: Input.button([Input.key("Space"), Input.pad("South")])
 })
 
 export const Skipper = Scene.simulation({

@@ -54,7 +54,7 @@ A commit is synchronous, so a simulation scene never waits for a loader. Data it
 ## Give each panel its own assets
 
 ```ts
-import { Canvas, Screen } from "arcadekit/browser"
+import { Canvas, Browser } from "arcadekit/browser"
 
 const track = Canvas.scene(SprintLogic).withAssets({ car: Art.car }).make({
   size: [480, 160],
@@ -63,20 +63,20 @@ const track = Canvas.scene(SprintLogic).withAssets({ car: Art.car }).make({
   })
 })
 
-const sprint = Screen.scene(SprintLogic).make({ view: h => h.div(h.viewport(track, { label: "Coral Loop" })) })
-const screen = Screen.scene(GarageLogic).make({ view: h => h.main(h.children.sprint(sprint)) })
+const sprint = Browser.scene(SprintLogic).make({ view: h => h.div(h.viewport(track, { label: "Coral Loop" })) })
+const screen = Browser.scene(GarageLogic).make({ view: h => h.main(h.children.sprint(sprint)) })
 
 const play = (element: HTMLElement) =>
-  Screen.run(screen, element, { actions: [Pad] }).pipe(Effect.provide(Asset.layer({ retries: 2 })))
+  Browser.run(screen, element, { actions: [Pad] }).pipe(Effect.provide(Asset.layer({ retries: 2 })))
 ```
 
-`withAssets` adds `Asset.Store` to the panel's requirements, not to the scene's, and it reaches `Screen.run` through every view that draws the panel. `h.assets` holds each loaded value under its own name.
+`withAssets` adds `Asset.Store` to the panel's requirements, not to the scene's, and it reaches `Browser.run` through every view that draws the panel. `h.assets` holds each loaded value under its own name.
 
 **The surface owns the lease, not the scene.** A panel with a `size` of its own acquires its manifest in that surface's scope before the first draw, so its first frame is never blank, and the lease ends when the surface closes. A panel without a size is drawn inside another panel's surface: that surface acquires the manifest the first time it draws the panel, the panel draws nothing until the values are in hand, and its siblings keep drawing meanwhile. The surface checks its leases at the first draw of each commit and gives back the lease of every panel it did not draw during the previous commit, so a panel that blinks for one commit keeps its manifest and one that leaves the tree gives it back. The store's idle cache usually answers the next acquisition at once.
 
 **The placement pass has no assets.** The commit asks a view which children it places before anything is loaded, so `h.assets` holds no values there and a view must not decide its children from them. Read the model, the props, the tick or an action instead.
 
-An asset the store could not load is never swallowed: `Screen.run` fails with `Asset.LoadError`, whichever panel declared it. Provide the layer around the whole host so the store outlives its leases. Run the [Canvas example](../../../../../../examples/assets/assets-canvas.ts) on localhost or HTTPS with `Effect.runFork(play(element))` and press Space to send the car back to the start.
+An asset the store could not load is never swallowed: `Browser.run` fails with `Asset.LoadError`, whichever panel declared it. Provide the layer around the whole host so the store outlives its leases. Run the [Canvas example](../../../../../../examples/assets/assets-canvas.ts) on localhost or HTTPS with `Effect.runFork(play(element))` and press Space to send the car back to the start.
 
 ## Loading and lifetime
 

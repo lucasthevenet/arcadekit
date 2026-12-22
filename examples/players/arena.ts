@@ -1,13 +1,12 @@
 /**
- * Wind Relay on the scene tree: one runner per member of the match, and an arena that counts the laps they finish.
+ * Wind Relay: one runner per member of the match, and an arena that counts the laps they finish.
  *
- * The old scene kept an array of runners and reconciled it by hand on `Player.RosterChanged`. A `Scene.simulation`
- * keyed by `Player.Id` needs none of that: a member of the roster has a runner, a member that leaves takes its runner
+ * Nothing here keeps a list of runners, because a `Scene.simulation` keyed by `Player.Id` follows the roster: a member of the roster has a runner, a member that leaves takes its runner
  * with it, and whoever holds that member next starts at the line. The laps live in the arena, which outlives every
  * runner, so a lap stays counted after the runner who finished it has gone.
  */
 import { Schema } from "effect"
-import { Actions, Event, Message, Player, Scene } from "arcadekit"
+import { Input, Event, Message, Player, Scene } from "arcadekit"
 
 /** A burst of speed, on a cooldown. Only the member who owns a runner may ask that runner for one. */
 export class Sprint extends Message.player("Sprint") {}
@@ -15,8 +14,8 @@ export class Sprint extends Message.player("Sprint") {}
 /** A runner crossed the line. The fact names the member, because the runner that emitted it is keyed by one. */
 export class Lap extends Event.make("Lap") {}
 
-export const Pad = Actions.actions("relay", {
-  move: Actions.axis([Actions.keys("ArrowLeft", "ArrowRight"), Actions.padAxis("LeftX")], { steps: 127 })
+export const Pad = Input.actions("relay", {
+  move: Input.axis([Input.keys("ArrowLeft", "ArrowRight"), Input.padAxis("LeftX")], { steps: 127 })
 })
 
 export const Runner = Scene.simulation({

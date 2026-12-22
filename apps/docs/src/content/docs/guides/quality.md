@@ -16,4 +16,4 @@ Supply measured render cost in milliseconds once per frame. Higher costs lower t
 
 Yield `Quality.probe` in a browser and pass its result to `Quality.select(caps, [{ name: "Three", requires: ["webgl2"] }, { name: "Canvas", requires: ["canvas"] }])`. The first supported choice wins or the Effect fails with `Quality.Unsupported`. Device creation can still fail. `Visibility.visible(camera2D, bounds)` tests the visible rectangle. Reuse `Visibility.frustum(camera3D)` to reject off-screen boxes and spheres for one frame.
 
-Run `pnpm run test:quality` for adaptive scaling, `pnpm run test:renderers` for GPU resize tests and `pnpm run bench:quality` for a million sphere tests.
+Run `pnpm run test:quality` for adaptive scaling, `pnpm run test:renderers` for GPU resolution tests and `pnpm run bench:quality` for a million sphere tests.

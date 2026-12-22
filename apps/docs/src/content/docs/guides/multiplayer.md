@@ -1,6 +1,6 @@
 ---
 title: "Multiplayer prediction and rollback"
-topics: [multiplayer]
+topics: [core, server]
 ---
 
 A multiplayer game is a `Scene.simulation` that several machines run at the same time. One machine is the authority. It decides which input belongs to each tick and confirms the tick. The other machines predict ahead of it, so a player sees their own input at once, and they correct the past when a confirmed tick disagrees. The scenes are the same ones you play on one machine. Only the way you place them changes.
@@ -169,4 +169,4 @@ State that belongs to a member lives in that scene and goes with it. Keep in the
 
 `Player.Id` is a branded string schema. The members a match opens with are the slot numbers as strings. Use `Player.Id.make(value)` for an ID of your own.
 
-The [64-player round](../../../../../../examples/players/round.ts) starts a 30-second timer when 40 members are in the match. More arrivals keep the deadline, and a drop below 40 cancels it. Eligibility lives in each entrant, a scene keyed by `Player.Id`: an entrant is eligible once it has heard `RoundStarted`, so a member admitted after the launch, or handed to somebody else, sits the round out. A kernel scene sees a roster change at the commit that follows it, so the round reads the roster of the tick before.
+The [64-player round](../../../../../../examples/players/round.ts) starts a 30-second timer when 40 members are in the match. More arrivals keep the deadline, and a drop below 40 cancels it. Eligibility lives in each entrant, a scene keyed by `Player.Id`: an entrant is eligible once it has heard `RoundStarted`, so a member admitted after the launch, or handed to somebody else, sits the round out. A scene sees a roster change at the commit that follows it, so the round reads the roster of the tick before.

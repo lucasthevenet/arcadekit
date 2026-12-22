@@ -6,8 +6,8 @@
  */
 import { Effect, Fiber, Layer } from "effect"
 import { KeyValueStore } from "effect/persistence"
-import { Actions, Scene, Session, Tick } from "arcadekit"
-import { Canvas, Screen } from "arcadekit/browser"
+import { Input, Scene, Session, Tick } from "arcadekit"
+import { Canvas, Browser } from "arcadekit/browser"
 import { Transport } from "arcadekit/transport"
 import { Court, CourtLogic, Nudge, Pad, Paddle, PaddleLogic, room, Serve } from "./server.ts"
 import { court } from "./server-court.ts"
@@ -24,7 +24,7 @@ export const CourtView = Canvas.scene(CourtLogic).make({
 })
 
 /** The nav buttons of one paddle. A page draws them for the players at it, and for nobody else. */
-export const PaddleScreen = Screen.scene(PaddleLogic).make({
+export const PaddleScreen = Browser.scene(PaddleLogic).make({
   view: h => {
     const arrow = (d: string) =>
       h.svg.attrs({ viewBox: "0 0 24 24", "aria-hidden": "true" }).children(h.path.attr("d", d))
@@ -37,7 +37,7 @@ export const PaddleScreen = Screen.scene(PaddleLogic).make({
   }
 })
 
-export const CourtScreen = Screen.scene(CourtLogic).make({
+export const CourtScreen = Browser.scene(CourtLogic).make({
   view: (h, model) => {
     const paddles = h.all(Paddle)
     const me = h.seats[0]?.player
@@ -87,7 +87,7 @@ export const BayLogic = Bay.logic({
   })
 })
 
-export const BayView = Screen.scene(BayLogic).make({
+export const BayView = Browser.scene(BayLogic).make({
   view: h => {
     const link = h.links.court
     const state = link === undefined ? "Offline"
@@ -140,9 +140,9 @@ const served = (at: string) =>
       })
   }))
 
-const bindings = Layer.provide(Actions.layerBindings({ key: "rally" }), KeyValueStore.layerMemory)
+const bindings = Layer.provide(Input.layerBindings({ key: "rally" }), KeyValueStore.layerMemory)
 const fiber = Effect.runFork(
-  Effect.scoped(Screen.run(BayView, document.getElementById("game")!, { actions: [Pad], clock: Tick.fixed(30) }))
+  Effect.scoped(Browser.run(BayView, document.getElementById("game")!, { actions: [Pad], clock: Tick.fixed(30) }))
     .pipe(Effect.provide(bindings), Effect.provide(served(endpoint ?? "")))
 )
 window.addEventListener("pagehide", () => Effect.runFork(Fiber.interrupt(fiber)), { once: true })

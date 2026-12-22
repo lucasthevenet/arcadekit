@@ -57,7 +57,7 @@ export async function checkSessionReplay(page, name, logic, drive, seek) {
   const json = await Effect.runPromise(Effect.scoped(drive))
   const expected = await Effect.runPromise(Effect.gen(function*() {
     const program = (yield* Effect.promise(() => import("../examples/" + name + "/" + name + ".ts")))[logic]
-    const read = yield* Replay.decodeSession(json)
+    const read = yield* Replay.decode(json)
     const mid = yield* Replay.run(program, read, { at: seek, seek: true })
     const end = yield* Replay.run(program, read)
     assert.deepEqual(end.diverged, [], "the recording diverged from its own fingerprints")
@@ -69,7 +69,7 @@ export async function checkSessionReplay(page, name, logic, drive, seek) {
         import { Replay } from "arcadekit/replay"
         import { ${logic} as program } from "./examples/${name}/${name}.ts"
         export const verify = json => Effect.runPromise(Effect.gen(function*() {
-          const read = yield* Replay.decodeSession(json)
+          const read = yield* Replay.decode(json)
           const mid = yield* Replay.run(program, read, { at: ${seek}, seek: true })
           const end = yield* Replay.run(program, read)
           if (end.diverged.length) throw new Error("diverged at " + end.diverged)
@@ -90,5 +90,5 @@ export const played = (logic, batches, options = {}) => Effect.gen(function*() {
     for (const message of messages) game.send("0", logic.contract, message)
     yield* game.tick()
   }
-  return Replay.encodeSession(game.recording())
+  return Replay.encode(game.recording())
 })

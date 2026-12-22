@@ -5,7 +5,7 @@
  * so it lives in the local scene around the session, which moves the aim on when a sunbeam finishes a tree.
  */
 import { Result, Schema } from "effect"
-import { Actions, Event, Message, Scene, Session } from "arcadekit"
+import { Input, Event, Message, Scene, Session } from "arcadekit"
 import { Ability } from "arcadekit/abilities"
 
 export const islands = [0, 1, 2] as const
@@ -102,14 +102,14 @@ export type Spell = typeof spells[number]
 export const asked = (id: Spell, at: Island): typeof Spells.request.Type =>
   id === "Bloom" ? { _tag: "Bloom" } : { _tag: id, target: at }
 
-export const Keys = Actions.actions("skybloom", {
-  left: Actions.button([Actions.key("ArrowLeft")]),
-  right: Actions.button([Actions.key("ArrowRight")]),
-  rain: Actions.button([Actions.key("Digit1")]),
-  sunbeam: Actions.button([Actions.key("Digit2")]),
-  bloom: Actions.button([Actions.key("Digit3")]),
-  stop: Actions.button([Actions.key("Escape")]),
-  restart: Actions.button([Actions.key("KeyR")])
+export const Keys = Input.actions("skybloom", {
+  left: Input.button([Input.key("ArrowLeft")]),
+  right: Input.button([Input.key("ArrowRight")]),
+  rain: Input.button([Input.key("Digit1")]),
+  sunbeam: Input.button([Input.key("Digit2")]),
+  bloom: Input.button([Input.key("Digit3")]),
+  stop: Input.button([Input.key("Escape")]),
+  restart: Input.button([Input.key("KeyR")])
 })
 
 export class Aim extends Message.make("Aim", { input: { at: target } }) {}
@@ -125,7 +125,7 @@ export const Garden = Scene.local({
   name: "Garden", model: shell, messages: [Aim, Throw, Stop, Again], input: Keys
 })
 
-/** Aiming and restarting are refused while Bloom is opening the garden, as they were in the old view. */
+/** Aiming and restarting are refused while Bloom is opening the garden. */
 const locked = (m: Model | undefined) =>
   m === undefined || m.bloomedAt !== null || m.spells.active?.request._tag === "Bloom"
 

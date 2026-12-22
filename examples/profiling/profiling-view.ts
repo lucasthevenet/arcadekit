@@ -7,9 +7,9 @@
  */
 import { Cause, Effect, Layer, Schema } from "effect"
 import { KeyValueStore } from "effect/persistence"
-import { Actions, Message, Scene, Session } from "arcadekit"
-import { Canvas, Screen } from "arcadekit/browser"
-import { Inspect } from "arcadekit/inspector"
+import { Input, Message, Scene, Session } from "arcadekit"
+import { Canvas, Browser } from "arcadekit/browser"
+import { Inspector } from "arcadekit/inspector"
 import { Rapier2D } from "@arcadekit/rapier/2d"
 import { Drop, marbles, pegDrop, pegs, scale, scores, settings } from "./profiling.ts"
 
@@ -69,10 +69,10 @@ scores.forEach((value, i) => {
 export class Burst extends Message.make("Burst") {}
 
 /** A tap on the board drops one marble where it landed; space, or the button, drops twenty. */
-export const Pad = Actions.actions("pegdrop", {
-  aim: Actions.axis([Actions.pointer("x", { surface: true })]),
-  drop: Actions.button([Actions.press({ surface: true })]),
-  burst: Actions.button([Actions.key("Space")])
+export const Pad = Input.actions("pegdrop", {
+  aim: Input.axis([Input.pointer("x", { surface: true })]),
+  drop: Input.button([Input.press({ surface: true })]),
+  burst: Input.button([Input.key("Space")])
 })
 
 const Arcade = Scene.local({
@@ -105,7 +105,7 @@ export const play = Effect.gen(function*() {
     }
   })
 
-  const Stage = Screen.scene(PegDropLogic).make({
+  const Stage = Browser.scene(PegDropLogic).make({
     view: h => h.viewport(Board, { label: "Pegboard. Tap to drop a marble or press space for a burst." })
   })
 
@@ -128,7 +128,7 @@ export const play = Effect.gen(function*() {
     }
   })
 
-  const ArcadeView = Screen.scene(ArcadeLogic).make({
+  const ArcadeView = Browser.scene(ArcadeLogic).make({
     view: (h, model) =>
       h.div(
         h.header(
@@ -160,8 +160,8 @@ export const play = Effect.gen(function*() {
       )
   })
 
-  const handle = yield* Screen.attach(ArcadeView, panel, { actions: [Pad] })
-  yield* Inspect.mount(handle, {
+  const handle = yield* Browser.attach(ArcadeView, panel, { actions: [Pad] })
+  yield* Inspector.mount(handle, {
     open: innerWidth >= 940,
     tab: "profile",
     maxTicks: 240,
@@ -173,8 +173,8 @@ export const play = Effect.gen(function*() {
       project: ({ x, y }) => ({ x: x * scale, y: y * scale })
     }
   })
-  yield* Screen.drive(handle, panel)
-}).pipe(Effect.provide(Layer.provide(Actions.layerBindings({ key: "pegdrop" }), KeyValueStore.layerMemory)))
+  yield* Browser.drive(handle, panel)
+}).pipe(Effect.provide(Layer.provide(Input.layerBindings({ key: "pegdrop" }), KeyValueStore.layerMemory)))
 
 const run = Effect.runFork(Effect.scoped(play).pipe(Effect.catchCause(cause =>
   Effect.sync(() => {

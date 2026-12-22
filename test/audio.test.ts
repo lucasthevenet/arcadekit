@@ -5,7 +5,7 @@ import { Event, Scene, Session } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Audio } from "arcadekit/audio"
 import { WebAudio } from "arcadekit/browser"
-import { Screen } from "arcadekit/browser"
+import { Browser } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
 
 const withAudio = <E>(
@@ -217,7 +217,7 @@ it.live("one cue per fact, even when the same event object is emitted twice", ()
   let played = 0
   const device = Audio.silent({ trace: event => { if (event._tag === "Play") played++ } })
   return Effect.scoped(Effect.gen(function*() {
-    const story = yield* Story.run(Screen.scene(HallLogic).make({ view: h => h.p("") }))
+    const story = yield* Story.run(Browser.scene(HallLogic).make({ view: h => h.p("") }))
     yield* story.tick()
     yield* story.tick()
     while (played < 4) yield* Effect.sleep(1)

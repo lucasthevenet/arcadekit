@@ -1,8 +1,9 @@
-# Coverage: what the old-runtime tests protect, and what protects it after phase 6
+# Coverage: what the old-runtime tests protected, and what protects it now
 
-Phase 6 deletes `Scene.define` and everything in [DESIGN.md](DESIGN.md) section 10. This file is the inventory that
-makes that deletion safe: one row per `it`/`test` of every test file that still exercises the old runtime, with the
-rule the case protects and what carries that rule on the kernel.
+Phase 6 deleted `Scene.define` and everything in [DESIGN.md](DESIGN.md) section 10. This file is the inventory that
+made the deletion safe: one row per `it`/`test` of every test file that exercised the old runtime, with the rule the
+case protected and what carries that rule on the kernel. A heading names a file as it was. A disposition names a file
+as it is now.
 
 Scope of the grep: `Scene.define`, `Browser.scene`, `Input.layout` / `profile` / `pair` / `profiles` / `triggers`,
 `Session.start` / `open` / `join`, `onEmit`, `Match`, `Ui.`, `h.local`, and any import of `examples/{race,relay,rink,
@@ -15,17 +16,16 @@ Dispositions:
 - **covered by `<file>: <test>`** — a named kernel test already asserts it. Every such claim names a test whose
   assertion was read, not a test whose title sounded right.
 - **gone because `<reason>`** — the rule itself does not exist on the kernel. Each cites a DESIGN.md section.
-- **delete in phase 6** — the case runs the old runtime only: its family is migrated, and what it protects is covered
-  elsewhere or given up in the findings below. Until then it stays green, over the old module and the `test/legacy-*`
-  copies of the example scenes.
+- **deleted** — the case ran the old runtime only: its family was migrated, and what it protected is covered elsewhere
+  or given up in the findings below.
 
 `scene-kernel.test.ts` runs the 49 conformance checks of `model/checks.ts` against the production kernel; rows that
 cite it name the check as DESIGN.md section 13 lists it.
 
 ## Rules the kernel does not keep
 
-These are findings, not rows. Each is a rule a current test asserts that nothing on the kernel asserts, because the
-kernel has no equivalent. They are listed before the tables because they decide what phase 6 actually gives up.
+These are findings, not rows. Each is a rule an old test asserted that nothing on the kernel asserts, because the
+kernel has no equivalent. They are listed before the tables because they are what phase 6 gave up.
 
 Two rules the first version of this inventory missed are closed: a model or props that break their own schema fail the
 tick with `InvalidState`, and what a commit holds is frozen. `test/scene-invariants.test.ts` covers both. The old
@@ -45,7 +45,7 @@ selection a new mount serial (section 5, Commit). `captures` only takes input aw
 pause). So **pausing one subtree while the rest of the simulation keeps running, and resuming it where it stopped,
 has no kernel expression at all.**
 
-**Asserted today by:** `tree.test.ts` "each parent owns its children…", `composition.test.ts` "Pausing keeps the
+**Was asserted by:** `tree.test.ts` "each parent owns its children…", `composition.test.ts` "Pausing keeps the
 original instance…" and "parallel scenes sample their own controls…", `bound.test.ts` "status preserves a subtree…",
 `player-logic.test.ts` "a paused lane keeps its remaining timer duration across restore",
 `checkpoint.test.ts` "a restored tree and uninterrupted play agree across nested covers…",
@@ -71,9 +71,9 @@ is a `Session.local` that stays selected and is `frozen` once a room is known, a
 selected beside it. The view draws the match only once `h.links.race` reads `live`, so practice is playable until the
 link is up and holds its last frame behind it. What is still gone: the practice model does not *become* the match's,
 and a page cannot report a pending join on the node the local child is on — the two are separate nodes with separate
-models. `test/rally.test.ts` asserts the pair; the old shape stays in `test/legacy-rally.test.ts` until phase 6.
+models. `test/rally.test.ts` asserts the pair.
 
-**Asserted today by:** `tree.test.ts` "hosted children use the latest onEmit…" and "a failed join keeps the local
+**Was asserted by:** `tree.test.ts` "hosted children use the latest onEmit…" and "a failed join keeps the local
 child…", `bound.test.ts` "two bindings of one scene can join independently…", `browser.test.ts` "graphical parents see
 the pending and hosted states of a join and restore the local view", `game.test.ts` (both cases).
 
@@ -96,7 +96,7 @@ Two pieces have no equivalent:
   one, through `h.links.<name>.reason` (MIGRATION.md section 5); an ordinary child that cannot mount simply is not
   there.
 
-**Asserted today by:** all 8 of `transitions.test.ts`, 5 of `assets-scenes.test.ts`, `bound.test.ts` "a conditional
+**Was asserted by:** all 8 of `transitions.test.ts`, 5 of `assets-scenes.test.ts`, `bound.test.ts` "a conditional
 child owns its preparation, resources and confirmed policies…" and "a pending selection can be saved, interrupted,
 retried by key…", `pipeable.test.ts` (both), `checkpoint.test.ts` "checkpoints keep the committed tick, exclude
 pending work…" and "all members validate before leasing resources…" and "interrupting restore releases even a
@@ -125,7 +125,7 @@ an axis and any source holds a button, so `any` and `strongest` are folded in, a
 sampled, because `step` cannot tell a drifting stick from a key. **A two-axis vector with a radial clamp and a radial
 dead zone, a chord of two buttons, and a per-tick pointer delta have no kernel equivalent.**
 
-**Asserted today by:** `input-layout.test.ts` (all 3), `input.test.ts` "sticks rescale dead zones, apply curves and
+**Was asserted by:** `input-layout.test.ts` (all 3), `input.test.ts` "sticks rescale dead zones, apply curves and
 quantize…", "taps are ordered between ticks, chords fire on the combined edge…", "pointer positions persist and
 deltas accumulate for exactly one tick", "touch zones follow each contact independently…", "invalid bindings fail at
 setup…", `player-frames.test.ts` "freezes every layer of a sampled frame, including vector controls…" and "a stored
@@ -143,7 +143,7 @@ not cover **reacting** to a change: a node that disappears runs nothing on the w
 as they leave" has nowhere to go. The roster itself is still validated per tick (`scene-session.test.ts` "raising the
 seat count admits a player and lowering it lets one leave").
 
-**Asserted today by:** `dynamic-roster.test.ts` "derives one ordered roster notification before due timers…" and "a
+**Was asserted by:** `dynamic-roster.test.ts` "derives one ordered roster notification before due timers…" and "a
 player cannot put a membership change in an input packet", `player-frames.test.ts` "a stored driver follows the member
 across slots…", `seat-views.test.ts` (through `Duel`).
 
@@ -158,7 +158,7 @@ section 8), and a world refuses a changed system plan (`scene-world-rollback.tes
 systems are no longer the ones that saved it"). **A change to a model's meaning that keeps its shape is no longer
 detected**, because nothing carries an author-declared version.
 
-**Asserted today by:** `checkpoint.test.ts` "all members validate before leasing resources…" (the `version: 2` case),
+**Was asserted by:** `checkpoint.test.ts` "all members validate before leasing resources…" (the `version: 2` case),
 `player-logic.test.ts` "a child version mismatch fails at the rollback handshake", `simulation.test.ts` "checkpoint
 identity, schema, RNG state and game invariants are all rechecked", `ecs-replay.test.ts` "restore rejects malformed
 rows, slot references, unknown keys and incompatible plans".
@@ -175,7 +175,7 @@ optional scene or a member of a collection is absent, the message is dropped, an
 **Nothing tells the sender which tick accepted its message, or that it was dropped.** For a local scene `$.run`
 returns a result as a message, which covers "my effect finished" but not "the simulation accepted my input".
 
-**Asserted today by:** `session.test.ts` "enqueue is bounded and each ticket confirms the corresponding outcome",
+**Was asserted by:** `session.test.ts` "enqueue is bounded and each ticket confirms the corresponding outcome",
 `player.test.ts` "local and online player handles use the same declarations…", `player-frames.test.ts` "binds queued
 and sampled commands once…", all 8 of `review-780.test.ts`, `ui.test.ts` (all 4), `tree.test.ts` "each parent owns its
 children…".
@@ -191,7 +191,7 @@ unknown or absent one.
 roster). A *scene* no longer can: `$.input` is the routed value for this node alone. The "one shared node, several
 drivers" pattern needs one node per member.
 
-**Asserted today by:** `player-frames.test.ts` "a stored driver follows the member across slots…" and "binds queued
+**Was asserted by:** `player-frames.test.ts` "a stored driver follows the member across slots…" and "binds queued
 and sampled commands once…", `player-logic.test.ts` "maps child events into parent messages…", `dynamic-roster.test.ts`
 "validates membership, forbids absent senders…".
 
@@ -224,7 +224,31 @@ and `Session.replica(definition.scene, { room })` shows what arrives as one node
 | `Scene.Scene.initial/step/checkpoint/restore` as a public pure API, with "Expected state from this scene" identity checks | `Story.simulate` and `Session.run`. **A consequence:** nothing exposes a node's ECS world to a headless test. I added `Story.simulate(...).world(contract, key?)` for exactly that; see "Added to the kernel" below. |
 | `Replay.branch(logic, tape, tick, { prepare })` — replacing prepared data on a branch | Gone with D1 (finding 3). |
 | `Session.start` + `Game.viewport`/`Game.play`: one mount swaps the live session behind it, two mounts borrow one session | A link lives as long as the node that asked for it (MIGRATION.md section 5). |
-| `Input.pair(profile, { gamepad, seat })` seat claiming, "Duplicate profile", a claimed pad retiring another seat's queued edges | `Actions.sampler({ actions, seat, bindings, pad })` is per seat, so claiming is the station's job. The *conflict* rules have no owner. |
+| `Input.pair(profile, { gamepad, seat })` seat claiming, "Duplicate profile", a claimed pad retiring another seat's queued edges | `Input.sampler({ actions, seat, bindings, pad })` is per seat, so claiming is the station's job. The *conflict* rules have no owner. |
+
+### 12. Found while moving the examples and deleting the old modules
+
+| What a game could do | What it does now |
+| --- | --- |
+| Learn of a roster change on the tick it happens | A scene sees the new roster one commit later. |
+| Give a message a deadline with `within` | A late press or message still happens in the next open tick. The client's own prediction does not move it forward, so it can flicker. A frame the network loses is gone. |
+| Draw in a worker through `OffscreenCanvas` | A tree draws on the page. |
+| Turn interpolation of a replicated peer on or off, or read its traffic from the peer | `Replica` has no `interpolate` or `sample`. A view can still blend two commits with `h.lerp`. |
+| Resize a surface's logical size, or mount on a canvas the page owns | The size is fixed when the surface opens, and a tree owns its canvas. |
+| Drive a Three device or preview by hand, or nest Three views on one surface | A tree drives its own surfaces, one scene graph each. |
+| Swap a whole profile of controls | `Input.Bindings` holds one set per seat. |
+| Rebind an axis by listening for it | Listening answers with a button. An axis is set with `Input.bind`. |
+| Place a zone on part of the page by layout | A zone is a fraction of the page or of the surface. |
+| Give a viewport `input: false` | Use CSS on the element. |
+| Run code when an element mounts | A scene starts work in `init`. |
+| Use named random streams with `$.random.for(key)` in a scene | Systems keep them. A scene has one stream. |
+| Stop a replay after `maxTicks`, or tag it with a `build` | The recording ends where it ends, and the checkpoints in it show a change of rules. |
+| Give plugins dependency versions, ownership and capability claims as scenes | `Plugin.assemble` still offers them. |
+| Get a runtime error for a mandatory `uses` nobody provides | It is a type error only. |
+| Read a link's status in logic, or tell two sessions of one contract apart | Views read `h.links`. Logic sees neither. |
+| Set the clock of a whole-tree test | `Story.run` runs at the default rate. `Browser.attach` takes a `clock`. |
+| Stop the host when an HTML view throws | The error is logged and the host goes on. |
+| See scrubbing redraw the canvas, watch one tree with several tools, or list a failed tick | The inspector shows the data of the chosen tick. One tool watches at a time. |
 
 ### Added to the kernel
 
@@ -315,10 +339,10 @@ Every case is about asynchronous preparation of a simulation scene (finding 3).
 
 | Test | Rule it protects | On the kernel | Disposition |
 | --- | --- | --- | --- |
-| claims explicit devices and merges other sources by strength for each local seat | A seat claims a gamepad; unclaimed sources merge by strength; duplicate profiles, an out-of-range seat and two claims of one pad are refused | `Actions.sampler({ seat, pad })` is per seat and the strongest source wins an axis | strength half rewritten in `test/actions.test.ts`; the claiming and conflict rules are **gone** (finding 11) |
-| keeps unchanged bindings held and ignores existing presses after a change | After a rebind, an unchanged binding stays held and a key already down does not count as a fresh press | `Input.Bindings` is a scene; a rebind builds a new sampler, and a press already down is not re-delivered | covered by `test/browser/screen.test.ts: a rebind is saved, and the next run starts from it` for the persistence half; rewritten in `test/scene-bindings.test.ts` for the held/press half |
+| claims explicit devices and merges other sources by strength for each local seat | A seat claims a gamepad; unclaimed sources merge by strength; duplicate profiles, an out-of-range seat and two claims of one pad are refused | `Input.sampler({ seat, pad })` is per seat and the strongest source wins an axis | strength half rewritten in `test/actions.test.ts`; the claiming and conflict rules are **gone** (finding 11) |
+| keeps unchanged bindings held and ignores existing presses after a change | After a rebind, an unchanged binding stays held and a key already down does not count as a fresh press | `Input.Bindings` is a scene; a rebind builds a new sampler, and a press already down is not re-delivered | covered by `test/browser/screen.test.ts: a rebind is saved, and the next run starts from it` for the persistence half; the held/press half is covered by `test/actions.test.ts: a rebind keeps what is held and presses nothing by itself` and `test/browser/input.test.ts: the button that opened a rebind is not its answer` |
 | latches pad taps, drops pending commands on unplug and resolves command conflicts in list order | A pad tap shorter than a tick survives; unplugging drops queued edges; two profiles claiming one source resolve in list order | A tap shorter than a tick is `{ held: false, pressed: true }` | tap half covered by `test/scene-kernel.test.ts: a tap shorter than a tick is still a press`; unplug rewritten in `test/browser/input.test.ts`; the "command conflicts in list order" rule is **gone** (there are no per-profile commands) |
-| round trips data-only binding patches and rejects mismatched controls | A saved binding is data, round-trips through JSON, and a source of the wrong kind for its control is refused | `Actions.Binding` and `Actions.bind` | rewritten in `test/actions.test.ts` |
+| round trips data-only binding patches and rejects mismatched controls | A saved binding is data, round-trips through JSON, and a source of the wrong kind for its control is refused | `Input.Binding` and `Input.bind` | rewritten in `test/actions.test.ts` |
 | shares keyboard shortcuts across pad assignments and retires queued edges when a pad is claimed | — | — | gone (finding 11) |
 
 ## test/input-layout.test.ts — 3 cases
@@ -341,26 +365,26 @@ Every case is about asynchronous preparation of a simulation scene (finding 3).
 
 | Test | Rule it protects | Disposition |
 | --- | --- | --- |
-| taps are ordered between ticks, chords fire on the combined edge and repeats use ticks | Several edges within one tick keep their order; a chord fires on the combined edge; `repeat` is measured in ticks | repeat half rewritten in `test/actions.test.ts` (`Actions.button({ repeat })`); ordering covered by `test/scene-kernel.test.ts: a held button is pressed once, and a prediction repeats the hold and not the press`; **chords gone** (finding 5) |
-| a button combined across devices stays held until the last source releases | Any listed source holds a button | rewritten in `test/actions.test.ts` — `Actions.button([key, pad, press])`, "any source holds a button" |
+| taps are ordered between ticks, chords fire on the combined edge and repeats use ticks | Several edges within one tick keep their order; a chord fires on the combined edge; `repeat` is measured in ticks | repeat half rewritten in `test/actions.test.ts` (`Input.button({ repeat })`); ordering covered by `test/scene-kernel.test.ts: a held button is pressed once, and a prediction repeats the hold and not the press`; **chords gone** (finding 5) |
+| a button combined across devices stays held until the last source releases | Any listed source holds a button | covered by `test/actions.test.ts: a button let go and pressed again between two ticks is a second press, although both ticks see it held` |
 | sticks rescale dead zones, apply curves and quantize before threshold crossings | A stick at rest reads 0 inside its dead zone, leaves it from 0 and follows its curve | covered by `test/actions.test.ts`: a resting stick reads nothing inside its dead zone, and leaves it from zero. `threshold` is gone (finding 5) |
 | a gamepad disconnect cancels that pad without dropping another player's press | Unplugging one seat's pad does not touch another seat's press | rewritten in `test/browser/input.test.ts` (per-seat samplers) |
-| touch zones follow each contact independently until lift or cancellation | Each contact keeps its zone until lift or cancel | rewritten in `test/browser/input.test.ts` — `Actions.press({ device: "touch", zone })` and `Actions.pointer("x", { zone })` |
+| touch zones follow each contact independently until lift or cancellation | Each contact keeps its zone until lift or cancel | rewritten in `test/browser/input.test.ts` — `Input.press({ device: "touch", zone })` and `Input.pointer("x", { zone })` |
 | pointer positions persist and deltas accumulate for exactly one tick | A pointer position persists; a delta lasts one tick | position half rewritten in `test/actions.test.ts`; **delta gone** (finding 5); the wheel's one-tick life is rewritten in `test/browser/input.test.ts` |
-| local seats sample separate keyboards, analog triggers and pad slots into individual frames | Two seats on one machine produce separate frames | rewritten in `test/actions.test.ts` — `Actions.sampler({ seat, pad })` and `seats` defaults on a control |
+| local seats sample separate keyboards, analog triggers and pad slots into individual frames | Two seats on one machine produce separate frames | rewritten in `test/actions.test.ts` — `Input.sampler({ seat, pad })` and `seats` defaults on a control |
 | sampled input and one-shot commands can feed a predicting client and replay headlessly | A sampled frame drives prediction and replays | covered by `test/scene-link.test.ts: carries every press group and every message once` and `test/scene-session.test.ts: records the result as an input and replays it without running the policy` |
 | invalid bindings fail at setup and the input queue is bounded | A malformed binding throws at declaration; the input queue is bounded | declaration half rewritten in `test/actions.test.ts` (`steps`, `repeat`, `seat` validation); the bounded queue is **gone** (finding 8) |
 
 ## test/seat-views.test.ts — 4 cases
 
-`Replica` + `ServerHost` + `Seats`. The online worker is migrating `server` and `replication`.
+`Replica` + `ServerHost` + `Seats`.
 
 | Test | Rule it protects | Disposition |
 | --- | --- | --- |
 | seats precede the match and private views expose only the confirmed member's hand | A per-member projection never leaks another member's private model, nor the checkpoint or seed; a spectator sees only the public part | covered by `test/scene-replica.test.ts: is told its own part of the survey and nothing of another member's` and `test/replication.e2e.mjs: two pilots and a spectator are each told their own survey…` |
-| scoped seats outlive a round, reject copied handles and can be reissued after release | A seat handle is scoped, cannot be copied, and is reissued after release | the reissue half is covered by `test/replication.e2e.mjs: replication standalone game` (a pilot gives its seat up to watch and takes it back); the rest is the online worker's area |
+| scoped seats outlive a round, reject copied handles and can be reissued after release | A seat handle is scoped, cannot be copied, and is reissued after release | the reissue half is covered by `test/replication.e2e.mjs: two pilots and a spectator are each told their own survey` (a pilot gives its seat up to watch and takes it back); the rest went with `Seats` |
 | a private publisher cannot follow a replacement into a new hand | A projection bound to a member refuses a replacement in that slot | covered in part by `test/scene-replica.test.ts: is told its own part of the survey…` — a kernel projection is opened per connection and named by its member, and a receiver refuses a packet made for another member; a *replacement in the same slot* is a new member on the kernel, so the case cannot arise |
-| a public contract cannot silently omit an authorized command | A public replica contract must declare every command it authorizes | delete in phase 6 — no kernel equivalent (finding 10) |
+| a public contract cannot silently omit an authorized command | A public replica contract must declare every command it authorizes | deleted — no kernel equivalent (finding 10) |
 
 ## test/player.test.ts — 2 cases
 
@@ -389,10 +413,10 @@ The two relay cases moved to `test/players-arena.test.ts` with the `players` fam
 | checks messages returned by child onEmit for untyped callers | — | gone because `onEmit` has no analogue (DESIGN.md §10) |
 | a paused lane keeps its remaining timer duration across restore | finding 1, specifically that a paused node's *timer durations* survive | gone because `Scene.Status` has no per-node analogue (DESIGN.md §10) |
 | the relay preserves a disconnected runner and replaces it on a fresh admission | A disconnected member keeps its slot and its state; a vacancy removes it; a replacement starts fresh | moved to `test/players-arena.test.ts: carries each runner through a checkpoint and starts the next holder of a member at the line` |
-| both onEmit forms agree on a late slot 63 correction and replay | — | delete in phase 6 (online worker's `Multiplayer`), then gone with `onEmit` |
+| both onEmit forms agree on a late slot 63 correction and replay | — | deleted, gone with `onEmit` |
 | a child version mismatch fails at the rollback handshake | finding 7 | gone because a scene has no `version` (DESIGN.md §3 `Options`) |
-| worker frames keep named child events separate from arena facts and transfer checkpoint state | `WorkerHost` | delete in phase 6 (online worker's `worker`) |
-| distinguishes player messages with the same tag and a different encoded payload | A build signature separates two messages with one tag and different payloads | delete in phase 6 (online worker's `Multiplayer.signature`); the kernel's analogue is the handshake signature in `test/scene-link.test.ts: refuses a peer whose clock runs at another rate` |
+| worker frames keep named child events separate from arena facts and transfer checkpoint state | `WorkerHost` | deleted |
+| distinguishes player messages with the same tag and a different encoded payload | A build signature separates two messages with one tag and different payloads | deleted; the kernel's analogue is the handshake signature in `test/scene-link.test.ts: refuses a peer whose clock runs at another rate` |
 | the same relay rules run locally, reset the finisher and preserve the other runner | `examples/players/arena.ts` behaviour | moved to `test/players-arena.test.ts: banks a lap in the arena and resets the runner that finished it` |
 
 ## test/player-logic.contract.ts — 27 `@ts-expect-error` cases
@@ -421,7 +445,7 @@ The two relay cases moved to `test/players-arena.test.ts` with the `players` fam
 | --- | --- | --- |
 | validates membership, forbids absent senders and installs the roster before messages | The roster of a tick is validated (slot count, order, no present vacancy, no duplicate member) and installed before the tick's messages | covered by `test/scene-session.test.ts: raising the seat count admits a player and lowering it lets one leave` and `: carries the roster changes a replay needs`; the detailed shape checks are **rewritten in `test/scene-roster.test.ts`** |
 | a player cannot put a membership change in an input packet | A peer cannot forge a roster change in its frame | covered by `test/scene-link.test.ts: drops a peer that sends nonsense and goes on with the match` |
-| allocates decimal slot labels up to capacity | `Multiplayer.bind` names 64 slots | delete in phase 6 (online worker's `Multiplayer`) |
+| allocates decimal slot labels up to capacity | `Multiplayer.bind` names 64 slots | deleted |
 | derives one ordered roster notification before due timers without a receipt or a synthetic join | finding 6 | gone because `RosterChanged` has no analogue (DESIGN.md §10) |
 
 ## test/update.test.ts — 6 cases
@@ -445,7 +469,7 @@ The two relay cases moved to `test/players-arena.test.ts` with the `players` fam
 | serial starts the next job after release, and overflow is explicit | `Command.serial`, and a full queue is an error | kept as is |
 | bounded parallel execution, drop and keyed cancellation | `Command.parallel`, `dropWhileBusy`, `cancel` | kept as is |
 | stable subscription keys retain one stream and release on removal | One stream per key, released on removal | kept as is — the case drives `Command.open`/`Subscription` directly, with no scene; the kernel's own lane rules are additionally covered by `test/scene-feeds.test.ts: keeps one lane per key, so a newer ticket replaces the answer of an older one` and `: delivers until the scene unwatches it` |
-| scene replacement retires the previous owner even for the same scene type | A replaced node's command owner is retired even when the logic is the same | **moved to `test/legacy-commands.test.ts`**, delete in phase 6 (covered by `test/scene-feeds.test.ts: stops the feed when the scene unmounts, and the next life starts without one` and `: stops a pending ticket when the scene that started it unmounts`, both verified) |
+| scene replacement retires the previous owner even for the same scene type | A replaced node's command owner is retired even when the logic is the same | deleted (covered by `test/scene-feeds.test.ts: stops the feed when the scene unmounts, and the next life starts without one` and `: stops a pending ticket when the scene that started it unmounts`, both verified) |
 | `commands.contract.ts` (8 type cases) | A command's services and failures must be handled before dispatch; a subscription produces messages through a stream | kept as is for the `Command`/`Subscription` half; the `Session.open(Radio, {})` cases are **rewritten in `test/scene-api.contract.ts`** against `Scene.Closed<R>` |
 
 ## test/scene-commands.test.ts — 2 cases
@@ -497,9 +521,9 @@ Imports `examples/multiplayer` and `ClientHost`/`ServerHost`.
 
 | Test | Rule it protects | Disposition |
 | --- | --- | --- |
-| practice stays playable until a valid snapshot arrives and resumes fresh after disconnect | One mount keeps practice playable while a join is in flight, swaps to the online session, and falls back to a fresh practice on disconnect — all without remounting the view | delete in phase 6 (online worker's `ClientHost`), then gone (finding 2 and `Session.start`, finding 11) |
-| two views can borrow a live session without acquiring its clock or stopping it | Two mounts share one running session; closing one does not stop it | delete in phase 6, then gone (a link lives as long as the node that asked for it, MIGRATION.md §5) |
-| `game.contract.ts` | `Game.play`/`Game.viewport` compose services, errors and successes | delete in phase 6 — `Game` goes with `Session.start` (DESIGN.md §10) |
+| practice stays playable until a valid snapshot arrives and resumes fresh after disconnect | One mount keeps practice playable while a join is in flight, swaps to the online session, and falls back to a fresh practice on disconnect — all without remounting the view | deleted, gone (finding 2 and `Session.start`, finding 11) |
+| two views can borrow a live session without acquiring its clock or stopping it | Two mounts share one running session; closing one does not stop it | deleted, gone (a link lives as long as the node that asked for it, MIGRATION.md §5) |
+| `game.contract.ts` | `Game.play`/`Game.viewport` compose services, errors and successes | deleted — `Game` goes with `Session.start` (DESIGN.md §10) |
 
 ## test/property.test.ts — 6 cases
 
@@ -507,7 +531,7 @@ Imports `examples/multiplayer` and `ClientHost`/`ServerHost`.
 
 | Test | Rule it protects | Disposition |
 | --- | --- | --- |
-| arbitraries follow the scene's message classes, legal controls and supplied seed | Generated scenarios only ever produce declared messages, legal control values and the given seed | rewritten in `test/scene-property.test.ts` against `Story.simulate` — the generator's shape changes from `{ input, messages }` batches to `Actions.Frame` per member, and that is the assertion change |
+| arbitraries follow the scene's message classes, legal controls and supplied seed | Generated scenarios only ever produce declared messages, legal control values and the given seed | rewritten in `test/scene-property.test.ts` against `Story.simulate` — the generator's shape changes from `{ input, messages }` batches to `Input.Frame` per member, and that is the assertion change |
 | a falsification shrinks to a single message and replays with the original tick and cause | A failing property shrinks to the smallest input and replays deterministically from a token | rewritten in `test/scene-property.test.ts`; the `invariant` hook stays a caller-supplied predicate and the rules the scene declares are checked too |
 | custom generation can exclude internal timer messages while checking restored branches | A custom generator can exclude engine messages; checkpoint branches are checked | rewritten in `test/scene-property.test.ts` |
 | typed scene invariant failures during initialization and steps are shrinkable | A broken rule is a typed failure a property can shrink | rewritten in `test/scene-property.test.ts` |
@@ -518,8 +542,8 @@ Imports `examples/multiplayer` and `ClientHost`/`ServerHost`.
 
 The ECS semantics survive unchanged (`Scene.simulation({ world })`, `$.write`, `$.world`, DESIGN.md §10 "The ECS
 world", MIGRATION.md §4). What changes is the harness: `scene.initial/step/checkpoint` becomes `Story.simulate`, and
-reading the world needs the `Story.world` I added. The rewrites landed **in each ECS file itself**; there is no
-`test/ecs-scenes.test.ts`, and none of `test/ecs*.test.ts` uses `Scene.define` any more.
+reading the world needs the `Story.world` I added. The rewrites landed **in each ECS file itself**; none of
+`test/ecs*.test.ts` uses `Scene.define` any more.
 
 | Test | Rule it protects | Disposition |
 | --- | --- | --- |
@@ -599,16 +623,16 @@ reading the world needs the `Story.world` I added. The rewrites landed **in each
 
 ## test/assignment.test.ts — 5 cases, test/assignment.contract.ts — 4 type checks
 
-`ClientHost.join` handshakes. The online worker owns `client-host`.
+`ClientHost.join` handshakes.
 
 | Test | Rule it protects | Disposition |
 | --- | --- | --- |
-| one definition serves independent matches with frozen runtime seat orders | One definition serves two matches with frozen seat orders | delete in phase 6 (online worker's area) |
-| a failed handshake releases connection and acquisition resources before returning | A failed join releases the link and whatever it acquired | delete in phase 6; the kernel analogue is covered by `test/scene-link.test.ts: leaves the room when its session child is deselected` |
-| cancellation during connect or first receive releases only acquired resources | — | delete in phase 6 |
-| a sampler failure closes the joined session and releases the link exactly once | — | delete in phase 6 |
-| a closed input device is a sampler failure even while the session is open | — | delete in phase 6 |
-| `assignment.contract.ts` | `ClientHost.join` is typed to its definition | delete in phase 6 |
+| one definition serves independent matches with frozen runtime seat orders | One definition serves two matches with frozen seat orders | deleted |
+| a failed handshake releases connection and acquisition resources before returning | A failed join releases the link and whatever it acquired | deleted; the kernel analogue is covered by `test/scene-link.test.ts: leaves the room when its session child is deselected` |
+| cancellation during connect or first receive releases only acquired resources | — | deleted |
+| a sampler failure closes the joined session and releases the link exactly once | — | deleted |
+| a closed input device is a sampler failure even while the session is open | — | deleted |
+| `assignment.contract.ts` | `ClientHost.join` is typed to its definition | deleted |
 
 ## test/race.test.ts — 5 cases
 
@@ -626,8 +650,8 @@ The `race` fixture's own behaviour. Migrated in place to `Scene.simulation` + `S
 
 | Test | Rule it protects | Disposition |
 | --- | --- | --- |
-| a prepared leaf keeps its handle and reacquires only resources on restore | finding 3 | delete in phase 6 (gone, PLAN.md D1) — verified: `Scene.simulation` has no `prepared` option at all (`contract.ts`'s `allowed` list) |
-| child policies and preparations follow the decorated subtree through cold restore | A policy attached to one of two identical children follows that child alone | delete in phase 6 (policy half covered by `test/scene-policy.test.ts: runs on the confirmed event and submits its result into the simulation`, verified; preparation half gone, finding 3). The whole file is old-only, so phase 6 deletes it entire |
+| a prepared leaf keeps its handle and reacquires only resources on restore | finding 3 | deleted (gone, PLAN.md D1) — verified: `Scene.simulation` has no `prepared` option at all (`contract.ts`'s `allowed` list) |
+| child policies and preparations follow the decorated subtree through cold restore | A policy attached to one of two identical children follows that child alone | deleted (policy half covered by `test/scene-policy.test.ts: runs on the confirmed event and submits its result into the simulation`, verified; preparation half gone, finding 3). The whole file is old-only, so phase 6 deletes it entire |
 
 ## test/transforms.test.ts — 7 cases
 
@@ -649,27 +673,27 @@ Delivery regressions of `Multiplayer`, `ClientHost` and `ServerHost`, over `exam
 
 | Test | Rule it protects | Disposition |
 | --- | --- | --- |
-| an overtaking retry must not invalidate a packet delivered before its deadline | A retry that overtakes its original must not invalidate the original | delete in phase 6 (online worker's area); the kernel analogue is covered by `test/scene-link.test.ts: holds a tick open for a frame that is only a little late` |
-| an in-flight command from the previous join cannot settle a different ticket | finding 8 | delete in phase 6, then gone |
-| one lost input preceding an idle renderer must not look like a slow network | A lost frame followed by an idle renderer does not inflate the measured lead | delete in phase 6; covered on the kernel by `test/scene-link.test.ts: stays within a bounded lead when its clock runs <faster/slower>` |
-| a single Serve press at join survives the server example's network warmup | A press made while the snapshot is still crossing the link is not lost | delete in phase 6; covered by `test/scene-link.test.ts: loses no press on a tick it skips and repeats none on a tick it doubles` |
-| a fresh ClientHost may not execute a resume ahead of an accepted pause | — | delete in phase 6, then gone (finding 8) |
-| identical messages in different seat generations cannot settle one another's tickets | finding 8 | delete in phase 6, then gone |
-| a retry cannot schedule Pause behind an earlier packet's deadline-bound Resume | — | delete in phase 6, then gone (finding 8) |
-| a single retry spans predicted and future ticks without backdating sampled input | A retry never backdates sampled input | delete in phase 6; covered by `test/scene-link.test.ts: keeps a press for the next tick it takes when it skips one` |
+| an overtaking retry must not invalidate a packet delivered before its deadline | A retry that overtakes its original must not invalidate the original | deleted; the kernel analogue is covered by `test/scene-link.test.ts: holds a tick open for a frame that is only a little late` |
+| an in-flight command from the previous join cannot settle a different ticket | finding 8 | deleted, gone |
+| one lost input preceding an idle renderer must not look like a slow network | A lost frame followed by an idle renderer does not inflate the measured lead | deleted; covered on the kernel by `test/scene-link.test.ts: stays within a bounded lead when its clock runs <faster/slower>` |
+| a single Serve press at join survives the server example's network warmup | A press made while the snapshot is still crossing the link is not lost | deleted; covered by `test/scene-link.test.ts: loses no press on a tick it skips and repeats none on a tick it doubles` |
+| a fresh ClientHost may not execute a resume ahead of an accepted pause | — | deleted, gone (finding 8) |
+| identical messages in different seat generations cannot settle one another's tickets | finding 8 | deleted, gone |
+| a retry cannot schedule Pause behind an earlier packet's deadline-bound Resume | — | deleted, gone (finding 8) |
+| a single retry spans predicted and future ticks without backdating sampled input | A retry never backdates sampled input | deleted; covered by `test/scene-link.test.ts: keeps a press for the next tick it takes when it skips one` |
 
 ## test/assets-scenes.test.ts — 5 cases
 
-Every case is old-only, so phase 6 deletes the whole file. Each claim below was verified by reading the kernel test
+Every case was old-only, so phase 6 deleted the whole file. Each claim below was verified by reading the kernel test
 it names.
 
 | Test | Rule it protects | Disposition |
 | --- | --- | --- |
-| prepared input is validated before init, shared across ticks, encoded and restored without a fetch | `prepared` is validated before `init`, shared by every tick, saved in the checkpoint and restored without a fetch | delete in phase 6 (gone for a simulation scene, finding 3); the panel analogue is covered by `test/browser/scene-assets.test.ts: a panel with a size has its manifest on its very first draw, and gives it back with the surface` |
-| headless stories and single-scene games can supply explicit typed fixtures | A test can hand a scene explicit prepared data | delete in phase 6 (gone, finding 3) — the kernel's route is props from a local parent, covered by `test/scene-session.test.ts: gives the root its props in the session and in its replay` |
-| failed preparation preserves the lobby, retry commits on a boundary and exit releases the lease | finding 3 | delete in phase 6 (gone); the lease half is covered by `test/browser/scene-assets.test.ts: a manifest that fails to load ends the host with the store's own error` |
-| superseding a pending scene cancels its last download and leaves the old scene playable | finding 3 | delete in phase 6 (gone); the lease half is covered by `test/browser/scene-assets.test.ts: a panel removed from the tree while its manifest loads leaves no lease behind` |
-| invalid preparation configuration or output fails entry and cleans up resources | finding 3 | delete in phase 6 (gone, PLAN.md D1) |
+| prepared input is validated before init, shared across ticks, encoded and restored without a fetch | `prepared` is validated before `init`, shared by every tick, saved in the checkpoint and restored without a fetch | deleted (gone for a simulation scene, finding 3); the panel analogue is covered by `test/browser/scene-assets.test.ts: a panel with a size has its manifest on its very first draw, and gives it back with the surface` |
+| headless stories and single-scene games can supply explicit typed fixtures | A test can hand a scene explicit prepared data | deleted (gone, finding 3) — the kernel's route is props from a local parent, covered by `test/scene-session.test.ts: gives the root its props in the session and in its replay` |
+| failed preparation preserves the lobby, retry commits on a boundary and exit releases the lease | finding 3 | deleted (gone); the lease half is covered by `test/browser/scene-assets.test.ts: a manifest that fails to load ends the host with the store's own error` |
+| superseding a pending scene cancels its last download and leaves the old scene playable | finding 3 | deleted (gone); the lease half is covered by `test/browser/scene-assets.test.ts: a panel removed from the tree while its manifest loads leaves no lease behind` |
+| invalid preparation configuration or output fails entry and cleans up resources | finding 3 | deleted (gone, PLAN.md D1) |
 
 ## test/browser/input.test.ts — 4 cases
 
@@ -677,8 +701,8 @@ Real Chromium input through `BrowserInput.open`.
 
 | Test | Rule it protects | Disposition |
 | --- | --- | --- |
-| pointer capture follows the cursor outside the canvas and wheel deltas last one tick | A drag keeps reporting after the cursor leaves the surface; a wheel notch lasts exactly one tick | rewritten in `test/browser/input.test.ts` against `Actions.pointer`/`Actions.wheel` and a station sampler. `Actions.wheel` is documented as "clamped to ±1 per 100 px" (MIGRATION.md §2), so the **expected value changes** from `-0.75` to the clamped notch |
-| two touches retain their zones until cancelled | Each contact keeps its zone until lift or cancel | rewritten in `test/browser/input.test.ts` against `Actions.pointer("x", { zone })` and `Actions.press({ device: "touch", zone })` |
+| pointer capture follows the cursor outside the canvas and wheel deltas last one tick | A drag keeps reporting after the cursor leaves the surface; a wheel notch lasts exactly one tick | rewritten in `test/browser/input.test.ts` against `Input.pointer`/`Input.wheel` and a station sampler. `Input.wheel` is documented as "clamped to ±1 per 100 px" (MIGRATION.md §2), so the **expected value changes** from `-0.75` to the clamped notch |
+| two touches retain their zones until cancelled | Each contact keeps its zone until lift or cancel | rewritten in `test/browser/input.test.ts` against `Input.pointer("x", { zone })` and `Input.press({ device: "touch", zone })` |
 | keyboard bindings respect focus and release the canvas on scope exit | Keys reach the surface only while it has focus, a text field keeps its keys, and the surface's `tabindex`/`touch-action` are restored on unmount | "Keyboard input is read from the document and not from a focused element… Text fields keep their keys" (DESIGN.md §6) — **the rule inverts**: the kernel reads the document, so the focus half is gone and the text-field half is covered by `test/browser/screen.test.ts: text typed into a field stays in the field`. The attribute-restoration half is rewritten in `test/browser/input.test.ts` |
 | held gamepad buttons do not fire again on focus and unplugging resets the axis | A button already held when focus returns is not a fresh press; unplugging resets the axis | rewritten in `test/browser/input.test.ts` |
 
@@ -686,7 +710,7 @@ Real Chromium input through `BrowserInput.open`.
 
 | Test | Rule it protects | Disposition |
 | --- | --- | --- |
-| the focused canvas accepts keyboard input and releases it on unmount | `BrowserHost.mountEffect` focuses a canvas, steers the rink and restores its attributes | rewritten in `test/browser/host.test.ts` against `Screen.run` over the migrated rink. `BrowserHost.mount`/`mountEffect` go with the old host; the surviving rule is "the tree's surface is cleaned up on unmount", also covered by `test/browser/paint.test.ts: unmounts and remounts its surface with the tree` |
+| the focused canvas accepts keyboard input and releases it on unmount | `BrowserHost.mountEffect` focuses a canvas, steers the rink and restores its attributes | covered by `test/browser/input.test.ts: unmounting gives the page back its keys, its frames and its elements` and `test/browser/paint.test.ts: unmounts and remounts its surface with the tree` |
 
 ## test/browser/presentation.test.ts — 10 cases
 
@@ -696,9 +720,9 @@ Real Chromium input through `BrowserInput.open`.
 | --- | --- | --- |
 | a browser view can attach to a configured root without acquiring its resources again | A view attaches to a session already open, without re-acquiring | gone (finding 10) |
 | the HTML tree can be removed for ten ticks during a single search | The simulation keeps running while its HTML is detached | covered by `test/scene-link.test.ts: keeps its match while its page is hidden and lets go of what it held` |
-| two cameras draw the same tick, one handles input, and changing a view preserves the game | Two surfaces draw one commit; swapping a view does not restart the game | covered by `test/browser/paint.test.ts: draws a kernel scene on a real canvas, between commits, under a 30 Hz clock` and `test/scene-paint.test.ts: the commit asks each view once a host tick, whatever else reads the tree`; the input-ownership half is **rewritten in `test/browser/presentation.test.ts`** |
-| device acquisition failures reach the browser runner and release the tree | A failing device takes the host down and releases the tree | rewritten in `test/browser/presentation.test.ts` |
-| two placements of the same child logic isolate held controls and player commands by instance | Two placements of one logic keep separate held controls | covered by `test/scene-paint.test.ts: a view inside a session places a child on the action its own simulation hears`; rewritten for the two-placement case in `test/browser/presentation.test.ts` |
+| two cameras draw the same tick, one handles input, and changing a view preserves the game | Two surfaces draw one commit; swapping a view does not restart the game | covered by `test/browser/paint.test.ts: draws a kernel scene on a real canvas, between commits, under a 30 Hz clock` and `test/scene-paint.test.ts: the commit asks each view once a host tick, whatever else reads the tree`; two cameras over one game are also covered by `test/browser/paint.test.ts: shows one scene through several cameras and keeps each canvas when they trade places`; a viewport that takes no input is **gone** (use CSS) |
+| device acquisition failures reach the browser runner and release the tree | A failing device takes the host down and releases the tree | covered by `test/browser/input.test.ts: a renderer the machine does not have fails the run and leaves nothing mounted` |
+| two placements of the same child logic isolate held controls and player commands by instance | Two placements of one logic keep separate held controls | covered by `test/scene-paint.test.ts: a view inside a session places a child on the action its own simulation hears` and `test/browser/input.test.ts: two placements of one scene hear only their own player` |
 | an instance rejects two active control profiles and releases both canvases | — | gone with `profiles` (MIGRATION.md §2) |
 | the active camera can change without a new game | — | covered by `test/browser/paint.test.ts: unmounts and remounts its surface with the tree` |
 | a paused child keeps its canvas and a sleeping child resumes the same game | finding 1 | gone (DESIGN.md §10) |
@@ -716,7 +740,7 @@ The old `Browser`/`Canvas` host: stacks, profiles, crossfades, assets, joins.
 | places named Canvas children in view order and exposes their state on the same helper | `h.children.<name>` draws in view order | covered by `test/browser/paint.test.ts: a panel drawn with h.children takes an accessible name, as h.viewport does` and `test/scene-paint.test.ts: a panel drawn inside another reads that surface's size while the commit asks it for children` |
 | interpolation, visibility changes and explicit stop | `h.alpha`/`h.lerp` read between commits; hiding the page does not advance time | covered by `test/browser/paint.test.ts: draws a kernel scene on a real canvas, between commits, under a 30 Hz clock` and `test/scene-link.test.ts: keeps its match while its page is hidden and lets go of what it held` |
 | background time is excluded when a browser suspends every hidden animation frame | A hidden page does not accumulate a backlog | covered by `test/scene-link.test.ts: keeps its match while its page is hidden and lets go of what it held` |
-| a paired profile routes held controls and a single tap to its own local slot | A paired profile's held controls and taps go to its own seat | rewritten in `test/browser/presentation.test.ts` against per-seat samplers |
+| a paired profile routes held controls and a single tap to its own local slot | A paired profile's held controls and taps go to its own seat | covered by `test/devices.test.ts` and `test/browser/input.test.ts: two placements of one scene hear only their own player` |
 | a message consumes a key edge once across multiple ticks and cleans up with its scope | A key edge produces one message, once | covered by `test/scene-kernel.test.ts: a held button is pressed once, and a prediction repeats the hold and not the press` |
 | interrupting a Layer cancels the scheduled frame and removes listeners | Interrupting the host cancels the frame and removes listeners | rewritten in `test/browser/paint.test.ts` |
 | derives profiles per mount from committed state without replaying a held command | — | gone with `profiles` (MIGRATION.md §2) |
@@ -728,9 +752,9 @@ The old `Browser`/`Canvas` host: stacks, profiles, crossfades, assets, joins.
 | a sleeping scene is omitted and a replacement never interpolates from its predecessor | finding 1, plus "a replacement does not interpolate from its predecessor" | the interpolation half is covered by `test/browser/paint.test.ts: crossfades in real pixels when one scene replaces another on a surface`; the **sleeping** half is gone (finding 1) |
 | nested placements share one surface, preserve draw order and distinguish repeated logic after restore | Nested panels share one surface and keep their order through a restore | covered by `test/scene-paint.test.ts: a panel drawn inside another reads that surface's size while the commit asks it for children` and `test/browser/scene-assets.test.ts: two panels that share one asset hold two leases, and one ending leaves the other's value` |
 | a crossfade holds pixels while the outgoing scene releases its owner | A crossfade holds the outgoing pixels while it releases | covered by `test/browser/paint.test.ts: crossfades in real pixels when one scene replaces another on a surface` and `: a crossfade follows the scene behind: a toast fades nothing, and a new level fades under a score` |
-| view assets are isolated per mount and remain leased until a replacement commits | — | covered by `test/browser/scene-assets.test.ts: the surface releases a panel it stopped drawing and acquires it again when it returns` and `: a panel that remounts holds a lease of its own, and the old one is gone` |
+| view assets are isolated per mount and remain leased until a replacement commits | — | covered by `test/browser/scene-assets.test.ts: the surface releases a panel it stopped drawing and acquires it again when it returns` and `: a panel that remounts holds a lease of its own, and the ones before the last are gone` |
 | a live view swap keeps the same child, its input and the previous picture until ready | Swapping a view keeps the child, its input and the last picture | rewritten in `test/browser/paint.test.ts` |
-| duplicate placements are rejected on mount before the surface starts | A duplicate placement is refused before the surface starts | covered by `test/scene-api.contract.ts` (`AlreadySelected<Name>`) at the type level; the runtime half is **rewritten in `test/browser/paint.test.ts`** |
+| duplicate placements are rejected on mount before the surface starts | A duplicate placement is refused before the surface starts | a child the logic already selects cannot be placed again, a type error in `test/scene-api.contract.ts`. Drawing one child twice is now allowed: `test/browser/paint.test.ts: gives a child drawn twice on one surface keys of its own` |
 | a failed candidate leaves the previous placement and its shortcuts playable | finding 3 | gone (PLAN.md D1) |
 | graphical parents see the pending and hosted states of a join and restore the local view | finding 2 | gone (DESIGN.md §10) |
 | a custom renderer shares the host clock, with a single scene's assets and resize | A third-party renderer shares the host clock and resize | covered by `test/browser/scene-renderers.test.ts: the canvas adapter puts the kernel scene's pixels on the surface` |
@@ -742,9 +766,9 @@ The old `Browser`/`Canvas` host: stacks, profiles, crossfades, assets, joins.
 ## Suites whose modules stay, ported in phase 5
 
 These files protect `physics`, `ecs`, `navigation`, `inventory`, `abilities`, `ai`, `level`, `spatial`, `audio`,
-`commands` and `@arcadekit/three` — modules phase 6 keeps — but they drove them through an old scene. Each case below
+`commands` and `@arcadekit/three` — modules phase 6 kept — but they drove them through an old scene. Each case below
 was ported in place to `Scene.simulation` + `Story.simulate` (or `Session.run(Session.online(...))`) with every
-assertion kept, or moved unchanged into a `legacy-*` file that phase 6 deletes whole.
+assertion kept, or moved unchanged into a `legacy-*` file that phase 6 deleted whole.
 
 ### test/constraints.test.ts — 5 cases
 
@@ -762,18 +786,18 @@ assertion kept, or moved unchanged into a `legacy-*` file that phase 6 deletes w
 | --- | --- |
 | a sensor admits the ball, a solid stops it and mid-contact restore preserves each tick | rewritten in place over `examples/landing/landing.ts`. The forged-engine-message assertions are **gone** (an engine message is a type error for `story.submit`; covered by `test/scene-kernel.test.ts: a message no player may submit, and one to a scene that is gone, are dropped`) |
 | collision masks are mutual and sensor transitions are ordered across substeps | rewritten in place |
-| a failed solver input or later system cannot advance the last published state | rewritten in place — `Input.layout` becomes `Actions.actions` and `story.hold` |
+| a failed solver input or later system cannot advance the last published state | rewritten in place — `Input.layout` becomes `Input.actions` and `story.hold` |
 | restore rejects corrupted snapshots | rewritten in place — the Rapier resource now sits at `nodes[0].world.resources[0]`, and `story.restore` throws instead of failing an Effect |
 | invalid dimensions, collision groups, settings and undeclared contact events fail early | rewritten in place; the "missing engine producer" check had **no kernel equivalent** and was added to `Scene.simulation` (see the bug note in the phase-5 report) |
 | the other five 2D cases | rewritten in place |
-| a sleeping Rapier world resumes mid-contact on a new engine with the same future solver bytes | **moved to `test/legacy-physics2d.test.ts`**, delete in phase 6 (finding 1: `Scene.Status` sleeping) |
+| a sleeping Rapier world resumes mid-contact on a new engine with the same future solver bytes | deleted (finding 1: `Scene.Status` sleeping) |
 
 ### test/physics3d.test.ts — 11 cases, test/legacy-physics3d.test.ts — 1 case
 
 | Test | Disposition |
 | --- | --- |
 | nine solver, query, compound, mask, impulse, recycling, failure and validation cases | rewritten in place |
-| a late push rewinds the 3D host and client to the same solver, poses and contact history | **written anew on the kernel** over `examples/dominoes/dominoes.ts` and `Session.online`, modelled on `test/scene-physics.test.ts: a prediction the solver has to re-simulate lands on the same bytes as a match that never guessed`; the old `Multiplayer` version is **moved to `test/legacy-physics3d.test.ts`**, delete in phase 6 |
+| a late push rewinds the 3D host and client to the same solver, poses and contact history | **written anew on the kernel** over `examples/dominoes/dominoes.ts` and `Session.online`, modelled on `test/scene-physics.test.ts: a prediction the solver has to re-simulate lands on the same bytes as a match that never guessed`; the old `Multiplayer` version is deleted |
 | the full domino chain finishes from a mid-turn checkpoint on a fresh engine and resets | rewritten in place on the kernel dominoes example |
 
 ### test/abilities.test.ts, test/ai.test.ts, test/inventory.test.ts, test/navigation.test.ts, test/level.test.ts, test/transforms.test.ts — one case each
@@ -791,11 +815,11 @@ assertion kept, or moved unchanged into a `legacy-*` file that phase 6 deletes w
 
 | Test | Disposition |
 | --- | --- |
-| one-shot and recurring timers run in key order before player messages and restore typed payloads | **moved to `test/legacy-timers.test.ts`**, delete in phase 6. Recurring timers (`$.every`) are gone; key order is covered by `test/scene-kernel.test.ts: round 0 runs timers in key order, then messages, presses and step, and a timer can cancel a later one` |
-| scheduled messages are replay evidence and never consume an input ticket | moved to legacy, then gone (`Replay`, findings 8 and 10) |
-| malformed timer queues and random cursors fail checkpoint validation | moved to legacy, delete in phase 6 (covered by `test/scene-checkpoint.test.ts`, which has five timer-shape cases and "a random state that is not one") |
-| named streams start from the seed and are isolated from other streams and default draws | moved to legacy, then gone (`$.random.for` has no kernel form) |
-| invalid delays, leaks and failed ticks cannot mutate a published queue or cursor | moved to legacy. Delay validation is **gone** — the kernel's `after` clamps with `Math.max(1, ticks)` instead of throwing; the "a failed tick leaves the commit alone" half is covered by `test/scene-kernel.test.ts: 64 rounds settle, and a 65th fails the tick and leaves the last commit alone` |
+| one-shot and recurring timers run in key order before player messages and restore typed payloads | deleted. Recurring timers (`$.every`) are gone; key order is covered by `test/scene-kernel.test.ts: round 0 runs timers in key order, then messages, presses and step, and a timer can cancel a later one` |
+| scheduled messages are replay evidence and never consume an input ticket | deleted, gone (`Replay`, findings 8 and 10) |
+| malformed timer queues and random cursors fail checkpoint validation | deleted (covered by `test/scene-checkpoint.test.ts`, which has five timer-shape cases and "a random state that is not one") |
+| named streams start from the seed and are isolated from other streams and default draws | deleted, gone (`$.random.for` has no kernel form) |
+| invalid delays, leaks and failed ticks cannot mutate a published queue or cursor | deleted. Delay validation is **gone** — the kernel's `after` clamps with `Math.max(1, ticks)` instead of throwing; the "a failed tick leaves the commit alone" half is covered by `test/scene-kernel.test.ts: 64 rounds settle, and a 65th fails the tick and leaves the last commit alone` |
 | a timer payload crosses a checkpoint through its own codec | **added** to `test/timers.test.ts`: `test/scene-timers.test.ts` only schedules a payload-free message, so no kernel test covered a non-identity timer codec |
 | the three kernel Starfall cases | kept as is |
 
@@ -803,27 +827,26 @@ assertion kept, or moved unchanged into a `legacy-*` file that phase 6 deletes w
 
 | Test | Disposition |
 | --- | --- |
-| a confirmed cue is delivered once per fact even for reused event objects and repeated policy registration | **moved to `test/legacy-audio.test.ts`**. Repeated `Scene.withPolicy` registration is gone (finding 11); the fact-identity half is **added** to `test/audio.test.ts: one cue per fact, even when the same event object is emitted twice` (kernel `emit` takes one event, so the old `$.emit(bell, bell)` becomes `.emit(bell).emit(bell)`) |
-| a scene loop ends on replacement while a match-owned finish cue lives through results | moved to legacy. The cue half is covered by `test/scene-audio.test.ts: a cue outlives the scene that started it and the tree releases it at the end`; a match-owned looping resource is gone (finding 3) |
-| a stalled clip cannot block the next policy and stopping the match aborts the load | moved to legacy. Abort-on-scope-close is covered by `test/assets.test.ts`; policy ordering under `Scene.withPolicy` is gone |
-| a failed cue reports the error without terminating the match | moved to legacy, delete in phase 6 (covered by `test/scene-audio.test.ts: a cue whose clip cannot load reports the failure and leaves the tree ticking`) |
-| policy confirmations match event positions across a scene replacement | moved to legacy, delete in phase 6 (covered by `test/scene-audio.test.ts: a scene that is replaced hears nothing of its old session and cues its new one`) |
+| a confirmed cue is delivered once per fact even for reused event objects and repeated policy registration | deleted. Repeated `Scene.withPolicy` registration is gone (finding 11); the fact-identity half is **added** to `test/audio.test.ts: one cue per fact, even when the same event object is emitted twice` (kernel `emit` takes one event, so the old `$.emit(bell, bell)` becomes `.emit(bell).emit(bell)`) |
+| a scene loop ends on replacement while a match-owned finish cue lives through results | deleted. The cue half is covered by `test/scene-audio.test.ts: a cue outlives the scene that started it and the tree releases it at the end`; a match-owned looping resource is gone (finding 3) |
+| a stalled clip cannot block the next policy and stopping the match aborts the load | deleted. Abort-on-scope-close is covered by `test/assets.test.ts`; policy ordering under `Scene.withPolicy` is gone |
+| a failed cue reports the error without terminating the match | deleted (covered by `test/scene-audio.test.ts: a cue whose clip cannot load reports the failure and leaves the tree ticking`) |
+| policy confirmations match event positions across a scene replacement | deleted (covered by `test/scene-audio.test.ts: a scene that is replaced hears nothing of its old session and cues its new one`) |
 | the ten mixer, voice, music, gesture and driver cases | kept as is — no `Scene` involved |
 
 ### test/browser/lighting.test.ts — 1 case, test/browser/legacy-lighting.test.ts — 4 cases
 
 | Test | Disposition |
 | --- | --- |
-| surface tint samples the configured background in linear color | rewritten in place on the kernel: `Three.configure({ graph, background }).scene(logic)` placed with `h.viewport` and run with `Screen.run` |
-| a preview and a borrowed session draw the same depth edge across resize, recovery and remount | **moved to `test/browser/legacy-lighting.test.ts`**, NOT ported. It needs a detached preview the test resizes itself (`view.resize`) and that survives WebGL context loss and restoration — the kernel panel owns its own surface and exposes no typed equivalent |
-| shared shader branches run once per placement, in front of earlier panels and behind the HUD | moved to legacy, NOT ported — it nests one scene's Three view inside its parent's on a single surface (`h.children.left(Board)`), which I could not express on a kernel Three panel |
-| a color-only surface runs once and restores the caller's target and state when a uniform throws | moved to legacy, NOT ported — it drives a renderer the test owns through `adapter.open(canvas, size, time)` and `device.present(batches, focus, time)`. The kernel path returns a `Brush` with no `adapter`, and the panel's own `open(canvas)` is not on the `Painted` type |
-| rebinding a retained camera releases its graph and preserves translucent panel blending | moved to legacy, NOT ported — same caller-driven device as above |
+| surface tint samples the configured background in linear color | rewritten in place on the kernel: `Three.configure({ graph, background }).scene(logic)` placed with `h.viewport` and run with `Browser.run` |
+| a preview and a borrowed session draw the same depth edge across resize, recovery and remount | deleted, NOT ported. It needs a detached preview the test resizes itself (`view.resize`) and that survives WebGL context loss and restoration — the kernel panel owns its own surface and exposes no typed equivalent |
+| shared shader branches run once per placement, in front of earlier panels and behind the HUD | deleted, NOT ported — it nests one scene's Three view inside its parent's on a single surface (`h.children.left(Board)`), which I could not express on a kernel Three panel |
+| a color-only surface runs once and restores the caller's target and state when a uniform throws | deleted, NOT ported — it drives a renderer the test owns through `adapter.open(canvas, size, time)` and `device.present(batches, focus, time)`. The kernel path returns a `Brush` with no `adapter`, and the panel's own `open(canvas)` is not on the `Painted` type |
+| rebinding a retained camera releases its graph and preserves translucent panel blending | deleted, NOT ported — same caller-driven device as above |
 
 ## test/legacy-rally.test.ts — 3 cases
 
-The kernel rally lives in `test/rally.test.ts`; these three are what only the old runtime can state, against the
-copy in `test/legacy-rally.ts`.
+The kernel rally lives in `test/rally.test.ts`; these three are what only the old runtime can state.
 
 | Test | Rule it protects | Disposition |
 | --- | --- | --- |
@@ -838,5 +861,5 @@ case stays there untouched.
 
 | Test | Rule it protects | Disposition |
 | --- | --- | --- |
-| delivers a private invite before a rollback snapshot and keeps RPC alive across matches | a recording, a checkpoint, the stats and a profile of a *gameplay* session never contain a private chat marker, while a recorded UI session does | the gameplay half is `ServerHost` / `ClientHost` / `Profiler`, and **delete in phase 6** with them; the positive control is **gone** because the kernel records sessions and not local scenes, so a local panel is in no recording at all (DESIGN.md §10) — the stronger rule holds by construction |
-| confirms 64 player tickets alongside a party broadcast and replays gameplay alone | `Multiplayer` tickets at 64 players, and a replay that holds no party traffic | **delete in phase 6** with `Multiplayer` (finding 8 covers tickets) |
+| delivers a private invite before a rollback snapshot and keeps RPC alive across matches | a recording, a checkpoint, the stats and a profile of a *gameplay* session never contain a private chat marker, while a recorded UI session does | the gameplay half is `ServerHost` / `ClientHost` / `Profiler`, and **deleted** with them; the positive control is **gone** because the kernel records sessions and not local scenes, so a local panel is in no recording at all (DESIGN.md §10) — the stronger rule holds by construction |
+| confirms 64 player tickets alongside a party broadcast and replays gameplay alone | `Multiplayer` tickets at 64 players, and a replay that holds no party traffic | **deleted** with `Multiplayer` (finding 8 covers tickets) |

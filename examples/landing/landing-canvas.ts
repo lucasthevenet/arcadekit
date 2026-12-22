@@ -1,8 +1,8 @@
 /** The views of the landing: the world on a canvas, and the page that holds it and the result beside it. */
 import { Effect, Layer, Schema } from "effect"
 import { KeyValueStore } from "effect/persistence"
-import { Actions, Message, Scene, Session } from "arcadekit"
-import { Canvas, Screen } from "arcadekit/browser"
+import { Input, Message, Scene, Session } from "arcadekit"
+import { Canvas, Browser } from "arcadekit/browser"
 import { Query } from "arcadekit/ecs"
 import { Body } from "arcadekit/physics/2d"
 import type { Physics2D } from "arcadekit/physics/2d"
@@ -10,8 +10,8 @@ import { Rapier2D } from "@arcadekit/rapier/2d"
 import { landing, settings } from "./landing.ts"
 
 /** Space drops a new ball, by key or by the button that sends the same message. */
-export const Pad = Actions.actions("landing", {
-  again: Actions.button([Actions.key("Space"), Actions.press()])
+export const Pad = Input.actions("landing", {
+  again: Input.button([Input.key("Space"), Input.press()])
 })
 
 /** The page's button and the Space key ask for the same thing. */
@@ -72,11 +72,11 @@ export const drop = (physics: Physics2D.Integration) => {
     }
   })
 
-  const LandingStage = Screen.scene(LandingLogic).make({
+  const LandingStage = Browser.scene(LandingLogic).make({
     view: h => h.viewport(LandingPanel, { label: "A ball falls through a sensor gate onto the floor." })
   })
 
-  const DropView = Screen.scene(DropLogic).make({
+  const DropView = Browser.scene(DropLogic).make({
     view: (h, model) => h.main.attrs({ class: "drop" }).children(
       h.children.landing(LandingStage),
       h.p.attrs({ id: "result", role: "status" }).children(
@@ -94,6 +94,6 @@ export const drop = (physics: Physics2D.Integration) => {
 export function play(element: HTMLElement) {
   return Effect.scoped(Effect.gen(function*() {
     const physics = yield* Rapier2D.make(settings)
-    yield* Screen.run(drop(physics).DropView, element, { actions: [Pad] })
-  })).pipe(Effect.provide(Layer.provide(Actions.layerBindings({ key: "landing" }), KeyValueStore.layerMemory)))
+    yield* Browser.run(drop(physics).DropView, element, { actions: [Pad] })
+  })).pipe(Effect.provide(Layer.provide(Input.layerBindings({ key: "landing" }), KeyValueStore.layerMemory)))
 }

@@ -1,5 +1,5 @@
 /**
- * Renderer views over the kernel tree: a canvas, WebGL or WebGPU scene drawn inside the same tree as the HTML ones.
+ * Renderer views over the tree: a canvas, WebGL or WebGPU scene drawn inside the same tree as the HTML ones.
  *
  * A painted scene is a `Sight` like any other, so the commit asks it which view draws each slot and which local
  * children it places. The host then asks it for nodes on every animation frame, with the alpha between the previous
@@ -19,6 +19,7 @@ import * as FiberSet from "effect/FiberSet"
 import type { Action, Value } from "../../input/actions.js"
 import type * as Message from "../../Message.js"
 import type { Adapter, Content, Size } from "../../browser/Renderer.js"
+import { Unavailable } from "../errors.js"
 import { Asset, type Manifest } from "../../assets/index.js"
 import { leases, type Leases, type Values } from "./leases.js"
 import { compiledOf, recordOf } from "./contract.js"
@@ -48,11 +49,13 @@ export class PaintFailed extends Data.TaggedError("PaintFailed")<{
   override get message() { return `${this.scene} failed while drawing` }
 }
 
+/** Why a host stops drawing. Only `PaintFailed` is a bug in the game. */
+export type Failure = PaintFailed | Asset.LoadError | Unavailable
+
 /** What an adapter's surface does with the nodes a painted scene produced. */
 interface Device {
   /** `behind` names the scene that draws the bottom layer; a change in it is what starts a crossfade. */
   readonly present: (nodes: readonly unknown[], id: number, behind: number, time: number) => void
-  readonly resize: (size: Size) => void
 }
 
 /**
@@ -88,13 +91,13 @@ export interface Surface {
  */
 export class Painting extends Context.Service<Painting, {
   readonly add: (surface: Surface) => Effect.Effect<void, never, Scope.Scope>
-  readonly fail: (error: PaintFailed | Asset.LoadError) => void
+  readonly fail: (error: Failure) => void
 }>()("arcadekit/kernel/Painting") {}
 
 /** Open a registry for one host. `draw` paints every mounted surface in mount order. */
 export function painting() {
   const surfaces = new Set<Surface>()
-  let failure: PaintFailed | Asset.LoadError | undefined
+  let failure: Failure | undefined
   const service = Painting.of({
     fail: error => { failure ??= error },
     add: surface =>
@@ -136,11 +139,15 @@ interface Keyed {
 const isMark = (value: unknown): value is Mark =>
   typeof value === "object" && value !== null && Drew in value
 
-/** Draw a child the logic selected, with the same renderer as its parent. */
-type Draw<E, H, N> = <R>(
-  panel: Panel<LogicIn<E>, R, H, N>,
-  ...options: E extends readonly unknown[] ? [options?: { readonly key: ShapeOfLogic<LogicIn<E>>["key"] }] : []
-) => Drawn<R> | null
+/** Draw a child the logic selected, with the same renderer as its parent. `each` draws every member of a collection. */
+type Draw<E, H, N> = [Extract<E, readonly unknown[]>] extends [never]
+  ? <R>(panel: Panel<LogicIn<E>, R, H, N>) => Drawn<R> | null
+  : {
+    <R>(
+      panel: Panel<LogicIn<E>, R, H, N>, options: { readonly key: ShapeOfLogic<LogicIn<E>>["key"] }
+    ): Drawn<R> | null
+    readonly each: <R>(panel: Panel<LogicIn<E>, R, H, N>) => readonly Drawn<R>[]
+  }
 
 /** What a renderer view is given: the adapter's vocabulary, this scene's state, the reads, seats and children. */
 export type Helper<S extends Shape, U, B, H, N, Also = readonly []> =
@@ -284,7 +291,10 @@ const Paint = Mount.make(
         { startImmediately: true }
       )
       yield* Effect.scoped(Effect.gen(function*() {
-        const device = yield* panel.open(canvas)
+        // A finger that drags on a game must not scroll the page under it, unless the page says otherwise.
+        if (getComputedStyle(canvas).touchAction === "auto") canvas.style.touchAction = "none"
+        const device = yield* Effect.mapError(panel.open(canvas), cause =>
+          cause instanceof Unavailable ? cause : new Unavailable({ backend: name, cause }))
         // Every lease this surface holds lives in this scope, so closing the surface releases all of them at once.
         const fork = yield* FiberSet.makeRuntime<Asset.Store>()
         const held = leases({
@@ -328,7 +338,9 @@ const Paint = Mount.make(
         if (Cause.hasInterruptsOnly(cause)) return Effect.void
         const error = Cause.squash(cause)
         return Effect.sync(() => registry.fail(
-          error instanceof Asset.LoadError ? error : new PaintFailed({ scene: name, cause: error })
+          error instanceof Asset.LoadError || error instanceof Unavailable
+            ? error
+            : new PaintFailed({ scene: name, cause: error })
         ))
       }))
       return yield* Effect.never
@@ -376,7 +388,7 @@ export interface Brush<S extends Shape, U, B, R, H, N> extends Make<S, U, B, R, 
 }
 
 /**
- * Build a scene constructor for one renderer over the kernel tree. Every adapter shares this code; only the drawing
+ * Build a scene constructor for one renderer over the tree. Every adapter shares this code; only the drawing
  * vocabulary and the device differ.
  */
 export function painter<H, N, F>(adapter: Adapter<H, N, F>) {
@@ -406,9 +418,12 @@ export function painter<H, N, F>(adapter: Adapter<H, N, F>) {
           const drawn = new Map<string, Sight>()
           const placed: Child[] = []
           const children = new Proxy({}, {
-            get: (_target, name) => (panel: AnyPanel, given?: { readonly key?: unknown }) => {
-              if (typeof name === "string" && panel?.scene) draw(drawn, name, given?.key, panel as unknown as Sight)
-              return nothing
+            get: (_target, name) => {
+              const ask = (panel: AnyPanel, given?: { readonly key?: unknown }) => {
+                if (typeof name === "string" && panel?.scene) draw(drawn, name, given?.key, panel as unknown as Sight)
+                return nothing
+              }
+              return Object.assign(ask, { each: ask })
             }
           })
           const helper = {
@@ -440,11 +455,12 @@ export function painter<H, N, F>(adapter: Adapter<H, N, F>) {
             if (values === undefined) return []
           }
           const children = new Proxy({}, {
-            get: (_target, name) => (panel: AnyPanel, given?: { readonly key?: unknown }) => {
-              if (typeof name !== "string") return null
-              const found = snapshot.children.get(name) ?? []
-              const one = given?.key === undefined ? found[0] : found.find(it => it.key === String(given.key))
-              return one === undefined ? null : marked(panel, one)
+            get: (_target, name) => {
+              const found = typeof name === "string" ? snapshot.children.get(name) ?? [] : []
+              return Object.assign((panel: AnyPanel, given?: { readonly key?: unknown }) => {
+                const one = given?.key === undefined ? found[0] : found.find(it => it.key === String(given.key))
+                return one === undefined ? null : marked(panel, one)
+              }, { each: (panel: AnyPanel) => found.map(one => marked(panel, one)) })
             }
           })
           const marked = (panel: AnyPanel, one: Snapshot): Mark => {
@@ -492,7 +508,6 @@ export function painter<H, N, F>(adapter: Adapter<H, N, F>) {
           ...(size && {
             size,
             open: (canvas: HTMLCanvasElement) => Effect.map(adapter.open(canvas, size, crossfadeMs), device => ({
-              resize: device.resize,
               present: (nodes: readonly N[], id: number, behind: number, time: number) =>
                 device.present(nodes.length === 0 ? [] : [{ id, nodes }], behind, time)
             }))

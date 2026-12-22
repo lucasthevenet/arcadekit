@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Effect, Option, Schema } from "effect"
-import { Actions, Player, Scene, Session } from "arcadekit"
+import { Input, Player, Scene, Session } from "arcadekit"
 import { Entity, Phase, Query, System, World } from "arcadekit/ecs"
 import { Quat, Vec3 } from "arcadekit/math"
 import { Body, Groups, Physics3D, Shape } from "arcadekit/physics/3d"
@@ -270,10 +270,10 @@ it.effect("3D body changes and recycled entity slots end old contacts before sta
 it.effect("bad rotations, illegal impulses and a later system failure leave the original solver usable", () =>
   Effect.gen(function*() {
     const physics = yield* Rapier3D.make()
-    const Keys = Actions.actions("physics3d", {
-      spin: Actions.button([Actions.key("KeyS")]),
-      broken: Actions.button([Actions.key("KeyB")]),
-      fail: Actions.button([Actions.key("KeyF")])
+    const Keys = Input.actions("physics3d", {
+      spin: Input.button([Input.key("KeyS")]),
+      broken: Input.button([Input.key("KeyB")]),
+      fail: Input.button([Input.key("KeyF")])
     })
     const edit = System.define("Edit", {
       phase: Phase.intent, actions: { spin: Keys.spin, broken: Keys.broken },
@@ -332,12 +332,12 @@ it.effect("corrupt, foreign and incompatible 3D snapshots are rejected and close
     const info = json.nodes[0].world.resources[0]
     for (const patch of [{ version: "rapier2d/0.21.0/1" }, { bytes: "invalid" }, { checksum: 0 }, { links: [] }]) {
       json.nodes[0].world.resources[0] = { ...info, ...patch }
-      assert.throws(() => story.restore(JSON.stringify(json)), Scene.InvalidCheckpoint)
+      assert.throws(() => story.restore(JSON.stringify(json)), Session.InvalidCheckpoint)
     }
     const other = yield* Rapier3D.make(zero)
-    assert.throws(() => Story.simulate(arena(other, ball).StudioLogic).restore(save), Scene.InvalidCheckpoint)
+    assert.throws(() => Story.simulate(arena(other, ball).StudioLogic).restore(save), Session.InvalidCheckpoint)
     const small = yield* Rapier3D.make({ lengthUnit: 0.05 })
-    assert.throws(() => Story.simulate(arena(small, ball).StudioLogic).restore(save), Scene.InvalidCheckpoint)
+    assert.throws(() => Story.simulate(arena(small, ball).StudioLogic).restore(save), Session.InvalidCheckpoint)
     assert.throws(() => World.define(other).initial(w => w.setResource(other.frame, frame)))
     return { frame, story, save }
   }))
@@ -368,7 +368,7 @@ it.effect("invalid 3D shapes, body options, engine settings and undeclared event
 const red = Player.Id.make("red")
 const blue = Player.Id.make("blue")
 const roster = [red, blue]
-const empty: Actions.Frame = { actions: {}, groups: [], messages: [] }
+const empty: Input.Frame = { actions: {}, groups: [], messages: [] }
 
 it.effect("a late push rewinds the 3D host and client to the same solver, poses and contact history", () =>
   Effect.scoped(Effect.gen(function*() {
@@ -376,7 +376,7 @@ it.effect("a late push rewinds the 3D host and client to the same solver, poses 
     const open = () =>
       Session.run(Session.online(DominoRunLogic, { room: "domino", seats: 2 }), { role: "client", authority: blue, maxPrediction: 40 })
     /** One member's frame carrying the push, as it looks once it has crossed a network. */
-    const framed = (): Actions.Frame => {
+    const framed = (): Input.Frame => {
       const source = open()
       source.send(red, "DominoRun", new Push())
       return JSON.parse(JSON.stringify(source.outgoing(red, empty)))

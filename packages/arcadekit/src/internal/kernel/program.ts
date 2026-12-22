@@ -4,6 +4,7 @@
  * It is a port of `design/rendering-api/model/kernel.ts`, and the conformance suite in `test/scene-kernel.test.ts`
  * runs the same 49 checks against both, so the semantics cannot drift.
  */
+import type { Id as PlayerId } from "../../Player.js"
 import { freeze } from "../data.js"
 import { InvalidCheckpoint, InvalidState, InvariantViolation } from "../errors.js"
 import { neutral } from "../../input/frame.js"
@@ -15,7 +16,6 @@ import {
 } from "./records.js"
 import { sightOf } from "./sights.js"
 import { blank, type Call, draftOf, lookup, type Mail, Turn } from "./turn.js"
-import { fromPlayers } from "../../Roster.js"
 import { type Ground, grounds, initial, moveWorld, streams, type WorldFrame } from "./world.js"
 
 /** What a view reads when the commit asks it for its children. */
@@ -35,13 +35,13 @@ interface Place {
   readonly seats: readonly Seat[]
 }
 
-/** A renderer panel with a size of its own starts a surface; everything below it is drawn on that one. */
 /** Whether two sets of props hold the same values, since a parent builds a new object on every commit. */
 const alike = (a: Model, b: Model) => {
   const names = Object.keys(a)
   return names.length === Object.keys(b).length && names.every(name => Object.is(a[name], b[name]))
 }
 
+/** A renderer panel with a size of its own starts a surface; everything below it is drawn on that one. */
 const surfaceOf = (view: Sight | undefined, above: readonly [number, number] | undefined) => view?.size ?? above
 
 const seatsOf = (roster: readonly string[]): readonly Seat[] =>
@@ -170,7 +170,7 @@ export interface ProgramOptions {
   readonly view?: Sight
   /** Local tier only: what a session node shows of the simulation inside it, as it stands when asked. */
   readonly inside?: (path: string, plan: unknown) => Inside | undefined
-  /** Local tier only: the format 5 checkpoint of the session a node selected, by that node's path. */
+  /** Local tier only: the checkpoint of the session a node selected, by that node's path. */
   readonly checkpointOf?: (path: string) => string | undefined
   /** Local tier only: how the session a node selected stands with its room, so a view can place a child on it. */
   readonly linkAt?: (path: string) => Link | undefined
@@ -608,7 +608,7 @@ export function program(root: Record_, {
 
     /**
      * What reaches a scene from outside the tick, and its step. A scene with an ECS world runs its systems around
-     * the two halves of round 0, in phase order, exactly where the old runtime ran them.
+     * the two halves of round 0, in phase order.
      */
     function first(live: Live) {
       const soil = ground(live)
@@ -626,9 +626,7 @@ export function program(root: Record_, {
       const actions = [...new Set([...scene.input ?? [], ...scene.systemInput ?? []])]
       const reading = (player: string) =>
         Object.fromEntries(actions.map(action => [action, received(hears, input, live, player, action)]))
-      const players = roster.map((player, slot) => Object.freeze({
-        slot, member: player as never, present: true as const, player: player as never, input: reading(player)
-      }))
+      const seats = roster.map((player, slot) => Object.freeze({ slot, player: player as PlayerId, input: reading(player) }))
       const stream = streams(state.seed, node.path, now)
       return {
         tick: now,
@@ -641,9 +639,7 @@ export function program(root: Record_, {
           return drawn
         }, { for: stream }),
         input: Object.fromEntries(actions.map(action => [action, strongest(hears, input, live, action)])),
-        players: players as never,
-        roster: fromPlayers(players as never),
-        seats: players as never,
+        seats,
         engine: (type, read) => {
           for (const message of read()) run(live, type.tag, scene.update?.[type.tag], { body: message })
         },

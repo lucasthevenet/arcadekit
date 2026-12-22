@@ -3,13 +3,13 @@
  * of what each tick cost.
  *
  * One probe serves both the history and the profile, because the kernel lets one tool watch a session at a time. A
- * commit is plain immutable data in checkpoint format 5, worlds included, so retaining a window is cheap: nothing is
+ * commit is plain immutable data in checkpoint form, worlds included, so retaining a window is cheap: nothing is
  * copied and nothing is encoded until an export asks for it.
  */
-import type { Drawn } from "../browser/Screen.js"
+import type { Drawn } from "../browser/Browser.js"
 import type { Plan as WorldPlan } from "../internal/world.js"
 import type { Fact, Note, Probe, State, SystemClock } from "../internal/kernel/records.js"
-import type { Frame, Memory, Network, Node, Options, Report, System, Tick } from "./Profile.js"
+import type { Frame, Memory, Network, Node, Options, Report, System, Tick } from "./Profiler.js"
 import { hostOf, type Simulation, type Source, sessionsOf, tickOf } from "./source.js"
 
 /** One row of the activity log. The kinds are the ones the panel filters by. */
@@ -438,6 +438,7 @@ export function track(source: Source, options: TrackOptions = {}) {
       return newest
     },
     clear() {
+      flush() // A committed tick nobody has read yet would come back with the next report.
       entries.clear()
       frames.length = 0
       sampleErrors = 0

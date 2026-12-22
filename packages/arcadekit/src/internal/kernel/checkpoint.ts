@@ -1,12 +1,12 @@
 /**
- * Checkpoint format 5: the flat node list of one commit, in tree order, plus the actions each player has blocked.
+ * A checkpoint: the flat node list of one commit, in tree order, plus the actions each player has blocked.
  *
  * Everything else is derived. Restoring starts at the root and asks each saved model for its `children`, which finds
  * the logic of every node again without a registry, and a tree that does not follow from its models is rejected.
  */
 import * as Schema from "effect/Schema"
 import { InvalidCheckpoint } from "../errors.js"
-import { sceneCheckpoint } from "../formats.js"
+import { checkpoint as checkpointFormat } from "../formats.js"
 import type { Program } from "./program.js"
 import { byText, type Node, type Record_, type State, type Timer } from "./records.js"
 import { moveWorld } from "./world.js"
@@ -34,7 +34,7 @@ const node = Schema.Struct({
 })
 
 const envelope = Schema.Struct({
-  format: Schema.Literal(sceneCheckpoint),
+  format: Schema.Literal(checkpointFormat),
   scene: text,
   tick: counter,
   seed: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 0xffff_ffff })),
@@ -88,7 +88,7 @@ function plausible(scene: Record_, own: Node, tick: number) {
  */
 export function save(program: Program, state: State): string {
   const saved = program.nodes(state, (scene, own) => through(scene, own, "encode")).map(live => live.node)
-  return JSON.stringify({ format: sceneCheckpoint, scene: program.name, ...state, nodes: saved })
+  return JSON.stringify({ format: checkpointFormat, scene: program.name, ...state, nodes: saved })
 }
 
 /**

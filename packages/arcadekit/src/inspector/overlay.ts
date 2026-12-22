@@ -1,53 +1,98 @@
-import type { Controlled, Host } from "../browser/controls.js"
-import { encode } from "../replay/format.js"
-import { items, recording, type history } from "./history.js"
+/**
+ * The inspector panel of a game: the transport, the tick window, the tabs and the exports.
+ *
+ * It lives in an iframe of its own so the page's styles, fonts and scripts cannot reach it, and it reads a window the
+ * tracker retains, so scrubbing never asks the game to run a tick again.
+ */
+import type { Program } from "../internal/kernel/program.js"
+import type { State } from "../internal/kernel/records.js"
+import { load, save } from "../internal/kernel/checkpoint.js"
+import { decode, encode, over, type Recording } from "../replay/recording.js"
+import * as Effect from "effect/Effect"
+import * as Exit from "effect/Exit"
+import { charts } from "./profileView.js"
+import { frame as markup } from "./shell.js"
 import type { Options } from "./Inspector.js"
-import { icon, shell } from "./shell.js"
-import { styles } from "./styles.js"
-import { type Tab, views } from "./views.js"
-import type { recorder } from "./recorder.js"
-import type { Report } from "./Profiler.js"
 import { overlay as collisionOverlay } from "./collisionOverlay.js"
-import { profileView } from "./profileView.js"
+import { icon } from "./icons.js"
+import { hostOf, nodesAt, nodesOf, sessionsOf, type Shown, type Simulation, type Source } from "./source.js"
+import { styles } from "./styles.js"
+import type { Entry, Tracked } from "./tracking.js"
+import { type Tab, views } from "./views.js"
 
-export function overlay(
-  frame: HTMLIFrameElement, log: ReturnType<typeof history>, host: Controlled[typeof Host] | undefined,
-  options: Options, profile: ReturnType<typeof recorder> | undefined
-) {
-  const win = frame.ownerDocument.defaultView!
-  const doc = frame.contentDocument!
+/** A checkpoint or a recording the panel opened from a file, browsed beside the live game. */
+interface Opened {
+  readonly label: string
+  readonly first: number
+  readonly last: number
+  readonly nodes: (tick: number) => readonly Shown[]
+}
+
+const tabs = ["scenes", "activity", "world", "profile"] as const
+
+export function panel(host: HTMLIFrameElement, source: Source, tracked: Tracked, options: Options) {
+  const win = host.ownerDocument.defaultView!
+  const doc = host.contentDocument!
   const style = doc.createElement("style")
   style.textContent = styles
   doc.head.append(style)
-  doc.body.innerHTML = shell
+  doc.body.innerHTML = markup
   const el = (id: string) => doc.getElementById(id)!
   const button = (id: string) => el(id) as HTMLButtonElement
   const main = doc.querySelector("main")!
   const filters = doc.querySelector<HTMLElement>(".filters")!
   const cursor = doc.querySelector<HTMLInputElement>("#cursor")!
+  const picker = doc.querySelector<HTMLSelectElement>("#session")!
+  const file = doc.querySelector<HTMLInputElement>("#file")!
   const corner = button("position")
   const corners = el("corners")
   const choices = [...corners.querySelectorAll("button")]
   corner.value = options.position ?? "BottomRight"
-  let tab: Tab | "profile" = options.tab === "profile" && !profile ? "scenes" : options.tab ?? "scenes"
-  let entries = log.entries()
+  const live = hostOf(source)
+  const hz = live?.clock.hz ?? options.hz ?? 60
+
+  let tab: Tab | "profile" = options.tab ?? "scenes"
+  let entries: readonly Entry[] = []
   let held = false
-  let index = 0
+  let tick = 0
+  let at = ""
   let error = ""
   let rendered = -1
-  let stopped = false
-  let report: Report | undefined
-  const tabs = ["scenes", "activity", "world", "profile"] as const
-  el("profile").hidden = !profile
-  const panel = views(doc, render, select)
-  const collisions = host && options.collisions && profile ? collisionOverlay(host, options.collisions, () => {
-    const sample = held ? entries[index]!.sample : log.current()
-    if (held && sample.scenes.some(s => !log.current().scenes.some(live => live.id === s.id))) return
-    return sample
-  }) : undefined
-  const charts = profileView(doc, collisions, render, tick => {
-    const target = tick - entries[0]!.sample.tick
-    if (target >= 0 && target < entries.length) select(target)
+  let opened: Opened | undefined
+
+  /** The entry the panel shows. While it follows live, that is whatever the tracker has settled by now. */
+  function current(): Entry | undefined {
+    if (!held && opened === undefined) {
+      entries = tracked.entries()
+      tick = entries.at(-1)?.tick ?? tick
+    }
+    return entries.find(entry => entry.tick === tick)
+  }
+  const sessionAt = (path: string): Simulation | undefined => {
+    const found = hostOf(source)
+    return found === undefined ? source as Simulation : found.shell.sessions.get(path)
+  }
+
+  /** The nodes the tree, world and collision views read: the opened file, else the selected tick. */
+  function shown(): readonly Shown[] {
+    if (opened) return opened.nodes(tick)
+    const entry = current()
+    return entry === undefined ? [] : nodesAt(source, entry.commits)
+  }
+
+  const view = views(doc, render, target => {
+    goto(target)
+    render()
+  })
+  // The overlay belongs to the page, over the game's own canvas, not to the panel's own document.
+  const collisions = options.collisions === undefined ? undefined
+    : collisionOverlay(host.ownerDocument, options.collisions, () => {
+      const nodes = shown().filter(node => node.world !== undefined)
+      return nodes.length === 0 ? undefined : { tick, nodes }
+    })
+  const graphs = charts(doc, collisions, render, target => {
+    goto(target)
+    render()
   })
 
   function place() {
@@ -58,7 +103,7 @@ export function overlay(
     }
     const top = corner.value.startsWith("Top")
     const left = corner.value.endsWith("Left")
-    const box = frame.style
+    const box = host.style
     box.top = top ? "12px" : "auto"
     box.bottom = top ? "auto" : "12px"
     box.left = left ? "12px" : "auto"
@@ -68,81 +113,73 @@ export function overlay(
     box.borderRadius = main.hidden ? "20px" : "14px"
   }
 
-  function select(target: number) {
-    // A live game can advance between a paint and a click. Keep the tick the user saw.
-    const tick = entries[target]!.sample.tick
-    if (!held && log.latest !== rendered) {
-      const live = log.entries()
-      if (tick >= live[0]!.sample.tick) {
-        entries = live
-        report = profile?.report()
-      }
+  /** The sessions to choose between, with the local tree first. The select hides itself when there is only one. */
+  function sessions() {
+    const paths = live === undefined ? [""] : ["", ...live.shell.sessions.keys()]
+    const names = paths.map(path => path !== "" ? path : live === undefined ? "Session" : "Local tree")
+    if (!paths.includes(at)) at = paths[0] ?? ""
+    const same = picker.options.length === paths.length &&
+      paths.every((path, index) => picker.options[index]!.value === path)
+    if (!same) {
+      picker.replaceChildren(...paths.map((path, index) => {
+        const option = doc.createElement("option")
+        option.value = path
+        option.textContent = names[index]!
+        return option
+      }))
     }
-    index = tick - entries[0]!.sample.tick
-    if (!held && !report) report = profile?.report()
-    held = true
-    host?.hold(tick === log.latest ? undefined : entries[index]!.sample)
-    error = ""
-    render()
-  }
-
-  function resume() {
-    held = false
-    host?.resume()
-    error = ""
-    panel.reset()
-    render()
-    if (frame.ownerDocument.activeElement === frame) host?.canvas.focus({ preventScroll: true })
+    picker.value = at
   }
 
   function transport() {
-    const last = entries.length - 1
-    const latest = entries[last]!.sample
-    const sample = entries[index]!.sample
-    const paused = held || !!host?.paused
+    const first = entries[0]?.tick ?? tick
+    const last = entries.at(-1)?.tick ?? tick
+    const lowest = opened?.first ?? first
+    const highest = opened?.last ?? last
+    const paused = held || (live?.clock.paused ?? false)
     const status = el("status")
-    stopped = host?.closed ?? false
-    const past = sample.tick < (host ? log.latest : latest.tick)
-    status.textContent = stopped ? "Stopped" : past ? "History" : paused ? host ? "Paused" : "Frozen" : "Live"
-    status.className = paused || stopped ? "idle" : "live"
+    status.textContent = opened ? "Opened" : tick < last ? "History" : paused ? live ? "Paused" : "Frozen" : "Live"
+    status.className = paused || opened ? "idle" : "live"
     const pause = button("pause")
-    const title = host ? paused ? "Resume game" : "Pause game" : paused ? "Follow live" : "Freeze history"
+    const title = live ? paused ? "Resume game" : "Pause game" : paused ? "Follow live" : "Freeze history"
     if (pause.title !== title || !pause.dataset.ready) {
       pause.innerHTML = icon(paused ? "play" : "pause")
       pause.title = title
       pause.setAttribute("aria-label", title)
       pause.dataset.ready = "true"
     }
-    button("previous").disabled = index === 0
-    button("next").disabled = index === last && (!host || host.closed)
-    button("latest").disabled = !past && !(held && !host)
-    cursor.max = String(last)
-    cursor.value = String(index)
-    cursor.disabled = last === 0
-    cursor.setAttribute("aria-valuetext", "Tick " + sample.tick)
-    el("played").style.width = (last ? index / last * 100 : 100) + "%"
-    el("oldest").textContent = String(entries[0]!.sample.tick)
-    el("newest").textContent = String(latest.tick)
-    el("tick").textContent = "Tick " + sample.tick
-    el("rate").textContent = sample.scenes[0]!.scene.spec.clock.hz + " Hz"
-    el("range").textContent = last + (last === 1 ? " tick" : " ticks")
-    const live = host && latest.tick !== log.latest ? log.entries().at(-1)!.sample : latest
-    const retired = sample.scenes.some(s => !live.scenes.some(scene => scene.id === s.id))
-    el("notice").textContent = error || (host && retired ? "Retired scene · canvas at latest" :
-      !host && held ? "Game runs independently" : "")
+    button("previous").disabled = tick <= lowest
+    button("next").disabled = tick >= highest && (opened !== undefined || live === undefined)
+    button("latest").disabled = !opened && tick >= last && !held
+    cursor.min = String(lowest)
+    cursor.max = String(highest)
+    cursor.value = String(tick)
+    cursor.disabled = highest === lowest
+    cursor.setAttribute("aria-valuetext", "Tick " + tick)
+    const span = highest - lowest
+    el("played").style.width = (span ? (tick - lowest) / span * 100 : 100) + "%"
+    el("oldest").textContent = String(lowest)
+    el("newest").textContent = String(highest)
+    el("tick").textContent = "Tick " + tick
+    el("rate").textContent = hz + " Hz"
+    el("range").textContent = span + (span === 1 ? " tick" : " ticks")
+    el("notice").textContent = error || (opened ? opened.label : live === undefined && held ? "Game runs on" : "")
+    el("checkpoint").hidden = tab === "profile"
+    el("replay").hidden = tab === "profile" || opened !== undefined
+    el("report").hidden = tab !== "profile"
   }
 
   function timeline() {
     let count = 0
-    // A busy game can emit thousands of events. Limit marks to the resolution of the rail.
+    // A busy game emits thousands of rows. One mark per rail pixel is all the rail can show.
     const marks = new Map<number, string>()
     const markers = doc.createDocumentFragment()
-    for (let i = entries.length - 1; i >= 1; i--) {
-      const { rows, marker } = items(entries[i]!)
-      count += rows.length
-      if (!marker) continue
-      const position = Math.round(i / (entries.length - 1) * 400)
-      if (!marks.has(position) || marker === "Failed") marks.set(position, marker)
+    const span = (entries.at(-1)?.tick ?? 0) - (entries[0]?.tick ?? 0)
+    for (const entry of entries) {
+      count += entry.rows.length
+      const kind = view.marker(entry.rows)
+      if (kind === undefined || span === 0) continue
+      marks.set(Math.round((entry.tick - entries[0]!.tick) / span * 400), kind)
     }
     for (const [position, kind] of marks) {
       const mark = doc.createElement("i")
@@ -156,22 +193,35 @@ export function overlay(
 
   function render() {
     if (main.hidden) return
-    if (!held) {
-      entries = log.entries()
-      index = entries.length - 1
-      report = tab === "profile" ? profile?.report() : undefined
+    if (!held && !opened) {
+      entries = tracked.entries()
+      tick = entries.at(-1)?.tick ?? tick
+    } else if (!opened) {
+      entries = tracked.entries()
+      if (!entries.some(entry => entry.tick === tick)) tick = entries[0]?.tick ?? tick
     }
-    if (rendered !== entries.at(-1)!.sample.tick) {
-      rendered = entries.at(-1)!.sample.tick
+    if (rendered !== tracked.latest) {
+      rendered = tracked.latest
       timeline()
     }
+    sessions()
     transport()
     for (const name of tabs) el(name).setAttribute("aria-pressed", String(tab === name))
     filters.hidden = tab !== "activity"
-    el("report").hidden = tab !== "profile"
-    if (tab === "profile") charts.draw(report!, entries[index]!.sample.tick, held)
-    else panel.draw(tab, entries, index)
-    if (stopped) collisions?.show(false)
+    if (tab === "profile") graphs.draw(tracked.report(), tick, held)
+    else view.draw(tab, { tick, nodes: shown().filter(node => opened || node.at === at), before: earlier(), entries })
+    collisions?.paint()
+  }
+
+  /** The model of each shown node one tick earlier, so the tree can mark what changed. */
+  function earlier(): ReadonlyMap<string, unknown> {
+    const was = entries.find(entry => entry.tick === tick - 1)
+    const models = new Map<string, unknown>()
+    if (!was || opened) return models
+    for (const [path, state] of was.commits) {
+      for (const node of state.nodes) models.set(path + "|" + node.path, node.model)
+    }
+    return models
   }
 
   function show(open: boolean) {
@@ -184,36 +234,138 @@ export function overlay(
     else {
       resume()
       entries = []
-      report = undefined
       el("content").replaceChildren()
     }
   }
 
-  const retained = () => held ? entries : log.entries()
-  const selected = () => held ? entries[index]!.sample : log.current()
-  const exportProfile = () => held ? report : profile?.report()
-  const exportReplay = () => recording(retained(), options.build)
+  function resume() {
+    held = false
+    opened = undefined
+    error = ""
+    live?.clock.resume()
+    view.reset()
+  }
+
   function download(kind: "checkpoint" | "replay" | "profile") {
     try {
-      const sample = selected()
-      const json = kind === "profile" ? JSON.stringify(exportProfile()) :
-        kind === "replay" ? encode(exportReplay()) : sample.checkpoint()
+      const json = kind === "profile" ? JSON.stringify(tracked.report()) : export_(kind)
       const url = URL.createObjectURL(new Blob([json], { type: "application/json" }))
       const anchor = doc.createElement("a")
-      const tick = kind === "checkpoint" ? sample.tick : retained().at(-1)!.sample.tick
-      anchor.download = sample.name + "-" + tick + "." + kind + ".json"
+      anchor.download = named() + "-" + tick + "." + kind + ".json"
       anchor.href = url
       try { anchor.click() } finally { URL.revokeObjectURL(url) }
       error = ""
-    } catch {
-      error = "Could not export " + kind
+    } catch (cause) {
+      error = cause instanceof Error ? cause.message : "Could not export " + kind
     }
     render()
   }
 
-  el("launcher").onclick = () => { show(true); el("pause").focus() }
+  /**
+   * The session an export acts on: the selected one, else the only one a tree holds. A checkpoint and a recording
+   * belong to a simulation, and the local tree has neither, so selecting it still exports the board below it.
+   */
+  function chosen(): { readonly at: string; readonly session: Simulation } {
+    const found = sessionAt(at)
+    if (found !== undefined) return { at, session: found }
+    const first = [...sessionsOf(source)][0]
+    return { at: first?.[0] ?? at, session: need(first?.[1], "This tree has no session to export") }
+  }
+
+  /** What to call a downloaded file. */
+  const named = () => {
+    const found = sessionAt(at) ?? [...sessionsOf(source).values()][0]
+    return found?.program.name ?? "arcadekit"
+  }
+
+  /** A checkpoint of the selected tick, or the recording the session kept, as JSON. */
+  function export_(kind: "checkpoint" | "replay") {
+    const { at: where, session } = chosen()
+    if (kind === "replay") return encode(need(session.recording(), "This session does not record"))
+    return save(session.program, need(opened ? undefined : current()?.commits.get(where), "No commit for this tick"))
+  }
+
+  function need<A>(value: A | undefined | null, why: string): A {
+    if (value === undefined || value === null) throw new Error(why)
+    return value
+  }
+
+  /** Open a checkpoint or a recording and browse it beside the game, against the selected session's own logic. */
+  function read(text: string) {
+    const program = need(sessionAt(at), "Select a session to read the file against").program
+    const parsed: unknown = JSON.parse(text)
+    const format = typeof parsed === "object" && parsed !== null && "format" in parsed ? parsed.format : undefined
+    if (format === 5) {
+      const state = load(program, text)
+      opened = { label: "Checkpoint of tick " + state.tick, first: state.tick, last: state.tick, nodes: () => nodesOf(at, program, state) }
+      tick = state.tick
+    } else {
+      const decoded = Effect.runSyncExit(decode(text))
+      if (Exit.isFailure(decoded)) throw new Error("Not a checkpoint or a recording")
+      opened = replayed(program, decoded.value)
+      tick = opened.last
+    }
+    held = true
+    view.reset()
+    error = ""
+  }
+
+  /** A recording, replayed to whichever tick the slider asks for. Every tick is recomputed from the nearest anchor. */
+  function replayed(program: Program, recording: Recording): Opened {
+    const last = recording.start + recording.ticks.length
+    const cache = new Map<number, State>()
+    return {
+      label: "Replay of " + recording.scene + " · " + recording.ticks.length + " ticks",
+      first: recording.start,
+      last,
+      nodes(target) {
+        const known = cache.get(target)
+        if (known) return nodesOf(at, program, known)
+        const exit = Effect.runSyncExit(over(program, recording, { at: target, seek: true }))
+        if (Exit.isFailure(exit)) throw new Error("Cannot replay tick " + target)
+        cache.clear()
+        cache.set(target, exit.value.state)
+        return nodesOf(at, program, exit.value.state)
+      }
+    }
+  }
+
+  /** Show one tick of the window or of the opened file. A tick the window no longer holds is left alone. */
+  function goto(target: number) {
+    held = true
+    if (opened) {
+      tick = Math.min(opened.last, Math.max(opened.first, target))
+      try {
+        opened.nodes(tick)
+        error = ""
+      } catch (cause) {
+        error = cause instanceof Error ? cause.message : "Cannot replay this tick"
+      }
+      return true
+    }
+    entries = tracked.entries()
+    if (!entries.some(entry => entry.tick === target)) return false
+    tick = target
+    error = ""
+    return true
+  }
+
+  function step(by: 1 | -1) {
+    // Past the newest retained tick, a paused host runs one more. A session a test steps has no clock to ask.
+    if (!goto(tick + by) && by === 1 && live !== undefined) {
+      held = false
+      live.clock.pause()
+      live.clock.step()
+    }
+    render()
+  }
+
+  el("launcher").onclick = () => {
+    show(true)
+    el("pause").focus()
+  }
   el("close").onclick = () => show(false)
-  // The browser handles outside clicks inside the iframe. Dismiss on return to the game too.
+  // The browser dismisses an outside click inside the iframe. Dismiss on a return to the game too.
   doc.defaultView!.onblur = () => corners.hidePopover()
   corners.addEventListener("focusout", event => {
     const next = event.relatedTarget as Node | null
@@ -239,60 +391,91 @@ export function overlay(
     if (!main.hidden && event.key === "Escape" && !corners.matches(":popover-open")) show(false)
   }
   for (const name of tabs) {
-    el(name).onclick = () => { tab = name; panel.reset(); render() }
-  }
-  el("query").oninput = el("kind").onchange = () => { panel.reset(); render() }
-  el("pause").onclick = () => {
-    if (held || host?.paused) resume()
-    else { entries = log.entries(); select(entries.length - 1) }
-  }
-  el("previous").onclick = () => {
-    if (!held) render()
-    select(index - 1)
-  }
-  el("next").onclick = () => {
-    if (index < entries.length - 1) select(index + 1)
-    else if (host) {
-      held = false
-      if (!host.paused || rendered !== log.latest) host.hold()
-      host.step()
+    el(name).onclick = () => {
+      tab = name
+      view.reset()
       render()
     }
   }
-  el("latest").onclick = () => {
-    if (host) { held = false; host.hold(); render() }
-    else resume()
-  }
-  cursor.oninput = () => select(cursor.valueAsNumber)
-  el("clear").onclick = () => {
-    log.clear()
-    profile?.clear()
-    held = false
-    rendered = -1
-    error = ""
-    if (host?.paused) host.hold()
-    panel.reset()
+  el("query").oninput = el("kind").onchange = () => {
+    view.reset()
     render()
+  }
+  picker.onchange = () => {
+    at = picker.value
+    opened = undefined
+    view.reset()
+    render()
+  }
+  el("pause").onclick = () => {
+    if (held || opened || live?.clock.paused) resume()
+    else {
+      held = true
+      live?.clock.pause()
+      entries = tracked.entries()
+      tick = entries.at(-1)?.tick ?? tick
+    }
+    render()
+  }
+  el("previous").onclick = () => step(-1)
+  el("next").onclick = () => step(1)
+  el("latest").onclick = () => {
+    resume()
+    render()
+  }
+  cursor.oninput = () => {
+    goto(cursor.valueAsNumber)
+    render()
+  }
+  // Clearing drops the window and the selection. A paused game stays paused, so the next tick is still the user's.
+  el("clear").onclick = () => {
+    tracked.clear()
+    held = false
+    opened = undefined
+    error = ""
+    view.reset()
+    rendered = -1
+    render()
+  }
+  el("load").onclick = () => file.click()
+  file.onchange = () => {
+    const chosen = file.files?.[0]
+    file.value = ""
+    if (!chosen) return
+    chosen.text().then(text => {
+      try {
+        read(text)
+      } catch (cause) {
+        error = cause instanceof Error ? cause.message : "Could not open this file"
+      }
+      render()
+    }).catch(() => {
+      error = "Could not read this file"
+      render()
+    })
   }
   el("checkpoint").onclick = () => download("checkpoint")
   el("replay").onclick = () => download("replay")
   el("report").onclick = () => download("profile")
   show(options.open ?? false)
+
+  // A live panel refreshes on its own, slower than the game, and never while a pointer is down inside it.
   const timer = win.setInterval(() => {
-    if (main.hidden || panel.active) return
-    if ((!held && (rendered !== log.latest || (tab === "profile" && !host?.paused))) || stopped !== !!host?.closed) render()
+    if (main.hidden || view.active) return
+    if (!held && !opened) render()
+    else collisions?.paint()
   }, 100)
+
   return {
     show,
-    recording: exportReplay,
-    profile: exportProfile,
-    checkpoint: () => selected().checkpoint(),
+    report: () => tracked.report(),
+    checkpoint: () => export_("checkpoint"),
+    recording: () => need(chosen().session.recording(), "This session does not record"),
     dispose() {
       win.clearInterval(timer)
       collisions?.show(false)
-      host?.resume()
-      frame.remove()
-      log.close()
+      live?.clock.resume()
+      host.remove()
       entries = []
     }
   }

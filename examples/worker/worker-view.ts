@@ -6,8 +6,8 @@
  */
 import { Effect, Fiber, Layer } from "effect"
 import { KeyValueStore } from "effect/persistence"
-import { Actions, Scene, Session, Tick } from "arcadekit"
-import { Canvas, Screen } from "arcadekit/browser"
+import { Input, Scene, Session, Tick } from "arcadekit"
+import { Canvas, Browser } from "arcadekit/browser"
 import { Transport } from "arcadekit/transport"
 import { Current, CurrentLogic, Dive, draw, Pad, Pause, project, room, signature, Turn } from "./worker.ts"
 
@@ -18,7 +18,7 @@ export const Shoal = Canvas.scene(CurrentLogic).make({
   view: (h, model) => h.paint("shoal", ctx => draw(ctx, project(model)))
 })
 
-export const CurrentScreen = Screen.scene(CurrentLogic).make({
+export const CurrentScreen = Browser.scene(CurrentLogic).make({
   view: (h, model) => h.div.children(
     h.viewport(Shoal, { label: "Shoal of fish" }),
     h.nav.attr("aria-label", "Shoal controls").children(
@@ -42,7 +42,7 @@ export const PageLogic = Page.logic({
   children: () => ({ current: Session.online(CurrentLogic, { room, seats: 1 }) })
 })
 
-export const PageView = Screen.scene(PageLogic).make({
+export const PageView = Browser.scene(PageLogic).make({
   view: h => h.div.children(
     h.children.current(CurrentScreen),
     h.aside(h.links.current?.status === "live" ? "Worker simulation" : "Connecting\u2026")
@@ -70,9 +70,9 @@ const threaded = Layer.succeed(Session.Transport)(Session.Transport.of({
     })
 }))
 
-const bindings = Layer.provide(Actions.layerBindings({ key: "current" }), KeyValueStore.layerMemory)
+const bindings = Layer.provide(Input.layerBindings({ key: "current" }), KeyValueStore.layerMemory)
 const fiber = Effect.runFork(
-  Effect.scoped(Screen.run(PageView, document.getElementById("game")!, {
+  Effect.scoped(Browser.run(PageView, document.getElementById("game")!, {
     actions: [Pad], clock: Tick.fixed(30)
   })).pipe(Effect.provide(bindings), Effect.provide(threaded))
 )

@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Actions, Event, Player, Scene, Session } from "arcadekit"
+import { Input, Event, Player, Scene, Session } from "arcadekit"
 import { Component, Phase, Prefab, Query, System, World } from "arcadekit/ecs"
 import { Story } from "arcadekit/testing"
 import { Meadow, MeadowLogic, Select, Weather } from "../examples/ai/ai.ts"
@@ -298,7 +298,7 @@ it.effect("late rain rolls a predicted harvest back and matches an in-order scen
     })
     game.line.enroll(1, [keeper])
     for (let tick = 1; tick <= 104; tick++) {
-      yield* game.tick({ [keeper]: Actions.neutral })
+      yield* game.tick({ [keeper]: Input.neutral })
       yield* game.confirm(tick)
     }
     assert.equal(game.model(Meadow)?.bee.active, "Gather")
@@ -310,8 +310,8 @@ it.effect("late rain rolls a predicted harvest back and matches an in-order scen
 
     // The rain the keeper called for on the first of them arrives late and the whole stretch runs again.
     game.send(keeper, Meadow.name, new Weather())
-    game.line.submit(105, keeper, game.outgoing(keeper, Actions.neutral))
-    for (let tick = 106; tick <= 112; tick++) game.line.submit(tick, keeper, Actions.neutral)
+    game.line.submit(105, keeper, game.outgoing(keeper, Input.neutral))
+    for (let tick = 106; tick <= 112; tick++) game.line.submit(tick, keeper, Input.neutral)
     yield* game.confirm(112)
     assert.deepEqual(game.progress(), { confirmed: 112, predicted: 112, rollbacks: 1, mispredicted: 1, missing: [] })
     assert.equal(game.model(Meadow)?.bee.active, "Shelter")

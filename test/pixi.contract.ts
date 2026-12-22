@@ -1,12 +1,8 @@
-import { Input } from "arcadekit"
 import { Pixi } from "@arcadekit/pixi"
 import { Art, SprintLogic } from "../examples/assets/assets.ts"
-import { Rink } from "./legacy-rink.ts"
 
-Pixi.scene(Rink).make({
+Pixi.scene(SprintLogic).make({
   size: [320, 180],
-  // @ts-expect-error an axis needs a key pair
-  profiles: [{ name: "Controls", bindings: { steer: Input.key("ArrowLeft") } }],
   view(h, model) {
     // @ts-expect-error undeclared assets
     void h.assets

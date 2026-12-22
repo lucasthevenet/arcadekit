@@ -1,34 +1,30 @@
+/** The browser half of `test/replay.e2e.mjs`: verify a recording made in Node, and make one here for Node to verify. */
 import { Effect } from "effect"
-import { BrowserHost } from "arcadekit/browser"
-import { Rapier2D } from "@arcadekit/rapier/2d"
+import { Browser } from "arcadekit/browser"
 import { Replay } from "arcadekit/replay"
-import { settings } from "../examples/landing/landing.ts"
-import { pausedLanding } from "./paused-landing.ts"
-import { Screen } from "./legacy-rink.ts"
+import { Rapier2D } from "@arcadekit/rapier/2d"
+import { landing, settings } from "../examples/landing/landing.ts"
+import { Pad, RinkView } from "../examples/rink/rink.ts"
+import { services, stage } from "./surfaces.ts"
 
 export function verify(json: string) {
-  return Effect.runPromise(Effect.gen(function*() {
-    const game = yield* pausedLanding
-    const tape = yield* Replay.decode(json)
-    const end = yield* Replay.verify(game, tape)
-    return { hash: end.hash, model: end.state.current.state.model }
-  }).pipe(Effect.provide(Rapier2D.layer(settings))))
+  return Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+    const { LandingLogic } = landing(yield* Rapier2D.make(settings))
+    const end = yield* Replay.verify(LandingLogic, yield* Replay.decode(json))
+    return { hash: end.hash, model: end.state.nodes[0]!.model }
+  })))
 }
 
 export function record() {
-  return Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-    const canvas = document.createElement("canvas")
-    document.body.append(canvas)
-    const handle = yield* BrowserHost.mountEffect(Screen, {}, canvas)
-    const recorder = yield* Replay.record(handle, { checkpointInterval: 4 })
-    canvas.focus()
-    canvas.dispatchEvent(new KeyboardEvent("keydown", { code: "ArrowRight" }))
-    while ((yield* handle.read(s => s.tick)) < 10) {
+  return Effect.runPromise(Effect.gen(function*() {
+    const element = yield* stage
+    const handle = yield* Browser.attach(Browser.game(RinkView), element, { actions: [Pad], record: true })
+    yield* Effect.forkScoped(Browser.drive(handle, element))
+    element.dispatchEvent(new KeyboardEvent("keydown", { code: "ArrowRight", bubbles: true }))
+    while (handle.shell.state.tick < 12) {
       yield* Effect.promise(() => new Promise<number>(resolve => requestAnimationFrame(resolve)))
     }
-    const tape = yield* recorder.stop
-    const checkpoint = yield* handle.checkpoint
-    yield* handle.stop
-    return { json: Replay.encode(tape), checkpoint }
-  })).pipe(Effect.timeout("5 seconds")))
+    const session = [...handle.shell.sessions.values()][0]!
+    return { json: Replay.encode(session.recording()!), checkpoint: session.checkpoint() }
+  }).pipe(Effect.scoped, Effect.provide(services), Effect.timeout("5 seconds")))
 }

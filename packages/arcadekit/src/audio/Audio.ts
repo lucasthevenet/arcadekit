@@ -3,8 +3,6 @@ import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import * as Scope from "effect/Scope"
 import * as Semaphore from "effect/Semaphore"
-import * as Policy from "../Policy.js"
-import type * as Scene from "../Scene.js"
 import type { Asset } from "../assets/index.js"
 import type { AudioError, Clip, Options, Position, Service, Voice } from "./driver.js"
 import { makeSilent, type SilentSettings } from "./silent.js"
@@ -40,14 +38,8 @@ export const snapshot = (levels: Readonly<Record<string, number>>, ms = 0) =>
   Effect.flatMap(Mixer, mixer => Effect.forEach(Object.entries(levels),
     ([name, gain]) => mixer.fade(name, gain, ms), { discard: true }))
 
-export interface Cue extends Options {
-  readonly clip: Clip
-  readonly delivery?: "confirmed"
-  readonly onError?: (error: AudioError | Asset.LoadError) => void
-}
-
 /**
- * One sound, started and forgotten: the cue a scene on the kernel hands to `$.run`.
+ * One sound, started and forgotten: the cue a scene hands to `$.run`.
  *
  * A handler cannot await a device, so this never fails and never returns a message. The voice is released when it
  * ends, and a sound outlives the scene that started it, as the last shot of a level that just ended should.
@@ -78,26 +70,6 @@ export const cue = (
     ),
     Effect.asVoid
   )
-
-/** Install with Scene.withPolicy. Cues may outlive the scene, but never their match. */
-export function on<D extends Scene.Spec, F extends Scene.Events<D>>(
-  scene: Scene.Scene<D>, event: F, cue: Cue
-) {
-  if (cue.delivery !== undefined && cue.delivery !== "confirmed") throw new TypeError("Expected confirmed audio")
-  const last = new WeakMap<Scope.Scope, Policy.Confirmation>()
-  return Policy.on(scene, event).make(({ confirmation }) => Effect.gen(function*() {
-    // Confirmations arrive in order on a single worker with its own lifetime per match.
-    const owner = yield* Effect.scope
-    const prior = last.get(owner)
-    if (prior && (confirmation.tick < prior.tick ||
-        (confirmation.tick === prior.tick && confirmation.index <= prior.index))) return
-    last.set(owner, confirmation)
-    const sound = Effect.scoped(Effect.flatMap(play(cue.clip, cue), voice => voice.awaitEnd))
-    // A slow or unavailable device must never stall score submission or fail the simulation.
-    yield* Effect.forkIn(sound.pipe(Effect.catch(error =>
-      cue.onError ? Effect.sync(() => cue.onError!(error)) : Effect.logWarning(error))), owner)
-  }))
-}
 
 export interface Track extends Options {
   readonly fadeMs?: number

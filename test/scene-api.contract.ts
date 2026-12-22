@@ -1,15 +1,13 @@
 /**
  * What the simulation API must refuse. Every case is a compile error, so `pnpm run typecheck` is the test: an
  * `@ts-expect-error` over a line that starts compiling fails the build.
- *
- * Phase 4 added the local tier and views; cases that need recordings arrive with that phase.
  */
 import { Effect, Schema, type Scope } from "effect"
-import { Actions, Event, Message, Player, Scene, Session } from "arcadekit"
-import { Canvas, Screen } from "arcadekit/browser"
+import { Input, Event, Message, Player, Policy, Scene, Session } from "arcadekit"
+import { Canvas, Browser } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
 import {
-  App, AppView, Boat, BoatLogic, Course, CourseView, Finish, HudLogic, HudView, LapCompleted, MenuView, RaceLogic,
+  App, AppView, Boat, BoatLogic, BoatView, Course, CourseView, Finish, HudLogic, HudView, LapCompleted, MenuView, RaceLogic,
   RaceView, Sail, Scoreboard, ScoreboardLogic, SettingsLogic, SettingsView, System, TitleLogic
 } from "../examples/harbor/index.ts"
 import { CourseLogic } from "../examples/harbor/course.ts"
@@ -95,9 +93,9 @@ Story.simulate(CourseLogic, { props: { laps: 1 } }).submit(player, Course, new F
 
 // 9. Input.
 // @ts-expect-error A button source cannot drive an axis.
-Actions.bind(Sail.steer, Actions.key("KeyB"))
+Input.bind(Sail.steer, Input.key("KeyB"))
 // @ts-expect-error Nor can an axis source be a button's default.
-Actions.button([Actions.keys("KeyA", "KeyD")])
+Input.button([Input.keys("KeyA", "KeyD")])
 Scene.simulation({ name: "Pilot", input: Sail }).logic({
   // @ts-expect-error An axis has no press.
   press: { steer: $ => $ }
@@ -126,7 +124,20 @@ Table.logic({ init: () => ({ angle: 0 }), update: { Tilt: $ => $, Spin: () => ({
 Table.logic({ update: { Tilt: $ => $ } })
 // @ts-expect-error The model has the wrong type.
 Table.logic({ init: () => ({ angle: "0" }), update: { Tilt: $ => $ } })
-
+// @ts-expect-error A rule answers in the same tick, so it cannot be async.
+Table.logic({ init: () => ({ angle: 0 }), update: { Tilt: async $ => $ } })
+// @ts-expect-error Nor can it return an Effect.
+Table.logic({ init: () => ({ angle: 0 }), update: { Tilt: $ => $ }, step: () => Effect.void })
+// @ts-expect-error A model is replaced, never changed in place.
+Table.logic({ init: () => ({ angle: 0 }), update: { Tilt: $ => ($.model.angle = 3, $) } })
+// @ts-expect-error A transition keeps the types of the model.
+Table.logic({ init: () => ({ angle: 0 }), update: { Tilt: $ => $.evolve({ angle: "3" }) } })
+// @ts-expect-error And its fields.
+Table.logic({ init: () => ({ angle: 0 }), update: { Tilt: $ => $.evolve({ fuel: 88 }) } })
+// @ts-expect-error The message says how far.
+new Tilt()
+// @ts-expect-error A policy can only watch an event its scene emits.
+Policy.onConfirmed(Table, LapCompleted)
 
 // 11. The two tiers. A local scene may see the simulation; the simulation may never see a local scene.
 Panel.logic({ children: () => ({ race: Session.local(RaceLogic, { key: 1, props: { laps: 3 }, seats: 2 }) }) })
@@ -146,42 +157,42 @@ Panel.logic({ step: $ => $.after("tick", 1, Effect.void) })
 Scene.local({ name: "Mine", key: Player.Id }).logic({ owner: "shared" })
 
 // 12. Views. A view adds local children and sends messages; it never changes a model.
-Screen.scene(TitleLogic).make({
+Browser.scene(TitleLogic).make({
   // @ts-expect-error Countdown is not a slot of Title.
   view: h => h.children.countdown(MenuView)
 })
-Screen.scene(TitleLogic).make({
+Browser.scene(TitleLogic).make({
   // @ts-expect-error A slot is drawn with the view of the logic it selected.
   view: h => h.children.menu(SettingsView)
 })
-Screen.scene(TitleLogic).make({
+Browser.scene(TitleLogic).make({
   // @ts-expect-error Logic already selects Settings, so the view draws it with h.children.
   view: h => h.place(SettingsView)
 })
-Screen.scene(RaceView.logic).make({
+Browser.scene(RaceView.logic).make({
   // @ts-expect-error Hud is keyed, so a placement needs its key.
   view: h => h.place(HudView)
 })
-Screen.scene(HudLogic).make({
+Browser.scene(HudLogic).make({
   // @ts-expect-error A model is read-only in a view.
   view: (h, model) => (model.banner = 100, h.aside())
 })
-Screen.scene(HudLogic).make({
+Browser.scene(HudLogic).make({
   // @ts-expect-error A view of a local scene sends its own messages, not another scene's.
   view: h => h.button.on("click", new Finish({ player })).children("Boost")
 })
 // A view may read what its logic does not, and since nothing promises that scene is mounted, the read may be missing.
 const Eye = Scene.local({ name: "Eye", shares: () => ({ overhead: true }) })
-Screen.scene(CourseView.logic).make({
+Browser.scene(CourseView.logic).make({
   uses: [Eye],
   view: h => h.aside(h.get(Eye)?.overhead ? "Above" : "Behind")
 })
-Screen.scene(CourseView.logic).make({
+Browser.scene(CourseView.logic).make({
   uses: [Eye],
   // @ts-expect-error Eye may be absent.
   view: h => h.aside(h.get(Eye).overhead ? "Above" : "Behind")
 })
-Screen.scene(CourseView.logic).make({
+Browser.scene(CourseView.logic).make({
   // @ts-expect-error The view did not say it reads Eye.
   view: h => h.aside(h.get(Eye)?.overhead ? "Above" : "Behind")
 })
@@ -194,13 +205,21 @@ Canvas.scene(CourseView.logic).make({
 Story.run(CourseView)
 Story.run(AppView)
 
+// A collection has many members, so a view names one by its key or draws them all with `each`.
+Browser.scene(RaceLogic).make({ view: h => h.div(...h.children.boats.each(BoatView)) })
+Browser.scene(RaceLogic).make({ view: h => h.div(h.children.boats(BoatView, { key: player })) })
+// @ts-expect-error Which boat?
+Browser.scene(RaceLogic).make({ view: h => h.div(h.children.boats(BoatView)) })
+// @ts-expect-error A child that is not a collection has no `each`.
+Browser.scene(RaceLogic).make({ view: h => h.div(...h.children.course.each(CourseView)) })
+
 // 13. A scene that only selects children requires nothing, so it runs without a cast.
 const Plain = Scene.simulation({ name: "Plain", model: Schema.Struct({ n: Schema.Int }) })
 const PlainLogic = Plain.logic({ init: () => ({ n: 0 }) })
 const Holder = Scene.simulation({ name: "Holder" })
 Story.simulate(Holder.logic({ children: () => ({ plain: Scene.child(PlainLogic) }) }))
 const Frame = Scene.local({ name: "Frame" })
-const FrameView = Screen.scene(Frame.logic({ children: () => ({ plain: Session.local(PlainLogic) }) })).make({
+const FrameView = Browser.scene(Frame.logic({ children: () => ({ plain: Session.local(PlainLogic) }) })).make({
   view: h => h.div.children("frame")
 })
 void (Story.run(FrameView) satisfies Effect.Effect<unknown, never, Scope.Scope>)
@@ -209,13 +228,13 @@ void (Story.run(FrameView) satisfies Effect.Effect<unknown, never, Scope.Scope>)
 const Tally = Scene.simulation({ name: "Tally", model: Schema.Struct({ n: Schema.Int }), shares: ({ model }) => model })
 const TallyLogic = Tally.logic({ init: () => ({ n: 0 }) })
 const Watcher = Scene.local({ name: "Watcher", model: Schema.Struct({ n: Schema.Int }) })
-const Sure = Screen.scene(Watcher.logic({
+const Sure = Browser.scene(Watcher.logic({
   uses: [Tally], init: () => ({ n: 0 }), children: () => ({ tally: Session.local(TallyLogic) }),
   step: $ => $.evolve({ n: $.get(Tally).n })
 })).make({ view: h => h.div.children("watching") })
 // @ts-expect-error Watcher counts on a session that may not be there.
 void (Story.run(Sure) satisfies Effect.Effect<unknown, never, Scope.Scope>)
-const Unsure = Screen.scene(Watcher.logic({
+const Unsure = Browser.scene(Watcher.logic({
   uses: [Scene.optional(Tally)], init: () => ({ n: 0 }), children: () => ({ tally: Session.local(TallyLogic) }),
   step: $ => $.evolve({ n: $.get(Tally)?.n ?? 0 })
 })).make({ view: h => h.div.children("watching") })

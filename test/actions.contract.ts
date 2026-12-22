@@ -1,52 +1,52 @@
-import { Actions } from "arcadekit"
+import { Input } from "arcadekit"
 import { TestDevices } from "arcadekit/testing"
 
-const Sail = Actions.actions("sail", {
-  steer: Actions.axis([Actions.keys("KeyA", "KeyD"), Actions.padAxis("LeftX")], { steps: 127 }),
-  boost: Actions.button([Actions.key("Space"), Actions.pad("South")], { repeat: { delay: 20, interval: 6 } })
+const Sail = Input.actions("sail", {
+  steer: Input.axis([Input.keys("KeyA", "KeyD"), Input.padAxis("LeftX")], { steps: 127 }),
+  boost: Input.button([Input.key("Space"), Input.pad("South")], { repeat: { delay: 20, interval: 6 } })
 })
-const System = Actions.actions("system", { pause: Actions.button([Actions.key("Escape")], { global: true }) })
+const System = Input.actions("system", { pause: Input.button([Input.key("Escape")], { global: true }) })
 
 const frame = TestDevices.seats({ actions: [Sail, System] }).sample()[0]!
 
 // Ids are literal, so a frame, a recording and a saved binding share one key.
 const id: "sail.boost" = Sail.boost.id
-const global: Actions.Button<true> = System.pause.control
-const names: Actions.Buttons<typeof Sail> = "boost"
-const steer: number = Actions.read(frame, Sail.steer)
-const boost: boolean = Actions.read(frame, Sail.boost)
-const press: boolean = Actions.pressed(frame, Sail.boost)
-const binding: Actions.Binding = Actions.bind(Sail.steer, Actions.padAxis("RightX"))
+const global: Input.Button<true> = System.pause.control
+const names: Input.Buttons<typeof Sail> = "boost"
+const steer: number = Input.read(frame, Sail.steer)
+const boost: boolean = Input.read(frame, Sail.boost)
+const press: boolean = Input.pressed(frame, Sail.boost)
+const binding: Input.Binding = Input.bind(Sail.steer, Input.padAxis("RightX"))
 void [id, global, names, steer, boost, press, binding]
 
 // @ts-expect-error an axis is driven by axis sources
-Actions.axis([Actions.key("KeyA")])
+Input.axis([Input.key("KeyA")])
 // @ts-expect-error a button is driven by button sources
-Actions.button([Actions.keys("KeyA", "KeyD")])
+Input.button([Input.keys("KeyA", "KeyD")])
 // @ts-expect-error a seat replaces the defaults with sources of the same kind
-Actions.axis([Actions.keys("KeyA", "KeyD")], { seats: { 1: [Actions.key("KeyJ")] } })
+Input.axis([Input.keys("KeyA", "KeyD")], { seats: { 1: [Input.key("KeyJ")] } })
 // @ts-expect-error a control is declared, not a source
-Actions.actions("sail", { steer: Actions.keys("KeyA", "KeyD") })
+Input.actions("sail", { steer: Input.keys("KeyA", "KeyD") })
 // @ts-expect-error repeat timing is counted in ticks
-Actions.button([Actions.key("Space")], { repeat: { delay: "20" } })
+Input.button([Input.key("Space")], { repeat: { delay: "20" } })
 // @ts-expect-error a global button cannot be declared not global
-const notGlobal: Actions.Button<true> = Actions.button([Actions.key("Escape")])
+const notGlobal: Input.Button<true> = Input.button([Input.key("Escape")])
 // @ts-expect-error bind takes the declared action, not its id
-Actions.bind("sail.boost", Actions.key("Space"))
+Input.bind("sail.boost", Input.key("Space"))
 // @ts-expect-error an action id that was never declared
-Actions.bind(Sail.jump, Actions.key("Space"))
+Input.bind(Sail.jump, Input.key("Space"))
 // @ts-expect-error the sources must match the action's control
-Actions.bind(Sail.steer, Actions.key("KeyA"))
+Input.bind(Sail.steer, Input.key("KeyA"))
 // @ts-expect-error a sampler reads declarations, not sources
-Actions.sampler({ actions: [Actions.key("Space")] })
+Input.sampler({ actions: [Input.key("Space")] })
 // @ts-expect-error a button is not a number
-const wrong: number = Actions.read(frame, Sail.boost)
+const wrong: number = Input.read(frame, Sail.boost)
 // @ts-expect-error an axis is not a boolean
-const wrongAxis: boolean = Actions.read(frame, Sail.steer)
+const wrongAxis: boolean = Input.read(frame, Sail.steer)
 // @ts-expect-error an axis has no press
-Actions.pressed(frame, Sail.steer)
+Input.pressed(frame, Sail.steer)
 // @ts-expect-error an axis is not a button of its group
-const wrongName: Actions.Buttons<typeof Sail> = "steer"
+const wrongName: Input.Buttons<typeof Sail> = "steer"
 // @ts-expect-error a frame is read-only
 frame.actions["sail.boost"] = { held: true, pressed: true }
 void [notGlobal, wrong, wrongAxis, wrongName]

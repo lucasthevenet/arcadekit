@@ -1,5 +1,5 @@
 /**
- * Phase 5 of `design/rendering-api/PLAN.md`: Peg Drop on the scene kernel, under the kernel inspector.
+ * Peg Drop under the inspector.
  *
  * The page is a local scene with one session under it, so the panel's clock, profile and collision overlay all act
  * on the board, and the score in the page comes from the events the session emitted.

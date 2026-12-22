@@ -34,7 +34,7 @@ test("Alpine Post restores streamed maps and matches 1840 ticks", async ({ brows
     assert.equal(model.x, 110)
     assert.deepEqual(model.regions.active.map(c => c.id), ["1"])
     assert.equal((yield* Asset.stats).leases, 0)
-    return { json: Replay.encodeSession(game.recording()), checkpoints }
+    return { json: Replay.encode(game.recording()), checkpoints }
   }).pipe(Effect.scoped, Effect.provide(Asset.layer({ maxEntries: 2 }))))
 
   // The playback bundle has no Tiled files, asset store or loader loop.
@@ -44,7 +44,7 @@ test("Alpine Post restores streamed maps and matches 1840 ticks", async ({ brows
         import { Replay } from "arcadekit/replay"
         import { AlpineLogic } from "./examples/level/level.ts"
         export const verify = json => Effect.runPromise(Effect.gen(function*() {
-          const tape = yield* Replay.decodeSession(json)
+          const tape = yield* Replay.decode(json)
           const seen = []
           for (const at of [65, 865]) seen.push((yield* Replay.run(AlpineLogic, tape, { at, seek: true })).checkpoint)
           const end = yield* Replay.run(AlpineLogic, tape)

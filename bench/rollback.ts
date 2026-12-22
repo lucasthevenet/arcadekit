@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { Effect, Exit, Scope } from "effect"
-import { Profile } from "arcadekit/inspector"
+import { Profiler } from "arcadekit/inspector"
 import { Replay } from "arcadekit/replay"
 import { Session } from "arcadekit"
 import { SessionHost } from "arcadekit/server"
@@ -43,7 +43,7 @@ function run(size: number, stress: boolean) {
   return Effect.scoped(Effect.gen(function*() {
     const delay = stress ? 2 : 0
     let step = -warmup
-    const traffic = Profile.traffic()
+    const traffic = Profiler.traffic()
     const host = yield* SessionHost.host(
       Session.online(ArenaLogic, { room, seats: size, props: { length: 32 } }),
       {

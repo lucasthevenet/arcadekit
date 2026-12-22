@@ -1,26 +1,39 @@
-import type { Controlled, Host } from "../browser/controls.js"
-import type { Sample } from "../internal/trace.js"
-import { metrics } from "./recorder.js"
-import type { Options } from "./Collisions.js"
+/**
+ * The collision overlay of the inspector: one transparent canvas over the game's own, drawn from the worlds of
+ * the selected tick. A failing projection hides the layer and never stops the host.
+ */
+import type { Options, Point } from "./Collisions.js"
+import type { Shown } from "./source.js"
 
-export function overlay(host: Controlled[typeof Host], options: Options, selected: () => Sample | undefined) {
-  const { canvas } = host
-  const doc = canvas.ownerDocument
+/** What the overlay draws over, in logical coordinates. */
+export interface Surface {
+  readonly canvas: HTMLCanvasElement
+  readonly size: readonly [number, number]
+}
+
+export interface Selected {
+  readonly tick: number
+  readonly nodes: readonly Shown[]
+}
+
+export function overlay(doc: Document, options: Options, selected: () => Selected | undefined) {
   const layer = doc.createElement("canvas")
   layer.dataset.arcadekitCollisions = ""
   layer.setAttribute("aria-hidden", "true")
   layer.style.cssText = "position:fixed;pointer-events:none;z-index:2147483646;margin:0;padding:0;border:0"
-  const project = options.project ?? (point => point)
+  const project = options.project ?? ((point: Point) => point)
   let enabled = options.visible ?? false
   let shown = false
-  let detach: (() => void) | undefined
+  let mounted = false
   let error = false
 
   function paint() {
+    if (!mounted) return
     try {
-      const sample = selected()
-      const rect = canvas.getBoundingClientRect()
-      if (!sample || host.closed || !rect.width || !rect.height) {
+      const found = selected()
+      const surface = options.surface()
+      const rect = surface?.canvas.getBoundingClientRect()
+      if (!found || !surface || !rect?.width || !rect.height) {
         layer.hidden = true
         return
       }
@@ -33,19 +46,20 @@ export function overlay(host: Controlled[typeof Host], options: Options, selecte
         left: rect.left + "px", top: rect.top + "px", width: rect.width + "px", height: rect.height + "px"
       })
       const ctx = layer.getContext("2d")!
-      const size = host.size
+      const { size } = surface
       ctx.setTransform(width / size[0], 0, 0, height / size[1], 0, 0)
       ctx.clearRect(0, 0, size[0], size[1])
       ctx.beginPath()
-      for (const scene of sample.scenes) {
-        if (scene.status === "sleeping") continue
-        for (const solver of metrics(scene)?.physics ?? []) {
+      for (const node of found.nodes) {
+        const solvers = node.plan?.["~arcadekit/World"].metrics?.(node.world)?.physics ?? []
+        for (const solver of solvers) {
           const { dimension } = solver
           const points = solver.lines()
-          const vertex = (i: number) => project({
-            x: points[i]!, y: points[i + 1]!, z: dimension === 3 ? points[i + 2]! : 0,
-            scene: scene.name, instance: scene.id, tick: sample.tick, size, dimension
-          })
+          const vertex = (i: number) =>
+            project({
+              x: points[i]!, y: points[i + 1]!, z: dimension === 3 ? points[i + 2]! : 0,
+              scene: node.name, path: node.path, tick: found.tick, size, dimension
+            })
           for (let i = 0; i < points.length; i += dimension * 2) {
             const a = vertex(i), b = vertex(i + dimension)
             if (!a || !b) continue
@@ -60,29 +74,37 @@ export function overlay(host: Controlled[typeof Host], options: Options, selecte
       layer.hidden = false
       error = false
     } catch {
-      // A user projection or retired solver must never stop the browser host.
+      // A projection of the game's own making, or a world that is gone, must never stop the host.
       layer.hidden = true
       error = true
     }
   }
+
   function sync() {
-    if (shown && enabled && !host.closed) {
-      if (!detach) {
+    if (shown && enabled) {
+      if (!mounted) {
         doc.body.append(layer)
-        detach = host.afterDraw(paint)
+        mounted = true
       }
       paint()
     } else {
-      detach?.()
-      detach = undefined
+      mounted = false
       layer.remove()
       error = false
     }
   }
+
   return {
+    paint,
     get enabled() { return enabled },
     get error() { return error },
-    toggle() { enabled = !enabled; sync() },
-    show(open: boolean) { shown = open; sync() }
+    toggle() {
+      enabled = !enabled
+      sync()
+    },
+    show(open: boolean) {
+      shown = open
+      sync()
+    }
   }
 }

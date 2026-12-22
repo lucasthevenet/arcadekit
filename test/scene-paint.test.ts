@@ -7,18 +7,18 @@
  */
 import { expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Actions, Scene, Session } from "arcadekit"
-import { Canvas, Screen } from "arcadekit/browser"
+import { Input, Scene, Session } from "arcadekit"
+import { Canvas, Browser } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
 
-const Pad = Actions.actions("probe", {
-  open: Actions.button([Actions.key("KeyO")]),
-  slide: Actions.axis([Actions.keys("KeyA", "KeyD")])
+const Pad = Input.actions("probe", {
+  open: Input.button([Input.key("KeyO")]),
+  slide: Input.axis([Input.keys("KeyA", "KeyD")])
 })
 
 const Panel = Scene.local({ name: "Panel", props: Schema.Struct({ why: Schema.String }) })
 const PanelLogic = Panel.logic({})
-const PanelView = Screen.scene(PanelLogic).make({ view: h => h.p.attrs({ id: "panel" }).children(h.props.why) })
+const PanelView = Browser.scene(PanelLogic).make({ view: h => h.p.attrs({ id: "panel" }).children(h.props.why) })
 
 const Dot = Scene.simulation({ name: "Dot", model: Schema.Struct({ x: Schema.Int }) })
 const DotLogic = Dot.logic({ init: () => ({ x: 0 }), step: $ => $.evolve({ x: n => n + 1 }) })
@@ -26,7 +26,7 @@ const DotLogic = Dot.logic({ init: () => ({ x: 0 }), step: $ => $.evolve({ x: n 
 /** A shell whose view places a panel while an action is held, and another once the tick passes two. */
 const Shell = Scene.local({ name: "Shell", input: { open: Pad.open, slide: Pad.slide } })
 const ShellLogic = Shell.logic({ children: () => ({ dot: Session.local(DotLogic) }) })
-const ShellView = Screen.scene(ShellLogic).make({
+const ShellView = Browser.scene(ShellLogic).make({
   view: h => h.main(
     h.actions.open ? h.place(PanelView, { key: "held", props: { why: "held" } }) : null,
     h.actions.slide > 0.5 ? h.place(PanelView, { key: "slid", props: { why: "slid" } }) : null,
@@ -34,7 +34,7 @@ const ShellView = Screen.scene(ShellLogic).make({
   )
 })
 
-const DotView = Screen.scene(DotLogic).make({
+const DotView = Browser.scene(DotLogic).make({
   view: (h, model) => h.section(
     model.x > 2 ? h.place(PanelView, { key: "late", props: { why: "late" } }) : null,
     h.p(String(model.x))
@@ -80,7 +80,7 @@ it.effect("a view of a simulation node places a local child on the committed mod
 
 const Linked = Scene.local({ name: "Linked" })
 const LinkedLogic = Linked.logic({ children: () => ({ dot: Session.local(DotLogic) }) })
-const LinkedView = Screen.scene(LinkedLogic).make({
+const LinkedView = Browser.scene(LinkedLogic).make({
   view: h => h.main(
     h.span.attrs({ id: "status" }).children(h.links.dot?.status ?? "none"),
     h.links.dot?.status === "live" ? h.place(PanelView, { key: "live", props: { why: "live" } }) : null,
@@ -101,7 +101,7 @@ const Twice = Scene.local({ name: "Twice" })
 const TwiceLogic = Twice.logic({
   children: () => ({ one: Session.local(DotLogic), two: Session.local(DotLogic, { key: "b" }) })
 })
-const TwiceView = Screen.scene(TwiceLogic).make({
+const TwiceView = Browser.scene(TwiceLogic).make({
   view: h => {
     asked++
     return h.main(h.children.one(DotView), h.children.two(DotView))
@@ -133,8 +133,8 @@ const Inner = Canvas.scene(BadgeLogic).make({
   view: h => [h.place(BadgePanel, { key: "always" }), h.size[1] === 180 ? h.place(BadgePanel, { key: "sized" }) : null]
 })
 const Stage = Canvas.scene(DotLogic).make({ size: [320, 180], view: h => [h.place(Inner, { key: "inner" })] })
-const Viewing = Screen.scene(DotLogic).make({ view: h => h.div(h.viewport(Stage, { label: "A stage" })) })
-const Around = Screen.scene(ShellLogic).make({ view: h => h.main.children(h.children.dot(Viewing)) })
+const Viewing = Browser.scene(DotLogic).make({ view: h => h.div(h.viewport(Stage, { label: "A stage" })) })
+const Around = Browser.scene(ShellLogic).make({ view: h => h.main.children(h.children.dot(Viewing)) })
 
 it.effect("a panel drawn inside another reads that surface's size while the commit asks it for children", () =>
   Effect.gen(function*() {
@@ -150,16 +150,16 @@ const DialLogic = Dial.logic({
   init: () => ({ held: 0 }),
   step: $ => $.input.open ? $.evolve({ held: n => n + 1 }) : $
 })
-const DialView = Screen.scene(DialLogic).make({
+const DialView = Browser.scene(DialLogic).make({
   view: h => h.section(h.actions.open ? h.place(PanelView, { key: "dial", props: { why: "dial" } }) : null)
 })
 // The dial sits below the session's root, because the root shares its path with the session node that shows it.
 const Rig = Scene.simulation({ name: "Rig" })
 const RigLogic = Rig.logic({ children: () => ({ dial: Scene.child(DialLogic) }) })
-const RigView = Screen.scene(RigLogic).make({ view: h => h.div(h.children.dial(DialView)) })
+const RigView = Browser.scene(RigLogic).make({ view: h => h.div(h.children.dial(DialView)) })
 const Desk = Scene.local({ name: "Desk" })
 const DeskLogic = Desk.logic({ children: () => ({ rig: Session.local(RigLogic) }) })
-const DeskView = Screen.scene(DeskLogic).make({ view: h => h.main(h.children.rig(RigView)) })
+const DeskView = Browser.scene(DeskLogic).make({ view: h => h.main(h.children.rig(RigView)) })
 
 it.effect("a view inside a session places a child on the action its own simulation hears", () =>
   Effect.gen(function*() {
@@ -179,17 +179,17 @@ it.effect("a view inside a session places a child on the action its own simulati
   }))
 
 const Sign = Scene.local({ name: "Sign", key: Schema.String })
-const SignView = Screen.scene(Sign.logic({})).make({ view: h => h.p.children(h.key) })
+const SignView = Browser.scene(Sign.logic({})).make({ view: h => h.p.children(h.key) })
 const signs = (story: { readonly state: { readonly nodes: readonly { readonly path: string }[] } }) =>
   story.state.nodes.flatMap(node => node.path.includes("/Sign:") ? [node.path.split("/").slice(-2).join("/")] : [])
 
 it.effect("asks every view of a child, whether its parent or an HTML view beside a surface draws it", () =>
   Effect.gen(function*() {
-    const board = (name: string, shared: string) => Screen.scene(DotLogic).make({
+    const board = (name: string, shared: string) => Browser.scene(DotLogic).make({
       view: h => h.div(h.place(SignView, { key: name }), h.place(SignView, { key: shared }))
     })
     const Near = board("near", "both"), Far = board("far", "both")
-    const View = Screen.scene(ShellLogic).make({ view: h => h.main(h.children.dot(Near), h.children.dot(Far)) })
+    const View = Browser.scene(ShellLogic).make({ view: h => h.main(h.children.dot(Near), h.children.dot(Far)) })
     const story = yield* Story.run(View, { actions: [Pad] })
     yield* story.tick(2)
     // The sign both of them place is one scene.
@@ -204,13 +204,13 @@ it.effect("asks a view only about the members it draws", () =>
     const TrackLogic = Track.logic({
       children: () => ({ cars: ["mint", "coral", "teal"].map(key => Scene.child(CarLogic, { key })) })
     })
-    const car = (sign: string) => Screen.scene(CarLogic).make({ view: h => h.b(h.place(SignView, { key: sign })) })
+    const car = (sign: string) => Browser.scene(CarLogic).make({ view: h => h.b(h.place(SignView, { key: sign })) })
     const Mine = car("mine"), Theirs = car("theirs")
-    const TrackView = Screen.scene(TrackLogic).make({
+    const TrackView = Browser.scene(TrackLogic).make({
       view: h => h.div(h.children.cars(Mine, { key: "mint" }), h.children.cars(Theirs, { key: "coral" }))
     })
     const Garage = Scene.local({ name: "Garage" })
-    const View = Screen.scene(Garage.logic({ children: () => ({ track: Session.local(TrackLogic) }) })).make({
+    const View = Browser.scene(Garage.logic({ children: () => ({ track: Session.local(TrackLogic) }) })).make({
       view: h => h.main(h.children.track(TrackView))
     })
     const story = yield* Story.run(View)

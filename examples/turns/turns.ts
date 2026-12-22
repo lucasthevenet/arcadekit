@@ -6,8 +6,8 @@
  * screen it shows between rounds, and deals a new draft by changing the session's key.
  */
 import { Result, Schema } from "effect"
-import { Actions, Event, Message, Scene, Session } from "arcadekit"
-import { Screen } from "arcadekit/browser"
+import { Input, Event, Message, Scene, Session } from "arcadekit"
+import { Browser } from "arcadekit/browser"
 import { Turns } from "arcadekit/turns"
 
 export const fruit = ["Apple", "Pear", "Plum"] as const
@@ -132,12 +132,12 @@ export function hare(m: Model): Fruit {
 }
 
 /** Keys for the three cards, the harvest screen and a fresh draft. Taps go through the view's own buttons. */
-export const Keys = Actions.actions("orchard", {
-  apple: Actions.button([Actions.key("Digit1")]),
-  pear: Actions.button([Actions.key("Digit2")]),
-  plum: Actions.button([Actions.key("Digit3")]),
-  next: Actions.button([Actions.key("Enter")]),
-  restart: Actions.button([Actions.key("KeyR")])
+export const Keys = Input.actions("orchard", {
+  apple: Input.button([Input.key("Digit1")]),
+  pear: Input.button([Input.key("Digit2")]),
+  plum: Input.button([Input.key("Digit3")]),
+  next: Input.button([Input.key("Enter")]),
+  restart: Input.button([Input.key("KeyR")])
 })
 
 /** Keep this fruit, raised by the card the player tapped. */
@@ -205,7 +205,7 @@ const pelts = {
     "M25 24Q11 1 22 11L29 24M55 24Q69 1 58 11L51 24"]
 } as const
 
-export const TableView = Screen.scene(TableLogic).make({
+export const TableView = Browser.scene(TableLogic).make({
   view: (h, seen) => {
     /** One fruit, drawn from its silhouette: a body, a shadow clipped to it, a stalk, a leaf and a face. */
     const fruitArt = (at: number) => {

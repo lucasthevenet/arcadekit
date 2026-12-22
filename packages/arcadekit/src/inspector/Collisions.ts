@@ -1,3 +1,11 @@
+/**
+ * The physics geometry of a scene, as line segments a view or an overlay can draw.
+ *
+ * A world belongs to its scene, so the lines come from one node's world and from nothing else. Read that world with
+ * `Story.world`, `Local.world` or `h.world` and hand it here; the vertices are valid while the engine is open.
+ */
+import { compiledOf } from "../internal/kernel/contract.js"
+import type { ShapeIn } from "../internal/kernel/reading.js"
 import type * as Scene from "../Scene.js"
 
 export interface Lines {
@@ -6,26 +14,52 @@ export interface Lines {
   readonly vertices: Float32Array
 }
 
-/** Extract collision geometry for a custom view, including historical snapshots. */
-export function lines<D extends Scene.Spec>(scene: Scene.Scene<D>, state: Scene.State<NoInfer<D>>): readonly Lines[] {
-  const data = scene.spec.world?.["~arcadekit/World"].metrics?.(state.world)
-  return data?.physics.map(solver => ({ dimension: solver.dimension, vertices: solver.lines() })) ?? []
-}
-
+/** One endpoint on its way to the screen, with the node it came from. */
 export interface Point {
   readonly x: number
   readonly y: number
   readonly z: number
   readonly dimension: 2 | 3
   readonly scene: string
-  readonly instance: number
+  /** The node's path inside its session. */
+  readonly path: string
   readonly tick: number
+  /** The logical size of the surface the lines are drawn on. */
   readonly size: readonly [number, number]
 }
 
 export interface Options {
-  /** Return logical screen coordinates or undefined to clip a vertex. Defaults to x and y. */
+  /**
+   * The canvas the overlay is drawn over and the logical size the panel draws in, asked for on each paint. A renderer
+   * panel owns its canvas, so the page that mounted it says which one this is.
+   */
+  readonly surface: () => { readonly canvas: HTMLCanvasElement; readonly size: readonly [number, number] } | undefined
+  /** Return logical surface coordinates, or `undefined` to clip a vertex. Defaults to x and y. */
   readonly project?: (point: Point) => { readonly x: number; readonly y: number } | undefined
   readonly visible?: boolean
   readonly color?: string
+}
+
+/**
+ * The solvers of one node's ECS world, each as a flat list of line endpoints.
+ *
+ * @example
+ * ```ts
+ * import { Collisions } from "arcadekit/inspector"
+ * import { Story } from "arcadekit/testing"
+ *
+ * declare const Landing: never
+ * // const [solver] = Collisions.lines(Landing, story.world(Landing))
+ * ```
+ *
+ * @category Collisions
+ * @since 1.0.0-alpha.3
+ */
+export function lines<C extends Scene.AnyContract>(
+  scene: C, world: ShapeIn<C>["world"] | undefined
+): readonly Lines[] {
+  if (world === undefined) return []
+  const plan = compiledOf(scene)?.options.world
+  const data = plan?.["~arcadekit/World"].metrics?.(world)
+  return data?.physics.map(solver => ({ dimension: solver.dimension, vertices: solver.lines() })) ?? []
 }

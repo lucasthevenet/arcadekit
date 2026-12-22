@@ -6,8 +6,7 @@ import { Interest, Replica } from "arcadekit/replication"
 const Grid = Scene.simulation({ name: "Grid" })
 const GridLogic = Grid.logic({})
 const contract = Replica.define({
-  name: "grid", version: 1, shared: Schema.Int, entity: Schema.Struct({ x: Schema.Int, y: Schema.Int }),
-  interpolate: (a, b, t) => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t })
+  name: "grid", version: 1, shared: Schema.Int, entity: Schema.Struct({ x: Schema.Int, y: Schema.Int })
 })
 const grid = Array.from({ length: 1024 }, (_, i) => ({ id: String(i), x: i % 32, y: i >> 5 }))
 const visible = Interest.box({ x: 0, y: 0 }, { x: 15, y: 15 })
@@ -30,7 +29,6 @@ for (let tick = 0; tick < count + 100; tick++) {
   const packet = publisher.snapshot(frame)!
   const update = client.receive(packet)
   publisher.control(update.reply)
-  client.sample(frame.tick - 0.5)
   const elapsed = performance.now() - start
   const complete = full.snapshot(frame)!
   reference.receive(complete)
@@ -43,5 +41,5 @@ for (let tick = 0; tick < count + 100; tick++) {
 }
 times.sort((a, b) => a - b)
 console.log(`${count} confirmed views, 1,024 candidates, 256 visible, 16 moving, ${deltas} deltas`)
-console.log(`Publish, receive, ACK and interpolate (ms)   median ${times[500]!.toFixed(3)}   p95 ${times[950]!.toFixed(3)}`)
+console.log(`Publish, receive and ACK (ms)   median ${times[500]!.toFixed(3)}   p95 ${times[950]!.toFixed(3)}`)
 console.log(`UTF-8 payload   ${payload} bytes vs ${baseline} full   ${(100 - 100 * payload / baseline).toFixed(1)}% smaller`)

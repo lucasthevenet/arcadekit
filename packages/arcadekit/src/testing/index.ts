@@ -1,9 +1,7 @@
-/** Drive a scene one step at a time and assert its model and emitted events. */
+/** Drive a scene, a simulation or a whole screen one tick at a time and read what it commits. */
 export * as Story from "./Story.js"
-/** Generate simulation scenarios and check that a rule holds across many runs. */
+/** Generate play for a scene tree and check that a rule holds across many runs. */
 export * as Property from "./Property.js"
-/** Generate play for a scene tree on the kernel and check that a rule holds across many runs. */
-export * as SceneProperty from "./SceneProperty.js"
 /** Connect two simulated endpoints to test a game under changing network conditions. */
 export * as TestNetwork from "./TestNetwork.js"
 /** Drive input bindings with virtual hardware in repeatable tests. */

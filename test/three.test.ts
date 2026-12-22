@@ -3,9 +3,7 @@ import { it } from "@effect/vitest"
 import { Effect } from "effect"
 import * as T from "three"
 import { Asset } from "arcadekit/assets"
-import { BrowserHost, Renderer } from "arcadekit/browser"
 import { Three } from "@arcadekit/three"
-import { Rink } from "./legacy-rink.ts"
 import { model, triangle } from "./triangle.ts"
 
 // Pack the triangle as a GLB with a binary chunk for the headless loader.
@@ -54,12 +52,4 @@ it.live("external glTF files and malformed payloads fail at decode without follo
     assert.equal(error.url, ref.source.url)
     if (ref === linked) assert.match(String(error.cause), /self-contained glTF/)
   }
-}))
-
-it.live("an invalid WebGL setup fails before the host opens a session", () => Effect.gen(function*() {
-  const screen = Three.configure({ pixelRatio: 0 }).scene(Rink).make({ size: [4, 4], view: () => [] })
-  const canvas = { ownerDocument: { defaultView: {} } } as HTMLCanvasElement
-  const error = yield* Effect.flip(Effect.scoped(BrowserHost.mountEffect(screen, {}, canvas)))
-  assert.ok(error instanceof Renderer.Unavailable)
-  assert.equal(error.backend, "Three.js")
 }))

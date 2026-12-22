@@ -7,6 +7,7 @@
 | Helper | Use |
 | --- | --- |
 | `h.children.run(RunView)` | Draw a child the logic selected. It draws nothing while there is none, so the view needs no condition. |
+| `h.children.boats.each(BoatView)` | Draw every child of a list, in tree order. `h.children.boats(BoatView, { key })` draws one of them. |
 | `h.place(Hud, { key, props })` | Add a local scene that only this view needs, such as a HUD. It lives while the view keeps placing it. |
 | `h.get(Other)`, `h.all(Other)` | Read what a scene in `uses` shares |
 | `h.props`, `h.key`, `h.tick`, `h.world` | This scene's own data |
@@ -14,7 +15,7 @@
 | `h.seats` | The players of this machine. Place one HUD for each. |
 | `h.viewport(Board)` | Draw this scene with a renderer inside an HTML view |
 
-The root view sets the logical `size`. Children draw in the same coordinates. Use `Screen.scene(logic)` for an HTML view, where `h.div` and the other elements come from Effect UI and `.on("click", new Message())` sends to this scene. `Pixi`, `Three` and `Vgpu` from their own packages work the same way as `Canvas`. Handle `Renderer.Unavailable` when a GPU renderer may not start.
+The root view sets the logical `size`. Children draw in the same coordinates. Use `Browser.scene(logic)` for an HTML view, where `h.div` and the other elements come from Effect UI and `.on("click", new Message())` sends to this scene. `Pixi`, `Three` and `Vgpu` from their own packages work the same way as `Canvas`. Handle `Renderer.Unavailable` when a GPU renderer may not start.
 
 The lamp prompt uses [the decision's selector](./modeling.md) with the committed position. The next press is decided on `h.tick + 1`, so the prompt goes away one tick before the fog closes the course.
 
@@ -79,13 +80,13 @@ Bindings live on [the action](./building-blocks.md), so the rules and the view n
 
 | Source | For |
 | --- | --- |
-| `Actions.keys(negative, positive)`, `Actions.key(code)` | Physical key codes, such as `KeyW` |
-| `Actions.padAxis(name)`, `Actions.pad(name)` | A gamepad stick or button |
-| `Actions.pointer(axis, { zone })`, `Actions.press({ zone })`, `Actions.wheel(axis)` | Mouse and touch on the surface |
+| `Input.keys(negative, positive)`, `Input.key(code)` | Physical key codes, such as `KeyW` |
+| `Input.padAxis(name)`, `Input.pad(name)` | A gamepad stick or button |
+| `Input.pointer(axis, { zone })`, `Input.press({ zone })`, `Input.wheel(axis)` | Mouse and touch on the surface |
 
 The strongest source wins, so a keyboard and a pad can both be plugged in. Give a second local player their own keys with `{ seats: { 1: [...] } }`. Add `{ repeat: { delay, interval } }` to a button for menu movement. Pass `{ steps }` to an axis to round it, which keeps network frames small.
 
-Pass every group to `Screen.run(view, element, { actions })`. Draw controls that show where to touch. Focus the game for keyboard input. Losing focus releases every control. Provide `Actions.layerBindings` to let players rebind actions and keep their choices.
+Pass every group to `Browser.run(view, element, { actions })`. Draw controls that show where to touch. Focus the game for keyboard input. Losing focus releases every control. Provide `Input.layerBindings` to let players rebind actions and keep their choices.
 
 Read [Input and local players](https://arcadekit.dev/guides/input/).
 
@@ -101,11 +102,11 @@ Read [Sprites](https://arcadekit.dev/guides/sprites/), [Cameras](https://arcadek
 
 ## Own the mount for its entire lifetime
 
-`Screen.run(view, element, options)` owns the game until it is interrupted or fails. It needs a scope, so wrap it in `Effect.scoped`. Give it an empty element once that element exists. Keep the fiber, observe its errors and interrupt it with `Fiber.interrupt` on disposal or hot reload. The [entry](./layout.md) does this.
+`Browser.run(view, element, options)` owns the game until it is interrupted or fails. It needs a scope, so wrap it in `Effect.scoped`. Give it an empty element once that element exists. Keep the fiber, observe its errors and interrupt it with `Fiber.interrupt` on disposal or hot reload. The [entry](./layout.md) does this.
 
-For a page that is one simulation and nothing else, `Screen.game(RunView, { props })` makes the root view. Write a `Scene.local` root once there is a menu or a pause.
+For a page that is one simulation and nothing else, `Browser.game(RunView, { props })` makes the root view. Write a `Scene.local` root once there is a menu or a pause.
 
-`Screen.attach(view, element, options)` mounts the same tree without a clock. Its handle has `tick` and `draw`, for a test or a host that keeps its own time. Nothing moves until you call them. Closing the scope unmounts the game.
+`Browser.attach(view, element, options)` mounts the same tree without a clock. Its handle has `tick` and `draw`, for a test or a host that keeps its own time. Nothing moves until you call them. Closing the scope unmounts the game.
 
 Read [Run a game](https://arcadekit.dev/guides/game/).
 

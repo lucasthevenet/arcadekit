@@ -1,7 +1,7 @@
 import { Effect, Layer } from "effect"
 import { KeyValueStore } from "effect/persistence"
-import { Actions } from "arcadekit"
-import { Canvas, Screen } from "arcadekit/browser"
+import { Input } from "arcadekit"
+import { Canvas, Browser } from "arcadekit/browser"
 import { Vec2 } from "arcadekit/math"
 import {
   Advance, Controls, flowers, height, home, MeadowLogic, type Model, Pause, PatrolLogic, Reset, Select, sites, Sky,
@@ -64,7 +64,7 @@ export const play = (element: HTMLElement) => Effect.scoped(Effect.gen(function*
       return nodes
     }
   })
-  const Hud = Screen.scene(MeadowLogic).make({
+  const Hud = Browser.scene(MeadowLogic).make({
     view: (h, m) => {
       const { active, board } = m.bee
       const wet = Sky.matches(m.sky, "Wet")
@@ -135,6 +135,6 @@ export const play = (element: HTMLElement) => Effect.scoped(Effect.gen(function*
       )
     }
   })
-  const Patrol = Screen.scene(PatrolLogic).make({ view: h => h.children.meadow(Hud) })
-  yield* Screen.run(Patrol, element, { actions: [Controls] })
-})).pipe(Effect.provide(Layer.provide(Actions.layerBindings({ key: "ai" }), KeyValueStore.layerMemory)))
+  const Patrol = Browser.scene(PatrolLogic).make({ view: h => h.children.meadow(Hud) })
+  yield* Browser.run(Patrol, element, { actions: [Controls] })
+})).pipe(Effect.provide(Layer.provide(Input.layerBindings({ key: "ai" }), KeyValueStore.layerMemory)))

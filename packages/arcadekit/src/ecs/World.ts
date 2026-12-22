@@ -144,7 +144,7 @@ export function define<const C extends Component.Any, const R extends Resource.A
     initial: build => edit(undefined, build),
     commands: edit,
     "~arcadekit/World": Object.freeze({
-      produces: scheduler.produces, validate: scheduler.validate, scene: scheduler.scene, begin,
+      produces: scheduler.produces, scene: scheduler.scene, begin,
       encode: (state: unknown) => checkpoint.encode(lookup(state)),
       decode: (raw: unknown) => publish(checkpoint.decode(raw)),
       metrics(view) {

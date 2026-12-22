@@ -194,7 +194,7 @@ function submarine(p: Pen, sub: Extract<Contact, { _tag: "Sub" }>, at: Point, mi
 const bed = seabed()
 
 /**
- * Draw one chart on a kernel canvas panel. Everything here comes out of the projection: the sonar ring is around the
+ * Draw one chart on a canvas panel. Everything here comes out of the projection: the sonar ring is around the
  * submarine this member was told is its own, and the specimens are the ones inside it.
  */
 export function ocean(p: Pen, view: Chart, time: number, own: Point | undefined) {

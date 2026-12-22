@@ -21,12 +21,12 @@ This runner has a title, a race, a pause menu and a result. Start with the contr
 
 ```ts
 import { Effect, Schema } from "effect"
-import { Actions, Event, Message, Scene, Session } from "arcadekit"
+import { Input, Event, Message, Scene, Session } from "arcadekit"
 
-const Pad = Actions.actions("relay", {
-  boost: Actions.button([Actions.key("Space")]),
-  pause: Actions.button([Actions.key("KeyP")]),
-  confirm: Actions.button([Actions.key("Enter")])
+const Pad = Input.actions("relay", {
+  boost: Input.button([Input.key("Space")]),
+  pause: Input.button([Input.key("KeyP")]),
+  confirm: Input.button([Input.key("Enter")])
 })
 
 class Finished extends Event.make("Finished", { ticks: Schema.Int }) {}
@@ -156,7 +156,7 @@ This menu blocks the controls and lets the race run on behind it, which is the o
 The pause belongs to the page around the race. Nothing in the rules depends on it. A view can add such a scene itself with `h.place`.
 
 ```ts
-import { Canvas, Screen } from "arcadekit/browser"
+import { Canvas, Browser } from "arcadekit/browser"
 
 const Track = Canvas.scene(RaceLogic).make({
   size: [480, 160],
@@ -166,33 +166,33 @@ const Track = Canvas.scene(RaceLogic).make({
   ]
 })
 
-const PauseView = Screen.scene(PauseLogic).make({
+const PauseView = Browser.scene(PauseLogic).make({
   view: h => h.div(h.children.menu(
-    Screen.scene(PauseMenuLogic).make({ view: h => h.p("Paused. Press Enter to resume.") })
+    Browser.scene(PauseMenuLogic).make({ view: h => h.p("Paused. Press Enter to resume.") })
   ))
 })
 
-const RaceView = Screen.scene(RaceLogic).make({
+const RaceView = Browser.scene(RaceLogic).make({
   view: h => h.section(
     h.viewport(Track, { label: "The race. Press Space to boost." }),
     h.place(PauseView)
   )
 })
 
-const AppView = Screen.scene(AppLogic).make({
+const AppView = Browser.scene(AppLogic).make({
   view: h => h.main(
-    h.children.menu(Screen.scene(MenuLogic).make({ view: h => h.p("Press Enter to start.") })),
+    h.children.menu(Browser.scene(MenuLogic).make({ view: h => h.p("Press Enter to start.") })),
     h.children.race(RaceView),
-    h.children.results(Screen.scene(ResultsLogic).make({
+    h.children.results(Browser.scene(ResultsLogic).make({
       view: h => h.p(`Finished in ${h.props.ticks} ticks. Press Enter to return.`)
     }))
   )
 })
 
-const play = (element: Element) => Effect.scoped(Screen.run(AppView, element, { actions: [Pad] }))
+const play = (element: Element) => Effect.scoped(Browser.run(AppView, element, { actions: [Pad] }))
 ```
 
-`h.children.race(RaceView)` draws a child the logic selected and draws nothing while there is none. Not drawing a child leaves it running. `h.place(PauseView)` creates a local scene that lives while the view keeps placing it. A view can only place local scenes, so a drawing can never change what a simulation contains.
+`h.children.race(RaceView)` draws a child the logic selected and draws nothing while there is none. Not drawing a child leaves it running. For a list, `h.children.boats.each(BoatView)` draws every boat and `h.children.boats(BoatView, { key })` draws one. `h.place(PauseView)` creates a local scene that lives while the view keeps placing it. A view can only place local scenes, so a drawing can never change what a simulation contains.
 
 A view reads the scenes its logic lists in `uses`. It can list more of its own with `make({ uses: [Camera], view })`. The view of a simulation may read a local scene this way, for example to draw from the angle this player chose. The simulation still knows nothing about it. `h.get(Camera)` may be `undefined`, because nothing promises that the camera is mounted. [Domino Run](../../../../../../examples/dominoes/dominoes-three.ts) places its camera button beside the board and reads the angle in the Three.js view.
 

@@ -1,5 +1,27 @@
 import * as Context from "effect/Context"
-import type { GamepadState, Pointer } from "./controller.js"
+
+export interface GamepadState {
+  readonly connected?: boolean
+  readonly axes: readonly number[]
+  readonly buttons: readonly { readonly pressed: boolean; readonly value: number }[]
+}
+
+/** Absolute positions are fractions of the surface. Movement and wheel distances are CSS pixels. */
+export interface Pointer {
+  readonly type: "down" | "move" | "up" | "cancel"
+  readonly device: "mouse" | "pen" | "touch"
+  readonly id: number
+  readonly x: number
+  readonly y: number
+  readonly buttons: number
+  readonly dx?: number
+  readonly dy?: number
+  /**
+   * Where the pointer is inside the renderer surface it is over, in fractions from that surface's top left, or
+   * absent when it is over none. A host that paints on canvases fills this in; a headless one leaves it out.
+   */
+  readonly on?: { readonly x: number; readonly y: number }
+}
 
 /** A mounted reader accepts ordered hardware observations without depending on the DOM. */
 export interface Receiver {

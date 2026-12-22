@@ -8,7 +8,7 @@
  * Run with `node --expose-gc bench/scene-world.ts`.
  */
 import { Schema } from "effect"
-import { Actions, Scene, Session } from "arcadekit"
+import { Input, Scene, Session } from "arcadekit"
 import { Component, Field, Phase, Prefab, Query, System, World } from "arcadekit/ecs"
 
 const Position = Component.struct("Position", { x: Field.f32(), y: Field.f32() })
@@ -64,7 +64,7 @@ function offline(size: number) {
   for (let tick = 1; tick <= samples + warmup; tick++) {
     const start = performance.now()
     line.enroll(tick, ["0"])
-    line.submit(tick, "0", Actions.neutral)
+    line.submit(tick, "0", Input.neutral)
     line.settle(tick)
     const end = performance.now()
     if (tick > warmup) times.push(end - start)
@@ -81,8 +81,8 @@ function offline(size: number) {
 function client(size: number, lead: number, changeEvery: number) {
   const { line } = Session.run(Session.local(swarm(size), { seats: 2 }))
   const seats = ["0", "1"]
-  const pushing: Actions.Frame = { actions: { "bench.push": 1 }, groups: [], messages: [] }
-  const frameAt = (tick: number) => Math.floor(tick / changeEvery) % 2 === 0 ? Actions.neutral : pushing
+  const pushing: Input.Frame = { actions: { "bench.push": 1 }, groups: [], messages: [] }
+  const frameAt = (tick: number) => Math.floor(tick / changeEvery) % 2 === 0 ? Input.neutral : pushing
   const predicted: number[] = []
   const confirmed: number[] = []
   for (let tick = 1; tick <= samples + warmup + lead; tick++) {

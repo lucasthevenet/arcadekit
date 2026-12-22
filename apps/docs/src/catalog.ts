@@ -32,6 +32,9 @@ export const sections = {
   ],
   "Testing and debugging": [
     "testing", "advanced", "inspector", "profiling", "validation", "tests"
+  ],
+  "Upgrading": [
+    "migration"
   ]
 } as const
 

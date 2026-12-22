@@ -1,7 +1,7 @@
 /**
  * Parcel Pier: one crossing of the harbor, and one parcel that must arrive exactly once.
  *
- * The crossing is a kernel simulation of its own, and the policy that records it runs on the authority of the
+ * The crossing is a simulation of its own, and the policy that records it runs on the authority of the
  * session a tree opens, on confirmed ticks only, so a predicted finish never writes a parcel.
  */
 import { Effect, Schema } from "effect"

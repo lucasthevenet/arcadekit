@@ -3,7 +3,7 @@ import { Effect, Option, Schema } from "effect"
 import { describe, expect, it } from "vitest"
 import { Message, Scene, Session } from "arcadekit"
 import { Save } from "arcadekit/save"
-import { Screen } from "arcadekit/browser"
+import { Browser } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
 
 const Slot = Save.define("harbor-session", { version: 1, schema: Schema.String })
@@ -48,7 +48,7 @@ const dock = (resume: string | undefined, every = 3) =>
   })
 
 const screen = (resume: string | undefined, every?: number) =>
-  Screen.scene(dock(resume, every)).make({ view: (h, model) => h.p.children(String(model.revision)) })
+  Browser.scene(dock(resume, every)).make({ view: (h, model) => h.p.children(String(model.revision)) })
 
 const ticksOf = (checkpoint: string) =>
   (JSON.parse(checkpoint) as { readonly nodes: readonly { readonly model: { readonly ticks: number } }[] })
@@ -85,7 +85,7 @@ describe("a session checkpoint taken from a local tree", () => {
     Effect.runPromise(Effect.scoped(Effect.provide(
       Effect.gen(function*() {
         // A checkpoint of another simulation: readable JSON, wrong scene.
-        const other = yield* Story.run(Screen.scene(
+        const other = yield* Story.run(Browser.scene(
           Scene.local({ name: "Berth" }).logic({ children: () => ({ sea: Session.local(SkyLogic) }) })
         ).make({ view: h => h.p.children("berth") }))
         yield* other.tick(2)

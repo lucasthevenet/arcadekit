@@ -1,7 +1,7 @@
-import type { Effect } from "effect"
-import { Input } from "arcadekit"
-import { Canvas } from "arcadekit/browser"
-import { Drop, marbles, pegDrop, pegs, scale, scores } from "../legacy-profiling.ts"
+import { Schema } from "effect"
+import { Input, Message, Scene, Session } from "arcadekit"
+import { Browser, Canvas } from "arcadekit/browser"
+import { Drop, marbles, type pegDrop, pegs, scale, scores } from "../../examples/profiling/profiling.ts"
 
 const accents = ["#74aaff", "#a699fc", "#63ddcd", "#ffd669", "#63ddcd", "#a699fc", "#74aaff"]
 const width = 560, height = 420
@@ -61,18 +61,27 @@ export function backdrop() {
   return image
 }
 
-const release = (bin: number) => new Drop({ x: (bin + .5) * 1.6, burst: false })
+/** A tap drops one marble where it lands, and the space key drops one over the middle. */
+export const Pad = Input.actions("trial", {
+  aim: Input.axis([Input.pointer("x", { surface: true })]),
+  tap: Input.button([Input.press({ surface: true })]),
+  middle: Input.button([Input.key("Space")])
+})
 
-export function board(scene: Effect.Success<typeof pegDrop>, image: HTMLCanvasElement) {
-  return Canvas.configure({ pixelRatio: 2 }).scene(scene).make({
+/** Asked by the trial itself, on its own schedule. */
+export class Burst extends Message.make("Burst") {}
+
+const Trial = Scene.local({
+  name: "Trial",
+  model: Schema.Struct({ inputs: Schema.Int, bursts: Schema.Int }),
+  input: Pad,
+  messages: [Burst]
+})
+
+/** A page that carries on with a saved board. The counters say how many drops the board itself reported. */
+export function board({ PegDrop, PegDropLogic }: ReturnType<typeof pegDrop>, image: HTMLCanvasElement, resume: string) {
+  const Board = Canvas.configure({ pixelRatio: 2 }).scene(PegDropLogic).make({
     size: [width, height],
-    profiles: [{
-      name: "Controls",
-      onPress: { Space: release(3) },
-      triggers: [...scores.map((_, i) => Input.press(
-        Input.touch({ x: i / 7, width: 1 / 7, y: 0, height: 1 }), release(i)
-      )), Input.press(Input.mouse(), release(3))]
-    }],
     view(h) {
       const nodes = [h.image("board", { image, x: 0, y: 0, width, height })]
       for (const { entity, pose } of h.world.rows(marbles)) {
@@ -88,4 +97,21 @@ export function board(scene: Effect.Success<typeof pegDrop>, image: HTMLCanvasEl
       return nodes
     }
   })
+  const Stage = Browser.scene(PegDropLogic).make({ view: h => h.viewport(Board, { label: "Pegboard" }) })
+  const TrialLogic = Trial.logic({
+    uses: [Scene.optional(PegDrop)],
+    children: () => ({ board: Session.local(PegDropLogic, { resume, seats: 1 }) }),
+    init: () => ({ inputs: 0, bursts: 0 }),
+    update: { Burst: $ => $.send(PegDrop, new Drop({ x: 5.6, burst: true })) },
+    press: {
+      tap: $ => $.send(PegDrop, new Drop({ x: ($.input.aim + 1) * 5.6, burst: false })),
+      middle: $ => $.send(PegDrop, new Drop({ x: 5.6, burst: false }))
+    },
+    on: {
+      PegDrop: {
+        Released: ($, { burst }) => burst ? $.evolve({ bursts: n => n + 1 }) : $.evolve({ inputs: n => n + 1 })
+      }
+    }
+  })
+  return Browser.scene(TrialLogic).make({ view: h => h.div(h.children.board(Stage)) })
 }

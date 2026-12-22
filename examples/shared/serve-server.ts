@@ -22,7 +22,7 @@ const program = Effect.scoped(Effect.gen(function*() {
     http.listen(port, "127.0.0.1", () => resume(Effect.void))
   })
   console.log(`Open http://127.0.0.1:${port} in one or two tabs.`)
-  // A kernel host lives in this scope and never exits on its own, so the process runs until it is signalled.
+  // A host lives in this scope and never exits on its own, so the process runs until it is signalled.
   yield* Effect.never
 }))
 const fiber = Effect.runFork(program)

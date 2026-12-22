@@ -4,13 +4,13 @@
  */
 import { Effect, Layer, Schema } from "effect"
 import { describe, expect, it } from "vitest"
-import { Actions, Player, Scene, Session } from "arcadekit"
-import { Screen } from "arcadekit/browser"
+import { Input, Player, Scene, Session } from "arcadekit"
+import { Browser } from "arcadekit/browser"
 import { SessionHost } from "arcadekit/server"
 import { Story } from "arcadekit/testing"
 import { Transport } from "arcadekit/transport"
 
-const Pad = Actions.actions("seats", { go: Actions.button([Actions.key("KeyG")]) })
+const Pad = Input.actions("seats", { go: Input.button([Input.key("KeyG")]) })
 
 const Runner = Scene.simulation({
   name: "Runner",
@@ -41,7 +41,7 @@ const open = (seats: number, maxPlayers?: number) =>
 const runners = (host: SessionHost.Host) =>
   host.session.state.nodes.flatMap(node => (node.path.includes("Runner:") ? [node.path.split(":")[1]!] : []))
 
-const FieldView = Screen.scene(FieldLogic).make({
+const FieldView = Browser.scene(FieldLogic).make({
   view: h => h.p.attrs({ id: "seats" }).children(h.seats.map(({ seat, player }) => seat + ":" + player).join(","))
 })
 const Lobby = Scene.local({ name: "Lobby" })
@@ -49,7 +49,7 @@ const LobbyLogic = Lobby.logic({
   uses: [Scene.optional(Field)],
   children: () => ({ field: Session.online(FieldLogic, { room: "field", seats: 2 }) })
 })
-const LobbyView = Screen.scene(LobbyLogic).make({ view: h => h.div(h.children.field(FieldView)) })
+const LobbyView = Browser.scene(LobbyLogic).make({ view: h => h.div(h.children.field(FieldView)) })
 
 /** A room that gives this machine one member of a two-member match and hosts the other end itself. */
 const room = (member: string) =>
@@ -134,16 +134,16 @@ describe("seats of a kernel session", () => {
     Effect.runPromise(Effect.scoped(Effect.gen(function*() {
       const host = yield* open(1, 2)
       const holding = {
-        ...Actions.neutral, actions: { [Pad.go.id]: { held: true, pressed: false } }
+        ...Input.neutral, actions: { [Pad.go.id]: { held: true, pressed: false } }
       }
       yield* Effect.scoped(Effect.gen(function*() {
         const seat = yield* host.admit({ player: "1" })
         const [here, there] = yield* Transport.pair()
         yield* seat.serve(there)
-        yield* Effect.orDie(host.advance({ "0": Actions.neutral }))
+        yield* Effect.orDie(host.advance({ "0": Input.neutral }))
         for (let tick = 2; tick < 12; tick++) yield* here.send(host.wire.input("field", "1", tick, holding))
         while (host.peers[0]!.received < 10) yield* Effect.yieldNow
-        yield* Effect.orDie(host.advance({ "0": Actions.neutral }))
+        yield* Effect.orDie(host.advance({ "0": Input.neutral }))
       }))
       // Taken again before the match ran another tick, by somebody who has sent nothing yet.
       const seat = yield* host.admit({ player: "1" })
@@ -151,7 +151,7 @@ describe("seats of a kernel session", () => {
       yield* seat.serve(there)
       const last = host.session.state.nodes.find(node => node.path.includes("Runner:1"))!
       expect(last.model).toEqual({ steps: 1 })
-      for (let i = 0; i < 9; i++) yield* Effect.orDie(host.advance({ "0": Actions.neutral }))
+      for (let i = 0; i < 9; i++) yield* Effect.orDie(host.advance({ "0": Input.neutral }))
       const mine = host.session.state.nodes.find(node => node.path.includes("Runner:1"))!
       expect(mine.mounted).toBeGreaterThan(last.mounted)
       expect(mine.model).toEqual({ steps: 0 })
@@ -195,11 +195,11 @@ describe("seats of a kernel session", () => {
       yield* Effect.scoped(Effect.gen(function*() {
         const [, link] = yield* Transport.pair()
         yield* other.serve(link)
-        yield* Effect.orDie(host.advance({ "0": Actions.neutral }))
+        yield* Effect.orDie(host.advance({ "0": Input.neutral }))
       }))
       // The second link is gone and its member still holds a seat, so the host plays it neutral and the match runs on.
       const was = host.session.confirmed.tick
-      for (let i = 0; i < 10; i++) yield* Effect.orDie(host.advance({ "0": Actions.neutral }))
+      for (let i = 0; i < 10; i++) yield* Effect.orDie(host.advance({ "0": Input.neutral }))
       expect(host.session.confirmed.tick).toBeGreaterThan(was)
       expect(host.members).toContainEqual({ player: "1", present: false, held: true })
     }))))

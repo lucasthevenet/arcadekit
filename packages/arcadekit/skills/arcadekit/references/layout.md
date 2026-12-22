@@ -66,13 +66,13 @@ The entry supplies storage to the campaign. The same rules run in a test without
 ```ts
 // src/web/main.ts
 import { Effect, Fiber } from "effect"
-import { Screen } from "arcadekit/browser"
+import { Browser } from "arcadekit/browser"
 import { IndexedDB } from "arcadekit/save"
 import { Boat, Menu } from "../run/controls.ts"
 import { CampaignScreen } from "./CampaignScreen.ts"
 
 export function mount(element: HTMLElement) {
-  const play = Screen.run(CampaignScreen, element, { actions: [Boat, Menu] }).pipe(
+  const play = Browser.run(CampaignScreen, element, { actions: [Boat, Menu] }).pipe(
     Effect.scoped,
     Effect.provide(IndexedDB.layer("beacon-run")),
     Effect.tapError(error => Effect.logError(error))

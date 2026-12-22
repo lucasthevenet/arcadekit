@@ -1,33 +1,48 @@
+/**
+ * Measure a running game: what each tick cost, which ECS systems spent it, how much memory the worlds hold
+ * and what crossed the network.
+ *
+ * It watches through the probe of a session, so a game nobody profiles pays nothing.
+ */
 import * as Data from "effect/Data"
 import * as Effect from "effect/Effect"
 import type * as Scope from "effect/Scope"
-import type { Source } from "../internal/trace.js"
 import type { Connection } from "../transport/Transport.js"
-import { recorder } from "./recorder.js"
+import type { Source } from "./source.js"
+import { track } from "./tracking.js"
 import { counters, measuring } from "./traffic.js"
 
+export type { Source }
+
 export interface Options {
-  /** Independent limits for simulation ticks and display frames. Defaults to 300. */
+  /** How many ticks and display frames to keep. Defaults to 300. */
   readonly maxTicks?: number
   /** Monotonic clock in milliseconds. Defaults to performance.now(). */
   readonly now?: () => number
-  /** Bytes used by the JS heap. Defaults to performance.memory when available. */
+  /** Bytes used by the JS heap. Defaults to performance.memory where it exists. */
   readonly heapUsed?: () => number | undefined
-  /** Transport totals or a sample from a custom network stack. Overrides matching automatic counters. */
+  /** Traffic totals, usually `traffic().read`. A session's own prediction counters are added to them. */
   readonly network?: () => Network
+  /** Simulation steps per second, for the budget. A host says its own rate; a bare session defaults to 60. */
+  readonly hz?: number
 }
 
 export interface System {
   readonly name: string
   readonly phase: string
-  /** Relative to the start of this scene's step. */
+  /** Relative to the first measurement of this node in this tick. */
   readonly offsetMs: number
   readonly ms: number
 }
 
-export interface Step {
+/** The ECS systems of one node, as they ran in one tick. A node without a world takes no samples. */
+export interface Node {
+  /** The session the node belongs to, by the path of the node that selected it. The local tree is the empty path. */
+  readonly at: string
+  /** The node's path inside its session. */
+  readonly path: string
   readonly scene: string
-  readonly instance: number
+  /** From the first system of this node to the last. */
   readonly ms: number
   readonly systems: readonly System[]
 }
@@ -37,7 +52,7 @@ export interface Memory {
   readonly slots: number
   /** Typed ECS columns and presence maps, including spare capacity. */
   readonly columnBytes: number
-  /** Serialized solver snapshots in the selected world states. */
+  /** Serialized solver snapshots in the committed worlds. */
   readonly physicsBytes: number
   readonly bodies: number
   readonly contacts: number
@@ -54,15 +69,16 @@ export interface Network {
   readonly queued?: number
   readonly lostPackets?: number
   readonly rttMs?: number
+  /** How far the prediction of the furthest session ran ahead of its confirmed tick. */
   readonly lead?: number
   readonly rollbacks?: number
 }
 
 export interface Tick {
   readonly tick: number
-  /** Sum of scene steps. Null if prediction happened before attachment. */
+  /** The whole tick, when a host measured it. A session a test steps reports its measured ECS work instead. */
   readonly ms: number | null
-  readonly scenes: readonly Step[]
+  readonly nodes: readonly Node[]
   readonly memory: Memory
   readonly network: Network | undefined
 }
@@ -77,7 +93,7 @@ export interface Frame {
 }
 
 export interface Report {
-  readonly format: 1
+  readonly format: 2
   readonly ticks: readonly Tick[]
   readonly frames: readonly Frame[]
   readonly summary: {
@@ -89,7 +105,7 @@ export interface Report {
     readonly dropped: number
     readonly sampleErrors: number
   }
-  /** Current counters, including traffic since the most recent commit. */
+  /** Current counters, including traffic since the most recent tick. */
   readonly network: Network | undefined
 }
 
@@ -101,12 +117,34 @@ export interface Handle {
 
 export class Unavailable extends Data.TaggedError("ProfilerUnavailable")<{ readonly cause: unknown }> {}
 
-/** Observe one running session until scope exit. No DOM or replay encoding is required. */
+/**
+ * Watch one session or one mounted host until the scope closes. No DOM and no replay encoding is needed.
+ *
+ * @example
+ * ```ts
+ * import { Effect, Schema } from "effect"
+ * import { Scene, Session } from "arcadekit"
+ * import { Profiler } from "arcadekit/inspector"
+ *
+ * const Counter = Scene.simulation({ name: "Counter", model: Schema.Struct({ ticks: Schema.Int }) })
+ * const CounterLogic = Counter.logic({ init: () => ({ ticks: 0 }), step: $ => $.evolve({ ticks: n => n + 1 }) })
+ *
+ * export const report = Effect.scoped(Effect.gen(function*() {
+ *   const session = Session.run(Session.local(CounterLogic))
+ *   const profile = yield* Profiler.attach(session, { maxTicks: 120 })
+ *   yield* session.tick()
+ *   return yield* profile.snapshot
+ * }))
+ * ```
+ *
+ * @category Profiling
+ * @since 1.0.0-alpha.3
+ */
 export function attach(source: Source, options: Options = {}): Effect.Effect<Handle, Unavailable, Scope.Scope> {
   return Effect.acquireRelease(
     Effect.try({
       try: () => {
-        const log = recorder(source, options)
+        const log = track(source, options)
         return { snapshot: Effect.sync(log.report), clear: Effect.sync(log.clear), stop: Effect.sync(log.close) }
       },
       catch: cause => new Unavailable({ cause })
@@ -115,9 +153,22 @@ export function attach(source: Source, options: Options = {}): Effect.Effect<Han
   )
 }
 
-/** Measure accepted UTF-8 packets on one or more links without retaining their contents. */
-export function traffic() {
+/** What `traffic` counts. Every one of them is known from the start. */
+export type Totals = Required<Pick<Network,
+  "sentBytes" | "receivedBytes" | "sentPackets" | "receivedPackets" | "backpressure">>
+
+/**
+ * Count the accepted UTF-8 packets of one or more links without retaining their contents.
+ *
+ * @category Profiling
+ * @since 1.0.0-alpha.3
+ */
+export function traffic(): {
+  readonly wrap: (connection: Connection) => Connection
+  readonly packet: (direction: "sent" | "received", packet: string) => void
+  readonly read: () => Totals
+  readonly reset: () => void
+} {
   const tally = counters()
-  const wrap: (connection: Connection) => Connection = measuring(tally)
-  return { wrap, packet: tally.packet, read: tally.read, reset: tally.reset }
+  return { wrap: measuring(tally), packet: tally.packet, read: tally.read, reset: tally.reset }
 }

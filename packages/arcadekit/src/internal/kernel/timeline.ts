@@ -1,16 +1,13 @@
 /**
- * Rollback for a kernel simulation: confirmed frames behind a predicted tail, corrected by re-running the tick.
+ * Rollback for a simulation: confirmed frames behind a predicted tail, corrected by re-running the tick.
  *
  * A frame that has not arrived is predicted by `predict`, so held values repeat and a press never does. When a real
  * frame contradicts a prediction, the commit before the first wrong tick is restored and every tick from there is run
- * again. Nothing else is kept: the state of a tick is `State`, which is checkpoint format 5, so restoring is free.
- *
- * It lives beside `multiplayer/timeline.ts`, which stays on the old runtime until phase 5. Phase 6 deletes that file
- * together with `Capture` and `layoutOf` in `internal/keyed.ts`.
+ * again. Nothing else is kept: the state of a tick is `State`, which is what a checkpoint holds, so restoring is free.
  */
 import { type Frame, merge, neutral, predict } from "../../input/frame.js"
 import { hash } from "../../replay/values.js"
-import { Desync, WindowExceeded } from "../../multiplayer/errors.js"
+import { Desync, WindowExceeded } from "../errors.js"
 import { save } from "./checkpoint.js"
 import type { Program } from "./program.js"
 import type { Fact, Input, Note, Probe, State } from "./records.js"
@@ -36,7 +33,7 @@ export interface Confirmed {
   readonly tick: number
   readonly state: State
   readonly input: Input
-  /** The fingerprint of the format 5 checkpoint, on the ticks `hashInterval` covers. */
+  /** The fingerprint of the checkpoint, on the ticks `hashInterval` covers. */
   readonly hash: string | undefined
   /** Events of this tick, in round then tree order. A local scene hears each of them once. */
   readonly facts: readonly Fact[]
@@ -98,7 +95,7 @@ export interface Timeline {
   readonly advance: () => State
   /** Declare every frame up to and including `tick` final, which confirms those ticks in order. */
   readonly settle: (through: number) => void
-  /** The format 5 checkpoint of the confirmed commit. */
+  /** The checkpoint of the confirmed commit. */
   readonly checkpoint: () => string
   /** The fingerprint a peer must agree with, or `undefined` when this tick was not fingerprinted. */
   readonly fingerprint: (tick: number) => string | undefined

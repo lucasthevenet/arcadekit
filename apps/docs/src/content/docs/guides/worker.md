@@ -1,6 +1,6 @@
 ---
 title: "Worker simulation"
-topics: [worker]
+topics: [server, transport]
 ---
 
 Host the session inside the worker and draw it in the page. `Transport.port(self)` turns the thread's own global into a connection, `SessionHost.host` runs the match on it, and `SessionHost.pace` is its clock. The page joins that match through `Session.Transport`, predicts locally and draws from the model it already has. See [the worker entry](../../../../../../examples/worker/worker-thread.ts) and [the page](../../../../../../examples/worker/worker-view.ts).

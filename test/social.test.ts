@@ -1,13 +1,9 @@
-/**
- * The chat panel on the scene tree: what a party feed under a key starts and stops, and how a refused post reads.
- *
- * `test/legacy-social.test.ts` keeps the cases that only the old runtime can state.
- */
+/** The chat panel: what a party feed under a key starts and stops, and how a refused post reads. */
 import assert from "node:assert/strict"
 import { it } from "@effect/vitest"
 import { Effect, Stream } from "effect"
 import { RpcTest } from "effect/rpc"
-import { Screen } from "arcadekit/browser"
+import { Browser } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
 import { party } from "../examples/social/party.ts"
 import {
@@ -65,7 +61,7 @@ type Client = Parameters<typeof makePanel>[0]
 
 /** A one-node page: the panel, under a screen that paints nothing. */
 const page = (client: Client) =>
-  Screen.scene(makePanel(client)).make({ view: (h, model) => h.p().children(model.party ?? "no party") })
+  Browser.scene(makePanel(client)).make({ view: (h, model) => h.p().children(model.party ?? "no party") })
 
 /** Count the inbox subscriptions the panel opens and retires, which is what a feed under a key decides. */
 const counting = (client: Client) => {

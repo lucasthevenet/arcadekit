@@ -5,15 +5,15 @@
  */
 import { Effect, Layer, Schema } from "effect"
 import { describe, expect, it } from "vitest"
-import { Actions, Message, Player, Scene, Session } from "arcadekit"
-import { Screen } from "arcadekit/browser"
+import { Input, Message, Player, Scene, Session } from "arcadekit"
+import { Browser } from "arcadekit/browser"
 import { Replica } from "arcadekit/replication"
 import { SessionHost } from "arcadekit/server"
 import { Story } from "arcadekit/testing"
 import { Transport } from "arcadekit/transport"
 import { Chart, ChartView, Dive, Pilot, ReefLogic, room, signature, survey } from "../examples/replication/replication.ts"
 
-const steering = (x: number): Actions.Frame => ({ actions: { [Dive.x.id]: x }, groups: [], messages: [] })
+const steering = (x: number): Input.Frame => ({ actions: { [Dive.x.id]: x }, groups: [], messages: [] })
 
 /** One connection, with every packet the host sent down it. */
 const tap = Effect.gen(function*() {
@@ -69,20 +69,20 @@ const WatchLogic = Watch.logic({
   // A tree that wants no station in the match, which is what the room is asked for.
   children: () => ({ reef: Session.replica(Chart, { room, seats: 0 }) })
 })
-const ChartScreen = Screen.scene(Chart).make({
+const ChartScreen = Browser.scene(Chart).make({
   // `h.seats` inside a replicated session is this machine's own station, as it is inside an online one.
   view: (h, chart) =>
     h.p.attr("id", "chart").children(
       `${chart.entities.length}:${h.seats.map(({ seat, player }) => seat + ":" + player).join(",")}`
     )
 })
-const DeckView = Screen.scene(DeckLogic).make({
+const DeckView = Browser.scene(DeckLogic).make({
   view: h => h.div(
     h.p.attr("id", "link").children(`${h.links.reef?.status ?? "none"}:${h.links.reef?.member ?? "-"}`),
     h.children.reef(ChartScreen)
   )
 })
-const WatchView = Screen.scene(WatchLogic).make({ view: h => h.div(h.children.reef(ChartScreen)) })
+const WatchView = Browser.scene(WatchLogic).make({ view: h => h.div(h.children.reef(ChartScreen)) })
 
 function reefRoom() {
   const served: { current?: SessionHost.Host; asked?: number; readonly frames: number[] } = { frames: [] }
@@ -271,13 +271,13 @@ const dealt = TableView.project(TableLogic, {
 })
 const Seat = Scene.local({ name: "Seat" })
 const SeatLogic = Seat.logic({ children: () => ({ table: Session.replica(TableView.scene, { room: "table", lead: 2 }) }) })
-const Felt = Screen.scene(TableView.scene).make({
+const Felt = Browser.scene(TableView.scene).make({
   view: h => h.div(
     h.button.attr("id", "play").on("click", new Play({ card: 2 })).children("Play"),
     h.button.attr("id", "clear").on("click", new Clear()).children("Clear")
   )
 })
-const SeatView = Screen.scene(SeatLogic).make({ view: h => h.div(h.children.table(Felt)) })
+const SeatView = Browser.scene(SeatLogic).make({ view: h => h.div(h.children.table(Felt)) })
 
 /** A tree at the table, and the host on the other end of an in-process pair. */
 const seated = Effect.gen(function*() {

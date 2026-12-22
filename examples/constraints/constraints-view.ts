@@ -1,6 +1,6 @@
 /** A page that draws its own SVG: it samples the devices, ticks the session and reads the commit after each frame. */
 import { Effect, Fiber } from "effect"
-import { Actions, Session, Tick } from "arcadekit"
+import { Input, Session, Tick } from "arcadekit"
 import { Rapier2D } from "@arcadekit/rapier/2d"
 import { bellWalk, Hike, pin, view } from "./constraints.ts"
 
@@ -9,7 +9,7 @@ const play = Effect.gen(function*() {
   const { BellWalk, BellWalkLogic } = yield* bellWalk
   const open = () => Session.run(Session.local(BellWalkLogic))
   const driver = Tick.driver(Tick.fixed(60))
-  const devices = Actions.sampler({ actions: [Hike] })
+  const devices = Input.sampler({ actions: [Hike] })
   let session = open()
   const controller = new AbortController()
   const { signal } = controller
@@ -39,7 +39,7 @@ const play = Effect.gen(function*() {
     const { steps } = driver.advance(yield* frame)
     for (let i = 0; i < steps; i++) {
       const sampled = devices.sample()
-      walk = Actions.read(sampled, Hike.walk)
+      walk = Input.read(sampled, Hike.walk)
       yield* session.tick({ 0: sampled })
     }
     const rows = session.world(BellWalk)!.rows(view)

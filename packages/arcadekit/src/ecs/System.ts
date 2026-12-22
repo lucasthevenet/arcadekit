@@ -1,10 +1,9 @@
 import * as Pipeable from "effect/Pipeable"
-import type * as Actions from "../input/actions.js"
-import type * as Input from "../Input.js"
+import type * as Input from "../input/actions.js"
 import type * as Player from "../Player.js"
 import type * as Message from "../Message.js"
 import type * as Event from "../Event.js"
-import type * as Scene from "../Scene.js"
+import type { Random } from "../internal/world.js"
 import type { Commands } from "./Commands.js"
 import type * as Component from "./Component.js"
 import * as Phase from "./Phase.js"
@@ -26,9 +25,8 @@ export interface Spec<C extends Component.Any = Component.Any, R extends Resourc
   readonly relations?: readonly L[]
   readonly messages?: readonly (Message.Any & { readonly source?: never })[]
   readonly events?: readonly Event.Any[]
-  readonly input?: Input.Layout
-  /** The actions this system reads, in a world that belongs to a `Scene.simulation`. Replaces `input` and `inputOf`. */
-  readonly actions?: Actions.Group
+  /** The actions this system reads, under the names it reads them by. */
+  readonly actions?: Input.Group
   readonly after?: readonly string[]
   readonly before?: readonly string[]
   readonly every?: number
@@ -42,9 +40,8 @@ type Resources<S extends Spec> = {
 }
 
 type Relations<S extends Spec> = S extends { relations: readonly Relation.Any[] } ? S["relations"][number] : never
-type Controls<S extends Spec> = S extends { input: Input.Layout } ? Input.State<S["input"]> : {}
-type Reads<S extends Spec> = S extends { actions: Actions.Group }
-  ? { readonly [K in keyof S["actions"]]: Actions.Value<S["actions"][K]> } : {}
+type Reads<S extends Spec> = S extends { actions: Input.Group }
+  ? { readonly [K in keyof S["actions"]]: Input.Value<S["actions"][K]> } : {}
 
 /** One member of the roster with the actions this system reads, as that member's frame left them after routing. */
 export interface Seated<A> {
@@ -54,17 +51,13 @@ export interface Seated<A> {
 }
 
 export type Context<S extends Spec> = Time & Relation.Reader<Relations<S>> & {
-  readonly random: Scene.Random
+  readonly random: Random
   readonly resources: Resources<S>
-  readonly players: readonly (Player.Status & { readonly input: Controls<S> })[]
-  readonly input: Controls<S> & Reads<S>
-} & (S extends { actions: Actions.Group } ? {
+  /** What this system's actions hold, whoever holds them. */
+  readonly input: Reads<S>
   /** Every member of the roster in slot order, with what this system's actions held for that member. */
   readonly seats: readonly Seated<Reads<S>>[]
-} : {
-  /** Read only the controls declared by this system, with neutral values for absent IDs. */
-  readonly inputOf: (id: Player.Id | null | undefined) => Controls<S>
-}) & (S extends { query: Query.Query } ? { readonly rows: Query.Rows<S["query"]> } : {}) &
+} & (S extends { query: Query.Query } ? { readonly rows: Query.Rows<S["query"]> } : {}) &
   (S extends { messages: readonly Message.Any[] } ? { readonly send: (message: S["messages"][number]["Type"]) => undefined } : {}) &
   (S extends { events: readonly Event.Any[] } ? { readonly emit: (event: S["events"][number]["Type"]) => undefined } : {}) &
   (S extends { commands: true } ? Commands<Component.Any, Relations<S>> : {})
@@ -104,7 +97,6 @@ export function define<const S extends Spec>(name: string, spec: S) {
     ...spec,
     ...(spec.read && { read: Object.freeze({ ...spec.read }) }),
     ...(spec.write && { write: Object.freeze({ ...spec.write }) }),
-    ...(spec.input && { input: spec.input }),
     ...(spec.actions && { actions: Object.freeze({ ...spec.actions }) }),
     ...(spec.relations && { relations: Object.freeze([...spec.relations]) }),
     ...(spec.messages && { messages: Object.freeze([...spec.messages]) }),

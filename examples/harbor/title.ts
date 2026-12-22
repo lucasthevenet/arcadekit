@@ -1,6 +1,6 @@
 import { Schema } from "effect"
 import { Scene } from "arcadekit"
-import { Screen } from "arcadekit/browser"
+import { Browser } from "arcadekit/browser"
 import { App, NewRace, Quit } from "./app-contract.ts"
 import { Menu, MenuLogic, MenuView } from "./menu.ts"
 import { Settings, SettingsLogic, SettingsView } from "./settings.ts"
@@ -37,7 +37,7 @@ export const TitleLogic = Title.logic({
   }
 })
 
-export const TitleView = Screen.scene(TitleLogic).make({
+export const TitleView = Browser.scene(TitleLogic).make({
   view: h =>
     h.main.attrs({ class: "title" }).children(
       h.h1("Harbor Rush"),
