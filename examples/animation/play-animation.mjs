@@ -17,12 +17,10 @@ function bird(i) {
   </g>`
 }
 const atlas = Array.from({length:8},(_,i)=>bird(i)).join("")
-const body = `<main>
-<header><h1>Puffin Post</h1><b id="info"></b></header>
-<svg viewBox="0 0 760 400" id="stage" role="img" aria-label="A puffin on a rocky ledge below the mail route">
-<defs><g id="atlas">${atlas}</g>
+/** The view draws these by reference and moves the letter and the puffin. */
+const art = `<svg style="position:absolute;width:0;height:0" aria-hidden="true"><defs><g id="atlas">${atlas}</g>
 <linearGradient id="sky" x2="0" y2="1"><stop stop-color="#86d9e5"/><stop offset="1" stop-color="#fff0c4"/></linearGradient>
-</defs>
+<g id="ledge">
 <rect width="760" height="400" fill="url(#sky)"/>
 <circle cx="115" cy="101" r="60" fill="#fff5b5"/>
 <path fill="#fff8e3" d="M0 133h38q33-44 52-14 44-18 61 14h60l38 10H0ZM421 63h92q28-32 49-16 38-56 83 12h90l25 13H418Z"/>
@@ -35,20 +33,17 @@ const body = `<main>
 ${Array.from({length:36},(_,i)=>`<path d="M${(i*53)%760} ${250+(i*41)%140}h${15+i%5*8}" stroke="#b2eee2" stroke-linecap="round" stroke-width="3"/>`).join("")}
 <path fill="#496070" stroke="#26475e" stroke-width="6" d="M143 425L209 362L284 358L309 315H423L503 393L651 439Z"/>
 <path fill="#72965d" d="M269 350L301 307Q368 289 426 307L464 349L405 322L351 335L312 321Z"/>
-<rect id="zone" x="415" y="76" width="150" height="84" rx="28" stroke-dasharray="9 6" stroke="#276076" stroke-width="4" fill="#fffce854"/>
-<g id="mail" stroke="#774334" stroke-width="3"><rect x="-30" y="-20" width="60" height="40" fill="#fffbef" rx="4"/>
+</g>
+<g id="letter" stroke="#774334" stroke-width="3"><rect x="-30" y="-20" width="60" height="40" fill="#fffbef" rx="4"/>
 <path d="M-28-17L0 5L28-17" fill="none"/><circle r="7" fill="#ea5539"/></g>
-${Array.from({length:3},()=>'<svg class="pose" x="290" y="82" width="160" height="240" overflow="hidden"><use href="#atlas"/></svg>').join("")}
-<text id="bonus" x="360" y="50" font-size="32" font-weight="900" fill="#184b51">+1</text>
-</svg>
-<footer><p>Flap when a letter enters the striped zone.<br><small>Tap the scene or press Space.</small></p><button id="go">Start</button></footer></main>`
-await standalone("animation", "Puffin Post", body, `
+</defs></svg>`
+await standalone("animation", "Puffin Post", `${art}<div id="game"></div>`, `
 body{background:#fcf3d8;color:#143e52;font:650 17px system-ui,sans-serif;min-height:100svh;display:grid;place-items:center}
 main{width:min(94vw,920px);padding:22px 0}header,footer{display:flex;justify-content:space-between;align-items:center;gap:14px}
 h1{font:bold italic clamp(27px,6vw,54px) Georgia;letter-spacing:-.05em}
 b{background:#eddfbb;border-radius:24px;padding:10px 18px}
 #stage{display:block;width:100%;border-radius:26px;border:4px solid #143e52;margin:22px 0;cursor:pointer}
-#zone.ready{fill:#fff58899;stroke:#8f520f}
+#mail{transition:transform 33ms linear}#zone.ready{fill:#fff58899;stroke:#8f520f}
 footer{padding:0 6px}small{font-weight:500}
 button{color:white;background:#bd3e2c;border:none;border-radius:15px;box-shadow:0 4px #792719;padding:15px 44px;font-size:21px}
 button:hover{background:#a33322}
