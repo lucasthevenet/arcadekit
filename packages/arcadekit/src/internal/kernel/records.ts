@@ -1,0 +1,179 @@
+/**
+ * What the kernel runs: compiled scene records, the committed state and the values that enter a tick.
+ *
+ * Everything here is untyped on purpose. The typed surface in `Scene.ts` compiles a `Logic` into a `Record`, and the
+ * conformance driver hands the same shape straight to `program`, so one core answers for both.
+ */
+import type * as Schema from "effect/Schema"
+import type { Frame } from "../../input/frame.js"
+
+export type { Frame }
+
+/** A model is opaque to the kernel. Only its contract's codec knows what is inside. */
+export type Model = Readonly<Record<string, unknown>>
+
+/** A message a player or the session authority submits from outside, addressed by path. */
+export interface Note {
+  readonly to: string
+  readonly tag: string
+  readonly body?: unknown
+}
+
+/** An event of the committed tick, as a local scene and a policy hear it. */
+export interface Fact {
+  readonly scene: string
+  readonly key: string | null
+  readonly tag: string
+  readonly body: unknown
+}
+
+export interface Input {
+  /** Members in slot order. */
+  readonly roster: readonly string[]
+  readonly frames: Readonly<Record<string, Frame>>
+  /** Local tier only: events of ticks a session has just confirmed. */
+  readonly confirmed?: readonly Fact[]
+  /** The member whose frame may carry `Message.authority`. Nobody by default. */
+  readonly authority?: string
+}
+
+/** An immutable transition. Every method returns a new one, and a handler returns the last one it made. */
+export interface Transition {
+  readonly model: unknown
+  readonly set: (model: unknown) => Transition
+  readonly evolve: (patch: Readonly<Record<string, unknown>>) => Transition
+  readonly emit: (tag: string, body?: unknown) => Transition
+  readonly send: (scene: string, tag: string, body?: unknown, key?: string) => Transition
+  readonly after: (key: string, ticks: number, tag: string, body?: unknown) => Transition
+  readonly cancel: (key: string) => Transition
+}
+
+export interface Turn extends Transition {
+  readonly key: string | null
+  readonly props: Model
+  readonly tick: number
+  readonly dt: number
+  readonly body: unknown
+  /** The key of the scene that emitted the event being handled. */
+  readonly from: string | null
+  /** Who pressed or submitted. */
+  readonly player: string | null
+  readonly input: (action: string) => number
+  /** Other scenes as they were when this round began, through their `shares` when they have one. */
+  readonly get: (scene: string, key?: string) => unknown
+  readonly all: (scene: string) => ReadonlyMap<string | null, unknown>
+  readonly random: () => number
+}
+
+export type Handler = ($: Turn) => Transition | unknown
+type Handlers = Readonly<Record<string, Handler>>
+
+/** One compiled scene. Handlers are keyed by tag, so the kernel never looks at a contract or a schema. */
+export interface Record_ {
+  readonly name: string
+  /** The key is a player, who owns this scene and its subtree. */
+  readonly owned?: true
+  /** Local tier only. Without it the scene belongs to the seat that opened it. */
+  readonly owner?: "shared"
+  readonly uses?: readonly string[]
+  /** Action ids this scene listens to. */
+  readonly input?: readonly string[]
+  /** Action ids nothing outside this scene's subtree receives while it exists. */
+  readonly captures?: "all" | readonly string[]
+  /** Tags of the messages a player may submit. */
+  readonly submits?: readonly string[]
+  /** Tags of the messages only the session authority may submit. */
+  readonly authorized?: readonly string[]
+  /** The public projection of model and props. Without it a reader sees the model itself. */
+  readonly shares?: (state: { readonly model: unknown; readonly props: Model }) => unknown
+  readonly init?: ($: Pick<Turn, "key" | "props" | "random">) => unknown
+  readonly children?: (at: {
+    readonly model: unknown
+    readonly props: Model
+    readonly key: string | null
+    readonly roster: readonly string[]
+  }) => readonly (Child | false)[]
+  readonly update?: Handlers
+  readonly press?: Handlers
+  /** By `"Scene.Event"`. */
+  readonly on?: Handlers
+  readonly step?: Handler
+  /** What the checkpoint encodes with. The tick never looks at them. */
+  readonly codecs?: {
+    readonly model?: Schema.ConstraintCodec<unknown, unknown>
+    readonly messages?: Readonly<Record<string, Schema.ConstraintCodec<unknown, unknown>>>
+  }
+}
+
+export interface Child {
+  readonly scene: Record_
+  readonly key?: string
+  readonly props?: Model
+}
+
+export interface Timer {
+  readonly key: string
+  readonly due: number
+  readonly tag: string
+  readonly body?: unknown
+}
+
+export interface Node {
+  readonly path: string
+  readonly key: string | null
+  /** Mount serial: the tick whose commit created the node. */
+  readonly mounted: number
+  /** The seat that opened a local scene. Always null in a simulation. */
+  readonly opener: string | null
+  readonly model: unknown
+  readonly timers: readonly Timer[]
+  readonly random: number
+}
+
+/** A commit. All of it is plain data, and all of it is checkpoint format 5. */
+export interface State {
+  readonly tick: number
+  readonly seed: number
+  readonly roster: readonly string[]
+  /** Tree order: a parent, then its children in the order it selects them. */
+  readonly nodes: readonly Node[]
+  /** Per player, held buttons whose press went to a captor through another action. Blocked until released. */
+  readonly spent: Readonly<Record<string, readonly string[]>>
+}
+
+/** What a test may watch or disturb. */
+export interface Probe {
+  /** Visit scenes in reverse. The result must not change. */
+  readonly reverse?: boolean
+  readonly mail?: (round: number, from: string, to: string, tag: string) => void
+  /** Events of the committed tick, by round, then by the emitter's place in the tree. */
+  readonly emitted?: (fact: Fact) => void
+}
+
+/** A committed node joined with what can be derived again: its logic, props, owner and place in the tree. */
+export interface Live {
+  readonly node: Node
+  readonly scene: Record_
+  readonly props: Model
+  readonly parent: Live | undefined
+  readonly owner: string | null
+  readonly children: Live[]
+}
+
+export const MaxRounds = 64
+
+export const byText = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0
+
+export const inside = (live: Live | undefined, top: Live): boolean =>
+  live !== undefined && (live === top || inside(live.parent, top))
+
+/** A 32-bit stream per node. Its whole state is one number in the checkpoint. */
+export function draw(state: number): readonly [value: number, next: number] {
+  const next = (state + 0x6d2b79f5) >>> 0
+  let t = Math.imul(next ^ (next >>> 15), 1 | next)
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+  return [((t ^ (t >>> 14)) >>> 0) / 2 ** 32, next]
+}
+
+export const hash = (text: string) =>
+  [...text].reduce((h, c) => Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0, 2166136261)

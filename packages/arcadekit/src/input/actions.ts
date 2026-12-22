@@ -227,6 +227,11 @@ export type Value<A> = A extends Action<string, infer C> ? C extends Axis ? numb
 /** The names of a group that are buttons. */
 export type Buttons<G> = { [K in keyof G]: G[K] extends Action<string, Button> ? K : never }[keyof G]
 
+type Capturable = Action<string, Axis | Button<false>>
+
+/** What a scene keeps inside its subtree. A global action is not capturable, and `"all"` does not include it. */
+export type Captures = "all" | readonly (Capturable | Readonly<Record<string, Capturable>>)[]
+
 type SourceOf<C> = C extends Axis ? AxisSource : ButtonSource
 
 /** One action paired with the sources a seat drives it with. */

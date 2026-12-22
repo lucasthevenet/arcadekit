@@ -3,7 +3,7 @@ import type { Closed } from "./internal/errors.js"
 import { declaration, type Fields, type Named } from "./internal/protocol.js"
 
 export interface Any extends Named<"Message"> {
-  readonly source?: "player" | "engine"
+  readonly source?: "player" | "engine" | "authority"
 }
 
 /**
@@ -40,6 +40,20 @@ export function player<
   const F extends Fields = {}
 >(tag: T, spec: { readonly input?: F } = {}) {
   return Object.assign(make<T, F>(tag, spec), { source: "player" as const })
+}
+
+/**
+ * Declare a request only the session authority may submit, such as the result of a policy. It travels in the
+ * authority's frame beside the player messages, so it is recorded and replayed and a replay never runs the policy.
+ *
+ * @category Constructors
+ * @since 1.0.0-alpha.3
+ */
+export function authority<
+  const T extends string,
+  const F extends Fields = {}
+>(tag: T, spec: { readonly input?: F } = {}) {
+  return Object.assign(make<T, F>(tag, spec), { source: "authority" as const })
 }
 
 /** Await confirmed processing. Observe gameplay outcomes on the confirmed event stream. */
