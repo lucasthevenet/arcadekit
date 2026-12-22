@@ -32,10 +32,12 @@ beacon-run/
                   main.ts                               entry, devices and services
     profile/      BestTimes.ts                          versioned local records
     crew/         Online.ts                             the same boat over a network
+    server/       matches.ts                            the authority of an online match
     editor/       DockPreview.ts                        optional physics preview
   test/           Run.test.ts, Property.test.ts         the rules
                   Campaign.test.ts                      real bindings, services and replay
                   Resume.test.ts                        checkpoints
+                  Crew.test.ts                          two machines and a slow link
 ```
 
 Follow a lamp press from [the action](./building-blocks.md) to the decision in `Run`, then [a story that tests it](./testing.md). The [online crew](./multiplayer.md) reaches the same decision through a server. The snippets use explicit `.ts` imports and `@effect/vitest`. Keep the target project's module and test conventions.
