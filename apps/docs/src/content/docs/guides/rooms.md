@@ -3,7 +3,7 @@ title: "Rooms and matchmaking"
 topics: [rooms]
 ---
 
-The [example directory](../../../../../../examples/rooms/directory.ts) hosts one kernel session per room with `SessionHost.host`, holds every member of the match with `host.admit` for as long as the room lives, then attaches each page to its own member with `Seat.serve`. Open one directory for a scene in the server scope. Each room gets its own authority when the lobby starts. The directory owns the match clock, policy services and reservation deadlines. Each connection owns a scoped membership. [Windward Cup](../../../../../../examples/rooms/rooms-service.ts) shows the lobby protocol and handoff to `SessionHost`.
+The [example directory](../../../../../../examples/rooms/directory.ts) hosts one session per room with `SessionHost.host`, holds every member of the match with `host.admit` for as long as the room lives, then attaches each page to its own member with `Seat.serve`. Open one directory for a scene in the server scope. Each room gets its own authority when the lobby starts. The directory owns the match clock, policy services and reservation deadlines. Each connection owns a scoped membership. [Windward Cup](../../../../../../examples/rooms/rooms-service.ts) shows the lobby protocol and handoff to `SessionHost`.
 
 ```ts
 import { Effect } from "effect"

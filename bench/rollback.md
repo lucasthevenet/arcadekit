@@ -16,7 +16,7 @@ Each case warms up for 20 ticks and measures the next 180. The run checks every 
 
 ## Local comparison with the previous relay
 
-These measurements used the old runtime, one model holding every runner, and `ServerHost`. The current relay is a scene kernel session with one child scene per member. Run the benchmark again to measure that workload.
+These measurements used the old runtime, one model holding every runner, and `ServerHost`. The current relay is a session with one child scene per member. Run the benchmark again to measure that workload.
 
 On Windows with Node 26.15.1, three alternating runs of each runtime used the same relay and benchmark. The table gives the median of each measurement across the three runs, including the median of the per-run percentiles. Wall time for the whole command after the build, including both player counts, warmup and replay, fell from 28.25 s to 12.57 s.
 

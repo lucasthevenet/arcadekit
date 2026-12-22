@@ -11,14 +11,14 @@ A page is a tree with a local scene at its root. The root holds the menus and op
 
 ```ts
 import { Effect } from "effect"
-import { Screen } from "arcadekit/browser"
+import { Browser } from "arcadekit/browser"
 import { Pad, WebCourt } from "./examples/pong/court.ts"
 
 const game = document.getElementById("game")!
-const running = Effect.runFork(Effect.scoped(Screen.run(WebCourt, game, { actions: [Pad] })))
+const running = Effect.runFork(Effect.scoped(Browser.run(WebCourt, game, { actions: [Pad] })))
 ```
 
-`Screen.run` owns the clock, the devices and the surfaces of one tree. It runs until you interrupt it, and fails when a tick, a policy or a drawing fails. Interrupting the fiber ends the session and removes the page. A hidden page stops the clock.
+`Browser.run` owns the clock, the devices and the surfaces of one tree. It runs until you interrupt it, and fails when a tick, a policy or a drawing fails. Interrupting the fiber ends the session and removes the page. A hidden page stops the clock.
 
 | Option | What it does |
 | --- | --- |
@@ -28,7 +28,7 @@ const running = Effect.runFork(Effect.scoped(Screen.run(WebCourt, game, { action
 | `policies` | [Effects for confirmed events](/guides/messages/) of the sessions in the tree. |
 | `record` | Keep a [recording](/guides/replay/) of every session. |
 
-A page that shows one game and nothing else needs no root of its own. `Screen.run(Screen.game(BoardView), element, options)` opens the simulation of that view. Use `Screen.attach` when a test or another host owns the clock. It returns a handle with `tick`, `draw` and `shell`.
+A page that shows one game and nothing else needs no root of its own. `Browser.run(Browser.game(BoardView), element, options)` opens the simulation of that view. Use `Browser.attach` when a test or another host owns the clock. It returns a handle with `tick`, `draw` and `shell`.
 
 ## Keep practice playable while joining
 
@@ -70,10 +70,10 @@ const LobbyLogic = Lobby.logic({
 Read the state of the connection from the link. The race is mounted once its status is `live`.
 
 ```ts
-import { Screen } from "arcadekit/browser"
+import { Browser } from "arcadekit/browser"
 import { ArenaScreen } from "./examples/rally/rally-track.ts"
 
-const WebLobby = Screen.scene(LobbyLogic).make({
+const WebLobby = Browser.scene(LobbyLogic).make({
   view: (h, model) => {
     const { practice, race } = h.children
     return h.main(
@@ -117,7 +117,7 @@ const TvLogic = Tv.logic({
   uses: [Scene.optional(Race)],
   children: () => ({ race: Session.local(RaceLogic, { props: { runId: "tv" } }) })
 })
-const TvView = Screen.scene(TvLogic).make({
+const TvView = Browser.scene(TvLogic).make({
   view: h => h.main(
     h.children.race(near, { label: "The race" }),
     h.children.race(far, { label: "Overview" })
@@ -126,8 +126,8 @@ const TvView = Screen.scene(TvLogic).make({
 ```
 
 - Both cameras draw the same commit. A canvas stays mounted while its scene and its view stay the same, also when the two trade places.
-- To know where a click landed on a surface, declare `Actions.press({ surface: true })` with `Actions.pointer("x", { surface: true })`, as in [picking a flower](../../../../../../examples/ai/ai.ts). Every canvas of the page counts as a surface. Give an overview that should not take clicks `pointer-events: none` in CSS.
-- Provide renderer services such as the asset store to `Screen.run`.
+- To know where a click landed on a surface, declare `Input.press({ surface: true })` with `Input.pointer("x", { surface: true })`, as in [picking a flower](../../../../../../examples/ai/ai.ts). Every canvas of the page counts as a surface. Give an overview that should not take clicks `pointer-events: none` in CSS.
+- Provide renderer services such as the asset store to `Browser.run`.
 
 ## Drive a session yourself
 

@@ -33,7 +33,7 @@ Both stories start from the same position and differ only in their input. The sa
 
 ## Draw the result
 
-In the browser, `Screen.run` reads input and advances the scene at a fixed rate. The default is 60 ticks per second. The display can refresh at a different rate.
+In the browser, `Browser.run` reads input and advances the scene at a fixed rate. The default is 60 ticks per second. The display can refresh at a different rate.
 
 The **view** reads the model and draws the runner and the remaining gems. Moving from a square to an animated sprite only changes the view. The jump still reaches the same height on the same tick.
 

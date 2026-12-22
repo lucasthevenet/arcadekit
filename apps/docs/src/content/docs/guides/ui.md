@@ -1,6 +1,6 @@
 ---
 title: "Add a HUD"
-topics: [ui]
+topics: [core, browser]
 ---
 
 A HUD is a local scene. It reads what the game shares and sends requests as the player who uses it. Its own state, such as an open panel, never enters the game, a save or a replay.
@@ -8,7 +8,7 @@ A HUD is a local scene. It reads what the game shares and sends requests as the 
 ```ts
 import { Schema } from "effect"
 import { Message, Scene } from "arcadekit"
-import { Screen } from "arcadekit/browser"
+import { Browser } from "arcadekit/browser"
 
 class Boost extends Message.player("Boost") {}
 const Race = Scene.simulation({
@@ -40,7 +40,7 @@ const HudLogic = Hud.logic({
   }
 })
 
-const HudView = Screen.scene(HudLogic).make({
+const HudView = Browser.scene(HudLogic).make({
   view: (h, model) => {
     const { charges, finished } = h.get(Race)
     return h.aside(
@@ -52,7 +52,7 @@ const HudView = Screen.scene(HudLogic).make({
   }
 })
 
-const RaceScreen = Screen.scene(RaceLogic).make({
+const RaceScreen = Browser.scene(RaceLogic).make({
   view: h => h.main(h.place(HudView))
 })
 ```
@@ -76,11 +76,11 @@ const PanelLogic = Panel.logic({
   uses: [Race],
   update: { Boosting: $ => $.send(Race, new Boost()) }
 })
-const PanelView = Screen.scene(PanelLogic).make({
+const PanelView = Browser.scene(PanelLogic).make({
   view: h => h.button.on("click", new Boosting()).children(`Boost player ${h.key}`)
 })
 
-const SplitScreen = Screen.scene(RaceLogic).make({
+const SplitScreen = Browser.scene(RaceLogic).make({
   view: h => h.main(...h.seats.map(({ player }) => h.place(PanelView, { key: player })))
 })
 ```

@@ -11,7 +11,7 @@ A game is a tree of scenes. Each scene has three parts, usually in different fil
 | --- | --- | --- |
 | **Contract** | `Scene.simulation(...)` or `Scene.local(...)`. The name, model, input, messages, events and what others may read. | Any scene that talks to it |
 | **Logic** | `Contract.logic(...)`. How the model starts and changes, and which children exist. | The parent that selects it, and tests |
-| **View** | `Canvas.scene(logic).make(...)`, or `Screen`, `Pixi`, `Three` or `Vgpu`. How it looks. | The view that places it |
+| **View** | `Canvas.scene(logic).make(...)`, or `Browser`, `Pixi`, `Three` or `Vgpu`. How it looks. | The view that places it |
 
 There are two tiers. A **simulation** holds the rules everybody must agree on. It is deterministic, and it can be tested, replayed, saved and shared over a network. A **local** scene belongs to one machine. Menus, pause, a HUD and requests to services go there. A local scene opens a simulation with `Session.local` or `Session.online`.
 

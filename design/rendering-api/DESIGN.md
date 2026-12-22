@@ -1,6 +1,6 @@
 # ArcadeKit scenes: one tree, contracts as keys
 
-This is the design to implement. It answers [BRIEF.md](BRIEF.md) and stands on its own. `api/` holds the public types, `game/` holds Harbor Rush written against them, and `model/` is a small runnable implementation of the rules in sections 4 to 8. The API itself has no runtime yet.
+This is the design to implement. It answers [BRIEF.md](BRIEF.md) and stands on its own. `api/` holds the public types, `game/` holds Harbor Rush written against them, and `model/` is a small runnable implementation of the rules in sections 4 to 8. The package now ships this design, and `test/scene-kernel.test.ts` runs the checks of `model/` against the shipped kernel. Where a name here differs from the package, the package is right.
 
 ## 1. The model
 
@@ -315,9 +315,9 @@ An effect that belongs to the match and not to a player, such as submitting a sc
 
 Create a transition in the branch that returns it. `const hit = $.evolve(...)` followed by `return dead ? $ : hit` fails the runtime check when `dead` is true.
 
-## 10. What it deletes
+## 10. What it deleted
 
-| Today | Replaced by |
+| Before | Replaced by |
 | --- | --- |
 | `Scene.define` | `Scene.simulation` and `Scene.local`, so neither tier is the unmarked default |
 | `children` on `define`, `onEmit`, relay messages | `children` on `logic`, `uses` and `on` |

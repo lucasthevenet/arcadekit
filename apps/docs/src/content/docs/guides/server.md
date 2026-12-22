@@ -1,9 +1,9 @@
 ---
 title: "Servers, clients and transport"
-topics: [server, client, transport]
+topics: [server, transport]
 ---
 
-`SessionHost.host` runs a kernel session as the authority and `SessionHost.join` joins one. The host hands out seats: `admit` holds a member of the match for as long as its scope lives, `Seat.serve` attaches an authenticated link to it, and `SessionHost.pace` advances the match at its own rate. The [Node example](../../../../../../examples/server/server-node.ts) admits a member for each accepted socket, tells the page which member it plays, and serves the link; the [browser](../../../../../../examples/server/server-view.ts) names the same room in `Session.online` and the tree joins it. The example uses `ws` on Node and the browser's native WebSocket. The published package has no dependency on `ws`.
+`SessionHost.host` runs a session as the authority and `SessionHost.join` joins one. The host hands out seats: `admit` holds a member of the match for as long as its scope lives, `Seat.serve` attaches an authenticated link to it, and `SessionHost.pace` advances the match at its own rate. The [Node example](../../../../../../examples/server/server-node.ts) admits a member for each accepted socket, tells the page which member it plays, and serves the link; the [browser](../../../../../../examples/server/server-view.ts) names the same room in `Session.online` and the tree joins it. The example uses `ws` on Node and the browser's native WebSocket. The published package has no dependency on `ws`.
 
 A client takes the match id from the room its tree asked for, so both ends must name the room the same way. The `signature` is what tells two builds apart.
 

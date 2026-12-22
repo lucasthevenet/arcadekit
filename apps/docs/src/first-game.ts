@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { Actions, Player, Scene } from "arcadekit"
+import { Input, Player, Scene } from "arcadekit"
 import { Story } from "arcadekit/testing"
 
 export const gems = [
@@ -10,8 +10,8 @@ export const gems = [
 export const finish = 304
 const start = { x: 16, height: 0, vy: 0, collected: [] }
 
-export const Pad = Actions.actions("pad", {
-  jump: Actions.button([Actions.key("Space"), Actions.press()])
+export const Pad = Input.actions("pad", {
+  jump: Input.button([Input.key("Space"), Input.press()])
 })
 
 export const Run = Scene.simulation({

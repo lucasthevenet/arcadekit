@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | A test or tool | `Story.simulate(logic, options)` | The caller |
 | A headless run with policies or a recording | `Session.run(Session.local(logic, options))` | The caller, with `yield* session.tick()` |
-| Play in a browser | A child `Session.local(logic, options)` of a local scene, under `Screen.run(view, element)` | The browser host |
+| Play in a browser | A child `Session.local(logic, options)` of a local scene, under `Browser.run(view, element)` | The browser host |
 | Network play | A child `Session.online(logic, options)` | The client, ahead of the server. See [Multiplayer](./multiplayer.md). |
 | A dedicated server | `SessionHost` from `arcadekit/server` | The server |
 
@@ -158,4 +158,4 @@ A service a scene needs appears in the type of the finished program. Provide its
 
 - **Data required by the rules.** Load it in a local scene, keep it in the model and pass it to the simulation as `props`. Select the session only when the data is there.
 - **Art and sound.** The view that draws them declares them. See [Load art and play sounds](./browser.md).
-- **The whole application.** Acquire it in the scope around `Screen.run`.
+- **The whole application.** Acquire it in the scope around `Browser.run`.

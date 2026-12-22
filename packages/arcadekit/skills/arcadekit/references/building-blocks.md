@@ -1,28 +1,28 @@
 # Implement scene rules
 
-Import `Scene`, `Actions`, `Message` and `Event` from `arcadekit` and `Schema` from `effect`. Let TypeScript infer the types. The contract types every handler, test and view that uses it.
+Import `Scene`, `Input`, `Message` and `Event` from `arcadekit` and `Schema` from `effect`. Let TypeScript infer the types. The contract types every handler, test and view that uses it.
 
 ## Name the actions
 
-An action is a control with a name and default bindings. `Actions.actions(group, { ... })` declares a group. Use an axis for a value from -1 to 1 and a button for anything on or off. Two scenes may use the same action, and one physical key may serve several.
+An action is a control with a name and default bindings. `Input.actions(group, { ... })` declares a group. Use an axis for a value from -1 to 1 and a button for anything on or off. Two scenes may use the same action, and one physical key may serve several.
 
 ```ts
 // src/run/controls.ts
-import { Actions } from "arcadekit"
+import { Input } from "arcadekit"
 
 const left = { x: 0, y: 0, width: 0.5, height: 1 }
 const right = { ...left, x: 0.5 }
 
-export const Boat = Actions.actions("boat", {
-  steer: Actions.axis([
-    Actions.keys("ArrowLeft", "ArrowRight"), Actions.padAxis("LeftX"), Actions.pointer("x", { zone: left })
+export const Boat = Input.actions("boat", {
+  steer: Input.axis([
+    Input.keys("ArrowLeft", "ArrowRight"), Input.padAxis("LeftX"), Input.pointer("x", { zone: left })
   ]),
-  lamp: Actions.button([Actions.key("Space"), Actions.pad("South"), Actions.press({ zone: right })])
+  lamp: Input.button([Input.key("Space"), Input.pad("South"), Input.press({ zone: right })])
 })
-export const Menu = Actions.actions("menu", {
-  confirm: Actions.button([Actions.key("Enter"), Actions.pad("South")]),
-  switch: Actions.button([Actions.key("Tab"), Actions.pad("Right")]),
-  pause: Actions.button([Actions.key("Escape"), Actions.pad("Start")])
+export const Menu = Input.actions("menu", {
+  confirm: Input.button([Input.key("Enter"), Input.pad("South")]),
+  switch: Input.button([Input.key("Tab"), Input.pad("Right")]),
+  pause: Input.button([Input.key("Escape"), Input.pad("Start")])
 })
 ```
 

@@ -5,7 +5,7 @@ Three.js views for [Arcadekit](https://github.com/lucasthevenet/arcadekit). Inst
 ```ts
 import { Three } from "@arcadekit/three"
 import { Effect } from "effect"
-import { Screen } from "arcadekit/browser"
+import { Browser } from "arcadekit/browser"
 
 const RinkView = Three.scene(RinkLogic).make({
   size: [320, 180],
@@ -14,12 +14,12 @@ const RinkView = Three.scene(RinkLogic).make({
     h.sphere("skater", { position: [h.lerp(m => m.x) - 160, 0, 0], scale: 16, color: 0x52dfc4 }))
 })
 
-const run = Effect.scoped(Screen.run(Screen.game(RinkView), element, { actions: [Pad] }))
+const run = Effect.scoped(Browser.run(Browser.game(RinkView), element, { actions: [Pad] }))
 ```
 
-For a 3D world with HTML controls, put `h.viewport(RinkView)` inside a `Screen.scene(RinkLogic)` view. See [Domino Run](https://github.com/lucasthevenet/arcadekit/blob/main/examples/dominoes/dominoes-view.ts) for a timer over a Three.js board.
+For a 3D world with HTML controls, put `h.viewport(RinkView)` inside a `Browser.scene(RinkLogic)` view. See [Domino Run](https://github.com/lucasthevenet/arcadekit/blob/main/examples/dominoes/dominoes-view.ts) for a timer over a Three.js board.
 
-A view receives `(h, model)`. Return drawing nodes and child placements together in paint order, and `null` to skip a node. To draw a tree on one surface, draw each child the logic selected with `h.children.track(Track)`, where `Track` is `Three.scene(TrackLogic).make({ view })`. Children inherit the root's `size` and paint in placement order. `Screen.game` opens one simulation and plays it. A game with menus has a `Scene.local` root of its own. See [Compose scenes](https://arcadekit.dev/guides/composition/). `Three.gltf` creates an asset reference for a self-contained GLB or embedded glTF. Caller-supplied geometries and materials stay caller-owned.
+A view receives `(h, model)`. Return drawing nodes and child placements together in paint order, and `null` to skip a node. To draw a tree on one surface, draw each child the logic selected with `h.children.track(Track)`, where `Track` is `Three.scene(TrackLogic).make({ view })`. Children inherit the root's `size` and paint in placement order. `Browser.game` opens one simulation and plays it. A game with menus has a `Scene.local` root of its own. See [Compose scenes](https://arcadekit.dev/guides/composition/). `Three.gltf` creates an asset reference for a self-contained GLB or embedded glTF. Caller-supplied geometries and materials stay caller-owned.
 
 Transforms accept Euler angles in `rotation` or an XYZW unit quaternion in `quaternion`. For a pose from `arcadekit/physics/3d`, pass `{ position: Vec3.toTuple(pose), quaternion: Quat.toTuple(Body.rotation(pose)) }` using `Vec3` and `Quat` from `arcadekit/math`.
 

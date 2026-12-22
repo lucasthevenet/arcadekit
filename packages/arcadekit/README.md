@@ -18,11 +18,11 @@ A scene has a contract, its logic and any number of views. The contract says wha
 
 ```ts
 import { Schema } from "effect"
-import { Actions, Player, Scene } from "arcadekit"
+import { Input, Player, Scene } from "arcadekit"
 import { Story } from "arcadekit/testing"
 
-const Pad = Actions.actions("rink", {
-  steer: Actions.axis([Actions.keys("ArrowLeft", "ArrowRight"), Actions.padAxis("LeftX", { deadZone: 0.15 })])
+const Pad = Input.actions("rink", {
+  steer: Input.axis([Input.keys("ArrowLeft", "ArrowRight"), Input.padAxis("LeftX", { deadZone: 0.15 })])
 })
 const Rink = Scene.simulation({
   name: "Rink", input: Pad, model: Schema.Struct({ x: Schema.Finite })
@@ -98,7 +98,7 @@ Each action lists its keys, gamepad buttons, sticks and pointers. A view draws o
 ```ts
 import { Effect } from "effect"
 import { Session } from "arcadekit"
-import { Canvas, Screen } from "arcadekit/browser"
+import { Canvas, Browser } from "arcadekit/browser"
 
 const RinkView = Canvas.scene(RinkLogic).make({
   size: [320, 180],
@@ -107,17 +107,17 @@ const RinkView = Canvas.scene(RinkLogic).make({
 
 const App = Scene.local({ name: "App" })
 const AppLogic = App.logic({ children: () => ({ rink: Session.local(RinkLogic, { seed: 7 }) }) })
-const AppView = Screen.scene(AppLogic).make({
+const AppView = Browser.scene(AppLogic).make({
   view: h => h.main(h.h1("Rink"), h.children.rink(RinkView))
 })
 
 const element = document.getElementById("game")!
-const page = Effect.runFork(Effect.scoped(Screen.run(AppView, element, { actions: [Pad] })))
+const page = Effect.runFork(Effect.scoped(Browser.run(AppView, element, { actions: [Pad] })))
 ```
 
-`Screen.run` owns the clock, the devices and the surfaces. Interrupt the fiber to release them. `Screen.attach` returns a scoped handle instead, for a page that does more than show the game. Canvas, Pixi, Three and VGPU use the same `view(h, model)`, which may return one node, `null` or an array that mixes drawing nodes and child views.
+`Browser.run` owns the clock, the devices and the surfaces. Interrupt the fiber to release them. `Browser.attach` returns a scoped handle instead, for a page that does more than show the game. Canvas, Pixi, Three and VGPU use the same `view(h, model)`, which may return one node, `null` or an array that mixes drawing nodes and child views.
 
-For two players on one machine pass `seats: 2` to the session and to the page and give an action other keys for seat 1. `Actions.Bindings` is a built-in scene that lets a player change them. See [Gate Rush](https://github.com/lucasthevenet/arcadekit/blob/main/examples/input/input.ts).
+For two players on one machine pass `seats: 2` to the session and to the page and give an action other keys for seat 1. `Input.Bindings` is a built-in scene that lets a player change them. See [Gate Rush](https://github.com/lucasthevenet/arcadekit/blob/main/examples/input/input.ts).
 
 ## Save and resume
 
@@ -125,11 +125,11 @@ A session's checkpoint is a JSON string. A local scene reads it with `$.checkpoi
 
 Use `Save.define` from `arcadekit/save` for schema-checked profiles, settings and checkpoints. Provide `IndexedDB.layer("my-game")` in the browser or `Save.memory` for headless tests. Writes check the slot revision and keep the previous value for recovery.
 
-Import `Replay` and `Snapshot` from `arcadekit/replay`. Open a session with `record: true` and take `session.recording()`. `Replay.verifySession` runs every tick and compares each checkpoint. `Replay.run(logic, recording, { at })` stops at one tick. `Replay.diffSession` finds where two recordings part. Replaying starts no effects.
+Import `Replay` and `Snapshot` from `arcadekit/replay`. Open a session with `record: true` and take `session.recording()`. `Replay.verify` runs every tick and compares each checkpoint. `Replay.run(logic, recording, { at })` stops at one tick. `Replay.diff` finds where two recordings part. Replaying starts no effects.
 
-For local debugging, import `Inspect` from `arcadekit/inspector`. Mount the page with `const handle = yield* Screen.attach(screen, element)`, the panel with `yield* Inspect.mount(handle, { open: true })`, and run both with `yield* Screen.drive(handle, element)`. You can pause and step the game, read every scene, message and ECS entity, scrub back through its history, and export a checkpoint or a recording. The panel goes away when its scope closes.
+For local debugging, import `Inspector` from `arcadekit/inspector`. Mount the page with `const handle = yield* Browser.attach(screen, element)`, the panel with `yield* Inspector.mount(handle, { open: true })`, and run both with `yield* Browser.drive(handle, element)`. You can pause and step the game, read every scene, message and ECS entity, scrub back through its history, and export a checkpoint or a recording. The panel goes away when its scope closes.
 
-Open **Profile** to select a slow tick and see its ECS systems, display frames, memory and network counters. Pass `collisions` to draw the solver geometry over your canvas. Without a page, use `const profile = yield* Profile.attach(session)` and `yield* profile.snapshot`. `Profile.traffic()` counts transport packets without storing them. See the [profiling guide](https://github.com/lucasthevenet/arcadekit/blob/main/apps/docs/src/content/docs/guides/profiling.md) and [Peg Drop](https://github.com/lucasthevenet/arcadekit/blob/main/examples/profiling/profiling-view.ts).
+Open **Profile** to select a slow tick and see its ECS systems, display frames, memory and network counters. Pass `collisions` to draw the solver geometry over your canvas. Without a page, use `const profile = yield* Profiler.attach(session)` and `yield* profile.snapshot`. `Profiler.traffic()` counts transport packets without storing them. See the [profiling guide](https://github.com/lucasthevenet/arcadekit/blob/main/apps/docs/src/content/docs/guides/profiling.md) and [Peg Drop](https://github.com/lucasthevenet/arcadekit/blob/main/examples/profiling/profiling-view.ts).
 
 ## Compose scenes
 
@@ -182,6 +182,6 @@ Use `SessionAuth` from `arcadekit/rooms` to verify sessions. Implement matchmaki
 
 Use `Replica` and `Interest` from `arcadekit/replication` to send each connection a filtered view of confirmed state. [Lantern Reef](https://github.com/lucasthevenet/arcadekit/blob/main/examples/replication/replication.ts) combines acknowledged deltas, interpolated positions, sonar range and private collection targets. Pass the projection to `SessionHost` as `replication`, which then serves every connection a view of its own member and never the committed tree. Show what arrives with `Session.replica`.
 
-Import `Story`, `SceneProperty`, `TestDevices`, `TestNetwork` and `Leaks` from `arcadekit/testing` to write scene assertions, shrink generated inputs, simulate device events and packet faults, and verify cleanup after scope exit. [Echo Pass](https://github.com/lucasthevenet/arcadekit/blob/main/examples/testing/testing.ts) runs the same checks in Node and a browser.
+Import `Story`, `Property`, `TestDevices`, `TestNetwork` and `Leaks` from `arcadekit/testing` to write scene assertions, shrink generated inputs, simulate device events and packet faults, and verify cleanup after scope exit. [Echo Pass](https://github.com/lucasthevenet/arcadekit/blob/main/examples/testing/testing.ts) runs the same checks in Node and a browser.
 
 See the [Arcadekit guides](https://github.com/lucasthevenet/arcadekit/tree/main/apps/docs/src/content/docs/guides/) and [examples](https://github.com/lucasthevenet/arcadekit/tree/main/examples) for scene composition, scoped sessions, rendering and testing.

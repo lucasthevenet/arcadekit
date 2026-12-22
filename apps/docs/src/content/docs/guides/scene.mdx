@@ -12,10 +12,10 @@ A scene advances one tick at a time. Choose **Right** and step once. At 60 ticks
 
 ```ts
 import { Schema } from "effect"
-import { Actions, Scene } from "arcadekit"
+import { Input, Scene } from "arcadekit"
 
-const Pad = Actions.actions("rink", {
-  steer: Actions.axis([Actions.keys("ArrowLeft", "ArrowRight")])
+const Pad = Input.actions("rink", {
+  steer: Input.axis([Input.keys("ArrowLeft", "ArrowRight")])
 })
 
 const Rink = Scene.simulation({
@@ -63,7 +63,7 @@ console.log(story.model(Rink)?.x) // 162
 
 ```ts
 import { Effect, Fiber } from "effect"
-import { Canvas, Screen } from "arcadekit/browser"
+import { Canvas, Browser } from "arcadekit/browser"
 
 const RinkView = Canvas.scene(RinkLogic).make({
   size: [320, 180],
@@ -72,7 +72,7 @@ const RinkView = Canvas.scene(RinkLogic).make({
 
 export function mount(element: HTMLElement) {
   const fiber = Effect.runFork(Effect.scoped(
-    Screen.run(Screen.game(RinkView), element, { actions: [Pad] })
+    Browser.run(Browser.game(RinkView), element, { actions: [Pad] })
   ))
   return () => Effect.runPromise(Fiber.interrupt(fiber))
 }
@@ -80,27 +80,27 @@ export function mount(element: HTMLElement) {
 
 Every renderer calls `view(h, model)`. Read the committed model from the second argument. `h.lerp(m => m.x)` smooths movement between two ticks. The helper also carries `h.props`, `h.tick`, `h.input` and `h.size`, and `h.world` or `h.assets` when the scene or its view declares them.
 
-`Screen.game` makes a page of one game. List the action groups the page uses in `actions` so the host knows what to sample. Interrupting the fiber stops the clock and releases the canvas and its listeners. This is the [complete example](../../../../../../examples/rink/rink.ts).
+`Browser.game` makes a page of one game. List the action groups the page uses in `actions` so the host knows what to sample. Interrupting the fiber stops the clock and releases the canvas and its listeners. This is the [complete example](../../../../../../examples/rink/rink.ts).
 
 ## Put HTML around the canvas
 
-`Screen.scene` gives the same logic an HTML view. `h.viewport` draws the canvas inside it. The canvas and the HTML are two views of one scene.
+`Browser.scene` gives the same logic an HTML view. `h.viewport` draws the canvas inside it. The canvas and the HTML are two views of one scene.
 
 ```ts
-const RinkScreen = Screen.scene(RinkLogic).make({
+const RinkScreen = Browser.scene(RinkLogic).make({
   view: (h, model) => h.div(
     h.viewport(RinkView, { label: "The rink. Steer with the arrow keys." }),
     h.output(`${Math.round(model.x)} px`)
   )
 })
 
-const page = Screen.game(RinkScreen)
+const page = Browser.game(RinkScreen)
 ```
 
 Give each canvas a label, since a screen reader finds nothing else in it.
 
 ## How time works
 
-`Screen.run` runs 60 ticks per second whatever the display does. Pass `{ clock: Tick.fixed(30) }` to change that. After a slow frame it runs up to five ticks to catch up and drops the rest. A hidden page stops its clock.
+`Browser.run` runs 60 ticks per second whatever the display does. Pass `{ clock: Tick.fixed(30) }` to change that. After a slow frame it runs up to five ticks to catch up and drops the rest. A hidden page stops its clock.
 
 A game with a menu, a pause or a second player needs more than one scene. [Compose scenes](/guides/composition/) shows how they fit together.

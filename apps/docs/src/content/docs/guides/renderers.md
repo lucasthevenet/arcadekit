@@ -11,7 +11,7 @@ Import the renderer from its scoped package. The former `arcadekit/pixi` and `ar
 | [`@arcadekit/three`](../../../../../../packages/three/README.md) | `three@0.187.0` and `@types/three@0.187.0` for TypeScript |
 | [`@arcadekit/vgpu`](../../../../../../packages/vgpu/README.md) | `vgpu@0.6.0` in a WebGPU-capable browser |
 
-The same `Rink` can draw a 2D circle or a lit 3D sphere. Each view uses its own rendering library's coordinates. Pass any of them to `Screen.game` for a page that is one game, or place it in [an HTML view](/guides/scene/#put-html-around-the-canvas).
+The same `Rink` can draw a 2D circle or a lit 3D sphere. Each view uses its own rendering library's coordinates. Pass any of them to `Browser.game` for a page that is one game, or place it in [an HTML view](/guides/scene/#put-html-around-the-canvas).
 
 ```ts
 import { RinkLogic } from "./examples/rink/rink.ts"
@@ -49,7 +49,7 @@ Canvas, Pixi, Three and Vgpu all call `view(h, model)` for roots and children. U
 
 Return `h.children.track(Track)` to show a child the logic selected, and `h.place(Score)` to add a local scene that only this view needs. Choose a view from the current model, for example `h.children.track(model.night ? NightTrack : DayTrack)`. Both must use the child's logic and the parent's renderer. [Draw several scenes on one canvas](/guides/composition/#draw-several-scenes-on-one-canvas) shows a background and an overlay.
 
-To combine different renderers or HTML controls, write a [`Screen` view](/guides/scene/#put-html-around-the-canvas) and give each viewport its own sized panel.
+To combine different renderers or HTML controls, write a [`Browser` view](/guides/scene/#put-html-around-the-canvas) and give each viewport its own sized panel.
 
 **Keys and ownership.** A run of adjacent drawing nodes forms one panel. A child placement starts a separate panel, so a parent can paint on either side of the child. Keys must be unique among siblings. PixiJS and Three.js keep a native tree per visible scene instance. Compatible nodes retain their native objects across frames and sibling reordering. Changing a node's kind, removing it or replacing the scene retires that object. The vgpu adapter uses a flat draw list with keyed shader bindings per scene. A surface holds a lease for every panel it draws that declared a manifest, and gives one back when it stops drawing that panel.
 
@@ -61,8 +61,8 @@ To combine different renderers or HTML controls, write a [`Screen` view](/guides
 
 **Surface lifetime.** One clock drives every surface of the page. `h.size` is the logical size of the surface a panel draws on. `Pixi.configure`, `Three.configure` and `Vgpu.configure` accept `pixelRatio` (default 1), `background`, `antialias` and a synchronous `beforeRender` hook. The hook receives `(stage, renderer)` in PixiJS, `(scene, camera, renderer)` per panel in Three.js or `(gpu, surface)` in vgpu. Native references can change on remount or recovery. Keep them out of game state.
 
-WebGL and WebGPU startup failures use `Renderer.Unavailable` from `arcadekit/browser`. During context or device loss the game continues ticking and presentation pauses. WebGL rebuilds the visible tree on restoration. The vgpu adapter requests a new WebGPU device, then rebuilds pipelines and reuploads active images from their asset leases. For another backend, `Renderer.define({ draw, open })` combines a drawing vocabulary with a scoped device implementing `resize` and `present`.
+WebGL and WebGPU startup failures use `Renderer.Unavailable` from `arcadekit/browser`. During context or device loss the game continues ticking and presentation pauses. WebGL rebuilds the visible tree on restoration. The vgpu adapter requests a new WebGPU device, then rebuilds pipelines and reuploads active images from their asset leases. For another backend, `Renderer.define({ draw, open })` combines a drawing vocabulary with a scoped device. `open` receives the canvas and its logical size, and the device draws each frame in `present`.
 
-Run `pnpm run test:renderers` with Playwright Chromium, `/usr/bin/chromium` or a binary selected by `CHROMIUM_PATH`. The browser checks movement, cleared pixels, object reuse, resize, five forced losses per renderer and same-canvas remounts.
+Run `pnpm run test:renderers` with Playwright Chromium, `/usr/bin/chromium` or a binary selected by `CHROMIUM_PATH`. The browser checks movement, cleared pixels, object reuse, a changing resolution, five forced losses per renderer and a second mount in the same element.
 
 PixiJS 8.23's bitmap font declarations and vgpu 0.6's optional depth declarations conflict with `exactOptionalPropertyTypes`. The wgpu-matrix declarations also contain extensionless ESM imports. This checkout applies `skipLibCheck` to the PixiJS and vgpu workspaces and their fixtures. Projects encountering those dependency errors can use the same workaround.

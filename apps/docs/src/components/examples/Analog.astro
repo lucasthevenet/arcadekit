@@ -8,7 +8,7 @@ const { points, sample } = response(zone)
 const value = sample(stick)
 ---
 <Example id="analog" label="Gamepad response curve">
-  <Fragment slot="call"><b>Actions.padAxis</b>("LeftX", options)</Fragment>
+  <Fragment slot="call"><b>Input.padAxis</b>("LeftX", options)</Fragment>
   <div class="graph">
     <svg viewBox="-4 -4 208 108" aria-hidden="true">
       <rect x={100 - zone * 100} width={zone * 200} height="100" fill="var(--tint)" />

@@ -122,7 +122,7 @@ export const judging = Policy.onConfirmed(Round, Played).make(({ event }) =>
 )
 ```
 
-Install it where the game starts, with `Screen.run(view, element, { policies: [judging] })`. The game keeps running while the policy works, and the answer enters the next tick after it is ready. The answer is recorded as input, so a [replay](/guides/replay/) never asks the service again.
+Install it where the game starts, with `Browser.run(view, element, { policies: [judging] })`. The game keeps running while the policy works, and the answer enters the next tick after it is ready. The answer is recorded as input, so a [replay](/guides/replay/) never asks the service again.
 
 In a match with several players, only the machine that hosts it runs policies. They take events one at a time, in order. A policy that fails stops the match, and so does one that falls 64 events behind. Handle an expected failure inside the policy, and return `[]` when there is nothing to submit. Give the service a key such as the run's ID, so that a repeated request changes nothing. [Durable results](/guides/outbox/) covers a result that must survive a crash.
 

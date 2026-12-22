@@ -21,8 +21,8 @@ const inspect = Effect.gen(function*() {
     yield* live.tick()
   }
 
-  const recording = yield* Replay.decodeSession(Replay.encodeSession(live.recording()!))
-  const finish = yield* Replay.verifySession(RaceLogic, recording)
+  const recording = yield* Replay.decode(Replay.encode(live.recording()!))
+  const finish = yield* Replay.verify(RaceLogic, recording)
   const boost = yield* Replay.run(RaceLogic, recording, { at: 31, seek: true })
   return [finish.tick, boost.model(Race)?.distance] // [76, 55]
 })
@@ -30,7 +30,7 @@ const inspect = Effect.gen(function*() {
 await Effect.runPromise(inspect)
 ```
 
-Player `"0"` is seat 0 of a local session. `Story.run` records every session, so a test gets a recording from `yield* story.recording(Race)`. A page records when `Screen.run` or `Screen.attach` receives `record: true`. With `attach`, read it from `handle.shell.sessions`.
+Player `"0"` is seat 0 of a local session. `Story.run` records every session, so a test gets a recording from `yield* story.recording(Race)`. A page records when `Browser.run` or `Browser.attach` receives `record: true`. With `attach`, read it from `handle.shell.sessions`.
 
 Use the same logic that produced the recording. Replaying needs no services. It starts no effects and submits no scores, because a simulation has neither.
 
@@ -39,8 +39,8 @@ Use the same logic that produced the recording. Replaying needs no services. It 
 | Operation | Result |
 | --- | --- |
 | `Replay.run(logic, recording, { at, seek })` | The position at a tick, or at the end when you leave out `at`. With `seek` it starts from the closest earlier checkpoint. Without it, every tick runs. |
-| `Replay.verifySession(logic, recording)` | Runs every tick and compares each checkpoint the recording carries. Returns the final position. |
-| `Replay.diffSession(left, right)` | Where two recordings first part, or `undefined`. |
+| `Replay.verify(logic, recording)` | Runs every tick and compares each checkpoint the recording carries. Returns the final position. |
+| `Replay.diff(left, right)` | Where two recordings first part, or `undefined`. |
 | `Snapshot.hash(json)` and `Snapshot.diff(left, right)` | Fingerprint a checkpoint, or find its first different field. Keys are compared in canonical order. Array order matters. |
 
 A position has `tick`, `hash`, a JSON `checkpoint` and the `facts` of its last tick, which are the events that tick emitted. Read a scene with `position.model(Race)` and its ECS world with `position.world(Race)`. Pass the key as a second argument for one member of a collection.
@@ -65,7 +65,7 @@ const branch = Effect.gen(function*() {
   const original = yield* run()
   const start = yield* Replay.run(RaceLogic, original, { at: 0 })
   const without = yield* run(start.checkpoint)
-  return Replay.diffSession(original, without)?.tick // 1
+  return Replay.diff(original, without)?.tick // 1
 })
 
 await Effect.runPromise(branch)

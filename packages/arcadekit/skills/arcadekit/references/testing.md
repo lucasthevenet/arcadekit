@@ -1,6 +1,6 @@
 # Test gameplay
 
-Choose the smallest test that can observe the failure. Use `Story.simulate` for rules, `Story.run` for bindings, menus and services, and a browser for focus, drawing and teardown. Import `Story` and `SceneProperty` from `arcadekit/testing`.
+Choose the smallest test that can observe the failure. Use `Story.simulate` for rules, `Story.run` for bindings, menus and services, and a browser for focus, drawing and teardown. Import `Story` and `Property` from `arcadekit/testing`.
 
 Import `it` and `expect` from `@effect/vitest`. Plain `it` is enough for `Story.simulate`. Use `it.effect` for `Story.run`, which returns Effects.
 
@@ -83,7 +83,7 @@ it("the fog wins a tie with the lamp", () => {
 
 ## Generate inputs and reproduce failures
 
-Put conditions that always hold in the contract's `invariants`. Use `SceneProperty.check(logic, options)` for generated play. It draws controls and player messages from the contracts, so every input is one a player could make. Pass `scenes` to include the scenes below the root. `invariant(now, before)` compares consecutive ticks and throws when they disagree. Limit `runs` and `maxTicks` to a useful budget.
+Put conditions that always hold in the contract's `invariants`. Use `Property.check(logic, options)` for generated play. It draws controls and player messages from the contracts, so every input is one a player could make. Pass `scenes` to include the scenes below the root. `invariant(now, before)` compares consecutive ticks and throws when they disagree. Limit `runs` and `maxTicks` to a useful budget.
 
 `seed` controls generation and shrinking. `simulationSeed` fixes the game's own randomness. `checkpointEvery` compares restored play with uninterrupted play. A failure prints a `replay` string. Pass it back as `replay` to run that case again.
 
@@ -93,11 +93,11 @@ The boat moves at most two units per tick.
 // test/Property.test.ts
 import { it } from "@effect/vitest"
 import { Player } from "arcadekit"
-import { SceneProperty } from "arcadekit/testing"
+import { Property } from "arcadekit/testing"
 import { Run, RunLogic } from "../src/run/Run.ts"
 
 it.effect("steering respects the speed limit", () =>
-  SceneProperty.check(RunLogic, {
+  Property.check(RunLogic, {
     props: { course: "cove" }, roster: [Player.Id.make("keeper")], seed: "cove-motion",
     runs: 30, maxTicks: 120, checkpointEvery: 20,
     invariant: (now, before) => {
@@ -117,7 +117,7 @@ For a bug from live play, [record and verify a replay](./persistence.md). Read [
 // test/Campaign.test.ts
 import { expect, it } from "@effect/vitest"
 import { Effect, Option } from "effect"
-import { Actions } from "arcadekit"
+import { Input } from "arcadekit"
 import { Replay } from "arcadekit/replay"
 import { Save } from "arcadekit/save"
 import { Story } from "arcadekit/testing"
@@ -132,16 +132,16 @@ const open = Story.run(CampaignScreen, { actions: [Boat, Menu], seats: 1 })
 it.effect("the real keys depart, steer, and pause without moving the boat", () =>
   Effect.gen(function*() {
     const story = yield* open
-    yield* story.tap(0, Actions.key("Enter"))
+    yield* story.tap(0, Input.key("Enter"))
     yield* story.hold(0, Boat.steer, 1)
     yield* story.tick(30)
-    yield* story.tap(0, Actions.key("Escape"))
+    yield* story.tap(0, Input.key("Escape"))
     const paused = (yield* story.model(Run))!.x
     expect(paused).toBeGreaterThan(40)
     yield* story.tick(30)
     expect((yield* story.model(Run))!.x).toBe(paused)
-    yield* story.tap(0, Actions.key("Space"))
-    yield* story.tap(0, Actions.key("Enter"))
+    yield* story.tap(0, Input.key("Space"))
+    yield* story.tap(0, Input.key("Enter"))
     yield* story.tick(5)
     expect((yield* story.model(Run))!.x).toBeGreaterThan(paused)
   }).pipe(Effect.scoped, Effect.provide(Save.memory)))

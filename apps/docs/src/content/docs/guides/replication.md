@@ -14,7 +14,7 @@ A definition has a `shared` value that everybody gets. It can add an `owner` val
 ```ts
 import { Effect, Schema } from "effect"
 import { Message, Player, Scene, Session } from "arcadekit"
-import { Screen } from "arcadekit/browser"
+import { Browser } from "arcadekit/browser"
 import { Interest, Replica } from "arcadekit/replication"
 import { SessionHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
@@ -79,7 +79,7 @@ const table = Effect.gen(function*() {
 `Session.replica` places the received view in a local scene tree. `DuelView.scene` is a scene whose model is the newest `Replica.View`. Draw it like any other scene.
 
 ```ts
-const FeltView = Screen.scene(DuelView.scene).make({
+const FeltView = Browser.scene(DuelView.scene).make({
   view: (h, { owner, shared }) => h.main(
     h.p(`${shared} played`),
     ...(owner ?? []).map(card => h.button.on("click", new PlayCard({ card })).children(card))
@@ -90,7 +90,7 @@ const Lounge = Scene.local({ name: "Lounge" })
 const LoungeLogic = Lounge.logic({
   children: () => ({ table: Session.replica(DuelView.scene, { room: "table-1" }) })
 })
-const LoungeView = Screen.scene(LoungeLogic).make({
+const LoungeView = Browser.scene(LoungeLogic).make({
   view: h => h.links.table?.status === "live" ? h.children.table(FeltView) : h.p("Finding a table")
 })
 ```

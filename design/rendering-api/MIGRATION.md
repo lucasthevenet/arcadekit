@@ -1,18 +1,15 @@
 # Migration: the old runtime to the scene tree
 
-Written for an agent moving one example family at a time. Everything here is additive: the old API still works, so a
-family can be moved on its own, with its tests, and the suites of every other family keep passing.
-
-The names: the new modules are `Scene.simulation` / `Scene.local` (the kernel), `Screen` (HTML views, phase 6 renames
-it to `Browser`), and the unchanged renderer modules `Canvas`, `Three`, `Pixi`, `VGPU`, whose `scene()` now also
-accepts a kernel logic.
+This is the working record of phase 5, which moved one example family at a time while both APIs existed. The names are
+the final ones: phase 6 deleted the old runtime, folded `Actions` into `Input` and renamed `Screen` to `Browser`.
+Readers of the package want [the published guide](../../apps/docs/src/content/docs/guides/migration.md) instead.
 
 ## 1. The scene
 
 | Old | New |
 | --- | --- |
 | `Scene.define({ name, clock, model, ... })` then `.logic({...})` | `Scene.simulation({ name, model, ... })` then `.logic({...})`, or `Scene.local(...)` for a scene of one machine |
-| `clock: Tick.fixed(60)` on the scene | the host owns the clock: `Screen.run(view, el, { clock: Tick.fixed(60) })` |
+| `clock: Tick.fixed(60)` on the scene | the host owns the clock: `Browser.run(view, el, { clock: Tick.fixed(60) })` |
 | a scene as the root of the app | the root is always a `Scene.local`; it holds a `Session.local(logic)` or `Session.online(logic, ...)` child |
 | `Composition.define` / `Composition.children` | `children` on the logic: `children: ({ model }) => ({ name: cond && Scene.child(ChildLogic) })` |
 | `scene.initial({})`, `scene.step(state)`, `scene.checkpoint`, `scene.restore` | `Story.simulate(logic)` in a test, `Session.run(Session.local(logic), {})` headless |
@@ -41,15 +38,15 @@ one machine and may run Effects (`$.run`) is a `Scene.local`. A local scene is t
 
 | Old | New |
 | --- | --- |
-| `Input.layout({ turn: Input.button() })` | `Actions.actions("court", { turn: Actions.button([Actions.key("Space")]) })` |
-| `Input.key("Space")` | `Actions.key("Space")` |
-| `Input.pad("south")` | `Actions.pad("south")` |
-| `Input.axis({ keys: ["KeyA", "KeyD"] })` | `Actions.axis([Actions.keys("KeyA", "KeyD")], { steps })` |
-| `Input.mouse()` | `Actions.press({ device: "mouse" })` **(new in this phase)** |
-| `Input.touch()` | `Actions.press({ device: "touch" })` **(new in this phase)** |
-| `Input.any(a, b)` as a press trigger | one `Actions.button([a, b])`: any listed source holds it |
-| `Input.wheel("y")` | `Actions.wheel("y")` **(new in this phase)**, clamped to ±1 per 100 px |
-| `Input.zone(...)` (a region of the surface) | `Actions.press({ device, zone })` and `Actions.pointer("x", { zone })` **(new in this phase)**: a zone is a region in fractions of the surface from its top left. `{ surface: true }` **(new in this phase)** reads the position inside the canvas the event landed on, which is what picking needs |
+| `Input.layout({ turn: Input.button() })` | `Input.actions("court", { turn: Input.button([Input.key("Space")]) })` |
+| `Input.key("Space")` | `Input.key("Space")` |
+| `Input.pad("south")` | `Input.pad("south")` |
+| `Input.axis({ keys: ["KeyA", "KeyD"] })` | `Input.axis([Input.keys("KeyA", "KeyD")], { steps })` |
+| `Input.mouse()` | `Input.press({ device: "mouse" })` **(new in this phase)** |
+| `Input.touch()` | `Input.press({ device: "touch" })` **(new in this phase)** |
+| `Input.any(a, b)` as a press trigger | one `Input.button([a, b])`: any listed source holds it |
+| `Input.wheel("y")` | `Input.wheel("y")` **(new in this phase)**, clamped to ±1 per 100 px |
+| `Input.zone(...)` (a region of the surface) | `Input.press({ device, zone })` and `Input.pointer("x", { zone })` **(new in this phase)**: a zone is a region in fractions of the surface from its top left. `{ surface: true }` **(new in this phase)** reads the position inside the canvas the event landed on, which is what picking needs |
 | `profiles: [{ triggers: [Input.press(src, new Msg())] }]` on a renderer view | declare the action on the scene (`input: { ... }`) and act in `step`/`press` |
 | `$.input.turn` in a scene | `$.input.turn` (unchanged); `h.actions.turn` in an HTML view, `h.input.turn` in a renderer view (`h.input` is the HTML element of that name) |
 | `inputOf(player, action)` in a system | `input.seats` on the system context, when it declares `actions` |
@@ -61,14 +58,14 @@ scene lists the action and reads it, so routing, ownership and rollback all see 
 
 | Old | New |
 | --- | --- |
-| `Browser.scene(Logic).make({ view })` | `Screen.scene(Logic).make({ view })` |
+| `Browser.scene(Logic).make({ view })` | `Browser.scene(Logic).make({ view })` |
 | `Canvas.scene(Logic).make({ size, profiles, view })` | `Canvas.scene(Logic).make({ size, view })` — `profiles` is gone, see §2 |
 | `h.viewport(Court, { label })` | `h.viewport(CourtView, { label })` — unchanged in shape; the panel is now built from the same kernel logic |
 | `h.children.x(part)` in a renderer view | `h.children.x(panel)` — unchanged |
 | `Composition` slots in a view | `h.children.<name>(childView)` and `h.place(localView, { key, props })` |
 | `h.tick` | `h.tick`, on a renderer view and on an HTML view alike **(HTML added in this phase)** |
 | `h.alpha`, interpolation by hand | `h.alpha` and `h.lerp(m => m.x)`, which reads between the previous commit and this one |
-| `BrowserHost.run(Screen, props, element)` | `Screen.run(view, element, { actions, seats, clock })` |
+| `BrowserHost.run(Screen, props, element)` | `Browser.run(view, element, { actions, seats, clock })` |
 | `h.world` in a renderer view | `h.world` (a scene that declares `world`) |
 
 ```ts
@@ -88,17 +85,17 @@ export const CourtView = Canvas.scene(CourtLogic).make({
   size: [800, 360],
   view: (h, model) => h.paint("court", ctx => court(ctx, model, h))
 })
-export const CourtScreen = Screen.scene(CourtLogic).make({
+export const CourtScreen = Browser.scene(CourtLogic).make({
   view: (h, model) => h.div(h.viewport(CourtView, { label: "..." }), ...)
 })
 // A tree's root is a local scene, which holds the session.
 export const TableLogic = Scene.local({ name: "Table" }).logic({
   children: () => ({ court: Session.local(CourtLogic) })
 })
-export const WebCourt = Screen.scene(TableLogic).make({
+export const WebCourt = Browser.scene(TableLogic).make({
   view: h => h.main.children(h.children.court(CourtScreen))
 })
-Effect.runFork(Screen.run(WebCourt, element, { actions: [Pad] }))
+Effect.runFork(Browser.run(WebCourt, element, { actions: [Pad] }))
 ```
 
 Every renderer adapter takes a kernel logic through the same entry point, so `Three.configure(...).scene(logic)`,
@@ -211,7 +208,7 @@ window of the last `retain` confirmed ticks (default 600, ten seconds at 60 Hz),
 ## 7. Pilots, as worked references
 
 - **`examples/pong/court.ts`** — canvas. One `Scene.simulation`, `Canvas.scene(...).make({ size, view })` placed with
-  `h.viewport` inside `Screen.scene(...)`, a press read as an action instead of a view trigger, and `h.lerp` for the
+  `h.viewport` inside `Browser.scene(...)`, a press read as an action instead of a view trigger, and `h.lerp` for the
   ball. Covered by `test/browser/paint.test.ts`.
 - **`test/scene-world.test.ts`** — ECS. A world in a simulation scene: systems in round 0, `$.write`, per-member
   system input, checkpoint, rollback and the fingerprint.
@@ -225,7 +222,7 @@ window of the last `retain` confirmed ticks (default 600, ten seconds at 60 Hz),
 | --- | --- | --- |
 | abilities | scene, HTML view | **migrated** (`examples/abilities/abilities.ts`): the keeper's aim is local, the canvas panel belongs to the local node and reads the garden through the session |
 | accessibility | announcements from a view | does not use the scene API (grep: no `Scene.define`, `Browser.scene`, `Canvas.scene` or host); **accessibility announcements** still have no kernel equivalent |
-| ai | scene, canvas view | **migrated** (`examples/ai/ai.ts`): picking a flower is `Actions.press({ surface: true })` with `Actions.pointer(axis, { surface: true })` |
+| ai | scene, canvas view | **migrated** (`examples/ai/ai.ts`): picking a flower is `Input.press({ surface: true })` with `Input.pointer(axis, { surface: true })` |
 | animation | scene | **migrated** (`examples/animation/animation.ts`): the page runs it with `Session.run` and reads it with `Running.model` |
 | assets | `Asset.*`, canvas view, `Session.open` | **migrated** (`examples/assets/assets.ts`): `withAssets` on a kernel panel, the surface holding the lease, and prepared data as props from a local parent. |
 | audio | `Audio.*`, assets | **migrated** (`examples/audio/cues.ts`): `Audio.cue` from `on`, `press` or `step`, and `WebAudio.pauseWhileHidden` |
@@ -237,8 +234,8 @@ window of the last `retain` confirmed ticks (default 600, ten seconds at 60 Hz),
 | dialogue | scene | **migrated** (`examples/dialogue/dialogue.ts`) |
 | dominoes | world, Three, rapier 3D | **migrated** (`examples/dominoes/dominoes.ts`): the camera is a local scene the page places, and the Three.js view reads it through its own `uses` |
 | harbor | kernel already (phase 3) | — |
-| input | layouts, rebinding, canvas | **migrated** (`examples/input/input.ts`): per-seat default sources on the action, `Actions.Bindings` for rebinding; an axis cannot be rebound by listening, and a zone is a fraction of the page rather than of the canvas |
-| inspector | `Inspector.*` | **migrated** (`examples/inspector/inspector.ts`): `Inspect.mount` watches a `Screen.attach` handle or a `Session.Running`, with the whole tree, its worlds, its history and its profile. `Screen.Handle.clock` pauses, steps and reports what a tick and a frame cost |
+| input | layouts, rebinding, canvas | **migrated** (`examples/input/input.ts`): per-seat default sources on the action, `Input.Bindings` for rebinding; an axis cannot be rebound by listening, and a zone is a fraction of the page rather than of the canvas |
+| inspector | `Inspector.*` | **migrated** (`examples/inspector/inspector.ts`): `Inspect.mount` watches a `Browser.attach` handle or a `Session.Running`, with the whole tree, its worlds, its history and its profile. `Browser.Handle.clock` pauses, steps and reports what a tick and a frame cost |
 | inventory | scene | **migrated** (`examples/inventory/inventory.ts`): the shop owns the items, the local bench holds the selection until the shop says how the attempt ended |
 | landing | world, canvas | **migrated** (`examples/landing/`): a kernel simulation holds the solver's world, and `Physics2D.Contact` reaches `update` like any other message. `test/scene-physics.test.ts` covers rollback and restore |
 | level | `Level.*`, assets | **migrated** (`examples/level/level.ts`): spawned links live in a world resource because `$.write` runs after the handler, and a `Dispatcher` local scene loads maps with `$.run` |
@@ -269,24 +266,24 @@ window of the last `retain` confirmed ticks (default 600, ten seconds at 60 Hz),
 | timeline | `Timeline` | does not use the scene API (grep) |
 | timers | timers | **migrated** (`examples/timers/timers.ts`): `init` schedules, each `Rise` sets the next one, and the sky is its own scene so that its draws leave the stars alone |
 | turns | scene | **migrated** (`examples/turns/turns.ts`): the bot plays in `step`, and the local table covers the cards between rounds |
-| worker | worker transport | **migrated** (`examples/worker/*`): the thread hosts the session on `Transport.port(self)` and paces it, the page joins that match through `Session.Transport` and draws the shoal from the model. `WorkerHost` keeps serving old scenes until phase 6 |
+| worker | worker transport | **migrated** (`examples/worker/*`): the thread hosts the session on `Transport.port(self)` and paces it, the page joins that match through `Session.Transport` and draws the shoal from the model. |
 
 What no kernel scene can express yet, in one list: nothing on this list is left. The outbox, plugins, the inspector and replication projections all have a kernel form.
 
 Done since: a projection of a committed session reaches one member alone (`Replica.define(contract).project(logic,
 options)` reads a `Replica.Commit`, `SessionHost.Options.replication` serves every connection one, and
-`Session.replica(definition.scene, { room })` shows it in a tree with `h.links` like any other session); a `Policy` runs on the authority of any session a local tree opens, `Screen.run` and `Story.run` take
+`Session.replica(definition.scene, { room })` shows it in a tree with `h.links` like any other session); a `Policy` runs on the authority of any session a local tree opens, `Browser.run` and `Story.run` take
 `policies`; `$.run` in a local scene takes a command ticket as well as an Effect, and `$.watch` / `$.unwatch` hold a
 long-lived feed with cleanup on unmount; a tree saves a whole session with `$.checkpoint(name)` and resumes one with
 `Session.local(logic, { resume })`, where a checkpoint the logic refuses leaves that subtree unmounted and the link
-`rejected`; and a replay is recorded from a tree with `record`, written with `Replay.encodeSession` and scrubbed with
+`rejected`; and a replay is recorded from a tree with `record`, written with `Replay.encode` and scrubbed with
 `Replay.run`'s `at` and `seek`.
 
 Closed in this phase: audio (`Audio.cue` driven by `on`, `press` or `step`, with `WebAudio.pauseWhileHidden`),
-adaptive quality's frame cost (`h.cost`), on-screen input zones (`Actions.press({ zone })`,
-`Actions.pointer(axis, { zone })`), and scene transitions, which now blend: a crossfade follows the scene that
+adaptive quality's frame cost (`h.cost`), on-screen input zones (`Input.press({ zone })`,
+`Input.pointer(axis, { zone })`), and scene transitions, which now blend: a crossfade follows the scene that
 draws the surface's bottom layer, so replacing that scene crossfades on the Canvas 2D adapter and a toast over it does not.
-Also closed: the inspector. `arcadekit/inspector` reads a tree through `Screen.attach`'s handle or a bare
+Also closed: the inspector. `arcadekit/inspector` reads a tree through `Browser.attach`'s handle or a bare
 `Session.Running`, with no hook of its own: the per-tick `watch` seam on a session, a tree and a host hands it the
 `Probe` the kernel already fills, so a page nobody watches pays one call a tick. One tool watches one tree at a time.
 Also closed: asset manifests on a renderer panel (`withAssets` on all four renderers, with the surface owning each

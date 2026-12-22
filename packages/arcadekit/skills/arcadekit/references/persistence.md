@@ -94,8 +94,8 @@ Retry the whole read and comparison on `Save.Conflict`. Repeating the write alon
 
 Use `Replay` from `arcadekit/replay` to isolate a failure and reproduce it without live input. A recording holds the roster, the seed and what each player did on each confirmed tick. Menus and services are outside it, so replaying needs neither.
 
-1. Record with `Session.run(child, { record: true })`, or pass `record: true` to `Screen.run`. `Story.run` always records.
-2. `yield* Replay.verifySession(logic, recording)` runs every tick and compares each checkpoint. On divergence, `Replay.Diverged` names the tick, the scene and the field.
+1. Record with `Session.run(child, { record: true })`, or pass `record: true` to `Browser.run`. `Story.run` always records.
+2. `yield* Replay.verify(logic, recording)` runs every tick and compares each checkpoint. On divergence, `Replay.Diverged` names the tick, the scene and the field.
 3. `yield* Replay.run(logic, recording, { at })` returns the position at one tick. Read it with `position.model(Run)`.
 4. Only load trusted recordings. Check recorded props and model data before sharing one.
 
@@ -122,7 +122,7 @@ it.effect("a clear is saved, shown, and replays to the same end", () =>
     yield* Effect.yieldNow
     const best = Option.getOrThrow(yield* BestTimes.read("cove"))
     expect(best.value.bestTicks).toBe((model as { readonly ticks: number }).ticks)
-    const end = yield* Replay.verifySession(RunLogic, recording!)
+    const end = yield* Replay.verify(RunLogic, recording!)
     expect(end.model(Run)!.lit).toBe(2)
   }).pipe(Effect.scoped, Effect.provide(Save.memory)))
 ```

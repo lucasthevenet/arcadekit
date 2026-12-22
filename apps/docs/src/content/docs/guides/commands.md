@@ -3,23 +3,56 @@ title: "Commands and subscriptions"
 topics: [commands]
 ---
 
-A scene owns the commands it returns and the subscriptions selected by its current state. [Trail Radio](../../../../../../examples/commands/commands.ts) requests a forecast when the player tunes in. A newer request supersedes an older one. Map the success and failure channels to declared messages. The runtime queues replies on the originating instance for a later tick.
+A local scene can start work that takes time. `$.run` starts an Effect and `$.watch` keeps a stream open. Whatever message they produce comes back to the scene that asked, on a later tick. A simulation has neither, because every machine must be able to run it again and get the same result.
+
+[Trail Radio](../../../../../../examples/commands/commands.ts) asks for a forecast when the player tunes in and listens to a station while the radio is on.
 
 ```ts
-update: {
-  Tune: ($, { route }) => $.evolve({ route, weather: "Tuning…" }).run(
-    forecast(route).pipe(Command.map(({ weather }) => new Report({ weather })))
-  ),
-  Report: ($, { weather }) => $.evolve({ weather }),
-  Listen: ($, { enabled }) => $.evolve({ listening: enabled }),
-  Pulse: $ => $.evolve({ pulse: n => n + 1 })
-},
-subscriptions: ({ model }) => [
-  model.listening && Subscription.make("station", Stream.tick(400).pipe(Stream.as(new Pulse())))
-]
+import { Effect, Schema, Stream } from "effect"
+import { Message, Scene } from "arcadekit"
+import { Command } from "arcadekit/commands"
+
+class Forecast extends Command.Service<Forecast>()("lookout/Forecast", {
+  args: { route: Schema.String }, success: Schema.String, error: Schema.Literal("Offline")
+}) {}
+
+class Tune extends Message.make("Tune", { input: { route: Schema.String } }) {}
+class Report extends Message.make("Report", { input: { weather: Schema.String } }) {}
+class Pulse extends Message.make("Pulse") {}
+
+const station = Stream.tick(400).pipe(Stream.as(new Pulse()))
+
+const Radio = Scene.local({
+  name: "Radio",
+  model: Schema.Struct({ weather: Schema.String, listening: Schema.Boolean, pulse: Schema.Int }),
+  messages: [Tune, Report, Pulse]
+})
+const RadioLogic = Radio.logic({
+  init: () => ({ weather: "", listening: true, pulse: 0 }),
+  update: {
+    Tune: ($, { route }) => $.evolve({ weather: "Tuning…" }).run(
+      Forecast.make({ route }).pipe(
+        Command.latest("route"),
+        Command.match({
+          onSuccess: weather => new Report({ weather }),
+          onFailure: reason => new Report({ weather: reason })
+        })
+      )
+    ),
+    Report: ($, { weather }) => $.evolve({ weather }),
+    Pulse: $ => $.evolve({ pulse: n => n + 1 })
+  },
+  step: $ => $.model.listening ? $.watch("station", station) : $.unwatch("station")
+})
 ```
 
-Removing a key interrupts its stream. Retiring the scene closes its owner. Replays consume recorded messages without running live requests.
+- `$.run` takes a plain Effect or a command. An Effect that succeeds with one of the scene's own messages delivers it. Any other result is ignored.
+- A command can carry a rule for work that overlaps. With `Command.latest("route")` a newer request replaces an older one, so a slow answer never overwrites a fast one.
+- `$.watch(key, stream)` opens a stream under a key and does nothing while that key is already open. `$.unwatch(key)` closes it.
+- Removing the scene interrupts its commands and closes its streams. A plain Effect runs to its end, as the last sound of a level should, and its answer is dropped.
+- A replay starts none of this, because a recording holds only the simulation.
+
+The host provides the services. Give `Browser.run` the layer that answers `Forecast` with `Effect.provide`, and give a test another one.
 
 ## Own work outside a scene
 
@@ -41,7 +74,7 @@ const menu = Effect.gen(function*() {
 }).pipe(Effect.scoped, Effect.provide(live))
 ```
 
-Keep the providing Layer alive for the lifetime of the owner. Use `Command.open` for a custom overlay or host. Its synchronous receiver handles local messages. Send gameplay changes through the session's recorded messages at the point of acceptance. Replay does not rerun requests. `Command.make(name, effect)` handles inline work. `Command.Service` checks declared argument and response schemas. Map typed failures with `Command.match` before dispatch. Use `onDefect` to report unexpected defects.
+Keep the providing Layer alive for the lifetime of the owner. Use `Command.open` for a custom overlay or host. Its synchronous receiver handles local messages. To change a simulation from one, send a player message where the answer is accepted. `Command.make(name, effect)` handles inline work. `Command.Service` checks declared argument and response schemas. Map typed failures with `Command.match` before dispatch. Use `onDefect` to report unexpected defects.
 
 Within a key, `latest` invalidates older replies, `serial` waits for prior cleanup, `dropWhileBusy` returns `"dropped"` during an active request and `parallel(key, { limit })` bounds active work. The owner rejects overflow with `Command.Full`. `cancel(key)` invalidates queued and active requests. `owner.subscriptions([Subscription.make(key, stream)])` reconciles a complete list. A retained key preserves its original subscription, so include changing dependencies in the key. Scope closure interrupts the work and prevents late delivery.
 

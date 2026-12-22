@@ -73,14 +73,14 @@ Forget a stub and the test does not compile. A keyed scene takes a `Map` from ke
 
 ```ts
 import { Effect } from "effect"
-import { Actions } from "arcadekit"
+import { Input } from "arcadekit"
 import { RelayScreen } from "./examples/relay/relay-canvas.ts"
 import { Keys } from "./examples/relay/relay.ts"
 
 const paused = Effect.scoped(Effect.gen(function*() {
   const story = yield* Story.run(RelayScreen, { actions: [Keys] })
-  yield* story.tap(0, Actions.key("Enter"))
-  yield* story.tap(0, Actions.key("KeyP"))
+  yield* story.tap(0, Input.key("Enter"))
+  yield* story.tap(0, Input.key("KeyP"))
   const before = (yield* story.model(Race))!.ticks
   yield* story.tick(60)
   return [before, (yield* story.model(Race))!.ticks]
