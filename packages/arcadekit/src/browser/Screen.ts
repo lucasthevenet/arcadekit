@@ -17,6 +17,7 @@ import { host } from "../internal/kernel/screen.js"
 import type { AnyScreen, RootLogic, Screen, Sent } from "../internal/kernel/screen.js"
 import type { Shape } from "../internal/kernel/contract.js"
 import type { InScope } from "../internal/kernel/contract.js"
+import { type PaintFailed, painting, Painting, type Timing } from "../internal/kernel/paint.js"
 import { declared, keyDown, padDown, type Options as SeatOptions, stations } from "../internal/kernel/station.js"
 import * as Tick from "../Tick.js"
 import { live } from "./devices.js"
@@ -38,8 +39,8 @@ export interface Options extends Omit<ShellOptions, "above" | "dt">, SeatOptions
   readonly clock?: Tick.Fixed
 }
 
-/** What this host meets itself: the scope it owns and the bindings scene it mounts above the root. */
-export type Hosted = InScope<"Bindings"> | Scope.Scope
+/** What this host meets itself: the scope it owns, the bindings scene above the root and the surfaces it paints on. */
+export type Hosted = InScope<"Bindings"> | Painting | Scope.Scope
 
 const sixty = Tick.fixed(60)
 
@@ -50,6 +51,8 @@ export interface Handle {
   readonly tick: Effect.Effect<void, TickFailed, Scope.Scope>
   /** Hand a physical source to the seat waiting for a binding. The real devices do this themselves. */
   readonly tap: (seat: number, source: ButtonSource) => void
+  /** Paint every mounted renderer surface once, between host ticks. `run` does this on every animation frame. */
+  readonly draw: (at: Timing, time: number) => PaintFailed | undefined
 }
 
 /**
@@ -64,6 +67,7 @@ export function attach<S extends Shape, U, B, R, R2>(
   return Effect.gen(function*() {
     const store = yield* BindingStore
     const saved = yield* store.load
+    const surfaces = painting()
     const actions = declared(options.actions)
     const tree = shell(screen as AnyScreen, {
       ...options,
@@ -106,7 +110,7 @@ export function attach<S extends Shape, U, B, R, R2>(
     listen()
     yield* Effect.addFinalizer(() => Effect.sync(() => stop.forEach(off => off())))
 
-    const root = yield* HtmlHost.mountEffect(
+    const root = yield* Effect.provideService(HtmlHost.mountEffect(
       (screen as unknown as Screen<unknown, never, Html.Elements>).component,
       tree.root(),
       element,
@@ -115,7 +119,7 @@ export function attach<S extends Shape, U, B, R, R2>(
           tree.raise({ path: event.path, message: event.message as { readonly _tag: string } }),
         head: false
       }
-    )
+    ), Painting, surfaces.service)
 
     const tick = Effect.gen(function*() {
       yield* tree.tick(seats.frames(devices.gamepads()))
@@ -125,7 +129,15 @@ export function attach<S extends Shape, U, B, R, R2>(
       root.setProps(tree.root())
     })
     yield* tick
-    return { shell: tree, tick, tap: (seat, source) => void seats.tap(seat, source) }
+    return {
+      shell: tree,
+      tick,
+      tap: (seat, source) => void seats.tap(seat, source),
+      draw(at, time) {
+        surfaces.draw(at, time)
+        return surfaces.failure
+      }
+    }
   }) as Effect.Effect<Handle, never, Exclude<R | R2, Hosted> | BindingStore | Scope.Scope>
 }
 
@@ -148,8 +160,11 @@ export function run<S extends Shape, U, B, R, R2>(
     return yield* Effect.forever(Effect.gen(function*() {
       const time = yield* next
       if (win.document.hidden) return clock.reset()
-      const { steps } = clock.advance(time)
-      for (let step = 0; step < steps; step++) yield* Effect.orDie(handle.tick)
+      const timing = clock.advance(time)
+      for (let step = 0; step < timing.steps; step++) yield* Effect.orDie(handle.tick)
+      const failed = handle.draw(timing, time)
+      // A view that throws while drawing is a bug in the game, so it ends the run instead of failing every frame.
+      if (failed) return yield* Effect.die(failed)
     }))
   }) as Effect.Effect<never, never, Exclude<R | R2, Hosted> | BindingStore | Scope.Scope>
 }

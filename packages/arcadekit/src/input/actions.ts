@@ -8,14 +8,21 @@ type PadAxisName = Parameters<typeof padAxisBinding>[0]
 export type ButtonSource =
   | { readonly _tag: "Key"; readonly code: string }
   | { readonly _tag: "Pad"; readonly button: number }
+  | { readonly _tag: "PointerDown"; readonly device: PointerDevice; readonly button: number }
 
 /** A physical source that reads between -1 and 1. */
 export type AxisSource =
   | { readonly _tag: "Keys"; readonly negative: string; readonly positive: string }
   | { readonly _tag: "PadAxis"; readonly axis: number }
   | { readonly _tag: "Pointer"; readonly axis: "x" | "y" }
+  | { readonly _tag: "Wheel"; readonly axis: "x" | "y" }
 
 export type Source = ButtonSource | AxisSource
+
+/** Which pointing devices a press listens to. `any` covers a mouse, a pen and a touch alike. */
+export type PointerDevice = "any" | "mouse" | "touch" | "pen"
+
+const devices: readonly PointerDevice[] = ["any", "mouse", "touch", "pen"]
 
 function code(value: string) {
   if (!value.trim()) throw new TypeError("Expected a keyboard code")
@@ -68,6 +75,37 @@ export function padAxis(axis: PadAxisName): AxisSource {
  * @since 1.0.0-alpha.3
  */
 export const pointer = (axis: "x" | "y"): AxisSource => Object.freeze({ _tag: "Pointer" as const, axis })
+
+/**
+ * A press of a pointing device over the surface: a click, a pen tap or a finger. This is the new `Input.mouse` and
+ * `Input.touch`, with `Input.zone` replaced by reading `pointer("x")` and `pointer("y")` in the handler.
+ *
+ * @example
+ * ```ts
+ * import { Actions } from "arcadekit"
+ *
+ * const Court = Actions.actions("court", { turn: Actions.button([Actions.key("Space"), Actions.press()]) })
+ * ```
+ *
+ * @category Sources
+ * @since 1.0.0-alpha.3
+ */
+export function press(options: { readonly device?: PointerDevice; readonly button?: number } = {}): ButtonSource {
+  const button = options.button ?? 0
+  if (!Number.isSafeInteger(button) || button < 0 || button > 4) throw new RangeError("Invalid pointer button")
+  const device = options.device ?? "any"
+  if (!devices.includes(device)) throw new TypeError("Unknown pointing device " + String(device))
+  return Object.freeze({ _tag: "PointerDown" as const, device, button })
+}
+
+/**
+ * One axis of the scroll wheel, as the notches turned since the previous tick, clamped to -1..1. One notch of a
+ * typical wheel is a full step.
+ *
+ * @category Sources
+ * @since 1.0.0-alpha.3
+ */
+export const wheel = (axis: "x" | "y"): AxisSource => Object.freeze({ _tag: "Wheel" as const, axis })
 
 /** Extra presses while a button is held, measured in ticks. */
 export interface Repeat {
@@ -134,8 +172,9 @@ function seatDefaults<S extends Source>(value: Readonly<Record<number, readonly 
 }
 
 const isAxisSource = (source: Source): source is AxisSource =>
-  source._tag === "Keys" || source._tag === "PadAxis" || source._tag === "Pointer"
-const isButtonSource = (source: Source): source is ButtonSource => source._tag === "Key" || source._tag === "Pad"
+  source._tag === "Keys" || source._tag === "PadAxis" || source._tag === "Pointer" || source._tag === "Wheel"
+const isButtonSource = (source: Source): source is ButtonSource =>
+  source._tag === "Key" || source._tag === "Pad" || source._tag === "PointerDown"
 
 /**
  * Declare a continuous control. `steps` quantizes it so that frames stay small and compare exactly.

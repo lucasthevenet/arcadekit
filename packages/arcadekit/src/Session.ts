@@ -1,3 +1,5 @@
+import * as Context from "effect/Context"
+import type { Connection, Failure } from "./transport/connection.js"
 import { empty, prepare, resources, settings } from "./internal/settings.js"
 import * as Exit from "effect/Exit"
 import type { Policy } from "./Policy.js"
@@ -312,6 +314,41 @@ export function local<S extends Root, U, B, R>(
 }
 
 /**
+ * What a room gave one machine: the link it speaks on and the roster member it plays.
+ *
+ * @category Sessions
+ * @since 1.0.0-alpha.3
+ */
+export interface Joined {
+  /** A reliable, ordered link to whoever hosts the match. */
+  readonly connection: Connection
+  /** The roster member this machine plays, or `null` to watch the match without a station in it. */
+  readonly member: string | null
+  /** Which station of this machine plays that member. Seat 0 by default. */
+  readonly seat?: number
+  /** The build signature both ends must agree on, when the room knows it. */
+  readonly signature?: string
+  /** How many members the match holds, when the room knows before the host says. */
+  readonly maxPlayers?: number
+}
+
+/**
+ * Joins a room and exchanges player frames. Provided by a Layer: a WebSocket, WebRTC or a test network.
+ *
+ * A tree with a `Session.online` child asks for the room the child named. Until the room answers, the session's
+ * subtree is not mounted and `h.links` reports it as `connecting`. A link that is lost or disagrees with its peers
+ * unmounts the subtree again and leaves the reason on the link.
+ *
+ * @category Sessions
+ * @since 1.0.0-alpha.3
+ */
+export class Transport extends Context.Service<Transport, {
+  readonly join: (
+    room: string, options: { readonly seats: number }
+  ) => Effect.Effect<Joined, Failure, Scope.Scope>
+}>()("arcadekit/Session/Transport") {}
+
+/**
  * The same simulation, predicted here and corrected by rollback when remote frames arrive.
  *
  * @category Sessions
@@ -320,9 +357,9 @@ export function local<S extends Root, U, B, R>(
 export function online<S extends Root, U, B, R>(
   logic: Scene.Logic<S, U, B, R> & Scene.Closed<R>,
   options: Scene.Placement<S> & OnlineOptions
-): Kernel.Child<Scene.Logic<S, U, B, R>> {
+): Kernel.Child<Scene.Logic<S, U, B, R | Transport>> {
   return Kernel.declare(logic as Scene.AnyLogic, "online", options as never) as
-    Kernel.Child<Scene.Logic<S, U, B, R>>
+    Kernel.Child<Scene.Logic<S, U, B, R | Transport>>
 }
 
 /**

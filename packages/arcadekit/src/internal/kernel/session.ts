@@ -60,6 +60,11 @@ export interface OpenOptions<E = never, R = never> {
   readonly checkpointInterval?: number
   /** How far a prediction may run ahead of the confirmed tick. Online only. */
   readonly maxPrediction?: number
+  /**
+   * How many confirmed ticks of input and how many fingerprints the timeline keeps, so a session of any length
+   * holds bounded memory. Ten seconds at 60 Hz by default.
+   */
+  readonly retain?: number
   /** Seconds one tick stands for. */
   readonly dt?: number
   /** Start from this format 5 checkpoint instead of from `init`, which is how a peer joins a match in progress. */
@@ -78,6 +83,8 @@ export interface Running<E = never, R = never> {
   readonly progress: () => Progress
   /** Confirmed events, in tick order, each one once. A local scene hears exactly this. */
   readonly heard: readonly Fact[]
+  /** Every fact confirmed since the previous call, handed out exactly once so the queue stays bounded. */
+  readonly drain: () => readonly Fact[]
   /** Queue a player message for the next tick. It is dropped unless the target accepts it from this player. */
   readonly send: (player: string, scene: string, message: { readonly _tag: string }, key?: string) => void
   /** Queue a player message for a node of this simulation by its path, which a local tree addresses it by. */
@@ -109,7 +116,7 @@ export function open<E = never, R = never>(child: Child<AnyLogic>, options: Open
   const record = recordOf(child.logic)
   if (record === undefined) throw new TypeError("Expected the logic of a Scene.simulation")
   const plan = child.session
-  const { policies = [], record: keep = false, checkpointInterval = 60, maxPrediction, dt } = options
+  const { policies = [], record: keep = false, checkpointInterval = 60, maxPrediction, retain, dt } = options
   const role = plan.mode === "local" ? "authority" : options.role ?? "client"
   const authority = options.authority ?? (plan.mode === "local" ? seatIds(Math.max(plan.seats, 1))[0] : undefined)
   const game = program(record as Record_, { tier: "simulation", props: plan.props, ...(dt !== undefined && { dt }) })
@@ -128,6 +135,7 @@ export function open<E = never, R = never>(child: Child<AnyLogic>, options: Open
   const line = sessionTimeline(game, start, {
     ...(authority !== undefined && { authority }),
     ...(maxPrediction !== undefined && { maxPrediction }),
+    ...(retain !== undefined && { retain }),
     hashInterval: checkpointInterval,
     onConfirmed: confirmed => {
       heard.push(...confirmed.facts)
@@ -190,6 +198,7 @@ export function open<E = never, R = never>(child: Child<AnyLogic>, options: Open
     get confirmed() { return line.confirmed },
     progress: line.progress,
     heard: heard as readonly Fact[],
+    drain: () => heard.splice(0, heard.length),
     send(player, scene, message, key) {
       const to = pathOf(line.predicted, scene, key)
       if (to === undefined) return

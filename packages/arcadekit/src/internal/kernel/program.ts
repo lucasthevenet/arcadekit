@@ -5,12 +5,14 @@
  * runs the same 49 checks against both, so the semantics cannot drift.
  */
 import { neutral } from "../../input/frame.js"
-import { route, strongest } from "./routing.js"
+import { received, route, strongest } from "./routing.js"
 import {
   byText, type Child, draw, type Fact, type Foreign, type Frame, hash, type Input, type Inside, type Live, MaxRounds,
   type Model, type Node, type Note, type Placement, type Probe, type Record_, type Seat, type Sight, type State,
   type Timer, type Transition, type Turn
 } from "./records.js"
+import { fromPlayers } from "../../Roster.js"
+import { type Ground, grounds, initial, moveWorld, streams, type WorldFrame } from "./world.js"
 
 interface Mail {
   readonly to: Live
@@ -34,6 +36,8 @@ interface Draft {
   /** Local tier only: Effects to start and messages for a simulation behind a session. */
   readonly effects: readonly unknown[]
   readonly posted: readonly Posted[]
+  /** Simulation tier only: edits of this scene's ECS world, applied once the transition is accepted. */
+  readonly writes: readonly ((world: never) => undefined)[]
 }
 
 /** What a view reads when the commit asks it for its children. */
@@ -269,7 +273,7 @@ export function program(
   function commit(
     state: Pick<State, "tick" | "seed" | "roster" | "spent">,
     before: ReadonlyMap<string, Live>,
-    desk: ReadonlyMap<Live, Pick<Node, "model" | "timers" | "random">>,
+    desk: ReadonlyMap<Live, Pick<Node, "model" | "timers" | "random" | "world">>,
     changed: ReadonlyMap<Live, string>,
     order: readonly Live[] = []
   ): State {
@@ -285,14 +289,23 @@ export function program(
           const opener = tier === "simulation" || owner !== null || scene.owner === "shared" || !parent ? null
             : (parent.live && changed.get(parent.live)) ?? parent.opener
           let random = hash(`${state.seed}/${path}/${state.tick}`)
-          const model = scene.init?.({
-            key, props, random: () => {
-              const [value, next] = draw(random)
-              random = next
-              return value
-            }
-          }) ?? {}
-          node = { path, key, mounted: state.tick, opener, model, timers: [], random }
+          const stream = () => {
+            const [value, next] = draw(random)
+            random = next
+            return value
+          }
+          // `init` is the only place that fills a world from nothing, so it alone receives the writer.
+          let model: unknown
+          const born = (world: unknown) => {
+            model = scene.init?.({ key, props, random: stream, world }) ?? {}
+          }
+          let world: unknown
+          if (scene.world === undefined) born(undefined)
+          else world = initial(scene.world, writer => void born(writer))
+          node = {
+            path, key, mounted: state.tick, opener, model, timers: [], random,
+            ...(scene.world !== undefined && { world })
+          }
         }
         nodes.push(node)
         return { node, next: { live, opener: node.opener, owner } }
@@ -311,8 +324,17 @@ export function program(
     const { hears, listens, spent } = route(here, state.spent, input, globals)
     const desk = new Map(order.map(live => {
       const { model, timers, random } = live.node
-      return [live, { model, timers, random }]
+      return [live, { model, timers, random, world: live.node.world }]
     }))
+    /** One open ECS transaction per node that declares a world. The commit closes them all. */
+    const worlds = new Map<Live, Ground>()
+    const ground = (live: Live) => {
+      const found = worlds.get(live)
+      if (found || live.scene.world === undefined) return found
+      const made = grounds(live.scene.world, live.node.world)
+      worlds.set(live, made)
+      return made
+    }
     const changed = new Map<Live, string>()
     /** What reads see. Replaced only between rounds. */
     let settled = new Map(order.map(live => [live, live.node.model]))
@@ -338,7 +360,10 @@ export function program(
       if (!handler) return
       const own = desk.get(live)!
       const { cause = null, player = null, from = null, body = null } = given
-      const start: Draft = { model: own.model, timers: own.timers, mail: [], facts: [], effects: [], posted: [] }
+      const soil = ground(live)
+      const start: Draft = {
+        model: own.model, timers: own.timers, mail: [], facts: [], effects: [], posted: [], writes: []
+      }
       let latest = start
       const transition = (draft: Draft): Transition => {
         const next = (change: Partial<Draft>) => transition(latest = { ...draft, ...change })
@@ -377,7 +402,8 @@ export function program(
               .sort((a, b) => byText(a.key, b.key))
           }),
           cancel: key => next({ timers: without(key) }),
-          run: effect => next({ effects: [...draft.effects, effect] })
+          run: effect => next({ effects: [...draft.effects, effect] }),
+          write: change => next({ writes: [...draft.writes, change] })
         }
         return made
       }
@@ -394,10 +420,16 @@ export function program(
           const [value, next] = draw(own.random)
           own.random = next
           return value
-        }
+        },
+        world: soil?.view(),
+        inputOf: (player, action) => received(hears, input, live, player, action)
       } satisfies Turn)
       const end = draftOf(returned) ?? { ...start, model: returned }
       if (latest !== start && end !== latest) throw new Error(`${live.scene.name}.${label} discarded a transition`)
+      if (end.writes.length > 0 && soil === undefined) {
+        throw new TypeError(`${live.scene.name} has no world to write`)
+      }
+      for (const change of end.writes) soil!.write(change)
       if (cause !== null && end.model !== own.model) changed.set(live, cause)
       own.model = end.model
       own.timers = end.timers
@@ -412,8 +444,54 @@ export function program(
       }
     }
 
-    /** What reaches a scene from outside the tick, and its step. */
+    /**
+     * What reaches a scene from outside the tick, and its step. A scene with an ECS world runs its systems around
+     * the two halves of round 0, in phase order, exactly where the old runtime ran them.
+     */
     function first(live: Live) {
+      const soil = ground(live)
+      if (soil === undefined) {
+        outside(live)
+        own(live)
+        return
+      }
+      soil.round(worldFrame(live), () => outside(live), () => own(live))
+    }
+
+    /** The ECS frame of one node: its clock, its routed input per member, and the ways a system reaches its scene. */
+    function worldFrame(live: Live): WorldFrame {
+      const { scene, node } = live
+      const actions = [...new Set([...scene.input ?? [], ...scene.systemInput ?? []])]
+      const reading = (player: string) =>
+        Object.fromEntries(actions.map(action => [action, received(hears, input, live, player, action)]))
+      const players = roster.map((player, slot) => Object.freeze({
+        slot, member: player as never, present: true as const, player: player as never, input: reading(player)
+      }))
+      const stream = streams(state.seed, node.path, now)
+      return {
+        tick: now,
+        dt,
+        timer: probe.timing?.(node.path),
+        random: Object.assign(() => {
+          const value = desk.get(live)!
+          const [drawn, next] = draw(value.random)
+          value.random = next
+          return drawn
+        }, { for: stream }),
+        input: Object.fromEntries(actions.map(action => [action, strongest(hears, input, live, action)])),
+        players: players as never,
+        roster: fromPlayers(players as never),
+        seats: players as never,
+        engine: (type, read) => {
+          for (const message of read()) run(live, type.tag, scene.update?.[type.tag], { body: message })
+        },
+        send: message => run(live, message._tag, scene.update?.[message._tag], { body: message }),
+        record: event => run(live, "system", $ => $.emit(event._tag, event))
+      }
+    }
+
+    /** Round 0, first half: the events a session confirmed, due timers and the player messages of this tick. */
+    function outside(live: Live) {
       const { scene, node } = live
       for (const { scene: name, key, tag, body } of confirmed) {
         run(live, `${name}.${tag}`, scene.on?.[`${name}.${tag}`], { from: key, body })
@@ -437,6 +515,11 @@ export function program(
           if (admitted) run(live, note.tag, scene.update?.[note.tag], { cause: player, player, body: note.body ?? null })
         }
       }
+    }
+
+    /** Round 0, second half: this tick's presses and the scene's own step. */
+    function own(live: Live) {
+      const { scene } = live
       const handled = new Set<string>()
       for (const player of roster) {
         for (const action of scene.input ?? []) {
@@ -468,6 +551,14 @@ export function program(
       for (const { sender, to, label } of inbox) probe.mail?.(round, sender.node.path, to.node.path, label)
       for (const live of visited) for (const mail of inbox) if (mail.to === live) run(live, mail.label, mail.run, mail)
     }
+    // Every world closes before the commit reads it, so a node is saved with the world its handlers left behind.
+    for (const [live, open] of worlds) {
+      try {
+        desk.get(live)!.world = open.finish()
+      } finally {
+        open.revoke()
+      }
+    }
     const before = new Map(order.map(live => [live.node.path, live]))
     const next = commit({ tick: now, seed: state.seed, roster, spent }, before, desk, changed, order)
     for (const event of events) probe.emitted?.(event)
@@ -481,6 +572,18 @@ export function program(
     tick,
     /** Every node of a committed state, in tree order, with its logic and place. */
     nodes: revive,
+    /**
+     * A commit as text, for comparing two runs of one tick. An ECS world is an opaque handle, so it goes through its
+     * plan's codec: without that a rollback could not tell a corrected world from the one it predicted.
+     */
+    compare(state: State): string {
+      if (!state.nodes.some(node => node.world !== undefined)) return JSON.stringify(state)
+      const nodes = revive(state).map(({ node, scene }) =>
+        node.world === undefined || scene.world === undefined
+          ? node
+          : { ...node, world: moveWorld(scene.world, node.world, "encode") })
+      return JSON.stringify({ ...state, nodes })
+    },
     /** The name every path starts with. */
     name: root.name,
     /** What `$.input` reads at one node, through the routing a tick of this input would use. */

@@ -18,6 +18,8 @@ type Source =
   | "internal/kernel/records.ts"
   | "internal/kernel/host.ts"
   | "internal/kernel/timeline.ts"
+  | "internal/kernel/world.ts"
+  | "internal/kernel/checkpoint.ts"
   | "input/frame.ts"
   | "input/sampler.ts"
   /** A fixture of the suite, not of the kernel: it proves the kernel reads `owner` from the record it is given. */
@@ -243,7 +245,31 @@ const sabotages: readonly Sabotage[] = [
     edits: [[
       "{ ...input, confirmed }",
       "{ ...input, confirmed: confirmed.flatMap(fact => seats.map(key => ({ ...fact, key }))) }"
-    ]] }
+    ]] },
+
+  // An ECS world inside a simulation scene
+  { rule: "a world is not carried through its codec in a checkpoint",
+    breaks: "saves, restores and replays the world with its node", file: "internal/kernel/checkpoint.ts",
+    edits: [["{ world: moveWorld(scene.world, own.world, way) }",
+      "{ world: way === \"encode\" ? own.world : moveWorld(scene.world, own.world, way) }"]] },
+  { rule: "a world is compared as an opaque handle",
+    breaks: "notices a world that a rollback changed", file: "internal/kernel/program.ts",
+    edits: [["      if (!state.nodes.some(node => node.world !== undefined)) return JSON.stringify(state)",
+      "      if (state.nodes.length >= 0) return JSON.stringify(state)"]] },
+  { rule: "a world's systems all run after the step",
+    breaks: "runs its systems in round 0, around the messages and the step", file: "internal/kernel/program.ts",
+    edits: [["      soil.round(worldFrame(live), () => outside(live), () => own(live))",
+      "      outside(live)\n      own(live)\n      soil.round(worldFrame(live), () => {}, () => {})"]] },
+  { rule: "a scene with no world accepts an edit and drops it",
+    breaks: "refuses a world on a local scene", file: "internal/kernel/program.ts",
+    edits: [["      if (end.writes.length > 0 && soil === undefined) {",
+      "      if (false && end.writes.length > 0 && soil === undefined) {"]] },
+  { rule: "every system sees only the first member's input",
+    breaks: "gives every system the routed actions of each member", file: "internal/kernel/program.ts",
+    edits: [["        seats: players as never,", "        seats: [] as never,"]] },
+  { rule: "the commit keeps the open reader instead of the finished world",
+    breaks: "saves, restores and replays the world with its node", file: "internal/kernel/world.ts",
+    edits: [["      return transaction.finish()", "      transaction.finish()\n      return transaction.reader"]] }
 ]
 
 const root = join(dirname(import.meta.dirname), "")
@@ -261,7 +287,8 @@ function run(): { readonly failed: readonly string[]; readonly passed: readonly 
   })
   if (built.status !== 0) return { failed: [], passed: [], error: `build failed\n${built.stdout}${built.stderr}` }
   const tested = spawnSync("pnpm", [
-    "exec", "vitest", "run", "--project", "unit", "test/scene-kernel.test.ts", "--reporter=json",
+    "exec", "vitest", "run", "--project", "unit", "test/scene-kernel.test.ts", "test/scene-world.test.ts",
+    "--reporter=json",
     `--outputFile=${report}`
   ], { cwd: root, encoding: "utf8", timeout: 300_000 })
   let results: {
@@ -278,8 +305,10 @@ function run(): { readonly failed: readonly string[]; readonly passed: readonly 
   } catch {
     return { failed: [], passed: [], error: `no report\n${tested.stdout}${tested.stderr}` }
   }
+  // The conformance half of `scene-kernel`, plus the world suite, which only the production kernel has.
   const mine = results.testResults.flatMap(file =>
-    file.assertionResults.filter(test => test.ancestorTitles.some(title => title.includes("(production)"))))
+    file.assertionResults.filter(test =>
+      test.ancestorTitles.some(title => title.includes("(production)") || title.includes("ECS world"))))
   return {
     failed: mine.filter(test => test.status !== "passed").map(test => test.title),
     passed: mine.filter(test => test.status === "passed").map(test => test.title)

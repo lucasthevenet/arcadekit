@@ -1,5 +1,5 @@
 /** The local host: what an effect may outlive, and what a tree refuses to host. */
-import { Deferred, Effect, Schema } from "effect"
+import { Deferred, Effect, Layer, Schema } from "effect"
 import { describe, expect, it } from "vitest"
 import { Message, Scene, Session } from "arcadekit"
 import { Screen } from "arcadekit/browser"
@@ -48,12 +48,20 @@ describe("the local host", () => {
       expect(yield* reopened.model(Card)).toEqual({ name: "none" })
     }))))
 
-  it("refuses an online session instead of running it alone", async () => {
-    const Sim = Scene.simulation({ name: "Sim", model: Schema.Struct({ n: Schema.Int }) })
-    const SimLogic = Sim.logic({ init: () => ({ n: 0 }) })
-    const Top = Scene.local({ name: "Top" })
-    const TopLogic = Top.logic({ children: () => ({ sim: Session.online(SimLogic, { room: "harbor" }) }) })
-    const TopView = Screen.scene(TopLogic).make({ view: h => h.div.children("online") })
-    await expect(Effect.runPromise(Effect.scoped(Story.run(TopView)))).rejects.toThrow(/cannot host yet/)
-  })
+  it("leaves an online session out of the tree until its room answers", () =>
+    Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+      const Sim = Scene.simulation({ name: "Sim", model: Schema.Struct({ n: Schema.Int }) })
+      const SimLogic = Sim.logic({ init: () => ({ n: 0 }) })
+      const Top = Scene.local({ name: "Top" })
+      const TopLogic = Top.logic({ children: () => ({ sim: Session.online(SimLogic, { room: "harbor" }) }) })
+      const TopView = Screen.scene(TopLogic).make({ view: h => h.div.children("online") })
+      // A room that never answers. The tree keeps running and says so, instead of refusing to start.
+      const waiting = Layer.effect(Session.Transport)(Effect.succeed(Session.Transport.of({
+        join: () => Effect.never
+      })))
+      const story = yield* Effect.provide(Story.run(TopView), waiting)
+      yield* story.tick(3)
+      expect((yield* story.view(Top))?.links.get("sim")?.status).toBe("connecting")
+      expect(yield* story.model(Sim)).toBeUndefined()
+    }))))
 })

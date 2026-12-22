@@ -125,7 +125,7 @@ export function host<E = never, R = never>(
           yield* session.tick(frames)
           while (broadcast < session.confirmed.tick) {
             broadcast++
-            const input = session.line.confirmedInputs[broadcast - 1]
+            const input = session.line.inputAt(broadcast)
             if (!input) continue
             const digest = session.line.fingerprint(broadcast)
             const packet = wire.commit(match, broadcast, {

@@ -45,6 +45,12 @@ export interface Options {
   readonly onConfirmed?: (confirmed: Confirmed) => void
   /** Fingerprint every nth confirmed tick, for `verify`. Zero never fingerprints. */
   readonly hashInterval?: number
+  /**
+   * How many confirmed ticks of input and how many fingerprints to keep, so that a session of any length holds
+   * bounded memory. A host resending a confirmed tick, and a peer answering a fingerprint, must be within it.
+   * Ten seconds at 60 Hz by default.
+   */
+  readonly retain?: number
   /** How far the prediction may run ahead of the confirmed tick. */
   readonly maxPrediction?: number
   /** The member whose frame may carry a `Message.authority`. */
@@ -82,13 +88,15 @@ export interface Timeline {
   readonly fingerprint: (tick: number) => string | undefined
   /** Compare a peer's fingerprint of a confirmed tick. An unknown tick is not an answer, so it passes. */
   readonly verify: (tick: number, expected: string) => void
-  /** The input of every confirmed tick so far, in tick order, which is what a recording holds. */
+  /** The retained confirmed ticks, oldest first. A session keeps `retain` of them and forgets the rest. */
   readonly confirmedInputs: readonly Input[]
+  /** The input of one confirmed tick, or `undefined` once it has fallen out of the retained window. */
+  readonly inputAt: (tick: number) => Input | undefined
   /** The members whose real frame for a tick has arrived. Everyone else in that tick is predicted. */
   readonly arrived: (tick: number) => readonly string[]
 }
 
-const same = (a: State, b: State) => JSON.stringify(a) === JSON.stringify(b)
+
 
 /**
  * Open a timeline on a committed state.
@@ -97,12 +105,17 @@ const same = (a: State, b: State) => JSON.stringify(a) === JSON.stringify(b)
  * @since 1.0.0-alpha.3
  */
 export function sessionTimeline(program: Program, start: State, options: Options = {}): Timeline {
-  const { onConfirmed, hashInterval = 0, maxPrediction = Number.MAX_SAFE_INTEGER, authority } = options
+  const { onConfirmed, hashInterval = 0, maxPrediction = Number.MAX_SAFE_INTEGER, authority, retain = 600 } = options
+  if (!Number.isSafeInteger(retain) || retain < 1) throw new RangeError("Invalid retention window")
+  /** Two runs of one tick are the same when their commits are, worlds included. */
+  const same = (a: State, b: State) => program.compare(a) === program.compare(b)
   let base: Step = { input: { roster: start.roster, frames: {} }, state: start }
   const tail: Step[] = []
   const sent = new Map<number, Draft>()
   const fingerprints = new Map<number, string>()
   const confirmedInputs: Input[] = []
+  /** The tick of `confirmedInputs[0]`, so an index survives the oldest entries being forgotten. */
+  let oldest = start.tick + 1
   let dirty: number | undefined
   let rollbacks = 0
   let mispredicted = 0
@@ -162,6 +175,7 @@ export function sessionTimeline(program: Program, start: State, options: Options
     get confirmed() { return base.state },
     get predicted() { return tip().state },
     confirmedInputs: confirmedInputs as readonly Input[],
+    inputAt: tick => confirmedInputs[tick - oldest],
     arrived: tick => [...(sent.get(tick)?.frames.keys() ?? [])],
     progress: () => {
       const latest = tip()
@@ -214,10 +228,21 @@ export function sessionTimeline(program: Program, start: State, options: Options
         tail.shift()
         sent.delete(tick)
         confirmedInputs.push(input)
+        // Both buffers are windows: a session that runs for hours holds no more than a session that just started.
+        while (confirmedInputs.length > retain) {
+          confirmedInputs.shift()
+          oldest++
+        }
         const digest = hashInterval > 0 && tick % hashInterval === 0
           ? hash(JSON.parse(save(program, state)))
           : undefined
-        if (digest !== undefined) fingerprints.set(tick, digest)
+        if (digest !== undefined) {
+          fingerprints.set(tick, digest)
+          for (const at of fingerprints.keys()) {
+            if (fingerprints.size <= retain) break
+            fingerprints.delete(at)
+          }
+        }
         onConfirmed?.(Object.freeze({ tick, state, input, hash: digest, facts: Object.freeze(facts), corrected }))
         // Every prediction after this tick rested on frames that are now known, so the tail runs again.
         if (tail.length > 0) {

@@ -61,22 +61,56 @@ const sabotages: readonly Sabotage[] = [
   // Confirmed events
   { rule: "confirmed events are delivered twice", breaks: "hears each lap of its own player once",
     file: "internal/kernel/local.ts",
-    edits: [["confirmed.push(...running.heard.slice(from))",
-      "confirmed.push(...running.heard.slice(from), ...running.heard.slice(from))"]] },
+    edits: [["confirmed.push(...running.drain())",
+      "confirmed.push(...running.heard, ...running.drain())"]] },
   { rule: "confirmed events are never delivered", breaks: "hears each lap of its own player once",
     file: "internal/kernel/local.ts",
-    edits: [["        confirmed.push(...running.heard.slice(from))", "        void from"]] },
+    edits: [["        confirmed.push(...running.drain())", "        running.drain()"]] },
 
   // Effects and hosting
   { rule: "a later life of a scene hears an old effect", breaks: "delivers an effect's result to the life",
     file: "internal/kernel/local.ts",
     edits: [["node.path === path && node.mounted === mounted", "node.path === path && node.mounted >= mounted"]] },
-  { rule: "an online session runs alone without a word", breaks: "refuses an online session",
+  // Online sessions
+  { rule: "an online session is ticked alone instead of through its link",
+    breaks: "reports connecting, then runs the match",
     file: "internal/kernel/local.ts",
-    edits: [["child.session.mode === \"online\"", "child.session.mode === \"online\" && dt === 0"]] }
+    edits: [["      clients.set(path, client)", "      void client"]] },
+  { rule: "a room the tree stopped wanting still installs its session",
+    breaks: "reports connecting, then runs the match",
+    file: "internal/kernel/local.ts",
+    edits: [["        asked.add(live.node.path)", "        asked.delete(live.node.path)"]] },
+  { rule: "a lost link keeps its session in the tree", breaks: "takes the simulation out of the tree",
+    file: "internal/kernel/local.ts",
+    edits: [["    sessions.delete(path)\n    clients.delete(path)\n  }",
+      "    clients.delete(path)\n  }"]] },
+  { rule: "a link never says it is connecting", breaks: "leaves an online session out of the tree",
+    file: "internal/kernel/local.ts",
+    edits: [["status: \"connecting\", member: null }", "status: \"live\", member: null }"]] },
+
+  // Bounded memory
+  { rule: "a drained fact is kept", breaks: "hands each confirmed fact to the tree exactly once",
+    file: "internal/kernel/session.ts",
+    edits: [["    drain: () => heard.splice(0, heard.length),", "    drain: () => heard.slice(0),"]] },
+  { rule: "confirmed input grows for the life of the session",
+    breaks: "keeps only the retained window of confirmed input",
+    file: "internal/kernel/timeline.ts",
+    edits: [["        while (confirmedInputs.length > retain) {", "        while (confirmedInputs.length > 1e9) {"]] },
+  { rule: "fingerprints grow for the life of the session",
+    breaks: "keeps only the retained window of confirmed input",
+    file: "internal/kernel/timeline.ts",
+    edits: [["            if (fingerprints.size <= retain) break", "            if (fingerprints.size <= 1e9) break"]] },
+  { rule: "a forgotten tick answers with the newest input instead",
+    breaks: "keeps only the retained window of confirmed input",
+    file: "internal/kernel/timeline.ts",
+    edits: [["    inputAt: tick => confirmedInputs[tick - oldest],",
+      "    inputAt: tick => confirmedInputs[tick - oldest] ?? confirmedInputs.at(-1),"]] }
 ]
 
-const suites = ["test/harbor-local.test.ts", "test/scene-local.test.ts", "test/scene-kernel.test.ts"]
+const suites = [
+  "test/harbor-local.test.ts", "test/scene-local.test.ts", "test/scene-kernel.test.ts",
+  "test/scene-online.test.ts", "test/scene-memory.test.ts"
+]
 
 const root = join(dirname(import.meta.dirname), "")
 const pathOf = (file: Source) => join(root, "packages/arcadekit/src", file)

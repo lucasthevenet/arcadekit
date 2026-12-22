@@ -1,0 +1,241 @@
+# Migration: the old runtime to the scene tree
+
+Written for an agent moving one example family at a time. Everything here is additive: the old API still works, so a
+family can be moved on its own, with its tests, and the suites of every other family keep passing.
+
+The names: the new modules are `Scene.simulation` / `Scene.local` (the kernel), `Screen` (HTML views, phase 6 renames
+it to `Browser`), and the unchanged renderer modules `Canvas`, `Three`, `Pixi`, `VGPU`, whose `scene()` now also
+accepts a kernel logic.
+
+## 1. The scene
+
+| Old | New |
+| --- | --- |
+| `Scene.define({ name, clock, model, ... })` then `.logic({...})` | `Scene.simulation({ name, model, ... })` then `.logic({...})`, or `Scene.local(...)` for a scene of one machine |
+| `clock: Tick.fixed(60)` on the scene | the host owns the clock: `Screen.run(view, el, { clock: Tick.fixed(60) })` |
+| a scene as the root of the app | the root is always a `Scene.local`; it holds a `Session.local(logic)` or `Session.online(logic, ...)` child |
+| `Composition.define` / `Composition.children` | `children` on the logic: `children: ({ model }) => ({ name: cond && Scene.child(ChildLogic) })` |
+| `scene.initial({})`, `scene.step(state)`, `scene.checkpoint`, `scene.restore` | `Story.simulate(logic)` in a test, `Session.run(Session.local(logic), {})` headless |
+| `Session.open(scene, props)` | `Session.run(Session.local(logic, { props }), {})`, or a `Session.local` child of a local scene |
+| `Multiplayer.define/bind/host/client` | `Session.online(logic, { room, seats })` plus a `Session.Transport` layer, or `SessionHost.host/join` directly |
+
+```ts
+// Before
+export const Pong = Scene.define({ name: "LumenCourt", clock: Tick.fixed(60), messages: [Turn], model: Model })
+export const PongLogic = Pong.logic({ init: () => start, update: { Turn: $ => ... }, step: $ => ... })
+
+// After
+export const Court = Scene.simulation({ name: "LumenCourt", messages: [Turn], input: { turn: Pad.turn }, model: Model })
+export const CourtLogic = Court.logic({ init: () => start, update: { Turn: $ => ... }, step: $ => ... })
+```
+
+Which tier: a scene that is replicated, checkpointed and rolled back is a `Scene.simulation`; a scene that exists on
+one machine and may run Effects (`$.run`) is a `Scene.local`. A local scene is the only one that loads asynchronously
+(decision D1): a simulation scene receives prepared data as `props` from the local scene above it.
+
+## 2. Input
+
+| Old | New |
+| --- | --- |
+| `Input.layout({ turn: Input.button() })` | `Actions.actions("court", { turn: Actions.button([Actions.key("Space")]) })` |
+| `Input.key("Space")` | `Actions.key("Space")` |
+| `Input.pad("south")` | `Actions.pad("south")` |
+| `Input.axis({ keys: ["KeyA", "KeyD"] })` | `Actions.axis([Actions.keys("KeyA", "KeyD")], { steps })` |
+| `Input.mouse()` | `Actions.press({ device: "mouse" })` **(new in this phase)** |
+| `Input.touch()` | `Actions.press({ device: "touch" })` **(new in this phase)** |
+| `Input.any(a, b)` as a press trigger | one `Actions.button([a, b])`: any listed source holds it |
+| `Input.wheel("y")` | `Actions.wheel("y")` **(new in this phase)**, clamped to ±1 per 100 px |
+| `Input.zone(...)` (a region of the surface) | read `Actions.pointer("x")` / `Actions.pointer("y")` in the handler and compare |
+| `profiles: [{ triggers: [Input.press(src, new Msg())] }]` on a renderer view | declare the action on the scene (`input: { ... }`) and act in `step`/`press` |
+| `$.input.turn` in a scene | `$.input.turn` (unchanged), and `h.input.turn` in a view |
+| `inputOf(player, action)` in a system | `input.seats` on the system context, when it declares `actions` |
+
+A press trigger on a view is gone: the old `profiles` turned a device event into a message. In the new kernel the
+scene lists the action and reads it, so routing, ownership and rollback all see it.
+
+## 3. Views
+
+| Old | New |
+| --- | --- |
+| `Browser.scene(Logic).make({ view })` | `Screen.scene(Logic).make({ view })` |
+| `Canvas.scene(Logic).make({ size, profiles, view })` | `Canvas.scene(Logic).make({ size, view })` — `profiles` is gone, see §2 |
+| `h.viewport(Court, { label })` | `h.viewport(CourtView, { label })` — unchanged in shape; the panel is now built from the same kernel logic |
+| `h.children.x(part)` in a renderer view | `h.children.x(panel)` — unchanged |
+| `Composition` slots in a view | `h.children.<name>(childView)` and `h.place(localView, { key, props })` |
+| `h.tick` | `h.tick` |
+| `h.alpha`, interpolation by hand | `h.alpha` and `h.lerp(m => m.x)`, which reads between the previous commit and this one |
+| `BrowserHost.run(Screen, props, element)` | `Screen.run(view, element, { actions, seats, clock })` |
+| `h.world` in a renderer view | `h.world` (a scene that declares `world`) |
+
+```ts
+// Before
+const Court = Canvas.scene(PongLogic).make({
+  size: [800, 360],
+  profiles: [{ name: "Controls", onPress: { Space: new Turn() } }],
+  view: (h, model) => h.paint("court", ctx => court(ctx, model, h.tick))
+})
+export const WebPong = Browser.scene(PongLogic).make({
+  view: (h, model) => h.div(h.viewport(Court, { label: "..." }), ...)
+})
+Effect.runFork(BrowserHost.run(WebPong, {}, element))
+
+// After — examples/pong/court.ts
+export const CourtView = Canvas.scene(CourtLogic).make({
+  size: [800, 360],
+  view: (h, model) => h.paint("court", ctx => court(ctx, model, h))
+})
+export const CourtScreen = Screen.scene(CourtLogic).make({
+  view: (h, model) => h.div(h.viewport(CourtView, { label: "..." }), ...)
+})
+// A tree's root is a local scene, which holds the session.
+export const TableLogic = Scene.local({ name: "Table" }).logic({
+  children: () => ({ court: Session.local(CourtLogic) })
+})
+export const WebCourt = Screen.scene(TableLogic).make({
+  view: h => h.main.children(h.children.court(CourtScreen))
+})
+Effect.runFork(Screen.run(WebCourt, element, { actions: [Pad] }))
+```
+
+Every renderer adapter takes a kernel logic through the same entry point, so `Three.configure(...).scene(logic)`,
+`Pixi.configure(...).scene(logic)` and `VGPU.configure(...).scene(logic)` need no change in the adapter packages.
+
+A panel without a `size` has no surface of its own and is drawn inside another panel of the same renderer, in place,
+through `h.children` or `h.place`. A child must use its parent's renderer; mixing throws.
+
+## 4. ECS worlds
+
+| Old | New |
+| --- | --- |
+| `Scene.define({ world: World.define({...}) })` | `Scene.simulation({ world: World.define({...}) })` — simulation tier only |
+| `init({ world }) { world.spawn(...) }` | `init: ({ world }) => { world.spawn(...); return model }` — `$.world` in `init` is the **writer** |
+| `step({ world, model })` reading the world | `$.world` on every handler is the **reader** |
+| `step` / handlers writing the world directly | `$.write(world => void world.spawn(...))`, which lands when the transition is kept |
+| `state.world.rows(query)` in a test | `story.model(Scene)` for the model; a view reads `h.world.rows(query)` |
+| `System.define(name, { input })` + `inputOf` | `System.define(name, { actions: { push: Pad.push } })` + `input.seats` |
+| `World.define(physics)` from `@arcadekit/rapier` | unchanged; the plan is handed to `Scene.simulation({ world })` |
+
+Behaviour that is fixed by the kernel, not by the scene:
+
+- Systems run in **round 0**: the `input`, `decisions` and `intent` phases run before the confirmed facts, timers and
+  player messages of the tick; the `physics`…`commit` phases run after the presses and the step. One transaction per
+  node per tick, closed before the commit.
+- `shares` never sees the world (decision D3): a listener gets the model and props only.
+- The world is encoded into the node's checkpoint, decoded on restore, rolled back with the node, and included in the
+  fingerprint a peer compares.
+- **Changed semantics:** `random.for(key)` inside a world frame is a per-tick stream seeded from the node path and the
+  tick, not a stream that persists across ticks. Two runs of one tick draw the same numbers; two ticks do not continue
+  one sequence.
+
+## 5. Sessions and the network
+
+| Old | New |
+| --- | --- |
+| `Multiplayer.host(rules, props, { match, seed })` | `SessionHost.host(Session.online(logic, { room, seats }), { match, signature })` |
+| `Multiplayer.client(rules, player, snapshot)` | `SessionHost.join(logic, connection, { match, signature, player })` |
+| `ServerHost.open(scene, props, options)` | `SessionHost.host(...)` with the room's own connection handling |
+| `ClientHost` | a `Session.online` child plus a `Session.Transport` layer |
+| `host.receive(player, packet)` / `host.confirm()` | the wire does this: `serve(player, connection)` and `advance(frames)` |
+| nothing | `h.links.<name>` on a view: `{ room, status, member, reason? }` |
+
+A tree joins a room by selecting a `Session.online` child and providing `Session.Transport`:
+
+```ts
+const LobbyLogic = Lobby.logic({
+  uses: [Race],
+  children: () => ({ race: Session.online(RaceLogic, { room: "harbor", seats: 2 }) })
+})
+
+const layer = Layer.succeed(Session.Transport)(Session.Transport.of({
+  join: (room, { seats }) => Effect.map(openSocket(room), connection => ({ connection, member: "0" }))
+}))
+```
+
+Design choices this phase made, where the design was silent:
+
+- `Transport.join(room, { seats })` answers with `{ connection, member, seat?, signature?, maxPlayers? }` instead of
+  the design's `Effect<void>`, because the tree needs the link and the member the room assigned.
+- The room answers **out of tick**. Until it does, the session's subtree is not mounted, `h.get(Scene)` is
+  `undefined`, and `h.links.<name>.status` is `"connecting"`.
+- A lost link or a desync takes the simulation out of the tree and leaves `status: "lost"` / `"desynced"` with a
+  `reason`. Nothing retries by itself: an application retries by unmounting and re-placing the child, which is a new
+  node and a new join.
+- **One roster member per machine online.** The room names which station speaks for it (`seat`, default 0); other
+  stations of the same machine drive local scenes but not the online session. Couch co-op over one connection would
+  need the protocol to carry several members per peer.
+
+## 6. Bounded memory
+
+`Running.heard` is now the facts not yet taken; `Running.drain()` takes them once. `Timeline.confirmedInputs` is a
+window of the last `retain` confirmed ticks (default 600, ten seconds at 60 Hz), addressed by tick with
+`Timeline.inputAt(tick)`, which answers `undefined` past the window. Fingerprints are bounded the same way, and
+`verify` of a forgotten tick passes, as it always did for an unknown tick. A caller that indexed
+`confirmedInputs[tick - 1]` must use `inputAt(tick)`.
+
+## 7. Pilots, as worked references
+
+- **`examples/pong/court.ts`** — canvas. One `Scene.simulation`, `Canvas.scene(...).make({ size, view })` placed with
+  `h.viewport` inside `Screen.scene(...)`, a press read as an action instead of a view trigger, and `h.lerp` for the
+  ball. Covered by `test/browser/paint.test.ts`.
+- **`test/scene-world.test.ts`** — ECS. A world in a simulation scene: systems in round 0, `$.write`, per-member
+  system input, checkpoint, rollback and the fingerprint.
+- **`test/scene-online.test.ts`** — online. A tree that joins a room through `Session.Transport`, predicts, hears a
+  confirmed event once, and reports a lost link.
+- **`test/scene-memory.test.ts`** — bounded memory.
+
+## 8. Every example family, and what it needs
+
+| Family | Constructs | Still missing |
+| --- | --- | --- |
+| abilities | scene, HTML view | — |
+| accessibility | announcements from a view | **accessibility announcements** have no kernel equivalent |
+| ai | scene, canvas view | — |
+| animation | scene | — |
+| assets | `Asset.*`, canvas view, `Session.open` | **asset manifests / `withAssets`** on a kernel panel |
+| audio | `Audio.*`, assets | **audio** has no kernel equivalent |
+| camera | `Camera2D` | camera nodes work; **`Quality`-driven camera** does not |
+| circuit | Pixi, Three, assets | assets (above) |
+| commands | scene, `$.run`, commands | `$.run` works in a local scene; **command tickets / `Policy`** do not |
+| constraints | world, `Input.layout` | — |
+| couriers | world | — |
+| dialogue | scene | — |
+| dominoes | world, Three, rapier | world and Three work; the family itself is **not yet migrated** |
+| harbor | kernel already (phase 3) | — |
+| input | layouts, rebinding, canvas | — |
+| inspector | `Inspector.*` | **inspector**: node paths and the profiler hook exist (`Probe.timing`), the module does not |
+| inventory | scene | — |
+| landing | world, canvas | — |
+| level | `Level.*`, assets | assets (above) |
+| lighting | Three | — |
+| multiplayer | `Multiplayer.*` | §5 covers it; the family is **not yet migrated** |
+| navigation | scene, canvas | — |
+| outbox | `Outbox.*`, `Policy` | **outbox** and **Policy** have no kernel equivalent |
+| particles | drawing only | — |
+| players | roster, per-player input, `ServerHost` | roster and per-player input work; the family is **not yet migrated** |
+| plugins | `Plugin.*` | **plugins** have no kernel equivalent |
+| pong | scene, canvas | **migrated** (`examples/pong/court.ts`) |
+| profiling | `Inspector.*`, world | inspector (above) |
+| progression | scene | — |
+| quality | `Quality.*`, camera | **quality** has no kernel equivalent |
+| race | `Policy`, `Replay`, `Session.open` | Policy (above); replay recording works |
+| rally | `ClientHost`, `ServerHost`, `Multiplayer` | §5 covers the link; **ClientHost** itself does not exist |
+| relay | `Session.open`, canvas | — |
+| replication | `Multiplayer`, projections | **replication projections and interest** for kernel nodes |
+| rink | canvas, layouts | — |
+| rollback | `Multiplayer`, `Inspector` | inspector (above) |
+| rooms | `Multiplayer`, `ServerHost` | §5 covers it; the family is **not yet migrated** |
+| server | `ServerHost`, `ClientHost` | ClientHost (above) |
+| shared | shared scenes | — |
+| social | scene | — |
+| spatial | world, canvas | — |
+| sprites | `Camera2D`, `Level` | — |
+| testing | `Story` | `Story.run` and `Story.simulate` cover the tree |
+| timeline | replay | — |
+| timers | timers | — |
+| turns | scene | — |
+| worker | worker transport | `SessionHost` serves a `MessagePort`; the family is **not yet migrated** |
+
+What no kernel scene can express yet, in one list: audio, `Policy` and command tickets, the outbox, `ClientHost`,
+`Inspector`, replication projections and interest, save/load of a whole session checkpoint from a tree, plugins,
+accessibility announcements, `Quality`, asset manifests on a panel, and scene transitions (crossfade between two
+scenes of one surface).

@@ -9,6 +9,7 @@ import type * as Schema from "effect/Schema"
 import type * as Event from "../../Event.js"
 import type { Action, Buttons, Captures, Group, Value } from "../../input/actions.js"
 import type * as Message from "../../Message.js"
+import type * as World from "../world.js"
 import { Id as PlayerId } from "../roster.js"
 import type { Child as Selection_, Model, Record_, Transition as Change, Turn } from "./records.js"
 
@@ -34,6 +35,11 @@ export interface Options {
   readonly input?: Group
   /** The actions nothing outside this scene's subtree receives while it exists. A modal is a scene that captures. */
   readonly captures?: Captures
+  /**
+   * An ECS world of this scene alone. It is saved, rolled back, replayed and fingerprinted with the node, and no
+   * other scene can read it: `shares` projects the model and the props only.
+   */
+  readonly world?: World.Plan
 }
 
 type Decoded<O, K extends string, Otherwise> =
@@ -58,6 +64,10 @@ export interface Shape {
   readonly event: unknown
   readonly input: unknown
   readonly shares: unknown
+  /** What this scene's ECS world looks like to a reader, and `undefined` when it declared none. */
+  readonly world: unknown
+  /** The same world to a writer. */
+  readonly writer: unknown
 }
 
 export interface ShapeOf<T extends Tier, O extends Options, V> {
@@ -72,6 +82,8 @@ export interface ShapeOf<T extends Tier, O extends Options, V> {
   readonly event: Events_<O>
   readonly input: O extends { readonly input: infer G } ? G : {}
   readonly shares: V
+  readonly world: O extends { readonly world: World.Plan<infer R, unknown> } ? R : undefined
+  readonly writer: O extends { readonly world: World.Plan<unknown, infer W> } ? W : undefined
 }
 
 type Published<O extends Options> = {
@@ -160,6 +172,7 @@ type Patch<M> = { readonly [K in keyof M]?: M[K] | ((value: M[K]) => M[K]) }
 export type Step<S extends Shape, U = readonly [], R = never> =
   & Transition<S, U, R>
   & (S["tier"] extends "local" ? Effectful<S, U, R> : unknown)
+  & ([S["writer"]] extends [undefined] ? unknown : Writing<S, U, R>)
 
 export interface Transition<S extends Shape, U = readonly [], R = never> {
   readonly "~arcadekit/Services"?: (_: never) => R
@@ -179,10 +192,20 @@ interface Effectful<S extends Shape, U, R> {
   readonly run: <A extends S["message"] | void, R2>(effect: Effect.Effect<A, never, R2>) => Step<S, U, R | R2>
 }
 
+/** Only a scene that declares a world can edit one. The edit runs once this transition is the one the handler keeps. */
+interface Writing<S extends Shape, U, R> {
+  readonly write: (change: (world: S["writer"]) => undefined) => Step<S, U, R>
+}
+
 interface Common<S extends Shape> {
   readonly props: S["props"]
   readonly key: S["key"]
   readonly random: () => number
+}
+
+interface Worlded<S extends Shape> {
+  /** This scene's ECS world, with the edits every handler of this tick has already made. */
+  readonly world: S["world"]
 }
 
 interface Own<S extends Shape> extends Common<S> {
@@ -194,7 +217,11 @@ interface Own<S extends Shape> extends Common<S> {
 }
 
 /** `$`: read-only state plus the transitions. Returning `$` itself keeps the model. */
-export type Context<S extends Shape, U> = Own<S> & Reader<U> & Step<S, U>
+export type Context<S extends Shape, U> =
+  & Own<S>
+  & Reader<U>
+  & Step<S, U>
+  & ([S["world"]] extends [undefined] ? unknown : Worlded<S>)
 
 /** Who pressed: a roster member inside the simulation, a seat outside it. */
 type Pressed<S extends Shape> = S["tier"] extends "simulation"
@@ -236,7 +263,9 @@ type Exact<S extends Shape, P> =
   & (P extends { readonly update: infer H }
     ? { readonly update: Record<Exclude<keyof H, Tagged<S["message"]>>, never> } : unknown)
 
-type Init<S extends Shape> = ($: Common<S>) => S["model"]
+/** `init` fills the world from nothing, so it is the one handler that sees the writer and reads no other scene. */
+type Init<S extends Shape> =
+  ($: Common<S> & ([S["writer"]] extends [undefined] ? unknown : { readonly world: S["writer"] })) => S["model"]
 
 export type Program<S extends Shape, U> = Behavior<S, U>
   & ({} extends S["model"] ? { readonly init?: Init<S> } : { readonly init: Init<S> })
@@ -391,11 +420,13 @@ function faced(core: Change | Turn, compiled: Compiled): Record<string, unknown>
     after: (key: string, ticks: number, message: { readonly _tag: string }) =>
       faced(core.after(key, ticks, message._tag, message), compiled),
     cancel: (key: string) => faced(core.cancel(key), compiled),
-    run: (effect: unknown) => faced(core.run(effect), compiled)
+    run: (effect: unknown) => faced(core.run(effect), compiled),
+    write: (change: (world: never) => undefined) => faced(core.write(change), compiled)
   }
   if ("get" in core) {
     const turn = core as Turn
     made["key"] = turn.key ?? undefined
+    made["world"] = turn.world
     made["get"] = (scene: { readonly name: string }, key?: string) => turn.get(scene.name, key)
     made["all"] = (scene: { readonly name: string }) => turn.all(scene.name)
     made["player"] = turn.player ?? undefined
@@ -487,6 +518,12 @@ function compile(compiled: Compiled, program: Program_): Record_ {
   const submits = tagsOf(options.messages, "player")
   const authorized = tagsOf(options.messages, "authority")
   const input = Object.values(compiled.ids).map(action => action.id)
+  // A world's systems may read only the actions the scene lists, and may send and emit only what it declares.
+  const systemInput = options.world?.["~arcadekit/World"].scene({
+    actions: input,
+    events: (options.events ?? []).map(event => event.tag),
+    messages: (options.messages ?? []).map(message => message.tag)
+  })
   const press = mapped(program.press, compiled, name => compiled.ids[name]!.id)
   const on = program.on && Object.freeze(Object.fromEntries(
     Object.entries(program.on).flatMap(([scene, handlers]) =>
@@ -502,8 +539,10 @@ function compile(compiled: Compiled, program: Program_): Record_ {
     ...(submits && submits.length > 0 && { submits }),
     ...(authorized && authorized.length > 0 && { authorized }),
     ...(options.shares && { shares: options.shares }),
+    ...(options.world && { world: options.world }),
+    ...(systemInput && systemInput.length > 0 && { systemInput }),
     ...(program.init && {
-      init: ($: Pick<Turn, "key" | "props" | "random">) =>
+      init: ($: Pick<Turn, "key" | "props" | "random" | "world">) =>
         (program.init as (a: unknown) => unknown)({ ...$, key: $.key ?? undefined })
     }),
     ...(program.children && {
@@ -521,11 +560,14 @@ function compile(compiled: Compiled, program: Program_): Record_ {
   }) as Record_
 }
 
+const allowed = ["name", "key", "props", "model", "messages", "events", "input", "captures", "shares", "world"]
+
 const declare = <T extends Tier>(tier: T) => (options: Options & { readonly shares?: Loose }) => {
   for (const key of Object.keys(options)) {
-    if (!["name", "key", "props", "model", "messages", "events", "input", "captures", "shares"].includes(key)) {
-      throw new TypeError("Unknown scene option " + key)
-    }
+    if (!allowed.includes(key)) throw new TypeError("Unknown scene option " + key)
+  }
+  if (tier === "local" && options.world !== undefined) {
+    throw new TypeError("Only a simulation scene owns an ECS world")
   }
   if (!options.name.trim() || options.name.includes("/") || options.name.includes(":")) {
     throw new TypeError("A scene needs a name without a slash or a colon")
@@ -577,6 +619,8 @@ export const local = declare("local") as unknown as <const O extends Options, V 
   options: { readonly [K in keyof O]: O[K] } & Record<Exclude<keyof O, keyof Options | "shares">, never> & {
     /** The public view of the model. Without it nobody can read the scene, only message it and handle its events. */
     readonly shares?: (state: Published<O>) => V
+    /** Only a simulation scene owns an ECS world: a local one is not replicated, so no peer could agree with it. */
+    readonly world?: never
   }
 ) => Declared<ShapeOf<"local", O, V>>
 

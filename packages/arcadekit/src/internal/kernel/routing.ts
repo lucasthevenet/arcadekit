@@ -22,6 +22,18 @@ export function strongest(
   }, 0)
 }
 
+/** What one node reads for one action of one named member. Neutral while a scene elsewhere captures it. */
+export function received(
+  hears: (live: Live, player: string, action: string) => boolean,
+  { frames }: Input,
+  live: Live,
+  player: string,
+  action: string
+) {
+  const raw = hears(live, player, action) ? frames[player]?.actions[action] ?? 0 : 0
+  return typeof raw === "number" ? raw : Number(raw.held || raw.pressed)
+}
+
 export function route(
   order: readonly Live[],
   spent: State["spent"],

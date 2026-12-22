@@ -138,7 +138,16 @@ const sabotages: readonly Sabotage[] = [
     edits: [["          data.player !== player || hash(data as never) !== expected) {", "          data.player === player || hash(data as never) !== expected) {"]] },
   { rule: "the wire drops the confirmed frames", breaks: "converges with input delay",
     file: "internal/kernel/wire.ts",
-    edits: [["tick: at, frames: commit.frames,", "tick: at, frames: {},"]] }
+    edits: [["tick: at, frames: commit.frames,", "tick: at, frames: {},"]] },
+
+  // Bounded memory: the host must resend the tick it broadcasts, not whichever one an index happens to hold.
+  { rule: "the host broadcasts a tick's input by position instead of by tick",
+    breaks: "serves a kernel session and joins a client", file: "internal/kernel/timeline.ts",
+    edits: [["    inputAt: tick => confirmedInputs[tick - oldest],",
+      "    inputAt: tick => confirmedInputs[tick - oldest - 1] ?? confirmedInputs[tick - oldest],"]] },
+  { rule: "the retained window forgets a tick the host still owes",
+    breaks: "serves a kernel session and joins a client", file: "internal/kernel/timeline.ts",
+    edits: [["        while (confirmedInputs.length > retain) {", "        while (confirmedInputs.length > 0) {"]] }
 ]
 
 const suites = [

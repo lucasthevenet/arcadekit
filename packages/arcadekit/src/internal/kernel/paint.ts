@@ -1,0 +1,411 @@
+/**
+ * Renderer views over the kernel tree: a canvas, WebGL or WebGPU scene drawn inside the same tree as the HTML ones.
+ *
+ * A painted scene is a `Sight` like any other, so the commit asks it which view draws each slot and which local
+ * children it places. The host then asks it for nodes on every animation frame, with the alpha between the previous
+ * commit and this one, and hands them to the adapter's device. The drawing itself is the adapter's: this module adds
+ * the tree, the seats, the reads and the interpolation, and nothing else.
+ */
+import * as Cause from "effect/Cause"
+import * as Context from "effect/Context"
+import * as Data from "effect/Data"
+import * as Effect from "effect/Effect"
+import * as Schema from "effect/Schema"
+import * as Scope from "effect/Scope"
+import * as Stream from "effect/Stream"
+import { Mount, type View } from "effect/ui"
+import { Html } from "effect/ui/html"
+import type { Action, Value } from "../../input/actions.js"
+import type * as Message from "../../Message.js"
+import type { Adapter, Content, Size } from "../../browser/Renderer.js"
+import { compiledOf, recordOf } from "./contract.js"
+import type {
+  Logic, LogicIn, Placement as Put, Provides, Reader, SelectedNames, Shape, ShapeOfLogic
+} from "./contract.js"
+import type { Child, Link, Model, Placement, Seen, Sight } from "./records.js"
+import { Sent } from "./screen.js"
+import type { AlreadySelected, Seat, Screen, Snapshot } from "./screen.js"
+
+/** Where the display is between the previous commit and the latest one. */
+export interface Timing {
+  readonly alpha: number
+  readonly dropped: number
+  readonly backlog: number
+}
+
+/** A painted view threw while drawing. The host stops rather than failing again on every frame. */
+export class PaintFailed extends Data.TaggedError("PaintFailed")<{
+  readonly scene: string
+  readonly cause: unknown
+}> {
+  override get message() { return `${this.scene} failed while drawing` }
+}
+
+/** What an adapter's surface does with the nodes a painted scene produced. */
+interface Device {
+  readonly present: (nodes: readonly unknown[], id: number, time: number) => void
+  readonly resize: (size: Size) => void
+}
+
+/** One mounted surface of the tree. */
+export interface Surface {
+  readonly path: string
+  readonly draw: (at: Timing, time: number) => void
+}
+
+/**
+ * The surfaces of one host. A painted scene registers itself here when its canvas is mounted, and the host draws
+ * every registered surface once per animation frame.
+ */
+export class Painting extends Context.Service<Painting, {
+  readonly add: (surface: Surface) => Effect.Effect<void, never, Scope.Scope>
+  readonly fail: (error: PaintFailed) => void
+}>()("arcadekit/kernel/Painting") {}
+
+/** Open a registry for one host. `draw` paints every mounted surface in mount order. */
+export function painting() {
+  const surfaces = new Set<Surface>()
+  let failure: PaintFailed | undefined
+  const service = Painting.of({
+    fail: error => { failure ??= error },
+    add: surface =>
+      Effect.acquireRelease(
+        Effect.sync(() => void surfaces.add(surface)),
+        () => Effect.sync(() => void surfaces.delete(surface))
+      )
+  })
+  return {
+    service,
+    get failure() { return failure },
+    get mounted() { return surfaces.size },
+    draw(at: Timing, time: number) {
+      for (const surface of surfaces) surface.draw(at, time)
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The view helper
+// ---------------------------------------------------------------------------------------------------------------------
+
+const Drew = Symbol.for("arcadekit/kernel/Drawn")
+
+/** A child a renderer view drew. The painter puts that child's own nodes in its place. */
+export interface Drawn<out R> {
+  readonly "~arcadekit/Drawn": (_: never) => R
+}
+
+interface Mark {
+  readonly [Drew]: { readonly panel: AnyPanel; readonly snapshot: Snapshot }
+}
+
+const isMark = (value: unknown): value is Mark =>
+  typeof value === "object" && value !== null && Drew in value
+
+/** Draw a child the logic selected, with the same renderer as its parent. */
+type Draw<E, H, N> = <R>(
+  panel: Panel<LogicIn<E>, R, H, N>,
+  ...options: E extends readonly unknown[] ? [options?: { readonly key: ShapeOfLogic<LogicIn<E>>["key"] }] : []
+) => Drawn<R> | null
+
+/** What a renderer view is given: the adapter's vocabulary, this scene's state, the reads, seats and children. */
+export type Helper<S extends Shape, U, B, H, N> =
+  & H
+  & Reader<U>
+  & {
+    readonly key: S["key"]
+    readonly props: S["props"]
+    /** The commit being drawn. */
+    readonly tick: number
+    /** The logical size of the surface this view draws on. */
+    readonly size: Size
+    /** Where the display is between the previous commit and this one. */
+    readonly alpha: number
+    readonly dropped: number
+    readonly backlog: number
+    /** Read one number of the model at `alpha` between the previous commit and this one. */
+    readonly lerp: (read: (model: S["model"]) => number) => number
+    /** The stations of this machine and the roster member each one plays. */
+    readonly seats: readonly Seat[]
+    /** The value of each action this scene listens to, after routing. */
+    readonly input: { readonly [K in keyof S["input"]]: Value<S["input"][K]> }
+    /** Children selected by logic, by name. */
+    readonly children: { readonly [K in keyof B]-?: Draw<B[K], H, N> }
+    /** How each session child stands with its room. A child that is not a session has no link. */
+    readonly links: { readonly [K in keyof B]-?: Link | undefined }
+    /** Add a local child here, drawn with the same renderer. */
+    readonly place: <C extends Shape, U2, B2, R2>(
+      panel:
+        & Panel<Logic<C & { readonly tier: "local" }, U2, B2, unknown>, R2, H, N>
+        & (C["name"] extends SelectedNames<B> ? AlreadySelected<C["name"]> : unknown),
+      ...options: {} extends Put<C> ? [options?: Put<C>] : [options: Put<C>]
+    ) => Drawn<R2> | null
+  }
+  & ([S["world"]] extends [undefined] ? unknown : { readonly world: S["world"] })
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Panels and painted screens
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** A scene drawn with one renderer. Without a `size` it can only be drawn inside another panel of the same renderer. */
+export interface Panel<out L, out R, H, N> extends Sight {
+  readonly logic: L
+  /** The adapter's drawing vocabulary. A child must use its parent's. */
+  readonly draw: H
+  /** The nodes this panel contributes, with its children already in place. */
+  readonly paint: (snapshot: Snapshot, at: Timing, size: Size) => readonly N[]
+  readonly "~arcadekit/Requirements"?: (_: never) => R
+}
+
+export type AnyPanel = Panel<unknown, unknown, unknown, unknown>
+
+/** A panel with a surface of its own: an element the host mounts, and a device that presents its nodes. */
+export interface Painted<out L, out R, H, N> extends Panel<L, R, H, N>, Screen<L, R, Html.Elements> {
+  readonly size: Size
+}
+
+const pathOf = (parent: string, child: Child) =>
+  `${parent}/${child.scene.name}${child.key === undefined ? "" : `:${child.key}`}`
+
+const childOf = (panel: AnyPanel, options: { readonly key?: unknown; readonly props?: Model } = {}): Child => ({
+  scene: panel.scene,
+  view: panel as unknown as Sight,
+  ...(options.key !== undefined && { key: String(options.key) }),
+  ...(options.props !== undefined && { props: options.props })
+})
+
+/** A chainable nothing. The placement pass needs a view's `h.place` calls and none of its nodes. */
+const nothing: unknown = new Proxy(function sink() { return nothing }, {
+  get: (_target, key) => key === Symbol.toPrimitive ? () => "" : nothing,
+  apply: () => nothing
+})
+
+/** `$.input` for a view: an axis as its value, a button as whether it was down for any part of the tick. */
+function reading(ids: Readonly<Record<string, Action>>, value: (action: string) => number | undefined) {
+  const read: Record<string, unknown> = {}
+  for (const [name, action] of Object.entries(ids)) {
+    Object.defineProperty(read, name, {
+      enumerable: true,
+      get: () => action.control._tag === "Axis" ? value(action.id) ?? 0 : (value(action.id) ?? 0) !== 0
+    })
+  }
+  return read
+}
+
+/** A view addresses a scene by its contract; the tree knows it by name. */
+const byName = <A>(read: (scene: string, key?: string) => A) =>
+  (scene: { readonly name: string }, key?: unknown) =>
+    read(scene.name, key === undefined ? undefined : String(key))
+
+/** One list of drawn things, with every child's nodes already spliced in. */
+function flatten<N>(content: Content<N | Mark>, at: Timing, size: Size): readonly N[] {
+  const items = content === null ? [] : Array.isArray(content) ? content : [content as N | Mark]
+  const nodes: N[] = []
+  for (const item of items) {
+    if (item === null) continue
+    if (!isMark(item)) {
+      nodes.push(item as N)
+      continue
+    }
+    const { panel, snapshot } = item[Drew]
+    nodes.push(...(panel as Panel<unknown, unknown, unknown, N>).paint(snapshot, at, size))
+  }
+  return nodes
+}
+
+/** The element a painted scene mounts: one canvas, its device, and the host's frame loop. */
+const Paint = Mount.make(
+  "ArcadeKitPaint",
+  { args: { snapshot: Schema.Unknown, panel: Schema.Unknown } },
+  (canvas: HTMLCanvasElement, args, changes) =>
+    Effect.gen(function*() {
+      const registry = yield* Painting
+      const panel = args.panel as Painted<unknown, unknown, unknown, unknown> & {
+        readonly open: (canvas: HTMLCanvasElement) => Effect.Effect<Device, unknown, Scope.Scope>
+      }
+      const name = panel.scene.name
+      let snapshot = args.snapshot as Snapshot
+      yield* Effect.forkScoped(
+        Stream.runForEach(changes, next => Effect.sync(() => { snapshot = next.snapshot as Snapshot })),
+        { startImmediately: true }
+      )
+      yield* Effect.scoped(Effect.gen(function*() {
+        const device = yield* panel.open(canvas)
+        yield* registry.add({
+          path: snapshot.path,
+          draw: (at, time) => {
+            try {
+              device.present(panel.paint(snapshot, at, panel.size), snapshot.mounted, time)
+            } catch (cause) {
+              registry.fail(new PaintFailed({ scene: name, cause }))
+            }
+          }
+        })
+        yield* Effect.never
+      })).pipe(Effect.catchCause(cause =>
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.void
+          : Effect.sync(() => registry.fail(new PaintFailed({ scene: name, cause: Cause.squash(cause) })))))
+      return yield* Effect.never
+    })
+)
+
+type Tagged = { readonly _tag: string }
+type Needs<T> = T extends Drawn<infer R> ? R : never
+type Item<A> = A extends readonly (infer T)[] ? T : A
+type Services<A> = Needs<Item<A>>
+
+/** What `Canvas.scene(logic)` and its kind return: the one way to give a kernel scene a renderer view. */
+export interface Brush<S extends Shape, U, B, R, H, N> {
+  make<A extends Content<N | Drawn<never>>>(options: {
+    /** A surface of its own, in logical units. Without it this panel is only drawn inside another of this renderer. */
+    readonly size?: Size
+    /** Milliseconds to blend the outgoing scene over the incoming one when this surface's scene is replaced. */
+    readonly crossfadeMs?: number
+    readonly view: (h: Helper<S, U, B, H, N>, model: S["model"]) => A
+  }): Painted<Logic<S, U, B, R>, R | Exclude<Services<A>, Provides<S, B>>, H, N>
+}
+
+/**
+ * Build a scene constructor for one renderer over the kernel tree. Every adapter shares this code; only the drawing
+ * vocabulary and the device differ.
+ */
+export function painter<H, N, F>(adapter: Adapter<H, N, F>) {
+  return <S extends Shape, U, B, R>(logic: Logic<S, U, B, R>): Brush<S, U, B, R, H, N> => {
+    const record = recordOf(logic)
+    const compiled = compiledOf(logic.contract)
+    if (!record || !compiled) throw new TypeError("Expected the logic of a Scene.simulation or Scene.local")
+
+    return {
+      make<A extends Content<N | Drawn<never>>>(options: {
+        readonly size?: Size
+        readonly crossfadeMs?: number
+        readonly view: (h: Helper<S, U, B, H, N>, model: S["model"]) => A
+      }): Painted<Logic<S, U, B, R>, R | Exclude<Services<A>, Provides<S, B>>, H, N> {
+        const { size, crossfadeMs = 0 } = options
+        if (size && (size.length !== 2 || !size.every(n => Number.isSafeInteger(n) && n > 0))) {
+          throw new RangeError("Invalid surface size")
+        }
+        if (!Number.isFinite(crossfadeMs) || crossfadeMs < 0) {
+          throw new RangeError("Expected a nonnegative crossfade duration")
+        }
+
+        /** What the commit asks: the view of each slot, and the local children this view adds. */
+        const place = (at: Seen): Placement => {
+          const drawn = new Map<string, Sight>()
+          const placed: Child[] = []
+          const children = new Proxy({}, {
+            get: (_target, name) => (panel: AnyPanel) => {
+              if (typeof name === "string" && panel?.scene) drawn.set(name, panel as unknown as Sight)
+              return nothing
+            }
+          })
+          const helper = {
+            key: at.key ?? undefined, props: at.props, seats: at.seats,
+            get: byName(at.get), all: byName(at.all),
+            input: reading(compiled.ids, () => undefined), children, links: {},
+            place: (panel: AnyPanel, given?: { readonly key?: unknown; readonly props?: Model }) => {
+              placed.push(childOf(panel, given))
+              return nothing
+            }
+          }
+          options.view(
+            new Proxy(helper, { get: (target, key) => key in target ? target[key as never] : nothing }) as never,
+            at.model as S["model"]
+          )
+          return { drawn, placed }
+        }
+
+        const paint = (snapshot: Snapshot, at: Timing, surface: Size): readonly N[] => {
+          const children = new Proxy({}, {
+            get: (_target, name) => (panel: AnyPanel, given?: { readonly key?: unknown }) => {
+              if (typeof name !== "string") return null
+              const found = snapshot.children.get(name) ?? []
+              const one = given?.key === undefined ? found[0] : found.find(it => it.key === String(given.key))
+              return one === undefined ? null : marked(panel, one)
+            }
+          })
+          const marked = (panel: AnyPanel, one: Snapshot): Mark => {
+            if (panel.draw !== adapter.draw) throw new TypeError("A child must use its parent's renderer")
+            return { [Drew]: { panel, snapshot: one } }
+          }
+          const helper = Object.assign(Object.create(adapter.draw as object) as Record<string, unknown>, {
+            key: snapshot.key ?? undefined,
+            props: snapshot.props,
+            tick: snapshot.tick,
+            size: surface,
+            alpha: at.alpha,
+            dropped: at.dropped,
+            backlog: at.backlog,
+            seats: snapshot.seats,
+            world: snapshot.world,
+            input: reading(compiled.ids, action => snapshot.input[action]),
+            get: byName(snapshot.get),
+            all: byName(snapshot.all),
+            children,
+            links: Object.fromEntries(snapshot.links),
+            lerp: (read: (model: unknown) => number) => {
+              const start = read(snapshot.previous ?? snapshot.model)
+              return start + at.alpha * (read(snapshot.model) - start)
+            },
+            place: (panel: AnyPanel, given?: { readonly key?: unknown; readonly props?: Model }) => {
+              const one = snapshot.placed.get(pathOf(snapshot.path, childOf(panel, given)))
+              return one === undefined ? null : marked(panel, one)
+            }
+          })
+          return flatten<N>(
+            options.view(helper as never, snapshot.model as S["model"]) as Content<N | Mark>, at, surface
+          )
+        }
+
+        const panel = {
+          logic,
+          scene: record,
+          draw: adapter.draw,
+          place,
+          paint,
+          ...(size && {
+            size,
+            open: (canvas: HTMLCanvasElement) => Effect.map(adapter.open(canvas, size, crossfadeMs), device => ({
+              resize: device.resize,
+              present: (nodes: readonly N[], id: number, time: number) =>
+                device.present(nodes.length === 0 ? [] : [{ id, nodes }], id, time)
+            }))
+          })
+        } as unknown as Painted<Logic<S, U, B, R>, R, H, N>
+
+        if (!size) return panel
+
+        // A painted root is also a `Screen`: an HTML view can draw it with `h.children`, and a host can mount it.
+        const own = (compiled.options.messages ?? []) as readonly (Message.Any & { readonly source?: string })[]
+        const sendable = compiled.tier === "local" ? own : own.filter(message => message.source === "player")
+        const schema = Schema.Union([
+          ...(sendable as unknown as readonly Schema.Codec<Tagged>[]),
+          Sent as unknown as Schema.Codec<Tagged>
+        ])
+        const control = Html.component({
+          name: record.name,
+          model: Schema.Struct({}),
+          props: Schema.declare<Snapshot>((value): value is Snapshot =>
+            typeof value === "object" && value !== null && "placed" in value),
+          message: schema,
+          events: Sent
+        }).logic({
+          init: () => ({}),
+          update: ($, message) => $.emit(
+            Schema.is(Sent)(message) ? message : { _tag: "@arcadekit/scene" as const, path: $.props.path, message }
+          )
+        })
+        const component = Html.component(control).make({
+          view: (h: View.WithTags<Tagged, Snapshot, Html.Elements>) =>
+            h.canvas
+              .key(`paint/${h.props.path}`)
+              .attrs({ "aria-label": h.props.label ?? record.name, "data-scene": h.props.path, tabindex: "0" })
+              .onMount(Paint({ snapshot: h.props, panel })) as unknown as View.Content<Tagged, never>
+        })
+        return { ...panel, component } as unknown as
+          Painted<Logic<S, U, B, R>, R | Exclude<Services<A>, Provides<S, B>>, H, N>
+      }
+    }
+  }
+}

@@ -8,6 +8,7 @@ import * as Schema from "effect/Schema"
 import { sceneCheckpoint } from "../formats.js"
 import type { Program } from "./program.js"
 import type { Node, Record_, State, Timer } from "./records.js"
+import { moveWorld } from "./world.js"
 
 const counter = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER - 1 }))
 const text = Schema.String.check(Schema.isNonEmpty())
@@ -26,7 +27,9 @@ const node = Schema.Struct({
   opener: Schema.NullOr(Schema.String),
   model: Schema.Json,
   timers: Schema.Array(timer),
-  random: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 0xffff_ffff }))
+  random: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 0xffff_ffff })),
+  /** The scene's ECS world, through its own plan's codec. Only a scene that declares a world has one. */
+  world: Schema.optionalKey(Schema.Json)
 })
 
 const envelope = Schema.Struct({
@@ -55,6 +58,7 @@ const through = (scene: Record_, own: Node, way: "encode" | "decode"): Node => {
       : way === "encode" ? Schema.encodeUnknownSync(codec, strict)(value) : Schema.decodeUnknownSync(codec, strict)(value)
   return {
     ...own,
+    ...(scene.world !== undefined && own.world !== undefined && { world: moveWorld(scene.world, own.world, way) }),
     model: move(model, own.model),
     timers: own.timers.map((saved): Timer => {
       const codec = codecFor(scene, saved.tag)

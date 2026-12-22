@@ -58,6 +58,10 @@ export function sourceLabel(source: Source): string {
       return `Axis ${source.axis}`
     case "Pointer":
       return `Pointer ${source.axis.toUpperCase()}`
+    case "Wheel":
+      return `Wheel ${source.axis.toUpperCase()}`
+    case "PointerDown":
+      return source.device === "touch" ? "Tap" : source.device === "pen" ? "Pen" : `Click ${source.button}`
     default: {
       const never: never = source
       throw new TypeError(`Unknown source ${JSON.stringify(never)}`)

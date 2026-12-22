@@ -6,8 +6,10 @@
  */
 import type * as Schema from "effect/Schema"
 import type { Frame } from "../../input/frame.js"
+import type { Plan as WorldPlan } from "../world.js"
 
 export type { Frame }
+export type { WorldPlan }
 
 /** A model is opaque to the kernel. Only its contract's codec knows what is inside. */
 export type Model = Readonly<Record<string, unknown>>
@@ -48,6 +50,8 @@ export interface Transition {
   readonly cancel: (key: string) => Transition
   /** Local tier only: an Effect whose result comes back as a message to this scene. */
   readonly run: (effect: unknown) => Transition
+  /** Simulation tier only: edit this scene's ECS world once the handler's transition is accepted. */
+  readonly write: (change: (world: never) => undefined) => Transition
 }
 
 export interface Turn extends Transition {
@@ -67,6 +71,10 @@ export interface Turn extends Transition {
   readonly get: (scene: string, key?: string) => unknown
   readonly all: (scene: string) => ReadonlyMap<string | null, unknown>
   readonly random: () => number
+  /** This scene's ECS world as it stands, or `undefined` when the scene declared none. */
+  readonly world: unknown
+  /** The routed value of one action for one member of the roster. */
+  readonly inputOf: (player: string, action: string) => number
 }
 
 export type Handler = ($: Turn) => Transition | unknown
@@ -90,7 +98,11 @@ export interface Record_ {
   readonly authorized?: readonly string[]
   /** The public projection of model and props. Without it a reader sees the model itself. */
   readonly shares?: (state: { readonly model: unknown; readonly props: Model }) => unknown
-  readonly init?: ($: Pick<Turn, "key" | "props" | "random">) => unknown
+  /** The ECS world of this scene. It stays inside the scene: `shares` never sees it. */
+  readonly world?: WorldPlan
+  /** Action ids the world's systems read, beyond the ones the scene itself lists. */
+  readonly systemInput?: readonly string[]
+  readonly init?: ($: Pick<Turn, "key" | "props" | "random" | "world">) => unknown
   readonly children?: (at: {
     readonly model: unknown
     readonly props: Model
@@ -177,6 +189,21 @@ export interface Timer {
   readonly body?: unknown
 }
 
+/** How a session child of one node stands with the room it joined. */
+export interface Link {
+  /** The room an online session joined. A local session has none. */
+  readonly room: string | null
+  /**
+   * `connecting` while the room has not answered, `live` once the match is running, `lost` when the link ended and
+   * `desynced` when this machine and its peers disagreed about a confirmed tick. A local session is always `live`.
+   */
+  readonly status: "connecting" | "live" | "lost" | "desynced"
+  /** The roster member this machine plays, once the room assigned one. */
+  readonly member: string | null
+  /** Why the link is no longer live. */
+  readonly reason?: string
+}
+
 export interface Node {
   readonly path: string
   readonly key: string | null
@@ -187,6 +214,8 @@ export interface Node {
   readonly model: unknown
   readonly timers: readonly Timer[]
   readonly random: number
+  /** The scene's ECS world at this commit, when it declared one. It is saved, rolled back and replayed with the node. */
+  readonly world?: unknown
 }
 
 /** A commit. All of it is plain data, and all of it is checkpoint format 5. */
@@ -211,6 +240,14 @@ export interface Probe {
   readonly ran?: (path: string, effect: unknown, seat: string) => void
   /** Local tier only: a message for a simulation behind a session, which travels in a seat's next frame. */
   readonly submitted?: (session: string, note: Note, seat: string) => void
+  /** A profiler for the ECS systems of one node, by path. */
+  readonly timing?: (path: string) => SystemClock | undefined
+}
+
+/** What a profiler measures around one ECS system. */
+export interface SystemClock {
+  readonly now: () => number
+  readonly system: (name: string, phase: string, start: number, end: number) => void
 }
 
 /** A committed node joined with what can be derived again: its logic, props, owner and place in the tree. */

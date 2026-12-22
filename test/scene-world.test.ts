@@ -1,0 +1,200 @@
+/** An ECS world inside a kernel simulation scene: it is the scene's own, and it is saved, replayed and corrected. */
+import { strict as assert } from "node:assert"
+import { describe, expect, it } from "vitest"
+import { Effect, Schema } from "effect"
+import { Actions, Event, Message, Player, Scene, Session } from "arcadekit"
+import { Component, Field, Phase, Prefab, Query, Resource, System, World } from "arcadekit/ecs"
+import { Story } from "arcadekit/testing"
+
+const Position = Component.struct("Position", { x: Field.f32() })
+const Mover = Prefab.make("Mover", { position: Position })
+const movers = Query.make({ write: { position: Position } })
+const seen = Query.make({ read: { position: Position } })
+const Clicks = Resource.make("Clicks", Schema.Int, () => 0)
+
+const Pad = Actions.actions("drive", {
+  push: Actions.axis([Actions.keys("KeyA", "KeyD")], { steps: 4 }),
+  honk: Actions.button([Actions.key("KeyH")])
+})
+
+class Moved extends Event.make("Moved", { far: Schema.Finite }) {}
+class Spawn extends Message.player("Spawn") {}
+class Counted extends Message.make("Counted", { input: { total: Schema.Int } }) {}
+
+const Drift = System.define("Drift", { phase: Phase.motion, query: movers })
+  .make(({ rows }) => { rows.forEach(row => { row.position.x += 1 }) })
+
+/** One entry per roster slot: a system reads each member's own actions instead of `inputOf`. */
+const Push = System.define("Push", { phase: Phase.intent, query: movers, actions: { push: Pad.push } })
+  .make(({ rows, seats }) => {
+    const total = seats.reduce((sum, seat) => sum + seat.input.push, 0)
+    rows.forEach(row => { row.position.x += total })
+  })
+
+const Tally = System.define("Tally", { phase: Phase.commit, write: { clicks: Clicks }, messages: [Counted] })
+  .make($ => {
+    $.resources.clicks += 1
+    $.send(new Counted({ total: $.resources.clicks }))
+  })
+
+const world = World.define({ components: [Position], resources: [Clicks], systems: [Push, Drift, Tally] })
+
+const Track = Scene.simulation({
+  name: "Track",
+  world,
+  input: { push: Pad.push, honk: Pad.honk },
+  model: Schema.Struct({ far: Schema.Finite, counted: Schema.Int, movers: Schema.Int }),
+  messages: [Spawn, Counted],
+  events: [Moved],
+  shares: ({ model }) => ({ far: model.far })
+})
+
+const TrackLogic = Track.logic({
+  init: ({ world }) => {
+    world.spawn(Mover, { position: { x: 0 } })
+    return { far: 0, counted: 0, movers: 1 }
+  },
+  update: {
+    // The edit lands once this transition is the one the handler keeps, so `$.world` still shows the tick's start.
+    Spawn: $ => $.write(world => void world.spawn(Mover, { position: { x: 100 } }))
+      .evolve({ movers: () => $.world.rows(seen).length + 1 }),
+    Counted: ($, { total }) => $.evolve({ counted: total })
+  },
+  step: $ => {
+    const far = $.world.rows(seen).reduce((best, row) => Math.max(best, row.position.x), 0)
+    return far === $.model.far ? $.evolve({ far }) : $.evolve({ far }).emit(new Moved({ far }))
+  }
+})
+
+/** A listener outside the scene can only ever see what `shares` projects. */
+const Watch = Scene.simulation({ name: "Watch", model: Schema.Struct({ heard: Schema.Int, keys: Schema.Array(Schema.String) }) })
+const WatchLogic = Watch.logic({
+  uses: [Track],
+  init: () => ({ heard: 0, keys: [] }),
+  on: { Track: { Moved: $ => $.evolve({ heard: n => n + 1, keys: () => Object.keys($.get(Track) ?? {}) }) } }
+})
+
+const Field_ = Scene.simulation({ name: "Field" })
+const FieldLogic = Field_.logic({
+  children: () => ({ track: Scene.child(TrackLogic), watch: Scene.child(WatchLogic) })
+})
+
+describe("an ECS world in a kernel simulation scene", () => {
+  it("runs its systems in round 0, around the messages and the step", () => {
+    const story = Story.simulate(FieldLogic)
+    story.tick()
+    // Drift moved the one mover by 1, and `Tally` sent `Counted` through the scene's own update.
+    expect(story.model(Track)).toEqual({ far: 1, counted: 1, movers: 1 })
+    story.tick(2)
+    expect(story.model(Track)).toEqual({ far: 3, counted: 3, movers: 1 })
+  })
+
+  it("edits the world only when the handler's transition is the one it keeps", () => {
+    const story = Story.simulate(FieldLogic)
+    story.submit(Player.Id.make("0"), Track, new Spawn())
+    story.tick()
+    expect(story.model(Track)?.movers).toBe(2)
+    expect(story.model(Track)?.far).toBe(101)
+  })
+
+  it("gives every system the routed actions of each member", () => {
+    const story = Story.simulate(FieldLogic, { roster: [Player.Id.make("0"), Player.Id.make("1")] })
+    story.hold(Player.Id.make("0"), Pad.push, 1)
+    story.hold(Player.Id.make("1"), Pad.push, 0.5)
+    story.tick()
+    // 1 from Drift, plus 1 + 0.5 quantized to four steps from Push.
+    expect(story.model(Track)?.far).toBeCloseTo(2.5, 5)
+  })
+
+  it("keeps the world inside the scene: `shares` projects the model alone", () => {
+    const story = Story.simulate(FieldLogic)
+    story.tick(2)
+    expect(story.model(Watch)).toEqual({ heard: 2, keys: ["far"] })
+  })
+
+  it("saves, restores and replays the world with its node", () => {
+    const story = Story.simulate(FieldLogic)
+    story.submit(Player.Id.make("0"), Track, new Spawn())
+    story.tick(4)
+    const checkpoint = story.checkpoint()
+    const far = story.model(Track)?.far
+    story.tick(3)
+    const later = story.state
+
+    const resumed = Story.simulate(FieldLogic)
+    resumed.restore(checkpoint)
+    expect(resumed.model(Track)?.far).toBe(far)
+    resumed.tick(3)
+    expect(resumed.model(Track)).toEqual(story.model(Track))
+    expect(resumed.state.nodes.map(node => node.path)).toEqual(later.nodes.map(node => node.path))
+  })
+
+  it("corrects a predicted world when a late frame contradicts it", () =>
+    Effect.runSync(Effect.scoped(Effect.gen(function*() {
+      const session = Session.run(Session.online(FieldLogic, { room: "track", seats: 2 }), {
+        role: "client", authority: "0"
+      })
+      const push = (value: number): Actions.Frame => ({ actions: { [Pad.push.id]: value }, groups: [], messages: [] })
+      // The client predicts four ticks of its own pushing while the authority's frames are still in flight.
+      for (let at = 1; at <= 4; at++) {
+        session.line.submit(at, "1", push(1))
+        session.line.advance()
+      }
+      const predicted = (session.state.nodes.find(node => node.path.endsWith("/Track"))!.model as { far: number }).far
+      // The truth: the authority pushed too, so every mover travelled further than this peer guessed.
+      for (let at = 1; at <= 4; at++) {
+        session.line.enroll(at, ["0", "1"])
+        session.line.submit(at, "0", push(1))
+        session.line.submit(at, "1", push(1))
+      }
+      yield* session.confirm(4)
+      const confirmed =
+        (session.confirmed.nodes.find(node => node.path.endsWith("/Track"))!.model as { far: number }).far
+      expect(confirmed).toBeGreaterThan(predicted)
+      // The first correction re-runs the tail, so only tick 1 was ever mispredicted.
+      expect(session.progress().mispredicted).toBe(1)
+      expect(session.progress().rollbacks).toBeGreaterThan(0)
+    }))))
+
+  it("notices a world that a rollback changed, even when the models agree", () => {
+    const bare = World.define({ components: [Position], systems: [Push] })
+    const Quiet = Scene.simulation({ name: "Quiet", world: bare, input: { push: Pad.push } })
+    const QuietLogic = Quiet.logic({
+      init: ({ world }) => {
+        world.spawn(Mover, { position: { x: 0 } })
+        return {}
+      }
+    })
+    const session = Session.run(Session.online(QuietLogic, { room: "quiet", seats: 2 }), {
+      role: "client", authority: "0"
+    })
+    const push = (value: number): Actions.Frame => ({ actions: { [Pad.push.id]: value }, groups: [], messages: [] })
+    session.line.submit(1, "1", push(0))
+    session.line.advance()
+    session.line.enroll(1, ["0", "1"])
+    session.line.submit(1, "0", push(1))
+    session.line.submit(1, "1", push(0))
+    Effect.runSync(session.confirm(1))
+    // The model is empty, so only the world can tell the corrected tick from the predicted one.
+    expect(session.progress().mispredicted).toBe(1)
+  })
+
+  it("refuses a world on a local scene and a system that reads an action the scene does not list", () => {
+    assert.throws(() => Scene.local({ name: "Shelf", world } as never), /Only a simulation scene/)
+    // A scene that declares no world has no `$.write`. Reaching for one anyway is a tick failure, never a silent drop.
+    const Bare = Scene.simulation({ name: "Bare", messages: [Spawn], model: Schema.Struct({ n: Schema.Int }) })
+    const BareLogic = Bare.logic({
+      init: () => ({ n: 0 }),
+      update: { Spawn: ($: { readonly write: (change: () => undefined) => unknown }) => $.write(() => undefined) }
+    } as never)
+    const bare = Story.simulate(BareLogic)
+    bare.submit(Player.Id.make("0"), Bare, new Spawn())
+    assert.throws(() => bare.tick(), /has no world to write/)
+    const Hidden = System.define("Hidden", { phase: Phase.input, actions: { honk: Pad.honk } }).make(() => {})
+    const unlisted = World.define({ components: [Position], systems: [Hidden] })
+    assert.throws(
+      () => Scene.simulation({ name: "Quiet", world: unlisted }).logic({}),
+      /does not list drive\.honk/
+    )
+  })
+})

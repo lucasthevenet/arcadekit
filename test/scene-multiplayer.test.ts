@@ -66,7 +66,7 @@ describe("a kernel session over the wire", () => {
         // Every newly confirmed tick goes back as one commit, with the fingerprint the clients check.
         while (broadcast < host.confirmed.tick) {
           broadcast++
-          const input = host.line.confirmedInputs[broadcast - 1]!
+          const input = host.line.inputAt(broadcast)!
           const digest = host.line.fingerprint(broadcast)
           yield* link.server.send(wire.commit(match, broadcast, {
             frames: input.frames, roster: input.roster, ...(digest !== undefined && { hash: digest })

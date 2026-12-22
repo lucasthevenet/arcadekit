@@ -35,7 +35,15 @@ interface Tracked {
   age: number
 }
 
-const sourceKey = (source: ButtonSource) => source._tag === "Key" ? "Key:" + source.code : "Pad:" + source.button
+const sourceKey = (source: ButtonSource) =>
+  source._tag === "Key"
+    ? "Key:" + source.code
+    : source._tag === "Pad"
+      ? "Pad:" + source.button
+      : `PointerDown:${source.device}:${source.button}`
+
+/** A notch of a typical wheel, in CSS pixels. One notch is a full step of a wheel axis. */
+const notch = 100
 
 const isAction = (entry: Action | Group): entry is Action =>
   typeof (entry as Action).id === "string" && typeof (entry as Action).control === "object"
@@ -78,9 +86,12 @@ export function sampler(options: SamplerOptions): Sampler {
     throw new RangeError("Invalid gamepad index")
   }
   const declared = options.actions.flatMap(entry => isAction(entry) ? [entry] : Object.values(entry))
+  let pointers = false
+  let wheeled = false
   const codes = new Set<string>()
   const buttonIndices = new Set<number>()
   const driven = new Map<string, string[]>()
+  const pointerSources: (ButtonSource & { readonly _tag: "PointerDown" })[] = []
   const tracked = declared.map((action): Tracked => {
     const sources = sourcesOf(action, seat, options.bindings)
     const axes: AxisSource[] = []
@@ -102,12 +113,21 @@ export function sampler(options: SamplerOptions): Sampler {
         case "Pointer":
           axes.push(source)
           break
+        case "Wheel":
+          wheeled = true
+          axes.push(source)
+          break
         case "Key":
           codes.add(source.code)
           drives(source)
           break
         case "Pad":
           buttonIndices.add(source.button)
+          drives(source)
+          break
+        case "PointerDown":
+          pointers = true
+          pointerSources.push(source)
           drives(source)
           break
       }
@@ -123,9 +143,12 @@ export function sampler(options: SamplerOptions): Sampler {
 
   const held = new Set<string>()
   const down = new Set<number>()
+  /** Which pointers are down, and what each one is, so a press can ask for a mouse, a pen or a finger. */
+  const touching = new Map<number, { readonly device: Pointer["device"]; readonly buttons: number }>()
   const edges = new Set<string>()
   const went: string[] = []
   const mouse = { x: 0, y: 0 }
+  const scroll = { x: 0, y: 0 }
   let pads: Pads = []
 
   function edge(source: string) {
@@ -166,14 +189,25 @@ export function sampler(options: SamplerOptions): Sampler {
     }
   }
 
-  const isDown = (source: ButtonSource) =>
-    source._tag === "Key" ? held.has(source.code) : down.has(source.button)
+  const matches = (source: ButtonSource & { readonly _tag: "PointerDown" }, device: Pointer["device"], buttons: number) =>
+    (source.device === "any" || source.device === device) && (buttons & (1 << source.button)) !== 0
+
+  const isDown = (source: ButtonSource) => {
+    switch (source._tag) {
+      case "Key": return held.has(source.code)
+      case "Pad": return down.has(source.button)
+      case "PointerDown":
+        for (const { device, buttons } of touching.values()) if (matches(source, device, buttons)) return true
+        return false
+    }
+  }
 
   function value(source: AxisSource) {
     switch (source._tag) {
       case "Keys": return Number(held.has(source.positive)) - Number(held.has(source.negative))
       case "PadAxis": return padValue(source.axis)
       case "Pointer": return mouse[source.axis]
+      case "Wheel": return scroll[source.axis] / notch
     }
   }
 
@@ -186,13 +220,30 @@ export function sampler(options: SamplerOptions): Sampler {
       } else held.delete(code)
     },
     pointer(event: Pointer) {
-      if (event.device === "touch") return
-      const cancel = event.type === "cancel"
-      mouse.x = cancel ? 0 : clamp(2 * event.x - 1)
-      mouse.y = cancel ? 0 : clamp(2 * event.y - 1)
+      // A finger has no resting position, so only a mouse or a pen moves the pointer axes.
+      if (event.device !== "touch") {
+        const cancel = event.type === "cancel"
+        mouse.x = cancel ? 0 : clamp(2 * event.x - 1)
+        mouse.y = cancel ? 0 : clamp(2 * event.y - 1)
+      }
+      if (!pointers) return
+      // A touch reports no buttons, so a finger counts as the primary one.
+      const buttons = event.type === "up" || event.type === "cancel"
+        ? 0
+        : event.buttons === 0 && event.device === "touch" ? 1 : event.buttons
+      const was = touching.get(event.id)
+      if (buttons === 0) touching.delete(event.id)
+      else touching.set(event.id, { device: event.device, buttons })
+      for (const source of pointerSources) {
+        const before = was !== undefined && matches(source, was.device, was.buttons)
+        if (!before && matches(source, event.device, buttons)) edge(sourceKey(source))
+      }
     },
-    /** No action is driven by the wheel, so a scroll changes nothing. */
-    wheel() {},
+    wheel(x, y) {
+      if (!wheeled) return
+      scroll.x += x
+      scroll.y += y
+    },
     poll,
     clear() {
       held.clear()
@@ -200,6 +251,8 @@ export function sampler(options: SamplerOptions): Sampler {
       edges.clear()
       went.length = 0
       mouse.x = mouse.y = 0
+      scroll.x = scroll.y = 0
+      touching.clear()
       pads = []
       for (const action of tracked) action.age = 0
     },
@@ -228,6 +281,7 @@ export function sampler(options: SamplerOptions): Sampler {
         if (holding || pressed) actions[action.id] = { held: holding, pressed }
       }
       const groups = went.map(source => driven.get(source) ?? []).filter(group => group.length > 1)
+      scroll.x = scroll.y = 0
       edges.clear()
       went.length = 0
       return freeze({ actions, groups, messages: [] })
