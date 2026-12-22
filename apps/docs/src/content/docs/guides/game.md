@@ -190,18 +190,16 @@ const Car = Scene.define({
 
 Use `$.input` for slot zero, `$.player.input` for the sender of a player message and `$.players` for all slots in order. Scene updates and steps can read any member's controls by ID. ECS systems can use the same lookup for the controls they declare.
 
-The [relay example](../../../../../../examples/players/arena.ts) stores an array of runners in one scene. The race starts with `roster.members` and handles `Player.RosterChanged` to preserve runners on disconnect and start new admissions at the line.
+The [relay example](../../../../../../examples/players/arena.ts) gives each member of the match its own runner, keyed by `Player.Id`, instead of reconciling an array of runners by hand. A member of the roster has a runner, a member that leaves takes its runner with it, and whoever holds that member next starts at the line. State that has to outlive a member is banked by the scene above it, which is where the relay keeps its laps.
 
 ```ts
-import { Session } from "arcadekit"
-import { Arena, Sprint } from "./examples/players/arena.ts"
+import { Scene, Player } from "arcadekit"
+import { Runner, RunnerLogic } from "./examples/players/arena.ts"
 
-const race = yield* Session.open(Arena, { length: 40 }, { players: 2 })
-const ticket = yield* race.players[1]!.send(new Sprint())
-yield* race.step()
-const receipt = yield* ticket.awaitConfirmed
-const runner = yield* race.read(({ model, players }) =>
-  model.runners.find(r => r.owner === players[receipt.player.slot]!.member))
+declare const players: readonly Player.Id[]
+const runners = players.map(key => Scene.child(RunnerLogic, { key, props: { length: 40 } }))
+// A parent banks what a member leaves behind: `on: { Runner: { Lap: $ => $.evolve({ laps: n => n + 1 }) } }`.
+export { Runner, runners }
 ```
 
 ## Migrate the alpha API

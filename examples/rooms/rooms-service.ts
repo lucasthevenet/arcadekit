@@ -1,9 +1,9 @@
 import { Effect, Exit, FiberSet, Schema, Scope } from "effect"
-import { Multiplayer } from "arcadekit/multiplayer"
 import { SessionAuth } from "arcadekit/rooms"
-import * as Rooms from "./directory.ts"
+import { SessionHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
-import { Cup, countdown, type Boat } from "./rooms.ts"
+import * as Rooms from "./directory.ts"
+import { CourseLogic, countdown, Pad } from "./rooms.ts"
 
 const Hello = Schema.fromJsonString(Schema.Struct({
   mode: Schema.Literals(["solo", "quick", "private", "invite", "resume"]),
@@ -14,35 +14,49 @@ export type Welcome = {
   readonly id: string
   readonly credential: string
   readonly resumeToken: string
+  readonly seat: number | null
   readonly invite?: string
   readonly watch?: string
 }
-export type Lobby = Rooms.View<Boat, "Coral" | "Azure">
-type Member = Rooms.Member<Boat, "Coral" | "Azure", never>
+export type Lobby = Rooms.View<"Coral" | "Azure">
+type Member = Rooms.Member<"Coral" | "Azure", never>
 
-// The pacer has an ordinary membership and submits controls over the same protocol.
-function pacer(member: Member) {
+/** Every peer of the match, the pacer included, is hosted at this rate and signs its packets with this. */
+export const wire = { signature: "windward-cup", dt: 1 / 30 } as const
+
+// The pacer has an ordinary membership and joins the match over the same protocol as a browser.
+function pacer(member: Member, seat: number) {
   return Effect.scoped(Effect.gen(function*() {
     const [boat, server] = yield* Transport.pair()
     yield* Effect.forkScoped(member.serve(server))
-    const client = yield* Multiplayer.client(Cup, "blue", yield* boat.receive)
+    const client = yield* SessionHost.join(CourseLogic, boat, {
+      ...wire, match: member.room, player: String(seat)
+    })
     while (true) {
-      const tick = yield* client.read(s => s.predicted.tick + 1)
-      const step = yield* client.step({ trim: tick >= countdown && tick % 38 === 0 })
-      yield* boat.send(step.packet)
-      yield* client.receive(yield* boat.receive)
+      const tick = client.session.progress().predicted + 1
+      const pull = tick >= countdown && tick % 38 === 0
+      yield* Effect.orDie(client.advance({
+        actions: { [Pad.trim.id]: { held: pull, pressed: pull } },
+        groups: pull ? [[Pad.trim.id]] : [], messages: []
+      }))
+      yield* Effect.sleep(Math.round(wire.dt * 1000))
     }
   }))
 }
 
 export const club = Effect.gen(function*() {
   const guests = yield* SessionAuth.guests()
-  const rooms = yield* Rooms.open(Cup, {}, {
-    authenticate: guests.authenticate, teams: { red: "Coral", blue: "Azure" },
-    graceMs: 30_000, inviteMs: 300_000, server: { confirmationDelay: 2 }
+  const rooms = yield* Rooms.open(CourseLogic, {}, {
+    authenticate: guests.authenticate, teams: ["Coral", "Azure"],
+    graceMs: 30_000, inviteMs: 300_000, server: { ...wire, confirmationDelay: 2 }
   })
   const owner = yield* Effect.scope
   const run = yield* FiberSet.makeRuntime()
+
+  function seatOf(state: Lobby, id: string) {
+    const mine = state.members.find(member => member.id === id)
+    return mine?.role === "player" ? mine.seat : null
+  }
 
   function solo(captain: Member) {
     return Effect.gen(function*() {
@@ -50,12 +64,13 @@ export const club = Effect.gen(function*() {
       const bot = yield* Effect.gen(function*() {
         const guest = yield* guests.issue("Skipper")
         const member = yield* rooms.accept(guest.credential, yield* captain.invite({ team: "Azure" }))
+        const seat = seatOf(yield* member.read, member.id)
         yield* member.setReady(true)
         yield* captain.setReady(true)
         yield* captain.start
-        return member
+        return { member, seat: seat ?? 1 }
       }).pipe(Scope.provide(lifetime), Effect.onError(cause => Scope.close(lifetime, Exit.failCause(cause))))
-      run(pacer(bot).pipe(Effect.ensuring(Scope.close(lifetime, Exit.void))))
+      run(pacer(bot.member, bot.seat).pipe(Effect.ensuring(Scope.close(lifetime, Exit.void))))
     })
   }
 
@@ -73,7 +88,10 @@ export const club = Effect.gen(function*() {
         watch: yield* member.invite({ role: "spectator" }),
         ...(state.phase === "lobby" && { invite: yield* member.invite() })
       } : {}
-      const welcome: Welcome = { id: member.id, credential, resumeToken: member.resumeToken, ...invites }
+      // The seat comes from the room, never from the page: it is what the peer may send input as.
+      const welcome: Welcome = {
+        id: member.id, credential, resumeToken: member.resumeToken, seat: seatOf(state, member.id), ...invites
+      }
       return { member, welcome }
     })
   }

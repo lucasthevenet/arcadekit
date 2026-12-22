@@ -239,7 +239,7 @@ window of the last `retain` confirmed ticks (default 600, ten seconds at 60 Hz),
 | navigation | scene, canvas | **not yet migrated** |
 | outbox | `Outbox.*`, `Policy` | `Policy` reaches a session a tree opens; **the outbox itself** has no kernel equivalent |
 | particles | drawing only | does not use the scene API (grep) |
-| players | roster, per-player input, `ServerHost` | roster and per-player input work; the family is **not yet migrated** |
+| players | roster, per-player input, `ServerHost` | **migrated** (`examples/players/arena.ts`, `round.ts`): a `Scene.simulation` keyed by `Player.Id` per member, laps banked by the scene above, and eligibility held by each entrant instead of a list saved at launch |
 | plugins | `Plugin.*` | **plugins** have no kernel equivalent; its save and restore buttons can use `$.checkpoint` and `Session.local(logic, { resume })`; **not yet migrated** |
 | pong | scene, canvas | **migrated** (`examples/pong/court.ts`) |
 | profiling | `Inspector.*`, world | inspector (above) |
@@ -250,8 +250,8 @@ window of the last `retain` confirmed ticks (default 600, ten seconds at 60 Hz),
 | relay | `Session.open`, canvas | — |
 | replication | `Multiplayer`, projections | **replication projections and interest** for kernel nodes |
 | rink | canvas, layouts | — |
-| rollback | `Multiplayer`, `Inspector` | inspector (above) |
-| rooms | `Multiplayer`, `ServerHost` | §5 covers it; the family is **not yet migrated** |
+| rollback | `Multiplayer`, `Inspector` | **migrated** (`examples/rollback/*`): the lab hosts a kernel session and two clients in the page and reads prediction, correction and rollback counts out of Coral's own `session.progress()`, so it keeps no copy of the simulation. It carries its own two-lane sprint (`examples/rollback/rollback-scene.ts`) instead of the online race, which still serves `Multiplayer` and `Replica`. `Inspector` has no kernel equivalent, so the page's own readout replaced it, and the last rewind range became the count of mispredicted ticks, which is what `Progress` reports |
+| rooms | `Multiplayer`, `ServerHost` | **migrated** (`examples/rooms/*`): one kernel session per room, `teams` in seat order sizes the match, `host.admit` holds every member for the room's lifetime so a dropped page reconnects to its own seat, and the lobby hands its socket to the tree through `Session.Transport`. A replicated projection cannot ride on a room until `Replica` moves onto session hosts |
 | server | `ServerHost`, `ClientHost` | **migrated** (`examples/server/server.ts`): `SessionHost.host` with `admit`, `Seat.serve` and `SessionHost.pace` |
 | shared | shared scenes | — |
 | social | scene | — |
@@ -261,7 +261,7 @@ window of the last `retain` confirmed ticks (default 600, ten seconds at 60 Hz),
 | timeline | replay | — |
 | timers | timers | — |
 | turns | scene | — |
-| worker | worker transport | `SessionHost` serves a `MessagePort` (`Transport.port`); the family is **not yet migrated** |
+| worker | worker transport | **migrated** (`examples/worker/*`): the thread hosts the session on `Transport.port(self)` and paces it, the page joins that match through `Session.Transport` and draws the shoal from the model. `WorkerHost` keeps serving old scenes until phase 6 |
 
 What no kernel scene can express yet, in one list: the outbox, `Inspector`, replication projections and interest, and
 plugins.

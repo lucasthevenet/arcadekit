@@ -2,12 +2,12 @@ import assert from "node:assert/strict"
 import { Effect } from "effect"
 import { SessionAuth } from "arcadekit/rooms"
 import * as Rooms from "../examples/rooms/directory.ts"
-import { Cup } from "../examples/rooms/rooms.ts"
+import { CourseLogic } from "../examples/rooms/rooms.ts"
 
 await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
   const guests = yield* SessionAuth.guests()
-  const directory = yield* Rooms.open(Cup, {}, {
-    teams: { red: "Coral", blue: "Azure" }, authenticate: guests.authenticate
+  const directory = yield* Rooms.open(CourseLogic, {}, {
+    teams: ["Coral", "Azure"], authenticate: guests.authenticate, server: { signature: "bench", dt: 1 / 30 }
   })
   const host = yield* guests.issue("Host"), guest = yield* guests.issue("Guest")
   const samples = { matchmake: [] as number[], reconnect: [] as number[] }

@@ -238,6 +238,18 @@ const sabotages: readonly Sabotage[] = [
     file: "internal/kernel/timeline.ts",
     edits: [["        if (corrected) mispredicted++", "        if (!corrected) void mispredicted"]] },
 
+  // Phase 3 of the online examples: one page or worker plays one member, and the room is what names it.
+  { rule: "a seat attaches its holder as a spectator",
+    breaks: "a worker thread hosts the match over its port and the page plays the member it is given",
+    file: "server/SessionHost.ts",
+    edits: [["            serve: (connection: Transport.Connection) => serve(player, connection)",
+      "            serve: (connection: Transport.Connection) => serve(null, connection)"]] },
+  { rule: "a seat tells its holder a member it was not given",
+    breaks: "a worker thread hosts the match over its port and the page plays the member it is given",
+    file: "server/SessionHost.ts",
+    edits: [["          (player): Seat => Object.freeze({\n            player,",
+      "          (player): Seat => Object.freeze({\n            player: player + \"!\","]] },
+
   // A handler keeps one chain of transitions, so a world edit cannot be built into one it drops.
   { rule: "a transition the handler built and dropped passes unnoticed",
     breaks: "never reaches the world, and is a tick failure rather than a silent loss",
@@ -253,7 +265,8 @@ const suites = [
   "test/harbor.test.ts",
   "test/server.test.ts",
   "test/scene-seats.test.ts",
-  "test/server-court.test.ts"
+  "test/server-court.test.ts",
+  "test/worker.test.ts"
 ]
 
 const root = join(dirname(import.meta.dirname), "")

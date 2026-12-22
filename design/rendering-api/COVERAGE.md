@@ -363,9 +363,9 @@ Every case is about asynchronous preparation of a simulation scene (finding 3).
 | keeps a child's own session controls independent of parent input | A child samples its own controls, not its parent's | Routing gives each node its own `$.input` | rewritten in `test/scene-rounds.test.ts` |
 | rejects a different fixed clock | — | — | gone (finding 11, MIGRATION.md §1) |
 
-## test/player-logic.test.ts — 10 cases
+## test/player-logic.test.ts — 8 cases
 
-Imports `examples/players/arena.ts`, which the runtime worker owns (`players` is not on my list).
+The two relay cases moved to `test/players-arena.test.ts` with the `players` family.
 
 | Test | Rule it protects | Disposition |
 | --- | --- | --- |
@@ -373,12 +373,12 @@ Imports `examples/players/arena.ts`, which the runtime worker owns (`players` is
 | an untyped event map with a missing handler fails only when that tag is emitted | — | gone because `onEmit` has no analogue (DESIGN.md §10) |
 | checks messages returned by child onEmit for untyped callers | — | gone because `onEmit` has no analogue (DESIGN.md §10) |
 | a paused lane keeps its remaining timer duration across restore | finding 1, specifically that a paused node's *timer durations* survive | gone because `Scene.Status` has no per-node analogue (DESIGN.md §10) |
-| the relay preserves a disconnected runner and replaces it on a fresh admission | A disconnected member keeps its slot and its state; a vacancy removes it; a replacement starts fresh | covered by `test/scene-kernel.test.ts: a player who leaves takes the boat, the open inventory inside it and the timers along` and `: a player who returns gets a new boat, and frames of non-members are ignored` |
+| the relay preserves a disconnected runner and replaces it on a fresh admission | A disconnected member keeps its slot and its state; a vacancy removes it; a replacement starts fresh | moved to `test/players-arena.test.ts: carries each runner through a checkpoint and starts the next holder of a member at the line` |
 | both onEmit forms agree on a late slot 63 correction and replay | — | delete in phase 6 (online worker's `Multiplayer`), then gone with `onEmit` |
 | a child version mismatch fails at the rollback handshake | finding 7 | gone because a scene has no `version` (DESIGN.md §3 `Options`) |
 | worker frames keep named child events separate from arena facts and transfer checkpoint state | `WorkerHost` | delete in phase 6 (online worker's `worker`) |
 | distinguishes player messages with the same tag and a different encoded payload | A build signature separates two messages with one tag and different payloads | delete in phase 6 (online worker's `Multiplayer.signature`); the kernel's analogue is the handshake signature in `test/scene-link.test.ts: refuses a peer whose clock runs at another rate` |
-| the same relay rules run locally, reset the finisher and preserve the other runner | `examples/players/arena.ts` behaviour | delete in phase 6 (the `players` family is the runtime worker's) |
+| the same relay rules run locally, reset the finisher and preserve the other runner | `examples/players/arena.ts` behaviour | moved to `test/players-arena.test.ts: banks a lap in the arena and resets the runner that finished it` |
 
 ## test/player-logic.contract.ts — 27 `@ts-expect-error` cases
 

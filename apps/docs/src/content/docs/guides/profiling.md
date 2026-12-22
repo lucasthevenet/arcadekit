@@ -66,7 +66,7 @@ const profiler = yield* Profiler.attach(client, { network: traffic.read })
 const counters = (yield* profiler.snapshot).network
 ```
 
-Counters advance after a successful send or receive. Packet sizes exclude WebSocket and lower-level headers. Call `traffic.reset()` to reset an external meter. For a custom link, call `traffic.packet("sent", packet)` and `traffic.packet("received", reply)` at the transport boundary. The [rollback lab](../../../../../../examples/rollback/rollback.ts) measures round-trip time and queue length this way.
+Counters advance after a successful send or receive. Packet sizes exclude WebSocket and lower-level headers. Call `traffic.reset()` to reset an external meter. For a custom link, call `traffic.packet("sent", packet)` and `traffic.packet("received", reply)` at the transport boundary. The [rollback bench](../../../../../../bench/rollback.ts) measures packet volume this way, around a kernel session host.
 
 For a mounted inspector, use `profile: { network: traffic.read }`. A custom `network` callback can supply additional readings such as `rttMs` and `lostPackets`. Provide `heapUsed` for platforms without `performance.memory` and `now` for a custom monotonic clock in milliseconds. Invalid samples increment `summary.sampleErrors`.
 

@@ -81,7 +81,7 @@ Read [Prediction and rollback](https://arcadekit.dev/guides/multiplayer/).
 
 Store a `Player.Id` in the model, for example `driver: Schema.NullOr(Player.Id)`. Use `$.player.member` for the authenticated sender of a `Message.player` request. Read `$.inputOf($.model.driver)` in updates and steps. An unassigned, missing or disconnected driver gets neutral controls. ECS systems see only their declared controls.
 
-Use `roster.members` in `init` to create initial game state. Handle `Player.RosterChanged` to decide which data to keep, reset or remove. A reservation keeps its ID across reconnects. A new admission gets a fresh ID even when it reuses a seat. See the [relay example](https://github.com/lucasthevenet/arcadekit/blob/main/examples/players/arena.ts).
+Use `roster.members` in `init` to create initial game state. Handle `Player.RosterChanged` to decide which data to keep, reset or remove. A reservation keeps its ID across reconnects. A new admission gets a fresh ID even when it reuses a seat. On the scene kernel there is no such notification: key a `Scene.simulation` by `Player.Id` and the roster mounts and unmounts one node per member, as the [relay example](https://github.com/lucasthevenet/arcadekit/blob/main/examples/players/arena.ts) does.
 
 ## Choose a transport and what to share
 

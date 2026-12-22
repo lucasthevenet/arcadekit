@@ -37,27 +37,30 @@ connection and the member the room gave it.
 The rest of this guide is `ServerHost` and `ClientHost`, which host a scene on the old runtime. Phase 6 of
 `design/rendering-api/PLAN.md` removes them.
 
-## Reserve seats before starting a match
+## Hold a member before the first link arrives
 
-`Seats.make` gives a lobby its own reservation scope. Authenticate the caller before claiming a seat. Keep the returned handle on the server. A public member ID cannot authorize a connection.
+`host.admit` gives a lobby one member of the match for as long as the scope lives. Authenticate the caller before you admit it. Keep the `Seat` on the server: a public member id alone attaches no connection.
 
 ```ts
 import { Effect } from "effect"
-import { Seats, ServerHost } from "arcadekit/server"
+import { Session } from "arcadekit"
+import { SessionHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
-import { online } from "./examples/players/arena.ts"
+import { ArenaLogic } from "./examples/players/arena.ts"
 
 const lobby = Effect.scoped(Effect.gen(function*() {
-  const seats = yield* Seats.make(["left", "right"])
-  const alice = yield* seats.claim("left")
-  const match = yield* ServerHost.start(online, { length: 40 }, { match: "heat-1", seats })
+  const host = yield* SessionHost.host(Session.online(ArenaLogic, { room: "heat-1", seats: 2, props: { length: 40 } }), {
+    match: "heat-1", signature: "relay/1", authority: "relay", dt: 1 / 30
+  })
+  yield* Effect.forkScoped(Effect.orDie(SessionHost.pace(host)))
+  const alice = yield* host.admit({ player: "0" })
   const [client, connection] = yield* Transport.pair()
-  yield* Effect.forkScoped(match.serve(alice, connection))
+  yield* alice.serve(connection)
   return yield* client.receive
 }))
 ```
 
-A connection closing leaves the reservation intact. Reuse the handle with a fresh connection after a confirmed absence. Closing the claim scope releases the seat. A lobby can reuse its seats for another round after stopping the first host. For a reservation limited to one match, use `server.claim({ player, when })` to check admission against confirmed state inside the same critical section.
+A link closing leaves the seat intact, and serving a new connection on the same seat is a reconnect. Closing the seat's scope releases the member: one of the match's own stays in the roster and plays neutral, and one admitted beyond them leaves the roster at the next tick. For a seat limited to a match that has not started, pass `when` to check the confirmed state as the seat is handed out.
 
 ## Own the clock and the connections
 

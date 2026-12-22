@@ -1,26 +1,137 @@
-import { Effect, FiberSet } from "effect"
-import { Multiplayer } from "arcadekit/multiplayer"
+/**
+ * The page the Windward Cup runs: an imperative lobby that owns the socket, and the scene tree that races.
+ *
+ * The lobby speaks its own small protocol until the room says the match is on, then hands that same socket to the
+ * tree through `Session.Transport`. The room decides which member this page plays; the page never names one.
+ */
+import { Context, Deferred, Effect, Fiber, FiberSet, Layer } from "effect"
+import { KeyValueStore } from "effect/persistence"
+import { Actions, Message, Scene, Session, Tick } from "arcadekit"
+import { Canvas, Screen } from "arcadekit/browser"
 import { Transport } from "arcadekit/transport"
-import { countdown, Cup, finish, type Boat, type State } from "./rooms.ts"
+import { countdown, Course, CourseLogic, finish, Pad, Skipper, SkipperLogic, Trim, type Side } from "./rooms.ts"
 import { paint } from "./rooms-paint.ts"
-import { club, type Lobby, type Request, type Welcome } from "./rooms-service.ts"
+import { club, wire, type Lobby, type Request, type Welcome } from "./rooms-service.ts"
 
 const el = (id: string) => document.getElementById(id)!
 const button = (id: string) => el(id) as HTMLButtonElement
 const text = (id: string, value: string) => { el(id).textContent = value }
 const note = document.querySelector("p")!
 const links = document.querySelector("nav")!
-const output = document.querySelector("output")!
-const needle = document.querySelector<HTMLElement>("#meter i")!
-const draw = paint(document.querySelector("canvas")!)
+const draw = paint()
+/** The still harbour behind the lobby. The race draws the same picture on the view's own surface. */
+const harbour = (el("harbor") as HTMLCanvasElement).getContext("2d")!
 const endpoint = document.querySelector<HTMLMetaElement>('meta[name="cup-server"]')?.content
 const invitation = new URLSearchParams(location.hash.slice(1)).get("join")
 const name = el("name") as HTMLInputElement
 const key = "windward.session"
 let ticket: Welcome | undefined
-let action = "poll", trim = false
+let action = "poll"
 let interrupt: (() => void) | undefined
 let mode: Request["mode"] = "solo"
+/** What the lobby settled before it handed the socket over: the match, and the name in each lane. */
+let match = ""
+let crew: Readonly<Record<Side, string>> = { red: "Coral", blue: "Azure" }
+
+/** The two page actions the race view offers. The lobby owns the socket, so it runs them. */
+export class Helm extends Context.Service<Helm, {
+  readonly drop: Effect.Effect<void>
+  readonly done: Effect.Effect<void>
+}>()("windward-cup/Helm") {}
+
+export class Drop extends Message.make("Drop", {}) {}
+export class Done extends Message.make("Done", {}) {}
+
+export const CupCanvas = Canvas.scene(CourseLogic).make({
+  size: [920, 380],
+  view: (h, model) => h.paint("cup", ctx => draw(ctx, model, h.tick, side => h.lerp(m => m[side].distance)))
+})
+
+/** The controls of one skipper. Every peer draws every skipper, and only its own player's has a trim button. */
+export const SkipperScreen = Screen.scene(SkipperLogic).make({
+  view: h => {
+    const course = h.get(Course)
+    if (course === undefined || course.winner || !h.seats.some(({ player }) => player === h.key)) return h.span()
+    const progress = course.tick + 1
+    const waiting = progress < countdown
+    const cooling = course[h.props.side].next > progress
+    return h.span.children(
+      h.div.attrs({ id: "meter", "aria-hidden": "true" }).children(
+        h.div(),
+        h.i.attr("style", "left:" + (1 - Math.abs(progress % 96 / 48 - 1)) * 100 + "%")
+      ),
+      h.button.attrs({ id: "trim", ...(waiting || cooling ? { disabled: "" } : {}) }).on("click", new Trim())
+        .children(waiting ? "Ready in " + Math.ceil((countdown - progress) / 30) : cooling ? "Sailing…" : "Trim sail")
+    )
+  }
+})
+
+export const CupScreen = Screen.scene(CourseLogic).make({
+  view: (h, model) => {
+    const skippers = h.all(Skipper)
+    const me = h.seats[0]?.player
+    const mine = me === undefined ? undefined : skippers.get(me)?.side
+    const sailed = (side: Side) => [...skippers].find(([, skipper]) => skipper.side === side)
+    const lane = (side: Side) => {
+      const at = sailed(side)
+      const who = at === undefined ? "CPU" : at[0] === me ? "You" : crew[side]
+      return who + " · " + Math.min(100, Math.floor(100 * model[side].distance / finish)) + "%"
+    }
+    return h.div.children(
+      h.div.attr("id", "lanes").children(
+        h.span.attr("id", "coral").children(lane("red")),
+        h.span.attr("id", "azure").children(lane("blue"))
+      ),
+      h.viewport(CupCanvas, { label: "Two boats racing to the windward mark. Trim the sail to catch a gust." }),
+      h.div.class("info").children(
+        h.children.skippers(SkipperScreen),
+        h.output("Race tick " + model.tick)
+      ),
+      h.p.attr("role", "status").children(
+        model.winner === "" ? mine === undefined
+          ? "Spectating · Coral sails in the upper lane and Azure in the lower lane."
+          : "Tap Trim sail or press Space when the needle enters the green zone."
+          : model.winner === "tie" ? "A dead heat!"
+          : model.winner === mine ? "You won the cup!"
+          : (model.winner === "red" ? "Coral" : "Azure") + " wins the cup!"
+      )
+    )
+  }
+})
+
+/** The page's own root: the race below it is one session, and the two page actions sit beside it. */
+export const Harbor = Scene.local({ name: "Harbor", messages: [Drop, Done] })
+export const HarborLogic = Harbor.logic({
+  uses: [Scene.optional(Course)],
+  children: () => ({ cup: Session.online(CourseLogic, { room: match, seats: 2 }) }),
+  update: {
+    Drop: $ => $.run(Helm.use(helm => helm.drop)),
+    Done: $ => $.run(Helm.use(helm => helm.done))
+  }
+})
+
+export const HarborView = Screen.scene(HarborLogic).make({
+  view: h => {
+    const winner = h.get(Course)?.winner ?? ""
+    return h.div.children(
+      h.children.cup(CupScreen),
+      h.div.class("row").children(
+        h.button.attrs({ id: "drop", ...(winner ? { hidden: "" } : {}) }).on("click", new Drop())
+          .children("Drop link"),
+        h.button.attrs({ id: "done", ...(winner ? {} : { hidden: "" }) }).on("click", new Done())
+          .children("Back to port")
+      )
+    )
+  }
+})
+
+/** The room this page already reached. The lobby opened the socket and the room named the member. */
+const served = (connection: Transport.Connection, member: string | null) =>
+  Layer.succeed(Session.Transport)(Session.Transport.of({
+    join: () => Effect.succeed({ connection, member, signature: wire.signature, maxPlayers: 2 })
+  }))
+
+const bindings = Layer.provide(Actions.layerBindings({ key: "windward" }), KeyValueStore.layerMemory)
 
 function save(value?: Welcome) {
   ticket = value
@@ -32,14 +143,14 @@ function save(value?: Welcome) {
 }
 function show(panel: string, status: string) {
   for (const section of document.querySelectorAll("section")) section.hidden = section.id !== panel
-  el("roster").hidden = panel !== "lobby" && panel !== "race"
+  el("roster").hidden = panel !== "lobby"
+  el("harbor").hidden = panel === "race"
   links.hidden = !endpoint || (panel !== "lobby" && panel !== "race") || !ticket?.watch
   el("invite").hidden = panel !== "lobby" || !ticket?.invite
   text("status", status)
 }
 function home() {
   save()
-  draw()
   show("home", "Harbor")
   el("accept").hidden = true
   el("solo").hidden = false
@@ -54,9 +165,9 @@ function away(message: string) {
 
 function lobby(view: Lobby, id: string) {
   const you = view.members.find(p => p.id === id)!
-  for (const boat of Cup.players) {
-    const p = view.members.find(p => p.role === "player" && p.player === boat)
-    text(boat, p ? p.name + (p.id === id ? " (you)" : "") + (p.reservedUntil ? " · Away" : p.ready ? " · Ready" : "") : "Open seat")
+  for (const [seat, lane] of (["red", "blue"] as const).entries()) {
+    const p = view.members.find(p => p.role === "player" && p.seat === seat)
+    text(lane, p ? p.name + (p.id === id ? " (you)" : "") + (p.reservedUntil ? " · Away" : p.ready ? " · Ready" : "") : "Open seat")
   }
   show("lobby", view.visibility === "public" ? "Quick match" : "Private")
   el("invite").hidden ||= view.members.filter(p => p.role === "player").length === 2
@@ -67,59 +178,21 @@ function lobby(view: Lobby, id: string) {
     : you.ready ? "Waiting for the other skipper…" : "Ready up to start. Each invitation works once."
 }
 
-function render(view: Lobby, player: Boat | undefined, confirmed: State, predicted: State) {
-  const { model, tick } = confirmed
-  draw(predicted)
-  const winner = model.winner
-  for (const boat of Cup.players) {
-    const p = view.members.find(p => p.role === "player" && p.player === boat)!
-    text(boat, (player === boat ? "You" : p.name) + " · " + Math.min(100, Math.floor(100 * model[boat].distance / finish)) + "%")
-  }
-  const progress = predicted.tick + 1
-  const running = !winner && progress >= countdown
-  button("trim").hidden = !player || !!winner
-  button("drop").hidden = !!winner
-  button("done").hidden = !winner
-  el("meter").hidden = !player || !!winner
-  const position = 1 - Math.abs(progress % 96 / 48 - 1)
-  needle.style.left = (position * 100) + "%"
-  const cooldown = player && predicted.model[player].next > progress
-  button("trim").disabled = !running || !!cooldown
-  text("trim", !running ? "Ready in " + Math.ceil((countdown - progress) / 30) : cooldown ? "Sailing…" : "Trim sail")
-  output.value = "Race tick " + tick
-  note.textContent = winner ? winner === "tie" ? "A dead heat!" : winner === player ? "You won the cup!" :
-    (winner === "red" ? "Coral" : "Azure") + " wins the cup!" : player
-    ? "Tap Trim sail or press Space when the needle enters the green zone."
-    : "Spectating · Coral sails in the upper lane and Azure in the lower lane."
-}
-
+/** Hand the lobby's socket to the tree and let it run the match until the page leaves it. */
 function game(link: Transport.Connection, view: Lobby, you: string) {
-  return Effect.gen(function*() {
-    const me = view.members.find(p => p.id === you)!
-    const player = me.role === "player" ? me.player : undefined
-    const snapshot = yield* link.receive
-    const client = player ? yield* Multiplayer.client(Cup, player, snapshot) : undefined
-    const session = client ?? (yield* Multiplayer.spectator(Cup, snapshot))
-    show("race", !player ? "Spectator" : player === "red" ? "Coral" : "Azure")
-    while (true) {
-      const { confirmed, predicted } = yield* session.read(state => state)
-      if (client && !confirmed.model.winner) {
-        const lead = yield* client.lead
-        for (let t = predicted.tick; t < confirmed.tick + lead; t++) {
-          const step = yield* client.step({ trim })
-          trim = false
-          yield* link.send(step.packet)
-        }
-      }
-      render(view, player, confirmed, yield* session.read(s => s.predicted))
-      if (confirmed.model.winner) {
-        save()
-        links.hidden = true
-        return
-      }
-      yield* session.receive(yield* link.receive)
-    }
-  })
+  const me = view.members.find(p => p.id === you)!
+  const seat = me.role === "player" ? me.seat : null
+  match = view.id
+  crew = {
+    red: view.members.find(p => p.role === "player" && p.seat === 0)?.name ?? "Coral",
+    blue: view.members.find(p => p.role === "player" && p.seat === 1)?.name ?? "Azure"
+  }
+  show("race", seat === null ? "Spectator" : seat === 0 ? "Coral" : "Azure")
+  el("game").replaceChildren()
+  return Screen.run(HarborView, el("game"), { actions: [Pad], clock: Tick.fixed(30) }).pipe(
+    Effect.provide(bindings),
+    Effect.provide(served(link, seat === null ? null : String(seat)))
+  )
 }
 
 const main = Effect.scoped(Effect.gen(function*() {
@@ -128,7 +201,6 @@ const main = Effect.scoped(Effect.gen(function*() {
   function start(selected: Request["mode"]) {
     if (interrupt) return
     mode = selected
-    trim = false
     action = "poll"
     show("", "Connecting")
     note.textContent = "Joining the fleet…"
@@ -168,7 +240,18 @@ const main = Effect.scoped(Effect.gen(function*() {
         if (next === "leave") return home()
         const state: Lobby | { error: string } = JSON.parse(yield* link.receive)
         if ("error" in state) return home()
-        if (state.phase === "playing") return yield* game(link, state, welcome.id)
+        if (state.phase === "playing") {
+          // The view asks to leave through `Helm`; whichever answer comes first ends the match on this page.
+          const left = yield* Deferred.make<"drop" | "done">()
+          const how = yield* Effect.raceFirst(
+            Effect.as(game(link, state, welcome.id), "done" as const),
+            Deferred.await(left)
+          ).pipe(Effect.provideService(Helm, {
+            drop: Effect.sync(() => Deferred.doneUnsafe(left, Effect.succeed("drop" as const))),
+            done: Effect.sync(() => Deferred.doneUnsafe(left, Effect.succeed("done" as const)))
+          }))
+          return how === "drop" ? away("Your seat is reserved for 30 seconds.") : home()
+        }
         lobby(state, welcome.id)
         yield* Effect.sleep(180)
       }
@@ -182,21 +265,10 @@ const main = Effect.scoped(Effect.gen(function*() {
 
   for (const id of ["solo", "quick", "private", "resume"] as const) button(id).onclick = () => start(id)
   button("accept").onclick = () => start("invite")
-  button("drop").onclick = () => {
-    interrupt?.()
-    away("Your seat is reserved for 30 seconds.")
-  }
   button("leave").onclick = () => { action = "leave" }
-  button("done").onclick = button("return").onclick = home
-  button("trim").onclick = () => { trim = true }
-  window.addEventListener("keydown", e => {
-    if (e.code === "Space" && !el("race").hidden && !button("trim").hidden) {
-      e.preventDefault()
-      if (!e.repeat && !button("trim").disabled) trim = true
-    }
-  })
+  button("return").onclick = home
 
-  draw()
+  draw(harbour)
   if (endpoint && !invitation) {
     try { ticket = JSON.parse(sessionStorage.getItem(key) ?? "null") ?? undefined } catch { /* Storage unavailable. */ }
   }
@@ -211,4 +283,4 @@ const main = Effect.scoped(Effect.gen(function*() {
   yield* Effect.never
 }))
 const app = Effect.runFork(main)
-window.addEventListener("pagehide", () => app.interruptUnsafe())
+window.addEventListener("pagehide", () => Effect.runFork(Fiber.interrupt(app)))

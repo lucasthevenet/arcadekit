@@ -1,15 +1,16 @@
 import assert from "node:assert/strict"
 import { Effect, Exit, Scope } from "effect"
 import { Profiler } from "arcadekit/inspector"
-import { Multiplayer } from "arcadekit/multiplayer"
 import { Replay } from "arcadekit/replay"
-import { ServerHost } from "arcadekit/server"
+import { Session } from "arcadekit"
+import { SessionHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
-import { Arena, online, Sprint } from "../examples/players/arena.ts"
+import { ArenaLogic, Pad, Runner, Sprint } from "../examples/players/arena.ts"
 
-// Run the production authority, transport queues and every peer in one process.
+// Run the authority, the transport queues and every peer in one process.
 // Packet delays are counted in simulation steps, independent of workstation speed.
-const ticks = 180, warmup = 20
+const ticks = 180, warmup = 20, hz = 30
+const room = "relay", signature = "relay/1"
 const round = (n: number) => Math.round(n * 1000) / 1000
 function percentiles(samples: number[]) {
   assert.equal(samples.length, ticks)
@@ -21,124 +22,126 @@ function heap() {
   return process.memoryUsage().heapUsed
 }
 
+/** A packet this peer has sent that the room has not been given yet, so a late frame arrives after its tick. */
+interface Held {
+  readonly due: number
+  readonly packet: string
+}
+
+/**
+ * The peer's own end of the link, with its sends held back. The bench releases them by simulation step, which is how
+ * a frame reaches the authority after the tick it belongs to and makes it roll back.
+ */
+const holding = (link: Transport.Connection, held: Held[], now: () => number, lag: () => number): Transport.Connection =>
+  Object.freeze({
+    receive: link.receive,
+    send: (packet: string) => Effect.sync(() => void held.push({ due: now() + lag(), packet })),
+    close: link.close
+  })
+
 function run(size: number, stress: boolean) {
   return Effect.scoped(Effect.gen(function*() {
     const delay = stress ? 2 : 0
-    const game = Multiplayer.bind(online, Array.from({ length: size }, (_, i) => String(i)))
-    const host = yield* ServerHost.open(game, { length: 32 }, {
-      match: "relay", seed: 17, confirmationDelay: delay
-    })
+    let step = -warmup
     const traffic = Profiler.traffic()
-    const profile = yield* Profiler.attach(host, { maxTicks: ticks })
+    const host = yield* SessionHost.host(
+      Session.online(ArenaLogic, { room, seats: size, props: { length: 32 } }),
+      {
+        match: room, signature, authority: "relay", dt: 1 / hz, record: true,
+        ...(delay > 0 && { confirmationDelay: delay })
+      }
+    )
     function connect(player: string) {
       return Effect.gen(function*() {
-        const scope = yield* Effect.acquireRelease(Scope.make(), s => Scope.close(s, Exit.void))
-        const member = yield* host.claim({ player }).pipe(Scope.provide(scope))
-        const [wire, remote] = yield* Transport.pair().pipe(Scope.provide(scope))
-        yield* Effect.forkScoped(member.serve(traffic.wrap(wire)), { startImmediately: true })
-        return { scope, player, remote }
+        const scope = yield* Effect.acquireRelease(Scope.make(), closing => Scope.close(closing, Exit.void))
+        const seat = yield* host.admit({ player }).pipe(Scope.provide(scope))
+        const [wire, remote] = yield* Transport.pair({ capacity: 256 }).pipe(Scope.provide(scope))
+        yield* seat.serve(traffic.wrap(wire)).pipe(Scope.provide(scope))
+        const held: Held[] = []
+        // One peer in six sends late, and under stress every peer does now and then.
+        const lag = () => stress && (step + Number(player)) % 23 === 0 ? 1 + Math.abs(step) % 2 : 0
+        const client = yield* SessionHost.join(ArenaLogic, holding(remote, held, () => step, lag), {
+          match: room, signature, player, maxPlayers: size, dt: 1 / hz
+        }).pipe(Scope.provide(scope))
+        return { scope, player, wire: remote, client, held, unread: 0 }
       })
     }
-    type Link = Effect.Success<ReturnType<typeof connect>>
-    function join(link: Link) {
-      return Effect.gen(function*() {
-        const client = yield* Multiplayer.client(game, link.player, yield* link.remote.receive).pipe(Scope.provide(link.scope))
-        return { ...link, client, received: 0, unread: 0, pending: [] as { due: number; packet: string }[] }
-      })
-    }
-    const links = yield* Effect.forEach(game.players, connect)
-    for (let i = 0; i <= delay; i++) yield* host.advance
-    const peers = yield* Effect.forEach(links, join)
+    type Peer = Effect.Success<ReturnType<typeof connect>>
+    const peers: Peer[] = []
+    for (const slot of Array.from({ length: size }, (_, at) => String(at))) peers.push(yield* connect(slot))
+
     const authority: number[] = []
-    let predictionMs = 0, receiveMs = 0
-    let maxObservedDepth = 0
-    let joining: Link | undefined, activeTicks = 0
-    let previous = 0
-    let baseline = 0
-    let recording: Replay.Recorder | undefined
-    for (let i = -warmup; i < ticks; i++) {
-      if (i === 0) {
+    let predictionMs = 0, receiveMs = 0, activeTicks = 0
+    let previous = 0, baseline = 0
+    for (; step < ticks; step++) {
+      if (step === 0) {
         traffic.reset()
-        previous = yield* host.read(s => s.rollbacks)
-        // The bounded profiler retains the last 180 ticks. Clearing now would lose in-flight predictions.
+        previous = host.session.progress().rollbacks
         baseline = heap()
-        recording = yield* Replay.record(host, { maxTicks: ticks })
       }
-      // Close one admission, allow the vacancy to confirm and attach a fresh member.
-      if (stress && i === 60) yield* Scope.close(peers.pop()!.scope, Exit.void)
-      if (stress && i === 68) joining = yield* connect(String(size - 1))
       const predict = performance.now()
-      const through = yield* host.read(s => s.predicted.tick + 1)
       for (const peer of peers) {
         const slot = Number(peer.player)
-        const predicted = yield* peer.client.read(s => s.predicted.tick)
-        for (let tick = predicted + 1; tick <= through; tick++) {
-          if (tick % 30 === 0) for (let n = 0; n < 3; n++) yield* peer.client.player.send(new Sprint())
-          const step = yield* peer.client.step({ move: Math.cos((tick + slot) / 10) })
-          const lag = stress && (tick + slot) % 23 === 0 ? 1 + tick % 2 : 0
-          peer.pending.push({ due: i + lag, packet: step.packet })
+        if ((step + warmup) % 30 === 0) {
+          for (let n = 0; n < 3; n++) peer.client.session.send(peer.player, Runner.name, new Sprint(), peer.player)
         }
+        yield* peer.client.tick({
+          actions: { [Pad.move.id]: Math.cos((step + warmup + slot) / 10) }, groups: [], messages: []
+        })
       }
-
       const begin = performance.now()
+      // Release every packet whose delay has run out, then wait until the room has read them all.
+      let released = 0
       for (const peer of peers) {
-        for (const input of peer.pending) if (input.due <= i) {
-          yield* peer.remote.send(input.packet)
-          peer.received++
-        }
-        peer.pending = peer.pending.filter(p => p.due > i)
+        for (const packet of peer.held.filter(one => one.due <= step)) yield* peer.wire.send(packet.packet)
+        released += peer.held.filter(one => one.due <= step).length
+        peer.held.splice(0, peer.held.length, ...peer.held.filter(one => one.due > step))
       }
-      const received = peers.reduce((n, p) => n + p.received, 0)
-      while ((yield* host.stats).peers.reduce((n, p) => n + p.received, 0) < received) yield* Effect.yieldNow
-      yield* host.advance
-      if (i >= 0) {
+      const read = host.peers.reduce((n, peer) => n + peer.received, 0) + released
+      while (host.peers.reduce((n, peer) => n + peer.received, 0) < read) yield* Effect.yieldNow
+      yield* Effect.orDie(host.advance())
+      if (step >= 0) {
         authority.push(performance.now() - begin)
         predictionMs += begin - predict
         activeTicks += peers.length
-        const last = yield* host.read(s => s.lastRollback)
-        if (last?.through === through - 1) maxObservedDepth = Math.max(maxObservedDepth, last.through - last.from + 1)
       }
       const receive = performance.now()
+      // One peer reads only every fourth tick under stress, which is what makes it predict far ahead and correct.
       for (const peer of peers) {
-        peer.unread++
-        if (stress && peer.player === "0" && (i + warmup) % 4 !== 3 && i !== ticks - 1) continue
-        while (peer.unread) {
-          yield* peer.client.receive(yield* peer.remote.receive)
-          peer.unread--
-        }
+        if (stress && peer.player === "0" && (step + warmup) % 4 !== 3 && step !== ticks - 1) continue
+        yield* Effect.orDie(peer.client.settle)
       }
-      if (i >= 0) receiveMs += performance.now() - receive
-      if (joining && i === 68 + delay) {
-        peers.push(yield* join(joining))
-        joining = undefined
-      }
+      if (step >= 0) receiveMs += performance.now() - receive
     }
 
     const used = heap() - baseline
     const { sentBytes, receivedBytes } = traffic.read()
-    const rollbacks = (yield* host.read(s => s.rollbacks)) - previous
-    const simulation = (yield* profile.snapshot).ticks.flatMap(t => t.ms === null ? [] : [t.ms])
-    if (stress) assert.ok(rollbacks > 0 && maxObservedDepth === delay)
-    const checkpoint = yield* host.checkpoint
-    assert.equal((yield* host.stats).overflows, 0)
+    const rollbacks = host.session.progress().rollbacks - previous
+    const mispredicted = peers.reduce((n, peer) => n + peer.client.session.progress().mispredicted, 0)
+    if (stress) assert.ok(rollbacks > 0, "a late frame makes the authority run a tick again")
+    // Everything the room has said reaches every peer before the checkpoints are compared.
+    for (let i = 0; i < 200 && peers.some(p => p.client.session.confirmed.tick < host.session.confirmed.tick); i++) {
+      yield* Effect.yieldNow
+      for (const peer of peers) yield* Effect.orDie(peer.client.settle)
+    }
+    const checkpoint = host.session.checkpoint()
     assert.equal(peers.length, size)
-    for (const peer of peers) assert.equal(yield* peer.client.checkpoint, checkpoint)
-    const tape = yield* recording!.stop
+    for (const peer of peers) assert.equal(peer.client.session.checkpoint(), checkpoint)
+    const tape = host.session.recording()!
     const start = performance.now()
-    const end = yield* Replay.verify(Arena, tape)
+    const end = yield* Replay.run(ArenaLogic, tape)
     const replayMs = performance.now() - start
+    assert.deepEqual(end.diverged, [])
     assert.equal(end.checkpoint, checkpoint)
-    assert.equal(tape.ticks.length, ticks)
     console.log(JSON.stringify({
-      players: size, hz: Arena.spec.clock.hz, ticks, simulationMs: percentiles(simulation),
-      authorityMs: percentiles(authority),
-      authorityOverBudget: authority.filter(ms => ms > 1000 / Arena.spec.clock.hz).length,
+      players: size, hz, ticks, authorityMs: percentiles(authority),
+      authorityOverBudget: authority.filter(ms => ms > 1000 / hz).length,
       phaseTotalsMs: {
         clientPrediction: round(predictionMs), authority: round(authority.reduce((a, b) => a + b, 0)),
         clientReceive: round(receiveMs)
       },
       bytesPerActiveClientTick: round((sentBytes + receivedBytes) / activeTicks),
-      rollbacks, rollbacksPerTick: round(rollbacks / ticks), maxObservedDepth,
+      rollbacks, rollbacksPerTick: round(rollbacks / ticks), mispredicted,
       replayMs: round(replayMs), retainedHeapDeltaMiB: round(used / 2 ** 20), forcedGc: !!global.gc
     }))
   })).pipe(Effect.timeout("3 minutes"))

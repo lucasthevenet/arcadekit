@@ -1,9 +1,10 @@
-import { finish, type Boat, type State } from "./rooms.ts"
+import { finish, type Model, type Side } from "./rooms.ts"
 
-export function paint(canvas: HTMLCanvasElement) {
+/** The harbour, drawn once at twice the logical size, with the two boats laid over it on every frame. */
+export function paint() {
   const still = document.createElement("canvas")
-  still.width = canvas.width
-  still.height = canvas.height
+  still.width = 1840
+  still.height = 760
   const c = still.getContext("2d")!
   c.scale(2, 2)
   const ink = "#143d56", cream = "#fffae0", red = "#fa593b"
@@ -89,7 +90,7 @@ export function paint(canvas: HTMLCanvasElement) {
     disk(863, y, 9, "#ffb629")
   }
 
-  function boat(id: Boat, x: number, y: number, speed: number, tick: number) {
+  function boat(id: Side, x: number, y: number, speed: number, tick: number) {
     const color = id === "red" ? red : "#2e67cf"
     c.save()
     c.translate(x, y + Math.sin(tick / 6 + y) * 2)
@@ -115,17 +116,20 @@ export function paint(canvas: HTMLCanvasElement) {
     path("#ffffffd9", "M-7 -57L-23 -49L-30 -39L-7 -49Z")
     c.restore()
   }
-  const ctx = canvas.getContext("2d")!
   const background = document.createElement("canvas")
   background.width = still.width
   background.height = still.height
   background.getContext("2d")!.drawImage(still, 0, 0)
-  return (state?: State) => {
-    ctx.drawImage(background, 0, 0)
+  /** `sailed` is how far each boat is between the last two commits, so it glides at the display rate. */
+  return (
+    ctx: CanvasRenderingContext2D, model?: Model, tick = 0,
+    sailed: (side: Side) => number = side => model?.[side].distance ?? 0
+  ) => {
+    ctx.drawImage(background, 0, 0, 920, 380)
     c.clearRect(0, 0, 920, 380)
-    const position = (id: Boat) => state ? 68 + 741 * Math.min(1, state.model[id].distance / finish) : id === "red" ? 315 : 557
-    boat("red", position("red"), 216, state?.model.red.speed ?? 10, state?.tick ?? 0)
-    boat("blue", position("blue"), 333, state?.model.blue.speed ?? 15, state?.tick ?? 0)
-    ctx.drawImage(still, 0, 0)
+    const position = (id: Side) => model ? 68 + 741 * Math.min(1, sailed(id) / finish) : id === "red" ? 315 : 557
+    boat("red", position("red"), 216, model?.red.speed ?? 10, tick)
+    boat("blue", position("blue"), 333, model?.blue.speed ?? 15, tick)
+    ctx.drawImage(still, 0, 0, 920, 380)
   }
 }
