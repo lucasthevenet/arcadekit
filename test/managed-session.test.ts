@@ -3,7 +3,7 @@ import { it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
 import { TestClock } from "effect/testing"
 import { Message, Event, Input, Policy, Scene, Session, Tick } from "arcadekit"
-import { PauseRun, Start, WindRelay } from "../examples/relay/relay.ts"
+import { PauseRun, Start, WindRelay } from "./legacy-relay.ts"
 
 class Moved extends Event.make("Moved") {}
 class Move extends Message.player("Move") {}

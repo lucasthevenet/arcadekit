@@ -1,7 +1,7 @@
 import { Effect, Fiber } from "effect"
-import { BrowserHost } from "arcadekit/browser"
-import { WebPong } from "./pong-court.ts"
+import { Screen } from "arcadekit/browser"
+import { Pad, WebCourt } from "./court.ts"
 
 const target = document.getElementById("game")!
-const run = Effect.runFork(BrowserHost.run(WebPong, {}, target))
+const run = Effect.runFork(Effect.scoped(Screen.run(WebCourt, target, { actions: [Pad] })))
 window.addEventListener("pagehide", () => Effect.runFork(Fiber.interrupt(run)), { once: true })

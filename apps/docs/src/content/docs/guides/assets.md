@@ -7,7 +7,7 @@ Declare references once and reuse them across scenes. Declaring a reference, bun
 
 ```ts
 import { Effect, Schema } from "effect"
-import { Scene, Tick } from "arcadekit"
+import { Message, Scene, Session } from "arcadekit"
 import { Asset, Manifest } from "arcadekit/assets"
 
 const Course = Schema.Struct({ start: Schema.Int, speed: Schema.Int })
@@ -18,44 +18,65 @@ const Art = Asset.bundle("sprint", {
 })
 const manifest = Manifest.version("1", Art)
 
-const Sprint = Scene.define({
-  name: "Sprint", clock: Tick.fixed(60),
-  prepared: Schema.Struct({ course: Course }),
+const Sprint = Scene.simulation({
+  name: "Sprint",
+  props: Schema.Struct({ course: Course }),
   model: Schema.Struct({ x: Schema.Int })
-}).logic({
-  init: $ => ({ x: $.prepared.course.start }),
-  step: $ => $.evolve({ x: x => x + $.prepared.course.speed })
 })
 
-const loadCourse = Scene.prepare(Sprint, Effect.gen(function*() {
-  const course = yield* Asset.acquire(Art.course)
-  return { course }
-}))
+const SprintLogic = Sprint.logic({
+  init: $ => ({ x: $.props.course.start }),
+  step: $ => $.evolve({ x: x => x + $.props.course.speed })
+})
 
-const Circuit = Sprint.pipe(Scene.withPreparation(loadCourse))
+class Ready extends Message.make("Ready", { input: { course: Course } }) {}
+
+const Garage = Scene.local({
+  name: "Garage", messages: [Ready],
+  model: Schema.Struct({ asked: Schema.Boolean, course: Schema.UndefinedOr(Course) })
+})
+
+const GarageLogic = Garage.logic({
+  init: () => ({ asked: false, course: undefined }),
+  update: { Ready: ($, { course }) => $.evolve({ course }) },
+  step: $ =>
+    $.model.asked ? $ : $.evolve({ asked: true }).run(
+      Effect.map(Asset.acquire(Art.course), course => new Ready({ course }))
+    ),
+  children: ({ model }) => ({
+    sprint: model.course !== undefined && Session.local(SprintLogic, { props: { course: model.course } })
+  })
+})
 ```
 
-A scene with `prepared` needs one data preparation. Its callback can read validated `props`. The engine checks the result against the type side of the schema, freezes it and passes it to `init`, ticks and views. Checkpoints encode that data so restore works offline. Keep it small and JSON-compatible. Restoring a checkpoint skips the data loader and reacquires any `Scene.resources` hooks. For fixture data, pass `Sprint.pipe(Scene.withPrepared({ course: { start: 0, speed: 2 } }))` to a host. For low-level tests, use `Sprint.initial({}, { prepared: data })` or `Story.start(Sprint, {}, { prepared: data })`.
+A commit is synchronous, so a simulation scene never waits for a loader. Data it needs before `init` reaches it as `props` from the local scene above it, which is the only tier that may run an Effect: `$.run` waits outside the tick and its result comes back as that scene's own message, so the session is selected on the first commit after the course is in hand. A local scene's effect may not fail, so turn a load failure into a message the view can show.
 
-## Give each view its own assets
+## Give each panel its own assets
 
 ```ts
-import { BrowserHost, Canvas } from "arcadekit/browser"
+import { Canvas, Screen } from "arcadekit/browser"
 
-const screen = Canvas.scene(Circuit).withAssets({ car: Art.car }).make({
+const track = Canvas.scene(SprintLogic).withAssets({ car: Art.car }).make({
   size: [480, 160],
   view: h => h.image("car", {
     image: h.assets.car, x: h.lerp(m => m.x), y: 68, width: 48, height: 32
   })
 })
 
-const play = (canvas: HTMLCanvasElement) =>
-  BrowserHost.run(screen, {}, canvas).pipe(Effect.provide(Asset.layer({ retries: 2 })))
+const sprint = Screen.scene(SprintLogic).make({ view: h => h.div(h.viewport(track, { label: "Coral Loop" })) })
+const screen = Screen.scene(GarageLogic).make({ view: h => h.main(h.children.sprint(sprint)) })
+
+const play = (element: HTMLElement) =>
+  Screen.run(screen, element, { actions: [Pad] }).pipe(Effect.provide(Asset.layer({ retries: 2 })))
 ```
 
-Provide the layer around the entire game or host so the store outlives its leases. The browser waits for the incoming view's assets before switching. A paused or sleeping scene keeps its leases. If a child fails to load, the runtime releases the resources acquired for the new children and keeps the previous children installed. The headless game loads only the course. Run the [Canvas example](../../../../../../examples/assets/assets-canvas.ts) on localhost or HTTPS with `Effect.runFork(play(canvas))` and press Space to restart.
+`withAssets` adds `Asset.Store` to the panel's requirements, not to the scene's, and it reaches `Screen.run` through every view that draws the panel. `h.assets` holds each loaded value under its own name.
 
-Define child views once, outside `view`. Selecting a different view of the same instance keeps the old presentation and controls until the new assets are ready. Selecting another view cancels the pending load. If a presentation-only swap fails, the host logs a warning and keeps the old view. Select a different view and switch back to retry. Omission releases that view's assets while the simulation continues.
+**The surface owns the lease, not the scene.** A panel with a `size` of its own acquires its manifest in that surface's scope before the first draw, so its first frame is never blank, and the lease ends when the surface closes. A panel without a size is drawn inside another panel's surface: that surface acquires the manifest the first time it draws the panel, the panel draws nothing until the values are in hand, and its siblings keep drawing meanwhile. The surface checks its leases at the first draw of each commit and gives back the lease of every panel it did not draw during the previous commit, so a panel that blinks for one commit keeps its manifest and one that leaves the tree gives it back. The store's idle cache usually answers the next acquisition at once.
+
+**The placement pass has no assets.** The commit asks a view which children it places before anything is loaded, so `h.assets` holds no values there and a view must not decide its children from them. Read the model, the props, the tick or an action instead.
+
+An asset the store could not load is never swallowed: `Screen.run` fails with `Asset.LoadError`, whichever panel declared it. Provide the layer around the whole host so the store outlives its leases. Run the [Canvas example](../../../../../../examples/assets/assets-canvas.ts) on localhost or HTTPS with `Effect.runFork(play(element))` and press Space to send the car back to the start.
 
 ## Loading and lifetime
 

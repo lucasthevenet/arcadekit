@@ -3,89 +3,145 @@ title: "State replication"
 topics: [replication]
 ---
 
-Use `Replica.define` to specify exactly what a client can receive. The projection you supply to `view.make` runs on the authority and selects the data for each connection. With a projection installed, the server sends views of **confirmed state**. Scene checkpoints, input batches, random state and rollback history stay on the server. The host still supports prediction, rollback, policies and `Replay.record`. Clients render the received views without running the simulation locally.
+A peer of a [rollback session](/guides/multiplayer/) runs the whole simulation, so it holds the whole state. Replicate a view instead when a player must not know something. `Replica.define` declares what a client can receive. The authority projects each confirmed commit for each member, and nothing else leaves it. The checkpoint, the seed, the inputs and the other members' private models stay on the server. The client shows what it receives and never runs the simulation.
+
+The [reef survey](../../../../../../examples/replication/replication.ts) sends each pilot their own order and the specimens their sonar can see.
+
+## Declare what a peer may know
+
+A definition has a `shared` value that everybody gets. It can add an `owner` value for one member alone and `entity` rows that come and go. This card table keeps the deck and the hands on the server. Everybody sees how many cards were played, and each member sees their own hand.
 
 ```ts
 import { Effect, Schema } from "effect"
+import { Message, Player, Scene, Session } from "arcadekit"
+import { Screen } from "arcadekit/browser"
 import { Interest, Replica } from "arcadekit/replication"
-import { ServerHost } from "arcadekit/server"
+import { SessionHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
-import { Dash, Race } from "./examples/multiplayer/multiplayer.ts"
 
-const standings = Replica.define({
-  name: "race", version: 1,
-  shared: Schema.String, entity: Schema.Struct({ x: Schema.Finite }),
-  owner: Schema.Struct({ dashReady: Schema.Int }),
-  interpolate: (a, b, t) => ({ x: a.x + (b.x - a.x) * t })
+class PlayCard extends Message.player("PlayCard", { input: { card: Schema.String } }) {}
+
+const Hand = Scene.simulation({
+  name: "Hand", key: Player.Id, model: Schema.Struct({ cards: Schema.Array(Schema.String), played: Schema.Int }),
+  messages: [PlayCard]
+})
+const Duel = Scene.simulation({ name: "Duel" })
+
+const HandLogic = Hand.logic({
+  init: $ => ({ cards: ["Fox", "Hare", "Owl"].slice(0, 2 + Math.floor($.random() * 2)), played: 0 }),
+  update: {
+    PlayCard: ($, { card }) => $.model.cards.includes(card)
+      ? $.evolve({ cards: cards => cards.filter(it => it !== card), played: n => n + 1 })
+      : $
+  }
+})
+const DuelLogic = Duel.logic({
+  children: ({ players }) => ({ hands: players.map(key => Scene.child(HandLogic, { key })) })
 })
 
-const replication = standings.make({
-  game: Race,
-  every: 3,
-  shared: () => "Final",
-  owner: ({ model }, { player }) => ({ dashReady: model.ready[player] }),
-  entities: ({ model }) => Race.players.map(id => ({ id, x: model[id], y: 0 })),
-  id: car => car.id,
-  interest({ model }, player) {
-    if (player === null) return () => true
-    return Interest.radius({ x: model[player], y: 0 }, { enter: 40, exit: 45 })
-  },
-  entity: car => ({ x: car.x })
-})
-
-const session = Effect.scoped(Effect.gen(function*() {
-  const server = yield* ServerHost.start(Race, {}, { match: crypto.randomUUID(), replication })
-  const [link, peer] = yield* Transport.pair()
-  const member = yield* server.claim({ player: "coral" })
-  yield* Effect.forkScoped(member.serve(peer))
-  const pilot = yield* Replica.player(standings, Race, "coral", link)
-  yield* pilot.send(pilot.latest.tick + 2, { move: 1 }, [new Dash()])
-  const view = yield* pilot.next
-  return pilot.sample(view.tick - 1.5)
-}))
-```
-
-## Keep a hand private
-
-A view can omit entities entirely. For a card game, keep the deck and hands on the server. Publish a count to everyone and select a hand by the confirmed member ID.
-
-```ts
 const DuelView = Replica.define({
   name: "Duel", version: 1, messages: [PlayCard],
   shared: Schema.Int, owner: Schema.Array(Schema.String)
 })
 
-const replication = DuelView.make({
-  scene: Duel,
-  shared: ({ model }) => model.played,
-  owner: ({ model }, { member }) => model.hands[member] ?? []
+const dealt = DuelView.project(DuelLogic, {
+  shared: $ => [...$.all(Hand).values()].reduce((sum, hand) => sum + hand.played, 0),
+  owner: ($, { member }) => $.get(Hand, member)?.cards ?? []
 })
 ```
 
-Pass this projection to `ServerHost.start` or `ServerHost.open`. The host binds the seat order. The optional `scene` field lets TypeScript infer the model when the projection is declared separately. Inline projections can infer it from the host. Use `game` for a pre-bound game when you need to call `.open` on the plan yourself. If the public contract lists messages, they must match the player messages declared by the authority.
+A projection reads a `Replica.Commit`. `$.model` is the root model and `$.roster` the members in slot order. `$.get(Scene, key)` and `$.all(Scene)` read any scene of the simulation, private parts included. Deciding what leaves the server is the projection's job.
 
-A spectator never receives an owner payload. A private publisher rejects a change of member. Reconnecting creates a new publisher. The [seat and view tests](../../../../../../test/seat-views.test.ts) check the packets for two players, a replacement and a spectator. The current host still schedules inputs by tick and can roll back unconfirmed state.
+- `owner` runs once per member. A spectator never receives an owner payload.
+- Keep projections synchronous and explicit. The codecs reject unexpected fields, but a field you put into `shared` or `entity` is visible to everyone who gets it.
+- A client can keep anything it was ever sent. Hiding a panel or removing a row does not take the knowledge back.
+- Keep secret rules and content out of the client bundle. A client needs the definition and its view. It does not need the logic of the simulation.
 
-## Choose a view
+## Host the projection
 
-- `shared` carries match data. `owner` is optional and receives the confirmed recipient as `{ member, slot, player }`. The `player` field is the seat label. Supply its schema and projection together. A spectator has player ID `null`. The server skips `owner` for spectators, including on joins and full refreshes. Decide explicitly which entities a spectator may see.
-- `entities(state, player)` can enumerate model rows, ECS results or nearby candidates from a spatial index. Give each row a stable string ID. Include a generation if an ID can be reused. The server constructs `interest` once per view and checks each candidate before calling `entity`. The second predicate argument tells you whether the previous published view included this ID.
-- `Interest.radius` supports circles and spheres. A larger exit radius reduces churn at the boundary. `Interest.box` supports rectangles and 3D boxes. `Interest.regions(ids)` tests a region ID against a subscription. Apply team or permission checks on every update, including to previously visible IDs.
-- Keep projections synchronous and explicit. The codecs check for unexpected fields, but a field deliberately included in `shared` or `entity` is visible to its recipients. Clients can retain anything previously sent. Never rely on hiding UI or removing an entity to revoke knowledge. Keep sensitive rules and content out of client bundles.
+Pass the projection to `SessionHost.host` as `replication`. Every connection of that host then receives a projection and nothing else. Seats, spectators, policies, recordings and `SessionHost.pace` work as they do for any [host](/guides/server/).
 
-## Connect and render
+```ts
+const table = Effect.gen(function*() {
+  const host = yield* SessionHost.host(Session.online(DuelLogic, { room: "table-1", seats: 2 }), {
+    match: "table-1", signature: "duel/1", replication: dealt
+  })
+  const seat = yield* host.admit()
+  const [client, connection] = yield* Transport.pair()
+  yield* seat.serve(connection)
+  yield* host.advance()
+  return yield* client.receive // The first view of this member, as a packet.
+})
+```
 
-Set `replication` on `ServerHost.open` or `ServerHost.start`, or pass `server: { replication }` to `Rooms.open` in the [example directory](../../../../../../examples/rooms/directory.ts). Keep assigning seats on the server. Pair `member.serve` with `Replica.player` and `server.spectate` with `Replica.spectator(standings, link)`. The [example host](../../../../../../examples/replication/replication-node.ts) assigns available seats for a shared demo. Use authenticated rooms when an identity must own a seat. A reconnect gets a new stream and full view. Create a new client for that connection.
+## Show it
 
-Both scoped clients wait for the first snapshot. The player can use just the bound roster's `players`, `input`, `messages` codec, `hashInterval` and `signature`. Keep `yield* client.next` running to apply updates, acknowledge them and recover missing baselines. `client.latest` is immutable. `client.stats` counts full snapshots, deltas, resync requests and received UTF-8 bytes. Only a player can `send(tick, input, commands)`. Target a future tick within `maxPrediction` and account for network delay and the publication interval. Missing inputs follow the game's `predict` rule.
+`Session.replica` places the received view in a local scene tree. `DuelView.scene` is a scene whose model is the newest `Replica.View`. Draw it like any other scene.
 
-A replicated player receives projections without authoritative receipts. `send` returns no ticket. A change in a later view cannot prove that a particular request succeeded. The player numbers its commands above the host's cursor from its first full view, so a reconnect never reuses a command ID. The host applies each command at most once, at the packet's tick or at the earliest tick still open if that tick is already confirmed. `send` puts each command in one packet only and never sends it again, so the connection must deliver every packet.
+```ts
+const FeltView = Screen.scene(DuelView.scene).make({
+  view: (h, { owner, shared }) => h.main(
+    h.p(`${shared} played`),
+    ...(owner ?? []).map(card => h.button.on("click", new PlayCard({ card })).children(card))
+  )
+})
 
-Call `client.sample(fractionalTick)` on the render clock. The [browser example](../../../../../../examples/replication/replication-view.ts) renders one publication interval behind and advances the sampling tick using elapsed time. Sampling clamps to available history. The optional `interpolate` function blends continuously visible rows. Shared values, private values and membership follow the latest view immediately. Newly visible rows snap into place. Without an interpolator the client always returns its latest view.
+const Lounge = Scene.local({ name: "Lounge" })
+const LoungeLogic = Lounge.logic({
+  children: () => ({ table: Session.replica(DuelView.scene, { room: "table-1" }) })
+})
+const LoungeView = Screen.scene(LoungeLogic).make({
+  view: h => h.links.table?.status === "live" ? h.children.table(FeltView) : h.p("Finding a table")
+})
+```
+
+The room answers as it does for `Session.online`, through a `Session.Transport` layer. `seats: 0` asks to watch. The scene appears when the first view arrives.
+
+- The actions of the local scenes above travel to the authority with each tick, as in a rollback session. The simulation reads them with `$.input`.
+- List the player messages a view may send in `messages`. The peer never sees the tree, so the host addresses each message. It goes to the scene that member owns and that accepts it, or else to the first shared scene that accepts it.
+- A replicated client does not predict. A player sees their own move after one round trip. The outcome arrives in a later view, and there is no receipt.
+- `lead` is how many ticks ahead of the newest view the client numbers its frames, eight by default. Give a slower link more. At the limit the client folds its frames together, so a press is late and not lost.
+
+## Send rows and only the ones in reach
+
+Give the definition an `entity` codec and the projection an `entities` source to send many moving things. The host sends the rows that are new or changed and the IDs of the rows that went.
+
+```ts
+const Boat = Scene.simulation({
+  name: "Boat", key: Player.Id, model: Schema.Struct({ x: Schema.Finite, y: Schema.Finite })
+})
+const BoatLogic = Boat.logic({ init: () => ({ x: 0, y: 0 }), step: $ => $.evolve({ x: x => x + 1 }) })
+const Bay = Scene.simulation({ name: "Bay" })
+const BayLogic = Bay.logic({
+  children: ({ players }) => ({ boats: players.map(key => Scene.child(BoatLogic, { key })) })
+})
+
+const BayView = Replica.define({
+  name: "Bay", version: 1, shared: Schema.Null,
+  entity: Schema.Struct({ x: Schema.Finite, y: Schema.Finite })
+})
+const nearby = BayView.project(BayLogic, {
+  every: 3,
+  shared: () => null,
+  entities: $ => $.all(Boat),
+  id: ([member]) => member,
+  entity: ([, { x, y }]) => ({ x, y }),
+  interest($, member) {
+    const mine = member === null ? undefined : $.get(Boat, member)
+    if (mine === undefined) return () => true
+    const near = Interest.radius(mine, { enter: 40, exit: 45 })
+    return ([, boat], known) => near(boat, known)
+  }
+})
+```
+
+`interest` runs once per member and picks the rows that member gets. The second argument says whether they already have the row, so a boat at the edge does not flicker. `Interest.box` and `Interest.regions` are the other ready-made tests.
+
+The scene shows the newest view. `h.lerp(view => …)` blends the last two, as it blends two ticks of any other scene.
 
 ## Delivery and limits
 
-Each connection starts with a full snapshot identifying the game, contract version, match, player and stream. Bump `version` when changing the wire contract. Each delta references a snapshot that connection acknowledged. It carries changed or new rows, removed IDs and any changed shared or owner value. The server replaces unsent views when the writer falls behind. A lost baseline triggers a request for a fresh snapshot. Malformed edits fail atomically. A projection error closes the affected peer with `ReplicationFailure`.
+Each connection starts with a full snapshot. Later packets are deltas against a snapshot the client acknowledged. When a link falls behind, the host skips views and sends the newest one next. A client that lost its baseline asks for a full snapshot. A reconnect starts over with one. Change `version` whenever the shape of the view changes.
 
 | Option | Default | Applies to |
 | --- | --- | --- |
@@ -95,6 +151,6 @@ Each connection starts with a full snapshot identifying the game, contract versi
 | `maxEntities` | 10,000 | Visible rows per snapshot |
 | `maxPacketBytes` | 1 MiB | Encoded view size on each side, in addition to transport limits |
 
-Acknowledgements and refresh requests share a separate per-step budget of `Math.max(4, inputBudget)`. For custom transports, call `replication.open(match, player, accepted, generation)` and `Replica.receiver(standings, { player, match })` once per connection. For each new player connection, obtain `generation` with `yield* host.admit(player)` and `accepted` with `yield* host.accepted(player)`. A spectator uses zero for both. Send each defined `publisher.snapshot(confirmed)` result to `receiver.receive(packet)` and return its `reply` to `publisher.control`. A `false` result indicates a game input packet that still needs authenticated multiplayer validation.
+A projection that throws, or a view over a limit, ends that peer's link. The match goes on. The host counts acknowledgements and refresh requests in the peer's [`inputBudget`](/guides/server/#bound-network-work).
 
 Run `pnpm run test:replication` for touch controls, two players and a spectator over WebSockets. `pnpm run bench:replication` compares acknowledged deltas with full snapshots for 256 visible entities and checks every reconstructed view.

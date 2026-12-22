@@ -1,27 +1,6 @@
 import { standalone } from "../shared/standalone.mjs"
 
-await standalone("server", "Rally Bay", `<main>
-<header>
-  <h1><svg viewBox="0 0 68 50" aria-hidden="true"><path d="M1 17h20M6 26h11M10 35h9" stroke="currentColor" stroke-width="5"/>
-    <circle cx="43" cy="25" r="22" fill="#d6ec54" stroke="currentColor" stroke-width="4"/>
-    <path d="M21 24Q39 27 41 4M65 26Q47 23 45 46" stroke="currentColor" stroke-width="4" fill="none"/></svg>Rally Bay</h1>
-  <span id="link">Connecting</span>
-</header>
-<section aria-label="Score">
-  <span id="left">Coral</span><b id="coral">0</b><i></i><b id="blue">0</b><span id="right">Blue</span>
-</section>
-<div class="field">
-  <canvas width="1840" height="980" aria-label="A paddle court on the bay. Coral plays on the left, blue on the right."></canvas>
-  <strong role="status" hidden></strong>
-</div>
-<div class="info"><span id="goal">First to 5</span><output></output></div>
-<nav aria-label="Game controls">
-  <button id="up" aria-label="Move up"><svg viewBox="0 0 24 24"><path d="M5 11l7-7 7 7M12 5v15"/></svg></button>
-  <button id="start" disabled>Serve</button>
-  <button id="down" aria-label="Move down"><svg viewBox="0 0 24 24"><path d="M5 13l7 7 7-7M12 19V4"/></svg></button>
-</nav>
-<p>Drag on the court or use the arrow keys to move. <span id="tip">Press Space to serve.</span></p>
-</main>`, `
+await standalone("server", "Rally Bay", `<main id="game"></main>`, `
 body{background:#faf6e9;color:#133e39;font:16px/1.45 system-ui,sans-serif}
 main{width:min(94%,880px,105vh);margin:clamp(16px,4vh,44px) auto 18px}
 header,h1,section,nav,button,.info,#link{display:flex;align-items:center}
@@ -43,6 +22,7 @@ canvas{display:block;width:100%;border-radius:20px;touch-action:none;cursor:cros
 strong{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:#133e39;color:#fffdf6;padding:12px 22px;border-radius:12px;white-space:nowrap}
 .info{font:700 14px/1.3 ui-monospace,monospace;margin:12px 5px 0;color:#416960}
 nav{justify-content:center;gap:12px;margin:16px auto}
+.pad{display:contents}#up{order:0}#start{order:1}#down{order:2}
 button{touch-action:none;user-select:none;justify-content:center;height:50px;width:64px;border:2px solid #133e39;border-radius:15px;background:#fffdf6;box-shadow:0 3px #133e39}
 button svg{height:26px;fill:none;stroke:currentColor;stroke-width:2.5;stroke-linejoin:round;stroke-linecap:round}
 button:hover{filter:brightness(1.04)}button:active:enabled{box-shadow:none;transform:translateY(3px)}

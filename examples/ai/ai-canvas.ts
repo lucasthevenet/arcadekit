@@ -1,12 +1,17 @@
-import { Effect } from "effect"
-import { Browser, BrowserHost, Canvas } from "arcadekit/browser"
+import { Effect, Layer } from "effect"
+import { KeyValueStore } from "effect/persistence"
+import { Actions } from "arcadekit"
+import { Canvas, Screen } from "arcadekit/browser"
 import { Vec2 } from "arcadekit/math"
-import { Advance, flowers, height, home, Meadow, type Model, Pause, Reset, Select, sites, Sky, Weather, width } from "./ai.ts"
+import {
+  Advance, Controls, flowers, height, home, MeadowLogic, type Model, Pause, PatrolLogic, Reset, Select, sites, Sky,
+  Weather, width
+} from "./ai.ts"
 import { bee, meadow, paint } from "./meadow-art.ts"
 
 const atHome = (m: Model) => Vec2.distance(m.bee.board.position, home) === 0
 
-export const play = Effect.scoped(Effect.gen(function*() {
+export const play = (element: HTMLElement) => Effect.scoped(Effect.gen(function*() {
   const day = paint(width, height, c => meadow(c, false))
   const shower = paint(width, height, c => meadow(c, true))
   const wings = Array.from({ length: 16 }, (_, i) =>
@@ -20,15 +25,8 @@ export const play = Effect.scoped(Effect.gen(function*() {
     c.stroke()
   })
   const choices = ([0, 1, 2] as const).map(flower => new Select({ flower }))
-  const screen = Canvas.scene(Meadow).make({
+  const screen = Canvas.scene(MeadowLogic).make({
     size: [width * 2, height * 2],
-    profiles: [{
-      name: "Controls",
-      onPress: {
-        Space: new Pause(), KeyR: new Weather(), KeyN: new Advance(),
-        Digit1: choices[0]!, Digit2: choices[1]!, Digit3: choices[2]!
-      }
-    }],
     view(h, m) {
       const board = m.bee.board
       const wet = Sky.matches(m.sky, "Wet")
@@ -66,19 +64,7 @@ export const play = Effect.scoped(Effect.gen(function*() {
       return nodes
     }
   })
-  // Picking follows the canvas lifetime, even if the game keeps running.
-  const pick = ({ canvas, send }: Browser.Surface<typeof Meadow.spec>) => Effect.gen(function*() {
-    const listeners = new AbortController()
-    const { signal } = listeners
-    yield* Effect.addFinalizer(() => Effect.sync(() => listeners.abort()))
-    canvas.addEventListener("click", e => {
-      const rect = canvas.getBoundingClientRect()
-      const point = Vec2.make((e.clientX - rect.left) * width / rect.width, (e.clientY - rect.top) * height / rect.height)
-      const choice = choices[flowers.findIndex(f => Vec2.distance(f, point) < 100)]
-      if (choice) send(choice)
-    }, { signal })
-  })
-  const Controls = Browser.scene(Meadow).make({
+  const Hud = Screen.scene(MeadowLogic).make({
     view: (h, m) => {
       const { active, board } = m.bee
       const wet = Sky.matches(m.sky, "Wet")
@@ -113,8 +99,7 @@ export const play = Effect.scoped(Effect.gen(function*() {
           )
         ),
         h.viewport(screen, {
-          label: "Choose a flower with 1, 2 or 3. R changes the weather. Space pauses and N advances one tick.",
-          onMount: pick
+          label: "Choose a flower with 1, 2 or 3. R changes the weather. Space pauses and N advances one tick."
         }),
         h.div.class("field").children(
           h.div.class("pill").attr("id", "skyBadge").children(wet ? rain() : sun(), h.span.attr("id", "sky").children(m.sky.value)),
@@ -150,5 +135,6 @@ export const play = Effect.scoped(Effect.gen(function*() {
       )
     }
   })
-  yield* BrowserHost.run(Controls, {}, document.getElementById("ui")!)
-}))
+  const Patrol = Screen.scene(PatrolLogic).make({ view: h => h.children.meadow(Hud) })
+  yield* Screen.run(Patrol, element, { actions: [Controls] })
+})).pipe(Effect.provide(Layer.provide(Actions.layerBindings({ key: "ai" }), KeyValueStore.layerMemory)))

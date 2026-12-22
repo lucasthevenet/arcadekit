@@ -1,16 +1,18 @@
 import { Effect, Option, Schema } from "effect"
-import { Input, Scene, Tick } from "arcadekit"
+import { Actions, Scene } from "arcadekit"
 import { Phase, Query, System, World } from "arcadekit/ecs"
 import { Body, Groups, Joint, Physics2D, Shape } from "arcadekit/physics/2d"
 
-const input = Input.layout({ walk: Input.axis() })
+export const Hike = Actions.actions("hike", {
+  walk: Actions.axis([Actions.keys("ArrowLeft", "ArrowRight"), Actions.keys("KeyA", "KeyD")])
+})
 export const view = Query.make({ read: Body.parts })
 export const platforms = [[0, 3, 0], [3, 5, .2], [5, 10, .4]] as const
 export const pin = { x: 8, y: 3.2 }
 export const bellWalk = Effect.gen(function*() {
   const physics = yield* Physics2D.Engine
   const walk = System.define("Walk", {
-    phase: Phase.motion, input, read: { frame: physics.frame },
+    phase: Phase.motion, actions: { walk: Hike.walk }, read: { frame: physics.frame },
     query: Query.make({ read: { body: Body.Config, pose: Body.Pose }, write: { v: Body.Velocity } })
   }).make(({ rows, resources, input, dt }) => {
     rows.forEach(({ entity, pose, body, v }) => {
@@ -27,10 +29,12 @@ export const bellWalk = Effect.gen(function*() {
     })
   })
   const world = World.define({ ...physics, systems: [walk, ...physics.systems] })
-  return Scene.define({
-    name: "BellWalk", world, input, clock: Tick.fixed(60), model: Schema.Int, messages: [Physics2D.Contact]
-  }).logic({
-    init({ world }) {
+  const BellWalk = Scene.simulation({
+    name: "BellWalk", world, input: { walk: Hike.walk },
+    model: Schema.Struct({ rings: Schema.Int }), messages: [Physics2D.Contact]
+  })
+  const BellWalkLogic = BellWalk.logic({
+    init: ({ world }) => {
       for (const [from, to, top] of platforms) {
         const block = Body.fixed({ shape: Shape.box(to - from, 1), groups: Groups.make(1) })
         world.spawn(Body.prefab, Body.at(block, { x: (from + to) / 2, y: top - .5 }))
@@ -43,15 +47,16 @@ export const bellWalk = Effect.gen(function*() {
       world.spawn(Body.prefab, Body.at(bell, { x: pin.x, y: pin.y - 2 }))
       const walker = Body.kinematic({ shape: Shape.box(.58, .9) })
       world.spawn(Body.prefab, Body.at(walker, { x: 1, y: .46 }))
-      return 0
+      return { rings: 0 }
     },
     update: {
-      Contact({ model: count, world }, { phase, a, b }) {
-        if (phase !== "begin") return count
-        const kinds = world.rows(view).filter(row => row.entity.index === a.index || row.entity.index === b.index)
+      Contact: ($, { phase, a, b }) => {
+        if (phase !== "begin") return $
+        const kinds = $.world.rows(view).filter(row => row.entity.index === a.index || row.entity.index === b.index)
           .map(row => row.body.kind)
-        return count + Number(kinds.includes("dynamic") && kinds.includes("kinematic"))
+        return kinds.includes("dynamic") && kinds.includes("kinematic") ? $.evolve({ rings: n => n + 1 }) : $
       }
     }
   })
+  return { BellWalk, BellWalkLogic }
 })

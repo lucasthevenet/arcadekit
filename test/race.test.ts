@@ -1,64 +1,66 @@
 import { strict as assert } from "node:assert"
-import { it } from "@effect/vitest"
-import { Cause, Effect, Exit } from "effect"
+import { it } from "vitest"
+import { Player } from "arcadekit"
 import { Story } from "arcadekit/testing"
-import { Boost, Boosted, CoolingDown, Empty, Finished, Race, RaceOver } from "../examples/race/race.ts"
+import {
+  Boost, Boosted, CoolingDown, Empty, Finished, Race, RaceLogic, RaceOver
+} from "../examples/race/race.ts"
 
-it.effect("a boost is legal on the exact cooldown boundary", () =>
-  Effect.gen(function*() {
-    const s = yield* Story.make(Race, { runId: "r7" }, { seed: 9 })
-    s.send(new Boost()).step()
-      .emitted(new Boosted({ readyAt: 31 }))
-      .expect({ distance: 13, charges: 1 })
-    s.send(new Boost()).step()
-      .emitted(new CoolingDown({ remaining: 29 }))
-      .expect({ distance: 14, charges: 1 })
-    s.step(28).at(30).send(new Boost()).step()
-      .emitted(new Boosted({ readyAt: 61 }))
-      .expect({ distance: 55, charges: 0 })
-    s.send(new Boost()).step().emitted(new Empty())
-    s.step(44).at(76).emitted(new Finished({ ticks: 76 }))
-      .expect({ distance: 100, finished: true })
-    s.send(new Boost()).step().emitted(new RaceOver()).expectNoEvents()
-  }))
+const you = Player.Id.make("0")
 
-it("two intents in a tick see each other's changes and get separate receipts", () => {
-  const initial = Race.initial({ runId: "same-tick" })
-  const first = new Boost()
-  const second = new Boost()
-  const { receipts, state, events } = Race.step(initial, { messages: [first, second] })
-  assert.deepEqual(receipts, [{ tick: 1, message: first }, { tick: 1, message: second }])
-  assert.deepEqual(events, [new Boosted({ readyAt: 31 }), new CoolingDown({ remaining: 30 })])
-  assert.equal(state.model.charges, 1)
-  assert.equal(initial.model.charges, 2)
+function start(runId: string) {
+  const story = Story.simulate(RaceLogic, { props: { runId }, roster: [you], seed: 9 })
+  return {
+    story,
+    get model() { return story.model(Race)! },
+    /** Run some ticks with these boosts in the first one, and hand back what they emitted. */
+    run(ticks = 1, boosts = 0) {
+      const before = story.events.length
+      for (let i = 0; i < boosts; i++) story.submit(you, Race, new Boost())
+      story.tick(ticks)
+      return story.events.slice(before).map(fact => fact.body)
+    }
+  }
+}
+
+it("a boost is legal on the exact cooldown boundary", () => {
+  const race = start("r7")
+  assert.deepEqual(race.run(1, 1), [new Boosted({ readyAt: 31 })])
+  assert.deepEqual([race.model.distance, race.model.charges], [13, 1])
+  assert.deepEqual(race.run(1, 1), [new CoolingDown({ remaining: 29 })])
+  assert.deepEqual([race.model.distance, race.model.charges], [14, 1])
+  assert.deepEqual(race.run(28), [])
+  assert.deepEqual(race.run(1, 1), [new Boosted({ readyAt: 61 })])
+  assert.deepEqual([race.model.distance, race.model.charges], [55, 0])
+  assert.deepEqual(race.run(1, 1), [new Empty()])
+  assert.deepEqual(race.run(44), [new Finished({ runId: "r7", ticks: 76 })])
+  assert.deepEqual([race.model.distance, race.model.finished], [100, true])
+  assert.deepEqual(race.run(1, 1), [new RaceOver()])
+  assert.equal(race.model.ticks, 76)
+})
+
+it("two boosts in one tick see each other's changes", () => {
+  const race = start("same-tick")
+  const before = race.model
+  assert.deepEqual(race.run(1, 2), [new Boosted({ readyAt: 31 }), new CoolingDown({ remaining: 30 })])
+  assert.equal(race.model.charges, 1)
+  assert.equal(before.charges, 2)
 })
 
 it("an overshoot emits both facts in order and clamps before checking invariants", () => {
-  Story.start(Race, { runId: "late" }).step(97).send(new Boost()).step()
-    .emitted(new Boosted({ readyAt: 128 }))
-    .emitted(new Finished({ ticks: 98 }))
-    .expect({ distance: 100 }).done()
+  const race = start("late")
+  assert.deepEqual(race.run(97), [])
+  assert.deepEqual(race.run(1, 1), [new Boosted({ readyAt: 128 }), new Finished({ runId: "late", ticks: 98 })])
+  assert.equal(race.model.distance, 100)
 })
 
-it.effect("a successful story scope cannot leave work unobserved", () => Effect.gen(function*() {
-  for (const [count, pattern] of [[0, /unprocessed messages/], [1, /unexpected events/]] as const) {
-    const program = Effect.gen(function*() {
-      const s = yield* Story.make(Race, { runId: "strict" })
-      s.send(new Boost()).step(count)
-    })
-    const exit = yield* Effect.exit(Effect.scoped(program))
-    assert.ok(Exit.isFailure(exit))
-    assert.match(Cause.pretty(exit.cause), pattern)
-  }
-  const s = Story.start(Race, { runId: "refusal" })
-  s.send(new Boost()).send(new Boost()).step().emitted(new Boosted({ readyAt: 31 }))
-  assert.throws(() => s.done(), /unexpected events/)
-}))
-
-it("all 5,565 two-boost schedules agree with an arithmetic oracle across a checkpoint", () => {
-  const boost = new Boost()
-  const start = Race.initial({ runId: "grid" })
-  for (let a = 1; a <= 105; a++) {
+// 5,565 schedules in all. The slices are of about equal size, so a slow machine stays inside the limit of one test.
+it.each([[1, 14], [15, 30], [31, 50], [51, 105]])(
+  "every two-boost schedule from tick %i to %i agrees with an arithmetic oracle across a checkpoint", (from, to) => {
+  for (let a = from; a <= to; a++) {
+    // A story keeps every frame it ran, so one for the whole grid would hold over half a million.
+    const { story } = start("grid")
+    const beginning = story.checkpoint()
     for (let b = a; b <= 105; b++) {
       // A boost saves twelve ticks unless it crosses the line immediately.
       const first = a <= 100
@@ -66,22 +68,23 @@ it("all 5,565 two-boost schedules agree with an arithmetic oracle across a check
       const second = first && b >= a + 30 && b <= afterFirst
       const finish = second ? Math.max(76, b) : afterFirst
       const saveAt = 1 + (27 * a + 13 * b) % 104
-      let state = start
-      const finishes = []
+      story.restore(beginning)
+      const before = story.events.length
       for (let t = 1; t <= 105; t++) {
-        const messages = t === a && t === b ? [boost, boost] : t === a || t === b ? [boost] : []
-        const frame = Race.step(state, { messages })
-        state = frame.state
-        for (const event of frame.events) if (event._tag === "Finished") finishes.push(event.ticks)
-        if (t === saveAt) state = Effect.runSync(Race.restore(Race.checkpoint(state)))
+        if (t === a) story.submit(you, Race, new Boost())
+        if (t === b) story.submit(you, Race, new Boost())
+        story.tick()
+        if (t === saveAt) story.restore(story.checkpoint())
+        const model = story.model(Race)!
         const n = Number(first && t >= a) + Number(second && t >= b)
-        assert.equal(state.tick, t)
-        assert.equal(state.model.charges, 2 - n)
-        assert.equal(state.model.readyAt, n === 2 ? b + 30 : n === 1 ? a + 30 : 0)
-        assert.equal(state.model.distance, Math.min(100, t + 12 * n))
-        assert.equal(state.model.finished, t >= finish)
+        assert.equal(story.state.tick, t)
+        assert.equal(model.charges, 2 - n)
+        assert.equal(model.readyAt, n === 2 ? b + 30 : n === 1 ? a + 30 : 0)
+        assert.equal(model.distance, Math.min(100, t + 12 * n))
+        assert.equal(model.finished, t >= finish)
       }
-      assert.deepEqual(finishes, [finish])
+      const finishes = story.events.slice(before).filter(fact => fact.tag === "Finished")
+      assert.deepEqual(finishes.map(fact => (fact.body as Finished).ticks), [finish])
     }
   }
 })

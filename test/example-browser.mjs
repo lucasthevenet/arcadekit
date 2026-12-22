@@ -46,32 +46,33 @@ export function browserTest(name, check) {
   })
 }
 
-// Verify both an intermediate seek and full playback from a recording made in Node.
-export async function checkReplay(page, name, exported, batches, seek) {
-  const scene = (await import("../examples/" + name + "/" + name + ".ts"))[exported]
-  const run = await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-    const game = yield* Session.open(scene, {})
-    const recorder = yield* Replay.record(game, { checkpointInterval: 4 })
-    const checkpoints = []
-    for (const actions of batches) {
-      for (const action of actions) yield* game.send(action)
-      const frame = yield* game.step()
-      if (frame.state.tick === seek) checkpoints.push(yield* game.checkpoint)
-    }
-    checkpoints.push(yield* game.checkpoint)
-    return { json: Replay.encode(yield* recorder.stop), checkpoints }
-  })))
+/**
+ * Replay a session recorded from a tree in the page's own engine, and check that it lands where Node did.
+ *
+ * `drive` runs the headless tree and answers with the session's recording; `logic` names the export the recording
+ * is of. The page replays it twice, once seeking to `seek` and once to the end, so a kernel that differs between
+ * Chromium and Node shows up as two unequal checkpoints.
+ */
+export async function checkSessionReplay(page, name, logic, drive, seek) {
+  const json = await Effect.runPromise(Effect.scoped(drive))
+  const expected = await Effect.runPromise(Effect.gen(function*() {
+    const program = (yield* Effect.promise(() => import("../examples/" + name + "/" + name + ".ts")))[logic]
+    const read = yield* Replay.decodeSession(json)
+    const mid = yield* Replay.run(program, read, { at: seek, seek: true })
+    const end = yield* Replay.run(program, read)
+    assert.deepEqual(end.diverged, [], "the recording diverged from its own fingerprints")
+    return [mid.checkpoint, end.checkpoint]
+  }))
   const bundle = await build({
     stdin: {
       contents: `import { Effect } from "effect"
-        import { Session } from "arcadekit"
         import { Replay } from "arcadekit/replay"
-        import { ${exported} as scene } from "./examples/${name}/${name}.ts"
+        import { ${logic} as program } from "./examples/${name}/${name}.ts"
         export const verify = json => Effect.runPromise(Effect.gen(function*() {
-          const tape = yield* Replay.decode(json)
-          const game = scene
-          const mid = yield* Replay.seek(game, tape, ${seek})
-          const end = yield* Replay.verify(game, tape)
+          const read = yield* Replay.decodeSession(json)
+          const mid = yield* Replay.run(program, read, { at: ${seek}, seek: true })
+          const end = yield* Replay.run(program, read)
+          if (end.diverged.length) throw new Error("diverged at " + end.diverged)
           return [mid.checkpoint, end.checkpoint]
         }))`,
       resolveDir: process.cwd()
@@ -79,5 +80,15 @@ export async function checkReplay(page, name, exported, batches, seek) {
     bundle: true, globalName: "testReplay", write: false
   })
   await page.addScriptTag({ content: bundle.outputFiles[0].text })
-  assert.deepEqual(await page.evaluate(json => testReplay.verify(json), run.json), run.checkpoints)
+  assert.deepEqual(await page.evaluate(json => testReplay.verify(json), json), expected)
 }
+
+/** The recording of a session played from its messages, one batch a tick, for `checkSessionReplay`. */
+export const played = (logic, batches, options = {}) => Effect.gen(function*() {
+  const game = Session.run(Session.local(logic), { ...options, record: true, checkpointInterval: 4 })
+  for (const messages of batches) {
+    for (const message of messages) game.send("0", logic.contract, message)
+    yield* game.tick()
+  }
+  return Replay.encodeSession(game.recording())
+})

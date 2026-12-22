@@ -5,7 +5,7 @@ const bundle = await build({
   stdin: {
     contents: `import { Effect } from "effect"
       import { play } from "./examples/input/input-canvas.ts"
-      const game = Effect.runFork(play)
+      const game = Effect.runFork(play(document.getElementById("ui")))
       window.addEventListener("pagehide", () => game.interruptUnsafe(), { once: true })`,
     resolveDir: process.cwd()
   },
@@ -45,8 +45,9 @@ await writeFile("dist/input.html", `<!doctype html>
   canvas { display: block; width: 100%; height: auto; border-radius: 0 0 14px 14px; image-rendering: pixelated }
   canvas:focus-visible { outline: 2px solid #c0acff; outline-offset: 3px }
   aside { justify-content: space-between; gap: 24px; color: #bbcae4; margin: 18px 0; font-size: 14px }
-  kbd { color: white; background: #17223a; border: 1px solid #36415a; border-bottom-width: 3px;
-    padding: 4px 8px; white-space: pre; border-radius: 5px; margin-right: 5px }
+  kbd, .keys { color: white; background: #17223a; border: 1px solid #36415a; border-bottom-width: 3px;
+    padding: 4px 8px; white-space: pre; border-radius: 5px; margin-right: 5px;
+    font: bold 13px/1.2 ui-monospace, monospace; letter-spacing: .06em }
   p { color: #98a9c8; max-width: 76ch; font-size: 15px; margin: 24px auto; text-align: center }
   @media(max-width: 660px) {
     header, aside { flex-wrap: wrap }
@@ -62,8 +63,9 @@ await writeFile("dist/input.html", `<!doctype html>
 <main>
   <div class="brand">Arcadekit &nbsp;/&nbsp; Local multiplayer</div>
   <div id="ui"></div>
-  <p>Line up your ship with each glowing gap to score. Steer with the keys above, drag in either lane,
-    or use the left stick on each gamepad. Both players can steer at once on a touchscreen.</p>
+  <p>Line up your ship with each glowing gap to score. Steer with the keys above, drag in your half of the page,
+    or use the left stick on each gamepad. Both players can steer at once on a touchscreen. Swap the keys, or click a
+    key cap and press whatever you would rather steer with.</p>
 </main>
 <script>${bundle.outputFiles[0].text}</script>
 </html>`)

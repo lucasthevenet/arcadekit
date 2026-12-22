@@ -1,4 +1,6 @@
 import type { Bindings as BindingsOf, ChildState, placement } from "../internal/children.js"
+import { isLogic } from "../internal/kernel/contract.js"
+import { type Brush, painter } from "../internal/kernel/paint.js"
 import { batch } from "./drawing.js"
 import * as Data from "effect/Data"
 import * as Effect from "effect/Effect"
@@ -145,6 +147,8 @@ export interface Make<L extends Scene.Any, H, N, F, Extra = unknown, R = never, 
 }
 
 export interface Builder<H, N, F> {
+  /** A scene of the kernel tree, drawn with this renderer inside the same tree as the HTML views. */
+  scene<S extends Scene.Shape, U, B, R>(logic: Scene.Logic<S, U, B, R>): Brush<S, U, B, R, H, N>
   scene<L extends Scene.Any>(definition: L): Make<L, H, N, F> & {
     withAssets<const A extends Manifest.Entries>(assets: A):
       Make<L, H, N, F, { readonly assets: Asset.Values<A> }, Asset.Store, Asset.LoadError>
@@ -153,7 +157,10 @@ export interface Builder<H, N, F> {
 
 /** Supply the drawing vocabulary and a scoped surface. The host owns the only frame loop. */
 export function define<H, N, F>(adapter: Adapter<H, N, F>): Builder<H, N, F> {
+  const paint = painter<H, N, F>(adapter)
   function scene<L extends Scene.Any>(scene: L) {
+    // A kernel logic is a different kind of value from a `Scene.define` scene, so one builder can serve both.
+    if (isLogic(scene)) return paint(scene as never)
     function build(load?: Effect.Effect<unknown, Asset.LoadError, Asset.Store | Scope.Scope>) {
       function make(panel: Panel<L["spec"], H, N> & { size?: Size; crossfadeMs?: number }) {
         const { size, crossfadeMs = 0 } = panel

@@ -33,7 +33,7 @@ Both development and production first build the library packages and generate th
 
 ## Document an API
 
-Write JSDoc on the public declaration. Put the module overview on its namespace export in the package entry point. Use a short summary, a category, the first release with that API, and a runnable example when helpful. See [Scene.define](../../packages/arcadekit/src/Scene.ts) and [Tick.fixed](../../packages/arcadekit/src/Tick.ts).
+Write JSDoc on the public declaration. Put the module overview on its namespace export in the package entry point. Use a short summary, a category, the first release with that API, and a runnable example when helpful. See [Scene.simulation](../../packages/arcadekit/src/Scene.ts) and [Tick.fixed](../../packages/arcadekit/src/Tick.ts).
 
 ````ts
 /**

@@ -6,55 +6,50 @@ import { Session } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Region } from "arcadekit/level"
 import { Replay } from "arcadekit/replay"
-import { Alpine, catalog, Drive, letters, Ready, request, sections, stations } from "../examples/level/level.ts"
+import { Alpine, AlpineLogic, catalog, Drive, Ready, request, sections } from "../examples/level/level.ts"
 import { sources } from "../examples/level/level-sources.mjs"
 
 test("Alpine Post restores streamed maps and matches 1840 ticks", async ({ browser }) => {
   // Cross every boundary twice. Evict old maps and restore pending changes during replay.
   const run = await Effect.runPromise(Effect.gen(function*() {
-    const session = yield* Session.open(Alpine, {})
-    const recorder = yield* Replay.record(session, { checkpointInterval: 40 })
+    const game = Session.run(Session.local(AlpineLogic), { record: true, checkpointInterval: 40 })
+    const send = message => game.send("0", Alpine.name, message)
     const maps = catalog(sources)
     const checkpoints = []
-    let model = yield* session.read(s => s.model)
+    let model = game.model(Alpine)
     for (let tick = 1; tick <= 1840; tick++) {
       const { enter, leave } = request(model)
       if (enter.length || leave.length) {
         const chunks = yield* Effect.scoped(Region.load(maps, enter))
-        yield* session.send(new Ready({ chunks }))
+        send(new Ready({ chunks }))
       }
-      if (tick === 1 || tick === 930) yield* session.send(new Drive({ direction: tick === 1 ? 1 : -1 }))
-      const { state } = yield* session.step()
-      model = state.model
-      assert.equal(state.world.rows(stations).length, model.regions.active.length)
+      if (tick === 1 || tick === 930) send(new Drive({ direction: tick === 1 ? 1 : -1 }))
+      yield* game.tick()
+      model = game.model(Alpine)
       if (tick === 40) assert.equal(model.regions.pending[0].enter[0].id, "2")
       if (tick === 65) assert.deepEqual(model.regions.active.map(c => c.id), ["1", "2"])
-      if (tick >= 910) {
-        assert.deepEqual(model.collected, sections)
-        assert.equal(state.world.rows(letters).length, 0)
-      }
-      if ([65, 865, 1840].includes(tick)) checkpoints.push(yield* session.checkpoint)
+      if (tick >= 910) assert.deepEqual(model.collected, sections)
+      if ([65, 865, 1840].includes(tick)) checkpoints.push(game.checkpoint())
     }
     assert.equal(model.x, 110)
     assert.deepEqual(model.regions.active.map(c => c.id), ["1"])
     assert.equal((yield* Asset.stats).leases, 0)
-    return { json: Replay.encode(yield* recorder.stop), checkpoints }
+    return { json: Replay.encodeSession(game.recording()), checkpoints }
   }).pipe(Effect.scoped, Effect.provide(Asset.layer({ maxEntries: 2 }))))
 
   // The playback bundle has no Tiled files, asset store or loader loop.
   const bundle = await build({
     stdin: {
       contents: `import { Effect } from "effect"
-        import { Session } from "arcadekit"
         import { Replay } from "arcadekit/replay"
-        import { Alpine } from "./examples/level/level.ts"
+        import { AlpineLogic } from "./examples/level/level.ts"
         export const verify = json => Effect.runPromise(Effect.gen(function*() {
-          const tape = yield* Replay.decode(json)
-          const game = Alpine
-          const first = yield* Replay.seek(game, tape, 65)
-          const last = yield* Replay.seek(game, tape, 865)
-          const end = yield* Replay.verify(game, tape)
-          return [first.checkpoint, last.checkpoint, end.checkpoint]
+          const tape = yield* Replay.decodeSession(json)
+          const seen = []
+          for (const at of [65, 865]) seen.push((yield* Replay.run(AlpineLogic, tape, { at, seek: true })).checkpoint)
+          const end = yield* Replay.run(AlpineLogic, tape)
+          if (end.diverged.length > 0) throw new Error("Diverged at " + end.diverged.join(", "))
+          return [...seen, end.checkpoint]
         }))`,
       resolveDir: process.cwd()
     },

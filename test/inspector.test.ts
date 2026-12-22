@@ -4,7 +4,7 @@ import { Effect } from "effect"
 import { Session } from "arcadekit"
 import { Inspector } from "arcadekit/inspector"
 import { Replay } from "arcadekit/replay"
-import { Rink } from "../examples/rink/rink.ts"
+import { Rink } from "./legacy-rink.ts"
 
 it.effect("inspector imports without a DOM and fails to mount without disturbing a running session", () =>
   Effect.gen(function*() {

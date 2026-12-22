@@ -6,8 +6,10 @@
  */
 import type * as Schema from "effect/Schema"
 import type { Frame } from "../../input/frame.js"
+import type { Plan as WorldPlan } from "../world.js"
 
 export type { Frame }
+export type { WorldPlan }
 
 /** A model is opaque to the kernel. Only its contract's codec knows what is inside. */
 export type Model = Readonly<Record<string, unknown>>
@@ -46,8 +48,14 @@ export interface Transition {
   readonly send: (scene: string, tag: string, body?: unknown, key?: string) => Transition
   readonly after: (key: string, ticks: number, tag: string, body?: unknown) => Transition
   readonly cancel: (key: string) => Transition
-  /** Local tier only: an Effect whose result comes back as a message to this scene. */
+  /** Local tier only: an Effect or a command ticket whose result comes back as a message to this scene. */
   readonly run: (effect: unknown) => Transition
+  /** Local tier only: keep a stream of messages for this scene alive under a key. A running key is kept as it is. */
+  readonly watch: (key: string, stream: unknown) => Transition
+  /** Local tier only: stop the feed under this key. Unmounting the scene stops every feed it opened. */
+  readonly unwatch: (key: string) => Transition
+  /** Simulation tier only: edit this scene's ECS world once the handler's transition is accepted. */
+  readonly write: (change: (world: never) => undefined) => Transition
 }
 
 export interface Turn extends Transition {
@@ -67,6 +75,12 @@ export interface Turn extends Transition {
   readonly get: (scene: string, key?: string) => unknown
   readonly all: (scene: string) => ReadonlyMap<string | null, unknown>
   readonly random: () => number
+  /** This scene's ECS world as it stands, or `undefined` when the scene declared none. */
+  readonly world: unknown
+  /** The routed value of one action for one member of the roster. */
+  readonly inputOf: (player: string, action: string) => number
+  /** Local tier only: the checkpoint of the session this node selected under one name of its `children`. */
+  readonly checkpoint: (name: string) => string | undefined
 }
 
 export type Handler = ($: Turn) => Transition | unknown
@@ -88,9 +102,28 @@ export interface Record_ {
   readonly submits?: readonly string[]
   /** Tags of the messages only the session authority may submit. */
   readonly authorized?: readonly string[]
+  /**
+   * Turn a message body that travelled in a frame back into the message it was. A body built inside this tree is
+   * already one and comes back unchanged, so a payload with a schema of its own survives a recording and the wire.
+   */
+  readonly decode?: (tag: string, body: unknown) => unknown
   /** The public projection of model and props. Without it a reader sees the model itself. */
   readonly shares?: (state: { readonly model: unknown; readonly props: Model }) => unknown
-  readonly init?: ($: Pick<Turn, "key" | "props" | "random">) => unknown
+  /** Throws when a value does not fit the schema the scene declared for it. */
+  readonly checks?: { readonly [Part in "model" | "props"]?: (value: unknown) => unknown }
+  /** Rules by name that every commit of the scene keeps. */
+  readonly invariants?: Readonly<Record<string,
+    (state: { readonly model: unknown; readonly props: Model; readonly world?: unknown }) => boolean>>
+  /** The ECS world of this scene. It stays inside the scene: `shares` never sees it. */
+  readonly world?: WorldPlan
+  /** Action ids the world's systems read, beyond the ones the scene itself lists. */
+  readonly systemInput?: readonly string[]
+  readonly init?: (
+    $: Pick<Turn, "key" | "props" | "random" | "world"> & {
+      /** Schedule a timer from the moment the node exists. It is due `ticks` ticks after the commit that mounts it. */
+      readonly after: (key: string, ticks: number, tag: string, body?: unknown) => void
+    }
+  ) => unknown
   readonly children?: (at: {
     readonly model: unknown
     readonly props: Model
@@ -125,21 +158,41 @@ export interface Child {
 export interface Placement {
   readonly drawn: ReadonlyMap<string, Sight>
   readonly placed: readonly Child[]
+  /** The surface an HTML view opened on this node with `h.viewport`, which the children it draws sit on. */
+  readonly surface?: readonly [number, number]
 }
 
 /** A view, as the commit sees it: the logic it belongs to and what it places. */
 export interface Sight {
   readonly scene: Record_
   readonly place: (at: Seen) => Placement
+  /** A renderer panel with a surface of its own, in logical units. An HTML view and a sizeless panel have none. */
+  readonly size?: readonly [number, number]
 }
 
-/** What a view reads while the commit asks it for its children. */
+/**
+ * What a view reads while the commit asks it for its children. It is everything the commit itself knows, so a view
+ * that places a child on an action, a link, a world or the tick places it on the same value the host will draw.
+ */
 export interface Seen {
   readonly model: unknown
   readonly props: Model
   readonly key: string | null
+  /** The commit being decided. */
+  readonly tick: number
+  /**
+   * The surface this node is drawn on, which is the nearest renderer panel with a size of its own, at or above it.
+   * A node no surface draws has none.
+   */
+  readonly surface?: readonly [number, number]
   /** The stations of this machine and the roster member each one plays. */
   readonly seats: readonly Seat[]
+  /** The routed value of one action at this node, by action id. Routing uses the last commit, as the tick does. */
+  readonly input: (action: string) => number
+  /** This scene's ECS world at this commit, or `undefined` when it declared none. */
+  readonly world: unknown
+  /** How each session child of this node stands with its room, by the entry of `children` it came from. */
+  readonly links: ReadonlyMap<string, Link>
   readonly get: (scene: string, key?: string) => unknown
   readonly all: (scene: string) => ReadonlyMap<string | null, unknown>
 }
@@ -168,6 +221,11 @@ export interface Inside {
   readonly nodes: readonly Foreign[]
   /** Members of the session's roster in slot order. Seat n plays slot n. */
   readonly roster: readonly string[]
+  /**
+   * The stations of this machine inside the session and the member each one plays, when they are not the roster
+   * itself. An online session has one: the room gives one machine one member, whoever else is in the match.
+   */
+  readonly seats?: readonly Seat[]
 }
 
 export interface Timer {
@@ -175,6 +233,22 @@ export interface Timer {
   readonly due: number
   readonly tag: string
   readonly body?: unknown
+}
+
+/** How a session child of one node stands with the room it joined. */
+export interface Link {
+  /** The room an online session joined. A local session has none. */
+  readonly room: string | null
+  /**
+   * `connecting` while the room has not answered, `live` once the match is running, `lost` when the link ended,
+   * `desynced` when this machine and its peers disagreed about a confirmed tick, and `rejected` when a checkpoint
+   * the session was told to resume from does not belong to this logic. A local session is otherwise always `live`.
+   */
+  readonly status: "connecting" | "live" | "lost" | "desynced" | "rejected"
+  /** The roster member this machine plays, once the room assigned one. */
+  readonly member: string | null
+  /** Why the link is no longer live. */
+  readonly reason?: string
 }
 
 export interface Node {
@@ -187,6 +261,8 @@ export interface Node {
   readonly model: unknown
   readonly timers: readonly Timer[]
   readonly random: number
+  /** The scene's ECS world at this commit, when it declared one. It is saved, rolled back and replayed with the node. */
+  readonly world?: unknown
 }
 
 /** A commit. All of it is plain data, and all of it is checkpoint format 5. */
@@ -207,10 +283,20 @@ export interface Probe {
   readonly mail?: (round: number, from: string, to: string, tag: string) => void
   /** Events of the committed tick, by round, then by the emitter's place in the tree. */
   readonly emitted?: (fact: Fact) => void
-  /** Local tier only: an Effect a handler started, with the node that started it. */
+  /** Local tier only: an Effect or command ticket a handler started, with the node that started it. */
   readonly ran?: (path: string, effect: unknown, seat: string) => void
+  /** Local tier only: a feed a handler opened, or cancelled when `stream` is null, with the node that owns it. */
+  readonly watched?: (path: string, key: string, stream: unknown | null, seat: string) => void
   /** Local tier only: a message for a simulation behind a session, which travels in a seat's next frame. */
   readonly submitted?: (session: string, note: Note, seat: string) => void
+  /** A profiler for the ECS systems of one node, by path. */
+  readonly timing?: (path: string) => SystemClock | undefined
+}
+
+/** What a profiler measures around one ECS system. */
+export interface SystemClock {
+  readonly now: () => number
+  readonly system: (name: string, phase: string, start: number, end: number) => void
 }
 
 /** A committed node joined with what can be derived again: its logic, props, owner and place in the tree. */
@@ -235,6 +321,17 @@ export interface Live {
 
 export const MaxRounds = 64
 
+/**
+ * The tick a timer set now runs at. A delay that is not a whole number of ticks would never compare as due, and a
+ * checkpoint would write it as `null`, so it is refused where it is set.
+ */
+export function dueIn(now: number, ticks: number): number {
+  if (!Number.isSafeInteger(ticks) || ticks < 1 || !Number.isSafeInteger(now + ticks)) {
+    throw new RangeError(`Expected a timer of one tick or more, not ${ticks}`)
+  }
+  return now + ticks
+}
+
 export const byText = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0
 
 export const inside = (live: Live | undefined, top: Live): boolean =>
@@ -250,3 +347,15 @@ export function draw(state: number): readonly [value: number, next: number] {
 
 export const hash = (text: string) =>
   [...text].reduce((h, c) => Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0, 2166136261)
+
+/**
+ * The node a caller outside the tree means by a contract's name. A child placed under a key only to restart it, such
+ * as one race per run, is found without the key.
+ */
+export function nodeAt(state: Pick<State, "nodes">, name: string, key?: string): Node | undefined {
+  const named = state.nodes.filter(node => {
+    const own = node.key === null ? name : `${name}:${node.key}`
+    return node.path === own || node.path.endsWith(`/${own}`)
+  })
+  return key === undefined ? named.find(node => node.key === null) ?? named[0] : named.find(node => node.key === key)
+}

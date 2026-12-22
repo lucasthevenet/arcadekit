@@ -5,12 +5,18 @@
  * `records.ts`, so the types are the only place that knows about schemas, actions, messages and events.
  */
 import type * as Effect from "effect/Effect"
-import type * as Schema from "effect/Schema"
+import * as Schema from "effect/Schema"
+import type * as Scope from "effect/Scope"
+import type * as Stream from "effect/Stream"
+import type * as Command from "../../commands/Command.js"
 import type * as Event from "../../Event.js"
 import type { Action, Buttons, Captures, Group, Value } from "../../input/actions.js"
 import type * as Message from "../../Message.js"
+import type * as World from "../world.js"
+import { sync } from "../data.js"
 import { Id as PlayerId } from "../roster.js"
 import type { Child as Selection_, Model, Record_, Transition as Change, Turn } from "./records.js"
+import { DraftOf, draftOf } from "./turn.js"
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Contract: what other modules may know about a scene. A contract is also the typed key others reach it by.
@@ -34,6 +40,11 @@ export interface Options {
   readonly input?: Group
   /** The actions nothing outside this scene's subtree receives while it exists. A modal is a scene that captures. */
   readonly captures?: Captures
+  /**
+   * An ECS world of this scene alone. It is saved, rolled back, replayed and fingerprinted with the node, and no
+   * other scene can read it: `shares` projects the model and the props only.
+   */
+  readonly world?: World.Plan
 }
 
 type Decoded<O, K extends string, Otherwise> =
@@ -58,6 +69,10 @@ export interface Shape {
   readonly event: unknown
   readonly input: unknown
   readonly shares: unknown
+  /** What this scene's ECS world looks like to a reader, and `undefined` when it declared none. */
+  readonly world: unknown
+  /** The same world to a writer. */
+  readonly writer: unknown
 }
 
 export interface ShapeOf<T extends Tier, O extends Options, V> {
@@ -72,12 +87,24 @@ export interface ShapeOf<T extends Tier, O extends Options, V> {
   readonly event: Events_<O>
   readonly input: O extends { readonly input: infer G } ? G : {}
   readonly shares: V
+  readonly world: O extends { readonly world: World.Plan<infer R, unknown> } ? R : undefined
+  readonly writer: O extends { readonly world: World.Plan<unknown, infer W> } ? W : undefined
 }
 
 type Published<O extends Options> = {
   readonly model: Decoded<O, "model", {}>
   readonly props: Decoded<O, "props", {}>
 }
+
+/** What an invariant judges: the whole of one node, its world included, which no other scene can see. */
+type Judged<O extends Options> = Published<O>
+  & (O extends { readonly world: World.Plan<infer W, unknown> } ? { readonly world: W } : unknown)
+
+/**
+ * Rules that hold in every commit, by name. One that answers false stops the tick with `InvariantViolation` and the
+ * commit before it stands. A checkpoint that breaks one is refused.
+ */
+type Invariants<O extends Options> = Readonly<Record<string, (state: Judged<O>) => boolean>>
 
 /** The typed key. Import it to read, message or listen to a scene without importing its logic. */
 export interface Contract<out S extends Shape> {
@@ -140,6 +167,13 @@ export interface Reader<U> {
     ReadonlyMap<ShapeIn<C>["key"], ShapeIn<C>["shares"]>
 }
 
+/**
+ * The scenes a view reads beyond its logic's own `uses`. A view never decides a tick, so the view of a simulation may
+ * read a local scene here, such as the camera of the machine that draws it. The logic did not ask for them, so
+ * nothing promises they are mounted, and each read may be `undefined`.
+ */
+export type Reading<U, Also> = Reader<U | { readonly [I in keyof Also]: Optional<Also[I]> }>
+
 /** A simulation scene accepts only player messages from outside the simulation. */
 type Accepts<From extends Tier, C> = From extends "local"
   ? ShapeIn<C>["tier"] extends "local" ? ShapeIn<C>["message"] : ShapeIn<C>["submits"]
@@ -160,6 +194,7 @@ type Patch<M> = { readonly [K in keyof M]?: M[K] | ((value: M[K]) => M[K]) }
 export type Step<S extends Shape, U = readonly [], R = never> =
   & Transition<S, U, R>
   & (S["tier"] extends "local" ? Effectful<S, U, R> : unknown)
+  & ([S["writer"]] extends [undefined] ? unknown : Writing<S, U, R>)
 
 export interface Transition<S extends Shape, U = readonly [], R = never> {
   readonly "~arcadekit/Services"?: (_: never) => R
@@ -175,14 +210,47 @@ export interface Transition<S extends Shape, U = readonly [], R = never> {
 
 /** Only local scenes start effects. A simulation is re-run by every peer, so it can only be told a result. */
 interface Effectful<S extends Shape, U, R> {
-  /** Run an Effect outside the tick. Its result comes back as a message to this scene. */
-  readonly run: <A extends S["message"] | void, R2>(effect: Effect.Effect<A, never, R2>) => Step<S, U, R | R2>
+  /**
+   * Run an Effect or a command ticket outside the tick. Its result comes back as a message to this scene, in a later
+   * frame of the seat the handler ran for. A ticket's schedule (`Command.latest` and the rest) is kept per scene.
+   */
+  readonly run: <A extends S["message"] | void, R2>(
+    work: Effect.Effect<A, never, R2> | Command.Request<A, never, R2>
+  ) => Step<S, U, R | Exclude<R2, Scope.Scope>>
+  /**
+   * Keep a stream of messages for this scene alive under a key: a timer, a socket, a store. A key that already runs
+   * keeps its feed, so `step` may watch on every tick; a different key is a different feed. Unmounting the scene,
+   * or `unwatch`, stops it. Include whatever the feed depends on in the key.
+   */
+  readonly watch: <A extends S["message"], R2>(key: string, stream: Stream.Stream<A, never, R2>) =>
+    Step<S, U, R | Exclude<R2, Scope.Scope>>
+  /** Stop the feed under this key. */
+  readonly unwatch: (key: string) => Step<S, U, R>
+}
+
+/** Only a scene that declares a world can edit one. The edit runs once this transition is the one the handler keeps. */
+interface Writing<S extends Shape, U, R> {
+  readonly write: (change: (world: S["writer"]) => undefined) => Step<S, U, R>
 }
 
 interface Common<S extends Shape> {
   readonly props: S["props"]
   readonly key: S["key"]
   readonly random: () => number
+}
+
+/** Only a local scene may ask: a simulation cannot see the session it is inside, let alone save it. */
+interface Saving {
+  /**
+   * The format 5 checkpoint of the session this scene selected under one name of its `children`, or `undefined`
+   * while that entry is not a live session. Hand it to `Save` with `$.run`, and back to `Session.local` to resume.
+   */
+  readonly checkpoint: (name: string) => string | undefined
+}
+
+interface Worlded<S extends Shape> {
+  /** This scene's ECS world, with the edits every handler of this tick has already made. */
+  readonly world: S["world"]
 }
 
 interface Own<S extends Shape> extends Common<S> {
@@ -194,7 +262,12 @@ interface Own<S extends Shape> extends Common<S> {
 }
 
 /** `$`: read-only state plus the transitions. Returning `$` itself keeps the model. */
-export type Context<S extends Shape, U> = Own<S> & Reader<U> & Step<S, U>
+export type Context<S extends Shape, U> =
+  & Own<S>
+  & Reader<U>
+  & Step<S, U>
+  & (S["tier"] extends "local" ? Saving : unknown)
+  & ([S["world"]] extends [undefined] ? unknown : Worlded<S>)
 
 /** Who pressed: a roster member inside the simulation, a seat outside it. */
 type Pressed<S extends Shape> = S["tier"] extends "simulation"
@@ -236,7 +309,19 @@ type Exact<S extends Shape, P> =
   & (P extends { readonly update: infer H }
     ? { readonly update: Record<Exclude<keyof H, Tagged<S["message"]>>, never> } : unknown)
 
-type Init<S extends Shape> = ($: Common<S>) => S["model"]
+/** What `init` may schedule: a timer due from the moment the node exists, since no handler of its own has run yet. */
+interface Scheduling<S extends Shape> {
+  /** Deliver a message to this scene in `ticks` ticks, counted from the commit that mounts it. At least one. */
+  readonly after: (key: string, ticks: number, message: S["message"]) => void
+}
+
+/** `init` fills the world from nothing, so it is the one handler that sees the writer and reads no other scene. */
+type Init<S extends Shape> = (
+  $:
+    & Common<S>
+    & ([S["message"]] extends [never] ? unknown : Scheduling<S>)
+    & ([S["writer"]] extends [undefined] ? unknown : { readonly world: S["writer"] })
+) => S["model"]
 
 export type Program<S extends Shape, U> = Behavior<S, U>
   & ({} extends S["model"] ? { readonly init?: Init<S> } : { readonly init: Init<S> })
@@ -317,10 +402,12 @@ type NameIn<V> = ShapeOfLogic<LogicIn<V>>["name"]
 
 /**
  * The children a scene always selects. A conditional child is not certain, so depending on it takes `Scene.optional`.
- * An array is certain because an empty collection still reads.
+ * Neither is a session: its room may not have answered, its link may be lost, and a checkpoint it was told to resume
+ * from may be refused. An array is certain because an empty collection still reads.
  */
+type Uncertain = false | null | undefined | { readonly mount: "session" }
 type Provided<B> = {
-  readonly [K in keyof B]: [Extract<B[K], false | null | undefined>] extends [never] ? InScope<NameIn<B[K]>> : never
+  readonly [K in keyof B]: [Extract<B[K], Uncertain>] extends [never] ? InScope<NameIn<B[K]>> : never
 }[keyof B]
 
 /** What a scene puts in scope for its subtree. It never provides itself to itself, since a lookup skips the reader. */
@@ -340,6 +427,8 @@ export interface Compiled {
   readonly owned: boolean
   readonly ids: Readonly<Record<string, Action>>
   readonly messages: Readonly<Record<string, Message.Any>>
+  /** Tags of the declared events. */
+  readonly events: ReadonlySet<string>
 }
 
 const Held = Symbol.for("arcadekit/Scene/Contract")
@@ -376,47 +465,161 @@ const capturedIds = (captures: Captures | undefined): "all" | readonly string[] 
   return Object.freeze(ids.map(action => action.id))
 }
 
+/**
+ * Read a frame's message body as the message it is. The classes validate, so a body that reached this machine as
+ * data is decoded once, and one this tree built is already an instance and is kept as it is.
+ */
+const decoderOf = (messages: readonly Message.Any[] | undefined) => {
+  if (!messages || messages.length === 0) return undefined
+  const classes = new Map(messages.map(message => [message.tag, message as unknown as Schema.Codec<unknown>]))
+  const readers = new Map<string, (body: unknown) => unknown>()
+  return (tag: string, body: unknown) => {
+    const made = classes.get(tag)
+    if (made === undefined || body instanceof (made as unknown as new (...args: never[]) => unknown)) return body
+    let read = readers.get(tag)
+    if (read === undefined) {
+      read = Schema.decodeUnknownSync(made)
+      readers.set(tag, read)
+    }
+    return read(body)
+  }
+}
+
 const tagsOf = (messages: readonly Message.Any[] | undefined, source: string) =>
   messages?.filter(message => (message as { readonly source?: string }).source === source).map(message => message.tag)
 
-/** The facade a handler sees: the kernel's turn, addressed by contract, event and message instead of by text. */
-function faced(core: Change | Turn, compiled: Compiled): Record<string, unknown> {
-  const made: Record<string, unknown> = {
-    ...core,
-    set: (model: unknown) => faced(core.set(model), compiled),
-    evolve: (patch: Readonly<Record<string, unknown>>) => faced(core.evolve(patch), compiled),
-    emit: (event: { readonly _tag: string }) => faced(core.emit(event._tag, event), compiled),
-    send: (scene: { readonly name: string }, message: { readonly _tag: string }, key?: string) =>
-      faced(core.send(scene.name, message._tag, message, key), compiled),
-    after: (key: string, ticks: number, message: { readonly _tag: string }) =>
-      faced(core.after(key, ticks, message._tag, message), compiled),
-    cancel: (key: string) => faced(core.cancel(key), compiled),
-    run: (effect: unknown) => faced(core.run(effect), compiled)
+/** A timer brings back a message, so it can only carry one this scene handles. */
+function scheduled(compiled: Compiled, message: { readonly _tag: string }) {
+  if (message._tag in compiled.messages) return
+  throw new TypeError(`${compiled.options.name} does not declare the message ${message._tag}`)
+}
+
+/**
+ * The facade a handler sees: the kernel's turn, addressed by contract, event and message instead of by text.
+ *
+ * Each method is a getter that returns a function, so `({ evolve }) => evolve(...)` works and a handler pays only for
+ * the ones it reads.
+ */
+class Facade {
+  readonly #core: Change
+  readonly #compiled: Compiled
+  constructor(core: Change, compiled: Compiled) {
+    this.#core = core
+    this.#compiled = compiled
   }
-  if ("get" in core) {
-    const turn = core as Turn
-    made["key"] = turn.key ?? undefined
-    made["get"] = (scene: { readonly name: string }, key?: string) => turn.get(scene.name, key)
-    made["all"] = (scene: { readonly name: string }) => turn.all(scene.name)
-    made["player"] = turn.player ?? undefined
-    made["seat"] = turn.seat
-    const input: Record<string, unknown> = {}
-    for (const [name, action] of Object.entries(compiled.ids)) {
-      Object.defineProperty(input, name, {
-        enumerable: true,
-        get: () => action.control._tag === "Axis" ? turn.input(action.id) : turn.input(action.id) !== 0
-      })
+  get [DraftOf]() {
+    return draftOf(this.#core)
+  }
+  get model() {
+    return this.#core.model
+  }
+  get set() {
+    return (model: unknown) => new Facade(this.#core.set(model), this.#compiled)
+  }
+  get evolve() {
+    return (patch: Readonly<Record<string, unknown>>) => new Facade(this.#core.evolve(patch), this.#compiled)
+  }
+  get emit() {
+    return (event: { readonly _tag: string }) => {
+      const compiled = this.#compiled
+      if (!compiled.events.has(event._tag)) throw new TypeError(`${compiled.options.name} does not declare the event ${event._tag}`)
+      return new Facade(this.#core.emit(event._tag, event), compiled)
     }
-    made["input"] = input
   }
-  return made
+  get send() {
+    return (scene: { readonly name: string }, message: { readonly _tag: string }, key?: string) =>
+      new Facade(this.#core.send(scene.name, message._tag, message, key), this.#compiled)
+  }
+  get after() {
+    return (key: string, ticks: number, message: { readonly _tag: string }) => {
+      scheduled(this.#compiled, message)
+      return new Facade(this.#core.after(key, ticks, message._tag, message), this.#compiled)
+    }
+  }
+  get cancel() {
+    return (key: string) => new Facade(this.#core.cancel(key), this.#compiled)
+  }
+  get run() {
+    return (effect: unknown) => new Facade(this.#core.run(effect), this.#compiled)
+  }
+  get watch() {
+    return (key: string, stream: unknown) => new Facade(this.#core.watch(key, stream), this.#compiled)
+  }
+  get unwatch() {
+    return (key: string) => new Facade(this.#core.unwatch(key), this.#compiled)
+  }
+  get write() {
+    return (change: (world: never) => undefined) => new Facade(this.#core.write(change), this.#compiled)
+  }
+}
+
+/** What a handler starts from: the facade of its turn, with everything it may read. */
+class Handled extends Facade {
+  readonly #turn: Turn
+  readonly #ids: Compiled["ids"]
+  #input: Readonly<Record<string, unknown>> | undefined
+  constructor(turn: Turn, compiled: Compiled) {
+    super(turn, compiled)
+    this.#turn = turn
+    this.#ids = compiled.ids
+  }
+  get key() {
+    return this.#turn.key ?? undefined
+  }
+  get props() {
+    return this.#turn.props
+  }
+  get tick() {
+    return this.#turn.tick
+  }
+  get dt() {
+    return this.#turn.dt
+  }
+  get from() {
+    return this.#turn.from
+  }
+  get player() {
+    return this.#turn.player ?? undefined
+  }
+  get seat() {
+    return this.#turn.seat
+  }
+  get world() {
+    return this.#turn.world
+  }
+  get random() {
+    return () => this.#turn.random()
+  }
+  get checkpoint() {
+    return (name: string) => this.#turn.checkpoint(name)
+  }
+  get get() {
+    return (scene: { readonly name: string }, key?: string) => this.#turn.get(scene.name, key)
+  }
+  get all() {
+    return (scene: { readonly name: string }) => this.#turn.all(scene.name)
+  }
+  get input() {
+    if (this.#input) return this.#input
+    const input: Record<string, unknown> = {}
+    for (const name of Object.keys(this.#ids)) {
+      const { id, control } = this.#ids[name]!
+      const value = this.#turn.input(id)
+      input[name] = control._tag === "Axis" ? value : value !== 0
+    }
+    return this.#input = input
+  }
 }
 
 type Loose = (...args: never[]) => unknown
 
 /** Wrap a typed handler so that the kernel can call it with one untyped turn. */
 const wrapped = (handler: Loose, compiled: Compiled): NonNullable<Record_["step"]> =>
-  $ => (handler as (a: unknown, b: unknown) => unknown)(faced($, compiled), $.body)
+  $ => {
+    const next = (handler as (a: unknown, b: unknown) => unknown)(new Handled($, compiled), $.body)
+    sync(next)
+    return next
+  }
 
 const mapped = (handlers: Readonly<Record<string, Loose>> | undefined, compiled: Compiled, name = (tag: string) => tag) =>
   handlers === undefined ? undefined : Object.freeze(Object.fromEntries(
@@ -480,13 +683,22 @@ function held(name: string): Record_ {
   return made
 }
 
+const strict = { onExcessProperty: "error" } as const
+
 function compile(compiled: Compiled, program: Program_): Record_ {
-  const options = compiled.options as Options & { readonly shares?: Record_["shares"] }
+  const options = compiled.options as Options & Pick<Record_, "shares" | "invariants">
   const uses = program.uses?.map(nameOf)
   const captures = capturedIds(options.captures)
   const submits = tagsOf(options.messages, "player")
   const authorized = tagsOf(options.messages, "authority")
+  const decode = decoderOf(options.messages)
   const input = Object.values(compiled.ids).map(action => action.id)
+  // A world's systems may read only the actions the scene lists, and may send and emit only what it declares.
+  const systemInput = options.world?.["~arcadekit/World"].scene({
+    actions: input,
+    events: (options.events ?? []).map(event => event.tag),
+    messages: (options.messages ?? []).map(message => message.tag)
+  })
   const press = mapped(program.press, compiled, name => compiled.ids[name]!.id)
   const on = program.on && Object.freeze(Object.fromEntries(
     Object.entries(program.on).flatMap(([scene, handlers]) =>
@@ -501,10 +713,26 @@ function compile(compiled: Compiled, program: Program_): Record_ {
     ...(captures !== undefined && { captures }),
     ...(submits && submits.length > 0 && { submits }),
     ...(authorized && authorized.length > 0 && { authorized }),
+    ...(decode && { decode }),
     ...(options.shares && { shares: options.shares }),
+    ...(options.invariants && { invariants: options.invariants }),
+    ...(options.world && { world: options.world }),
+    ...(systemInput && systemInput.length > 0 && { systemInput }),
     ...(program.init && {
-      init: ($: Pick<Turn, "key" | "props" | "random">) =>
-        (program.init as (a: unknown) => unknown)({ ...$, key: $.key ?? undefined })
+      init: ($: Pick<Turn, "key" | "props" | "random" | "world"> & {
+        readonly after: (key: string, ticks: number, tag: string, body?: unknown) => void
+      }) => {
+        const model = (program.init as (a: unknown) => unknown)({
+          ...$,
+          key: $.key ?? undefined,
+          after(key: string, ticks: number, message: { readonly _tag: string }) {
+            scheduled(compiled, message)
+            $.after(key, ticks, message._tag, message)
+          }
+        })
+        sync(model)
+        return model
+      }
     }),
     ...(program.children && {
       children: (at: { readonly model: unknown; readonly props: Model; readonly key: string | null; readonly roster: readonly string[] }) =>
@@ -514,6 +742,10 @@ function compile(compiled: Compiled, program: Program_): Record_ {
     ...(press && { press }),
     ...(on && { on }),
     ...(program.step && { step: wrapped(program.step, compiled) }),
+    checks: Object.freeze({
+      ...(options.model && { model: Schema.decodeUnknownSync(Schema.toType(options.model), strict) }),
+      ...(options.props && { props: Schema.decodeUnknownSync(Schema.toType(options.props), strict) })
+    }),
     codecs: Object.freeze({
       ...(options.model && { model: options.model }),
       ...(options.messages && options.messages.length > 0 && { messages: compiled.messages })
@@ -521,18 +753,59 @@ function compile(compiled: Compiled, program: Program_): Record_ {
   }) as Record_
 }
 
-const declare = <T extends Tier>(tier: T) => (options: Options & { readonly shares?: Loose }) => {
+const behavior = ["uses", "children", "owner", "init", "update", "press", "on", "step"]
+
+/** What the types already refuse, said by name to a caller who has none. */
+function known(compiled: Compiled, program: Program_) {
+  const { name } = compiled.options
+  for (const option of Object.keys(program)) {
+    if (!behavior.includes(option)) throw new TypeError(`${name} has an unknown logic option ${option}`)
+  }
+  for (const tag of Object.keys(compiled.messages)) {
+    if (!program.update?.[tag]) throw new TypeError(`${name} does not handle its message ${tag}`)
+  }
+  for (const tag of Object.keys(program.update ?? {})) {
+    if (!(tag in compiled.messages)) throw new TypeError(`${name} handles ${tag}, which it does not declare`)
+  }
+  for (const press of Object.keys(program.press ?? {})) {
+    if (compiled.ids[press]?.control._tag !== "Button") throw new TypeError(`${name} has no button ${press}`)
+  }
+}
+
+const unique = (scene: string, declared: readonly { readonly tag: string }[] | undefined) => {
+  const tags = new Set<string>()
+  for (const { tag } of declared ?? []) {
+    if (tags.has(tag)) throw new TypeError(`${scene} declares ${tag} twice`)
+    tags.add(tag)
+  }
+  return tags
+}
+
+const allowed = ["name", "key", "props", "model", "messages", "events", "input", "captures", "shares", "world", "invariants"]
+
+const declare = <T extends Tier>(tier: T) => (options: Options & { readonly shares?: Loose; readonly invariants?: Loose }) => {
   for (const key of Object.keys(options)) {
-    if (!["name", "key", "props", "model", "messages", "events", "input", "captures", "shares"].includes(key)) {
-      throw new TypeError("Unknown scene option " + key)
-    }
+    if (!allowed.includes(key)) throw new TypeError("Unknown scene option " + key)
+  }
+  if (tier === "local" && options.world !== undefined) {
+    throw new TypeError("Only a simulation scene owns an ECS world")
   }
   if (!options.name.trim() || options.name.includes("/") || options.name.includes(":")) {
     throw new TypeError("A scene needs a name without a slash or a colon")
   }
+  unique(options.name, options.messages)
+  for (const message of options.messages ?? []) {
+    // Only an engine in this scene's own world raises such a message, so a scene that declares one whose producer is
+    // not in its plan would wait for it forever. The mistake is a typo in a plan, so it is caught at declaration.
+    if (message.source !== "engine") continue
+    if (!options.world?.["~arcadekit/World"].produces(message)) {
+      throw new TypeError(`${options.name}: missing engine producer for ${message.tag}`)
+    }
+  }
   const compiled: Compiled = Object.freeze({
     options,
     tier,
+    events: unique(options.name, options.events),
     owned: options.key === (PlayerId as unknown),
     ids: idsOf(options.input),
     messages: Object.freeze(Object.fromEntries((options.messages ?? []).map(message => [message.tag, message])))
@@ -545,6 +818,7 @@ const declare = <T extends Tier>(tier: T) => (options: Options & { readonly shar
       if (tier === "simulation" && program.owner !== undefined) {
         throw new TypeError("Only a local scene can be shared")
       }
+      known(compiled, program)
       return Object.freeze({
         contract: this,
         uses: Object.freeze([...program.uses ?? []]),
@@ -561,9 +835,11 @@ const declare = <T extends Tier>(tier: T) => (options: Options & { readonly shar
  * @since 1.0.0-alpha.3
  */
 export const simulation = declare("simulation") as unknown as <const O extends Options, V = never>(
-  options: { readonly [K in keyof O]: O[K] } & Record<Exclude<keyof O, keyof Options | "shares">, never> & {
+  options: { readonly [K in keyof O]: O[K] } & Record<Exclude<keyof O, keyof Options | "shares" | "invariants">, never> & {
     /** The public view of the model. Without it nobody can read the scene, only message it and handle its events. */
     readonly shares?: (state: Published<O>) => V
+    /** Rules every commit of the scene keeps. */
+    readonly invariants?: Invariants<O>
   }
 ) => Declared<ShapeOf<"simulation", O, V>>
 
@@ -574,9 +850,13 @@ export const simulation = declare("simulation") as unknown as <const O extends O
  * @since 1.0.0-alpha.3
  */
 export const local = declare("local") as unknown as <const O extends Options, V = never>(
-  options: { readonly [K in keyof O]: O[K] } & Record<Exclude<keyof O, keyof Options | "shares">, never> & {
+  options: { readonly [K in keyof O]: O[K] } & Record<Exclude<keyof O, keyof Options | "shares" | "invariants">, never> & {
     /** The public view of the model. Without it nobody can read the scene, only message it and handle its events. */
     readonly shares?: (state: Published<O>) => V
+    /** Rules every commit of the scene keeps. */
+    readonly invariants?: Invariants<O>
+    /** Only a simulation scene owns an ECS world: a local one is not replicated, so no peer could agree with it. */
+    readonly world?: never
   }
 ) => Declared<ShapeOf<"local", O, V>>
 

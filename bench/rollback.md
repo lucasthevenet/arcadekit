@@ -1,23 +1,22 @@
 # Rollback capacity
 
-Run `pnpm run bench:rollback` from the repository root. The benchmark runs the [relay](../examples/players/arena.ts) at 30 simulation ticks per second, using one Node process with the real server host, connected clients and in-memory transports. It advances the clock manually. Both cases include three sprint requests per player every 30 ticks.
+Run `pnpm run bench:rollback` from the repository root. The benchmark runs the [relay](../examples/players/arena.ts) at 30 simulation ticks per second, using one Node process with `SessionHost.host`, joined clients and in-memory transports. It advances the clock manually. Both cases include three sprint requests per player every 30 ticks.
 
-The two-player baseline uses immediate confirmation and fixed membership. The 64-player case keeps two ticks open, delays selected packets by one or two ticks, and holds one client's incoming confirmations for groups of four. One membership closes on measured tick 60. A replacement claims the slot on tick 68. The new client starts from its own confirmed checkpoint.
+The two-player baseline uses immediate confirmation. The 64-player case keeps two ticks open, delays selected packets by one or two ticks, and holds one client's incoming confirmations for groups of four.
 
-Each case warms up for 20 ticks and measures the next 180. The run checks every remaining client's confirmed checkpoint against the authority, verifies the whole recording and checks for queue overflow. The stress case also requires a rollback of depth two.
+Each case warms up for 20 ticks and measures the next 180. The run checks every client's confirmed checkpoint against the authority and replays the whole recording down to that checkpoint. The stress case also requires at least one rollback on the authority.
 
 ## Reading the measurements
 
-- `simulationMs` measures the final scene step associated with each confirmation.
 - `authorityMs` covers input delivery, resimulation, server advance, recording and confirmation. `authorityOverBudget` counts measured ticks that took longer than 1/30 second in this interval.
 - `phaseTotalsMs` adds up time across the 180 measured ticks. `clientPrediction` covers preparing each peer's next input and predicting ahead. `clientReceive` covers reading confirmed frames, reconciling predictions and replaying the speculative tail. Both client totals include **all** peers. The `authority` total includes the final simulation step. The totals exclude setup, connection and disconnection calls outside those phases, and replay verification.
 - Traffic counts UTF-8 payload bytes in both directions per connected client tick, including the replacement's join. It excludes transport framing.
-- The host counts every rollback. The depth sample uses the last rollback observed per tick.
+- The host counts every rollback of its own timeline. `mispredicted` adds up the confirmed ticks whose prediction did not hold across every peer.
 - The heap delta covers the whole process, including all clients, the recorder and profiler, after forced GC at both boundaries. It cannot isolate server memory or establish steady-state consumption.
 
 ## Local comparison with the previous relay
 
-These measurements used a separate child scene for each runner. The current relay stores runners in one model and reads their controls by ID. Run the benchmark again to measure that workload.
+These measurements used the old runtime, one model holding every runner, and `ServerHost`. The current relay is a scene kernel session with one child scene per member. Run the benchmark again to measure that workload.
 
 On Windows with Node 26.15.1, three alternating runs of each runtime used the same relay and benchmark. The table gives the median of each measurement across the three runs, including the median of the per-run percentiles. Wall time for the whole command after the build, including both player counts, warmup and replay, fell from 28.25 s to 12.57 s.
 

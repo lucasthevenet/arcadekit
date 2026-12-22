@@ -2,9 +2,9 @@ import * as Data from "effect/Data"
 import * as Effect from "effect/Effect"
 import type * as Scope from "effect/Scope"
 import type { Source } from "../internal/trace.js"
-import type { Connection, Failure } from "../transport/Transport.js"
+import type { Connection } from "../transport/Transport.js"
 import { recorder } from "./recorder.js"
-import { counters } from "./traffic.js"
+import { counters, measuring } from "./traffic.js"
 
 export interface Options {
   /** Independent limits for simulation ticks and display frames. Defaults to 300. */
@@ -118,16 +118,6 @@ export function attach(source: Source, options: Options = {}): Effect.Effect<Han
 /** Measure accepted UTF-8 packets on one or more links without retaining their contents. */
 export function traffic() {
   const tally = counters()
-  function wrap(connection: Connection): Connection {
-    const observe = <A>(effect: Effect.Effect<A, Failure>) =>
-      Effect.tapError(effect, error => Effect.sync(() => {
-        if (error.reason === "backpressure") tally.pressure()
-      }))
-    return {
-      receive: Effect.tap(observe(connection.receive), packet => Effect.sync(() => tally.packet("received", packet))),
-      send: packet => Effect.tap(observe(connection.send(packet)), () => Effect.sync(() => tally.packet("sent", packet))),
-      close: connection.close
-    }
-  }
+  const wrap: (connection: Connection) => Connection = measuring(tally)
   return { wrap, packet: tally.packet, read: tally.read, reset: tally.reset }
 }

@@ -1,22 +1,31 @@
+/**
+ * Coral Loop headless: the garage loads the course, the sprint runs on it, and the store's books are read out.
+ *
+ * `Story.run` evaluates every view for the children it places and paints nothing, so no surface holds a lease here:
+ * the only one in the books is the garage's hold on the course.
+ */
 import { Effect } from "effect"
-import { Session } from "arcadekit"
 import { Asset } from "arcadekit/assets"
-import { Art, Circuit, Sprint } from "./assets.ts"
+import { Story } from "arcadekit/testing"
+import { Art, Garage, Sprint } from "./assets.ts"
+import { screen } from "./assets-canvas.ts"
 
 const play = Effect.gen(function*() {
   yield* Asset.prefetch([Art.course])
-  const match = yield* Session.open(Circuit, {})
-  const start = yield* match.read(s => s)
-  console.log("Starting", start.prepared.course.name, "at", start.model.x)
+  const game = yield* Story.run(screen, { seats: 1 })
+
+  // The course arrives outside the tick, so the sprint is selected a frame or two after the garage asks for it.
+  while ((yield* game.model(Sprint)) === undefined) yield* game.tick()
+  const course = (yield* game.model(Garage))!.course!
+  console.log("Starting", course.name, "at", (yield* game.model(Sprint))!.x)
   console.log("Assets in use", (yield* Asset.stats).leases)
 
-  const save = Sprint.checkpoint(start)
-  yield* match.stop
-  yield* Asset.clear
+  while ((yield* game.model(Sprint))!.x < course.finish) yield* game.tick(30)
+  console.log("Finished on tick", game.state.tick, "with", (yield* Asset.stats).resident, "cached assets")
 
-  let state = yield* Sprint.restore(save)
-  while (state.model.x < state.prepared.course.finish) state = Sprint.step(state).state
-  console.log("Finished on tick", state.tick, "with", (yield* Asset.stats).resident, "cached assets")
+  // A session in a running tree can be saved. Restoring one into a running tree is not in the kernel yet.
+  const saved = yield* game.checkpoint(Sprint)
+  console.log("The sprint's checkpoint is", saved?.length, "bytes")
 })
 
 await Effect.runPromise(Effect.scoped(play).pipe(Effect.provide(Asset.layer())))

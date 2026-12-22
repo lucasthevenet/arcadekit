@@ -2,10 +2,10 @@ import { Effect, type Scope } from "effect"
 import { Session, Policy, Scene } from "arcadekit"
 import { BrowserHost } from "arcadekit/browser"
 import { Replay } from "arcadekit/replay"
-import { Boost, Finished, Race } from "../examples/race/race.ts"
-import { Lobby, PauseRun, WindRelay } from "../examples/relay/relay.ts"
-import { Scores } from "../examples/race/ranked.ts"
-import { Rink } from "../examples/rink/rink.ts"
+import { Boost, Finished, Race } from "./legacy-race.ts"
+import { Lobby, PauseRun, WindRelay } from "./legacy-relay.ts"
+import { Scores } from "./legacy-ranked.ts"
+import { Rink } from "./legacy-rink.ts"
 
 declare const tape: Replay.Recording
 declare const screen: BrowserHost.MatchHandle<Scene.Members<typeof WindRelay>, never, never>

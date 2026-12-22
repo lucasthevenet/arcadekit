@@ -1,35 +1,39 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Effect, Option, Schema } from "effect"
-import { Input, Scene, Tick } from "arcadekit"
+import { Actions, Player, Scene, Session } from "arcadekit"
 import { Entity, Phase, Query, System, World } from "arcadekit/ecs"
 import { Quat, Vec3 } from "arcadekit/math"
-import { Multiplayer } from "arcadekit/multiplayer"
 import { Body, Groups, Physics3D, Shape } from "arcadekit/physics/3d"
 import { Rapier3D } from "@arcadekit/rapier/3d"
+import { Story } from "arcadekit/testing"
 import { count, dominoes, Push, Restart, settings, tiles } from "../examples/dominoes/dominoes.ts"
 
 const zero = { gravity: Vec3.zero }
 const inspect = Query.make({ read: Body.parts })
-const spec = { name: "Studio", clock: Tick.fixed(60), model: Schema.Struct({}) }
 const close = (a: number, b: number, tolerance = 0.0001) => assert.ok(Math.abs(a - b) < tolerance, `${a} != ${b}`)
 
 function arena(physics: Physics3D.Integration, ...items: ReturnType<typeof Body.at>[]) {
-  return Scene.define({ ...spec, world: World.define(physics) }).logic({
-    init({ world }) {
-      for (const item of items) world.spawn(Body.prefab, item)
-      return {}
-    }
-  })
+  const Studio = Scene.simulation({ name: "Studio", world: World.define(physics) })
+  return {
+    Studio,
+    StudioLogic: Studio.logic({
+      init({ world }) {
+        for (const item of items) world.spawn(Body.prefab, item)
+        return {}
+      }
+    })
+  }
 }
 
 it.effect("a 3D sensor lets a sphere through, the floor supports it and contacts stay private", () =>
   Effect.gen(function*() {
     const physics = yield* Rapier3D.make({ substeps: 2 })
-    const scene = Scene.define({
-      ...spec, world: World.define(physics), messages: [Physics3D.Contact],
+    const Studio = Scene.simulation({
+      name: "Studio", world: World.define(physics), messages: [Physics3D.Contact],
       model: Schema.Struct({ hits: Schema.Int })
-    }).logic({
+    })
+    const StudioLogic = Studio.logic({
       init({ world }) {
         const floor = Body.fixed({ shape: Shape.box(5, 1, 5) })
         const gate = Body.fixed({ shape: Shape.cylinder(0.2, 1), sensor: true })
@@ -39,30 +43,33 @@ it.effect("a 3D sensor lets a sphere through, the floor supports it and contacts
         world.spawn(Body.prefab, Body.at(ball, Vec3.make(0, 5, 0.3)))
         return { hits: 0 }
       },
-      update: { Contact: ({ model: m }, e) => ({ hits: m.hits + Number(e.phase === "begin") }) }
+      update: { Contact: ($, e) => ({ hits: $.model.hits + Number(e.phase === "begin") }) }
     })
-    let state = scene.initial({})
+    const story = Story.simulate(StudioLogic)
     const trace: string[] = []
     for (let i = 1; i <= 90; i++) {
-      const next = scene.step(state)
-      state = next.state
-      const frame = state.world.resource(physics.frame)
-      assert.deepEqual(next.events, [])
-      assert.deepEqual(next.receipts, [])
+      story.tick()
+      const frame = story.world(Studio)!.resource(physics.frame)
+      assert.deepEqual(story.events, [])
       for (const e of frame.contacts) {
         if (e.phase !== "stay") trace.push([e.a.index, e.b.index, e.phase].join("/"))
         if (e.sensor) assert.deepEqual(frame.manifolds(e.a, e.b), [])
       }
       if (i === 42) {
         assert.equal(frame.contacts[0]!.phase, "stay")
-        const clone = yield* scene.restore(scene.checkpoint(state))
-        assert.equal(scene.checkpoint(scene.step(clone).state), scene.checkpoint(scene.step(state).state))
+        const clone = Story.simulate(StudioLogic)
+        clone.restore(story.checkpoint())
+        clone.tick()
+        const ahead = Story.simulate(StudioLogic)
+        ahead.restore(story.checkpoint())
+        ahead.tick()
+        assert.equal(clone.checkpoint(), ahead.checkpoint())
       }
     }
     assert.deepEqual(trace, ["1/2/begin", "1/2/end", "0/2/begin"])
-    assert.equal(state.model.hits, 2)
-    close(state.world.rows(inspect)[2]!.pose.y, 0.25, 0.01)
-    const frame = state.world.resource(physics.frame)
+    assert.equal(story.model(Studio)!.hits, 2)
+    close(story.world(Studio)!.rows(inspect)[2]!.pose.y, 0.25, 0.01)
+    const frame = story.world(Studio)!.resource(physics.frame)
     const { a, b } = frame.contacts[0]!
     const m = frame.manifolds(a, b)[0]!
     close(m.normal.y, 1)
@@ -71,8 +78,9 @@ it.effect("a 3D sensor lets a sphere through, the floor supports it and contacts
     close(m.points[0]!.z, 0.3)
     assert.ok(m.impulse > 0 && Object.isFrozen(m.points[0]))
     assert.deepEqual(frame.manifolds(a, { ...b, generation: 2 }), [])
-    const restored = yield* scene.restore(scene.checkpoint(state))
-    assert.deepEqual(restored.world.resource(physics.frame).manifolds(a, b), [m])
+    const restored = Story.simulate(StudioLogic)
+    restored.restore(story.checkpoint())
+    assert.deepEqual(restored.world(Studio)!.resource(physics.frame).manifolds(a, b), [m])
   }))
 
 it.effect("3D rays, shape casts, rotated overlaps and points use the requested snapshot and filter", () =>
@@ -80,14 +88,15 @@ it.effect("3D rays, shape casts, rotated overlaps and points use the requested s
     const physics = yield* Rapier3D.make(zero)
     const solid = Body.fixed({ shape: Shape.box(2, 2, 2), groups: Groups.make(1) })
     const sensor = Body.fixed({ shape: Shape.sphere(0.5), sensor: true, groups: Groups.make(2) })
-    const scene = arena(physics,
+    const { Studio, StudioLogic } = arena(physics,
       Body.at(solid, Vec3.make(0, 0, 4)), Body.at(sensor, Vec3.make(0, 0, 1)),
       Body.at(Body.kinematic({ shape: Shape.capsule(1, 0.2) }), { x: 0, y: 5, z: 0, vz: 60 })
     )
-    const start = scene.initial({})
-    assert.deepEqual(start.world.resource(physics.frame).point(Vec3.unitZ), [])
-    const state = scene.step(start).state
-    const frame = state.world.resource(physics.frame)
+    const story = Story.simulate(StudioLogic)
+    assert.deepEqual(story.world(Studio)!.resource(physics.frame).point(Vec3.unitZ), [])
+    story.tick()
+    const world = story.world(Studio)!
+    const frame = world.resource(physics.frame)
     const forward = Vec3.make(0, 0, 20)
     const front = Option.getOrThrow(frame.raycast(Vec3.zero, forward, 10))
     assert.equal(front.entity.index, 1)
@@ -111,13 +120,16 @@ it.effect("3D rays, shape casts, rotated overlaps and points use the requested s
     assert.deepEqual(frame.overlap(rod, { ...Vec3.zero, rotation }), [wall.entity, front.entity])
     assert.deepEqual(frame.overlap(rod, Body.pose(Vec3.zero, rotation), { sensors: "only" }), [front.entity])
     const spot = Vec3.make(0, 5, 1)
-    const later = scene.step(state).state
-    assert.deepEqual(later.world.resource(physics.frame).point(spot), [])
-    const expected = [Entity.ref(state.world.rows(inspect)[2]!.entity)]
+    const saved = story.checkpoint()
+    const expected = [Entity.ref(world.rows(inspect)[2]!.entity)]
+    story.tick()
+    assert.deepEqual(story.world(Studio)!.resource(physics.frame).point(spot), [])
     assert.deepEqual(frame.point(spot), expected)
-    const copy = yield* scene.restore(scene.checkpoint(state))
-    assert.deepEqual(copy.world.resource(physics.frame).point(spot), expected)
-    assert.equal(scene.checkpoint(scene.step(copy).state), scene.checkpoint(later))
+    const copy = Story.simulate(StudioLogic)
+    copy.restore(saved)
+    assert.deepEqual(copy.world(Studio)!.resource(physics.frame).point(spot), expected)
+    copy.tick()
+    assert.equal(copy.checkpoint(), story.checkpoint())
     assert.throws(() => frame.raycast(Vec3.zero, Vec3.zero, 1), /direction/)
     assert.throws(() => frame.castShape(rod, Vec3.zero, forward, -1), /distance/)
     assert.throws(() => frame.point(Vec3.zero, { groups: -1 }), /groups/)
@@ -131,21 +143,25 @@ it.effect("compound parts keep their local offsets, rotations and a single ECS i
       { shape: Shape.box(3, 0.25, 0.25), position: Vec3.make(2, 0, 0), rotation: Quat.fromAxisAngle(Vec3.unitZ, Math.PI / 2) },
       { shape: Shape.cone(2, 1), position: Vec3.make(-2, 0, 0) }
     ])
-    const scene = arena(physics, Body.at(Body.fixed({ shape }), {
+    const { Studio, StudioLogic } = arena(physics, Body.at(Body.fixed({ shape }), {
       ...Vec3.zero, rotation: Quat.fromAxisAngle(Vec3.unitY, Math.PI / 2)
     }))
-    const state = scene.step(scene.initial({})).state
-    const expected = [Entity.ref(state.world.rows(inspect)[0]!.entity)]
-    const restored = yield* scene.restore(scene.checkpoint(state))
-    for (const s of [state, restored]) {
-      const frame = s.world.resource(physics.frame)
+    const story = Story.simulate(StudioLogic)
+    story.tick()
+    const expected = [Entity.ref(story.world(Studio)!.rows(inspect)[0]!.entity)]
+    const restored = Story.simulate(StudioLogic)
+    restored.restore(story.checkpoint())
+    for (const s of [story, restored]) {
+      const frame = s.world(Studio)!.resource(physics.frame)
       assert.deepEqual(frame.point(Vec3.make(0, 1, -2)), expected)
       assert.deepEqual(frame.point(Vec3.make(0, 0, 2)), expected)
       assert.deepEqual(frame.point(Vec3.zero), [])
       assert.deepEqual(frame.overlap(Shape.box(6, 6, 6), Vec3.zero), expected)
       assert.deepEqual(frame.overlap(shape, { ...Vec3.zero, rotation: Quat.fromAxisAngle(Vec3.unitY, Math.PI / 2) }), expected)
     }
-    assert.equal(scene.checkpoint(scene.step(state).state), scene.checkpoint(scene.step(restored).state))
+    story.tick()
+    restored.tick()
+    assert.equal(story.checkpoint(), restored.checkpoint())
   }))
 
 it.effect("collision masks are mutual and a fast kinematic sensor crossing retains both substeps", () =>
@@ -155,13 +171,15 @@ it.effect("collision masks are mutual and a fast kinematic sensor crossing retai
     const pass = (member: number, filter: number) => Body.at(Body.kinematic({
       shape: Shape.sphere(0.25), groups: Groups.make(member, filter)
     }), { x: 0, y: 0, z: -2, vz: 240 })
-    const scene = arena(physics, Body.at(gate, Vec3.zero), pass(2, 1), pass(4, 1), pass(2, 4))
-    const next = scene.step(scene.initial({}))
-    assert.deepEqual(next.events, [])
-    const contacts = next.state.world.resource(physics.frame).contacts
+    const { Studio, StudioLogic } = arena(physics, Body.at(gate, Vec3.zero), pass(2, 1), pass(4, 1), pass(2, 4))
+    const story = Story.simulate(StudioLogic)
+    story.tick()
+    assert.deepEqual(story.events, [])
+    const contacts = story.world(Studio)!.resource(physics.frame).contacts
     assert.deepEqual(contacts.map(c => [c.a.index, c.b.index, c.phase]), [[0, 1, "begin"], [0, 1, "end"]])
     assert.ok(contacts[0]!.substep < contacts[1]!.substep)
-    assert.deepEqual(scene.step(next.state).state.world.resource(physics.frame).contacts, [])
+    story.tick()
+    assert.deepEqual(story.world(Studio)!.resource(physics.frame).contacts, [])
   }))
 
 it.effect("direct edits, angular velocity and linear and torque impulses cross the physics phase exactly once", () =>
@@ -187,23 +205,26 @@ it.effect("direct edits, angular velocity and linear and torque impulses cross t
       })
     })
     const world = World.define({ ...physics, systems: [...physics.systems, move] })
-    const scene = Scene.define({ ...spec, world }).logic({
+    const Studio = Scene.simulation({ name: "Studio", world })
+    const StudioLogic = Studio.logic({
       init({ world }) {
         world.spawn(Body.prefab, Body.at(Body.dynamic({ shape: Shape.box(1, 1, 1) }), Vec3.zero))
         return {}
       }
     })
-    const first = scene.step(scene.initial({})).state
-    const row = first.world.rows(inspect)[0]!
+    const story = Story.simulate(StudioLogic)
+    story.tick()
+    const row = story.world(Studio)!.rows(inspect)[0]!
     close(row.velocity.z, 3)
     close(row.velocity.angularY, 3)
     close(row.pose.z, 0.05)
     assert.ok(row.pose.qy > 0)
     assert.deepEqual(row.impulse, Body.motion())
-    const second = scene.step(first).state
-    close(second.world.rows(inspect)[0]!.velocity.angularY, 3)
-    close(second.world.rows(inspect)[0]!.pose.z, 0.1)
-    const third = scene.step(second).state.world.rows(inspect)[0]!
+    story.tick()
+    close(story.world(Studio)!.rows(inspect)[0]!.velocity.angularY, 3)
+    close(story.world(Studio)!.rows(inspect)[0]!.pose.z, 0.1)
+    story.tick()
+    const third = story.world(Studio)!.rows(inspect)[0]!
     close(third.pose.z, 5)
     close(Quat.rotate(Body.rotation(third.pose), Vec3.unitX).y, 1)
   }))
@@ -218,23 +239,30 @@ it.effect("3D body changes and recycled entity slots end old contacts before sta
         for (const e of resources.frame.contacts) seen.push([tick, e.phase, e.b.generation])
       })
     const world = World.define({ ...physics, systems: [read, ...physics.systems] })
-    const scene = Scene.define({ ...spec, world }).logic({
+    const Studio = Scene.simulation({ name: "Studio", world })
+    const StudioLogic = Studio.logic({
       init({ world }) {
         world.spawn(Body.prefab, Body.at(Body.fixed({ shape: Shape.box(3, 3, 3), sensor: true }), Vec3.zero))
         world.spawn(Body.prefab, ball)
         return {}
       },
-      step({ tick, model, world }) {
-        if (tick === 1) world.despawn(world.rows(inspect)[1]!.entity)
-        if (tick === 2) world.spawn(Body.prefab, ball)
-        if (tick === 3) world.set(world.rows(inspect)[1]!.entity, Body.Config, Body.dynamic({ shape: Shape.box(1, 1, 1) }))
-        return model
+      step($) {
+        if ($.tick === 1) return $.write(world => void world.despawn(world.rows(inspect)[1]!.entity))
+        if ($.tick === 2) return $.write(world => void world.spawn(Body.prefab, ball))
+        if ($.tick === 3) {
+          return $.write(world => {
+            world.set(world.rows(inspect)[1]!.entity, Body.Config, Body.dynamic({ shape: Shape.box(1, 1, 1) }))
+          })
+        }
+        return $
       }
     })
-    let state = scene.initial({})
+    let story = Story.simulate(StudioLogic)
     for (let i = 0; i < 5; i++) {
-      state = scene.step(state).state
-      state = yield* scene.restore(scene.checkpoint(state))
+      story.tick()
+      const saved = story.checkpoint()
+      story = Story.simulate(StudioLogic)
+      story.restore(saved)
     }
     assert.deepEqual(seen, [[1, "begin", 1], [2, "end", 1], [3, "begin", 2], [4, "end", 2], [4, "begin", 2], [5, "stay", 2]])
   }))
@@ -242,60 +270,80 @@ it.effect("3D body changes and recycled entity slots end old contacts before sta
 it.effect("bad rotations, illegal impulses and a later system failure leave the original solver usable", () =>
   Effect.gen(function*() {
     const physics = yield* Rapier3D.make()
-    const input = Input.layout({ spin: Input.button(), broken: Input.button(), fail: Input.button() })
+    const Keys = Actions.actions("physics3d", {
+      spin: Actions.button([Actions.key("KeyS")]),
+      broken: Actions.button([Actions.key("KeyB")]),
+      fail: Actions.button([Actions.key("KeyF")])
+    })
     const edit = System.define("Edit", {
-      phase: Phase.intent, input, query: Query.make({ write: { p: Body.Pose, i: Body.Impulse } })
-    }).make(({ input, rows }) => {
+      phase: Phase.intent, actions: { spin: Keys.spin, broken: Keys.broken },
+      query: Query.make({ write: { p: Body.Pose, i: Body.Impulse } })
+    }).make(({ seats, rows }) => {
+      const spin = seats.some(seat => seat.input.spin)
+      const broken = seats.some(seat => seat.input.broken)
       rows.forEach(({ p, i }) => {
-        if (input.spin) i.angularZ = 1
-        if (input.broken) p.qw = 0
+        if (spin) i.angularZ = 1
+        if (broken) p.qw = 0
       })
     })
-    const fail = System.define("Fail", { phase: Phase.cleanup, input }).make(({ input }) => {
-      if (input.fail) throw new Error("After physics")
+    const fail = System.define("Fail", { phase: Phase.cleanup, actions: { fail: Keys.fail } }).make(({ seats }) => {
+      if (seats.some(seat => seat.input.fail)) throw new Error("After physics")
     })
     const world = World.define({ ...physics, systems: [edit, ...physics.systems, fail] })
-    const scene = Scene.define({ ...spec, world, input }).logic({
+    const Studio = Scene.simulation({
+      name: "Studio", world, input: { spin: Keys.spin, broken: Keys.broken, fail: Keys.fail }
+    })
+    const StudioLogic = Studio.logic({
       init({ world }) {
         world.spawn(Body.prefab, Body.at(Body.fixed({ shape: Shape.sphere(0.5) }), Vec3.zero))
         world.spawn(Body.prefab, Body.at(Body.dynamic({ shape: Shape.box(1, 1, 1) }), Vec3.make(0, 3, 0)))
         return {}
       }
     })
-    const state = scene.step(scene.initial({})).state
-    const before = scene.checkpoint(state)
-    const after = scene.checkpoint(scene.step(state).state)
-    for (const input of [{ spin: true }, { broken: true }, { fail: true }]) {
-      assert.throws(() => scene.step(state, { input }), /Only dynamic|nonzero quaternion|After physics/)
-      assert.equal(scene.checkpoint(state), before)
-      assert.equal(scene.checkpoint(scene.step(state).state), after)
+    const start = Story.simulate(StudioLogic)
+    start.tick()
+    const before = start.checkpoint()
+    const ahead = Story.simulate(StudioLogic)
+    ahead.restore(before)
+    ahead.tick()
+    const after = ahead.checkpoint()
+    for (const action of [Keys.spin, Keys.broken, Keys.fail]) {
+      const story = Story.simulate(StudioLogic)
+      story.restore(before)
+      story.hold(Player.Id.make("0"), action, true)
+      assert.throws(() => story.tick(), /Only dynamic|nonzero quaternion|After physics/)
+      assert.equal(story.checkpoint(), before)
+      story.hold(Player.Id.make("0"), action, false)
+      story.tick()
+      assert.equal(story.checkpoint(), after)
     }
   }))
 
 it.effect("corrupt, foreign and incompatible 3D snapshots are rejected and closed engines free native state", () => Effect.gen(function*() {
   const ball = Body.at(Body.dynamic({ shape: Shape.sphere(0.5) }), { ...Vec3.zero, angular: Vec3.unitY })
-  const { frame, state, scene, save } = yield* Effect.scoped(Effect.gen(function*() {
+  const { frame, story, save } = yield* Effect.scoped(Effect.gen(function*() {
     const engine = yield* Rapier3D.make()
-    const scene = arena(engine, ball)
-    const state = scene.step(scene.initial({})).state
-    const frame = state.world.resource(engine.frame)
-    const save = scene.checkpoint(state)
+    const { Studio, StudioLogic } = arena(engine, ball)
+    const story = Story.simulate(StudioLogic)
+    story.tick()
+    const frame = story.world(Studio)!.resource(engine.frame)
+    const save = story.checkpoint()
     const json = JSON.parse(save)
-    const info = json.world.resources[0]
+    const info = json.nodes[0].world.resources[0]
     for (const patch of [{ version: "rapier2d/0.21.0/1" }, { bytes: "invalid" }, { checksum: 0 }, { links: [] }]) {
-      json.world.resources[0] = { ...info, ...patch }
-      assert.ok((yield* Effect.flip(scene.restore(JSON.stringify(json)))) instanceof Scene.InvalidCheckpoint)
+      json.nodes[0].world.resources[0] = { ...info, ...patch }
+      assert.throws(() => story.restore(JSON.stringify(json)), Scene.InvalidCheckpoint)
     }
     const other = yield* Rapier3D.make(zero)
-    assert.ok((yield* Effect.flip(arena(other, ball).restore(save))) instanceof Scene.InvalidCheckpoint)
+    assert.throws(() => Story.simulate(arena(other, ball).StudioLogic).restore(save), Scene.InvalidCheckpoint)
     const small = yield* Rapier3D.make({ lengthUnit: 0.05 })
-    assert.ok((yield* Effect.flip(arena(small, ball).restore(save))) instanceof Scene.InvalidCheckpoint)
+    assert.throws(() => Story.simulate(arena(small, ball).StudioLogic).restore(save), Scene.InvalidCheckpoint)
     assert.throws(() => World.define(other).initial(w => w.setResource(other.frame, frame)))
-    return { frame, state, scene, save }
+    return { frame, story, save }
   }))
   assert.throws(() => frame.point(Vec3.zero), /scope has closed/)
-  assert.throws(() => scene.step(state), /scope has closed/)
-  assert.equal(scene.checkpoint(state), save)
+  assert.throws(() => story.tick(), /scope has closed/)
+  assert.equal(story.checkpoint(), save)
 }))
 
 it.effect("invalid 3D shapes, body options, engine settings and undeclared events fail early", () =>
@@ -317,50 +365,83 @@ it.effect("invalid 3D shapes, body options, engine settings and undeclared event
     assert.doesNotThrow(() => arena(engine))
   }))
 
+const red = Player.Id.make("red")
+const blue = Player.Id.make("blue")
+const roster = [red, blue]
+const empty: Actions.Frame = { actions: {}, groups: [], messages: [] }
+
 it.effect("a late push rewinds the 3D host and client to the same solver, poses and contact history", () =>
   Effect.scoped(Effect.gen(function*() {
-    const { scene } = yield* dominoes
-    const rules = Multiplayer.bind(Multiplayer.define(scene, {
-      maxPlayers: 2, hashInterval: 1
-    }), ["red", "blue"])
-    const host = yield* Multiplayer.host(rules, {}, { match: "domino", seed: 41, maxPrediction: 40 })
-    const snapshot = yield* host.snapshot("red")
-    const red = yield* Multiplayer.client(rules, "red", snapshot, { maxPrediction: 40 })
-    const blue = yield* Multiplayer.client(rules, "blue", yield* host.snapshot("blue"), { maxPrediction: 40 })
-    yield* red.player.send(new Push())
-    const { packet } = yield* red.step()
-    let reference = scene.initial({}, { seed: 41, players: rules.players.length })
-    for (let i = 0; i < 36; i++) {
-      reference = scene.step(reference, { messages: i === 0 ? [scene.local(new Push())] : [] }).state
-      yield* host.step()
-      yield* blue.step()
+    const { DominoRunLogic } = yield* dominoes
+    const open = () =>
+      Session.run(Session.online(DominoRunLogic, { room: "domino", seats: 2 }), { role: "client", authority: blue, maxPrediction: 40 })
+    /** One member's frame carrying the push, as it looks once it has crossed a network. */
+    const framed = (): Actions.Frame => {
+      const source = open()
+      source.send(red, "DominoRun", new Push())
+      return JSON.parse(JSON.stringify(source.outgoing(red, empty)))
     }
-    assert.ok(reference.model.impacts > 0)
-    assert.equal(yield* host.read(s => s.predicted.model.impacts), 0)
-    assert.deepEqual((yield* host.receive("red", packet)).rollback, { from: 1, through: 36 })
-    for (let i = 0; i < 36; i++) yield* blue.receive(yield* host.confirm())
-    const expected = scene.checkpoint(reference)
-    assert.ok((yield* host.checkpoint) === expected)
-    assert.ok((yield* blue.checkpoint) === expected)
+    const push = framed()
+    const pushed = 1
+    const length = 36
+    const play = (game: ReturnType<typeof open>, through: number) => {
+      for (let tick = 1; tick <= through; tick++) {
+        game.line.enroll(tick, roster)
+        game.line.submit(tick, blue, empty)
+        game.line.submit(tick, red, tick === pushed ? push : empty)
+        game.line.advance()
+        Effect.runSync(game.confirm(tick))
+      }
+    }
+    const clean = open()
+    play(clean, length)
+    assert.ok((clean.confirmed.nodes[0]!.model as { readonly impacts: number }).impacts > 0)
+
+    // The same match, with the push and every tick after it predicted before red's frame lands.
+    const slow = open()
+    for (let tick = 1; tick <= length; tick++) {
+      slow.line.enroll(tick, roster)
+      slow.line.submit(tick, blue, empty)
+      slow.line.advance()
+    }
+    // Nothing tipped the first tile, so the row is still standing in the prediction.
+    assert.equal((slow.state.nodes[0]!.model as { readonly impacts: number }).impacts, 0)
+    const predicted = slow.checkpoint()
+    for (let tick = 1; tick <= length; tick++) {
+      slow.line.submit(tick, red, tick === pushed ? push : empty)
+    }
+    yield* slow.confirm(length)
+    assert.ok(slow.progress().rollbacks > 0)
+    // Every tick from the push on was simulated twice, solver and contact history included.
+    assert.notEqual(predicted, slow.checkpoint())
+    assert.equal(slow.checkpoint(), clean.checkpoint())
   })).pipe(Effect.provide(Rapier3D.layer(settings))))
 
 it.effect("the full domino chain finishes from a mid-turn checkpoint on a fresh engine and resets", () => Effect.gen(function*() {
-  const run = (saved?: string) => Effect.gen(function*() {
-    const { scene } = yield* dominoes
-    let state = saved ? yield* scene.restore(saved) : scene.step(scene.initial({}), { messages: [scene.local(new Push())] }).state
-    if (!saved) assert.equal(state.model.impacts, 0, "standing tiles should be outside the contact prediction distance")
+  const run = (saved?: string) => Effect.scoped(Effect.gen(function*() {
+    const { DominoRun, DominoRunLogic } = yield* dominoes
+    const story = Story.simulate(DominoRunLogic, { roster: [red] })
+    const model = () => story.model(DominoRun)!
+    if (saved) story.restore(saved)
+    else {
+      story.submit(red, DominoRun, new Push())
+      story.tick()
+      assert.equal(model().impacts, 0, "standing tiles should be outside the contact prediction distance")
+    }
     // The first bend starts after the opening row of 15 tiles.
-    while (state.tick < 120 && state.model.fallen < 18) state = scene.step(state).state
-    assert.ok(state.model.fallen >= 18 && state.model.fallen < 21)
-    const turn = scene.checkpoint(state)
-    while (state.tick < 4 * scene.spec.clock.hz && state.model.fallen < count) state = scene.step(state).state
-    assert.equal(state.model.fallen, count)
-    assert.ok(state.model.impacts >= count - 1)
-    const reset = scene.step(state, { messages: [new Restart()] }).state
-    assert.deepEqual(reset.model, { running: false, elapsed: 0, fallen: 0, impacts: 0 })
-    for (const { pose } of reset.world.rows(tiles)) close(pose.y, 0.025)
-    return { turn, finish: scene.checkpoint(state) }
-  }).pipe(Effect.provide(Rapier3D.layer(settings)))
+    while (story.state.tick < 120 && model().fallen < 18) story.tick()
+    assert.ok(model().fallen >= 18 && model().fallen < 21)
+    const turn = story.checkpoint()
+    while (story.state.tick < 4 * 60 && model().fallen < count) story.tick()
+    assert.equal(model().fallen, count)
+    assert.ok(model().impacts >= count - 1)
+    story.submit(red, DominoRun, new Restart())
+    const finish = story.checkpoint()
+    story.tick()
+    assert.deepEqual(model(), { running: false, elapsed: 0, fallen: 0, impacts: 0 })
+    for (const { pose } of story.world(DominoRun)!.rows(tiles)) close(pose.y, 0.025)
+    return { turn, finish }
+  }).pipe(Effect.provide(Rapier3D.layer(settings))))
   const live = yield* run()
   const restored = yield* run(live.turn)
   assert.ok(restored.turn === live.turn)

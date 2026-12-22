@@ -2,10 +2,10 @@ import { strict as assert } from "node:assert"
 import { build } from "esbuild"
 import { buildExample, test } from "./example-browser.mjs"
 import { Effect } from "effect"
-import { Session } from "arcadekit"
+import { Actions, Session } from "arcadekit"
 import * as math from "arcadekit/math"
 import { Replay } from "arcadekit/replay"
-import { Configure, Survey } from "../examples/spatial/spatial.ts"
+import { Configure, Scanner, Survey, SurveyLogic } from "../examples/spatial/spatial.ts"
 
 test("Orbit Survey matches Node for 100 ticks and 1000 poses", async ({ browser }) => {
   // Playwright evaluates this same function against the browser bundle.
@@ -17,26 +17,32 @@ test("Orbit Survey matches Node for 100 ticks and 1000 poses", async ({ browser 
     })
   }
 
-  const run = await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-    const session = yield* Session.open(Survey, {})
-    const recorder = yield* Replay.record(session, { checkpointInterval: 25 })
+  const run = await Effect.runPromise(Effect.gen(function*() {
+    const session = Session.run(Session.local(SurveyLogic), { record: true, checkpointInterval: 25 })
+    const pointer = Actions.sampler({ actions: [Scanner] })
+    const at = i => ({ x: i / 100, y: (1 + Math.cos(i / 10)) / 2 })
     for (let i = 0; i < 100; i++) {
-      if (i === 50) yield* session.send(new Configure({ paused: false, mode: "bvh", radius: 220 }))
-      yield* session.step({ drag: true, x: i * 0.02 - 1, y: Math.cos(i / 10) })
+      if (i === 50) session.send("0", Survey.name, new Configure({ paused: false, mode: "bvh", radius: 220 }))
+      pointer.pointer({ type: i === 0 ? "down" : "move", id: 1, device: "mouse", buttons: 1, ...at(i), on: at(i) })
+      yield* session.tick({ 0: pointer.sample() })
     }
-    return { json: Replay.encode(yield* recorder.stop), checkpoint: yield* session.checkpoint }
-  })))
+    const { cursor, hits, mode } = session.model(Survey)
+    assert.equal(mode, "bvh")
+    assert.ok(hits.length > 0)
+    assert.ok(Math.abs(cursor.x - 960 * at(99).x) < 1, "the held pointer drags the scanner")
+    return { json: Replay.encodeSession(session.recording()), checkpoint: session.checkpoint() }
+  }))
 
   const bundle = await build({
     stdin: {
       contents: `import { Effect } from "effect"
-        import { Session } from "arcadekit"
         import { Replay } from "arcadekit/replay"
-        import { Survey } from "./examples/spatial/spatial.ts"
+        import { SurveyLogic } from "./examples/spatial/spatial.ts"
         export { Vec3, Quat, Mat4 } from "arcadekit/math"
         export const verify = json => Effect.runPromise(Effect.gen(function*() {
-          const tape = yield* Replay.decode(json)
-          const result = yield* Replay.verify(Survey, tape)
+          const tape = yield* Replay.decodeSession(json)
+          const result = yield* Replay.run(SurveyLogic, tape)
+          if (result.diverged.length > 0) throw new Error("Diverged at " + result.diverged.join())
           return result.checkpoint
         }))`,
       resolveDir: process.cwd()

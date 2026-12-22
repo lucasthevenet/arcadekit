@@ -1,42 +1,45 @@
 import { Console, Effect, Option, Schema } from "effect"
-import { Session } from "arcadekit"
 import { Save } from "arcadekit/save"
-import { Boost, Race } from "../race/race.ts"
-import { Continue, PauseRun, WindRelay, Start } from "./relay.ts"
+import { Story } from "arcadekit/testing"
+import { Race } from "../race/race.ts"
+import { RelayScreen } from "./relay-canvas.ts"
+import { Keys, Results, Resume, WindRelay } from "./relay.ts"
 
-const Run = Save.define("run", { version: 1, schema: Schema.String })
+// The race is the only part worth keeping. The menus around it are rebuilt from the model.
+const Run = Save.define("run", {
+  version: 1, schema: Schema.Struct({ runId: Schema.String, checkpoint: Schema.String })
+})
 const slot = "practice"
 
 const pause = Effect.gen(function*() {
-  const match = yield* Session.open(WindRelay, {})
-  yield* match.send(WindRelay, new Start({ runId: "practice" }))
-  yield* match.step()
-  yield* match.send(Race, new Boost())
-  yield* match.send(WindRelay, new PauseRun())
-  yield* match.step()
-  return yield* Run.write({ slot, value: yield* match.checkpoint, expectedRevision: 0 })
+  const story = yield* Story.run(RelayScreen, { actions: [Keys] })
+  yield* story.press(0, Keys.confirm)
+  yield* story.press(0, Keys.boost)
+  yield* story.press(0, Keys.pause)
+  yield* Console.log("Paused at race tick", (yield* story.model(Race))!.ticks)
+  const checkpoint = (yield* story.checkpoint(Race))!
+  return yield* Run.write({ slot, value: { runId: "practice", checkpoint }, expectedRevision: 0 })
 })
 
 const resume = Effect.gen(function*() {
   const saved = Option.getOrThrow(yield* Run.read(slot))
-  const match = yield* Session.restore(WindRelay, saved.value)
-  const scenes = yield* match.read(s => s.scenes.map(scene => `${scene.name} (${scene.status})`))
-  yield* Console.log("Restored", scenes.join(" + "))
-  yield* match.send(WindRelay, new Continue())
-  yield* match.step()
-  for (let tick = 2; tick <= 76; tick++) {
-    if (tick === 31) yield* match.send(Race, new Boost())
-    yield* match.step()
+  const story = yield* Story.run(RelayScreen, { actions: [Keys] })
+  yield* story.send(WindRelay, new Resume(saved.value))
+  yield* story.tick(3)
+  yield* Console.log("Restored at race tick", (yield* story.model(Race))!.ticks)
+  yield* story.press(0, Keys.confirm)
+  for (let race = yield* story.model(Race); race; race = yield* story.model(Race)) {
+    if (race.ticks === 40) yield* story.press(0, Keys.boost)
+    else yield* story.tick()
   }
-  const results = yield* match.read(s => s.current)
-  if (results.name === "Results") yield* Console.log("Finished in", results.state.props.ticks, "race ticks")
-  return yield* Run.write({ slot, value: yield* match.checkpoint, expectedRevision: saved.revision })
+  const { ticks } = (yield* story.view(Results))!.props as { readonly ticks: number }
+  yield* Console.log("Finished in", ticks, "race ticks")
 })
 
-// Each match closes before the next begins. The store spans both scopes.
+// Each game closes before the next begins. The store spans both scopes.
 const play = Effect.gen(function*() {
   yield* Console.log("Saved revision", yield* Effect.scoped(pause))
-  yield* Console.log("Saved revision", yield* Effect.scoped(resume))
+  yield* Effect.scoped(resume)
 })
 
 await Effect.runPromise(Effect.provide(play, Save.memory))

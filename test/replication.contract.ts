@@ -1,9 +1,9 @@
 import { Schema, type Effect, type Scope } from "effect"
+import { Multiplayer } from "arcadekit/multiplayer"
 import { Replica } from "arcadekit/replication"
 import { ServerHost } from "arcadekit/server"
 import type { Transport } from "arcadekit/transport"
-import { Dash, Race } from "../examples/multiplayer/multiplayer.ts"
-import { Rally } from "../examples/server/server.ts"
+import { Dash, Race, Track } from "./legacy-track.ts"
 
 const contract = Replica.define({
   name: "race", version: 1, entity: Schema.Finite, shared: Schema.Int, owner: Schema.String,
@@ -40,7 +40,7 @@ player.send(1, {}, ["jump"])
 // @ts-expect-error The client preserves input types
 player.send(2, { move: false })
 // @ts-expect-error A projection cannot be installed on a different game
-ServerHost.open(Rally, {}, { match: "test", replication: plan })
+ServerHost.open(Multiplayer.bind(Multiplayer.define(Track, { maxPlayers: 1 }), ["solo"]), {}, { match: "test", replication: plan })
 // @ts-expect-error A private schema requires a private projection
 contract.make({ game: Race, shared: () => 0, entities: () => [], id: () => "", interest: () => () => true, entity: () => 0 })
 contract.make({ game: Race,

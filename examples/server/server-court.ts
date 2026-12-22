@@ -1,10 +1,14 @@
-import type { Player, State } from "./server.ts"
+import type { Model } from "./server.ts"
 
-export function court(canvas: HTMLCanvasElement) {
-  const background = document.createElement("canvas")
-  background.width = canvas.width
-  background.height = canvas.height
-  const brush = background.getContext("2d")!
+/** The court, drawn once into an offscreen canvas and blitted under the paddles and the ball on every frame. */
+let background: HTMLCanvasElement | undefined
+
+function backdrop() {
+  if (background) return background
+  const canvas = document.createElement("canvas")
+  canvas.width = 1840
+  canvas.height = 980
+  const brush = canvas.getContext("2d")!
   brush.scale(2, 2)
   brush.translate(60, 45)
   const water = brush.createLinearGradient(0, -45, 120, 445)
@@ -87,8 +91,17 @@ export function court(canvas: HTMLCanvasElement) {
     brush.restore()
   }
 
-  const ctx = canvas.getContext("2d")!
-  ctx.scale(2, 2)
+  background = canvas
+  return canvas
+}
+
+/**
+ * Draw one commit of the court. `ball` is where the ball sits between the last two commits, so it glides at the
+ * display rate while the simulation runs at thirty ticks a second.
+ */
+export function court(
+  ctx: CanvasRenderingContext2D, m: Model, ball: { readonly x: number; readonly y: number }, yours: "coral" | "blue" | null
+) {
   ctx.translate(60, 45)
   function paddle(x: number, y: number, color: string, yours: boolean) {
     for (const offset of [6, 0]) {
@@ -112,38 +125,36 @@ export function court(canvas: HTMLCanvasElement) {
       ctx.fill()
     }
   }
-  return (m: State["model"], player: Player) => {
-    ctx.drawImage(background, -60, -45, 920, 490)
-    paddle(38, m.coral.y, "#ff6040", player === "coral")
-    paddle(762, m.blue.y, "#377af3", player === "blue")
-    ctx.save()
-    ctx.translate(m.x, m.y)
+  ctx.drawImage(backdrop(), -60, -45, 920, 490)
+  paddle(38, m.coral.y, "#ff6040", yours === "coral")
+  paddle(762, m.blue.y, "#377af3", yours === "blue")
+  ctx.save()
+  ctx.translate(ball.x, ball.y)
+  ctx.beginPath()
+  ctx.ellipse(1, 9, 11, 8, 0, 0, Math.PI * 2)
+  ctx.fillStyle = "#0b413675"
+  ctx.fill()
+  if (m.dx) {
+    ctx.lineWidth = 9
+    ctx.strokeStyle = "#eaff7355"
     ctx.beginPath()
-    ctx.ellipse(1, 9, 11, 8, 0, 0, Math.PI * 2)
-    ctx.fillStyle = "#0b413675"
-    ctx.fill()
-    if (m.dx) {
-      ctx.lineWidth = 9
-      ctx.strokeStyle = "#eaff7355"
-      ctx.beginPath()
-      ctx.moveTo(0, 0)
-      ctx.lineTo(-m.dx * 1.6, -m.dy * 1.6)
-      ctx.stroke()
-    }
-    ctx.beginPath()
-    ctx.arc(0, 0, 11, 0, Math.PI * 2)
-    ctx.fillStyle = "#e1f644"
-    ctx.fill()
-    ctx.strokeStyle = "#ffffd7"
-    ctx.lineWidth = 2
+    ctx.moveTo(0, 0)
+    ctx.lineTo(-m.dx * 1.6, -m.dy * 1.6)
     ctx.stroke()
-    ctx.rotate(m.x / 19)
-    ctx.beginPath()
-    ctx.moveTo(-11, 0)
-    ctx.quadraticCurveTo(0, 0, 0, -11)
-    ctx.moveTo(11, 0)
-    ctx.quadraticCurveTo(0, 0, 0, 11)
-    ctx.stroke()
-    ctx.restore()
   }
+  ctx.beginPath()
+  ctx.arc(0, 0, 11, 0, Math.PI * 2)
+  ctx.fillStyle = "#e1f644"
+  ctx.fill()
+  ctx.strokeStyle = "#ffffd7"
+  ctx.lineWidth = 2
+  ctx.stroke()
+  ctx.rotate(m.x / 19)
+  ctx.beginPath()
+  ctx.moveTo(-11, 0)
+  ctx.quadraticCurveTo(0, 0, 0, -11)
+  ctx.moveTo(11, 0)
+  ctx.quadraticCurveTo(0, 0, 0, 11)
+  ctx.stroke()
+  ctx.restore()
 }

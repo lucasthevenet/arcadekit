@@ -2,8 +2,8 @@ import { type Effect, type Scope } from "effect"
 import { Asset } from "arcadekit/assets"
 import { BrowserHost, Renderer } from "arcadekit/browser"
 import { Three } from "@arcadekit/three"
-import { Art, Circuit, Sprint } from "../examples/assets/assets.ts"
-import { Race } from "../examples/race/race.ts"
+import { Art, SprintLogic } from "../examples/assets/assets.ts"
+import { Race } from "./legacy-race.ts"
 
 const view = Three.scene(Race).withAssets({ car: Three.gltf("car.glb"), png: Art.car }).make({
   size: [320, 180],
@@ -20,10 +20,8 @@ const view = Three.scene(Race).withAssets({ car: Three.gltf("car.glb"), png: Art
 declare const canvas: HTMLCanvasElement
 // @ts-expect-error race requires a runId
 BrowserHost.mountEffect(view, {}, canvas)
-// @ts-expect-error a prepared scene needs an initial fixture
-Three.scene(Sprint).make({ size: [1, 1], view: () => [] })
 // @ts-expect-error manifests contain asset references
-Three.scene(Circuit).withAssets({ Race: { car: Art.car } })
+Three.scene(SprintLogic).withAssets({ Race: { car: Art.car } })
 
 const mount = BrowserHost.mountEffect(view, { runId: "local" }, canvas)
 type Check<T extends true> = T

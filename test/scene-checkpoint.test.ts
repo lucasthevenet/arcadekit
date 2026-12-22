@@ -1,0 +1,125 @@
+/** Checkpoint format 5 as untrusted text: what is refused, by what, and what a refusal leaves behind. */
+import { Schema, SchemaGetter } from "effect"
+import { describe, expect, it } from "vitest"
+import { Event, Message, Player, Scene } from "arcadekit"
+import { Story } from "arcadekit/testing"
+
+const you = Player.Id.make("0")
+
+class Tick extends Message.make("Tick", { input: { by: Schema.Int } }) {}
+class Add extends Message.player("Add", { input: { by: Schema.Int } }) {}
+class Added extends Event.make("Added", { by: Schema.Int }) {}
+
+const Tally = Scene.simulation({
+  name: "Tally", key: Player.Id, props: Schema.Struct({ cap: Schema.Int }), model: Schema.Struct({ n: Schema.Int }),
+  messages: [Add]
+})
+const TallyLogic = Tally.logic({ init: () => ({ n: 0 }), update: { Add: ($, { by }) => $.evolve({ n: n => n + by }) } })
+const Board = Scene.simulation({
+  name: "Board", model: Schema.Struct({ total: Schema.Int, open: Schema.Boolean }), messages: [Tick, Add], events: [Added]
+})
+const BoardLogic = Board.logic({
+  init: () => ({ total: 0, open: true }),
+  children: ({ model, players }) => ({
+    tallies: model.open ? players.map(player => Scene.child(TallyLogic, { key: player, props: { cap: 9 } })) : []
+  }),
+  update: {
+    Tick: ($, { by }) => $.evolve({ total: n => n + by }),
+    Add: ($, { by }) => $.after("later", 5, new Tick({ by })).emit(new Added({ by }))
+  }
+})
+
+const saved = () => {
+  const story = Story.simulate(BoardLogic, { seed: 3, roster: [you] })
+  story.submit(you, Board, new Add({ by: 2 }))
+  story.submit(you, Tally, new Add({ by: 4 }), you)
+  story.tick(2)
+  return story
+}
+
+type Loose = Record<string, unknown> & { nodes: Record<string, unknown>[] }
+
+describe("scene checkpoint", () => {
+  it("carries on exactly where it was saved, pending timers included", () => {
+    const live = saved(), copy = Story.simulate(BoardLogic, { roster: [you] })
+    copy.restore(live.checkpoint())
+    expect(copy.checkpoint()).toBe(live.checkpoint())
+    live.tick(6)
+    copy.tick(6)
+    expect(copy.model(Board)).toEqual({ total: 2, open: true })
+    expect(copy.checkpoint()).toBe(live.checkpoint())
+  })
+
+  const broken: Readonly<Record<string, (state: Loose) => void>> = {
+    "another format": state => { state["format"] = 4 },
+    "no format": state => { delete state["format"] },
+    "another scene": state => { state["scene"] = "Bored" },
+    "a field nobody knows": state => { state["extra"] = 1 },
+    "a negative tick": state => { state["tick"] = -1 },
+    "a fractional tick": state => { state["tick"] = 1.5 },
+    "a seed past 32 bits": state => { state["seed"] = 2 ** 32 },
+    "a roster that is not a list": state => { state["roster"] = "0" },
+    "a member twice": state => { state["roster"] = ["0", "0"] },
+    "no nodes": state => { state.nodes = [] },
+    "a root under another name": state => { state.nodes[0]!["path"] = "Bored" },
+    "a child the model does not select": state => { state.nodes[0]!["model"] = { total: 0, open: false } },
+    "a child the model selects and the save lacks": state => { state.nodes.pop() },
+    "a node twice": state => { state.nodes.push(state.nodes[1]!) },
+    "children before their parent": state => { state.nodes.reverse() },
+    "another key than the path says": state => { state.nodes[1]!["key"] = "9" },
+    "a model of the wrong shape": state => { state.nodes[0]!["model"] = { total: "2", open: true } },
+    "a model with a field too many": state => { state.nodes[0]!["model"] = { total: 2, open: true, cheat: 1 } },
+    "a node mounted after the save": state => { state.nodes[1]!["mounted"] = 99 },
+    "a random state that is not one": state => { state.nodes[0]!["random"] = -1 },
+    "a timer already due": state => { state.nodes[0]!["timers"] = [{ key: "later", due: 1, tag: "Tick", body: { _tag: "Tick", by: 1 } }] },
+    "a timer for no message": state => { state.nodes[0]!["timers"] = [{ key: "later", due: 9, tag: "Tock" }] },
+    "a timer whose message has another tag": state => {
+      state.nodes[0]!["timers"] = [{ key: "later", due: 9, tag: "Tick", body: { _tag: "Add", by: 1 } }]
+    },
+    "a timer whose message has a field too many": state => {
+      state.nodes[0]!["timers"] = [{ key: "later", due: 9, tag: "Tick", body: { _tag: "Tick", by: 1, cheat: true } }]
+    },
+    "one timer key twice": state => {
+      const timer = { key: "later", due: 9, tag: "Tick", body: { _tag: "Tick", by: 1 } }
+      state.nodes[0]!["timers"] = [timer, timer]
+    }
+  }
+
+  it.each(Object.keys(broken))("refuses %s and keeps the game it had", name => {
+    const story = saved(), before = story.checkpoint()
+    const state = JSON.parse(before) as Loose
+    broken[name]!(state)
+    expect(JSON.stringify(state)).not.toBe(before)
+    expect(() => story.restore(JSON.stringify(state))).toThrow(expect.objectContaining({ _tag: "InvalidCheckpoint" }))
+    expect(story.checkpoint()).toBe(before)
+  })
+
+  it("refuses a member twice in a scene with no children", () => {
+    const Lone = Scene.simulation({ name: "Lone" })
+    const story = Story.simulate(Lone.logic({}), { roster: [you] })
+    const forged = JSON.stringify({ ...JSON.parse(story.checkpoint()) as object, roster: [you, you] })
+    expect(() => story.restore(forged)).toThrow(/twice/)
+  })
+
+  it("refuses text that is not JSON", () => {
+    expect(() => saved().restore("{")).toThrow(expect.objectContaining({ _tag: "InvalidCheckpoint" }))
+  })
+})
+
+it("runs a codec at the boundary only, never between two ticks", () => {
+  let encoded = 0, decoded = 0
+  const Level = Schema.String.pipe(Schema.decodeTo(Schema.Int, {
+    decode: SchemaGetter.transform((text: string) => (decoded++, Number(text))),
+    encode: SchemaGetter.transform((level: number) => (encoded++, String(level)))
+  }))
+  const Climb = Scene.simulation({ name: "Climb", model: Schema.Struct({ level: Level }) })
+  const story = Story.simulate(Climb.logic({ init: () => ({ level: 1 }), step: $ => $.evolve({ level: n => n + 1 }) }))
+  story.tick(5)
+  expect([encoded, decoded]).toEqual([0, 0])
+  const text = story.checkpoint()
+  expect(text).toContain("\"level\":\"6\"")
+  expect([encoded, decoded]).toEqual([1, 0])
+  story.restore(text)
+  expect(story.model(Climb)).toEqual({ level: 6 })
+  expect([encoded, decoded]).toEqual([1, 1])
+})

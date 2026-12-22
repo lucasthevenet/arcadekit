@@ -4,18 +4,43 @@ import { pad as padBinding, padAxis as padAxisBinding } from "./bindings.js"
 type PadButtonName = Parameters<typeof padBinding>[0]
 type PadAxisName = Parameters<typeof padAxisBinding>[0]
 
+/**
+ * A region of the surface, in fractions of its width and height from the top left. This is the new `Input.zone`: an
+ * on-screen control is a press or an axis that only answers inside its own part of the surface.
+ */
+export interface Zone {
+  readonly x: number
+  readonly y: number
+  readonly width: number
+  readonly height: number
+}
+
 /** A physical source that is down or up. */
 export type ButtonSource =
   | { readonly _tag: "Key"; readonly code: string }
   | { readonly _tag: "Pad"; readonly button: number }
+  | {
+    readonly _tag: "PointerDown"
+    readonly device: PointerDevice
+    readonly button: number
+    readonly zone?: Zone
+    /** Only while the pointer is over a renderer surface, and read in that surface's own fractions. */
+    readonly surface?: true
+  }
 
 /** A physical source that reads between -1 and 1. */
 export type AxisSource =
   | { readonly _tag: "Keys"; readonly negative: string; readonly positive: string }
-  | { readonly _tag: "PadAxis"; readonly axis: number }
-  | { readonly _tag: "Pointer"; readonly axis: "x" | "y" }
+  | { readonly _tag: "PadAxis"; readonly axis: number; readonly deadZone?: number; readonly curve?: number }
+  | { readonly _tag: "Pointer"; readonly axis: "x" | "y"; readonly zone?: Zone; readonly surface?: true }
+  | { readonly _tag: "Wheel"; readonly axis: "x" | "y" }
 
 export type Source = ButtonSource | AxisSource
+
+/** Which pointing devices a press listens to. `any` covers a mouse, a pen and a touch alike. */
+export type PointerDevice = "any" | "mouse" | "touch" | "pen"
+
+const devices: readonly PointerDevice[] = ["any", "mouse", "touch", "pen"]
 
 function code(value: string) {
   if (!value.trim()) throw new TypeError("Expected a keyboard code")
@@ -49,25 +74,124 @@ export function pad(button: PadButtonName): ButtonSource {
 export const keys = (negative: string, positive: string): AxisSource =>
   Object.freeze({ _tag: "Keys" as const, negative: code(negative), positive: code(positive) })
 
-/**
- * A gamepad stick or trigger axis by its standard name or index.
- *
- * @category Sources
- * @since 1.0.0-alpha.3
- */
-export function padAxis(axis: PadAxisName): AxisSource {
-  const source = padAxisBinding(axis)
-  if (source._tag !== "PadAxis") throw new TypeError("Expected a gamepad axis")
-  return Object.freeze({ _tag: "PadAxis" as const, axis: source.index })
+/** How one stick answers. Shaping happens when the device is sampled, so a frame carries the shaped value. */
+export interface StickOptions {
+  /**
+   * How far the stick may rest from its center and still read 0, from 0 up to but not including 1. Outside it the
+   * value starts again from 0. A worn stick rarely returns to its exact center, so give a stick that steers one.
+   */
+  readonly deadZone?: number
+  /** The exponent of the response. Above 1 it softens small movements, and full deflection stays full. */
+  readonly curve?: number
 }
 
 /**
- * Mouse or pen position from -1 to 1, with positive Y pointing down.
+ * A gamepad stick or trigger axis by its standard name or index.
+ *
+ * @example
+ * ```ts
+ * import { Actions } from "arcadekit"
+ *
+ * const Sail = Actions.actions("sail", {
+ *   steer: Actions.axis([Actions.keys("KeyA", "KeyD"), Actions.padAxis("LeftX", { deadZone: 0.15, curve: 1.4 })])
+ * })
+ * ```
  *
  * @category Sources
  * @since 1.0.0-alpha.3
  */
-export const pointer = (axis: "x" | "y"): AxisSource => Object.freeze({ _tag: "Pointer" as const, axis })
+export function padAxis(axis: PadAxisName, options: StickOptions = {}): AxisSource {
+  const source = padAxisBinding(axis)
+  if (source._tag !== "PadAxis") throw new TypeError("Expected a gamepad axis")
+  const { deadZone = 0, curve = 1 } = options
+  if (!Number.isFinite(deadZone) || deadZone < 0 || deadZone >= 1) throw new RangeError("Invalid dead zone")
+  if (!Number.isFinite(curve) || curve <= 0) throw new RangeError("Invalid response curve")
+  return Object.freeze({
+    _tag: "PadAxis" as const, axis: source.index, ...(deadZone !== 0 && { deadZone }), ...(curve !== 1 && { curve })
+  })
+}
+
+function region(zone: Zone | undefined) {
+  if (zone === undefined) return undefined
+  const { x, y, width, height } = zone
+  if (![x, y].every(n => Number.isFinite(n) && n >= 0 && n <= 1) ||
+    ![width, height].every(n => Number.isFinite(n) && n > 0 && n <= 1) ||
+    x + width > 1.0000001 || y + height > 1.0000001) {
+    throw new RangeError("A zone is a region of the surface, in fractions from its top left")
+  }
+  return Object.freeze({ x, y, width, height })
+}
+
+/**
+ * Mouse or pen position from -1 to 1, with positive Y pointing down. Given a `zone`, it is the position inside that
+ * region only, and a finger down in the region moves it too, which is how an on-screen control reads.
+ *
+ * With `surface`, it is the position inside the renderer surface under the pointer instead of inside the whole
+ * mounted element, and it reads 0 while the pointer is over none. A view that draws a map on a canvas reads a cell
+ * from it without knowing where the page put that canvas.
+ *
+ * @example
+ * ```ts
+ * import { Actions } from "arcadekit"
+ *
+ * const left = { x: 0, y: 0, width: 0.5, height: 1 }
+ * const Lane = Actions.actions("lane", { target: Actions.axis([Actions.pointer("x", { zone: left })]) })
+ * ```
+ *
+ * @category Sources
+ * @since 1.0.0-alpha.3
+ */
+export const pointer = (
+  axis: "x" | "y", options: { readonly zone?: Zone; readonly surface?: boolean } = {}
+): AxisSource => {
+  const zone = region(options.zone)
+  if (zone && options.surface) throw new TypeError("A zone of a surface is not a region of the mounted element")
+  return Object.freeze({ _tag: "Pointer" as const, axis, ...(zone && { zone }), ...(options.surface && { surface: true as const }) })
+}
+
+/**
+ * A press of a pointing device over the surface: a click, a pen tap or a finger. This is the new `Input.mouse` and
+ * `Input.touch`, with `Input.zone` replaced by reading `pointer("x")` and `pointer("y")` in the handler.
+ *
+ * @example
+ * ```ts
+ * import { Actions } from "arcadekit"
+ *
+ * const Court = Actions.actions("court", { turn: Actions.button([Actions.key("Space"), Actions.press()]) })
+ * ```
+ *
+ * @category Sources
+ * @since 1.0.0-alpha.3
+ */
+export function press(
+  options: {
+    readonly device?: PointerDevice
+    readonly button?: number
+    readonly zone?: Zone
+    /** Only a press that landed on a renderer surface, which is how a click on a map excludes one on the chrome. */
+    readonly surface?: boolean
+  } = {}
+): ButtonSource {
+  const button = options.button ?? 0
+  if (!Number.isSafeInteger(button) || button < 0 || button > 4) throw new RangeError("Invalid pointer button")
+  const device = options.device ?? "any"
+  if (!devices.includes(device)) throw new TypeError("Unknown pointing device " + String(device))
+  const zone = region(options.zone)
+  if (zone && options.surface) throw new TypeError("A zone of a surface is not a region of the mounted element")
+  return Object.freeze({
+    _tag: "PointerDown" as const, device, button, ...(zone && { zone }),
+    ...(options.surface && { surface: true as const })
+  })
+}
+
+/**
+ * One axis of the scroll wheel, as the notches turned since the previous tick, clamped to -1..1. One notch of a
+ * typical wheel is a full step.
+ *
+ * @category Sources
+ * @since 1.0.0-alpha.3
+ */
+export const wheel = (axis: "x" | "y"): AxisSource => Object.freeze({ _tag: "Wheel" as const, axis })
 
 /** Extra presses while a button is held, measured in ticks. */
 export interface Repeat {
@@ -134,8 +258,9 @@ function seatDefaults<S extends Source>(value: Readonly<Record<number, readonly 
 }
 
 const isAxisSource = (source: Source): source is AxisSource =>
-  source._tag === "Keys" || source._tag === "PadAxis" || source._tag === "Pointer"
-const isButtonSource = (source: Source): source is ButtonSource => source._tag === "Key" || source._tag === "Pad"
+  source._tag === "Keys" || source._tag === "PadAxis" || source._tag === "Pointer" || source._tag === "Wheel"
+const isButtonSource = (source: Source): source is ButtonSource =>
+  source._tag === "Key" || source._tag === "Pad" || source._tag === "PointerDown"
 
 /**
  * Declare a continuous control. `steps` quantizes it so that frames stay small and compare exactly.
@@ -257,13 +382,30 @@ export function bind<C extends Control>(
 const name = Schema.String.check(Schema.isNonEmpty())
 const index = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 
-/** Persist bindings only. Declarations live in code. */
+const fraction = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0), Schema.isLessThanOrEqualTo(1))
+const Region = Schema.Struct({ x: fraction, y: fraction, width: fraction, height: fraction })
+
+/** Persist bindings only. Declarations live in code. Every source a seat can be bound to is here. */
 export const Source: Schema.Codec<Source> = Schema.Union([
   Schema.TaggedStruct("Key", { code: name }),
   Schema.TaggedStruct("Pad", { button: index }),
+  Schema.TaggedStruct("PointerDown", {
+    device: Schema.Literals(["any", "mouse", "touch", "pen"]),
+    button: index,
+    zone: Schema.optionalKey(Region),
+    surface: Schema.optionalKey(Schema.Literal(true))
+  }),
   Schema.TaggedStruct("Keys", { negative: name, positive: name }),
-  Schema.TaggedStruct("PadAxis", { axis: index }),
-  Schema.TaggedStruct("Pointer", { axis: Schema.Literals(["x", "y"]) })
+  Schema.TaggedStruct("PadAxis", {
+    axis: index,
+    deadZone: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0), Schema.isLessThan(1))),
+    curve: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThan(0)))
+  }),
+  Schema.TaggedStruct("Pointer", {
+    axis: Schema.Literals(["x", "y"]), zone: Schema.optionalKey(Region),
+    surface: Schema.optionalKey(Schema.Literal(true))
+  }),
+  Schema.TaggedStruct("Wheel", { axis: Schema.Literals(["x", "y"]) })
 ])
 
 export const Binding: Schema.Codec<Binding> = Schema.Struct({

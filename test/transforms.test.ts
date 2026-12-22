@@ -1,10 +1,11 @@
 import { strict as assert } from "node:assert"
 import { test } from "vitest"
-import { Effect, Option, Schema } from "effect"
-import { Scene, Tick } from "arcadekit"
+import { Option } from "effect"
+import { Scene } from "arcadekit"
 import { Component, Entity, Phase, Prefab, Query, System, World } from "arcadekit/ecs"
 import { Bounds2, Mat3, Mat4, Quat, Vec2, Vec3 } from "arcadekit/math"
 import { Spatial2D, Transform2D, Transform3D } from "arcadekit/spatial"
+import { Story } from "arcadekit/testing"
 
 function close(a: readonly number[], b: readonly number[]) {
   assert.ok(a.every((n, i) => Math.abs(n - b[i]!) < 1e-10), `${a} != ${b}`)
@@ -128,9 +129,8 @@ test("a system reads typed borrowed rows after motion and restores a graph with 
     seen.push(hit.point.x)
   })
   const world = World.define({ components: [Local, Leaf], systems: [scan, move], relations: [Parent] })
-  const scene = Scene.define({
-    name: "Transform", clock: Tick.fixed(60), world, model: Schema.Struct({})
-  }).logic({
+  const Transform = Scene.simulation({ name: "Transform", world })
+  const TransformLogic = Transform.logic({
     init({ world }) {
       const root = world.spawn(Joint, { local: local() })
       const end = world.spawn(Part, { local: local({ x: 3 }) })
@@ -138,15 +138,18 @@ test("a system reads typed borrowed rows after motion and restores a graph with 
       return {}
     }
   })
-  const start = scene.initial({})
-  const next = scene.step(start).state
-  const copy = Effect.runSync(scene.restore(scene.checkpoint(next)))
-  const old = next.world.rows(Transform2D.query)[1]!.entity
-  const fresh = Option.getOrThrow(copy.world.resolve(Entity.ref(old)))
+  const next = Story.simulate(TransformLogic)
+  next.tick()
+  const copy = Story.simulate(TransformLogic)
+  copy.restore(next.checkpoint())
+  const old = next.world(Transform)!.rows(Transform2D.query)[1]!.entity
+  const fresh = Option.getOrThrow(copy.world(Transform)!.resolve(Entity.ref(old)))
   assert.notEqual(fresh, old)
-  assert.throws(() => Transform2D.world(copy.world, old), /Missing/)
-  assert.deepEqual(Transform2D.world(copy.world, fresh), Transform2D.world(next.world, old))
-  assert.equal(scene.checkpoint(scene.step(copy).state), scene.checkpoint(scene.step(next).state))
+  assert.throws(() => Transform2D.world(copy.world(Transform)!, old), /Missing/)
+  assert.deepEqual(Transform2D.world(copy.world(Transform)!, fresh), Transform2D.world(next.world(Transform)!, old))
+  copy.tick()
+  next.tick()
+  assert.equal(copy.checkpoint(), next.checkpoint())
   assert.deepEqual(seen, [5, 7, 7])
 })
 

@@ -10,7 +10,7 @@ const ground = 64
 ---
 <Example id="gem-run" label="Gem Run">
   <Fragment slot="call">
-    <b>simulate</b>(<span data-argument>{jump}</span>) → <span data-result>{last.model.collected.length}/{gems.length} gems</span>
+    <b>simulate</b>(<span data-argument>{jump}</span>) → <span data-result>{last.collected.length}/{gems.length} gems</span>
   </Fragment>
   <svg class="level" viewBox="0 0 320 84" aria-hidden="true" data-ground={ground}>
     <defs>
@@ -26,7 +26,7 @@ const ground = 64
         <feComposite in2="outline" operator="in" />
         <feMerge><feMergeNode /><feMergeNode in="SourceGraphic" /></feMerge>
       </filter>
-      <polyline id="trajectory" points={frames.map(({ model }) => model.x + "," + (ground - model.height)).join(" ")} />
+      <polyline id="trajectory" points={frames.map(model => model.x + "," + (ground - model.height)).join(" ")} />
     </defs>
     <rect y="73" width="320" height="11" fill="url(#grass)" shape-rendering="crispEdges" />
     <g fill="none" stroke-linecap="round" stroke-dasharray=".1 5">
@@ -41,9 +41,9 @@ const ground = 64
         <path class="burst" fill="#fff6a0" d="M-1 -10h2v4h-2zM-1 6h2v4h-2zM6 -1h4v2H6zM-10 -1h4v2h-4zM-7 -7h2v2h-2zM5 5h2v2H5zM5 -7h2v2H5zM-7 5h2v2h-2z" />
       </g>
     ))}
-    <ellipse data-shadow cx={frames[0].model.x} cy="73" rx="9" ry="1.2" fill="#161037" opacity=".65" />
+    <ellipse data-shadow cx={frames[0].x} cy="73" rx="9" ry="1.2" fill="#161037" opacity=".65" />
     <image data-runner href="/mark.svg" x="-10" y="-8" width="20" height="18" filter="url(#runner-border)"
-      transform={`translate(${frames[0].model.x} ${ground})`} />
+      transform={`translate(${frames[0].x} ${ground})`} />
   </svg>
   <div class="panel">
     <div class="row">
@@ -57,15 +57,15 @@ const ground = 64
         <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M3 2h4v12H3zm6 0h4v12H9z" fill="currentColor" /></svg>
         <span>Play</span>
       </button>
-      <input id="playhead" type="range" min="0" max={last.tick} value="0" aria-label="Playback tick" />
-      <span class="time"><span data-tick>0</span>/{last.tick}</span>
+      <input id="playhead" type="range" min="0" max={frames.length - 1} value="0" aria-label="Playback tick" />
+      <span class="time"><span data-tick>0</span>/{frames.length - 1}</span>
     </div>
   </div>
 </Example>
 
 <script>
   import { Tick } from "arcadekit"
-  import { Run, gems, simulate } from "../first-game.ts"
+  import { gems, simulate } from "../first-game.ts"
   import { sound } from "./examples/sounds.ts"
 
   const root = document.querySelector("#gem-run")!
@@ -86,7 +86,7 @@ const ground = 64
 
   let frames: ReturnType<typeof simulate>
   const end = Number(playhead.max)
-  const clock = Tick.driver(Run.spec.clock)
+  const clock = Tick.driver(Tick.fixed(60))
   let animation: number | undefined
 
   function fillTrack(slider: HTMLInputElement) {
@@ -96,7 +96,7 @@ const ground = 64
   }
 
   function seek(index: number) {
-    const { model } = frames[index]
+    const model = frames[index]
     playhead.valueAsNumber = index
     fillTrack(playhead)
     playhead.setAttribute("aria-valuetext", `Tick ${index} of ${end}, ${model.collected.length} of ${gems.length} gems collected`)
@@ -133,23 +133,23 @@ const ground = 64
     if (next !== previous) seek(next)
     if (next === end) {
       pause()
-      sound(frames[end].model.collected.length === gems.length ? "success" : "finish")
+      sound(frames[end].collected.length === gems.length ? "success" : "finish")
     } else animation = requestAnimationFrame(advance)
   }
 
   function plan() {
     frames = simulate(jump.valueAsNumber)
     fillTrack(jump)
-    const score = frames[end].model.collected.length
+    const score = frames[end].collected.length
     root.querySelector("[data-argument]")!.textContent = jump.value
     root.querySelector("output")!.textContent = jump.value
     result.textContent = `${score}/${gems.length} gems`
     result.classList.toggle("perfect", score === gems.length)
     jump.setAttribute("aria-valuetext", `Tick ${jump.value}, ${score} of ${gems.length} gems`)
-    const path = frames.map(({ model }) => model.x + "," + (ground - model.height))
+    const path = frames.map(model => model.x + "," + (ground - model.height))
     root.querySelector("#trajectory")!.setAttribute("points", path.join(" "))
     for (const jewel of jewels) {
-      jewel.pickup = frames.findIndex(frame => frame.model.collected.includes(jewel.x))
+      jewel.pickup = frames.findIndex(frame => frame.collected.includes(jewel.x))
       jewel.node.classList.toggle("on-path", jewel.pickup >= 0)
     }
     seek(playhead.valueAsNumber === end ? 0 : playhead.valueAsNumber)

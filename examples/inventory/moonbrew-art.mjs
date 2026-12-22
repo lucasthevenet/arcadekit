@@ -29,6 +29,10 @@ function bottle(id, light, edge, dark, shape) {
   `)
 }
 
+/**
+ * Every sprite and the workshop itself, as symbols the page defines once. A view draws one with `<use href="#id">`,
+ * which keeps a few hundred static shapes out of the view and out of its diffing. What moves is drawn by the view.
+ */
 export const sprites = `<svg width="0" height="0" aria-hidden="true" style="position:absolute"><defs>
   ${gradient("leaf","#acf99c","#42cea4","#198477")}
   ${gradient("cap","#ffd984","#efa246","#bb5844")}
@@ -61,6 +65,51 @@ export const sprites = `<svg width="0" height="0" aria-hidden="true" style="posi
   ${bottle("Dusk","#e7c9ff","#ae78fb","#6032b4","M30 17V30L11 63Q7 72 19 73H61Q73 72 69 63L50 30V17Z")}
   ${icon("coin", `<circle cx="40" cy="42" r="34" fill="#b9683a"/><circle cx="40" cy="37" r="32" fill="#ffcf65" stroke="#fff1a7" stroke-width="4"/>
     <circle cx="40" cy="37" r="22" fill="#e58d36" stroke="#ba5e2e" stroke-width="2"/>${star(40,37,16,"#fff09a")}`)}
+  <symbol id="workshop" viewBox="0 0 700 318">
+  <defs>
+    ${gradient("sky","#1e204f","#6050a2","#ea84ac","#fba780")}
+    ${gradient("wood","#99505a","#663650","#35233d")}
+    ${gradient("wax","#ffce79","#c96947")}
+    ${gradient("iron","#654382","#2b214f","#171635","#463657")}
+    ${gradient("gold","#ffeca0","#dc8553")}
+    <radialGradient id="flameLight"><stop stop-color="#ffbd50" stop-opacity=".72"/><stop offset="1" stop-color="#ff7330" stop-opacity="0"/></radialGradient>
+    <radialGradient id="shine"><stop stop-color="#fddda0" stop-opacity=".5"/><stop offset="1" stop-color="#ffe79f" stop-opacity="0"/></radialGradient>
+    <radialGradient id="magic"><stop stop-color="var(--glow)" stop-opacity=".75"/><stop offset="1" stop-color="var(--liquid)" stop-opacity="0"/></radialGradient>
+  </defs>
+  <rect width="700" height="318" fill="url(#sky)"/>
+  ${repeat(65,i => `<circle cx="${150+i*123%404}" cy="${i*127%147}" r="${i%3===0 ? 1.6 : .9}" fill="#f2bdfb"/>`)}
+  <circle cx="246" cy="67" r="87" fill="url(#shine)"/>
+  <path d="M252 31A36 36 0 1 0 281 79A30 30 0 0 1 252 31" fill="#fff3bd"/>
+  ${star(264,56,6)}${star(312,24,5)}${star(438,39,8)}${star(461,88,4)}
+  <path fill="#614888" d="M98 186L174 115 203 130 244 102 302 153 336 137 396 152 477 86 539 135 579 90V245H98Z"/>
+  <path fill="#473970" d="M120 95L234 179 260 153 327 197 459 129 488 142 556 95V254H120Z"/>
+  ${woods(221,4,"#32305d")}${woods(249,20,"#222448")}
+  ${shelf(false)}${shelf(true)}
+  <path fill="url(#wood)" stroke="#3c2336" stroke-width="7" d="M-6 243H706V325H-6Z"/>
+  <path d="M0 248H700M0 279H700M0 309H700" stroke="#ea926c" opacity=".35" stroke-width="3"/>
+  <path d="M0 276H700M0 306H700M90 243L3 318M206 243L182 318M450 243L480 318M570 243L666 318" stroke="#342037" opacity=".7" stroke-width="3"/>
+  <ellipse cx="350" cy="293" rx="139" ry="17" fill="#22132c" opacity=".8"/>
+  ${book(-14,245,127,"#75416a",2)}${book(-2,226,124,"#495369",-1)}${book(-19,204,114,"#9a4053",1)}
+  ${candle(38,205,43)}${candle(69,205,25)}${candle(149,264,54)}${candle(181,269,32)}
+  ${book(548,235,172,"#903c5b",3)}${book(560,218,137,"#414d62",-2)}
+  ${candle(658,216,48)}${candle(627,215,32)}${use("Dew",558,162,59)}
+  ${use("Moonleaf",30,243,94)}${use("Sunberry",76,257,66)}
+  ${use("Dusk",574,196,104)}${use("Starcap",486,221,74)}${use("Starcap",537,255,52)}
+  <g fill="#e09771" stroke="#44243c" stroke-width="2">
+    <path d="M250 259L239 294Q244 306 258 298L276 270M450 259L461 294Q456 306 442 298L424 270"/>
+    <path d="M261 199C194 176 195 257 255 243L252 231C213 238 212 198 257 211M439 199C506 176 505 257 445 243L448 231C487 238 488 198 443 211" fill="url(#gold)"/>
+  </g>
+  <path d="M261 185C222 234 226 297 350 297S478 234 439 185Z" fill="url(#iron)" stroke="#16142e" stroke-width="6"/>
+  <path d="M250 217Q222 275 310 286Q249 264 262 221M450 217Q478 275 390 286Q451 264 438 221" fill="#c77886" opacity=".55"/>
+  <ellipse cx="350" cy="191" rx="107" ry="29" fill="#341e42" stroke="#191427" stroke-width="7"/>
+  <ellipse cx="350" cy="187" rx="105" ry="25" fill="#221738" stroke="url(#gold)" stroke-width="8"/>
+  <ellipse cx="350" cy="190" rx="98" ry="19" fill="var(--liquid)" stroke="var(--glow)" stroke-width="3"/>
+  <ellipse cx="350" cy="184" rx="143" ry="98" fill="url(#magic)"/>
+  <path d="M275 187Q324 167 425 188M407 196Q342 211 306 196" fill="none" stroke="var(--glow)" stroke-width="3" stroke-linecap="round"/>
+  <path d="M275 226Q350 244 425 226M310 278Q350 289 390 278" stroke="#b57a79" fill="none" stroke-width="2"/>
+  ${star(350,254,24)}${star(305,253,6)}${star(395,253,6)}
+  <path d="M339 239Q314 254 339 270Q326 254 339 239M361 239Q386 254 361 270Q374 254 361 239" fill="url(#gold)"/>
+  </symbol>
 </defs></svg>`
 
 function candle(x, y, h) {
@@ -111,55 +160,3 @@ function woods(y, space, color) {
     return `<path transform="translate(${140+i*22} ${y}) scale(${(h/60).toFixed(2)})" fill="${color}" d="M-24 12L-9 -12H-17L-6 -29H-12L0 -60L12 -29H6L17 -12H10L24 12V50H-24Z"/>`
   })
 }
-
-export const workshop = `<svg class="workshop" viewBox="0 0 700 318" aria-hidden="true">
-  <defs>
-    ${gradient("sky","#1e204f","#6050a2","#ea84ac","#fba780")}
-    ${gradient("wood","#99505a","#663650","#35233d")}
-    ${gradient("wax","#ffce79","#c96947")}
-    ${gradient("iron","#654382","#2b214f","#171635","#463657")}
-    ${gradient("gold","#ffeca0","#dc8553")}
-    <radialGradient id="flameLight"><stop stop-color="#ffbd50" stop-opacity=".72"/><stop offset="1" stop-color="#ff7330" stop-opacity="0"/></radialGradient>
-    <radialGradient id="shine"><stop stop-color="#fddda0" stop-opacity=".5"/><stop offset="1" stop-color="#ffe79f" stop-opacity="0"/></radialGradient>
-    <radialGradient id="magic"><stop stop-color="var(--glow)" stop-opacity=".75"/><stop offset="1" stop-color="var(--liquid)" stop-opacity="0"/></radialGradient>
-  </defs>
-  <rect width="700" height="318" fill="url(#sky)"/>
-  ${repeat(65,i => `<circle cx="${150+i*123%404}" cy="${i*127%147}" r="${i%3===0 ? 1.6 : .9}" fill="#f2bdfb"/>`)}
-  <circle cx="246" cy="67" r="87" fill="url(#shine)"/>
-  <path d="M252 31A36 36 0 1 0 281 79A30 30 0 0 1 252 31" fill="#fff3bd"/>
-  ${star(264,56,6)}${star(312,24,5)}${star(438,39,8)}${star(461,88,4)}
-  <path fill="#614888" d="M98 186L174 115 203 130 244 102 302 153 336 137 396 152 477 86 539 135 579 90V245H98Z"/>
-  <path fill="#473970" d="M120 95L234 179 260 153 327 197 459 129 488 142 556 95V254H120Z"/>
-  ${woods(221,4,"#32305d")}${woods(249,20,"#222448")}
-  ${shelf(false)}${shelf(true)}
-  <path fill="url(#wood)" stroke="#3c2336" stroke-width="7" d="M-6 243H706V325H-6Z"/>
-  <path d="M0 248H700M0 279H700M0 309H700" stroke="#ea926c" opacity=".35" stroke-width="3"/>
-  <path d="M0 276H700M0 306H700M90 243L3 318M206 243L182 318M450 243L480 318M570 243L666 318" stroke="#342037" opacity=".7" stroke-width="3"/>
-  <ellipse cx="350" cy="293" rx="139" ry="17" fill="#22132c" opacity=".8"/>
-  ${book(-14,245,127,"#75416a",2)}${book(-2,226,124,"#495369",-1)}${book(-19,204,114,"#9a4053",1)}
-  ${candle(38,205,43)}${candle(69,205,25)}${candle(149,264,54)}${candle(181,269,32)}
-  ${book(548,235,172,"#903c5b",3)}${book(560,218,137,"#414d62",-2)}
-  ${candle(658,216,48)}${candle(627,215,32)}${use("Dew",558,162,59)}
-  ${use("Moonleaf",30,243,94)}${use("Sunberry",76,257,66)}
-  ${use("Dusk",574,196,104)}${use("Starcap",486,221,74)}${use("Starcap",537,255,52)}
-  <g fill="#e09771" stroke="#44243c" stroke-width="2">
-    <path d="M250 259L239 294Q244 306 258 298L276 270M450 259L461 294Q456 306 442 298L424 270"/>
-    <path d="M261 199C194 176 195 257 255 243L252 231C213 238 212 198 257 211M439 199C506 176 505 257 445 243L448 231C487 238 488 198 443 211" fill="url(#gold)"/>
-  </g>
-  <path d="M261 185C222 234 226 297 350 297S478 234 439 185Z" fill="url(#iron)" stroke="#16142e" stroke-width="6"/>
-  <path d="M250 217Q222 275 310 286Q249 264 262 221M450 217Q478 275 390 286Q451 264 438 221" fill="#c77886" opacity=".55"/>
-  <ellipse cx="350" cy="191" rx="107" ry="29" fill="#341e42" stroke="#191427" stroke-width="7"/>
-  <ellipse cx="350" cy="187" rx="105" ry="25" fill="#221738" stroke="url(#gold)" stroke-width="8"/>
-  <ellipse cx="350" cy="190" rx="98" ry="19" fill="var(--liquid)" stroke="var(--glow)" stroke-width="3"/>
-  <ellipse cx="350" cy="184" rx="143" ry="98" fill="url(#magic)"/>
-  <path d="M275 187Q324 167 425 188M407 196Q342 211 306 196" fill="none" stroke="var(--glow)" stroke-width="3" stroke-linecap="round"/>
-  <g class="aura" fill="none" stroke="var(--glow)" stroke-linecap="round">
-    <path d="M337 186C274 132 422 119 349 62" stroke-width="17" opacity=".16"/>
-    <path d="M369 183C327 153 428 126 395 89M307 180C260 145 327 129 306 96" opacity=".35" stroke-width="6"/>
-  </g>
-  ${repeat(15, i => `<circle class="bubble" style="animation-delay:-${(i*0.79).toFixed(2)}s" cx="${289+i*47%128}" cy="185" r="${i*13%6+2}" fill="var(--liquid)" stroke="var(--glow)" stroke-width="1.5"/>`)}
-  <path d="M275 226Q350 244 425 226M310 278Q350 289 390 278" stroke="#b57a79" fill="none" stroke-width="2"/>
-  ${star(350,254,24)}${star(305,253,6)}${star(395,253,6)}
-  <path d="M339 239Q314 254 339 270Q326 254 339 239M361 239Q386 254 361 270Q374 254 361 239" fill="url(#gold)"/>
-  <g class="glints">${star(285,135,11)}${star(396,133,9)}${star(354,53,12)}${star(310,103,6)}${star(430,160,6)}${star(105,256,7)}${star(584,217,7)}</g>
-</svg>`

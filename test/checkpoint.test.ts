@@ -3,9 +3,9 @@ import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Deferred, Effect, Fiber, Schema, Stream } from "effect"
 import { Message, Session, Policy, Scene, Tick } from "arcadekit"
-import { Boost, Race } from "../examples/race/race.ts"
-import { Continue, Lobby, Pause, PauseRun, Results, Start, WindRelay } from "../examples/relay/relay.ts"
-import { Rink } from "../examples/rink/rink.ts"
+import { Boost, Race } from "./legacy-race.ts"
+import { Continue, Lobby, Pause, PauseRun, Results, Start, WindRelay } from "./legacy-relay.ts"
+import { Rink } from "./legacy-rink.ts"
 
 it.effect("a restored tree and uninterrupted play agree across nested covers, parallel scenes and new instances", () =>
   Effect.gen(function*() {

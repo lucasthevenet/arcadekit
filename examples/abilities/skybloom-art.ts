@@ -1,9 +1,13 @@
-import type { Renderer } from "arcadekit/browser"
-import { islands, type Island, type Skybloom } from "./abilities.ts"
+import { islands, type Island, type Model } from "./abilities.ts"
 
 type Brush = CanvasRenderingContext2D
 type Paint = string | CanvasGradient
-type Frame = Renderer.Frame<typeof Skybloom.spec>
+/** What the art needs of the commit it draws: the garden, and where the display is between two ticks. */
+interface Frame {
+  readonly model: Model
+  readonly tick: number
+  readonly alpha: number
+}
 export const width = 1080, height = 650
 const tau = Math.PI * 2
 const positions = [[192, 360], [540, 310], [888, 360]] as const

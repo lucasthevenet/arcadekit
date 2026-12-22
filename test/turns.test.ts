@@ -1,9 +1,12 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Effect, Result, Schema } from "effect"
-import type { Scene } from "arcadekit"
+import { Player } from "arcadekit"
+import { Story } from "arcadekit/testing"
 import { Turns } from "arcadekit/turns"
-import { Choose, Draft as Market, Orchard, fruit, hare } from "../examples/turns/turns.ts"
+import {
+  Choose, Draft as Market, fruit, Keys, Next, Orchard, OrchardLogic, Pick, Restart, Table, TableView
+} from "../examples/turns/turns.ts"
 
 const Draft = Turns.define({
   name: "Draft", players: ["A", "B", "C"], rounds: 2, decision: Schema.NumberFromString,
@@ -89,39 +92,79 @@ it("invalid definitions, malformed choices and inconsistent saves fail at the bo
   ]) assert.throws(() => Draft.view({ ...first, ...patch } as typeof first))
 })
 
-it.effect("every Orchard Draft path can be restored halfway through a vote and settles exactly three rounds", () => Effect.gen(function*() {
+const fox = Player.Id.make("0")
+
+it("every Orchard Draft path settles in three rounds, and each one resumes from its checkpoint", () => {
+  const story = Story.simulate(OrchardLogic, { roster: [fox] })
   let matches = 0
   const outcomes = new Set<number>()
-  const visit = (s: ReturnType<typeof Orchard.initial>): Effect.Effect<void, Scene.InvalidCheckpoint> => Effect.gen(function*() {
-    const m = s.model
+  const visit = () => {
+    const m = story.model(Orchard)!
     const view = Market.view(m.turns)
     if (view.finished) {
       matches++
       outcomes.add(Math.sign(m.scores.Fox - m.scores.Hare))
-      assert.equal(s.tick, 12)
+      // One tick per decision the player makes: the Hare answers in the `step` of the same tick.
+      assert.equal(story.state.tick, 6)
       assert.equal(view.round, 3)
       assert.ok(m.left && m.picks.Fox !== m.picks.Hare)
       return
     }
-    if (!view.pending.includes("Fox")) {
-      const message = { messages: [hare(m)] }
-      const next = Orchard.step(s, message)
-      if (view.phase === "Predict") {
-        const restored = yield* Orchard.restore(Orchard.checkpoint(s))
-        assert.equal(Orchard.checkpoint(Orchard.step(restored, message).state), Orchard.checkpoint(next.state))
-      }
-      return yield* visit(next.state)
-    }
+    const save = story.checkpoint()
     for (const decision of fruit) {
-      const choice = new Choose({ choice: { turn: view.turn, player: "Fox", decision } })
-      const next = Orchard.step(s, { messages: [choice] })
+      story.restore(save)
+      assert.equal(story.checkpoint(), save)
+      story.submit(fox, Orchard, new Choose({ decision }))
+      story.tick()
       if (view.phase === "Pick" && m.picks.Hare === decision) {
-        assert.equal(next.events[0]!._tag, "Unavailable")
-        assert.deepEqual(next.state.model, m)
-      } else yield* visit(next.state)
+        assert.equal(story.events.at(-1)?.tag, "Unavailable")
+        assert.deepEqual(story.model(Orchard), m)
+      } else visit()
     }
-  })
-  yield* visit(Orchard.initial({}))
+    story.restore(save)
+  }
+  visit()
   assert.deepEqual(outcomes, new Set([1, 0, -1]))
   assert.equal(matches, 663)
-}))
+})
+
+it("the table opens its harvest screen on the confirmed round and deals a new draft on restart", () =>
+  Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+    const story = yield* Story.run(TableView, { actions: [Keys], roster: [fox] })
+    yield* story.tick()
+    assert.deepEqual(yield* story.model(Table), { dealt: 0, summary: false })
+    // The Hare answered the simultaneous phase in the first tick of the session, without waiting for the Fox.
+    assert.deepEqual(Market.view((yield* story.model(Orchard))!.turns).pending, ["Fox"])
+
+    // A tap travels as a message to the table, which submits for the player in the next frame: two host ticks.
+    yield* story.send(Table, new Pick({ decision: "Apple" }))
+    yield* story.tick(2)
+    assert.equal(Market.view((yield* story.model(Orchard))!.turns).phase, "Pick")
+    assert.deepEqual(yield* story.model(Table), { dealt: 0, summary: false })
+
+    // The key takes the same road, and the round it closes opens the harvest screen.
+    yield* story.press(0, Keys.pear)
+    assert.deepEqual(yield* story.model(Table), { dealt: 0, summary: true })
+    const harvest = (yield* story.model(Orchard))!
+    assert.ok(harvest.left !== null)
+    assert.equal(Market.view(harvest.turns).round, 2)
+
+    // While the harvest screen is up the cards are covered, so neither a key nor a tap reaches the draft.
+    yield* story.press(0, Keys.plum)
+    yield* story.send(Table, new Pick({ decision: "Plum" }))
+    yield* story.tick(2)
+    assert.deepEqual(yield* story.model(Orchard), harvest)
+
+    yield* story.send(Table, new Next())
+    yield* story.tick()
+    assert.deepEqual(yield* story.model(Table), { dealt: 0, summary: false })
+
+    // A new deal is a new session: the draft starts over, with no harvest and no points.
+    yield* story.send(Table, new Restart())
+    yield* story.tick(2)
+    assert.deepEqual(yield* story.model(Table), { dealt: 1, summary: false })
+    const dealt = (yield* story.model(Orchard))!
+    assert.deepEqual(dealt.scores, { Fox: 0, Hare: 0 })
+    assert.equal(dealt.left, null)
+    assert.equal(Market.view(dealt.turns).round, 1)
+  }))))

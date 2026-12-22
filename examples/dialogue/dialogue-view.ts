@@ -1,15 +1,23 @@
-import type { Scene } from "arcadekit"
-import { Answer, context, Ferry, lamps, Log, Radio, Restart, route, Signal, signals, type Lamp } from "./dialogue.ts"
+import { Effect, Schema } from "effect"
+import { Session } from "arcadekit"
+import {
+  Answer, context, Ferry, FerryLogic, lamps, Log, QuestBlocked, Radio, RadioBlocked, Restart, route, Signal, signals,
+  WaitForOrders, WrongSignal, type Lamp
+} from "./dialogue.ts"
 
-// Each click is one simulation tick. The boat's motion and water are presentation only.
-let state = Ferry.initial({})
+/**
+ * The harbor is hand-drawn SVG in the page, so this page hosts the session itself rather than placing a view: it
+ * submits the keeper's turns as player messages and reads the scene back through its contract.
+ */
+const game = Session.run(Session.local(FerryLogic), {})
+// Each turn is one simulation tick. The boat's motion and water are presentation only.
+const refused = Schema.is(Schema.Union([RadioBlocked, QuestBlocked, WrongSignal, WaitForOrders]))
 const el = (id: string) => document.getElementById(id)!
 const button = (id: string) => el(id) as HTMLButtonElement
-const play = (message: Scene.Intent<typeof Ferry.spec>) => {
-  const frame = Ferry.step(state, { messages: [message].map(Ferry.local) })
-  state = frame.state
-  const reason = frame.events.find(e =>
-    e._tag === "RadioBlocked" || e._tag === "QuestBlocked" || e._tag === "WrongSignal" || e._tag === "WaitForOrders")
+const play = (message: Answer | Signal | Restart) => {
+  game.send("0", Ferry.name, message)
+  Effect.runSync(game.tick())
+  const reason = game.drain().map(fact => fact.body).find(refused)
   if (reason) {
     el("hint").textContent = reason._tag === "WrongSignal" ?
       "Try buoy " + reason.expected + " next. Follow the chart from left to right." :
@@ -35,7 +43,8 @@ function addChoice(id: string, text: string, enabled: boolean, message: () => vo
   el("answers").append(choice)
 }
 function render() {
-  const m = state.model
+  const m = game.model(Ferry)
+  if (m === undefined) return
   const view = Radio.view(m.radio, context(m))
   const beacons = Log.view(m.log, "Beacons")
   const active = beacons.status === "Active"

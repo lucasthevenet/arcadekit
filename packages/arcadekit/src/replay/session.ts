@@ -14,11 +14,13 @@ import { Frame as FrameCodec } from "../input/frame.js"
 import { type AnyLogic, recordOf } from "../internal/kernel/contract.js"
 import { load, save } from "../internal/kernel/checkpoint.js"
 import { program, type Program } from "../internal/kernel/program.js"
+import { type Reads, reads } from "../internal/kernel/reading.js"
 import type { Fact, Input, Model, State } from "../internal/kernel/records.js"
 import type { Confirmed } from "../internal/kernel/timeline.js"
 import { sessionReplay } from "../internal/formats.js"
 import { freeze } from "../internal/data.js"
-import { InvalidReplay, SimulationFailed } from "./format.js"
+import { Diverged, InvalidReplay, SimulationFailed } from "./format.js"
+import * as Snapshot from "./Snapshot.js"
 import * as Values from "./values.js"
 
 const strict = { onExcessProperty: "error" } as const
@@ -172,7 +174,7 @@ const inputAt = (recording: SessionRecording, tick: number): Input => ({
   ...(recording.authority !== undefined && { authority: recording.authority })
 })
 
-export interface SessionPosition {
+export interface SessionPosition extends Reads {
   readonly tick: number
   readonly state: State
   readonly checkpoint: string
@@ -240,7 +242,7 @@ export function over(
       if (expected !== undefined && expected !== fingerprint(program, state)) diverged.push(tick)
     }
     return Effect.succeed(freeze({
-      tick: at, state, checkpoint: save(program, state), hash: fingerprint(program, state),
+      ...reads(() => state), tick: at, state, checkpoint: save(program, state), hash: fingerprint(program, state),
       facts: Object.freeze(facts), diverged: Object.freeze(diverged)
     }))
   })
@@ -262,4 +264,62 @@ export function run(
     }
     return over(program(record, { props: recording.props as Model }), recording, options)
   })
+}
+
+/** Where two commits differ first, with the name of the scene that holds it. */
+function parted(tick: number, expected: string, actual: string): Diverged | undefined {
+  const found = Snapshot.diff(expected, actual)
+  if (!found) return undefined
+  const [part, index] = found.path
+  const nodes = (JSON.parse(expected) as State).nodes
+  const path = part === "nodes" && typeof index === "number" ? nodes[index]?.path : undefined
+  return new Diverged({ tick, ...found, ...(path !== undefined && { scene: path }) })
+}
+
+/**
+ * Replay a whole recording and hold it to every anchor it carries. Fails with `Diverged` at the first anchor the logic
+ * no longer reaches, which names the scene and the field. Record with `checkpointInterval: 1` to learn the exact tick.
+ *
+ * @category Replay
+ * @since 1.0.0-alpha.3
+ */
+export function verifySession(
+  logic: AnyLogic, recording: SessionRecording
+): Effect.Effect<SessionPosition, InvalidReplay | SimulationFailed | Diverged> {
+  return Effect.gen(function*() {
+    const end = yield* run(logic, recording)
+    const at = end.diverged[0]
+    if (at === undefined) return end
+    const { hash, checkpoint } = recording.ticks[at - recording.start - 1]!
+    const there = yield* run(logic, recording, { at })
+    return yield* Effect.fail(
+      (checkpoint === undefined ? undefined : parted(at, checkpoint, there.checkpoint)) ??
+        new Diverged({ tick: at, path: ["hash"], expected: hash, actual: there.hash }))
+  })
+}
+
+/**
+ * Compare two recordings in tick order: where they start, then who was in the match and what each player did. Anchors
+ * both carry are compared too, so two runs of changed logic under the same input also part.
+ *
+ * @category Replay
+ * @since 1.0.0-alpha.3
+ */
+export function diffSession(expected: SessionRecording, actual: SessionRecording): Diverged | undefined {
+  const { start } = expected
+  const began = parted(start, expected.checkpoint, actual.checkpoint)
+  if (began) return began
+  const count = Math.max(expected.ticks.length, actual.ticks.length)
+  for (let i = 0; i < count; i++) {
+    const tick = start + i + 1, a = expected.ticks[i], b = actual.ticks[i]
+    if (!a || !b) return new Diverged({ tick, path: ["tick"], expected: a && tick, actual: b && tick })
+    const entered = (tape: SessionRecording, frames: unknown) =>
+      JSON.parse(JSON.stringify({ roster: rosterAt(tape, tick), frames })) as Values.Json
+    const input = Values.diff(entered(expected, a.frames), entered(actual, b.frames))
+    if (input) return new Diverged({ tick, ...input })
+    if (a.checkpoint === undefined || b.checkpoint === undefined) continue
+    const state = parted(tick, a.checkpoint, b.checkpoint)
+    if (state) return state
+  }
+  return undefined
 }

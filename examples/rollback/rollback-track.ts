@@ -1,9 +1,6 @@
-import type { Scene } from "arcadekit"
-import type { Track } from "../multiplayer/multiplayer.ts"
+import type { Model } from "./rollback-scene.ts"
 
-type State = Scene.State<typeof Track.spec>
-
-export function draw(ctx: CanvasRenderingContext2D, predicted: State, confirmed: State) {
+export function draw(ctx: CanvasRenderingContext2D, predicted: Model, confirmed: Model) {
   const rect = (color: string, x: number, y: number, w: number, h: number) => {
     ctx.fillStyle = color
     ctx.fillRect(x, y, w, h)
@@ -32,16 +29,16 @@ export function draw(ctx: CanvasRenderingContext2D, predicted: State, confirmed:
   rect("#111628", 0, 124, 960, 176)
   rect("#686685", 0, 124, 960, 4)
   for (let x = 130; x < 930; x += 34) rect("#434459", x, 205, 18, 3)
-  for (const [i, player] of (["coral", "mint"] as const).entries()) {
+  for (const [i, lane] of (["coral", "mint"] as const).entries()) {
     const y = 162 + i * 78
     const color = i ? "#6ce5bf" : "#ff806c"
     ctx.font = "bold 15px monospace"
     ctx.fillStyle = color
-    ctx.fillText(i ? "MINT" : "CORAL", 24, y + 6)
+    ctx.fillText(lane.toUpperCase(), 24, y + 6)
     for (let n = 0; n < 8; n++) {
       rect("#bebed2", 922 + n % 2 * 6, y - 24 + n * 6, 6, 6)
     }
-    const at = (state: State) => 112 + Math.round((state.model[player] % 200) * 4)
+    const at = (model: Model) => 112 + Math.round((model[lane] % 200) * 4)
     const x = at(predicted)
     const shadow = at(confirmed)
     rect("#070c18", x - 21, y + 13, 50, 4)

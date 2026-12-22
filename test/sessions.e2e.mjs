@@ -2,13 +2,13 @@ import assert from "node:assert/strict"
 import { build } from "esbuild"
 import { browserTest, test } from "./example-browser.mjs"
 
-test("Rally and Pong only include presentation code in the browser entry points", async () => {
+test("a view module pulls in presentation code and a headless simulation module does not", async () => {
   const { metafile } = await build({
-    entryPoints: ["examples/rally/rally.ts", "examples/pong/pong.ts", "examples/rally/rally-track.ts", "examples/pong/pong-court.ts"],
+    entryPoints: ["examples/rally/rally.ts", "examples/rally/rally-track.ts", "examples/pong/court.ts"],
     platform: "neutral", format: "esm", bundle: true, metafile: true, outdir: "dist", write: false
   })
   for (const output of Object.values(metafile.outputs)) {
-    const fromView = output.entryPoint.endsWith("-track.ts") || output.entryPoint.endsWith("-court.ts")
+    const fromView = output.entryPoint.endsWith("-track.ts") || output.entryPoint.endsWith("/court.ts")
     const ui = Object.keys(output.inputs).filter(file => /\/(?:dist|src)\/(?:ui|browser)\//.test(file))
     if (fromView) assert.ok(ui.length > 0, output.entryPoint)
     else assert.deepEqual(ui, [], output.entryPoint)
@@ -28,7 +28,11 @@ browserTest("rally", async open => {
   const page = await open()
   const stage = value => page.waitForFunction(stage => document.body.dataset.stage === stage, value)
   const arena = value => page.waitForSelector("canvas[data-map='" + value + "']")
-  const instance = () => page.getAttribute("canvas", "data-instance")
+  // The kernel names a canvas after the node that paints it, so a new practice reads as a new path.
+  const instance = () => page.getAttribute("canvas", "data-scene")
+  const lap = () => page.getAttribute(".arena", "data-lap")
+  /** The match is over once the page has started the practice that follows it. */
+  const lapped = n => page.waitForFunction(n => Number(document.querySelector(".arena").dataset.lap) === n, n)
   const boost = async n => {
     await page.click("canvas")
     await page.waitForFunction(n => document.querySelector("#score").textContent === n + " boosts", n)
@@ -69,10 +73,12 @@ browserTest("rally", async open => {
     assert.equal(await page.textContent("output"), "Match · Circuit")
     const joined = await instance()
     assert.notEqual(joined, before)
+    const laps = Number(await lap())
     await boost(1)
     await page.click("#" + action)
+    await lapped(laps + 1)
     await arena("training")
-    assert.equal(Number(await instance()), Number(joined) + 1)
+    assert.notEqual(await instance(), joined)
     assert.equal(await page.textContent("#score"), "0 boosts")
     assert.equal(await page.getAttribute("body", "data-party"), "mint")
     if (action === "drop") assert.match(await page.textContent("#status"), /Connection lost/)

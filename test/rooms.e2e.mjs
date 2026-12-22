@@ -40,8 +40,8 @@ test("matchmaking, invitations, spectator access and reconnection over WebSocket
       await page.goto(url)
       await page.fill("#name", name)
       assert.ok(await page.evaluate(() => document.body.scrollWidth <= innerWidth))
-      return { page, inputs, snapshots: () => messages.filter(m => m._tag === "Snapshot"),
-        frames: () => messages.filter(m => m._tag === "Frame") }
+      return { page, inputs, snapshots: () => messages.filter(m => m._tag === "Start"),
+        frames: () => messages.filter(m => m._tag === "Commit") }
     }
 
     const a = await skipper("Jade")
@@ -67,21 +67,22 @@ test("matchmaking, invitations, spectator access and reconnection over WebSocket
     const spare = await skipper("Spare", invitation)
     await spare.page.click("#accept")
     await spare.page.waitForFunction(() => document.querySelector("p").textContent.includes("used or expired"))
-    await a.page.waitForSelector("#trim:enabled")
+    // Each page has the controls of its own skipper, the second player's included.
+    await Promise.all([a, b].map(({ page }) => page.waitForSelector("#trim:enabled")))
     await a.page.keyboard.press("Space")
     await a.page.waitForFunction(() => document.querySelector("#trim").textContent === "Sailing…")
-    await c.page.waitForFunction(() => !document.querySelector("#red").textContent.endsWith(" 0%"))
+    await c.page.waitForFunction(() => !document.querySelector("#coral").textContent.endsWith(" 0%"))
     const before = a.frames().at(-1).tick
     await a.page.click("#drop")
     await a.page.waitForSelector("#resume:visible")
-    await b.page.waitForFunction(t => Number(document.querySelector("output").value.split(" ").at(-1)) > t + 10, before)
+    await b.page.waitForFunction(t => Number(document.querySelector("output")?.value.split(" ").at(-1)) > t + 10, before)
     await a.page.click("#resume")
     await a.page.waitForSelector("#race:visible")
     assert.equal(await a.page.textContent("#status"), "Coral")
     assert.equal(a.snapshots().length, 2)
     assert.equal(a.snapshots()[1].match, b.snapshots()[0].match)
     assert.equal(a.snapshots()[1].match, c.snapshots()[0].match)
-    await a.page.waitForFunction(t => Number(document.querySelector("output").value.split(" ").at(-1)) > t + 22, before)
+    await a.page.waitForFunction(t => Number(document.querySelector("output")?.value.split(" ").at(-1)) > t + 22, before)
     const common = a.frames().filter(frame => frame.tick > before && c.frames().some(m => m.tick === frame.tick))
     assert.ok(common.length >= 5)
     for (const frame of common.slice(0, 5)) {

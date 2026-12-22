@@ -15,7 +15,7 @@ Acquire the engine once with Effect and keep its scope open around the scene, ga
 
 ```ts
 import { Effect, Schema } from "effect"
-import { Scene, Tick } from "arcadekit"
+import { Scene, Session } from "arcadekit"
 import { World } from "arcadekit/ecs"
 import { Body, Physics2D, Shape } from "arcadekit/physics/2d"
 import { Rapier2D } from "@arcadekit/rapier/2d"
@@ -24,10 +24,8 @@ const config = Physics2D.define({ gravity: { x: 0, y: -9.81 }, substeps: 2 })
 
 const run = Effect.scoped(Effect.gen(function*() {
   const physics = yield* Rapier2D.make(config)
-  const scene = Scene.define({
-    name: "Drop", clock: Tick.fixed(60), world: World.define(physics),
-    model: Schema.Struct({})
-  }).logic({
+  const Drop = Scene.simulation({ name: "Drop", world: World.define(physics), model: Schema.Struct({}) })
+  const DropLogic = Drop.logic({
     init({ world }) {
       const floor = Body.fixed({ shape: Shape.box(12, 0.5) })
       const ball = Body.dynamic({ shape: Shape.circle(0.25), ccd: true })
@@ -36,9 +34,9 @@ const run = Effect.scoped(Effect.gen(function*() {
       return {}
     }
   })
-  let state = scene.initial({})
-  for (let i = 0; i < 90; i++) state = scene.step(state).state
-  const frame = state.world.resource(physics.frame)
+  const game = Session.run(Session.local(DropLogic, { seats: 1 }))
+  for (let i = 0; i < 90; i++) yield* game.tick()
+  const frame = game.world(Drop)!.resource(physics.frame)
   for (const { a, b, phase } of frame.contacts) {
     console.log(phase, a.index, b.index, frame.manifolds(a, b))
   }
@@ -47,7 +45,7 @@ const run = Effect.scoped(Effect.gen(function*() {
 await Effect.runPromise(run)
 ```
 
-The [landing example](../../../../../../examples/landing/landing.ts) acquires `Physics2D.Engine` through `Rapier2D.layer(config)`. Its sensor detects the ball without stopping it. [The Canvas version](../../../../../../examples/landing/landing-canvas.ts) routes the first solid contact to a results scene. Run `Effect.runFork(play(canvas))` in a browser, focus the canvas and press Space on the results screen for another drop. Interrupt the fiber to release both host and solver.
+The [landing example](../../../../../../examples/landing/landing.ts) acquires `Physics2D.Engine` through `Rapier2D.layer(config)`. Its sensor detects the ball without stopping it. [The Canvas version](../../../../../../examples/landing/landing-canvas.ts) routes the first solid contact to a results scene. Run `Effect.runFork(play(element))` in a browser, focus the canvas and press Space on the results screen for another drop. Interrupt the fiber to release both host and solver.
 
 ## Connecting game systems
 
@@ -69,7 +67,7 @@ const level = World.define({
 
 Use `Groups.make(membership, filter)` to combine two 16-bit masks. Each collider's filter must accept at least one membership bit of its counterpart. A collider with `sensor: true` reports overlap without physical response.
 
-Read `state.world.resource(physics.frame)` for the last completed physics step. Its initial contents are empty. Cast directions are normalized. The optional final filter accepts `groups`, `exclude` (an entity reference) and `sensors` (`"include"`, `"exclude"` or `"only"`).
+Read `game.world(Drop)` for the last completed physics step, or `$.resources.physics` inside a system. Its initial contents are empty. Cast directions are normalized. The optional final filter accepts `groups`, `exclude` (an entity reference) and `sensors` (`"include"`, `"exclude"` or `"only"`).
 
 | Frame method | Result |
 | --- | --- |
@@ -80,6 +78,6 @@ Read `state.world.resource(physics.frame)` for the last completed physics step. 
 
 ## Checkpoints and lifetime
 
-Each published physics frame holds an immutable binary snapshot. The scoped adapter reuses a working Rapier world and reloads it when stepping a branch or querying an earlier frame. Explicit checkpoints include the solver bytes, entity mappings and contacts. Restore with matching scene, engine version and settings. Use only trusted local saves. The checksum detects accidental damage.
+Each published physics frame holds an immutable binary snapshot. The scoped adapter reuses a working Rapier world and reloads it when stepping a rollback or querying an earlier frame. `game.checkpoint()` includes the solver bytes, entity mappings and contacts; `Session.run(value, { checkpoint })` opens it again, with matching logic, engine version and settings. Use only trusted local saves. The checksum detects accidental damage.
 
-When the scope closes, the native world and event queue are freed. Saved states can still be serialized. Stepping and spatial queries require a live engine. Use `pnpm run bench:physics` to time 128 dynamic bodies and verify 300 ticks of replay. Timings include ECS synchronization, contact processing and snapshot capture. Rendering and explicit JSON encoding are outside the timed loop.
+When the scope closes, the native world and event queue are freed. Saved states can still be serialized. Stepping and spatial queries require a live engine. Use `pnpm run bench:physics` to time 128 dynamic bodies and verify 300 ticks of replay from a checkpoint. Timings include ECS synchronization, contact processing and snapshot capture. Rendering and explicit JSON encoding are outside the timed loop.

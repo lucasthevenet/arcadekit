@@ -1,10 +1,11 @@
-import { Effect, Schema, Stream } from "effect"
+import { Effect, Layer, Schema } from "effect"
+import { KeyValueStore } from "effect/persistence"
 import { UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
+import { Actions } from "arcadekit"
 import { Asset } from "arcadekit/assets"
-import { Browser, BrowserHost, Canvas } from "arcadekit/browser"
-import { Region } from "arcadekit/level"
-import { Alpine, catalog, Drive, length, Ready, request, Reset, sections } from "./level.ts"
+import { Canvas, Screen } from "arcadekit/browser"
+import { AlpineLogic, catalog, Controls, dispatcher, Drive, length, request, Reset, sections } from "./level.ts"
 import { height, painter, width } from "./alpine-art.ts"
 
 const Camera = UiSchema.TaggedEnum({ Zoom: { percent: Schema.Int } })
@@ -23,17 +24,15 @@ const Zoom = Html.component({
   )
 })
 
-export const play = (sources: readonly string[]) => Effect.scoped(Effect.gen(function*() {
+export const play = (element: HTMLElement, sources: readonly string[]) => Effect.scoped(Effect.gen(function*() {
   let zoom = 100
-  const maps = catalog(sources)
   const paint = painter()
   const west = new Drive({ direction: -1 }), east = new Drive({ direction: 1 }), stop = new Drive({ direction: 0 })
-  const screen = Canvas.configure({ pixelRatio: 2 }).scene(Alpine).make({
+  const screen = Canvas.configure({ pixelRatio: 2 }).scene(AlpineLogic).make({
     size: [width, height],
-    profiles: [{ name: "Controls", onPress: { ArrowLeft: west, ArrowRight: east, Space: stop, KeyR: new Reset() } }],
     view: (h, model) => h.paint("route", ctx => paint(ctx, model, h, zoom / 100))
   })
-  const Controls = Browser.scene(Alpine).make({
+  const Hud = Screen.scene(AlpineLogic).make({
     view: (h, m) => {
       const { tick, active, pending } = m.regions
       const remaining = pending[0] ? pending[0].tick - tick : 0
@@ -90,17 +89,12 @@ export const play = (sources: readonly string[]) => Effect.scoped(Effect.gen(fun
     }
   })
 
-  const host = yield* BrowserHost.mountEffect(Controls, {}, document.getElementById("ui")!)
-
-  // Outside simulation time, only fetch the newly requested sections. Record a Ready message
-  // with immutable plans. Replays and restores never need the original editor files.
-  const loading = host.changes(s => ({ ...request(s.model), restart: s.model.restart })).pipe(
-    Stream.changesWith((a, b) =>
-      a.restart === b.restart && a.enter.join() === b.enter.join() && a.leave.join() === b.leave.join()),
-    Stream.runForEach(({ enter, leave }) => {
-      if (!enter.length && !leave.length) return Effect.void
-      return Effect.scoped(Effect.flatMap(Region.load(maps, enter), chunks => host.send(new Ready({ chunks }))))
-    })
-  )
-  yield* Effect.raceFirst(loading, host.awaitExit)
-})).pipe(Effect.provide(Asset.layer({ maxEntries: 2 })))
+  // The dispatcher above the session fetches each newly requested section and hands the plans over as a message.
+  const Page = Screen.scene(dispatcher(catalog(sources))).make({
+    view: h => h.div.class("page").children(h.children.route(Hud))
+  })
+  yield* Screen.run(Page, element, { actions: [Controls] })
+})).pipe(
+  Effect.provide(Asset.layer({ maxEntries: 2 })),
+  Effect.provide(Layer.provide(Actions.layerBindings({ key: "level" }), KeyValueStore.layerMemory))
+)

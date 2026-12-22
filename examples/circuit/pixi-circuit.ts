@@ -1,17 +1,21 @@
-import { Effect } from "effect"
+/**
+ * Coral Loop on PixiJS. One scene, one course, one surface; only the drawing vocabulary differs from the others.
+ *
+ * The car texture is the panel's, so `withAssets` names it and the surface that draws the panel holds the lease.
+ */
+import { Effect, Fiber } from "effect"
 import { Asset } from "arcadekit/assets"
-import { BrowserHost } from "arcadekit/browser"
+import { Screen } from "arcadekit/browser"
 import { Pixi } from "@arcadekit/pixi"
-import { Art, Circuit, Restart } from "../assets/assets.ts"
+import { Art, GarageLogic, Pad, SprintLogic } from "../assets/assets.ts"
 
-export const screen = Pixi.configure({ background: 0x12243e, pixelRatio: 2, scaleMode: "nearest" })
-  .scene(Circuit)
+export const panel = Pixi.configure({ background: 0x12243e, pixelRatio: 2, scaleMode: "nearest" })
+  .scene(SprintLogic)
   .withAssets({ car: Art.car })
   .make({
     size: [480, 200],
-    profiles: [{ name: "Controls", onPress: { Space: new Restart() } }],
     view(h, model) {
-      const { name, start, finish } = h.prepared.course
+      const { name, start, finish } = h.props.course
       const x = h.lerp(m => m.x)
       const done = model.x === finish
       const status = done ? "FINISH   /   SPACE TO RESTART" : Math.floor(100 * (x - start) / (finish - start)) + "%"
@@ -40,5 +44,21 @@ export const screen = Pixi.configure({ background: 0x12243e, pixelRatio: 2, scal
     }
   })
 
-export const play = (canvas: HTMLCanvasElement) =>
-  BrowserHost.run(screen, {}, canvas).pipe(Effect.provide(Asset.layer()))
+
+/** The page around the track, and the root that selects the sprint once the garage has its course. */
+export const sprint = Screen.scene(SprintLogic).make({
+  view: h => h.div(h.viewport(panel, { label: "Coral Loop on PixiJS. Press Space to send the car back to the start." }))
+})
+
+export const screen = Screen.scene(GarageLogic).make({
+  view: h => h.main(h.children.sprint(sprint))
+})
+
+export const play = (element: HTMLElement) =>
+  Screen.run(screen, element, { actions: [Pad] }).pipe(Effect.provide(Asset.layer()))
+
+export const mount = (element: HTMLElement) => {
+  const fiber = Effect.runFork(Effect.scoped(play(element)))
+  window.addEventListener("pagehide", () => Effect.runFork(Fiber.interrupt(fiber)), { once: true })
+  return fiber
+}

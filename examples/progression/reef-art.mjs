@@ -113,13 +113,14 @@ function kelp(x, height, scale, color) {
       transform="rotate(${i%2?37:-37} ${i%2 ? 14 : -12} ${-12-i*15})"/>`)}
   </g>`
 }
-export const ocean = `<svg class="ocean" viewBox="0 0 700 500" aria-hidden="true" preserveAspectRatio="none">
+/** The sea itself, as one sprite: the view draws it with `<use>`, so the page keeps its static art static. */
+export const oceanSprite = `<svg xmlns="http://www.w3.org/2000/svg" style="position:absolute;width:0;height:0" aria-hidden="true">
   <defs>
     <linearGradient id="blue" x2="0" y2="1">
       <stop stop-color="#1ab6b6"/><stop offset=".46" stop-color="#087e9e"/><stop offset="1" stop-color="#103866"/>
     </linearGradient>
     ${gradient("ray","#adfff960","#40d5de00")}
-  </defs>
+  <symbol id="art-ocean" viewBox="0 0 700 500" preserveAspectRatio="none">
   <path fill="url(#blue)" d="M0 0H700V500H0Z"/>
   <path fill="url(#ray)" d="M164 0H276L70 363H-45ZM310 0H352L150 396H111ZM403 0H482L382 360H257ZM538 0H580L486 336H421Z"/>
   <path fill="#a7f9e833" d="M0 0H700V11Q590 26 521 17T350 23T123 14T0 23Z"/>
@@ -132,4 +133,6 @@ export const ocean = `<svg class="ocean" viewBox="0 0 700 500" aria-hidden="true
   ${repeat(18,i=>kelp(i*41,31+(i*23%48)+(Math.abs(i-9)>6?54:0),i%2?1:-1,i%3?"#116374":"#178a87"))}
   <path fill="#0d3958" d="M0 478L58 452L122 476L156 465L324 488L436 479L526 488L680 446L700 462V500H0Z"/>
   ${repeat(14,i=>`<ellipse fill="#207081" cx="${i*131%700}" cy="${491-(i*5)%21}" rx="${5+i%5*2}" ry="${2+i%4}"/>`)}
+</symbol>
+  </defs>
 </svg>`

@@ -1,10 +1,12 @@
 import { strict as assert } from "node:assert"
 import { test } from "vitest"
-import { Effect, Option, Schema } from "effect"
-import { Scene, Tick } from "arcadekit"
+import { Option, Schema } from "effect"
+import { Player, Scene, Session } from "arcadekit"
 import { Component, Entity, Field, Phase, Prefab, Query, Resource, System, World } from "arcadekit/ecs"
-import { Couriers, Dispatch, Movers } from "../examples/couriers/couriers.ts"
+import { Story } from "arcadekit/testing"
+import { Couriers, CouriersLogic, Dispatch, Movers } from "../examples/couriers/couriers.ts"
 
+const you = Player.Id.make("0")
 const Point = Component.struct("Point", { x: Field.i32(), y: Field.f64() })
 const Score = Component.value("Score", Schema.NumberFromString)
 const Scout = Prefab.make("Scout", { point: Point, score: Score })
@@ -17,8 +19,8 @@ const Scatter = System.define("Scatter", {
   resources.rounds++
 })
 const world = World.define({ components: [Point, Score], resources: [Rounds], systems: [Scatter] })
-const blank = { name: "Scouts", clock: Tick.fixed(60), model: Schema.Struct({}) }
-const scouts = Scene.define({ ...blank, world }).logic({
+const Scouts = Scene.simulation({ name: "Scouts", world })
+const ScoutsLogic = Scouts.logic({
   init({ world }) {
     for (let i = 0; i < 5; i++) world.spawn(Scout, { point: { x: i, y: i }, score: i + 2 })
     return {}
@@ -26,43 +28,50 @@ const scouts = Scene.define({ ...blank, world }).logic({
   step($) {
     const rows = $.world.rows(All)
     if ($.tick === 1) {
-      $.world.despawn(rows[3]!.entity)
-      $.world.despawn(rows[1]!.entity)
+      return $.write(world => {
+        world.despawn(rows[3]!.entity)
+        world.despawn(rows[1]!.entity)
+      })
     }
-    if ($.tick === 2 || $.tick === 3) {
-      $.world.spawn(Scout, { point: { x: 10, y: $.random() }, score: 10 })
-    }
-    return $.model
+    if ($.tick !== 2 && $.tick !== 3) return $
+    const y = $.random()
+    return $.write(world => { world.spawn(Scout, { point: { x: 10, y }, score: 10 }) })
   }
 })
 
 test("a checkpoint preserves slot reuse order, codecs, resources, random draws and subsequent motion", () => {
-  const a = scouts.initial({}, { seed: 43 })
-  let live = scouts.step(a).state
-  const save = scouts.checkpoint(live)
-  const json = JSON.parse(save)
-  assert.deepEqual(json.world.free, [3, 1])
-  assert.deepEqual(json.world.resources, ["1"])
-  assert.deepEqual(json.world.rows[1], [[0, "2"], [2, "4"], [4, "6"]])
-  let restored = Effect.runSync(scouts.restore(save))
-  const first = live.world.rows(All)[0]!.entity
-  assert.equal(restored.world.has(first), false)
-  const resolved = Option.getOrThrow(restored.world.resolve(Entity.ref(first)))
-  assert.equal(Option.getOrThrow(restored.world.get(resolved, Score)), 2)
+  const live = Story.simulate(ScoutsLogic, { seed: 43 })
+  const start = live.world(Scouts)!
+  live.tick()
+  const save = live.checkpoint()
+  const saved = JSON.parse(save).nodes[0].world
+  assert.deepEqual(saved.free, [3, 1])
+  assert.deepEqual(saved.resources, ["1"])
+  assert.deepEqual(saved.rows[1], [[0, "2"], [2, "4"], [4, "6"]])
+  const copy = Story.simulate(ScoutsLogic)
+  copy.restore(save)
+  const first = live.world(Scouts)!.rows(All)[0]!.entity
+  assert.equal(copy.world(Scouts)!.has(first), false)
+  const resolved = Option.getOrThrow(copy.world(Scouts)!.resolve(Entity.ref(first)))
+  assert.equal(Option.getOrThrow(copy.world(Scouts)!.get(resolved, Score)), 2)
   for (let t = 2; t <= 60; t++) {
-    live = scouts.step(live).state
-    restored = scouts.step(restored).state
-    assert.equal(scouts.checkpoint(restored), scouts.checkpoint(live))
-    assert.equal(restored.world.resource(Rounds), t)
-    if (t === 2) assert.deepEqual(Entity.ref(restored.world.rows(All)[1]!.entity), { index: 1, generation: 2 })
-    if (t === 3) assert.deepEqual(Entity.ref(restored.world.rows(All)[3]!.entity), { index: 3, generation: 2 })
+    live.tick()
+    copy.tick()
+    assert.equal(copy.checkpoint(), live.checkpoint())
+    const now = copy.world(Scouts)!
+    assert.equal(now.resource(Rounds), t)
+    if (t === 2) assert.deepEqual(Entity.ref(now.rows(All)[1]!.entity), { index: 1, generation: 2 })
+    if (t === 3) assert.deepEqual(Entity.ref(now.rows(All)[3]!.entity), { index: 3, generation: 2 })
   }
-  assert.equal(a.world.rows(All)[0]!.point.x, 0)
+  assert.equal(start.rows(All)[0]!.point.x, 0)
 })
 
 test("restore rejects malformed rows, slot references, unknown keys and incompatible plans", () => {
-  const save = scouts.checkpoint(scouts.step(scouts.initial({})).state)
+  const story = Story.simulate(ScoutsLogic)
+  story.tick()
+  const save = story.checkpoint()
   const base = JSON.parse(save)
+  const [node] = base.nodes
   for (const changes of [
     { free: [1, 1] }, { free: [3, 7] }, { generations: [0] }, { extra: true },
     { resources: [1] }, { layout: [] }, { rows: [] },
@@ -71,27 +80,34 @@ test("restore rejects malformed rows, slot references, unknown keys and incompat
     { rows: [[[0, { x: 10, y: 5, extra: 2 }]], []] },
     { rows: [[], [[0, "1"], [0, "2"]]] }
   ]) {
-    const raw = JSON.stringify({ ...base, world: { ...base.world, ...changes } })
-    assert.ok(Effect.runSync(Effect.flip(scouts.restore(raw))) instanceof Scene.InvalidCheckpoint)
+    const raw = JSON.stringify({ ...base, nodes: [{ ...node, world: { ...node.world, ...changes } }] })
+    assert.throws(() => story.restore(raw), Session.InvalidCheckpoint, JSON.stringify(changes))
   }
-  const changed = Scene.define({ ...blank, world: World.define({
+  const changed = Story.simulate(Scene.simulation({ name: "Scouts", world: World.define({
     version: 2, components: [Point, Score], resources: [Rounds], systems: [Scatter]
-  }) }).logic({ init: () => ({}) })
-  assert.ok(Effect.runSync(Effect.flip(changed.restore(save))) instanceof Scene.InvalidCheckpoint)
-  const plain = Scene.define(blank).logic({ init: () => ({}) })
-  assert.ok(Effect.runSync(Effect.flip(plain.restore(save))) instanceof Scene.InvalidCheckpoint)
-  assert.ok(Effect.runSync(Effect.flip(scouts.restore(plain.checkpoint(plain.initial({}))))) instanceof Scene.InvalidCheckpoint)
+  }) }).logic({}))
+  assert.throws(() => changed.restore(save), Session.InvalidCheckpoint)
+  const plain = Story.simulate(Scene.simulation({ name: "Scouts" }).logic({}))
+  assert.throws(() => plain.restore(save), Session.InvalidCheckpoint)
+  assert.throws(() => story.restore(plain.checkpoint()), Session.InvalidCheckpoint)
+  assert.equal(story.checkpoint(), save)
 })
 
 test("branching from the same state shares no writes, commands or cached query results", () => {
-  const base = Couriers.initial({})
-  const branch = (speed: number) =>
-    Couriers.step(base, { messages: [new Dispatch({ speed, parcel: "box" })] }).state
+  const open = () => Story.simulate(CouriersLogic, { props: { distance: 12 }, roster: [you] })
+  const base = open()
+  const branch = (speed: number) => {
+    const story = open()
+    story.restore(base.checkpoint())
+    story.submit(you, Couriers, new Dispatch({ speed, parcel: "box" }))
+    story.tick()
+    return story
+  }
   const a = branch(3)
   const b = branch(8)
-  assert.equal(base.world.count(Movers), 0)
-  assert.equal(a.world.rows(Movers)[0]!.p.x, 3)
-  assert.equal(b.world.rows(Movers)[0]!.p.x, 8)
-  assert.equal(Couriers.checkpoint(branch(3)), Couriers.checkpoint(a))
-  assert.equal(b.world.has(a.world.rows(Movers)[0]!.entity), false)
+  assert.equal(base.world(Couriers)!.count(Movers), 0)
+  assert.equal(a.world(Couriers)!.rows(Movers)[0]!.p.x, 3)
+  assert.equal(b.world(Couriers)!.rows(Movers)[0]!.p.x, 8)
+  assert.equal(branch(3).checkpoint(), a.checkpoint())
+  assert.equal(b.world(Couriers)!.has(a.world(Couriers)!.rows(Movers)[0]!.entity), false)
 })

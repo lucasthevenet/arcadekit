@@ -19,57 +19,61 @@ Read the [getting started tutorial](https://arcadekit.dev/start/), [API referenc
 
 ## Find your way around Beacon Run
 
-The snippets show selected files from a larger game. Start with the parts relevant to the change. The paths below explain the imports across references. App setup, other screens and unrelated handlers are omitted.
+The snippets show the files below. Artwork and unrelated handlers are omitted.
 
 ```text
 beacon-run/
   src/
-    run/          Course.ts, Run.messages.ts, Run.ts    shared race rules
+    run/          Course.ts, controls.ts, Run.ts        the shared rules and the actions they use
     harbor/       Harbor.ts, Traffic.ts                 course selection and ferry traffic
-    game/         Campaign.ts, RecordBest.ts            routes and confirmed effects
-                  Practice.ts, Pause.ts, Results.ts     practice mode and campaign screens
-    web/          controls.ts, CampaignScreen.ts        devices and drawing
-                  panels.ts, main.ts, inspect.ts        artwork, entry and diagnostics
+    game/         Campaign.ts                           which screen is open, and what follows a run
+                  Pause.ts, Results.ts                  the screens around a run
+    web/          CampaignScreen.ts, panels.ts          drawing
+                  main.ts                               entry, devices and services
     profile/      BestTimes.ts                          versioned local records
-    crew/         Local.ts, Online.ts                   two ways to control the same boat
-    server/       matches.ts                            authoritative sessions
+    crew/         Online.ts                             the same boat over a network
+    server/       matches.ts                            the authority of an online match
     editor/       DockPreview.ts                        optional physics preview
-  test/           Run.test.ts, controls.test.ts         rules and bindings
-                  Resume.test.ts, LampReplay.test.ts    checkpoints and replay
-                  Crew.test.ts                          late inputs and rollback
+  test/           Run.test.ts, Property.test.ts         the rules
+                  Campaign.test.ts                      real bindings, services and replay
+                  Resume.test.ts                        checkpoints
+                  Crew.test.ts                          two machines and a slow link
 ```
 
-Follow a lamp press from [web controls](./browser.md) to [the decision in Run](./building-blocks.md) and [a story that tests it](./testing.md). The [online crew](./multiplayer.md) reaches the same decision through a different driver. The snippets use explicit `.ts` imports and `@effect/vitest`. Keep the target project's module and test conventions.
+Follow a lamp press from [the action](./building-blocks.md) to the decision in `Run`, then [a story that tests it](./testing.md). The [online crew](./multiplayer.md) reaches the same decision through a server. The snippets use explicit `.ts` imports and `@effect/vitest`. Keep the target project's module and test conventions.
 
-## Separate rules from the host
+## Keep imports flowing one way
 
-A small game can start with one scene, one view and a test. Keep the rules importable from a headless test without constructing a canvas, connecting to a service or starting the game.
+A contract knows no other scene's logic, so any file can import it. Logic imports the contracts it uses and the logic of the children it selects. A view imports the logic it draws and the views it places. Nothing imports a view except another view and the entry.
 
 | Responsibility | Owns | May depend on |
 | --- | --- | --- |
-| Scene | Props, model schema, control names, messages, decisions and tick rules | Pure gameplay modules and simulation data |
-| Scene tree | Named children, policies, preparation and resource hooks | Scene logic and service contracts |
-| Presentation | Device bindings, drawing, UI selectors and feedback | Scenes, shared selectors, the renderer and UI libraries |
-| Host | Startup, service Layers, asset lifetimes, event listeners and shutdown | The game, presentation and platform implementations |
+| Actions | Names, control kinds and default bindings | Nothing else in the game |
+| Contract | Props, model, input, messages, events, `shares`, `captures` | Actions, schemas and other contracts' types |
+| Logic | Handlers, timers, children, `uses` | Contracts, pure gameplay modules, children's logic. In a local scene, services too. |
+| View | Drawing, layout and feedback | Its logic, contracts it reads, the renderer |
+| Entry | Startup, service Layers, asset lifetimes and shutdown | The root view and platform implementations |
 | Tests | Stories, invariants, device sequences and replay fixtures | The narrowest boundary that exercises the behavior |
 
-Keep a message and its exclusive outcomes near the rule they describe. Extract shared definitions when several scenes or consumers need them. Define scenes before wiring routes and policies so imports flow in one direction. Group by gameplay feature as the code grows.
+Put a contract and its logic in one file while only the parent uses them. Split them when two scenes need each other, or when a scene is read from a file its logic already imports. Keep events next to the contract that emits them. Group by gameplay feature as the code grows.
 
-A multiplayer client and server can share the input protocol and deterministic rules. Keep credentials, authorization and private data in the server. A browser entry point should acquire the canvas after it exists and release the mount on disposal or hot reload.
+A multiplayer client and server share the simulation. Keep credentials, authorization and private data in the server.
 
 ## Wire services at the edge
 
-The browser entry point supplies storage to the campaign's record policy. The same rules can run in a test without IndexedDB or a canvas. Call the returned cleanup when the component releases its canvas.
+The entry supplies storage to the campaign. The same rules run in a test without IndexedDB or a canvas. Call the returned cleanup when the page or component goes away.
 
 ```ts
 // src/web/main.ts
 import { Effect, Fiber } from "effect"
-import { BrowserHost } from "arcadekit/browser"
+import { Screen } from "arcadekit/browser"
 import { IndexedDB } from "arcadekit/save"
+import { Boat, Menu } from "../run/controls.ts"
 import { CampaignScreen } from "./CampaignScreen.ts"
 
-export function mount(canvas: HTMLCanvasElement) {
-  const play = BrowserHost.run(CampaignScreen, {}, canvas).pipe(
+export function mount(element: HTMLElement) {
+  const play = Screen.run(CampaignScreen, element, { actions: [Boat, Menu] }).pipe(
+    Effect.scoped,
     Effect.provide(IndexedDB.layer("beacon-run")),
     Effect.tapError(error => Effect.logError(error))
   )
@@ -78,4 +82,6 @@ export function mount(canvas: HTMLCanvasElement) {
 }
 ```
 
-See [scene rules](./building-blocks.md), [runtime ownership](./runtime.md), [browser integration](./browser.md) and [testing](./testing.md).
+`actions` lists every group the game binds. A group left out has no devices.
+
+See [scene rules](./building-blocks.md), [composition](./runtime.md), [browser integration](./browser.md) and [testing](./testing.md).

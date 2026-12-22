@@ -1,52 +1,114 @@
-import assert from "node:assert/strict"
-import { it } from "@effect/vitest"
-import { Effect } from "effect"
+/**
+ * The 64-player round on the scene kernel: a quorum of forty members, a countdown, and who may play this round.
+ *
+ * A kernel scene sees a roster change at the commit that follows it, so the quorum the round reads is the roster of
+ * the tick before. The old scene was told on the same tick by `Player.RosterChanged`.
+ */
+import { describe, expect, it } from "vitest"
 import { Player } from "arcadekit"
-import { countdown, Play, Round, RoundStarted } from "../examples/players/round.ts"
+import { Story } from "arcadekit/testing"
+import { countdown, Entrant, Play, quorum, Round, RoundLogic } from "../examples/players/round.ts"
 
-const roster = (count: number, first = "0"): readonly Player.Status[] =>
-  Array.from({ length: 64 }, (_, slot) => slot < count
-    ? { slot, member: Player.Id.make(slot === 0 ? first : String(slot)), present: true }
-    : { slot, member: null, present: false })
+const ids = (count: number) => Array.from({ length: count }, (_, slot) => Player.Id.make(String(slot)))
 
-function beforeLaunch() {
-  let state = Round.initial({}, { players: roster(39) })
-  state = Round.step(state, { roster: roster(40) }).state
-  assert.equal(state.model.phase, "Countdown")
-  for (let i = 1; i < countdown; i++) state = Round.step(state).state
-  return state
+/** When the round means to launch, as the commit holds the timer. */
+const launchAt = (story: Story.Story) =>
+  story.state.nodes.find(node => node.path === "Round")!.timers.find(timer => timer.key === "launch")?.due
+
+/** Members the round has admitted to this round, which is every entrant that heard the start. */
+const eligible = (story: Story.Story) =>
+  story.state.nodes.filter(node => node.path.includes("Entrant:") && (node.model as { eligible: boolean }).eligible)
+
+/** A round of forty members, one tick after the countdown started. */
+const counting = (members = quorum) => {
+  const story = Story.simulate(RoundLogic, { roster: ids(members) })
+  story.tick()
+  expect(story.model(Round)!.phase).toBe("Countdown")
+  return story
 }
 
-it.effect("dropping below 40 cancels the countdown before or exactly on its due tick", () =>
-  Effect.gen(function*() {
-    const early = Round.step(Round.initial({}, { players: roster(40) }), { roster: roster(39) })
-    assert.equal(early.state.model.phase, "Waiting")
-    assert.equal(early.state.timers.length, 0)
-    const state = yield* Round.restore(Round.checkpoint(beforeLaunch()))
-    const due = Round.step(state, { roster: roster(39) })
-    assert.equal(due.scheduled[0]!.key, "launch")
-    assert.deepEqual(due.events, [])
-    assert.equal(due.state.model.phase, "Waiting")
-    const next = Round.step(due.state, { roster: roster(40) }).state
-    assert.equal(next.timers[0]!.at, next.tick + countdown)
-  }))
-
-it("24 arrivals join the original countdown and a replacement cannot inherit eligibility", () => {
-  const launch = Round.step(beforeLaunch(), { roster: roster(64) })
-  assert.deepEqual(launch.events, [new RoundStarted()])
-  assert.equal(launch.state.model.participants.length, 64)
-  const play = (slot: number) => ({ player: { slot }, message: new Play() })
-  const next = Round.step(launch.state, { roster: roster(64, "new"), messages: [play(0), play(63)] })
-  assert.equal(next.receipts.length, 2)
-  assert.equal(next.state.model.plays, 1)
-  assert.equal(next.state.model.participants[0], "0")
-})
-
-it("an admission after launch may connect but cannot play in the current round", () => {
-  const launch = Round.step(beforeLaunch())
-  const late = Round.step(launch.state, {
-    roster: roster(41), messages: [{ player: { slot: 40 }, message: new Play() }]
+describe("a sixty-four player round", () => {
+  it("waits until forty members are in the match and counts down from there", () => {
+    const story = Story.simulate(RoundLogic, { roster: ids(quorum - 1) })
+    story.tick(2)
+    expect(story.model(Round)!.phase).toBe("Waiting")
+    expect(launchAt(story)).toBeUndefined()
+    story.roster(ids(quorum))
+    // The fortieth member joins the roster at this tick's commit, so the round reads the quorum on the next one.
+    story.tick()
+    expect(story.model(Round)!.phase).toBe("Waiting")
+    story.tick()
+    expect(story.model(Round)!.phase).toBe("Countdown")
+    expect(launchAt(story)).toBe(story.state.tick + countdown)
   })
-  assert.equal(late.state.players[40]!.present, true)
-  assert.equal(late.state.model.plays, 0)
+
+  it("keeps the deadline the first forty set when more members arrive", () => {
+    const story = counting()
+    const due = launchAt(story)
+    story.roster(ids(64))
+    story.tick(4)
+    expect(launchAt(story)).toBe(due)
+    expect(story.model(Round)!.phase).toBe("Countdown")
+  })
+
+  it("cancels the countdown when the match drops below forty and starts a fresh one when it fills again", () => {
+    const story = counting()
+    story.roster(ids(quorum - 1))
+    story.tick(2)
+    expect(story.model(Round)!.phase).toBe("Waiting")
+    expect(launchAt(story)).toBeUndefined()
+    story.roster(ids(quorum))
+    story.tick(2)
+    expect(story.model(Round)!.phase).toBe("Countdown")
+    expect(launchAt(story)).toBe(story.state.tick + countdown)
+    // Nothing started while the match was short, even though the first countdown's due tick has long passed.
+    story.tick(countdown - 2)
+    expect(story.model(Round)!.phase).toBe("Countdown")
+  })
+
+  it("starts the round on the due tick and lets the members of that moment play", () => {
+    const story = counting(64)
+    expect(eligible(story)).toHaveLength(0)
+    story.tick(countdown - 1)
+    expect(story.model(Round)!.phase).toBe("Countdown")
+    story.tick()
+    expect(story.model(Round)!.phase).toBe("Playing")
+    expect(story.events.filter(fact => fact.tag === "RoundStarted")).toHaveLength(1)
+    expect(eligible(story)).toHaveLength(64)
+    story.submit(Player.Id.make("0"), Entrant, new Play(), Player.Id.make("0"))
+    story.submit(Player.Id.make("63"), Entrant, new Play(), Player.Id.make("63"))
+    story.tick()
+    expect(story.model(Round)!.plays).toBe(2)
+  })
+
+  it("admits a member after the launch that cannot play in the round it arrived for", () => {
+    const story = counting()
+    story.tick(countdown - 1)
+    story.roster(ids(quorum + 1))
+    story.tick(2)
+    const late = Player.Id.make(String(quorum))
+    expect(story.model(Round)!.phase).toBe("Playing")
+    expect(story.model(Entrant, late)).toEqual({ eligible: false })
+    story.submit(late, Entrant, new Play(), late)
+    story.tick()
+    expect(story.model(Round)!.plays).toBe(0)
+  })
+
+  it("gives the next holder of a member no eligibility the last one left behind", () => {
+    const story = counting()
+    story.tick(countdown)
+    expect(story.model(Round)!.phase).toBe("Playing")
+    const seat = Player.Id.make("39")
+    expect(story.model(Entrant, seat)).toEqual({ eligible: true })
+    // The room releases the member for a tick and hands it to somebody else, which is a fresh entrant.
+    story.roster(ids(quorum - 1))
+    story.tick(2)
+    expect(story.model(Entrant, seat)).toBeUndefined()
+    story.roster(ids(quorum))
+    story.tick(2)
+    expect(story.model(Entrant, seat)).toEqual({ eligible: false })
+    story.submit(seat, Entrant, new Play(), seat)
+    story.tick()
+    expect(story.model(Round)!.plays).toBe(0)
+  })
 })

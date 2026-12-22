@@ -1,7 +1,11 @@
-// Fixed-step physics, ECS synchronization, ordered contacts and snapshot publication.
-// Explicit JSON save/restore and the replay cross-check stay outside the timing loop.
+/**
+ * Fixed-step 2D physics on the kernel: the solver, the ECS synchronization, ordered contacts and the world a commit
+ * carries. The JSON save, the restore and the replay cross-check stay outside the timing loop.
+ *
+ * Run with `node bench/run-physics2d.ts`.
+ */
 import { Effect, Schema } from "effect"
-import { Scene, Tick } from "arcadekit"
+import { Scene, Session } from "arcadekit"
 import { Phase, Query, System, World } from "arcadekit/ecs"
 import { Body, Shape } from "arcadekit/physics/2d"
 import { Rapier2D } from "@arcadekit/rapier/2d"
@@ -22,9 +26,8 @@ const push = System.define("Push", {
 export const benchmark = Effect.scoped(Effect.gen(function*() {
   const physics = yield* Rapier2D.make()
   const world = World.define({ ...physics, systems: [push, ...physics.systems] })
-  const scene = Scene.define({
-    name: "Stack", clock: Tick.fixed(60), model: Schema.Struct({}), world
-  }).logic({
+  const Stack = Scene.simulation({ name: "Stack", model: Schema.Struct({}), world })
+  const StackLogic = Stack.logic({
     init({ world }) {
       const floor = Body.fixed({ shape: Shape.box(200, 1) })
       const ball = Body.dynamic({ shape: Shape.circle(0.4), restitution: 0.15, canSleep: false })
@@ -35,26 +38,33 @@ export const benchmark = Effect.scoped(Effect.gen(function*() {
       return {}
     }
   })
-  let state = scene.initial({})
-  for (let i = 0; i < 90; i++) state = scene.step(state).state
-  const save = scene.checkpoint(state)
+  const open = (checkpoint?: string) =>
+    Session.run(Session.local(StackLogic, { seats: 1 }), checkpoint === undefined ? {} : { checkpoint })
+
+  const game = open()
+  for (let i = 0; i < 90; i++) yield* game.tick()
+  const save = game.checkpoint()
   const times: number[] = []
   let contacts = 0
   for (let i = 0; i < 300; i++) {
     const start = performance.now()
-    state = scene.step(state).state
+    yield* game.tick()
     times.push(performance.now() - start)
-    contacts += state.world.resource(physics.frame).contacts.length
+    contacts += game.world(Stack)!.resource(physics.frame).contacts.length
   }
-  if (!contacts || state.world.size !== 129) throw new Error("Expected 128 balls and contacts")
-  const checkpoint = scene.checkpoint(state)
-  let restored = yield* scene.restore(save)
-  while (restored.tick < state.tick) restored = scene.step(restored).state
-  if (scene.checkpoint(restored) !== checkpoint) throw new Error("Physics replay diverged")
+  if (!contacts || game.world(Stack)!.size !== 129) throw new Error("Expected 128 balls and contacts")
+  const checkpoint = game.checkpoint()
+  const restored = open(save)
+  while (restored.state.tick < game.state.tick) yield* restored.tick()
+  if (restored.checkpoint() !== checkpoint) throw new Error("Physics replay diverged")
   times.sort((a, b) => a - b)
   const percentile = (p: number) => +times[Math.ceil(times.length * p) - 1]!.toFixed(3)
   return {
-    checkpoint, contacts, replayTicks: state.tick - 90,
-    p50ms: percentile(0.50), p95ms: percentile(0.95), p99ms: percentile(0.99)
+    checkpoint,
+    contacts,
+    replayTicks: game.state.tick - 90,
+    p50ms: percentile(0.50),
+    p95ms: percentile(0.95),
+    p99ms: percentile(0.99)
   }
 }))

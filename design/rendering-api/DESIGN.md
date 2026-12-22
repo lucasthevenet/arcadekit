@@ -67,7 +67,7 @@ Input.actions(name, { steer: Input.axis(sources), boost: Input.button(sources, {
 Input.Bindings                                             // built-in local scene that owns every binding
 
 // Views, hosts, tests
-Browser.scene(logic).make({ view: (h, model) => ... })     // h.get, h.all, h.seats
+Browser.scene(logic).make({ uses?, view: (h, model) => ... }) // h.get, h.all, h.seats
 h.children.<name>(view, { key? })                          // draw a child that logic selected
 h.place(localView, { key?, props? })                       // add a local child from the view
 Browser.run(view, element)
@@ -90,7 +90,9 @@ Transitions are immutable and chain. A handler returns the last one, or `$` to c
 
 **`uses` belongs to the logic,** not to the contract. Contract modules therefore never import each other to declare a dependency, and two features can use each other without an import cycle.
 
-**Requirements.** `uses: [Course]` adds `Scene.InScope<"Course">` to the logic's requirement type, next to the services its effects need. This is Effect UI's `Component.Shared<Name>`: a tree removes it and a `Layer` never does. A scene's own needs are met by its unconditional children. Its children's needs are met by those and by the scene itself. A conditional child is not certain, so depending on it takes `Scene.optional`. An array is certain, because an empty collection still reads as an empty map. `Browser.run`, `Replay.run` and `Story` accept only a tree with no `InScope` left, and the error names the missing scene.
+A view reads what its logic uses. It may list more scenes in a `uses` of its own, because a view decides nothing: the board of a simulation can read this machine's camera, which the simulation itself may never depend on. Nothing promises those scenes are mounted, so every such read may be `undefined`.
+
+**Requirements.** `uses: [Course]` adds `Scene.InScope<"Course">` to the logic's requirement type, next to the services its effects need. This is Effect UI's `Component.Shared<Name>`: a tree removes it and a `Layer` never does. A scene's own needs are met by its unconditional children. Its children's needs are met by those and by the scene itself. A conditional child is not certain, so depending on it takes `Scene.optional`. Neither is a session, because its room may not have answered and a checkpoint it resumes from may be refused. An array is certain, because an empty collection still reads as an empty map. `Browser.run`, `Replay.run` and `Story` accept only a tree with no `InScope` left, and the error names the missing scene.
 
 ## 4. The six problems
 

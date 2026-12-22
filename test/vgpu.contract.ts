@@ -3,9 +3,9 @@ import type { DrawOptions, ShaderSource } from "vgpu"
 import { Vgpu } from "@arcadekit/vgpu"
 import { Asset } from "arcadekit/assets"
 import { BrowserHost, Renderer } from "arcadekit/browser"
-import { Art, Circuit } from "../examples/assets/assets.ts"
-import { WindRelay } from "../examples/relay/relay.ts"
-import { Race } from "../examples/race/race.ts"
+import { Art, SprintLogic } from "../examples/assets/assets.ts"
+import { WindRelay } from "./legacy-relay.ts"
+import { Race } from "./legacy-race.ts"
 
 declare const shader: ShaderSource
 declare const options: DrawOptions
@@ -37,7 +37,7 @@ Vgpu.scene(WindRelay).make({
 // @ts-expect-error the scene requires props
 BrowserHost.mountEffect(screen, {}, canvas)
 // @ts-expect-error manifests contain asset references
-Vgpu.scene(Circuit).withAssets({ Race: Art })
+Vgpu.scene(SprintLogic).withAssets({ Race: Art })
 const mount = BrowserHost.mountEffect(screen, { runId: "local" }, canvas)
 type Check<T extends true> = T
 type Equal<X, Y> = [X, Y] extends [Y, X] ? true : false

@@ -3,50 +3,54 @@ title: "Advanced testing"
 topics: [testing]
 ---
 
-`arcadekit/testing` uses the production scene, input and transport APIs. The [Echo Pass example](../../../../../../examples/testing/testing.ts) combines all four helpers in an offline test. The same checks run in Node and a browser.
+These helpers use the production scene, input and transport code, in Node and in a browser. The [Echo Pass example](../../../../../../examples/testing/testing.ts) combines them in one offline test.
 
-## Generate and replay scene inputs
+## Generate and replay play
 
-`Property.check` starts each case from a fresh initial state. It derives messages from the scene's Effect schemas, generates buttons and signed axes, and submits an ordered batch each tick. The scene's built-in invariants run at initialization and on every tick. Add a synchronous `invariant` to check the resulting frame against its previous state. Return `false` or throw to report a violation.
+`SceneProperty.check` plays a simulation with generated input. Each member of the roster holds controls at values their devices can produce and submits player messages. Both come from the contracts, so a case never does something a player could not do. The `invariants` a contract declares hold on every tick. Add an `invariant` to compare a commit with the one before it. Return `false` or throw to report a violation.
 
 ```ts
 import { Effect } from "effect"
-import { Property } from "arcadekit/testing"
-import { Race } from "./examples/race/race.ts"
+import { SceneProperty } from "arcadekit/testing"
+import { Race, RaceLogic } from "./examples/race/race.ts"
 
-const check = Property.check(Race, { runId: "final" }, {
+const check = SceneProperty.check(RaceLogic, {
+  props: { runId: "final" },
   seed: "race-21", runs: 100, minTicks: 1, maxTicks: 110,
   checkpointEvery: 20,
-  invariant: (frame, previous) => frame.state.model.distance >= previous.model.distance
+  invariant: (now, before) => now.model(Race)!.distance >= before.model(Race)!.distance
 })
 await Effect.runPromise(check)
 ```
 
-The default range is 1–60 ticks with up to two messages per tick. Set equal bounds for a fixed duration. `seed` controls Effect's generation and shrinking. `gameSeed` fixes the scene's random seed across cases. Otherwise each case includes its own generated seed. Supply `prepared` when the scene requires it. `checkpointEvery` optionally checks the encoded state after each restore and compares subsequent state, events, scheduled outcomes and receipts against uninterrupted play.
+The default is 1 to 60 ticks, two members, and up to two messages from each member per tick. Set equal bounds for a fixed duration. `seed` controls generation and shrinking. `simulationSeed` fixes the game's own seed. Otherwise each case has one of its own. `checkpointEvery` saves and restores along the way and compares what follows with uninterrupted play.
 
-- Use `Property.batch(scene, { message, input, maxMessages })` to customize generation. Pass the result as `batch` to `Property.check` or `Property.scenarios`. For example, provide an `Arbitrary` of player messages to exclude private timer messages. For correlated inputs and messages, provide your own `Arbitrary<Scene.Batch<D>>`. The default axis generator samples hundredths from −1 through 1.
-- A failed check returns `Property.Failure` through the Effect error channel. For `error.result._tag === "Falsified"`, inspect `initialInput`, `shrunkInput`, `shrinks` and `replay`. The error message includes the failing tick. Pass the token as `replay` with the same generator and invariant to repeat the search path. To keep a regression test after fixing the bug, run the concrete `shrunkInput` with `Property.run(scene, props, scenario, options)`. A replay token can report `ReplayMismatch` once the property passes. Shrinking is bounded and may find a local minimum.
-- For asynchronous or service-dependent properties, pass `Property.scenarios(scene, options)` to `Arbitrary.checkEffect` from `effect/Arbitrary`. Create mutable fixtures inside each evaluation, including during shrinking. [Property tests](../../../../../../test/property.test.ts) cover custom messages, shrinking, replay, prepared data and checkpoint divergence.
+- Input is generated for the root scene. Pass `scenes: [Race, Boat]` to include the controls and messages of its descendants. A message to a scene that is not there at that tick does nothing.
+- Pass `post` to generate your own messages, or `turn` when controls and messages depend on each other. A message that only a timer or the authority may send is never generated.
+- A failed check returns `SceneProperty.Failure` through the Effect error channel. When `error.result._tag` is `"Falsified"`, inspect `initialInput`, `shrunkInput`, `shrinks` and `replay`. The error message names the failing tick. Pass the token as `replay` with the same options to repeat the search. To keep a regression test after fixing the bug, run the concrete `shrunkInput` with `SceneProperty.run(logic, scenario, options)`. Shrinking is bounded and may find a local minimum.
+- For a property that needs services, pass `SceneProperty.scenarios(logic, options)` to `Arbitrary.checkEffect` from `effect`. Create mutable fixtures inside each evaluation, because shrinking evaluates many. [The property tests](../../../../../../test/scene-property.test.ts) cover custom messages, shrinking, replay and checkpoint divergence.
 
 ## Drive virtual devices
 
-`TestDevices.make` accepts the same layout, profile list and command capacity as `Input.controllers`. Schedule device changes at absolute ticks starting at one, or apply them immediately before the next sample.
+`TestDevices.seats` turns device changes into the frames a session receives. Give it the action groups of the game. Schedule a change for a tick, counted from one, or make it now for the next sample.
 
 ```ts
-import { Input } from "arcadekit"
+import { Actions } from "arcadekit"
 import { TestDevices } from "arcadekit/testing"
 
-const layout = Input.layout({ move: Input.axis() })
-const rig = TestDevices.make(layout, [Input.profile(layout, { name: "Default",
-  bindings: { move: Input.strongest(Input.keys("KeyA", "KeyD"), Input.padAxis("LeftX")) },
-  onPress: { Space: "dash" }
-})])
-rig.at(1, d => d.key("KeyD", true).tap("Space"))
-   .at(3, d => d.key("KeyD", false).axis(0, "LeftX", -0.5))
-const frames = rig.advance(3)
+const Dash = Actions.actions("dash", {
+  move: Actions.axis([Actions.keys("KeyA", "KeyD"), Actions.padAxis("LeftX")]),
+  jump: Actions.button([Actions.key("Space")])
+})
+const seats = TestDevices.seats({ actions: [Dash] })
+seats.at(1, d => d.key("KeyD", true).tap("Space"))
+  .at(3, d => d.key("KeyD", false).axis(0, "LeftX", -0.5))
+const moves = seats.advance(3).map(([frame]) => Actions.read(frame!, Dash.move)) // [1, 1, -0.5]
 ```
 
-For multiple seats, pass `{ players: 2 }` and call `frames()` once per tick. For a single seat, `sample()` advances one tick and returns `{ input, commands }`. Equal-tick callbacks run in insertion order. `pointer`, `touch` and `wheel` use the production coordinate conventions. Set individual gamepad axes or buttons by name or index, replace a full snapshot with `pad(slot, state)`, or unplug it with `pad(slot, null)`. `blur()` cancels held inputs and pending commands. [Device tests](../../../../../../test/devices.test.ts) cover focus changes, short taps, multiple touch contacts and controller disconnection.
+`sample()` advances one tick and returns one frame per seat. Pass `count: 2` for two seats and `bindings` to replace the defaults of a seat. `pointer`, `touch` and `wheel` use the production coordinates. Set one gamepad axis or button by name or index, replace a whole pad with `pad(slot, state)`, or unplug it with `pad(slot, null)`. `blur()` releases everything. [The action tests](../../../../../../test/actions.test.ts) cover short taps, repeats, rebinding and quantized axes.
+
+To press the keys of a game mounted in a page, provide `TestDevices.layer` around `Screen.run` or `Screen.attach` and use `yield* TestDevices.tap("Space")`. Without a page, `Story.run` has [its own `tap`](/guides/testing/#test-the-whole-application).
 
 ## Simulate a connection
 
@@ -94,7 +98,7 @@ const arrivals = await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
 })))
 ```
 
-The [client host tests](../../../../../../test/client-host.test.ts) raise the latency in the middle of a match and check that the prediction lead follows it up and back down.
+[The session tests](../../../../../../test/scene-multiplayer.test.ts) run two peers over such a link.
 
 ## Check resource lifetimes
 

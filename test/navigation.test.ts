@@ -1,10 +1,11 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
-import { Effect, Schema, pipe } from "effect"
-import { Scene, Tick } from "arcadekit"
+import { Schema, pipe } from "effect"
+import { Scene } from "arcadekit"
 import { Resource, World } from "arcadekit/ecs"
 import { Vec2 } from "arcadekit/math"
 import { Nav, Steering } from "arcadekit/navigation"
+import { Story } from "arcadekit/testing"
 
 const p = Vec2.make
 const box = (x: number, y: number) => [p(x, y), p(x + 1, y), p(x + 1, y + 1), p(x, y + 1)]
@@ -189,30 +190,30 @@ it("following a corridor boundary keeps the fixed coordinate exactly on the mesh
   }
 })
 
-it.effect("a scene can branch and resume an in-flight search stored as an ECS resource", () => Effect.gen(function*() {
+it("a scene can branch and resume an in-flight search stored as an ECS resource", () => {
   const map = Nav.grid([[1, 1, 1], [0, 0, 1], [1, 1, 1]])
   const route = Resource.make("Route", Nav.searchSchema, () => Nav.start(map, Vec2.zero, p(0, 2)))
-  const scene = Scene.define({
-    name: "Patrol", clock: Tick.fixed(60), world: World.define({ components: [], resources: [route] }), model: Schema.Struct({})
-  }).logic({
-    init: () => ({}),
-    step({ world, model }) {
-      world.setResource(route, Nav.advance(world.resource(route), 2))
-      return model
-    }
+  const Patrol = Scene.simulation({
+    name: "Patrol", world: World.define({ components: [], resources: [route] })
   })
-  const first = scene.step(scene.initial({})).state
-  const saved = scene.checkpoint(first)
-  let replay = yield* scene.restore(saved)
-  let live = first
+  const PatrolLogic = Patrol.logic({
+    step: $ => $.write(world => void world.setResource(route, Nav.advance(world.resource(route), 2)))
+  })
+  const live = Story.simulate(PatrolLogic)
+  live.tick()
+  const saved = live.checkpoint()
+  const replay = Story.simulate(PatrolLogic)
+  replay.restore(saved)
   for (let i = 0; i < 4; i++) {
-    live = scene.step(live).state
-    replay = scene.step(replay).state
-    assert.equal(scene.checkpoint(live), scene.checkpoint(replay))
+    live.tick()
+    replay.tick()
+    assert.equal(live.checkpoint(), replay.checkpoint())
   }
-  assert.equal(live.world.resource(route)._tag, "Found")
-  assert.equal(scene.checkpoint(first), saved)
-}))
+  assert.equal(live.world(Patrol)!.resource(route)._tag, "Found")
+  const again = Story.simulate(PatrolLogic)
+  again.restore(saved)
+  assert.equal(again.checkpoint(), saved)
+})
 
 it("steering slows near a goal and consumes a distance budget across repeated points and turns", () => {
   assert.deepEqual(Steering.seek(Vec2.zero, p(3, 4), 5), p(3, 4))

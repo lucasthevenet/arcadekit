@@ -33,8 +33,8 @@ it("reaches the shifted gems by jumping ten ticks later", () => {
   const original = simulate(48)
   const delayed = simulate(58)
 
-  expect(original.at(-1)!.model.collected).toEqual([180])
-  expect(delayed.at(-1)!.model.collected).toEqual([148, 180, 212])
+  expect(original.at(-1)!.collected).toEqual([180])
+  expect(delayed.at(-1)!.collected).toEqual([148, 180, 212])
 })
 ```
 
@@ -42,4 +42,4 @@ Run the test again, then play with `pnpm dev`. The Canvas view already reads the
 
 ## Keep building
 
-Try [adding a score display](/guides/ui/), [animating the runner](/guides/animation/) or [recording a run](/guides/replay/). You can also [browse all guides](/guides/) or look up [`Scene.step` in the reference](/api/core/scene/).
+Try [adding a score display](/guides/ui/), [animating the runner](/guides/animation/) or [recording a run](/guides/replay/). You can also [browse all guides](/guides/) or look up [scenes in the reference](/api/core/scene/).

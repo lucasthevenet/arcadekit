@@ -7,7 +7,7 @@ import { ClientHost } from "arcadekit/client"
 import { Multiplayer } from "arcadekit/multiplayer"
 import { ServerHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
-import { Race, Dash } from "../examples/multiplayer/multiplayer.ts"
+import { Race, Dash } from "./legacy-track.ts"
 
 const online = Race.definition
 

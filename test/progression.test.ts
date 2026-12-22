@@ -1,11 +1,14 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
-import { Deferred, Effect, Option, Result, Schema } from "effect"
-import { Policy, Scene } from "arcadekit"
-import { Multiplayer } from "arcadekit/multiplayer"
+import { Effect, Option, Result, Schema } from "effect"
+import { Actions, Player, Policy, Session } from "arcadekit"
 import { Progression } from "arcadekit/progression"
 import { Save } from "arcadekit/save"
-import { air, canExtend, LeveledUp, Move, ReefRunner, Respec, Train, won } from "../examples/progression/progression.ts"
+import { Story } from "arcadekit/testing"
+import {
+  air, canExtend, LeveledUp, type Model, Move, ReefRunner, ReefRunnerLogic, Respec, Train,
+  won
+} from "../examples/progression/progression.ts"
 
 const Track = Progression.define({
   name: "Pilot",
@@ -187,102 +190,151 @@ it.effect("durable saves rebuild the unspent balance, including after a partial 
     assert.deepEqual(Track.train(read, "Lift"), Track.train(pilot, "Lift"))
   }).pipe(Effect.provide(Save.memory)))
 
+
 const move = (to: number) => new Move({ to })
 const tank = new Train({ skill: "Tank" })
 const fins = new Train({ skill: "Fins" })
 const magnet = new Train({ skill: "Magnet" })
+const diver = Player.Id.make("diver")
+const rival = Player.Id.make("rival")
 
-it.effect("one catch can cross two levels, and backtracking or changing upgrades never duplicates rewards", () => Effect.gen(function*() {
-  const start = ReefRunner.initial({})
-  const first = ReefRunner.step(start, { messages: [move(1), tank, fins, move(9)].map(ReefRunner.local) })
-  assert.deepEqual(first.events.map(e => e._tag),
+/** A dive on its own, with a helper that plays a whole turn's worth of messages in one tick. */
+const dive = () => {
+  const story = Story.simulate(ReefRunnerLogic, { roster: [diver] })
+  let seen = 0
+  return {
+    story,
+    reef: () => story.model(ReefRunner)!,
+    play(...messages: ReadonlyArray<Move | Train | Respec>) {
+      for (const message of messages) story.submit(diver, ReefRunner, message)
+      story.tick()
+      const fresh = story.events.slice(seen)
+      seen = story.events.length
+      return fresh
+    }
+  }
+}
+const tags = (facts: readonly { readonly tag: string }[]) => facts.map(fact => fact.tag)
+
+it("one catch can cross two levels, and backtracking or changing upgrades never duplicates rewards", () => {
+  const { play, reef, story } = dive()
+  assert.deepEqual(tags(play(move(1), tank, fins, move(9))),
     ["Moved", "Collected", "LeveledUp", "Trained", "Blocked", "NeedFins"])
-  const surface = ReefRunner.step(first.state, { messages: [new Respec(), tank, new Respec(), tank].map(ReefRunner.local) })
-  assert.equal(air(surface.state.model), 15)
-  const catchUp = ReefRunner.step(surface.state, { messages: [2, 9, 10, 9, 16].map(move).map(ReefRunner.local) })
-  assert.deepEqual(catchUp.events.flatMap(e => e._tag === "LeveledUp" ? [e.level] : []), [3, 4])
-  assert.equal(catchUp.state.model.diver.xp, 50)
-  const resume = yield* ReefRunner.restore(ReefRunner.checkpoint(catchUp.state))
-  const finish = { messages: [tank, ...[23, 22, 23, 24, 31, 32, 33, 34, 33].map(move)].map(ReefRunner.local) }
-  const arrived = ReefRunner.step(resume, finish)
-  assert.ok(won(arrived.state.model))
-  assert.equal(arrived.state.model.diver.xp, 80)
-  assert.equal(air(arrived.state.model), 6)
-  assert.equal(arrived.events.at(-1)!._tag, "Finished")
-  assert.deepEqual(arrived.events.flatMap(e => e._tag === "Unlocked" ? [e.reward] : []), ["Vault"])
-  assert.equal(ReefRunner.checkpoint(arrived.state), ReefRunner.checkpoint(ReefRunner.step(catchUp.state, finish).state))
-}))
+  play(new Respec(), tank, new Respec(), tank)
+  assert.equal(air(reef()), 15)
+  const catchUp = play(...[2, 9, 10, 9, 16].map(move))
+  assert.deepEqual(
+    catchUp.flatMap(fact => fact.tag === "LeveledUp" ? [(fact.body as { readonly level: number }).level] : []),
+    [3, 4]
+  )
+  assert.equal(reef().diver.xp, 50)
+
+  // The same ending, once from here and once from a checkpoint of here, agrees commit for commit.
+  const saved = story.checkpoint()
+  const finish: ReadonlyArray<Move | Train> = [tank, ...[23, 22, 23, 24, 31, 32, 33, 34, 33].map(move)]
+  const arrived = play(...finish)
+  assert.ok(won(reef()))
+  assert.equal(reef().diver.xp, 80)
+  assert.equal(air(reef()), 6)
+  assert.equal(tags(arrived).at(-1), "Finished")
+  assert.deepEqual(
+    arrived.flatMap(fact => fact.tag === "Unlocked" ? [(fact.body as { readonly reward: string }).reward] : []),
+    ["Vault"]
+  )
+  const ending = story.checkpoint()
+  const resumed = dive()
+  resumed.story.restore(saved)
+  resumed.play(...finish)
+  assert.equal(resumed.story.checkpoint(), ending)
+})
 
 it("a magnet picks up neighbors, and an empty tank stops movement until capacity increases", () => {
-  const start = ReefRunner.initial({})
-  const quick = ReefRunner.step(start, { messages: [move(1), fins, move(9), move(16), magnet, move(23)].map(ReefRunner.local) })
-  assert.equal(quick.state.model.diver.xp, 50)
-  assert.equal(quick.state.model.remaining.includes(22), false)
-  const tired = ReefRunner.step(start, { messages: Array.from({ length: 13 }, (_, i) => move(1 - i % 2)).map(ReefRunner.local) })
-  assert.equal(air(tired.state.model), 0)
-  assert.ok(canExtend(tired.state.model))
-  assert.equal(tired.events.at(-1)!._tag, "OutOfAir")
-  assert.equal(tired.state.model.diver.xp, 10)
-  const extended = ReefRunner.step(tired.state, { messages: [tank, move(1), new Respec(), tank].map(ReefRunner.local) })
-  assert.equal(air(extended.state.model), 3)
-  assert.equal(extended.state.model.diver.xp, 10)
-  const exhausted = ReefRunner.step(extended.state, { messages: [move(0), move(1), move(0), new Respec()].map(ReefRunner.local) })
-  assert.equal(canExtend(exhausted.state.model), false)
+  const fast = dive()
+  fast.play(move(1), fins, move(9), move(16), magnet, move(23))
+  assert.equal(fast.reef().diver.xp, 50)
+  assert.equal(fast.reef().remaining.includes(22), false)
+
+  const slow = dive()
+  const tired = slow.play(...Array.from({ length: 13 }, (_, i) => move(1 - i % 2)))
+  assert.equal(air(slow.reef()), 0)
+  assert.ok(canExtend(slow.reef()))
+  assert.equal(tags(tired).at(-1), "OutOfAir")
+  assert.equal(slow.reef().diver.xp, 10)
+  slow.play(tank, move(1), new Respec(), tank)
+  assert.equal(air(slow.reef()), 3)
+  assert.equal(slow.reef().diver.xp, 10)
+  slow.play(move(0), move(1), move(0), new Respec())
+  assert.equal(canExtend(slow.reef()), false)
 })
 
 it.effect("a competing upgrade rolls back predicted movement and XP before confirmed level rewards run", () =>
   Effect.gen(function*() {
     const paid: number[] = []
-    const done = yield* Deferred.make<void>()
-    const rewards = Policy.on(ReefRunner, LeveledUp).make(({ event }) => Effect.gen(function*() {
-      paid.push(event.level)
-      if (paid.length === 2) yield* Deferred.succeed(done, undefined)
-    }))
-    const rules = Multiplayer.bind(Multiplayer.define(ReefRunner.pipe(Scene.withPolicy(rewards)), {
-      maxPlayers: 2, hashInterval: 1
-    }), ["first", "second"])
-    const host = yield* Multiplayer.host(rules, {}, { match: "reef" })
-    const snapshot = yield* host.snapshot("first")
-    const first = yield* Multiplayer.client(rules, "first", snapshot)
-    const second = yield* Multiplayer.client(rules, "second", yield* host.snapshot("second"))
-    yield* second.player.send(move(1))
-    yield* host.receive("second", (yield* second.step()).packet)
-    yield* host.step()
-    const point = yield* host.confirm()
-    yield* first.receive(point)
-    yield* second.receive(point)
-    yield* first.player.send(new Train({ skill: "Tank" }))
-    const late = yield* first.step()
-    yield* second.player.send(new Train({ skill: "Fins" }))
-    yield* second.player.send(move(9))
-    yield* host.receive("second", (yield* second.step()).packet)
-    yield* host.step()
-    yield* second.player.send(move(16))
-    yield* host.receive("second", (yield* second.step()).packet)
-    yield* host.step()
-    assert.equal(yield* host.read(s => s.predicted.model.diver.xp), 40)
-    const correction = yield* host.receive("first", late.packet)
-    assert.deepEqual(correction.rollback, { from: 2, through: 3 })
-    const corrected = yield* host.read(s => s.predicted.model)
+    const rewards = Policy.onConfirmed(ReefRunner, LeveledUp).make(({ event }) =>
+      Effect.sync(() => {
+        paid.push(event.level)
+        return []
+      })
+    )
+    const empty: Actions.Frame = { actions: {}, groups: [], messages: [] }
+    const roster = [diver, rival]
+    const open = () =>
+      Session.run(Session.online(ReefRunnerLogic, { room: "reef", seats: 2 }), {
+        role: "authority", authority: diver, policies: [rewards]
+      })
+    /** One member's frame carrying one message, as it looks once it has crossed a network. */
+    const framed = (player: Player.Id, message: Move | Train): Actions.Frame => {
+      const source = open()
+      source.send(player, "ReefRunner", message)
+      return JSON.parse(JSON.stringify(source.outgoing(player, empty)))
+    }
+    const upgrade = framed(diver, tank)
+    const rush = [fins, move(9), move(16)].map(message => framed(rival, message))
+    const route = [move(2), move(9), move(16)].map(message => framed(rival, message))
+    const read = (game: ReturnType<typeof open>) =>
+      game.state.nodes.find(node => node.path === "ReefRunner")!.model as Model
+
+    const game = open()
+    // The rival's first move is in on time, and its reward is confirmed.
+    game.line.enroll(1, roster)
+    game.line.submit(1, diver, empty)
+    game.line.submit(1, rival, framed(rival, move(1)))
+    game.line.advance()
+    yield* game.confirm(1)
+    assert.deepEqual(paid, [2])
+
+    // The diver's upgrade is late, so ticks 2 to 5 are predicted with the point still unspent.
+    for (const tick of [2, 3, 4, 5]) {
+      game.line.enroll(tick, roster)
+      game.line.submit(tick, rival, rush[tick - 3] ?? empty)
+      game.line.advance()
+    }
+    const predicted = read(game)
+    assert.equal(predicted.diver.xp, 40)
+    assert.equal(predicted.position, 16)
+    assert.deepEqual(paid, [2])
+
+    // It lands, takes the point for Tank, and the rival's fins and every move that needed them go with it.
+    for (const tick of [2, 3, 4, 5]) game.line.submit(tick, diver, tick === 2 ? upgrade : empty)
+    yield* game.confirm(5)
+    const corrected = read(game)
+    assert.ok(game.progress().rollbacks > 0)
     assert.equal(corrected.position, 1)
     assert.equal(corrected.diver.xp, 10)
     assert.equal(corrected.diver.ranks.Tank, 1)
+    assert.equal(corrected.diver.ranks.Fins, 0)
     assert.ok(corrected.remaining.includes(16))
-    for (let i = 0; i < 2; i++) {
-      const packet = yield* host.confirm()
-      yield* first.receive(packet)
-      yield* second.receive(packet)
+    // Level 3 was only ever predicted, so no reward was paid for it.
+    assert.deepEqual(paid, [2])
+
+    // The gold is still there, and swimming straight down earns the level for real.
+    for (const tick of [6, 7, 8]) {
+      game.line.enroll(tick, roster)
+      game.line.submit(tick, diver, empty)
+      game.line.submit(tick, rival, route[tick - 6]!)
+      game.line.advance()
+      yield* game.confirm(tick)
     }
-    assert.equal(paid.includes(3), false)
-    for (const stop of [2, 9, 16]) yield* second.player.send(move(stop))
-    const route = yield* second.step()
-    yield* host.receive("second", route.packet)
-    yield* host.step()
-    const packet = yield* host.confirm()
-    yield* first.receive(packet)
-    yield* second.receive(packet)
-    yield* Deferred.await(done)
+    assert.equal(read(game).diver.xp, 40)
     assert.deepEqual(paid, [2, 3])
-    assert.equal(yield* first.checkpoint, yield* host.checkpoint)
-    assert.equal(yield* second.checkpoint, yield* host.checkpoint)
   }))

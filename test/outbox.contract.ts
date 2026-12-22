@@ -1,6 +1,6 @@
 import { Outbox } from "arcadekit/outbox"
 import { Policy } from "arcadekit"
-import { Race, Finished } from "../examples/race/race.ts"
+import { Race, Finished } from "./legacy-race.ts"
 import { harbor, parcel } from "../examples/outbox/outbox.ts"
 const { queue } = harbor(Outbox.memory())
 queue.commit(parcel("one", 100))

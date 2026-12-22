@@ -22,6 +22,18 @@ export function strongest(
   }, 0)
 }
 
+/** What one node reads for one action of one named member. Neutral while a scene elsewhere captures it. */
+export function received(
+  hears: (live: Live, player: string, action: string) => boolean,
+  { frames }: Input,
+  live: Live,
+  player: string,
+  action: string
+) {
+  const raw = hears(live, player, action) ? frames[player]?.actions[action] ?? 0 : 0
+  return typeof raw === "number" ? raw : Number(raw.held || raw.pressed)
+}
+
 export function route(
   order: readonly Live[],
   spent: State["spent"],
@@ -49,7 +61,10 @@ export function route(
     const nested = captors.filter(live => live !== winner && inside(live, winner))
     return nested.length > 0 ? front(nested) : winner
   }
-  const captor = (player: string, action: string) => front(order.filter(live => withholds(live, player, action)))
+  // Most ticks have no captor at all, and every read of every scene asks.
+  const captors = order.filter(live => live.scene.captures !== undefined)
+  const captor = (player: string, action: string) =>
+    captors.length === 0 ? undefined : front(captors.filter(live => withholds(live, player, action)))
 
   const blocked = new Map(roster.map(player => {
     const { actions, groups } = frames[player] ?? neutral
@@ -78,7 +93,7 @@ export function route(
     /** Whether this node answers to a member at all: its owner, and the seat that opened it, come first. */
     listens,
     /** The scene that captures everything, if one does. Views outside it are inert. */
-    modal: front(order.filter(live => live.scene.captures === "all")),
+    modal: front(captors.filter(live => live.scene.captures === "all")),
     hears(live: Live, player: string, action: string) {
       if (!listens(live, player) || blocked.get(player)?.now.has(action)) return false
       const winner = captor(player, action)

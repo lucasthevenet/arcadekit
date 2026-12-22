@@ -1,21 +1,43 @@
 import { Requests, RunRequested } from "./requests.ts"
 import { Context, Effect, Schema, type Scope } from "effect"
+import { UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Scene, Session } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Audio } from "arcadekit/audio"
-import { WebAudio } from "arcadekit/browser"
+import { Screen, WebAudio } from "arcadekit/browser"
+import { Actions } from "arcadekit"
 import { Select, Ui } from "arcadekit/ui"
-import { Cues, Practice } from "../examples/audio/cues.ts"
-import { Hud, RaceHud } from "../examples/audio/hud.ts"
-import { Boost, Finished, Race } from "../examples/race/race.ts"
-import { Lobby, Start } from "../examples/relay/relay.ts"
+import { Cues } from "../examples/audio/cues.ts"
+import { PracticeView } from "../examples/audio/feedback-canvas.ts"
+import { Boost, Finished, Race } from "./legacy-race.ts"
+import { Lobby, Start } from "./legacy-relay.ts"
+
+// The Effect UI overlay bridges the old runtime only, so its fixture lives here now that Wind Sprint is a tree.
+const Click = UiSchema.TaggedEnum({ Boost: {} })
+const Requested = UiSchema.TaggedEnum({ RequestedBoost: {} })
+export const RaceHud = Html.component({
+  name: "RaceHud",
+  props: Schema.Struct({ charges: Schema.Int, finished: Schema.Boolean }),
+  model: Schema.Struct({}),
+  message: Click,
+  events: Requested
+}).make({
+  init: () => ({}),
+  update: { Boost: $ => $.emit(Requested.RequestedBoost()) },
+  view: h => h.button.on("click", Click.Boost()).children(String(h.props.charges))
+})
+const Hud = Ui.overlay(Race, RaceHud, {
+  props: Select.struct({ charges: m => m.charges, finished: m => m.finished }),
+  messages: { RequestedBoost: () => new Boost() }
+})
 
 type Check<T extends true> = T
 type Equal<X, Y> = [X, Y] extends [Y, X] ? true : false
 class Log extends Context.Service<Log, { log: (value: number) => void }>()("HUD/Log") {}
-const opening = Session.open(Practice, { runId: "practice" })
-declare const match: Effect.Success<typeof opening>
+const Pad = Actions.actions("contract", { boost: Actions.button([Actions.key("Space")]) })
+const opening = Screen.run(PracticeView, element, { actions: [Pad] })
+declare const match: Session.Session<typeof Race.spec>
 declare const session: Session.Session<typeof Race.spec>
 declare const menu: Session.Session<typeof Lobby.spec>
 declare const element: HTMLElement
@@ -35,8 +57,10 @@ const panel = Ui.custom(Race, {
 })
 const controls = Ui.mount(session, panel, "controls")
 export type Checks = [
+  // A tree that cues sound carries the device and the asset store, and its cues never fail the host. A host fails
+  // only for an asset its store could not load, whether or not this tree draws one.
   Check<Equal<Effect.Services<typeof opening>, Asset.Store | Audio.Mixer | Scope.Scope>>,
-  Check<Equal<Effect.Error<typeof opening>, Audio.AudioError | Asset.LoadError>>,
+  Check<Equal<Effect.Error<typeof opening>, Asset.LoadError>>,
   Check<Equal<Effect.Services<typeof display>, Scope.Scope>>,
   Check<Equal<Effect.Services<typeof controls>, Log | Scope.Scope>>,
   Check<Equal<Effect.Services<typeof shot>, Asset.Store | Audio.Mixer | Scope.Scope>>,
@@ -71,8 +95,8 @@ Audio.on(Race, Finished, { clip: Cues.finish, delivery: "predicted" })
 // @ts-expect-error the cue must belong to a declared event
 Audio.on(Race, RunRequested, { clip: Cues.finish })
 // @ts-expect-error this composition does not include Lobby
-Practice.pipe(Scene.withPolicy(Audio.on(Requests, RunRequested, { clip: Cues.boost })))
+Race.pipe(Scene.withPolicy(Audio.on(Requests, RunRequested, { clip: Cues.boost })))
 // @ts-expect-error no device or store was supplied
 Effect.runPromise(Effect.scoped(shot))
 // @ts-expect-error the match is closed over its registered scenes
-match.send(Lobby, new Start({ runId: "lobby" }))
+match.send(new Start({ runId: "lobby" }))

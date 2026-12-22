@@ -1,14 +1,30 @@
-import { Effect, type Scope } from "effect"
-import { Session, Scene } from "arcadekit"
+import { Effect, Schema, type Scope } from "effect"
+import { Scene, Session, Tick } from "arcadekit"
 import { Asset } from "arcadekit/assets"
-import { Browser, BrowserHost, Canvas } from "arcadekit/browser"
+import { Browser, BrowserHost, Canvas, Screen } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
-import { Art, Circuit, Sprint } from "../examples/assets/assets.ts"
-import { Race } from "../examples/race/race.ts"
-import { Lobby, WindRelay } from "../examples/relay/relay.ts"
+import { Art, Course, GarageLogic, SprintLogic } from "../examples/assets/assets.ts"
+import { Race } from "./legacy-race.ts"
+import { Lobby, WindRelay } from "./legacy-relay.ts"
 
 type Check<T extends true> = T
 type Equal<X, Y> = [X, Y] extends [Y, X] ? true : false
+
+/**
+ * Preparation belongs to the scene API this phase replaces, and the example no longer has a scene with it, so these
+ * checks keep one of their own until phase 6 deletes them with the API.
+ */
+const Sprint = Scene.define({
+  name: "Prepared", clock: Tick.fixed(60),
+  prepared: Schema.Struct({ course: Course }),
+  model: Schema.Struct({ x: Schema.Int })
+}).logic({
+  init: $ => ({ x: $.prepared.course.start }),
+  step: $ => $.evolve({ x: x => Math.min($.prepared.course.finish, x + $.prepared.course.speed) })
+})
+const Circuit = Sprint.pipe(Scene.withPreparation(Scene.prepare(Sprint, Effect.gen(function*() {
+  return { course: yield* Asset.acquire(Art.course) }
+}))))
 
 const acquire = Asset.acquire(Art.course)
 const batch = Asset.load(Art)
@@ -35,7 +51,36 @@ const mounted = BrowserHost.mountEffect(
   }),
   {}, document.createElement("canvas")
 )
+/** The same manifest on a kernel panel: `h.assets` is typed, and `Asset.Store` reaches the host that draws it. */
+const car = Canvas.scene(SprintLogic).withAssets({ car: Art.car }).make({
+  size: [480, 160],
+  view(h) {
+    // @ts-expect-error undeclared asset
+    void h.assets.course
+    return h.image("car", { image: h.assets.car, x: 0, y: 0, width: 48, height: 32 })
+  }
+})
+const bare = Canvas.scene(SprintLogic).make({ size: [480, 160], view: h => {
+  // @ts-expect-error this panel declared no assets
+  void h.assets
+  return []
+} })
+const at = document.createElement("div")
+const tree = Screen.run(Screen.scene(GarageLogic).make({ view: h => h.main(h.children.sprint(car)) }), at, {})
+// A root whose own logic loads nothing, so the only store in its requirements could come from the panel it draws.
+const Shed = Scene.local({ name: "Shed" })
+const ShedLogic = Shed.logic({
+  children: () => ({
+    sprint: Session.local(SprintLogic, { props: { course: { name: "Dry", start: 0, finish: 1, speed: 1 } } })
+  })
+})
+const plain = Screen.run(Screen.scene(ShedLogic).make({ view: h => h.main(h.children.sprint(bare)) }), at, {})
+
 export type Checks = [
+  Check<Equal<Effect.Error<typeof tree>, Asset.LoadError>>,
+  Check<Asset.Store extends Effect.Services<typeof tree> ? true : false>,
+  // A panel that declares no manifest does not drag the store into the host that draws it.
+  Check<Asset.Store extends Effect.Services<typeof plain> ? false : true>,
   Check<Equal<Effect.Services<typeof acquire>, Scope.Scope | Asset.Store>>,
   Check<Equal<Effect.Error<typeof acquire>, Asset.LoadError>>,
   Check<Equal<Effect.Success<typeof acquire>["speed"], number>>,

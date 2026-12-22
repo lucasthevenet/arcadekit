@@ -2,8 +2,8 @@ import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Cause, Context, Deferred, Effect, Schema } from "effect"
 import { Session, Scene } from "arcadekit"
-import { Race } from "../examples/race/race.ts"
-import { Lobby, PauseRun, ReturnHome, Start, WindRelay } from "../examples/relay/relay.ts"
+import { Race } from "./legacy-race.ts"
+import { Lobby, PauseRun, ReturnHome, Start, WindRelay } from "./legacy-relay.ts"
 
 class Log extends Context.Service<Log, { write: (line: string) => void }>()("test/Log") {}
 

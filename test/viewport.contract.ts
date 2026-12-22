@@ -1,8 +1,8 @@
 import { Context, Effect } from "effect"
 import { Asset } from "arcadekit/assets"
 import { Browser, BrowserHost, Canvas } from "arcadekit/browser"
-import { ArenaLogic, Boost, Play, RallyLogic } from "../examples/rally/rally.ts"
-import { PongLogic } from "../examples/pong/pong.ts"
+import { ArenaLogic, Boost, Play, RallyLogic } from "./legacy-rally.ts"
+import { Race } from "./legacy-race.ts"
 
 const board = Canvas.scene(ArenaLogic).withAssets({ sign: Asset.text("sign") }).make({
   size: [800, 360],
@@ -22,7 +22,7 @@ type Check<T extends true> = T
 type Equal<X, Y> = [X, Y] extends [Y, X] ? true : false
 export type WithAssets = Check<Equal<Effect.Services<typeof mounted>, Asset.Store>>
 
-Browser.scene(PongLogic).make({
+Browser.scene(Race).make({
   view: h => {
     // @ts-expect-error Wrong game for this viewport.
     h.viewport(board)
@@ -38,7 +38,7 @@ Browser.scene(RallyLogic).make({
   view: h => h.viewport(board)
 })
 
-const court = Canvas.scene(PongLogic).make({ size: [100, 100], view: () => [] })
+const court = Canvas.scene(Race).make({ size: [100, 100], view: () => [] })
 const rally = Browser.scene(RallyLogic).make({
   view: h => {
     // @ts-expect-error Wrong renderer for the arena.

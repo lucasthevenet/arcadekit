@@ -1,12 +1,18 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Effect, Option, Result, Schema } from "effect"
-import { Scene, Tick } from "arcadekit"
+import { Actions, Player, Scene, Session } from "arcadekit"
 import { Component, Prefab, Query, World } from "arcadekit/ecs"
 import { Crafting, Inventory } from "arcadekit/inventory"
-import { Multiplayer } from "arcadekit/multiplayer"
 import { Save } from "arcadekit/save"
-import { Brew, coins, Deliver, Moonbrew, Satchel } from "../examples/inventory/inventory.ts"
+import { Story } from "arcadekit/testing"
+import {
+  Brew, coins, Deliver, type Model, Moonbrew, MoonbrewLogic, Satchel
+} from "../examples/inventory/inventory.ts"
+
+/** The shop's bag as one session predicts it now. */
+const read = (game: { readonly state: { readonly nodes: readonly { readonly path: string; readonly model: unknown }[] } }) =>
+  (game.state.nodes.find(node => node.path === "Moonbrew")!.model as Model).bag
 
 const items = { Clay: { stack: 4 }, Cup: { stack: 2 }, Mold: { stack: 1 }, Glass: { stack: 3 } }
 const Bag = Inventory.define({ name: "Bag", slots: 4, items })
@@ -147,27 +153,33 @@ it.effect("ECS owners and durable profiles preserve exact slots on restore", () 
   const owner = Prefab.make("Owner", { backpack })
   const query = Query.make({ read: { backpack } })
   const initial = ok(Bag.move(Bag.initial({ Clay: 3 }), 0, 3, 2))
-  const scene = Scene.define({
-    name: "Market", clock: Tick.fixed(30), model: Schema.Int, world: World.define({ components: [backpack] })
-  }).logic({
+  const Market = Scene.simulation({
+    name: "Market", model: Schema.Int, world: World.define({ components: [backpack] })
+  })
+  const MarketLogic = Market.logic({
     init({ world }) {
       world.spawn(owner, { backpack: initial })
       world.spawn(owner, { backpack: Bag.initial() })
       return 0
     },
-    step({ world, model }) {
-      const rows = world.rows(query)
+    step($) {
+      const rows = $.world.rows(query)
       const a = rows[0]!, b = rows[1]!
       const next = ok(Bag.transfer(a.backpack, b.backpack, { Clay: 1 }))
-      world.set(a.entity, backpack, next.source)
-      world.set(b.entity, backpack, next.target)
-      return model + 1
+      return $.write(world => {
+        world.set(a.entity, backpack, next.source)
+        world.set(b.entity, backpack, next.target)
+      }).set($.model + 1)
     }
   })
-  const state = scene.initial({})
-  const restored = yield* scene.restore(scene.checkpoint(state))
-  assert.deepEqual(restored.world.rows(query)[0]!.backpack, initial)
-  assert.equal(scene.checkpoint(scene.step(restored).state), scene.checkpoint(scene.step(state).state))
+  const story = Story.simulate(MarketLogic)
+  const start = story.checkpoint()
+  const restored = Story.simulate(MarketLogic)
+  restored.restore(start)
+  assert.deepEqual(restored.world(Market)!.rows(query)[0]!.backpack, initial)
+  restored.tick()
+  story.tick()
+  assert.equal(restored.checkpoint(), story.checkpoint())
   const profile = Save.define("pack", { version: 1, schema: Bag.schema })
   yield* Effect.gen(function*() {
     yield* profile.write({ slot: "a", value: initial, expectedRevision: 0 })
@@ -208,43 +220,59 @@ it("random transfers and rearrangements conserve every item and agree with the c
   }
 })
 
-it("the same order cannot consume or pay twice, including multiple messages in one tick", () => {
-  const brew = new Brew({ recipe: "Rose" }), deliver = new Deliver({ recipe: "Rose" })
-  const frame = Moonbrew.step(Moonbrew.initial({}), { messages: [brew, brew, deliver, deliver, brew].map(Moonbrew.local) })
-  assert.deepEqual(frame.events.map(e => e._tag),
+
+const me = Player.Id.make("first")
+const rival = Player.Id.make("second")
+
+it("the same order cannot consume or pay twice, including several messages in one tick", () => {
+  const story = Story.simulate(MoonbrewLogic, { roster: [me] })
+  for (const message of [new Brew({ recipe: "Rose" }), new Brew({ recipe: "Rose" }), new Deliver({ recipe: "Rose" }),
+    new Deliver({ recipe: "Rose" }), new Brew({ recipe: "Rose" })]) story.submit(me, Moonbrew, message)
+  story.tick()
+  assert.deepEqual(story.events.map(fact => fact.tag),
     ["Brewed", "AlreadyBrewed", "Delivered", "Blocked", "AlreadyBrewed"])
-  assert.equal(coins(frame.state.model), 15)
-  assert.equal(Satchel.count(frame.state.model.bag, "Moonleaf"), 1)
-  assert.equal(Satchel.count(frame.state.model.delivered, "Rose"), 1)
+  const shop = story.model(Moonbrew)!
+  assert.equal(coins(shop), 15)
+  assert.equal(Satchel.count(shop.bag, "Moonleaf"), 1)
+  assert.equal(Satchel.count(shop.delivered, "Rose"), 1)
 })
 
-it.effect("late multiplayer crafting rolls back a competing brew without spending the shared stock twice", () =>
-  Effect.gen(function*() {
-    const rules = Multiplayer.bind(Multiplayer.define(Moonbrew, {
-      maxPlayers: 2, hashInterval: 1
-    }), ["first", "second"])
-    const host = yield* Multiplayer.host(rules, {}, { match: "shop" })
-    const snapshot = yield* host.snapshot("first")
-    const first = yield* Multiplayer.client(rules, "first", snapshot)
-    const second = yield* Multiplayer.client(rules, "second", yield* host.snapshot("second"))
-    yield* second.player.send(new Brew({ recipe: "Dew" }))
-    const early = yield* second.step()
-    yield* host.receive("second", early.packet)
-    yield* host.step()
-    assert.equal(yield* host.read(s => Satchel.count(s.predicted.model.bag, "Dew")), 1)
-    yield* first.player.send(new Brew({ recipe: "Rose" }))
-    const late = yield* host.receive("first", (yield* first.step()).packet)
-    assert.deepEqual(late.rollback, { from: 1, through: 1 })
-    const packet = yield* host.confirm()
-    yield* first.receive(packet)
-    yield* second.receive(packet)
-    const expected = Moonbrew.step(Moonbrew.initial({}, { players: 2 }), { messages: [
-      Moonbrew.local(new Brew({ recipe: "Rose" })), { player: { slot: 1 }, message: new Brew({ recipe: "Dew" }) }
-    ] })
-    assert.equal(expected.events[1]!._tag, "Blocked")
-    assert.equal(Satchel.count(expected.state.model.bag, "Moonleaf"), 1)
-    assert.equal(Satchel.count(expected.state.model.bag, "Dew"), 0)
-    assert.equal(yield* host.checkpoint, Moonbrew.checkpoint(expected.state))
-    assert.equal(yield* first.checkpoint, yield* host.checkpoint)
-    assert.equal(yield* second.checkpoint, yield* host.checkpoint)
-  }))
+it("a late brew rolls back a competing one without spending the shared stock twice", () => {
+  const empty: Actions.Frame = { actions: {}, groups: [], messages: [] }
+  const roster = [me, rival]
+  const open = () =>
+    Session.run(Session.online(MoonbrewLogic, { room: "shop", seats: 2 }), { role: "client", authority: me })
+
+  /** The frame each apprentice sends on tick 1, as it looks once it has crossed a network. */
+  const asked = (player: Player.Id, recipe: "Rose" | "Dew") => {
+    const source = open()
+    source.send(player, "Moonbrew", new Brew({ recipe }))
+    return JSON.parse(JSON.stringify(source.outgoing(player, empty))) as Actions.Frame
+  }
+  const mine = asked(me, "Rose")
+  const theirs = asked(rival, "Dew")
+
+  const clean = open()
+  clean.line.enroll(1, roster)
+  clean.line.submit(1, me, mine)
+  clean.line.submit(1, rival, theirs)
+  clean.line.advance()
+  Effect.runSync(clean.confirm(1))
+
+  // The rival's brew lands first and is predicted on its own, then the frame that beats it to the stock arrives.
+  const late = open()
+  late.line.enroll(1, roster)
+  late.line.submit(1, rival, theirs)
+  late.line.advance()
+  assert.equal(Satchel.count(read(late), "Dew"), 1)
+  late.line.submit(1, me, mine)
+  Effect.runSync(late.confirm(1))
+
+  assert.ok(late.progress().rollbacks > 0)
+  assert.equal(late.checkpoint(), clean.checkpoint())
+  // The first slot of the roster is served first, so the Rose takes the Moonleaf and the Dew goes short.
+  assert.deepEqual(late.heard.map(fact => fact.tag), ["Brewed", "Blocked"])
+  assert.equal(Satchel.count(read(late), "Moonleaf"), 1)
+  assert.equal(Satchel.count(read(late), "Dew"), 0)
+  assert.equal(Satchel.count(read(late), "Rose"), 1)
+})

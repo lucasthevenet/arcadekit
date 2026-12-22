@@ -1,33 +1,20 @@
-import { Console, Deferred, Effect } from "effect"
-import { Session } from "arcadekit"
-import { Boost } from "./race.ts"
-import { Ranked, Scores } from "./ranked.ts"
+import { Console, Effect } from "effect"
+import { Boost, Race } from "./race.ts"
+import { ranked, Scores } from "./ranked.ts"
 
 const play = Effect.gen(function*() {
-  const submitted = yield* Deferred.make<void>()
-  const match = yield* Session.open(Ranked, { runId: "practice" }).pipe(
-    Effect.provideService(Scores, {
-      submit: result => Effect.gen(function*() {
-        yield* Console.log("Score", result)
-        yield* Deferred.succeed(submitted, undefined)
-      })
-    })
-  )
-
+  const race = ranked("practice")
   for (let tick = 1; tick <= 100; tick++) {
-    const ticket = tick === 1 || tick === 2 || tick === 31
-      ? yield* match.send(new Boost())
-      : undefined
-    const { state, events } = yield* match.step()
-    if (ticket) {
-      yield* ticket.awaitConfirmed
-      const result = events[0]!._tag
-      yield* Console.log(`Tick ${tick} · ${result} · ${state.model.distance} m`)
-    }
-    if (state.model.finished) break
+    const boosting = tick === 1 || tick === 2 || tick === 31
+    if (boosting) race.send("0", Race, new Boost())
+    yield* race.tick()
+    const [fact] = race.drain()
+    const { distance, finished } = race.model(Race)!
+    if (boosting) yield* Console.log(`Tick ${tick} · ${fact!.tag} · ${distance} m`)
+    if (finished) break
   }
-  // The last tick confirms the finish. The separate score policy may still be running.
-  yield* Effect.raceFirst(Deferred.await(submitted), match.awaitExit)
 })
 
-await Effect.runPromise(Effect.scoped(play))
+await Effect.runPromise(play.pipe(Effect.provideService(Scores, {
+  submit: result => Console.log("Score", result)
+})))

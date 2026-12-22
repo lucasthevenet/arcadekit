@@ -2,12 +2,14 @@ import assert from "node:assert/strict"
 import { it } from "@effect/vitest"
 import { Effect, Fiber, Latch, Schema, Stream } from "effect"
 import { TestClock } from "effect/testing"
+import { Session } from "arcadekit"
 import { Replica, Interest } from "arcadekit/replication"
 import { SessionAuth } from "arcadekit/rooms"
 import * as Rooms from "../examples/rooms/directory.ts"
 import { ServerHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
-import { Dash, Race, Track } from "../examples/multiplayer/multiplayer.ts"
+import { Dash, Race, Track } from "./legacy-track.ts"
+import { CourseLogic } from "../examples/rooms/rooms.ts"
 
 const match = "final"
 const contract = Replica.define({
@@ -327,28 +329,43 @@ it.effect("room membership binds a fresh private stream on reconnect and keeps v
     const a = (yield* auth.issue("A")).credential
     const b = (yield* auth.issue("B")).credential
     const c = (yield* auth.issue("C")).credential
-    const rooms = yield* Rooms.open(Race, {}, {
-      authenticate: auth.authenticate, teams: { coral: "sun", mint: "sea" }, server: { replication: setup() }
+    const rooms = yield* Rooms.open(at => Session.online(CourseLogic, at), {
+      authenticate: auth.authenticate, teams: ["sun", "sea"], server: { signature: "cup/replica", dt: 1 / 30 }
     })
     const host = yield* rooms.create(a), other = yield* rooms.join(b, host.room)
     yield* host.setReady(true)
     yield* other.setReady(true)
     yield* host.start
     const spectator = yield* rooms.spectate(c, host.room)
+    assert.equal((yield* spectator.read).phase, "playing")
+    // The room seats the members of the match; a replicated feed of that match is still served by `ServerHost`
+    // until `Replica` moves onto session hosts, so the two sides run beside each other here.
+    const server = yield* ServerHost.open(Race, {}, { match: host.room, replication: setup(), maxSpectators: 1 })
     const [observer, feed] = yield* Transport.pair(), [client, remote] = yield* Transport.pair()
-    yield* Effect.forkScoped(spectator.serve(feed))
-    const running = yield* Effect.forkScoped(host.serve(remote))
+    yield* Effect.forkScoped(server.spectate(feed))
+    // Each link holds the seat only while it lasts, which is what the room does for a membership of its own.
+    const coral = (link: Transport.Connection) =>
+      Effect.scoped(Effect.flatMap(server.claim({ player: "coral" }), seat => seat.serve(link)))
+    const running = yield* Effect.forkScoped(coral(remote), { startImmediately: true })
     const watch = yield* Replica.spectator(contract, observer)
-    yield* TestClock.adjust(17)
+    yield* server.advance
     const first = JSON.parse(yield* client.receive)
     assert.equal(first.owner.secret, "coral-only")
-    yield* TestClock.adjust(34)
     yield* host.disconnect
-    yield* Fiber.join(running)
+    yield* client.close
+    // Closing this page's end of the feed is what the old host hears, and it keeps serving the rest of the match.
+    const ended = yield* Effect.flip(Fiber.join(running))
+    assert.ok(ended instanceof Transport.Failure && ended.reason === "closed")
     const resumed = yield* rooms.reconnect(a, host.resumeToken)
+    assert.equal(resumed.id, host.id)
+    for (let at = 0; at < 3; at++) {
+      yield* TestClock.adjust(17)
+      yield* server.advance
+    }
     const [next, connection] = yield* Transport.pair()
-    yield* Effect.forkScoped(resumed.serve(connection))
-    yield* TestClock.adjust(34)
+    yield* Effect.forkScoped(coral(connection), { startImmediately: true })
+    // A membership that comes back gets the whole state again, on the first tick its new link is there for.
+    yield* server.advance
     const fresh = JSON.parse(yield* next.receive)
     assert.equal(fresh._tag, "Full")
     assert.equal(fresh.match, first.match)

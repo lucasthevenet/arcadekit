@@ -16,6 +16,11 @@ export interface Pointer {
   readonly buttons: number
   readonly dx?: number
   readonly dy?: number
+  /**
+   * Where the pointer is inside the renderer surface it is over, in fractions from that surface's top left, or
+   * absent when it is over none. A host that paints on canvases fills this in; a headless one leaves it out.
+   */
+  readonly on?: { readonly x: number; readonly y: number }
 }
 
 export interface Frame<L extends Layout, C> {

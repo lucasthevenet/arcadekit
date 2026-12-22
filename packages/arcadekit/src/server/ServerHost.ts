@@ -21,7 +21,7 @@ export { PlayerUnavailable, ClaimRejected, type ClaimOptions, type Member } from
 
 export interface Options<D extends Scene.Spec = Scene.Spec, P extends string = string> extends Multiplayer.HostOptions {
   /** Replace checkpoint and input broadcasts with per-connection views of confirmed state. */
-  readonly replication?: Plan<D, P> | ProjectionPlan<D>
+  readonly replication?: Plan<Scene.State<D>, P> | ProjectionPlan<D>
   /** Hold this many ticks open for late input. Must be below maxPrediction. */
   readonly confirmationDelay?: number
   /** Queued frames per connection in the default mode. Replicated views always coalesce. */
@@ -71,7 +71,7 @@ export interface Manual<D extends Scene.Spec, P extends string, E> extends Handl
 
 interface Peer<D extends Scene.Spec> {
   readonly active: () => boolean
-  readonly publisher: Publisher<D> | undefined
+  readonly publisher: Publisher<Scene.State<D>> | undefined
   readonly outgoing: Queue.Queue<string>
   readonly stop: Deferred.Deferred<void, Transport.Failure | ReplicationFailure>
   readonly done: Deferred.Deferred<void>
@@ -168,7 +168,7 @@ function make<D extends Scene.Spec, P extends string, L extends Input.Layout, E,
       }
       // Deltas depend only on acknowledged snapshots. A waiting view can safely be replaced.
       const outgoing = replication ? yield* Queue.sliding<string>(1) : yield* Queue.dropping<string>(limit)
-      let publisher: Publisher<D> | undefined
+      let publisher: Publisher<Scene.State<D>> | undefined
       if (replication) {
         const state = yield* host.read(s => s.confirmed)
         const seat = typeof player === "symbol" ? null : player

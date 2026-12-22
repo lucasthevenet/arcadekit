@@ -1,12 +1,14 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Deferred, Effect, Option, Result, Schema } from "effect"
-import { Policy, Scene } from "arcadekit"
+import { Actions, Policy, Session } from "arcadekit"
 import { Dialogue } from "arcadekit/dialogue"
-import { Multiplayer } from "arcadekit/multiplayer"
 import { Quest } from "arcadekit/quests"
+import { Replay } from "arcadekit/replay"
 import { Save } from "arcadekit/save"
-import { Answer, Claimed, context, Ferry, lamps, Log, Radio, Signal } from "../examples/dialogue/dialogue.ts"
+import {
+  Answer, Claimed, context, Ferry, FerryLogic, lamps, Log, model as ferry, Radio, Signal
+} from "../examples/dialogue/dialogue.ts"
 
 const ok = Result.getOrThrow
 function failed<A, E>(result: Result.Result<A, E>) {
@@ -176,73 +178,101 @@ const help = { node: "welcome", turn: 0, choice: "help" } as const
 const bell = { node: "lights", turn: 1, choice: "bell" } as const
 const answer = (reply: typeof Radio.reply.Type) => new Answer({ reply })
 
+/** Hand one keeper's turns to a session, as the page does, and take the facts that tick confirmed. */
+const turn = (game: Session.Running, ...messages: readonly (Answer | Signal)[]) =>
+  Effect.gen(function*() {
+    for (const message of messages) game.send("0", Ferry.name, message)
+    yield* game.tick()
+    return game.drain().map(fact => fact.tag)
+  })
+
+const keeper = (game: Session.Running) => {
+  const model = game.model(Ferry)
+  assert.ok(model, "the ferry is in the tree")
+  return model
+}
+
 it.effect("a mid-quest save resumes at the same prompt, including rejected and repeated messages", () => Effect.gen(function*() {
   const [a, b, c] = lamps.map(lamp => new Signal({ lamp }))
-  const begin = Ferry.step(Ferry.initial({}), { messages: [answer(help), a!, a!, answer(bell)].map(Ferry.local) })
-  assert.deepEqual(begin.events.map(e => e._tag),
+  const game = Session.run(Session.local(FerryLogic), {})
+  assert.deepEqual(yield* turn(game, answer(help), a!, a!, answer(bell)),
     ["Answered", "Accepted", "Flashed", "QuestBlocked", "RadioBlocked"])
-  const saved = begin.state.model
+  const saved = keeper(game)
   assert.equal(Log.status(saved.log, "Beacons"), "Active")
   assert.equal(Radio.view(saved.radio, context(saved)).choices[0]!.enabled, false)
-  const profile = Save.define("ferry", { version: 1, schema: Ferry.spec.model })
+  const profile = Save.define("ferry", { version: 1, schema: ferry })
   const model = yield* Effect.gen(function*() {
     yield* profile.write({ slot: "dock", value: saved, expectedRevision: 0 })
     return Option.getOrThrow(yield* profile.read("dock")).value
   }).pipe(Effect.provide(Save.memory))
-  const resume = yield* Ferry.restore(Ferry.checkpoint(begin.state))
-  assert.deepEqual(resume.model, model)
-  const batch = { messages: [b!, c!, answer(bell), answer(bell)].map(Ferry.local) }
-  const frame = Ferry.step(resume, batch)
-  assert.deepEqual(frame.events.map(e => e._tag), ["Flashed", "Flashed", "Answered", "Claimed", "RadioBlocked"])
-  assert.equal(frame.state.model.badges, 1)
-  assert.equal(Log.status(frame.state.model.log, "Crossing"), "Available")
-  assert.equal(Ferry.checkpoint(frame.state), Ferry.checkpoint(Ferry.step(begin.state, batch).state))
+  // A session resumed from the checkpoint stands exactly where the saved one does, and goes on the same way.
+  const resumed = Session.run(Session.local(FerryLogic, { resume: game.checkpoint() }), {})
+  assert.deepEqual(resumed.model(Ferry), model)
+  const batch = [b!, c!, answer(bell), answer(bell)] as const
+  assert.deepEqual(yield* turn(resumed, ...batch), ["Flashed", "Flashed", "Answered", "Claimed", "RadioBlocked"])
+  const after = keeper(resumed)
+  assert.equal(after.badges, 1)
+  assert.equal(Log.status(after.log, "Crossing"), "Available")
+  yield* turn(game, ...batch)
+  assert.equal(resumed.checkpoint(), game.checkpoint())
 }))
 
 it.effect("a late question retracts a predicted quest reward before the confirmed authority policy runs", () =>
   Effect.gen(function*() {
     const rewards: string[] = []
     const paid = yield* Deferred.make<void>()
-    const policy = Policy.on(Ferry, Claimed).make(({ event }) => Effect.gen(function*() {
-      rewards.push(event.quest)
-      yield* Deferred.succeed(paid, undefined)
-    }))
-    const rules = Multiplayer.bind(Multiplayer.define(Ferry.pipe(Scene.withPolicy(policy)), {
-      maxPlayers: 2, hashInterval: 1
-    }), ["first", "second"])
-    const host = yield* Multiplayer.host(rules, {}, { match: "pier" })
-    const snapshot = yield* host.snapshot("first")
-    const first = yield* Multiplayer.client(rules, "first", snapshot)
-    const second = yield* Multiplayer.client(rules, "second", yield* host.snapshot("second"))
-    yield* first.player.send(answer({ node: "welcome", turn: 0, choice: "ask" }))
-    const ask = yield* first.step()
-    for (const command of [help, ...lamps, bell]) yield* second.player.send(typeof command === "string" ? new Signal({ lamp: command }) : answer(command))
-    const light = yield* second.step()
-    yield* host.receive("second", light.packet)
-    yield* host.step()
-    assert.equal(yield* host.read(s => s.predicted.model.badges), 1)
-    const correction = yield* host.receive("first", ask.packet)
-    assert.deepEqual(correction.rollback, { from: 1, through: 1 })
-    assert.equal(yield* host.read(s => s.predicted.model.badges), 0)
-    const packet = yield* host.confirm()
-    yield* first.receive(packet)
-    yield* second.receive(packet)
+    const reward = Policy.onConfirmed(Ferry, Claimed).make(({ event }) =>
+      Effect.gen(function*() {
+        rewards.push(event.quest)
+        yield* Deferred.succeed(paid, undefined)
+        return []
+      }))
+    // Two keepers share the radio. This machine is the authority, so it predicts and runs the policies it confirms.
+    const game = Session.run(Session.online(FerryLogic, { room: "pier", seats: 2 }), {
+      role: "authority", authority: "0", policies: [reward], record: true, checkpointInterval: 1
+    })
+    game.line.enroll(1, ["0", "1"])
+
+    // Tick 1 as the room first sees it: the second keeper lights every buoy and rings the bell.
+    for (const command of [help, ...lamps, bell]) {
+      game.send("1", Ferry.name, typeof command === "string" ? new Signal({ lamp: command }) : answer(command))
+    }
+    yield* game.tick({ "1": Actions.neutral })
+    assert.equal(game.model(Ferry)?.badges, 1)
+    assert.equal(game.progress().confirmed, 0)
+
+    // The first keeper's question for the same tick arrives late. Confirming that tick runs it again with the real
+    // frame, which retracts the reward before the policy ever sees it.
+    game.send("0", Ferry.name, answer({ node: "welcome", turn: 0, choice: "ask" }))
+    game.line.submit(1, "0", game.outgoing("0", Actions.neutral))
+    yield* game.confirm(1)
+    assert.equal(game.model(Ferry)?.badges, 0)
+    assert.deepEqual(game.progress(), { confirmed: 1, predicted: 1, rollbacks: 1, mispredicted: 1, missing: [] })
     assert.deepEqual(rewards, [])
-    assert.equal(yield* second.read(s => s.predicted.model.radio.node), "passengers")
+    assert.equal(game.model(Ferry)?.radio.node, "passengers")
+    // Only the question stands: the help the second keeper offered is stale, and the lamps have no orders to follow.
+    assert.deepEqual(game.drain().map(fact => fact.tag),
+      ["Answered", "RadioBlocked", "WaitForOrders", "WaitForOrders", "WaitForOrders", "RadioBlocked"])
+
+    // The second keeper answers again from the line the question left behind, and that claim is confirmed.
     const answers = [
       { node: "passengers", turn: 1, choice: null }, { ...help, turn: 2 }, ...lamps, { ...bell, turn: 3 }
     ] as const
-    for (const command of answers) yield* second.player.send(typeof command === "string" ? new Signal({ lamp: command }) : answer(command))
-    const retry = yield* second.step()
-    yield* host.receive("second", retry.packet)
-    yield* host.step()
-    const confirmed = yield* host.confirm()
-    yield* first.receive(confirmed)
-    yield* second.receive(confirmed)
-    yield* second.receive(confirmed)
+    for (const command of answers) {
+      game.send("1", Ferry.name, typeof command === "string" ? new Signal({ lamp: command }) : answer(command))
+    }
+    yield* game.tick({ "1": Actions.neutral })
+    game.line.submit(2, "0", Actions.neutral)
+    yield* game.confirm(2)
     yield* Deferred.await(paid)
     assert.deepEqual(rewards, ["Beacons"])
-    assert.equal(yield* first.read(s => s.predicted.model.badges), 1)
-    assert.equal(yield* first.checkpoint, yield* host.checkpoint)
-    assert.equal(yield* second.checkpoint, yield* host.checkpoint)
+    assert.equal(keeper(game).badges, 1)
+
+    // A replay of the recorded frames reaches the same commit, and never runs the policy.
+    rewards.length = 0
+    const tape = yield* Replay.decodeSession(Replay.encodeSession(game.recording()!))
+    const again = yield* Replay.run(FerryLogic, tape)
+    assert.equal(again.checkpoint, game.checkpoint())
+    assert.deepEqual(again.diverged, [])
+    assert.deepEqual(rewards, [])
   }))

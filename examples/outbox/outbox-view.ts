@@ -1,7 +1,7 @@
 import { Effect } from "effect"
 import { Session } from "arcadekit"
 import { Outbox, IndexedDB } from "arcadekit/outbox"
-import { crossing, harbor } from "./outbox.ts"
+import { Crossing, crossing, CrossingLogic, harbor, length } from "./outbox.ts"
 
 const sail = document.querySelector<HTMLButtonElement>("#sail")!
 const lose = document.querySelector<HTMLButtonElement>("#lose")!
@@ -28,7 +28,7 @@ const program = Effect.scoped(Effect.gen(function*() {
     document.querySelector("output")!.value = "Temporary memory"
     return Effect.succeed(Outbox.memory())
   }))
-  const { queue, ledger, game } = harbor(store)
+  const { queue, ledger, record } = harbor(store)
   if (!document.querySelector("output")!.value) document.querySelector("output")!.value = "IndexedDB"
   function inspect() {
     return Effect.gen(function*() {
@@ -58,10 +58,10 @@ const program = Effect.scoped(Effect.gen(function*() {
     if (message === "sail") {
       status.textContent = "Crossing the harbor…"
       yield* Effect.scoped(Effect.gen(function*() {
-        const race = yield* Session.open(game, { runId: crossing })
-        for (let i = 0; i < 100; i++) {
-          const frame = yield* race.step()
-          position(frame.state.model.distance)
+        const race = Session.run(Session.local(CrossingLogic), { policies: [record] })
+        for (let tick = 1; tick <= length; tick++) {
+          yield* race.tick()
+          position(race.model(Crossing)!.distance)
           yield* Effect.sleep(14)
         }
         yield* queue.awaitStored(crossing).pipe(Effect.timeout("3 seconds"))

@@ -5,47 +5,58 @@ description: Build, extend, test and debug TypeScript games with Arcadekit (the 
 
 # Build games with Arcadekit
 
-A scene advances one fixed tick at a time. It consumes the previous state, sampled controls and ordered messages, then produces a new state, events and receipts. A host drives the clock. A view draws the result. The same rules can run in a test, a browser or a server.
+A game is a tree of scenes. Each scene has three parts, usually in different files.
 
-Start with the player's goal and one interaction they can perform. In an existing game, trace that interaction through the current scene, host and tests. Keep the project's conventions and the requested game design.
+| Part | What it says | Who imports it |
+| --- | --- | --- |
+| **Contract** | `Scene.simulation(...)` or `Scene.local(...)`. The name, model, input, messages, events and what others may read. | Any scene that talks to it |
+| **Logic** | `Contract.logic(...)`. How the model starts and changes, and which children exist. | The parent that selects it, and tests |
+| **View** | `Canvas.scene(logic).make(...)`, or `Screen`, `Pixi`, `Three` or `Vgpu`. How it looks. | The view that places it |
 
-For a new game, start with one `Scene.define(...).logic(...)` and a `Story` that exercises the interaction. Complete a browser game with `Browser.scene(logic).make({ view })` and `BrowserHost.run`. Declare named children from the model on `Scene.define` and place them through `h.children` in the view. Add an entity world or persistence when the game needs them.
+There are two tiers. A **simulation** holds the rules everybody must agree on. It is deterministic, and it can be tested, replayed, saved and shared over a network. A **local** scene belongs to one machine. Menus, pause, a HUD and requests to services go there. A local scene opens a simulation with `Session.local` or `Session.online`.
+
+Start with the player's goal and one interaction they can perform. In an existing game, trace that interaction through the current contract, logic, view and tests. Keep the project's conventions and the requested game design.
+
+For a new game, start with one simulation and a `Story` that exercises the interaction. Then add a local root that opens it, and a view for each.
 
 ## Workflow
 
-Read only the references relevant to the change. Their TypeScript snippets show parts of **Beacon Run**, a coastal racing game with solo and co-op play. Paths in comments belong to this fictional project. Adapt the patterns to the game you're building.
+Read only the references relevant to the change. Their TypeScript snippets come from **Beacon Run**, a coastal racing game. Paths in comments belong to this fictional project. Adapt the patterns to the game you're building.
 
 1. [Model the game](./references/modeling.md). Define the player's choices, timing, feedback and win or loss conditions. Decide which values to store and which to derive.
-2. [Lay out the project](./references/layout.md). Check package versions and separate rules from the host, renderer and services.
-3. [Implement the scene](./references/building-blocks.md). Define the model and fixed tick. Add typed messages, events, timers and seeded randomness as needed.
-4. [Test the rules](./references/testing.md). Use `Story` with `@effect/vitest`, check exact tick boundaries, exercise real bindings and reproduce failures.
-5. [Run the game](./references/runtime.md). Choose a clock owner, manage Effect scopes, compose scenes with separate lifetimes and run policies after confirmation.
-6. [Make it playable](./references/browser.md). Connect input, render the scene, load assets, add sound or a HUD and clean up on unmount.
+2. [Lay out the project](./references/layout.md). Check package versions and separate rules from the renderer and services.
+3. [Implement the scene](./references/building-blocks.md). Declare the contract, then write handlers for presses, messages, timers and each tick.
+4. [Test the rules](./references/testing.md). Use `Story`, check exact tick boundaries, exercise real bindings and reproduce failures.
+5. [Compose the game](./references/runtime.md). Select children from the model, react to their events, open sessions and call services.
+6. [Make it playable](./references/browser.md). Bind devices, draw each scene, load assets, add sound or a HUD and clean up on unmount.
 
 For more specific requirements, see the following references.
 
 - [Worlds and physics](./references/worlds.md) covers entities, systems, maps, pathfinding, collisions and Rapier.
 - [Saves and replay](./references/persistence.md) covers checkpoints, profile migrations, recording, verification and durable results.
-- [Multiplayer](./references/multiplayer.md) covers local seats, prediction, rollback, command tickets, server and client hosts, and per-player views.
+- [Multiplayer](./references/multiplayer.md) covers local seats, prediction, rollback, server and client hosts, and per-player views.
 
 ## Choose a building block
 
 | What the player needs | Where it belongs |
 | --- | --- |
-| Continuous control such as steering or braking | A named `Input.axis()` or `Input.button()` sampled each tick. Bind devices in the host. |
-| A discrete request that can succeed or fail | Declare one message and implement its tag in `update`. Return the new model or emit a fact with `$.emit(reason)`. |
-| An outcome other rules or policies need to observe | Chain `.emit(event)` after changing the model. For navigation alone, update the model and derive children from it. |
-| Motion, collisions or progress over time | The scene's `step` or a system in an ECS world. |
-| A prompt when a message becomes available | A pure eligibility check shared by the decision and view. |
-| A sound or notification once a result is final | A policy reacting to the confirmed event. |
-| A menu that suspends play | A scene pushed onto a composed game. |
+| Steering, braking or anything held | An axis or button in the contract's `input`, read as `$.input.steer` in `step`. |
+| One press that does something once | A button in `input` and a handler under `press`. |
+| A request with data, such as buying an item | `Message.player` in `messages` and a handler under `update`. The local scene sends it. |
+| An outcome other scenes need to know | An event. Chain `.emit(event)` and handle it under `on` in the scene that cares. |
+| Motion or progress over time | The scene's `step`, or a system in an ECS world. |
+| Something that happens later | `$.after(key, ticks, message)`. |
+| A menu that takes over the controls | A local scene with `captures`. The scenes under it receive neutral input while it exists. |
+| A pause | `frozen` on `Session.local`. The clock of that session stops. |
+| A save, a request or a sound | `$.run(effect)` in a local scene, from the handler of a confirmed event. |
 
 ## Preserve deterministic play
 
-- Keep simulation handlers synchronous. Use tick time and the scene's random streams. Keep wall time, device state, I/O, Promises and running Effects outside the simulation.
-- Describe state with synchronous Effect schemas and JSON-compatible encodings. Treat committed snapshots as immutable. Pass `frame.state` into the next step.
-- Give each session one clock. For Effect UI screens, the session advances and the browser draws committed frames. A manual session needs a step before a queued message can be confirmed.
-- Keep drawing independent of decisions. Display frames can be skipped or repeated. Trigger external work from confirmed facts and release resources with their owning scope.
+- Handlers are synchronous. In a simulation use `$.tick`, `$.dt` and `$.random()`. Keep wall time, device state, I/O, Promises and Effects in local scenes.
+- Return the transition you built. `$.evolve(...)`, `$.set(...)`, `$.emit(...)` and the rest each return a new one, so chain them. A transition that is built and dropped fails the tick. Return `$` for no change.
+- Describe every model with a synchronous Effect schema. Models are frozen after each handler.
+- Read another scene through its contract with `$.get(Other)`. List it in `uses`. A scene reads only what the other one `shares`.
+- Keep drawing independent of decisions. Frames can be skipped or repeated.
 
 ## Review a change
 

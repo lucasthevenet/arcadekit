@@ -1,3 +1,5 @@
+import * as Context from "effect/Context"
+import type { Connection, Failure } from "./transport/connection.js"
 import { empty, prepare, resources, settings } from "./internal/settings.js"
 import * as Exit from "effect/Exit"
 import type { Policy } from "./Policy.js"
@@ -5,7 +7,10 @@ import { commands, Offline } from "./internal/commands.js"
 import type { Ticket } from "./Message.js"
 import type * as Player from "./Player.js"
 import { local as bindPlayer } from "./internal/dispatch.js"
+import { reads, type Address, type Reads, type ShapeIn } from "./internal/kernel/reading.js"
+import type { State } from "./internal/kernel/records.js"
 import * as Kernel from "./internal/kernel/session.js"
+import type { Command, Received, Shown } from "./replication/model.js"
 import * as Effect from "effect/Effect"
 import * as Fiber from "effect/Fiber"
 import { drive } from "./internal/drive.js"
@@ -267,9 +272,51 @@ export function start<T extends Scene.Any, F, A>(
 // Kernel sessions. A simulation of the new kernel, behind a clock, a seed, a roster and a checkpoint of its own.
 // ---------------------------------------------------------------------------------------------------------------------
 
-export type { Plan, Child, OpenOptions, Running } from "./internal/kernel/session.js"
+export type { Plan, Child, OpenOptions } from "./internal/kernel/session.js"
+export type { Reads } from "./internal/kernel/reading.js"
 
 type Root = Scene.Shape & { readonly tier: "simulation" }
+
+/**
+ * A session a host drives itself. `model` and `world` read the predicted commit.
+ *
+ * @category Sessions
+ * @since 1.0.0-alpha.3
+ */
+export interface Running<E = never, R = never> extends Omit<Kernel.Running<E, R>, "send"> {
+  /** Queue a player's message for the next tick. It is dropped unless the scene accepts it from this player. */
+  readonly send: {
+    <C extends Scene.AnyContract>(
+      player: string, scene: C, message: ShapeIn<C>["submits"] | ShapeIn<C>["authorizes"], ...key: Address<C>
+    ): void
+    /** The same for a host that relays messages and knows the scene only by name. */
+    (player: string, scene: string, message: { readonly _tag: string }, key?: string): void
+  }
+}
+
+/**
+ * Read one commit of a session by contract. `session.model` reads the prediction, which is what a game draws. Use this
+ * for the commit every peer agrees on.
+ *
+ * @example
+ * ```ts
+ * import { Scene, Session } from "arcadekit"
+ * import { Effect, Schema } from "effect"
+ *
+ * const Counter = Scene.simulation({ name: "Counter", model: Schema.Struct({ ticks: Schema.Int }) })
+ * const CounterLogic = Counter.logic({ init: () => ({ ticks: 0 }), step: $ => $.evolve({ ticks: n => n + 1 }) })
+ *
+ * const program = Effect.gen(function*() {
+ *   const session = Session.run(Session.local(CounterLogic))
+ *   yield* session.tick()
+ *   return Session.at(session.confirmed).model(Counter)?.ticks
+ * })
+ * ```
+ *
+ * @category Sessions
+ * @since 1.0.0-alpha.3
+ */
+export const at = (commit: State): Reads => reads(() => commit)
 
 export interface LocalOptions {
   /** Seat n plays roster slot n. The option is live: raising it admits a player, lowering it lets one leave. */
@@ -277,6 +324,12 @@ export interface LocalOptions {
   readonly seed?: number
   /** Stop the clock. Only a local session has this: nobody may stop a simulation others share. */
   readonly frozen?: boolean
+  /**
+   * A format 5 checkpoint to resume from instead of running `init`. The seed, the roster and the tick come from it,
+   * so `seed` is ignored. A checkpoint that does not follow from this logic leaves the subtree unmounted and the
+   * link `rejected`; the tree reads the reason through `h.links`.
+   */
+  readonly resume?: string
 }
 
 export interface OnlineOptions {
@@ -312,6 +365,41 @@ export function local<S extends Root, U, B, R>(
 }
 
 /**
+ * What a room gave one machine: the link it speaks on and the roster member it plays.
+ *
+ * @category Sessions
+ * @since 1.0.0-alpha.3
+ */
+export interface Joined {
+  /** A reliable, ordered link to whoever hosts the match. */
+  readonly connection: Connection
+  /** The roster member this machine plays, or `null` to watch the match without a station in it. */
+  readonly member: string | null
+  /** Which station of this machine plays that member. Seat 0 by default. */
+  readonly seat?: number
+  /** The build signature both ends must agree on, when the room knows it. */
+  readonly signature?: string
+  /** How many members the match holds, when the room knows before the host says. */
+  readonly maxPlayers?: number
+}
+
+/**
+ * Joins a room and exchanges player frames. Provided by a Layer: a WebSocket, WebRTC or a test network.
+ *
+ * A tree with a `Session.online` child asks for the room the child named. Until the room answers, the session's
+ * subtree is not mounted and `h.links` reports it as `connecting`. A link that is lost or disagrees with its peers
+ * unmounts the subtree again and leaves the reason on the link.
+ *
+ * @category Sessions
+ * @since 1.0.0-alpha.3
+ */
+export class Transport extends Context.Service<Transport, {
+  readonly join: (
+    room: string, options: { readonly seats: number }
+  ) => Effect.Effect<Joined, Failure, Scope.Scope>
+}>()("arcadekit/Session/Transport") {}
+
+/**
  * The same simulation, predicted here and corrected by rollback when remote frames arrive.
  *
  * @category Sessions
@@ -320,9 +408,51 @@ export function local<S extends Root, U, B, R>(
 export function online<S extends Root, U, B, R>(
   logic: Scene.Logic<S, U, B, R> & Scene.Closed<R>,
   options: Scene.Placement<S> & OnlineOptions
-): Kernel.Child<Scene.Logic<S, U, B, R>> {
+): Kernel.Child<Scene.Logic<S, U, B, R | Transport>> {
   return Kernel.declare(logic as Scene.AnyLogic, "online", options as never) as
-    Kernel.Child<Scene.Logic<S, U, B, R>>
+    Kernel.Child<Scene.Logic<S, U, B, R | Transport>>
+}
+
+export interface ReplicaOptions {
+  readonly room: string
+  /** Stations of this machine, as `Session.online` counts them. Zero asks the room to be shown the match only. */
+  readonly seats?: number
+  /**
+   * How far ahead of the newest view received this peer sends its frames, so they reach the authority before it
+   * confirms those ticks. Eight by default. A slower link wants more.
+   */
+  readonly lead?: number
+  /** Tells two children of one parent apart. Changing it closes the link and asks the room again. */
+  readonly key?: string | number
+}
+
+/**
+ * Show a match this machine is not allowed to simulate. The authority projects its committed tree for this member
+ * alone, and the node this mounts holds the newest view received, drawn by a view like any other node. The frames of
+ * this machine still travel to the authority, through the same wire and the same seat a `Session.online` child uses.
+ *
+ * It is the one session a peer never runs: without the checkpoint, the seed and the private models of the other
+ * members there is nothing here to predict from, which is exactly the point.
+ *
+ * @example
+ * ```ts
+ * import { Schema } from "effect"
+ * import { Session } from "arcadekit"
+ * import { Replica } from "arcadekit/replication"
+ *
+ * const Standings = Replica.define({ name: "Standings", version: 1, shared: Schema.Int })
+ *
+ * export const watching = Session.replica(Standings.scene, { room: "harbor" })
+ * ```
+ *
+ * @category Sessions
+ * @since 1.0.0-alpha.3
+ */
+export function replica<S, V, O, M extends readonly Command[] = readonly []>(
+  scene: Received<S, V, O, M>, options: ReplicaOptions
+): Kernel.Child<Scene.Logic<Shown<S, V, O, M>, readonly [], {}, Transport>> {
+  return Kernel.declare(scene as Scene.AnyLogic, "replica", options) as
+    Kernel.Child<Scene.Logic<Shown<S, V, O, M>, readonly [], {}, Transport>>
 }
 
 /**
@@ -334,6 +464,6 @@ export function online<S extends Root, U, B, R>(
  */
 export function run<L extends Scene.AnyLogic, E = never, R = never>(
   child: Kernel.Child<L>, options: Kernel.OpenOptions<E, R> = {}
-): Kernel.Running<E, R> {
-  return Kernel.open<E, R>(child as Kernel.Child<Scene.AnyLogic>, options)
+): Running<E, R> {
+  return Kernel.open<E, R>(child as Kernel.Child<Scene.AnyLogic>, options) as Running<E, R>
 }

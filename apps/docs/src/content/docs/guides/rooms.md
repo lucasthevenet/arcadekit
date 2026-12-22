@@ -3,20 +3,22 @@ title: "Rooms and matchmaking"
 topics: [rooms]
 ---
 
-The [example directory](../../../../../../examples/rooms/directory.ts) reserves the assigned seats with `Seats.make` before starting the host, then connects each player with `host.serve`. Open one directory for a multiplayer definition in the server scope. Each room gets its own authority when the lobby starts. The directory owns the match clock, policy services and reservation deadlines. Each connection owns a scoped membership. [Windward Cup](../../../../../../examples/rooms/rooms-service.ts) shows the lobby protocol and handoff to `ServerHost`.
+The [example directory](../../../../../../examples/rooms/directory.ts) hosts one kernel session per room with `SessionHost.host`, holds every member of the match with `host.admit` for as long as the room lives, then attaches each page to its own member with `Seat.serve`. Open one directory for a scene in the server scope. Each room gets its own authority when the lobby starts. The directory owns the match clock, policy services and reservation deadlines. Each connection owns a scoped membership. [Windward Cup](../../../../../../examples/rooms/rooms-service.ts) shows the lobby protocol and handoff to `SessionHost`.
 
 ```ts
 import { Effect } from "effect"
+import { Session } from "arcadekit"
 import { SessionAuth } from "arcadekit/rooms"
 import * as Rooms from "./examples/rooms/directory.ts"
-import { Cup } from "./examples/rooms/rooms.ts"
+import { CourseLogic } from "./examples/rooms/rooms.ts"
 
 const fleet = Effect.scoped(Effect.gen(function*() {
   const guests = yield* SessionAuth.guests()
-  const rooms = yield* Rooms.open(Cup, {}, {
+  const rooms = yield* Rooms.open(at => Session.online(CourseLogic, at), {
     authenticate: guests.authenticate,
-    teams: { red: "Coral", blue: "Azure" },
-    graceMs: 30_000, server: { confirmationDelay: 2 }
+    // One entry per member of the match, in seat order. Seat zero sails Coral.
+    teams: ["Coral", "Azure"],
+    graceMs: 30_000, server: { signature: "windward-cup", dt: 1 / 30, confirmationDelay: 2 }
   })
   const a = yield* guests.issue("Jade")
   const b = yield* guests.issue("River")
@@ -33,7 +35,7 @@ const fleet = Effect.scoped(Effect.gen(function*() {
 }))
 ```
 
-Supply `Rooms.open` with `Multiplayer.bind(definition, slots)`. The directory fills those ordered slots from authenticated members before starting the match. Reconnecting rotates a seat's generation. To use a different slot layout, bind a new roster to the same definition.
+Pass `Rooms.open` a function that declares the session of one room. Give the scene its props there. The length of `teams` is the size of the match: the directory fills those ordered seats from authenticated members before starting it, and a seat is named to the page by its number, never by the page itself. Reconnecting rotates a seat's secret. To change the layout, pass a different `teams`.
 
 ## Admission and team selection
 
@@ -48,12 +50,12 @@ Supply `Rooms.open` with `Multiplayer.bind(definition, slots)`. The directory fi
 | `member.setTeam(team)`, `member.setReady(true)` | Move to a free slot and clear readiness, or signal readiness. The owner starts once all player slots are occupied, connected and ready. |
 | `rooms.spectate(proof, id)` | Watch a public lobby or running game. Spectators take no player slots and cannot ready up or submit input. |
 
-Map every simulation slot to a team. Repeat a team name for multiple players. Without a preference, the directory fills the least occupied team by proportion, using roster order to break ties. Each account holds at most one membership per directory. Defaults are 128 rooms, eight spectators and 32 outstanding invitations per room. Configure these with `maxRooms`, `maxSpectators` and `maxInvites`.
+Name a team for every seat of the match. Repeat a team name for multiple players. Without a preference, the directory fills the least occupied team by proportion, using roster order to break ties. Each account holds at most one membership per directory. Defaults are 128 rooms, eight spectators and 32 outstanding invitations per room. Configure these with `maxRooms`, `maxSpectators` and `maxInvites`.
 
 ## Match handoff and recovery
 
-1. When `view.phase` is `"playing"`, send the member's assigned role and slot to the client. Run `yield* member.serve(link)` for the lifetime of the connection. The first gameplay packet is a confirmed snapshot. By default `Multiplayer.client` and `Multiplayer.spectator` consume the same public frames. If any state must remain private, configure `server.replication` and use [replica clients](/guides/replication/).
-2. Connection failure, scope exit and `member.disconnect` reserve the seat for `graceMs`, defaulting to 30 seconds. Keep the directory scope alive. Reauthenticate with `rooms.reconnect(proof, resumeToken)`. If the prior connection is still active, `RoomFailure` with reason `"busy"` lets you retry the same token after disconnect. On success, save the new token. The prior handle is stale. After the server confirms an absent tick and fresh presence, the new connection gets a fresh snapshot. Discard the previous client's speculative state.
+1. When `view.phase` is `"playing"`, send the member's assigned role and seat to the client. Run `yield* member.serve(link)` for the lifetime of the connection. The first gameplay packet is the start, which carries the checkpoint this peer resumes from, so a page hands the same socket to `Session.Transport` and the tree joins the match from it. A spectator joins with no member of its own and submits nothing.
+2. Connection failure, scope exit and `member.disconnect` reserve the seat for `graceMs`, defaulting to 30 seconds. Keep the directory scope alive. Reauthenticate with `rooms.reconnect(proof, resumeToken)`. If the prior connection is still active, `RoomFailure` with reason `"busy"` lets you retry the same token after disconnect. On success, save the new token. The prior handle is stale. The new connection starts from the current checkpoint, so nothing of the previous page carries over.
 3. `member.leave` releases a lobby seat immediately. When the owner leaves, leadership passes to another player and outstanding invitations expire. A player leaving an active match or missing the reconnect deadline ends the fixed-roster match. Spectator departures have no effect on play. Use `rooms.close(id)` for server shutdown of a room and `member.awaitEnd` to observe the outcome, including policy failures.
 
 The directory lives in one process. Route every participant in a room to the same host. A process restart discards its sessions and reservations. Run `pnpm run test:rooms` for the multi-browser flow and `pnpm run bench:rooms` to time matchmaking and seat recovery with 64 unrelated lobbies.

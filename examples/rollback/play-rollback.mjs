@@ -70,7 +70,7 @@ await writeFile("dist/rollback.html", `<!doctype html>
     <div><dt>Predicted tick</dt><dd id="predicted">0</dd></div>
     <div><dt>Confirmed tick</dt><dd id="confirmed">0</dd></div>
     <div><dt>Client rollbacks</dt><dd id="count">0</dd></div>
-    <div><dt>Last rewind</dt><dd id="last">—</dd></div>
+    <div><dt>Mispredicted ticks</dt><dd id="last">—</dd></div>
   </dl>
   <div class="controls">
     <label>Input delay <input id="delay" type="range" min="0" max="18" value="9"><output id="latency" for="delay"></output></label>
@@ -80,8 +80,8 @@ await writeFile("dist/rollback.html", `<!doctype html>
       <button id="dash"><kbd>Space</kbd> Dash</button>
     </div>
   </div>
-  <p>Both clients run locally at 60 Hz. Increase the delay to see how far ahead Coral predicts.
-    Pause and step through a correction, or open Inspect to review confirmed actions and events.</p>
+  <p>Both clients and the room run in this page at 30 Hz. Increase the delay to see how far ahead Coral predicts.
+    Pause and step through a correction: the dashed box is the position the room has confirmed.</p>
 </main>
 <script>${bundle.outputFiles[0].text}</script>
 </html>`)

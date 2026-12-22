@@ -4,13 +4,13 @@ import { Deferred, Effect, Exit, Fiber, Schema, Scope } from "effect"
 import { BrowserHost, BrowserInput, Canvas, Renderer } from "arcadekit/browser"
 import { Message, Game, Session, Input, Scene } from "arcadekit"
 import { TestDevices } from "arcadekit/testing"
-import { Track, Dash } from "../examples/multiplayer/multiplayer.ts"
+import { Track, Dash } from "./legacy-track.ts"
 import { Asset } from "arcadekit/assets"
 import { Profiler } from "arcadekit/inspector"
-import { RelayScreen } from "../examples/relay/relay-canvas.ts"
-import { Continue, Lobby, Pause, PauseRun, Start, WindRelay } from "../examples/relay/relay.ts"
-import { Boost, Race } from "../examples/race/race.ts"
-import { mount, Screen, Rink } from "../examples/rink/rink.ts"
+import { RelayScreen } from "./legacy-relay-canvas.ts"
+import { Continue, Lobby, Pause, PauseRun, Start, WindRelay } from "./legacy-relay.ts"
+import { Boost, Race } from "./legacy-race.ts"
+import { mount, Screen, Rink } from "./legacy-rink.ts"
 
 // Drive the host with explicit repaint times. No timers, DOM globals or real display.
 function surface() {

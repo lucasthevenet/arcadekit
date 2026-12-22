@@ -12,9 +12,10 @@ import type * as Message from "../../Message.js"
 import type { Action, Value } from "../../input/actions.js"
 import { compiledOf, recordOf } from "./contract.js"
 import type {
-  AnyContract, Contract, Logic, LogicIn, Placement as Put, Provides, Reader, SelectedNames, Shape, ShapeOfLogic
+  AnyContract, Contract, Logic, LogicIn, Placement as Put, Provides, Reading, SelectedNames, Shape, ShapeOfLogic
 } from "./contract.js"
-import type { Child, Model, Placement, Record_, Seat as Station, Seen, Sight } from "./records.js"
+import type { Child, Link, Model, Placement, Record_, Seat as Station, Seen, Sight } from "./records.js"
+import { draw, merge, shared } from "./sights.js"
 import type { Id as PlayerId } from "../roster.js"
 
 /** A station of this machine and the roster member it plays. */
@@ -38,7 +39,15 @@ export interface Snapshot {
   readonly key: string | null
   /** The tick of the commit that created the node. */
   readonly mounted: number
+  /** The commit this snapshot is of. */
+  readonly tick: number
   readonly model: unknown
+  /** The model at the commit before this one, for a view that interpolates. Absent on the node's first commit. */
+  readonly previous?: unknown
+  /** This scene's ECS world, for a view that draws it. Only a scene that declares one has it. */
+  readonly world?: unknown
+  /** What a screen reader calls the surface, when `h.viewport` named one. */
+  readonly label?: string
   readonly props: Model
   readonly seats: readonly Seat[]
   readonly get: (scene: string, key?: string) => unknown
@@ -47,6 +56,8 @@ export interface Snapshot {
   readonly children: ReadonlyMap<string, readonly Snapshot[]>
   /** Children this node's view placed, by path. */
   readonly placed: ReadonlyMap<string, Snapshot>
+  /** How each session child of this node stands with its room, by the entry of `children` it came from. */
+  readonly links: ReadonlyMap<string, Link>
   /** A scene elsewhere captures everything, so this view is inert and its messages are dropped. */
   readonly inert: boolean
   /** Set on a node of a session's simulation, which a view reaches with a player message. */
@@ -73,10 +84,21 @@ export type RootLogic<S extends Shape, U, B, R> = Logic<S & { readonly tier: "lo
 type LocalScreen<S extends Shape, U, B, R, V extends View.Elements> =
   Screen<Logic<S & { readonly tier: "local" }, U, B, unknown>, R, V>
 
+/** What a view may say about a child it draws, beyond which one it is. */
+export interface Drawing {
+  /**
+   * What a screen reader calls this child's surface. A renderer panel draws on a canvas, which has no text of its
+   * own, so name it here; without a name it falls back to the scene's own name.
+   */
+  readonly label?: string
+}
+
 /** Draw a child the logic selected. It is absent, not hidden, when logic did not select it. */
 type Draw<E, V extends View.Elements> = <R>(
   screen: Screen<LogicIn<E>, R, V>,
-  ...options: E extends readonly unknown[] ? [options?: { readonly key: ShapeOfLogic<LogicIn<E>>["key"] }] : []
+  ...options: E extends readonly unknown[]
+    ? [options?: Drawing & { readonly key: ShapeOfLogic<LogicIn<E>>["key"] }]
+    : [options?: Drawing]
 ) => View.Child<never, R>
 
 export interface AlreadySelected<Name> {
@@ -84,23 +106,45 @@ export interface AlreadySelected<Name> {
 }
 
 /** What a view is given: the host's elements, this scene's state, reads, the seats, and the two ways to add children. */
-export type Helper<S extends Shape, U, B, V extends View.Elements> =
+export type Helper<S extends Shape, U, B, V extends View.Elements, Also = readonly []> =
   & View.WithTags<Sends<S>, S["props"], V>
-  & Reader<U>
+  & Reading<U, Also>
   & {
     readonly key: S["key"]
+    /** The commit this view draws. A local scene reads its host's tick; a simulation's view reads its session's. */
+    readonly tick: number
     /** The stations of this machine and the roster member each one plays. */
     readonly seats: readonly Seat[]
-    /** The value of each action this scene listens to, after routing. */
-    readonly input: { readonly [K in keyof S["input"]]: Value<S["input"][K]> }
+    /**
+     * The value of each action this scene listens to, after routing. It is `actions` and not `input` here, because
+     * `h.input` is the HTML element of the same name; a renderer view, which has no elements, reads `h.input`.
+     */
+    readonly actions: { readonly [K in keyof S["input"]]: Value<S["input"][K]> }
     /** Children selected by logic, by name. */
     readonly children: { readonly [K in keyof B]-?: Draw<B[K], V> }
+    /** How each session child stands with its room. A child that is not a session has no link. */
+    readonly links: { readonly [K in keyof B]-?: Link | undefined }
+    /**
+     * Draw this same scene with a renderer, on a surface of its own inside this view. The node is not duplicated:
+     * the canvas and the HTML around it are two views of one scene.
+     */
+    readonly viewport: <R2>(
+      panel: Viewport<Logic<S, U, B, unknown>, R2>,
+      options?: { readonly label?: string }
+    ) => View.Child<never, R2>
     /** Add a local child here. It lives while the view keeps placing it under the same parent and key. */
     readonly place: <C extends Shape, U2, B2, R2>(
       screen: LocalScreen<C, U2, B2, R2, V> & (C["name"] extends SelectedNames<B> ? AlreadySelected<C["name"]> : unknown),
-      ...options: {} extends Put<C> ? [options?: Put<C>] : [options: Put<C>]
+      ...options: {} extends Put<C> ? [options?: Put<C> & Drawing] : [options: Put<C> & Drawing]
     ) => View.Child<never, R2>
   }
+
+/** A renderer view of one scene, with a surface of its own. `Canvas.scene(...).make({ size, view })` builds one. */
+export interface Viewport<out L, out R> extends Sight {
+  readonly logic: L
+  readonly size: readonly [number, number]
+  readonly "~arcadekit/Requirements"?: (_: never) => R
+}
 
 /** A chainable nothing. The placement pass needs a view's `h.place` calls and none of its elements. */
 const nothing: unknown = new Proxy(function sink() { return nothing }, {
@@ -141,22 +185,35 @@ export function host<V extends View.Elements>(define: Component.Define<V>) {
     })
 
     return {
-      make<A extends View.Content<Sends<S>, any>>(options: {
-        readonly view: (h: Helper<S, U, B, V>, model: S["model"]) => A
+      make<A extends View.Content<Sends<S>, any>, const Also extends readonly AnyContract[] = readonly []>(options: {
+        /** Scenes this view reads that its logic does not, such as this machine's camera. Each may be missing. */
+        readonly uses?: Also
+        readonly view: (h: Helper<S, U, B, V, Also>, model: S["model"]) => A
       }): Screen<Logic<S, U, B, R>, R | Exclude<View.Requirements<A>, Provides<S, B>>, V> {
         /** What the commit asks: the view of each slot, and the local children this view adds. */
         const place = (at: Seen): Placement => {
           const drawn = new Map<string, Sight>()
-          const placed: Child[] = []
+          let placed: Child[] = []
+          /** The surface `h.viewport` opened on this node, which the children drawn inside it sit on. */
+          let surface: readonly [number, number] | undefined
           const children = new Proxy({}, {
-            get: (_target, name) => (screen: AnyScreen) => {
-              if (typeof name === "string" && screen?.scene) drawn.set(name, screen)
+            get: (_target, name) => (screen: AnyScreen, given?: { readonly key?: unknown }) => {
+              if (typeof name === "string" && screen?.scene) draw(drawn, name, given?.key, screen)
               return nothing
             }
           })
           const helper = {
-            key: at.key ?? undefined, props: at.props, seats: at.seats, get: byName(at.get), all: byName(at.all),
-            input: reading(compiled.ids, () => undefined), children,
+            key: at.key ?? undefined, tick: at.tick, props: at.props, seats: at.seats,
+            get: byName(at.get), all: byName(at.all),
+            actions: reading(compiled.ids, at.input), children, links: Object.fromEntries(at.links),
+            viewport: (panel: Sight) => {
+              // The panel draws the same node, so its own slots and placements belong to this one.
+              surface = panel.size ?? surface
+              const within = panel.place({ ...at, ...(panel.size && { surface: panel.size }) })
+              merge(drawn, within.drawn)
+              placed = shared(placed, within.placed)
+              return nothing
+            },
             place: (screen: AnyScreen, given?: { readonly key?: unknown; readonly props?: Model }) => {
               placed.push(childOf(screen, given))
               return nothing
@@ -166,34 +223,47 @@ export function host<V extends View.Elements>(define: Component.Define<V>) {
             new Proxy(helper, { get: (target, key) => key in target ? target[key as never] : nothing }) as never,
             at.model as S["model"]
           )
-          return { drawn, placed }
+          return { drawn, placed, ...(surface && { surface }) }
         }
 
         const view = (h: View.WithTags<Tagged, Snapshot, V>) => {
           const snapshot = h.props
+          const mount = mounts()
           const children = new Proxy({}, {
-            get: (_target, name) => (screen: AnyScreen, given?: { readonly key?: unknown }) => {
+            get: (_target, name) => (screen: AnyScreen, given?: { readonly key?: unknown; readonly label?: string }) => {
               if (typeof name !== "string") return null
               const found = snapshot.children.get(name) ?? []
               const one = given?.key === undefined ? found[0] : found.find(it => it.key === String(given.key))
-              return one === undefined ? null : drawn(h, screen, one)
+              return one === undefined ? null : drawn(h, screen, named(one, given?.label), mount)
             }
           })
           const helper = Object.create(h, {
             key: { value: snapshot.key ?? undefined },
+            tick: { value: snapshot.tick },
             props: { value: snapshot.props },
             seats: { value: snapshot.seats },
-            input: { value: reading(compiled.ids, action => snapshot.input[action]) },
+            actions: { value: reading(compiled.ids, action => snapshot.input[action]) },
             get: { value: byName(snapshot.get) },
             all: { value: byName(snapshot.all) },
             children: { value: children },
+            links: { value: Object.fromEntries(snapshot.links) },
+            viewport: {
+              value: (panel: AnyScreen, given?: { readonly label?: string }) =>
+                (panel as unknown as Screen<unknown, never, V>).component(h as never, {
+                  key: `viewport/${mount(snapshot.path, panel)}`,
+                  props: given?.label === undefined ? snapshot : { ...snapshot, label: given.label },
+                  onEmit: (event: Sent) => event as unknown as Tagged
+                })
+            },
             place: {
-              value: (screen: AnyScreen, given?: { readonly key?: unknown; readonly props?: Model }) => {
+              value: (
+                screen: AnyScreen, given?: { readonly key?: unknown; readonly props?: Model; readonly label?: string }
+              ) => {
                 const one = snapshot.placed.get(pathOf(snapshot.path, childOf(screen, given)))
-                return one === undefined ? null : drawn(h, screen, one)
+                return one === undefined ? null : drawn(h, screen, named(one, given?.label), mount)
               }
             }
-          }) as Helper<S, U, B, V>
+          }) as Helper<S, U, B, V, Also>
           return options.view(helper, snapshot.model as S["model"]) as View.Content<Tagged, never>
         }
 
@@ -204,11 +274,33 @@ export function host<V extends View.Elements>(define: Component.Define<V>) {
   }
 }
 
+/** A child's snapshot with the name its parent gave its surface, when it gave one. */
+const named = (snapshot: Snapshot, label: string | undefined) =>
+  label === undefined ? snapshot : { ...snapshot, label }
+
+const identities = new WeakMap<AnyScreen, number>()
+let views = 0
+
+/**
+ * Name the components of one drawing. A node may be drawn by several views at once, so a component is one view of one
+ * node: showing the same views in another order moves them, and showing another view replaces what was there.
+ */
+function mounts() {
+  const seen = new Map<string, number>()
+  return (path: string, screen: AnyScreen) => {
+    if (!identities.has(screen)) identities.set(screen, ++views)
+    const key = `${path}@${identities.get(screen)!}`
+    const nth = seen.get(key) ?? 0
+    seen.set(key, nth + 1)
+    return nth === 0 ? key : `${key}+${nth}`
+  }
+}
+
 /** Mount a child's component on its own committed node. */
 const drawn = <V extends View.Elements>(
-  h: View.WithTags<Tagged, Snapshot, V>, screen: AnyScreen, snapshot: Snapshot
+  h: View.WithTags<Tagged, Snapshot, V>, screen: AnyScreen, snapshot: Snapshot, mount: ReturnType<typeof mounts>
 ) => (screen as unknown as Screen<unknown, never, V>).component(h as never, {
-  key: snapshot.path,
+  key: mount(snapshot.path, screen),
   props: snapshot,
   onEmit: (event: Sent) => event as unknown as Tagged
 })

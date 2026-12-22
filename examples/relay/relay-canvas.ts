@@ -1,32 +1,46 @@
-import { BrowserHost, Canvas } from "arcadekit/browser"
-import { Boost, Race } from "../race/race.ts"
-import { Continue, Lobby, Pause, PauseRun, Results, WindRelay, ReturnHome, Start } from "./relay.ts"
+import { Effect } from "effect"
+import { Scene } from "arcadekit"
+import { Canvas, Screen } from "arcadekit/browser"
+import { Boost, Race, RaceLogic } from "../race/race.ts"
+import { Keys, LobbyLogic, PauseLogic, ResultsLogic, WindRelayLogic } from "./relay.ts"
 
-const LobbyView = Canvas.scene(Lobby).make({
+const LobbyView = Canvas.scene(LobbyLogic).make({
   view: h => [
     h.text("title", { x: 24, y: 64, font: "bold 32px sans-serif", fill: "#fff", value: "Wind Relay" }),
     h.text("start", { x: 24, y: 118, font: "16px sans-serif", fill: "#7cedcf", value: "Enter to run" })
   ]
 })
 
-const RaceView = Canvas.scene(Race).make({
-  profiles: [{ name: "Controls", onPress: { Space: new Boost() } }],
-  view: (h, model) => [
-    h.rect("track", { x: 24, y: 78, width: 432, height: 4, fill: "#527692" }),
-    h.circle("runner", { x: 24 + h.lerp(m => m.distance) * 4.32, y: 80, radius: 9, fill: "#7cedcf" }),
+/** This player's hand on the race. The race knows the message and not the key. */
+const Runner = Scene.local({ name: "Runner", input: { boost: Keys.boost } })
+const RunnerLogic = Runner.logic({
+  uses: [Race],
+  press: { boost: $ => $.send(Race, new Boost()) }
+})
+const RunnerView = Canvas.scene(RunnerLogic).make({
+  view: h => [
     h.text("boost", { x: 24, y: 40, font: "bold 16px sans-serif", fill: "#fff",
-      value: `Space to boost  ·  ${model.charges} left` })
+      value: `Space to boost  ·  ${h.get(Race).charges} left` }),
+    h.text("pause", { x: 24, y: 132, font: "14px sans-serif", fill: "#c1d6e8", value: "P to pause" })
   ]
 })
 
-const PauseView = Canvas.scene(Pause).make({
+const RaceView = Canvas.scene(RaceLogic).make({
+  view: h => [
+    h.rect("track", { x: 24, y: 78, width: 432, height: 4, fill: "#527692" }),
+    h.circle("runner", { x: 24 + h.lerp(m => m.distance) * 4.32, y: 80, radius: 9, fill: "#7cedcf" }),
+    h.place(RunnerView)
+  ]
+})
+
+const PauseView = Canvas.scene(PauseLogic).make({
   view: h => [
     h.rect("dim", { x: 0, y: 0, width: h.size[0], height: h.size[1], fill: "#071c2bdb" }),
     h.text("resume", { x: 24, y: 87, font: "bold 23px sans-serif", fill: "#fff", value: "Paused  ·  Enter to resume" })
   ]
 })
 
-const ResultsView = Canvas.scene(Results).make({
+const ResultsView = Canvas.scene(ResultsLogic).make({
   view: h => [
     h.text("time", { x: 24, y: 64, font: "bold 32px sans-serif", fill: "#7cedcf",
       value: `Finished in ${h.props.ticks} ticks` }),
@@ -34,21 +48,17 @@ const ResultsView = Canvas.scene(Results).make({
   ]
 })
 
-export const RelayScreen = Canvas.scene(WindRelay).make({
+export const RelayScreen = Canvas.scene(WindRelayLogic).make({
   size: [480, 160],
-  view: (h, model) => [
+  view: h => [
     h.rect("surface", { x: 0, y: 0, width: h.size[0], height: h.size[1], fill: "#102a43" }),
-    h.children.lobby(LobbyView, { profiles: [{ name: "Shortcuts", onPress: { Enter: new Start({ runId: "practice" }) } }] }),
-    h.children.race(RaceView, { profiles: [{ name: "Race", onPress: { Space: new Boost(), KeyP: new PauseRun() } }] }),
-    model._tag === "Racing" && !model.paused ? h.text("pause", {
-      x: 24, y: 132, font: "14px sans-serif", fill: "#c1d6e8", value: "P to pause"
-    }) : null,
-    h.children.pause(PauseView, { profiles: [{ name: "Shortcuts", onPress: { Enter: new Continue() } }] }),
-    h.children.results(ResultsView, { profiles: [{ name: "Shortcuts", onPress: { Enter: new ReturnHome() } }] })
+    h.children.lobby(LobbyView),
+    h.children.race(RaceView),
+    h.children.pause(PauseView),
+    h.children.results(ResultsView)
   ]
 })
 
-/** Run with Effect.runFork(play(canvas)). Interrupt the fiber to unmount. */
-export function play(canvas: HTMLCanvasElement) {
-  return BrowserHost.run(RelayScreen, {}, canvas)
-}
+/** Run with Effect.runFork(play(element)). Interrupt the fiber to unmount. */
+export const play = (element: Element) =>
+  Effect.scoped(Screen.run(RelayScreen, element, { actions: [Keys] }))

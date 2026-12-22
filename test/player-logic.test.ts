@@ -1,11 +1,10 @@
 import { Multiplayer } from "arcadekit/multiplayer"
-import { Arena as Relay, Lap, Sprint, duel } from "../examples/players/arena.ts"
 import { WorkerHost } from "arcadekit/worker"
 import { Replay } from "arcadekit/replay"
 import assert from "node:assert/strict"
 import { it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Event, Input, Message, Player, Scene, Tick } from "arcadekit"
+import { Event, Input, Message, Scene, Tick } from "arcadekit"
 
 class Dash extends Message.player("Dash") {}
 class Recover extends Message.make("Recover") {}
@@ -114,28 +113,6 @@ it.effect("a paused lane keeps its remaining timer duration across restore", () 
     assert.equal(board.step(second.state).state.children.lane.model.x, 10)
   }))
 
-it.effect("the relay preserves a disconnected runner and replaces it on a fresh admission", () =>
-  Effect.gen(function*() {
-    const initial = Relay.initial({ length: 30 }, { players: 2 })
-    const sprint = { player: { slot: 1 }, message: new Sprint() }
-    const moved = Relay.step(initial, { messages: [sprint, sprint] }).state
-    const [left, right] = moved.players
-    const paused = Relay.step(moved, { roster: [left!, { ...right!, present: false }] }).state
-    const stored = Relay.checkpoint(Relay.step(paused).state)
-    const restored = yield* Relay.restore(stored)
-    assert.equal(Relay.checkpoint(restored), stored)
-    assert.deepEqual(restored.model.runners[1], { owner: "1", distance: 5, cooldown: 11 })
-    const back = Relay.step(restored, { roster: moved.players, messages: [sprint] })
-    assert.deepEqual(back.state.model.runners[1], { owner: "1", distance: 5, cooldown: 10 })
-    const vacant = Relay.step(restored, { roster: [left!, { slot: 1, member: null, present: false }] }).state
-    assert.deepEqual(vacant.model.runners, [moved.model.runners[0]])
-    const fresh = { slot: 1, member: Player.Id.make("fresh"), present: true } as const
-    const replacement = Relay.step(restored, {
-      roster: [left!, fresh], players: [undefined, { input: { move: 1 }, commands: [new Sprint()] }]
-    })
-    assert.deepEqual(replacement.state.model.runners[1], { owner: "fresh", distance: 6, cooldown: 11 })
-  }))
-
 it.effect("both onEmit forms agree on a late slot 63 correction and replay", () =>
   Effect.gen(function*() {
     const options = { maxPlayers: 64, hashInterval: 1 }
@@ -209,15 +186,4 @@ it("distinguishes player messages with the same tag and a different encoded payl
   }
   assert.equal(score(Schema.Int), score(Schema.Int))
   assert.notEqual(score(Schema.Int), score(Schema.String))
-})
-
-it("the same relay rules run locally, reset the finisher and preserve the other runner", () => {
-  assert.equal(duel.scene, Relay)
-  const start = Relay.initial({ length: 5 }, { players: 2 })
-  const result = Relay.step(start, { messages: [{ player: { slot: 1 }, message: new Sprint() }] })
-  assert.deepEqual(result.events, [new Lap({ slot: 1, member: Player.Id.make("1") })])
-  assert.equal(result.state.model.laps, 1)
-  assert.deepEqual(result.state.model.runners, [
-    { owner: "0", distance: 0, cooldown: 0 }, { owner: "1", distance: 0, cooldown: 11 }
-  ])
 })

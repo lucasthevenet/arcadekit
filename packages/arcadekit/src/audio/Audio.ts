@@ -46,6 +46,39 @@ export interface Cue extends Options {
   readonly onError?: (error: AudioError | Asset.LoadError) => void
 }
 
+/**
+ * One sound, started and forgotten: the cue a scene on the kernel hands to `$.run`.
+ *
+ * A handler cannot await a device, so this never fails and never returns a message. The voice is released when it
+ * ends, and a sound outlives the scene that started it, as the last shot of a level that just ended should.
+ *
+ * A local scene that cues from `on` sounds a confirmed event exactly once: the kernel delivers an event only on the
+ * tick a session confirms, so a prediction that is rolled back never reaches a cue at all. A cue from `press` or
+ * `step` sounds what this machine believes right now, which is what a local sound is for.
+ *
+ * @example
+ * ```ts
+ * import { Audio } from "arcadekit/audio"
+ *
+ * declare const ping: Audio.Clip
+ * // on: { "LumenCourt.Scored": $ => $.run(Audio.cue(ping, { bus: "sfx" })) }
+ * const sound = Audio.cue(ping, { bus: "sfx" })
+ * ```
+ *
+ * @category Cues
+ * @since 1.0.0-alpha.3
+ */
+export const cue = (
+  clip: Clip,
+  options: Options & { readonly onError?: (error: AudioError | Asset.LoadError) => void } = {}
+): Effect.Effect<void, never, Mixer | Asset.Store> =>
+  Effect.scoped(Effect.flatMap(play(clip, options), voice => voice.awaitEnd)).pipe(
+    Effect.catch(error =>
+      options.onError ? Effect.sync(() => options.onError!(error)) : Effect.logWarning(error)
+    ),
+    Effect.asVoid
+  )
+
 /** Install with Scene.withPolicy. Cues may outlive the scene, but never their match. */
 export function on<D extends Scene.Spec, F extends Scene.Events<D>>(
   scene: Scene.Scene<D>, event: F, cue: Cue

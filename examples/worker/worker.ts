@@ -1,35 +1,75 @@
+/**
+ * Little Current: one simulation, hosted by a worker thread and drawn by the page.
+ *
+ * The scene holds the head of the shoal. Every fish behind it is a pure function of that head, so the page draws 96
+ * of them from the model it already has and nothing but input and confirmed commits crosses the port.
+ */
 import { Schema } from "effect"
-import { Message, Event, Input, Scene, Tick } from "arcadekit"
+import { Actions, Event, Message, Scene } from "arcadekit"
 import { Scalar } from "arcadekit/math"
 
+/** The thread is the room. Both ends name the same match and sign with the same build. */
+export const room = "little-current"
+export const signature = "little-current/1"
+
 export class Turned extends Event.make("Turned") {}
-export class Turn extends Message.make("Turn") {}
-export const Current = Scene.define({
-  name: "LittleCurrent", clock: Tick.fixed(30), input: Input.layout({ dive: Input.axis() }), messages: [Turn],
-  events: [Turned],
-  model: Schema.Struct({ x: Schema.Finite, y: Schema.Finite, direction: Schema.Int, turns: Schema.Int })
-}).logic({
-  init: () => ({ x: 330, y: 208, direction: 1, turns: 0 }),
-  update: {
-    Turn: $ => $.evolve({ direction: d => -d, turns: n => n + 1 }).emit(new Turned())
-  },
-  step: $ => $.evolve({
-    x: x => Scalar.wrap(x + $.model.direction * 2, 0, 800),
-    y: y => Scalar.clamp(y + $.input.dive * 4, 60, 334)
-  })
+export class Turn extends Message.player("Turn") {}
+export class Pause extends Message.player("Pause") {}
+export class Dive extends Message.player("Dive", { input: { by: Schema.Int } }) {}
+
+export const Pad = Actions.actions("current", {
+  dive: Actions.axis([Actions.keys("ArrowUp", "ArrowDown"), Actions.padAxis("LeftY")], { steps: 127 })
 })
 
-type State = Scene.State<typeof Current.spec>
+const shoal = Schema.Struct({
+  x: Schema.Finite,
+  y: Schema.Finite,
+  direction: Schema.Int,
+  turns: Schema.Int,
+  /** Ticks the shoal has actually swum. It is what the page counts, so pausing stops the count. */
+  steps: Schema.Int,
+  /** Which way the on-screen buttons are steering, between their press and their release. */
+  steering: Schema.Int,
+  running: Schema.Boolean
+})
+export type Model = typeof shoal.Type
+
+export const Current = Scene.simulation({
+  name: "LittleCurrent",
+  model: shoal,
+  messages: [Turn, Pause, Dive],
+  events: [Turned],
+  input: { dive: Pad.dive },
+  shares: ({ model }) => model
+})
+
+export const CurrentLogic = Current.logic({
+  init: () => ({ x: 330, y: 208, direction: 1, turns: 0, steps: 0, steering: 0, running: true }),
+  update: {
+    Turn: $ => $.evolve({ direction: d => -d, turns: n => n + 1 }).emit(new Turned()),
+    Pause: $ => $.evolve({ running: on => !on }),
+    Dive: ($, { by }) => $.evolve({ steering: Scalar.clamp(by, -1, 1) })
+  },
+  step: $ => $.model.running
+    ? $.evolve({
+      x: x => Scalar.wrap(x + $.model.direction * 2, 0, 800),
+      y: y => Scalar.clamp(y + ($.input.dive + $.model.steering) * 4, 60, 334),
+      steps: n => n + 1
+    })
+    : $
+})
+
 const count = 96
-export function project(state: State, reuse?: ArrayBuffer) {
+/** Where every fish is, from the head of the shoal. The page's view calls this; nothing sends it over the port. */
+export function project(model: Model, reuse?: ArrayBuffer) {
   const bytes = (2 + count * 3) * 4
   const buffer = reuse?.byteLength === bytes ? reuse : new ArrayBuffer(bytes)
   const rows = new Float32Array(buffer)
-  const { x, y, direction, turns } = state.model
+  const { x, y, direction, turns, steps } = model
   rows[0] = direction
   rows[1] = turns
   for (let i = 0; i < count; i++) {
-    const wave = Scalar.sin(state.tick / 12 + i)
+    const wave = Scalar.sin(steps / 12 + i)
     rows[2 + i * 3] = Scalar.wrap(x + 258 - i * 5.4 + 13 * wave, -20, 820)
     rows[3 + i * 3] = y + 18 * wave + Scalar.sin(7 * i) * (22 + 80 * Scalar.sin(i * .033))
     rows[4 + i * 3] = 4 + i % 6

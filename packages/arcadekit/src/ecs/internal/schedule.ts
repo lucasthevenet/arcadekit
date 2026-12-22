@@ -69,6 +69,33 @@ export function schedule(
         }
       }
     },
+    scene(declared: {
+      readonly actions: readonly string[]
+      readonly events: readonly string[]
+      readonly messages: readonly string[]
+    }): readonly string[] {
+      const needed = new Set<string>()
+      for (const { name, spec } of plan) {
+        for (const action of Object.values(spec.actions ?? {})) {
+          if (!declared.actions.includes(action.id)) {
+            throw new TypeError(`The scene does not list ${action.id}, which ${name} reads`)
+          }
+          needed.add(action.id)
+        }
+        if (spec.input !== undefined && spec.actions !== undefined) {
+          throw new TypeError(`${name} declares both input and actions`)
+        }
+        for (const message of spec.messages ?? []) {
+          if (message.source !== undefined || !declared.messages.includes(message.tag)) {
+            throw new TypeError(`Undeclared game message ${message.tag} in ${name}`)
+          }
+        }
+        for (const event of spec.events ?? []) {
+          if (!declared.events.includes(event.tag)) throw new TypeError(`Undeclared event ${event.tag} in ${name}`)
+        }
+      }
+      return Object.freeze([...needed])
+    },
     execute(draft: Draft, frame: Frame, update: () => void, gameplay: () => void) {
       for (const group of phases) {
         if (group.phase === Phase.decisions) update()
@@ -129,6 +156,12 @@ function run(system: System.System, draft: Draft, frame: Frame) {
   const players = Object.freeze(frame.players.map(p => Object.freeze({
     ...p, input: Object.freeze(Object.fromEntries(keys.map(k => [k, p.input[k]])))
   })))
+  // A system of a kernel scene reads actions by id and sees one entry per roster slot in place of `inputOf`.
+  const read = (values: Readonly<Record<string, number | boolean | object>>) =>
+    Object.freeze(Object.fromEntries(Object.entries(spec.actions ?? {}).map(([name, action]) =>
+      [name, action.control._tag === "Axis" ? Number(values[action.id] ?? 0) : Number(values[action.id] ?? 0) !== 0])))
+  const seats = spec.actions === undefined ? undefined : Object.freeze((frame.seats ?? []).map(seat =>
+    Object.freeze({ slot: seat.slot, player: seat.player, input: read(seat.input) })))
   const links = (direction: "forward" | "reverse") => (id: Entity, relation: Relation.Any) => {
     guard()
     if (!spec.relations?.includes(relation)) throw new Error("Undeclared system relation")
@@ -136,8 +169,12 @@ function run(system: System.System, draft: Draft, frame: Frame) {
   }
   const context = Object.freeze({
     targets: links("forward"), sources: links("reverse"),
-    tick: frame.tick, dt: frame.dt, players, input: players[0]!.input,
-    inputOf: inputReader(frame.roster, players, (spec.input ?? Input.empty).neutral),
+    tick: frame.tick, dt: frame.dt, players,
+    input: spec.actions === undefined ? players[0]?.input ?? (spec.input ?? Input.empty).neutral : read(frame.input),
+    ...(seats !== undefined && { seats }),
+    ...(spec.actions === undefined && {
+      inputOf: inputReader(frame.roster, players, (spec.input ?? Input.empty).neutral)
+    }),
     random: Object.assign(() => { guard(); return frame.random() }, {
       for(key: string) {
         guard()

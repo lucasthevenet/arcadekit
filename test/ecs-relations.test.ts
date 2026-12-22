@@ -1,8 +1,8 @@
 import { strict as assert } from "node:assert"
 import { test } from "vitest"
-import { Effect, Schema } from "effect"
-import { Scene, Tick } from "arcadekit"
+import { Scene, Session } from "arcadekit"
 import { Component, Phase, Prefab, Query, Relation, System, World } from "arcadekit/ecs"
+import { Story } from "arcadekit/testing"
 
 const Node = Component.tag("Node")
 const Unit = Prefab.make("Unit", { node: Node })
@@ -13,9 +13,8 @@ const Team = Relation.many("Team")
 const Locked = Relation.one("Locked", { onDelete: "restrict" })
 const relations = [Parent, Follows, Team, Locked] as const
 const tree = World.define({ components: [Node], relations })
-const scene = Scene.define({
-  name: "Tree", clock: Tick.fixed(60), world: tree, model: Schema.Struct({})
-}).logic({
+const Tree = Scene.simulation({ name: "Tree", world: tree })
+const TreeLogic = Tree.logic({
   init({ world: w }) {
     const a = w.spawn(Unit, {})
     const b = w.spawn(Unit, {})
@@ -31,7 +30,7 @@ const scene = Scene.define({
 })
 
 test("one outgoing link, many links, deterministic reverse lookup and parent cycle checks", () => {
-  const w = scene.initial({}).world
+  const w = Story.simulate(TreeLogic).world(Tree)!
   const ids = w.rows(Nodes).map(row => row.entity)
   const a = ids[0]!, b = ids[1]!, c = ids[2]!, d = ids[3]!
   assert.deepEqual(w.targets(d, Team), [a, c])
@@ -50,7 +49,7 @@ test("one outgoing link, many links, deterministic reverse lookup and parent cyc
 })
 
 test("deletion computes the complete cascade, checks surviving references and clears dangling edges", () => {
-  const w = scene.initial({}).world
+  const w = Story.simulate(TreeLogic).world(Tree)!
   const ids = w.rows(Nodes).map(row => row.entity)
   const a = ids[0]!, b = ids[1]!, c = ids[2]!, d = ids[3]!
   const lock = tree.commands(w, $ => $.relate(d, Locked, c))
@@ -69,15 +68,19 @@ test("deletion computes the complete cascade, checks surviving references and cl
 })
 
 test("relation checkpoints restore new identities and reject cycles or absent endpoints", () => {
-  const save = scene.checkpoint(scene.initial({}))
-  const copy = Effect.runSync(scene.restore(save))
-  assert.equal(scene.checkpoint(copy), save)
-  const ids = copy.world.rows(Nodes).map(row => row.entity)
-  assert.deepEqual(copy.world.targets(ids[2]!, Parent), [ids[1]])
+  const story = Story.simulate(TreeLogic)
+  const first = story.world(Tree)!
+  const save = story.checkpoint()
+  story.restore(save)
+  assert.equal(story.checkpoint(), save)
+  const copy = story.world(Tree)!
+  assert.equal(copy.has(first.rows(Nodes)[0]!.entity), false)
+  const ids = copy.rows(Nodes).map(row => row.entity)
+  assert.deepEqual(copy.targets(ids[2]!, Parent), [ids[1]])
   for (const bad of [[0, 2], [0, 42], [1, 0]]) {
     const json = JSON.parse(save)
-    json.world.links[0].push(bad)
-    assert.ok(Effect.runSync(Effect.flip(scene.restore(JSON.stringify(json)))) instanceof Scene.InvalidCheckpoint)
+    json.nodes[0].world.links[0].push(bad)
+    assert.throws(() => story.restore(JSON.stringify(json)), Session.InvalidCheckpoint)
   }
 })
 
@@ -95,9 +98,7 @@ test("systems can follow only declared relations and link edits are deferred", (
     $.rows.forEach(({ entity }) => { report.push($.sources(entity, Team).length) })
   })
   const world = World.define({ components: [Node], relations, systems: [check, link] })
-  const scene = Scene.define({ name: "Links", model: Schema.Struct({}), clock: Tick.fixed(60), world }).logic({
-    init({ world }) { world.spawn(Unit, {}); return {} }
-  })
-  scene.step(scene.initial({}))
+  const Links = Scene.simulation({ name: "Links", world })
+  Story.simulate(Links.logic({ init({ world }) { world.spawn(Unit, {}); return {} } })).tick()
   assert.deepEqual(report, [0, 1])
 })

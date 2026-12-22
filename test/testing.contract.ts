@@ -1,24 +1,32 @@
 import { Arbitrary, Effect, Schema, type Scope } from "effect"
-import { Input, Scene, Tick } from "arcadekit"
-import { TestDevices, Leaks, Property, TestNetwork } from "arcadekit/testing"
+import { Actions, Message, Player, Scene } from "arcadekit"
+import { Leaks, SceneProperty, Story, TestDevices, TestNetwork } from "arcadekit/testing"
 import type { Transport } from "arcadekit/transport"
-import { Track, Dash } from "../examples/multiplayer/multiplayer.ts"
-import { Boost, Race } from "../examples/race/race.ts"
+import { Boost, Race, RaceLogic } from "../examples/race/race.ts"
 
-const options = {
-  message: Arbitrary.Constant(new Dash()),
-  input: Arbitrary.Constant({ move: 1 })
-}
-const batch = Property.batch(Track, options)
-const checking = Property.check(Track, {}, {
-  batch, invariant: (frame, prior) => frame.state.model.mint >= prior.model.mint
+const you = Player.Id.make("you")
+const Pad = Actions.actions("pad", {
+  move: Actions.axis([Actions.keys("KeyA", "KeyD")]), go: Actions.button([Actions.key("Space")])
 })
-const prepared = Scene.define({
-  name: "level", clock: Tick.fixed(60), prepared: Schema.String, model: Schema.String
-}).logic({ init: $ => $.prepared })
-Property.check(prepared, {}, { prepared: "map" })
-const devices = TestDevices.make(Track.spec.input, [Input.profile(Track.spec.input, { name: "Default", bindings: { move: Input.keys("KeyA", "KeyD") }, onPress: { Space: "go" } })])
-const sample = devices.at(1, d => d.key("KeyD", true)).sample()
+class Tick extends Message.make("Tick") {}
+class Dash extends Message.player("Dash") {}
+const Track = Scene.simulation({
+  name: "Track", input: Pad, messages: [Tick, Dash], model: Schema.Struct({ mint: Schema.Int })
+})
+const TrackLogic = Track.logic({ init: () => ({ mint: 0 }), update: { Tick: $ => $, Dash: $ => $ } })
+const Page = Scene.local({ name: "Page" })
+const PageLogic = Page.logic({})
+
+const post = Arbitrary.Constant({ scene: Track.name, message: new Dash() })
+const checking = SceneProperty.check(TrackLogic, {
+  post, invariant: (now, before) => now.model(Track)!.mint >= before.model(Track)!.mint
+})
+SceneProperty.check(RaceLogic, { props: { runId: "one" }, scenes: [Race] })
+const seats = TestDevices.seats({ actions: [Pad] })
+const [frame] = seats.at(1, d => d.key("KeyD", true)).sample()
+const move = Actions.read(frame!, Pad.move), go = Actions.read(frame!, Pad.go)
+const story = Story.simulate(TrackLogic)
+story.submit(you, Track, new Dash())
 const opening = TestNetwork.pair()
 declare const link: Effect.Success<typeof opening>
 export const transport: Transport.Connection = link.server
@@ -28,28 +36,32 @@ const test = Leaks.check(t => t.acquireRelease("load", Effect.fail("timeout" as 
 type Equal<A, B> = [A, B] extends [B, A] ? true : false
 type Check<A extends true> = A
 export type Checks = [
-  Check<Equal<Effect.Error<typeof checking>, Property.Failure<typeof Track.spec>>>,
+  Check<Equal<Effect.Error<typeof checking>, SceneProperty.Failure>>,
   Check<Equal<Effect.Services<typeof opening>, Scope.Scope>>,
-  Check<Equal<typeof sample.commands[number], "go">>,
-  Check<Equal<typeof sample.input.move, number>>,
+  Check<Equal<typeof move, number>>,
+  Check<Equal<typeof go, boolean>>,
   Check<Equal<Effect.Services<typeof test>, Meters>>,
   Check<Equal<Effect.Error<typeof test>, Leaks.Failure | "timeout">>
 ]
-// @ts-expect-error No messages from another scene
-Property.batch(Track, { message: Arbitrary.Constant(new Boost()) })
-// @ts-expect-error Control generators preserve the input layout
-Property.batch(Track, { input: Arbitrary.Constant({ move: false }) })
 // @ts-expect-error Props are required even when generated messages are empty
-Property.check(Race, {})
-// @ts-expect-error Prepared scenes require their prepared payload
-Property.check(prepared, {})
-// @ts-expect-error Wrong prepared payload
-Property.run(prepared, {}, { gameSeed: 0, batches: [] }, { prepared: 12 })
+SceneProperty.check(RaceLogic)
+// @ts-expect-error Wrong props
+SceneProperty.run(RaceLogic, { seed: 0, roster: [], ticks: [] }, { props: { runId: 12 } })
+// @ts-expect-error Only a simulation has generated play
+SceneProperty.check(PageLogic)
 // @ts-expect-error Wrong model
-Property.check(Track, {}, { invariant: frame => frame.state.model.nonexistent })
-// @ts-expect-error Button binding for an axis
-TestDevices.make(Track.spec.input, [Input.profile(Track.spec.input, { name: "Default", bindings: { move: Input.key("KeyA") } })])
+SceneProperty.check(TrackLogic, { invariant: now => now.model(Track)!.nonexistent })
+// @ts-expect-error A message of another scene
+story.submit(you, Track, new Boost())
+// @ts-expect-error A player cannot send what a timer sends
+story.submit(you, Track, new Tick())
+// @ts-expect-error A button is not a number
+story.hold(you, Pad.go, 1)
+// @ts-expect-error An axis has no press
+story.press(you, Pad.move)
+// @ts-expect-error A pair of keys drives an axis
+Actions.button([Actions.keys("KeyA", "KeyD")])
 // @ts-expect-error Standard gamepad names are checked
-devices.button(0, "UpLeft", true)
+seats.button(0, "UpLeft", true)
 // @ts-expect-error Probes must count resources
 Leaks.check(() => Effect.void, { count: Effect.succeed("one") })

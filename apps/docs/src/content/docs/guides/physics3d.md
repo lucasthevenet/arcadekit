@@ -14,33 +14,33 @@ pnpm add @dimforge/rapier3d-compat@0.21.0
 [Domino Run](../../../../../../examples/dominoes/dominoes.ts) runs headlessly. Its [Three.js board](../../../../../../examples/dominoes/dominoes-three.ts) draws the tiles. Its [HTML view](../../../../../../examples/dominoes/dominoes-view.ts) uses Effect UI for the buttons and counters. Both use the same scene logic.
 
 ```ts
-const DominoRun = Browser.scene(scene).make({
+const DominoRunView = Screen.scene(DominoRunLogic).make({
   view: (h, model) => h.section(
+    h.place(Angle),
     h.viewport(Board, { label: "Domino Run" }),
     h.button.disabled(model.running).on("click", new Push()).children("Push first tile"),
     h.button.on("click", new Restart()).children("Reset"),
     h.output(String(model.fallen))
   )
 })
-yield* BrowserHost.run(DominoRun, {}, panel)
+yield* Screen.run(Screen.game(DominoRunView), panel, { actions: [Tabletop] })
 ```
 
-The browser host advances the simulation once per fixed tick. The Three.js viewport draws the tiles, and the HTML controls observe the same session. A timer overlays the canvas with CSS and lets pointer events reach the board. A camera toggle lives in an ordinary Effect UI component and stays out of physics recordings.
+The host advances the simulation once per fixed tick. The Three.js viewport draws the tiles, and the HTML controls are a second view of the same scene. A timer overlays the canvas with CSS and lets pointer events reach the board. The camera toggle is a local scene that the view places beside the board. The Three.js view reads it through its own `uses`, so turning the camera stays out of physics recordings.
 
 ```ts
-import { Effect, Option, Schema } from "effect"
-import { Scene, Tick } from "arcadekit"
+import { Effect, Option } from "effect"
+import { Scene } from "arcadekit"
 import { World } from "arcadekit/ecs"
 import { Quat, Vec3 } from "arcadekit/math"
 import { Body, Physics3D, Shape } from "arcadekit/physics/3d"
+import { Story } from "arcadekit/testing"
 import { Rapier3D } from "@arcadekit/rapier/3d"
 
 const run = Effect.gen(function*() {
   const physics = yield* Physics3D.Engine
-  const scene = Scene.define({
-    name: "Tumble", clock: Tick.fixed(60), world: World.define(physics),
-    model: Schema.Struct({})
-  }).logic({
+  const Tumble = Scene.simulation({ name: "Tumble", world: World.define(physics) })
+  const TumbleLogic = Tumble.logic({
     init({ world }) {
       const floor = Body.fixed({ shape: Shape.box(10, 0.5, 10) })
       const crate = Body.dynamic({ shape: Shape.box(1, 1, 1), friction: 0.7, ccd: true })
@@ -53,9 +53,9 @@ const run = Effect.gen(function*() {
       return {}
     }
   })
-  let state = scene.initial({})
-  for (let i = 0; i < 90; i++) state = scene.step(state).state
-  const frame = state.world.resource(physics.frame)
+  const story = Story.simulate(TumbleLogic)
+  story.tick(90)
+  const frame = story.world(Tumble)!.resource(physics.frame)
   const hit = frame.raycast(Vec3.make(0, 8, 0), Vec3.make(0, -1, 0), 12)
   if (Option.isSome(hit)) console.log(hit.value.entity, hit.value.point)
 })

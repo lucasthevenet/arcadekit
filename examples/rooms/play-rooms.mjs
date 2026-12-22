@@ -3,7 +3,7 @@ import { standalone } from "../shared/standalone.mjs"
 const arrow = '<svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 13L13 3M4 3H13V12" stroke="currentColor" fill="none" stroke-width="2"/></svg>'
 await standalone("rooms", "Windward Cup", `<main>
 <header><h1><svg viewBox="0 0 60 60" aria-hidden="true"><path d="M6 42h48L44 53H15Z" fill="#153855"/><path d="M29 37V3L7 37Z" fill="#ec573e"/><path d="M34 14L53 37H34Z" fill="#138caa"/><path d="M33 3L50 7L33 11Z" fill="#ec573e"/></svg>Windward Cup</h1><span id="status">Harbor</span></header>
-<canvas width="1840" height="760" aria-label="Coral and Azure sailing towards the finish buoys"></canvas>
+<canvas id="harbor" width="1840" height="760" aria-label="The harbour before the race"></canvas>
 <div id="roster" hidden><span id="red"></span><span id="blue"></span></div>
 <section id="home">
   <label>Skipper name <input id="name" value="Sailor" maxlength="20" autocomplete="off"></label>
@@ -14,12 +14,7 @@ await standalone("rooms", "Windward Cup", `<main>
 <section id="lobby" hidden><div class="row">
   <button id="ready" class="primary">Ready</button><button id="leave">Leave lobby</button>
 </div></section>
-<section id="race" hidden>
-  <div id="meter" aria-hidden="true"><div></div><i></i></div>
-  <div class="row"><button id="trim" class="primary">Trim sail</button>
-  <button id="drop">Drop link</button><button id="done" hidden>Back to port</button></div>
-  <output></output>
-</section>
+<section id="race" hidden><div id="game"></div></section>
 <section id="away" hidden><div class="row"><button id="resume" class="primary">Reconnect</button>
   <button id="return">Back to port</button></div></section>
 <p role="status"></p>
@@ -39,9 +34,11 @@ canvas{display:block;width:100%;border-radius:20px;background:#95dcde}
 section,nav{text-align:center;margin:22px auto 0}
 .row,nav{justify-content:center;gap:11px;flex-wrap:wrap}
 nav{margin-top:12px;gap:22px}
-#roster{font-weight:700;font-size:16px;margin:12px 3px;gap:10px}
-#roster span{overflow-wrap:anywhere}
-#red{color:#b03e26}#blue{color:#18578f;text-align:right}
+#roster,#lanes{font-weight:700;font-size:16px;margin:12px 3px;gap:10px}
+#lanes{display:flex;align-items:center;justify-content:space-between}
+#roster span,#lanes span{overflow-wrap:anywhere}
+#red,#coral{color:#b03e26}#blue,#azure{color:#18578f;text-align:right}
+.info{margin-top:22px}
 button,input{border-radius:12px;border:1.5px solid #153855;background:#fffdf6;padding:11px 21px;font:inherit}
 input{margin-left:10px;width:170px;padding:8px 12px;border-color:#93a5ab;color:#153855}
 label{display:block;margin-bottom:18px;font-weight:600}

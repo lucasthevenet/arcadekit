@@ -20,18 +20,20 @@ Define the layout once and give each player, chest or merchant a separate state.
 
 ```ts
 import { Result, Schema } from "effect"
-import { Message, Event, Scene, Tick } from "arcadekit"
+import { Message, Event, Player, Scene } from "arcadekit"
+import { Story } from "arcadekit/testing"
 import { Pack, Pottery } from "./pottery"
 
 class Crafted extends Event.make("Crafted", { pack: Pack.schema }) {}
 class Blocked extends Event.make("Blocked", { reason: Pack.failure }) {}
-class Craft extends Message.make("Craft", {
+class Craft extends Message.player("Craft", {
   input: { recipe: Pottery.recipe, batches: Schema.Literals([1, 2]) }
 }) {}
 
-const Workshop = Scene.define({
-  name: "Workshop", clock: Tick.fixed(30), model: Pack.schema, messages: [Craft], events: [Crafted, Blocked]
-}).logic({
+const Workshop = Scene.simulation({
+  name: "Workshop", model: Pack.schema, messages: [Craft], events: [Crafted, Blocked]
+})
+const WorkshopLogic = Workshop.logic({
   init: () => Pack.initial({ Clay: 4, Mold: 1 }),
   update: {
     Craft: ($, { recipe, batches }) =>
@@ -42,11 +44,12 @@ const Workshop = Scene.define({
   }
 })
 
-const turn = Workshop.step(Workshop.initial({}), {
-  messages: [new Craft({ recipe: "Fire", batches: 2 })]
-})
-Pack.count(turn.state.model, "Cup") // 2
-Pack.count(turn.state.model, "Mold") // 1
+const player = Player.Id.make("potter")
+const story = Story.simulate(WorkshopLogic, { roster: [player] })
+story.submit(player, Workshop, new Craft({ recipe: "Fire", batches: 2 }))
+story.tick()
+Pack.count(story.model(Workshop)!, "Cup") // 2
+Pack.count(story.model(Workshop)!, "Mold") // 1
 ```
 
 `Pottery.craft` consumes all inputs for the requested batch, checks the retained tools once, then places all outputs. The clay can free a slot for the cups. A missing tool or insufficient space rejects the entire batch. An output from one repetition cannot fund the next repetition within that batch. Preview a recipe by checking the same result in a view. Check it again against the current model when the message arrives.

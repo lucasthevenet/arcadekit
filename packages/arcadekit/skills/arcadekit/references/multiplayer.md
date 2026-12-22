@@ -2,104 +2,127 @@
 
 ## Several players on one device
 
-Define one layout on the scene. Pass `{ players: 2 }` to the host or session and read each slot from `$.players`. Use paired profiles for local devices.
+A session has one member per seat. Pass `seats: 2` to `Session.local` and to `Screen.run`. Give an action other keys for a second player on the same keyboard. Pair gamepads with seats through `pads: { 0: 0, 1: 1 }` on `Screen.run`. An unpaired seat reads every gamepad.
 
 ```ts
-import { Input } from "arcadekit"
+import { Actions } from "arcadekit"
 
-export const crew = Input.layout({ ready: Input.button() })
-export const profiles = [
-  Input.profile(crew, { name: "Pilot", bindings: { ready: Input.key("Enter") } }),
-  Input.pair(Input.profile(crew, { name: "Keeper", bindings: { ready: Input.pad("South") } }), {
-    seat: 1, gamepad: 0
+export const Boat = Actions.actions("boat", {
+  steer: Actions.axis([Actions.keys("ArrowLeft", "ArrowRight"), Actions.padAxis("LeftX")], {
+    seats: { 1: [Actions.keys("KeyA", "KeyD")] }
   })
-]
-```
-
-Use `TestDevices.make(crew, profiles, { players: 2 })` to check simultaneous input. Read both frames with `rig.frames()`.
-
-## Simulate the same game on clients and the authority
-
-Use `Multiplayer.rollback` from `arcadekit/multiplayer` with a root scene and its children and `maxPlayers`. The scene declares one player’s input layout. Bind an ordered roster per match. The same simulation also runs locally.
-
-1. Declare `LightBeacon` once with `Message.player` and list it in the scene's messages. Keep `CloseCourse` on `Message.make`. Use the runtime's `player.slot` for seat permissions in the decision. The wire codec and ticket types follow the player declarations.
-2. Bind manual peers with `Multiplayer.bind(Online, players)`. Open the authority with a unique `match` ID. For each newly authenticated connection, obtain `yield* host.snapshot(player)`. A fresh generation prevents stale input and confirmations crossing reconnects. Use `yield* host.snapshot()` for a spectator.
-3. Call `yield* client.step(input)` and deliver the packet through `host.receive(player, packet)`. The server supplies the authenticated sender. Use `client.player.send(message, { within })` for a one-shot request. Keep `predict` pure during prediction and rewind.
-4. Call `yield* host.step()`, then `yield* host.confirm()`. Deliver the confirmed frame to all peers with `client.receive(packet)`. Only the host runs authority policies. Wait for `ticket.awaitConfirmed` to confirm processing. An expired request fails with `Multiplayer.Expired`. Ending the session closes pending tickets with `Session.Closed`.
-
-The online mode shares [the run rules](./building-blocks.md) with the solo campaign. The pilot occupies slot zero and the keeper occupies slot one.
-
-```ts
-// src/crew/Online.ts
-import { Multiplayer } from "arcadekit/multiplayer"
-import { Run } from "../run/Run.ts"
-
-export const Online = Multiplayer.define(Run, {
-  maxPlayers: 2,
-  build: "beacon-run-1"
 })
 ```
 
-A managed client uses `ClientHost.join(Online, assignment, { input })` from `arcadekit/client`. The assignment holds the match ID, roster, assigned player and a `connect` Effect. Acquire it after the search scope closes. A failed handshake releases the connection. Configure matching `maxPrediction` limits on both sides. The client suspends new prediction at the limit and samples once per predicted tick. Read confirmed state with `client.read` and predicted state with `client.prediction.read(s => s.predicted)`.
+Decide who a scene listens to.
 
-To exercise rollback, let the authority predict no movement on tick one. Deliver the pilot's input before confirmation. The keeper should now see the boat at 42 instead of 40. The keeper's lamp command rides the same tick and is refused, because the boat is not yet in reach.
+- **One scene per player.** Declare `key: Player.Id` on the contract and select one child per member with `players.map(key => Scene.child(CarLogic, { key }))`. `$.input` holds that member's controls and only that member can send the scene a `Message.player`.
+- **One scene for everybody.** A scene without a player key hears every member. The strongest axis wins and any member presses a button. A `press` handler and a `Message.player` handler receive the `player` who acted.
+
+## Share the run between two machines
+
+An online game is the same simulation behind another session. The solo campaign opens `RunLogic` with `Session.local`. The crew opens it with `Session.online`. [The rules](./building-blocks.md) do not change.
+
+```ts
+// src/crew/Online.ts
+import { Session } from "arcadekit"
+import type { CourseId } from "../run/Course.ts"
+import { RunLogic } from "../run/Run.ts"
+
+/** What both ends must agree on. Change the signature when the rules or the courses change. */
+export const wire = { signature: "beacon-run/1", maxPrediction: 12, dt: 1 / 60 }
+
+/** The same run as the solo campaign, for a crew of two. */
+export const online = (room: string, course: CourseId) =>
+  Session.online(RunLogic, { room, seats: 2, props: { course } })
+```
+
+One machine is the authority. It confirms each tick when the frames of all members are in, or after `confirmationDelay` ticks without them. Every other machine predicts ahead and rolls back when a confirmed tick differs.
+
+1. Select the `Session.online` child from a local scene, as the campaign selects its local run. Deselecting it leaves the room.
+2. Provide `Session.Transport` to the page. Its `join(room, { seats })` returns the `connection` and the `member` the server assigned, with `null` for a spectator.
+3. Read `h.links.<name>.status` in the view. It is `connecting`, `live`, `lost` or `desynced`. The simulation is not mounted until it is `live`. Nothing reconnects by itself. Select the child again to join afresh.
+4. Declare a one-shot request as `Message.player` or as a button with a `press` handler. A press or message that reaches the authority late happens in the next open tick, once. There is no receipt, so read the outcome from the model or from a confirmed event.
+
+The room service owns the scope of a match and starts its clock.
+
+```ts
+// src/server/matches.ts
+import { Effect } from "effect"
+import { SessionHost } from "arcadekit/server"
+import { online, wire } from "../crew/Online.ts"
+import type { CourseId } from "../run/Course.ts"
+
+/** Open one match in the scope of its room and start its clock. */
+export const startMatch = (match: string, course: CourseId) =>
+  Effect.gen(function*() {
+    const host = yield* SessionHost.host(online(match, course), { ...wire, match })
+    yield* Effect.forkScoped(SessionHost.pace(host))
+    return host
+  })
+```
+
+Authenticate a connection first. Then take a seat with `yield* host.admit()` and attach the link with `yield* seat.serve(connection)`. The seat lives as long as the scope that admitted it, so a player reconnects by serving a new connection on the same seat. `host.serve(null, connection)` attaches a spectator. Give `SessionHost.host` the `policies` of the match. They run on the authority alone.
+
+Test a match without a socket. `TestNetwork` delays, loses, repeats and reorders packets on a clock the test owns.
 
 ```ts
 // test/Crew.test.ts
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { Multiplayer } from "arcadekit/multiplayer"
-import { Online } from "../src/crew/Online.ts"
-import { LightBeacon } from "../src/run/Run.messages.ts"
+import { Actions, Session } from "arcadekit"
+import { SessionHost } from "arcadekit/server"
+import { TestNetwork } from "arcadekit/testing"
+import { online, wire } from "../src/crew/Online.ts"
+import { Boat } from "../src/run/controls.ts"
+import { Run, RunLogic } from "../src/run/Run.ts"
 
-it.effect("the keeper sees the pilot's late steering in the confirmed tick", () =>
+const steer: Actions.Frame = { actions: { [Boat.steer.id]: 1 }, groups: [], messages: [] }
+const lamp: Actions.Frame = {
+  actions: { [Boat.lamp.id]: { held: false, pressed: true } }, groups: [], messages: []
+}
+
+it.effect("both crew members end on the same run although the pilot's link is slow", () =>
   Effect.gen(function*() {
-    const match = Multiplayer.bind(Online, ["pilot", "keeper"])
-    const host = yield* Multiplayer.host(match, { course: "cove" }, { match: "late-pilot" })
-    const pilot = yield* Multiplayer.client(match, "pilot", yield* host.snapshot("pilot"))
-    const keeper = yield* Multiplayer.client(match, "keeper", yield* host.snapshot("keeper"))
+    const host = yield* SessionHost.host(online("cove-1", "cove"), { ...wire, match: "cove-1" })
+    const board = Effect.fn(function*(latency: number) {
+      const seat = yield* host.admit()
+      const link = yield* TestNetwork.pair({ latency })
+      yield* seat.serve(link.server)
+      link.advance(latency)
+      const client = yield* SessionHost.join(RunLogic, link.client, { ...wire, match: "cove-1", player: seat.player })
+      return { client, link }
+    })
+    const pilot = yield* board(3)
+    const keeper = yield* board(0)
+    const crew = [pilot, keeper]
 
-    const lamp = yield* keeper.player.send(new LightBeacon())
-    const late = yield* pilot.step({ move: 1 })
-    const idle = yield* keeper.step()
-    yield* host.receive("keeper", idle.packet)
-    const predicted = yield* host.step()
-    expect(predicted.frame.state.model.x).toBe(40)
+    for (let tick = 0; tick < 240; tick++) {
+      yield* pilot.client.advance(tick < 150 ? steer : Actions.neutral)
+      yield* keeper.client.advance(tick === 200 ? lamp : Actions.neutral)
+      for (const { link } of crew) link.advance()
+      yield* Effect.yieldNow
+      yield* host.advance()
+      for (const { link } of crew) link.advance()
+      yield* Effect.yieldNow
+    }
 
-    yield* host.receive("pilot", late.packet)
-    const packet = yield* host.confirm()
-    yield* pilot.receive(packet)
-    yield* keeper.receive(packet)
-    expect(yield* keeper.read(s => s.confirmed.model.x)).toBe(42)
-    expect((yield* lamp.awaitConfirmed).message._tag).toBe("LightBeacon")
+    // The slow pilot steered a boat the host had already moved, so the host corrected itself.
+    expect(host.session.progress().rollbacks).toBeGreaterThan(0)
+    expect(Session.at(host.session.confirmed).model(Run)).toMatchObject({ x: 280, lit: 1 })
+    expect(keeper.client.session.model(Run)).toMatchObject({ x: 280, lit: 1 })
+    expect(pilot.client.session.model(Run)).toMatchObject({ x: 280, lit: 1 })
   }))
 ```
 
+Commits from the server need an ordered, reliable link. Frames to the server may be repeated or out of order. Check that every client ends on the authority's commit, that an award is given once, and that a reconnect finds the same member.
+
 Read [Prediction and rollback](https://arcadekit.dev/guides/multiplayer/).
 
-## Member identity and controls
+## Choose what to share
 
-Store a `Player.Id` in the model, for example `driver: Schema.NullOr(Player.Id)`. Use `$.player.member` for the authenticated sender of a `Message.player` request. Read `$.inputOf($.model.driver)` in updates and steps. An unassigned, missing or disconnected driver gets neutral controls. ECS systems see only their declared controls.
-
-Use `roster.members` in `init` to create initial game state. Handle `Player.RosterChanged` to decide which data to keep, reset or remove. A reservation keeps its ID across reconnects. A new admission gets a fresh ID even when it reuses a seat. See the [relay example](https://github.com/lucasthevenet/arcadekit/blob/main/examples/players/arena.ts).
-
-## Choose a transport and what to share
-
-- **Dedicated authority.** `ServerHost.start` from `arcadekit/server` drives its own fixed clock. Use `ServerHost.open` with `yield* server.advance` for manual control. Reserve a slot with `yield* server.claim()` and serve each authenticated connection with `member.serve(link)`. On the other end, `ClientHost.join` from `arcadekit/client` owns the connection and predicts at a measured lead.
-- **Connections and lobbies.** `Transport` from `arcadekit/transport` supplies WebSocket and in-memory links. Bound queues and packet sizes. Use `SessionAuth` from `arcadekit/rooms` for verification. Keep matchmaking, invitations and reconnect policy in the application, as in the rooms example.
-- **Private state.** A client running the full simulation receives state needed to reproduce it. For hidden objectives or per-player visibility, use `Replica.define(...).make({ shared, owner })` and optional entity filters from `arcadekit/replication` to send filtered views of confirmed state instead. Test the payload each audience can actually read.
-- **Tests.** Simulate delayed and duplicate input with `TestNetwork` from `arcadekit/testing`, and change the latency mid-test with `link.shape`. Check that clients converge on confirmed state after correction, each command's ticket settles once, rewards are applied once, and reconnecting restores the right player and tick.
-
-For live play the room service owns the match scope. It starts the clock once, then attaches each authenticated crew member to their assigned seat.
-
-```ts
-// src/server/matches.ts
-import { ServerHost } from "arcadekit/server"
-import { Online } from "../crew/Online.ts"
-import type { CourseId } from "../run/Course.ts"
-
-export const startMatch = (match: string, course: CourseId) =>
-  ServerHost.start(Online, { course }, { match, players: ["pilot", "keeper"], confirmationDelay: 3 })
-```
+- **Private state.** Every machine of a rollback session holds the whole state. For hidden hands or private objectives declare a view with `Replica.define` from `arcadekit/replication`, project it with `.project(logic, { shared, owner })` and pass it to `SessionHost.host` as `replication`. The client shows it with `Session.replica(definition.scene, { room })`. Test the packets each member receives.
+- **Connections and lobbies.** `Transport` from `arcadekit/transport` supplies WebSocket, worker and in-memory links with bounded queues. Use `SessionAuth` from `arcadekit/rooms` to verify a caller. Keep matchmaking, invitations and reconnect policy in the application, as the rooms example does.
+- **Versions.** `signature` names the rules and the content. Peers that disagree on it, on `dt` or on `maxPrediction` are refused before the first tick.
 
 Read [Dedicated servers](https://arcadekit.dev/guides/server/), [Rooms](https://arcadekit.dev/guides/rooms/) and [State replication](https://arcadekit.dev/guides/replication/).

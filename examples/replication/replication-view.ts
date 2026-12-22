@@ -1,136 +1,185 @@
-import { Effect } from "effect"
-import { Replica } from "arcadekit/replication"
-import { ServerHost } from "arcadekit/server"
+/**
+ * The page Lantern Reef runs: the sonar panel, the HTML around it, and the root that joins the room.
+ *
+ * The root selects `Session.replica`, so this page never runs the survey. It draws the chart the authority sends for
+ * its own member and sends its steering back. Asking to watch is a child that wants no station in the match, and a
+ * different child, so the room seats the page afresh.
+ */
+import { Effect, Fiber, Layer, Schema } from "effect"
+import { KeyValueStore } from "effect/persistence"
+import { Actions, Message, Scene, Session, Tick } from "arcadekit"
+import { Canvas, Screen } from "arcadekit/browser"
+import { SessionHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
-import { ChartView, Expedition, height, hz, interval, survey, width } from "./replication.ts"
+import { Chart, Dive, height, hz, ReefLogic, room, signature, survey, width, type Chart as Charted } from "./replication.ts"
 import { ocean, specimen } from "./replication-art.ts"
 
-const byId = (id: string) => document.getElementById(id)!
-const set = (id: string, value: number | string) => { byId(id).textContent = String(value) }
-const endpoint = document.querySelector<HTMLMetaElement>('meta[name="reef-server"]')?.content
-const toggle = byId("switch") as HTMLButtonElement
-const smooth = byId("smooth") as HTMLInputElement
-const canvas = byId("sea") as HTMLCanvasElement
-const icon = (byId("specimen") as HTMLCanvasElement).getContext("2d")!
-const sea = ocean(canvas)
-const help = byId("help").textContent!
-const dots = document.querySelectorAll(".steps i")
-let watch = location.hash === "#watch"
-
-function controls(signal: AbortSignal) {
-  const pressed = new Set<string>()
-  let goal: { x: number; y: number } | undefined
-  const clear = () => { pressed.clear(); goal = undefined }
-  window.addEventListener("blur", clear, { signal })
-  for (const kind of ["keydown", "keyup"] as const) {
-    window.addEventListener(kind, event => {
-      if (event.altKey || event.ctrlKey || event.metaKey || !/^(Arrow(Up|Right|Down|Left)|Key[WASD])$/.test(event.code)) return
-      event.preventDefault()
-      goal = undefined
-      if (kind === "keydown") pressed.add(event.code)
-      else pressed.delete(event.code)
-    }, { signal })
-  }
-  canvas.addEventListener("pointerdown", event => {
-    canvas.setPointerCapture(event.pointerId)
-    goal = sea.point(event)
-  }, { signal })
-  canvas.addEventListener("pointermove", event => {
-    if (canvas.hasPointerCapture(event.pointerId)) goal = sea.point(event)
-  }, { signal })
-  const held = (dir: string, key: string) => Number(pressed.has("Arrow" + dir) || pressed.has("Key" + key))
-  return {
-    get goal() { return goal },
-    sample: () => goal ? { point: true, x: goal.x * 2 / width - 1, y: goal.y * 2 / height - 1 } :
-      { point: false, x: held("Right", "D") - held("Left", "A"), y: held("Down", "S") - held("Up", "W") }
-  }
+/** This peer's own submarine, which is the one entity it may interpolate between two charts. */
+const own = (chart: Charted) => {
+  const found = chart.entities.find(row => row.id === chart.player)?.value
+  return found?._tag === "Sub" ? found : undefined
 }
 
-const run = Effect.scoped(Effect.gen(function*() {
-  const local = endpoint ? undefined : yield* ServerHost.start(Expedition, {}, {
-    match: "solo", seed: 71, confirmationDelay: 1, replication: survey
-  })
-  const connect = Effect.gen(function*() {
-    if (local) {
-      const [link, peer] = yield* Transport.pair()
-      yield* Effect.forkScoped(watch ? local.spectate(peer) : (yield* local.claim({ player: "amber" })).serve(peer))
-      return { link, role: watch ? "spectator" : "amber", lead: 4 }
-    }
-    const url = new URL(endpoint!, location.href)
-    url.protocol = url.protocol === "https:" ? "wss:" : "ws:"
-    if (watch) url.searchParams.set("watch", "1")
-    const link = yield* Transport.connect(url)
-    return { link, role: yield* link.receive, lead: 7 }
-  })
+/** The contract of the scene a chart arrives under, which is how the deck above it reads the chart. */
+const charted = Chart.contract
 
-  const play = Effect.scoped(Effect.gen(function*() {
-    const { link, role, lead } = yield* connect
-    const player = role === "amber" || role === "aqua" ? yield* Replica.player(ChartView, Expedition, role, link) : undefined
-    const client = player ?? (yield* Replica.spectator(ChartView, link))
-    const active = new AbortController()
-    const input = player && controls(active.signal)
-    document.body.dataset.role = role
-    set("status", role === "amber" ? "Amber pilot" : role === "aqua" ? "Aqua pilot" : "Spectating")
-    set("switch", player ? "Spectate" : "Join dive")
-    set("link", endpoint ? "WebSocket" : "In memory")
-    set("label", player ? "Your target" : "Public view")
-    set("help", player ? help : watch ? "Only the submarines and scores are public." : "Both seats are taken. Watching the public view.")
-    toggle.disabled = false
-    byId("link").dataset.ready = "true"
-    let receivedAt = performance.now(), frame = 0, bytes = 0, sent = client.latest.tick
-    function draw(now: number) {
-      const elapsed = Math.max(0, now - receivedAt) * hz / 1000
-      const tick = client.latest.tick - Math.max(0, interval - elapsed)
-      sea.draw(smooth.checked ? client.sample(tick) : client.latest, now / 1000, input?.goal)
-      frame = requestAnimationFrame(draw)
-    }
-    frame = requestAnimationFrame(draw)
-    yield* Effect.addFinalizer(() => Effect.sync(() => {
-      cancelAnimationFrame(frame)
-      active.abort()
-      toggle.disabled = true
-      byId("link").dataset.ready = "false"
-    }))
-    while (true) {
-      const { owner, shared, entities, tick } = client.latest
-      const stats = client.stats
-      receivedAt = performance.now()
-      set("amber", shared.amber)
-      set("aqua", shared.aqua)
-      set("target", owner?.target ?? "Fleet")
-      set("progress", owner ? `${owner.count}/5` : "")
-      dots.forEach((dot, i) => dot.classList.toggle("lit", i < (owner?.count ?? 0)))
-      icon.setTransform(2, 0, 0, 2, 40, 40)
-      icon.clearRect(-20, -20, 40, 40)
-      if (owner) specimen(icon, owner.target)
-      set("visible", entities.length)
-      set("full", stats.full)
-      set("delta", stats.delta)
-      set("bytes", stats.bytes - bytes)
-      bytes = stats.bytes
-      if (player && input) {
-        sent = Math.max(sent, tick)
-        const sample = input.sample()
-        while (sent < tick + lead) yield* player.send(++sent, sample)
-      }
-      yield* client.next
-    }
-  }))
-
-  while (true) {
-    const change = Effect.callback<void>(resume => {
-      toggle.onclick = () => {
-        watch = document.body.dataset.role !== "spectator"
-        resume(Effect.void)
-      }
-      return Effect.sync(() => { toggle.onclick = null })
-    })
-    yield* Effect.raceFirst(play, change)
+export const Sonar = Canvas.scene(Chart).make({
+  size: [width, height],
+  view: (h, chart) => {
+    const mine = own(chart)
+    const at = mine && { x: h.lerp(m => own(m)?.x ?? mine.x), y: h.lerp(m => own(m)?.y ?? mine.y) }
+    return h.paint("reef", ctx => ocean(ctx, chart, chart.tick / hz, at))
   }
+})
+
+/** The specimen this pilot is looking for, drawn beside its name. */
+export const Specimen = Canvas.scene(Chart).make({
+  size: [40, 40],
+  view: (h, chart) =>
+    h.paint("icon", ctx => {
+      if (!chart.owner) return
+      ctx.translate(20, 20)
+      specimen(ctx, chart.owner.target)
+    })
+})
+
+export const ChartScreen = Screen.scene(Chart).make({
+  view: (h, chart) => {
+    const pilot = own(chart)
+    const order = chart.owner
+    return h.div.attr("data-role", pilot === undefined ? "spectator" : pilot.slot === 0 ? "amber" : "aqua").children(
+      h.div.class("strip").children(
+        h.div.attr("id", "mission").children(
+          h.viewport(Specimen, { label: "Current specimen" }),
+          h.div(
+            h.small.attr("id", "label").children(order ? "Your target" : "Public view"),
+            h.strong.attr("id", "target").children(order ? order.target : "Fleet")
+          ),
+          h.div.class("steps").attr("aria-hidden", "true").children(
+            [0, 1, 2, 3, 4].map(i => h.i.class(i < (order?.count ?? 0) && "lit"))
+          ),
+          h.b.attr("id", "progress").children(order ? `${order.count}/5` : "")
+        ),
+        h.div.class("score").attr("aria-label", "Completed sets").children(
+          h.span("Amber ", h.b.attr("id", "amber").children(String(chart.shared.amber))),
+          h.span("Aqua ", h.b.attr("id", "aqua").children(String(chart.shared.aqua)))
+        )
+      ),
+      h.div.class("sea").children(
+        h.viewport(Sonar, { label: "Submarine survey. Steer with the arrow keys or drag inside the sonar ring." })
+      ),
+      h.div.class("guide").children(
+        h.span.attr("id", "help").children(
+          order
+            ? "Drag the sonar or use WASD and the arrows. Find five targets for a point."
+            : "Only the submarines and the scores are public."
+        ),
+        h.span(h.b.attr("id", "visible").children(String(chart.entities.length)), " visible")
+      )
+    )
+  }
+})
+
+/** Watch instead of dive, or dive instead of watch. Either one wants a different station, so the room is asked again. */
+export class Switch extends Message.player("Switch") {}
+
+export const Deck = Scene.local({
+  name: "Deck", model: Schema.Struct({ watching: Schema.Boolean }), messages: [Switch]
+})
+
+export const DeckLogic = Deck.logic({
+  uses: [Scene.optional(charted)],
+  init: () => ({ watching: false }),
+  update: { Switch: $ => $.evolve({ watching: watching => !watching }) },
+  // A different key is a different node, so the link this page holds closes and the room seats it afresh.
+  children: ({ model }) => ({
+    reef: Session.replica(Chart, {
+      room, seats: model.watching ? 0 : 1, key: model.watching ? "watch" : "dive", lead: 7
+    })
+  })
+})
+
+export const DeckView = Screen.scene(DeckLogic).make({
+  view: (h, model) => {
+    const link = h.links.reef
+    const chart = h.get(charted)
+    const pilot = chart && own(chart)
+    const state = link === undefined || link.status === "connecting" ? "Connecting"
+      : link.status !== "live" ? "Disconnected"
+      : pilot === undefined ? "Spectating"
+      : pilot.slot === 0 ? "Amber pilot"
+      : "Aqua pilot"
+    return h.div.children(
+      h.header(
+        h.h1(
+          h.svg.attrs({ viewBox: "0 0 48 48", "aria-hidden": "true", class: "mark" }).children(
+            h.circle.attrs({ cx: "24", cy: "24", r: "21" }),
+            h.circle.attrs({ cx: "24", cy: "24", r: "15", opacity: ".5" }),
+            h.path.attr("d", "M24 0v7m0 34v7M0 24h7m34 0h7"),
+            h.path.attrs({ d: "M12 36l8-16 16-8-8 16z", fill: "currentColor" }),
+            h.circle.attrs({ cx: "24", cy: "24", r: "3", fill: "#072531" })
+          ),
+          "Lantern Reef"
+        ),
+        h.div.class("session").children(
+          h.span.attrs({ id: "status", role: "status", "data-ready": String(link?.status === "live") })
+            .children(state),
+          h.button.attrs({ id: "switch", ...(chart === undefined ? { disabled: "" } : {}) })
+            .on("click", new Switch())
+            .children(model.watching ? "Join dive" : "Spectate")
+        )
+      ),
+      h.section(
+        chart === undefined
+          ? h.p.class("waiting").children(link?.status === "lost" ? "Reload to dive again." : "Finding the reef…")
+          : h.children.reef(ChartScreen)
+      )
+    )
+  }
+})
+
+/** The room this page plays in, or none, which hosts the survey on this page and dives against it. */
+const endpoint = document.querySelector<HTMLMetaElement>('meta[name="reef-server"]')?.content
+
+/**
+ * One room per page. A host on this page outlives every join, so switching between diving and watching re-seats the
+ * page in the same survey instead of starting another one.
+ */
+const served = Layer.effect(Session.Transport)(Effect.gen(function*() {
+  const local = endpoint !== undefined ? undefined : yield* SessionHost.host(
+    Session.online(ReefLogic, { room, seats: 1 }),
+    {
+      match: room, signature, authority: "reef", maxPlayers: 2, dt: 1 / hz, confirmationDelay: 2,
+      replication: survey
+    }
+  )
+  if (local) yield* Effect.forkScoped(Effect.orDie(SessionHost.pace(local)))
+  return Session.Transport.of({
+    join: (_, { seats }) =>
+      Effect.gen(function*() {
+        if (local) {
+          const [here, there] = yield* Transport.pair()
+          const seat = seats === 0 ? undefined
+            : yield* local.admit().pipe(Effect.catchTag("SeatRejected", () => Effect.succeed(undefined)))
+          yield* seat === undefined ? local.serve(null, there) : seat.serve(there)
+          return { connection: here, member: seat?.player ?? null, signature }
+        }
+        const url = new URL(endpoint!, location.href)
+        url.protocol = url.protocol === "https:" ? "wss:" : "ws:"
+        if (seats === 0) url.searchParams.set("watch", "1")
+        const connection = yield* Transport.connect(url)
+        const given: { readonly player?: unknown } = JSON.parse(yield* connection.receive)
+        return {
+          connection, signature, maxPlayers: 2,
+          member: typeof given.player === "string" ? given.player : null
+        }
+      })
+  })
 }))
-const fiber = Effect.runFork(run.pipe(Effect.catch(() => Effect.sync(() => {
-  set("status", "Disconnected")
-  set("help", "Reload to join another dive.")
-  toggle.disabled = true
-}))))
-window.addEventListener("pagehide", () => fiber.interruptUnsafe())
+
+const bindings = Layer.provide(Actions.layerBindings({ key: "reef" }), KeyValueStore.layerMemory)
+const fiber = Effect.runFork(
+  Effect.scoped(Screen.run(DeckView, document.getElementById("reef")!, { actions: [Dive], clock: Tick.fixed(hz) }))
+    .pipe(Effect.provide(bindings), Effect.provide(served))
+)
+window.addEventListener("pagehide", () => Effect.runFork(Fiber.interrupt(fiber)), { once: true })

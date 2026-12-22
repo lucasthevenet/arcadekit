@@ -1,6 +1,6 @@
 /** Views for the simulation scenes. They read through `shares` and send nothing but player messages. */
 import { Screen } from "arcadekit/browser"
-import { BoatLogic } from "./boat.ts"
+import { Boat, BoatLogic } from "./boat.ts"
 import { CountdownLogic } from "./countdown.ts"
 import { CourseLogic } from "./course.ts"
 import { HudView } from "./hud.ts"
@@ -38,12 +38,14 @@ export const ScoreboardView = Screen.scene(ScoreboardLogic).make({
 })
 
 export const RaceView = Screen.scene(RaceLogic).make({
+  // The race does not read its boats. This view does, to draw each of them.
+  uses: [Boat],
   view: h =>
     h.main.attrs({ class: "race" }).children(
       ...h.seats.map(({ player }) =>
         h.section.key(player).attrs({ "data-seat-player": player }).children(h.place(HudView, { key: player }))),
       h.children.course(CourseView),
-      h.children.boats(BoatView),
+      ...[...h.all(Boat).keys()].map(key => h.children.boats(BoatView, { key })),
       h.children.scoreboard(ScoreboardView),
       h.children.countdown(CountdownView),
       h.place(PauseView)

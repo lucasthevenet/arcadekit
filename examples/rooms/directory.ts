@@ -4,9 +4,9 @@ import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Scope from "effect/Scope"
 import * as Semaphore from "effect/Semaphore"
-import type { Input, Scene } from "arcadekit"
-import type { Multiplayer } from "arcadekit/multiplayer"
-import { Seats, ServerHost } from "arcadekit/server"
+import { Session } from "arcadekit"
+import type { Scene } from "arcadekit"
+import { SessionHost } from "arcadekit/server"
 import type { Transport } from "arcadekit/transport"
 import type { SessionAuth } from "arcadekit/rooms"
 import { views } from "./views.ts"
@@ -34,12 +34,30 @@ function label(text: string) {
   return text
 }
 
-/** A scoped, in-process directory. Authentication runs before taking the admission lock. */
-export function open<D extends Scene.Spec, P extends string, L extends Input.Layout, E, R,
-  const T extends string, Proof, A, AuthR>(
-  rules: Multiplayer.Bound<D, P, L, E, R>, props: Scene.Props<NoInfer<D>>,
-  options: Options<P, T, Proof, A, AuthR, NoInfer<D>>
-): Effect.Effect<Directory<Proof, P, T, A, E>, never, Scope.Scope | R | AuthR> {
+/**
+ * The same link, with a signal that fires the moment either direction fails. The host drops a peer whose link broke
+ * and keeps serving the match, so this is how a room hears that one membership needs reserving.
+ */
+function watched(connection: Transport.Connection, broke: Deferred.Deferred<void>): Transport.Connection {
+  const fell = Effect.sync(() => Deferred.doneUnsafe(broke, Effect.void))
+  return Object.freeze({
+    receive: Effect.tapError(connection.receive, () => fell),
+    send: (packet: string) => Effect.tapError(connection.send(packet), () => fell),
+    close: connection.close
+  })
+}
+
+/**
+ * A scoped, in-process directory. Authentication runs before taking the admission lock.
+ *
+ * Each room is its own kernel session: the room's id names the match, a seat is one member of that match, and the
+ * directory holds every seat for as long as the room lives, so a skipper who drops reconnects to the same member.
+ * `match` declares the session of one room. That is where a game passes its props.
+ */
+export function open<const T extends string, Proof, A, AuthR, E = never, HR = never>(
+  match: (options: { readonly room: string; readonly seats: number }) => Session.Child<Scene.AnyLogic>,
+  options: Options<T, Proof, A, AuthR, E, HR>
+): Effect.Effect<Directory<Proof, T, A, E>, never, Scope.Scope | AuthR | HR> {
   return Effect.gen(function*() {
     const limit = capacity(options.maxRooms ?? 128)
     const spectators = options.maxSpectators ?? 8
@@ -47,22 +65,22 @@ export function open<D extends Scene.Spec, P extends string, L extends Input.Lay
     const inviteLimit = capacity(options.maxInvites ?? 32)
     const ttl = capacity(options.inviteMs ?? 60_000)
     const grace = capacity(options.graceMs ?? 30_000)
-    const teams = { ...options.teams }
-    const slots = new Map<T, P[]>()
-    for (const player of rules.players) {
-      const team = teams[player]
-      if (!Object.hasOwn(teams, player) || typeof team !== "string" || !team.trim()) {
-        throw new TypeError("Assign every player to a named team")
+    const teams = [...options.teams]
+    if (teams.length === 0) throw new TypeError("Assign every seat of the match to a named team")
+    const slots = new Map<T, number[]>()
+    for (const [seat, team] of teams.entries()) {
+      if (typeof team !== "string" || !team.trim()) {
+        throw new TypeError("Assign every seat of the match to a named team")
       }
       const group = slots.get(team) ?? []
-      group.push(player)
+      group.push(seat)
       slots.set(team, group)
     }
 
-    type RoleOf = Role<P, T>
+    type RoleOf = Role<T>
     type Lease = {
       stop: Deferred.Deferred<void>
-      views: ReturnType<typeof views<View<P, T>>>
+      views: ReturnType<typeof views<View<T>>>
     }
     type Person = {
       account: string
@@ -83,14 +101,14 @@ export function open<D extends Scene.Spec, P extends string, L extends Input.Lay
       owner: string
       members: Set<Person>
       invites: Map<string, { request: Invitation<T>; expires: number }>
-      players?: Map<P, Seats.Reservation<P>>
+      seats?: Map<number, SessionHost.Seat>
       launching?: boolean
-      host?: ServerHost.Handle<D, P, E>
-      end: Deferred.Deferred<void, E | ServerHost.AdvanceError>
+      host?: SessionHost.Host<E, HR>
+      end: Deferred.Deferred<void, E | Transport.Failure | Session.TickFailed>
     }
 
     const scope = yield* Effect.scope
-    const context = yield* Effect.context<R | AuthR>()
+    const context = yield* Effect.context<AuthR | HR>()
     const clock = yield* Clock.Clock
     const now = () => clock.currentTimeMillisUnsafe()
     const gate = Semaphore.makeUnsafe(1)
@@ -103,10 +121,10 @@ export function open<D extends Scene.Spec, P extends string, L extends Input.Lay
     function canStart(room: Room) {
       if (room.host) return false
       const players = Array.from(room.members).filter(p => p.assignment.role === "player")
-      return players.length === rules.players.length && players.every(p => p.ready && p.lease)
+      return players.length === teams.length && players.every(p => p.ready && p.lease)
     }
 
-    function view(room: Room): View<P, T> {
+    function view(room: Room): View<T> {
       return Object.freeze({
         id: room.id, pool: room.pool, visibility: room.visibility, owner: room.owner,
         phase: room.host ? "playing" : "lobby", canStart: canStart(room),
@@ -129,7 +147,7 @@ export function open<D extends Scene.Spec, P extends string, L extends Input.Lay
       }
     }
 
-    function retire(room: Room, result: Effect.Effect<void, E | ServerHost.AdvanceError> = Effect.void) {
+    function retire(room: Room, result: Effect.Effect<void, E | Transport.Failure | Session.TickFailed> = Effect.void) {
       if (!rooms.delete(room.id)) return
       for (const p of room.members) {
         detach(p)
@@ -209,15 +227,15 @@ export function open<D extends Scene.Spec, P extends string, L extends Input.Lay
       yield* wait
     })))
 
-    // Fill the least occupied team by proportion. Roster order breaks ties.
-    function vacant(room: Room, team?: T): P | undefined {
+    // Fill the least occupied team by proportion. Seat order breaks ties.
+    function vacant(room: Room, team?: T): number | undefined {
       if (team !== undefined && !slots.has(team)) reject("invalid")
-      const used = new Set<P>()
-      for (const p of room.members) if (p.assignment.role === "player") used.add(p.assignment.player)
-      let best: P | undefined, ratio = 1
+      const used = new Set<number>()
+      for (const p of room.members) if (p.assignment.role === "player") used.add(p.assignment.seat)
+      let best: number | undefined, ratio = 1
       for (const [name, group] of slots) {
         if (team !== undefined && team !== name) continue
-        const free = group.filter(slot => !used.has(slot))
+        const free = group.filter(seat => !used.has(seat))
         const taken = 1 - free.length / group.length
         if (taken < ratio) {
           best = free[0]
@@ -234,32 +252,39 @@ export function open<D extends Scene.Spec, P extends string, L extends Input.Lay
         return { role: "spectator" }
       }
       if (room.host || room.launching) reject("started")
-      const player = vacant(room, request.team) ?? reject("full")
-      return { role: "player", player, team: teams[player] }
+      const seat = vacant(room, request.team) ?? reject("full")
+      return { role: "player", seat, team: teams[seat]! }
     }
 
     // Only the directory owns the match scope. Losing the connection that started it
-    // must leave the clock and policies alive during the reconnect window.
+    // must leave the clock and the seats alive during the reconnect window.
     function launch(room: Room) {
       return Effect.gen(function*() {
         const lifetime = yield* Scope.fork(scope)
-        const { host, claims } = yield* Effect.gen(function*() {
-          const seats = yield* Seats.make(rules.players)
-          const claims = yield* Effect.forEach(rules.players, player => seats.claim(player)).pipe(Effect.orDie)
-          const host = yield* ServerHost.start(rules.definition, props, {
-            ...options.server, seats, maxSpectators: spectators, match: randomId()
-          })
-          return { host, claims }
+        const { host, seats } = yield* Effect.gen(function*() {
+          // The room's id names the match, which is what every peer builds its wire from.
+          const host = yield* SessionHost.host<E, HR>(
+            match({ room: room.id, seats: teams.length }),
+            { ...options.server, match: room.id, maxPlayers: teams.length }
+          )
+          // Every member of the match is held here for as long as the room lives, so a dropped peer finds its seat.
+          const seats = yield* Effect.forEach(
+            teams.map((_, seat) => seat),
+            seat => Effect.orDie(host.admit({ player: String(seat) }))
+          )
+          return { host, seats }
         }).pipe(Scope.provide(lifetime), Effect.provideContext(context),
           Effect.onError(cause => Scope.close(lifetime, Exit.failCause(cause))))
         yield* modify(() => {
           if (rooms.get(room.id) !== room) reject("closed")
           if (!canStart(room)) reject("notReady")
-          room.players = new Map(claims.map(member => [member.player, member]))
+          room.seats = new Map(seats.map((seat, at) => [at, seat]))
           room.host = host
           publish(room)
         }).pipe(Effect.onError(cause => Scope.close(lifetime, Exit.failCause(cause))))
-        yield* Effect.raceFirst(host.awaitExit, Deferred.await(room.end)).pipe(
+        // `pace` is the match clock and its failure channel at once: it returns only by failing.
+        yield* Effect.raceFirst(SessionHost.pace(host, options.server), Deferred.await(room.end)).pipe(
+          Effect.provideContext(context),
           Effect.onExit(exit => gate.withPermit(Effect.sync(() => {
             retire(room, Exit.isFailure(exit) ? Effect.failCause(exit.cause) : Effect.void)
           }))),
@@ -269,7 +294,7 @@ export function open<D extends Scene.Spec, P extends string, L extends Input.Lay
       })
     }
 
-    function attach(p: Person): Member<P, T, E> {
+    function attach(p: Person): Member<T, E> {
       const { room } = p
       const lease: Lease = {
         views: views(() => view(room)),
@@ -322,11 +347,14 @@ export function open<D extends Scene.Spec, P extends string, L extends Input.Lay
             p.serving = Deferred.makeUnsafe()
             return { host: room.host, role: p.assignment, done: p.serving }
           }).pipe(Effect.onError(() => connection.close)),
-          ({ host, role }) => {
-            const stream = role.role === "spectator" ? host.spectate(connection)
-              : host.serve(room.players!.get(role.player)!, connection)
-            return Effect.raceFirst(Deferred.await(lease.stop), stream)
-          },
+          ({ host, role }) =>
+            // The host attaches the link and returns, so this membership runs until the link breaks or the lease ends.
+            Effect.scoped(Effect.gen(function*() {
+              const broke = Deferred.makeUnsafe<void>()
+              const link = watched(connection, broke)
+              yield* role.role === "spectator" ? host.serve(null, link) : room.seats!.get(role.seat)!.serve(link)
+              yield* Effect.raceFirst(Deferred.await(lease.stop), Deferred.await(broke))
+            })),
           ({ done }) => connection.close.pipe(Effect.ensuring(gate.withPermit(Effect.sync(() => {
             delete p.serving
             reserve()
@@ -410,7 +438,7 @@ export function open<D extends Scene.Spec, P extends string, L extends Input.Lay
       return member
     }
 
-    function enter(proof: Proof, take: (identity: SessionAuth.Identity) => Member<P, T, E>, resume = false) {
+    function enter(proof: Proof, take: (identity: SessionAuth.Identity) => Member<T, E>, resume = false) {
       return Effect.flatMap(options.authenticate(proof).pipe(Effect.provideContext(context)), identity =>
         Effect.acquireRelease(modify(() => {
           if (typeof identity.id !== "string" || !identity.id.trim()) reject("invalid")
@@ -426,12 +454,12 @@ export function open<D extends Scene.Spec, P extends string, L extends Input.Lay
       return room
     }
 
-    const directory: Directory<Proof, P, T, A, E> = {
+    const directory: Directory<Proof, T, A, E> = {
       list: modify(() => Object.freeze(Array.from(rooms.values()).flatMap(room =>
         room.visibility === "private" ? [] : [Object.freeze({
           id: room.id, pool: room.pool, phase: room.host ? "playing" as const : "lobby" as const,
           occupied: Array.from(room.members).filter(p => p.assignment.role === "player").length,
-          capacity: rules.players.length
+          capacity: teams.length
         })]))),
       create: (proof, { pool = "default", team, visibility = "public" } = {}) =>
         enter(proof, identity => create(identity, pool, team, visibility)),

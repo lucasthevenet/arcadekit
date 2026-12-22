@@ -14,23 +14,29 @@ If you use the [Skills CLI](https://skills.sh/), run `npx skills sync` from your
 
 ## Define a scene
 
+A scene has a contract, its logic and any number of views. The contract says what other scenes may know. The logic holds the rules. A simulation reads no clock and starts no effects, so it runs the same way in a test, in a browser, on a server and in a replay.
+
 ```ts
 import { Schema } from "effect"
-import { Input, Scene, Tick } from "arcadekit"
+import { Actions, Player, Scene } from "arcadekit"
+import { Story } from "arcadekit/testing"
 
-const Rink = Scene.define({
-  name: "Rink",
-  clock: Tick.fixed(60),
-  input: Input.layout({ steer: Input.axis() }),
-  model: Schema.Struct({ x: Schema.Finite })
-}).logic({
+const Pad = Actions.actions("rink", {
+  steer: Actions.axis([Actions.keys("ArrowLeft", "ArrowRight"), Actions.padAxis("LeftX", { deadZone: 0.15 })])
+})
+const Rink = Scene.simulation({
+  name: "Rink", input: Pad, model: Schema.Struct({ x: Schema.Finite })
+})
+const RinkLogic = Rink.logic({
   init: () => ({ x: 160 }),
-  step: $ => $.evolve({ x: x => x + $.input.steer * 120 * $.dt })
+  step: $ => $.evolve({ x: x => x + $.input.steer * 2 })
 })
 
-const start = Rink.initial({})
-const next = Rink.step(start, { input: { steer: 1 } })
-console.log(next.state.model.x) // 162
+const player = Player.Id.make("0")
+const story = Story.simulate(RinkLogic, { roster: [player] })
+story.hold(player, Pad.steer, 1)
+story.tick()
+console.log(story.model(Rink)?.x) // 162
 ```
 
 The core includes `arcadekit/testing`, `arcadekit/ecs`, `arcadekit/assets`, `arcadekit/audio`, `arcadekit/ui` and `arcadekit/browser`.
@@ -55,7 +61,7 @@ Use `Progression.define` from `arcadekit/progression` for XP thresholds, level r
 
 Use `Turns.define` from `arcadekit/turns` for turn order, rounds, simultaneous choices and tick deadlines. [Orchard Draft](https://github.com/lucasthevenet/arcadekit/blob/main/examples/turns/turns.ts) switches from simultaneous predictions to sequential picks.
 
-Use `$.after`, `$.every` and `$.cancel` to schedule messages in simulation ticks. [Starfall](https://github.com/lucasthevenet/arcadekit/blob/main/examples/timers/timers.ts) uses `$.random.for(key)` to separate target placement from sky colors.
+Use `$.after` and `$.cancel` to schedule messages in simulation ticks. Every scene draws from its own `$.random()` stream. [Starfall](https://github.com/lucasthevenet/arcadekit/blob/main/examples/timers/timers.ts) keeps its sky colors in a child scene, so they never move a target.
 
 Both Rapier adapters support constrained bodies through `Joint` and kinematic movement through `frame.moveCharacter`. [Bell Walk](https://github.com/lucasthevenet/arcadekit/blob/main/examples/constraints/constraints.ts) combines automatic steps and a hinged bell.
 
@@ -77,84 +83,105 @@ The [Lantern Hill](https://github.com/lucasthevenet/arcadekit/blob/main/examples
 
 `Command` and `Subscription` from `arcadekit/commands` run typed requests and keyed streams within an Effect scope. [Trail Radio](https://github.com/lucasthevenet/arcadekit/blob/main/examples/commands/commands.ts) replaces in-flight requests on selection.
 
-Use `Plugin.define` and `Plugin.assemble` from `arcadekit/plugins` to compose ECS declarations and scoped Layers. [Kite Festival](https://github.com/lucasthevenet/arcadekit/blob/main/examples/plugins/plugins.ts) checks plugin compatibility on restore.
+A plugin is a module that exports a scene. `uses` names the scenes it reads, so a missing one is a type error where the tree is built. [Kite Festival](https://github.com/lucasthevenet/arcadekit/blob/main/examples/plugins/plugins.ts) builds one festival with the kite scene and one without. `Plugin.assemble` from `arcadekit/plugins` composes ECS declarations and Layers from several packages into one world.
 
-`WorkerHost` from `arcadekit/worker` runs fixed-tick scenes on a dedicated worker. [Little Current](https://github.com/lucasthevenet/arcadekit/blob/main/examples/worker/worker-view.ts) reuses transferable render buffers and supports OffscreenCanvas.
+Run a match on a dedicated worker with `Transport.port` and `SessionHost`. The page joins it like any other room and draws from its own prediction. [Little Current](https://github.com/lucasthevenet/arcadekit/blob/main/examples/worker/worker-thread.ts) shows both ends.
 
-`Policy.durable(box).on` commits a result and a delivery request together. `arcadekit/outbox` provides SQLite, IndexedDB and memory stores. [Parcel Pier](https://github.com/lucasthevenet/arcadekit/blob/main/examples/outbox/outbox.ts) demonstrates recovery and destination deduplication.
+`Outbox.make` from `arcadekit/outbox` gives a policy a `box.commit` that stores a result and a delivery request together. The module provides SQLite, IndexedDB and memory stores. [Parcel Pier](https://github.com/lucasthevenet/arcadekit/blob/main/examples/outbox/outbox.ts) demonstrates recovery and destination deduplication.
 
 Canvas 2D ships with `arcadekit/browser`. Choose `@arcadekit/pixi`, `@arcadekit/three` or `@arcadekit/vgpu` for a separate GPU renderer.
 
-Use the same scene with a keyboard, gamepad or touchscreen. All renderers accept typed bindings and one-shot message triggers.
+## Put it on a page
+
+Each action lists its keys, gamepad buttons, sticks and pointers. A view draws one scene. The root of a page is a local scene, which belongs to this machine and holds the menus. It opens the simulation as a session.
 
 ```ts
-import { BrowserHost, Canvas } from "arcadekit/browser"
+import { Effect } from "effect"
+import { Session } from "arcadekit"
+import { Canvas, Screen } from "arcadekit/browser"
 
-const screen = Canvas.scene(Rink).make({
+const RinkView = Canvas.scene(RinkLogic).make({
   size: [320, 180],
-  profiles: [{
-    name: "Controls",
-    bindings: {
-      steer: Input.strongest(
-        Input.keys("ArrowLeft", "ArrowRight"),
-        Input.analog(Input.padAxis("LeftX"), { deadZone: 0.15 }),
-        Input.touchAxis("x")
-      )
-    }
-  }],
-  view: (h, model) => h.circle("skater", { x: model.x, y: 90, radius: 8, fill: "teal" })
+  view: h => h.circle("skater", { x: h.lerp(model => model.x), y: 90, radius: 8, fill: "teal" })
 })
+
+const App = Scene.local({ name: "App" })
+const AppLogic = App.logic({ children: () => ({ rink: Session.local(RinkLogic, { seed: 7 }) }) })
+const AppView = Screen.scene(AppLogic).make({
+  view: h => h.main(h.h1("Rink"), h.children.rink(RinkView))
+})
+
+const element = document.getElementById("game")!
+const page = Effect.runFork(Effect.scoped(Screen.run(AppView, element, { actions: [Pad] })))
 ```
 
-Mount with `yield* BrowserHost.mountEffect(screen, {}, canvas)`. Derive active profiles from the screen state and use `Input.rebind` for saved changes. For local multiplayer pass `{ players: 2 }` to the host and route profiles with `Input.pair`. For custom loops, `BrowserInput.open` from `arcadekit/browser` gives you one scoped reader. Its `sample` effect returns the controls and ordered commands for one tick. See [Gate Rush](https://github.com/lucasthevenet/arcadekit/blob/main/examples/input/input.ts) for a complete two-player example.
+`Screen.run` owns the clock, the devices and the surfaces. Interrupt the fiber to release them. `Screen.attach` returns a scoped handle instead, for a page that does more than show the game. Canvas, Pixi, Three and VGPU use the same `view(h, model)`, which may return one node, `null` or an array that mixes drawing nodes and child views.
 
-Capture a single scene or a full match with `yield* handle.checkpoint`. Resume that JSON checkpoint with `yield* Session.restore(game, json)` headlessly or `yield* BrowserHost.restore(screen, json, canvas)` in the browser.
+For two players on one machine pass `seats: 2` to the session and to the page and give an action other keys for seat 1. `Actions.Bindings` is a built-in scene that lets a player change them. See [Gate Rush](https://github.com/lucasthevenet/arcadekit/blob/main/examples/input/input.ts).
+
+## Save and resume
+
+A session's checkpoint is a JSON string. A local scene reads it with `$.checkpoint("rink")` and passes it back as `resume` on the next `Session.local`.
 
 Use `Save.define` from `arcadekit/save` for schema-checked profiles, settings and checkpoints. Provide `IndexedDB.layer("my-game")` in the browser or `Save.memory` for headless tests. Writes check the slot revision and keep the previous value for recovery.
 
-Import `Replay` and `Snapshot` from `arcadekit/replay`. Attach `yield* Replay.record(handle)` inside a scope and capture a recording with `yield* recorder.stop`. Use `Replay.verify` to check every retained tick, `Replay.seek` to inspect one, and `Replay.branch` to try different inputs without running the original policies.
+Import `Replay` and `Snapshot` from `arcadekit/replay`. Open a session with `record: true` and take `session.recording()`. `Replay.verifySession` runs every tick and compares each checkpoint. `Replay.run(logic, recording, { at })` stops at one tick. `Replay.diffSession` finds where two recordings part. Replaying starts no effects.
 
-For local debugging, import `Inspector` from `arcadekit/inspector` and run `yield* Inspector.mount(handle, { open: true })` in a browser scope. Pause and step a browser host, inspect scenes, messages and ECS entities, or export the selected checkpoint and retained replay. With a manually stepped session, the overlay freezes its history while your game continues. Scope exit removes the overlay.
+For local debugging, import `Inspect` from `arcadekit/inspector`. Mount the page with `const handle = yield* Screen.attach(screen, element)`, the panel with `yield* Inspect.mount(handle, { open: true })`, and run both with `yield* Screen.drive(handle, element)`. You can pause and step the game, read every scene, message and ECS entity, scrub back through its history, and export a checkpoint or a recording. The panel goes away when its scope closes.
 
-Open **Profile** to select a slow tick and inspect its ECS systems, display frames, memory and network counters. Supply `collisions.project` to draw Rapier geometry in screen coordinates. For a headless session, use `const profiler = yield* Profiler.attach(session)` and `yield* profiler.snapshot` from the same package. `Profiler.traffic()` measures successful transport packets without storing payloads. See the [profiling guide](https://github.com/lucasthevenet/arcadekit/blob/main/apps/docs/src/content/docs/guides/profiling.md) and [Peg Drop](https://github.com/lucasthevenet/arcadekit/blob/main/examples/profiling/profiling-view.ts).
+Open **Profile** to select a slow tick and see its ECS systems, display frames, memory and network counters. Pass `collisions` to draw the solver geometry over your canvas. Without a page, use `const profile = yield* Profile.attach(session)` and `yield* profile.snapshot`. `Profile.traffic()` counts transport packets without storing them. See the [profiling guide](https://github.com/lucasthevenet/arcadekit/blob/main/apps/docs/src/content/docs/guides/profiling.md) and [Peg Drop](https://github.com/lucasthevenet/arcadekit/blob/main/examples/profiling/profiling-view.ts).
 
-A game is a root scene. Use `Scene.define(spec).logic({ init, update, step })` to define it. Return a new model from an update, or chain `$.evolve(patch).emit(fact)`. Emit a declared event for gameplay feedback or return `$.model` to ignore a request. A pause message can return `$.evolve({ paused: true })`. The parent selects its children from the model.
+## Compose scenes
+
+A parent selects its children from its model. Selecting a scene mounts it and leaving it out removes it. The key gives a scene its identity, so a new key is a new game.
 
 ```ts
-children: ({ model }) => ({
-  race: model._tag === "Racing" && Scene.child(Race, {
-    props: { runId: model.runId }, key: model.runId,
-    status: model.paused ? "paused" : "active",
-    onEmit: event => event._tag === "Finished" ? new ShowResults({ ticks: event.ticks }) : undefined
-  }),
-  pause: model._tag === "Racing" && model.paused && Scene.child(Pause, { props: {} })
+import { Event, Message } from "arcadekit"
+
+class Finished extends Event.make("Finished", { ticks: Schema.Int }) {}
+class Again extends Message.make("Again") {}
+
+const Race = Scene.simulation({
+  name: "Race", model: Schema.Struct({ ticks: Schema.Int }), events: [Finished]
+})
+const RaceLogic = Race.logic({
+  init: () => ({ ticks: 0 }),
+  step($) {
+    const next = $.evolve({ ticks: n => n + 1 })
+    return $.model.ticks === 599 ? next.emit(new Finished({ ticks: 600 })) : next
+  }
+})
+
+const Cup = Scene.local({
+  name: "Cup", messages: [Again],
+  model: Schema.Struct({ run: Schema.Int, result: Schema.NullOr(Schema.Int) })
+})
+const CupLogic = Cup.logic({
+  uses: [Scene.optional(Race)],
+  init: () => ({ run: 1, result: null }),
+  children: ({ model }) => ({ race: Session.local(RaceLogic, { key: model.run, frozen: model.result !== null }) }),
+  on: { Race: { Finished: ($, { ticks }) => $.evolve({ result: ticks }) } },
+  update: { Again: $ => $.set({ run: $.model.run + 1, result: null }) }
 })
 ```
 
-The same name, scene and key keep the race alive. Pausing freezes it under the menu. A sleeping child is hidden too. The parent listens to child events through `onEmit`. Use a single callback or a handler for each event tag. Return a parent message or `undefined` to ignore the event. Here the parent's `update` handles `ShowResults` on the same tick.
+- `uses` names the scenes a logic reads. `$.get(Race)` reads what the scene `shares`, `on` hears its events and `$.send(Race, message)` sends it a message.
+- `captures` on a contract makes a dialog modal. The scenes outside it stop hearing the actions it captures.
+- A local scene runs Effects with `$.run` and streams with `$.watch`. A `Policy` runs one for a confirmed event of a simulation, on the authority alone.
+- Several views can show one scene. Place each with `h.children.<name>(View)`.
 
-Declare a persistent child once with `const arena = Scene.child(ArenaLogic, { props: { map: "training" } })` and `children: () => ({ arena })` on the definition. The parent can return `$.run(arena.join(matchmake(playlist)))`, `$.run(arena.cancelJoin())` or `$.run(arena.leave())`. Practice stays playable during the search. See [Slipstream](https://github.com/lucasthevenet/arcadekit/blob/main/examples/rally/rally.ts) for the complete flow and [Wind Relay](https://github.com/lucasthevenet/arcadekit/blob/main/examples/relay/relay.ts) for a lobby, a pausable race and results.
+See [Wind Relay](https://github.com/lucasthevenet/arcadekit/blob/main/examples/relay/relay.ts) for a lobby, a pausable race and results.
 
-`Session.open` and `Session.restore` give you a manual driver. `Session.start` drives ticks automatically. Pass the same scene logic to sessions, replay and renderers. Attach a policy with `Race.pipe(Scene.withPolicy(SubmitResult))`, load data with `Scene.withPreparation` or provide a fixture with `Scene.withPrepared(data)`. Tick failures are reported as `Session.TickFailed`.
+## Play online
 
-Browser, Canvas, Pixi, Three and Vgpu all use `view(h, model)`. Graphical views read `h.props`, `h.tick`, `h.size` and `h.lerp` and can return a single node, `null` or an ordered array mixing drawing nodes and child views.
+Change `Session.local` to `Session.online(RaceLogic, { room, seats })` and give the page a `Session.Transport` layer. The page predicts its own player and rolls back when the authority disagrees. Key a scene by `Player.Id` to give each member a scene with their own controls.
 
-For a tree on one canvas, use `Canvas.scene(root).make({ size, view: h => [h.children.race(Track), h.children.pause(Menu)] })`. Define each child view with `Canvas.scene(child).make({ view })`. The root owns the surface and clock. See [Wind Relay](https://github.com/lucasthevenet/arcadekit/blob/main/examples/relay/relay-canvas.ts).
+`SessionHost.host` from `arcadekit/server` runs the authority, `host.admit` hands out members and `SessionHost.pace` is its clock. `Transport` from `arcadekit/transport` has bounded WebSocket, worker and in-memory connections. [Rally Bay](https://github.com/lucasthevenet/arcadekit/blob/main/examples/server/server-node.ts) shows two browsers sharing one Node host. The [relay](https://github.com/lucasthevenet/arcadekit/blob/main/examples/players/arena.ts) supports local play and up to 64 connected players. Run `pnpm run bench:rollback` for [capacity measurements](https://github.com/lucasthevenet/arcadekit/blob/main/bench/rollback.md).
 
-Import `Browser` and `BrowserHost` from `arcadekit/browser`. Complete a view with `Browser.scene(logic).make({ view })`. Place a matching Canvas or Three.js screen with `h.viewport(Board)` alongside Effect UI elements. For a bound child, use `h.children.arena(Track)` and `h.children.arena(ArenaHud)` as in [Rally](https://github.com/lucasthevenet/arcadekit/blob/main/examples/rally/rally-track.ts). Multiple views share one game. Use `{ input: false }` on a secondary camera.
+Use `SessionAuth` from `arcadekit/rooms` to verify sessions. Implement matchmaking, invitations and reconnect policy in application code using `SessionHost.host` and `host.admit`, which hold one member of the match per membership. [Windward Cup](https://github.com/lucasthevenet/arcadekit/blob/main/examples/rooms/rooms-service.ts) shows how a lobby starts a dedicated server and recovers a player connection.
 
-`BrowserHost.run(screen, props, element)` owns the session, renderer resources and input. Use `BrowserHost.mountEffect` for a scoped handle or `BrowserHost.attach(screen, session, element)` when the caller owns the clock and supplies continuous inputs.
+Use `Replica` and `Interest` from `arcadekit/replication` to send each connection a filtered view of confirmed state. [Lantern Reef](https://github.com/lucasthevenet/arcadekit/blob/main/examples/replication/replication.ts) combines acknowledged deltas, interpolated positions, sonar range and private collection targets. Pass the projection to `SessionHost` as `replication`, which then serves every connection a view of its own member and never the committed tree. Show what arrives with `Session.replica`.
 
-Use `Multiplayer.define` from `arcadekit/multiplayer` with `maxPlayers`. It derives the layout and player messages from the scene. Supply the ordered roster at match startup or use `Multiplayer.bind` for manual peers. Declare requests once with `Message.player`. The update receives `player.slot`. The ticket from `yield* session.player.send(message)` confirms the processing tick. Observe events or state for the outcome. Expiration and closure fail the wait. Only the authority runs policies.
-
-Compose scenes on the same clock with named `Scene.child` bindings. Map child events to parent messages with `onEmit`. For multiple players in a scene, store `Player.Id` in the model and read `$.inputOf(id)` in `update` or `step`. Absent players give neutral controls. Reserve seats before a round with `Seats.make` from `arcadekit/server`. Limit each connection to a public and private view with `Replica.define(...).make({ shared, owner })`. The [relay](https://github.com/lucasthevenet/arcadekit/blob/main/examples/players/arena.ts) supports local play and up to 64 connected players. Run `pnpm run bench:rollback` for [capacity measurements](https://github.com/lucasthevenet/arcadekit/blob/main/bench/rollback.md).
-
-Use `ServerHost.start` from `arcadekit/server` for a dedicated fixed-tick authority, or `ServerHost.open` for manual steps. `Transport` from `arcadekit/transport` supports bounded WebSocket and in-memory connections. Acquire a member with `yield* server.claim()` and run `member.serve(connection)` per peer. On each player's device, `ClientHost.join(definition, assignment)` acquires the connection, validates the snapshot and drives prediction within `maxPrediction`. `read` and `changes` select confirmed state. Use `client.prediction` for network observations. [Rally Bay](https://github.com/lucasthevenet/arcadekit/blob/main/examples/server/server-node.ts) shows two browsers sharing one Node host.
-
-Use `SessionAuth` from `arcadekit/rooms` to verify sessions. Implement matchmaking, invitations and reconnect policy in application code using `ServerHost.claim`. [Windward Cup](https://github.com/lucasthevenet/arcadekit/blob/main/examples/rooms/rooms-service.ts) shows how a lobby starts a dedicated server and recovers a player connection.
-
-Use `Replica` and `Interest` from `arcadekit/replication` to send each connection a filtered view of confirmed state. [Lantern Reef](https://github.com/lucasthevenet/arcadekit/blob/main/examples/replication/replication.ts) combines acknowledged deltas, interpolated positions, sonar range and private collection targets. Pass the projection to `ServerHost` as `replication` or pass `server.replication` to the [example room directory](https://github.com/lucasthevenet/arcadekit/blob/main/examples/rooms/directory.ts).
-
-Import `Story`, `Property`, `TestDevices`, `TestNetwork` and `Leaks` from `arcadekit/testing` to write scene assertions, shrink generated inputs, simulate device events and packet faults, and verify cleanup after scope exit. [Echo Pass](https://github.com/lucasthevenet/arcadekit/blob/main/examples/testing/testing.ts) runs the same checks in Node and a browser.
+Import `Story`, `SceneProperty`, `TestDevices`, `TestNetwork` and `Leaks` from `arcadekit/testing` to write scene assertions, shrink generated inputs, simulate device events and packet faults, and verify cleanup after scope exit. [Echo Pass](https://github.com/lucasthevenet/arcadekit/blob/main/examples/testing/testing.ts) runs the same checks in Node and a browser.
 
 See the [Arcadekit guides](https://github.com/lucasthevenet/arcadekit/tree/main/apps/docs/src/content/docs/guides/) and [examples](https://github.com/lucasthevenet/arcadekit/tree/main/examples) for scene composition, scoped sessions, rendering and testing.

@@ -4,46 +4,45 @@ import { buildExample, test } from "./example-browser.mjs"
 import { Effect } from "effect"
 import { Session } from "arcadekit"
 import { Replay } from "arcadekit/replay"
-import { arrived, Budget, chart, Edit, Harbor, Toggle } from "../examples/navigation/navigation.ts"
+import { arrived, Budget, chart, Edit, Harbor, HarborLogic, Toggle } from "../examples/navigation/navigation.ts"
 
 test("route changes during a search survive checkpoint restore and replay", async ({ browser }) => {
   // Record a detour with checkpoints during both searches.
-  const run = await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-    const session = yield* Session.open(Harbor, {})
-    const recorder = yield* Replay.record(session, { checkpointInterval: 10 })
+  const run = await Effect.runPromise(Effect.gen(function*() {
+    const session = Session.run(Session.local(HarborLogic), { record: true, checkpointInterval: 10 })
+    const send = message => session.send("0", Harbor.name, message)
     let midway
     for (let i = 0; i < 450; i++) {
-      if (i === 0) yield* session.send(new Toggle())
+      if (i === 0) send(new Toggle())
       if (i === 60) {
-        yield* session.send(new Budget({ budget: 1 }))
-        yield* session.send(new Edit({ x: 8, y: 4, tool: "buoy" }))
+        send(new Budget({ budget: 1 }))
+        send(new Edit({ x: 8, y: 4, tool: "buoy" }))
       }
-      yield* session.step()
-      if (i === 74) midway = yield* session.checkpoint
+      yield* session.tick()
+      if (i === 74) midway = session.checkpoint()
       if (i === 69) {
-        const route = yield* session.read(s => s.model.route)
+        const route = session.model(Harbor).route
         assert.equal(route._tag, "Searching")
         assert.equal(route.expanded, 10)
       }
     }
-    const model = yield* session.read(s => s.model)
+    const model = session.model(Harbor)
     assert.ok(arrived(model))
     assert.equal(model.route._tag, "Found")
     assert.ok(model.route.path.some(p => p.x === 8 && p.y === 2))
-    return { json: Replay.encode(yield* recorder.stop), midway, checkpoint: yield* session.checkpoint }
-  })))
+    return { json: Replay.encodeSession(session.recording()), midway, checkpoint: session.checkpoint() }
+  }))
 
   const bundle = await build({
     stdin: {
       contents: `import { Effect } from "effect"
-        import { Session } from "arcadekit"
         import { Replay } from "arcadekit/replay"
-        import { Harbor } from "./examples/navigation/navigation.ts"
+        import { HarborLogic } from "./examples/navigation/navigation.ts"
         export const verify = json => Effect.runPromise(Effect.gen(function*() {
-          const tape = yield* Replay.decode(json)
-          const game = Harbor
-          const midway = yield* Replay.seek(game, tape, 75)
-          const result = yield* Replay.verify(game, tape)
+          const tape = yield* Replay.decodeSession(json)
+          const midway = yield* Replay.run(HarborLogic, tape, { at: 75, seek: true })
+          const result = yield* Replay.run(HarborLogic, tape)
+          if (result.diverged.length > 0) throw new Error("Diverged at " + result.diverged.join())
           return [midway.checkpoint, result.checkpoint]
         }))`,
       resolveDir: process.cwd()

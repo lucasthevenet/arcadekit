@@ -5,9 +5,11 @@
  * the logic of every node again without a registry, and a tree that does not follow from its models is rejected.
  */
 import * as Schema from "effect/Schema"
+import { InvalidCheckpoint } from "../errors.js"
 import { sceneCheckpoint } from "../formats.js"
 import type { Program } from "./program.js"
-import type { Node, Record_, State, Timer } from "./records.js"
+import { byText, type Node, type Record_, type State, type Timer } from "./records.js"
+import { moveWorld } from "./world.js"
 
 const counter = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER - 1 }))
 const text = Schema.String.check(Schema.isNonEmpty())
@@ -26,7 +28,9 @@ const node = Schema.Struct({
   opener: Schema.NullOr(Schema.String),
   model: Schema.Json,
   timers: Schema.Array(timer),
-  random: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 0xffff_ffff }))
+  random: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 0xffff_ffff })),
+  /** The scene's ECS world, through its own plan's codec. Only a scene that declares a world has one. */
+  world: Schema.optionalKey(Schema.Json)
 })
 
 const envelope = Schema.Struct({
@@ -43,8 +47,6 @@ const envelope = Schema.Struct({
 const strict = { onExcessProperty: "error" } as const
 const decodeEnvelope = Schema.decodeUnknownSync(envelope, strict)
 
-const invalid = (why: string) => new Error(`InvalidCheckpoint: ${why}`)
-
 const codecFor = (scene: Record_, tag: string) => scene.codecs?.messages?.[tag]
 
 /** Carry a model and its timers through a codec. The kernel never looks at either. */
@@ -55,12 +57,27 @@ const through = (scene: Record_, own: Node, way: "encode" | "decode"): Node => {
       : way === "encode" ? Schema.encodeUnknownSync(codec, strict)(value) : Schema.decodeUnknownSync(codec, strict)(value)
   return {
     ...own,
+    ...(scene.world !== undefined && own.world !== undefined && { world: moveWorld(scene.world, own.world, way) }),
     model: move(model, own.model),
     timers: own.timers.map((saved): Timer => {
       const codec = codecFor(scene, saved.tag)
       return codec === undefined || saved.body === undefined ? saved : { ...saved, body: move(codec, saved.body) }
     })
   }
+}
+
+/** What no tick could have left behind: a mount in the future, or timers that are due, out of order or unknown. */
+function plausible(scene: Record_, own: Node, tick: number) {
+  if (own.mounted > tick) throw new RangeError(`${own.path} mounts after tick ${tick}`)
+  if ((scene.world === undefined) !== (own.world === undefined)) {
+    throw new TypeError(`${own.path} was saved ${own.world === undefined ? "without" : "with"} an ECS world`)
+  }
+  own.timers.forEach(({ key, due, tag }, i) => {
+    const last = own.timers[i - 1]
+    if (due <= tick) throw new RangeError(`the timer ${key} of ${own.path} was due at tick ${due}`)
+    if (last && byText(last.key, key) >= 0) throw new TypeError(`the timers of ${own.path} are out of order at ${key}`)
+    if (!scene.update?.[tag]) throw new TypeError(`${own.path} does not handle ${tag}`)
+  })
 }
 
 /**
@@ -75,20 +92,26 @@ export function save(program: Program, state: State): string {
 }
 
 /**
- * Read a commit back and re-derive its tree. A tree that does not follow from the saved models is rejected.
+ * Read a commit back and re-derive its tree. Throws `InvalidCheckpoint` for a tree that does not follow from the saved
+ * models, and for a commit that breaks a schema or a rule of its scenes.
  *
  * @category Checkpoints
  * @since 1.0.0-alpha.3
  */
 export function load(program: Program, checkpoint: string): State {
-  let read: typeof envelope.Type
   try {
-    read = decodeEnvelope(JSON.parse(checkpoint))
+    const { format: _format, scene, ...read } = decodeEnvelope(JSON.parse(checkpoint))
+    if (scene !== program.name) throw new TypeError(`expected ${program.name}, found ${scene}`)
+    if (new Set(read.roster).size !== read.roster.length) throw new TypeError("a player is in the match twice")
+    const state = read as State
+    const nodes = program.nodes(state, (scene, own) => {
+      plausible(scene, own, state.tick)
+      return through(scene, own, "decode")
+    }).map(live => live.node)
+    const loaded: State = { ...state, nodes }
+    program.judge(loaded)
+    return loaded
   } catch (cause) {
-    throw invalid(cause instanceof Error ? cause.message : "unreadable")
+    throw cause instanceof InvalidCheckpoint ? cause : new InvalidCheckpoint({ cause })
   }
-  if (read.scene !== program.name) throw invalid(`expected ${program.name}, found ${read.scene}`)
-  const { format: _format, scene: _scene, ...state } = read
-  const nodes = program.nodes(state as State, (scene, own) => through(scene, own, "decode")).map(live => live.node)
-  return { ...(state as State), nodes }
 }

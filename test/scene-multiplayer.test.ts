@@ -66,7 +66,7 @@ describe("a kernel session over the wire", () => {
         // Every newly confirmed tick goes back as one commit, with the fingerprint the clients check.
         while (broadcast < host.confirmed.tick) {
           broadcast++
-          const input = host.line.confirmedInputs[broadcast - 1]!
+          const input = host.line.inputAt(broadcast)!
           const digest = host.line.fingerprint(broadcast)
           yield* link.server.send(wire.commit(match, broadcast, {
             frames: input.frames, roster: input.roster, ...(digest !== undefined && { hash: digest })
@@ -142,9 +142,13 @@ describe("a kernel session over the wire", () => {
       seed: host.confirmed.seed, props: { laps: 1 }, checkpoint: host.checkpoint(),
       roster: host.confirmed.roster, authority: "0", player: "1"
     }
-    const read = wire.receiveStart(wire.start(match, payload), "1")
+    const read = wire.receiveStart(match, wire.start(match, payload), "1")
     expect(read).toMatchObject({ scene: "Race", seed: 1, roster: ["0", "1"], authority: "0", player: "1" })
-    expect(() => wire.receiveStart(wire.start(match, payload), "0")).toThrow(/Incompatible session or player/)
+    expect(() => wire.receiveStart("another", wire.start(match, payload), "1")).toThrow(/match/)
+    expect(() => wire.receiveStart(match, wire.start(match, payload), "0")).toThrow(/Incompatible session, match or player/)
+    // Two prediction windows are the one setting a host and a client can disagree on by accident, so it is named.
+    const narrow = Multiplayer.sessionProtocol({ scene: "Race", signature: "harbor/1", maxPrediction: 4 })
+    expect(() => narrow.receiveStart(match, wire.start(match, payload), "1")).toThrow(/Expected maxPrediction 4, not/)
   })
 })
 

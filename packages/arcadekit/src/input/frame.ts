@@ -51,6 +51,34 @@ export function predict(frame: Frame): Frame {
 }
 
 /**
+ * Two consecutive samples of one seat as one frame, for a host tick that submits fewer frames than it sampled.
+ *
+ * The later sample says what is held and where an axis stands, and a press of either sample survives, so a tick a
+ * pacer skips loses no press. Press groups and player messages of both are carried, each exactly once.
+ *
+ * @category Rollback
+ * @since 1.0.0-alpha.3
+ */
+export function merge(first: Frame, second: Frame): Frame {
+  const actions: Record<string, number | Press> = {}
+  for (const action of new Set([...Object.keys(first.actions), ...Object.keys(second.actions)])) {
+    const before = first.actions[action]
+    const after = second.actions[action]
+    if (typeof before === "object" || typeof after === "object") {
+      actions[action] = {
+        held: typeof after === "object" ? after.held : after !== undefined && after !== 0,
+        pressed: (typeof before === "object" && before.pressed) || (typeof after === "object" && after.pressed)
+      }
+    } else actions[action] = after ?? 0
+  }
+  return freeze({
+    actions,
+    groups: [...first.groups, ...second.groups],
+    messages: [...first.messages, ...second.messages]
+  })
+}
+
+/**
  * Read one action: the axis value, or whether the button was down for any part of this tick, so that a tap
  * shorter than a tick still reads as down.
  *

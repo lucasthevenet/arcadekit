@@ -3,7 +3,7 @@ import { Schema } from "effect"
 import type { TypeLambda } from "effect/HKT"
 import { Html } from "effect/ui/html"
 import { Presentation } from "arcadekit/ui"
-import { ArenaLogic as Arena, Boost, Play, RallyLogic as Rally } from "../examples/rally/rally.ts"
+import { ArenaLogic as Arena, Boost, Play, RallyLogic as Rally } from "./legacy-rally.ts"
 
 interface NoWorld extends TypeLambda { readonly type: never }
 const screen = Presentation.host<NoWorld>()("screen", Html.component, () => undefined)

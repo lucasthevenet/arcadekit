@@ -1,0 +1,291 @@
+/**
+ * Phase 5 of `design/rendering-api/PLAN.md`: the inspector on the scene kernel.
+ *
+ * These checks are about what the panel reads, not about the panel: the probe the tracker installs, the window it
+ * keeps, the exclusivity the kernel enforces, and the cost of a tick nobody watches. The panel itself is checked in
+ * `test/browser/inspect.test.ts`, where there is a document to mount it in.
+ */
+import { Effect, Schema } from "effect"
+import { describe, expect, it } from "vitest"
+import { Message, Scene, Session } from "arcadekit"
+import { Colliders, Profile } from "arcadekit/inspector"
+import { track } from "../packages/arcadekit/src/inspector/tracking.js"
+import { Couriers, CouriersLogic } from "../examples/couriers/couriers.ts"
+
+const run = <A, E>(effect: Effect.Effect<A, E>) => Effect.runSync(effect as Effect.Effect<A, never>)
+const sail = (session: Session.Running, ticks: number) => {
+  for (let i = 0; i < ticks; i++) run(session.tick())
+}
+const racing = (options: Session.OpenOptions = {}) =>
+  Session.run(Session.local(CouriersLogic, { seats: 2, seed: 7, props: { distance: 12 } }), options)
+
+/** One tick in which a seat dispatches a courier, which is what puts entities in the world. */
+const dispatch = (game: Session.Running, parcel: string, speed: number) =>
+  run(game.tick({
+    "0": { actions: {}, groups: [], messages: [{ to: "Couriers", tag: "Dispatch", body: { _tag: "Dispatch", parcel, speed } }] }
+  }))
+
+describe("the kernel inspector's tracker", () => {
+  it("keeps one entry per tick, with the commit of the session in it", () => {
+    const game = racing()
+    const log = track(game)
+    sail(game, 5)
+    const entries = log.entries()
+    expect(entries.map(entry => entry.tick)).toEqual([1, 2, 3, 4, 5])
+    expect(entries.at(-1)!.commits.get("")!.tick).toBe(5)
+    expect(log.latest).toBe(5)
+    log.close()
+  })
+
+  it("measures the ECS systems of each node that ran, under the path of that node", () => {
+    const game = racing()
+    const log = track(game)
+    sail(game, 3)
+    const nodes = log.entries().at(-1)!.nodes
+    expect(nodes.map(node => node.path)).toContain("Couriers")
+    const race = nodes.find(node => node.path === "Couriers")!
+    expect(race.scene).toBe("Couriers")
+    expect(race.systems.length).toBeGreaterThan(0)
+    for (const system of race.systems) {
+      expect(system.ms).toBeGreaterThanOrEqual(0)
+      expect(system.offsetMs).toBeGreaterThanOrEqual(0)
+    }
+    expect(race.ms).toBeGreaterThanOrEqual(0)
+    log.close()
+  })
+
+  it("asks the clock for nothing once it has closed, and nothing at all before it opens", () => {
+    const game = racing()
+    let calls = 0
+    const now = () => {
+      calls++
+      return 0
+    }
+    sail(game, 3)
+    expect(calls).toBe(0)
+    const log = track(game, { now })
+    sail(game, 3)
+    const watched = calls
+    expect(watched).toBeGreaterThan(0)
+    log.close()
+    sail(game, 3)
+    expect(calls).toBe(watched)
+  })
+
+  it("lets go of what it took when a part of the host refuses it", () => {
+    const watching = { tree: false, sessions: 0 }
+    const game = racing()
+    const host = {
+      shell: {
+        ...{ state: game.state, snapshots: () => new Map(), nodes: () => [], links: new Map(), seats: [] },
+        watch: (open: unknown) => { watching.tree = open !== undefined },
+        sessions: new Map([["Shell/Couriers", {
+          ...game, watch: (open: unknown) => { watching.sessions += open === undefined ? -1 : 1 }
+        }]])
+      },
+      clock: {
+        hz: 60, paused: false, pause() {}, resume() {}, step() {},
+        watch() { throw new Error("A tool already watches this host") }
+      }
+    }
+    expect(() => track(host as never)).toThrow("A tool already watches this host")
+    expect(watching).toEqual({ tree: false, sessions: 0 })
+  })
+
+  it("lets one tool watch a session at a time", () => {
+    const game = racing()
+    const log = track(game)
+    expect(() => track(game)).toThrow("already watches")
+    log.close()
+    const second = track(game)
+    sail(game, 2)
+    expect(second.entries().map(entry => entry.tick)).toEqual([1, 2])
+    second.close()
+  })
+
+  it("keeps the window to its size and no more", () => {
+    const game = racing()
+    const log = track(game, { maxTicks: 4 })
+    sail(game, 20)
+    const entries = log.entries()
+    expect(entries).toHaveLength(4)
+    expect(entries.at(-1)!.tick).toBe(20)
+    log.close()
+  })
+
+  it("reads the memory of the worlds in the commit", () => {
+    const game = racing()
+    const log = track(game)
+    dispatch(game, "a", 2)
+    sail(game, 3)
+    const { memory } = log.entries().at(-1)!
+    expect(memory.entities).toBeGreaterThan(0)
+    expect(memory.columnBytes).toBeGreaterThan(0)
+    expect(memory.slots).toBeGreaterThanOrEqual(memory.entities)
+    log.close()
+  })
+
+  it("reports how far a session predicts and how often it rolled back", () => {
+    const game = racing()
+    const log = track(game)
+    sail(game, 3)
+    expect(log.report().ticks.at(-1)!.network).toMatchObject({ lead: 0, rollbacks: 0 })
+    log.close()
+  })
+})
+
+describe("Profile.attach", () => {
+  it("summarizes the ticks it watched", () => {
+    const game = racing()
+    const report = run(Effect.scoped(Effect.gen(function*() {
+      const profile = yield* Profile.attach(game, { hz: 50 })
+      sail(game, 6)
+      return yield* profile.snapshot
+    })))
+    expect(report.format).toBe(2)
+    expect(report.summary.budgetMs).toBe(20)
+    expect(report.ticks).toHaveLength(6)
+    expect(report.ticks.every(tick => tick.ms !== null)).toBe(true)
+    expect(report.summary.sampleErrors).toBe(0)
+    expect(report.frames).toHaveLength(0)
+  })
+
+  it("stops watching at the end of its scope", () => {
+    const game = racing()
+    run(Effect.scoped(Effect.gen(function*() {
+      yield* Profile.attach(game)
+      sail(game, 2)
+    })))
+    // The session is free again, which is only true if the probe was taken away.
+    const log = track(game)
+    log.close()
+  })
+
+  it("adds the traffic a reader counts to what the session knows", () => {
+    const game = racing()
+    const tally = Profile.traffic()
+    tally.packet("sent", "hello")
+    tally.packet("received", "hi")
+    const report = run(Effect.scoped(Effect.gen(function*() {
+      const profile = yield* Profile.attach(game, { network: tally.read })
+      sail(game, 3)
+      return yield* profile.snapshot
+    })))
+    expect(report.ticks.at(-1)!.network).toMatchObject({ sentBytes: 5, receivedBytes: 2, sentPackets: 1, lead: 0 })
+  })
+
+  it("counts a reader that throws as a sample error instead of failing the panel", () => {
+    const game = racing()
+    const report = run(Effect.scoped(Effect.gen(function*() {
+      const profile = yield* Profile.attach(game, {
+        network: () => {
+          throw new Error("no link")
+        }
+      })
+      sail(game, 3)
+      return yield* profile.snapshot
+    })))
+    expect(report.summary.sampleErrors).toBeGreaterThan(0)
+    expect(report.ticks).toHaveLength(3)
+  })
+})
+
+describe("Colliders.lines", () => {
+  it("answers with the solvers of a world, and with nothing at all without one", () => {
+    const game = racing()
+    dispatch(game, "a", 2)
+    const node = game.program.nodes(game.state).find(live => live.scene.name === "Couriers")!
+    // The courier world has no physics solver, so there is nothing to draw and nothing to throw.
+    expect(Colliders.lines(Couriers, node.node.world as never)).toEqual([])
+    expect(Colliders.lines(Couriers, undefined)).toEqual([])
+  })
+})
+
+class Ping extends Message.make("Ping", { input: { n: Schema.Int } }) {}
+const Bell = Scene.simulation({ name: "Bell", model: Schema.Struct({ rings: Schema.Int }), messages: [Ping] })
+const BellLogic = Bell.logic({ init: () => ({ rings: 0 }), update: { Ping: $ => $.evolve({ rings: r => r + 1 }) } })
+const Tower = Scene.simulation({ name: "Tower", model: Schema.Struct({ beat: Schema.Int }) })
+const TowerLogic = Tower.logic({
+  uses: [Bell],
+  children: ({ model }) => ({ bell: Scene.child(BellLogic), late: model.beat >= 2 && Scene.child(BellLogic, { key: "late" }) }),
+  init: () => ({ beat: 0 }),
+  step: $ => $.evolve({ beat: beat => beat + 1 }).send(Bell, new Ping({ n: 1 }))
+})
+
+describe("the activity log", () => {
+  it("stamps each event with the tick it was emitted in", () => {
+    const game = racing()
+    const log = track(game, { log: true })
+    dispatch(game, "a", 12)
+    sail(game, 3)
+    const rows = log.entries().flatMap(entry => entry.rows)
+    expect(rows.filter(row => row.kind === "Event").map(row => row.name)).toEqual(["Dispatched", "Delivered"])
+    expect(rows[0]).toMatchObject({ tick: 1, kind: "Event", name: "Dispatched", scene: "Couriers", at: "" })
+    expect(rows[0]!.value).toMatchObject({ parcel: "a", speed: 12 })
+    // The courier crosses the line in the same tick it was dispatched, so both events belong to tick 1.
+    expect(rows.find(row => row.name === "Delivered")!.tick).toBe(1)
+    log.close()
+  })
+
+  it("leaves the session's own confirmed events alone while it watches", () => {
+    const watched = racing()
+    const plain = racing()
+    const log = track(watched, { log: true })
+    dispatch(watched, "kite", 3)
+    dispatch(plain, "kite", 3)
+    sail(watched, 3)
+    sail(plain, 3)
+    const facts = watched.drain().map(fact => fact.tag)
+    expect(facts.length).toBeGreaterThan(0)
+    expect(facts).toEqual(plain.drain().map(fact => fact.tag))
+    expect(log.entries().some(entry => entry.rows.some(row => row.kind === "Event"))).toBe(true)
+    log.close()
+  })
+
+  it("records the message one node sent to another, with the round it was delivered in", () => {
+    const game = Session.run(Session.local(TowerLogic, { seats: 1, seed: 1 }))
+    const log = track(game, { log: true })
+    sail(game, 3)
+    const mail = log.entries().flatMap(entry => entry.rows).filter(row => row.kind === "Message")
+    expect(mail.map(row => row.name)).toEqual(["Ping", "Ping", "Ping"])
+    expect(mail[0]).toMatchObject({ tick: 1, scene: "Tower" })
+    expect(mail[0]!.value).toMatchObject({ from: "Tower", to: "Tower/Bell", round: 1 })
+    log.close()
+  })
+
+  it("marks the tick a node was mounted in", () => {
+    const game = Session.run(Session.local(TowerLogic, { seats: 1, seed: 1 }))
+    const log = track(game, { log: true })
+    sail(game, 5)
+    const rows = log.entries().flatMap(entry => entry.rows).filter(row => row.kind === "Transition")
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatchObject({ tick: 2, kind: "Transition", name: "Mounted", scene: "Bell" })
+    expect(rows[0]!.value).toMatchObject({ path: "Tower/Bell:late" })
+    log.close()
+  })
+
+  it("keeps no rows when nobody asked for them", () => {
+    const game = racing()
+    const log = track(game)
+    dispatch(game, "a", 12)
+    sail(game, 4)
+    expect(log.entries().flatMap(entry => entry.rows)).toEqual([])
+    log.close()
+  })
+})
+
+describe("a world the tracker cannot read", () => {
+  it("counts nothing for a scene with no world and still times the tick", () => {
+    const Plain = Scene.simulation({ name: "Plain", model: Schema.Struct({ n: Schema.Int }) })
+    const PlainLogic = Plain.logic({ init: () => ({ n: 0 }), step: $ => $.evolve({ n: n => n + 1 }) })
+    const game = Session.run(Session.local(PlainLogic, { seats: 1, seed: 1 }))
+    const log = track(game)
+    sail(game, 3)
+    const entry = log.entries().at(-1)!
+    expect(entry.nodes).toEqual([])
+    expect(entry.ms).toBeNull()
+    expect(entry.memory.entities).toBe(0)
+    log.close()
+  })
+})
+

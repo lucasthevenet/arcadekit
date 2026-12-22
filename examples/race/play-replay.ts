@@ -1,39 +1,43 @@
 import { Console, Effect } from "effect"
 import { Session } from "arcadekit"
 import { Replay } from "arcadekit/replay"
-import { Boost, Race } from "./race.ts"
+import { Boost, CoolingDown, Race, RaceLogic } from "./race.ts"
 
-function run(session: Session.Session<typeof Race.spec>, firstBoost: number) {
-  return Effect.gen(function*() {
-    const recorder = yield* Replay.record(session, { checkpointInterval: 15 })
-    for (let tick = 1; tick <= 100; tick++) {
-      if (tick === firstBoost || tick === 31) yield* session.send(new Boost())
-      if ((yield* session.step()).state.model.finished) break
-    }
-    return yield* recorder.stop
-  })
-}
+/** Race to the finish and hand back the recording. Without `resume` the race starts from its seed. */
+const run = (firstBoost: number, resume?: string) => Effect.gen(function*() {
+  const race = Session.run(
+    Session.local(RaceLogic, { props: { runId: "practice" }, seed: 9, ...(resume !== undefined && { resume }) }),
+    { record: true, checkpointInterval: 15 }
+  )
+  for (let tick = 1; tick <= 100; tick++) {
+    if (tick === firstBoost || tick === 31) race.send("0", Race, new Boost())
+    yield* race.tick()
+    if (race.model(Race)!.finished) break
+  }
+  return race.recording()!
+})
 
 const play = Effect.gen(function*() {
-  const live = yield* Session.open(Race, { runId: "practice" }, { seed: 9 })
-  const json = Replay.encode(yield* run(live, 1))
-  yield* live.stop
+  // A recording is data. It holds the seed, the props and what each player did, not what the race made of it.
+  const original = yield* Replay.decodeSession(Replay.encodeSession(yield* run(1)))
+  const finish = yield* Replay.verifySession(RaceLogic, original)
 
-  const original = yield* Replay.decode(json)
-  const finish = yield* Replay.verify(Race, original)
-  const fork = yield* Replay.branch(Race, original, 0)
-  const delayed = yield* run(fork, 3)
-  const alternate = yield* Replay.verify(Race, delayed)
-  const before = yield* Replay.seek(Race, original, 31)
-  const after = yield* Replay.seek(Race, delayed, 31)
-  const cooldown = after.frame?.events.find(e => e._tag === "CoolingDown")
+  // The checkpoint of any tick starts another timeline.
+  const start = yield* Replay.run(RaceLogic, original, { at: 0 })
+  const delayed = yield* run(3, start.checkpoint)
+  const alternate = yield* Replay.verifySession(RaceLogic, delayed)
 
-  yield* Console.log("First difference at tick", Replay.diff(original, delayed)?.tick)
-  yield* Console.log("Distance at tick 31", before.state.model.distance, "vs", after.state.model.distance)
+  const before = yield* Replay.run(RaceLogic, original, { at: 31, seek: true })
+  const after = yield* Replay.run(RaceLogic, delayed, { at: 31, seek: true })
+  const cooldown = after.facts.find(fact => fact.tag === CoolingDown.tag)
+
+  yield* Console.log("First difference at tick", Replay.diffSession(original, delayed)?.tick)
+  yield* Console.log("Distance at tick 31", before.model(Race)!.distance, "vs", after.model(Race)!.distance)
   if (cooldown) {
-    yield* Console.log("Second boost refused with", cooldown.remaining, "ticks of cooldown left")
+    const { remaining } = cooldown.body as CoolingDown
+    yield* Console.log("Second boost refused with", remaining, "ticks of cooldown left")
   }
   yield* Console.log("Finish ticks", finish.tick, "vs", alternate.tick)
 })
 
-await Effect.runPromise(Effect.scoped(play))
+await Effect.runPromise(play)

@@ -6,7 +6,7 @@
  */
 import { Effect, Schema, type Scope } from "effect"
 import { Actions, Event, Message, Player, Scene, Session } from "arcadekit"
-import { Screen } from "arcadekit/browser"
+import { Canvas, Screen } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
 import {
   App, AppView, Boat, BoatLogic, Course, CourseView, Finish, HudLogic, HudView, LapCompleted, MenuView, RaceLogic,
@@ -170,6 +170,26 @@ Screen.scene(HudLogic).make({
   // @ts-expect-error A view of a local scene sends its own messages, not another scene's.
   view: h => h.button.on("click", new Finish({ player })).children("Boost")
 })
+// A view may read what its logic does not, and since nothing promises that scene is mounted, the read may be missing.
+const Eye = Scene.local({ name: "Eye", shares: () => ({ overhead: true }) })
+Screen.scene(CourseView.logic).make({
+  uses: [Eye],
+  view: h => h.aside(h.get(Eye)?.overhead ? "Above" : "Behind")
+})
+Screen.scene(CourseView.logic).make({
+  uses: [Eye],
+  // @ts-expect-error Eye may be absent.
+  view: h => h.aside(h.get(Eye).overhead ? "Above" : "Behind")
+})
+Screen.scene(CourseView.logic).make({
+  // @ts-expect-error The view did not say it reads Eye.
+  view: h => h.aside(h.get(Eye)?.overhead ? "Above" : "Behind")
+})
+Canvas.scene(CourseView.logic).make({
+  uses: [Eye],
+  // @ts-expect-error Eye may be absent for a renderer view too.
+  view: h => h.rect("sky", { x: h.get(Eye).overhead ? 0 : 1, y: 0, width: 1, height: 1, fill: "teal" })
+})
 // @ts-expect-error A view of a simulation scene cannot be a tree's root.
 Story.run(CourseView)
 Story.run(AppView)
@@ -184,3 +204,19 @@ const FrameView = Screen.scene(Frame.logic({ children: () => ({ plain: Session.l
   view: h => h.div.children("frame")
 })
 void (Story.run(FrameView) satisfies Effect.Effect<unknown, never, Scope.Scope>)
+
+// 14. A session is never certain: its room may not have answered, or its checkpoint may be refused.
+const Tally = Scene.simulation({ name: "Tally", model: Schema.Struct({ n: Schema.Int }), shares: ({ model }) => model })
+const TallyLogic = Tally.logic({ init: () => ({ n: 0 }) })
+const Watcher = Scene.local({ name: "Watcher", model: Schema.Struct({ n: Schema.Int }) })
+const Sure = Screen.scene(Watcher.logic({
+  uses: [Tally], init: () => ({ n: 0 }), children: () => ({ tally: Session.local(TallyLogic) }),
+  step: $ => $.evolve({ n: $.get(Tally).n })
+})).make({ view: h => h.div.children("watching") })
+// @ts-expect-error Watcher counts on a session that may not be there.
+void (Story.run(Sure) satisfies Effect.Effect<unknown, never, Scope.Scope>)
+const Unsure = Screen.scene(Watcher.logic({
+  uses: [Scene.optional(Tally)], init: () => ({ n: 0 }), children: () => ({ tally: Session.local(TallyLogic) }),
+  step: $ => $.evolve({ n: $.get(Tally)?.n ?? 0 })
+})).make({ view: h => h.div.children("watching") })
+void (Story.run(Unsure) satisfies Effect.Effect<unknown, never, Scope.Scope>)

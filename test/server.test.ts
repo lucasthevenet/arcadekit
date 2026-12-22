@@ -7,7 +7,7 @@ import { Multiplayer } from "arcadekit/multiplayer"
 import { Replay } from "arcadekit/replay"
 import { ServerHost, SessionHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
-import { Dash, Dashed, Race, Track } from "../examples/multiplayer/multiplayer.ts"
+import { Dash, Dashed, Race, Track } from "./legacy-track.ts"
 import { RaceLogic, TapBoost } from "../examples/harbor/index.ts"
 
 const options = { match: "cup", seed: 99 }
@@ -222,6 +222,8 @@ const race = <E, R>(client: SessionHost.Client<E, R>, server: SessionHost.Host<E
         yield* Effect.sleep("1 millis")
         yield* server.advance()
       }
+      // A client holds a bounded prediction, so it takes each commit as it lands instead of running away.
+      yield* client.settle
     }
     for (let tries = 0; tries < 100 && client.session.confirmed.tick < server.session.confirmed.tick; tries++) {
       yield* Effect.sleep("1 millis")
