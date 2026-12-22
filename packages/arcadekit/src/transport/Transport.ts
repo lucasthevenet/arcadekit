@@ -172,3 +172,53 @@ export function webSocket(socket: WebSocketLike, options: WebSocketOptions = {})
 export function connect(url: string | URL, options: WebSocketOptions & { readonly protocols?: string | string[] } = {}) {
   return bind(() => new globalThis.WebSocket(url, options.protocols), options)
 }
+
+/** What a `MessagePort` of any runtime offers. A worker and its host each hold one end. */
+export interface PortLike {
+  postMessage(message: unknown): void
+  addEventListener(type: "message", listener: (event: { readonly data: unknown }) => void): void
+  removeEventListener(type: "message", listener: (event: { readonly data: unknown }) => void): void
+  start?(): void
+  close?(): void
+}
+
+/**
+ * A connection over a `MessagePort`, which is how a worker serves or joins a session without a network. Only text
+ * packets cross it, so the same wire codec answers for a worker, a WebSocket and a test link.
+ *
+ * @category Constructors
+ * @since 1.0.0-alpha.3
+ */
+export function port(target: PortLike, options: Limits = {}): Effect.Effect<Connection, never, Scope.Scope> {
+  return Effect.gen(function*() {
+    const box = yield* inbox(options)
+    const listener = (event: { readonly data: unknown }) => {
+      const error = box.offer(event.data)
+      if (error) box.end(error)
+    }
+    target.addEventListener("message", listener)
+    target.start?.()
+    const close = Effect.sync(() => {
+      target.removeEventListener("message", listener)
+      box.end(closed())
+    })
+    yield* Effect.addFinalizer(() => close)
+    return {
+      close,
+      receive: box.receive,
+      send: (packet: string) => Effect.suspend(() => {
+        if (box.failure) return Effect.fail(box.failure)
+        const bytes = size(packet, box.packetLimit, "outbound")
+        if (bytes instanceof Failure) return Effect.fail(bytes)
+        try {
+          target.postMessage(packet)
+        } catch (cause) {
+          const failure = new Failure({ reason: "io", direction: "outbound", cause })
+          box.end(failure)
+          return Effect.fail(failure)
+        }
+        return Effect.void
+      })
+    }
+  })
+}

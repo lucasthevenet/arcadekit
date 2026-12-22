@@ -1,12 +1,13 @@
 /**
  * What surrounds a simulation headless: the local pass, the recording, and a peer that corrects itself by rollback.
  *
- * Sampling stays at the device boundary, so a host tick here starts from frames that are already sampled. Phase 3 of
- * `design/rendering-api/PLAN.md` replaces `peer` with the real timeline, and phase 4 replaces `machine` with the host.
+ * Sampling stays at the device boundary, so a host tick here starts from frames that are already sampled. `peer` now
+ * drives the real `timeline`; phase 4 of `design/rendering-api/PLAN.md` replaces `machine` with the host.
  */
-import { type Frame, neutral, predict } from "../../input/frame.js"
+import { type Frame, neutral } from "../../input/frame.js"
 import type { Program } from "./program.js"
 import type { Fact, Input, State } from "./records.js"
+import { timeline } from "./timeline.js"
 
 export interface Machine {
   /** The local tree. */
@@ -48,33 +49,29 @@ export interface Peer {
   readonly heard: readonly Fact[]
 }
 
-/** A peer that knows its own frames at once and everything else `delay` ticks late, and corrects itself by rollback. */
+/**
+ * A peer that knows its own frames at once and everything else `delay` ticks late, and corrects itself by rollback.
+ *
+ * It is a thin driver over the real `timeline`: submit what is known, settle what has arrived, predict the rest. The
+ * conformance checks therefore exercise the rollback the package ships, not a second copy of it.
+ */
 export function peer(
   simulation: Program, start: State, truth: readonly Input[], own: string, delay: number
 ): Peer {
   const heard: Fact[] = []
-  const saved = [start]
-  let mispredicted = 0
-  const known = (tick: number, latest: number): Input => {
-    if (tick <= latest) return truth[tick]!
-    const { roster, frames } = truth[latest] ?? { roster: start.roster, frames: {} }
-    return {
-      roster,
-      frames: Object.fromEntries(roster.map(player =>
-        [player, player === own ? truth[tick]!.frames[own]! : predict(frames[player] ?? neutral)]))
-    }
-  }
+  const line = timeline(simulation, start, { onConfirmed: ({ facts }) => heard.push(...facts) })
+  const tickOf = (index: number) => start.tick + index + 1
   for (let now = 0; now < truth.length + delay; now++) {
+    const mine = now < truth.length ? truth[now]!.frames[own] : undefined
+    if (mine) line.submit(tickOf(now), own, mine)
     const late = now - delay
     if (late >= 0) {
-      const last = saved.length - 1, guess = JSON.stringify(saved[late + 1])
-      saved.length = late + 1
-      // This tick is now confirmed, so its events are final. Everything after it is predicted again.
-      saved.push(simulation.tick(saved[late]!, truth[late]!, { emitted: fact => heard.push(fact) }))
-      if (guess !== undefined && guess !== JSON.stringify(saved[late + 1])) mispredicted++
-      for (let tick = late + 1; tick < last; tick++) saved.push(simulation.tick(saved[tick]!, known(tick, late)))
+      const { roster, frames } = truth[late]!
+      line.enroll(tickOf(late), roster)
+      for (const player of roster) line.submit(tickOf(late), player, frames[player] ?? neutral)
+      line.settle(tickOf(late))
     }
-    if (now < truth.length && delay > 0) saved.push(simulation.tick(saved[now]!, known(now, late)))
+    if (now < truth.length && delay > 0) line.advance()
   }
-  return { state: saved[truth.length]!, mispredicted, heard: heard as readonly Fact[] }
+  return { state: line.confirmed, mispredicted: line.progress().mispredicted, heard: heard as readonly Fact[] }
 }

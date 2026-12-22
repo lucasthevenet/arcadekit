@@ -1,5 +1,7 @@
+import { Effect } from "effect"
 import { describe, expect, it } from "vitest"
-import { Player } from "arcadekit"
+import { Actions, Player, Session } from "arcadekit"
+import { Replay } from "arcadekit/replay"
 import { Story } from "arcadekit/testing"
 import { Boat, Countdown, Course, Inventory, Race, RaceLogic, Sail, Scoreboard, Ui } from "../examples/harbor/index.ts"
 
@@ -109,5 +111,56 @@ describe("harbor rush, headless", () => {
     expect(story.model(Boat, one)?.boost).toBeGreaterThan(100)
     expect(story.model(Inventory)).toBeUndefined()
     expect(story.events.some(event => event.tag === "Used")).toBe(true)
+  })
+})
+
+describe("harbor rush, on a session", () => {
+  const steer = (game: Session.Running, player: string) => {
+    const node = (suffix: string) => game.state.nodes.find(at => at.path.endsWith(suffix))?.model
+    const boat = node(`Boat:${player}`) as { x: number; y: number; heading: number; rounded: number } | undefined
+    const course = node("Course") as { buoys: readonly { x: number; y: number }[] } | undefined
+    if (!boat || !course) return Actions.neutral
+    const buoy = course.buoys[boat.rounded % course.buoys.length]!
+    const wanted = Math.atan2(buoy.y - boat.y, buoy.x - boat.x)
+    const off = Math.atan2(Math.sin(wanted - boat.heading), Math.cos(wanted - boat.heading))
+    return {
+      actions: { [Sail.steer.id]: Math.max(-1, Math.min(1, off * 30)), [Sail.throttle.id]: 1 },
+      groups: [], messages: []
+    } satisfies Actions.Frame
+  }
+
+  /** A real race on a local session, recorded in replay format 9. */
+  const sailed = (ticks: number) => {
+    const game = Session.run(Session.local(RaceLogic, { seats: 2, seed: 7, props: { laps: 1 } }), {
+      record: true, checkpointInterval: 25
+    })
+    for (let at = 0; at < ticks; at++) {
+      Effect.runSync(game.tick({ "0": steer(game, "0"), "1": steer(game, "1") }))
+    }
+    return game
+  }
+
+  it("replays a recorded race, and the same race from a serialized checkpoint", () => {
+    const game = sailed(400)
+    const played = game.confirmed
+    expect((game.state.nodes.find(node => node.path === "Race/Boat:0")!.model as { rounded: number }).rounded)
+      .toBeGreaterThan(0)
+
+    const tape = Effect.runSync(Replay.decodeSession(Replay.encodeSession(game.recording()!)))
+    const whole = Effect.runSync(Replay.run(RaceLogic, tape))
+    expect(whole.state).toEqual(played)
+    expect(whole.diverged).toEqual([])
+
+    // Every anchor in the recording is a format 5 checkpoint that reaches the same end on its own.
+    const anchors = tape.ticks.flatMap((entry, index) =>
+      entry.checkpoint === undefined ? [] : [tape.start + index + 1])
+    expect(anchors.length).toBeGreaterThan(4)
+    for (const anchor of anchors) {
+      const sought = Effect.runSync(Replay.run(RaceLogic, tape, { at: anchor, seek: true }))
+      expect(sought.tick).toBe(anchor)
+      expect(sought.checkpoint).toEqual(tape.ticks[anchor - tape.start - 1]!.checkpoint)
+    }
+    const resumed = Effect.runSync(Replay.run(RaceLogic, tape, { at: tape.start + tape.ticks.length, seek: true }))
+    expect(resumed.hash).toBe(whole.hash)
   })
 })

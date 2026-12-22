@@ -17,6 +17,7 @@ type Source =
   | "internal/kernel/routing.ts"
   | "internal/kernel/records.ts"
   | "internal/kernel/host.ts"
+  | "internal/kernel/timeline.ts"
   | "input/frame.ts"
   | "input/sampler.ts"
   /** A fixture of the suite, not of the kernel: it proves the kernel reads `owner` from the record it is given. */
@@ -223,12 +224,19 @@ const sabotages: readonly Sabotage[] = [
   // Rollback
   { rule: "late frames do not correct the past", breaks: "rollback with 4 ticks", file: "internal/kernel/host.ts",
     edits: [[
-      "simulation.tick(saved[late]!, truth[late]!, {", "simulation.tick(saved[late]!, known(late, late - 1), {"
+      "for (const player of roster) line.submit(tickOf(late), player, frames[player] ?? neutral)",
+      "for (const player of roster) line.submit(tickOf(late), player, player === own ? frames[player] ?? neutral : neutral)"
     ]] },
-  { rule: "local scenes hear predicted events", breaks: "rollback with 9 ticks", file: "internal/kernel/host.ts",
+  { rule: "local scenes hear predicted events", breaks: "rollback with 9 ticks",
+    file: "internal/kernel/timeline.ts",
     edits: [[
-      "saved.push(simulation.tick(saved[now]!, known(now, late)))",
-      "saved.push(simulation.tick(saved[now]!, known(now, late), { emitted: fact => heard.push(fact) }))"
+      "      const input = plan(tick)\n      const state = program.tick(tip().state, input)\n" +
+        "      tail.push({ input, state })\n      return state",
+      "      const input = plan(tick)\n      const facts: Fact[] = []\n" +
+        "      const state = program.tick(tip().state, input, { emitted: fact => facts.push(fact) })\n" +
+        "      tail.push({ input, state })\n" +
+        "      onConfirmed?.(Object.freeze({ tick, state, input, hash: undefined, facts: Object.freeze(facts),\n" +
+        "        corrected: false }))\n      return state"
     ]] },
   { rule: "a HUD hears every player's laps", breaks: "a HUD hears", file: "internal/kernel/host.ts",
     edits: [[
@@ -288,33 +296,37 @@ console.log(`${healthy.passed.length} production checks pass before any sabotage
 
 const untouched = new Set(healthy.passed)
 let missed = 0
-for (const { rule, breaks, file, edits, also } of chosen) {
-  const parts = [{ file, edits }, ...(also ? [also] : [])]
-  const originals = new Map(parts.map(({ file }) => [pathOf(file), readFileSync(pathOf(file), "utf8")]))
-  try {
-    for (const part of parts) {
-      const target = pathOf(part.file)
-      let source = originals.get(target)!
-      for (const [from, to] of part.edits) {
-        if (source.split(from).length !== 2) throw new Error(`"${rule}" no longer matches ${part.file}: ${from}`)
-        source = source.replace(from, () => to)
+try {
+  for (const { rule, breaks, file, edits, also } of chosen) {
+    const parts = [{ file, edits }, ...(also ? [also] : [])]
+    const originals = new Map(parts.map(({ file }) => [pathOf(file), readFileSync(pathOf(file), "utf8")]))
+    try {
+      for (const part of parts) {
+        const target = pathOf(part.file)
+        let source = originals.get(target)!
+        for (const [from, to] of part.edits) {
+          if (source.split(from).length !== 2) throw new Error(`"${rule}" no longer matches ${part.file}: ${from}`)
+          source = source.replace(from, () => to)
+        }
+        writeFileSync(target, source)
       }
-      writeFileSync(target, source)
+      const { failed, error } = run()
+      if (error) throw new Error(`"${rule}" could not be checked: ${error}`)
+      const hit = failed.find(name => name.startsWith(breaks))
+      if (!hit) missed++
+      for (const name of untouched) if (failed.some(it => it.startsWith(name))) untouched.delete(name)
+      console.log(
+        `${hit ? "caught" : "MISSED"} ${rule}\n         ${hit ?? "expected: " + breaks}` +
+        `${failed.length > 1 ? ` (and ${failed.length - 1} more)` : ""}`
+      )
+    } finally {
+      for (const [target, original] of originals) writeFileSync(target, original)
     }
-    const { failed, error } = run()
-    if (error) throw new Error(`"${rule}" could not be checked: ${error}`)
-    const hit = failed.find(name => name.startsWith(breaks))
-    if (!hit) missed++
-    for (const name of untouched) if (failed.some(it => it.startsWith(name))) untouched.delete(name)
-    console.log(
-      `${hit ? "caught" : "MISSED"} ${rule}\n         ${hit ?? "expected: " + breaks}` +
-      `${failed.length > 1 ? ` (and ${failed.length - 1} more)` : ""}`
-    )
-  } finally {
-    for (const [target, original] of originals) writeFileSync(target, original)
   }
+} finally {
+  // The tree is restored, so leave a matching build behind however the run ended.
+  spawnSync("pnpm", ["--filter", "arcadekit", "run", "build"], { cwd: root, encoding: "utf8", timeout: 300_000 })
 }
-spawnSync("pnpm", ["--filter", "arcadekit", "run", "build"], { cwd: root, encoding: "utf8", timeout: 300_000 })
 if (only === undefined) for (const name of untouched) console.log(`No sabotage breaks: ${name}`)
 if (missed > 0) throw new Error(`${missed} sabotages were not caught`)
 console.log(`\n${chosen.length} rules broken, ${chosen.length} caught`)

@@ -9,6 +9,14 @@ import * as Snapshot from "./Snapshot.js"
 import * as Values from "./values.js"
 
 export { record, type Options, type Recorder } from "./record.js"
+/**
+ * Kernel sessions, replay format 9. The names end in `Session` only while format 8 is still here; phase 6 of
+ * `design/rendering-api/PLAN.md` deletes format 8 and folds these into `encode`, `decode` and `Recording`.
+ */
+export {
+  decode as decodeSession, encode as encodeSession, fingerprint, run,
+  type Position as SessionPosition, type Recording as SessionRecording, type RunOptions
+} from "./session.js"
 export type { Compatibility, Error, Program }
 export {
   decode, encode, Diverged, InvalidReplay, RecordingError, SimulationFailed,

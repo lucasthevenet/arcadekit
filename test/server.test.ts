@@ -2,12 +2,13 @@ import assert from "node:assert/strict"
 import { it } from "@effect/vitest"
 import { Deferred, Effect, Fiber, Latch } from "effect"
 import { TestClock } from "effect/testing"
-import { Session, Policy, Scene } from "arcadekit"
+import { Actions, Session, Policy, Scene } from "arcadekit"
 import { Multiplayer } from "arcadekit/multiplayer"
 import { Replay } from "arcadekit/replay"
-import { ServerHost } from "arcadekit/server"
+import { ServerHost, SessionHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
 import { Dash, Dashed, Race, Track } from "../examples/multiplayer/multiplayer.ts"
+import { RaceLogic } from "../examples/harbor/index.ts"
 
 const options = { match: "cup", seed: 99 }
 const join = (server: ServerHost.Manual<typeof Track.spec, "mint" | "coral", unknown>, player: "mint" | "coral") =>
@@ -207,3 +208,63 @@ it.live("closing the host scope retires connections running in independent scope
     yield* Fiber.join(task)
     assert.equal((yield* Effect.flip(link.receive)).reason, "closed")
   }), 5000)
+
+// Kernel sessions, phase 3 of design/rendering-api/PLAN.md. Wire version 8, served beside the version 7 host above.
+
+/** One tick on each side: the client submits, the host confirms it, and the client reads the commit back. */
+const race = <E, R>(client: SessionHost.Client<E, R>, server: SessionHost.Host<E, R>, ticks: number) =>
+  Effect.gen(function*() {
+    for (let at = 0; at < ticks; at++) {
+      const before = server.session.confirmed.tick
+      yield* client.tick()
+      // The host confirms as soon as the frame arrives, which takes a turn of the transport.
+      for (let tries = 0; tries < 100 && server.session.confirmed.tick === before; tries++) {
+        yield* Effect.sleep("1 millis")
+        yield* server.advance()
+      }
+    }
+    for (let tries = 0; tries < 100 && client.session.confirmed.tick < ticks; tries++) {
+      yield* Effect.sleep("1 millis")
+      yield* client.settle
+    }
+  })
+
+it.live("serves a kernel session and joins a client that converges on the authority's commits", () =>
+  Effect.gen(function*() {
+    const plan = Session.online(RaceLogic, { room: "harbor", seats: 1, props: { laps: 1 } })
+    const server = yield* SessionHost.host(plan, { match: "harbor", signature: "harbor/1", checkpointInterval: 5 })
+    const [link, remote] = yield* Transport.pair()
+    yield* server.serve("0", remote)
+    const client = yield* SessionHost.join(RaceLogic, link, {
+      match: "harbor", signature: "harbor/1", player: "0"
+    })
+    assert.equal(client.session.confirmed.tick, 0)
+    assert.equal(client.session.program.name, "Race")
+
+    yield* race(client, server, 20)
+    assert.equal(server.session.confirmed.tick, 20)
+    assert.equal(client.session.confirmed.tick, 20)
+    assert.deepEqual(client.session.confirmed, server.session.confirmed)
+    assert.equal(server.peers.length, 1)
+    assert.ok(server.peers[0]!.received >= 20)
+  }))
+
+it.live("a spectator receives commits and submits nothing", () =>
+  Effect.gen(function*() {
+    const plan = Session.online(RaceLogic, { room: "harbor", seats: 1, props: { laps: 1 } })
+    const server = yield* SessionHost.host(plan, { match: "harbor", signature: "harbor/1" })
+    const [link, remote] = yield* Transport.pair()
+    yield* server.serve(null, remote)
+    const watcher = yield* SessionHost.join(RaceLogic, link, {
+      match: "harbor", signature: "harbor/1", player: null
+    })
+    // The authority plays the only seat itself, so nothing waits on the spectator.
+    for (let at = 0; at < 5; at++) yield* server.advance({ "0": Actions.neutral })
+    for (let tries = 0; tries < 100 && watcher.session.confirmed.tick < 5; tries++) {
+      yield* Effect.sleep("1 millis")
+      yield* watcher.settle
+    }
+    assert.equal(watcher.session.confirmed.tick, 5)
+    assert.deepEqual(watcher.session.confirmed, server.session.confirmed)
+    assert.equal(server.peers[0]!.received, 0)
+  }))

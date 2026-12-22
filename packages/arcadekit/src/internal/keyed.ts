@@ -67,6 +67,8 @@ export type Selector = (parent: Pick<Parent, "model" | "props">) =>
 
 // Each tentative tick owns its own list. Discarding a prediction also discards
 // its commands, events and references to children removed during that tick.
+// `Capture` and `layoutOf` below serve the old runtime's rollback alone: a kernel session keeps its confirmed tail in
+// `internal/kernel/timeline.ts` instead. Phase 6 of `design/rendering-api/PLAN.md` removes both with that runtime.
 export const Capture = Symbol("arcadekit/confirmed-children")
 export type Completed = Map<symbol, Frame>
 

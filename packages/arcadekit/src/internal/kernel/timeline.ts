@@ -1,0 +1,240 @@
+/**
+ * Rollback for a kernel simulation: confirmed frames behind a predicted tail, corrected by re-running the tick.
+ *
+ * A frame that has not arrived is predicted by `predict`, so held values repeat and a press never does. When a real
+ * frame contradicts a prediction, the commit before the first wrong tick is restored and every tick from there is run
+ * again. Nothing else is kept: the state of a tick is `State`, which is checkpoint format 5, so restoring is free.
+ *
+ * It lives beside `multiplayer/timeline.ts`, which stays on the old runtime until phase 5. Phase 6 deletes that file
+ * together with `Capture` and `layoutOf` in `internal/keyed.ts`.
+ */
+import { type Frame, neutral, predict } from "../../input/frame.js"
+import { hash } from "../../replay/values.js"
+import { Desync, WindowExceeded } from "../../multiplayer/errors.js"
+import { save } from "./checkpoint.js"
+import type { Program } from "./program.js"
+import type { Fact, Input, Note, State } from "./records.js"
+
+/** One tick: what entered it and the commit it produced. */
+interface Step {
+  readonly input: Input
+  readonly state: State
+}
+
+/** What members have actually sent for one tick, and the roster the authority gave it. */
+interface Draft {
+  readonly frames: Map<string, Frame>
+  roster?: readonly string[]
+}
+
+/** A tick whose whole past is known. The simulation never revisits it. */
+export interface Confirmed {
+  readonly tick: number
+  readonly state: State
+  readonly input: Input
+  /** The fingerprint of the format 5 checkpoint, on the ticks `hashInterval` covers. */
+  readonly hash: string | undefined
+  /** Events of this tick, in round then tree order. A local scene hears each of them once. */
+  readonly facts: readonly Fact[]
+  /** Whether the prediction of this tick did not hold. */
+  readonly corrected: boolean
+}
+
+export interface Options {
+  /** Every confirmed tick, in tick order, exactly once. This is the hook a local tier listens on. */
+  readonly onConfirmed?: (confirmed: Confirmed) => void
+  /** Fingerprint every nth confirmed tick, for `verify`. Zero never fingerprints. */
+  readonly hashInterval?: number
+  /** How far the prediction may run ahead of the confirmed tick. */
+  readonly maxPrediction?: number
+  /** The member whose frame may carry a `Message.authority`. */
+  readonly authority?: string
+}
+
+export interface Progress {
+  readonly confirmed: number
+  readonly predicted: number
+  /** Times a simulated tick had to be run again. */
+  readonly rollbacks: number
+  /** Confirmed ticks whose prediction did not hold. */
+  readonly mispredicted: number
+  /** Members of the newest tick whose frame is still a guess. */
+  readonly missing: readonly string[]
+}
+
+export interface Timeline {
+  /** The newest commit whose whole past is known. */
+  readonly confirmed: State
+  /** The tip of the predicted run. Reads and drawing use this one. */
+  readonly predicted: State
+  readonly progress: () => Progress
+  /** What a member actually sent for a tick. Late, early and repeated submissions are all accepted. */
+  readonly submit: (tick: number, player: string, frame: Frame) => void
+  /** The roster of a tick, in slot order. It holds for later ticks until another one is given. */
+  readonly enroll: (tick: number, roster: readonly string[]) => void
+  /** Simulate one more tick from what is known, predicting the rest. */
+  readonly advance: () => State
+  /** Declare every frame up to and including `tick` final, which confirms those ticks in order. */
+  readonly settle: (through: number) => void
+  /** The format 5 checkpoint of the confirmed commit. */
+  readonly checkpoint: () => string
+  /** The fingerprint a peer must agree with, or `undefined` when this tick was not fingerprinted. */
+  readonly fingerprint: (tick: number) => string | undefined
+  /** Compare a peer's fingerprint of a confirmed tick. An unknown tick is not an answer, so it passes. */
+  readonly verify: (tick: number, expected: string) => void
+  /** The input of every confirmed tick so far, in tick order, which is what a recording holds. */
+  readonly confirmedInputs: readonly Input[]
+  /** The members whose real frame for a tick has arrived. Everyone else in that tick is predicted. */
+  readonly arrived: (tick: number) => readonly string[]
+}
+
+const same = (a: State, b: State) => JSON.stringify(a) === JSON.stringify(b)
+
+/**
+ * Open a timeline on a committed state.
+ *
+ * @category Rollback
+ * @since 1.0.0-alpha.3
+ */
+export function timeline(program: Program, start: State, options: Options = {}): Timeline {
+  const { onConfirmed, hashInterval = 0, maxPrediction = Number.MAX_SAFE_INTEGER, authority } = options
+  let base: Step = { input: { roster: start.roster, frames: {} }, state: start }
+  const tail: Step[] = []
+  const sent = new Map<number, Draft>()
+  const fingerprints = new Map<number, string>()
+  const confirmedInputs: Input[] = []
+  let dirty: number | undefined
+  let rollbacks = 0
+  let mispredicted = 0
+
+  const tip = () => tail.at(-1) ?? base
+  const stepAt = (tick: number) => tick === base.state.tick ? base : tail[tick - base.state.tick - 1]
+  const draft = (tick: number) => {
+    const found = sent.get(tick)
+    if (found) return found
+    const made: Draft = { frames: new Map() }
+    sent.set(tick, made)
+    return made
+  }
+
+  /** The roster of a tick: the newest one given at or before it, else the roster the base ran with. */
+  function rosterAt(tick: number): readonly string[] {
+    for (let at = tick; at > base.state.tick; at--) {
+      const given = sent.get(at)?.roster
+      if (given) return given
+    }
+    return base.input.roster
+  }
+
+  /** What enters a tick: the frames that arrived, and a prediction of the previous frame for the rest. */
+  function plan(tick: number): Input {
+    const previous = stepAt(tick - 1)?.input.frames ?? {}
+    const known = sent.get(tick)?.frames
+    const roster = rosterAt(tick)
+    return {
+      roster,
+      frames: Object.fromEntries(roster.map(player =>
+        [player, known?.get(player) ?? predict(previous[player] ?? neutral)])),
+      ...(authority !== undefined && { authority })
+    }
+  }
+
+  /** Re-run every simulated tick from `dirty`, because what entered it has changed. */
+  function resolve(count: boolean) {
+    const from = dirty
+    dirty = undefined
+    // A tick at or below the confirmed point is settled, and one above the tip has not been simulated yet.
+    if (from === undefined || from <= base.state.tick || from > tip().state.tick) return
+    const through = tip().state.tick
+    tail.length = Math.max(0, from - base.state.tick - 1)
+    if (count) rollbacks++
+    for (let tick = from; tick <= through; tick++) {
+      const input = plan(tick)
+      tail.push({ input, state: program.tick(stepAt(tick - 1)!.state, input) })
+    }
+  }
+
+  const mark = (tick: number) => {
+    if (tick > base.state.tick && tick <= tip().state.tick) dirty = Math.min(dirty ?? tick, tick)
+  }
+
+  return {
+    get confirmed() { return base.state },
+    get predicted() { return tip().state },
+    confirmedInputs: confirmedInputs as readonly Input[],
+    arrived: tick => [...(sent.get(tick)?.frames.keys() ?? [])],
+    progress: () => {
+      const latest = tip()
+      const known = sent.get(latest.state.tick)?.frames
+      return Object.freeze({
+        confirmed: base.state.tick,
+        predicted: latest.state.tick,
+        rollbacks,
+        mispredicted,
+        missing: Object.freeze(latest === base ? [] : latest.input.roster.filter(player => !known?.has(player)))
+      })
+    },
+    submit(tick, player, frame) {
+      if (tick <= base.state.tick) return // Its past is settled; a late copy changes nothing.
+      const held = draft(tick).frames.get(player)
+      draft(tick).frames.set(player, frame)
+      if (held === undefined || JSON.stringify(held) !== JSON.stringify(frame)) mark(tick)
+    },
+    enroll(tick, roster) {
+      if (tick <= base.state.tick) return
+      const held = draft(tick).roster
+      draft(tick).roster = roster
+      // A roster holds for the ticks after it too, so re-running from here covers them all.
+      if (held === undefined || held.join() !== roster.join()) mark(tick)
+    },
+    advance() {
+      resolve(true)
+      const tick = tip().state.tick + 1
+      if (tick - base.state.tick > maxPrediction) {
+        throw new WindowExceeded({ tick, confirmed: base.state.tick, maxPrediction })
+      }
+      const input = plan(tick)
+      const state = program.tick(tip().state, input)
+      tail.push({ input, state })
+      return state
+    },
+    settle(through) {
+      while (base.state.tick < through) {
+        const tick = base.state.tick + 1
+        const guess = tail[0]?.state
+        const input = plan(tick)
+        const facts: Fact[] = []
+        const state = program.tick(base.state, input, { emitted: fact => facts.push(fact) })
+        const corrected = guess !== undefined && !same(guess, state)
+        if (corrected) {
+          mispredicted++
+          rollbacks++
+        }
+        base = { input, state }
+        tail.shift()
+        sent.delete(tick)
+        confirmedInputs.push(input)
+        const digest = hashInterval > 0 && tick % hashInterval === 0
+          ? hash(JSON.parse(save(program, state)))
+          : undefined
+        if (digest !== undefined) fingerprints.set(tick, digest)
+        onConfirmed?.(Object.freeze({ tick, state, input, hash: digest, facts: Object.freeze(facts), corrected }))
+        // Every prediction after this tick rested on frames that are now known, so the tail runs again.
+        if (tail.length > 0) {
+          dirty = tick + 1
+          resolve(false)
+        }
+      }
+    },
+    checkpoint: () => save(program, base.state),
+    fingerprint: tick => fingerprints.get(tick),
+    verify(tick, expected) {
+      const actual = fingerprints.get(tick)
+      if (actual !== undefined && actual !== expected) throw new Desync({ tick, expected, actual })
+    }
+  }
+}
+
+/** A player message as it travels in a frame. The kernel reads exactly these fields. */
+export const note = (to: string, message: { readonly _tag: string }): Note =>
+  ({ to, tag: message._tag, body: message })
