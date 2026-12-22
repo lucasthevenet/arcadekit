@@ -8,7 +8,7 @@
  * It lives beside `multiplayer/timeline.ts`, which stays on the old runtime until phase 5. Phase 6 deletes that file
  * together with `Capture` and `layoutOf` in `internal/keyed.ts`.
  */
-import { type Frame, neutral, predict } from "../../input/frame.js"
+import { type Frame, merge, neutral, predict } from "../../input/frame.js"
 import { hash } from "../../replay/values.js"
 import { Desync, WindowExceeded } from "../../multiplayer/errors.js"
 import { save } from "./checkpoint.js"
@@ -27,6 +27,8 @@ interface Step {
 interface Draft {
   readonly frames: Map<string, Frame>
   roster?: readonly string[]
+  /** What a member did in a tick that was already confirmed when its frame arrived. It happens in this one instead. */
+  readonly late: Map<string, Frame>
 }
 
 /** A tick whose whole past is known. The simulation never revisits it. */
@@ -78,6 +80,8 @@ export interface Timeline {
   readonly progress: () => Progress
   /** What a member actually sent for a tick. Late, early and repeated submissions are all accepted. */
   readonly submit: (tick: number, player: string, frame: Frame) => void
+  /** Add what a late frame did once to an open tick, beside whatever frame the member has or gets for that tick. */
+  readonly add: (tick: number, player: string, once: Frame) => void
   /**
    * Forget what a player who left sent ahead of the match. A tick already simulated that waits for the player gets a
    * neutral frame, and every later one is open again, so whoever plays that member next inherits nothing.
@@ -137,7 +141,7 @@ export function sessionTimeline(program: Program, start: State, options: Options
   const draft = (tick: number) => {
     const found = sent.get(tick)
     if (found) return found
-    const made: Draft = { frames: new Map() }
+    const made: Draft = { frames: new Map(), late: new Map() }
     sent.set(tick, made)
     return made
   }
@@ -154,12 +158,15 @@ export function sessionTimeline(program: Program, start: State, options: Options
   /** What enters a tick: the frames that arrived, and a prediction of the previous frame for the rest. */
   function plan(tick: number): Input {
     const previous = stepAt(tick - 1)?.input.frames ?? {}
-    const known = sent.get(tick)?.frames
+    const given = sent.get(tick)
     const roster = rosterAt(tick)
     return {
       roster,
-      frames: Object.fromEntries(roster.map(player =>
-        [player, known?.get(player) ?? predict(previous[player] ?? neutral)])),
+      frames: Object.fromEntries(roster.map(player => {
+        const frame = given?.frames.get(player) ?? predict(previous[player] ?? neutral)
+        const late = given?.late.get(player)
+        return [player, late === undefined ? frame : merge(late, frame)]
+      })),
       ...(authority !== undefined && { authority })
     }
   }
@@ -208,6 +215,11 @@ export function sessionTimeline(program: Program, start: State, options: Options
       })
     },
     submit,
+    add(tick, player, once) {
+      if (tick <= base.state.tick) return
+      draft(tick).late.set(player, once)
+      mark(tick)
+    },
     withdraw(player) {
       const simulated = tip().state.tick
       for (let tick = base.state.tick + 1; tick <= simulated; tick++) {

@@ -143,8 +143,28 @@ interface Attached {
   received: number
   /** The newest tick a frame of this peer arrived for, which is what tells it how much lead to hold. */
   heard: number
+  /** The confirmed tick this link was served at. It speaks for no tick before that. */
+  readonly since: number
+  /** The recent ticks a frame of this peer arrived for, so that a repeated packet does nothing twice. */
+  readonly ticks: Set<number>
+  /** What this player did in ticks that were confirmed before the frame arrived, oldest first. */
+  readonly late: Frame[]
   live: boolean
 }
+
+/**
+ * What a frame does once: its presses, their groups and its player messages, without anything it holds. `undefined`
+ * when it does nothing of the kind.
+ */
+function once(frame: Frame): Frame | undefined {
+  const actions = Object.entries(frame.actions).flatMap(([action, value]) =>
+    typeof value === "object" && value.pressed ? [[action, { held: false, pressed: true }] as const] : [])
+  if (actions.length === 0 && frame.messages.length === 0) return undefined
+  return { actions: Object.fromEntries(actions), groups: frame.groups, messages: frame.messages }
+}
+
+/** How many ticks late a player's press or message may arrive and still count. */
+const lateness = 600
 
 /**
  * Host a kernel session. The caller owns the clock and calls `advance` once per tick.
@@ -274,8 +294,17 @@ export function host<E = never, R = never, L extends AnyLogic = AnyLogic>(
       if (peer.publisher?.control(packet) === true) return
       const { tick, player: from, frame } = wire.receiveInput(match, packet)
       if (peer.player === null || from !== peer.player || tick > session.confirmed.tick + window) return
+      const { confirmed } = session
+      if (tick <= peer.since || tick <= confirmed.tick - lateness) return
       peer.heard = Math.max(peer.heard, tick)
-      session.line.submit(tick, from, peer.publisher === undefined ? frame : addressed(from, frame))
+      const again = peer.ticks.has(tick)
+      peer.ticks.add(tick)
+      const given = peer.publisher === undefined ? frame : addressed(from, frame)
+      if (tick > confirmed.tick) return session.line.submit(tick, from, given)
+      // Its tick is settled, so what it held is history. What the player did once still happens, in the next open tick,
+      // and only once, however often the link repeats the packet.
+      const did = again ? undefined : once(given)
+      if (did !== undefined && peer.late.length < window) peer.late.push(did)
     }
 
     /** Leave one packet for a peer's writer. A link that has fallen a whole queue behind will not catch up. */
@@ -292,7 +321,8 @@ export function host<E = never, R = never, L extends AnyLogic = AnyLogic>(
         const peer: Attached = {
           player, connection, publisher: projection?.open(match, player),
           outbox: yield* Queue.dropping<string>(sendCapacity), over: Deferred.makeUnsafe(),
-          burst: 0, sent: 0, received: 0, heard: 0, live: true
+          burst: 0, sent: 0, received: 0, heard: 0, live: true,
+          since: session.confirmed.tick, ticks: new Set(), late: []
         }
         attached.push(peer)
         // A projected peer is told nothing of the simulation itself: its first packet is its own first view, which
@@ -364,8 +394,14 @@ export function host<E = never, R = never, L extends AnyLogic = AnyLogic>(
         return Effect.gen(function*() {
           // Let every reader take what has already arrived, so a host that runs ticks back to back still hears its peers.
           yield* Effect.yieldNow
-          for (const peer of attached) peer.burst = 0
           const next = session.progress().predicted + 1
+          for (const peer of attached) {
+            peer.burst = 0
+            for (const tick of peer.ticks) if (tick <= session.confirmed.tick - lateness) peer.ticks.delete(tick)
+            // One late frame a tick, so two taps that were both late stay two taps.
+            const did = peer.late.shift()
+            if (did !== undefined && peer.player !== null) session.line.add(next, peer.player, did)
+          }
           // A member admitted or released since the last tick joins or leaves the roster from this tick on.
           // One whose seat closed is out for a tick even if it was handed out again meanwhile, so that whoever took it
           // starts with a scene of their own instead of the last player's.

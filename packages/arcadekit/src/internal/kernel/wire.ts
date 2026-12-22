@@ -90,7 +90,8 @@ export interface ProtocolOptions {
  */
 export function sessionProtocol(options: ProtocolOptions) {
   const { scene, signature, maxPlayers = 16, maxPrediction = 12, dt = 1 / 60 } = options
-  const maxCommit = maxInput * maxPlayers + 1024
+  // A member's frame of one tick can carry the messages of one that came too late for its own.
+  const maxCommit = 2 * maxInput * maxPlayers + 1024
 
   const guard = (data: { readonly match: string; readonly signature: string }, match: string) => {
     if (data.signature !== signature || data.match !== match) throw new TypeError("Wrong protocol or match")

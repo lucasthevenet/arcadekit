@@ -13,18 +13,21 @@ import { Transport } from "arcadekit/transport"
 import { Story } from "arcadekit/testing"
 
 class Toggle extends Message.make("Toggle") {}
+class Wave extends Message.player("Wave") {}
 class Bumped extends Event.make("Bumped", { at: Schema.Int }) {}
 
 const Pad = Actions.actions("link", { go: Actions.button([Actions.key("KeyG")]) })
 
 const Race = Scene.simulation({
   name: "Race",
+  messages: [Wave],
   events: [Bumped],
   input: { go: Pad.go },
   model: Schema.Struct({ ticks: Schema.Int, taps: Schema.Int })
 })
 const RaceLogic = Race.logic({
   init: () => ({ ticks: 0, taps: 0 }),
+  update: { Wave: $ => $.evolve({ taps: n => n + 10 }) },
   press: { go: $ => $.evolve({ taps: n => n + 1 }).emit(new Bumped({ at: $.tick })) },
   step: $ => $.evolve({ ticks: n => n + 1 })
 })
@@ -406,6 +409,63 @@ describe("the authority and a member it stops hearing", () => {
       expect(host.session.line.arrived(1_000_000)).toEqual([])
       // The lead a peer is told to hold comes from this number, so a false claim must not reach it either.
       expect(host.peers[0]!.heard).toBe(5)
+    }))))
+
+  it("lets a tap and a message that came after their tick was confirmed happen in the next open tick, once", () =>
+    Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+      const { client, host, link } = yield* open
+      const run = (times: number) => Effect.repeat(host.advance({ "1": Actions.neutral }), { times: times - 1 })
+      const taps = () => host.session.model(Race)?.taps
+      const tap: Actions.Frame = { actions: { "link.go": { held: true, pressed: true } }, groups: [], messages: [] }
+      const wave = { to: "Race", tag: "Wave", body: { _tag: "Wave" } } as never
+      const send = (tick: number, frame: Actions.Frame) => link.send(host.wire.input("harbor", "0", tick, frame))
+      const heard = (count: number) =>
+        Effect.gen(function*() { while (host.peers[0]!.received < count) yield* Effect.yieldNow })
+      yield* run(20)
+      expect(host.session.confirmed.tick).toBeGreaterThan(10)
+      // Two taps and a message, each late, and each delivered twice by the network.
+      for (const _ of [1, 2]) {
+        yield* send(3, tap)
+        yield* send(4, { ...tap, messages: [wave] })
+      }
+      yield* heard(4)
+      yield* run(1)
+      expect(taps()).toBe(1)
+      yield* run(1)
+      expect(taps()).toBe(12)
+      yield* send(3, tap)
+      yield* heard(5)
+      yield* run(20)
+      expect(taps()).toBe(12)
+      // What a late frame held is history: nothing holds the button afterwards.
+      expect(host.session.line.confirmedInputs.some(({ frames }) => {
+        const go = frames["0"]?.actions["link.go"]
+        return typeof go === "object" && go.held
+      })).toBe(false)
+      yield* Effect.sleep(5)
+      yield* client.settle
+      expect(client.session.checkpoint()).toBe(host.session.checkpoint())
+    }))))
+
+  it("takes nothing for a tick before the link was served, and no more late frames than a window holds", () =>
+    Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+      const host = yield* SessionHost.host(plan, {
+        match: "harbor", signature: "link/1", authority: "1", maxPrediction: 4, inputBudget: 100
+      })
+      const run = (times: number) => Effect.repeat(host.advance({ "1": Actions.neutral }), { times: times - 1 })
+      yield* run(10)
+      const [link, remote] = yield* Transport.pair()
+      yield* host.serve("0", remote)
+      const tap: Actions.Frame = { actions: { "link.go": { held: false, pressed: true } }, groups: [], messages: [] }
+      const send = (tick: number) => link.send(host.wire.input("harbor", "0", tick, tap))
+      yield* send(5)
+      while (host.peers[0]!.received < 1) yield* Effect.yieldNow
+      yield* run(20)
+      expect(host.session.model(Race)?.taps).toBe(0)
+      for (let tick = 11; tick < 21; tick++) yield* send(tick)
+      while (host.peers[0]!.received < 11) yield* Effect.yieldNow
+      yield* run(20)
+      expect(host.session.model(Race)?.taps).toBe(4)
     }))))
 
   it("refuses to hold a tick open for longer than a prediction may run", () => {
