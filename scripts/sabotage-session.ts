@@ -17,6 +17,7 @@ type Source =
   | "internal/kernel/session.ts"
   | "internal/kernel/wire.ts"
   | "replay/session.ts"
+  | "server/SessionHost.ts"
   | "input/frame.ts"
 
 type Edits = readonly (readonly [from: string, to: string])[]
@@ -65,6 +66,19 @@ const sabotages: readonly Sabotage[] = [
       "        const once = Object.freeze({ tick, state, input, hash: digest, facts: Object.freeze(facts), corrected })\n" +
         "        onConfirmed?.(once)\n        onConfirmed?.(once)"
     ]] },
+
+  // Hosting
+  { rule: "a joined client drops its queued messages", breaks: "serves a kernel session and joins a client",
+    file: "server/SessionHost.ts",
+    edits: [["player === null ? given : session.outgoing(player, given)", "given"]] },
+
+  // Root props
+  { rule: "a session starts its root without props", breaks: "gives the root its props in the session",
+    file: "internal/kernel/session.ts",
+    edits: [["{ tier: \"simulation\", props: plan.props, ", "{ tier: \"simulation\", "]] },
+  { rule: "a replay starts its root without props", breaks: "gives the root its props in the session",
+    file: "replay/session.ts",
+    edits: [["program(record, { props: recording.props as Model })", "program(record, { props: {} as Model })"]] },
 
   // Recording and replay
   { rule: "a recording leaves out the roster changes", breaks: "carries the roster changes a replay needs",

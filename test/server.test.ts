@@ -8,7 +8,7 @@ import { Replay } from "arcadekit/replay"
 import { ServerHost, SessionHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
 import { Dash, Dashed, Race, Track } from "../examples/multiplayer/multiplayer.ts"
-import { RaceLogic } from "../examples/harbor/index.ts"
+import { RaceLogic, TapBoost } from "../examples/harbor/index.ts"
 
 const options = { match: "cup", seed: 99 }
 const join = (server: ServerHost.Manual<typeof Track.spec, "mint" | "coral", unknown>, player: "mint" | "coral") =>
@@ -223,7 +223,7 @@ const race = <E, R>(client: SessionHost.Client<E, R>, server: SessionHost.Host<E
         yield* server.advance()
       }
     }
-    for (let tries = 0; tries < 100 && client.session.confirmed.tick < ticks; tries++) {
+    for (let tries = 0; tries < 100 && client.session.confirmed.tick < server.session.confirmed.tick; tries++) {
       yield* Effect.sleep("1 millis")
       yield* client.settle
     }
@@ -247,6 +247,13 @@ it.live("serves a kernel session and joins a client that converges on the author
     assert.deepEqual(client.session.confirmed, server.session.confirmed)
     assert.equal(server.peers.length, 1)
     assert.ok(server.peers[0]!.received >= 20)
+
+    // A message queued on the client's session leaves with its next frame.
+    client.session.send("0", "Boat", new TapBoost(), "0")
+    yield* race(client, server, 5)
+    const sent = server.session.line.confirmedInputs.flatMap(input => input.frames["0"]?.messages ?? [])
+    assert.equal(sent.length, 1)
+    assert.deepEqual(client.session.confirmed, server.session.confirmed)
   }))
 
 it.live("a spectator receives commits and submits nothing", () =>

@@ -66,9 +66,13 @@ export interface ProgramOptions {
   readonly globals?: readonly string[]
   /** Seconds a tick stands for, as `$.dt`. */
   readonly dt?: number
+  /** The root's props. No parent selects the root, so whoever opens the program supplies them. */
+  readonly props?: Model
 }
 
-export function program(root: Record_, { tier = "simulation", globals = [], dt = 1 / 60 }: ProgramOptions = {}) {
+export function program(
+  root: Record_, { tier = "simulation", globals = [], dt = 1 / 60, props: given = {} }: ProgramOptions = {}
+) {
   /**
    * Find the logic of every node again by asking each parent what it selects. No registry is needed.
    *
@@ -88,7 +92,7 @@ export function program(root: Record_, { tier = "simulation", globals = [], dt =
       parent?.children.push(live)
       for (const next of select(scene, node.model, props, node.key, state.roster, path)) wake(next, live)
     }
-    wake({ scene: root, path: root.name })
+    wake({ scene: root, path: root.name, props: given })
     const orphan = state.nodes[order.length]
     if (orphan) throw new Error(`InvalidCheckpoint: nothing selects ${orphan.path}`)
     return order
@@ -130,7 +134,7 @@ export function program(root: Record_, { tier = "simulation", globals = [], dt =
         visit(next, { live, opener: node.opener, owner })
       }
     }
-    visit({ scene: root, path: root.name })
+    visit({ scene: root, path: root.name, props: given })
     return { ...at, nodes }
   }
 

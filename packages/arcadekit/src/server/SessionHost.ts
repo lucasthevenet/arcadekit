@@ -12,7 +12,7 @@
 import * as Effect from "effect/Effect"
 import * as Fiber from "effect/Fiber"
 import type * as Scope from "effect/Scope"
-import type { Frame } from "../input/frame.js"
+import { type Frame, neutral } from "../input/frame.js"
 import type { AnyLogic } from "../internal/kernel/contract.js"
 import type { Child, OpenOptions, Running } from "../internal/kernel/session.js"
 import { declare, open } from "../internal/kernel/session.js"
@@ -196,7 +196,8 @@ export function join<E = never, R = never>(
       tick(frame) {
         return Effect.gen(function*() {
           at++
-          const own = frame ?? { actions: {}, groups: [], messages: [] }
+          const given = frame ?? neutral
+          const own = player === null ? given : session.outgoing(player, given)
           if (player !== null) {
             yield* connection.send(wire.input(match, player, at, own))
             session.line.submit(at, player, own)

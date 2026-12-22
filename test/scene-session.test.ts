@@ -32,6 +32,19 @@ describe("kernel sessions", () => {
     expect(tape.roster).toEqual([{ at: 1, members: ["0", "1"] }])
   })
 
+  it("gives the root its props in the session and in its replay", () => {
+    const Drift = Scene.simulation({
+      name: "Drift", model: Schema.Struct({ x: Schema.Int }), props: Schema.Struct({ speed: Schema.Int })
+    })
+    const DriftLogic = Drift.logic({ init: () => ({ x: 0 }), step: $ => $.evolve({ x: x => x + $.props.speed }) })
+    const game = Session.run(Session.local(DriftLogic, { props: { speed: 3 } }), { record: true })
+    sail(game, 10)
+    expect(game.confirmed.nodes[0]!.model).toEqual({ x: 30 })
+    // The recording carries the props, so a replay needs nothing but the logic.
+    const again = run(Replay.run(DriftLogic, run(Replay.decodeSession(Replay.encodeSession(game.recording()!)))))
+    expect(again.state).toEqual(game.confirmed)
+  })
+
   it("a frozen local session does not advance", () => {
     const game = Session.run(Session.local(RaceLogic, { seats: 1, frozen: true, props: { laps: 1 } }))
     sail(game, 5)

@@ -14,7 +14,7 @@ import { Frame as FrameCodec } from "../input/frame.js"
 import { type AnyLogic, recordOf } from "../internal/kernel/contract.js"
 import { load, save } from "../internal/kernel/checkpoint.js"
 import { program, type Program } from "../internal/kernel/program.js"
-import type { Fact, Input, State } from "../internal/kernel/records.js"
+import type { Fact, Input, Model, State } from "../internal/kernel/records.js"
 import type { Confirmed } from "../internal/kernel/timeline.js"
 import { sessionReplay } from "../internal/formats.js"
 import { freeze } from "../internal/data.js"
@@ -260,6 +260,6 @@ export function run(
     if (record === undefined) {
       return Effect.fail(new InvalidReplay({ cause: new TypeError("Expected the logic of a Scene.simulation") }))
     }
-    return over(program(record), recording, options)
+    return over(program(record, { props: recording.props as Model }), recording, options)
   })
 }
