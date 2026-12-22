@@ -57,8 +57,16 @@ const sabotages: readonly Sabotage[] = [
     edits: [["if (live.view !== undefined && modal !== undefined", "if (live.view === undefined && modal !== undefined"]] },
   { rule: "a view does not see the node its slot already holds", breaks: "hears each lap of its own player once",
     file: "internal/kernel/program.ts",
-    edits: [["        const found = before.get(path), live = found?.scene === scene ? found : undefined",
-      "        const found = before.get(path), live = found?.scene === scene ? undefined : found"]] },
+    edits: [["      const found = before.get(path), live = found?.scene === scene ? found : undefined",
+      "      const found = before.get(path), live = found?.scene === scene ? undefined : found"]] },
+  { rule: "a view is asked before the children its logic selects are there",
+    breaks: "lets a view read the children its own logic always selects from its very first commit",
+    file: "internal/kernel/program.ts",
+    edits: [["  if (at.view) ahead?.(", "  if (at.view && !at.view) ahead?.("]] },
+  { rule: "a view inside a session hears nothing its simulation hears",
+    breaks: "a view inside a session places a child on the action its own simulation hears",
+    file: "internal/kernel/program.ts",
+    edits: [["    const shown = new Map(order.map(", "    const shown = new Map(here.map("]] },
 
   // What a view is asked for its children with
   { rule: "a view is asked for its children again after the commit decided them",
@@ -69,7 +77,7 @@ const sabotages: readonly Sabotage[] = [
   { rule: "the commit asks a view for its children with nothing routed",
     breaks: "a view that places a child on a held action",
     file: "internal/kernel/program.ts",
-    edits: [["order, routed)", "order, () => 0 * routed(\"\", \"\"))"]] },
+    edits: [["changed, shown, routed)", "changed, shown, () => 0 * routed(\"\", \"\"))"]] },
 
   // Confirmed events
   { rule: "confirmed events are delivered twice", breaks: "hears each lap of its own player once",
@@ -125,7 +133,7 @@ const sabotages: readonly Sabotage[] = [
   { rule: "a refused checkpoint takes down the tree instead of its own subtree",
     breaks: "leaves the session unmounted and says why when the checkpoint is not this logic's",
     file: "internal/kernel/local.ts",
-    edits: [["links.set(live.node.path, { room: null, status: \"rejected\", member: null, reason: String(cause) })",
+    edits: [["links.set(path, { room: null, status: \"rejected\", member: null, reason: String(cause) })",
       "throw cause"]] },
 
   // Bounded memory

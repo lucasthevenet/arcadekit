@@ -125,9 +125,13 @@ const DialLogic = Dial.logic({
 const DialView = Screen.scene(DialLogic).make({
   view: h => h.section(h.actions.open ? h.place(PanelView, { key: "dial", props: { why: "dial" } }) : null)
 })
+// The dial sits below the session's root, because the root shares its path with the session node that shows it.
+const Rig = Scene.simulation({ name: "Rig" })
+const RigLogic = Rig.logic({ children: () => ({ dial: Scene.child(DialLogic) }) })
+const RigView = Screen.scene(RigLogic).make({ view: h => h.div(h.children.dial(DialView)) })
 const Desk = Scene.local({ name: "Desk" })
-const DeskLogic = Desk.logic({ children: () => ({ dial: Session.local(DialLogic) }) })
-const DeskView = Screen.scene(DeskLogic).make({ view: h => h.main(h.children.dial(DialView)) })
+const DeskLogic = Desk.logic({ children: () => ({ rig: Session.local(RigLogic) }) })
+const DeskView = Screen.scene(DeskLogic).make({ view: h => h.main(h.children.rig(RigView)) })
 
 it.effect("a view inside a session places a child on the action its own simulation hears", () =>
   Effect.gen(function*() {
