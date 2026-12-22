@@ -153,7 +153,7 @@ Use `ServerHost.start` from `arcadekit/server` for a dedicated fixed-tick author
 
 Use `SessionAuth` from `arcadekit/rooms` to verify sessions. Implement matchmaking, invitations and reconnect policy in application code using `SessionHost.host` and `host.admit`, which hold one member of the match per membership. [Windward Cup](https://github.com/lucasthevenet/arcadekit/blob/main/examples/rooms/rooms-service.ts) shows how a lobby starts a dedicated server and recovers a player connection.
 
-Use `Replica` and `Interest` from `arcadekit/replication` to send each connection a filtered view of confirmed state. [Lantern Reef](https://github.com/lucasthevenet/arcadekit/blob/main/examples/replication/replication.ts) combines acknowledged deltas, interpolated positions, sonar range and private collection targets. Pass the projection to `ServerHost` as `replication`.
+Use `Replica` and `Interest` from `arcadekit/replication` to send each connection a filtered view of confirmed state. [Lantern Reef](https://github.com/lucasthevenet/arcadekit/blob/main/examples/replication/replication.ts) combines acknowledged deltas, interpolated positions, sonar range and private collection targets. Pass the projection to `SessionHost` as `replication`, which then serves every connection a view of its own member and never the committed tree. Show what arrives with `Session.replica`.
 
 Import `Story`, `Property`, `TestDevices`, `TestNetwork` and `Leaks` from `arcadekit/testing` to write scene assertions, shrink generated inputs, simulate device events and packet faults, and verify cleanup after scope exit. [Echo Pass](https://github.com/lucasthevenet/arcadekit/blob/main/examples/testing/testing.ts) runs the same checks in Node and a browser.
 

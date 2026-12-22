@@ -1,5 +1,5 @@
 import { createServer } from "node:http"
-import { Cause, Effect, Fiber } from "effect"
+import { Cause, Effect, Fiber, type Scope } from "effect"
 
 const name = process.argv[2] ?? "server"
 const game = name === "rooms" ? await import("../rooms/rooms-node.ts") :
@@ -14,13 +14,16 @@ const program = Effect.scoped(Effect.gen(function*() {
     response.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" }).end(html)
   })
   yield* Effect.addFinalizer(() => Effect.sync(() => http.close()))
-  const server = yield* game.listen(http)
+  // Whichever host this example starts. It is named because a union of three effects is not one type to infer from.
+  const opening: Effect.Effect<unknown, never, Scope.Scope> = game.listen(http)
+  yield* opening
   yield* Effect.callback<void, Error>(resume => {
     http.once("error", error => resume(Effect.fail(error)))
     http.listen(port, "127.0.0.1", () => resume(Effect.void))
   })
   console.log(`Open http://127.0.0.1:${port} in one or two tabs.`)
-  yield* ("awaitExit" in server ? server.awaitExit : Effect.never)
+  // A kernel host lives in this scope and never exits on its own, so the process runs until it is signalled.
+  yield* Effect.never
 }))
 const fiber = Effect.runFork(program)
 process.once("SIGINT", () => fiber.interruptUnsafe())

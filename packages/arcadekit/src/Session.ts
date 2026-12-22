@@ -10,6 +10,7 @@ import { local as bindPlayer } from "./internal/dispatch.js"
 import { reads, type Address, type Reads, type ShapeIn } from "./internal/kernel/reading.js"
 import type { State } from "./internal/kernel/records.js"
 import * as Kernel from "./internal/kernel/session.js"
+import type { Command, Received, Shown } from "./replication/model.js"
 import * as Effect from "effect/Effect"
 import * as Fiber from "effect/Fiber"
 import { drive } from "./internal/drive.js"
@@ -410,6 +411,48 @@ export function online<S extends Root, U, B, R>(
 ): Kernel.Child<Scene.Logic<S, U, B, R | Transport>> {
   return Kernel.declare(logic as Scene.AnyLogic, "online", options as never) as
     Kernel.Child<Scene.Logic<S, U, B, R | Transport>>
+}
+
+export interface ReplicaOptions {
+  readonly room: string
+  /** Stations of this machine, as `Session.online` counts them. Zero asks the room to be shown the match only. */
+  readonly seats?: number
+  /**
+   * How far ahead of the newest view received this peer sends its frames, so they reach the authority before it
+   * confirms those ticks. Four by default; a slower link wants more.
+   */
+  readonly lead?: number
+  /** Tells two children of one parent apart. Changing it closes the link and asks the room again. */
+  readonly key?: string | number
+}
+
+/**
+ * Show a match this machine is not allowed to simulate. The authority projects its committed tree for this member
+ * alone, and the node this mounts holds the newest view received, drawn by a view like any other node. The frames of
+ * this machine still travel to the authority, through the same wire and the same seat a `Session.online` child uses.
+ *
+ * It is the one session a peer never runs: without the checkpoint, the seed and the private models of the other
+ * members there is nothing here to predict from, which is exactly the point.
+ *
+ * @example
+ * ```ts
+ * import { Schema } from "effect"
+ * import { Session } from "arcadekit"
+ * import { Replica } from "arcadekit/replication"
+ *
+ * const Standings = Replica.define({ name: "Standings", version: 1, shared: Schema.Int })
+ *
+ * export const watching = Session.replica(Standings.scene, { room: "harbor" })
+ * ```
+ *
+ * @category Sessions
+ * @since 1.0.0-alpha.3
+ */
+export function replica<S, V, O, M extends readonly Command[] = readonly []>(
+  scene: Received<S, V, O, M>, options: ReplicaOptions
+): Kernel.Child<Scene.Logic<Shown<S, V, O, M>, readonly [], {}, Transport>> {
+  return Kernel.declare(scene as Scene.AnyLogic, "replica", options) as
+    Kernel.Child<Scene.Logic<Shown<S, V, O, M>, readonly [], {}, Transport>>
 }
 
 /**

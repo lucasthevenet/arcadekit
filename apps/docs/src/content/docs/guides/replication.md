@@ -66,6 +66,32 @@ Pass this projection to `ServerHost.start` or `ServerHost.open`. The host binds 
 
 A spectator never receives an owner payload. A private publisher rejects a change of member. Reconnecting creates a new publisher. The [seat and view tests](../../../../../../test/seat-views.test.ts) check the packets for two players, a replacement and a spectator. The current host still schedules inputs by tick and can roll back unconfirmed state.
 
+## A kernel session
+
+The same guarantee holds for a session hosted by `SessionHost`. Declare the projection with `project` instead of `make`: it reads a `Replica.Commit` of the committed tree rather than an old scene's state, with the root model as `$.model`, the members in slot order as `$.roster`, and the committed model of any scene of the simulation as `$.get(Scene)` or `$.all(Scene)`, addressed by contract. Everything else — the entity rows, `id`, `interest`, `entity`, `every`, `keyframeEvery` and the limits — is unchanged.
+
+```ts
+const survey = ChartView.project(ReefLogic, {
+  shared: $ => ({ amber: sets($.get(Pilot, $.roster[0])?.count) }),
+  owner: ($, { member }) => ({ target: $.get(Pilot, member)?.target ?? "Starfish" }),
+  entities: function*($) {
+    for (const [member, { x, y }] of $.all(Pilot)) yield { id: member, value: { x, y } }
+  },
+  id: row => row.id,
+  entity: row => row.value
+})
+
+const host = yield* SessionHost.host(Session.online(ReefLogic, { room }), {
+  match: room, signature, authority: "reef", replication: survey
+})
+```
+
+A host given `replication` serves **every** connection a projection. It sends no start packet with the checkpoint and no commits, so a peer is never handed the seed, the reef's own model, or another member's private one. `host.admit` and `Seat.serve` still seat a member and route its frames, and `host.serve(null, connection)` still serves a spectator.
+
+A peer shows what arrives with `Session.replica(ChartView.scene, { room })`. `ChartView.scene` is a generated simulation scene whose model is the newest view received; the local tier fills it from the link, so an ordinary `Screen.scene` or `Canvas.scene` view draws it, `h.lerp` interpolates between the last two views, and `h.links.<name>` reports the room, the member and the link status as for `Session.online`. A child that asks for `seats: 0` is served as a spectator. Such a peer never simulates: `Session.replica` is the one session a tree cannot open locally.
+
+[Lantern Reef](../../../../../../examples/replication/replication.ts) is the worked example, and [its test](../../../../../../test/scene-replica.test.ts) reads every packet of every connection of a whole match and asserts that none of them holds another member's private data.
+
 ## Choose a view
 
 - `shared` carries match data. `owner` is optional and receives the confirmed recipient as `{ member, slot, player }`. The `player` field is the seat label. Supply its schema and projection together. A spectator has player ID `null`. The server skips `owner` for spectators, including on joins and full refreshes. Decide explicitly which entities a spectator may see.
@@ -75,13 +101,13 @@ A spectator never receives an owner payload. A private publisher rejects a chang
 
 ## Connect and render
 
-Set `replication` on `ServerHost.open` or `ServerHost.start`. The [example room directory](../../../../../../examples/rooms/directory.ts) now hosts kernel sessions, which carry no replicated projection yet, so a replicated match is served beside the room rather than by it. Keep assigning seats on the server. Pair `member.serve` with `Replica.player` and `server.spectate` with `Replica.spectator(standings, link)`. The [example host](../../../../../../examples/replication/replication-node.ts) assigns available seats for a shared demo. Use authenticated rooms when an identity must own a seat. A reconnect gets a new stream and full view. Create a new client for that connection.
+Set `replication` on `ServerHost.open` or `ServerHost.start`. Keep assigning seats on the server. Pair `member.serve` with `Replica.player` and `server.spectate` with `Replica.spectator(standings, link)`. Use authenticated rooms when an identity must own a seat. A reconnect gets a new stream and full view. Create a new client for that connection.
 
 Both scoped clients wait for the first snapshot. The player can use just the bound roster's `players`, `input`, `messages` codec, `hashInterval` and `signature`. Keep `yield* client.next` running to apply updates, acknowledge them and recover missing baselines. `client.latest` is immutable. `client.stats` counts full snapshots, deltas, resync requests and received UTF-8 bytes. Only a player can `send(tick, input, commands)`. Target a future tick within `maxPrediction` and account for network delay and the publication interval. Missing inputs follow the game's `predict` rule.
 
 A replicated player receives projections without authoritative receipts. `send` returns no ticket. A change in a later view cannot prove that a particular request succeeded. The player numbers its commands above the host's cursor from its first full view, so a reconnect never reuses a command ID. The host applies each command at most once, at the packet's tick or at the earliest tick still open if that tick is already confirmed. `send` puts each command in one packet only and never sends it again, so the connection must deliver every packet.
 
-Call `client.sample(fractionalTick)` on the render clock. The [browser example](../../../../../../examples/replication/replication-view.ts) renders one publication interval behind and advances the sampling tick using elapsed time. Sampling clamps to available history. The optional `interpolate` function blends continuously visible rows. Shared values, private values and membership follow the latest view immediately. Newly visible rows snap into place. Without an interpolator the client always returns its latest view.
+Call `client.sample(fractionalTick)` on the render clock, which is what a page on the old runtime renders from. Sampling clamps to available history. The optional `interpolate` function blends continuously visible rows. Shared values, private values and membership follow the latest view immediately. Newly visible rows snap into place. Without an interpolator the client always returns its latest view.
 
 ## Delivery and limits
 

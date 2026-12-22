@@ -256,10 +256,10 @@ window of the last `retain` confirmed ticks (default 600, ten seconds at 60 Hz),
 | race | `Policy`, `Replay`, `Session.open` | **migrated** (`examples/race/race.ts`, `ranked.ts`): `Policy.onConfirmed` sees the event alone, so the event carries the run id |
 | rally | `ClientHost`, `ServerHost`, `Multiplayer` | §5 covers the link and the pacing; matchmaking belongs in the `Session.Transport` layer; the family is **not yet migrated** |
 | relay | scene, canvas | **migrated** (`examples/relay/relay.ts`) |
-| replication | `Multiplayer`, projections | **replication projections and interest** for kernel nodes |
+| replication | `Multiplayer`, projections | **migrated** (`examples/replication/replication.ts`): `Replica.define(...).project(logic, …)` on `SessionHost.host({ replication })`, shown by `Session.replica` |
 | rink | canvas | **migrated** (`examples/rink/rink.ts`) |
-| rollback | `Multiplayer`, `Inspector` | **migrated** (`examples/rollback/*`): the lab hosts a kernel session and two clients in the page and reads prediction, correction and rollback counts out of Coral's own `session.progress()`, so it keeps no copy of the simulation. It carries its own two-lane sprint (`examples/rollback/rollback-scene.ts`) instead of the online race, which still serves `Multiplayer` and `Replica`. `Inspector` has no kernel equivalent, so the page's own readout replaced it, and the last rewind range became the count of mispredicted ticks, which is what `Progress` reports |
-| rooms | `Multiplayer`, `ServerHost` | **migrated** (`examples/rooms/*`): one kernel session per room, `teams` in seat order sizes the match, `host.admit` holds every member for the room's lifetime so a dropped page reconnects to its own seat, and the lobby hands its socket to the tree through `Session.Transport`. A replicated projection cannot ride on a room until `Replica` moves onto session hosts |
+| rollback | `Multiplayer`, `Inspector` | **migrated** (`examples/rollback/*`): the lab hosts a kernel session and two clients in the page and reads prediction, correction and rollback counts out of Coral's own `session.progress()`, so it keeps no copy of the simulation. It carries its own two-lane sprint (`examples/rollback/rollback-scene.ts`) instead of the online race. `Inspector` has no kernel equivalent, so the page's own readout replaced it, and the last rewind range became the count of mispredicted ticks, which is what `Progress` reports |
+| rooms | `Multiplayer`, `ServerHost` | **migrated** (`examples/rooms/*`): one kernel session per room, `teams` in seat order sizes the match, `host.admit` holds every member for the room's lifetime so a dropped page reconnects to its own seat, and the lobby hands its socket to the tree through `Session.Transport`. |
 | server | `ServerHost`, `ClientHost` | **migrated** (`examples/server/server.ts`): `SessionHost.host` with `admit`, `Seat.serve` and `SessionHost.pace` |
 | shared | shared scenes | — |
 | social | scene | — |
@@ -271,10 +271,11 @@ window of the last `retain` confirmed ticks (default 600, ten seconds at 60 Hz),
 | turns | scene | **migrated** (`examples/turns/turns.ts`): the bot plays in `step`, and the local table covers the cards between rounds |
 | worker | worker transport | **migrated** (`examples/worker/*`): the thread hosts the session on `Transport.port(self)` and paces it, the page joins that match through `Session.Transport` and draws the shoal from the model. `WorkerHost` keeps serving old scenes until phase 6 |
 
-What no kernel scene can express yet, in one list: the outbox, `Inspector`, replication projections and interest, and
-plugins.
+What no kernel scene can express yet, in one list: the outbox, `Inspector`, and plugins.
 
-Done since: a `Policy` runs on the authority of any session a local tree opens, `Screen.run` and `Story.run` take
+Done since: a projection of a committed session reaches one member alone (`Replica.define(contract).project(logic,
+options)` reads a `Replica.Commit`, `SessionHost.Options.replication` serves every connection one, and
+`Session.replica(definition.scene, { room })` shows it in a tree with `h.links` like any other session); a `Policy` runs on the authority of any session a local tree opens, `Screen.run` and `Story.run` take
 `policies`; `$.run` in a local scene takes a command ticket as well as an Effect, and `$.watch` / `$.unwatch` hold a
 long-lived feed with cleanup on unmount; a tree saves a whole session with `$.checkpoint(name)` and resumes one with
 `Session.local(logic, { resume })`, where a checkpoint the logic refuses leaves that subtree unmounted and the link

@@ -25,18 +25,20 @@ import { type Frame, merge, neutral, predict } from "../input/frame.js"
 import { drive } from "../internal/drive.js"
 import { lead } from "../multiplayer/lead.js"
 import * as Tick from "../Tick.js"
-import type { AnyLogic } from "../internal/kernel/contract.js"
-import type { State } from "../internal/kernel/records.js"
+import type { Note, State } from "../internal/kernel/records.js"
 import type { Child, OpenOptions, Running } from "../internal/kernel/session.js"
 import { declare, defaultWindow, open } from "../internal/kernel/session.js"
 import { sessionProtocol, type Wire } from "../internal/kernel/wire.js"
+import { recordOf, type AnyLogic } from "../internal/kernel/contract.js"
+import type { Publisher } from "../replication/model.js"
+import type { Projector } from "../replication/session.js"
 import { pressure } from "../transport/connection.js"
 import * as Transport from "../transport/Transport.js"
 import { TickFailed } from "../internal/errors.js"
 
 export { sessionProtocol, type Wire } from "../internal/kernel/wire.js"
 
-export interface Options<E = never, R = never> extends Omit<OpenOptions<E, R>, "role" | "checkpoint"> {
+export interface Options<E = never, R = never, L = AnyLogic> extends Omit<OpenOptions<E, R>, "role" | "checkpoint"> {
   /** The match every packet names. A packet for another match is rejected. */
   readonly match: string
   /** The game's rules and content. Two builds that disagree never share a session. */
@@ -50,6 +52,12 @@ export interface Options<E = never, R = never> extends Omit<OpenOptions<E, R>, "
    * never comes near it. 32 by default, or twice the window when that is more.
    */
   readonly inputBudget?: number
+  /**
+   * Project the committed tree per member instead of broadcasting it. Every peer of this host then receives
+   * snapshots and deltas of the view its own member may know, and none of them is ever given the checkpoint, the
+   * seed or another member's private model. Their inputs still arrive as ordinary frames, through the same seats.
+   */
+  readonly replication?: Projector<NoInfer<L>>
 }
 
 export interface Peer {
@@ -129,6 +137,8 @@ interface Attached {
   readonly over: Deferred.Deferred<void>
   /** Packets that arrived since the last tick. */
   burst: number
+  /** This peer's own encoder, when the host projects. A peer that has one is never sent a commit. */
+  readonly publisher: Publisher<State> | undefined
   sent: number
   received: number
   /** The newest tick a frame of this peer arrived for, which is what tells it how much lead to hold. */
@@ -142,11 +152,13 @@ interface Attached {
  * @category Sessions
  * @since 1.0.0-alpha.3
  */
-export function host<E = never, R = never>(
-  child: Child<AnyLogic>, options: Options<E, R>
+export function host<E = never, R = never, L extends AnyLogic = AnyLogic>(
+  child: Child<L>, options: Options<E, R, L>
 ): Effect.Effect<Host<E, R>, never, Scope.Scope> {
   return Effect.gen(function*() {
-    const { match, signature, maxPlayers, maxPrediction, sendCapacity = 64, inputBudget, ...rest } = options
+    const {
+      match, signature, maxPlayers, maxPrediction, sendCapacity = 64, inputBudget, replication, ...rest
+    } = options
     const authority = options.authority ?? child.session.room ?? "0"
     const home = yield* Effect.scope
     const session = open<E, R>(child, {
@@ -164,6 +176,11 @@ export function host<E = never, R = never>(
     for (const limit of [sendCapacity, budget]) {
       if (!Number.isSafeInteger(limit) || limit < 1) throw new RangeError("Expected a positive packet limit")
     }
+    // A projection belongs to the logic it was written for: pointed at another tree it would read the wrong nodes.
+    if (replication !== undefined && recordOf(replication.logic) !== recordOf(child.logic)) {
+      throw new TypeError("The projection belongs to another simulation")
+    }
+    const projection = replication?.bind(session.program, signature)
     const attached: Attached[] = []
     let broadcast = session.confirmed.tick
     /** The members the session was opened with. They are the match's own: a seat of one is held, never created. */
@@ -231,6 +248,21 @@ export function host<E = never, R = never>(
       })
 
     /**
+     * Address the messages of a projected peer. It was never shown the tree, so it cannot name a node of it: each
+     * message goes to the scene this player owns that accepts it, or else to the first shared one that does.
+     */
+    const addressed = (player: string, frame: Frame): Frame => {
+      if (frame.messages.length === 0) return frame
+      const nodes = session.program.nodes(session.state)
+      const messages = (frame.messages as unknown as readonly Note[]).flatMap(note => {
+        const takes = nodes.filter(live => live.scene.submits?.includes(note.tag) === true)
+        const to = takes.find(live => live.owner === player) ?? takes.find(live => live.owner === null)
+        return to === undefined ? [] : [{ ...note, to: to.node.path }]
+      })
+      return { ...frame, messages: messages as unknown as Frame["messages"] }
+    }
+
+    /**
      * Take one frame from a peer. A frame submitted for somebody else is dropped: the authority checks last. So is one
      * for a tick no honest peer has reached, because its prediction stays within a window of a tick confirmed here,
      * and a frame that was kept would hold memory until the match got there.
@@ -238,10 +270,12 @@ export function host<E = never, R = never>(
     const absorb = (peer: Attached, packet: string) => {
       peer.received++
       if (++peer.burst > budget) throw pressure("inbound")
+      // An acknowledgement or a refresh request of a projected peer is not a frame. The encoder says which it is.
+      if (peer.publisher?.control(packet) === true) return
       const { tick, player: from, frame } = wire.receiveInput(match, packet)
       if (peer.player === null || from !== peer.player || tick > session.confirmed.tick + window) return
       peer.heard = Math.max(peer.heard, tick)
-      session.line.submit(tick, from, frame)
+      session.line.submit(tick, from, peer.publisher === undefined ? frame : addressed(from, frame))
     }
 
     /** Leave one packet for a peer's writer. A link that has fallen a whole queue behind will not catch up. */
@@ -256,19 +290,24 @@ export function host<E = never, R = never>(
     const serve = (player: string | null, connection: Transport.Connection) =>
       Effect.gen(function*() {
         const peer: Attached = {
-          player, connection, outbox: yield* Queue.dropping<string>(sendCapacity), over: Deferred.makeUnsafe(),
+          player, connection, publisher: projection?.open(match, player),
+          outbox: yield* Queue.dropping<string>(sendCapacity), over: Deferred.makeUnsafe(),
           burst: 0, sent: 0, received: 0, heard: 0, live: true
         }
         attached.push(peer)
-        yield* connection.send(wire.start(match, {
-          seed: session.confirmed.seed,
-          props: child.session.props as never,
-          checkpoint: session.checkpoint(),
-          roster: session.confirmed.roster,
-          authority,
-          player
-        }))
-        peer.sent++
+        // A projected peer is told nothing of the simulation itself: its first packet is its own first view, which
+        // the next confirmed tick sends. Only a peer that runs the tree is given the checkpoint and the seed.
+        if (peer.publisher === undefined) {
+          yield* connection.send(wire.start(match, {
+            seed: session.confirmed.seed,
+            props: child.session.props as never,
+            checkpoint: session.checkpoint(),
+            roster: session.confirmed.roster,
+            authority,
+            player
+          }))
+          peer.sent++
+        }
         // A link that breaks and a packet that makes no sense end this peer alone, never the match.
         const guard = (work: Effect.Effect<never, Transport.Failure>) =>
           Effect.forkScoped(Effect.catchCause(Effect.raceFirst(work, Deferred.await(peer.over)), () => drop(peer)), {
@@ -336,8 +375,10 @@ export function host<E = never, R = never>(
             enrolled = now.join()
             session.line.enroll(next, now)
           }
-          // A member with no live connection is neutral, not predicted: a peer that left holds nothing down.
-          const speaking = new Set(attached.flatMap(peer => peer.live && peer.player !== null ? [peer.player] : []))
+          // A member with no live connection is neutral, not predicted: a peer that left holds nothing down. Nor can a
+          // projected peer speak before its first view: it is told the tick to aim a frame at by the view itself.
+          const speaking = new Set(attached.flatMap(peer =>
+            peer.live && peer.player !== null && (peer.publisher === undefined || peer.sent > 0) ? [peer.player] : []))
           for (const member of now) {
             if (Object.hasOwn(frames, member) || speaking.has(member)) continue
             session.line.submit(next, member, neutral)
@@ -345,6 +386,27 @@ export function host<E = never, R = never>(
           yield* session.tick(frames, home)
           const heard = Object.fromEntries(attached.flatMap(peer =>
             peer.player === null ? [] : [[peer.player, peer.heard] as const]))
+          if (projection !== undefined) {
+            // Each peer hears its own view of the newest confirmed commit, and nothing of anyone else's.
+            if (session.confirmed.tick > broadcast) {
+              broadcast = session.confirmed.tick
+              for (const peer of attached) {
+                // A link that has not taken its last view yet needs the newest one next, not every one between.
+                if (!peer.live || Queue.sizeUnsafe(peer.outbox) > 0) continue
+                let packet: string | undefined
+                try {
+                  packet = peer.publisher!.snapshot(session.confirmed)
+                } catch {
+                  // A projection that cannot be made is this peer's problem alone, never the match's.
+                  yield* drop(peer)
+                  continue
+                }
+                if (packet !== undefined) yield* post(peer, packet)
+              }
+              yield* Effect.yieldNow
+            }
+            return
+          }
           while (broadcast < session.confirmed.tick) {
             broadcast++
             const input = session.line.inputAt(broadcast)

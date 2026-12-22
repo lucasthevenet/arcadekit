@@ -1,7 +1,8 @@
 import { height, range, width, type Chart, type Contact, type Treasure } from "./replication.ts"
 
 type Pen = CanvasRenderingContext2D
-type Point = { x: number; y: number }
+/** Where something is drawn, which for this peer's own submarine is interpolated between two charts. */
+export type Point = { readonly x: number; readonly y: number }
 function disk(p: Pen, x: number, y: number, r: number, fill: string | CanvasGradient, outline?: string) {
   p.beginPath()
   p.arc(x, y, r, 0, 2 * Math.PI)
@@ -144,15 +145,15 @@ function seabed() {
   return canvas
 }
 
-function submarine(p: Pen, sub: Extract<Contact, { _tag: "Sub" }>, mine: boolean, time: number) {
-  const amber = sub.pilot === "amber", light = amber ? "#ffce59" : "#5de3eb", dark = amber ? "#db6b23" : "#167fac"
+function submarine(p: Pen, sub: Extract<Contact, { _tag: "Sub" }>, at: Point, mine: boolean, time: number) {
+  const amber = sub.slot === 0, light = amber ? "#ffce59" : "#5de3eb", dark = amber ? "#db6b23" : "#167fac"
   const ink = "#092537"
   p.save()
-  p.translate(sub.x, sub.y + Math.sin(time * 2.3) * 1.5)
+  p.translate(at.x, at.y + Math.sin(time * 2.3) * 1.5)
   p.font = "bold 11px system-ui"
   p.textAlign = "center"
   p.fillStyle = mine ? "#fffbe3" : light
-  p.fillText(mine ? "YOU" : sub.pilot.toUpperCase(), 0, -46)
+  p.fillText(mine ? "YOU" : amber ? "AMBER" : "AQUA", 0, -46)
   shape(p, "M-5 -41H5L0 -35Z", p.fillStyle)
   p.scale(sub.facing, 1)
   const beam = p.createLinearGradient(28, 0, 148, 0)
@@ -190,75 +191,55 @@ function submarine(p: Pen, sub: Extract<Contact, { _tag: "Sub" }>, mine: boolean
   p.restore()
 }
 
-export function ocean(canvas: HTMLCanvasElement) {
-  const p = canvas.getContext("2d")!, bed = seabed()
-  let left = 0, span = width
-  return {
-    point(event: PointerEvent) {
-      const rect = canvas.getBoundingClientRect()
-      const unit = (v: number) => Math.max(0, Math.min(1, v))
-      return { x: left + unit((event.clientX - rect.left) / rect.width) * span,
-        y: unit((event.clientY - rect.top) / rect.height) * height }
-    },
-    draw(view: Chart, time: number, goal: Point | undefined) {
-      const own = view.entities.find(e => e.id === view.player)?.value
-      const rect = canvas.getBoundingClientRect()
-      if (!rect.width || !rect.height) return
-      span = Math.min(width, height * rect.width / rect.height)
-      left = Math.max(0, Math.min(width - span, (own?.x ?? width / 2) - span / 2))
-      const scale = Math.min(devicePixelRatio, 2)
-      const w = Math.round(rect.width * scale), h = Math.round(rect.height * scale)
-      if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h }
-      p.setTransform(w / span, 0, 0, h / height, -left * w / span, 0)
-      p.drawImage(bed, 0, 0, width, height)
-      for (let i = 0; i < 24; i++) {
-        p.save()
-        const dir = i < 12 ? 1 : -1
-        p.translate(480 + dir * (((200 + time * 21 + i % 12 * 19) % 1200) - 600),
-          (i < 12 ? 95 : 380) + Math.cos(i * 42) * 28 + Math.sin(time * 2 + i) * 4)
-        p.scale(dir * 0.8, 0.7 + Math.cos(i * 18) * 0.25)
-        shape(p, "M9 0Q3 -7 -7 -1L-12 -5V5L-7 1Q3 7 9 0", "#061f364a")
-        p.restore()
-      }
-      if (own) {
-        p.save()
-        p.translate(own.x, own.y)
-        glow(p, 0, 0, range, "#28e7b73a")
-        p.lineWidth = 1.5
-        disk(p, 0, 0, range, "#40ffca0f", "#72ffe598")
-        p.setLineDash([4, 7])
-        disk(p, 0, 0, range - 7, "#0000", "#80ffea62")
-        p.setLineDash([])
-        const r = time * 62 % range
-        p.globalAlpha = 1 - r / range
-        disk(p, 0, 0, r, "#0000", "#85fbe077")
-        p.restore()
-        if (goal && Math.hypot(own.x - goal.x, own.y - goal.y) > 12) {
-          p.setLineDash([4, 6])
-          p.strokeStyle = "#f5fbe7a1"
-          p.stroke(new Path2D(`M${own.x} ${own.y}L${goal.x} ${goal.y}`))
-          p.setLineDash([])
-          disk(p, goal.x, goal.y, 8, "#ffffff33", "#ffffff")
-        }
-      }
-      for (const { value } of view.entities) {
-        if (value._tag !== "Find") continue
-        p.save()
-        p.translate(value.x, value.y + 2 * Math.sin(time * 2 + value.x))
-        if (value.kind === view.owner?.target) {
-          glow(p, 0, 0, 42, "#ffdc659f")
-          p.lineWidth = 2
-          disk(p, 0, 0, 23 + 2 * Math.sin(time * 4), "#0a30465c", "#ffe583")
-        } else {
-          disk(p, 0, 0, 20, "#05233975", "#b5f5ff45")
-          p.scale(0.85, 0.85)
-        }
-        specimen(p, value.kind)
-        p.restore()
-      }
-      for (const { id, value } of view.entities) {
-        if (value._tag === "Sub") submarine(p, value, id === view.player, time)
-      }
+const bed = seabed()
+
+/**
+ * Draw one chart on a kernel canvas panel. Everything here comes out of the projection: the sonar ring is around the
+ * submarine this member was told is its own, and the specimens are the ones inside it.
+ */
+export function ocean(p: Pen, view: Chart, time: number, own: Point | undefined) {
+  p.drawImage(bed, 0, 0, width, height)
+  for (let i = 0; i < 24; i++) {
+    p.save()
+    const dir = i < 12 ? 1 : -1
+    p.translate(480 + dir * (((200 + time * 21 + i % 12 * 19) % 1200) - 600),
+      (i < 12 ? 95 : 380) + Math.cos(i * 42) * 28 + Math.sin(time * 2 + i) * 4)
+    p.scale(dir * 0.8, 0.7 + Math.cos(i * 18) * 0.25)
+    shape(p, "M9 0Q3 -7 -7 -1L-12 -5V5L-7 1Q3 7 9 0", "#061f364a")
+    p.restore()
+  }
+  if (own) {
+    p.save()
+    p.translate(own.x, own.y)
+    glow(p, 0, 0, range, "#28e7b73a")
+    p.lineWidth = 1.5
+    disk(p, 0, 0, range, "#40ffca0f", "#72ffe598")
+    p.setLineDash([4, 7])
+    disk(p, 0, 0, range - 7, "#0000", "#80ffea62")
+    p.setLineDash([])
+    const r = time * 62 % range
+    p.globalAlpha = 1 - r / range
+    disk(p, 0, 0, r, "#0000", "#85fbe077")
+    p.restore()
+  }
+  for (const { value } of view.entities) {
+    if (value._tag !== "Find") continue
+    p.save()
+    p.translate(value.x, value.y + 2 * Math.sin(time * 2 + value.x))
+    if (value.kind === view.owner?.target) {
+      glow(p, 0, 0, 42, "#ffdc659f")
+      p.lineWidth = 2
+      disk(p, 0, 0, 23 + 2 * Math.sin(time * 4), "#0a30465c", "#ffe583")
+    } else {
+      disk(p, 0, 0, 20, "#05233975", "#b5f5ff45")
+      p.scale(0.85, 0.85)
     }
+    specimen(p, value.kind)
+    p.restore()
+  }
+  for (const { id, value } of view.entities) {
+    if (value._tag !== "Sub") continue
+    const mine = id === view.player
+    submarine(p, value, mine && own !== undefined ? own : value, mine, time)
   }
 }

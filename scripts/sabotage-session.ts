@@ -151,6 +151,22 @@ const sabotages: readonly Sabotage[] = [
     file: "internal/kernel/wire.ts",
     edits: [["tick: at, frames: commit.frames,", "tick: at, frames: {},"]] },
 
+  // Replication: a projected peer is served a view of its own member, and never the tree
+  { rule: "a projected peer is also given the checkpoint and the seed",
+    breaks: "is told its own part of the survey", file: "server/SessionHost.ts",
+    edits: [["        if (peer.publisher === undefined) {", "        if (peer.publisher !== null) {"]] },
+  { rule: "a projected host goes on to broadcast the commit as well", breaks: "is told its own part of the survey",
+    file: "server/SessionHost.ts",
+    edits: [["              yield* Effect.yieldNow\n            }\n            return\n          }", "              yield* Effect.yieldNow\n            }\n          }"],
+      ["              broadcast = session.confirmed.tick\n", "              broadcast = session.confirmed.tick - 1\n"]] },
+  { rule: "a peer's projection is opened for its own member", breaks: "is told its own part of the survey",
+    file: "server/SessionHost.ts",
+    edits: [["publisher: projection?.open(match, player)", "publisher: projection?.open(match, null)"]] },
+  { rule: "a peer that has been told nothing is neutral, not predicted",
+    breaks: "shows the chart its member was sent", file: "server/SessionHost.ts",
+    edits: [["peer.live && peer.player !== null && (peer.publisher === undefined || peer.sent > 0) ? [peer.player] : []",
+      "peer.live && peer.player !== null ? [peer.player] : []"]] },
+
   // Pacing and the confirmation grace, phase 5: a client holds a bounded lead and the authority never waits forever.
   { rule: "the client takes a tick for every tick of its own clock",
     breaks: "keeps a press for the next tick it takes when it skips one", file: "server/SessionHost.ts",
@@ -169,9 +185,13 @@ const sabotages: readonly Sabotage[] = [
     breaks: "gives a member with no connection a neutral frame", file: "server/SessionHost.ts",
     edits: [["            if (Object.hasOwn(frames, member) || speaking.has(member)) continue",
       "            if (Object.hasOwn(frames, member) || speaking.has(member) || true) continue"]] },
+  { rule: "a message of a projected peer goes to the first scene that takes it",
+    breaks: "reaches the scene its player owns and nobody else's", file: "server/SessionHost.ts",
+    edits: [["takes.find(live => live.owner === player) ?? takes.find(live => live.owner === null)", "takes.find(live => live.owner !== player)"]] },
   { rule: "the authority drops the frames its peers send",
     breaks: "takes a serve pressed on the first tick after the link opens", file: "server/SessionHost.ts",
-    edits: [["      session.line.submit(tick, from, frame)", "      void frame"]] },
+    edits: [["      session.line.submit(tick, from, peer.publisher === undefined ? frame : addressed(from, frame))",
+      "      void addressed(from, frame)"]] },
   // Seats, phase 5: a room admits and releases members of a running match over the same host.
   { rule: "a roster change is never enrolled",
     breaks: "admits a member beyond the match and takes it out again when its seat closes",
@@ -199,7 +219,7 @@ const sabotages: readonly Sabotage[] = [
     edits: [["              leaving.add(player)", "              void leaving"]] },
   { rule: "an online match cannot open before anyone has come",
     breaks: "opens a match before anyone has come and lets a spectator in", file: "internal/kernel/session.ts",
-    edits: [["(mode === \"online\" ? 0 : 1)", "(mode === \"online\" ? 1 : 1)"]] },
+    edits: [["(mode === \"local\" ? 1 : 0)", "(mode === \"local\" ? 1 : 1)"]] },
   { rule: "a peer joins whatever match its start packet names",
     breaks: "hands a joining peer the checkpoint, the seed and the roster", file: "internal/kernel/wire.ts",
     edits: [["data.match !== match || data.player", "match === \"\" || data.player"]] },
@@ -302,7 +322,8 @@ const suites = [
   "test/server.test.ts",
   "test/scene-seats.test.ts",
   "test/server-court.test.ts",
-  "test/worker.test.ts"
+  "test/worker.test.ts",
+  "test/scene-replica.test.ts"
 ]
 
 const root = join(dirname(import.meta.dirname), "")

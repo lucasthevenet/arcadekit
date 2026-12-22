@@ -15,6 +15,7 @@ import { dirname, join } from "node:path"
 
 type Source =
   | "internal/kernel/local.ts"
+  | "replication/peer.ts"
   | "internal/kernel/program.ts"
   | "internal/kernel/routing.ts"
   | "internal/kernel/session.ts"
@@ -35,7 +36,7 @@ const sabotages: readonly Sabotage[] = [
   // The local pass: what a session is left of a raw frame
   { rule: "routing runs after framing instead of before", breaks: "blocks boats while the countdown",
     file: "internal/kernel/local.ts",
-    edits: [["game.pass(state, input, path, seat)", "(input.frames[seat] ?? neutral)"]] },
+    edits: [["[seat, game.pass(state, input, path, seat)]", "[seat, input.frames[seat] ?? neutral]"]] },
   { rule: "a local captor does not reach into a session", breaks: "blocks boats while the countdown",
     file: "internal/kernel/program.ts",
     edits: [["session !== undefined && hears(session, player, action)",
@@ -51,6 +52,25 @@ const sabotages: readonly Sabotage[] = [
     file: "internal/kernel/program.ts",
     edits: [["tier === \"simulation\" || owner !== null || scene.owner === \"shared\" || !parent ? null",
       "tier === \"simulation\" || owner !== null || !parent ? null"]] },
+
+  // A replicated peer: what it sends, and what the tree is given of what it hears
+  { rule: "a peer skips the ticks between its first view and its lead",
+    breaks: "shows the chart its member was sent", file: "replication/peer.ts",
+    edits: [["          sent = Math.max(sent + 1, view!.tick + 1)", "          sent = Math.max(sent + 1, view!.tick + lead)"]] },
+  { rule: "a held peer forgets what the held ticks would have sent",
+    breaks: "reaches a shared scene once, and is not lost while the peer holds", file: "replication/peer.ts",
+    edits: [["            carried = next\n", "            void next\n"]] },
+  { rule: "a tick without news moves the last step again", breaks: "holds still on a tick that brought no news",
+    file: "internal/kernel/local.ts",
+    edits: [["        shown.before = shown.view\n", "        if (shown.view !== shown.peer.latest()) shown.before = shown.view\n"]] },
+  { rule: "a replicated child asks the room for a station even when it wants none",
+    breaks: "asks the room for no station", file: "internal/kernel/local.ts",
+    edits: [["      const given = yield* transport.join(room, { seats: child.session.seats })",
+      "      const given = yield* transport.join(room, { seats: count })"]] },
+  { rule: "a replicated node holds no station, so this machine's controls reach nothing",
+    breaks: "shows the chart its member was sent", file: "internal/kernel/local.ts",
+    edits: [["          seats: shown.peer.player === null ? [] : [{ seat: talking.get(path) ?? 0, player: shown.peer.player }]",
+      "          seats: []"]] },
 
   // Views
   { rule: "inertness is decided by place instead of by having a view", breaks: "rebinds one seat",
@@ -105,8 +125,8 @@ const sabotages: readonly Sabotage[] = [
     edits: [["      if (wanted.get(path) !== mounted) release(path)", "      if (wanted.get(path) === mounted) release(path)"]] },
   { rule: "a lost link keeps its session in the tree", breaks: "takes the simulation out of the tree",
     file: "internal/kernel/local.ts",
-    edits: [["    sessions.delete(path)\n    clients.delete(path)\n    talking.delete(path)\n    // The node keeps",
-      "    clients.delete(path)\n    talking.delete(path)\n    // The node keeps"]] },
+    edits: [["    sessions.delete(path)\n    clients.delete(path)\n    replicas.delete(path)\n    talking.delete(path)\n    // The node keeps",
+      "    clients.delete(path)\n    replicas.delete(path)\n    talking.delete(path)\n    // The node keeps"]] },
   { rule: "a link never says it is connecting", breaks: "leaves an online session out of the tree",
     file: "internal/kernel/local.ts",
     edits: [["status: \"connecting\", member: null }", "status: \"live\", member: null }"]] },
@@ -205,7 +225,8 @@ const suites = [
   "test/scene-online.test.ts", "test/scene-memory.test.ts", "test/scene-link.test.ts",
   "test/scene-seats.test.ts",
   "test/scene-policy.test.ts", "test/scene-feeds.test.ts", "test/scene-save.test.ts",
-  "test/scene-paint.test.ts", "test/scene-audio.test.ts", "test/timers.test.ts", "test/actions.test.ts"
+  "test/scene-paint.test.ts", "test/scene-audio.test.ts", "test/scene-replica.test.ts",
+  "test/timers.test.ts", "test/actions.test.ts"
 ]
 
 const root = join(dirname(import.meta.dirname), "")

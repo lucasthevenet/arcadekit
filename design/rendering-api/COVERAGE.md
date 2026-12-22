@@ -191,12 +191,17 @@ and sampled commands once…", `player-logic.test.ts` "maps child events into pa
 
 ### 10. Replication projections, and an external widget attached to a running tree
 
-Already named as open in MIGRATION.md section 8: "the outbox, `Inspector`, replication projections and interest, and
-plugins". Two belong to my files:
+Was named as open in MIGRATION.md section 8. The projection half is **closed**: `Replica.define(contract)` now also
+answers `project(logic, options)`, whose options read a `Replica.Commit` of a committed kernel session (its root model,
+its roster, and the model of any scene of the simulation by contract) instead of an old scene's state. The publisher,
+the receiver, the codecs, the deltas, the keyframes and `Interest.*` are the same module. `SessionHost.Options`
+takes one as `replication` and then serves *every* connection a projection, never the checkpoint and never a commit,
+and `Session.replica(definition.scene, { room })` shows what arrives as one node of a local tree.
 
 - `Replica.define` / `Replica.player` / `Replica.receiver` — a per-member projection of a scene's model, with the
-  guarantee that no packet carries another member's private data. `seat-views.test.ts` protects it. No kernel scene
-  expresses it.
+  guarantee that no packet carries another member's private data. On the kernel this is
+  `test/scene-replica.test.ts`, which reads every packet of every connection of a whole match, the first one and a
+  reconnect's included, and the second case of that file shows the same assertions catching an unprojected host.
 - `Ui.custom` / `Ui.mount` / `Presentation.attach` — foreign code (a non-Effect-UI widget) observes a session's
   selected props, follows the active instance and closes with it. DESIGN.md section 10 maps `Ui.mount`, `Ui.overlay`
   and `Ui.custom` to `h.place`, which is a *local scene inside the tree*; it does not let code outside the tree
@@ -346,9 +351,9 @@ Every case is about asynchronous preparation of a simulation scene (finding 3).
 
 | Test | Rule it protects | Disposition |
 | --- | --- | --- |
-| seats precede the match and private views expose only the confirmed member's hand | A per-member projection never leaks another member's private model, nor the checkpoint or seed; a spectator sees only the public part | delete in phase 6 — no kernel equivalent (finding 10, MIGRATION.md §8) |
-| scoped seats outlive a round, reject copied handles and can be reissued after release | A seat handle is scoped, cannot be copied, and is reissued after release | delete in phase 6 (online worker's area) |
-| a private publisher cannot follow a replacement into a new hand | A projection bound to a member refuses a replacement in that slot | delete in phase 6 — no kernel equivalent (finding 10) |
+| seats precede the match and private views expose only the confirmed member's hand | A per-member projection never leaks another member's private model, nor the checkpoint or seed; a spectator sees only the public part | covered by `test/scene-replica.test.ts: is told its own part of the survey and nothing of another member's` and `test/replication.e2e.mjs: two pilots and a spectator are each told their own survey…` |
+| scoped seats outlive a round, reject copied handles and can be reissued after release | A seat handle is scoped, cannot be copied, and is reissued after release | the reissue half is covered by `test/replication.e2e.mjs: replication standalone game` (a pilot gives its seat up to watch and takes it back); the rest is the online worker's area |
+| a private publisher cannot follow a replacement into a new hand | A projection bound to a member refuses a replacement in that slot | covered in part by `test/scene-replica.test.ts: is told its own part of the survey…` — a kernel projection is opened per connection and named by its member, and a receiver refuses a packet made for another member; a *replacement in the same slot* is a new member on the kernel, so the case cannot arise |
 | a public contract cannot silently omit an authorized command | A public replica contract must declare every command it authorizes | delete in phase 6 — no kernel equivalent (finding 10) |
 
 ## test/player.test.ts — 2 cases

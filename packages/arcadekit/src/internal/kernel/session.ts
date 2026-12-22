@@ -22,9 +22,12 @@ import { type Reads, reads } from "./reading.js"
 import { type Fact, type Model, nodeAt, type Note, type Record_, type State } from "./records.js"
 import { type Progress, sessionTimeline, type Timeline } from "./timeline.js"
 
-/** What a session is, as data. A local scene selects one; `open` runs it. */
+/**
+ * What a session is, as data. A local scene selects one; `open` runs it, unless it is `"replica"`, which no machine
+ * but the authority runs: that peer is sent a projection of the committed tree and never the tree itself.
+ */
 export interface Plan {
-  readonly mode: "local" | "online"
+  readonly mode: "local" | "online" | "replica"
   /** Stations on this machine. Seat n plays roster slot n. Live on a local session. */
   readonly seats: number
   readonly seed: number
@@ -32,6 +35,8 @@ export interface Plan {
   readonly frozen: boolean
   /** Online only: the room this session joins. */
   readonly room: string | undefined
+  /** Replica only: how far ahead of the newest view received this peer sends its frames. */
+  readonly lead: number | undefined
   /** A format 5 checkpoint to start from instead of `init`, which is how a tree resumes a saved game. */
   readonly resume: string | undefined
   readonly props: Model
@@ -133,6 +138,7 @@ export function open<E = never, R = never>(child: Child<AnyLogic>, options: Open
   const record = recordOf(child.logic)
   if (record === undefined) throw new TypeError("Expected the logic of a Scene.simulation")
   const plan = child.session
+  if (plan.mode === "replica") throw new TypeError("A replicated session runs on its authority alone")
   const { policies = [], record: keep = false, checkpointInterval = 60, maxPrediction, retain, dt } = options
   const window = maxPrediction ?? defaultWindow
   const grace = options.confirmationDelay ?? Math.max(1, Math.floor(window / 2))
@@ -329,6 +335,7 @@ export function declare(
     readonly seed?: number
     readonly frozen?: boolean
     readonly room?: string
+    readonly lead?: number
     readonly resume?: string
     readonly props?: Model
     readonly key?: string | number
@@ -337,7 +344,7 @@ export function declare(
   if (compiledOf(logic.contract)?.tier !== "simulation") throw new TypeError("A session runs a Scene.simulation")
   const seats = options.seats ?? 1
   // A room may open its match before anyone has come, and admit every member as they arrive.
-  if (!Number.isSafeInteger(seats) || seats < (mode === "online" ? 0 : 1)) {
+  if (!Number.isSafeInteger(seats) || seats < (mode === "local" ? 1 : 0)) {
     throw new RangeError("Expected at least one seat")
   }
   return freeze({
@@ -351,6 +358,7 @@ export function declare(
       seed: options.seed ?? 1,
       frozen: options.frozen ?? false,
       room: options.room,
+      lead: options.lead,
       resume: options.resume,
       props: options.props ?? {},
       key: options.key === undefined ? undefined : String(options.key)
