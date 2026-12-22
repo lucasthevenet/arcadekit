@@ -94,5 +94,7 @@ export function load(program: Program, checkpoint: string): State {
   if (read.scene !== program.name) throw invalid(`expected ${program.name}, found ${read.scene}`)
   const { format: _format, scene: _scene, ...state } = read
   const nodes = program.nodes(state as State, (scene, own) => through(scene, own, "decode")).map(live => live.node)
-  return { ...(state as State), nodes }
+  const loaded: State = { ...(state as State), nodes }
+  program.judge(loaded)
+  return loaded
 }

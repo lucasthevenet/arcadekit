@@ -186,6 +186,8 @@ export interface Story {
   readonly roster: (members: readonly Player.Id[]) => void
   /** The model of a node, or `undefined` when it does not exist. */
   readonly model: <C extends Scene.AnyContract>(scene: C, ...key: Address<C>) => ShapeIn<C>["model"] | undefined
+  /** The committed ECS world of a node, or `undefined` when it does not exist or declared none. */
+  readonly world: <C extends Scene.AnyContract>(scene: C, ...key: Address<C>) => ShapeIn<C>["world"] | undefined
   /** What the node's `$.input` held on the last tick. */
   readonly input: <C extends Scene.AnyContract>(scene: C, ...key: Address<C>) =>
     { readonly [K in keyof ShapeIn<C>["input"]]: ActionValue<ShapeIn<C>["input"][K]> } | undefined
@@ -346,6 +348,9 @@ function open(logic: unknown, settings: Settings, stubs: readonly Stub<string>[]
     model(scene, ...key) {
       return nodeAt(state, scene.name, key[0] === undefined ? undefined : String(key[0]))?.model as never
     },
+    world(scene, ...key) {
+      return nodeAt(state, scene.name, key[0] === undefined ? undefined : String(key[0]))?.world as never
+    },
     input(scene, ...key) {
       const path = pathOf(scene, key[0] === undefined ? undefined : String(key[0]))
       if (path === undefined) return undefined
@@ -416,6 +421,10 @@ export interface Local<E = never, R = never> {
   readonly model: <C extends Scene.AnyContract>(
     scene: C, ...key: Address<C>
   ) => Effect.Effect<ShapeIn<C>["model"] | undefined>
+  /** The committed ECS world of a node, or `undefined` when it does not exist or declared none. */
+  readonly world: <C extends Scene.AnyContract>(
+    scene: C, ...key: Address<C>
+  ) => Effect.Effect<ShapeIn<C>["world"] | undefined>
   /** What the node's `$.input` holds this tick, through the routing of its own tier. */
   readonly input: <C extends Scene.AnyContract>(scene: C, ...key: Address<C>) => Effect.Effect<
     { readonly [K in keyof ShapeIn<C>["input"]]: ActionValue<ShapeIn<C>["input"][K]> } | undefined
@@ -518,6 +527,8 @@ export function run<S extends Scene.Shape, U, B, R, R2, E = never, PR = never>(
         }),
       model: (scene, ...key) =>
         Effect.sync(() => node(scene, key[0] === undefined ? undefined : String(key[0]))?.model as never),
+      world: (scene, ...key) =>
+        Effect.sync(() => node(scene, key[0] === undefined ? undefined : String(key[0]))?.world as never),
       input: (scene, ...key) =>
         Effect.sync(() => {
           const at = node(scene, key[0] === undefined ? undefined : String(key[0]))

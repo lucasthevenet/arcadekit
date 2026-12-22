@@ -54,6 +54,13 @@ const sabotages: readonly Sabotage[] = [
   { rule: "nothing sent is delivered within the tick", breaks: "a photo finish", file: "internal/kernel/program.ts",
     edits: [["for (let round = 1, inbox = turn(); inbox", "for (let round = 1, inbox = turn().slice(0, 0); inbox"]] },
 
+  // Scene invariants
+  { rule: "a commit is not held to the rules of its scenes", breaks: "stops the tick that breaks a rule",
+    file: "internal/kernel/program.ts",
+    edits: [["        judge(child.scene, made.node, child.props ?? {}, state.tick)\n", ""]] },
+  { rule: "a checkpoint is not held to the rules of its scenes", breaks: "refuses a checkpoint that breaks a rule",
+    file: "internal/kernel/checkpoint.ts", edits: [["  program.judge(loaded)\n", ""]] },
+
   // What a renderer panel knows while the commit asks it for children
   { rule: "a panel with no size of its own reads no surface",
     breaks: "a panel drawn inside another reads that surface's size",
@@ -301,7 +308,8 @@ function run(): { readonly failed: readonly string[]; readonly passed: readonly 
   })
   if (built.status !== 0) return { failed: [], passed: [], error: `build failed\n${built.stdout}${built.stderr}` }
   const tested = spawnSync("pnpm", [
-    "exec", "vitest", "run", "--project", "unit", "test/scene-kernel.test.ts", "test/scene-world.test.ts", "test/scene-paint.test.ts",
+    "exec", "vitest", "run", "--project", "unit", "test/scene-kernel.test.ts", "test/scene-world.test.ts",
+    "test/scene-invariants.test.ts", "test/scene-paint.test.ts",
     "--reporter=json",
     `--outputFile=${report}`
   ], { cwd: root, encoding: "utf8", timeout: 300_000 })
@@ -325,7 +333,8 @@ function run(): { readonly failed: readonly string[]; readonly passed: readonly 
   const mine = results.testResults.flatMap(file =>
     file.assertionResults.filter(test =>
       test.title.startsWith(surfaces) ||
-      test.ancestorTitles.some(title => title.includes("(production)") || title.includes("ECS world"))))
+      test.ancestorTitles.some(title => title.includes("(production)") || title.includes("ECS world") ||
+        title === "scene invariants")))
   return {
     failed: mine.filter(test => test.status !== "passed").map(test => test.title),
     passed: mine.filter(test => test.status === "passed").map(test => test.title)

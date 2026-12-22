@@ -94,6 +94,16 @@ type Published<O extends Options> = {
   readonly props: Decoded<O, "props", {}>
 }
 
+/** What an invariant judges: the whole of one node, its world included, which no other scene can see. */
+type Judged<O extends Options> = Published<O>
+  & (O extends { readonly world: World.Plan<infer W, unknown> } ? { readonly world: W } : unknown)
+
+/**
+ * Rules that hold in every commit, by name. One that answers false stops the tick with `InvariantViolation` and the
+ * commit before it stands. A checkpoint that breaks one is refused.
+ */
+type Invariants<O extends Options> = Readonly<Record<string, (state: Judged<O>) => boolean>>
+
 /** The typed key. Import it to read, message or listen to a scene without importing its logic. */
 export interface Contract<out S extends Shape> {
   readonly name: S["name"]
@@ -544,7 +554,7 @@ function held(name: string): Record_ {
 }
 
 function compile(compiled: Compiled, program: Program_): Record_ {
-  const options = compiled.options as Options & { readonly shares?: Record_["shares"] }
+  const options = compiled.options as Options & Pick<Record_, "shares" | "invariants">
   const uses = program.uses?.map(nameOf)
   const captures = capturedIds(options.captures)
   const submits = tagsOf(options.messages, "player")
@@ -571,6 +581,7 @@ function compile(compiled: Compiled, program: Program_): Record_ {
     ...(submits && submits.length > 0 && { submits }),
     ...(authorized && authorized.length > 0 && { authorized }),
     ...(options.shares && { shares: options.shares }),
+    ...(options.invariants && { invariants: options.invariants }),
     ...(options.world && { world: options.world }),
     ...(systemInput && systemInput.length > 0 && { systemInput }),
     ...(program.init && {
@@ -592,9 +603,9 @@ function compile(compiled: Compiled, program: Program_): Record_ {
   }) as Record_
 }
 
-const allowed = ["name", "key", "props", "model", "messages", "events", "input", "captures", "shares", "world"]
+const allowed = ["name", "key", "props", "model", "messages", "events", "input", "captures", "shares", "world", "invariants"]
 
-const declare = <T extends Tier>(tier: T) => (options: Options & { readonly shares?: Loose }) => {
+const declare = <T extends Tier>(tier: T) => (options: Options & { readonly shares?: Loose; readonly invariants?: Loose }) => {
   for (const key of Object.keys(options)) {
     if (!allowed.includes(key)) throw new TypeError("Unknown scene option " + key)
   }
@@ -635,9 +646,11 @@ const declare = <T extends Tier>(tier: T) => (options: Options & { readonly shar
  * @since 1.0.0-alpha.3
  */
 export const simulation = declare("simulation") as unknown as <const O extends Options, V = never>(
-  options: { readonly [K in keyof O]: O[K] } & Record<Exclude<keyof O, keyof Options | "shares">, never> & {
+  options: { readonly [K in keyof O]: O[K] } & Record<Exclude<keyof O, keyof Options | "shares" | "invariants">, never> & {
     /** The public view of the model. Without it nobody can read the scene, only message it and handle its events. */
     readonly shares?: (state: Published<O>) => V
+    /** Rules every commit of the scene keeps. */
+    readonly invariants?: Invariants<O>
   }
 ) => Declared<ShapeOf<"simulation", O, V>>
 
@@ -648,9 +661,11 @@ export const simulation = declare("simulation") as unknown as <const O extends O
  * @since 1.0.0-alpha.3
  */
 export const local = declare("local") as unknown as <const O extends Options, V = never>(
-  options: { readonly [K in keyof O]: O[K] } & Record<Exclude<keyof O, keyof Options | "shares">, never> & {
+  options: { readonly [K in keyof O]: O[K] } & Record<Exclude<keyof O, keyof Options | "shares" | "invariants">, never> & {
     /** The public view of the model. Without it nobody can read the scene, only message it and handle its events. */
     readonly shares?: (state: Published<O>) => V
+    /** Rules every commit of the scene keeps. */
+    readonly invariants?: Invariants<O>
     /** Only a simulation scene owns an ECS world: a local one is not replicated, so no peer could agree with it. */
     readonly world?: never
   }

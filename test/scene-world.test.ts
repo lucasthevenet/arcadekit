@@ -197,4 +197,22 @@ describe("an ECS world in a kernel simulation scene", () => {
       /does not list drive\.honk/
     )
   })
+
+  it("a headless story reads the committed world of a node", () => {
+    const story = Story.simulate(TrackLogic)
+    story.tick()
+    // `model` only ever shows what the scene chose to project; the rows themselves need the world.
+    const before = story.world(Track)
+    assert.ok(before, "the node declares a world, so the story has one")
+    expect(before.rows(seen).map(row => row.position.x)).toEqual([1])
+    story.submit(Player.Id.make("0"), Track, new Spawn())
+    story.tick()
+    const after = story.world(Track)
+    assert.ok(after)
+    // Two movers now, each advanced by Drift, which no field of the model records.
+    expect(after.rows(seen).map(row => row.position.x).sort((a, b) => a - b)).toEqual([2, 101])
+    // A node that declared no world reads `undefined`, as does a contract that is not in this tree at all.
+    expect(story.world(Watch)).toBe(undefined)
+    expect(story.world(Scene.simulation({ name: "Elsewhere" }))).toBe(undefined)
+  })
 })

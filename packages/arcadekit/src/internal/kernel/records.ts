@@ -104,6 +104,9 @@ export interface Record_ {
   readonly authorized?: readonly string[]
   /** The public projection of model and props. Without it a reader sees the model itself. */
   readonly shares?: (state: { readonly model: unknown; readonly props: Model }) => unknown
+  /** Rules by name that every commit of the scene keeps. */
+  readonly invariants?: Readonly<Record<string,
+    (state: { readonly model: unknown; readonly props: Model; readonly world?: unknown }) => boolean>>
   /** The ECS world of this scene. It stays inside the scene: `shares` never sees it. */
   readonly world?: WorldPlan
   /** Action ids the world's systems read, beyond the ones the scene itself lists. */

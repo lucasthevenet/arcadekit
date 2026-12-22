@@ -4,6 +4,7 @@
  * It is a port of `design/rendering-api/model/kernel.ts`, and the conformance suite in `test/scene-kernel.test.ts`
  * runs the same 49 checks against both, so the semantics cannot drift.
  */
+import { InvariantViolation } from "../errors.js"
 import { neutral } from "../../input/frame.js"
 import { received, route, strongest } from "./routing.js"
 import {
@@ -379,6 +380,15 @@ export function program(root: Record_, {
     return order
   }
 
+  /** Hold one node to the rules its scene declared. */
+  function judge(scene: Record_, node: Node, props: Model, at: number) {
+    if (scene.invariants === undefined) return
+    const { model, world } = node
+    for (const [rule, holds] of Object.entries(scene.invariants)) {
+      if (holds({ model, props, world }) !== true) throw new InvariantViolation({ scene: node.path, tick: at, rule })
+    }
+  }
+
   /** What the commit needs of the node above: its last life, the seat that opened it and who owns it. */
   interface Above {
     readonly live: Live | undefined
@@ -462,6 +472,7 @@ export function program(root: Record_, {
     walk<Above>(state.roster, sight(find, live => desk.get(live)?.model ?? live.node.model), views, {
       own(child, _at, parent) {
         const made = make(child, parent)
+        judge(child.scene, made.node, child.props ?? {}, state.tick)
         nodes.push(made.node)
         return made
       },
@@ -757,6 +768,10 @@ export function program(root: Record_, {
     start: (roster: readonly string[], seed = 1): State =>
       commit({ tick: 0, seed, roster, spent: {} }, new Map(), new Map(), new Map()),
     tick,
+    /** Hold every node of a state that came from outside to the rules its scene declared. */
+    judge: (state: State) => {
+      for (const { scene, node, props } of revive(state)) judge(scene, node, props, state.tick)
+    },
     /** Every node of a committed state, in tree order, with its logic and place. */
     nodes: revive,
     /**
