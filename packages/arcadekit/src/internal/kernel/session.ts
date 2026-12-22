@@ -291,7 +291,10 @@ export function declare(
 ): Child<AnyLogic> {
   if (compiledOf(logic.contract)?.tier !== "simulation") throw new TypeError("A session runs a Scene.simulation")
   const seats = options.seats ?? 1
-  if (!Number.isSafeInteger(seats) || seats < 1) throw new RangeError("Expected at least one seat")
+  // A room may open its match before anyone has come, and admit every member as they arrive.
+  if (!Number.isSafeInteger(seats) || seats < (mode === "online" ? 0 : 1)) {
+    throw new RangeError("Expected at least one seat")
+  }
   return freeze({
     logic,
     mount: "session" as const,

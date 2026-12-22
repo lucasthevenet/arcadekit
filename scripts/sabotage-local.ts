@@ -167,12 +167,24 @@ const sabotages: readonly Sabotage[] = [
   { rule: "a session node is remounted on every commit of the tree",
     breaks: "leaves the room when its session child is deselected", file: "internal/kernel/program.ts",
     edits: [["  const before = new Map(here.map(live => [live.node.path, live]))",
-      "  const before = new Map(order.map(live => [live.node.path, live]))"]] }
+      "  const before = new Map(order.map(live => [live.node.path, live]))"]] },
+  // A machine plays one member of a room, whoever else the roster holds.
+  { rule: "a view inside an online session takes the whole roster for its own stations",
+    breaks: "shows a view inside the match the one station this machine plays",
+    file: "internal/kernel/local.ts",
+    edits: [["        : client.player === null ? [] : [{ seat: talking.get(path) ?? 0, player: client.player }]",
+      "        : running.state.roster.map((player, seat) => ({ seat, player }))"]] },
+  { rule: "a view inside an online session speaks for the member of another machine",
+    breaks: "shows a view inside the match the one station this machine plays",
+    file: "internal/kernel/local.ts",
+    edits: [["        : client.player === null ? [] : [{ seat: talking.get(path) ?? 0, player: client.player }]",
+      "        : client.player === null ? [] : [{ seat: talking.get(path) ?? 0, player: running.state.roster[0]! }]"]] }
 ]
 
 const suites = [
   "test/harbor-local.test.ts", "test/scene-local.test.ts", "test/scene-kernel.test.ts",
   "test/scene-online.test.ts", "test/scene-memory.test.ts", "test/scene-link.test.ts",
+  "test/scene-seats.test.ts",
   "test/scene-policy.test.ts", "test/scene-feeds.test.ts", "test/scene-save.test.ts",
   "test/scene-paint.test.ts", "test/scene-audio.test.ts"
 ]

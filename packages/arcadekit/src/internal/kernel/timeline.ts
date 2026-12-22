@@ -78,6 +78,11 @@ export interface Timeline {
   readonly progress: () => Progress
   /** What a member actually sent for a tick. Late, early and repeated submissions are all accepted. */
   readonly submit: (tick: number, player: string, frame: Frame) => void
+  /**
+   * Forget what a player who left sent ahead of the match. A tick already simulated that waits for the player gets a
+   * neutral frame, and every later one is open again, so whoever plays that member next inherits nothing.
+   */
+  readonly withdraw: (player: string) => void
   /** The roster of a tick, in slot order. It holds for later ticks until another one is given. */
   readonly enroll: (tick: number, roster: readonly string[]) => void
   /** Simulate one more tick from what is known, predicting the rest. */
@@ -175,6 +180,16 @@ export function sessionTimeline(program: Program, start: State, options: Options
     if (tick > base.state.tick && tick <= tip().state.tick) dirty = Math.min(dirty ?? tick, tick)
   }
 
+  const submit = (tick: number, player: string, frame: Frame) => {
+    if (tick <= base.state.tick) return // Its past is settled; a late copy changes nothing.
+    draft(tick).frames.set(player, frame)
+    // A frame that has not arrived is predicted by repeating the held one, and players hold an input for many
+    // ticks at a time, so the tail has usually run this tick with exactly this frame. Then nothing it produced is
+    // stale, and confirming the tick needs neither a second run nor a comparison of the two commits.
+    const ran = stepAt(tick)?.input.frames[player]
+    if (ran === undefined || JSON.stringify(ran) !== JSON.stringify(frame)) mark(tick)
+  }
+
   return {
     get confirmed() { return base.state },
     get predicted() { return tip().state },
@@ -192,14 +207,13 @@ export function sessionTimeline(program: Program, start: State, options: Options
         missing: Object.freeze(latest === base ? [] : latest.input.roster.filter(player => !known?.has(player)))
       })
     },
-    submit(tick, player, frame) {
-      if (tick <= base.state.tick) return // Its past is settled; a late copy changes nothing.
-      draft(tick).frames.set(player, frame)
-      // A frame that has not arrived is predicted by repeating the held one, and players hold an input for many
-      // ticks at a time, so the tail has usually run this tick with exactly this frame. Then nothing it produced is
-      // stale, and confirming the tick needs neither a second run nor a comparison of the two commits.
-      const ran = stepAt(tick)?.input.frames[player]
-      if (ran === undefined || JSON.stringify(ran) !== JSON.stringify(frame)) mark(tick)
+    submit,
+    withdraw(player) {
+      const simulated = tip().state.tick
+      for (let tick = base.state.tick + 1; tick <= simulated; tick++) {
+        if (rosterAt(tick).includes(player) && !sent.get(tick)?.frames.has(player)) submit(tick, player, neutral)
+      }
+      for (const [tick, { frames }] of sent) if (tick > simulated) frames.delete(player)
     },
     enroll(tick, roster) {
       if (tick <= base.state.tick) return

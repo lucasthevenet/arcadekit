@@ -209,6 +209,11 @@ export interface Inside {
   readonly nodes: readonly Foreign[]
   /** Members of the session's roster in slot order. Seat n plays slot n. */
   readonly roster: readonly string[]
+  /**
+   * The stations of this machine inside the session and the member each one plays, when they are not the roster
+   * itself. An online session has one: the room gives one machine one member, whoever else is in the match.
+   */
+  readonly seats?: readonly Seat[]
 }
 
 export interface Timer {

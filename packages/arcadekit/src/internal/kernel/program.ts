@@ -288,7 +288,7 @@ export function program(root: Record_, {
       const seen = inside?.(at.path, child.session)
       if (!seen) return
       visitor.arrive(seen, next)
-      const seats = seatsOf(seen.roster)
+      const seats = seen.seats ?? seatsOf(seen.roster)
       const above = new Map<string, { readonly at: Place; readonly held: P; readonly drawn: Placement | undefined }>()
       for (const foreign of seen.nodes) {
         const up = foreign.under === undefined ? undefined : above.get(foreign.under)

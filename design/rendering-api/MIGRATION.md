@@ -138,6 +138,10 @@ Behaviour that is fixed by the kernel, not by the scene:
 | `ClientHost.advance` (0/1/2 steps to a measured lead) | `SessionHost.join(...).advance(frame)`, same pacing and cap |
 | `ServerHost` `confirmationDelay` | `SessionHost.host(..., { confirmationDelay })`, half the window by default |
 | `host.receive(player, packet)` / `host.confirm()` | the wire does this: `serve(player, connection)` and `advance(frames)` |
+| `Seats.make` / `server.claim({ player })` / `Member.serve` | `host.admit({ player?, when? })` gives a `Seat`, and `Seat.serve(connection)` |
+| `ServerHost.start` (its own clock) | `SessionHost.host(...)` plus `SessionHost.pace(host)` |
+| `host.spectate(connection)` | `host.serve(null, connection)` |
+| `membership.ts` presence and `absentAfter` | the seat's scope: the member stays in the roster while a seat holds it |
 | nothing | `h.links.<name>` on a view: `{ room, status, member, reason? }` |
 
 A tree joins a room by selecting a `Session.online` child and providing `Session.Transport`:
@@ -178,7 +182,15 @@ Design choices this phase made, where the design was silent:
   clock disagrees is refused at the handshake, because two rates are two simulations and no fingerprint would match.
 - **One roster member per machine online.** The room names which station speaks for it (`seat`, default 0); other
   stations of the same machine drive local scenes but not the online session. Couch co-op over one connection would
-  need the protocol to carry several members per peer.
+  need the protocol to carry several members per peer. `h.seats` in a view inside an online session is that one
+  station and the member the room gave it, not the roster, which is what a view needs to tell its own player apart.
+- **A room seats members, the host holds them.** The members a session was opened with are the match's own and stay
+  in its roster whoever holds them; a member admitted beyond them (up to `maxPlayers`) joins the roster from the next
+  tick and leaves it when its seat closes. A seat outlives its link, so a reconnect is another `Seat.serve`, and no
+  presence flag or reservation window is needed: `host.members` reports `present` from the links and `held` from the
+  seats. A match the room has given nobody plays on with neutral frames.
+- **The match id is the room name.** A client builds its wire from the room its tree asked for, so a host must name
+  its match after that room. A per-process match id (a UUID) would be rejected by the client's first commit.
 
 ## 6. Bounded memory
 
@@ -240,7 +252,7 @@ window of the last `retain` confirmed ticks (default 600, ten seconds at 60 Hz),
 | rink | canvas, layouts | — |
 | rollback | `Multiplayer`, `Inspector` | inspector (above) |
 | rooms | `Multiplayer`, `ServerHost` | §5 covers it; the family is **not yet migrated** |
-| server | `ServerHost`, `ClientHost` | §5 covers both; the family is **not yet migrated** |
+| server | `ServerHost`, `ClientHost` | **migrated** (`examples/server/server.ts`): `SessionHost.host` with `admit`, `Seat.serve` and `SessionHost.pace` |
 | shared | shared scenes | — |
 | social | scene | — |
 | spatial | world, canvas | — |

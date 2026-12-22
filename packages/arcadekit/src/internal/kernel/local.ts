@@ -132,7 +132,16 @@ export function shell<E = never, R = never>(screen: AnyScreen, options: Options<
       plans.set(path, plan)
       const running = sessions.get(path)
       if (!running) return undefined
-      return { nodes: running.program.nodes(running.state).map(foreign), roster: running.state.roster } satisfies Inside
+      // One machine plays one member of a room, so the views inside an online session see that station alone, and a
+      // spectator none at all.
+      const client = clients.get(path)
+      const seats = client === undefined ? undefined
+        : client.player === null ? [] : [{ seat: talking.get(path) ?? 0, player: client.player }]
+      return {
+        nodes: running.program.nodes(running.state).map(foreign),
+        roster: running.state.roster,
+        ...(seats !== undefined && { seats })
+      } satisfies Inside
     }
   })
 

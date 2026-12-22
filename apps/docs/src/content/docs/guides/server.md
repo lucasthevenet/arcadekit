@@ -3,36 +3,39 @@ title: "Servers, clients and transport"
 topics: [server, client, transport]
 ---
 
-`ServerHost.start` binds a roster and drives the simulation at its fixed rate. `ClientHost.join` opens an assigned connection and predicts ahead of the host. The [Node example](../../../../../../examples/server/server-node.ts) assigns each accepted socket a player and runs `member.serve(link)` in its own Effect fiber. The [browser](../../../../../../examples/server/server-view.ts) sends inputs and consumes confirmed frames. The example uses `ws` on Node and the browser's native WebSocket. The published package has no dependency on `ws`.
+`SessionHost.host` runs a kernel session as the authority and `SessionHost.join` joins one. The host hands out seats: `admit` holds a member of the match for as long as its scope lives, `Seat.serve` attaches an authenticated link to it, and `SessionHost.pace` advances the match at its own rate. The [Node example](../../../../../../examples/server/server-node.ts) admits a member for each accepted socket, tells the page which member it plays, and serves the link; the [browser](../../../../../../examples/server/server-view.ts) names the same room in `Session.online` and the tree joins it. The example uses `ws` on Node and the browser's native WebSocket. The published package has no dependency on `ws`.
+
+A client takes the match id from the room its tree asked for, so both ends must name the room the same way. The `signature` is what tells two builds apart.
 
 Here is the same exchange in one scope with an in-memory transport.
 
 ```ts
 import { Effect } from "effect"
-import { ClientHost } from "arcadekit/client"
-import { ServerHost } from "arcadekit/server"
+import { Session } from "arcadekit"
+import { SessionHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
-import { Rally, Serve } from "./examples/server/server.ts"
+import { CourtLogic, room } from "./examples/server/server.ts"
 
+const wire = { match: room, signature: "rally-bay/1", maxPlayers: 2, dt: 1 / 30 }
 const play = Effect.scoped(Effect.gen(function*() {
-  const online = Rally.definition
-  const match = { match: "court-1", players: ["coral", "blue"] } as const
-  const server = yield* ServerHost.start(online, {}, {
-    ...match, seed: 17, confirmationDelay: 2, sendCapacity: 16
+  const host = yield* SessionHost.host(Session.online(CourtLogic, { room, seats: 1 }), {
+    ...wire, authority: "bay", confirmationDelay: 2
   })
-  const connect = Effect.gen(function*() {
-    const [local, remote] = yield* Transport.pair()
-    const member = yield* server.claim({ player: "coral" })
-    yield* Effect.forkScoped(member.serve(remote))
-    return local
-  })
-  const client = yield* ClientHost.join(online, { ...match, player: "coral", connect }, {
-    input: Effect.succeed({ active: true, aim: -0.5 })
-  })
-  const serve = yield* client.player.send(new Serve())
-  return yield* serve.awaitConfirmed
+  const seat = yield* host.admit()
+  const [local, remote] = yield* Transport.pair()
+  yield* seat.serve(remote)
+  const client = yield* SessionHost.join(CourtLogic, local, { ...wire, player: seat.player })
+  yield* client.advance()
+  yield* host.advance()
+  return yield* client.settle
 }))
 ```
+
+A page does none of this by hand: its tree selects `Session.online` and a `Session.Transport` layer answers with the
+connection and the member the room gave it.
+
+The rest of this guide is `ServerHost` and `ClientHost`, which host a scene on the old runtime. Phase 6 of
+`design/rendering-api/PLAN.md` removes them.
 
 ## Reserve seats before starting a match
 

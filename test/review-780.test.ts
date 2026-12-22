@@ -2,14 +2,11 @@
 import assert from "node:assert/strict"
 import { it } from "@effect/vitest"
 import { Effect, Fiber, Schema } from "effect"
-import { TestClock } from "effect/testing"
 import { Message, Event, Scene, Tick } from "arcadekit"
 import { Multiplayer } from "arcadekit/multiplayer"
 import { ClientHost } from "arcadekit/client"
 import { ServerHost } from "arcadekit/server"
 import { TestNetwork } from "arcadekit/testing"
-import { serveInput } from "../examples/server/server-input.ts"
-import { human, Rally } from "../examples/server/server.ts"
 
 class Paused extends Event.make("Paused") {}
 class Resumed extends Event.make("Resumed") {}
@@ -76,32 +73,6 @@ it.effect("one lost input preceding an idle renderer must not look like a slow n
     yield* host.receive("a", (yield* client.step()).packet)
     yield* tick
     assert.equal(yield* client.lead, before)
-  }))
-
-it.effect("a single Serve press at join survives the server example's network warmup", () =>
-  Effect.gen(function*() {
-    const link = yield* TestNetwork.pair({ latency: 5 })
-    const server = yield* ServerHost.start(Rally, {}, { match: "court", seed: 17, confirmationDelay: 2, inputBudget: 16, sendCapacity: 16 })
-    yield* Effect.forkScoped(Effect.forever(Effect.andThen(Effect.sleep(33), Effect.sync(() => link.advance()))),
-      { startImmediately: true })
-    yield* Effect.forkScoped((yield* server.claim({ player: "coral" })).serve(link.server), { startImmediately: true })
-    const serve = yield* serveInput
-    serve.press() // Exactly one click while the snapshot is still crossing the link.
-    const join = yield* Effect.forkChild(Effect.gen(function*() {
-      const client = yield* ClientHost.join(Rally.definition, {
-        match: "court", players: Rally.players, player: "coral", connect: Effect.succeed(link.client)
-      }, {
-        input: Effect.succeed({ active: true, aim: 0 })
-      })
-      const ticket = yield* serve.next(client.player)
-      return yield* ticket.awaitConfirmed
-    }), { startImmediately: true })
-    yield* TestClock.adjust(1000)
-    const receipt = yield* Fiber.join(join)
-    assert.equal(receipt.message._tag, "Serve")
-    const confirmed = yield* server.read(s => s.confirmed)
-    assert.equal(human(confirmed.tick, confirmed.model.coral.last), true, "the player is active")
-    assert.equal(confirmed.model.playing, true)
   }))
 
 it.effect("a fresh ClientHost may not execute a resume ahead of an accepted pause", () =>

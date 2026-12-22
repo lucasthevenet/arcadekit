@@ -14,13 +14,17 @@
  * authority reports hearing it up to, and never runs further ahead than `maxPrediction`.
  */
 import type * as Cause from "effect/Cause"
+import * as Data from "effect/Data"
 import * as Effect from "effect/Effect"
 import * as Fiber from "effect/Fiber"
 import type * as Scope from "effect/Scope"
 import * as Semaphore from "effect/Semaphore"
 import { type Frame, merge, neutral, predict } from "../input/frame.js"
+import { drive } from "../internal/drive.js"
 import { lead } from "../multiplayer/lead.js"
+import * as Tick from "../Tick.js"
 import type { AnyLogic } from "../internal/kernel/contract.js"
+import type { State } from "../internal/kernel/records.js"
 import type { Child, OpenOptions, Running } from "../internal/kernel/session.js"
 import { declare, defaultWindow, open } from "../internal/kernel/session.js"
 import { sessionProtocol, type Wire } from "../internal/kernel/wire.js"
@@ -48,10 +52,50 @@ export interface Peer {
   readonly live: boolean
 }
 
+/** Why a room would not seat a caller. */
+export class SeatRejected extends Data.TaggedError("SeatRejected")<{
+  readonly reason: "full" | "occupied" | "denied"
+}> {}
+
+/** One member of the match, and whether a link is speaking for it right now. */
+export interface Member {
+  readonly player: string
+  readonly present: boolean
+  /** A seat is held for it, so nobody else may take it even while no link speaks. */
+  readonly held: boolean
+}
+
+/**
+ * A member a room has given one caller. It is a capability: the public member id alone attaches no connection, and
+ * the seat outlives the link, so a peer that drops reconnects by serving a new one.
+ */
+export interface Seat {
+  readonly player: string
+  /** Attach an authenticated link for this member. Serving again after one drops is a reconnect. */
+  readonly serve: (connection: Transport.Connection) => Effect.Effect<void, Transport.Failure, Scope.Scope>
+}
+
+export interface AdmitOptions {
+  /** Take this member. Without one, the lowest free member of the match, or a new one while the room has space. */
+  readonly player?: string
+  /** Checked against the confirmed state as the seat is handed out, so a room can close a match to late joiners. */
+  readonly when?: (confirmed: State) => boolean
+}
+
 export interface Host<E = never, R = never> {
   readonly session: Running<E, R>
   readonly wire: Wire
+  /** Ticks a second the match runs at, which is the rate every peer is held to. */
+  readonly rate: number
   readonly peers: readonly Peer[]
+  /** The match's roster as the authority means to enrol it, with the links that speak for it. */
+  readonly members: readonly Member[]
+  /**
+   * Hold a member for as long as the scope lives. The members the session started with are the match's own and stay
+   * in its roster whoever holds them; a member admitted beyond them joins the roster here and leaves it when its
+   * scope closes, which is how a room of many players grows and shrinks.
+   */
+  readonly admit: (options?: AdmitOptions) => Effect.Effect<Seat, SeatRejected, Scope.Scope>
   /**
    * Attach an authenticated connection. It receives the session's start packet, then every confirmed tick. A
    * connection with a player submits that player's frames; a spectator submits nothing.
@@ -94,12 +138,69 @@ export function host<E = never, R = never>(
       ...(maxPrediction !== undefined && { maxPrediction }),
       ...(options.dt !== undefined && { dt: options.dt })
     })
+    const rate = Math.round(1 / (options.dt ?? 1 / 60))
     const window = maxPrediction ?? defaultWindow
     const attached: Attached[] = []
     let broadcast = session.confirmed.tick
+    /** The members the session was opened with. They are the match's own: a seat of one is held, never created. */
+    const own = session.confirmed.roster
+    /** Members admitted beyond the match's own, in the order they were admitted. */
+    const extra: string[] = []
+    /** Admitted members whose seat closed since the last tick. */
+    const leaving = new Set<string>()
+    /** Members a seat is held for. */
+    const held = new Set<string>()
+    const room = Math.max(options.maxPlayers ?? own.length, own.length)
+    const roster = () => [...own, ...extra]
+    /** The roster the peers have been told about, so a change is enrolled once. */
+    let enrolled = own.join()
 
-    /** A broken link stops being spoken to. Only the scope that served it takes the peer off the list. */
-    const drop = (peer: Attached) => Effect.sync(() => { peer.live = false })
+    /**
+     * Hold one member. A caller that names none takes a free member of the match, and when every one of them is
+     * held it takes a new member while the room has space for it.
+     */
+    const take = (options: AdmitOptions) =>
+      Effect.suspend(() => {
+        if (options.when && !options.when(session.confirmed)) {
+          return Effect.fail(new SeatRejected({ reason: "denied" }))
+        }
+        const named = options.player
+        if (named === undefined) {
+          const free = roster().find(member => !held.has(member))
+          if (free !== undefined) {
+            held.add(free)
+            return Effect.succeed(free)
+          }
+          if (roster().length >= room) return Effect.fail(new SeatRejected({ reason: "full" }))
+          // The lowest member the match does not hold, so a room of two keeps calling its sides 0 and 1.
+          let minted = 0
+          while (roster().includes(String(minted))) minted++
+          const made = String(minted)
+          extra.push(made)
+          held.add(made)
+          return Effect.succeed(made)
+        }
+        if (held.has(named)) return Effect.fail(new SeatRejected({ reason: "occupied" }))
+        if (!roster().includes(named)) {
+          if (roster().length >= room) return Effect.fail(new SeatRejected({ reason: "full" }))
+          extra.push(named)
+        }
+        held.add(named)
+        return Effect.succeed(named)
+      })
+
+    /**
+     * A broken link stops being spoken to. Only the scope that served it takes the peer off the list. What it sent
+     * ahead goes with it, unless another link already speaks for the same member.
+     */
+    const drop = (peer: Attached) =>
+      Effect.sync(() => {
+        if (!peer.live) return
+        peer.live = false
+        const { player } = peer
+        if (player === null || attached.some(other => other.live && other.player === player)) return
+        session.line.withdraw(player)
+      })
 
     /**
      * Take one frame from a peer. A frame submitted for somebody else is dropped: the authority checks last. So is one
@@ -114,49 +215,83 @@ export function host<E = never, R = never>(
       session.line.submit(tick, from, frame)
     }
 
+    /** Attach one authenticated link: the start packet, then every confirmed tick until the scope closes. */
+    const serve = (player: string | null, connection: Transport.Connection) =>
+      Effect.gen(function*() {
+        const peer: Attached = { player, connection, sent: 0, received: 0, heard: 0, live: true }
+        attached.push(peer)
+        yield* connection.send(wire.start(match, {
+          seed: session.confirmed.seed,
+          props: child.session.props as never,
+          checkpoint: session.checkpoint(),
+          roster: session.confirmed.roster,
+          authority,
+          player
+        }))
+        peer.sent++
+        // A link that breaks and a packet that makes no sense end this peer alone, never the match.
+        const read = yield* Effect.forkScoped(Effect.catchCause(
+          Effect.forever(Effect.flatMap(connection.receive, packet => Effect.sync(() => absorb(peer, packet)))),
+          () => drop(peer)
+        ))
+        yield* Effect.addFinalizer(() => Effect.andThen(
+          Fiber.interrupt(read),
+          Effect.andThen(drop(peer), Effect.sync(() => {
+            const at = attached.indexOf(peer)
+            if (at >= 0) attached.splice(at, 1)
+          }))
+        ))
+      })
+
     return {
       session,
       wire,
+      serve,
       get peers() {
         return attached.map(({ player, sent, received, heard, live }) =>
           Object.freeze({ player, sent, received, heard, live }))
       },
-      serve(player, connection) {
-        return Effect.gen(function*() {
-          const peer: Attached = { player, connection, sent: 0, received: 0, heard: 0, live: true }
-          attached.push(peer)
-          yield* connection.send(wire.start(match, {
-            seed: session.confirmed.seed,
-            props: child.session.props as never,
-            checkpoint: session.checkpoint(),
-            roster: session.confirmed.roster,
-            authority,
-            player
-          }))
-          peer.sent++
-          // A link that breaks and a packet that makes no sense end this peer alone, never the match.
-          const read = yield* Effect.forkScoped(Effect.catchCause(
-            Effect.forever(Effect.flatMap(connection.receive, packet => Effect.sync(() => absorb(peer, packet)))),
-            () => drop(peer)
-          ))
-          yield* Effect.addFinalizer(() => Effect.andThen(
+      rate,
+      get members() {
+        return roster().map(player => Object.freeze({
+          player,
+          present: attached.some(peer => peer.live && peer.player === player),
+          held: held.has(player)
+        }))
+      },
+      admit(options = {}) {
+        return Effect.map(
+          Effect.acquireRelease(take(options), player =>
             Effect.sync(() => {
-              peer.live = false
-              const at = attached.indexOf(peer)
-              if (at >= 0) attached.splice(at, 1)
-            }),
-            Fiber.interrupt(read)
-          ))
-        })
+              held.delete(player)
+              const at = extra.indexOf(player)
+              if (at < 0) return
+              extra.splice(at, 1)
+              leaving.add(player)
+            })),
+          (player): Seat => Object.freeze({
+            player,
+            serve: (connection: Transport.Connection) => serve(player, connection)
+          })
+        )
       },
       advance(frames = {}) {
         return Effect.gen(function*() {
           // Let every reader take what has already arrived, so a host that runs ticks back to back still hears its peers.
           yield* Effect.yieldNow
-          // A member with no live connection is neutral, not predicted: a peer that left holds nothing down.
           const next = session.progress().predicted + 1
+          // A member admitted or released since the last tick joins or leaves the roster from this tick on.
+          // One whose seat closed is out for a tick even if it was handed out again meanwhile, so that whoever took it
+          // starts with a scene of their own instead of the last player's.
+          const now = roster().filter(player => !leaving.has(player))
+          leaving.clear()
+          if (now.join() !== enrolled) {
+            enrolled = now.join()
+            session.line.enroll(next, now)
+          }
+          // A member with no live connection is neutral, not predicted: a peer that left holds nothing down.
           const speaking = new Set(attached.flatMap(peer => peer.live && peer.player !== null ? [peer.player] : []))
-          for (const member of session.confirmed.roster) {
+          for (const member of now) {
             if (Object.hasOwn(frames, member) || speaking.has(member)) continue
             session.line.submit(next, member, neutral)
           }
@@ -203,6 +338,20 @@ export interface Client<E = never, R = never> {
   readonly lead: () => number
 }
 
+/**
+ * Advance a host at its own rate until the scope closes, which is the clock a standalone server runs on. A tick the
+ * machine is late for is dropped rather than caught up, so a match never runs faster than its rate.
+ *
+ * @category Sessions
+ * @since 1.0.0-alpha.3
+ */
+export function pace<E = never, R = never>(
+  host: Host<E, R>, options: Tick.Options = {}
+): Effect.Effect<never, Transport.Failure | TickFailed | E, R> {
+  return drive(Tick.fixed(host.rate), options, Effect.as(host.advance(), true)) as
+    Effect.Effect<never, Transport.Failure | TickFailed | E, R>
+}
+
 export interface JoinOptions<E = never, R = never> extends Omit<OpenOptions<E, R>, "role" | "checkpoint"> {
   readonly match: string
   readonly signature: string
@@ -231,7 +380,7 @@ export function join<E = never, R = never>(
       ...(maxPrediction !== undefined && { maxPrediction }),
       ...(options.dt !== undefined && { dt: options.dt })
     })
-    const start = wire.receiveStart(first, player)
+    const start = wire.receiveStart(match, first, player)
     const session = open<E, R>(
       declare(logic, "online", { room: match, seats: start.roster.length, props: start.props as never }),
       {

@@ -142,9 +142,10 @@ describe("a kernel session over the wire", () => {
       seed: host.confirmed.seed, props: { laps: 1 }, checkpoint: host.checkpoint(),
       roster: host.confirmed.roster, authority: "0", player: "1"
     }
-    const read = wire.receiveStart(wire.start(match, payload), "1")
+    const read = wire.receiveStart(match, wire.start(match, payload), "1")
     expect(read).toMatchObject({ scene: "Race", seed: 1, roster: ["0", "1"], authority: "0", player: "1" })
-    expect(() => wire.receiveStart(wire.start(match, payload), "0")).toThrow(/Incompatible session or player/)
+    expect(() => wire.receiveStart("another", wire.start(match, payload), "1")).toThrow(/match/)
+    expect(() => wire.receiveStart(match, wire.start(match, payload), "0")).toThrow(/Incompatible session, match or player/)
   })
 })
 
