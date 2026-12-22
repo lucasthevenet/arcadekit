@@ -96,7 +96,7 @@ const same = (a: State, b: State) => JSON.stringify(a) === JSON.stringify(b)
  * @category Rollback
  * @since 1.0.0-alpha.3
  */
-export function timeline(program: Program, start: State, options: Options = {}): Timeline {
+export function sessionTimeline(program: Program, start: State, options: Options = {}): Timeline {
   const { onConfirmed, hashInterval = 0, maxPrediction = Number.MAX_SAFE_INTEGER, authority } = options
   let base: Step = { input: { roster: start.roster, frames: {} }, state: start }
   const tail: Step[] = []

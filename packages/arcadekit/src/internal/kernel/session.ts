@@ -9,7 +9,7 @@
 import * as Effect from "effect/Effect"
 import { type Frame, neutral } from "../../input/frame.js"
 import type * as Policy from "../../Policy.js"
-import { recorder, type Recording } from "../../replay/session.js"
+import { recorder, type SessionRecording } from "../../replay/session.js"
 import { freeze } from "../data.js"
 import { TickFailed } from "../errors.js"
 import { Id as PlayerId } from "../roster.js"
@@ -17,7 +17,7 @@ import { type AnyLogic, compiledOf, recordOf } from "./contract.js"
 import { load, save } from "./checkpoint.js"
 import { program, type Program } from "./program.js"
 import type { Fact, Model, Note, Record_, State } from "./records.js"
-import { type Progress, timeline, type Timeline } from "./timeline.js"
+import { type Progress, sessionTimeline, type Timeline } from "./timeline.js"
 
 /** What a session is, as data. A local scene selects one; `open` runs it. */
 export interface Plan {
@@ -88,7 +88,7 @@ export interface Running<E = never, R = never> {
   readonly confirm: (through: number) => Effect.Effect<State, TickFailed | E, R>
   readonly checkpoint: () => string
   /** The recording so far, or `undefined` when this session does not record. */
-  readonly recording: () => Recording | undefined
+  readonly recording: () => SessionRecording | undefined
 }
 
 /** The path of the node a message is addressed to, found in the predicted tree. */
@@ -121,7 +121,7 @@ export function open<E = never, R = never>(child: Child<AnyLogic>, options: Open
     : undefined
   const confirmations: { readonly tick: number; readonly facts: readonly Fact[] }[] = []
 
-  const line = timeline(game, start, {
+  const line = sessionTimeline(game, start, {
     ...(authority !== undefined && { authority }),
     ...(maxPrediction !== undefined && { maxPrediction }),
     hashInterval: checkpointInterval,

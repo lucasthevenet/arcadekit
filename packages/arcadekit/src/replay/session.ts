@@ -52,7 +52,7 @@ const format = Schema.Struct({
   ticks: Schema.Array(entry)
 })
 
-export type Recording = typeof format.Type
+export type SessionRecording = typeof format.Type
 
 /**
  * The fingerprint of a commit, read from its format 5 checkpoint.
@@ -73,7 +73,7 @@ export interface RecorderOptions {
 export interface Recorder {
   /** Add one confirmed tick. Ticks must arrive in order, starting at the tick after the recorder's start. */
   readonly add: (confirmed: Pick<Confirmed, "tick" | "state" | "input">) => void
-  readonly snapshot: () => Recording
+  readonly snapshot: () => SessionRecording
 }
 
 /**
@@ -104,8 +104,8 @@ export function recorder(program: Program, start: State, options: RecorderOption
         ...(marked && { hash: fingerprint(program, state), checkpoint: save(program, state) })
       })
     },
-    snapshot(): Recording {
-      const changes: Recording["roster"] = roster.length > 0
+    snapshot(): SessionRecording {
+      const changes: SessionRecording["roster"] = roster.length > 0
         ? [roster[0]!, ...roster.slice(1)]
         : [{ at: start.tick + 1, members: [...start.roster] }]
       return freeze({
@@ -125,7 +125,7 @@ export function recorder(program: Program, start: State, options: RecorderOption
  * @category Replay
  * @since 1.0.0-alpha.3
  */
-export const encode = (recording: Recording): string => JSON.stringify(recording)
+export const encodeSession = (recording: SessionRecording): string => JSON.stringify(recording)
 
 const parse = Schema.decodeUnknownSync(format, strict)
 
@@ -135,7 +135,7 @@ const parse = Schema.decodeUnknownSync(format, strict)
  * @category Replay
  * @since 1.0.0-alpha.3
  */
-export function decode(json: string): Effect.Effect<Recording, InvalidReplay> {
+export function decodeSession(json: string): Effect.Effect<SessionRecording, InvalidReplay> {
   return Effect.try({
     try() {
       const tape = parse(JSON.parse(json))
@@ -162,17 +162,17 @@ export function decode(json: string): Effect.Effect<Recording, InvalidReplay> {
 }
 
 /** The roster of one tick: the newest change at or before it. */
-const rosterAt = (recording: Recording, tick: number): readonly string[] =>
+const rosterAt = (recording: SessionRecording, tick: number): readonly string[] =>
   recording.roster.findLast(item => item.at <= tick)?.members ?? recording.roster[0].members
 
 /** What entered one tick, rebuilt from the recording. Frames are already post-routing, so nothing is routed again. */
-const inputAt = (recording: Recording, tick: number): Input => ({
+const inputAt = (recording: SessionRecording, tick: number): Input => ({
   roster: rosterAt(recording, tick),
   frames: recording.ticks[tick - recording.start - 1]!.frames,
   ...(recording.authority !== undefined && { authority: recording.authority })
 })
 
-export interface Position {
+export interface SessionPosition {
   readonly tick: number
   readonly state: State
   readonly checkpoint: string
@@ -197,9 +197,9 @@ export interface RunOptions {
  * @since 1.0.0-alpha.3
  */
 export function over(
-  program: Program, recording: Recording, options: RunOptions = {}
-): Effect.Effect<Position, InvalidReplay | SimulationFailed> {
-  return Effect.suspend<Position, InvalidReplay | SimulationFailed, never>(() => {
+  program: Program, recording: SessionRecording, options: RunOptions = {}
+): Effect.Effect<SessionPosition, InvalidReplay | SimulationFailed> {
+  return Effect.suspend<SessionPosition, InvalidReplay | SimulationFailed, never>(() => {
     const end = recording.start + recording.ticks.length
     const { at = end, seek = false } = options
     if (program.name !== recording.scene) {
@@ -253,9 +253,9 @@ export function over(
  * @since 1.0.0-alpha.3
  */
 export function run(
-  logic: AnyLogic, recording: Recording, options: RunOptions = {}
-): Effect.Effect<Position, InvalidReplay | SimulationFailed> {
-  return Effect.suspend<Position, InvalidReplay | SimulationFailed, never>(() => {
+  logic: AnyLogic, recording: SessionRecording, options: RunOptions = {}
+): Effect.Effect<SessionPosition, InvalidReplay | SimulationFailed> {
+  return Effect.suspend<SessionPosition, InvalidReplay | SimulationFailed, never>(() => {
     const record = recordOf(logic)
     if (record === undefined) {
       return Effect.fail(new InvalidReplay({ cause: new TypeError("Expected the logic of a Scene.simulation") }))

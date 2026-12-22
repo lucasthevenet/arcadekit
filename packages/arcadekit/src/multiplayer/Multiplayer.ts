@@ -31,9 +31,9 @@ export type { Prediction, Rollback, State, Update } from "./timeline.js"
  * two apart by the `version` field of every packet. Phase 6 of `design/rendering-api/PLAN.md` deletes version 7.
  */
 export {
-  protocol as sessionProtocol, type Commit, type ProtocolOptions, type Start, type Protocol as Wire
+  sessionProtocol, type Commit, type ProtocolOptions, type Start, type Wire
 } from "../internal/kernel/wire.js"
-export { timeline as sessionTimeline, type Confirmed, type Progress, type Timeline } from "../internal/kernel/timeline.js"
+export { sessionTimeline, type Confirmed, type Progress, type Timeline } from "../internal/kernel/timeline.js"
 
 export interface Options {
   /** Maximum unconfirmed lead and future packet distance from the confirmed tick. Defaults to 12. */

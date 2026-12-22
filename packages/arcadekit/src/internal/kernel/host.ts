@@ -7,7 +7,7 @@
 import { type Frame, neutral } from "../../input/frame.js"
 import type { Program } from "./program.js"
 import type { Fact, Input, State } from "./records.js"
-import { timeline } from "./timeline.js"
+import { sessionTimeline } from "./timeline.js"
 
 export interface Machine {
   /** The local tree. */
@@ -59,7 +59,7 @@ export function peer(
   simulation: Program, start: State, truth: readonly Input[], own: string, delay: number
 ): Peer {
   const heard: Fact[] = []
-  const line = timeline(simulation, start, { onConfirmed: ({ facts }) => heard.push(...facts) })
+  const line = sessionTimeline(simulation, start, { onConfirmed: ({ facts }) => heard.push(...facts) })
   const tickOf = (index: number) => start.tick + index + 1
   for (let now = 0; now < truth.length + delay; now++) {
     const mine = now < truth.length ? truth[now]!.frames[own] : undefined

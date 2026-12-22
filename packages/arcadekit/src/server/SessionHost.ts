@@ -16,11 +16,11 @@ import type { Frame } from "../input/frame.js"
 import type { AnyLogic } from "../internal/kernel/contract.js"
 import type { Child, OpenOptions, Running } from "../internal/kernel/session.js"
 import { declare, open } from "../internal/kernel/session.js"
-import { protocol, type Protocol } from "../internal/kernel/wire.js"
+import { sessionProtocol, type Wire } from "../internal/kernel/wire.js"
 import * as Transport from "../transport/Transport.js"
 import { TickFailed } from "../internal/errors.js"
 
-export { protocol, type Protocol } from "../internal/kernel/wire.js"
+export { sessionProtocol, type Wire } from "../internal/kernel/wire.js"
 
 export interface Options<E = never, R = never> extends Omit<OpenOptions<E, R>, "role" | "checkpoint"> {
   /** The match every packet names. A packet for another match is rejected. */
@@ -39,7 +39,7 @@ export interface Peer {
 
 export interface Host<E = never, R = never> {
   readonly session: Running<E, R>
-  readonly wire: Protocol
+  readonly wire: Wire
   readonly peers: readonly Peer[]
   /**
    * Attach an authenticated connection. It receives the session's start packet, then every confirmed tick. A
@@ -73,7 +73,7 @@ export function host<E = never, R = never>(
     const { match, signature, maxPlayers, maxPrediction, ...rest } = options
     const authority = options.authority ?? child.session.room ?? "0"
     const session = open<E, R>(child, { ...rest, role: "authority", authority })
-    const wire = protocol({
+    const wire = sessionProtocol({
       scene: session.program.name, signature,
       ...(maxPlayers !== undefined && { maxPlayers }),
       ...(maxPrediction !== undefined && { maxPrediction })
@@ -145,7 +145,7 @@ export function host<E = never, R = never>(
 
 export interface Client<E = never, R = never> {
   readonly session: Running<E, R>
-  readonly wire: Protocol
+  readonly wire: Wire
   readonly player: string | null
   /** Submit this peer's frame for the next tick and predict it. */
   readonly tick: (frame?: Frame) => Effect.Effect<void, Transport.Failure | TickFailed | E, R>
@@ -174,7 +174,7 @@ export function join<E = never, R = never>(
   return Effect.gen(function*() {
     const { match, signature, player, maxPlayers, maxPrediction, ...rest } = options
     const first = yield* connection.receive
-    const wire = protocol({
+    const wire = sessionProtocol({
       scene: (logic.contract as { readonly name: string }).name, signature,
       ...(maxPlayers !== undefined && { maxPlayers }),
       ...(maxPrediction !== undefined && { maxPrediction })

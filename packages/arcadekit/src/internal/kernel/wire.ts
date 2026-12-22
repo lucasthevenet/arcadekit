@@ -79,7 +79,7 @@ export interface ProtocolOptions {
  * @category Multiplayer
  * @since 1.0.0-alpha.3
  */
-export function protocol(options: ProtocolOptions) {
+export function sessionProtocol(options: ProtocolOptions) {
   const { scene, signature, maxPlayers = 16, maxPrediction = 12 } = options
   const maxCommit = maxInput * maxPlayers + 1024
 
@@ -137,4 +137,4 @@ export function protocol(options: ProtocolOptions) {
   }
 }
 
-export type Protocol = ReturnType<typeof protocol>
+export type Wire = ReturnType<typeof sessionProtocol>
