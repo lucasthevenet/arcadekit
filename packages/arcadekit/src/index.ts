@@ -8,6 +8,8 @@ export * as Player from "./Player.js"
 export * as Event from "./Event.js"
 /** Describe the controls a scene reads each tick and bind them to physical devices at the host boundary. */
 export * as Input from "./Input.js"
+/** Declare named actions with their default bindings, sample them into frames and predict a frame that is late. */
+export * as Actions from "./Actions.js"
 /** Define game rules, advance a deterministic tick and select named children from the parent model. */
 export * as Scene from "./Scene.js"
 /** Choose a fixed simulation rate and convert elapsed time into whole steps and an interpolation fraction. */
