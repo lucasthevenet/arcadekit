@@ -184,3 +184,19 @@ const FrameView = Screen.scene(Frame.logic({ children: () => ({ plain: Session.l
   view: h => h.div.children("frame")
 })
 void (Story.run(FrameView) satisfies Effect.Effect<unknown, never, Scope.Scope>)
+
+// 14. A session is never certain: its room may not have answered, or its checkpoint may be refused.
+const Tally = Scene.simulation({ name: "Tally", model: Schema.Struct({ n: Schema.Int }), shares: ({ model }) => model })
+const TallyLogic = Tally.logic({ init: () => ({ n: 0 }) })
+const Watcher = Scene.local({ name: "Watcher", model: Schema.Struct({ n: Schema.Int }) })
+const Sure = Screen.scene(Watcher.logic({
+  uses: [Tally], init: () => ({ n: 0 }), children: () => ({ tally: Session.local(TallyLogic) }),
+  step: $ => $.evolve({ n: $.get(Tally).n })
+})).make({ view: h => h.div.children("watching") })
+// @ts-expect-error Watcher counts on a session that may not be there.
+void (Story.run(Sure) satisfies Effect.Effect<unknown, never, Scope.Scope>)
+const Unsure = Screen.scene(Watcher.logic({
+  uses: [Scene.optional(Tally)], init: () => ({ n: 0 }), children: () => ({ tally: Session.local(TallyLogic) }),
+  step: $ => $.evolve({ n: $.get(Tally)?.n ?? 0 })
+})).make({ view: h => h.div.children("watching") })
+void (Story.run(Unsure) satisfies Effect.Effect<unknown, never, Scope.Scope>)

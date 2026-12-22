@@ -29,7 +29,7 @@ const Lobby = Scene.local({
   name: "Lobby", model: Schema.Struct({ said: Schema.Array(Schema.String) })
 })
 const LobbyLogic = Lobby.logic({
-  uses: [Race],
+  uses: [Scene.optional(Race)],
   init: () => ({ said: [] }),
   children: () => ({ race: Session.online(RaceLogic, { room: "harbor", seats: 2 }) }),
   on: { Race: { Pushed: ($, { by }) => $.evolve({ said: said => [...said, by] }) } }

@@ -373,10 +373,12 @@ type NameIn<V> = ShapeOfLogic<LogicIn<V>>["name"]
 
 /**
  * The children a scene always selects. A conditional child is not certain, so depending on it takes `Scene.optional`.
- * An array is certain because an empty collection still reads.
+ * Neither is a session: its room may not have answered, its link may be lost, and a checkpoint it was told to resume
+ * from may be refused. An array is certain because an empty collection still reads.
  */
+type Uncertain = false | null | undefined | { readonly mount: "session" }
 type Provided<B> = {
-  readonly [K in keyof B]: [Extract<B[K], false | null | undefined>] extends [never] ? InScope<NameIn<B[K]>> : never
+  readonly [K in keyof B]: [Extract<B[K], Uncertain>] extends [never] ? InScope<NameIn<B[K]>> : never
 }[keyof B]
 
 /** What a scene puts in scope for its subtree. It never provides itself to itself, since a lookup skips the reader. */

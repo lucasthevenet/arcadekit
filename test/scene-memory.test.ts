@@ -54,7 +54,7 @@ describe("bounded memory", () => {
     Effect.runPromise(Effect.scoped(Effect.gen(function*() {
       const Log = Scene.local({ name: "Log", model: Schema.Struct({ heard: Schema.Int }) })
       const LogLogic = Log.logic({
-        uses: [Counter],
+        uses: [Scene.optional(Counter)],
         init: () => ({ heard: 0 }),
         on: { Counter: { Tick_: $ => $.evolve({ heard: n => n + 1 }) } }
       })

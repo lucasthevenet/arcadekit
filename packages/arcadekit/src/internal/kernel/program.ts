@@ -102,9 +102,14 @@ interface Views {
  * The children of one node: what its logic selects, then what its view places. A view also says which view draws
  * each slot, which is how the tree below the root finds its views without a registry.
  */
-function select(node: Asked, at: Place, roster: readonly string[], reads: Reads, views: Views): readonly Picked[] {
+function select(
+  node: Asked, at: Place, roster: readonly string[], reads: (path: string) => Reads, views: Views,
+  ahead?: (named: readonly Picked[]) => void
+): readonly Picked[] {
   const { scene, model, props, key } = node
   const named = (scene.children?.({ model, props, key, roster }) ?? []).filter((child): child is Child => child !== false)
+  // A logic's own children never depend on the view, so they can be there before the view is asked and reads them.
+  if (at.view) ahead?.(named.map(child => ({ ...child, path: pathOf(at.path, child) })))
   // A view may place a child on how a session stands with its room, so the links of this commit come with the reads.
   const links = new Map<string, Link>()
   for (const child of named) {
@@ -112,11 +117,37 @@ function select(node: Asked, at: Place, roster: readonly string[], reads: Reads,
     const link = views.link(pathOf(at.path, child))
     if (link) links.set(child.name, link)
   }
-  const drawn = views.ask(node, at, reads, links)
+  const drawn = views.ask(node, at, reads(at.path), links)
   return once([...named, ...drawn?.placed ?? []].map(child => {
     const view = child.view ?? (child.name === undefined ? undefined : drawn?.drawn.get(child.name))
     return { ...child, ...(view && { view }), path: pathOf(at.path, child) }
   }))
+}
+
+/** Where a node of a session's simulation sits in the local tree. Its root takes the path of the session node. */
+const shownAt = (session: string, { under, within }: Foreign) =>
+  under === undefined ? session : session + within.slice(within.indexOf("/"))
+
+/**
+ * The whole simulation behind one session node, by path, for a view inside it to read. It stands apart from the walk,
+ * which reaches a node only after the views above it have been asked.
+ */
+function arrival(session: Live, seen: Inside): ReadonlyMap<string, Live> {
+  const door: Live = { ...session, children: [] }
+  const byName = new Map<string, Live>(), byPath = new Map<string, Live>()
+  for (const foreign of seen.nodes) {
+    const parent = foreign.under === undefined ? door : byName.get(foreign.under)
+    if (!parent) continue
+    const path = shownAt(session.node.path, foreign)
+    const live: Live = {
+      node: { ...foreign.node, path }, scene: foreign.scene, props: foreign.props, parent, owner: foreign.owner,
+      children: [], remote: { at: session.node.path, within: foreign.within }
+    }
+    parent.children.push(live)
+    byName.set(foreign.within, live)
+    byPath.set(path, live)
+  }
+  return byPath
 }
 
 /** The children of a node. A session node stands for the simulation inside it, so its own children answer in its place. */
@@ -165,18 +196,14 @@ export function program(root: Record_, {
     of: undefined, at: new Map()
   }
 
-  /** What a view may read when the commit asks it for children: the tree as it stood when that commit began. */
-  function sight(order: readonly Live[], model: (live: Live) => unknown) {
+  /** What a view may read when the commit asks it for children. `find` names the node that reads for a path. */
+  function sight(find: (path: string) => Live | undefined, model: (live: Live) => unknown) {
     const read = (target: Live) => {
       const value = model(target)
       return target.scene.shares ? target.scene.shares({ model: value, props: target.props }) : value
     }
     return (path: string): Reads => {
-      // The walk fills `order` root-down, so a view reads the ancestors and the siblings already placed above it.
-      if (order.length === 0) return unread
-      // A node the previous tree did not hold reads through the nearest ancestor it did.
-      const reader = order.find(live => live.node.path === path && live.session === undefined) ??
-        order.filter(live => path.startsWith(live.node.path + "/")).at(-1)
+      const reader = find(path)
       if (!reader) return unread
       return {
         get: (scene, key) => {
@@ -222,6 +249,10 @@ export function program(root: Record_, {
   interface Visitor<P> {
     readonly own: (child: Picked, at: Place, parent: P | undefined) => { readonly node: Node; readonly next: P } | undefined
     readonly remote: (foreign: Foreign, at: Place, parent: P) => P
+    /** Before a node's view is asked: the children its logic selected. */
+    readonly ahead?: (named: readonly Picked[], parent: P) => void
+    /** Before the views inside a session are asked: everything the session shows. */
+    readonly arrive: (seen: Inside, parent: P) => void
   }
 
   /**
@@ -239,13 +270,14 @@ export function program(root: Record_, {
         const self = {
           scene: child.scene, model: node.model, props: child.props ?? {}, key: node.key, world: node.world
         }
-        for (const picked of select(self, at, roster, reads(at.path), views)) {
+        for (const picked of select(self, at, roster, reads, views, named => visitor.ahead?.(named, next))) {
           step(picked, { path: picked.path, view: picked.view, seats: at.seats }, next)
         }
         return
       }
       const seen = inside?.(at.path, child.session)
       if (!seen) return
+      visitor.arrive(seen, next)
       const seats = seatsOf(seen.roster)
       const above = new Map<string, { readonly at: Place; readonly held: P; readonly drawn: Placement | undefined }>()
       for (const foreign of seen.nodes) {
@@ -255,7 +287,7 @@ export function program(root: Record_, {
         const drawing = foreign.under === undefined ? at.view
           : foreign.slot === undefined ? undefined : up!.drawn?.drawn.get(foreign.slot)
         const here: Place = {
-          path: foreign.under === undefined ? at.path : at.path + foreign.within.slice(foreign.within.indexOf("/")),
+          path: shownAt(at.path, foreign),
           view: drawing,
           seats
         }
@@ -289,7 +321,10 @@ export function program(root: Record_, {
     const views = placements.of === state
       ? reusing(placements.at, state.tick)
       : asking(new Map(), state.tick, () => 0)
-    walk<Live>(state.roster, sight(order, live => live.node.model), views, {
+    const arrived = new Map<string, Live>()
+    const find = (path: string) => arrived.get(path) ?? order.find(live => live.node.path === path)
+    walk<Live>(state.roster, sight(find, live => live.node.model), views, {
+      arrive: (seen, parent) => arrival(parent, seen).forEach((live, path) => arrived.set(path, live)),
       own(child, at, parent) {
         const { scene, props = {}, path } = child
         let own = state.nodes[taken]
@@ -332,6 +367,8 @@ export function program(root: Record_, {
   /** What the commit needs of the node above: its last life, the seat that opened it and who owns it. */
   interface Above {
     readonly live: Live | undefined
+    /** The node itself, for the views below it to read through: this commit's own when it has no last life. */
+    readonly at: Live | undefined
     readonly opener: string | null
     readonly owner: string | null
   }
@@ -342,46 +379,85 @@ export function program(root: Record_, {
     before: ReadonlyMap<string, Live>,
     desk: ReadonlyMap<Live, Pick<Node, "model" | "timers" | "random" | "world">>,
     changed: ReadonlyMap<Live, string>,
-    order: readonly Live[] = [],
+    shown: ReadonlyMap<string, Live> = new Map(),
     routed: (path: string, action: string) => number = () => 0
   ): State {
     const nodes: Node[] = []
     const record = new Map<string, Placement | undefined>()
     const views = asking(record, state.tick, routed)
-    walk<Above>(state.roster, sight(order, live => desk.get(live)?.model ?? live.node.model), views, {
-      own(child, _at, parent) {
-        const { path, scene, key = null, props = {} } = child
-        const found = before.get(path), live = found?.scene === scene ? found : undefined
-        const owner = scene.owned ? key : parent?.owner ?? null
-        let node: Node
-        if (live) node = { ...live.node, ...desk.get(live)! }
-        else {
-          const opener = tier === "simulation" || owner !== null || scene.owner === "shared" || !parent ? null
-            : (parent.live && changed.get(parent.live)) ?? parent.opener
-          let random = hash(`${state.seed}/${path}/${state.tick}`)
-          const stream = () => {
-            const [value, next] = draw(random)
-            random = next
-            return value
-          }
-          // `init` is the only place that fills a world from nothing, so it alone receives the writer.
-          let model: unknown
-          const born = (world: unknown) => {
-            model = scene.init?.({ key, props, random: stream, world }) ?? {}
-          }
-          let world: unknown
-          if (scene.world === undefined) born(undefined)
-          else world = initial(scene.world, writer => void born(writer))
-          node = {
-            path, key, mounted: state.tick, opener, model, timers: [], random,
-            ...(scene.world !== undefined && { world })
-          }
+    /** Nodes this commit mounts, made once whether a view above them asks first or the walk reaches them first. */
+    const born = new Map<string, { readonly node: Node; readonly next: Above }>()
+    /** The simulation behind each session as it stands now, by path. */
+    const arrived = new Map<string, Live>()
+    const make = (child: Picked, parent: Above | undefined) => {
+      const known = born.get(child.path)
+      if (known) return known
+      const { path, scene, key = null, props = {} } = child
+      const found = before.get(path), live = found?.scene === scene ? found : undefined
+      const owner = scene.owned ? key : parent?.owner ?? null
+      let node: Node
+      if (live) node = { ...live.node, ...desk.get(live)! }
+      else {
+        const opener = tier === "simulation" || owner !== null || scene.owner === "shared" || !parent ? null
+          : (parent.live && changed.get(parent.live)) ?? parent.opener
+        let random = hash(`${state.seed}/${path}/${state.tick}`)
+        const stream = () => {
+          const [value, next] = draw(random)
+          random = next
+          return value
         }
-        nodes.push(node)
-        return { node, next: { live, opener: node.opener, owner } }
+        // `init` is the only place that fills a world from nothing, so it alone receives the writer.
+        let model: unknown
+        const fill = (world: unknown) => {
+          model = scene.init?.({ key, props, random: stream, world }) ?? {}
+        }
+        let world: unknown
+        if (scene.world === undefined) fill(undefined)
+        else world = initial(scene.world, writer => void fill(writer))
+        node = {
+          path, key, mounted: state.tick, opener, model, timers: [], random,
+          ...(scene.world !== undefined && { world })
+        }
+      }
+      const at: Live = live ?? {
+        node, scene, props, parent: parent?.at, owner, children: [],
+        ...(child.session !== undefined && { session: child.session })
+      }
+      const made = { node, next: { live, at, opener: node.opener, owner } }
+      if (live) return made
+      born.set(path, made)
+      if (parent !== undefined && parent.live === undefined) parent.at?.children.push(at)
+      return made
+    }
+    /**
+     * Mount what the logic of a new node selects, all the way down, before its view is asked. The types call those
+     * children certain, so a view that reads one in its very first commit must find it.
+     */
+    const ahead = (named: readonly Picked[], parent: Above) => {
+      if (parent.live !== undefined) return
+      for (const child of named) {
+        const { node, next } = make(child, parent)
+        if (child.session !== undefined || next.live !== undefined) continue
+        const { scene, props = {} } = child
+        const below = scene.children?.({ model: node.model, props, key: node.key, roster: state.roster }) ?? []
+        ahead(below.filter((one): one is Child => one !== false).map(one => ({ ...one, path: pathOf(child.path, one) })), next)
+      }
+    }
+    const find = (path: string) => arrived.get(path) ?? born.get(path)?.next.at ?? shown.get(path)
+    walk<Above>(state.roster, sight(find, live => desk.get(live)?.model ?? live.node.model), views, {
+      own(child, _at, parent) {
+        const made = make(child, parent)
+        nodes.push(made.node)
+        return made
+      },
+      ahead,
+      arrive: (seen, parent) => {
+        if (parent.at) arrival(parent.at, seen).forEach((live, path) => arrived.set(path, live))
       },
       // A simulation node is the session's own; the local tier only hangs the children of its view on it.
-      remote: (foreign, at) => ({ live: before.get(at.path), opener: null, owner: foreign.owner })
+      remote: (foreign, at) => ({
+        live: before.get(at.path), at: arrived.get(at.path), opener: null, owner: foreign.owner
+      })
     })
     const next = { ...state, nodes }
     placements = { of: next, at: record }
@@ -656,7 +732,7 @@ export function program(root: Record_, {
       const live = shown.get(path)
       return live === undefined ? 0 : strongest(hears, input, live, action)
     }
-    const next = commit({ tick: now, seed: state.seed, roster, spent }, before, desk, changed, order, routed)
+    const next = commit({ tick: now, seed: state.seed, roster, spent }, before, desk, changed, shown, routed)
     for (const event of events) probe.emitted?.(event)
     return next
   }

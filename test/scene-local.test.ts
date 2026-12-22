@@ -64,4 +64,37 @@ describe("the local host", () => {
       expect((yield* story.view(Top))?.links.get("sim")?.status).toBe("connecting")
       expect(yield* story.model(Sim)).toBeUndefined()
     }))))
+
+  it("lets a view read the children its own logic always selects from its very first commit", () =>
+    Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+      const seen: number[] = []
+      const Score = Scene.local({
+        name: "Score", model: Schema.Struct({ points: Schema.Int }), shares: ({ model }) => model.points
+      })
+      const ScoreLogic = Score.logic({ init: ({ random }) => ({ points: Math.floor(random() * 1000) }) })
+      const Row = Scene.local({ name: "Row", key: Schema.String })
+      const RowView = Screen.scene(Row.logic({ uses: [Score] })).make({ view: h => h.p.children(String(h.get(Score))) })
+      const Sheet = Scene.local({ name: "Sheet" })
+      const SheetLogic = Sheet.logic({ uses: [Score], children: () => ({ score: Scene.child(ScoreLogic) }) })
+      const SheetView = Screen.scene(SheetLogic).make({
+        view: h => {
+          // What a view places may follow from what it read, so a child that reads as missing mounts the wrong scene.
+          const points = h.get(Score)
+          seen.push(points)
+          return h.div.children(h.place(RowView, { key: `at-${points}` }))
+        }
+      })
+      const Hall = Scene.local({ name: "Hall", model: Schema.Struct({ open: Schema.Boolean }), messages: [Toggle] })
+      const HallLogic = Hall.logic({
+        init: () => ({ open: false }),
+        children: ({ model }) => ({ sheet: model.open && Scene.child(SheetLogic) }),
+        update: { Toggle: $ => $.evolve({ open: open => !open }) }
+      })
+      const story = yield* Story.run(Screen.scene(HallLogic).make({ view: h => h.div.children(h.children.sheet(SheetView)) }))
+      yield* story.send(Hall, new Toggle())
+      yield* story.tick(3)
+      const { points } = (yield* story.model(Score))!
+      expect(new Set(seen)).toEqual(new Set([points]))
+      expect(story.state.nodes.filter(node => node.path.includes("Row")).map(node => node.key)).toEqual([`at-${points}`])
+    }))))
 })

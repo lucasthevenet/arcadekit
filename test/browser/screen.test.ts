@@ -108,13 +108,16 @@ it.live("a rebind is saved, and the next run starts from it", () => Effect.gen(f
     uses: [Actions.Bindings],
     press: { load: $ => $.send(Actions.Bindings, new Actions.Listen({ seat: 0, action: Pad.load.id })) }
   })
-  const SetupView = Screen.scene(SetupLogic).make({ view: h => h.p.children("setup") })
+  const SetupView = Screen.scene(SetupLogic).make({
+    view: h => h.p.attrs({ class: "setup" }).children(h.get(Actions.Bindings).listening ? "listening" : "idle")
+  })
   yield* Effect.forkScoped(Screen.run(SetupView, element, { actions: [Pad] }).pipe(
     Effect.provideService(Actions.BindingStore, store)
   ))
-  yield* wait(100)
+  const shown = () => element.querySelector(".setup")?.textContent
+  yield* until(() => expect(shown()).toBe("idle"))
   yield* Effect.promise(() => userEvent.keyboard("l"))
-  yield* wait(100)
+  yield* until(() => expect(shown()).toBe("listening"))
   yield* Effect.promise(() => userEvent.keyboard("q"))
   yield* until(() => expect(saved).toEqual([[{ action: "probe.load", sources: [Actions.key("KeyQ")], seat: 0 }]]))
 }))
@@ -127,10 +130,13 @@ it.live("text typed into a field stays in the field", () => Effect.gen(function*
   yield* Effect.forkScoped(Screen.run(RootView, element, { actions: [Pad] }).pipe(
     Effect.provideService(Profile, { name: Effect.succeed("Ada") }), Effect.provide(memory)
   ))
-  yield* wait(100)
+  const ticks = () => Number(element.querySelector<HTMLElement>(".root")?.dataset["ticks"])
+  yield* until(() => expect(ticks()).toBeGreaterThan(0))
   field.focus()
   yield* Effect.promise(() => userEvent.keyboard("lo{Backspace}"))
-  yield* wait(100)
+  // Nothing may happen, so give the scene ten more ticks to get it wrong.
+  const typed = ticks()
+  yield* until(() => expect(ticks()).toBeGreaterThan(typed + 10))
   expect(field.value).toBe("l")
   expect(element.querySelector(".root")?.textContent).toBe("none")
 }))
