@@ -23,12 +23,11 @@ export const CourtView = Canvas.scene(CourtLogic).make({
       court(ctx, model, { x: h.lerp(m => m.x), y: h.lerp(m => m.y) }, sideOf(h.all(Paddle), h.seats[0]?.player)))
 })
 
-/** The nav buttons of one paddle. Every peer draws every paddle, and only its own player's has controls. */
+/** The nav buttons of one paddle. A page draws them for the players at it, and for nobody else. */
 export const PaddleScreen = Screen.scene(PaddleLogic).make({
   view: h => {
     const arrow = (d: string) =>
       h.svg.attrs({ viewBox: "0 0 24 24", "aria-hidden": "true" }).children(h.path.attr("d", d))
-    if (!h.seats.some(({ player }) => player === h.key)) return h.span()
     return h.span.class("pad").children(
       h.button.attrs({ id: "up", "aria-label": "Move up" }).on("click", new Nudge({ by: -46 }))
         .children(arrow("M5 11l7-7 7 7M12 5v15")),
@@ -67,7 +66,7 @@ export const CourtScreen = Screen.scene(CourtLogic).make({
         h.output("30 Hz · Tick " + model.tick)
       ),
       h.nav.attr("aria-label", "Game controls").children(
-        h.children.paddles(PaddleScreen),
+        ...h.seats.map(({ player }) => h.children.paddles(PaddleScreen, { key: player })),
         h.button.attrs({ id: "start", ...(model.playing ? { disabled: "" } : {}) }).on("click", new Serve())
           .children(model.playing ? "Rally · " + model.rally : won ? "Play again" : "Serve")
       )

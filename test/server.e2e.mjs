@@ -74,6 +74,9 @@ test("two pages share one court over a WebSocket", async ({ browser }) => {
     assert.equal(JSON.parse(extra.packets[0]).player, null)
     await extra.page.close()
 
+    // Each page has the arrows of its own paddle, the second player's included.
+    for (const { page } of [left, right]) assert.equal(await page.locator("#up:visible").count(), 1)
+
     // Both players hold a control and one serves. Every page sees the same confirmed score.
     await left.page.keyboard.down("ArrowUp")
     await right.page.keyboard.down("ArrowDown")
@@ -90,7 +93,8 @@ test("two pages share one court over a WebSocket", async ({ browser }) => {
     await right.page.keyboard.up("ArrowDown")
     assert.deepEqual(host.session.confirmed.roster, ["0", "1"])
     assert.equal(host.peers.filter(peer => peer.live).length, 2)
-    assert.ok(host.peers.every(peer => peer.received > 20 && peer.sent > 20))
+    // The second page may have joined only a few ticks ago, so give its traffic time to add up.
+    await until(host, () => host.peers.every(peer => peer.received > 20 && peer.sent > 20), "both pages traded frames")
 
     // One page goes away for five seconds. Its clock stops, the room goes on, and the page is current when it returns.
     // The tick that was running when the page went away may still be drawn, so the clock is read two frames later.

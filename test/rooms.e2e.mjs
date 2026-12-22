@@ -67,7 +67,8 @@ test("matchmaking, invitations, spectator access and reconnection over WebSocket
     const spare = await skipper("Spare", invitation)
     await spare.page.click("#accept")
     await spare.page.waitForFunction(() => document.querySelector("p").textContent.includes("used or expired"))
-    await a.page.waitForSelector("#trim:enabled")
+    // Each page has the controls of its own skipper, the second player's included.
+    await Promise.all([a, b].map(({ page }) => page.waitForSelector("#trim:enabled")))
     await a.page.keyboard.press("Space")
     await a.page.waitForFunction(() => document.querySelector("#trim").textContent === "Sailing…")
     await c.page.waitForFunction(() => !document.querySelector("#coral").textContent.endsWith(" 0%"))

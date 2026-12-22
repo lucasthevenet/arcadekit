@@ -47,11 +47,11 @@ export const CupCanvas = Canvas.scene(CourseLogic).make({
   view: (h, model) => h.paint("cup", ctx => draw(ctx, model, h.tick, side => h.lerp(m => m[side].distance)))
 })
 
-/** The controls of one skipper. Every peer draws every skipper, and only its own player's has a trim button. */
+/** The controls of one skipper. A page draws them for the players at it, and for nobody else. */
 export const SkipperScreen = Screen.scene(SkipperLogic).make({
   view: h => {
     const course = h.get(Course)
-    if (course === undefined || course.winner || !h.seats.some(({ player }) => player === h.key)) return h.span()
+    if (course === undefined || course.winner) return h.span()
     const progress = course.tick + 1
     const waiting = progress < countdown
     const cooling = course[h.props.side].next > progress
@@ -84,7 +84,7 @@ export const CupScreen = Screen.scene(CourseLogic).make({
       ),
       h.viewport(CupCanvas, { label: "Two boats racing to the windward mark. Trim the sail to catch a gust." }),
       h.div.class("info").children(
-        h.children.skippers(SkipperScreen),
+        ...h.seats.map(({ player }) => h.children.skippers(SkipperScreen, { key: player })),
         h.output("Race tick " + model.tick)
       ),
       h.p.attr("role", "status").children(

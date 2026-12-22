@@ -6,7 +6,7 @@
  * `design/rendering-api/PLAN.md` added around it: the rollback timeline, replay format 9 and wire version 8. Every
  * edit is applied in place and restored in a `finally`, so an interrupted run leaves the tree as it found it.
  *
- * node --experimental-strip-types scripts/sabotage-session.ts [--only <text>]
+ * node --experimental-strip-types scripts/sabotage-session.ts [--only <text>] [--from <text>]
  */
 import { spawnSync } from "node:child_process"
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
@@ -126,7 +126,8 @@ const sabotages: readonly Sabotage[] = [
     edits: [["      queue(player).push({ to, tag: message._tag, body: message })", "      queue(authority ?? player).push({ to, tag: message._tag, body: message })"]] },
   { rule: "a frozen session still ticks", breaks: "a frozen local session does not advance",
     file: "internal/kernel/session.ts",
-    edits: [["        if (frozen) return Effect.succeed(line.predicted)\n", ""]] },
+    edits: [["        if (frozen) return Effect.succeed(line.predicted)\n",
+      "        if (frozen && seats < 0) return Effect.succeed(line.predicted)\n"]] },
 
   // The wire
   { rule: "the wire drops press groups", breaks: "carries a press group across the wire",
@@ -386,7 +387,10 @@ function run(): { readonly failed: readonly string[]; readonly passed: readonly 
 }
 
 const only = process.argv.includes("--only") ? process.argv[process.argv.indexOf("--only") + 1] : undefined
-const chosen = only === undefined ? sabotages : sabotages.filter(it => it.rule.includes(only))
+/** Carry on from one rule, after a run that stopped there. */
+const from = process.argv.includes("--from") ? process.argv[process.argv.indexOf("--from") + 1] : undefined
+const chosen = (from === undefined ? sabotages : sabotages.slice(sabotages.findIndex(it => it.rule.includes(from))))
+  .filter(it => only === undefined || it.rule.includes(only))
 
 /** `--check` only verifies that every edit still matches its file, which is cheap and catches a stale sabotage. */
 if (process.argv.includes("--check")) {
