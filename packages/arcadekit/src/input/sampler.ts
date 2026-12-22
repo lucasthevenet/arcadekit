@@ -217,8 +217,10 @@ export function sampler(options: SamplerOptions): Sampler {
           if (quantized !== 0) actions[action.id] = quantized
           continue
         }
+        // An action already held keeps that press: a second source going down is not a second press.
+        const before = action.age > 0
         const holding = action.buttons.some(isDown)
-        let pressed = action.buttons.some(source => edges.has(sourceKey(source)))
+        let pressed = !before && action.buttons.some(source => edges.has(sourceKey(source)))
         if (pressed) action.age = 0
         else if (holding && action.interval > 0 && action.age >= action.delay &&
           (action.age - action.delay) % action.interval === 0) pressed = true

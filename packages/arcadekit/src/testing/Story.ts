@@ -11,6 +11,15 @@ import { load, save } from "../internal/kernel/checkpoint.js"
 import { program } from "../internal/kernel/program.js"
 import type { Child, Fact, Input, Model, Note, Record_, State } from "../internal/kernel/records.js"
 import { Id as PlayerId } from "../internal/roster.js"
+import type { ButtonSource } from "../input/actions.js"
+import type { GamepadState } from "../input/signals.js"
+import type { TickFailed } from "../internal/errors.js"
+import { BindingsLogic, BindingStore } from "../input/rebinding.js"
+import { shell } from "../internal/kernel/local.js"
+import type { InScope } from "../internal/kernel/contract.js"
+import type { AnyScreen, RootLogic, Screen, Snapshot } from "../internal/kernel/screen.js"
+import { declared, type Options as StationOptions, stations } from "../internal/kernel/station.js"
+import type { SessionRecording } from "../replay/session.js"
 
 export interface Cursor<D extends Scene.Spec> {
   readonly state: Scene.State<D>
@@ -386,4 +395,142 @@ export function simulate<S extends Scene.Shape, U, B, R>(
   options?: Scene.Placement<S> & Settings
 ): Story {
   return open(logic, (options ?? {}) as Settings, [])
+}
+
+/** Virtual devices over a whole local tree. Every method is an Effect, because a local handler may start one. */
+export interface Local {
+  /** The last local commit. */
+  readonly state: State
+  readonly tick: (ticks?: number) => Effect.Effect<void, TickFailed, Scope.Scope>
+  /** Hold a control on a seat until it is set again. It goes through the same routing as hardware. */
+  readonly hold: <const A extends Action>(seat: number, action: A, value: ActionValue<A>) => Effect.Effect<void>
+  /** Hold for one tick, release for one tick. */
+  readonly press: (seat: number, action: Action<string, Button>) => Effect.Effect<void, TickFailed, Scope.Scope>
+  /** Press a physical button through the seat's bindings, for rebinding screens and buttons bound to two actions. */
+  readonly tap: (seat: number, source: ButtonSource) => Effect.Effect<void, TickFailed, Scope.Scope>
+  /** Raise a message as this node's view would. */
+  readonly send: <C extends Scene.AnyContract>(
+    scene: C, message: { readonly _tag: string }, ...key: Address<C>
+  ) => Effect.Effect<void>
+  /** The model of a node of either tier, or `undefined` when it does not exist. */
+  readonly model: <C extends Scene.AnyContract>(
+    scene: C, ...key: Address<C>
+  ) => Effect.Effect<ShapeIn<C>["model"] | undefined>
+  /** What the node's `$.input` holds this tick, through the routing of its own tier. */
+  readonly input: <C extends Scene.AnyContract>(scene: C, ...key: Address<C>) => Effect.Effect<
+    { readonly [K in keyof ShapeIn<C>["input"]]: ActionValue<ShapeIn<C>["input"][K]> } | undefined
+  >
+  /** One node as its view sees it, including the children the view places. */
+  readonly view: <C extends Scene.AnyContract>(scene: C, ...key: Address<C>) => Effect.Effect<Snapshot | undefined>
+  /** The frames of one session so far, which is what a replay needs. */
+  readonly recording: (session: Scene.AnyContract) => Effect.Effect<SessionRecording | undefined>
+  readonly checkpoint: (session: Scene.AnyContract) => Effect.Effect<string | undefined>
+}
+
+const padState = (button: number): GamepadState => ({
+  connected: true,
+  axes: [],
+  buttons: Array.from({ length: button + 1 }, (_, at) => ({ pressed: at === button, value: at === button ? 1 : 0 }))
+})
+
+/** A story starts from the declared bindings. A rebind lives in the scene, so there is nothing to keep. */
+const forgets: BindingStore["Service"] = { load: Effect.succeed([]), save: () => Effect.void }
+
+/**
+ * Run a whole application headless. Views are evaluated for the children they place, and nothing is painted.
+ *
+ * @category Constructors
+ * @since 1.0.0-alpha.3
+ */
+export function run<S extends Scene.Shape, U, B, R, R2>(
+  screen: Screen<RootLogic<S, U, B, R>, R2>, options: Settings & StationOptions = {}
+): Effect.Effect<Local, never, Exclude<R | R2, InScope<"Bindings"> | Scope.Scope | BindingStore> | Scope.Scope> {
+  return Effect.gen(function*() {
+    const tree = shell(screen as AnyScreen, {
+      ...options,
+      record: true,
+      above: [{ scene: recordOf(BindingsLogic)!, props: { actions: declared(options.actions), saved: [] } }]
+    })
+    const seats = stations(tree, options)
+    const held = new Map<number, Map<string, number | Press>>()
+    const own = (seat: number) => held.get(seat) ?? held.set(seat, new Map()).get(seat)!
+    /** Physical buttons a tap put down for one tick. */
+    let down: readonly ButtonSource[] = []
+
+    const node = (scene: Scene.AnyContract, key: string | undefined) =>
+      [...tree.snapshots().values()].find(at => at.name === scene.name && (key === undefined || at.key === key))
+    const sessionAt = (scene: Scene.AnyContract) =>
+      [...tree.sessions].find(([, running]) => running.program.name === scene.name)?.[1]
+
+    const step = Effect.gen(function*() {
+      for (const source of down) {
+        if (source._tag === "Key") seats.seats.forEach(seat => seat.key(source.code, true))
+        else seats.seats.forEach(seat => seat.poll([padState(source.button)]))
+      }
+      const frames = seats.frames(down.some(source => source._tag === "Pad") ? [] : undefined)
+      for (const [seat, actions] of held) {
+        const frame = frames[String(seat)]
+        if (frame) frames[String(seat)] = { ...frame, actions: { ...frame.actions, ...Object.fromEntries(actions) } }
+      }
+      yield* Effect.provideService(tree.tick(frames), BindingStore, forgets)
+      for (const source of down) {
+        if (source._tag === "Key") seats.seats.forEach(seat => seat.key(source.code, false))
+        else seats.seats.forEach(seat => seat.poll([]))
+      }
+      down = []
+      seats.refresh()
+    })
+
+    return {
+      get state() { return tree.state },
+      tick: (ticks = 1) => {
+        if (!Number.isSafeInteger(ticks) || ticks < 1) throw new RangeError("Expected a positive number of ticks")
+        return Effect.forEach(Array.from({ length: ticks }), () => step, { discard: true })
+      },
+      hold: (seat, action, value) =>
+        Effect.sync(() => {
+          const was = own(seat).get(action.id)
+          const holding = typeof value === "boolean" ? value : value !== 0
+          own(seat).set(
+            action.id,
+            action.control._tag === "Axis"
+              ? Number(value)
+              : { held: holding, pressed: holding && !(typeof was === "object" && was.held) }
+          )
+        }),
+      press: (seat, action) =>
+        Effect.gen(function*() {
+          own(seat).set(action.id, { held: true, pressed: true })
+          yield* step
+          own(seat).delete(action.id)
+          yield* step
+        }),
+      tap: (seat, source) =>
+        Effect.gen(function*() {
+          if (!seats.tap(seat, source)) down = [...down, source]
+          yield* step
+          yield* step
+        }),
+      send: (scene, message, ...key) =>
+        Effect.sync(() => {
+          const at = node(scene, key[0] === undefined ? undefined : String(key[0]))
+          if (at) tree.raise({ path: at.path, message })
+        }),
+      model: (scene, ...key) =>
+        Effect.sync(() => node(scene, key[0] === undefined ? undefined : String(key[0]))?.model as never),
+      input: (scene, ...key) =>
+        Effect.sync(() => {
+          const at = node(scene, key[0] === undefined ? undefined : String(key[0]))
+          if (!at) return undefined
+          const compiled = compiledOf(scene)
+          return Object.fromEntries(Object.entries(compiled?.ids ?? {}).map(([name, action]) => {
+            const value = at.input[action.id] ?? 0
+            return [name, action.control._tag === "Axis" ? value : value !== 0]
+          })) as never
+        }),
+      view: (scene, ...key) => Effect.sync(() => node(scene, key[0] === undefined ? undefined : String(key[0]))),
+      recording: scene => Effect.sync(() => sessionAt(scene)?.recording()),
+      checkpoint: scene => Effect.sync(() => sessionAt(scene)?.checkpoint())
+    } satisfies Local
+  }) as Effect.Effect<Local, never, Exclude<R | R2, InScope<"Bindings"> | Scope.Scope | BindingStore> | Scope.Scope>
 }

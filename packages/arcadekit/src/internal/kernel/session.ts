@@ -80,6 +80,8 @@ export interface Running<E = never, R = never> {
   readonly heard: readonly Fact[]
   /** Queue a player message for the next tick. It is dropped unless the target accepts it from this player. */
   readonly send: (player: string, scene: string, message: { readonly _tag: string }, key?: string) => void
+  /** Queue a player message for a node of this simulation by its path, which a local tree addresses it by. */
+  readonly post: (player: string, note: Note) => void
   /** Take a player's queued messages into a frame, for a host that sends its own frames instead of calling `tick`. */
   readonly outgoing: (player: string, frame: Frame) => Frame
   /** Raise or lower the seat count of a local session. Raising admits a player, lowering lets one leave. */
@@ -192,6 +194,9 @@ export function open<E = never, R = never>(child: Child<AnyLogic>, options: Open
       const to = pathOf(line.predicted, scene, key)
       if (to === undefined) return
       queue(player).push({ to, tag: message._tag, body: message })
+    },
+    post(player, note) {
+      queue(player).push(note)
     },
     outgoing(player, frame) {
       const full = carried(player, frame)

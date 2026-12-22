@@ -1,0 +1,162 @@
+/// <reference types="node" />
+/**
+ * Break one rule of the local tier at a time and confirm that a check fails.
+ *
+ * `sabotage-kernel.ts` covers the tick and `sabotage-session.ts` the rollback timeline. This is their sibling for what
+ * phase 4 of `design/rendering-api/PLAN.md` added: the local pass, the captor descent, ownership of a view's children,
+ * inert views and the confirmed events a session hands its local scenes. Every edit is applied in place and restored in
+ * a `finally`, so an interrupted run leaves the tree as it found it.
+ *
+ * node --experimental-strip-types scripts/sabotage-local.ts [--only <text>]
+ */
+import { spawnSync } from "node:child_process"
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { dirname, join } from "node:path"
+
+type Source =
+  | "internal/kernel/local.ts"
+  | "internal/kernel/program.ts"
+  | "internal/kernel/routing.ts"
+
+type Edits = readonly (readonly [from: string, to: string])[]
+
+interface Sabotage {
+  readonly rule: string
+  /** The start of the check that must fail. */
+  readonly breaks: string
+  readonly file: Source
+  readonly edits: Edits
+}
+
+const sabotages: readonly Sabotage[] = [
+  // The local pass: what a session is left of a raw frame
+  { rule: "routing runs after framing instead of before", breaks: "blocks boats while the countdown",
+    file: "internal/kernel/local.ts",
+    edits: [["game.pass(state, input, path, seat)", "(input.frames[seat] ?? neutral)"]] },
+  { rule: "a local captor does not reach into a session", breaks: "blocks boats while the countdown",
+    file: "internal/kernel/program.ts",
+    edits: [["session !== undefined && hears(session, player, action)",
+      "session !== undefined && (hears(session, player, action) || true)"]] },
+
+  // Captor descent and ownership, over the conformance suite, which routes both passes of the design
+  { rule: "the captor search stops at the outermost captor", breaks: "a player's panel inside a race-wide dialog",
+    file: "internal/kernel/routing.ts",
+    edits: [["    return nested.length > 0 ? front(nested) : winner", "    return nested.length >= 0 ? winner : front(nested)"]] },
+  { rule: "player-owned beats unowned", breaks: "a race-wide modal beats", file: "internal/kernel/routing.ts",
+    edits: [["return best.owner === null ? best : next", "return best.owner === null ? next : best"]] },
+  { rule: "a shared scene answers only the seat that opened it", breaks: "gives a shared screen to every seat",
+    file: "internal/kernel/program.ts",
+    edits: [["tier === \"simulation\" || owner !== null || scene.owner === \"shared\" || !parent ? null",
+      "tier === \"simulation\" || owner !== null || !parent ? null"]] },
+
+  // Views
+  { rule: "inertness is decided by place instead of by having a view", breaks: "rebinds one seat",
+    file: "internal/kernel/local.ts",
+    edits: [["if (live.view !== undefined && modal !== undefined", "if (live.view === undefined && modal !== undefined"]] },
+  { rule: "a view does not see the node its slot already holds", breaks: "hears each lap of its own player once",
+    file: "internal/kernel/program.ts",
+    edits: [["        const found = before.get(path), live = found?.scene === scene ? found : undefined",
+      "        const found = before.get(path), live = found?.scene === scene ? undefined : found"]] },
+
+  // Confirmed events
+  { rule: "confirmed events are delivered twice", breaks: "hears each lap of its own player once",
+    file: "internal/kernel/local.ts",
+    edits: [["confirmed.push(...running.heard.slice(from))",
+      "confirmed.push(...running.heard.slice(from), ...running.heard.slice(from))"]] },
+  { rule: "confirmed events are never delivered", breaks: "hears each lap of its own player once",
+    file: "internal/kernel/local.ts",
+    edits: [["        confirmed.push(...running.heard.slice(from))", "        void from"]] },
+
+  // Effects and hosting
+  { rule: "a later life of a scene hears an old effect", breaks: "delivers an effect's result to the life",
+    file: "internal/kernel/local.ts",
+    edits: [["node.path === path && node.mounted === mounted", "node.path === path && node.mounted >= mounted"]] },
+  { rule: "an online session runs alone without a word", breaks: "refuses an online session",
+    file: "internal/kernel/local.ts",
+    edits: [["child.session.mode === \"online\"", "child.session.mode === \"online\" && dt === 0"]] }
+]
+
+const suites = ["test/harbor-local.test.ts", "test/scene-local.test.ts", "test/scene-kernel.test.ts"]
+
+const root = join(dirname(import.meta.dirname), "")
+const pathOf = (file: Source) => join(root, "packages/arcadekit/src", file)
+const report = join(root, "node_modules/.cache/sabotage-session.json")
+mkdirSync(dirname(report), { recursive: true })
+
+/** Build the package, then read which checks failed. A build error is reported, never ignored. */
+function run(): { readonly failed: readonly string[]; readonly passed: readonly string[]; readonly error?: string } {
+  const built = spawnSync("pnpm", ["--filter", "arcadekit", "run", "build"], {
+    cwd: root, encoding: "utf8", timeout: 300_000
+  })
+  if (built.status !== 0) return { failed: [], passed: [], error: `build failed\n${built.stdout}${built.stderr}` }
+  const tested = spawnSync("pnpm", [
+    "exec", "vitest", "run", "--project", "unit", ...suites, "--reporter=json", `--outputFile=${report}`
+  ], { cwd: root, encoding: "utf8", timeout: 600_000 })
+  let results: {
+    readonly testResults: readonly {
+      readonly assertionResults: readonly { readonly title: string; readonly status: string }[]
+    }[]
+  }
+  try {
+    results = JSON.parse(readFileSync(report, "utf8"))
+  } catch {
+    return { failed: [], passed: [], error: `no report\n${tested.stdout}${tested.stderr}` }
+  }
+  const mine = results.testResults.flatMap(file => file.assertionResults)
+  return {
+    failed: mine.filter(test => test.status !== "passed").map(test => test.title),
+    passed: mine.filter(test => test.status === "passed").map(test => test.title)
+  }
+}
+
+const only = process.argv.includes("--only") ? process.argv[process.argv.indexOf("--only") + 1] : undefined
+const chosen = only === undefined ? sabotages : sabotages.filter(it => it.rule.includes(only))
+
+/** `--check` only verifies that every edit still matches its file, which is cheap and catches a stale sabotage. */
+if (process.argv.includes("--check")) {
+  const stale = chosen.filter(({ file, edits }) => {
+    const source = readFileSync(pathOf(file), "utf8")
+    return edits.some(([from]) => source.split(from).length !== 2)
+  })
+  for (const { rule, file } of stale) console.log(`STALE ${rule} (${file})`)
+  if (stale.length > 0) throw new Error(`${stale.length} sabotages no longer match`)
+  console.log(`${chosen.length} sabotages match their sources`)
+  process.exit(0)
+}
+
+const healthy = run()
+if (healthy.error) throw new Error(`The unbroken local tier does not run: ${healthy.error}`)
+if (healthy.failed.length > 0) throw new Error(`The unbroken local tier fails: ${healthy.failed.join(", ")}`)
+if (healthy.passed.length === 0) throw new Error("The suites reported no checks")
+console.log(`${healthy.passed.length} local checks pass before any sabotage\n`)
+
+let missed = 0
+try {
+  for (const { rule, breaks, file, edits } of chosen) {
+    const target = pathOf(file)
+    const original = readFileSync(target, "utf8")
+    try {
+      let source = original
+      for (const [from, to] of edits) {
+        if (source.split(from).length !== 2) throw new Error(`"${rule}" no longer matches ${file}: ${from}`)
+        source = source.replace(from, () => to)
+      }
+      writeFileSync(target, source)
+      const { failed, error } = run()
+      if (error) throw new Error(`"${rule}" could not be checked: ${error}`)
+      const hit = failed.find(name => name.startsWith(breaks))
+      if (!hit) missed++
+      console.log(
+        `${hit ? "caught" : "MISSED"} ${rule}\n         ${hit ?? "expected: " + breaks}` +
+        `${failed.length > 1 ? ` (and ${failed.length - 1} more)` : ""}`
+      )
+    } finally {
+      writeFileSync(target, original)
+    }
+  }
+} finally {
+  // The tree is restored, so leave a matching build behind however the run ended.
+  spawnSync("pnpm", ["--filter", "arcadekit", "run", "build"], { cwd: root, encoding: "utf8", timeout: 300_000 })
+}
+if (missed > 0) throw new Error(`${missed} sabotages were not caught`)
+console.log(`\n${chosen.length} rules broken, ${chosen.length} caught`)

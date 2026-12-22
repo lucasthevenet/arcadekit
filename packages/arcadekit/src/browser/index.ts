@@ -15,3 +15,6 @@ export * as WebGL from "./webgl.js"
 
 /** Complete game logic with HTML and scoped renderer views. */
 export * as Browser from "./Browser.js"
+
+/** Complete the scene tree with HTML views and run it in a browser. Phase 6 renames this to `Browser`. */
+export * as Screen from "./Screen.js"

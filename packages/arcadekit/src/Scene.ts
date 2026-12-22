@@ -20,10 +20,10 @@ import type { Logic, Pick_, Placement, Shape } from "./internal/kernel/contract.
 /**
  * The scene API of the new kernel: one tree, contracts as keys, rounds within a tick.
  *
- * `simulation` declares a contract of the replicated simulation and `.logic` implements it. `optional` marks a
- * dependency that may be missing, and `child` selects one. `Scene.local` and views follow in later releases.
+ * `simulation` declares a contract of the replicated simulation and `local` one of this machine's presentation.
+ * `.logic` implements either. `optional` marks a dependency that may be missing, and `child` selects one.
  */
-export { optional, simulation } from "./internal/kernel/contract.js"
+export { local, optional, simulation } from "./internal/kernel/contract.js"
 export type {
   AnyContract, AnyLogic, Closed, Context, Contract, Dependency, InScope, Logic, Options, Optional, Picks, Placement,
   Provides, Reader, RequirementsOf, Shape, ShapeOf, ShapeOfLogic, Step, Tier

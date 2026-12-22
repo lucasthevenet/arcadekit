@@ -1,12 +1,12 @@
 import * as Schema from "effect/Schema"
 import { declaration } from "./internal/protocol.js"
-import { Id, Status as StatusSchema } from "./internal/roster.js"
+import { Id, Seat, Status as StatusSchema } from "./internal/roster.js"
 import type * as Effect from "effect/Effect"
 import type * as Message from "./Message.js"
 import type * as Scene from "./Scene.js"
 import type { Closed, InputFull } from "./internal/errors.js"
 
-export { Id }
+export { Id, Seat }
 
 /** A stable slot in the simulation. Its occupant can change during a match. */
 export interface Ref {

@@ -104,6 +104,10 @@ export function walk<T extends Participant<Scene.Any>>(roots: Nodes<T>, postorde
   return result
 }
 
+/**
+ * The old runtime's bubbling: a child's events reach its parent's `onEmit` by tag. A kernel scene names the events it
+ * listens for, so phase 6 deletes this with the rest of the old presentation.
+ */
 export function bubble(slot: Participant<Scene.Any>, { events }: Pick<Frame, "events">, pending: Map<number, Reaction[]>) {
   const onEmit = slot.binding?.onEmit
   if (!onEmit || slot.parentId === undefined || !events.length) return
@@ -205,6 +209,10 @@ export function expand<S extends Scene.Any>(root: S, state: State) {
   return { nodes, lastId: id, lastKey: 0, seed: (state as Keyed.Parent).randomSeed, tick: state.tick }
 }
 
+/**
+ * The old runtime's focus: input belongs to the last active child, descending. The kernel routes input by captors
+ * and ownership instead, so phase 6 deletes this with the rest of the old presentation.
+ */
 export function inspect<S extends Scene.Any>(roots: Nodes<Participant<S>>, pending?: (id: number) => number | undefined) {
   let current = roots[0]!.slot
   while (current.children?.length) {

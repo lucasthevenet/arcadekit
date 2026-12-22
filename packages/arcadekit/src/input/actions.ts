@@ -238,6 +238,8 @@ type SourceOf<C> = C extends Axis ? AxisSource : ButtonSource
 export interface Binding {
   readonly action: string
   readonly sources: readonly Source[]
+  /** The station this binding is for. Without one it is every seat's. */
+  readonly seat?: number
 }
 
 /**
@@ -264,11 +266,16 @@ export const Source: Schema.Codec<Source> = Schema.Union([
   Schema.TaggedStruct("Pointer", { axis: Schema.Literals(["x", "y"]) })
 ])
 
-export const Binding: Schema.Codec<Binding> = Schema.Struct({ action: name, sources: Schema.Array(Source) })
+export const Binding: Schema.Codec<Binding> = Schema.Struct({
+  action: name,
+  sources: Schema.Array(Source),
+  seat: Schema.optionalKey(index)
+})
 
 /** The sources a seat drives an action with: its binding if it has one, else the declared default for that seat. */
 export function sourcesOf(action: Action, seat: number, bindings: readonly Binding[] = []): readonly Source[] {
-  const binding = bindings.find(entry => entry.action === action.id)
+  const binding = bindings.find(entry => entry.action === action.id && entry.seat === seat) ??
+    bindings.find(entry => entry.action === action.id && entry.seat === undefined)
   const kind = action.control._tag === "Axis" ? isAxisSource : isButtonSource
   // A stored binding can outlive a control that changed kind, so ignore sources that no longer fit.
   if (binding) return binding.sources.filter(kind)

@@ -2,13 +2,16 @@
  * What the simulation API must refuse. Every case is a compile error, so `pnpm run typecheck` is the test: an
  * `@ts-expect-error` over a line that starts compiling fails the build.
  *
- * Cases that need the local tier, views or recordings arrive with those phases.
+ * Phase 4 added the local tier and views; cases that need recordings arrive with that phase.
  */
-import { Schema } from "effect"
-import { Actions, Event, Message, Player, Scene } from "arcadekit"
+import { Effect, Schema, type Scope } from "effect"
+import { Actions, Event, Message, Player, Scene, Session } from "arcadekit"
+import { Screen } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
-import { Boat, BoatLogic, Course, Finish, LapCompleted, Sail, Scoreboard, ScoreboardLogic, System } from
-  "../examples/harbor/index.ts"
+import {
+  App, AppView, Boat, BoatLogic, Course, CourseView, Finish, HudLogic, HudView, LapCompleted, MenuView, RaceLogic,
+  RaceView, Sail, Scoreboard, ScoreboardLogic, SettingsLogic, SettingsView, System, TitleLogic
+} from "../examples/harbor/index.ts"
 import { CourseLogic } from "../examples/harbor/course.ts"
 
 const player = Player.Id.make("0")
@@ -16,6 +19,8 @@ const Probe = Scene.simulation({ name: "Probe" })
 const Nested = Scene.simulation({ name: "Nested", shares: () => 0 })
 
 export class ToTitle extends Message.make("ToTitle", {}) {}
+
+const Panel = Scene.local({ name: "Panel" })
 
 // 1. Sending a message the scene does not accept.
 Probe.logic({
@@ -121,3 +126,61 @@ Table.logic({ init: () => ({ angle: 0 }), update: { Tilt: $ => $, Spin: () => ({
 Table.logic({ update: { Tilt: $ => $ } })
 // @ts-expect-error The model has the wrong type.
 Table.logic({ init: () => ({ angle: "0" }), update: { Tilt: $ => $ } })
+
+
+// 11. The two tiers. A local scene may see the simulation; the simulation may never see a local scene.
+Panel.logic({ children: () => ({ race: Session.local(RaceLogic, { key: 1, props: { laps: 3 }, seats: 2 }) }) })
+Panel.logic({ step: $ => $.run(Effect.void) })
+Scene.local({ name: "Modal", captures: "all" })
+// @ts-expect-error A simulation cannot depend on a local scene.
+Probe.logic({ uses: [App] })
+// @ts-expect-error Nor select one as a child.
+Probe.logic({ children: () => ({ settings: Scene.child(SettingsLogic) }) })
+// @ts-expect-error A local scene cannot select a simulation scene as a child: a session is how it holds one.
+Panel.logic({ children: () => ({ race: Scene.child(RaceLogic, { key: 1, props: { laps: 3 } }) }) })
+// @ts-expect-error A local scene cannot message a simulation scene it does not host.
+Panel.logic({ uses: [Course], step: $ => $.send(Course, new Finish({ player })) })
+// @ts-expect-error A timer carries a message, not an Effect.
+Panel.logic({ step: $ => $.after("tick", 1, Effect.void) })
+// @ts-expect-error A scene keyed by a player belongs to that player, so nothing can share it.
+Scene.local({ name: "Mine", key: Player.Id }).logic({ owner: "shared" })
+
+// 12. Views. A view adds local children and sends messages; it never changes a model.
+Screen.scene(TitleLogic).make({
+  // @ts-expect-error Countdown is not a slot of Title.
+  view: h => h.children.countdown(MenuView)
+})
+Screen.scene(TitleLogic).make({
+  // @ts-expect-error A slot is drawn with the view of the logic it selected.
+  view: h => h.children.menu(SettingsView)
+})
+Screen.scene(TitleLogic).make({
+  // @ts-expect-error Logic already selects Settings, so the view draws it with h.children.
+  view: h => h.place(SettingsView)
+})
+Screen.scene(RaceView.logic).make({
+  // @ts-expect-error Hud is keyed, so a placement needs its key.
+  view: h => h.place(HudView)
+})
+Screen.scene(HudLogic).make({
+  // @ts-expect-error A model is read-only in a view.
+  view: (h, model) => (model.banner = 100, h.aside())
+})
+Screen.scene(HudLogic).make({
+  // @ts-expect-error A view of a local scene sends its own messages, not another scene's.
+  view: h => h.button.on("click", new Finish({ player })).children("Boost")
+})
+// @ts-expect-error A view of a simulation scene cannot be a tree's root.
+Story.run(CourseView)
+Story.run(AppView)
+
+// 13. A scene that only selects children requires nothing, so it runs without a cast.
+const Plain = Scene.simulation({ name: "Plain", model: Schema.Struct({ n: Schema.Int }) })
+const PlainLogic = Plain.logic({ init: () => ({ n: 0 }) })
+const Holder = Scene.simulation({ name: "Holder" })
+Story.simulate(Holder.logic({ children: () => ({ plain: Scene.child(PlainLogic) }) }))
+const Frame = Scene.local({ name: "Frame" })
+const FrameView = Screen.scene(Frame.logic({ children: () => ({ plain: Session.local(PlainLogic) }) })).make({
+  view: h => h.div.children("frame")
+})
+void (Story.run(FrameView) satisfies Effect.Effect<unknown, never, Scope.Scope>)

@@ -190,30 +190,31 @@ const sabotages: readonly Sabotage[] = [
   { rule: "a cancelled timer still fires", breaks: "round 0 runs timers", file: "internal/kernel/program.ts",
     edits: [["due = own.timers.find(", "due = node.timers.find("]] },
   { rule: "any player may message any scene", breaks: "a player message reaches", file: "internal/kernel/program.ts",
-    edits: [[" && (live.owner === null || live.owner === player)", ""]] },
+    edits: [[": live.owner === null || live.owner === player)", ": true)"]] },
   { rule: "any message may be submitted", breaks: "a message no player may submit",
     file: "internal/kernel/program.ts",
-    edits: [["const mine = scene.submits?.includes(note.tag) === true", "const mine = note.tag !== \"\""]] },
+    edits: [["? scene.update?.[note.tag] !== undefined\n            : scene.submits?.includes(note.tag) === true",
+      "? scene.update?.[note.tag] !== undefined\n            : note.tag !== \"\""]] },
 
   // Transitions, random, checkpoint
   { rule: "no check for discarded transitions", breaks: "a handler that drops", file: "internal/kernel/program.ts",
     edits: [["if (latest !== start && end !== latest) throw", "if (latest !== start && end !== latest && false) throw"]] },
   { rule: "random streams depend on the scenes mounted before", breaks: "another scene's draws",
     file: "internal/kernel/program.ts",
-    edits: [["hash(`${at.seed}/${path}/${at.tick}`)", "hash(`${at.seed}/${nodes.length}/${at.tick}`)"]] },
+    edits: [["hash(`${state.seed}/${path}/${state.tick}`)", "hash(`${state.seed}/${nodes.length}/${state.tick}`)"]] },
   { rule: "mount serials live outside the checkpoint", breaks: "replaying the inputs from the start",
     file: "internal/kernel/program.ts",
     edits: [
       ["export function program(", "let serial = 0\nexport function program("],
-      ["mounted: at.tick,", "mounted: serial++,"]
+      ["mounted: state.tick,", "mounted: serial++,"]
     ] },
   { rule: "held buttons blocked by a group are not saved", breaks: "replaying from the serialized checkpoint",
     file: "internal/kernel/program.ts",
     edits: [
       ["export function program(", "let memory: State[\"spent\"] = {}\nexport function program("],
       [
-        "route(order, state.spent, input, globals)\n    const desk",
-        "route(order, memory, input, globals)\n    memory = spent\n    const desk"
+        "route(here, state.spent, input, globals)\n    const desk",
+        "route(here, memory, input, globals)\n    memory = spent\n    const desk"
       ]
     ] },
   { rule: "a checkpoint is trusted without looking at its tree", breaks: "a checkpoint whose tree",
