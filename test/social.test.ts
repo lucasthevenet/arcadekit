@@ -1,135 +1,40 @@
+/**
+ * The chat panel on the scene tree: what a party feed under a key starts and stops, and how a refused post reads.
+ *
+ * `test/legacy-social.test.ts` keeps the cases that only the old runtime can state.
+ */
 import assert from "node:assert/strict"
-import { once } from "node:events"
-import { WebSocketServer, type WebSocket } from "ws"
 import { it } from "@effect/vitest"
-import { Effect, Fiber, Schema, Stream } from "effect"
+import { Effect, Stream } from "effect"
 import { RpcTest } from "effect/rpc"
-import { NetAddress } from "effect/net"
-import { Message, Scene, Session } from "arcadekit"
-import { ClientHost } from "arcadekit/client"
-import { Profiler } from "arcadekit/inspector"
-import { Multiplayer } from "arcadekit/multiplayer"
-import { Replay } from "arcadekit/replay"
-import { ServerHost } from "arcadekit/server"
-import { Transport } from "arcadekit/transport"
-import { Dash, Race } from "./legacy-track.ts"
+import { Screen } from "arcadekit/browser"
+import { Story } from "arcadekit/testing"
 import { party } from "../examples/social/party.ts"
-import { makePanel, Social, SubmitChat } from "../examples/social/social.ts"
-import { connect, serve } from "../examples/social/socket.ts"
+import {
+  ChatPanel, JoinParty, LeaveParty, makePanel, Social, SubmitChat
+} from "../examples/social/social.ts"
 
-const websocket = Effect.gen(function*() {
-  const server = yield* Effect.acquireRelease(
-    Effect.sync(() => new WebSocketServer({ host: "127.0.0.1", port: 0, perMessageDeflate: false })),
-    server => Effect.sync(() => {
-      for (const peer of server.clients) peer.terminate()
-      server.close()
-    })
-  )
-  yield* Effect.promise(() => once(server, "listening"))
-  const address = server.address()
-  if (typeof address === "string" || !address) throw new Error("No TCP port")
-  const accepted = once(server, "connection")
-  const a = yield* Transport.connect("ws://127.0.0.1:" + address.port)
-  const [socket] = yield* Effect.promise(() => accepted)
-  const b = yield* Transport.webSocket(socket as WebSocket)
-  const [client, host] = yield* Effect.all([
-    Transport.multiplex(a, ["game", "social"]), Transport.multiplex(b, ["game", "social"])
-  ], { concurrency: 2 })
-  return { client, host, address: NetAddress.inetAddressFromIpStringUnsafe(address.address, address.port) }
-})
-
-it.live("delivers a private invite before a rollback snapshot and keeps RPC alive across matches", () =>
+/** Tick until a counter reaches this many, so no case sleeps a set time and then asserts. */
+const counted = (story: Story.Local, read: () => number, wanted: number) =>
   Effect.gen(function*() {
-    const { client, host, address } = yield* websocket
-    let active = true, muted = false
-    const join = party()
-    const member = yield* join({ author: "Ada", active: () => active, muted: () => muted })
-    const server = yield* Effect.forkScoped(serve(host.social, address).pipe(Effect.provide(member.handlers)))
-    const social = yield* connect(client.social)
-    const marker = "only-in-party-707"
-    member.invite(marker, "Grace")
-    const invitation = yield* social.Inbox().pipe(Stream.take(1), Stream.runCollect)
-    assert.deepEqual(invitation, [{ _tag: "PartyInvite", partyId: marker, invitedBy: "Grace" }])
-
-    const play = (name: string, local: Transport.Connection, remote: Transport.Connection) => Effect.scoped(
-      Effect.gen(function*() {
-        const authority = yield* ServerHost.start(Race, {}, { match: name, seed: 42 })
-        const recording = yield* Replay.record(authority)
-        const profile = yield* Profiler.attach(authority)
-        const seat = yield* authority.claim({ player: "coral" })
-        yield* Effect.forkScoped(seat.serve(remote), { startImmediately: true })
-        const player = yield* ClientHost.join(Race.definition, {
-          player: "coral", players: Race.players, match: name, connect: Effect.succeed(local)
-        })
-        const ticket = yield* player.player.send(new Dash())
-        const { id } = yield* social.PostChat({ text: marker })
-        const messages = yield* social.Inbox().pipe(Stream.take(1), Stream.runCollect)
-        assert.deepEqual(messages, [{ _tag: "ChatLine", author: "Ada", text: marker, id }])
-        yield* ticket.awaitConfirmed
-        const tape = yield* recording.stop
-        assert.ok(!Replay.encode(tape).includes(marker))
-        assert.ok(!(yield* authority.checkpoint).includes(marker))
-        assert.ok(!JSON.stringify(yield* authority.stats).includes(marker))
-        assert.ok(!JSON.stringify(yield* profile.snapshot).includes(marker))
-        yield* Replay.verify(Race.scene, tape)
-      })
-    )
-    yield* play("one", client.game, host.game)
-    muted = true
-    assert.equal(yield* Effect.flip(social.PostChat({ text: marker })), "Muted")
-    muted = false
-    const [a, b] = yield* Transport.pair()
-    yield* play("two", a, b)
-    // Positive control only. A recorded UI session would capture a private command.
-    const panel = yield* Session.open(makePanel(social), {})
-    const captured = yield* Replay.record(panel)
-    yield* panel.send(new SubmitChat({ text: marker }))
-    yield* panel.step()
-    assert.ok(Replay.encode(yield* captured.stop).includes(marker))
-    active = false
-    assert.equal(yield* Effect.flip(social.PostChat({ text: marker })), "Unavailable")
-    yield* client.social.close
-    yield* Fiber.join(server)
-  }), 15000)
-
-it.effect("confirms 64 player tickets alongside a party broadcast and replays gameplay alone", () =>
-  Effect.gen(function*() {
-    class Ready extends Message.player("Ready") {}
-    const logic = Scene.define({ name: "Ready", messages: [Ready], model: Schema.Int }).logic({
-      init: () => 0, update: { Ready: $ => $.model + 1 }
-    })
-    const game = Multiplayer.bind(Multiplayer.define(logic, { maxPlayers: 64, hashInterval: 1 }))
-    const host = yield* Multiplayer.host(game, {}, { match: "large", seed: 12 })
-    const recording = yield* Replay.record(host)
-    const marker = "private-party-64"
-    const clients = yield* Effect.forEach(game.players, player => Effect.gen(function*() {
-      const [a, b] = yield* Transport.pair()
-      const [remote, local] = yield* Effect.all([
-        Transport.multiplex(a, ["game", "social"]), Transport.multiplex(b, ["game", "social"])
-      ], { concurrency: 2 })
-      yield* remote.game.send(yield* host.snapshot(player))
-      const client = yield* Multiplayer.client(game, player, yield* local.game.receive)
-      const ticket = yield* client.player.send(new Ready())
-      yield* local.game.send((yield* client.step()).packet)
-      yield* remote.social.send(marker)
-      return { player, client, ticket, remote, local }
-    }), { concurrency: 8 })
-    for (const { player, remote } of clients) yield* host.receive(player, yield* remote.game.receive)
-    yield* host.step()
-    const frame = yield* host.confirm()
-    const expected = yield* host.checkpoint
-    assert.equal(yield* host.read(s => s.confirmed.model), 64)
-    for (const { player, client, ticket, remote, local } of clients) {
-      yield* remote.game.send(frame)
-      yield* client.receive(yield* local.game.receive)
-      assert.equal((yield* ticket.awaitConfirmed).player.slot, Number(player))
-      assert.equal(yield* client.checkpoint, expected)
-      assert.equal(yield* local.social.receive, marker)
+    for (let at = 0; at < 40 && read() < wanted; at++) {
+      yield* story.tick()
+      yield* Effect.sleep("5 millis")
     }
-    const tape = yield* recording.stop
-    assert.ok(!Replay.encode(tape).includes(marker))
-    assert.equal((yield* Replay.verify(logic, tape)).checkpoint, expected)
-  }), 15000)
+    return read()
+  })
+
+/** Tick until the panel has something to show, so no case sleeps a set time and then asserts. */
+const waitFor = <A>(story: Story.Local, read: () => Effect.Effect<A>, ticks: number) =>
+  Effect.gen(function*() {
+    for (let at = 0; at < ticks; at++) {
+      const seen = yield* read()
+      if (seen !== null && seen !== undefined) return seen
+      yield* story.tick()
+      yield* Effect.sleep("5 millis")
+    }
+    return yield* read()
+  })
 
 it.live("revoked party members and spectators cannot receive queued chat through a reused slot", () =>
   Effect.gen(function*() {
@@ -155,3 +60,94 @@ it.live("revoked party members and spectators cannot receive queued chat through
       { _tag: "ChatLine", author: "Ada", text: "new", id: "2" }
     ])
   }))
+
+type Client = Parameters<typeof makePanel>[0]
+
+/** A one-node page: the panel, under a screen that paints nothing. */
+const page = (client: Client) =>
+  Screen.scene(makePanel(client)).make({ view: (h, model) => h.p().children(model.party ?? "no party") })
+
+/** Count the inbox subscriptions the panel opens and retires, which is what a feed under a key decides. */
+const counting = (client: Client) => {
+  const feeds = { open: 0, closed: 0 }
+  const listen = () =>
+    Stream.unwrap(Effect.sync(() => {
+      feeds.open++
+      return client.Inbox().pipe(Stream.ensuring(Effect.sync(() => { feeds.closed++ })))
+    }))
+  return {
+    feeds,
+    client: new Proxy(client, {
+      get: (target, key, self) => key === "Inbox" ? listen : Reflect.get(target, key, self)
+    })
+  }
+}
+
+it.live("runs one party feed at a time, and retires it when the panel joins another or leaves", () =>
+  Effect.scoped(Effect.gen(function*() {
+    const join = party()
+    const member = yield* join({ author: "Ada", active: () => true, muted: () => false })
+    const { client, feeds } = counting(yield* RpcTest.makeClient(Social).pipe(Effect.provide(member.handlers)))
+    const story = yield* Story.run(page(client))
+    const last = () => Effect.map(story.model(ChatPanel), model => model?.last)
+    yield* story.tick()
+    assert.deepEqual(feeds, { open: 0, closed: 0 })
+
+    yield* story.send(ChatPanel, new JoinParty({ party: "alpha" }))
+    assert.equal(yield* counted(story, () => feeds.open, 1), 1)
+    member.invite("alpha", "Grace")
+    yield* waitFor(story, last, 20)
+    assert.deepEqual(yield* last(), { _tag: "PartyInvite", partyId: "alpha", invitedBy: "Grace" })
+
+    // Joining the party it is already in is the feed that is already running, and keeps what it has shown.
+    yield* story.send(ChatPanel, new JoinParty({ party: "alpha" }))
+    yield* story.tick(4)
+    assert.deepEqual(feeds, { open: 1, closed: 0 })
+    assert.deepEqual(yield* last(), { _tag: "PartyInvite", partyId: "alpha", invitedBy: "Grace" })
+
+    // Another party is another key: the first feed is retired and a second one starts in its place.
+    yield* story.send(ChatPanel, new JoinParty({ party: "beta" }))
+    assert.equal(yield* counted(story, () => feeds.open, 2), 2)
+    assert.equal(yield* counted(story, () => feeds.closed, 1), 1)
+    assert.equal((yield* story.model(ChatPanel))?.party, "beta")
+    assert.equal(yield* last(), null)
+
+    // Leaving retires that one too, and what the party says afterwards reaches nobody.
+    yield* story.send(ChatPanel, new LeaveParty())
+    assert.equal(yield* counted(story, () => feeds.closed, 2), 2)
+    member.invite("beta", "Grace")
+    yield* waitFor(story, last, 20)
+    assert.equal(yield* last(), null)
+    assert.equal((yield* story.model(ChatPanel))?.party, null)
+    assert.equal(feeds.open, 2)
+
+    // Coming back is a third feed, and it is handed what the party kept for this member.
+    yield* story.send(ChatPanel, new JoinParty({ party: "beta" }))
+    assert.equal(yield* counted(story, () => feeds.open, 3), 3)
+    yield* waitFor(story, last, 20)
+    assert.deepEqual(yield* last(), { _tag: "PartyInvite", partyId: "beta", invitedBy: "Grace" })
+  })), 15000)
+
+it.live("posts a chat line through its own command lane and keeps a refusal on the model", () =>
+  Effect.scoped(Effect.gen(function*() {
+    const join = party()
+    let muted = false
+    const member = yield* join({ author: "Ada", active: () => true, muted: () => muted })
+    const client = yield* RpcTest.makeClient(Social).pipe(Effect.provide(member.handlers))
+    const story = yield* Story.run(page(client))
+    yield* story.tick()
+    yield* story.send(ChatPanel, new JoinParty({ party: "alpha" }))
+    yield* story.tick(4)
+
+    yield* story.send(ChatPanel, new SubmitChat({ text: "first lap" }))
+    yield* waitFor(story, () => Effect.map(story.model(ChatPanel), model => model?.last), 20)
+    assert.deepEqual((yield* story.model(ChatPanel))?.last, {
+      _tag: "ChatLine", author: "Ada", id: "1", text: "first lap"
+    })
+    assert.equal((yield* story.model(ChatPanel))?.failure, null)
+
+    muted = true
+    yield* story.send(ChatPanel, new SubmitChat({ text: "second lap" }))
+    yield* waitFor(story, () => Effect.map(story.model(ChatPanel), model => model?.failure), 20)
+    assert.equal((yield* story.model(ChatPanel))?.failure, "Muted")
+  })), 15000)

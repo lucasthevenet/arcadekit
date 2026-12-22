@@ -154,6 +154,10 @@ export function attach(source: Source, options: Options = {}): Effect.Effect<Han
   )
 }
 
+/** What `traffic` counts. Every one of them is known from the start. */
+export type Totals = Required<Pick<Network,
+  "sentBytes" | "receivedBytes" | "sentPackets" | "receivedPackets" | "backpressure">>
+
 /**
  * Count the accepted UTF-8 packets of one or more links without retaining their contents.
  *
@@ -163,7 +167,7 @@ export function attach(source: Source, options: Options = {}): Effect.Effect<Han
 export function traffic(): {
   readonly wrap: (connection: Connection) => Connection
   readonly packet: (direction: "sent" | "received", packet: string) => void
-  readonly read: () => Network
+  readonly read: () => Totals
   readonly reset: () => void
 } {
   const tally = counters()

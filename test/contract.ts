@@ -5,8 +5,7 @@ import { Story } from "arcadekit/testing"
 import { Boost, Finished, Race } from "./legacy-race.ts"
 import { Ranked, Scores, type Unavailable } from "./legacy-ranked.ts"
 
-import { ArenaLogic as Arena, RallyLogic as Rally, type Lobby, type Matchmaking, type Party } from "../examples/rally/rally.ts"
-import { WebRally } from "../examples/rally/rally-track.ts"
+import { ArenaLogic as Arena, RallyLogic as Rally, type Lobby, type Matchmaking, type Party, WebRally } from "./legacy-rally.ts"
 import { Browser, BrowserHost } from "arcadekit/browser"
 
 type Check<T extends true> = T

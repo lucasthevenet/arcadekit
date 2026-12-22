@@ -243,7 +243,7 @@ window of the last `retain` confirmed ticks (default 600, ten seconds at 60 Hz),
 | landing | world, canvas | **migrated** (`examples/landing/`): a kernel simulation holds the solver's world, and `Physics2D.Contact` reaches `update` like any other message. `test/scene-physics.test.ts` covers rollback and restore |
 | level | `Level.*`, assets | **migrated** (`examples/level/level.ts`): spawned links live in a world resource because `$.write` runs after the handler, and a `Dispatcher` local scene loads maps with `$.run` |
 | lighting | Three | **migrated** (`examples/lighting/lighting.ts`): the renderer's own background is mirrored into a module value the view writes |
-| multiplayer | `Multiplayer.*` | §5 covers it; the family is **not yet migrated** |
+| multiplayer | `Multiplayer.*` | **migrated** (`examples/multiplayer/multiplayer.ts`): a `SessionHost.host` over `Session.online` and two joined peers in one process, see §5 |
 | navigation | scene, canvas | **migrated** (`examples/navigation/navigation.ts`): one simulation with a cursor, surface-relative pointer actions for picking |
 | outbox | `Outbox.*`, `Policy` | **migrated** (`examples/outbox/outbox.ts`): its own `Crossing` simulation, and `Policy.onConfirmed` commits the parcel on the authority; the page is still an Effect program, not a tree |
 | particles | drawing only | does not use the scene API (grep) |
@@ -254,7 +254,7 @@ window of the last `retain` confirmed ticks (default 600, ten seconds at 60 Hz),
 | progression | scene | **migrated** (`examples/progression/progression.ts`): the reef is the game, the local scene keeps the last thing it said |
 | quality | `Quality.*`, camera | **migrated** (`examples/quality/quality.ts`): the view samples `h.cost` into `Quality.adaptive` and `Canvas.configure({ resolution })` reads the chosen step |
 | race | `Policy`, `Replay`, `Session.open` | **migrated** (`examples/race/race.ts`, `ranked.ts`): `Policy.onConfirmed` sees the event alone, so the event carries the run id |
-| rally | `ClientHost`, `ServerHost`, `Multiplayer` | §5 covers the link and the pacing; matchmaking belongs in the `Session.Transport` layer; the family is **not yet migrated** |
+| rally | `ClientHost`, `ServerHost`, `Multiplayer` | **migrated** (`examples/rally/*`): one `Scene.simulation` for the track, keyed `Racer` per member, under a local root that holds the practice as `Session.local` and the match as `Session.online`. Matchmaking is an Effect service the root runs as a keyed feed, so cancelling it releases the reservation, and the socket it reserved reaches the tree through `Session.Transport`. Practice stays playable through the search and is `frozen` while the match connects, so the view can draw it until `h.links.race` reads `live`. The feed is also how the root hears that the match is over: a local scene cannot read `h.links`, and with two sessions of one contract `$.get` is ambiguous, so the end of the link comes back as a message, which also says whether there was a match at all — a room the page never reached leaves its practice alone (COVERAGE.md finding 2) |
 | relay | scene, canvas | **migrated** (`examples/relay/relay.ts`) |
 | replication | `Multiplayer`, projections | **migrated** (`examples/replication/replication.ts`): `Replica.define(...).project(logic, …)` on `SessionHost.host({ replication })`, shown by `Session.replica` |
 | rink | canvas | **migrated** (`examples/rink/rink.ts`) |
@@ -262,7 +262,7 @@ window of the last `retain` confirmed ticks (default 600, ten seconds at 60 Hz),
 | rooms | `Multiplayer`, `ServerHost` | **migrated** (`examples/rooms/*`): one kernel session per room, `teams` in seat order sizes the match, `host.admit` holds every member for the room's lifetime so a dropped page reconnects to its own seat, and the lobby hands its socket to the tree through `Session.Transport`. |
 | server | `ServerHost`, `ClientHost` | **migrated** (`examples/server/server.ts`): `SessionHost.host` with `admit`, `Seat.serve` and `SessionHost.pace` |
 | shared | shared scenes | — |
-| social | scene | — |
+| social | scene | **migrated** (`examples/social/social.ts`): the chat panel is a `Scene.local`, its inbox a feed under the party's key, so joining another party retires the first and leaving stops it. `subscriptions` became `$.watch`/`$.unwatch`; the post keeps its `Command.serial` lane. `party.ts` and `socket.ts` are not scenes and did not change |
 | spatial | world, canvas | **migrated** (`examples/spatial/spatial.ts`): a system moves the satellites from a clock resource, because `$.write` lands after the handler and the step indexes where they are now |
 | sprites | `Camera2D`, `Level` | does not use the scene API (grep) |
 | testing | `Story` | **migrated** (`examples/testing/`) |

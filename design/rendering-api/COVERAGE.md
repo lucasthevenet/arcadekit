@@ -15,12 +15,9 @@ Dispositions:
 - **covered by `<file>: <test>`** — a named kernel test already asserts it. Every such claim names a test whose
   assertion was read, not a test whose title sounded right.
 - **gone because `<reason>`** — the rule itself does not exist on the kernel. Each cites a DESIGN.md section.
-- **delete in phase 6** — the old module is still in use by a family another worker is migrating, or by the old
-  tests of a family already migrated (online: `server`, `rooms`, `worker`, `rally`, `rollback`, `social`,
-  `replication`, `multiplayer`, `membership`, `client-host`; runtime: `inspector`, `profiling`, `physics`, `timers`,
-  `turns`, `inventory`, `abilities`, `progression`, `outbox`, `testing`, `spatial`, `dominoes`, `landing`,
-  `constraints`). The old test stays green until then: `inspector` and `profiling` now run the old `Inspector` and
-  `Profiler` over `test/legacy-profiling.ts` while `Inspect` and `Profile` cover the kernel beside them.
+- **delete in phase 6** — the case runs the old runtime only: its family is migrated, and what it protects is covered
+  elsewhere or given up in the findings below. Until then it stays green, over the old module and the `test/legacy-*`
+  copies of the example scenes.
 
 `scene-kernel.test.ts` runs the 49 conformance checks of `model/checks.ts` against the production kernel; rows that
 cite it name the check as DESIGN.md section 13 lists it.
@@ -68,6 +65,13 @@ and keeps the local child, two bindings of one logic join independently, and a r
 joins a room through `Session.Transport`, which is always a *new* join, and MIGRATION.md section 5 pins a link to one
 life of the node that asked for it. **There is no way to hand the tree a session you already hold**, so "practice
 locally while matchmaking, then take over the same node" is gone.
+
+**What the migrated rally does instead.** `examples/rally/rally.ts` keeps *two* sessions side by side: the practice
+is a `Session.local` that stays selected and is `frozen` once a room is known, and the match is a `Session.online`
+selected beside it. The view draws the match only once `h.links.race` reads `live`, so practice is playable until the
+link is up and holds its last frame behind it. What is still gone: the practice model does not *become* the match's,
+and a page cannot report a pending join on the node the local child is on — the two are separate nodes with separate
+models. `test/rally.test.ts` asserts the pair; the old shape stays in `test/legacy-rally.test.ts` until phase 6.
 
 **Asserted today by:** `tree.test.ts` "hosted children use the latest onEmit…" and "a failed join keeps the local
 child…", `bound.test.ts` "two bindings of one scene can join independently…", `browser.test.ts` "graphical parents see
@@ -815,3 +819,24 @@ assertion kept, or moved unchanged into a `legacy-*` file that phase 6 deletes w
 | shared shader branches run once per placement, in front of earlier panels and behind the HUD | moved to legacy, NOT ported — it nests one scene's Three view inside its parent's on a single surface (`h.children.left(Board)`), which I could not express on a kernel Three panel |
 | a color-only surface runs once and restores the caller's target and state when a uniform throws | moved to legacy, NOT ported — it drives a renderer the test owns through `adapter.open(canvas, size, time)` and `device.present(batches, focus, time)`. The kernel path returns a `Brush` with no `adapter`, and the panel's own `open(canvas)` is not on the `Painted` type |
 | rebinding a retained camera releases its graph and preserves translucent panel blending | moved to legacy, NOT ported — same caller-driven device as above |
+
+## test/legacy-rally.test.ts — 3 cases
+
+The kernel rally lives in `test/rally.test.ts`; these three are what only the old runtime can state, against the
+copy in `test/legacy-rally.ts`.
+
+| Test | Rule it protects | Disposition |
+| --- | --- | --- |
+| the public Rally program releases searches before connecting and owns one view and party | `Game.play` acquires the view, the party and each search once and releases each once; a search scope closes before the link opens; a restored checkpoint comes back unhosted at tick 0 | the acquire/release half is **rewritten in `test/rally.test.ts`** ("keeps practice playable through a search…", "gives the room and the party back when the page leaves and then goes away"); on the kernel the search feed also carries the end of the match, so the reservation is held until the match is over rather than released before the link opens; the unhosted-restore half is **gone** (finding 2) |
+| a save during search keeps practice and abandons the request | a checkpoint taken mid-search restores with practice intact and the request dropped | the practice half is **rewritten in `test/rally.test.ts`** ("keeps practice playable through a search…"); a checkpoint of a *pending join* is **gone** (finding 2) — a local scene is in no checkpoint (DESIGN.md §10) |
+| only a committed join can replace practice, even when both maps have identical props | a failed join keeps practice and reports it; `cancelJoin` after success keeps practice; messages to a replaced instance fail | the first two are **rewritten in `test/rally.test.ts`** ("keeps practice when the room refuses the page…", "stays in practice when a room arrives after the search was called off"); addressing a replaced instance by handle is **gone** (DESIGN.md §10) |
+
+## test/legacy-social.test.ts — 2 cases
+
+The kernel panel lives in `test/social.test.ts`; the party itself (`examples/social/party.ts`) is not a scene and its
+case stays there untouched.
+
+| Test | Rule it protects | Disposition |
+| --- | --- | --- |
+| delivers a private invite before a rollback snapshot and keeps RPC alive across matches | a recording, a checkpoint, the stats and a profile of a *gameplay* session never contain a private chat marker, while a recorded UI session does | the gameplay half is `ServerHost` / `ClientHost` / `Profiler`, and **delete in phase 6** with them; the positive control is **gone** because the kernel records sessions and not local scenes, so a local panel is in no recording at all (DESIGN.md §10) — the stronger rule holds by construction |
+| confirms 64 player tickets alongside a party broadcast and replays gameplay alone | `Multiplayer` tickets at 64 players, and a replay that holds no party traffic | **delete in phase 6** with `Multiplayer` (finding 8 covers tickets) |

@@ -1,12 +1,22 @@
-import { Deferred, Effect, Layer, Schema } from "effect"
+/**
+ * The standalone page: Slipstream, with a test room beside it.
+ *
+ * The panel on the right is not part of the tree. It picks the scenario, breaks the link and ends the run, and it
+ * never sends a gameplay message. The room it stands for is a `SessionHost` in this same page: the queue reserves it,
+ * `Session.Transport` hands the tree the socket for it, and a pacer plays the other member.
+ */
+import { Deferred, Effect, Layer, Schema, Stream } from "effect"
+import { KeyValueStore } from "effect/persistence"
 import { UiSchema } from "effect/ui"
 import { BrowserHost as HtmlHost, Html, HtmlHead } from "effect/ui/html"
-import { ClientHost } from "arcadekit/client"
-import { ServerHost } from "arcadekit/server"
+import { Actions, Session, Tick } from "arcadekit"
+import { Screen } from "arcadekit/browser"
+import { SessionHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
-import { BrowserHost } from "arcadekit/browser"
-import { Boost, Lobby, Matchmaking, OnlineArena, Party } from "./rally.ts"
+import { ArenaLogic, Found, Matchmaking, Pad, Parted, Party } from "./rally.ts"
 import { WebRally } from "./rally-track.ts"
+
+const signature = "slipstream/1"
 
 // The test server sits outside WebRally. Its controls never send gameplay messages.
 const Stage = Schema.Literals(["practice", "search", "join", "race", "ended"])
@@ -50,53 +60,70 @@ const ServerPanel = Html.component({
   }
 })
 
+/** One sampled tick with the boost going down, which is how the pacer plays its member. */
+const tap: Actions.Frame = Object.freeze({
+  actions: { [Pad.boost.id]: { held: true, pressed: true } }, groups: [], messages: []
+})
+
 const demo = Effect.scoped(Effect.gen(function*() {
   const end = yield* Deferred.make<void>()
   let disconnect: Deferred.Deferred<void> | undefined
+  let dropped = false
   const panel = yield* HtmlHost.mountEffect(ServerPanel, {}, document.getElementById("server")!, {
     onEmit: event => {
-      const signal = event === "end" ? end : disconnect
-      if (signal) Deferred.doneUnsafe(signal, Effect.void)
+      if (event === "end") return void Deferred.doneUnsafe(end, Effect.void)
+      if (disconnect === undefined) return
+      dropped = true
+      Deferred.doneUnsafe(disconnect, Effect.void)
     }
   })
   const display = (stage: typeof Stage.Type, text: string) => panel.send(Message.Status({ stage, text }))
 
-  // Search owns only its reservation. Each join gets a fresh authority and two clients.
+  /**
+   * The room each search reserved, by its name. The queue opens the socket and `Session.Transport` hands it to the
+   * tree; `over` is how the queue hears that the tree has let go of it.
+   */
+  const rooms = new Map<string, {
+    readonly connection: Transport.Connection
+    readonly member: string | null
+    readonly over: Deferred.Deferred<void>
+  }>()
   let sequence = 0
-  function reservation(party: string, badSnapshot: boolean) {
-    const assignment = { match: "race-" + ++sequence, players: [party, "pacer"], player: party }
-    const connect = Effect.gen(function*() {
-      display("join", "Connecting to the circuit…")
-      yield* Effect.addFinalizer(() => Effect.sync(() => {
-        disconnect = undefined
-        display("practice", "Back in practice. Your party is still here.")
-      }))
-      yield* Effect.sleep(650)
-      const [client, remote] = yield* Transport.pair()
-      if (badSnapshot) {
-        yield* remote.send("bad snapshot")
-        return client
-      }
 
-      const server = yield* ServerHost.start(OnlineArena, { map: "circuit" }, assignment)
-      const [bot, other] = yield* Transport.pair()
-      yield* Effect.forkScoped((yield* server.claim({ player: "pacer" }).pipe(Effect.orDie)).serve(other))
-      const rival = yield* ClientHost.join(OnlineArena, {
-        ...assignment, player: "pacer", connect: Effect.succeed(bot)
-      })
-      yield* Effect.forkScoped(Effect.forever(Effect.gen(function*() {
-        yield* Effect.sleep(750)
-        const ticket = yield* rival.player.send(new Boost())
-        yield* ticket.awaitConfirmed
-      })))
-      yield* Effect.forkScoped((yield* server.claim({ player: party }).pipe(Effect.orDie)).serve(remote))
+  /** Open the room: a host, a seat reserved for this page, and the other member played here. */
+  const reserve = (badSnapshot: boolean) =>
+    Effect.gen(function*() {
+      const room = "race-" + ++sequence
+      display("join", "Connecting to the circuit…")
+      yield* Effect.sleep(650)
+      const [mine, theirs] = yield* Transport.pair()
+      const over = yield* Deferred.make<void>()
+      yield* Effect.addFinalizer(() => Effect.sync(() => { rooms.delete(room) }))
+      if (badSnapshot) {
+        rooms.set(room, { connection: mine, member: "0", over })
+        yield* theirs.send("bad snapshot")
+        return { room, over }
+      }
+      const host = yield* SessionHost.host(
+        Session.online(ArenaLogic, { props: { map: "circuit" }, room, seats: 2 }),
+        { match: room, signature, maxPlayers: 2, dt: 1 / 30, confirmationDelay: 2 }
+      )
+      const seat = yield* host.admit()
+      rooms.set(room, { connection: mine, member: seat.player, over })
+      yield* seat.serve(theirs)
+      // The other member is played here: a boost every 23 ticks, which is about every three quarters of a second.
+      const pacer = host.members.find(({ player }) => player !== seat.player)?.player
+      let beat = 0
+      yield* Effect.forkScoped(Effect.orDie(Effect.forever(Effect.gen(function*() {
+        yield* Effect.sleep(1000 / host.rate)
+        beat++
+        yield* host.advance(pacer === undefined ? {} : { [pacer]: beat % 23 === 0 ? tap : Actions.neutral })
+      }))))
       disconnect = yield* Deferred.make<void>()
-      yield* Effect.forkScoped(Effect.andThen(Deferred.await(disconnect), remote.close))
+      yield* Effect.forkScoped(Effect.andThen(Deferred.await(disconnect), theirs.close))
       display("race", "Racing a second client on a local server.")
-      return client
+      return { room, over }
     })
-    return { ...assignment, connect }
-  }
 
   const services = Layer.mergeAll(
     Layer.effect(Party, Effect.acquireRelease(
@@ -107,25 +134,55 @@ const demo = Effect.scoped(Effect.gen(function*() {
       () => Effect.sync(() => panel.send(Message.Party({ id: null })))
     )),
     Layer.succeed(Matchmaking, {
-      find: party => Effect.gen(function*() {
-        const simulation = panel.model()?.scenario
-        display("search", "Searching. Keep boosting while you wait.")
-        yield* Effect.addFinalizer(() => Effect.sync(() => display("practice", "Search canceled. Practice continues.")))
-        yield* Effect.sleep(1400)
-        if (simulation === "queue-error") return yield* Effect.fail("QueueFailed" as const)
-        return reservation(party.id, simulation === "bad-snapshot")
-      })
+      // The search owns its reservation, so cancelling the feed closes this scope and the room with it.
+      find: () =>
+        Stream.unwrap(Effect.gen(function*() {
+          const simulation = panel.model()?.scenario
+          let reached = false
+          display("search", "Searching. Keep boosting while you wait.")
+          yield* Effect.addFinalizer(() => Effect.sync(() => {
+            disconnect = undefined
+            if (!reached) display("practice", "Search canceled. Practice continues.")
+          }))
+          yield* Effect.sleep(1400)
+          if (simulation === "queue-error") {
+            reached = true
+            display("practice", "Queue unavailable. Practice continues.")
+            return Stream.make(new Parted({ played: false }))
+          }
+          const { room, over } = yield* Effect.orDie(reserve(simulation === "bad-snapshot"))
+          const ended = Effect.gen(function*() {
+            yield* Deferred.await(over)
+            reached = true
+            disconnect = undefined
+            display("practice", simulation === "bad-snapshot" ? "Snapshot rejected. Practice continues."
+              : dropped ? "Connection lost. Back in practice."
+              : "Back in practice. Your party is still here.")
+            dropped = false
+            // A room this page never reached was no match, so the practice it was in carries on.
+            return new Parted({ played: simulation !== "bad-snapshot" })
+          })
+          return Stream.make(new Found({ room })).pipe(Stream.concat(Stream.fromEffect(ended)))
+        }))
     }),
-    Layer.succeed(Lobby, {
-      notify: problem => Effect.sync(() => display("practice",
-        problem === "QueueFailed" ? "Queue unavailable. Practice continues."
-          : problem._tag === "InvalidPacket" ? "Snapshot rejected. Practice continues."
-          : "Connection lost. Back in practice."
-      ))
-    })
+    // The room this page already reached. Letting go of the link is what ends the match.
+    Layer.succeed(Session.Transport)(Session.Transport.of({
+      join: room =>
+        Effect.gen(function*() {
+          const held = rooms.get(room)
+          if (held === undefined) return yield* Effect.fail(new Transport.Failure({ reason: "closed" }))
+          yield* Effect.addFinalizer(() => Effect.asVoid(Deferred.succeed(held.over, undefined)))
+          return { connection: held.connection, member: held.member, signature, maxPlayers: 2 }
+        })
+    }))
   )
 
-  const game = BrowserHost.run(WebRally, {}, document.getElementById("game")!).pipe(Effect.provide(services))
+  const bindings = Layer.provide(Actions.layerBindings({ key: "slipstream" }), KeyValueStore.layerMemory)
+  const game = Effect.scoped(
+    Screen.run(WebRally, document.getElementById("game")!, { actions: [Pad], clock: Tick.fixed(30) }).pipe(
+      Effect.provide(services), Effect.provide(bindings)
+    )
+  )
   const result = yield* Effect.result(Effect.raceFirst(game, Deferred.await(end)))
   display("ended", result._tag === "Success" ? "Run ended. Reload to play again." : "Connection failed. Reload to try again.")
   // The panel outlives this run and still displays its final status.

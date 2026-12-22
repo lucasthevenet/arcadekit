@@ -28,7 +28,11 @@ browserTest("rally", async open => {
   const page = await open()
   const stage = value => page.waitForFunction(stage => document.body.dataset.stage === stage, value)
   const arena = value => page.waitForSelector("canvas[data-map='" + value + "']")
-  const instance = () => page.getAttribute("canvas", "data-instance")
+  // The kernel names a canvas after the node that paints it, so a new practice reads as a new path.
+  const instance = () => page.getAttribute("canvas", "data-scene")
+  const lap = () => page.getAttribute(".arena", "data-lap")
+  /** The match is over once the page has started the practice that follows it. */
+  const lapped = n => page.waitForFunction(n => Number(document.querySelector(".arena").dataset.lap) === n, n)
   const boost = async n => {
     await page.click("canvas")
     await page.waitForFunction(n => document.querySelector("#score").textContent === n + " boosts", n)
@@ -69,10 +73,12 @@ browserTest("rally", async open => {
     assert.equal(await page.textContent("output"), "Match · Circuit")
     const joined = await instance()
     assert.notEqual(joined, before)
+    const laps = Number(await lap())
     await boost(1)
     await page.click("#" + action)
+    await lapped(laps + 1)
     await arena("training")
-    assert.equal(Number(await instance()), Number(joined) + 1)
+    assert.notEqual(await instance(), joined)
     assert.equal(await page.textContent("#score"), "0 boosts")
     assert.equal(await page.getAttribute("body", "data-party"), "mint")
     if (action === "drop") assert.match(await page.textContent("#status"), /Connection lost/)
