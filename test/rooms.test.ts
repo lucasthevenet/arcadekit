@@ -2,13 +2,14 @@ import assert from "node:assert/strict"
 import { it } from "@effect/vitest"
 import { Effect, Exit, Fiber, Scope, Stream } from "effect"
 import { TestClock } from "effect/testing"
-import { Policy, Scene } from "arcadekit"
+import { Policy, Scene, Session } from "arcadekit"
 import { Multiplayer } from "arcadekit/multiplayer"
 import { SessionAuth } from "arcadekit/rooms"
 import * as Rooms from "../examples/rooms/directory.ts"
-import { ServerHost } from "arcadekit/server"
+import { ServerHost, SessionHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
 import { Dash, Dashed, Race, Track } from "../examples/multiplayer/multiplayer.ts"
+import { RaceLogic } from "../examples/harbor/index.ts"
 
 const teams = { coral: "sun", mint: "sea" } as const
 const setup = Effect.gen(function*() {
@@ -331,4 +332,42 @@ it.effect("failed startup leaves the lobby usable and releases the launch reserv
     }
     yield* guest.setReady(false)
     assert.equal((yield* host.read).canStart, false)
+  }))
+
+// Kernel sessions, phase 3 of design/rendering-api/PLAN.md: a room authenticates, then the session host serves.
+
+it.live("a room admits an authenticated guest to a kernel session and refuses a revoked credential", () =>
+  Effect.gen(function*() {
+    const guests = yield* SessionAuth.guests()
+    const ticket = yield* guests.issue("Alba")
+    const identity = yield* guests.authenticate(ticket.credential)
+    assert.equal(identity.name, "Alba")
+
+    const server = yield* SessionHost.host(
+      Session.online(RaceLogic, { room: "harbor", seats: 1, props: { laps: 1 } }),
+      { match: "harbor", signature: "harbor/1" }
+    )
+    const [link, remote] = yield* Transport.pair()
+    // The room decides who may play; the host only moves packets.
+    yield* server.serve("0", remote)
+    const client = yield* SessionHost.join(RaceLogic, link, {
+      match: "harbor", signature: "harbor/1", player: "0"
+    })
+    for (let at = 0; at < 6; at++) {
+      const before = server.session.confirmed.tick
+      yield* client.tick()
+      for (let tries = 0; tries < 100 && server.session.confirmed.tick === before; tries++) {
+        yield* Effect.sleep("1 millis")
+        yield* server.advance()
+      }
+    }
+    for (let tries = 0; tries < 100 && client.session.confirmed.tick < 6; tries++) {
+      yield* Effect.sleep("1 millis")
+      yield* client.settle
+    }
+    assert.deepEqual(client.session.confirmed, server.session.confirmed)
+    assert.equal(client.session.confirmed.tick, 6)
+
+    yield* guests.revoke(ticket.credential)
+    assert.equal((yield* Effect.flip(guests.authenticate(ticket.credential))).reason, "invalid")
   }))

@@ -4,7 +4,8 @@ import type { Policy } from "./Policy.js"
 import { commands, Offline } from "./internal/commands.js"
 import type { Ticket } from "./Message.js"
 import type * as Player from "./Player.js"
-import { local } from "./internal/dispatch.js"
+import { local as bindPlayer } from "./internal/dispatch.js"
+import * as Kernel from "./internal/kernel/session.js"
 import * as Effect from "effect/Effect"
 import * as Fiber from "effect/Fiber"
 import { drive } from "./internal/drive.js"
@@ -158,7 +159,7 @@ function openScene<D extends Scene.Spec, E, R>(
       yield* resources(scene, config, value, 0)
       return value
     }).pipe(Scope.provide(scope), Effect.onError(cause => Scope.close(scope, Exit.failCause(cause))))
-    const bind = local(scene)
+    const bind = bindPlayer(scene)
     const input = inbox<Scene.Dispatch<D>, Outcome<D>>(capacity(options.inputCapacity ?? 256))
     const owner = yield* commands(scene, message => input.deliver(message as Scene.Intent<D>))
     const confirmed = yield* confirmation(scene, policies, state, options, () => {
@@ -260,4 +261,79 @@ export function start<T extends Scene.Any, F, A>(
     yield* Effect.addFinalizer(() => stop)
     return { ...handle, stop, awaitExit: Fiber.join(loop) }
   })
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Kernel sessions. A simulation of the new kernel, behind a clock, a seed, a roster and a checkpoint of its own.
+// ---------------------------------------------------------------------------------------------------------------------
+
+export type { Plan, Child, OpenOptions, Running } from "./internal/kernel/session.js"
+
+type Root = Scene.Shape & { readonly tier: "simulation" }
+
+export interface LocalOptions {
+  /** Seat n plays roster slot n. The option is live: raising it admits a player, lowering it lets one leave. */
+  readonly seats?: number
+  readonly seed?: number
+  /** Stop the clock. Only a local session has this: nobody may stop a simulation others share. */
+  readonly frozen?: boolean
+}
+
+export interface OnlineOptions {
+  readonly room: string
+  readonly seats?: number
+}
+
+/**
+ * Mount a simulation under a local scene. The session owns the clock, the seed, the roster, the player frames and
+ * the checkpoint of that subtree. Removing the child or changing its key ends the session.
+ *
+ * @example
+ * ```ts
+ * import { Scene, Session } from "arcadekit"
+ * import { Schema } from "effect"
+ *
+ * const Counter = Scene.simulation({ name: "Counter", model: Schema.Struct({ ticks: Schema.Int }) })
+ * const CounterLogic = Counter.logic({ init: () => ({ ticks: 0 }), step: $ => $.evolve({ ticks: n => n + 1 }) })
+ *
+ * export const game = Session.local(CounterLogic, { seats: 2, seed: 7 })
+ * ```
+ *
+ * @category Sessions
+ * @since 1.0.0-alpha.3
+ */
+export function local<S extends Root, U, B, R>(
+  logic: Scene.Logic<S, U, B, R> & Scene.Closed<R>,
+  ...options: {} extends Scene.Placement<S> ? [options?: Scene.Placement<S> & LocalOptions]
+    : [options: Scene.Placement<S> & LocalOptions]
+): Kernel.Child<Scene.Logic<S, U, B, R>> {
+  return Kernel.declare(logic as Scene.AnyLogic, "local", (options[0] ?? {}) as never) as
+    Kernel.Child<Scene.Logic<S, U, B, R>>
+}
+
+/**
+ * The same simulation, predicted here and corrected by rollback when remote frames arrive.
+ *
+ * @category Sessions
+ * @since 1.0.0-alpha.3
+ */
+export function online<S extends Root, U, B, R>(
+  logic: Scene.Logic<S, U, B, R> & Scene.Closed<R>,
+  options: Scene.Placement<S> & OnlineOptions
+): Kernel.Child<Scene.Logic<S, U, B, R>> {
+  return Kernel.declare(logic as Scene.AnyLogic, "online", options as never) as
+    Kernel.Child<Scene.Logic<S, U, B, R>>
+}
+
+/**
+ * Run a session headless. Phase 4 of `design/rendering-api/PLAN.md` opens the same session from a local scene's
+ * commit, so this is the whole seam between a session and whatever hosts it.
+ *
+ * @category Sessions
+ * @since 1.0.0-alpha.3
+ */
+export function run<L extends Scene.AnyLogic, E = never, R = never>(
+  child: Kernel.Child<L>, options: Kernel.OpenOptions<E, R> = {}
+): Kernel.Running<E, R> {
+  return Kernel.open<E, R>(child as Kernel.Child<Scene.AnyLogic>, options)
 }

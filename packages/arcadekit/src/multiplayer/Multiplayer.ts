@@ -26,6 +26,14 @@ import { checkMatch, protocol, same, sameCommand, type Authority, type Choice, t
 export { bind, define, define as rollback, type Bound, type Definition, type Rules, type Protocol } from "./definition.js"
 export { Conflict, Desync, Expired, InvalidPacket, NothingToConfirm, WindowExceeded } from "./errors.js"
 export type { Prediction, Rollback, State, Update } from "./timeline.js"
+/**
+ * Wire version 8 and the rollback of a kernel session, beside the version 7 host and client above. A peer tells the
+ * two apart by the `version` field of every packet. Phase 6 of `design/rendering-api/PLAN.md` deletes version 7.
+ */
+export {
+  sessionProtocol, type Commit, type ProtocolOptions, type Start, type Wire
+} from "../internal/kernel/wire.js"
+export { sessionTimeline, type Confirmed, type Progress, type Timeline } from "../internal/kernel/timeline.js"
 
 export interface Options {
   /** Maximum unconfirmed lead and future packet distance from the confirmed tick. Defaults to 12. */

@@ -1,7 +1,11 @@
 import assert from "node:assert/strict"
 import { it } from "@effect/vitest"
 import { Effect, Fiber } from "effect"
+import { Session } from "arcadekit"
+import { SessionHost } from "arcadekit/server"
+import { Transport } from "arcadekit/transport"
 import { WorkerHost } from "arcadekit/worker"
+import { RaceLogic } from "../examples/harbor/index.ts"
 import { Current, Turn, Turned, project } from "../examples/worker/worker.ts"
 import { Starfall, Paint } from "../examples/timers/timers.ts"
 
@@ -78,3 +82,41 @@ it.live("unresponsive endpoints time out", () => Effect.gen(function*() {
     assert.equal(failure.reason, "timeout")
   } finally { port1.close() }
 }))
+
+// Kernel sessions, phase 3 of design/rendering-api/PLAN.md: a worker hosts one over its own port.
+
+it.live("a worker hosts a kernel session and its client converges over the port", () =>
+  Effect.gen(function*() {
+    const { port1, port2 } = new MessageChannel()
+    yield* Effect.addFinalizer(() => Effect.sync(() => {
+      port1.close()
+      port2.close()
+    }))
+    const inside = yield* Transport.port(port1)
+    const outside = yield* Transport.port(port2)
+    const server = yield* SessionHost.host(
+      Session.online(RaceLogic, { room: "harbor", seats: 1, props: { laps: 1 } }),
+      { match: "harbor", signature: "harbor/1", checkpointInterval: 4 }
+    )
+    yield* server.serve("0", inside)
+    const client = yield* SessionHost.join(RaceLogic, outside, {
+      match: "harbor", signature: "harbor/1", player: "0"
+    })
+
+    for (let at = 0; at < 12; at++) {
+      const before = server.session.confirmed.tick
+      yield* client.tick()
+      // A port delivers on the next turn of the event loop, so the host confirms a moment later.
+      for (let tries = 0; tries < 100 && server.session.confirmed.tick === before; tries++) {
+        yield* Effect.sleep("1 millis")
+        yield* server.advance()
+      }
+    }
+    for (let tries = 0; tries < 100 && client.session.confirmed.tick < 12; tries++) {
+      yield* Effect.sleep("1 millis")
+      yield* client.settle
+    }
+    assert.equal(server.session.confirmed.tick, 12)
+    assert.equal(client.session.confirmed.tick, 12)
+    assert.deepEqual(client.session.confirmed, server.session.confirmed)
+  }))

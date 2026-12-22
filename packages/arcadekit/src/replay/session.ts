@@ -1,0 +1,265 @@
+/**
+ * Replay format 9: what a kernel session needs to run again, and nothing else.
+ *
+ * A recording holds the seed, the root props, the roster changes and one frame per member per tick, taken after the
+ * local pass. Playback is a plain loop over the kernel's tick, so there is no second copy of it, and it needs no
+ * services, because a simulation starts no effects. A policy result travels as a `Message.authority` inside the
+ * authority's frame, so it is replayed like any other input and the policy never runs again.
+ *
+ * Format 8 stays for scenes on the old runtime until phase 5 of `design/rendering-api/PLAN.md`; phase 6 deletes it.
+ */
+import * as Effect from "effect/Effect"
+import * as Schema from "effect/Schema"
+import { Frame as FrameCodec } from "../input/frame.js"
+import { type AnyLogic, recordOf } from "../internal/kernel/contract.js"
+import { load, save } from "../internal/kernel/checkpoint.js"
+import { program, type Program } from "../internal/kernel/program.js"
+import type { Fact, Input, Model, State } from "../internal/kernel/records.js"
+import type { Confirmed } from "../internal/kernel/timeline.js"
+import { sessionReplay } from "../internal/formats.js"
+import { freeze } from "../internal/data.js"
+import { InvalidReplay, SimulationFailed } from "./format.js"
+import * as Values from "./values.js"
+
+const strict = { onExcessProperty: "error" } as const
+const counter = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER - 1 }))
+const digest = Schema.String.check(Schema.isPattern(/^[0-9a-f]{16}$/))
+const text = Schema.String.check(Schema.isNonEmpty())
+
+const change = Schema.Struct({ at: counter, members: Schema.Array(Schema.String) })
+const entry = Schema.Struct({
+  frames: Schema.Record(Schema.String, FrameCodec),
+  /** The fingerprint of this tick's format 5 checkpoint, on the ticks the recorder fingerprints. */
+  hash: Schema.optionalKey(digest),
+  /** A format 5 checkpoint, so a replay can start here instead of at the beginning. */
+  checkpoint: Schema.optionalKey(Schema.String)
+})
+
+const format = Schema.Struct({
+  format: Schema.Literal(sessionReplay),
+  /** The root contract's name, which ties a recording to the logic that can run it. */
+  scene: text,
+  seed: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 0xffff_ffff })),
+  props: Schema.Json,
+  /** The tick the first recorded frame advances from. */
+  start: counter,
+  /** The format 5 checkpoint of `start`. */
+  checkpoint: Schema.String,
+  /** The member whose frames may carry a `Message.authority`. */
+  authority: Schema.optionalKey(Schema.String),
+  /** Roster changes in tick order. The first one is the roster of the first recorded tick. */
+  roster: Schema.NonEmptyArray(change),
+  ticks: Schema.Array(entry)
+})
+
+export type SessionRecording = typeof format.Type
+
+/**
+ * The fingerprint of a commit, read from its format 5 checkpoint.
+ *
+ * @category Replay
+ * @since 1.0.0-alpha.3
+ */
+export const fingerprint = (program: Program, state: State): string =>
+  Values.hash(JSON.parse(save(program, state)) as Values.Json)
+
+export interface RecorderOptions {
+  readonly props?: Readonly<Record<string, unknown>>
+  readonly authority?: string
+  /** Fingerprint and anchor every nth tick. Zero records neither. */
+  readonly checkpointInterval?: number
+}
+
+export interface Recorder {
+  /** Add one confirmed tick. Ticks must arrive in order, starting at the tick after the recorder's start. */
+  readonly add: (confirmed: Pick<Confirmed, "tick" | "state" | "input">) => void
+  readonly snapshot: () => SessionRecording
+}
+
+/**
+ * Record a kernel session from a committed state. The session adds each confirmed tick as the timeline settles it.
+ *
+ * @category Replay
+ * @since 1.0.0-alpha.3
+ */
+export function recorder(program: Program, start: State, options: RecorderOptions = {}): Recorder {
+  const { props = {}, authority, checkpointInterval = 60 } = options
+  if (!Number.isSafeInteger(checkpointInterval) || checkpointInterval < 0) {
+    throw new RangeError("Expected a nonnegative checkpoint interval")
+  }
+  const anchor = save(program, start)
+  const roster: { readonly at: number; readonly members: readonly string[] }[] = []
+  const ticks: (typeof entry.Type)[] = []
+  let last: readonly string[] | undefined
+  return {
+    add({ tick, state, input }) {
+      if (tick !== start.tick + ticks.length + 1) throw new RangeError(`Expected tick ${start.tick + ticks.length + 1}`)
+      if (last === undefined || last.join() !== input.roster.join()) {
+        roster.push({ at: tick, members: [...input.roster] })
+        last = input.roster
+      }
+      const marked = checkpointInterval > 0 && (tick - start.tick) % checkpointInterval === 0
+      ticks.push({
+        frames: input.frames,
+        ...(marked && { hash: fingerprint(program, state), checkpoint: save(program, state) })
+      })
+    },
+    snapshot(): SessionRecording {
+      const changes: SessionRecording["roster"] = roster.length > 0
+        ? [roster[0]!, ...roster.slice(1)]
+        : [{ at: start.tick + 1, members: [...start.roster] }]
+      return freeze({
+        format: sessionReplay, scene: program.name, seed: start.seed, props: props as Schema.Json,
+        start: start.tick, checkpoint: anchor,
+        ...(authority !== undefined && { authority }),
+        roster: changes,
+        ticks: ticks.slice()
+      })
+    }
+  }
+}
+
+/**
+ * Write a format 9 recording.
+ *
+ * @category Replay
+ * @since 1.0.0-alpha.3
+ */
+export const encodeSession = (recording: SessionRecording): string => JSON.stringify(recording)
+
+const parse = Schema.decodeUnknownSync(format, strict)
+
+/**
+ * Read a format 9 recording. A recording whose ticks, rosters or anchors do not line up is rejected.
+ *
+ * @category Replay
+ * @since 1.0.0-alpha.3
+ */
+export function decodeSession(json: string): Effect.Effect<SessionRecording, InvalidReplay> {
+  return Effect.try({
+    try() {
+      const tape = parse(JSON.parse(json))
+      const first = tape.roster[0]
+      if (first.at !== tape.start + 1) throw new TypeError("The first roster change must open the recording")
+      tape.roster.reduce((previous, next) => {
+        if (next.at <= previous) throw new TypeError("Roster changes must be in tick order")
+        return next.at
+      }, tape.start)
+      if (tape.roster.at(-1)!.at > tape.start + tape.ticks.length) throw new TypeError("A roster change has no tick")
+      for (const [index, item] of tape.ticks.entries()) {
+        const tick = tape.start + index + 1
+        if (item.checkpoint !== undefined && (JSON.parse(item.checkpoint) as State).tick !== tick) {
+          throw new TypeError(`Damaged checkpoint at tick ${tick}`)
+        }
+      }
+      if ((JSON.parse(tape.checkpoint) as State).tick !== tape.start) {
+        throw new TypeError(`Damaged checkpoint at tick ${tape.start}`)
+      }
+      return freeze(tape)
+    },
+    catch: cause => new InvalidReplay({ cause })
+  })
+}
+
+/** The roster of one tick: the newest change at or before it. */
+const rosterAt = (recording: SessionRecording, tick: number): readonly string[] =>
+  recording.roster.findLast(item => item.at <= tick)?.members ?? recording.roster[0].members
+
+/** What entered one tick, rebuilt from the recording. Frames are already post-routing, so nothing is routed again. */
+const inputAt = (recording: SessionRecording, tick: number): Input => ({
+  roster: rosterAt(recording, tick),
+  frames: recording.ticks[tick - recording.start - 1]!.frames,
+  ...(recording.authority !== undefined && { authority: recording.authority })
+})
+
+export interface SessionPosition {
+  readonly tick: number
+  readonly state: State
+  readonly checkpoint: string
+  readonly hash: string
+  /** Events of the last replayed tick, in round then tree order. */
+  readonly facts: readonly Fact[]
+  /** Ticks whose recorded fingerprint did not match the replay. Empty when the replay is faithful. */
+  readonly diverged: readonly number[]
+}
+
+export interface RunOptions {
+  /** Stop at this tick. Defaults to the end of the recording. */
+  readonly at?: number
+  /** Start at the newest anchor at or before `at` instead of replaying everything before it. */
+  readonly seek?: boolean
+}
+
+/**
+ * Replay a recording over the kernel's tick. The logic and the recording are all it needs.
+ *
+ * @category Replay
+ * @since 1.0.0-alpha.3
+ */
+export function over(
+  program: Program, recording: SessionRecording, options: RunOptions = {}
+): Effect.Effect<SessionPosition, InvalidReplay | SimulationFailed> {
+  return Effect.suspend<SessionPosition, InvalidReplay | SimulationFailed, never>(() => {
+    const end = recording.start + recording.ticks.length
+    const { at = end, seek = false } = options
+    if (program.name !== recording.scene) {
+      return Effect.fail(new InvalidReplay({ cause: new TypeError(`Expected ${recording.scene}, found ${program.name}`) }))
+    }
+    if (!Number.isSafeInteger(at) || at < recording.start || at > end) {
+      return Effect.fail(new InvalidReplay({ cause: new RangeError(`No tick ${at} in the recording`) }))
+    }
+    let from = recording.start
+    let anchor = recording.checkpoint
+    if (seek) {
+      for (let tick = at; tick > recording.start; tick--) {
+        const saved = recording.ticks[tick - recording.start - 1]!.checkpoint
+        if (saved !== undefined) {
+          from = tick
+          anchor = saved
+          break
+        }
+      }
+    }
+    let state: State
+    try {
+      state = load(program, anchor)
+    } catch (cause) {
+      return Effect.fail(new InvalidReplay({ tick: from, cause }))
+    }
+    const diverged: number[] = []
+    let facts: readonly Fact[] = []
+    for (let tick = from + 1; tick <= at; tick++) {
+      const collected: Fact[] = []
+      try {
+        state = program.tick(state, inputAt(recording, tick), { emitted: fact => collected.push(fact) })
+      } catch (cause) {
+        return Effect.fail(new SimulationFailed({ tick, scene: recording.scene, cause }))
+      }
+      facts = collected
+      const expected = recording.ticks[tick - recording.start - 1]!.hash
+      if (expected !== undefined && expected !== fingerprint(program, state)) diverged.push(tick)
+    }
+    return Effect.succeed(freeze({
+      tick: at, state, checkpoint: save(program, state), hash: fingerprint(program, state),
+      facts: Object.freeze(facts), diverged: Object.freeze(diverged)
+    }))
+  })
+}
+
+/**
+ * Replay a recording from the logic alone. A simulation starts no effects, so there is nothing else to provide.
+ *
+ * @category Replay
+ * @since 1.0.0-alpha.3
+ */
+export function run(
+  logic: AnyLogic, recording: SessionRecording, options: RunOptions = {}
+): Effect.Effect<SessionPosition, InvalidReplay | SimulationFailed> {
+  return Effect.suspend<SessionPosition, InvalidReplay | SimulationFailed, never>(() => {
+    const record = recordOf(logic)
+    if (record === undefined) {
+      return Effect.fail(new InvalidReplay({ cause: new TypeError("Expected the logic of a Scene.simulation") }))
+    }
+    return over(program(record, { props: recording.props as Model }), recording, options)
+  })
+}

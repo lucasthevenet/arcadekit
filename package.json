@@ -91,6 +91,7 @@
     "bench:physics": "pnpm run build:physics && node bench/run-physics2d.ts",
     "bench:physics3d": "pnpm run build:physics && node bench/physics3d.ts",
     "sabotage:kernel": "node --experimental-strip-types --no-warnings scripts/sabotage-kernel.ts",
+    "sabotage:session": "node --experimental-strip-types --no-warnings scripts/sabotage-session.ts",
     "typecheck": "tsc -p tsconfig.test.json && tsc -p tsconfig.adapters.test.json",
     "test": "pnpm run build && pnpm run typecheck && vitest run --project unit",
     "test:browser": "pnpm run build && vitest run --project browser",
