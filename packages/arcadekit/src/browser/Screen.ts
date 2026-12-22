@@ -217,6 +217,7 @@ export function attach<S extends Shape, U, B, R, R2, E = never, PR = never>(
     let watching: Watcher | undefined
     let shown: number | undefined
     let steps = 0
+    let latest = tree.snapshots()
     const tick = Effect.gen(function*() {
       if (paused) {
         if (due === 0) return
@@ -229,7 +230,8 @@ export function attach<S extends Shape, U, B, R, R2, E = never, PR = never>(
       const before = seats.seats
       seats.refresh()
       if (seats.seats !== before) listen() // A rebind changed what every sampler reads.
-      root.setProps(tree.root())
+      latest = tree.snapshots()
+      root.setProps(tree.root(latest))
     })
     yield* tick
     return {
@@ -257,7 +259,7 @@ export function attach<S extends Shape, U, B, R, R2, E = never, PR = never>(
       tap: (seat, source) => void seats.tap(seat, source),
       draw(at, time) {
         const started = watching?.drawn === undefined ? 0 : performance.now()
-        surfaces.draw(at, time)
+        surfaces.draw(at, time, latest)
         if (watching?.drawn !== undefined) {
           watching.drawn({
             tick: tree.state.tick,

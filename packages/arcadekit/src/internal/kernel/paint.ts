@@ -78,7 +78,8 @@ let panels = 0
 /** One mounted surface of the tree. */
 export interface Surface {
   readonly path: string
-  readonly draw: (at: Timing, time: number) => void
+  /** Paint this node as `latest` has it, which is the commit the host's newest tick made. */
+  readonly draw: (at: Timing, time: number, latest: ReadonlyMap<string, Snapshot>) => void
 }
 
 /**
@@ -106,8 +107,8 @@ export function painting() {
     service,
     get failure() { return failure },
     get mounted() { return surfaces.size },
-    draw(at: Timing, time: number) {
-      for (const surface of surfaces) surface.draw(at, time)
+    draw(at: Timing, time: number, latest: ReadonlyMap<string, Snapshot>) {
+      for (const surface of surfaces) surface.draw(at, time, latest)
     }
   }
 }
@@ -277,6 +278,7 @@ const Paint = Mount.make(
       }
       const name = panel.scene.name
       let snapshot = args.snapshot as Snapshot
+      // The page hands new arguments over in a later task. A frame reads the newest commit itself, below.
       yield* Effect.forkScoped(
         Stream.runForEach(changes, next => Effect.sync(() => { snapshot = next.snapshot as Snapshot })),
         { startImmediately: true }
@@ -299,8 +301,12 @@ const Paint = Mount.make(
         let settled = snapshot.tick
         yield* registry.add({
           path: snapshot.path,
-          draw: (at, time) => {
+          draw: (at, time, latest) => {
             const started = performance.now()
+            // A frame ticks and draws in one go, so the page has not passed the new commit down yet. A node that was
+            // removed, or replaced by another mount at its path, keeps its last picture until the page drops it.
+            const now = latest.get(snapshot.path)
+            if (now?.mounted === snapshot.mounted) snapshot = now
             try {
               // Once per commit: a panel this surface stopped drawing gives its lease back.
               if (snapshot.tick !== settled) {

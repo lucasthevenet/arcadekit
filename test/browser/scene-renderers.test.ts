@@ -140,3 +140,21 @@ it.live("the canvas adapter puts the kernel scene's pixels on the surface", () =
     const canvas = element.querySelector("canvas")!
     yield* until(() => expect(drew(canvas)).toBe(true))
   }), 20_000)
+
+it.live("a frame draws the commit its own tick just made", () =>
+  Effect.gen(function*() {
+    const element = yield* mount
+    const handle = yield* Screen.attach(trees.Canvas, element)
+    yield* until(() => {
+      handle.draw({ alpha: 1, dropped: 0, backlog: 0 }, 0)
+      expect(seen["Canvas"]!.length).toBeGreaterThan(0)
+    })
+    for (let i = 1; i <= 3; i++) {
+      // A display frame does both in one go, so nothing that waits for a later task may stand between them.
+      yield* handle.tick
+      seen["Canvas"]!.length = 0
+      handle.draw({ alpha: 1, dropped: 0, backlog: 0 }, i * 16)
+      const { x } = [...handle.shell.sessions.values()][0]!.state.nodes[0]!.model as { readonly x: number }
+      expect(seen["Canvas"]).toEqual([x])
+    }
+  }).pipe(Effect.scoped, Effect.provide(memory)), 20_000)

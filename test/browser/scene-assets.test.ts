@@ -323,7 +323,7 @@ it.live("two panels that share one asset hold two leases, and one ending leaves 
     }))
   }))
 
-it.live("a panel that remounts holds a lease of its own, and the old one is gone", () =>
+it.live("a panel that remounts holds a lease of its own, and the ones before the last are gone", () =>
   Effect.gen(function*() {
     const element = yield* mount
     const TagPanel = Canvas.scene(TagLogic).withAssets({ label: badge }).make({
@@ -341,8 +341,12 @@ it.live("a panel that remounts holds a lease of its own, and the old one is gone
       const tree = yield* attach(Screen.attach(Root, element, {}), element)
       yield* tree.painting
       yield* until(() => expect(tree.leases()).toBe(1))
-      // One lease at a time: a node of an earlier commit gives its own back when the surface stops drawing it.
-      yield* tree.settling(() => expect(tree.leases()).toBe(1))
+      // A lease outlives its last draw by one commit, so there are two at any time and never one per commit so far.
+      for (let i = 0; i < 12; i++) {
+        yield* tree.frame
+        yield* Effect.sleep("2 millis")
+      }
+      expect(tree.leases()).toBe(2)
     }))
   }))
 

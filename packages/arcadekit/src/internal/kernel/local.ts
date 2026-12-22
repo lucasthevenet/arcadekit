@@ -70,8 +70,8 @@ export interface Shell<E = never, R = never> {
    * reads a retained commit this way; the tree itself reads `state`.
    */
   readonly nodes: (state: State) => readonly Live[]
-  /** The root of the tree, for a host that mounts one component. */
-  readonly root: () => Snapshot
+  /** The root of the tree, for a host that mounts one component. Pass `snapshots()` to read it from those. */
+  readonly root: (all?: ReadonlyMap<string, Snapshot>) => Snapshot
   /** One host tick from the raw frame of each seat. */
   readonly tick: (raw: Readonly<Record<string, Frame>>) => Effect.Effect<void, TickFailed | E, Scope.Scope | R>
   /** Deliver what a view raised. An inert view is ignored, as a capture of everything makes it. */
@@ -577,9 +577,9 @@ export function shell<E = never, R = never>(screen: AnyScreen, options: Options<
     },
     snapshots: () => snapshots(taken()),
     nodes: game.nodes,
-    root() {
+    root(all = snapshots(taken())) {
       // The application's own root, not the host's: a view asks for the slots its logic selected.
-      return snapshots(taken()).get(where)!
+      return all.get(where)!
     },
     tick,
     raise({ path, message, seat }) {
