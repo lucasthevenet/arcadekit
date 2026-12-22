@@ -1,26 +1,92 @@
-import { Viewport } from "arcadekit/camera"
-import type { Particles } from "arcadekit/particles"
+import { Effect, Fiber, Layer, Schema } from "effect"
+import { KeyValueStore } from "effect/persistence"
+import { Input, Message, Scene } from "arcadekit"
+import { Browser, Canvas } from "arcadekit/browser"
 import { Vec2 } from "arcadekit/math"
+import type { Particles } from "arcadekit/particles"
 import { bloom } from "./particles.ts"
 
-const canvas = document.querySelector("canvas")!
-const ctx = canvas.getContext("2d")!
-const area = Viewport.make(canvas.width, canvas.height)
+const width = 860, height = 430
+
+/** The pools are mutable and only for show, so they stay outside the model. The scene changes them with effects. */
 const { sparks, trail } = bloom()
+function advance(tick: number, held?: Vec2.Vec2) {
+  const point = held ?? Vec2.make(430 + 273 * Math.sin(tick * .024), 179 + 108 * Math.sin(tick * .048))
+  sparks.step(point)
+  trail.step(point)
+  if (!held && tick % 70 === 0) sparks.burst(point, 330)
+}
+const warmup = 38
+for (let tick = 0; tick < warmup; tick++) advance(tick)
+
+/** Drag across the sky to lead the ribbon. A tap scatters sparks where it lands. */
+const Pad = Input.actions("bloom", {
+  touch: Input.button([Input.press({ surface: true })]),
+  x: Input.axis([Input.pointer("x", { surface: true })]),
+  y: Input.axis([Input.pointer("y", { surface: true })])
+})
+class Burst extends Message.make("Burst") {}
+class Clear extends Message.make("Clear") {}
+class Pause extends Message.make("Pause") {}
+class Counted extends Message.make("Counted", { input: { count: Schema.Int, dropped: Schema.Int } }) {}
+
+/** Change the pools once this tick commits, and tell the scene what they hold now. */
+const change = (edit: () => void) => Effect.sync(() => {
+  edit()
+  return new Counted({ count: sparks.count, dropped: sparks.dropped })
+})
+const pointed = ({ x, y }: { readonly x: number; readonly y: number }) =>
+  Vec2.make((x + 1) / 2 * width, (y + 1) / 2 * height)
+
+const NightBloom = Scene.local({
+  name: "NightBloom",
+  model: Schema.Struct({ paused: Schema.Boolean, tick: Schema.Int, count: Schema.Int, dropped: Schema.Int }),
+  messages: [Burst, Clear, Pause, Counted],
+  input: Pad
+})
+const NightBloomLogic = NightBloom.logic({
+  init: () => ({
+    paused: matchMedia("(prefers-reduced-motion: reduce)").matches,
+    tick: warmup, count: sparks.count, dropped: sparks.dropped
+  }),
+  update: {
+    Burst: $ => $.run(change(() => { sparks.burst(Vec2.make(width / 2, height / 2), 500) })),
+    Clear: $ => $.evolve({ tick: 1 }).run(change(() => {
+      sparks.reset()
+      trail.reset()
+    })),
+    Pause: $ => $.evolve({ paused: was => !was }),
+    Counted: ($, { count, dropped }) => $.evolve({ count, dropped })
+  },
+  press: {
+    touch($) {
+      const at = pointed($.input)
+      return $.run(change(() => {
+        trail.reset()
+        sparks.burst(at, 250)
+      }))
+    }
+  },
+  step($) {
+    const { tick, paused } = $.model
+    if (paused) return $
+    const held = $.input.touch ? pointed($.input) : undefined
+    return $.evolve({ tick: tick + 1 }).run(change(() => advance(tick, held)))
+  }
+})
+
 const row = {} as Particles.Quad
-const output = document.querySelector("output")!
-const pause = document.querySelector<HTMLButtonElement>("#pause")!
 const stars = Array.from({ length: 230 }, (_, i) => [
   i * 1837.7 % 860, i ** 2 * 3.789 % 430, .35 + i % 4 * .22
 ] as const)
-const sky = ctx.createRadialGradient(465, 185, 5, 430, 200, 480)
-sky.addColorStop(0, "#2d1c57")
-sky.addColorStop(1, "#060d23")
 const colors = new Map<number, string>()
-let at: Vec2.Vec2 | undefined, paused = false, tick = 0, last = 0
-function paint() {
+
+function paint(ctx: CanvasRenderingContext2D) {
+  const sky = ctx.createRadialGradient(465, 185, 5, 430, 200, 480)
+  sky.addColorStop(0, "#2d1c57")
+  sky.addColorStop(1, "#060d23")
   ctx.fillStyle = sky
-  ctx.fillRect(0, 0, 860, 430)
+  ctx.fillRect(0, 0, width, height)
   ctx.fillStyle = "#c8e8ff"
   for (const [x, y, r] of stars) ctx.fillRect(x, y, r, r)
   ctx.save()
@@ -48,41 +114,25 @@ function paint() {
     ctx.restore()
   }
   ctx.restore()
-  output.value = `${sparks.count} sparks · ${sparks.dropped} dropped`
 }
-function step() {
-  const point = at ?? Vec2.make(430 + 273 * Math.sin(tick * .024), 179 + 108 * Math.sin(tick * .048))
-  sparks.step(point)
-  trail.step(point)
-  if (!at && tick % 70 === 0) sparks.burst(point, 330)
-  tick++
-}
-function frame(now: number) {
-  last = Math.max(now - 80, last)
-  if (!paused) {
-    while (now - last >= 1000 / 60) { step(); last += 1000 / 60 }
-    paint()
-  }
-  requestAnimationFrame(frame)
-}
-const pointer = (e: PointerEvent) => Viewport.pointer(area, canvas.getBoundingClientRect(), e)
-canvas.onpointerdown = e => {
-  canvas.setPointerCapture(e.pointerId)
-  at = pointer(e)
-  trail.reset()
-  sparks.burst(at, 250)
-  paint()
-}
-canvas.onpointermove = e => { if (canvas.hasPointerCapture(e.pointerId)) at = pointer(e) }
-canvas.onlostpointercapture = () => { at = undefined }
-document.querySelector<HTMLButtonElement>("#burst")!.onclick = () => { sparks.burst(Viewport.center(area), 500); paint() }
-document.querySelector<HTMLButtonElement>("#clear")!.onclick = () => { sparks.reset(); trail.reset(); tick = 1; paint() }
-pause.onclick = () => {
-  paused = !paused
-  last = performance.now()
-  pause.textContent = paused ? "Resume" : "Pause"
-}
-for (let i = 0; i < 38; i++) step()
-paint()
-if (matchMedia("(prefers-reduced-motion: reduce)").matches) pause.click()
-requestAnimationFrame(frame)
+
+const Sky = Canvas.scene(NightBloomLogic).make({ size: [width, height], view: h => h.paint("sky", paint) })
+
+const NightBloomView = Browser.scene(NightBloomLogic).make({
+  view: (h, { paused, count, dropped }) => h.div(
+    h.header(h.h1("Night Bloom"), h.output(`${count} sparks · ${dropped} dropped`)),
+    h.viewport(Sky, { label: "Field of glowing sparks" }),
+    h.nav(
+      h.button.attr("id", "burst").on("click", new Burst()).children("Bloom"),
+      h.button.attr("id", "pause").on("click", new Pause()).children(paused ? "Resume" : "Pause"),
+      h.button.attr("id", "clear").on("click", new Clear()).children("Clear")
+    )
+  )
+})
+
+const bindings = Layer.provide(Input.layerBindings({ key: "particles" }), KeyValueStore.layerMemory)
+const fiber = Effect.runFork(
+  Effect.scoped(Browser.run(NightBloomView, document.getElementById("ui")!, { actions: [Pad], swallow: [] }))
+    .pipe(Effect.provide(bindings))
+)
+window.addEventListener("pagehide", () => Effect.runFork(Fiber.interrupt(fiber)), { once: true })
