@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert"
 import { it } from "vitest"
 import { Effect, Option, Schema } from "effect"
-import { Actions, Player, Scene, Session } from "arcadekit"
+import { Input, Player, Scene, Session } from "arcadekit"
 import { Component, Field, Phase, Prefab, Query, Resource, System, World } from "arcadekit/ecs"
 import { Story } from "arcadekit/testing"
 import { RecordDelivery, Delivered, Drift, Frozen, Movers, Position, Velocity } from "../examples/couriers/couriers.ts"
@@ -39,7 +39,7 @@ it("compilation orders phases and dependencies and rejects ambiguous schedules",
 
 it("systems must declare compatible scene actions, messages and facts", () => {
   const event = System.define("Emit", { phase: Phase.commit, events: [Delivered] }).make(() => {})
-  const Pad = Actions.actions("systems", { go: Actions.button([Actions.key("KeyG")]) })
+  const Pad = Input.actions("systems", { go: Input.button([Input.key("KeyG")]) })
   const drive = System.define("Drive", { phase: Phase.input, actions: { go: Pad.go } }).make(() => {})
   const say = System.define("Say", { phase: Phase.commit, messages: [RecordDelivery] }).make(() => {})
   const host = (system: unknown) => () => Scene.simulation({

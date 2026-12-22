@@ -6,8 +6,8 @@
  */
 import { Effect, Fiber, Layer } from "effect"
 import { KeyValueStore } from "effect/persistence"
-import { Actions } from "arcadekit"
-import { Canvas, Screen } from "arcadekit/browser"
+import { Input } from "arcadekit"
+import { Canvas, Browser } from "arcadekit/browser"
 import {
   Again, Aim, asked, type Island, islands, Keys, nothing, Skybloom, Spells, spells, Stop, Throw, validTarget,
   type Model, type Spell, GardenLogic
@@ -64,7 +64,7 @@ export const GardenPanel = Canvas.configure({ pixelRatio: 2 }).scene(GardenLogic
         motion.matches))
 })
 
-export const GardenView = Screen.scene(GardenLogic).make({
+export const GardenView = Browser.scene(GardenLogic).make({
   view: (h, seen) => {
     const m = h.get(Skybloom) ?? nothing
     const selected = seen.selected
@@ -134,11 +134,11 @@ export const GardenView = Screen.scene(GardenLogic).make({
   }
 })
 
-const bindings = Layer.provide(Actions.layerBindings({ key: "abilities" }), KeyValueStore.layerMemory)
+const bindings = Layer.provide(Input.layerBindings({ key: "abilities" }), KeyValueStore.layerMemory)
 
 /** Mount the page and run it until the tab goes away. */
 export const start = () => {
-  const screen = Screen.run(GardenView, document.getElementById("ui")!, { actions: [Keys] })
+  const screen = Browser.run(GardenView, document.getElementById("ui")!, { actions: [Keys] })
   const fiber = Effect.runFork(Effect.scoped(Effect.provide(screen, bindings)))
   window.addEventListener("pagehide", () => Effect.runFork(Fiber.interrupt(fiber)), { once: true })
 }

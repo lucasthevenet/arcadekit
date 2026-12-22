@@ -30,7 +30,7 @@ test("The Last Ferry preserves dialogue choices across replay and reload", async
     }
     assert.deepEqual(refusals, ["Stale", "Unavailable", "WrongSignal", "Stale"])
     assert.equal(game.model(Ferry).badges, 2)
-    return { json: Replay.encodeSession(game.recording()), checkpoints }
+    return { json: Replay.encode(game.recording()), checkpoints }
   }))
 
   const bundle = await build({
@@ -39,7 +39,7 @@ test("The Last Ferry preserves dialogue choices across replay and reload", async
         import { Replay } from "arcadekit/replay"
         import { FerryLogic } from "./examples/dialogue/dialogue.ts"
         export const verify = json => Effect.runPromise(Effect.gen(function*() {
-          const tape = yield* Replay.decodeSession(json)
+          const tape = yield* Replay.decode(json)
           const lights = yield* Replay.run(FerryLogic, tape, { at: 5, seek: true })
           const crossing = yield* Replay.run(FerryLogic, tape, { at: 13, seek: true })
           const end = yield* Replay.run(FerryLogic, tape)

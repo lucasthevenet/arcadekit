@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { Actions, Event, Message, Scene, Session } from "arcadekit"
+import { Input, Event, Message, Scene, Session } from "arcadekit"
 import { Vec2 } from "arcadekit/math"
 import { Nav, Steering } from "arcadekit/navigation"
 
@@ -39,17 +39,17 @@ export type Tool = typeof tool.Type
  * The chart is a canvas inside the page, so the pointer reads that surface instead of the whole mounted element: a
  * click on the buttons around it is not a click on the water.
  */
-export const Controls = Actions.actions("pilot", {
-  x: Actions.axis([Actions.pointer("x", { surface: true })]),
-  y: Actions.axis([Actions.pointer("y", { surface: true })]),
-  tap: Actions.button([Actions.press({ surface: true })]),
-  place: Actions.button([Actions.key("Enter")]),
-  sail: Actions.button([Actions.key("Space")]),
-  clear: Actions.button([Actions.key("KeyR")]),
-  left: Actions.button([Actions.key("ArrowLeft")], { repeat: true }),
-  right: Actions.button([Actions.key("ArrowRight")], { repeat: true }),
-  up: Actions.button([Actions.key("ArrowUp")], { repeat: true }),
-  down: Actions.button([Actions.key("ArrowDown")], { repeat: true })
+export const Controls = Input.actions("pilot", {
+  x: Input.axis([Input.pointer("x", { surface: true })]),
+  y: Input.axis([Input.pointer("y", { surface: true })]),
+  tap: Input.button([Input.press({ surface: true })]),
+  place: Input.button([Input.key("Enter")]),
+  sail: Input.button([Input.key("Space")]),
+  clear: Input.button([Input.key("KeyR")]),
+  left: Input.button([Input.key("ArrowLeft")], { repeat: true }),
+  right: Input.button([Input.key("ArrowRight")], { repeat: true }),
+  up: Input.button([Input.key("ArrowUp")], { repeat: true }),
+  down: Input.button([Input.key("ArrowDown")], { repeat: true })
 })
 
 class Edited extends Event.make("Edited", edit) {}

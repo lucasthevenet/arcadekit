@@ -1,7 +1,7 @@
 import { Effect, Layer } from "effect"
 import { KeyValueStore } from "effect/persistence"
-import { Actions, Message, Scene, Session } from "arcadekit"
-import { Canvas, Screen } from "arcadekit/browser"
+import { Input, Message, Scene, Session } from "arcadekit"
+import { Canvas, Browser } from "arcadekit/browser"
 import { finish, gates, halfGap, lanes, period, Pilot, Rush, RushLogic, Toggle, Vehicle, VehicleLogic } from "./input.ts"
 
 const colors = ["#ff937b", "#67e2c4"]
@@ -74,7 +74,7 @@ export const screen = Canvas.scene(RushLogic).make({
   }
 })
 
-export const Hud = Screen.scene(RushLogic).make({
+export const Hud = Browser.scene(RushLogic).make({
   view: (h, m) => {
     const cars = [...h.all(Vehicle).values()].sort((a, b) => a.lane - b.lane)
     const scores = lanes.map((_, lane) => cars[lane]?.score ?? 0)
@@ -106,8 +106,8 @@ export const Hud = Screen.scene(RushLogic).make({
 class Swap extends Message.make("Swap") {}
 class Rebinding extends Message.make("Rebinding") {}
 
-const letters = Actions.keys("KeyA", "KeyD")
-const arrows = Actions.keys("ArrowLeft", "ArrowRight")
+const letters = Input.keys("KeyA", "KeyD")
+const arrows = Input.keys("ArrowLeft", "ArrowRight")
 
 /**
  * The machine this game runs on: the two seats' bindings and the run they watch. Rebinding is a scene of its own,
@@ -116,27 +116,27 @@ const arrows = Actions.keys("ArrowLeft", "ArrowRight")
 export const Console_ = Scene.local({ name: "Console", messages: [Swap, Rebinding] })
 
 export const ConsoleLogic = Console_.logic({
-  uses: [Actions.Bindings],
+  uses: [Input.Bindings],
   // Seat n plays roster slot n, so two seats on this machine are two lanes in the race.
   children: () => ({ rush: Session.local(RushLogic, { seats: lanes.length }) }),
   update: {
     // One click hands each seat the other one's keys, which is two bindings and no new API.
     Swap: $ => {
-      const held = $.get(Actions.Bindings).sources(0, Pilot.move)
+      const held = $.get(Input.Bindings).sources(0, Pilot.move)
       const swapped = held.some(source => source._tag === "Keys" && source.positive === "ArrowRight")
       const [first, second] = swapped ? [letters, arrows] : [arrows, letters]
       return $
-        .send(Actions.Bindings, new Actions.Rebind({ seat: 0, binding: Actions.bind(Pilot.move, first!) }))
-        .send(Actions.Bindings, new Actions.Rebind({ seat: 1, binding: Actions.bind(Pilot.move, second!) }))
+        .send(Input.Bindings, new Input.Rebind({ seat: 0, binding: Input.bind(Pilot.move, first!) }))
+        .send(Input.Bindings, new Input.Rebind({ seat: 1, binding: Input.bind(Pilot.move, second!) }))
     },
     // Seat 0 goes mute until its player presses something, and that becomes the key that starts the run.
-    Rebinding: $ => $.send(Actions.Bindings, new Actions.Listen({ seat: 0, action: Pilot.toggle.id }))
+    Rebinding: $ => $.send(Input.Bindings, new Input.Listen({ seat: 0, action: Pilot.toggle.id }))
   }
 })
 
-export const ConsoleView = Screen.scene(ConsoleLogic).make({
+export const ConsoleView = Browser.scene(ConsoleLogic).make({
   view: h => {
-    const { label, listening } = h.get(Actions.Bindings)
+    const { label, listening } = h.get(Input.Bindings)
     return h.div.class("console").children(
       h.children.rush(Hud),
       h.aside(
@@ -155,7 +155,7 @@ export const ConsoleView = Screen.scene(ConsoleLogic).make({
 })
 
 export const play = (element: HTMLElement) =>
-  Screen.run(ConsoleView, element, { seats: 2, actions: [Pilot], pads: { 0: 0, 1: 1 } }).pipe(
+  Browser.run(ConsoleView, element, { seats: 2, actions: [Pilot], pads: { 0: 0, 1: 1 } }).pipe(
     Effect.scoped,
-    Effect.provide(Layer.provide(Actions.layerBindings({ key: "gate-rush" }), KeyValueStore.layerMemory))
+    Effect.provide(Layer.provide(Input.layerBindings({ key: "gate-rush" }), KeyValueStore.layerMemory))
   )

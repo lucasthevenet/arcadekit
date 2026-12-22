@@ -3,7 +3,7 @@ import { Deferred, Effect, Queue, Schema, Stream } from "effect"
 import { describe, expect, it } from "vitest"
 import { Message, Scene } from "arcadekit"
 import { Command } from "arcadekit/commands"
-import { Screen } from "arcadekit/browser"
+import { Browser } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
 
 class Tune extends Message.make("Tune", { input: { route: Schema.String } }) {}
@@ -38,7 +38,7 @@ describe("a command ticket in a local scene", () => {
           Report: ($, { weather }) => $.evolve({ weather })
         }
       })
-      const story = yield* Story.run(Screen.scene(RadioLogic).make({ view: (h, m) => h.p.children(m.weather) }))
+      const story = yield* Story.run(Browser.scene(RadioLogic).make({ view: (h, m) => h.p.children(m.weather) }))
 
       yield* story.send(Radio, new Tune({ route: "Marsh" }))
       yield* story.tick()
@@ -66,8 +66,8 @@ describe("a command ticket in a local scene", () => {
         children: ({ model }) => ({ panel: model.open && Scene.child(PanelLogic) }),
         update: { Toggle: $ => $.evolve({ open: open => !open }) }
       })
-      const PanelView = Screen.scene(PanelLogic).make({ view: h => h.p.children("panel") })
-      const story = yield* Story.run(Screen.scene(FrameLogic).make({
+      const PanelView = Browser.scene(PanelLogic).make({ view: h => h.p.children("panel") })
+      const story = yield* Story.run(Browser.scene(FrameLogic).make({
         view: h => h.div.children(h.children.panel(PanelView))
       }))
 
@@ -98,7 +98,7 @@ describe("a feed in a local scene", () => {
             : $.evolve({ on }).unwatch("station")
         }
       })
-      const story = yield* Story.run(Screen.scene(RadioLogic).make({ view: (h, m) => h.p.children(String(m.pulse)) }))
+      const story = yield* Story.run(Browser.scene(RadioLogic).make({ view: (h, m) => h.p.children(String(m.pulse)) }))
 
       yield* story.send(Radio, new Listen({ on: true }))
       yield* story.tick(2)
@@ -136,8 +136,8 @@ describe("a feed in a local scene", () => {
         children: ({ model }) => ({ beat: model.open && Scene.child(BeatLogic) }),
         update: { Toggle: $ => $.evolve({ open: open => !open }) }
       })
-      const BeatView = Screen.scene(BeatLogic).make({ view: (h, m) => h.p.children(String(m.pulse)) })
-      const story = yield* Story.run(Screen.scene(ShellLogic).make({
+      const BeatView = Browser.scene(BeatLogic).make({ view: (h, m) => h.p.children(String(m.pulse)) })
+      const story = yield* Story.run(Browser.scene(ShellLogic).make({
         view: h => h.div.children(h.children.beat(BeatView))
       }))
 

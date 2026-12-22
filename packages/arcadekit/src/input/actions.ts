@@ -1,12 +1,9 @@
 import * as Schema from "effect/Schema"
-import { pad as padBinding, padAxis as padAxisBinding } from "./bindings.js"
+import { axisIndex, buttonIndex, type PadAxis, type PadButton } from "./pads.js"
 
-type PadButtonName = Parameters<typeof padBinding>[0]
-type PadAxisName = Parameters<typeof padAxisBinding>[0]
 
 /**
- * A region of the surface, in fractions of its width and height from the top left. This is the new `Input.zone`: an
- * on-screen control is a press or an axis that only answers inside its own part of the surface.
+ * A region of the surface, in fractions of its width and height from the top left. An on-screen control is a press or an axis that only answers inside its own part of the surface.
  */
 export interface Zone {
   readonly x: number
@@ -61,8 +58,8 @@ export const key = (value: string): ButtonSource => Object.freeze({ _tag: "Key" 
  * @category Sources
  * @since 1.0.0-alpha.3
  */
-export function pad(button: PadButtonName): ButtonSource {
-  return Object.freeze({ _tag: "Pad" as const, button: padBinding(button).index })
+export function pad(button: PadButton | number): ButtonSource {
+  return Object.freeze({ _tag: "Pad" as const, button: buttonIndex(button) })
 }
 
 /**
@@ -90,24 +87,22 @@ export interface StickOptions {
  *
  * @example
  * ```ts
- * import { Actions } from "arcadekit"
+ * import { Input } from "arcadekit"
  *
- * const Sail = Actions.actions("sail", {
- *   steer: Actions.axis([Actions.keys("KeyA", "KeyD"), Actions.padAxis("LeftX", { deadZone: 0.15, curve: 1.4 })])
+ * const Sail = Input.actions("sail", {
+ *   steer: Input.axis([Input.keys("KeyA", "KeyD"), Input.padAxis("LeftX", { deadZone: 0.15, curve: 1.4 })])
  * })
  * ```
  *
  * @category Sources
  * @since 1.0.0-alpha.3
  */
-export function padAxis(axis: PadAxisName, options: StickOptions = {}): AxisSource {
-  const source = padAxisBinding(axis)
-  if (source._tag !== "PadAxis") throw new TypeError("Expected a gamepad axis")
+export function padAxis(axis: PadAxis | number, options: StickOptions = {}): AxisSource {
   const { deadZone = 0, curve = 1 } = options
   if (!Number.isFinite(deadZone) || deadZone < 0 || deadZone >= 1) throw new RangeError("Invalid dead zone")
   if (!Number.isFinite(curve) || curve <= 0) throw new RangeError("Invalid response curve")
   return Object.freeze({
-    _tag: "PadAxis" as const, axis: source.index, ...(deadZone !== 0 && { deadZone }), ...(curve !== 1 && { curve })
+    _tag: "PadAxis" as const, axis: axisIndex(axis), ...(deadZone !== 0 && { deadZone }), ...(curve !== 1 && { curve })
   })
 }
 
@@ -132,10 +127,10 @@ function region(zone: Zone | undefined) {
  *
  * @example
  * ```ts
- * import { Actions } from "arcadekit"
+ * import { Input } from "arcadekit"
  *
  * const left = { x: 0, y: 0, width: 0.5, height: 1 }
- * const Lane = Actions.actions("lane", { target: Actions.axis([Actions.pointer("x", { zone: left })]) })
+ * const Lane = Input.actions("lane", { target: Input.axis([Input.pointer("x", { zone: left })]) })
  * ```
  *
  * @category Sources
@@ -150,14 +145,14 @@ export const pointer = (
 }
 
 /**
- * A press of a pointing device over the surface: a click, a pen tap or a finger. This is the new `Input.mouse` and
- * `Input.touch`, with `Input.zone` replaced by reading `pointer("x")` and `pointer("y")` in the handler.
+ * A press of a pointing device over the surface: a click, a pen tap or a finger. Read `pointer("x")` and
+ * `pointer("y")` in the handler to learn where it landed.
  *
  * @example
  * ```ts
- * import { Actions } from "arcadekit"
+ * import { Input } from "arcadekit"
  *
- * const Court = Actions.actions("court", { turn: Actions.button([Actions.key("Space"), Actions.press()]) })
+ * const Court = Input.actions("court", { turn: Input.button([Input.key("Space"), Input.press()]) })
  * ```
  *
  * @category Sources
@@ -283,9 +278,9 @@ export function axis(sources: readonly AxisSource[], options: AxisOptions = {}):
  *
  * @example
  * ```ts
- * import { Actions } from "arcadekit"
+ * import { Input } from "arcadekit"
  *
- * const Ui = Actions.actions("ui", { up: Actions.button([Actions.key("ArrowUp")], { repeat: true }) })
+ * const Ui = Input.actions("ui", { up: Input.button([Input.key("ArrowUp")], { repeat: true }) })
  * ```
  *
  * @category Controls
@@ -321,11 +316,11 @@ export type Group = Readonly<Record<string, Action>>
  *
  * @example
  * ```ts
- * import { Actions } from "arcadekit"
+ * import { Input } from "arcadekit"
  *
- * export const Sail = Actions.actions("sail", {
- *   steer: Actions.axis([Actions.keys("KeyA", "KeyD")], { steps: 127 }),
- *   boost: Actions.button([Actions.key("Space")])
+ * export const Sail = Input.actions("sail", {
+ *   steer: Input.axis([Input.keys("KeyA", "KeyD")], { steps: 127 }),
+ *   boost: Input.button([Input.key("Space")])
  * })
  * ```
  *

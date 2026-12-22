@@ -265,7 +265,7 @@ export interface Node {
   readonly world?: unknown
 }
 
-/** A commit. All of it is plain data, and all of it is checkpoint format 5. */
+/** A commit. All of it is plain data, and all of it is a checkpoint. */
 export interface State {
   readonly tick: number
   readonly seed: number

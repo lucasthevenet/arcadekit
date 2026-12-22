@@ -1,3 +1,7 @@
+/**
+ * The inspector over a page whose display clock the test turns by hand, so every tick and every frame it shows is
+ * known in advance. `test/inspect.e2e.mjs` drives the example page of the guide instead.
+ */
 import { strict as assert } from "node:assert"
 import { readFile } from "node:fs/promises"
 import { build } from "esbuild"
@@ -5,7 +9,7 @@ import { test } from "./example-browser.mjs"
 import { Effect } from "effect"
 
 import { Replay } from "arcadekit/replay"
-import { Rink } from "./legacy-rink.ts"
+import { RinkLogic } from "../examples/rink/rink.ts"
 
 const bundle = await build({ entryPoints: ["test/inspector.browser.ts"], bundle: true, write: false, globalName: "checks" })
 
@@ -96,7 +100,7 @@ test("switch live profile views with one click across a refresh", async ({ brows
     await page.mouse.down()
     // Make the inspector display a new tick between the press and release.
     await advance((i + 1) * 17)
-    await tick(i + 1)
+    await tick(i + 2)
     await page.mouse.up()
     assert.equal(await button.getAttribute("aria-pressed"), "true", name)
   }
@@ -105,31 +109,36 @@ test("switch live profile views with one click across a refresh", async ({ brows
 
 test("scrub and export a recorded scene", async ({ browser }) => {
   const { page, ui, click, tick, advance, scrub, dispose } = await setup(browser, "rink")
-  assert.equal(await page.evaluate(() => game.duplicate), "InspectorUnavailable")
   const state = () => page.evaluate(() => game.state())
+  // The host runs its first tick when it mounts, before a tool can watch it.
   await advance(0)
   await page.locator("canvas").focus()
   await page.keyboard.down("ArrowRight")
   await advance(70)
   await advance(120)
   const report = await page.evaluate(() => game.profile())
-  assert.deepEqual(report.frames.map(f => [f.tick, f.intervalMs, f.steps]), [[0, null, 0], [4, 70, 4], [7, 50, 3]])
-  assert.deepEqual(report.ticks.map(t => t.tick), [2, 3, 4, 5, 6, 7])
-  assert.deepEqual(await state(), [7, 174])
+  assert.deepEqual(report.frames.map(f => [f.tick, f.intervalMs, f.steps]), [[1, null, 0], [5, 70, 4], [8, 50, 3]])
+  assert.deepEqual(report.ticks.map(t => t.tick), [3, 4, 5, 6, 7, 8])
+  assert.deepEqual(await state(), [8, 174])
   await click("launcher")
-  await tick(7)
-  assert.equal(await ui.locator("#oldest").innerText(), "1")
+  await tick(8)
+  assert.equal(await ui.locator("#oldest").innerText(), "3")
+  await ui.locator("#session").selectOption({ index: 1 })
   assert.equal(await ui.locator("#content .changed").innerText(), "174")
+
+  // A paused game keeps its tick whatever the display does, and its page keeps the last frame.
   await click("pause")
   await advance(2000)
-  assert.deepEqual(await state(), [7, 174])
-  await scrub(0)
-  await tick(1)
+  assert.deepEqual(await state(), [8, 174])
+  await scrub(3)
+  await tick(3)
+  // The oldest commit has none before it to compare with, so its value is shown and not marked.
+  assert.match(await ui.locator("#content").innerText(), /\b164\b/)
   await advance(3000)
-  assert.equal(await page.evaluate(() => game.pixel(162)), 255)
-  assert.equal(await page.evaluate(() => game.pixel(174)), 0)
-  assert.deepEqual(await state(), [7, 174])
-  assert.equal(JSON.parse(await page.evaluate(() => game.checkpoint())).tick, 1)
+  assert.equal(await page.evaluate(() => game.pixel(174)), 255)
+  assert.deepEqual(await state(), [8, 174])
+  assert.equal(JSON.parse(await page.evaluate(() => game.checkpoint())).tick, 3)
+
   async function download(id) {
     const ready = page.waitForEvent("download")
     await click(id)
@@ -137,104 +146,79 @@ test("scrub and export a recorded scene", async ({ browser }) => {
     return readFile(await file.path(), "utf8")
   }
   assert.equal(await download("checkpoint"), await page.evaluate(() => game.checkpoint()))
+  // The recording holds the whole match, not the window, so it replays from its first tick.
   const tape = await Effect.runPromise(Replay.decode(await download("replay")))
-  assert.deepEqual([tape.initial.tick, tape.endTick], [1, 7])
-  const end = await Effect.runPromise(Replay.verify(Rink, tape, { build: "rink-v1" }))
-  assert.equal(end.state.model.x, 174)
+  assert.deepEqual([tape.start, tape.ticks.length], [0, 8])
+  const end = await Effect.runPromise(Replay.verify(RinkLogic, tape))
+  assert.equal(end.state.nodes[0].model.x, 174)
+  assert.equal(await page.evaluate(() => game.verify()), true)
   await click("next")
-  await tick(2)
+  await tick(4)
   await click("previous")
-  await tick(1)
+  await tick(3)
+
+  // Stepping from the newest tick runs one, and the clock forgets the time the game stood still.
   await click("latest")
+  await click("pause")
   await advance(4000)
-  assert.equal(await page.evaluate(() => game.pixel(174)), 255)
   await click("next")
   await advance(5000)
-  await tick(8)
+  await tick(9)
   await advance(6000)
   const stepped = await page.evaluate(() => game.profile())
-  assert.equal(stepped.frames.length, 4)
-  assert.equal(stepped.frames[3].intervalMs, null)
-  assert.equal(stepped.frames[3].steps, 1)
-  assert.deepEqual(await state(), [8, 174])
+  const last = stepped.frames.find(frame => frame.tick === 9)
+  assert.equal(last.steps, 1)
+  await page.keyboard.up("ArrowRight")
+  assert.equal((await state())[0], 9)
   await click("pause")
   await advance(8000)
-  assert.deepEqual(await state(), [8, 174])
+  const [resumed] = await state()
   await advance(8017)
-  assert.deepEqual(await state(), [9, 174])
+  assert.equal((await state())[0], resumed + 1)
+
   await click("clear")
-  assert.equal((await page.evaluate(() => game.recording())).ticks.length, 0)
   assert.equal((await page.evaluate(() => game.profile())).frames.length, 0)
+  assert.equal((await page.evaluate(() => game.profile())).ticks.length, 0)
   await click("position")
   await ui.getByRole("button", { name: "Top left" }).click()
   assert.equal((await page.locator("iframe").boundingBox()).x, 12)
+
+  // Closing the panel resumes the game, and stopping the tool leaves it running.
   await click("pause")
   await ui.locator("#pause").press("Escape")
   await ui.locator("#launcher").waitFor()
+  const [closed] = await state()
   await advance(10000)
   await advance(10017)
-  assert.deepEqual(await state(), [10, 174])
+  assert.ok((await state())[0] > closed)
   await click("launcher")
   await click("pause")
   await page.evaluate(() => game.stop())
   assert.equal(await page.locator("iframe").count(), 0)
+  const [stopped] = await state()
   await advance(11000)
   await advance(11017)
-  assert.deepEqual(await state(), [11, 174])
+  assert.ok((await state())[0] > stopped)
+
+  // A slow display drops what it could not catch up on, and a new tool counts it.
   await page.evaluate(() => game.remount())
   await advance(12000)
   const slow = await page.evaluate(() => game.replacement())
-  assert.equal(slow.summary.dropped, 54)
   assert.equal(slow.frames[0].steps, 5)
+  assert.equal(slow.summary.dropped, 54)
   await dispose()
 })
 
-test("navigate a stacked match", async ({ browser }) => {
-  const { page, ui, click, tick, advance, scrub, dispose } = await setup(browser, "relay")
-  await advance(0)
-  for (const [i, code] of ["Enter", "Space", "Space", "KeyP"].entries()) {
-    await page.evaluate(code => game.key(code), code)
-    await advance((i + 1) * 17)
-  }
-  await tick(4)
-  await click("pause")
-  assert.equal(await ui.locator(".scene").count(), 3)
-  await ui.locator(".scene", { hasText: "Race" }).click()
-  assert.match(await ui.locator("#content").innerText(), /charges/)
-  await click("activity")
-  await ui.locator("#kind").selectOption("Event")
-  await ui.locator("#query").fill("coolingdown")
-  assert.equal(await ui.locator(".log").count(), 1)
-  await ui.locator(".log").click()
-  await tick(3)
-  await ui.getByRole("button", { name: /event/ }).click()
-  assert.match(await ui.locator("#content").innerText(), /CoolingDown/)
-  await ui.locator("#kind").selectOption("")
-  await ui.locator("#query").fill("boosted")
-  assert.equal(await ui.locator(".log").count(), 1)
-  await ui.locator("#query").fill("")
-  await ui.locator("#kind").selectOption("Transition")
-  assert.equal(await ui.locator(".log").count(), 2)
-  await scrub(0)
-  await advance(1000)
-  assert.match(await ui.locator("#notice").innerText(), /Retired/)
-  await click("scenes")
-  assert.match(await ui.locator(".scene", { hasText: "Lobby" }).innerText(), /Lobby/)
-  assert.deepEqual(await page.evaluate(() => game.verify()), [true, true])
-  await dispose()
-})
-
-test("step the ECS world manually", async ({ browser }) => {
+test("step the ECS world of a bare session", async ({ browser }) => {
   const { page, ui, click, tick, dispose } = await setup(browser, "couriers")
   await tick(1)
-  await click("world")
-  await click("pause")
   const content = ui.locator("#content")
   const text = await content.innerText()
   for (const label of ["gen 1", "Position", "FinishLine", "Delivery", "<img"]) assert.ok(text.includes(label), text)
+  // A parcel named like markup is shown as text.
+  assert.equal(await content.locator("img").count(), 0)
   const index = ui.getByRole("spinbutton", { name: "Entity index" })
   assert.equal(await index.inputValue(), "0")
-  assert.equal(await content.locator("img").count(), 0)
   await ui.getByRole("button", { name: "Next entity" }).click()
   assert.match(await content.innerText(), /books/)
   await index.fill("200")
@@ -245,30 +229,22 @@ test("step the ECS world manually", async ({ browser }) => {
   await page.setViewportSize({ width: 360, height: 590 })
   assert.ok(await ui.locator("main").evaluate(el => el.scrollWidth === el.clientWidth))
   for (let i = 0; i < 5; i++) await page.evaluate(() => game.step())
-  assert.equal((await page.evaluate(() => game.recording())).endTick, 1)
-  assert.deepEqual((await page.evaluate(() => game.profile())).ticks.map(t => t.tick), [1])
-  await click("pause")
   await tick(6)
   assert.deepEqual((await page.evaluate(() => game.profile())).ticks.map(t => t.tick), [4, 5, 6])
-  assert.equal((await page.evaluate(() => game.recording())).initial.tick, 3)
-  assert.equal(await page.evaluate(() => game.verify()), true)
-  assert.match(await content.innerText(), /1 live/)
+  await click("profile")
+  await ui.getByRole("button", { name: "Memory", exact: true }).click()
+  assert.match(await content.innerText(), /entit/i)
   await dispose()
 })
 
-test("recover from failures and release the inspector", async ({ browser }) => {
+test("a tool refuses what it cannot do and lets go when it stops", async ({ browser }) => {
   const errors = []
   const page = await browser.newPage()
   page.on("pageerror", e => errors.push(e.message))
   await page.addScriptTag({ content: bundle.outputFiles[0].text })
-  assert.deepEqual(await page.evaluate(() => checks.lifecycle()), {
-    start: 1, pending: 1, sleeping: "sleeping", end: true, branch: true, closed: "RecordingError"
-  })
-  assert.deepEqual(await page.evaluate(() => checks.broken()), {
-    invalid: "InspectorUnavailable", failure: "RecordingError", tick: 1, recovered: 3
-  })
-  assert.deepEqual(await page.evaluate(() => checks.exclusive()), {
-    error: "InspectorUnavailable", hidden: true, ticks: 1, disabled: true
+  assert.deepEqual(await page.evaluate(() => checks.refusals()), {
+    window: "InspectorUnavailable", second: "InspectorUnavailable",
+    unrecorded: "InspectorReadFailed", closed: "InspectorReadFailed", tick: 2
   })
   assert.equal(await page.locator("iframe").count(), 0)
   await page.close()

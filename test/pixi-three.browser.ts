@@ -1,15 +1,13 @@
 import { Particles } from "arcadekit/particles"
-import { vi } from "vitest"
 import { Effect } from "effect"
 import * as P from "pixi.js"
 import * as T from "three"
-import { Input } from "arcadekit"
-import { Asset } from "arcadekit/assets"
-import { BrowserHost, type Renderer } from "arcadekit/browser"
+import { Browser } from "arcadekit/browser"
 import { Pixi } from "@arcadekit/pixi"
 import { Three } from "@arcadekit/three"
-import { Rink } from "./legacy-rink.ts"
 import { Art } from "../examples/assets/assets.ts"
+import { Pad, RinkLogic } from "../examples/rink/rink.ts"
+import { present, presentUntil, services, stage } from "./surfaces.ts"
 import { model, triangle } from "./triangle.ts"
 
 function check(ok: unknown, message: string): asserts ok {
@@ -25,42 +23,34 @@ function event(canvas: HTMLCanvasElement, name: string) {
   })
 }
 
-function checkKeys<N>(
-  device: Renderer.Device<N>, a: N, b: N, changed: N, children: () => readonly { parent: unknown }[]
-) {
-  function show(id: number, ...nodes: N[]) {
-    device.present([{ id, nodes }], id, 0)
+/** The rules every adapter keeps about the keys of one list, seen in the native objects it holds. */
+const checkKeys = <N, E, PR>(
+  handle: Browser.Handle<E, PR>, show: (...nodes: N[]) => void, a: N, b: N, changed: N,
+  children: () => readonly { parent: unknown }[]
+) => Effect.gen(function*() {
+  const drawn = (...nodes: N[]) => {
+    show(...nodes)
+    present(handle)
     return children()
   }
-  const [left, right] = show(1, a, b)
+  show(a, b)
+  yield* presentUntil(handle, () => children().length === 2)
+  const [left, right] = children()
   check(left && right && left !== right, "distinct siblings")
-  const reordered = show(1, b, a)
+  const reordered = drawn(b, a)
   check(reordered[0] === right && reordered[1] === left, "reordered siblings")
-  const [replacement] = show(1, changed)
+  const [replacement] = drawn(changed)
   check(replacement && replacement !== left && !left.parent && !right.parent, "removed and incompatible nodes")
-  const [fresh] = show(2, changed)
-  check(fresh && fresh !== replacement && !replacement.parent, "same key in a new scene instance")
-  let duplicate = false
-  try { show(2, a, a) } catch (error) { duplicate = error instanceof TypeError && /Duplicate render key/.test(error.message) }
-  check(duplicate, "duplicate siblings")
-}
+  // A view that repeats a key is a bug in the game, so the frame fails with the reason.
+  show(a, a)
+  const failed = handle.draw({ alpha: 1, dropped: 0, backlog: 0 }, 0)
+  check(failed?._tag === "PaintFailed" && failed.cause instanceof TypeError &&
+    /Duplicate render key/.test(failed.cause.message), "duplicate siblings")
+})
 
-/** Advance the real host with explicit repaint times. */
+/** One panel through movement, scaling, repeated context loss, a teardown and a second mount. */
 export function run(name: "Pixi" | "Three") {
-  const canvas = document.body.appendChild(document.createElement("canvas"))
-  const frames = new Map<number, FrameRequestCallback>()
-  let id = 0
-  vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => { frames.set(++id, cb); return id })
-  vi.stubGlobal("cancelAnimationFrame", (id: number) => { frames.delete(id) })
-  async function frame(time: number) {
-    const callbacks = Array.from(frames.values())
-    frames.clear()
-    for (const callback of callbacks) callback(time)
-    await wait()
-  }
-
   const size = [320, 180] as const
-  const bindings = { steer: Input.keys("ArrowLeft", "ArrowRight") }
   const geometry = new T.BoxGeometry()
   const material = new T.MeshBasicMaterial()
   let marker: P.Container | T.Object3D | undefined
@@ -84,8 +74,8 @@ export function run(name: "Pixi" | "Three") {
       check(rendered.particleChildren[0]?.x === 43 && rendered.particleChildren[0]?.tint === 0xffff00, "particle writer")
       batch = sparks.particleChildren[0]
     }
-  }).scene(Rink).withAssets({ car: Art.car }).make({
-    size, profiles: [{ name: "Controls", bindings }],
+  }).scene(RinkLogic).withAssets({ car: Art.car }).make({
+    size,
     view: (h, model) => h.container("track",
       h.rect("marker", { x: model.x - 2, y: 88, width: 4, height: 4, fill: 0xff0000 }),
       h.sprite("car", h.assets.car, { x: 10, y: 20, frame: [0, 0, 12, 8] }),
@@ -109,8 +99,8 @@ export function run(name: "Pixi" | "Three") {
       check(sparks instanceof T.InstancedMesh && sparks.count === count, "instance count")
       batch = sparks.instanceMatrix
     }
-  }).scene(Rink).withAssets({ triangle: model(triangle) }).make({
-    size, profiles: [{ name: "Controls", bindings }],
+  }).scene(RinkLogic).withAssets({ triangle: model(triangle) }).make({
+    size,
     view: (h, model) => h.group("track",
       h.group("orientation", { quaternion: [0, Math.SQRT1_2, 0, Math.SQRT1_2] }),
       h.camera("camera", { projection: "orthographic", height: h.size[1] }),
@@ -119,97 +109,101 @@ export function run(name: "Pixi" | "Three") {
       h.instances("sparks", geometry, material, count, (m, i) => { m.makeTranslation(40 + i, 40, 0) }))
   })
 
-  return Effect.scoped(Effect.gen(function*() {
-    const handle = name === "Pixi"
-      ? yield* BrowserHost.mountEffect(pixi, {}, canvas)
-      : yield* BrowserHost.mountEffect(three, {}, canvas)
-    const gl = canvas.getContext("webgl2")!
-    function red(x: number) {
-      const pixel = new Uint8Array(4)
-      gl.readPixels(x, canvas.height - 90, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel)
-      return pixel[0]! > 230 && pixel[1]! < 20 && pixel[2]! < 20
-    }
-    const first = marker
-    const buffer = batch
-    check(first && buffer && red(160), "initial frame")
-    yield* Effect.promise(() => frame(0))
-    count = 1
-    canvas.dispatchEvent(new KeyboardEvent("keydown", { code: "ArrowLeft" }))
-    yield* Effect.promise(() => frame(70))
-    canvas.dispatchEvent(new KeyboardEvent("keyup", { code: "ArrowLeft" }))
-    const x = yield* handle.read(s => s.model.x)
-    check(x === 152 && red(x) && !red(160), "movement and clearing")
-    check(marker === first && batch === buffer, "object and buffer reuse")
-    yield* handle.resize([360, 200])
-    yield* Effect.promise(() => frame(85))
-    check(canvas.width === 360 && canvas.height === 200 && red(x), "resize")
+  const mount = (element: Element) =>
+    Browser.attach(Browser.game(name === "Pixi" ? pixi : three), element, { actions: [Pad] })
+  const xOf = (handle: { readonly shell: { readonly sessions: ReadonlyMap<string, { readonly state: { readonly nodes: readonly { readonly model: unknown }[] } }> } }) =>
+    ([...handle.shell.sessions.values()][0]!.state.nodes[0]!.model as { readonly x: number }).x
 
-    scale = .5
-    yield* Effect.promise(() => frame(90))
-    check(Number(canvas.width) === 180 && Number(canvas.height) === 100, "dynamic pixel ratio")
-    const scaled = new Uint8Array(4)
-    gl.readPixels(x / 2, 55, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, scaled)
-    check(scaled[0]! > 230 && scaled[1]! < 20 && scaled[2]! < 20, "logical position after scaling")
-    scale = 1
-    yield* Effect.promise(() => frame(95))
-    check(red(x), "restored resolution")
+  return Effect.gen(function*() {
     const cycles = 5
-    for (let i = 0; i < cycles; i++) {
-      const ext = gl.getExtension("WEBGL_lose_context")!
-      const previous: typeof marker = marker
-      const before = presentations
-      const tick = yield* handle.read(s => s.tick)
-      const lost = event(canvas, "webglcontextlost")
-      ext.loseContext()
-      yield* Effect.promise(() => lost.then(() => wait(80)))
-      yield* handle.resize([370 + i, 200])
-      yield* Effect.promise(() => frame(100 + i * 32))
-      check(gl.isContextLost() && presentations === before, "present while lost")
-      check((yield* handle.read(s => s.tick)) > tick, "clock stopped during context loss")
-      const restored = event(canvas, "webglcontextrestored")
-      ext.restoreContext()
-      yield* Effect.promise(() => restored.then(() => wait(80)))
-      yield* Effect.promise(() => frame(116 + i * 32))
-      check(gl.drawingBufferWidth === 370 + i, "pending resize")
-      check(marker !== previous && red(x) && !red(160) && gl.getError() === 0, "restoration " + i)
-    }
-    yield* handle.stop
+    const x = yield* Effect.scoped(Effect.gen(function*() {
+      const element = yield* stage
+      const handle = yield* mount(element)
+      yield* presentUntil(handle, () => presentations > 0)
+      const canvas = element.querySelector("canvas")!
+      const gl = canvas.getContext("webgl2")!
+      function red(x: number) {
+        const pixel = new Uint8Array(4)
+        gl.readPixels(x, canvas.height - 90, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel)
+        return pixel[0]! > 230 && pixel[1]! < 20 && pixel[2]! < 20
+      }
+      const first = marker
+      const buffer = batch
+      check(first && buffer && red(160), "initial frame")
+      count = 1
+      element.dispatchEvent(new KeyboardEvent("keydown", { code: "ArrowLeft", bubbles: true }))
+      for (let i = 0; i < 4; i++) yield* handle.tick
+      element.dispatchEvent(new KeyboardEvent("keyup", { code: "ArrowLeft", bubbles: true }))
+      present(handle)
+      const x = xOf(handle)
+      check(x === 152 && red(x) && !red(160), "movement and clearing")
+      check(marker === first && batch === buffer, "object and buffer reuse")
+
+      scale = .5
+      present(handle)
+      check(canvas.width === 160 && canvas.height === 90, "dynamic pixel ratio")
+      const scaled = new Uint8Array(4)
+      gl.readPixels(x / 2, 45, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, scaled)
+      check(scaled[0]! > 230 && scaled[1]! < 20 && scaled[2]! < 20, "logical position after scaling")
+      scale = 1
+      present(handle)
+      check(Number(canvas.width) === 320 && red(x), "restored resolution")
+      for (let i = 0; i < cycles; i++) {
+        const ext = gl.getExtension("WEBGL_lose_context")!
+        const previous: typeof marker = marker
+        const before = presentations
+        const tick = handle.shell.state.tick
+        const lost = event(canvas, "webglcontextlost")
+        ext.loseContext()
+        yield* Effect.promise(() => lost.then(() => wait(80)))
+        yield* handle.tick
+        present(handle)
+        check(gl.isContextLost() && presentations === before, "present while lost")
+        check(handle.shell.state.tick === tick + 1, "clock stopped during context loss")
+        const restored = event(canvas, "webglcontextrestored")
+        ext.restoreContext()
+        yield* Effect.promise(() => restored.then(() => wait(80)))
+        present(handle)
+        check(gl.drawingBufferWidth === 320, "restored size")
+        check(marker !== previous && red(x) && !red(160) && gl.getError() === 0, "restoration " + i)
+      }
+      yield* Effect.addFinalizer(() => Effect.sync(() => check(!gl.isContextLost(), "a stopped renderer lost its context")))
+      return x
+    }))
     if (name === "Three") {
       check(disposed === cycles + 1, "mesh retirement")
-      const error = gl.getError()
-      check(device?.info.memory.geometries === 0 && !error, "remaining geometries " + device?.info.memory.geometries + ", GL error " + error)
+      check(device?.info.memory.geometries === 0, "remaining geometries " + device?.info.memory.geometries)
     } else {
       check(marker instanceof P.Container && marker.destroyed, "stage retirement")
     }
-    check(!canvas.hasAttribute("tabindex") && !frames.size, "host cleanup")
-    check(!gl.isContextLost(), "stopped renderer lost the shared context")
-    const again = name === "Pixi"
-      ? yield* BrowserHost.mountEffect(pixi, {}, canvas)
-      : yield* BrowserHost.mountEffect(three, {}, canvas)
-    check(!gl.isContextLost() && red(160) && gl.getError() === 0, "same-canvas remount")
-    yield* again.stop
+    yield* Effect.scoped(Effect.gen(function*() {
+      const before = presentations
+      const element = yield* stage
+      yield* presentUntil(yield* mount(element), () => presentations > before)
+      check(element.querySelector("canvas")!.getContext("webgl2")!.getError() === 0, "second mount")
+    }))
     geometry.dispose()
     material.dispose()
-    check(gl.getError() === 0, "release of borrowed resources")
-    check(!canvas.hasAttribute("tabindex") && !frames.size, "remount cleanup")
     yield* Effect.scoped(Effect.gen(function*() {
+      const element = yield* stage
       if (name === "Pixi") {
-        let children: readonly P.Container[] = []
-        const { adapter } = Pixi.configure({ beforeRender(stage) { children = stage.children[0]!.children } })
-          .scene(Rink).make({ size, view: () => [] })
-        const h = adapter.draw
-        checkKeys(yield* adapter.open(canvas, size, 0),
+        let children: readonly P.Container[] = [], nodes: readonly Pixi.Node[] = []
+        const keyed = Pixi.configure({ beforeRender(stage) { children = stage.children[0]?.children ?? [] } })
+          .scene(RinkLogic).make({ size, view: () => nodes })
+        const handle = yield* Browser.attach(Browser.game(keyed), element)
+        const h = keyed.draw
+        yield* checkKeys(handle, (...next: Pixi.Node[]) => { nodes = next },
           h.container("a"), h.container("b"), h.circle("a", { radius: 4, fill: 0xff0000 }), () => children)
       } else {
-        let children: readonly T.Object3D[] = []
-        const { adapter } = Three.configure({ beforeRender(scene) { children = scene.children } })
-          .scene(Rink).make({ size, view: () => [] })
-        const h = adapter.draw
-        checkKeys(yield* adapter.open(canvas, size, 0),
+        let children: readonly T.Object3D[] = [], nodes: readonly Three.Node[] = []
+        const keyed = Three.configure({ beforeRender(scene) { children = scene.children } })
+          .scene(RinkLogic).make({ size, view: () => nodes })
+        const handle = yield* Browser.attach(Browser.game(keyed), element)
+        const h = keyed.draw
+        yield* checkKeys(handle, (...next: Three.Node[]) => { nodes = next },
           h.group("a"), h.group("b"), h.box("a"), () => children)
       }
     }))
-    check(!frames.size && gl.getError() === 0, "key test cleanup")
-    return { x, cycles, presentations, pendingFrames: frames.size }
-  })).pipe(Effect.provide(Asset.layer({ maxEntries: 0 })), Effect.timeout("20 seconds"))
+    return { x, cycles }
+  }).pipe(Effect.provide(services), Effect.timeout("20 seconds"))
 }

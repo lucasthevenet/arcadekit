@@ -5,14 +5,14 @@
  * so a single host owns the clock, the input and the surface.
  */
 import { Schema } from "effect"
-import { Actions, Scene } from "arcadekit"
-import { Canvas, Screen } from "arcadekit/browser"
+import { Input, Scene } from "arcadekit"
+import { Canvas, Browser } from "arcadekit/browser"
 
 const serve = { x: 400, y: 180, dx: 5, dy: 3 }
 
 /** One press reverses the paddle, however long it is held. */
-export const Pad = Actions.actions("court", {
-  turn: Actions.button([Actions.key("Space"), Actions.press()])
+export const Pad = Input.actions("court", {
+  turn: Input.button([Input.key("Space"), Input.press()])
 })
 
 export const Court = Scene.simulation({
@@ -93,7 +93,7 @@ export const CourtView = Canvas.scene(CourtLogic).make({
 })
 
 /** The page around the court. The canvas and this HTML are two views of one scene. */
-export const CourtScreen = Screen.scene(CourtLogic).make({
+export const CourtScreen = Browser.scene(CourtLogic).make({
   view: (h, model) => h.div(
     h.header(
       h.div(h.small("Solo  /  First to the ball"), h.h1("Lumen Court")),
@@ -108,4 +108,4 @@ export const CourtScreen = Screen.scene(CourtLogic).make({
 })
 
 /** The whole page is this one game, so nothing else needs a scene. */
-export const WebCourt = Screen.game(CourtScreen)
+export const WebCourt = Browser.game(CourtScreen)

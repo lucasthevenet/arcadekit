@@ -1,6 +1,4 @@
 import * as Effect from "effect/Effect"
-import * as Equal from "effect/Equal"
-import * as Exit from "effect/Exit"
 import type * as Scope from "effect/Scope"
 import type * as Scene from "../Scene.js"
 import type * as Player from "../Player.js"
@@ -12,9 +10,9 @@ import { program } from "../internal/kernel/program.js"
 import {
   type Child, type Fact, type Input, type Model, nodeAt, type Note, type Record_, type State
 } from "../internal/kernel/records.js"
-import { Id as PlayerId } from "../internal/roster.js"
+import { Id as PlayerId } from "../Player.js"
 import type { ButtonSource } from "../input/actions.js"
-import type { GamepadState } from "../input/signals.js"
+import type { GamepadState } from "../input/Devices.js"
 import type { TickFailed } from "../internal/errors.js"
 import { BindingsLogic } from "../input/rebinding.js"
 import { type Options as LocalOptions, shell } from "../internal/kernel/local.js"
@@ -22,132 +20,7 @@ import type { InScope } from "../internal/kernel/contract.js"
 import type { AnyScreen, RootLogic, Screen, Snapshot } from "../internal/kernel/screen.js"
 import { type Address, type Reads, reads, type ShapeIn } from "../internal/kernel/reading.js"
 import { declared, type Options as StationOptions, stations } from "../internal/kernel/station.js"
-import type { SessionRecording } from "../replay/session.js"
-
-export interface Cursor<D extends Scene.Spec> {
-  readonly state: Scene.State<D>
-  readonly model: Scene.Model<D>
-  readonly tick: number
-  send(message: Scene.Intent<D>): this
-  step(count?: number, input?: Partial<Scene.Controls<D>>): this
-  at(tick: number): this
-  expect(model: Partial<Scene.Model<D>>): this
-  emitted(event: Scene.Fact<D>): this
-  requested(name: string): this
-  expectNoEvents(): this
-  done(): void
-}
-
-/**
- * Drive a scene with an explicit clock. Queue messages with `send` and advance with `step`. Finish with `done` to check for unprocessed messages and events.
- *
- * @example
- * ```ts
- * import { Scene, Tick } from "arcadekit"
- * import { Story } from "arcadekit/testing"
- * import { Schema } from "effect"
- *
- * const Clock = Scene.define({
- *   name: "Clock", clock: Tick.fixed(60),
- *   model: Schema.Struct({ count: Schema.Int })
- * }).logic({ init: () => ({ count: 0 }), step: $ => $.evolve({ count: n => n + 1 }) })
- *
- * Story.start(Clock, {}).step(3).at(3).expect({ count: 3 }).done()
- * ```
- *
- * @category Constructors
- * @since 1.0.0-alpha.0
- */
-export function start<D extends Scene.Spec>(
-  scene: Scene.Scene<D>,
-  props: Scene.Props<D>,
-  ...options: Scene.InitialArgs<D>
-): Cursor<D> {
-  let state = scene.initial(props, ...options)
-  const pending: Scene.Intent<D>[] = []
-  const events: Scene.Fact<D>[] = []
-  const requests: string[] = []
-
-  function fail(message: string): never {
-    throw new Error(`${scene.spec.name} at tick ${state.tick} — ${message}`)
-  }
-  function compare(what: string, actual: unknown, expected: unknown) {
-    if (!Equal.equals(actual, expected)) {
-      fail(`expected ${what} ${JSON.stringify(expected)}, received ${JSON.stringify(actual)}`)
-    }
-  }
-
-  return {
-    get state() { return state },
-    get model() { return state.model },
-    get tick() { return state.tick },
-    send(message) {
-      pending.push(message)
-      return this
-    },
-    step(count = 1, input = {}) {
-      if (!Number.isSafeInteger(count) || count < 0) fail("expected a nonnegative number of ticks")
-      for (let i = 0; i < count; i++) {
-        const frame = scene.step(state, { messages: pending, input })
-        pending.length = 0
-        state = frame.state
-        events.push(...frame.events)
-        for (const request of frame.commands ?? []) requests.push("_tag" in request ? request._tag : request.name)
-      }
-      return this
-    },
-    at(tick) {
-      compare("tick", state.tick, tick)
-      return this
-    },
-    expect(model) {
-      if (model === null || typeof model !== "object" || Array.isArray(model)) {
-        compare("model", state.model, model)
-        return this
-      }
-      for (const k of Object.keys(model) as (keyof Scene.Model<D>)[]) {
-        compare(String(k), state.model[k], model[k])
-      }
-      return this
-    },
-    emitted(event) {
-      compare("event", events[0], event)
-      events.shift()
-      return this
-    },
-    requested(name) {
-      compare("command", requests[0], name)
-      requests.shift()
-      return this
-    },
-    expectNoEvents() {
-      if (events.length) fail(`unexpected events ${JSON.stringify(events)}`)
-      return this
-    },
-    done() {
-      this.expectNoEvents()
-      if (requests.length) fail("unacknowledged commands")
-      if (pending.length) fail(`unprocessed messages ${JSON.stringify(pending)}`)
-    }
-  }
-}
-
-/** On a successful scope exit, require every message and event to be accounted for. */
-export function make<D extends Scene.Spec>(
-  scene: Scene.Scene<D>,
-  props: Scene.Props<D>,
-  ...options: Scene.InitialArgs<D>
-): Effect.Effect<Cursor<D>, never, Scope.Scope> {
-  return Effect.gen(function*() {
-    const story = start(scene, props, ...options)
-    yield* Effect.addFinalizer(exit => Exit.isSuccess(exit) ? Effect.sync(() => story.done()) : Effect.void)
-    return story
-  })
-}
-
-// ---------------------------------------------------------------------------------------------------------------------
-// The scene kernel, headless. `scene` runs one simulation scene with stubs, `simulate` runs a whole tree.
-// ---------------------------------------------------------------------------------------------------------------------
+import type { Recording } from "../replay/recording.js"
 
 /** A scene in scope whose shared value is fixed: a map of members for a collection. Messages sent to it are recorded. */
 export interface Stub<out Name extends string> {
@@ -419,7 +292,7 @@ export interface Local<E = never, R = never> {
   /** One node as its view sees it, including the children the view places. */
   readonly view: <C extends Scene.AnyContract>(scene: C, ...key: Address<C>) => Effect.Effect<Snapshot | undefined>
   /** The frames of one session so far, which is what a replay needs. */
-  readonly recording: (session: Scene.AnyContract) => Effect.Effect<SessionRecording | undefined>
+  readonly recording: (session: Scene.AnyContract) => Effect.Effect<Recording | undefined>
   readonly checkpoint: (session: Scene.AnyContract) => Effect.Effect<string | undefined>
 }
 

@@ -103,10 +103,6 @@
       "types": "./dist/plugins/index.d.ts",
       "import": "./dist/plugins/index.js"
     },
-    "./worker": {
-      "types": "./dist/worker/index.d.ts",
-      "import": "./dist/worker/index.js"
-    },
     "./outbox": {
       "types": "./dist/outbox/index.d.ts",
       "import": "./dist/outbox/index.js"
@@ -143,21 +139,9 @@
       "types": "./dist/server/index.d.ts",
       "import": "./dist/server/index.js"
     },
-    "./client": {
-      "types": "./dist/client/index.d.ts",
-      "import": "./dist/client/index.js"
-    },
     "./transport": {
       "types": "./dist/transport/index.d.ts",
       "import": "./dist/transport/index.js"
-    },
-    "./multiplayer": {
-      "types": "./dist/multiplayer/index.d.ts",
-      "import": "./dist/multiplayer/index.js"
-    },
-    "./ui": {
-      "types": "./dist/ui/index.d.ts",
-      "import": "./dist/ui/index.js"
     },
     "./audio": {
       "types": "./dist/audio/index.d.ts",

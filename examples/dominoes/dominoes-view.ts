@@ -1,7 +1,7 @@
 import { Cause, Effect, Layer } from "effect"
 import { KeyValueStore } from "effect/persistence"
-import { Actions } from "arcadekit"
-import { Screen } from "arcadekit/browser"
+import { Input } from "arcadekit"
+import { Browser } from "arcadekit/browser"
 import { Rapier3D } from "@arcadekit/rapier/3d"
 import { count, dominoes, Push, Restart, settings, Tabletop } from "./dominoes.ts"
 import { boardView, CameraLogic, Turn } from "./dominoes-three.ts"
@@ -10,7 +10,7 @@ const panel = document.getElementById("ui")!
 // A click leaves the focus on its button, and the next Space would press that button instead of the first tile.
 const focus = () => panel.querySelector("canvas")?.focus({ preventScroll: true })
 
-const Angle = Screen.scene(CameraLogic).make({
+const Angle = Browser.scene(CameraLogic).make({
   view: (h, { overhead }) => h.button.attr("id", "angle").on("click", () => {
     focus()
     return new Turn()
@@ -20,7 +20,7 @@ const Angle = Screen.scene(CameraLogic).make({
 const play = Effect.scoped(Effect.gen(function*() {
   const { DominoRunLogic } = yield* dominoes
   const Board = yield* boardView(DominoRunLogic)
-  const DominoRunView = Screen.scene(DominoRunLogic).make({
+  const DominoRunView = Browser.scene(DominoRunLogic).make({
     view: (h, model) => h.div(
       h.header(
         h.h1("Domino Run"),
@@ -58,10 +58,10 @@ const play = Effect.scoped(Effect.gen(function*() {
     )
   })
 
-  yield* Screen.run(Screen.game(DominoRunView), panel, { actions: [Tabletop] })
+  yield* Browser.run(Browser.game(DominoRunView), panel, { actions: [Tabletop] })
 })).pipe(Effect.provide([
   Rapier3D.layer(settings),
-  Layer.provide(Actions.layerBindings({ key: "dominoes" }), KeyValueStore.layerMemory)
+  Layer.provide(Input.layerBindings({ key: "dominoes" }), KeyValueStore.layerMemory)
 ]))
 
 const run = Effect.runFork(play.pipe(Effect.catchCause(cause => Effect.sync(() => {

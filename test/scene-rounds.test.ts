@@ -1,16 +1,16 @@
 /** What a tick promises beyond the conformance suite: order, identity and what a caller without TypeScript is told. */
 import { Effect, Schema } from "effect"
 import { describe, expect, it } from "vitest"
-import { Actions, Event, Message, Player, Scene, Session } from "arcadekit"
+import { Input, Event, Message, Player, Scene, Session } from "arcadekit"
 import { Replay } from "arcadekit/replay"
 import { Story } from "arcadekit/testing"
 
 const you = Player.Id.make("0"), other = Player.Id.make("1")
 const alone = { roster: [you] }
 
-const Pad = Actions.actions("rounds", {
-  left: Actions.button([Actions.key("KeyA")]),
-  right: Actions.button([Actions.key("KeyD")])
+const Pad = Input.actions("rounds", {
+  left: Input.button([Input.key("KeyA")]),
+  right: Input.button([Input.key("KeyD")])
 })
 
 class First extends Event.make("First") {}

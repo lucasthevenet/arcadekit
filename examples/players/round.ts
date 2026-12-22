@@ -1,8 +1,8 @@
 /**
- * A 64-player round on the scene tree: the arena waits for forty members, counts down, and starts.
+ * A 64-player round: the arena waits for forty members, counts down, and starts.
  *
  * Admission belongs to the room, which hands out the members of the match. The game decides when to start and who may
- * play. Eligibility used to be a list of member ids saved at launch; here it lives in each entrant, so a member the
+ * play. Eligibility lives in each entrant, so a member the
  * room hands to somebody else is a new entrant that never heard the start and cannot play this round.
  */
 import { Schema } from "effect"

@@ -1,5 +1,5 @@
 /**
- * The inspector over a kernel tree: a local page that selects one courier session and dispatches parcels into it.
+ * The inspector over a running tree: a local page that selects one courier session and dispatches parcels into it.
  *
  * The page is a local scene, so its keys and its buttons belong to the machine; the parcels live in a session, which
  * has the clock, the checkpoint and the recording the panel exports. Open the panel to walk the tree, read the ECS
@@ -7,16 +7,16 @@
  */
 import { Effect, Layer, Schema } from "effect"
 import { KeyValueStore } from "effect/persistence"
-import { Actions, Scene, Session } from "arcadekit"
-import { Canvas, Screen } from "arcadekit/browser"
-import { Inspect } from "arcadekit/inspector"
+import { Input, Scene, Session } from "arcadekit"
+import { Canvas, Browser } from "arcadekit/browser"
+import { Inspector } from "arcadekit/inspector"
 import { Couriers, CouriersLogic, Dispatch, Packages } from "../couriers/couriers.ts"
 
 /** One key per route. The page lists them; the keys reach the seat that owns the page. */
-export const Pad = Actions.actions("sorter", {
-  local: Actions.button([Actions.key("Space")]),
-  express: Actions.button([Actions.key("Enter")]),
-  invalid: Actions.button([Actions.key("KeyX")])
+export const Pad = Input.actions("sorter", {
+  local: Input.button([Input.key("Space")]),
+  express: Input.button([Input.key("Enter")]),
+  invalid: Input.button([Input.key("KeyX")])
 })
 
 /** A longer course gives eight seconds to inspect a parcel on the local route. */
@@ -67,7 +67,7 @@ export const CourierPanel = Canvas.scene(CouriersLogic).make({
   }
 })
 
-const RouteStage = Screen.scene(CouriersLogic).make({
+const RouteStage = Browser.scene(CouriersLogic).make({
   view: h => h.viewport(CourierPanel, { label: "Courier routes. Press space to dispatch a parcel." })
 })
 
@@ -83,7 +83,7 @@ const SorterLogic = Sorter.logic({
   }
 })
 
-export const SorterView = Screen.scene(SorterLogic).make({
+export const SorterView = Browser.scene(SorterLogic).make({
   view: (h, model) =>
     h.main.children(
       h.header("ARCADEKIT / INSPECTOR"),
@@ -110,8 +110,8 @@ export const SorterView = Screen.scene(SorterLogic).make({
 /** The page and the panel belong to one scope: interrupt the fiber and both go. */
 export function play(element: HTMLElement) {
   return Effect.scoped(Effect.gen(function*() {
-    const handle = yield* Screen.attach(SorterView, element, { actions: [Pad] })
-    yield* Inspect.mount(handle, { open: true, maxTicks: 600 })
-    yield* Screen.drive(handle, element)
-  })).pipe(Effect.provide(Layer.provide(Actions.layerBindings({ key: "sorter" }), KeyValueStore.layerMemory)))
+    const handle = yield* Browser.attach(SorterView, element, { actions: [Pad] })
+    yield* Inspector.mount(handle, { open: true, maxTicks: 600 })
+    yield* Browser.drive(handle, element)
+  })).pipe(Effect.provide(Layer.provide(Input.layerBindings({ key: "sorter" }), KeyValueStore.layerMemory)))
 }

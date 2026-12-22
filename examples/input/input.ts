@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { Actions, Event, Message, Player, Scene } from "arcadekit"
+import { Input, Event, Message, Player, Scene } from "arcadekit"
 
 // Each lane has the same controls, whatever the player holding them is using.
 export const lanes = ["coral", "mint"] as const
@@ -12,19 +12,19 @@ const half = (seat: number) => ({ x: seat / 2, y: 0, width: 0.5, height: 1 })
 
 /**
  * The controls, declared beside the game they steer. Two players share this machine, so seat 1 takes the other
- * half of the keyboard, of the screen and the second gamepad. Anything here can be rebound through `Actions.Bindings`.
+ * half of the keyboard, of the screen and the second gamepad. Anything here can be rebound through `Input.Bindings`.
  */
-export const Pilot = Actions.actions("rush", {
-  move: Actions.axis([Actions.keys("KeyA", "KeyD"), Actions.padAxis("LeftX", { deadZone: 0.15 })], {
-    steps: 64, seats: { 1: [Actions.keys("ArrowLeft", "ArrowRight"), Actions.padAxis("LeftX", { deadZone: 0.15 })] }
+export const Pilot = Input.actions("rush", {
+  move: Input.axis([Input.keys("KeyA", "KeyD"), Input.padAxis("LeftX", { deadZone: 0.15 })], {
+    steps: 64, seats: { 1: [Input.keys("ArrowLeft", "ArrowRight"), Input.padAxis("LeftX", { deadZone: 0.15 })] }
   }),
-  reach: Actions.axis([Actions.pointer("x", { zone: half(0) })], {
-    steps: 64, seats: { 1: [Actions.pointer("x", { zone: half(1) })] }
+  reach: Input.axis([Input.pointer("x", { zone: half(0) })], {
+    steps: 64, seats: { 1: [Input.pointer("x", { zone: half(1) })] }
   }),
-  touching: Actions.button([Actions.press({ zone: half(0) })], { seats: { 1: [Actions.press({ zone: half(1) })] } }),
+  touching: Input.button([Input.press({ zone: half(0) })], { seats: { 1: [Input.press({ zone: half(1) })] } }),
   // One key starts the run for both lanes, so it reaches the race wherever a seat's attention is.
-  toggle: Actions.button([Actions.key("Space"), Actions.pad("South")], {
-    global: true, seats: { 1: [Actions.pad("South")] }
+  toggle: Input.button([Input.key("Space"), Input.pad("South")], {
+    global: true, seats: { 1: [Input.pad("South")] }
   })
 })
 

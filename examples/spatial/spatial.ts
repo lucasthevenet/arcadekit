@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { Actions, Message, Event, Scene } from "arcadekit"
+import { Input, Message, Event, Scene } from "arcadekit"
 import { Component, Field, Phase, Prefab, Query, Resource, System, World } from "arcadekit/ecs"
 import { Bounds2, Mat3, Vec2 } from "arcadekit/math"
 import { Spatial2D, Transform2D } from "arcadekit/spatial"
@@ -21,10 +21,10 @@ export class Configure extends Message.player("Configure", { input: config }) {}
 class Selected extends Event.make("Selected", { point: Vec2.schema }) {}
 
 /** The pointer over the chart. Holding it down drags the scanner along. */
-export const Scanner = Actions.actions("survey", {
-  x: Actions.axis([Actions.pointer("x", { surface: true })]),
-  y: Actions.axis([Actions.pointer("y", { surface: true })]),
-  drag: Actions.button([Actions.press({ surface: true })])
+export const Scanner = Input.actions("survey", {
+  x: Input.axis([Input.pointer("x", { surface: true })]),
+  y: Input.axis([Input.pointer("y", { surface: true })]),
+  drag: Input.button([Input.press({ surface: true })])
 })
 
 const screenPoint = (x: number, y: number) => Vec2.make(size[0] * (1 + x) / 2, size[1] * (1 + y) / 2)

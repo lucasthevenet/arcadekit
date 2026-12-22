@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Story } from "arcadekit/testing"
 import { Effect, Option } from "effect"
-import { Actions, Player, Scene } from "arcadekit"
+import { Input, Player, Scene, Session } from "arcadekit"
 import { Entity, Phase, Query, System, World } from "arcadekit/ecs"
 import { Body, Groups, Physics2D, Shape } from "arcadekit/physics/2d"
 import { Physics3D } from "arcadekit/physics/3d"
@@ -245,9 +245,9 @@ it.effect("despawn, slot reuse and shape changes retire contacts without transfe
 it.effect("a failed solver input or later system cannot advance the last published state", () =>
   Effect.gen(function*() {
     const physics = yield* Rapier2D.make(zero)
-    const Keys = Actions.actions("physics2d", {
-      bad: Actions.button([Actions.key("KeyB")]),
-      fail: Actions.button([Actions.key("KeyF")])
+    const Keys = Input.actions("physics2d", {
+      bad: Input.button([Input.key("KeyB")]),
+      fail: Input.button([Input.key("KeyF")])
     })
     const edit = System.define("Edit", {
       phase: Phase.motion, actions: { bad: Keys.bad }, query: Query.make({ write: { impulse: Body.Impulse } })
@@ -302,10 +302,10 @@ it.effect("restore rejects corrupted snapshots, incompatible settings and invali
       { links: [{ ...frame.links[0], collider: 99 }] }
     ]) {
       json.nodes[0].world.resources[0] = { ...frame, ...patch }
-      assert.throws(() => story.restore(JSON.stringify(json)), Scene.InvalidCheckpoint)
+      assert.throws(() => story.restore(JSON.stringify(json)), Session.InvalidCheckpoint)
     }
     const other = arena(yield* Rapier2D.make({ substeps: 3 }), spec)
-    assert.throws(() => Story.simulate(other.ArenaLogic).restore(saved), Scene.InvalidCheckpoint)
+    assert.throws(() => Story.simulate(other.ArenaLogic).restore(saved), Session.InvalidCheckpoint)
     assert.equal(story.checkpoint(), saved)
   }))
 

@@ -2,12 +2,12 @@
 import assert from "node:assert/strict"
 import { it } from "@effect/vitest"
 import { Arbitrary, Effect, Schema } from "effect"
-import { Actions, Event, Message, Player, Scene } from "arcadekit"
-import { SceneProperty } from "arcadekit/testing"
+import { Input, Event, Message, Player, Scene, Session } from "arcadekit"
+import { Property } from "arcadekit/testing"
 
-const Pad = Actions.actions("dash", {
-  go: Actions.button([Actions.key("KeyG")]),
-  steer: Actions.axis([Actions.keys("KeyA", "KeyD")], { steps: 4 })
+const Pad = Input.actions("dash", {
+  go: Input.button([Input.key("KeyG")]),
+  steer: Input.axis([Input.keys("KeyA", "KeyD")], { steps: 4 })
 })
 class Dash extends Message.player("Dash", { input: { by: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 9 })) } }) {}
 class Tire extends Message.make("Tire") {}
@@ -34,7 +34,7 @@ const props = { laps: 1 }
 const [zero, one] = [Player.Id.make("0"), Player.Id.make("1")]
 
 it.effect("generates only declared player messages, legal controls and the seed it is given", () => Effect.gen(function*() {
-  const cases = SceneProperty.scenarios(TrackLogic, {
+  const cases = Property.scenarios(TrackLogic, {
     scenes: [Track, Runner], minTicks: 16, maxTicks: 16, simulationSeed: 0xffff_ffff
   })
   const sample = Arbitrary.sampleEffect(cases, { seed: 29, count: 12, size: 25 })
@@ -56,7 +56,7 @@ it.effect("generates only declared player messages, legal controls and the seed 
         for (const post of messages) assert.ok(post.scene === "Runner" && post.message instanceof Dash)
       }
     }
-    const end = yield* SceneProperty.run(TrackLogic, scenario, { props, checkpointEvery: 4 })
+    const end = yield* Property.run(TrackLogic, scenario, { props, checkpointEvery: 4 })
     assert.equal(end.tick, 16)
     for (const [member, player] of [["0", zero], ["1", one]] as const) {
       const turns = scenario.ticks.map(tick => tick[member]!)
@@ -77,13 +77,13 @@ it.effect("generates only declared player messages, legal controls and the seed 
 }))
 
 it.effect("shrinks a failure to a single message and replays it with the original tick and cause", () => Effect.gen(function*() {
-  const invariant = (now: SceneProperty.Look) => assert.equal(now.model(Runner, one)!.dashes, 0)
-  const check = (replay?: string) => Effect.flip(SceneProperty.check(TrackLogic, {
+  const invariant = (now: Property.Look) => assert.equal(now.model(Runner, one)!.dashes, 0)
+  const check = (replay?: string) => Effect.flip(Property.check(TrackLogic, {
     props, scenes: [Runner], seed: 19, runs: 60, maxTicks: 45, invariant, ...(replay && { replay })
   }))
   const error = yield* check()
   const result = error.result
-  assert.ok(error instanceof SceneProperty.Failure)
+  assert.ok(error instanceof Property.Failure)
   assert.equal(result._tag, "Falsified")
   assert.ok(result.shrinks > 0)
   assert.match(error.message, /Track invariant failed at tick 1/)
@@ -95,11 +95,11 @@ it.effect("shrinks a failure to a single message and replays it with the origina
   const replay = (yield* check(result.replay)).result
   assert.equal(replay._tag, "Falsified")
   assert.deepEqual(replay.shrunkInput, result.shrunkInput)
-  const violation = yield* Effect.flip(SceneProperty.run(TrackLogic, result.shrunkInput, { props, invariant }))
+  const violation = yield* Effect.flip(Property.run(TrackLogic, result.shrunkInput, { props, invariant }))
   assert.equal(violation.phase, "invariant")
   assert.equal(violation.tick, 1)
   assert.ok(violation.cause instanceof assert.AssertionError)
-  const fixed = yield* Effect.flip(SceneProperty.check(TrackLogic, {
+  const fixed = yield* Effect.flip(Property.check(TrackLogic, {
     props, scenes: [Runner], maxTicks: 45, replay: result.replay, invariant: now => now.model(Runner, one)!.dashes >= 0
   }))
   assert.equal(fixed.result._tag, "ReplayMismatch")
@@ -107,11 +107,11 @@ it.effect("shrinks a failure to a single message and replays it with the origina
 
 it.effect("takes generated messages of the caller's own and shows a rule the commit before", () => Effect.gen(function*() {
   const post = Arbitrary.map(Arbitrary.schema(Schema.Boolean),
-    (): SceneProperty.Post => ({ scene: "Runner", message: new Dash({ by: 2 }) }))
+    (): Property.Post => ({ scene: "Runner", message: new Dash({ by: 2 }) }))
   let emitted = 0
-  const checked = yield* SceneProperty.check(TrackLogic, {
+  const checked = yield* Property.check(TrackLogic, {
     props, seed: "dawn", runs: 8, minTicks: 30, maxTicks: 40, checkpointEvery: 7, roster: ["0"],
-    turn: SceneProperty.turns(TrackLogic, { scenes: [Runner], post, maxMessages: 1 }),
+    turn: Property.turns(TrackLogic, { scenes: [Runner], post, maxMessages: 1 }),
     invariant(now, before) {
       assert.equal(now.tick, before.tick + 1)
       assert.ok(now.events.length <= 1)
@@ -133,11 +133,11 @@ const SwitchLogic = Switch.logic({
 
 it.effect("shrinks a rule the scene itself declares, at the start and in a tick", () => Effect.gen(function*() {
   const failed = (start: number) => Effect.gen(function*() {
-    const { result } = yield* Effect.flip(SceneProperty.check(SwitchLogic, { props: { start }, seed: 1, runs: 30 }))
+    const { result } = yield* Effect.flip(Property.check(SwitchLogic, { props: { start }, seed: 1, runs: 30 }))
     assert.equal(result._tag, "Falsified")
     assert.equal(result.failure._tag, "PropertyError")
     const problem = result.failure.error
-    assert.ok(problem.cause instanceof Scene.InvariantViolation)
+    assert.ok(problem.cause instanceof Session.InvariantViolation)
     assert.equal(problem.cause.rule, "Safe")
     return problem
   })
@@ -151,7 +151,7 @@ it.effect("finds a restored copy that diverges after loading", () => Effect.gen(
   let count = 0
   const Drift = Scene.simulation({ name: "Drift", model: Schema.Struct({ count: Schema.Int }) })
   const DriftLogic = Drift.logic({ init: () => ({ count: 0 }), step: $ => $.set({ count: ++count }) })
-  const result = yield* Effect.flip(SceneProperty.run(DriftLogic, { seed: 0, roster: ["0"], ticks: [{}, {}] }, {
+  const result = yield* Effect.flip(Property.run(DriftLogic, { seed: 0, roster: ["0"], ticks: [{}, {}] }, {
     checkpointEvery: 1
   }))
   assert.equal(result.phase, "checkpoint")
@@ -160,11 +160,11 @@ it.effect("finds a restored copy that diverges after loading", () => Effect.gen(
 }))
 
 it.effect("fails early on bad settings, and a case of no ticks only runs init", () => Effect.gen(function*() {
-  assert.throws(() => SceneProperty.scenarios(TrackLogic, { minTicks: 3, maxTicks: 1 }), RangeError)
-  assert.throws(() => SceneProperty.scenarios(TrackLogic, { simulationSeed: -1 }), RangeError)
-  assert.throws(() => SceneProperty.turns(TrackLogic, { maxMessages: -1 }), RangeError)
-  assert.throws(() => SceneProperty.check(TrackLogic, { props, checkpointEvery: 0 }), RangeError)
-  const checked = yield* SceneProperty.check(TrackLogic, {
+  assert.throws(() => Property.scenarios(TrackLogic, { minTicks: 3, maxTicks: 1 }), RangeError)
+  assert.throws(() => Property.scenarios(TrackLogic, { simulationSeed: -1 }), RangeError)
+  assert.throws(() => Property.turns(TrackLogic, { maxMessages: -1 }), RangeError)
+  assert.throws(() => Property.check(TrackLogic, { props, checkpointEvery: 0 }), RangeError)
+  const checked = yield* Property.check(TrackLogic, {
     props, runs: 4, seed: 9, minTicks: 0, maxTicks: 0, invariant: () => false
   })
   assert.equal(checked.runs, 4)

@@ -1,7 +1,7 @@
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import { Scene, Session } from "arcadekit"
-import { Screen } from "arcadekit/browser"
+import { Browser } from "arcadekit/browser"
 import { App } from "./app-contract.ts"
 import { Race } from "./race.ts"
 import { RaceLogic } from "./race.ts"
@@ -31,6 +31,6 @@ export const AppLogic = App.logic({
   on: { Race: { RaceOver: ($, { winner }) => $.set({ _tag: "Title", lastWinner: winner }) } }
 })
 
-export const AppView = Screen.scene(AppLogic).make({
+export const AppView = Browser.scene(AppLogic).make({
   view: h => h.div.attrs({ class: "app" }).children(h.children.title(TitleView), h.children.race(RaceView))
 })

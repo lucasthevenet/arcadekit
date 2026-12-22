@@ -6,23 +6,23 @@
  */
 import { Effect } from "effect"
 import { describe, expect, it } from "vitest"
-import { Actions, Session } from "arcadekit"
-import { Multiplayer } from "arcadekit/multiplayer"
+import { Input, Session } from "arcadekit"
+import { SessionHost } from "arcadekit/server"
 import { TestNetwork } from "arcadekit/testing"
 import { Boat, Course, RaceLogic, Sail } from "../examples/harbor/index.ts"
 
 const match = "harbor-1"
 const members = ["0", "1"]
-const wire = Multiplayer.sessionProtocol({ scene: "Race", signature: "harbor/1" })
+const wire = SessionHost.sessionProtocol({ scene: "Race", signature: "harbor/1" })
 
 type Commit = Session.Running["state"]
 
 /** Steer a boat at its next buoy, with a wobble, so that each peer's input really changes every tick. */
-function helm(state: Commit, player: string, at: number): Actions.Frame {
+function helm(state: Commit, player: string, at: number): Input.Frame {
   const node = (suffix: string) => state.nodes.find(at => at.path.endsWith(suffix))?.model
   const boat = node(`${Boat.name}:${player}`) as { x: number; y: number; heading: number; rounded: number } | undefined
   const course = node(Course.name) as { buoys: readonly { x: number; y: number }[] } | undefined
-  if (!boat || !course) return Actions.neutral
+  if (!boat || !course) return Input.neutral
   const buoy = course.buoys[boat.rounded % course.buoys.length]!
   const wanted = Math.atan2(buoy.y - boat.y, buoy.x - boat.x)
   const off = Math.atan2(Math.sin(wanted - boat.heading), Math.cos(wanted - boat.heading))
@@ -104,7 +104,7 @@ describe("a kernel session over the wire", () => {
         role: "authority", authority: "0", checkpointInterval: 1
       })
       host.line.enroll(1, ["0"])
-      yield* host.tick({ "0": Actions.neutral })
+      yield* host.tick({ "0": Input.neutral })
       const digest = host.line.fingerprint(1)!
       expect(() => host.line.verify(1, digest)).not.toThrow()
       const caught = ((): unknown => {
@@ -118,7 +118,7 @@ describe("a kernel session over the wire", () => {
     })))
 
   it("rejects a packet of the old protocol and of another match", () => {
-    const packet = wire.input(match, "0", 1, Actions.neutral)
+    const packet = wire.input(match, "0", 1, Input.neutral)
     expect(JSON.parse(packet).version).toBe(8)
     expect(() => wire.receiveInput("other", packet)).toThrow(/Wrong protocol or match/)
     const old = JSON.stringify({ ...JSON.parse(packet), version: 7 })
@@ -126,7 +126,7 @@ describe("a kernel session over the wire", () => {
   })
 
   it("carries a player message in the frame it belongs to", () => {
-    const frame: Actions.Frame = {
+    const frame: Input.Frame = {
       actions: {}, groups: [], messages: [{ to: "Race/Boat:0", tag: "TapBoost", body: { _tag: "TapBoost" } }]
     }
     const read = wire.receiveInput(match, wire.input(match, "0", 4, frame))
@@ -147,14 +147,14 @@ describe("a kernel session over the wire", () => {
     expect(() => wire.receiveStart("another", wire.start(match, payload), "1")).toThrow(/match/)
     expect(() => wire.receiveStart(match, wire.start(match, payload), "0")).toThrow(/Incompatible session, match or player/)
     // Two prediction windows are the one setting a host and a client can disagree on by accident, so it is named.
-    const narrow = Multiplayer.sessionProtocol({ scene: "Race", signature: "harbor/1", maxPrediction: 4 })
+    const narrow = SessionHost.sessionProtocol({ scene: "Race", signature: "harbor/1", maxPrediction: 4 })
     expect(() => narrow.receiveStart(match, wire.start(match, payload), "1")).toThrow(/Expected maxPrediction 4, not/)
   })
 })
 
 describe("press groups", () => {
   it("carries a press group across the wire", () => {
-    const frame: Actions.Frame = {
+    const frame: Input.Frame = {
       actions: { "ui.confirm": { held: true, pressed: true }, "sail.boost": { held: true, pressed: true } },
       groups: [["ui.confirm", "sail.boost"]],
       messages: []

@@ -1,8 +1,8 @@
 /**
- * Harbor Rush: a replicated boat race on the scene kernel.
+ * Harbor Rush: a replicated boat race.
  *
  * The race is a `Scene.simulation` the local tier opens as a session, so it runs headless under `Story.simulate`
- * and in a browser under `Screen.run` with the same logic.
+ * and in a browser under `Browser.run` with the same logic.
  */
 export * from "./app-contract.ts"
 export * from "./app.ts"

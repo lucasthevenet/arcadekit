@@ -2,7 +2,7 @@
 import { strict as assert } from "node:assert"
 import { describe, expect, it } from "vitest"
 import { Effect, Schema } from "effect"
-import { Actions, Event, Message, Player, Scene, Session } from "arcadekit"
+import { Input, Event, Message, Player, Scene, Session } from "arcadekit"
 import { Component, Field, Phase, Prefab, Query, Resource, System, World } from "arcadekit/ecs"
 import { Story } from "arcadekit/testing"
 
@@ -12,9 +12,9 @@ const movers = Query.make({ write: { position: Position } })
 const seen = Query.make({ read: { position: Position } })
 const Clicks = Resource.make("Clicks", Schema.Int, () => 0)
 
-const Pad = Actions.actions("drive", {
-  push: Actions.axis([Actions.keys("KeyA", "KeyD")], { steps: 4 }),
-  honk: Actions.button([Actions.key("KeyH")])
+const Pad = Input.actions("drive", {
+  push: Input.axis([Input.keys("KeyA", "KeyD")], { steps: 4 }),
+  honk: Input.button([Input.key("KeyH")])
 })
 
 class Moved extends Event.make("Moved", { far: Schema.Finite }) {}
@@ -24,7 +24,7 @@ class Counted extends Message.make("Counted", { input: { total: Schema.Int } }) 
 const Drift = System.define("Drift", { phase: Phase.motion, query: movers })
   .make(({ rows }) => { rows.forEach(row => { row.position.x += 1 }) })
 
-/** One entry per roster slot: a system reads each member's own actions instead of `inputOf`. */
+/** One entry per roster slot: a system reads each member's own actions. */
 const Push = System.define("Push", { phase: Phase.intent, query: movers, actions: { push: Pad.push } })
   .make(({ rows, seats }) => {
     const total = seats.reduce((sum, seat) => sum + seat.input.push, 0)
@@ -134,7 +134,7 @@ describe("an ECS world in a kernel simulation scene", () => {
       const session = Session.run(Session.online(FieldLogic, { room: "track", seats: 2 }), {
         role: "client", authority: "0"
       })
-      const push = (value: number): Actions.Frame => ({ actions: { [Pad.push.id]: value }, groups: [], messages: [] })
+      const push = (value: number): Input.Frame => ({ actions: { [Pad.push.id]: value }, groups: [], messages: [] })
       // The client predicts four ticks of its own pushing while the authority's frames are still in flight.
       for (let at = 1; at <= 4; at++) {
         session.line.submit(at, "1", push(1))
@@ -168,7 +168,7 @@ describe("an ECS world in a kernel simulation scene", () => {
     const session = Session.run(Session.online(QuietLogic, { room: "quiet", seats: 2 }), {
       role: "client", authority: "0"
     })
-    const push = (value: number): Actions.Frame => ({ actions: { [Pad.push.id]: value }, groups: [], messages: [] })
+    const push = (value: number): Input.Frame => ({ actions: { [Pad.push.id]: value }, groups: [], messages: [] })
     session.line.submit(1, "1", push(0))
     session.line.advance()
     session.line.enroll(1, ["0", "1"])

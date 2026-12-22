@@ -2,19 +2,18 @@
  * A simulation behind a session: the clock, the seed, the roster, the player frames and the checkpoint of one subtree.
  *
  * `Session.local` and `Session.online` are the values a local scene selects as a child. Both compile to the same
- * `Plan`, which is plain data, and `open` turns a plan into a running session. Phase 4 of
- * `design/rendering-api/PLAN.md` calls `open` from the local tier's commit instead of from `Session.run`; nothing else
- * about a session changes then, which is why the seam is one function.
+ * `Plan`, which is plain data, and `open` turns a plan into a running session. The
+ * local tier's commit calls it for a selected child and `Session.run` for a headless one.
  */
 import * as Cause from "effect/Cause"
 import * as Effect from "effect/Effect"
 import type * as Scope from "effect/Scope"
 import { type Frame, neutral } from "../../input/frame.js"
 import type * as Policy from "../../Policy.js"
-import { recorder, type SessionRecording } from "../../replay/session.js"
+import { recorder, type Recording } from "../../replay/recording.js"
 import { freeze } from "../data.js"
 import { PolicyBusy, TickFailed } from "../errors.js"
-import { Id as PlayerId } from "../roster.js"
+import { Id as PlayerId } from "../../Player.js"
 import { type AnyLogic, compiledOf, recordOf } from "./contract.js"
 import { load, save } from "./checkpoint.js"
 import { program, type Program } from "./program.js"
@@ -37,7 +36,7 @@ export interface Plan {
   readonly room: string | undefined
   /** Replica only: how far ahead of the newest view received this peer sends its frames. */
   readonly lead: number | undefined
-  /** A format 5 checkpoint to start from instead of `init`, which is how a tree resumes a saved game. */
+  /** A checkpoint to start from instead of `init`, which is how a tree resumes a saved game. */
   readonly resume: string | undefined
   readonly props: Model
   readonly key: string | undefined
@@ -69,7 +68,7 @@ export interface OpenOptions<E = never, R = never> {
    * tick. A client predicts and waits to be told. A local session is always the authority of its own simulation.
    */
   readonly role?: "authority" | "client"
-  /** Record every confirmed tick in replay format 9. */
+  /** Record every confirmed tick as a recording. */
   readonly record?: boolean
   /** Anchor a recording, and fingerprint an online match, every nth confirmed tick. Zero does neither. */
   readonly checkpointInterval?: number
@@ -88,7 +87,7 @@ export interface OpenOptions<E = never, R = never> {
   readonly retain?: number
   /** Seconds one tick stands for. */
   readonly dt?: number
-  /** Start from this format 5 checkpoint instead of from `init`, which is how a peer joins a match in progress. */
+  /** Start from this checkpoint instead of from `init`, which is how a peer joins a match in progress. */
   readonly checkpoint?: string
 }
 
@@ -134,7 +133,7 @@ export interface Running<E = never, R = never> extends Reads {
   readonly confirm: (through: number, home?: Scope.Scope) => Effect.Effect<State, TickFailed | E, R>
   readonly checkpoint: () => string
   /** The recording so far, or `undefined` when this session does not record. */
-  readonly recording: () => SessionRecording | undefined
+  readonly recording: () => Recording | undefined
 }
 
 /**

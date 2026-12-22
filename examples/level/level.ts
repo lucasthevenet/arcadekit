@@ -1,5 +1,5 @@
 import { Effect, Schema } from "effect"
-import { Actions, Message, Event, Scene, Session } from "arcadekit"
+import { Input, Message, Event, Scene, Session } from "arcadekit"
 import { Component, type Entity, Prefab, Query, Resource, World } from "arcadekit/ecs"
 import { Level, Partition, Region } from "arcadekit/level"
 import { Bounds2, Vec2 } from "arcadekit/math"
@@ -64,11 +64,11 @@ export interface Stage {
 }
 
 /** The driving keys. A button of the page sends the same messages. */
-export const Controls = Actions.actions("alpine", {
-  west: Actions.button([Actions.key("ArrowLeft")]),
-  east: Actions.button([Actions.key("ArrowRight")]),
-  stop: Actions.button([Actions.key("Space")]),
-  restart: Actions.button([Actions.key("KeyR")])
+export const Controls = Input.actions("alpine", {
+  west: Input.button([Input.key("ArrowLeft")]),
+  east: Input.button([Input.key("ArrowRight")]),
+  stop: Input.button([Input.key("Space")]),
+  restart: Input.button([Input.key("KeyR")])
 })
 const heading = (m: Model, direction: Direction) =>
   ({ direction, left: direction === 0 ? m.left : direction === -1 })

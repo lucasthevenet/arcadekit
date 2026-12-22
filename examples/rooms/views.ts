@@ -1,5 +1,7 @@
-import { type Cause, Effect, Queue, Stream } from "effect"
-import { Session } from "arcadekit"
+import { type Cause, Data, Effect, Queue, Stream } from "effect"
+
+/** The lobby ended before this subscriber asked for a view. */
+export class Closed extends Data.TaggedError("LobbyClosed") {}
 
 /** Each lobby subscriber needs only the newest view while it is busy. */
 export function views<A>(read: () => A) {
@@ -8,7 +10,7 @@ export function views<A>(read: () => A) {
   const changes = Stream.unwrap(Effect.gen(function*() {
     const mailbox = yield* Queue.sliding<A, Cause.Done>(1)
     const current = yield* Effect.acquireRelease(Effect.suspend(() => {
-      if (closed) return Effect.fail(new Session.Closed())
+      if (closed) return Effect.fail(new Closed())
       subscribers.add(mailbox)
       return Effect.succeed(read())
     }), () => Effect.sync(() => {

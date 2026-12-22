@@ -2,9 +2,9 @@ import { Effect, Layer, Schema } from "effect"
 import { KeyValueStore } from "effect/persistence"
 import { UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
-import { Actions } from "arcadekit"
+import { Input } from "arcadekit"
 import { Asset } from "arcadekit/assets"
-import { Canvas, Screen } from "arcadekit/browser"
+import { Canvas, Browser } from "arcadekit/browser"
 import { AlpineLogic, catalog, Controls, dispatcher, Drive, length, request, Reset, sections } from "./level.ts"
 import { height, painter, width } from "./alpine-art.ts"
 
@@ -32,7 +32,7 @@ export const play = (element: HTMLElement, sources: readonly string[]) => Effect
     size: [width, height],
     view: (h, model) => h.paint("route", ctx => paint(ctx, model, h, zoom / 100))
   })
-  const Hud = Screen.scene(AlpineLogic).make({
+  const Hud = Browser.scene(AlpineLogic).make({
     view: (h, m) => {
       const { tick, active, pending } = m.regions
       const remaining = pending[0] ? pending[0].tick - tick : 0
@@ -90,11 +90,11 @@ export const play = (element: HTMLElement, sources: readonly string[]) => Effect
   })
 
   // The dispatcher above the session fetches each newly requested section and hands the plans over as a message.
-  const Page = Screen.scene(dispatcher(catalog(sources))).make({
+  const Page = Browser.scene(dispatcher(catalog(sources))).make({
     view: h => h.div.class("page").children(h.children.route(Hud))
   })
-  yield* Screen.run(Page, element, { actions: [Controls] })
+  yield* Browser.run(Page, element, { actions: [Controls] })
 })).pipe(
   Effect.provide(Asset.layer({ maxEntries: 2 })),
-  Effect.provide(Layer.provide(Actions.layerBindings({ key: "level" }), KeyValueStore.layerMemory))
+  Effect.provide(Layer.provide(Input.layerBindings({ key: "level" }), KeyValueStore.layerMemory))
 )

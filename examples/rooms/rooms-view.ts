@@ -6,8 +6,8 @@
  */
 import { Context, Deferred, Effect, Fiber, FiberSet, Layer } from "effect"
 import { KeyValueStore } from "effect/persistence"
-import { Actions, Message, Scene, Session, Tick } from "arcadekit"
-import { Canvas, Screen } from "arcadekit/browser"
+import { Input, Message, Scene, Session, Tick } from "arcadekit"
+import { Canvas, Browser } from "arcadekit/browser"
 import { Transport } from "arcadekit/transport"
 import { countdown, Course, CourseLogic, finish, Pad, Skipper, SkipperLogic, Trim, type Side } from "./rooms.ts"
 import { paint } from "./rooms-paint.ts"
@@ -48,7 +48,7 @@ export const CupCanvas = Canvas.scene(CourseLogic).make({
 })
 
 /** The controls of one skipper. A page draws them for the players at it, and for nobody else. */
-export const SkipperScreen = Screen.scene(SkipperLogic).make({
+export const SkipperScreen = Browser.scene(SkipperLogic).make({
   view: h => {
     const course = h.get(Course)
     if (course === undefined || course.winner) return h.span()
@@ -66,7 +66,7 @@ export const SkipperScreen = Screen.scene(SkipperLogic).make({
   }
 })
 
-export const CupScreen = Screen.scene(CourseLogic).make({
+export const CupScreen = Browser.scene(CourseLogic).make({
   view: (h, model) => {
     const skippers = h.all(Skipper)
     const me = h.seats[0]?.player
@@ -110,7 +110,7 @@ export const HarborLogic = Harbor.logic({
   }
 })
 
-export const HarborView = Screen.scene(HarborLogic).make({
+export const HarborView = Browser.scene(HarborLogic).make({
   view: h => {
     const winner = h.get(Course)?.winner ?? ""
     return h.div.children(
@@ -131,7 +131,7 @@ const served = (connection: Transport.Connection, member: string | null) =>
     join: () => Effect.succeed({ connection, member, signature: wire.signature, maxPlayers: 2 })
   }))
 
-const bindings = Layer.provide(Actions.layerBindings({ key: "windward" }), KeyValueStore.layerMemory)
+const bindings = Layer.provide(Input.layerBindings({ key: "windward" }), KeyValueStore.layerMemory)
 
 function save(value?: Welcome) {
   ticket = value
@@ -189,7 +189,7 @@ function game(link: Transport.Connection, view: Lobby, you: string) {
   }
   show("race", seat === null ? "Spectator" : seat === 0 ? "Coral" : "Azure")
   el("game").replaceChildren()
-  return Screen.run(HarborView, el("game"), { actions: [Pad], clock: Tick.fixed(30) }).pipe(
+  return Browser.run(HarborView, el("game"), { actions: [Pad], clock: Tick.fixed(30) }).pipe(
     Effect.provide(bindings),
     Effect.provide(served(link, seat === null ? null : String(seat)))
   )

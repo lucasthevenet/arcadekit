@@ -4,7 +4,6 @@ import type { Policy } from "arcadekit"
 import { Event, Scene, Session } from "arcadekit"
 import { SessionAuth } from "arcadekit/rooms"
 import * as Rooms from "../examples/rooms/directory.ts"
-import { type Scores, type Unavailable } from "./legacy-ranked.ts"
 
 export class Scored extends Event.make("Scored", { points: Schema.Int }) {}
 const Ranked = Scene.simulation({
@@ -15,6 +14,8 @@ const Ranked = Scene.simulation({
 })
 const rules = Ranked.logic({ init: () => ({ points: 0 }) })
 
+interface Scores { readonly scores: unique symbol }
+interface Unavailable { readonly _tag: "Unavailable" }
 interface Accounts { readonly accounts: unique symbol }
 declare const authenticate: SessionAuth.Verify<{ token: string }, "expired", Accounts>
 /** A policy of the match carries both what the host needs and how the match can end. */

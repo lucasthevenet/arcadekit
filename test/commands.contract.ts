@@ -1,7 +1,7 @@
 import { Effect } from "effect"
 import { Command, Subscription } from "arcadekit/commands"
 import { Message, Scene } from "arcadekit"
-import { Screen } from "arcadekit/browser"
+import { Browser } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
 import { Forecast, forecast, RadioView, type Route } from "../examples/commands/commands.ts"
 declare const owner: Command.Owner<{ route: Route; weather: string }>
@@ -25,7 +25,7 @@ Effect.runPromise(Effect.scoped(Story.run(RadioView, {})))
 
 class RequestWeather extends Message.make("RequestWeather") {}
 const Weather = Scene.local({ name: "Weather", messages: [RequestWeather] })
-const WeatherView = Screen.scene(Weather.logic({
+const WeatherView = Browser.scene(Weather.logic({
   update: {
     RequestWeather: $ => $.run(forecast("Marsh").pipe(Command.map(() => undefined))).set({})
   }

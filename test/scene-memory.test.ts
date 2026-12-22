@@ -1,13 +1,13 @@
 /** A session that runs for hours must hold no more than one that just started. */
 import { Effect, Schema, SchemaGetter } from "effect"
 import { describe, expect, it } from "vitest"
-import { Actions, Event, Scene, Session } from "arcadekit"
-import { Screen } from "arcadekit/browser"
+import { Input, Event, Scene, Session } from "arcadekit"
+import { Browser } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
 
 class Tick_ extends Event.make("Tick_", {}) {}
 
-const Pad = Actions.actions("memory", { go: Actions.button([Actions.key("KeyG")]) })
+const Pad = Input.actions("memory", { go: Input.button([Input.key("KeyG")]) })
 
 const Counter = Scene.simulation({
   name: "Counter", model: Schema.Struct({ n: Schema.Int }), events: [Tick_], input: { go: Pad.go }
@@ -83,8 +83,8 @@ describe("bounded memory", () => {
       const ShellLogic = Shell.logic({
         children: () => ({ counter: Session.local(CounterLogic), log: Scene.child(LogLogic) })
       })
-      const LogView = Screen.scene(LogLogic).make({ view: (h, model) => h.p.children(String(model.heard)) })
-      const view = Screen.scene(ShellLogic).make({
+      const LogView = Browser.scene(LogLogic).make({ view: (h, model) => h.p.children(String(model.heard)) })
+      const view = Browser.scene(ShellLogic).make({
         view: h => h.div.children(h.children.log(LogView))
       })
       const story = yield* Story.run(view, { actions: [Pad] })

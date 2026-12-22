@@ -1,9 +1,7 @@
 import { freeze } from "../internal/data.js"
 import { type Action, type AxisSource, type Binding, type ButtonSource, type Group, sourcesOf, type StickOptions, type Zone } from "./actions.js"
 import type { Frame, Press } from "./frame.js"
-import type { Pointer } from "./controller.js"
-import type { Receiver } from "./Devices.js"
-import type { GamepadState } from "./signals.js"
+import type { GamepadState, Pointer, Receiver } from "./Devices.js"
 
 type Pads = readonly (GamepadState | null)[]
 
@@ -11,6 +9,8 @@ type Pads = readonly (GamepadState | null)[]
 export interface Sampler extends Receiver {
   /** Everything observed since the previous call, as one frame. */
   readonly sample: (pads?: Pads) => Frame
+  /** Read other sources from now on. What is held stays held, and none of it counts as a new press. */
+  readonly rebind: (bindings: readonly Binding[]) => void
 }
 
 export interface SamplerOptions {
@@ -82,10 +82,10 @@ function shaped(n: number, { deadZone = 0, curve = 1 }: StickOptions) {
  *
  * @example
  * ```ts
- * import { Actions } from "arcadekit"
+ * import { Input } from "arcadekit"
  *
- * const Sail = Actions.actions("sail", { boost: Actions.button([Actions.key("Space")]) })
- * const seat = Actions.sampler({ actions: [Sail] })
+ * const Sail = Input.actions("sail", { boost: Input.button([Input.key("Space")]) })
+ * const seat = Input.sampler({ actions: [Sail] })
  * seat.key("Space", true)
  * seat.sample().actions // { "sail.boost": { held: true, pressed: true } }
  * ```
@@ -100,13 +100,10 @@ export function sampler(options: SamplerOptions): Sampler {
     throw new RangeError("Invalid gamepad index")
   }
   const declared = options.actions.flatMap(entry => isAction(entry) ? [entry] : Object.values(entry))
-  let wheeled = false
-  const codes = new Set<string>()
-  const buttonIndices = new Set<number>()
   const driven = new Map<string, string[]>()
   const pointerSources: (ButtonSource & { readonly _tag: "PointerDown" })[] = []
-  const tracked = declared.map((action): Tracked => {
-    const sources = sourcesOf(action, seat, options.bindings)
+  const track = (bindings: readonly Binding[] | undefined) => declared.map((action): Tracked => {
+    const sources = sourcesOf(action, seat, bindings)
     const axes: AxisSource[] = []
     const buttons: ButtonSource[] = []
     function drives(source: ButtonSource) {
@@ -118,24 +115,13 @@ export function sampler(options: SamplerOptions): Sampler {
     for (const source of sources) {
       switch (source._tag) {
         case "Keys":
-          codes.add(source.negative)
-          codes.add(source.positive)
-          axes.push(source)
-          break
         case "PadAxis":
         case "Pointer":
-          axes.push(source)
-          break
         case "Wheel":
-          wheeled = true
           axes.push(source)
           break
         case "Key":
-          codes.add(source.code)
-          drives(source)
-          break
         case "Pad":
-          buttonIndices.add(source.button)
           drives(source)
           break
         case "PointerDown":
@@ -152,15 +138,20 @@ export function sampler(options: SamplerOptions): Sampler {
       delay: repeat?.delay ?? 0, interval: repeat?.interval ?? 0, age: 0
     }
   })
+  let tracked = track(options.bindings)
 
   const held = new Set<string>()
   const down = new Set<number>()
+  /** Pad buttons that were down when the focus was lost. Each one has to be let go before it can press again. */
+  const stale = new Set<number>()
+  type Place = { readonly x: number; readonly y: number }
   /**
-   * Which pointers are down, what each one is and where it is, so a press can ask for a mouse, a pen or a finger,
-   * and a zoned source can ask whether it is in its own region of the surface.
+   * Which pointers are down, what each one is and where it is, so a press can ask for a mouse, a pen or a finger.
+   * A pointer belongs to the region it went down in until it lifts, so a thumb may slide off its stick.
    */
   const touching = new Map<number, {
     readonly device: Pointer["device"]; readonly buttons: number; readonly x: number; readonly y: number
+    readonly from: Place
     /** Where it is inside the renderer surface it is over, or `undefined` when it is over none. */
     readonly on?: { readonly x: number; readonly y: number }
   }>()
@@ -215,9 +206,15 @@ export function sampler(options: SamplerOptions): Sampler {
 
   function poll(list: Pads) {
     pads = list
-    for (const index of buttonIndices) {
+    let buttons = 0
+    for (const state of pads) buttons = Math.max(buttons, state?.buttons.length ?? 0)
+    // A pad that was unplugged has no buttons left, and what it held is let go.
+    for (const index of down) buttons = Math.max(buttons, index + 1)
+    for (const index of stale) buttons = Math.max(buttons, index + 1)
+    for (let index = 0; index < buttons; index++) {
       const pressed = padButton(index)
-      if (pressed === down.has(index)) continue
+      if (!pressed) stale.delete(index)
+      if (pressed === down.has(index) || stale.has(index)) continue
       if (pressed) {
         edge("Pad:" + index)
         down.add(index)
@@ -228,12 +225,12 @@ export function sampler(options: SamplerOptions): Sampler {
   const matches = (
     source: ButtonSource & { readonly _tag: "PointerDown" },
     at: {
-      readonly device: Pointer["device"]; readonly buttons: number; readonly x: number; readonly y: number
-      readonly on?: { readonly x: number; readonly y: number }
+      readonly device: Pointer["device"]; readonly buttons: number; readonly from: Place
+      readonly on?: Place
     }
   ) =>
     (source.device === "any" || source.device === at.device) && (at.buttons & (1 << source.button)) !== 0 &&
-    (source.zone === undefined || within(source.zone, at)) && (source.surface !== true || at.on !== undefined)
+    (source.zone === undefined || within(source.zone, at.from)) && (source.surface !== true || at.on !== undefined)
 
   const isDown = (source: ButtonSource) => {
     switch (source._tag) {
@@ -245,10 +242,10 @@ export function sampler(options: SamplerOptions): Sampler {
     }
   }
 
-  /** The pointer a zoned axis follows: one that is down in the region, else a mouse or pen resting in it. */
+  /** The pointer a zoned axis follows: one that went down in the region, else a mouse or pen resting in it. */
   const pointing = (zone: Zone) => {
-    for (const at of touching.values()) if (within(zone, at)) return at
-    if (hover.seen && within(zone, hover)) return hover
+    for (const at of touching.values()) if (within(zone, at.from)) return at
+    if (touching.size === 0 && hover.seen && within(zone, hover)) return hover
     return released && within(zone, released) ? released : undefined
   }
 
@@ -280,7 +277,7 @@ export function sampler(options: SamplerOptions): Sampler {
 
   return {
     key(code, pressed) {
-      if (!codes.has(code) || held.has(code) === pressed) return
+      if (held.has(code) === pressed) return
       if (pressed) {
         edge("Key:" + code)
         held.add(code)
@@ -302,7 +299,8 @@ export function sampler(options: SamplerOptions): Sampler {
         ? 0
         : event.buttons === 0 && event.device === "touch" ? 1 : event.buttons
       const was = touching.get(event.id)
-      const now = { device: event.device, buttons, x: event.x, y: event.y, ...(event.on && { on: event.on }) }
+      const from = was?.from ?? { x: event.x, y: event.y }
+      const now = { device: event.device, buttons, from, x: event.x, y: event.y, ...(event.on && { on: event.on }) }
       if (event.type === "down") tapped.set(event.id, { x: event.x, y: event.y, ...(event.on && { on: event.on }) })
       if (buttons === 0 && event.type !== "move") released = tapped.get(event.id) ?? released
       for (const source of pointerSources) {
@@ -313,13 +311,20 @@ export function sampler(options: SamplerOptions): Sampler {
       else touching.set(event.id, now)
     },
     wheel(x, y) {
-      if (!wheeled) return
       scroll.x += x
       scroll.y += y
     },
     poll,
+    rebind(bindings) {
+      const ages = new Map(tracked.map(action => [action.id, action.age]))
+      driven.clear()
+      pointerSources.length = 0
+      tracked = track(bindings)
+      for (const action of tracked) action.age = ages.get(action.id) ?? 0
+    },
     clear() {
       held.clear()
+      for (const index of down) stale.add(index)
       down.clear()
       edges.clear()
       starts.clear()

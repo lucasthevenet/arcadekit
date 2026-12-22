@@ -10,7 +10,7 @@
 import assert from "node:assert/strict"
 import { Effect } from "effect"
 import { Session } from "arcadekit"
-import { Profile } from "arcadekit/inspector"
+import { Profiler } from "arcadekit/inspector"
 import { Rapier2D } from "@arcadekit/rapier/2d"
 import { Couriers, CouriersLogic, Dispatch } from "../examples/couriers/couriers.ts"
 import { Drop, pegDrop, settings } from "../examples/profiling/profiling.ts"
@@ -30,7 +30,7 @@ function compare({ contract, every, message, name, open, ticks }: Case) {
   const once = (watched: boolean) =>
     Effect.scoped(Effect.gen(function*() {
       const game = open()
-      const profile = watched ? yield* Profile.attach(game, { maxTicks: 120 }) : undefined
+      const profile = watched ? yield* Profiler.attach(game, { maxTicks: 120 }) : undefined
       const start = performance.now()
       for (let i = 0; i < ticks; i++) {
         if (i % every === 0) game.post("0", { to: contract.name, tag: message._tag, body: message })

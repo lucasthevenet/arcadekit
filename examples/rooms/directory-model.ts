@@ -6,6 +6,7 @@ import type { Session, Tick } from "arcadekit"
 import type { SessionHost } from "arcadekit/server"
 import type { Transport } from "arcadekit/transport"
 import type { SessionAuth } from "arcadekit/rooms"
+import type { Closed } from "./views.ts"
 
 export class Failure extends Data.TaggedError("RoomFailure")<{
   readonly reason: "closed" | "invalid" | "missing" | "capacity" | "occupied" | "forbidden" | "full" |
@@ -63,7 +64,7 @@ export interface Member<T extends string, E> {
   /** Deliver only to the authenticated member. Rotates after every successful reconnect. */
   readonly resumeToken: string
   readonly read: Effect.Effect<View<T>, Failure>
-  readonly changes: Stream.Stream<View<T>, Session.Closed>
+  readonly changes: Stream.Stream<View<T>, Closed>
   readonly setTeam: (team: T) => Effect.Effect<void, Failure>
   readonly setReady: (ready: boolean) => Effect.Effect<void, Failure>
   readonly invite: (options?: Invitation<T>) => Effect.Effect<string, Failure>

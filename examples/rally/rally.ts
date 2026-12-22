@@ -9,11 +9,11 @@
  * cancelling it releases the reservation the queue was holding.
  */
 import { Context, Effect, Schema, type Scope, Stream } from "effect"
-import { Actions, Event, Message, Player, Scene, Session } from "arcadekit"
+import { Input, Event, Message, Player, Scene, Session } from "arcadekit"
 
-export const Pad = Actions.actions("slipstream", {
+export const Pad = Input.actions("slipstream", {
   /** One press is one boost, by key, click or finger. */
-  boost: Actions.button([Actions.key("Space"), Actions.press({ surface: true })])
+  boost: Input.button([Input.key("Space"), Input.press({ surface: true })])
 })
 
 export class Boost extends Message.player("Boost") {}

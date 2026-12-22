@@ -1,3 +1,4 @@
+/** The profile panel of the inspector: one canvas chart per mode, and the samples of the selected tick below it. */
 import type { overlay } from "./collisionOverlay.js"
 import type { Frame, Network, Report, Tick } from "./Profiler.js"
 import { accent, green } from "./styles.js"
@@ -17,7 +18,7 @@ interface Bar {
   readonly frame?: Frame
 }
 
-export function profileView(
+export function charts(
   doc: Document, collisions: ReturnType<typeof overlay> | undefined, render: () => void, select: (tick: number) => void
 ) {
   const viewport = doc.getElementById("content")!
@@ -123,8 +124,9 @@ export function profileView(
     summary(["Mean", ms(stats.meanMs)], ["P95", ms(stats.p95Ms)], ["Over budget", stats.overBudget + " / " + ticks.length])
     chart(ticks.map(t => ({ tick: t.tick, value: t.ms })), tick, "Simulation · " + ms(stats.budgetMs) + " budget", stats.budgetMs)
     if (!sample) return row("No timing for this tick", "—")
-    for (const scene of sample.scenes) {
-      row(scene.scene + (scene.instance ? " #" + scene.instance : ""), ms(scene.ms), "groupTitle")
+    if (!sample.nodes.length) row("No scene with an ECS world ran", "—")
+    for (const scene of sample.nodes) {
+      row(scene.path, ms(scene.ms), "groupTitle")
       for (const system of scene.systems) {
         const track = node("div", "trackTime", node("i", ""))
         const block = track.firstElementChild as HTMLElement
@@ -137,8 +139,8 @@ export function profileView(
       }
       if (!scene.systems.length) row("No ECS systems ran", "—")
     }
-    if (sample.ms === null) row("Unmeasured prediction", "—")
-    else if (sample.scenes.length !== 1) row("Total simulation", ms(sample.ms))
+    if (sample.ms === null) row("Unmeasured tick", "—")
+    else row("Whole tick", ms(sample.ms))
   }
 
   function display(report: Report, tick: number) {
@@ -177,7 +179,7 @@ export function profileView(
   function network(report: Report, tick: number, data?: Network) {
     if (!data) {
       content.append(node("div", "empty", "No network samples",
-        node("p", "", "Connect a multiplayer session or pass a Profiler.traffic reader.")))
+        node("p", "", "Open an online session, or pass a Profiler.traffic reader.")))
       return
     }
     summary(["Sent", bytes(data.sentBytes)], ["Received", bytes(data.receivedBytes)], ["Round trip", ms(data.rttMs)])

@@ -8,13 +8,13 @@
  */
 import { Effect, Schema } from "effect"
 import { expect, it } from "vitest"
-import { Actions, Event, Message, Scene, Session } from "arcadekit"
+import { Input, Event, Message, Scene, Session } from "arcadekit"
 import { Component, Field, Phase, Prefab, Query, System, World } from "arcadekit/ecs"
 
 const Position = Component.struct("Position", { x: Field.f32() })
 const Mover = Prefab.make("Mover", { position: Position })
 const movers = Query.make({ write: { position: Position } })
-const Pad = Actions.actions("rollback-fuzz", { push: Actions.axis([Actions.keys("KeyA", "KeyD")], { steps: 4 }) })
+const Pad = Input.actions("rollback-fuzz", { push: Input.axis([Input.keys("KeyA", "KeyD")], { steps: 4 }) })
 
 class Spawn extends Message.player("Spawn", { input: { n: Schema.Int } }) {}
 class Spawned extends Event.make("Spawned", { n: Schema.Int }) {}
@@ -64,7 +64,7 @@ const open = () =>
   Session.run(Session.online(PatchLogic, { room: "patch", seats: 3 }), { role: "client", authority: "0" })
 
 /** What one member's frame looks like once it has crossed a network. */
-const received = (frame: Actions.Frame): Actions.Frame => JSON.parse(JSON.stringify(frame))
+const received = (frame: Input.Frame): Input.Frame => JSON.parse(JSON.stringify(frame))
 
 /** One match: the roster and the real frame of every member for each tick. */
 function match(random: ReturnType<typeof generator>) {
@@ -72,7 +72,7 @@ function match(random: ReturnType<typeof generator>) {
   let roster: readonly string[] = everyone
   return Array.from({ length: length + 1 }, (_, tick) => {
     if (random.next() < 0.08) roster = random.next() < 0.5 ? everyone : ["0", "1"]
-    const frame = (player: typeof everyone[number]): Actions.Frame => {
+    const frame = (player: typeof everyone[number]): Input.Frame => {
       if (random.next() < 0.25) held[player] = [0, 1, -1, 0.5][random.below(4)]!
       return {
         actions: { [Pad.push.id]: held[player] },

@@ -14,9 +14,9 @@ import { compiledOf, recordOf } from "./contract.js"
 import type {
   AnyContract, Contract, Logic, LogicIn, Placement as Put, Provides, Reading, SelectedNames, Shape, ShapeOfLogic
 } from "./contract.js"
-import type { Child, Link, Model, Placement, Record_, Seat as Station, Seen, Sight } from "./records.js"
+import type { Child, Link, Model, Placement, Seat as Station, Seen, Sight } from "./records.js"
 import { draw, merge, shared } from "./sights.js"
-import type { Id as PlayerId } from "../roster.js"
+import type { Id as PlayerId } from "../../Player.js"
 
 /** A station of this machine and the roster member it plays. */
 export interface Seat extends Station {
@@ -93,13 +93,18 @@ export interface Drawing {
   readonly label?: string
 }
 
-/** Draw a child the logic selected. It is absent, not hidden, when logic did not select it. */
-type Draw<E, V extends View.Elements> = <R>(
-  screen: Screen<LogicIn<E>, R, V>,
-  ...options: E extends readonly unknown[]
-    ? [options?: Drawing & { readonly key: ShapeOfLogic<LogicIn<E>>["key"] }]
-    : [options?: Drawing]
-) => View.Child<never, R>
+/**
+ * Draw a child the logic selected. It is absent, not hidden, when logic did not select it. An entry that is an array
+ * is a collection, so one member takes its key, and `each` draws all of them in tree order.
+ */
+type Draw<E, V extends View.Elements> = [Extract<E, readonly unknown[]>] extends [never]
+  ? <R>(screen: Screen<LogicIn<E>, R, V>, options?: Drawing) => View.Child<never, R>
+  : {
+    <R>(
+      screen: Screen<LogicIn<E>, R, V>, options: Drawing & { readonly key: ShapeOfLogic<LogicIn<E>>["key"] }
+    ): View.Child<never, R>
+    readonly each: <R>(screen: Screen<LogicIn<E>, R, V>, options?: Drawing) => readonly View.Child<never, R>[]
+  }
 
 export interface AlreadySelected<Name> {
   readonly "Logic already selects this scene. Draw it with h.children": Name
@@ -197,9 +202,12 @@ export function host<V extends View.Elements>(define: Component.Define<V>) {
           /** The surface `h.viewport` opened on this node, which the children drawn inside it sit on. */
           let surface: readonly [number, number] | undefined
           const children = new Proxy({}, {
-            get: (_target, name) => (screen: AnyScreen, given?: { readonly key?: unknown }) => {
-              if (typeof name === "string" && screen?.scene) draw(drawn, name, given?.key, screen)
-              return nothing
+            get: (_target, name) => {
+              const ask = (screen: AnyScreen, given?: { readonly key?: unknown }) => {
+                if (typeof name === "string" && screen?.scene) draw(drawn, name, given?.key, screen)
+                return nothing
+              }
+              return Object.assign(ask, { each: ask })
             }
           })
           const helper = {
@@ -230,11 +238,17 @@ export function host<V extends View.Elements>(define: Component.Define<V>) {
           const snapshot = h.props
           const mount = mounts()
           const children = new Proxy({}, {
-            get: (_target, name) => (screen: AnyScreen, given?: { readonly key?: unknown; readonly label?: string }) => {
-              if (typeof name !== "string") return null
-              const found = snapshot.children.get(name) ?? []
-              const one = given?.key === undefined ? found[0] : found.find(it => it.key === String(given.key))
-              return one === undefined ? null : drawn(h, screen, named(one, given?.label), mount)
+            get: (_target, name) => {
+              const found = typeof name === "string" ? snapshot.children.get(name) ?? [] : []
+              const show = (screen: AnyScreen, one: Snapshot, label: string | undefined) =>
+                drawn(h, screen, named(one, label), mount)
+              return Object.assign((screen: AnyScreen, given?: { readonly key?: unknown; readonly label?: string }) => {
+                const one = given?.key === undefined ? found[0] : found.find(it => it.key === String(given.key))
+                return one === undefined ? null : show(screen, one, given?.label)
+              }, {
+                each: (screen: AnyScreen, given?: { readonly label?: string }) =>
+                  found.map(one => show(screen, one, given?.label))
+              })
             }
           })
           const helper = Object.create(h, {
@@ -345,6 +359,3 @@ export function snapshots(nodes: readonly Taken[]): ReadonlyMap<string, Snapshot
   }
   return made
 }
-
-/** The record a screen presents, for a host that must check that a view belongs to the tree it is given. */
-export const recordIn = (screen: AnyScreen): Record_ => screen.scene

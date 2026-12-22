@@ -1,6 +1,6 @@
 import { Effect, type Scope } from "effect"
 import { describe, expect, it } from "vitest"
-import { Actions, Player } from "arcadekit"
+import { Input, Player } from "arcadekit"
 import { Replay } from "arcadekit/replay"
 import { Story } from "arcadekit/testing"
 import {
@@ -150,16 +150,16 @@ describe("harbor rush, local tier", () => {
       yield* story.press(0, Ui.confirm)
       expect(yield* story.model(Settings)).toEqual({ row: 0 })
 
-      const before = (yield* story.view(Settings))!.get("Bindings") as Actions.Bound
+      const before = (yield* story.view(Settings))!.get("Bindings") as Input.Bound
       expect(before.actions[0]?.id).toBe("ui.up")
       expect(before.label(0, before.actions[0]!)).toBe("ArrowUp Pad 12")
 
       yield* story.press(0, Ui.confirm) // listen for ui.up on seat 0
-      expect(((yield* story.view(Settings))!.get("Bindings") as Actions.Bound).listening)
+      expect(((yield* story.view(Settings))!.get("Bindings") as Input.Bound).listening)
         .toEqual({ seat: 0, action: "ui.up" })
-      yield* story.tap(0, Actions.key("KeyQ"))
+      yield* story.tap(0, Input.key("KeyQ"))
 
-      const after = (yield* story.view(Settings))!.get("Bindings") as Actions.Bound
+      const after = (yield* story.view(Settings))!.get("Bindings") as Input.Bound
       expect(after.listening).toBeNull()
       expect(after.label(0, after.actions[0]!)).toBe("Q")
       expect(after.label(1, after.actions[0]!)).toBe("ArrowUp Pad 12") // the other seat keeps its default

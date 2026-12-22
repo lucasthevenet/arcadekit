@@ -62,7 +62,7 @@ export function initial(plan: WorldPlan, build: (writer: never) => void): unknow
   }
 }
 
-/** Carry a world through its plan's codec, for checkpoint format 5. */
+/** Carry a world through its plan's codec, for a checkpoint. */
 export const moveWorld = (plan: WorldPlan, value: unknown, way: "encode" | "decode"): unknown =>
   way === "encode" ? plannedIn(plan).encode(value) : plannedIn(plan).decode(value)
 

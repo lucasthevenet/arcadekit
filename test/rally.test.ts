@@ -1,8 +1,6 @@
 /**
  * Slipstream on the scene tree: the practice match that stays up while the queue searches, the online match it hands
  * over to, and what cancel, leave and a lost link each release.
- *
- * `test/legacy-rally.test.ts` keeps the cases that only the old runtime can state.
  */
 import { Deferred, Effect, Layer, Stream } from "effect"
 import { expect, it } from "vitest"

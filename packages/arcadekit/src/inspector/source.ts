@@ -1,16 +1,16 @@
 /**
- * What a development tool reads of a running game: one kernel session, or a whole host with the sessions under it.
+ * What a development tool reads of a running game: one session, or a whole host with the sessions under it.
  *
  * These are narrower than `Session.Running` and `Screen.Handle` on purpose. A tool never ticks the game and never
  * sees its error or requirement types, so neither appears here, and one function serves both shapes.
  */
-import type { Clock } from "../browser/Screen.js"
+import type { Clock } from "../browser/Browser.js"
 import type { Program } from "../internal/kernel/program.js"
 import type { Link, Live, Model, Probe, Seat, State, Timer } from "../internal/kernel/records.js"
 import type { Plan as WorldPlan } from "../internal/world.js"
 import type { Snapshot } from "../internal/kernel/screen.js"
 import type { Progress } from "../internal/kernel/timeline.js"
-import type { SessionRecording } from "../replay/session.js"
+import type { Recording } from "../replay/recording.js"
 
 /** One running session: its commits, its clock boundary and the two things it can export. */
 export interface Simulation {
@@ -20,7 +20,7 @@ export interface Simulation {
   readonly progress: () => Progress
   readonly watch: (open: (() => Probe | undefined) | undefined) => void
   readonly checkpoint: () => string
-  readonly recording: () => SessionRecording | undefined
+  readonly recording: () => Recording | undefined
 }
 
 /** One running local tree, with the sessions its nodes selected. */
@@ -34,7 +34,7 @@ export interface Tree {
   readonly seats: readonly Seat[]
 }
 
-/** A mounted host: the tree it runs and the clock it runs it on. `Screen.attach` answers with one. */
+/** A mounted host: the tree it runs and the clock it runs it on. `Browser.attach` answers with one. */
 export interface Host {
   readonly shell: Tree
   readonly clock: Clock

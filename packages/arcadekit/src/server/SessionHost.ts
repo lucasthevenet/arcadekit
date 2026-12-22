@@ -1,10 +1,8 @@
 /**
- * Serve and join a kernel session over a transport: wire version 8 in, confirmed commits out.
+ * Serve and join a session over a transport: frames in, confirmed commits out.
  *
- * It is the smallest host that makes a kernel game playable across a network, and it sits beside `ServerHost`, which
- * keeps serving scenes on the old runtime until phase 5 of `design/rendering-api/PLAN.md`. Rooms authenticate a
- * connection before it gets here, and a worker hands its `MessagePort` over as a `Transport.Connection`, so all three
- * hosts share this one path.
+ * Rooms authenticate a connection before it gets here, and a worker hands its `MessagePort` over as a
+ * `Transport.Connection`, so a server, a room and a worker share this one path.
  *
  * The authority confirms a tick as soon as every member's frame is in, and after `confirmationDelay` ticks it
  * confirms anyway with what it predicted, so one stalled or departed peer never freezes the match. A member with no
@@ -23,7 +21,7 @@ import type * as Scope from "effect/Scope"
 import * as Semaphore from "effect/Semaphore"
 import { type Frame, merge, neutral, predict } from "../input/frame.js"
 import { drive } from "../internal/drive.js"
-import { lead } from "../multiplayer/lead.js"
+import { lead } from "./lead.js"
 import * as Tick from "../Tick.js"
 import type { Note, State } from "../internal/kernel/records.js"
 import type { Child, OpenOptions, Running } from "../internal/kernel/session.js"
@@ -167,7 +165,7 @@ function once(frame: Frame): Frame | undefined {
 const lateness = 600
 
 /**
- * Host a kernel session. The caller owns the clock and calls `advance` once per tick.
+ * Host a session. The caller owns the clock and calls `advance` once per tick.
  *
  * @category Sessions
  * @since 1.0.0-alpha.3
@@ -432,8 +430,9 @@ export function host<E = never, R = never, L extends AnyLogic = AnyLogic>(
                 let packet: string | undefined
                 try {
                   packet = peer.publisher!.snapshot(session.confirmed)
-                } catch {
+                } catch (cause) {
                   // A projection that cannot be made is this peer's problem alone, never the match's.
+                  yield* Effect.logError(`No view of ${match} could be made for ${peer.player ?? "a spectator"}`, cause)
                   yield* drop(peer)
                   continue
                 }

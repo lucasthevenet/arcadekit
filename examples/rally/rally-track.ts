@@ -4,7 +4,7 @@
  * The canvas and the HTML are two views of one scene, so the track places its own surface with `h.viewport`. Which
  * racer is yours comes from `h.seats`, which inside a session is this machine's own station.
  */
-import { Canvas, Screen } from "arcadekit/browser"
+import { Canvas, Browser } from "arcadekit/browser"
 import { ArenaLogic, CancelSearch, type Lane, Leave, Play, Racer, RallyLogic } from "./rally.ts"
 
 const idle: Lane = { distance: 0, speed: 0, boosts: 0 }
@@ -31,7 +31,7 @@ const TrainingGround = track(false)
 const RaceCircuit = track(true)
 
 /** The track with the page furniture around it. The canvas and this HTML are two views of one scene. */
-export const ArenaScreen = Screen.scene(ArenaLogic).make({
+export const ArenaScreen = Browser.scene(ArenaLogic).make({
   view: h => {
     const circuit = h.props.map === "circuit"
     return h.div.class("hud").children(
@@ -50,7 +50,7 @@ export const ArenaScreen = Screen.scene(ArenaLogic).make({
   }
 })
 
-export const WebRally = Screen.scene(RallyLogic).make({
+export const WebRally = Browser.scene(RallyLogic).make({
   view: (h, model) =>
     h.div(
       // One track is on screen at a time: the match once its link is live, and practice until then.

@@ -1,14 +1,9 @@
-import { batch } from "./drawing.js"
-import * as Data from "effect/Data"
 import * as Effect from "effect/Effect"
-import type * as Scene from "../Scene.js"
 import type * as Camera2D from "../camera/Camera2D.js"
 import * as Sprites from "./sprites.js"
 import type { Mat3 } from "../math/Mat3.js"
 import * as Renderer from "./Renderer.js"
 import { crossfade } from "./crossfade.js"
-
-export class CanvasUnavailable extends Data.TaggedError("CanvasUnavailable") {}
 
 interface Shape {
   readonly x: number
@@ -91,16 +86,8 @@ export const draw: Draw = {
   text: (key: string, props: Text): Node => ({ ...props, key, _tag: "Text" })
 }
 
-export type { Bindings, Frame } from "./Renderer.js"
-export type Panel<D extends Scene.Spec, Extra = unknown> = Renderer.Panel<D, typeof draw, Node, Extra>
-export type View<D extends Scene.Spec> = Renderer.View<D, typeof draw, Node>
-export type Screen<D extends Scene.Spec, E = never, R = never> =
-  Renderer.Screen<D, E, R, typeof draw, Node, CanvasUnavailable>
-export type Stage<S extends Scene.Any, I extends S, E, R, P> =
-  Renderer.Stage<S, I, E, R, P, typeof draw, Node, CanvasUnavailable>
-
 /**
- * Set the backing pixel ratio independently of the screen’s logical coordinates. Child views inherit the root surface.
+ * Set the backing pixel ratio independently of the screen’s logical coordinates. A panel drawn inside another inherits its surface.
  *
  * @example
  * ```ts
@@ -113,28 +100,28 @@ export type Stage<S extends Scene.Any, I extends S, E, R, P> =
  * @since 1.0.0-alpha.0
  */
 export function configure(options: Renderer.Resolution = {}) {
-  return Renderer.define<typeof draw, Node, CanvasUnavailable>({
+  return Renderer.define({
     draw,
     open: (canvas, size, duration) => Effect.gen(function*() {
       const ctx = canvas.getContext("2d")
-      if (!ctx) return yield* Effect.fail(new CanvasUnavailable())
+      if (!ctx) {
+        return yield* new Renderer.Unavailable({ backend: "Canvas", cause: new Error("The canvas has no 2D context") })
+      }
       let fade = crossfade(canvas, duration)
       let presented: number | undefined
-      let ratio = Renderer.pixelRatio(options), current = size
-      const resize = (next: Renderer.Size) => {
-        current = next
-        canvas.width = Math.max(1, Math.round(next[0] * ratio))
-        canvas.height = Math.max(1, Math.round(next[1] * ratio))
+      let ratio = Renderer.pixelRatio(options)
+      const resize = () => {
+        canvas.width = Math.max(1, Math.round(size[0] * ratio))
+        canvas.height = Math.max(1, Math.round(size[1] * ratio))
         presented = undefined
         fade = crossfade(canvas, duration)
       }
-      resize(size)
+      resize()
       const device: Renderer.Device<Node> = {
-        resize,
         present(batches, id, time) {
           if (options.resolution) {
             const next = Renderer.pixelRatio(options)
-            if (next !== ratio) { ratio = next; resize(current) }
+            if (next !== ratio) { ratio = next; resize() }
           }
           if (presented !== undefined && presented !== id) fade.capture(time)
           presented = id
@@ -144,7 +131,7 @@ export function configure(options: Renderer.Resolution = {}) {
           } else {
             ctx.save()
             try {
-              ctx.scale(canvas.width / current[0], canvas.height / current[1])
+              ctx.scale(canvas.width / size[0], canvas.height / size[1])
               for (const batch of batches) drawNodes(ctx, batch.nodes)
             } finally { ctx.restore() }
           }
@@ -157,19 +144,6 @@ export function configure(options: Renderer.Resolution = {}) {
 }
 
 export const { scene } = configure()
-
-/** Draw one interpolated frame. No state is written back to the simulation. */
-export function render<D extends Scene.Spec>(
-  ctx: CanvasRenderingContext2D, screen: View<D>, frame: Renderer.Frame<D>
-) {
-  ctx.clearRect(0, 0, ...screen.size)
-  paint(ctx, screen, frame)
-}
-
-/** Draw a single scene on the shared surface, leaving lower layers in place. */
-export function paint<D extends Scene.Spec>(ctx: CanvasRenderingContext2D, panel: Panel<D>, frame: Renderer.Frame<D>) {
-  drawNodes(ctx, batch(0, panel, draw, frame, undefined).nodes)
-}
 
 /** Clip and map one world view, preserving the enclosing transform. */
 export function withCamera(ctx: CanvasRenderingContext2D, camera: Camera2D.Camera, paint: () => undefined) {

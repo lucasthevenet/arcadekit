@@ -1,11 +1,11 @@
 import { Schema } from "effect"
-import { Actions, Event, Message, Scene, Session } from "arcadekit"
+import { Input, Event, Message, Scene, Session } from "arcadekit"
 import { Race, RaceLogic } from "../race/race.ts"
 
-export const Keys = Actions.actions("relay", {
-  confirm: Actions.button([Actions.key("Enter")]),
-  boost: Actions.button([Actions.key("Space")]),
-  pause: Actions.button([Actions.key("KeyP")])
+export const Keys = Input.actions("relay", {
+  confirm: Input.button([Input.key("Enter")]),
+  boost: Input.button([Input.key("Space")]),
+  pause: Input.button([Input.key("KeyP")])
 })
 
 /** The screens say what happened. Only the relay knows what comes next. */

@@ -2,13 +2,13 @@
 import { afterEach, expect, it, vi } from "@effect/vitest"
 import { Effect, Layer, Schema } from "effect"
 import { KeyValueStore } from "effect/persistence"
-import { Actions, Scene, Session } from "arcadekit"
-import { Canvas, Screen } from "arcadekit/browser"
+import { Input, Scene, Session } from "arcadekit"
+import { Canvas, Browser } from "arcadekit/browser"
 import { Pixi } from "@arcadekit/pixi"
 import { Three } from "@arcadekit/three"
 import { Vgpu } from "@arcadekit/vgpu"
 
-const memory = Layer.provide(Actions.layerBindings({ key: "scene-renderers" }), KeyValueStore.layerMemory)
+const memory = Layer.provide(Input.layerBindings({ key: "scene-renderers" }), KeyValueStore.layerMemory)
 const until = (check: () => void) => Effect.promise(() => vi.waitFor(check, { timeout: 8000, interval: 16 }))
 
 const mount = Effect.acquireRelease(Effect.sync(() => {
@@ -72,21 +72,21 @@ const Table = Scene.local({ name: "Table" })
 const TableLogic = Table.logic({ children: () => ({ slider: Session.local(SliderLogic) }) })
 
 /** One tree per adapter: a local root, one session, and that session drawn on a surface of its own. */
-const canvasScreen = Screen.scene(SliderLogic).make({
+const canvasScreen = Browser.scene(SliderLogic).make({
   view: h => h.div(h.viewport(CanvasPanel, { label: "A sliding box" }))
 })
-const pixiScreen = Screen.scene(SliderLogic).make({
+const pixiScreen = Browser.scene(SliderLogic).make({
   view: h => h.div(h.viewport(PixiPanel, { label: "A sliding box" }))
 })
-const threeScreen = Screen.scene(SliderLogic).make({
+const threeScreen = Browser.scene(SliderLogic).make({
   view: h => h.div(h.viewport(ThreePanel, { label: "A sliding box" }))
 })
-const vgpuScreen = Screen.scene(SliderLogic).make({
+const vgpuScreen = Browser.scene(SliderLogic).make({
   view: h => h.div(h.viewport(VgpuPanel, { label: "A sliding box" }))
 })
 
 const treeOn = (inner: typeof canvasScreen | typeof pixiScreen | typeof threeScreen | typeof vgpuScreen) =>
-  Screen.scene(TableLogic).make({ view: h => h.main.children(h.children.slider(inner)) })
+  Browser.scene(TableLogic).make({ view: h => h.main.children(h.children.slider(inner)) })
 
 /**
  * The trees by adapter name. `it.each` copies its table, and a copy of a screen loses the symbol its contract hangs
@@ -120,7 +120,7 @@ it.live.each(["Canvas", "Pixi", "Three", "Vgpu"] as const)("%s draws a kernel sc
   Effect.gen(function*() {
     const element = yield* mount
     seen[name]!.length = 0
-    yield* Effect.forkScoped(Effect.provide(Screen.run(trees[name], element), memory))
+    yield* Effect.forkScoped(Effect.provide(Browser.run(trees[name], element), memory))
     yield* until(() => expect(element.querySelector("canvas")).not.toBeNull())
     const canvas = element.querySelector("canvas")!
     expect(canvas.getAttribute("aria-label")).toBe("A sliding box")
@@ -135,7 +135,7 @@ it.live.each(["Canvas", "Pixi", "Three", "Vgpu"] as const)("%s draws a kernel sc
 it.live("the canvas adapter puts the kernel scene's pixels on the surface", () =>
   Effect.gen(function*() {
     const element = yield* mount
-    yield* Effect.forkScoped(Effect.provide(Screen.run(trees.Canvas, element), memory))
+    yield* Effect.forkScoped(Effect.provide(Browser.run(trees.Canvas, element), memory))
     yield* until(() => expect(element.querySelector("canvas")).not.toBeNull())
     const canvas = element.querySelector("canvas")!
     yield* until(() => expect(drew(canvas)).toBe(true))
@@ -144,7 +144,7 @@ it.live("the canvas adapter puts the kernel scene's pixels on the surface", () =
 it.live("a frame draws the commit its own tick just made", () =>
   Effect.gen(function*() {
     const element = yield* mount
-    const handle = yield* Screen.attach(trees.Canvas, element)
+    const handle = yield* Browser.attach(trees.Canvas, element)
     yield* until(() => {
       handle.draw({ alpha: 1, dropped: 0, backlog: 0 }, 0)
       expect(seen["Canvas"]!.length).toBeGreaterThan(0)

@@ -35,7 +35,7 @@ const record = Effect.gen(function*() {
   assert.deepEqual(levels, [2, 3, 4, 5])
   assert.deepEqual(unlocks, ["Vault"])
   assert.equal(read(game).position, 34)
-  return Replay.encodeSession(game.recording())
+  return Replay.encode(game.recording())
 })
 
 browserTest("progression", async open => {

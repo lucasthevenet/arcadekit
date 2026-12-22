@@ -2,7 +2,7 @@
 import { Effect, Schema } from "effect"
 import { describe, expect, it } from "vitest"
 import { Message, Player, Scene, Session } from "arcadekit"
-import { Screen } from "arcadekit/browser"
+import { Browser } from "arcadekit/browser"
 import { Component, Field, Phase, Prefab, Query, System, World } from "arcadekit/ecs"
 import { Story } from "arcadekit/testing"
 
@@ -128,7 +128,7 @@ describe("scene invariants", () => {
         invariants: { InList: ({ model }) => model.row < 2 }
       })
       const MenuLogic = Menu.logic({ init: () => ({ row: 0 }), update: { Press: $ => $.evolve({ row: n => n + 1 }) } })
-      const story = yield* Story.run(Screen.scene(MenuLogic).make({ view: (h, model) => h.p.children(String(model.row)) }))
+      const story = yield* Story.run(Browser.scene(MenuLogic).make({ view: (h, model) => h.p.children(String(model.row)) }))
       yield* story.send(Menu, new Press())
       yield* story.tick()
       yield* story.send(Menu, new Press())

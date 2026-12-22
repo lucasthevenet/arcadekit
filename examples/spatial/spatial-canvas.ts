@@ -1,7 +1,7 @@
 import { Effect, Layer } from "effect"
 import { KeyValueStore } from "effect/persistence"
-import { Actions } from "arcadekit"
-import { Canvas, Screen } from "arcadekit/browser"
+import { Input } from "arcadekit"
+import { Canvas, Browser } from "arcadekit/browser"
 import { Configure, positions, Scanner, size, SurveyLogic, systems } from "./spatial.ts"
 
 const stars = Array.from({ length: 235 }, (_, i) => ({
@@ -62,7 +62,7 @@ export const Chart = Canvas.scene(SurveyLogic).make({
   }
 })
 
-const SurveyView = Screen.scene(SurveyLogic).make({
+const SurveyView = Browser.scene(SurveyLogic).make({
   view: (h, m) => {
     const configure = (mode = m.mode, paused = m.paused, radius = m.radius) =>
       new Configure({ mode, paused, radius })
@@ -95,7 +95,7 @@ const SurveyView = Screen.scene(SurveyLogic).make({
   }
 })
 
-export const play = Screen.run(Screen.game(SurveyView), document.getElementById("ui")!, { actions: [Scanner] }).pipe(
+export const play = Browser.run(Browser.game(SurveyView), document.getElementById("ui")!, { actions: [Scanner] }).pipe(
   Effect.scoped,
-  Effect.provide(Layer.provide(Actions.layerBindings({ key: "spatial" }), KeyValueStore.layerMemory))
+  Effect.provide(Layer.provide(Input.layerBindings({ key: "spatial" }), KeyValueStore.layerMemory))
 )

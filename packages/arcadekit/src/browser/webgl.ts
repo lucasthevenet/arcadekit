@@ -9,6 +9,7 @@ export interface Options extends Renderer.Resolution {
 }
 
 interface Context<N> extends Renderer.Device<N> {
+  readonly resize: (size: Renderer.Size) => void
   readonly setRatio?: (ratio: number, size: Renderer.Size) => void
   readonly reset: () => void
   readonly destroy: () => void
@@ -29,7 +30,6 @@ export function open<N>(
       ctx => Effect.sync(ctx.destroy)
     )
     let lost = false
-    let current = size
     function onLoss(event: Event) {
       event.preventDefault()
       lost = true
@@ -37,7 +37,7 @@ export function open<N>(
     }
     function onRestore() {
       lost = false
-      ctx.resize(current)
+      ctx.resize(size)
     }
     yield* Effect.acquireRelease(Effect.sync(() => {
       canvas.addEventListener("webglcontextlost", onLoss)
@@ -47,15 +47,11 @@ export function open<N>(
       canvas.removeEventListener("webglcontextrestored", onRestore)
     }))
     const device: Renderer.Device<N> = {
-      resize(size) {
-        current = size
-        if (!lost) ctx.resize(size)
-      },
       present(batches, focus, now) {
         if (lost) return
         if (options.resolution && ctx.setRatio) {
           const next = Renderer.pixelRatio(options)
-          if (next !== ratio) { ctx.setRatio(next, current); ratio = next }
+          if (next !== ratio) { ctx.setRatio(next, size); ratio = next }
         }
         ctx.present(batches, focus, now)
       }

@@ -3,7 +3,8 @@ import { build } from "esbuild"
 import { Effect } from "effect"
 import { Session } from "arcadekit"
 import { Replay, Snapshot } from "arcadekit/replay"
-import { Drop, pegDrop } from "./legacy-profiling.ts"
+import { Rapier2D } from "@arcadekit/rapier/2d"
+import { Drop, pegDrop, settings } from "../examples/profiling/profiling.ts"
 import { checkReport } from "./production/evidence.ts"
 import { matrix } from "./production/matrix.mjs"
 
@@ -11,18 +12,18 @@ const seconds = Number(process.env.VALIDATION_SECONDS ?? (import.meta.env.MODE =
 assert.ok([8, 60, 300].includes(seconds), "Set VALIDATION_SECONDS to 8, 60 or 300")
 
 const { recording, hash } = await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-  const game = yield* Session.open(yield* pegDrop, {}, { seed: 25 })
-  const recorder = yield* Replay.record(game, { checkpointInterval: 120 })
-  yield* game.send(new Drop({ x: 5.6, burst: true }))
-  for (let i = 0; i < 96; i++) yield* game.step()
-  return { recording: Replay.encode(yield* recorder.stop), hash: Snapshot.hash(yield* game.checkpoint) }
+  const { PegDrop, PegDropLogic } = pegDrop(yield* Rapier2D.make(settings))
+  const session = Session.run(Session.local(PegDropLogic, { seed: 25 }), { record: true, checkpointInterval: 120 })
+  session.send("0", PegDrop, new Drop({ x: 5.6, burst: true }))
+  for (let i = 0; i < 96; i++) yield* session.tick()
+  return { recording: Replay.encode(session.recording()), hash: Snapshot.hash(session.checkpoint()) }
 })))
 
 const bundle = await build({
   entryPoints: ["test/production/load.browser.ts"], bundle: true, minify: true, write: false, globalName: "trial"
 })
 const html = `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
-<canvas style="display:block;width:min(100%,560px)"></canvas><script src="/trial.js"></script>`
+<style>canvas{display:block;width:min(100%,560px)}</style><main id="game"></main><script src="/trial.js"></script>`
 
 async function drive(page, touch) {
   await page.waitForFunction(() => trial.progress.running)

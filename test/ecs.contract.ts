@@ -1,5 +1,5 @@
 import { Effect, Schema } from "effect"
-import { Message, Player, Scene } from "arcadekit"
+import { Message, Scene } from "arcadekit"
 import { Component, Entity, Field, Phase, Query, Relation, Resource, System, World } from "arcadekit/ecs"
 import {
   RecordDelivery, Cargo, Courier, Course, Delivered,
@@ -95,8 +95,9 @@ Scene.simulation({ name: "Plain" }).logic({ step: $ => {
 class Jump extends Message.player("Jump") {}
 // @ts-expect-error a system cannot supply an authenticated player identity
 System.define("Impersonate", { phase: Phase.motion, messages: [Jump] })
-// @ts-expect-error membership belongs to the engine
-System.define("Forge", { phase: Phase.motion, messages: [Player.RosterChanged] })
+class Approved extends Message.authority("Approved") {}
+// @ts-expect-error only a policy speaks for the authority
+System.define("Forge", { phase: Phase.motion, messages: [Approved] })
 System.define("Record", { phase: Phase.motion, messages: [RecordDelivery] }).make(({ send }) => {
   send(new RecordDelivery({ parcel: "box" }))
   // @ts-expect-error events are outputs

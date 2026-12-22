@@ -5,9 +5,9 @@
 import { strict as assert } from "node:assert"
 import { Effect, Schema } from "effect"
 import { describe, expect, it } from "vitest"
-import { Actions, Message, Player, Scene, Session } from "arcadekit"
+import { Input, Message, Player, Scene, Session } from "arcadekit"
 import { Component, Field, Phase, Prefab, Query, System, World } from "arcadekit/ecs"
-import { Screen } from "arcadekit/browser"
+import { Browser } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
 
 const Position = Component.struct("Position", { x: Field.f32() })
@@ -15,8 +15,8 @@ const Mover = Prefab.make("Mover", { position: Position })
 const movers = Query.make({ write: { position: Position } })
 const seen = Query.make({ read: { position: Position } })
 
-const Pad = Actions.actions("world-rollback", { push: Actions.axis([Actions.keys("KeyA", "KeyD")], { steps: 4 }) })
-const push = (value: number): Actions.Frame => ({ actions: { [Pad.push.id]: value }, groups: [], messages: [] })
+const Pad = Input.actions("world-rollback", { push: Input.axis([Input.keys("KeyA", "KeyD")], { steps: 4 }) })
+const push = (value: number): Input.Frame => ({ actions: { [Pad.push.id]: value }, groups: [], messages: [] })
 
 class Spawn extends Message.player("Spawn") {}
 
@@ -60,7 +60,7 @@ describe("the cost of confirming a tick that carries a world", () => {
     // Both frames of tick 1 arrive, and they are the ones the prediction ran with: the commit cannot differ, so
     // running the tick again and encoding both worlds to prove it would be pure cost.
     session.line.enroll(1, ["0", "1"])
-    session.line.submit(1, "0", Actions.neutral)
+    session.line.submit(1, "0", Input.neutral)
     session.line.submit(1, "1", push(1))
     Effect.runSync(session.confirm(1))
     expect(runs.count).toBe(1)
@@ -99,7 +99,7 @@ describe("the cost of confirming a tick that carries a world", () => {
     runs.count = 0
     for (let at = 1; at <= 3; at++) {
       session.line.enroll(at, ["0", "1"])
-      session.line.submit(at, "0", Actions.neutral)
+      session.line.submit(at, "0", Input.neutral)
       session.line.submit(at, "1", push(1))
     }
     Effect.runSync(session.confirm(3))
@@ -204,7 +204,7 @@ describe("restoring a world", () => {
       const Dock = Scene.local({ name: "Dock" })
       const DockLogic = Dock.logic({ children: () => ({ sea: Session.local(OtherLogic, { resume: checkpoint }) }) })
 
-      const story = yield* Story.run(Screen.scene(DockLogic).make({ view: h => h.p.children("dock") }))
+      const story = yield* Story.run(Browser.scene(DockLogic).make({ view: h => h.p.children("dock") }))
       yield* story.tick(2)
       expect(yield* story.model(Other)).toBeUndefined()
       const link = (yield* story.view(Dock))?.links.get("sea")

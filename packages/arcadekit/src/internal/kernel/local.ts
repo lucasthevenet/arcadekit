@@ -14,7 +14,7 @@ import * as Command from "../../commands/Command.js"
 import { type Frame, neutral } from "../../input/frame.js"
 import type * as Policy from "../../Policy.js"
 import { TickFailed } from "../errors.js"
-import { Id as PlayerId } from "../roster.js"
+import { Id as PlayerId } from "../../Player.js"
 import { recordOf } from "./contract.js"
 import { program } from "./program.js"
 import type { Fact, Foreign, Inside, Input, Link, Live, Node, Note, Probe, Record_, Seat, State } from "./records.js"
@@ -47,7 +47,7 @@ export interface Options<E = never, R = never> {
   readonly seed?: number
   /** Seconds one tick stands for. */
   readonly dt?: number
-  /** Record every session in replay format 9. */
+  /** Record every session as a recording. */
   readonly record?: boolean
   /** Action ids no scene may capture. */
   readonly globals?: readonly string[]

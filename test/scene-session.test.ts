@@ -1,12 +1,12 @@
 /**
- * Phase 3 of `design/rendering-api/PLAN.md`: sessions, the rollback timeline and replay format 9 on the kernel.
+ * Sessions, the rollback timeline and recordings.
  *
  * The conformance suite already drives the timeline through `peer`. These checks are about what sits around it: the
  * session values, the confirm path for policies, and a recording that replays without the policy.
  */
 import { Effect, Schema } from "effect"
 import { describe, expect, it } from "vitest"
-import { Actions, Event, Message, Player, Policy, Scene, Session } from "arcadekit"
+import { Input, Event, Message, Player, Policy, Scene, Session } from "arcadekit"
 import { Replay } from "arcadekit/replay"
 import { Boat, Course, Race, RaceLogic, Scoreboard } from "../examples/harbor/index.ts"
 
@@ -62,7 +62,7 @@ describe("kernel sessions", () => {
     sail(game, 10)
     expect(game.confirmed.nodes[0]!.model).toEqual({ x: 30 })
     // The recording carries the props, so a replay needs nothing but the logic.
-    const again = run(Replay.run(DriftLogic, run(Replay.decodeSession(Replay.encodeSession(game.recording()!)))))
+    const again = run(Replay.run(DriftLogic, run(Replay.decode(Replay.encode(game.recording()!)))))
     expect(again.state).toEqual(game.confirmed)
   })
 
@@ -99,7 +99,7 @@ describe("kernel sessions", () => {
       record: true, checkpointInterval: 20
     })
     sail(game, 120)
-    const tape = run(Replay.decodeSession(Replay.encodeSession(game.recording()!)))
+    const tape = run(Replay.decode(Replay.encode(game.recording()!)))
 
     const whole = run(Replay.run(RaceLogic, tape))
     expect(whole.state).toEqual(game.confirmed)
@@ -120,7 +120,7 @@ describe("kernel sessions", () => {
     expect(game.model(Hold)).toEqual({ weight: 7, heavy: 1 })
 
     // The body left as JSON in the tape, so a replay only reaches the same commit if the kernel reads it back.
-    const tape = run(Replay.decodeSession(Replay.encodeSession(game.recording()!)))
+    const tape = run(Replay.decode(Replay.encode(game.recording()!)))
     const again = run(Replay.run(HoldLogic, tape))
     expect(again.state).toEqual(game.confirmed)
     expect(again.diverged).toEqual([])
@@ -136,8 +136,8 @@ describe("kernel sessions", () => {
     const bodies = [{ _tag: "Stow", crates: [{ id: "a" }] }, { _tag: "Tip" }, undefined, null, 7, "Stow", [[]]]
     const broken = {
       actions: {}, groups: [], messages: bodies.map(body => ({ to: Hold.name, tag: "Stow", body }))
-    } as Actions.Frame
-    const frames = { "0": Actions.neutral, "1": broken }
+    } as Input.Frame
+    const frames = { "0": Input.neutral, "1": broken }
     for (let tick = 1; tick <= 3; tick++) {
       run(game.tick(frames))
       run(game.confirm(tick))
@@ -200,7 +200,7 @@ describe("the confirm path", () => {
     const log: number[] = []
     const game = Session.run(Session.local(ScoreLogic, { seats: 1 }), { policies: [award(log)], record: true })
     sail(game, 6)
-    const tape = run(Replay.decodeSession(Replay.encodeSession(game.recording()!)))
+    const tape = run(Replay.decode(Replay.encode(game.recording()!)))
 
     expect(tape.authority).toBe("0")
     const carried = tape.ticks.flatMap(entry => Object.values(entry.frames).flatMap(frame => frame.messages))
@@ -242,7 +242,7 @@ describe("harbor on a session", () => {
 const Taps = Scene.simulation({
   name: "Taps",
   model: Schema.Struct({ taps: Schema.Int, down: Schema.Int }),
-  input: Actions.actions("taps", { go: Actions.button([Actions.key("Space")]) })
+  input: Input.actions("taps", { go: Input.button([Input.key("Space")]) })
 })
 const TapsLogic = Taps.logic({
   init: () => ({ taps: 0, down: 0 }),
@@ -253,7 +253,7 @@ const TapsLogic = Taps.logic({
 describe("prediction", () => {
   it("repeats a held button and never its press", () => {
     const game = Session.run(Session.online(TapsLogic, { room: "taps", seats: 1 }), { role: "client" })
-    const held: Actions.Frame = {
+    const held: Input.Frame = {
       actions: { "taps.go": { held: true, pressed: true } }, groups: [], messages: []
     }
     game.line.submit(1, "0", held)
@@ -268,7 +268,7 @@ describe("prediction", () => {
 describe("the timeline", () => {
   it("corrects a tick that arrives after it was predicted", () => {
     const game = Session.run(Session.online(TapsLogic, { room: "taps", seats: 1 }), { role: "client" })
-    const idle: Actions.Frame = {
+    const idle: Input.Frame = {
       actions: { "taps.go": { held: false, pressed: false } }, groups: [], messages: []
     }
     game.line.submit(1, "0", idle)
@@ -308,7 +308,7 @@ describe("a recording", () => {
     game.seat(1)
     sail(game, 3)
 
-    const tape = run(Replay.decodeSession(Replay.encodeSession(game.recording()!)))
+    const tape = run(Replay.decode(Replay.encode(game.recording()!)))
     expect(tape.roster).toEqual([
       { at: 1, members: ["0"] },
       { at: 4, members: ["0", "1"] },

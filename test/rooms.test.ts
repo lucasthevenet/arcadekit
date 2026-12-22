@@ -347,8 +347,6 @@ it.effect("a refused start leaves the lobby usable and releases the launch reser
     assert.equal((yield* Effect.flip(host.start)).reason, "started")
   }), 5000)
 
-// Kernel sessions, phase 3 of design/rendering-api/PLAN.md: a room authenticates, then the session host serves.
-
 it.live("a room admits an authenticated guest to a kernel session and refuses a revoked credential", () =>
   Effect.gen(function*() {
     const guests = yield* SessionAuth.guests()

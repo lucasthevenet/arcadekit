@@ -5,18 +5,18 @@
  * before the first draw; a panel without one is acquired by the surface that draws it, the first time it does, and
  * draws nothing until the values are in hand. A load that fails ends the host with the store's own error.
  *
- * Most checks drive the host by hand with `Screen.attach`, because a lease follows commits and draws and nothing
+ * Most checks drive the host by hand with `Browser.attach`, because a lease follows commits and draws and nothing
  * else. The ones that run the real clock race the host's exit: a host that dies inside `Effect.forkScoped` is
  * silent, and a silent host turns a real failure into a timeout that says nothing about it.
  */
 import { expect, it, vi } from "@effect/vitest"
 import { Cause, Effect, Exit, Fiber, Layer, Schema, Scope } from "effect"
 import { KeyValueStore } from "effect/persistence"
-import { Actions, Scene, Session } from "arcadekit"
+import { Input, Scene, Session } from "arcadekit"
 import { Asset } from "arcadekit/assets"
-import { Canvas, Screen } from "arcadekit/browser"
+import { Canvas, Browser } from "arcadekit/browser"
 
-const bindings = Layer.provide(Actions.layerBindings({ key: "scene-assets" }), KeyValueStore.layerMemory)
+const bindings = Layer.provide(Input.layerBindings({ key: "scene-assets" }), KeyValueStore.layerMemory)
 
 const mount = Effect.acquireRelease(Effect.sync(() => {
   const element = document.createElement("div")
@@ -65,11 +65,11 @@ const ShellLogic = Shell.logic({ children: () => ({ board: Session.local(BoardLo
 const Tag = Scene.local({ name: "Tag", props: Schema.Struct({ at: Schema.Int }) })
 const TagLogic = Tag.logic({})
 
-const now: Parameters<Screen.Handle["draw"]>[0] = { alpha: 1, dropped: 0, backlog: 0 }
+const now: Parameters<Browser.Handle["draw"]>[0] = { alpha: 1, dropped: 0, backlog: 0 }
 
 /** The tree under one store this test owns, so it can read the leases that store holds. */
 const attach = (
-  opening: Effect.Effect<Screen.Handle, never, Asset.Store | Scope.Scope>, element: Element
+  opening: Effect.Effect<Browser.Handle, never, Asset.Store | Scope.Scope>, element: Element
 ) =>
   Effect.gen(function*() {
     const store = yield* Asset.make()
@@ -120,18 +120,18 @@ const Signed = Canvas.scene(BoardLogic).withAssets({ sign }).make({
     ctx.canvas.dataset["draws"] = String(Number(ctx.canvas.dataset["draws"] ?? 0) + 1)
   })
 })
-const SignedView = Screen.scene(BoardLogic).make({ view: h => h.div(h.viewport(Signed, { label: "A signed board" })) })
-const SignedShell = Screen.scene(ShellLogic).make({ view: h => h.main.children(h.children.board(SignedView)) })
+const SignedView = Browser.scene(BoardLogic).make({ view: h => h.div(h.viewport(Signed, { label: "A signed board" })) })
+const SignedShell = Browser.scene(ShellLogic).make({ view: h => h.main.children(h.children.board(SignedView)) })
 
 it.live("a panel with a size has its manifest on its very first draw, and gives it back with the surface", () =>
   Effect.gen(function*() {
     const element = yield* mount
     const store = yield* Asset.make()
     yield* Effect.scoped(Effect.gen(function*() {
-      const handle = yield* Screen.attach(SignedShell, element, {}).pipe(
+      const handle = yield* Browser.attach(SignedShell, element, {}).pipe(
         Effect.provideService(Asset.Store, store),
         Effect.provide(bindings)
-      ) as Effect.Effect<Screen.Handle, never, never>
+      ) as Effect.Effect<Browser.Handle, never, never>
       // The surface registers itself only once its manifest is in hand, so its very first draw has the values.
       yield* until(() => expect(element.querySelector("canvas")).not.toBeNull())
       yield* until(() => {
@@ -154,14 +154,14 @@ it.live("a surface closed while its manifest loads leaves no lease behind", () =
       size: [64, 64],
       view: h => h.rect("tag", { x: 0, y: 0, width: 8, height: 8, fill: h.assets.label })
     })
-    const View = Screen.scene(BoardLogic).make({ view: h => h.div(h.viewport(Panel, { label: "A board" })) })
-    const Root = Screen.scene(ShellLogic).make({ view: h => h.main.children(h.children.board(View)) })
+    const View = Browser.scene(BoardLogic).make({ view: h => h.div(h.viewport(Panel, { label: "A board" })) })
+    const Root = Browser.scene(ShellLogic).make({ view: h => h.main.children(h.children.board(View)) })
     const store = yield* Asset.make()
     yield* Effect.scoped(Effect.gen(function*() {
-      yield* Screen.attach(Root, element, {}).pipe(
+      yield* Browser.attach(Root, element, {}).pipe(
         Effect.provideService(Asset.Store, store),
         Effect.provide(bindings)
-      ) as Effect.Effect<Screen.Handle, never, never>
+      ) as Effect.Effect<Browser.Handle, never, never>
       yield* until(() => expect(element.querySelector("canvas")).not.toBeNull())
       yield* until(() => expect(Effect.runSync(store.stats).loading).toBe(1))
     }))
@@ -191,11 +191,11 @@ it.live("a panel without a size draws nothing until ready, and its siblings keep
         h.place(Plain, { key: "plain", props: { at: 32 } })
       ]
     })
-    const View = Screen.scene(BoardLogic).make({ view: h => h.div(h.viewport(Panel, { label: "A board" })) })
-    const Root = Screen.scene(ShellLogic).make({ view: h => h.main.children(h.children.board(View)) })
+    const View = Browser.scene(BoardLogic).make({ view: h => h.div(h.viewport(Panel, { label: "A board" })) })
+    const Root = Browser.scene(ShellLogic).make({ view: h => h.main.children(h.children.board(View)) })
 
     yield* Effect.scoped(Effect.gen(function*() {
-      const tree = yield* attach(Screen.attach(Root, element, {}), element)
+      const tree = yield* attach(Browser.attach(Root, element, {}), element)
       yield* tree.painting
       const pixel = (x: number, y: number) => [...tree.canvas()!.getContext("2d")!.getImageData(x, y, 1, 1).data]
       // The sibling with no manifest keeps drawing while the slow one waits, and the slow one draws nothing.
@@ -222,11 +222,11 @@ it.live("the surface releases a panel it stopped drawing and acquires it again w
         model.x < 3 || model.x >= 7 ? h.place(TagPanel, { key: "window", props: { at: 0 } }) : null
       ]
     })
-    const View = Screen.scene(BoardLogic).make({ view: h => h.div(h.viewport(Panel, { label: "A board" })) })
-    const Root = Screen.scene(ShellLogic).make({ view: h => h.main.children(h.children.board(View)) })
+    const View = Browser.scene(BoardLogic).make({ view: h => h.div(h.viewport(Panel, { label: "A board" })) })
+    const Root = Browser.scene(ShellLogic).make({ view: h => h.main.children(h.children.board(View)) })
 
     yield* Effect.scoped(Effect.gen(function*() {
-      const tree = yield* attach(Screen.attach(Root, element, {}), element)
+      const tree = yield* attach(Browser.attach(Root, element, {}), element)
       yield* tree.painting
       // Drawing it acquires the lease.
       yield* until(() => expect(tree.leases()).toBe(1))
@@ -249,11 +249,11 @@ it.live("a panel skipped on some frames of one commit keeps its lease", () =>
       size: [64, 64],
       view: h => [shown ? h.place(TagPanel, { key: "blink", props: { at: 0 } }) : null]
     })
-    const View = Screen.scene(BoardLogic).make({ view: h => h.div(h.viewport(Panel, { label: "A board" })) })
-    const Root = Screen.scene(ShellLogic).make({ view: h => h.main.children(h.children.board(View)) })
+    const View = Browser.scene(BoardLogic).make({ view: h => h.div(h.viewport(Panel, { label: "A board" })) })
+    const Root = Browser.scene(ShellLogic).make({ view: h => h.main.children(h.children.board(View)) })
 
     yield* Effect.scoped(Effect.gen(function*() {
-      const tree = yield* attach(Screen.attach(Root, element, {}), element)
+      const tree = yield* attach(Browser.attach(Root, element, {}), element)
       yield* tree.painting
       yield* until(() => expect(tree.leases()).toBe(1))
       // Many draws of one commit, half of them without the panel. The lease is checked once per commit, so it holds.
@@ -277,11 +277,11 @@ it.live("a panel removed from the tree while its manifest loads leaves no lease 
       size: [64, 64],
       view: (h, model) => [model.x < 3 ? h.place(TagPanel, { key: "early", props: { at: 0 } }) : null]
     })
-    const View = Screen.scene(BoardLogic).make({ view: h => h.div(h.viewport(Panel, { label: "A board" })) })
-    const Root = Screen.scene(ShellLogic).make({ view: h => h.main.children(h.children.board(View)) })
+    const View = Browser.scene(BoardLogic).make({ view: h => h.div(h.viewport(Panel, { label: "A board" })) })
+    const Root = Browser.scene(ShellLogic).make({ view: h => h.main.children(h.children.board(View)) })
 
     yield* Effect.scoped(Effect.gen(function*() {
-      const tree = yield* attach(Screen.attach(Root, element, {}), element)
+      const tree = yield* attach(Browser.attach(Root, element, {}), element)
       yield* tree.painting
       yield* until(() => expect(tree.loading()).toBe(1))
       // The panel is gone from the tree before the load answers.
@@ -308,11 +308,11 @@ it.live("two panels that share one asset hold two leases, and one ending leaves 
         model.x < 3 ? h.place(right, { key: "right", props: { at: 0 } }) : null
       ]
     })
-    const View = Screen.scene(BoardLogic).make({ view: h => h.div(h.viewport(Panel, { label: "A board" })) })
-    const Root = Screen.scene(ShellLogic).make({ view: h => h.main.children(h.children.board(View)) })
+    const View = Browser.scene(BoardLogic).make({ view: h => h.div(h.viewport(Panel, { label: "A board" })) })
+    const Root = Browser.scene(ShellLogic).make({ view: h => h.main.children(h.children.board(View)) })
 
     yield* Effect.scoped(Effect.gen(function*() {
-      const tree = yield* attach(Screen.attach(Root, element, {}), element)
+      const tree = yield* attach(Browser.attach(Root, element, {}), element)
       yield* tree.painting
       yield* until(() => expect(tree.leases()).toBe(2))
       // The second panel leaves the tree; the first keeps drawing with the same value.
@@ -334,11 +334,11 @@ it.live("a panel that remounts holds a lease of its own, and the ones before the
       size: [64, 64],
       view: (h, model) => [h.place(TagPanel, { key: `life${model.x}`, props: { at: 0 } })]
     })
-    const View = Screen.scene(BoardLogic).make({ view: h => h.div(h.viewport(Panel, { label: "A board" })) })
-    const Root = Screen.scene(ShellLogic).make({ view: h => h.main.children(h.children.board(View)) })
+    const View = Browser.scene(BoardLogic).make({ view: h => h.div(h.viewport(Panel, { label: "A board" })) })
+    const Root = Browser.scene(ShellLogic).make({ view: h => h.main.children(h.children.board(View)) })
 
     yield* Effect.scoped(Effect.gen(function*() {
-      const tree = yield* attach(Screen.attach(Root, element, {}), element)
+      const tree = yield* attach(Browser.attach(Root, element, {}), element)
       yield* tree.painting
       yield* until(() => expect(tree.leases()).toBe(1))
       // A lease outlives its last draw by one commit, so there are two at any time and never one per commit so far.
@@ -362,11 +362,11 @@ it.live("a manifest that fails to load ends the host with the store's own error"
       size: [64, 64],
       view: h => h.rect("tag", { x: 0, y: 0, width: 8, height: 8, fill: h.assets.label })
     })
-    const View = Screen.scene(BoardLogic).make({ view: h => h.div(h.viewport(Panel, { label: "A board" })) })
-    const Root = Screen.scene(ShellLogic).make({ view: h => h.main.children(h.children.board(View)) })
+    const View = Browser.scene(BoardLogic).make({ view: h => h.div(h.viewport(Panel, { label: "A board" })) })
+    const Root = Browser.scene(ShellLogic).make({ view: h => h.main.children(h.children.board(View)) })
 
     yield* Effect.scoped(Effect.gen(function*() {
-      const host = yield* hosting(Screen.run(Root, element, {}).pipe(
+      const host = yield* hosting(Browser.run(Root, element, {}).pipe(
         Effect.provide(Layer.provide(Asset.layer(), KeyValueStore.layerMemory)),
         Effect.provide(bindings)
       ) as Effect.Effect<never, Asset.LoadError, never>)
@@ -390,11 +390,11 @@ it.live("a child panel whose manifest fails ends the host too, instead of stayin
       size: [64, 64],
       view: h => [h.place(TagPanel, { key: "broken", props: { at: 0 } })]
     })
-    const View = Screen.scene(BoardLogic).make({ view: h => h.div(h.viewport(Panel, { label: "A board" })) })
-    const Root = Screen.scene(ShellLogic).make({ view: h => h.main.children(h.children.board(View)) })
+    const View = Browser.scene(BoardLogic).make({ view: h => h.div(h.viewport(Panel, { label: "A board" })) })
+    const Root = Browser.scene(ShellLogic).make({ view: h => h.main.children(h.children.board(View)) })
 
     yield* Effect.scoped(Effect.gen(function*() {
-      const host = yield* hosting(Screen.run(Root, element, {}).pipe(
+      const host = yield* hosting(Browser.run(Root, element, {}).pipe(
         Effect.provide(Layer.provide(Asset.layer(), KeyValueStore.layerMemory)),
         Effect.provide(bindings)
       ) as Effect.Effect<never, Asset.LoadError, never>)

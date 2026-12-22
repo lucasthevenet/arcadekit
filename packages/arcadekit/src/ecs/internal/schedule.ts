@@ -1,9 +1,6 @@
 import type { Entity } from "../Entity.js"
 import type * as Relation from "../Relation.js"
 import type * as Message from "../../Message.js"
-import type * as Event from "../../Event.js"
-import * as Input from "../../Input.js"
-import { inputReader } from "../../internal/roster.js"
 import { PhysicsContacts, type ContactSource, type Frame } from "../../internal/world.js"
 import type * as Component from "../Component.js"
 import * as Phase from "../Phase.js"
@@ -54,21 +51,6 @@ export function schedule(
   return {
     plan,
     produces: (type: Message.Any) => plan.some(system => producer(system)?.type === type),
-    validate(input: Input.Layout, events: readonly Event.Any[], messages: readonly Message.Any[]) {
-      for (const { name, spec } of plan) {
-        for (const [key, control] of Object.entries(spec.input?.controls ?? {})) {
-          if (input.controls[key]?._tag !== control._tag) throw new TypeError(`Missing or incompatible input ${key} in ${name}`)
-        }
-        for (const message of spec.messages ?? []) {
-          if (message.source !== undefined || !messages.includes(message)) {
-            throw new TypeError(`Undeclared game message ${message.tag} in ${name}`)
-          }
-        }
-        for (const event of spec.events ?? []) {
-          if (!events.includes(event)) throw new TypeError(`Undeclared event ${event.tag} in ${name}`)
-        }
-      }
-    },
     scene(declared: {
       readonly actions: readonly string[]
       readonly events: readonly string[]
@@ -81,9 +63,6 @@ export function schedule(
             throw new TypeError(`The scene does not list ${action.id}, which ${name} reads`)
           }
           needed.add(action.id)
-        }
-        if (spec.input !== undefined && spec.actions !== undefined) {
-          throw new TypeError(`${name} declares both input and actions`)
         }
         for (const message of spec.messages ?? []) {
           if (message.source !== undefined || !declared.messages.includes(message.tag)) {
@@ -152,15 +131,10 @@ function run(system: System.System, draft: Draft, frame: Frame) {
     if (!spec.events?.some(type => type.tag === event._tag)) throw new TypeError(`Undeclared event in ${system.name}`)
     outputs.push({ deliver: frame.record, value: event })
   }
-  const keys = Object.keys(spec.input?.controls ?? {})
-  const players = Object.freeze(frame.players.map(p => Object.freeze({
-    ...p, input: Object.freeze(Object.fromEntries(keys.map(k => [k, p.input[k]])))
-  })))
-  // A system of a kernel scene reads actions by id and sees one entry per roster slot in place of `inputOf`.
-  const read = (values: Readonly<Record<string, number | boolean | object>>) =>
+  const read = (values: Readonly<Record<string, number>>) =>
     Object.freeze(Object.fromEntries(Object.entries(spec.actions ?? {}).map(([name, action]) =>
-      [name, action.control._tag === "Axis" ? Number(values[action.id] ?? 0) : Number(values[action.id] ?? 0) !== 0])))
-  const seats = spec.actions === undefined ? undefined : Object.freeze((frame.seats ?? []).map(seat =>
+      [name, action.control._tag === "Axis" ? values[action.id] ?? 0 : (values[action.id] ?? 0) !== 0])))
+  const seats = Object.freeze(frame.seats.map(seat =>
     Object.freeze({ slot: seat.slot, player: seat.player, input: read(seat.input) })))
   const links = (direction: "forward" | "reverse") => (id: Entity, relation: Relation.Any) => {
     guard()
@@ -169,12 +143,7 @@ function run(system: System.System, draft: Draft, frame: Frame) {
   }
   const context = Object.freeze({
     targets: links("forward"), sources: links("reverse"),
-    tick: frame.tick, dt: frame.dt, players,
-    input: spec.actions === undefined ? players[0]?.input ?? (spec.input ?? Input.empty).neutral : read(frame.input),
-    ...(seats !== undefined && { seats }),
-    ...(spec.actions === undefined && {
-      inputOf: inputReader(frame.roster, players, (spec.input ?? Input.empty).neutral)
-    }),
+    tick: frame.tick, dt: frame.dt, input: read(frame.input), seats,
     random: Object.assign(() => { guard(); return frame.random() }, {
       for(key: string) {
         guard()

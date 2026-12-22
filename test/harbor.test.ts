@@ -1,6 +1,6 @@
 import { Effect } from "effect"
 import { describe, expect, it } from "vitest"
-import { Actions, Player, Session } from "arcadekit"
+import { Input, Player, Session } from "arcadekit"
 import { Replay } from "arcadekit/replay"
 import { Story } from "arcadekit/testing"
 import { Boat, Countdown, Course, Inventory, Race, RaceLogic, Sail, Scoreboard, Ui } from "../examples/harbor/index.ts"
@@ -119,14 +119,14 @@ describe("harbor rush, on a session", () => {
     const node = (suffix: string) => game.state.nodes.find(at => at.path.endsWith(suffix))?.model
     const boat = node(`Boat:${player}`) as { x: number; y: number; heading: number; rounded: number } | undefined
     const course = node("Course") as { buoys: readonly { x: number; y: number }[] } | undefined
-    if (!boat || !course) return Actions.neutral
+    if (!boat || !course) return Input.neutral
     const buoy = course.buoys[boat.rounded % course.buoys.length]!
     const wanted = Math.atan2(buoy.y - boat.y, buoy.x - boat.x)
     const off = Math.atan2(Math.sin(wanted - boat.heading), Math.cos(wanted - boat.heading))
     return {
       actions: { [Sail.steer.id]: Math.max(-1, Math.min(1, off * 30)), [Sail.throttle.id]: 1 },
       groups: [], messages: []
-    } satisfies Actions.Frame
+    } satisfies Input.Frame
   }
 
   /** A real race on a local session, recorded in replay format 9. */
@@ -146,7 +146,7 @@ describe("harbor rush, on a session", () => {
     expect((game.state.nodes.find(node => node.path === "Race/Boat:0")!.model as { rounded: number }).rounded)
       .toBeGreaterThan(0)
 
-    const tape = Effect.runSync(Replay.decodeSession(Replay.encodeSession(game.recording()!)))
+    const tape = Effect.runSync(Replay.decode(Replay.encode(game.recording()!)))
     const whole = Effect.runSync(Replay.run(RaceLogic, tape))
     expect(whole.state).toEqual(played)
     expect(whole.diverged).toEqual([])

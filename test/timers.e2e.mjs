@@ -18,7 +18,7 @@ const record = Effect.gen(function*() {
   assert.equal((yield* story.model(Starfall))?.finished, true)
   const taken = yield* story.recording(Starfall)
   assert.ok(taken, "the night recorded nothing")
-  return Replay.encodeSession(taken)
+  return Replay.encode(taken)
 })
 
 browserTest("timers", async open => {

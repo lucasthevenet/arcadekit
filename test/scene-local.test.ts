@@ -2,7 +2,7 @@
 import { Deferred, Effect, Layer, Schema } from "effect"
 import { describe, expect, it } from "vitest"
 import { Message, Scene, Session } from "arcadekit"
-import { Screen } from "arcadekit/browser"
+import { Browser } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
 
 class Load extends Message.make("Load", {}) {}
@@ -27,8 +27,8 @@ describe("the local host", () => {
         children: ({ model }) => ({ card: model.open && Scene.child(CardLogic) }),
         update: { Toggle: $ => $.evolve({ open: open => !open }) }
       })
-      const CardView = Screen.scene(CardLogic).make({ view: (h, model) => h.p.children(model.name) })
-      const play = Story.run(Screen.scene(TableLogic).make({ view: h => h.div.children(h.children.card(CardView)) }))
+      const CardView = Browser.scene(CardLogic).make({ view: (h, model) => h.p.children(model.name) })
+      const play = Story.run(Browser.scene(TableLogic).make({ view: h => h.div.children(h.children.card(CardView)) }))
 
       const kept = yield* play
       const reopened = yield* play
@@ -52,7 +52,7 @@ describe("the local host", () => {
     Effect.runPromise(Effect.scoped(Effect.gen(function*() {
       const Door = Scene.local({ name: "Door", messages: [Toggle] })
       const Hall = Scene.local({ name: "Hall" })
-      const story = yield* Story.run(Screen.scene(Hall.logic({})).make({ view: h => h.div.children("empty") }))
+      const story = yield* Story.run(Browser.scene(Hall.logic({})).make({ view: h => h.div.children("empty") }))
       const exit = yield* Effect.exit(story.send(Door, new Toggle()))
       expect(String(exit)).toContain("No Door to send from")
     }))))
@@ -63,7 +63,7 @@ describe("the local host", () => {
       const SimLogic = Sim.logic({ init: () => ({ n: 0 }) })
       const Top = Scene.local({ name: "Top" })
       const TopLogic = Top.logic({ children: () => ({ sim: Session.online(SimLogic, { room: "harbor" }) }) })
-      const TopView = Screen.scene(TopLogic).make({ view: h => h.div.children("online") })
+      const TopView = Browser.scene(TopLogic).make({ view: h => h.div.children("online") })
       // A room that never answers. The tree keeps running and says so, instead of refusing to start.
       const waiting = Layer.effect(Session.Transport)(Effect.succeed(Session.Transport.of({
         join: () => Effect.never
@@ -82,10 +82,10 @@ describe("the local host", () => {
       })
       const ScoreLogic = Score.logic({ init: ({ random }) => ({ points: Math.floor(random() * 1000) }) })
       const Row = Scene.local({ name: "Row", key: Schema.String })
-      const RowView = Screen.scene(Row.logic({ uses: [Score] })).make({ view: h => h.p.children(String(h.get(Score))) })
+      const RowView = Browser.scene(Row.logic({ uses: [Score] })).make({ view: h => h.p.children(String(h.get(Score))) })
       const Sheet = Scene.local({ name: "Sheet" })
       const SheetLogic = Sheet.logic({ uses: [Score], children: () => ({ score: Scene.child(ScoreLogic) }) })
-      const SheetView = Screen.scene(SheetLogic).make({
+      const SheetView = Browser.scene(SheetLogic).make({
         view: h => {
           // What a view places may follow from what it read, so a child that reads as missing mounts the wrong scene.
           const points = h.get(Score)
@@ -99,7 +99,7 @@ describe("the local host", () => {
         children: ({ model }) => ({ sheet: model.open && Scene.child(SheetLogic) }),
         update: { Toggle: $ => $.evolve({ open: open => !open }) }
       })
-      const story = yield* Story.run(Screen.scene(HallLogic).make({ view: h => h.div.children(h.children.sheet(SheetView)) }))
+      const story = yield* Story.run(Browser.scene(HallLogic).make({ view: h => h.div.children(h.children.sheet(SheetView)) }))
       yield* story.send(Hall, new Toggle())
       yield* story.tick(3)
       const { points } = (yield* story.model(Score))!

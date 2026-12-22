@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert"
 import { readFileSync } from "node:fs"
 import { it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Actions, Player, Scene, Session } from "arcadekit"
+import { Input, Player, Scene, Session } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Component, Prefab, Query, World } from "arcadekit/ecs"
 import { Level, Partition, Region } from "arcadekit/level"
@@ -207,7 +207,7 @@ it.effect("a late announcement rolls a predicted section back and replays to the
       maxPrediction: 48, confirmationDelay: 36
     })
     game.line.enroll(1, [dispatch, driver])
-    const both = { [dispatch]: Actions.neutral, [driver]: Actions.neutral }
+    const both = { [dispatch]: Input.neutral, [driver]: Input.neutral }
     for (let tick = 1; tick <= 104; tick++) {
       yield* game.tick(both)
       yield* game.confirm(tick)
@@ -221,15 +221,15 @@ it.effect("a late announcement rolls a predicted section back and replays to the
 
     // The section the dispatcher announced on the first of them arrives late, and it activates inside the re-run.
     game.send(dispatch, Alpine.name, new Ready({ chunks: [section("1")] }))
-    game.line.submit(105, dispatch, game.outgoing(dispatch, Actions.neutral))
-    for (let tick = 106; tick <= 134; tick++) game.line.submit(tick, dispatch, Actions.neutral)
-    for (let tick = 105; tick <= 134; tick++) game.line.submit(tick, driver, Actions.neutral)
+    game.line.submit(105, dispatch, game.outgoing(dispatch, Input.neutral))
+    for (let tick = 106; tick <= 134; tick++) game.line.submit(tick, dispatch, Input.neutral)
+    for (let tick = 105; tick <= 134; tick++) game.line.submit(tick, driver, Input.neutral)
     yield* game.confirm(134)
     assert.deepEqual(game.progress(), { confirmed: 134, predicted: 134, rollbacks: 1, mispredicted: 1, missing: [] })
     assert.deepEqual(game.model(Alpine)!.regions.active.map(c => c.id), ["1"])
 
     // The recording carries the announced plans, so a replay never needs the editor files.
-    const tape = yield* Replay.decodeSession(Replay.encodeSession(game.recording()!))
+    const tape = yield* Replay.decode(Replay.encode(game.recording()!))
     const end = yield* Replay.run(AlpineLogic, tape)
     assert.deepEqual(end.diverged, [])
     assert.equal(end.checkpoint, game.checkpoint())
@@ -246,7 +246,7 @@ it("the authority drops a peer's unreadable announcement and keeps the match run
     actions: {}, groups: [],
     messages: [{ to: Alpine.name, tag: "Ready", body: { _tag: "Ready", chunks: [{ id: "1" }] } }]
   }
-  const both = { [dispatch]: Actions.neutral, [driver]: broken }
+  const both = { [dispatch]: Input.neutral, [driver]: broken }
   for (let tick = 1; tick <= 4; tick++) {
     Effect.runSync(game.tick(both))
     Effect.runSync(game.confirm(tick))

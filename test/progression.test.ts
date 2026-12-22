@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Effect, Option, Result, Schema } from "effect"
-import { Actions, Player, Policy, Session } from "arcadekit"
+import { Input, Player, Policy, Session } from "arcadekit"
 import { Progression } from "arcadekit/progression"
 import { Save } from "arcadekit/save"
 import { Story } from "arcadekit/testing"
@@ -276,14 +276,14 @@ it.effect("a competing upgrade rolls back predicted movement and XP before confi
         return []
       })
     )
-    const empty: Actions.Frame = { actions: {}, groups: [], messages: [] }
+    const empty: Input.Frame = { actions: {}, groups: [], messages: [] }
     const roster = [diver, rival]
     const open = () =>
       Session.run(Session.online(ReefRunnerLogic, { room: "reef", seats: 2 }), {
         role: "authority", authority: diver, policies: [rewards]
       })
     /** One member's frame carrying one message, as it looks once it has crossed a network. */
-    const framed = (player: Player.Id, message: Move | Train): Actions.Frame => {
+    const framed = (player: Player.Id, message: Move | Train): Input.Frame => {
       const source = open()
       source.send(player, "ReefRunner", message)
       return JSON.parse(JSON.stringify(source.outgoing(player, empty)))

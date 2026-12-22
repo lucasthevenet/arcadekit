@@ -3,7 +3,6 @@ import type * as Message from "../Message.js"
 import type * as Player from "../Player.js"
 import { randomId } from "../internal/randomId.js"
 import { capacity } from "../internal/runtime.js"
-import { checkMatch } from "../multiplayer/wire.js"
 import { diff } from "../replay/values.js"
 import { Failure, type Contract, type Plan, type Projection, type EntityProjection } from "./model.js"
 import { attempt, bounded, codecs, limits, readControl, retain } from "./wire.js"
@@ -15,10 +14,13 @@ type Encoded = {
   readonly entities: Map<string, Schema.Json>
 }
 
+function checkMatch(match: string) {
+  if (!match.trim() || match.length > 256) throw new TypeError("Invalid match identifier")
+}
+
 /**
  * What the encoder needs of the authority behind whatever state it projects: the build both ends must agree on, the
- * committed tick, who may receive at all, and where a recipient stands at one commit. An old scene and a kernel
- * session each answer this, which is why one encoder serves both.
+ * committed tick, who may receive at all, and where a recipient stands at one commit.
  */
 export interface Source<T> {
   readonly signature: string

@@ -7,7 +7,7 @@
  */
 import { Result, Schema } from "effect"
 import { Event, Message, Scene, Session } from "arcadekit"
-import { Screen } from "arcadekit/browser"
+import { Browser } from "arcadekit/browser"
 import { Crafting, Inventory } from "arcadekit/inventory"
 
 export const ingredients = ["Moonleaf", "Starcap", "Sunberry"] as const
@@ -197,7 +197,7 @@ const isPotion = Schema.is(Book.recipe)
 const reload = "M4 5V11H10M4 11A8 8 0 1 1 6 18"
 const spark = "M12 1Q13 11 21 12Q13 13 12 23Q11 13 3 12Q11 11 12 1Z"
 
-export const BenchView = Screen.scene(BenchLogic).make({
+export const BenchView = Browser.scene(BenchLogic).make({
   view: (h, seen) => {
     /** One sprite the page defined once, drawn by reference. */
     const item = (name: string) =>

@@ -4,8 +4,8 @@
  */
 import { Effect, Fiber, Layer } from "effect"
 import { KeyValueStore } from "effect/persistence"
-import { Actions } from "arcadekit"
-import { Screen } from "arcadekit/browser"
+import { Input } from "arcadekit"
+import { Browser } from "arcadekit/browser"
 import {
   Again, air, blocked, canExtend, capacity, Diver, DiveLogic, Keys, Learn, nothing, Reassign, ReefRunner,
   Swim, tiles, vault, width, won
@@ -13,7 +13,7 @@ import {
 
 const labels = { Fins: "Move diagonally", Tank: "+4 air per rank", Magnet: "Pull in nearby pearls" }
 
-export const DiveView = Screen.scene(DiveLogic).make({
+export const DiveView = Browser.scene(DiveLogic).make({
   view: (h, seen) => {
     const m = h.get(ReefRunner) ?? nothing
     const view = Diver.view(m.diver)
@@ -182,11 +182,11 @@ export const DiveView = Screen.scene(DiveLogic).make({
   }
 })
 
-const bindings = Layer.provide(Actions.layerBindings({ key: "progression" }), KeyValueStore.layerMemory)
+const bindings = Layer.provide(Input.layerBindings({ key: "progression" }), KeyValueStore.layerMemory)
 
 /** Mount the page and run it until the tab goes away. */
 export const start = () => {
-  const screen = Screen.run(DiveView, document.getElementById("game")!, { actions: [Keys] })
+  const screen = Browser.run(DiveView, document.getElementById("game")!, { actions: [Keys] })
   const fiber = Effect.runFork(Effect.scoped(Effect.provide(screen, bindings)))
   window.addEventListener("pagehide", () => Effect.runFork(Fiber.interrupt(fiber)), { once: true })
 }

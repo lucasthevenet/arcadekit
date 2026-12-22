@@ -50,7 +50,7 @@ function watched(connection: Transport.Connection, broke: Deferred.Deferred<void
 /**
  * A scoped, in-process directory. Authentication runs before taking the admission lock.
  *
- * Each room is its own kernel session: the room's id names the match, a seat is one member of that match, and the
+ * Each room is its own session: the room's id names the match, a seat is one member of that match, and the
  * directory holds every seat for as long as the room lives, so a skipper who drops reconnects to the same member.
  * `match` declares the session of one room. That is where a game passes its props.
  */

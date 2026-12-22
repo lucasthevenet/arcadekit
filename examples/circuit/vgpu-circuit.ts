@@ -4,7 +4,7 @@
 import { Effect, Fiber } from "effect"
 import { prepareShader } from "@vgpu/wgsl/prepare"
 import { Asset } from "arcadekit/assets"
-import { Screen } from "arcadekit/browser"
+import { Browser } from "arcadekit/browser"
 import { Vgpu } from "@arcadekit/vgpu"
 import { Art, GarageLogic, Pad, SprintLogic } from "../assets/assets.ts"
 
@@ -67,16 +67,16 @@ export const panel = Vgpu.configure({ pixelRatio: 2, scaleMode: "nearest" })
 
 
 /** The page around the track, and the root that selects the sprint once the garage has its course. */
-export const sprint = Screen.scene(SprintLogic).make({
+export const sprint = Browser.scene(SprintLogic).make({
   view: h => h.div(h.viewport(panel, { label: "Coral Loop on vgpu. Press Space to send the car back to the start." }))
 })
 
-export const screen = Screen.scene(GarageLogic).make({
+export const screen = Browser.scene(GarageLogic).make({
   view: h => h.main(h.children.sprint(sprint))
 })
 
 export const play = (element: HTMLElement) =>
-  Screen.run(screen, element, { actions: [Pad] }).pipe(Effect.provide(Asset.layer()))
+  Browser.run(screen, element, { actions: [Pad] }).pipe(Effect.provide(Asset.layer()))
 
 export const mount = (element: HTMLElement) => {
   const fiber = Effect.runFork(Effect.scoped(play(element)))

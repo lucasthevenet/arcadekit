@@ -1,21 +1,20 @@
 /**
- * Projecting a kernel session: the same view, read from a committed tree instead of an old scene's state.
+ * Projecting a session: one view per member, read from a committed tree.
  *
  * A session's authority commits a tree of nodes. A projection turns one commit into the view a single member may
- * know, and `SessionHost` sends that instead of the commit itself. The encoder, the codecs, the deltas, the interest
- * filters and the receiver are the ones `Replica` already had: only what a projection reads is new, which is why a
- * commit is addressed by contract here exactly as a scene addresses its neighbours with `$.get` and `$.all`.
+ * know, and `SessionHost` sends that instead of the commit itself. A commit is
+ * addressed by contract here exactly as a scene addresses its neighbours with `$.get` and `$.all`.
  */
 import type * as Player from "../Player.js"
 import type * as Scene from "../Scene.js"
 import { compiledOf, recordOf } from "../internal/kernel/contract.js"
 import type { Program } from "../internal/kernel/program.js"
 import type { Live, State } from "../internal/kernel/records.js"
-import { Id as PlayerId } from "../internal/roster.js"
+import { Id as PlayerId } from "../Player.js"
 import type { Commit, Contract, Plan, Projection } from "./model.js"
 import { project, type Source } from "./publisher.js"
 
-/** What a view selects out of one commit of a kernel session, for one member of the match. */
+/** What a view selects out of one commit of a session, for one member of the match. */
 export type SessionProjection<M, X, S, V, O> = Projection<Commit<M>, Player.Id, X, S, V, O>
 
 /**

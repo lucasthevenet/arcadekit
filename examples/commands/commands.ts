@@ -1,6 +1,6 @@
 import { Effect, Schema, Stream } from "effect"
 import { Message, Scene } from "arcadekit"
-import { Screen } from "arcadekit/browser"
+import { Browser } from "arcadekit/browser"
 import { Command } from "arcadekit/commands"
 
 export const routes = ["Marsh", "Ridge", "Gorge"] as const
@@ -57,7 +57,7 @@ export const RadioLogic = Radio.logic({
   step: $ => $.model.listening ? $.watch("station", station) : $.unwatch("station")
 })
 
-export const RadioView = Screen.scene(RadioLogic).make({
+export const RadioView = Browser.scene(RadioLogic).make({
   view: (h, model) =>
     h.div(
       h.header(h.h1("Trail Radio"), h.output(model.listening ? "Radio · " + model.pulse : "Radio off")),

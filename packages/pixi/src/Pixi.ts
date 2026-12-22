@@ -223,7 +223,7 @@ function item(node: Node, acquire: ReturnType<typeof textures>): Retained.Item<N
   }
 }
 
-type Builder = Renderer.Builder<Draw, Node, Renderer.Unavailable>
+type Builder = Renderer.Builder<Draw, Node>
 
 /**
  * Create PixiJS builders with shared settings. Use nearest-neighbour sampling to keep pixel art sharp when scaling bitmaps.

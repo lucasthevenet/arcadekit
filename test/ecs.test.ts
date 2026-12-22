@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert"
 import { it } from "vitest"
 import { Option, Schema } from "effect"
-import { Actions, Message, Player, Scene } from "arcadekit"
+import { Input, Message, Player, Scene } from "arcadekit"
 import { Entity, Phase, Query, Resource, System, World } from "arcadekit/ecs"
 import { Story } from "arcadekit/testing"
 import {
@@ -130,7 +130,7 @@ it("same-phase structural changes wait for the barrier and later phases see them
 
 it("resource access, sparse values, actions, frequency and system order are explicit", () => {
   const Total = Resource.make("Total", Schema.Int, () => 0)
-  const Pad = Actions.actions("ecs", { boost: Actions.button([Actions.key("Space")]) })
+  const Pad = Input.actions("ecs", { boost: Input.button([Input.key("Space")]) })
   const Multiply = System.define("Multiply", {
     phase: Phase.motion, write: { total: Total }, query: Query.make({ write: { package: Cargo } })
   }).make(({ resources, rows }) => {

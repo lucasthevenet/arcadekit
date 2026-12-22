@@ -6,10 +6,10 @@
  * room has given nobody is played by the court itself.
  */
 import { Schema } from "effect"
-import { Actions, Event, Message, Player, Scene } from "arcadekit"
+import { Input, Event, Message, Player, Scene } from "arcadekit"
 
 /**
- * The room both ends name. A kernel session takes the match id from the room its tree asked for, so the page and the
+ * The room both ends name. A session takes the match id from the room its tree asked for, so the page and the
  * server have to agree on it: the signature tells two builds apart, not the name.
  */
 export const room = "bay"
@@ -17,19 +17,19 @@ export const room = "bay"
 /** The playfield inside the surface, in fractions of it, so a finger dragged over the court aims a paddle. */
 const field = { x: 60 / 920, y: 45 / 490, width: 800 / 920, height: 400 / 490 }
 
-export const Pad = Actions.actions("rally", {
-  aim: Actions.axis([
-    Actions.pointer("y", { zone: field }),
-    Actions.keys("ArrowUp", "ArrowDown"),
-    Actions.keys("KeyW", "KeyS"),
-    Actions.padAxis("LeftY")
+export const Pad = Input.actions("rally", {
+  aim: Input.axis([
+    Input.pointer("y", { zone: field }),
+    Input.keys("ArrowUp", "ArrowDown"),
+    Input.keys("KeyW", "KeyS"),
+    Input.padAxis("LeftY")
   ], { steps: 127 }),
   /** A control is in hand. While none is, the court plays this side. */
-  hold: Actions.button([
-    Actions.press({ zone: field }), Actions.key("ArrowUp"), Actions.key("ArrowDown"),
-    Actions.key("KeyW"), Actions.key("KeyS")
+  hold: Input.button([
+    Input.press({ zone: field }), Input.key("ArrowUp"), Input.key("ArrowDown"),
+    Input.key("KeyW"), Input.key("KeyS")
   ]),
-  serve: Actions.button([Actions.key("Space"), Actions.pad("South")])
+  serve: Input.button([Input.key("Space"), Input.pad("South")])
 })
 
 export class Nudge extends Message.player("Nudge", { input: { by: Schema.Int } }) {}

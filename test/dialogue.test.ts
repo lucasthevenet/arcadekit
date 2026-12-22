@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Deferred, Effect, Option, Result, Schema } from "effect"
-import { Actions, Policy, Session } from "arcadekit"
+import { Input, Policy, Session } from "arcadekit"
 import { Dialogue } from "arcadekit/dialogue"
 import { Quest } from "arcadekit/quests"
 import { Replay } from "arcadekit/replay"
@@ -237,14 +237,14 @@ it.effect("a late question retracts a predicted quest reward before the confirme
     for (const command of [help, ...lamps, bell]) {
       game.send("1", Ferry.name, typeof command === "string" ? new Signal({ lamp: command }) : answer(command))
     }
-    yield* game.tick({ "1": Actions.neutral })
+    yield* game.tick({ "1": Input.neutral })
     assert.equal(game.model(Ferry)?.badges, 1)
     assert.equal(game.progress().confirmed, 0)
 
     // The first keeper's question for the same tick arrives late. Confirming that tick runs it again with the real
     // frame, which retracts the reward before the policy ever sees it.
     game.send("0", Ferry.name, answer({ node: "welcome", turn: 0, choice: "ask" }))
-    game.line.submit(1, "0", game.outgoing("0", Actions.neutral))
+    game.line.submit(1, "0", game.outgoing("0", Input.neutral))
     yield* game.confirm(1)
     assert.equal(game.model(Ferry)?.badges, 0)
     assert.deepEqual(game.progress(), { confirmed: 1, predicted: 1, rollbacks: 1, mispredicted: 1, missing: [] })
@@ -261,8 +261,8 @@ it.effect("a late question retracts a predicted quest reward before the confirme
     for (const command of answers) {
       game.send("1", Ferry.name, typeof command === "string" ? new Signal({ lamp: command }) : answer(command))
     }
-    yield* game.tick({ "1": Actions.neutral })
-    game.line.submit(2, "0", Actions.neutral)
+    yield* game.tick({ "1": Input.neutral })
+    game.line.submit(2, "0", Input.neutral)
     yield* game.confirm(2)
     yield* Deferred.await(paid)
     assert.deepEqual(rewards, ["Beacons"])
@@ -270,7 +270,7 @@ it.effect("a late question retracts a predicted quest reward before the confirme
 
     // A replay of the recorded frames reaches the same commit, and never runs the policy.
     rewards.length = 0
-    const tape = yield* Replay.decodeSession(Replay.encodeSession(game.recording()!))
+    const tape = yield* Replay.decode(Replay.encode(game.recording()!))
     const again = yield* Replay.run(FerryLogic, tape)
     assert.equal(again.checkpoint, game.checkpoint())
     assert.deepEqual(again.diverged, [])

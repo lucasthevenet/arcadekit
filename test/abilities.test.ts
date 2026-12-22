@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Effect, Option, Result, Schema } from "effect"
-import { Actions, Player, Scene, Session } from "arcadekit"
+import { Input, Player, Scene, Session } from "arcadekit"
 import { Ability } from "arcadekit/abilities"
 import { Component, Entity, Prefab, Query, World } from "arcadekit/ecs"
 import { Save } from "arcadekit/save"
@@ -280,7 +280,7 @@ it("restarting a partly completed channel awards light only for new growth", () 
 })
 
 it("a late cancellation rolls back predicted growth and light, and every peer lands on the same commit", () => {
-  const empty: Actions.Frame = { actions: {}, groups: [], messages: [] }
+  const empty: Input.Frame = { actions: {}, groups: [], messages: [] }
   const roster = [keeper, wind]
   const length = 70
   const stopped = 64
@@ -288,7 +288,7 @@ it("a late cancellation rolls back predicted growth and light, and every peer la
     Session.run(Session.online(SkybloomLogic, { room: "garden", seats: 2 }), { role: "client", authority: keeper })
 
   /** One member's frame carrying one message, as it looks once it has crossed a network. */
-  const framed = (player: Player.Id, message: Cast | Cancel): Actions.Frame => {
+  const framed = (player: Player.Id, message: Cast | Cancel): Input.Frame => {
     const source = open()
     source.send(player, "Skybloom", message)
     return JSON.parse(JSON.stringify(source.outgoing(player, empty)))

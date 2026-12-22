@@ -1,6 +1,6 @@
 import { Effect, Schema } from "effect"
-import { Actions, Player, Scene } from "arcadekit"
-import { Leaks, SceneProperty, Story, TestDevices, TestNetwork } from "arcadekit/testing"
+import { Input, Player, Scene } from "arcadekit"
+import { Leaks, Property, Story, TestDevices, TestNetwork } from "arcadekit/testing"
 
 export const hz = 30, speed = 5, height = 370, radius = 42
 export const gates = [130, 235, 108, 150, 248, 190, 96, 215] as const
@@ -12,7 +12,7 @@ export const links = {
   storm: { latency: 23, jitter: 7, loss: 0.38, duplicate: 0.08, reorder: true }
 } as const
 
-const Stick = Actions.actions("stick", { climb: Actions.button([Actions.key("Space")]) })
+const Stick = Input.actions("stick", { climb: Input.button([Input.key("Space")]) })
 
 const Plane = Schema.Struct({ y: Schema.Finite, velocity: Schema.Finite, passed: Schema.Int, score: Schema.Int })
 export const Flight = Scene.simulation({
@@ -54,7 +54,7 @@ export const openFlight = (mode: Mode) => Effect.gen(function*() {
     const aim = gates[passed] ?? 165
     const climb = held === "auto" ? y + velocity * 4 > aim : held
     const [frame] = devices.key("Space", climb).sample()
-    story.hold(pilot, Stick.climb, Actions.read(frame!, Stick.climb))
+    story.hold(pilot, Stick.climb, Input.read(frame!, Stick.climb))
     story.tick()
     state = now()
     // Full poses make loss harmless. A delayed or duplicated sample must never move the echo backwards.
@@ -75,15 +75,15 @@ export const flightChecks = (mode: Mode, strict: boolean) => Leaks.check(resourc
   for (let i = 0; i < finish; i++) yield* trial.step("auto")
   if (trial.state.model.score !== gates.length || trial.echo.tick === 0) throw new Error("Autopilot missed the course")
   const limit = strict ? 2 : 6
-  const invariant = (now: SceneProperty.Look) => Math.abs(now.model(Flight)!.velocity) <= limit
+  const invariant = (now: Property.Look) => Math.abs(now.model(Flight)!.velocity) <= limit
   const options = { roster: [pilot], runs, seed: "echo-pass", maxTicks: 40, checkpointEvery: 10, invariant }
-  const result = yield* SceneProperty.check(FlightLogic, options).pipe(Effect.match({
+  const result = yield* Property.check(FlightLogic, options).pipe(Effect.match({
     onSuccess: passed => passed, onFailure: error => error.result
   }))
   if (result._tag === "Passed") return { ok: true, text: `${result.runs} runs passed · 8 hoops cleared · No leaks` } as const
   if (result._tag !== "Falsified") throw new Error(result._tag)
   const example = result.shrunkInput
-  const problem = yield* Effect.flip(SceneProperty.run(FlightLogic, example, { invariant }))
+  const problem = yield* Effect.flip(Property.run(FlightLogic, example, { invariant }))
   const keys = example.ticks.map(turn => turn[pilot]?.held?.[Stick.climb.id] ? "hold" : "release")
   return {
     ok: false,

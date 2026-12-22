@@ -1,11 +1,11 @@
 import assert from "node:assert/strict"
 import { Effect } from "effect"
 import type { Player } from "arcadekit"
-import { Leaks, SceneProperty } from "arcadekit/testing"
+import { Leaks, Property } from "arcadekit/testing"
 import { Car, TrackLogic } from "../examples/multiplayer/multiplayer.ts"
 import { finish, gates, openFlight } from "../examples/testing/testing.ts"
 
-const properties = (runs: number) => SceneProperty.check(TrackLogic, {
+const properties = (runs: number) => Property.check(TrackLogic, {
   seed: 121, minTicks: 60, maxTicks: 60, runs, checkpointEvery: 15,
   invariant: now => now.state.roster.every(player => now.model(Car, player as Player.Id)!.ready >= 0)
 })

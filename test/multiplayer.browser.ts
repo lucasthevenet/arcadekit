@@ -41,7 +41,7 @@ export function play(player: string) {
     }
     return {
       checkpoint: client.session.checkpoint(),
-      replay: Replay.encodeSession(client.session.recording()!),
+      replay: Replay.encode(client.session.recording()!),
       rollbacks: client.session.progress().rollbacks
     }
   })))

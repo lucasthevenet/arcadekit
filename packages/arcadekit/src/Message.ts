@@ -1,5 +1,3 @@
-import type * as Effect from "effect/Effect"
-import type { Closed } from "./internal/errors.js"
 import { declaration, type Fields, type Named } from "./internal/protocol.js"
 
 export interface Any extends Named<"Message"> {
@@ -54,9 +52,4 @@ export function authority<
   const F extends Fields = {}
 >(tag: T, spec: { readonly input?: F } = {}) {
   return Object.assign(make<T, F>(tag, spec), { source: "authority" as const })
-}
-
-/** Await confirmed processing. Observe gameplay outcomes on the confirmed event stream. */
-export interface Ticket<A, E = never> {
-  readonly awaitConfirmed: Effect.Effect<A, Closed | E>
 }

@@ -1,5 +1,5 @@
 import { Effect, Schema } from "effect"
-import { Actions, Message, Event, Scene } from "arcadekit"
+import { Input, Message, Event, Scene } from "arcadekit"
 import { Component, Field, Prefab, Query, World } from "arcadekit/ecs"
 import { Body, Physics3D, Shape } from "arcadekit/physics/3d"
 import { Quat, Scalar, Vec3 } from "arcadekit/math"
@@ -46,9 +46,9 @@ export class Push extends Message.player("Push") {}
 export class Restart extends Message.player("Restart") {}
 
 /** Space or a tap on the board tips the first tile, and R stands them all up again. */
-export const Tabletop = Actions.actions("dominoes", {
-  push: Actions.button([Actions.key("Space"), Actions.press({ surface: true })]),
-  reset: Actions.button([Actions.key("KeyR")])
+export const Tabletop = Input.actions("dominoes", {
+  push: Input.button([Input.key("Space"), Input.press({ surface: true })]),
+  reset: Input.button([Input.key("KeyR")])
 })
 
 export const dominoes = Effect.gen(function*() {

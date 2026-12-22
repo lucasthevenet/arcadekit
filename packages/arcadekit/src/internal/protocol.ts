@@ -33,29 +33,3 @@ export function declaration<Kind extends string, Tag extends string, F extends F
   const base = Schema.TaggedClass<Value<Tag, F>>(tag)(tag, fields)
   return Object.assign(base, { kind, tag }) as unknown as Declaration<Kind, Tag, F>
 }
-
-export function tagOf(value: unknown): string {
-  if (typeof value !== "object" || value === null || !Object.hasOwn(value, "_tag") ||
-      !("_tag" in value) || typeof value._tag !== "string") {
-    throw new TypeError("Expected a tagged message")
-  }
-  return value._tag
-}
-
-export function handler<A extends (...args: never[]) => unknown>(handlers: Record<string, A>, tag: string): A {
-  const fn = handlers[tag]
-  if (!Object.hasOwn(handlers, tag) || typeof fn !== "function") throw new TypeError(`Missing handler for ${tag}`)
-  return fn
-}
-
-export function registry<K extends string>(kind: K, list: readonly Named<K>[]) {
-  const table = new Map<string, { schema: Named<K>; check: (value: unknown) => boolean }>()
-  for (const schema of list) {
-    const prior = table.get(schema.tag)
-    if (schema.kind !== kind || (prior && prior.schema !== schema)) {
-      throw new TypeError(`Conflicting ${kind} declaration for ${schema.tag}`)
-    }
-    table.set(schema.tag, { schema, check: Schema.is(schema) })
-  }
-  return table
-}

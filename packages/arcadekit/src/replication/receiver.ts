@@ -15,10 +15,9 @@ export interface Receiver<S, V, O> {
   readonly accepted: number
   readonly generation: number
   readonly receive: (packet: string) => Update
-  readonly sample: (tick: number) => View<S, V, O> | undefined
 }
 
-/** A bounded, synchronous decoder for custom transports and render clocks. Return each reply to the publisher. */
+/** A bounded, synchronous decoder for custom transports. Return each reply to the publisher. */
 export function receiver<S, V, O>(
   contract: Contract<S, V, O>, options: ReceiverOptions
 ): Receiver<S, V, O> {
@@ -92,34 +91,10 @@ export function receiver<S, V, O>(
     return reply(frame._tag, tick)
   }
 
-  function sample(tick: number) {
-    if (!Number.isFinite(tick)) throw new RangeError("Expected a finite presentation tick")
-    if (!current) return
-    const latest = current.view, blend = contract.interpolate
-    if (!blend || tick >= latest.tick) return latest
-    let a = points.values().next().value!, b = a
-    for (const point of points.values()) {
-      b = point
-      if (b.view.tick > tick) break
-      a = point
-    }
-    const at = Math.max(tick, a.view.tick)
-    const alpha = a === b ? 0 : (at - a.view.tick) / (b.view.tick - a.view.tick)
-    // Visibility and private data always come from the newest frame. Never blend across an absence.
-    const entities = latest.entities.map(row => {
-      const { id } = row
-      if (entered.get(id)! > a.view.tick) return row
-      const from = a.rows.get(id)!, to = b.rows.get(id)!
-      return { id, value: alpha === 0 ? from : blend(from, to, alpha) }
-    })
-    return freeze({ ...latest, tick: at, entities })
-  }
-
   return {
     get latest() { return current?.view },
     get generation() { return generation },
     get accepted() { return accepted },
-    receive: packet => attempt("malformed", () => receive(packet)),
-    sample
+    receive: packet => attempt("malformed", () => receive(packet))
   }
 }

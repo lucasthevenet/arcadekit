@@ -3,14 +3,14 @@ import { expect, it, vi } from "@effect/vitest"
 import { Effect, Layer, Schema } from "effect"
 import { KeyValueStore } from "effect/persistence"
 import { userEvent } from "vitest/browser"
-import { Actions, Message, Scene, Session } from "arcadekit"
-import { Canvas, Screen } from "arcadekit/browser"
+import { Input, Message, Scene, Session } from "arcadekit"
+import { Canvas, Browser } from "arcadekit/browser"
 import { Quality } from "arcadekit/quality"
 import { Pad as CourtPad, WebCourt } from "../../examples/pong/court.ts"
 
-const Pad = Actions.actions("paint", {
-  step: Actions.button([Actions.key("KeyS"), Actions.press()]),
-  slide: Actions.axis([Actions.wheel("y")])
+const Pad = Input.actions("paint", {
+  step: Input.button([Input.key("KeyS"), Input.press()]),
+  slide: Input.axis([Input.wheel("y")])
 })
 
 class Nudge extends Message.player("Nudge") {}
@@ -21,7 +21,7 @@ const mount = Effect.acquireRelease(Effect.sync(() => {
   return element
 }), element => Effect.sync(() => element.remove()))
 
-const memory = Layer.provide(Actions.layerBindings({ key: "paint" }), KeyValueStore.layerMemory)
+const memory = Layer.provide(Input.layerBindings({ key: "paint" }), KeyValueStore.layerMemory)
 const until = (check: () => void) => Effect.promise(() => vi.waitFor(check, { timeout: 5000, interval: 10 }))
 
 const Dot = Scene.simulation({
@@ -64,7 +64,7 @@ const DotPanel = Canvas.scene(DotLogic).make({
   ]
 })
 
-const DotView = Screen.scene(DotLogic).make({
+const DotView = Browser.scene(DotLogic).make({
   view: (h, model) => h.div(
     h.viewport(DotPanel, { label: "A dot" }),
     h.button.attrs({ id: "nudge" }).on("click", () => new Nudge()).children(`Nudge ${model.nudges}`)
@@ -73,13 +73,13 @@ const DotView = Screen.scene(DotLogic).make({
 
 const Shell = Scene.local({ name: "Shell" })
 const ShellLogic = Shell.logic({ children: () => ({ dot: Session.local(DotLogic, { seats: 2 }) }) })
-const ShellView = Screen.scene(ShellLogic).make({ view: h => h.main.children(h.children.dot(DotView)) })
+const ShellView = Browser.scene(ShellLogic).make({ view: h => h.main.children(h.children.dot(DotView)) })
 
 it.live("draws a kernel scene on a real canvas, between commits, under a 30 Hz clock", () =>
   Effect.gen(function*() {
     const element = yield* mount
     yield* Effect.forkScoped(
-      Screen.run(ShellView, element, { actions: [Pad], seats: 2, clock: { hz: 30, dt: 1 / 30 } })
+      Browser.run(ShellView, element, { actions: [Pad], seats: 2, clock: { hz: 30, dt: 1 / 30 } })
         .pipe(Effect.provide(memory))
     )
     const canvas = () => element.querySelector("canvas")
@@ -125,7 +125,7 @@ it.live("unmounts and remounts its surface with the tree", () =>
     const element = yield* mount
     const once = Effect.scoped(Effect.gen(function*() {
       yield* Effect.forkScoped(
-        Screen.run(ShellView, element, { actions: [Pad], seats: 1 }).pipe(Effect.provide(memory))
+        Browser.run(ShellView, element, { actions: [Pad], seats: 1 }).pipe(Effect.provide(memory))
       )
       yield* until(() => expect(element.querySelector("canvas")).not.toBeNull())
       yield* until(() => expect(Number(element.querySelector("canvas")!.dataset["tick"])).toBeGreaterThan(2))
@@ -141,7 +141,7 @@ it.live("runs the migrated pong pilot: the canvas moves and a tap reverses the p
   Effect.gen(function*() {
     const element = yield* mount
     yield* Effect.forkScoped(
-      Screen.run(WebCourt, element, { actions: [CourtPad] }).pipe(Effect.provide(memory))
+      Browser.run(WebCourt, element, { actions: [CourtPad] }).pipe(Effect.provide(memory))
     )
     const canvas = () => element.querySelector("canvas")
     yield* until(() => expect(canvas()).not.toBeNull())
@@ -162,7 +162,7 @@ it.live("runs the migrated pong pilot: the canvas moves and a tap reverses the p
     expect(element.querySelector("h1")?.textContent).toBe("Lumen Court")
   }))
 
-const Fader = Actions.actions("fader", { flip: Actions.button([Actions.key("KeyF")]) })
+const Fader = Input.actions("fader", { flip: Input.button([Input.key("KeyF")]) })
 
 /** A panel without a surface of its own: it fills whatever surface draws it with one colour. */
 const Tint = Scene.local({ name: "Tint", props: Schema.Struct({ color: Schema.String }) })
@@ -188,17 +188,17 @@ const FadePanel = Canvas.scene(FadeLogic).make({
   crossfadeMs: 1200,
   view: h => [h.children.red(TintPanel), h.children.blue(TintPanel)]
 })
-const FadeScreen = Screen.scene(FadeLogic).make({ view: h => h.div(h.viewport(FadePanel, { label: "A tint" })) })
+const FadeScreen = Browser.scene(FadeLogic).make({ view: h => h.div(h.viewport(FadePanel, { label: "A tint" })) })
 
 const Stage = Scene.local({ name: "Stage" })
 const StageLogic = Stage.logic({ children: () => ({ fade: Scene.child(FadeLogic) }) })
-const StageView = Screen.scene(StageLogic).make({ view: h => h.main.children(h.children.fade(FadeScreen)) })
+const StageView = Browser.scene(StageLogic).make({ view: h => h.main.children(h.children.fade(FadeScreen)) })
 
 it.live("crossfades in real pixels when one scene replaces another on a surface", () =>
   Effect.gen(function*() {
     const element = yield* mount
     yield* Effect.forkScoped(
-      Screen.run(StageView, element, { actions: [Fader] }).pipe(Effect.provide(memory))
+      Browser.run(StageView, element, { actions: [Fader] }).pipe(Effect.provide(memory))
     )
     const canvas = () => element.querySelector("canvas")!
     const pixel = () => [...canvas().getContext("2d")!.getImageData(20, 20, 1, 1).data]
@@ -229,8 +229,8 @@ const SpotPanel = Canvas.scene(SpotLogic).make({
   view: h => h.rect("spot", { x: h.props.at, y: h.props.at, width: 8, height: 8, fill: "#ffffff" })
 })
 
-const Layers = Actions.actions("layers", {
-  level: Actions.button([Actions.key("KeyL")]), toast: Actions.button([Actions.key("KeyT")])
+const Layers = Input.actions("layers", {
+  level: Input.button([Input.key("KeyL")]), toast: Input.button([Input.key("KeyT")])
 })
 
 /** A level under a score that never leaves and a toast that comes and goes, all on one surface. */
@@ -255,7 +255,7 @@ const LayeredPanel = Canvas.scene(LayeredLogic).make({
   crossfadeMs: 100_000,
   view: h => [h.children.level(TintPanel), h.children.score(SpotPanel), h.children.toast(SpotPanel)]
 })
-const LayeredScreen = Screen.scene(LayeredLogic).make({
+const LayeredScreen = Browser.scene(LayeredLogic).make({
   view: h => h.div(h.viewport(LayeredPanel, { label: "Layers" }))
 })
 
@@ -263,7 +263,7 @@ it.live("a crossfade follows the scene behind: a toast fades nothing, and a new 
   Effect.gen(function*() {
     const element = yield* mount
     yield* Effect.forkScoped(
-      Screen.run(LayeredScreen, element, { actions: [Layers] }).pipe(Effect.provide(memory))
+      Browser.run(LayeredScreen, element, { actions: [Layers] }).pipe(Effect.provide(memory))
     )
     const pixel = (at: number) =>
       [...element.querySelector("canvas")!.getContext("2d")!.getImageData(at, at, 1, 1).data]
@@ -297,16 +297,16 @@ const BusyPanel = Canvas.scene(BusyLogic).make({
     while (performance.now() < until);
   })
 })
-const BusyScreen = Screen.scene(BusyLogic).make({ view: h => h.div(h.viewport(BusyPanel, { label: "Busy" })) })
+const BusyScreen = Browser.scene(BusyLogic).make({ view: h => h.div(h.viewport(BusyPanel, { label: "Busy" })) })
 const Room = Scene.local({ name: "Room" })
 const RoomLogic = Room.logic({ children: () => ({ busy: Scene.child(BusyLogic) }) })
-const RoomView = Screen.scene(RoomLogic).make({ view: h => h.main.children(h.children.busy(BusyScreen)) })
+const RoomView = Browser.scene(RoomLogic).make({ view: h => h.main.children(h.children.busy(BusyScreen)) })
 
 it.live("a panel reads what its previous draw cost, which is what adaptive quality measures", () =>
   Effect.gen(function*() {
     const element = yield* mount
     costs.length = 0
-    yield* Effect.forkScoped(Screen.run(RoomView, element, { actions: [Pad] }).pipe(Effect.provide(memory)))
+    yield* Effect.forkScoped(Browser.run(RoomView, element, { actions: [Pad] }).pipe(Effect.provide(memory)))
     yield* until(() => expect(costs.length).toBeGreaterThan(3))
     // The first draw has nothing behind it, and every later one reports the draw before it.
     expect(costs[0]).toBe(0)
@@ -321,14 +321,14 @@ it.live("a panel reads what its previous draw cost, which is what adaptive quali
 /** A canvas has no text of its own, so a view that draws a panel as a child must be able to name it. */
 const Named = Scene.local({ name: "Named" })
 const NamedLogic = Named.logic({ children: () => ({ busy: Scene.child(BusyLogic) }) })
-const NamedView = Screen.scene(NamedLogic).make({
+const NamedView = Browser.scene(NamedLogic).make({
   view: h => h.main.children(h.children.busy(BusyPanel, { label: "The busy panel" }))
 })
 
 it.live("a panel drawn with h.children takes an accessible name, as h.viewport does", () =>
   Effect.gen(function*() {
     const element = yield* mount
-    yield* Effect.forkScoped(Screen.run(NamedView, element, { actions: [Pad] }).pipe(Effect.provide(memory)))
+    yield* Effect.forkScoped(Browser.run(NamedView, element, { actions: [Pad] }).pipe(Effect.provide(memory)))
     yield* until(() => expect(element.querySelector("canvas")).not.toBeNull())
     expect(element.querySelector("canvas")!.getAttribute("aria-label")).toBe("The busy panel")
   }))
@@ -338,7 +338,7 @@ const Eye = Scene.local({
   name: "Eye", messages: [Turn], model: Schema.Struct({ overhead: Schema.Boolean }),
   shares: ({ model }) => model.overhead
 })
-const EyeView = Screen.scene(Eye.logic({
+const EyeView = Browser.scene(Eye.logic({
   init: () => ({ overhead: false }), update: { Turn: $ => $.evolve({ overhead: overhead => !overhead }) }
 })).make({
   view: (h, { overhead }) => h.button.attrs({ id: "turn" }).on("click", () => new Turn())
@@ -348,7 +348,7 @@ const SeenPanel = Canvas.scene(DotLogic).make({
   size: [20, 20], uses: [Eye],
   view: h => h.rect("sky", { x: 0, y: 0, width: 20, height: 20, fill: h.get(Eye) ? "#0f0" : "#f00" })
 })
-const SeenView = Screen.scene(DotLogic).make({
+const SeenView = Browser.scene(DotLogic).make({
   uses: [Eye],
   view: h => h.div(h.place(EyeView), h.output(h.get(Eye) ? "from above" : "from the side"), h.viewport(SeenPanel))
 })
@@ -356,7 +356,7 @@ const SeenView = Screen.scene(DotLogic).make({
 it.live("the view of a simulation reads a scene of its own machine that the simulation knows nothing about", () =>
   Effect.gen(function*() {
     const element = yield* mount
-    yield* Effect.forkScoped(Screen.run(Screen.game(SeenView), element, { actions: [Pad] }).pipe(Effect.provide(memory)))
+    yield* Effect.forkScoped(Browser.run(Browser.game(SeenView), element, { actions: [Pad] }).pipe(Effect.provide(memory)))
     const seen = () => {
       const [red, green] = element.querySelector("canvas")!.getContext("2d")!.getImageData(10, 10, 1, 1).data
       return [red, green, element.querySelector("output")!.textContent]
@@ -377,7 +377,7 @@ const TheatreLogic = Theatre.logic({
   children: () => ({ dot: Session.local(DotLogic) }),
   update: { Swap: $ => $.evolve({ swapped: swapped => !swapped }) }
 })
-const TheatreView = Screen.scene(TheatreLogic).make({
+const TheatreView = Browser.scene(TheatreLogic).make({
   view: (h, model) => h.main(
     h.button.on("click", new Swap()).children("Swap"),
     ...(model.swapped ? [Far, Near] : [Near, Far]).map(view => h.children.dot(view)),
@@ -389,7 +389,7 @@ const TheatreView = Screen.scene(TheatreLogic).make({
 it.live("shows one scene through several cameras and keeps each canvas when they trade places", () =>
   Effect.gen(function*() {
     const element = yield* mount
-    yield* Effect.forkScoped(Screen.run(TheatreView, element, { actions: [Pad] }).pipe(Effect.provide(memory)))
+    yield* Effect.forkScoped(Browser.run(TheatreView, element, { actions: [Pad] }).pipe(Effect.provide(memory)))
     const lenses = () => [...element.querySelectorAll("canvas")].map(canvas => canvas.dataset["lens"])
     yield* until(() => expect(lenses()).toEqual(["near", "far", "near"]))
     const far = element.querySelectorAll("canvas")[1]
@@ -412,7 +412,7 @@ it.live("gives a child drawn twice on one surface keys of its own", () =>
       size: [40, 20], view: h => [h.children.marker(Pin), h.children.marker(Blip)]
     })
     const element = yield* mount
-    yield* Effect.forkScoped(Screen.run(Screen.game(FieldPanel), element, {}).pipe(Effect.provide(memory)))
+    yield* Effect.forkScoped(Browser.run(Browser.game(FieldPanel), element, {}).pipe(Effect.provide(memory)))
     yield* until(() => {
       const ink = element.querySelector("canvas")!.getContext("2d")!
       expect([...ink.getImageData(5, 5, 1, 1).data]).toEqual([255, 0, 0, 255])

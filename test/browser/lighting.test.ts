@@ -1,18 +1,12 @@
-/**
- * A configured Three graph on a kernel scene's own surface, in a real browser.
- *
- * The rules that need a caller-driven device or a detached, resizable preview still live in
- * `test/browser/legacy-lighting.test.ts`, which phase 6 deletes with the old renderer surface; its header says which
- * rules those are and why they have no kernel form yet.
- */
+/** A configured Three graph on a scene's own surface, in a real browser. */
 import { Effect, Layer } from "effect"
 import { KeyValueStore } from "effect/persistence"
 import { expect, it, vi } from "@effect/vitest"
-import { Actions, Scene, Session } from "arcadekit"
-import { Screen } from "arcadekit/browser"
+import { Input, Scene, Session } from "arcadekit"
+import { Browser } from "arcadekit/browser"
 import { RenderGraph, Three } from "@arcadekit/three"
 
-const memory = Layer.provide(Actions.layerBindings({ key: "lighting" }), KeyValueStore.layerMemory)
+const memory = Layer.provide(Input.layerBindings({ key: "lighting" }), KeyValueStore.layerMemory)
 const size = [64, 64] as const
 const until = (check: () => void) => Effect.promise(() => vi.waitFor(check, { timeout: 8000, interval: 16 }))
 
@@ -37,11 +31,11 @@ it.live("surface tint samples the configured background in linear color", () =>
     })
     const Empty = Three.configure({ graph, background: 0x808080, preserveDrawingBuffer: true })
       .scene(TileLogic).make({ size, view: () => null })
-    const Inner = Screen.scene(TileLogic).make({ view: h => h.div(h.viewport(Empty)) })
-    const Shell = Screen.scene(TableLogic).make({ view: h => h.main.children(h.children.tile(Inner)) })
+    const Inner = Browser.scene(TileLogic).make({ view: h => h.div(h.viewport(Empty)) })
+    const Shell = Browser.scene(TableLogic).make({ view: h => h.main.children(h.children.tile(Inner)) })
     const element = document.body.appendChild(document.createElement("div"))
     yield* Effect.addFinalizer(() => Effect.sync(() => element.remove()))
-    yield* Effect.forkScoped(Effect.provide(Screen.run(Shell, element), memory))
+    yield* Effect.forkScoped(Effect.provide(Browser.run(Shell, element), memory))
     yield* until(() => expect(element.querySelector("canvas")).not.toBeNull())
     const canvas = element.querySelector("canvas")!
     // The whole surface is the configured grey, sampled in linear colour and tinted to magenta by the graph.

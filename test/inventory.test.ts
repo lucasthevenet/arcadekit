@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Effect, Option, Result, Schema } from "effect"
-import { Actions, Player, Scene, Session } from "arcadekit"
+import { Input, Player, Scene, Session } from "arcadekit"
 import { Component, Prefab, Query, World } from "arcadekit/ecs"
 import { Crafting, Inventory } from "arcadekit/inventory"
 import { Save } from "arcadekit/save"
@@ -238,7 +238,7 @@ it("the same order cannot consume or pay twice, including several messages in on
 })
 
 it("a late brew rolls back a competing one without spending the shared stock twice", () => {
-  const empty: Actions.Frame = { actions: {}, groups: [], messages: [] }
+  const empty: Input.Frame = { actions: {}, groups: [], messages: [] }
   const roster = [me, rival]
   const open = () =>
     Session.run(Session.online(MoonbrewLogic, { room: "shop", seats: 2 }), { role: "client", authority: me })
@@ -247,7 +247,7 @@ it("a late brew rolls back a competing one without spending the shared stock twi
   const asked = (player: Player.Id, recipe: "Rose" | "Dew") => {
     const source = open()
     source.send(player, "Moonbrew", new Brew({ recipe }))
-    return JSON.parse(JSON.stringify(source.outgoing(player, empty))) as Actions.Frame
+    return JSON.parse(JSON.stringify(source.outgoing(player, empty))) as Input.Frame
   }
   const mine = asked(me, "Rose")
   const theirs = asked(rival, "Dew")

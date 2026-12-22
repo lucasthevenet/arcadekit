@@ -6,15 +6,15 @@
  * - Scene records. The model's `Scene` and the kernel's compiled record are the same shape, so the adapter is a cast.
  * - Frames. The model calls a player message a `note`; the shipped frame calls it a `message`.
  * - Devices. The model samples two snapshots; the package samples an ordered stream, so the snapshots are replayed
- *   into a real `Actions.sampler`, which is what makes the press and press-group checks test production code.
+ *   into a real `Input.sampler`, which is what makes the press and press-group checks test production code.
  */
-import { Actions } from "arcadekit"
+import { Input as Pads } from "arcadekit"
 import type { KernelDriver, Machine, Peer } from "../design/rendering-api/model/driver.ts"
 import type { Bindings, Devices } from "../design/rendering-api/model/host.ts"
 import type { Fact, Frame, Input, Note, Probe, Program, State } from "../design/rendering-api/model/kernel.ts"
-import { machine, peer } from "../packages/arcadekit/src/internal/kernel/host.js"
 import { program } from "../packages/arcadekit/src/internal/kernel/program.js"
 import type { Frame as Shipped, Input as Carried, Record_, State as Committed } from "../packages/arcadekit/src/internal/kernel/records.js"
+import { machine, peer } from "./scene-peers.ts"
 
 const idle: Devices = { down: [] }
 
@@ -47,8 +47,8 @@ const watched = (probe: Probe | undefined) => ({
  */
 function sample(bindings: Bindings, before: Devices, now: Devices, notes: readonly Note[] = []): Frame {
   const actions = Object.entries(bindings).map(([id, sources]) =>
-    ({ id, control: Actions.button(sources.map(source => Actions.key(source))) }))
-  const seat = Actions.sampler({ actions })
+    ({ id, control: Pads.button(sources.map(source => Pads.key(source))) }))
+  const seat = Pads.sampler({ actions })
   for (const source of before.down) seat.key(source, true)
   seat.sample()
   for (const source of now.down) if (!before.down.includes(source)) seat.key(source, true)
@@ -79,7 +79,7 @@ export const productionDriver: KernelDriver = {
     return made
   },
   sample,
-  predict: frame => report(Actions.predict(carry(frame))),
+  predict: frame => report(Pads.predict(carry(frame))),
   machine(local, simulation, path, bindings, seats) {
     const inner = machine(behind(local), behind(simulation), path, seats)
     let before: Readonly<Record<string, Devices>> = {}
@@ -105,6 +105,6 @@ export const productionDriver: KernelDriver = {
     }
     return made
   },
-  neutral: report(Actions.neutral),
+  neutral: report(Pads.neutral),
   idle
 }

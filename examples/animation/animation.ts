@@ -19,7 +19,7 @@ export const flight = 72
 export const deliveries = 5
 export const end = flight * deliveries
 export const inReach = (tick: number) => Math.abs(tick % flight - 36) <= 7
-/** The page owns the clock now, so the scene no longer carries one and the host drives it at this rate. */
+/** The page owns the clock, and the host drives the scene at this rate. */
 export const clock = Tick.fixed(30)
 export const Post = Scene.simulation({
   name: "PuffinPost", messages: [Jump], events: [Jumped, Busy, Delivered],

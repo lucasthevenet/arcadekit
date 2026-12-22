@@ -7,8 +7,8 @@
  */
 import { Effect, Fiber, Layer, Schema } from "effect"
 import { KeyValueStore } from "effect/persistence"
-import { Actions, Message, Scene, Session, Tick } from "arcadekit"
-import { Canvas, Screen } from "arcadekit/browser"
+import { Input, Message, Scene, Session, Tick } from "arcadekit"
+import { Canvas, Browser } from "arcadekit/browser"
 import { SessionHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
 import { Chart, Dive, height, hz, ReefLogic, room, signature, survey, width, type Chart as Charted } from "./replication.ts"
@@ -43,7 +43,7 @@ export const Specimen = Canvas.scene(Chart).make({
     })
 })
 
-export const ChartScreen = Screen.scene(Chart).make({
+export const ChartScreen = Browser.scene(Chart).make({
   view: (h, chart) => {
     const pilot = own(chart)
     const order = chart.owner
@@ -99,7 +99,7 @@ export const DeckLogic = Deck.logic({
   })
 })
 
-export const DeckView = Screen.scene(DeckLogic).make({
+export const DeckView = Browser.scene(DeckLogic).make({
   view: (h, model) => {
     const link = h.links.reef
     const chart = h.get(charted)
@@ -177,9 +177,9 @@ const served = Layer.effect(Session.Transport)(Effect.gen(function*() {
   })
 }))
 
-const bindings = Layer.provide(Actions.layerBindings({ key: "reef" }), KeyValueStore.layerMemory)
+const bindings = Layer.provide(Input.layerBindings({ key: "reef" }), KeyValueStore.layerMemory)
 const fiber = Effect.runFork(
-  Effect.scoped(Screen.run(DeckView, document.getElementById("reef")!, { actions: [Dive], clock: Tick.fixed(hz) }))
+  Effect.scoped(Browser.run(DeckView, document.getElementById("reef")!, { actions: [Dive], clock: Tick.fixed(hz) }))
     .pipe(Effect.provide(bindings), Effect.provide(served))
 )
 window.addEventListener("pagehide", () => Effect.runFork(Fiber.interrupt(fiber)), { once: true })
