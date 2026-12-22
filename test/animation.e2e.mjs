@@ -19,6 +19,8 @@ browserTest("animation", async open => {
     assert.ok((await score()).includes(text), await score())
   }
   await deliver(() => page.keyboard.press("Space"), "1 / 5")
-  await deliver(() => page.tap("#stage"), "2 / 5")
+  // The finger is aimed beforehand: `page.tap` waits for the stage to settle first, which can outlast the zone.
+  const { x, y, width, height } = await page.locator("#stage").boundingBox()
+  await deliver(() => page.touchscreen.tap(x + width / 2, y + height / 2), "2 / 5")
   assert.ok(await page.locator(".pose").count() > 0)
 })

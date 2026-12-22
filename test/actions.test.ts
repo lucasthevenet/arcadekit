@@ -46,6 +46,45 @@ test("a held button is pressed once, and a repeat button presses again on its re
   assert.ok(repeats.every(frame => Actions.read(frame, Ui.down)))
 })
 
+test("a button let go and pressed again between two ticks is a second press, although both ticks see it held", () => {
+  const Two = Actions.actions("two", {
+    fire: Actions.button([Actions.key("Digit3"), Actions.key("Space"), Actions.press()])
+  })
+  const seat = Actions.sampler({ actions: [Two] })
+  const tick = () => seat.sample().actions["two.fire"]
+  const again = { held: true, pressed: true }, still = { held: true, pressed: false }
+  seat.key("Digit3", true)
+  assert.deepEqual(tick(), again)
+  seat.key("Digit3", false)
+  seat.key("Digit3", true)
+  assert.deepEqual(tick(), again)
+  // The same as a tap so short that the tick after it finds the key up again.
+  seat.key("Digit3", false)
+  seat.key("Digit3", true)
+  seat.key("Digit3", false)
+  assert.deepEqual(tick(), { held: false, pressed: true })
+  assert.equal(tick(), undefined)
+  // Something else that holds the button all the while keeps it one press.
+  seat.key("Digit3", true)
+  assert.deepEqual(tick(), again)
+  seat.key("Space", true)
+  seat.key("Digit3", false)
+  seat.key("Digit3", true)
+  assert.deepEqual(tick(), still)
+  const finger = (id: number, type: "down" | "up") =>
+    seat.pointer({ id, type, device: "touch", x: 0.5, y: 0.5, buttons: 0 })
+  finger(1, "down")
+  seat.key("Digit3", false)
+  seat.key("Space", false)
+  assert.deepEqual(tick(), still)
+  finger(2, "down")
+  finger(1, "up")
+  assert.deepEqual(tick(), still)
+  finger(2, "up")
+  finger(3, "down")
+  assert.deepEqual(tick(), again)
+})
+
 test("repeat defaults to 20 ticks and then every 6", () => {
   assert.deepEqual(Actions.repeatDefault, { delay: 20, interval: 6 })
   const Menu = Actions.actions("menu", { up: Actions.button([Actions.key("ArrowUp")], { repeat: true }) })

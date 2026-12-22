@@ -72,7 +72,8 @@ function shaped(n: number, { deadZone = 0, curve = 1 }: StickOptions) {
  * Sample one seat. The press edge is found here, because only sampling sees a button that went down and up
  * between two ticks, and only the bindings know which actions one physical button drives.
  *
- * A tap shorter than a tick is `{ held: false, pressed: true }`, several taps within one tick are one press,
+ * A tap shorter than a tick is `{ held: false, pressed: true }`, several taps within one tick are one press, a button
+ * let go and pressed again between two ticks is a second press although both ticks see it held,
  * and a `repeat` button is pressed again on its repeat ticks. Axes are quantized to their `steps`, the strongest
  * source wins an axis and any source holds a button. On the tick a physical button goes down, the actions it
  * drives for this seat form one press group, so that routing can tell one button from two.
@@ -175,12 +176,18 @@ export function sampler(options: SamplerOptions): Sampler {
    */
   let released: At | undefined
   const edges = new Set<string>()
+  /** The actions that went from nothing holding them to something, even when the last tick still saw them held. */
+  const starts = new Set<string>()
   const went: string[] = []
   const mouse = { x: 0, y: 0 }
   const scroll = { x: 0, y: 0 }
   let pads: Pads = []
 
+  /** A source goes down. Called before it counts as held, so an action that nothing else holds is pressed by it. */
   function edge(source: string) {
+    for (const action of tracked) {
+      if (action.buttons.some(it => sourceKey(it) === source) && !action.buttons.some(isDown)) starts.add(action.id)
+    }
     if (edges.has(source)) return
     edges.add(source)
     went.push(source)
@@ -212,8 +219,8 @@ export function sampler(options: SamplerOptions): Sampler {
       const pressed = padButton(index)
       if (pressed === down.has(index)) continue
       if (pressed) {
-        down.add(index)
         edge("Pad:" + index)
+        down.add(index)
       } else down.delete(index)
     }
   }
@@ -275,8 +282,8 @@ export function sampler(options: SamplerOptions): Sampler {
     key(code, pressed) {
       if (!codes.has(code) || held.has(code) === pressed) return
       if (pressed) {
-        held.add(code)
         edge("Key:" + code)
+        held.add(code)
       } else held.delete(code)
     },
     pointer(event: Pointer) {
@@ -298,12 +305,12 @@ export function sampler(options: SamplerOptions): Sampler {
       const now = { device: event.device, buttons, x: event.x, y: event.y, ...(event.on && { on: event.on }) }
       if (event.type === "down") tapped.set(event.id, { x: event.x, y: event.y, ...(event.on && { on: event.on }) })
       if (buttons === 0 && event.type !== "move") released = tapped.get(event.id) ?? released
-      if (buttons === 0) touching.delete(event.id)
-      else touching.set(event.id, now)
       for (const source of pointerSources) {
         const before = was !== undefined && matches(source, was)
         if (!before && matches(source, now)) edge(sourceKey(source))
       }
+      if (buttons === 0) touching.delete(event.id)
+      else touching.set(event.id, now)
     },
     wheel(x, y) {
       if (!wheeled) return
@@ -315,6 +322,7 @@ export function sampler(options: SamplerOptions): Sampler {
       held.clear()
       down.clear()
       edges.clear()
+      starts.clear()
       went.length = 0
       mouse.x = mouse.y = 0
       hover.x = hover.y = 0.5
@@ -342,9 +350,8 @@ export function sampler(options: SamplerOptions): Sampler {
           continue
         }
         // An action already held keeps that press: a second source going down is not a second press.
-        const before = action.age > 0
         const holding = action.buttons.some(isDown)
-        let pressed = !before && action.buttons.some(source => edges.has(sourceKey(source)))
+        let pressed = starts.has(action.id)
         if (pressed) action.age = 0
         else if (holding && action.interval > 0 && action.age >= action.delay &&
           (action.age - action.delay) % action.interval === 0) pressed = true
@@ -356,6 +363,7 @@ export function sampler(options: SamplerOptions): Sampler {
       tapped.clear()
       scroll.x = scroll.y = 0
       edges.clear()
+      starts.clear()
       went.length = 0
       return freeze({ actions, groups, messages: [] })
     }

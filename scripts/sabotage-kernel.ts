@@ -144,6 +144,11 @@ const sabotages: readonly Sabotage[] = [
       "        if (holding || pressed) actions[action.id] = { held: holding, pressed }",
       "        if (holding) actions[action.id] = { held: holding, pressed }"
     ]] },
+  { rule: "a button pressed again between two ticks counts as still held", breaks: "a button let go and pressed again",
+    file: "input/sampler.ts",
+    edits: [["let pressed = starts.has(action.id)", "let pressed = action.age === 0 && starts.has(action.id)"]] },
+  { rule: "a second source of a held button presses it again", breaks: "a button let go and pressed again",
+    file: "input/sampler.ts", edits: [[" && !action.buttons.some(isDown)) starts", ") starts"]] },
   { rule: "no press groups", breaks: "confirm and boost on one button", file: "internal/kernel/routing.ts",
     edits: [[
       "      if (winner) {\n        for (const action of group) {",
@@ -313,8 +318,8 @@ const sabotages: readonly Sabotage[] = [
     edits: [["      return transaction.finish()", "      transaction.finish()\n      return transaction.reader"]] },
   { rule: "a timer set in init counts from the node's own mount", breaks: "a node mounted long after the start",
     file: "internal/kernel/program.ts",
-    edits: [["{ key, due: state.tick + Math.max(1, ticks), tag, ...(body !== undefined && { body }) }",
-      "{ key, due: Math.max(1, ticks), tag, ...(body !== undefined && { body }) }"]] }
+    edits: [["{ key, due: dueIn(state.tick, ticks), tag, ...(body !== undefined && { body }) }",
+      "{ key, due: dueIn(0, ticks), tag, ...(body !== undefined && { body }) }"]] }
 ]
 
 const root = join(dirname(import.meta.dirname), "")
@@ -333,7 +338,7 @@ function run(): { readonly failed: readonly string[]; readonly passed: readonly 
   if (built.status !== 0) return { failed: [], passed: [], error: `build failed\n${built.stdout}${built.stderr}` }
   const tested = spawnSync("pnpm", [
     "exec", "vitest", "run", "--project", "unit", "test/scene-kernel.test.ts", "test/scene-world.test.ts",
-    "test/scene-timers.test.ts",
+    "test/scene-timers.test.ts", "test/actions.test.ts",
     "test/scene-invariants.test.ts", "test/scene-rounds.test.ts", "test/scene-checkpoint.test.ts",
     "test/scene-paint.test.ts",
     "--reporter=json",
@@ -357,10 +362,10 @@ function run(): { readonly failed: readonly string[]; readonly passed: readonly 
   // The conformance half of `scene-kernel`, the world suite, which only the production kernel has, and the one
   // check of `scene-paint` that pins what a renderer panel knows about its surface.
   const surfaces = "a panel drawn inside another reads that surface's size"
-  // The timers a scene sets in `init` are checked by a suite of their own.
+  // The timers a scene sets in `init` and the sampler's edges are checked by suites of their own.
   const mine = results.testResults.flatMap(file =>
     file.assertionResults.filter(test =>
-      file.name.endsWith("scene-timers.test.ts") || test.title.startsWith(surfaces) ||
+      file.name.endsWith("scene-timers.test.ts") || file.name.endsWith("actions.test.ts") || test.title.startsWith(surfaces) ||
       test.ancestorTitles.some(title => title.includes("(production)") || title.includes("ECS world") ||
         ["scene invariants", "scene rounds", "scene checkpoint"].includes(title))))
   return {
