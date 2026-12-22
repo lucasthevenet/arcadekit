@@ -14,6 +14,20 @@ import * as Tick from "./Tick.js"
 import type { InvalidMessage, InvalidCheckpoint } from "./internal/errors.js"
 import type * as World from "./internal/world.js"
 import { compile } from "./internal/simulation.js"
+import { isLogic, pick } from "./internal/kernel/contract.js"
+import type { Logic, Pick_, Placement, Shape } from "./internal/kernel/contract.js"
+
+/**
+ * The scene API of the new kernel: one tree, contracts as keys, rounds within a tick.
+ *
+ * `simulation` declares a contract of the replicated simulation and `.logic` implements it. `optional` marks a
+ * dependency that may be missing, and `child` selects one. `Scene.local` and views follow in later releases.
+ */
+export { optional, simulation } from "./internal/kernel/contract.js"
+export type {
+  AnyContract, AnyLogic, Closed, Context, Contract, Dependency, InScope, Logic, Options, Optional, Picks, Placement,
+  Provides, Reader, RequirementsOf, Shape, ShapeOf, ShapeOfLogic, Step, Tier
+} from "./internal/kernel/contract.js"
 
 /**
  * The schema and clock shared by every instance of a scene. The spec also declares which messages, facts, controls and ECS systems the rules can use.
@@ -192,20 +206,28 @@ type ChildOptions<S extends Any> = {
   : { readonly props?: Props<S["spec"]> })
 
 /**
- * Select a named child from the parent model and props. A stable key retains the
- * instance. Change it to restart the child or return false to remove it.
- * Map emitted events to parent messages with a callback or one handler per tag.
+ * Select a child of a `Scene.simulation`, or a named child of a `Scene.define`.
+ *
+ * The first form takes a logic and its placement: a key tells siblings apart, and changing it restarts the scene.
+ * The second form is the old runtime's: a stable key retains the instance, `false` removes it, and `onEmit` maps
+ * emitted events to parent messages with a callback or one handler per tag.
  */
+export function child<S extends Shape, U, B, R>(
+  logic: Logic<S, U, B, R>,
+  ...options: {} extends Placement<S> ? [options?: Placement<S>] : [options: Placement<S>]
+): Pick_<Logic<S, U, B, R>>
 export function child<S extends Any, const H = unknown>(
   scene: S, options: ChildOptions<S> & InferEmit<Fact<S["spec"]>, H>
 ): Child<S, MappedMessage<H>>
-export function child<S extends Any>(scene: S, options: ChildOptions<S>): Child<S> {
+export function child(selected: unknown, given: unknown = {}): unknown {
+  if (isLogic(selected)) return pick(selected as never, given as never)
+  const scene = selected as Any, options = given as ChildOptions<Any>
   if ("session" in options) throw new TypeError("Use join to attach a session")
   if ("input" in options) throw new TypeError("Unknown child option input")
   if ("keys" in options) throw new TypeError("Unknown child option keys")
   const onEmit = resolveOnEmit(options.onEmit)
-  const binding: Child<S> = {
-    scene, key: options.key ?? "", props: "props" in options ? options.props : {} as Props<S["spec"]>,
+  const binding: Child<Any> = {
+    scene, key: options.key ?? "", props: "props" in options ? options.props : {} as Props<Any["spec"]>,
     status: options.status ?? "active", ...(onEmit && { onEmit }),
     join: session => ({ _tag: "Join", target: binding, session }),
     cancelJoin: () => ({ _tag: "CancelJoin", target: binding }),
@@ -324,6 +346,8 @@ export { InvalidMessage, InvalidCheckpoint, InvariantViolation } from "./interna
  * console.log(frame.state.model) // 1
  * ```
  *
+ * @deprecated Use `Scene.simulation` for replicated scenes. `Scene.local` and views follow in later releases, and
+ * the release that completes them removes `define`.
  * @category Constructors
  * @since 1.0.0-alpha.0
  */

@@ -1,0 +1,113 @@
+import { describe, expect, it } from "vitest"
+import { Player } from "arcadekit"
+import { Story } from "arcadekit/testing"
+import { Boat, Countdown, Course, Inventory, Race, RaceLogic, Sail, Scoreboard, Ui } from "../examples/harbor/index.ts"
+
+const one = Player.Id.make("one")
+const two = Player.Id.make("two")
+const roster = [one, two]
+
+/** Steer each boat at its next buoy and hold the throttle open. A race needs a pilot. */
+function pilot(story: Story.Story) {
+  const course = story.model(Course)!
+  for (const player of roster) {
+    const boat = story.model(Boat, player)
+    if (!boat) continue
+    const buoy = course.buoys[boat.rounded % course.buoys.length]!
+    const wanted = Math.atan2(buoy.y - boat.y, buoy.x - boat.x)
+    const off = Math.atan2(Math.sin(wanted - boat.heading), Math.cos(wanted - boat.heading))
+    story.hold(player, Sail.steer, Math.max(-1, Math.min(1, off * 30)))
+    story.hold(player, Sail.throttle, 1)
+  }
+}
+
+const sail = (story: Story.Story, ticks: number) => {
+  for (let i = 0; i < ticks; i++) {
+    pilot(story)
+    story.tick()
+  }
+}
+
+describe("harbor rush, headless", () => {
+  it("runs a race from the countdown to the finish", () => {
+    const story = Story.simulate(RaceLogic, { props: { laps: 1 }, roster, seed: 7 })
+    expect(story.model(Race)).toEqual({ phase: "Start" })
+
+    // While the countdown exists it captures every `sail.*`, so the boats cannot move.
+    sail(story, 60)
+    expect(story.input(Boat, one)).toEqual({ steer: 0, throttle: 0, boost: false, inventory: false })
+    expect(story.model(Boat, one)?.x).toBe(10)
+
+    sail(story, 121)
+    expect(story.model(Race)).toEqual({ phase: "Racing" })
+    expect(story.model(Countdown)).toBeUndefined()
+    expect(story.input(Boat, one)?.throttle).toBe(1)
+
+    for (let i = 0; i < 4000 && story.model(Race)?.phase !== "Over"; i++) {
+      pilot(story)
+      story.tick()
+    }
+    expect(story.model(Race)).toEqual({ phase: "Over" })
+    expect(story.model(Course)?.finished.length).toBeGreaterThanOrEqual(1)
+    expect(story.model(Scoreboard)?.laps[one]).toBe(1)
+    expect(story.events.filter(event => event.tag === "RaceOver")).toHaveLength(1)
+  })
+
+  it("decides a photo finish by tree order", () => {
+    const story = Story.simulate(RaceLogic, { props: { laps: 1 }, roster, seed: 7 })
+    sail(story, 181)
+    while (roster.some(player => (story.model(Boat, player)?.rounded ?? 0) < 2)) {
+      pilot(story)
+      story.tick()
+    }
+
+    // Put both boats the same distance short of the last buoy, far enough apart not to draft.
+    const last = story.model(Course)!.buoys[2]!
+    const saved = JSON.parse(story.checkpoint()) as {
+      nodes: { path: string; model: Record<string, number> }[]
+    }
+    const placed = { [`Boat:${one}`]: Math.PI, [`Boat:${two}`]: Math.PI / 2 }
+    for (const node of saved.nodes) {
+      const bearing = placed[node.path.slice(node.path.lastIndexOf("/") + 1)]
+      if (bearing === undefined) continue
+      node.model["x"] = last.x + Math.cos(bearing) * 4.4
+      node.model["y"] = last.y + Math.sin(bearing) * 4.4
+      node.model["heading"] = bearing + Math.PI
+      node.model["boost"] = 0
+    }
+    story.restore(JSON.stringify(saved))
+    for (const player of roster) story.hold(player, Sail.steer, 0)
+    while (story.model(Race)?.phase !== "Over") story.tick()
+
+    // One tick, two boats home: the roster decides, because Boat:one commits before Boat:two.
+    expect(story.model(Course)?.finished).toEqual([one, two])
+    const won = story.events.filter(event => event.tag === "Won")
+    expect(won).toHaveLength(1)
+    expect(won[0]?.body).toEqual({ _tag: "Won", player: one })
+    expect(story.model(Scoreboard)?.laps).toEqual({ [one]: 1, [two]: 1 })
+  })
+
+  it("keeps a boat's own steering inside its open inventory", () => {
+    const story = Story.simulate(RaceLogic, { props: { laps: 1 }, roster, seed: 7 })
+    sail(story, 181)
+
+    story.press(one, Sail.inventory)
+    expect(story.model(Inventory)).toEqual({ index: 0 })
+
+    // The modal captures `ui.*` and `sail.steer` of its own player only.
+    story.hold(one, Sail.steer, 1)
+    story.hold(two, Sail.steer, 1)
+    story.hold(one, Sail.boost, true)
+    story.tick()
+    expect(story.input(Boat, one)?.steer).toBe(0)
+    expect(story.input(Boat, two)?.steer).toBe(1)
+    expect(story.input(Boat, one)?.boost).toBe(true)
+    expect(story.input(Inventory)?.confirm).toBe(false)
+
+    // Confirm uses the selected item, which the boat hears as an event and the bag closes behind it.
+    story.press(one, Ui.confirm)
+    expect(story.model(Boat, one)?.boost).toBeGreaterThan(100)
+    expect(story.model(Inventory)).toBeUndefined()
+    expect(story.events.some(event => event.tag === "Used")).toBe(true)
+  })
+})
