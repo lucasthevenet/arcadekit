@@ -1,9 +1,9 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Effect, Option, Result, Schema } from "effect"
-import { Actions, Player, Scene, Session, Tick } from "arcadekit"
+import { Actions, Player, Scene, Session } from "arcadekit"
 import { Ability } from "arcadekit/abilities"
-import { Component, Prefab, Query, World } from "arcadekit/ecs"
+import { Component, Entity, Prefab, Query, World } from "arcadekit/ecs"
 import { Save } from "arcadekit/save"
 import { Story } from "arcadekit/testing"
 import {
@@ -198,36 +198,41 @@ it.effect("ECS actors keep separate timers and typed targets in checkpoint and d
   const powers = Component.value("Powers", Kit.schema)
   const player = Prefab.make("Player", { powers })
   const actors = Query.make({ read: { powers } })
-  const flight = Scene.define({
-    name: "Formation", clock: Tick.fixed(60), model: Schema.Int, world: World.define({ components: [powers] })
-  }).logic({
+  const Formation = Scene.simulation({
+    name: "Formation", model: Schema.Int, world: World.define({ components: [powers] })
+  })
+  const FormationLogic = Formation.logic({
     init({ world }) {
       world.spawn(player, { powers: use(Kit.initial(), land) })
       world.spawn(player, { powers: Kit.initial() })
       return 0
     },
-    step({ model, world }) {
-      let total = model
-      for (const row of world.rows(actors)) {
+    step($) {
+      let total = $.model
+      const next: [Entity.Entity, State][] = []
+      for (const row of $.world.rows(actors)) {
         const { state, pulse } = Kit.step(row.powers)
         if (pulse?.request._tag === "Land") total += pulse.request.target.pad
-        world.set(row.entity, powers, state)
+        next.push([row.entity, state])
       }
-      return total
+      return $.write(world => {
+        for (const [entity, state] of next) world.set(entity, powers, state)
+      }).set(total)
     }
   })
-  let live = flight.initial({})
-  for (let i = 0; i < 4; i++) live = flight.step(live).state
-  assert.equal(live.model, 7)
-  const mid = live.world.rows(actors)[0]!.powers
-  assert.equal(live.world.rows(actors)[1]!.powers.resources.energy, 8)
-  let restored = yield* flight.restore(flight.checkpoint(live))
+  const live = Story.simulate(FormationLogic)
+  live.tick(4)
+  assert.equal(live.model(Formation), 7)
+  const mid = live.world(Formation)!.rows(actors)[0]!.powers
+  assert.equal(live.world(Formation)!.rows(actors)[1]!.powers.resources.energy, 8)
+  const restored = Story.simulate(FormationLogic)
+  restored.restore(live.checkpoint())
   for (let i = 0; i < 8; i++) {
-    live = flight.step(live).state
-    restored = flight.step(restored).state
-    assert.equal(flight.checkpoint(live), flight.checkpoint(restored))
+    live.tick()
+    restored.tick()
+    assert.equal(live.checkpoint(), restored.checkpoint())
   }
-  assert.equal(restored.model, 21)
+  assert.equal(restored.model(Formation), 21)
   const profile = Save.define("flight", { version: 1, schema: Kit.schema })
   yield* Effect.gen(function*() {
     yield* profile.write({ slot: "A", expectedRevision: 0, value: mid })

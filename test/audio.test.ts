@@ -1,12 +1,12 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
-import { Deferred, Effect, Exit, Fiber, Layer, Schema, Scope } from "effect"
-import { Event, Session, Policy, Scene, Tick } from "arcadekit"
+import { Deferred, Effect, Exit, Fiber, Layer, Scope } from "effect"
+import { Event, Scene, Session } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Audio } from "arcadekit/audio"
 import { WebAudio } from "arcadekit/browser"
-import { Boost, Boosted, Finished, Race } from "./legacy-race.ts"
-import { Start, WindRelay } from "./legacy-relay.ts"
+import { Screen } from "arcadekit/browser"
+import { Story } from "arcadekit/testing"
 
 const withAudio = <E>(
   program: Effect.Effect<void, E, Scope.Scope | Asset.Store | Audio.Mixer>,
@@ -136,91 +136,6 @@ it.live("Web Audio reports a typed initialization failure on a headless host", (
   assert.equal(error.reason, "unavailable")
 }))
 
-it.live("a confirmed cue is delivered once per fact even for reused event objects and repeated policy registration", () => {
-  class Bell extends Event.make("Bell") {}
-  const bell = new Bell()
-  const Round = Scene.define({
-    name: "Round", clock: Tick.fixed(60), model: Schema.Struct({}), events: [Bell]
-  }).logic({
-    init: () => ({}),
-    step: $ => $.emit(bell, bell)
-  })
-  const cue = Audio.on(Round, Bell, { clip: sound, delivery: "confirmed" })
-  const game = Round.pipe(Scene.withPolicy(cue), Scene.withPolicy(cue))
-  let played = 0
-  return withAudio(Effect.gen(function*() {
-    for (let i = 1; i <= 2; i++) {
-      const session = yield* Session.open(game, {})
-      yield* session.step()
-      yield* session.step()
-      while (played < i * 4) yield* Effect.sleep(1)
-      assert.equal(played, i * 4)
-      yield* session.stop
-      assert.equal((yield* Asset.stats).leases, 0)
-    }
-  }), { trace: e => { if (e._tag === "Play") played++ } })
-}, 4000)
-
-it.live("a scene loop ends on replacement while a match-owned finish cue lives through results", () => {
-  const events: Audio.Trace[] = []
-  return withAudio(Effect.gen(function*() {
-    const cue = Audio.on(Race, Finished, { clip: sound, bus: "effects" })
-    const game = WindRelay.pipe(
-      Scene.withPolicy(cue),
-      Scene.withPreparation(Scene.resources(Race, () => Audio.play(sound, { loop: true, bus: "music" })))
-    )
-    const match = yield* Session.open(game, {})
-    yield* match.send(WindRelay, new Start({ runId: "one" }))
-    while ((yield* match.step()).state.pending) yield* Effect.sleep(1)
-    assert.equal((yield* Audio.stats).buses.music?.voices, 1)
-    for (let i = 0; i < 100; i++) yield* match.step()
-    assert.equal(yield* match.read(s => s.current.name), "Results")
-    while (events.filter(e => e._tag === "Play").length < 2) yield* Effect.sleep(1)
-    const stats = yield* Audio.stats
-    assert.equal(stats.buses.music?.voices, 0)
-    assert.equal(stats.buses.effects?.voices, 1)
-    yield* match.stop
-    assert.equal((yield* Audio.stats).voices, 0)
-    assert.equal((yield* Asset.stats).leases, 0)
-  }), { durationMs: 60_000, trace: event => events.push(event) })
-}, 4000)
-
-it.live("a stalled clip cannot block the next policy and stopping the match aborts the load", () => {
-  let aborted = false
-  const fetched = Deferred.makeUnsafe<void>()
-  const saved = Deferred.makeUnsafe<void>()
-  return withAudio(Effect.gen(function*() {
-    const cue = Audio.on(Race, Boosted, { clip: sound })
-    const save = Policy.on(Race, Boosted).make(() => Deferred.succeed(saved, undefined))
-    const session = yield* Session.open(Race.pipe(
-      Scene.withPolicy(cue), Scene.withPolicy(save)
-    ), { runId: "local" })
-    yield* session.send(new Boost())
-    yield* session.step()
-    yield* Deferred.await(fetched)
-    yield* Deferred.await(saved)
-    yield* session.stop
-    assert.equal(aborted, true)
-    assert.equal((yield* Asset.stats).loading, 0)
-  }), {}, { fetch: (_, { signal }) => new Promise((_, reject) => {
-    Deferred.doneUnsafe(fetched, Exit.void)
-    signal.addEventListener("abort", () => { aborted = true; reject(signal.reason) })
-  }) })
-}, 4000)
-
-it.live("a failed cue reports the error without terminating the match", () => {
-  const errors: Array<Asset.LoadError | Audio.AudioError> = []
-  return withAudio(Effect.gen(function*() {
-    const cue = Audio.on(Race, Boosted, { clip: sound, onError: error => errors.push(error) })
-    const session = yield* Session.open(Race.pipe(Scene.withPolicy(cue)), { runId: "local" })
-    yield* session.send(new Boost())
-    yield* session.step()
-    while (!errors.length) yield* Effect.sleep(1)
-    assert.ok(errors[0] instanceof Asset.LoadError)
-    assert.equal((yield* session.step()).state.tick, 2)
-  }), {}, { fetch: async () => new Response(null, { status: 404 }) })
-}, 4000)
-
 it.live("music.stop also cancels the outgoing side of an unfinished crossfade", () =>
   withAudio(Effect.gen(function*() {
     const music = yield* Audio.music
@@ -287,15 +202,32 @@ it.live("failed preparation and failed playback release partial work in a live c
     assert.equal((yield* Effect.flip(mixer.unlock)).reason, "closed")
   })), 4000)
 
-it.live("policy confirmations match event positions across a scene replacement", () =>
-  withAudio(Effect.gen(function*() {
-    const received = yield* Deferred.make<Policy.Confirmation>()
-    const policy = Policy.on(Race, Boosted).make(({ confirmation }) => Deferred.succeed(received, confirmation))
-    const match = yield* Session.open(WindRelay.pipe(Scene.withPolicy(policy)), {})
-    yield* match.send(WindRelay, new Start({ runId: "two" }))
-    yield* match.step()
-    const instance = yield* match.read(s => s.current.id)
-    yield* match.send(Race, new Boost())
-    yield* match.step()
-    assert.deepEqual(yield* Deferred.await(received), { instance, tick: 2, index: 0 })
-  })), 4000)
+it.live("one cue per fact, even when the same event object is emitted twice", () => {
+  class Bell extends Event.make("Bell") {}
+  // One instance, emitted twice in the same transition: a cue follows the fact, not the object.
+  const bell = new Bell()
+  const Round = Scene.simulation({ name: "Round", events: [Bell] })
+  const RoundLogic = Round.logic({ step: $ => $.emit(bell).emit(bell) })
+  const Hall = Scene.local({ name: "Hall" })
+  const HallLogic = Hall.logic({
+    uses: [Scene.optional(Round)],
+    children: () => ({ round: Session.local(RoundLogic) }),
+    on: { Round: { Bell: $ => $.run(Audio.cue(sound)) } }
+  })
+  let played = 0
+  const device = Audio.silent({ trace: event => { if (event._tag === "Play") played++ } })
+  return Effect.scoped(Effect.gen(function*() {
+    const story = yield* Story.run(Screen.scene(HallLogic).make({ view: h => h.p("") }))
+    yield* story.tick()
+    yield* story.tick()
+    while (played < 4) yield* Effect.sleep(1)
+    // Two facts a tick, two cues a tick: the second emit of the same object is its own fact.
+    yield* Effect.sleep(50)
+    assert.equal(played, 4)
+    yield* story.tick()
+    while (played < 6) yield* Effect.sleep(1)
+    yield* Effect.sleep(50)
+    assert.equal(played, 6)
+  })).pipe(Effect.provide(Layer.merge(Asset.layer(), device)))
+}, 10_000)
+

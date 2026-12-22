@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Actions, Event, Player, Scene, Session, Tick } from "arcadekit"
+import { Actions, Event, Player, Scene, Session } from "arcadekit"
 import { Component, Phase, Prefab, Query, System, World } from "arcadekit/ecs"
 import { Story } from "arcadekit/testing"
 import { Meadow, MeadowLogic, Select, Weather } from "../examples/ai/ai.ts"
@@ -217,7 +217,7 @@ it("invalid trees, asynchronous actions and invalid board updates are rejected",
   assert.throws(() => asyncGuard.step(asyncGuard.initial(0)), /boolean/)
 })
 
-it.effect("agents sharing a tree keep independent ECS cursors after checkpoint and restore", () => Effect.gen(function*() {
+it("agents sharing a tree keep independent ECS cursors after checkpoint and restore", () => {
   const Brain = Component.value("Brain", work.schema)
   const Mode = Component.value("Mode", duty.schema)
   const Worker = Prefab.make("Worker", { brain: Brain, mode: Mode })
@@ -229,30 +229,33 @@ it.effect("agents sharing a tree keep independent ECS cursors after checkpoint a
         row.mode = duty.step(row.mode).state
       })
     })
-  const factory = Scene.define({
-    name: "Factory", clock: Tick.fixed(60), model: Schema.Struct({}),
-    world: World.define({ components: [Brain, Mode], systems: [decide] })
-  }).logic({
+  const Factory = Scene.simulation({
+    name: "Factory", world: World.define({ components: [Brain, Mode], systems: [decide] })
+  })
+  const FactoryLogic = Factory.logic({
     init({ world }) {
       for (let i = 0; i < 32; i++) world.spawn(Worker, { brain: newWorker(), mode: duty.initial() })
       return {}
     }
   })
-  const first = factory.step(factory.initial({})).state
-  const saved = factory.checkpoint(first)
-  let restored = yield* factory.restore(saved)
-  let live = first
+  const live = Story.simulate(FactoryLogic)
+  live.tick()
+  const saved = live.checkpoint()
+  const restored = Story.simulate(FactoryLogic)
+  restored.restore(saved)
   for (let i = 0; i < 5; i++) {
-    live = factory.step(live).state
-    restored = factory.step(restored).state
-    assert.equal(factory.checkpoint(restored), factory.checkpoint(live))
+    live.tick()
+    restored.tick()
+    assert.equal(restored.checkpoint(), live.checkpoint())
   }
-  for (const row of restored.world.rows(agents)) {
+  for (const row of restored.world(Factory)!.rows(agents)) {
     assert.equal(row.mode.value, "Asleep")
     assert.equal(row.brain.board.paid, row.entity.index % 2 ? 2 : 1)
   }
-  assert.equal(factory.checkpoint(first), saved)
-}))
+  const again = Story.simulate(FactoryLogic)
+  again.restore(saved)
+  assert.equal(again.checkpoint(), saved)
+})
 
 const keeper = Player.Id.make("0")
 

@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert"
 import { readFileSync } from "node:fs"
 import { it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Actions, Player, Scene, Session, Tick } from "arcadekit"
+import { Actions, Player, Scene, Session } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Component, Prefab, Query, World } from "arcadekit/ecs"
 import { Level, Partition, Region } from "arcadekit/level"
@@ -124,33 +124,38 @@ it("glTF walks only the selected scene in source order and composes column-major
   }
 })
 
-it.live("spawn bindings survive ECS restore and unloading never removes a recycled slot", () => Effect.gen(function*() {
+it("spawn bindings survive ECS restore and unloading never removes a recycled slot", () => {
   const points = Component.value("Points", Schema.Int)
   const gem = Prefab.make("Gem", { points })
   const query = Query.make({ read: { points } })
-  const scene = Scene.define({
-    name: "Vault", clock: Tick.fixed(60), world: World.define({ components: [points] }),
-    prepared: things.schema, model: Schema.Struct({ links: Level.linksSchema })
-  }).logic({
-    init: ({ world, prepared }) => ({
-      links: Level.spawn(prepared, { Gem: s => world.spawn(gem, s.props), Start: () => undefined })
+  const Vault = Scene.simulation({
+    name: "Vault", world: World.define({ components: [points] }),
+    props: things.schema, model: Schema.Struct({ links: Level.linksSchema })
+  })
+  const VaultLogic = Vault.logic({
+    init: ({ world, props }) => ({
+      links: Level.spawn(props, { Gem: s => world.spawn(gem, s.props), Start: () => undefined })
     }),
-    step({ world, tick, model }) {
-      if (tick === 1 || tick === 3) Level.despawn(world, model.links)
-      if (tick === 2) world.spawn(gem, { points: 100 })
-      return model
+    step($) {
+      const links = $.model.links
+      if ($.tick === 1 || $.tick === 3) return $.write(world => void Level.despawn(world, links))
+      if ($.tick === 2) return $.write(world => void world.spawn(gem, { points: 100 }))
+      return $
     }
   })
-  const first = scene.initial({}, { prepared: plan })
-  assert.equal(first.world.rows(query)[0]!.points, 7)
-  const restored = yield* scene.restore(scene.checkpoint(first))
-  const empty = scene.step(restored).state
-  assert.equal(empty.world.size, 0)
-  const second = scene.step(scene.step(empty).state).state.world.rows(query)[0]!
+  const first = Story.simulate(VaultLogic, { props: plan })
+  assert.equal(first.world(Vault)!.rows(query)[0]!.points, 7)
+  const links = first.model(Vault)!.links
+  const story = Story.simulate(VaultLogic, { props: plan })
+  story.restore(first.checkpoint())
+  story.tick()
+  assert.equal(story.world(Vault)!.size, 0)
+  story.tick(2)
+  const second = story.world(Vault)!.rows(query)[0]!
   assert.equal(second.points, 100)
-  assert.equal(second.entity.index, first.model.links[0]!.entity.index)
-  assert.notEqual(second.entity.generation, first.model.links[0]!.entity.generation)
-}))
+  assert.equal(second.entity.index, links[0]!.entity.index)
+  assert.notEqual(second.entity.generation, links[0]!.entity.generation)
+})
 
 const box = (x: number) => Bounds2.make(Vec2.make(x, -5), Vec2.make(x + 10, 5))
 

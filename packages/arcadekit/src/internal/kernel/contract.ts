@@ -794,6 +794,14 @@ const declare = <T extends Tier>(tier: T) => (options: Options & { readonly shar
     throw new TypeError("A scene needs a name without a slash or a colon")
   }
   unique(options.name, options.messages)
+  for (const message of options.messages ?? []) {
+    // Only an engine in this scene's own world raises such a message, so a scene that declares one whose producer is
+    // not in its plan would wait for it forever. The mistake is a typo in a plan, so it is caught at declaration.
+    if (message.source !== "engine") continue
+    if (!options.world?.["~arcadekit/World"].produces(message)) {
+      throw new TypeError(`${options.name}: missing engine producer for ${message.tag}`)
+    }
+  }
   const compiled: Compiled = Object.freeze({
     options,
     tier,

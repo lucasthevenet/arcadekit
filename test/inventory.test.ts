@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Effect, Option, Result, Schema } from "effect"
-import { Actions, Player, Scene, Session, Tick } from "arcadekit"
+import { Actions, Player, Scene, Session } from "arcadekit"
 import { Component, Prefab, Query, World } from "arcadekit/ecs"
 import { Crafting, Inventory } from "arcadekit/inventory"
 import { Save } from "arcadekit/save"
@@ -153,27 +153,33 @@ it.effect("ECS owners and durable profiles preserve exact slots on restore", () 
   const owner = Prefab.make("Owner", { backpack })
   const query = Query.make({ read: { backpack } })
   const initial = ok(Bag.move(Bag.initial({ Clay: 3 }), 0, 3, 2))
-  const scene = Scene.define({
-    name: "Market", clock: Tick.fixed(30), model: Schema.Int, world: World.define({ components: [backpack] })
-  }).logic({
+  const Market = Scene.simulation({
+    name: "Market", model: Schema.Int, world: World.define({ components: [backpack] })
+  })
+  const MarketLogic = Market.logic({
     init({ world }) {
       world.spawn(owner, { backpack: initial })
       world.spawn(owner, { backpack: Bag.initial() })
       return 0
     },
-    step({ world, model }) {
-      const rows = world.rows(query)
+    step($) {
+      const rows = $.world.rows(query)
       const a = rows[0]!, b = rows[1]!
       const next = ok(Bag.transfer(a.backpack, b.backpack, { Clay: 1 }))
-      world.set(a.entity, backpack, next.source)
-      world.set(b.entity, backpack, next.target)
-      return model + 1
+      return $.write(world => {
+        world.set(a.entity, backpack, next.source)
+        world.set(b.entity, backpack, next.target)
+      }).set($.model + 1)
     }
   })
-  const state = scene.initial({})
-  const restored = yield* scene.restore(scene.checkpoint(state))
-  assert.deepEqual(restored.world.rows(query)[0]!.backpack, initial)
-  assert.equal(scene.checkpoint(scene.step(restored).state), scene.checkpoint(scene.step(state).state))
+  const story = Story.simulate(MarketLogic)
+  const start = story.checkpoint()
+  const restored = Story.simulate(MarketLogic)
+  restored.restore(start)
+  assert.deepEqual(restored.world(Market)!.rows(query)[0]!.backpack, initial)
+  restored.tick()
+  story.tick()
+  assert.equal(restored.checkpoint(), story.checkpoint())
   const profile = Save.define("pack", { version: 1, schema: Bag.schema })
   yield* Effect.gen(function*() {
     yield* profile.write({ slot: "a", value: initial, expectedRevision: 0 })

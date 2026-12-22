@@ -438,8 +438,8 @@ The two relay cases moved to `test/players-arena.test.ts` with the `players` fam
 | a latest reply replaces uninterruptible work and maps typed errors | `Command.latest` keeps the newest answer per key | kept as is — the `Command` module survives; `$.run` takes a ticket (MIGRATION.md §8) |
 | serial starts the next job after release, and overflow is explicit | `Command.serial`, and a full queue is an error | kept as is |
 | bounded parallel execution, drop and keyed cancellation | `Command.parallel`, `dropWhileBusy`, `cancel` | kept as is |
-| stable subscription keys retain one stream and release on removal | One stream per key, released on removal | covered by `test/scene-feeds.test.ts: keeps one lane per key, so a newer ticket replaces the answer of an older one` and `: delivers until the scene unwatches it` |
-| scene replacement retires the previous owner even for the same scene type | A replaced node's command owner is retired even when the logic is the same | covered by `test/scene-feeds.test.ts: stops the feed when the scene unmounts, and the next life starts without one` |
+| stable subscription keys retain one stream and release on removal | One stream per key, released on removal | kept as is — the case drives `Command.open`/`Subscription` directly, with no scene; the kernel's own lane rules are additionally covered by `test/scene-feeds.test.ts: keeps one lane per key, so a newer ticket replaces the answer of an older one` and `: delivers until the scene unwatches it` |
+| scene replacement retires the previous owner even for the same scene type | A replaced node's command owner is retired even when the logic is the same | **moved to `test/legacy-commands.test.ts`**, delete in phase 6 (covered by `test/scene-feeds.test.ts: stops the feed when the scene unmounts, and the next life starts without one` and `: stops a pending ticket when the scene that started it unmounts`, both verified) |
 | `commands.contract.ts` (8 type cases) | A command's services and failures must be handled before dispatch; a subscription produces messages through a stream | kept as is for the `Command`/`Subscription` half; the `Session.open(Radio, {})` cases are **rewritten in `test/scene-api.contract.ts`** against `Scene.Closed<R>` |
 
 ## test/scene-commands.test.ts — 2 cases
@@ -512,42 +512,43 @@ Imports `examples/multiplayer` and `ClientHost`/`ServerHost`.
 
 The ECS semantics survive unchanged (`Scene.simulation({ world })`, `$.write`, `$.world`, DESIGN.md §10 "The ECS
 world", MIGRATION.md §4). What changes is the harness: `scene.initial/step/checkpoint` becomes `Story.simulate`, and
-reading the world needs the `Story.world` I added.
+reading the world needs the `Story.world` I added. The rewrites landed **in each ECS file itself**; there is no
+`test/ecs-scenes.test.ts`, and none of `test/ecs*.test.ts` uses `Scene.define` any more.
 
 | Test | Rule it protects | Disposition |
 | --- | --- | --- |
-| decision facts spawn before motion, system facts drive the model and the existing story cursor | Systems of the decision phases run before motion; a system's message reaches the scene's own `update` | covered by `test/scene-world.test.ts: runs its systems in round 0, around the messages and the step`; the row-level assertions are **rewritten in `test/ecs-scenes.test.ts`** using `story.world(Couriers)` |
-| a system fact can route a live game, and a replacement owns a fresh world | A system's fact can change the parent's selection, and a re-selected child gets a fresh world | rewritten in `test/ecs-scenes.test.ts` (the parent reacts through `uses` + `on` instead of `onEmit`, one round later — the assertion change) |
+| decision facts spawn before motion, system facts drive the model and the existing story cursor | Systems of the decision phases run before motion; a system's message reaches the scene's own `update` | covered by `test/scene-world.test.ts: runs its systems in round 0, around the messages and the step`; the row-level assertions are **rewritten in `test/ecs.test.ts` (in place)** using `story.world(Couriers)` |
+| a system fact can route a live game, and a replacement owns a fresh world | A system's fact can change the parent's selection, and a re-selected child gets a fresh world | rewritten in `test/ecs.test.ts` (in place) (the parent reacts through `uses` + `on` instead of `onEmit`, one round later — the assertion change) |
 | entity identity is world-local, generation-safe and stable across immutable snapshots | — | kept as is — pure `World` API, no `Scene` involved beyond `Course.initial` |
-| same-phase structural changes wait for the barrier and later phases see them | A structural change inside a phase lands at the barrier | rewritten in `test/ecs-scenes.test.ts` (`Scene.simulation({ world })` + `story.world`) |
-| resource access, sparse values, inputs, frequency and system order are explicit | Resources, `System.every`, `System.when`, `System.after` and declared inputs | rewritten in `test/ecs-scenes.test.ts`; the system-input half is covered by `test/scene-world.test.ts: gives every system the routed actions of each member` |
-| `ecs.contract.ts` (31 type cases) | Query aliasing, component kinds, resource access and system declarations are typed | kept as is for the `ecs` half; the few `Scene.define({ world })` lines are **rewritten in `test/ecs-scenes.test.ts`** |
+| same-phase structural changes wait for the barrier and later phases see them | A structural change inside a phase lands at the barrier | rewritten in `test/ecs.test.ts` (in place) (`Scene.simulation({ world })` + `story.world`) |
+| resource access, sparse values, inputs, frequency and system order are explicit | Resources, `System.every`, `System.when`, `System.after` and declared inputs | rewritten in `test/ecs.test.ts` (in place); the system-input half is covered by `test/scene-world.test.ts: gives every system the routed actions of each member` |
+| `ecs.contract.ts` (31 type cases) | Query aliasing, component kinds, resource access and system declarations are typed | kept as is for the `ecs` half; the few `Scene.define({ world })` lines are **rewritten in `test/ecs.test.ts` (in place)** |
 
 ## test/ecs-systems.test.ts — 10 cases
 
 | Test | Rule it protects | Disposition |
 | --- | --- | --- |
 | compilation orders phases and dependencies and rejects ambiguous schedules | `System.plan` orders by phase then dependency and refuses cycles, duplicates, unordered writes and phase reversals | kept as is — pure `System`/`World` API |
-| systems must declare compatible scene inputs and facts | A system's events and actions must be declared by the scene that hosts its world | covered by `test/scene-world.test.ts: refuses a world on a local scene and a system that reads an action the scene does not list`; the event half is **rewritten in `test/ecs-scenes.test.ts`** |
-| rows, resources, commands, and scene writers expire and no read aliases allow writes | Borrowed rows, resources and writers expire at the end of their callback | rewritten in `test/ecs-scenes.test.ts` (`init`'s writer and `$.write`'s writer both expire) |
+| systems must declare compatible scene inputs and facts | A system's events and actions must be declared by the scene that hosts its world | covered by `test/scene-world.test.ts: refuses a world on a local scene and a system that reads an action the scene does not list`; the event half is **rewritten in `test/ecs-systems.test.ts` (in place)** |
+| rows, resources, commands, and scene writers expire and no read aliases allow writes | Borrowed rows, resources and writers expire at the end of their callback | rewritten in `test/ecs-systems.test.ts` (in place) (`init`'s writer and `$.write`'s writer both expire) |
 | chunk and row kernels agree on holes, multiple blocks and a tail without exposing live buffers | — | kept as is |
-| a throwing kernel leaves no partial updates and the session keeps its last checkpoint | A throwing system leaves no partial write, and the session keeps its previous checkpoint | rewritten in `test/ecs-scenes.test.ts`; the session half is covered by `test/scene-kernel.test.ts: 64 rounds settle, and a 65th fails the tick and leaves the last commit alone` |
-| packed fields validate on ingestion, and invalid runtime callbacks cannot bypass synchrony | — | kept as is for the field half; the "a system must be synchronous" half is **rewritten in `test/ecs-scenes.test.ts`** |
-| delivers system output in order after return, with no external receipts | A system's sends and emits are delivered in order *after* it returns, and produce no receipt | rewritten in `test/ecs-scenes.test.ts`; the "no receipt" clause is **gone** (finding 8) |
+| a throwing kernel leaves no partial updates and the session keeps its last checkpoint | A throwing system leaves no partial write, and the session keeps its previous checkpoint | rewritten in `test/ecs-systems.test.ts` (in place); the session half is covered by `test/scene-kernel.test.ts: 64 rounds settle, and a 65th fails the tick and leaves the last commit alone` |
+| packed fields validate on ingestion, and invalid runtime callbacks cannot bypass synchrony | — | kept as is for the field half; the "a system must be synchronous" half is **rewritten in `test/ecs-systems.test.ts` (in place)** |
+| delivers system output in order after return, with no external receipts | A system's sends and emits are delivered in order *after* it returns, and produce no receipt | rewritten in `test/ecs-systems.test.ts` (in place); the "no receipt" clause is **gone** (finding 8) |
 | does not route output events back to update | An output event is never an update handler | covered by `test/scene-api.contract.ts` (`update` is keyed by `Tagged<S["message"]>` alone) |
-| late game messages observe a frozen gameplay model and cannot hide an asynchronous step | A late-phase system's message sees the model the step settled on | rewritten in `test/ecs-scenes.test.ts` |
+| late game messages observe a frozen gameplay model and cannot hide an asynchronous step | A late-phase system's message sees the model the step settled on | rewritten in `test/ecs-systems.test.ts` (in place) |
 | packed chunks use native integer widths and reject non-finite float writes atomically | — | kept as is |
 
 ## test/ecs-replay.test.ts — 3 cases, test/ecs-relations.test.ts — 4 cases
 
 | Test | Rule it protects | Disposition |
 | --- | --- | --- |
-| `ecs-replay`: a checkpoint preserves slot reuse order, codecs, resources, random draws and subsequent motion | A world's free list, codecs, resources and per-tick random draws round-trip a checkpoint and keep producing the same motion | rewritten in `test/ecs-scenes.test.ts` using `story.checkpoint()`/`story.restore()` and `story.world`. **Note the semantic change** MIGRATION.md §4 records: `random.for(key)` inside a world frame is now per-tick, not a stream across ticks |
-| `ecs-replay`: restore rejects malformed rows, slot references, unknown keys and incompatible plans | 11 malformed world shapes and an incompatible plan are refused | covered by `test/scene-world-rollback.test.ts: refuses a checkpoint whose systems are no longer the ones that saved it` for the plan half; the malformed-shape half is **rewritten in `test/ecs-scenes.test.ts`** |
-| `ecs-replay`: branching from the same state shares no writes, commands or cached query results | Two branches of one state share nothing | rewritten in `test/ecs-scenes.test.ts` |
-| `ecs-relations`: one outgoing link, many links, deterministic reverse lookup and parent cycle checks | — | kept as is — pure `World` API; only the `scene.initial({}).world` harness changes, **rewritten in `test/ecs-scenes.test.ts`** |
+| `ecs-replay`: a checkpoint preserves slot reuse order, codecs, resources, random draws and subsequent motion | A world's free list, codecs, resources and per-tick random draws round-trip a checkpoint and keep producing the same motion | rewritten in `test/ecs-replay.test.ts` (in place) using `story.checkpoint()`/`story.restore()` and `story.world`. **Note the semantic change** MIGRATION.md §4 records: `random.for(key)` inside a world frame is now per-tick, not a stream across ticks |
+| `ecs-replay`: restore rejects malformed rows, slot references, unknown keys and incompatible plans | 11 malformed world shapes and an incompatible plan are refused | covered by `test/scene-world-rollback.test.ts: refuses a checkpoint whose systems are no longer the ones that saved it` for the plan half; the malformed-shape half is **rewritten in `test/ecs-replay.test.ts` (in place)** |
+| `ecs-replay`: branching from the same state shares no writes, commands or cached query results | Two branches of one state share nothing | rewritten in `test/ecs-replay.test.ts` (in place) |
+| `ecs-relations`: one outgoing link, many links, deterministic reverse lookup and parent cycle checks | — | kept as is — pure `World` API; only the `scene.initial({}).world` harness changes, **rewritten in `test/ecs-relations.test.ts` (in place)** |
 | `ecs-relations`: deletion computes the complete cascade, checks surviving references and clears dangling edges | — | kept as is (same harness note) |
-| `ecs-relations`: relation checkpoints restore new identities and reject cycles or absent endpoints | Links round-trip a checkpoint and a forged link is refused | rewritten in `test/ecs-scenes.test.ts` |
+| `ecs-relations`: relation checkpoints restore new identities and reject cycles or absent endpoints | Links round-trip a checkpoint and a forged link is refused | rewritten in `test/ecs-relations.test.ts` (in place) |
 | `ecs-relations`: systems can follow only declared relations and link edits are deferred | — | kept as is (same harness note) |
 
 ## test/replay.test.ts — 9 cases, test/replay.contract.ts — 7 type checks
@@ -619,8 +620,8 @@ The `race` fixture's own behaviour. Migrated in place to `Scene.simulation` + `S
 
 | Test | Rule it protects | Disposition |
 | --- | --- | --- |
-| a prepared leaf keeps its handle and reacquires only resources on restore | finding 3 | gone (PLAN.md D1) |
-| child policies and preparations follow the decorated subtree through cold restore | A policy attached to one of two identical children follows that child alone | policy half covered by `test/scene-policy.test.ts: runs on the confirmed event and submits its result into the simulation`; preparation half **gone** (finding 3) |
+| a prepared leaf keeps its handle and reacquires only resources on restore | finding 3 | delete in phase 6 (gone, PLAN.md D1) — verified: `Scene.simulation` has no `prepared` option at all (`contract.ts`'s `allowed` list) |
+| child policies and preparations follow the decorated subtree through cold restore | A policy attached to one of two identical children follows that child alone | delete in phase 6 (policy half covered by `test/scene-policy.test.ts: runs on the confirmed event and submits its result into the simulation`, verified; preparation half gone, finding 3). The whole file is old-only, so phase 6 deletes it entire |
 
 ## test/transforms.test.ts — 7 cases
 
@@ -653,13 +654,16 @@ Delivery regressions of `Multiplayer`, `ClientHost` and `ServerHost`, over `exam
 
 ## test/assets-scenes.test.ts — 5 cases
 
+Every case is old-only, so phase 6 deletes the whole file. Each claim below was verified by reading the kernel test
+it names.
+
 | Test | Rule it protects | Disposition |
 | --- | --- | --- |
-| prepared input is validated before init, shared across ticks, encoded and restored without a fetch | `prepared` is validated before `init`, shared by every tick, saved in the checkpoint and restored without a fetch | gone for a simulation scene (finding 3); the panel analogue is covered by `test/browser/scene-assets.test.ts: a panel with a size has its manifest on its very first draw, and gives it back with the surface` |
-| headless stories and single-scene games can supply explicit typed fixtures | A test can hand a scene explicit prepared data | gone (finding 3) — the kernel's route is props from a local parent, covered by `test/scene-session.test.ts: gives the root its props in the session and in its replay` |
-| failed preparation preserves the lobby, retry commits on a boundary and exit releases the lease | finding 3 | gone; the lease half is covered by `test/browser/scene-assets.test.ts: a manifest that fails to load ends the host with the store's own error` |
-| superseding a pending scene cancels its last download and leaves the old scene playable | finding 3 | gone; the lease half is covered by `test/browser/scene-assets.test.ts: a panel removed from the tree while its manifest loads leaves no lease behind` |
-| invalid preparation configuration or output fails entry and cleans up resources | finding 3 | gone (PLAN.md D1) |
+| prepared input is validated before init, shared across ticks, encoded and restored without a fetch | `prepared` is validated before `init`, shared by every tick, saved in the checkpoint and restored without a fetch | delete in phase 6 (gone for a simulation scene, finding 3); the panel analogue is covered by `test/browser/scene-assets.test.ts: a panel with a size has its manifest on its very first draw, and gives it back with the surface` |
+| headless stories and single-scene games can supply explicit typed fixtures | A test can hand a scene explicit prepared data | delete in phase 6 (gone, finding 3) — the kernel's route is props from a local parent, covered by `test/scene-session.test.ts: gives the root its props in the session and in its replay` |
+| failed preparation preserves the lobby, retry commits on a boundary and exit releases the lease | finding 3 | delete in phase 6 (gone); the lease half is covered by `test/browser/scene-assets.test.ts: a manifest that fails to load ends the host with the store's own error` |
+| superseding a pending scene cancels its last download and leaves the old scene playable | finding 3 | delete in phase 6 (gone); the lease half is covered by `test/browser/scene-assets.test.ts: a panel removed from the tree while its manifest loads leaves no lease behind` |
+| invalid preparation configuration or output fails entry and cleans up resources | finding 3 | delete in phase 6 (gone, PLAN.md D1) |
 
 ## test/browser/input.test.ts — 4 cases
 
@@ -728,3 +732,84 @@ The old `Browser`/`Canvas` host: stacks, profiles, crossfades, assets, joins.
 | a viewport owns one animation loop, clears old edges and leaves the session clock alone | `h.viewport` owns one loop and does not touch the session clock | covered by `test/browser/paint.test.ts: runs the migrated pong pilot: the canvas moves and a tap reverses the paddle` |
 | opening a viewport borrows a frame and scopes device and assets without starting another game | A viewport borrows a frame rather than starting a second game | covered by `test/browser/scene-assets.test.ts: a panel with a size has its manifest on its very first draw, and gives it back with the surface` |
 | isolates immediate paint operations, including failed draws | A failed draw does not leak canvas state into the next | kept as is — a pure `Canvas` drawing rule, no `Scene` involved |
+
+## Suites whose modules stay, ported in phase 5
+
+These files protect `physics`, `ecs`, `navigation`, `inventory`, `abilities`, `ai`, `level`, `spatial`, `audio`,
+`commands` and `@arcadekit/three` — modules phase 6 keeps — but they drove them through an old scene. Each case below
+was ported in place to `Scene.simulation` + `Story.simulate` (or `Session.run(Session.online(...))`) with every
+assertion kept, or moved unchanged into a `legacy-*` file that phase 6 deletes whole.
+
+### test/constraints.test.ts — 5 cases
+
+| Test | Disposition |
+| --- | --- |
+| joints hold, break and restore with their anchors and motor state | rewritten in place |
+| a kinematic character slides, steps and stops against its own filter | rewritten in place |
+| a 3D character sweep keeps its filter and ends on the floor | rewritten in place |
+| a pinned body survives a config change, a despawn and a respawn in one run | rewritten in place — the old `step(state)` mutations become `$.write(world => …)` |
+| two branches of one solver agree after a restore | rewritten in place — two `Story.simulate`, one restored from the other's checkpoint |
+
+### test/physics2d.test.ts — 10 cases, test/legacy-physics2d.test.ts — 1 case
+
+| Test | Disposition |
+| --- | --- |
+| a sensor admits the ball, a solid stops it and mid-contact restore preserves each tick | rewritten in place over `examples/landing/landing.ts`. The forged-engine-message assertions are **gone** (an engine message is a type error for `story.submit`; covered by `test/scene-kernel.test.ts: a message no player may submit, and one to a scene that is gone, are dropped`) |
+| collision masks are mutual and sensor transitions are ordered across substeps | rewritten in place |
+| a failed solver input or later system cannot advance the last published state | rewritten in place — `Input.layout` becomes `Actions.actions` and `story.hold` |
+| restore rejects corrupted snapshots | rewritten in place — the Rapier resource now sits at `nodes[0].world.resources[0]`, and `story.restore` throws instead of failing an Effect |
+| invalid dimensions, collision groups, settings and undeclared contact events fail early | rewritten in place; the "missing engine producer" check had **no kernel equivalent** and was added to `Scene.simulation` (see the bug note in the phase-5 report) |
+| the other five 2D cases | rewritten in place |
+| a sleeping Rapier world resumes mid-contact on a new engine with the same future solver bytes | **moved to `test/legacy-physics2d.test.ts`**, delete in phase 6 (finding 1: `Scene.Status` sleeping) |
+
+### test/physics3d.test.ts — 11 cases, test/legacy-physics3d.test.ts — 1 case
+
+| Test | Disposition |
+| --- | --- |
+| nine solver, query, compound, mask, impulse, recycling, failure and validation cases | rewritten in place |
+| a late push rewinds the 3D host and client to the same solver, poses and contact history | **written anew on the kernel** over `examples/dominoes/dominoes.ts` and `Session.online`, modelled on `test/scene-physics.test.ts: a prediction the solver has to re-simulate lands on the same bytes as a match that never guessed`; the old `Multiplayer` version is **moved to `test/legacy-physics3d.test.ts`**, delete in phase 6 |
+| the full domino chain finishes from a mid-turn checkpoint on a fresh engine and resets | rewritten in place on the kernel dominoes example |
+
+### test/abilities.test.ts, test/ai.test.ts, test/inventory.test.ts, test/navigation.test.ts, test/level.test.ts, test/transforms.test.ts — one case each
+
+| Test | Disposition |
+| --- | --- |
+| `abilities`: ECS actors keep separate timers and typed targets in checkpoint and durable save codecs | rewritten in place |
+| `ai`: agents sharing a tree keep independent ECS cursors after checkpoint and restore | rewritten in place |
+| `inventory`: ECS owners and durable profiles preserve exact slots on restore | rewritten in place |
+| `navigation`: a scene can branch and resume an in-flight search stored as an ECS resource | rewritten in place |
+| `level`: spawn bindings survive ECS restore and unloading never removes a recycled slot | rewritten in place — `prepared` becomes `props`, supplied by `Story.simulate(logic, { props })` |
+| `transforms`: a system reads typed borrowed rows after motion and restores a graph with fresh handles | rewritten in place (already recorded above) |
+
+### test/timers.test.ts — 4 cases, test/legacy-timers.test.ts — 5 cases
+
+| Test | Disposition |
+| --- | --- |
+| one-shot and recurring timers run in key order before player messages and restore typed payloads | **moved to `test/legacy-timers.test.ts`**, delete in phase 6. Recurring timers (`$.every`) are gone; key order is covered by `test/scene-kernel.test.ts: round 0 runs timers in key order, then messages, presses and step, and a timer can cancel a later one` |
+| scheduled messages are replay evidence and never consume an input ticket | moved to legacy, then gone (`Replay`, findings 8 and 10) |
+| malformed timer queues and random cursors fail checkpoint validation | moved to legacy, delete in phase 6 (covered by `test/scene-checkpoint.test.ts`, which has five timer-shape cases and "a random state that is not one") |
+| named streams start from the seed and are isolated from other streams and default draws | moved to legacy, then gone (`$.random.for` has no kernel form) |
+| invalid delays, leaks and failed ticks cannot mutate a published queue or cursor | moved to legacy. Delay validation is **gone** — the kernel's `after` clamps with `Math.max(1, ticks)` instead of throwing; the "a failed tick leaves the commit alone" half is covered by `test/scene-kernel.test.ts: 64 rounds settle, and a 65th fails the tick and leaves the last commit alone` |
+| a timer payload crosses a checkpoint through its own codec | **added** to `test/timers.test.ts`: `test/scene-timers.test.ts` only schedules a payload-free message, so no kernel test covered a non-identity timer codec |
+| the three kernel Starfall cases | kept as is |
+
+### test/audio.test.ts — 11 cases, test/legacy-audio.test.ts — 5 cases
+
+| Test | Disposition |
+| --- | --- |
+| a confirmed cue is delivered once per fact even for reused event objects and repeated policy registration | **moved to `test/legacy-audio.test.ts`**. Repeated `Scene.withPolicy` registration is gone (finding 11); the fact-identity half is **added** to `test/audio.test.ts: one cue per fact, even when the same event object is emitted twice` (kernel `emit` takes one event, so the old `$.emit(bell, bell)` becomes `.emit(bell).emit(bell)`) |
+| a scene loop ends on replacement while a match-owned finish cue lives through results | moved to legacy. The cue half is covered by `test/scene-audio.test.ts: a cue outlives the scene that started it and the tree releases it at the end`; a match-owned looping resource is gone (finding 3) |
+| a stalled clip cannot block the next policy and stopping the match aborts the load | moved to legacy. Abort-on-scope-close is covered by `test/assets.test.ts`; policy ordering under `Scene.withPolicy` is gone |
+| a failed cue reports the error without terminating the match | moved to legacy, delete in phase 6 (covered by `test/scene-audio.test.ts: a cue whose clip cannot load reports the failure and leaves the tree ticking`) |
+| policy confirmations match event positions across a scene replacement | moved to legacy, delete in phase 6 (covered by `test/scene-audio.test.ts: a scene that is replaced hears nothing of its old session and cues its new one`) |
+| the ten mixer, voice, music, gesture and driver cases | kept as is — no `Scene` involved |
+
+### test/browser/lighting.test.ts — 1 case, test/browser/legacy-lighting.test.ts — 4 cases
+
+| Test | Disposition |
+| --- | --- |
+| surface tint samples the configured background in linear color | rewritten in place on the kernel: `Three.configure({ graph, background }).scene(logic)` placed with `h.viewport` and run with `Screen.run` |
+| a preview and a borrowed session draw the same depth edge across resize, recovery and remount | **moved to `test/browser/legacy-lighting.test.ts`**, NOT ported. It needs a detached preview the test resizes itself (`view.resize`) and that survives WebGL context loss and restoration — the kernel panel owns its own surface and exposes no typed equivalent |
+| shared shader branches run once per placement, in front of earlier panels and behind the HUD | moved to legacy, NOT ported — it nests one scene's Three view inside its parent's on a single surface (`h.children.left(Board)`), which I could not express on a kernel Three panel |
+| a color-only surface runs once and restores the caller's target and state when a uniform throws | moved to legacy, NOT ported — it drives a renderer the test owns through `adapter.open(canvas, size, time)` and `device.present(batches, focus, time)`. The kernel path returns a `Brush` with no `adapter`, and the panel's own `open(canvas)` is not on the `Painted` type |
+| rebinding a retained camera releases its graph and preserves translucent panel blending | moved to legacy, NOT ported — same caller-driven device as above |

@@ -1,15 +1,15 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Effect, Option, Schema } from "effect"
-import { Scene, Tick } from "arcadekit"
+import { Scene } from "arcadekit"
 import { Entity, Query, World } from "arcadekit/ecs"
 import { Body, Joint, Shape } from "arcadekit/physics/2d"
 import { Rapier2D } from "@arcadekit/rapier/2d"
 import { Body as B3, Joint as J3, Shape as S3 } from "arcadekit/physics/3d"
 import { Rapier3D } from "@arcadekit/rapier/3d"
 import { Vec3 } from "arcadekit/math"
+import { Story } from "arcadekit/testing"
 
-const base = { name: "Constraints", clock: Tick.fixed(60), model: Schema.Int }
 const parent = { index: 0, generation: 1 }
 const all = Query.make({ read: Body.parts })
 const poses = Query.make({ read: B3.parts })
@@ -27,7 +27,8 @@ it.effect("revolute joints survive a body rebuild and rollback but never follow 
   Effect.gen(function*() {
     const p = yield* Rapier2D.make({ substeps: 2 })
     const pin = Body.fixed({ shape: Shape.circle(0.1) })
-    const scene = Scene.define({ ...base, world: World.define(p) }).logic({
+    const Pinned = Scene.simulation({ name: "Constraints", model: Schema.Int, world: World.define(p) })
+    const PinnedLogic = Pinned.logic({
       init({ world }) {
         const anchor = world.spawn(Body.prefab, Body.at(pin, { x: 0, y: 0 }))
         world.spawn(Body.prefab, Body.at(Body.dynamic({
@@ -36,26 +37,30 @@ it.effect("revolute joints survive a body rebuild and rollback but never follow 
         return 0
       },
       step($) {
-        const anchor = $.world.rows(all)[0]!.entity
-        if ($.tick === 10) $.world.set(anchor, Body.Config, Body.fixed({ shape: Shape.circle(0.2) }))
-        if ($.tick === 60) $.world.despawn(anchor)
-        if ($.tick === 61) $.world.spawn(Body.prefab, Body.at(pin, { x: 7, y: 0 }))
-        return $.model
+        if ($.tick === 10) {
+          return $.write(world => {
+            world.set(world.rows(all)[0]!.entity, Body.Config, Body.fixed({ shape: Shape.circle(0.2) }))
+          })
+        }
+        if ($.tick === 60) return $.write(world => void world.despawn(world.rows(all)[0]!.entity))
+        if ($.tick === 61) return $.write(world => void world.spawn(Body.prefab, Body.at(pin, { x: 7, y: 0 })))
+        return $
       }
     })
-    let s = scene.initial({})
-    for (let i = 0; i < 30; i++) s = scene.step(s).state
-    let copy = yield* scene.restore(scene.checkpoint(s))
+    const live = Story.simulate(PinnedLogic)
+    live.tick(30)
+    const copy = Story.simulate(PinnedLogic)
+    copy.restore(live.checkpoint())
     for (let i = 31; i <= 150; i++) {
-      s = scene.step(s).state
-      copy = scene.step(copy).state
-      assert.equal(scene.checkpoint(copy), scene.checkpoint(s))
+      live.tick()
+      copy.tick()
+      assert.equal(copy.checkpoint(), live.checkpoint())
       if (i === 59) {
-        const { x, y } = s.world.rows(all)[1]!.pose
+        const { x, y } = live.world(Pinned)!.rows(all)[1]!.pose
         assert.ok(Math.abs(Math.hypot(x, y) - 2) < 0.002)
       }
     }
-    const [newPin, ball] = s.world.rows(all)
+    const [newPin, ball] = live.world(Pinned)!.rows(all)
     assert.equal(newPin!.entity.generation, 2)
     assert.ok(ball!.pose.y < -5)
   }))
@@ -63,7 +68,8 @@ it.effect("revolute joints survive a body rebuild and rollback but never follow 
 it.effect("3D constraints, motor limits and contacts resume on a fresh solver", () => Effect.gen(function*() {
   const run = (saved?: string) => Effect.scoped(Effect.gen(function*() {
     const p = yield* Rapier3D.make()
-    const scene = Scene.define({ ...base, world: World.define(p) }).logic({
+    const Rig = Scene.simulation({ name: "Constraints", model: Schema.Int, world: World.define(p) })
+    const RigLogic = Rig.logic({
       init({ world }) {
         const pin = B3.fixed({ shape: S3.sphere(.05) })
         const ball = S3.sphere(.1)
@@ -82,16 +88,17 @@ it.effect("3D constraints, motor limits and contacts resume on a fresh solver", 
         return 0
       }
     })
-    let state = saved ? yield* scene.restore(saved) : scene.initial({})
-    while (state.tick < 20) state = scene.step(state).state
-    const mid = scene.checkpoint(state)
-    while (state.tick < 100) state = scene.step(state).state
-    const rows = state.world.rows(poses)
+    const story = Story.simulate(RigLogic)
+    if (saved) story.restore(saved)
+    while (story.state.tick < 20) story.tick()
+    const mid = story.checkpoint()
+    while (story.state.tick < 100) story.tick()
+    const rows = story.world(Rig)!.rows(poses)
     assert.ok(Math.abs(rows[1]!.pose.y + 1) < .002)
     assert.ok(Math.abs(rows[3]!.pose.x - 4) > .2 && Math.abs(rows[3]!.pose.x - 4) < .6)
     assert.ok(Math.abs(rows[5]!.pose.y + 1.5) < .01)
     for (const i of [7, 9, 11]) assert.ok(Math.abs(rows[i]!.pose.y + 1) < .05)
-    return { mid, end: scene.checkpoint(state) }
+    return { mid, end: story.checkpoint() }
   }))
   const { mid, end } = yield* run()
   assert.equal((yield* run(mid)).end, end)
@@ -100,7 +107,8 @@ it.effect("3D constraints, motor limits and contacts resume on a fresh solver", 
 it.effect("kinematic motion detects floor and wall, ignores sensors and can filter an obstacle", () =>
   Effect.gen(function*() {
     const p = yield* Rapier2D.make()
-    const scene = Scene.define({ ...base, world: World.define(p) }).logic({
+    const Walk = Scene.simulation({ name: "Constraints", model: Schema.Int, world: World.define(p) })
+    const WalkLogic = Walk.logic({
       init({ world }) {
         world.spawn(Body.prefab, Body.at(Body.kinematic({ shape: Shape.circle(.5) }), { x: 0, y: .51 }))
         world.spawn(Body.prefab, Body.at(Body.fixed({ shape: Shape.box(10, 1) }), { x: 0, y: -.5 }))
@@ -109,10 +117,12 @@ it.effect("kinematic motion detects floor and wall, ignores sensors and can filt
         return 0
       }
     })
-    const s = scene.step(scene.initial({})).state
-    const saved = scene.checkpoint(s)
-    const frame = s.world.resource(p.frame)
-    const [hero, floor, wall] = s.world.rows(all).map(r => Entity.ref(r.entity))
+    const story = Story.simulate(WalkLogic)
+    story.tick()
+    const saved = story.checkpoint()
+    const world = story.world(Walk)!
+    const frame = world.resource(p.frame)
+    const [hero, floor, wall] = world.rows(all).map(r => Entity.ref(r.entity))
     const result = Option.getOrThrow(frame.moveCharacter(hero!, { x: 3, y: -.1 }, { snap: .2 }))
     assert.ok(result.grounded)
     assert.ok(Math.abs(result.movement.x - .99) < .01)
@@ -122,24 +132,30 @@ it.effect("kinematic motion detects floor and wall, ignores sensors and can filt
     assert.ok(Option.isNone(frame.moveCharacter({ ...hero!, generation: 7 }, { x: 1, y: 0 })))
     assert.throws(() => frame.moveCharacter(floor!, { x: 1, y: 0 }))
     assert.throws(() => frame.moveCharacter(hero!, { x: 1, y: 0 }, { snap: -1 }))
-    const restored = yield* scene.restore(saved)
-    assert.deepEqual(restored.world.resource(p.frame).moveCharacter(hero!, { x: 3, y: -.1 }, { snap: .2 }).pipe(Option.getOrThrow), result)
-    assert.equal(scene.checkpoint(s), saved)
+    const restored = Story.simulate(WalkLogic)
+    restored.restore(saved)
+    assert.deepEqual(
+      restored.world(Walk)!.resource(p.frame).moveCharacter(hero!, { x: 3, y: -.1 }, { snap: .2 }).pipe(Option.getOrThrow),
+      result
+    )
+    assert.equal(story.checkpoint(), saved)
   }))
 
 it.effect("3D character sweeps return world contacts without pushing obstacles or retaining controllers", () =>
   Effect.gen(function*() {
     const p = yield* Rapier3D.make({ gravity: Vec3.zero })
-    const scene = Scene.define({ ...base, world: World.define(p) }).logic({
+    const Sweep = Scene.simulation({ name: "Constraints", model: Schema.Int, world: World.define(p) })
+    const SweepLogic = Sweep.logic({
       init({ world }) {
         world.spawn(B3.prefab, B3.at(B3.kinematic({ shape: S3.capsule(.5, .25) }), Vec3.zero))
         world.spawn(B3.prefab, B3.at(B3.dynamic({ shape: S3.box(3, 3, 1) }), { x: 0, y: 0, z: 2 }))
         return 0
       }
     })
-    const live = scene.step(scene.initial({})).state
-    const frame = live.world.resource(p.frame)
-    const checkpoint = scene.checkpoint(live)
+    const live = Story.simulate(SweepLogic)
+    live.tick()
+    const frame = live.world(Sweep)!.resource(p.frame)
+    const checkpoint = live.checkpoint()
     for (let i = 0; i < 25; i++) {
       const result = Option.getOrThrow(frame.moveCharacter(parent, { x: .5, y: 0, z: 4 }, {
         offset: .02, slide: true, up: Vec3.unitY, maxSlope: .65, minSlide: .8, step: { height: .2, width: .2 }
@@ -148,8 +164,10 @@ it.effect("3D character sweeps return world contacts without pushing obstacles o
       assert.ok(Math.abs(result.movement.x - .5) < .01)
       assert.ok(result.collisions[0]!.normal.z < -.99)
     }
-    const next = scene.step(live).state
-    const restored = yield* scene.restore(checkpoint)
-    assert.equal(scene.checkpoint(next), scene.checkpoint(scene.step(restored).state))
-    assert.equal(next.world.rows(poses)[1]!.pose.z, 2)
+    live.tick()
+    const restored = Story.simulate(SweepLogic)
+    restored.restore(checkpoint)
+    restored.tick()
+    assert.equal(restored.checkpoint(), live.checkpoint())
+    assert.equal(live.world(Sweep)!.rows(poses)[1]!.pose.z, 2)
   }))
