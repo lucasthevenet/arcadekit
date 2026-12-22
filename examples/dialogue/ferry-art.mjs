@@ -39,8 +39,7 @@ const lighthouse = `<g transform="translate(918 194)">
   ${glow(-5,-122,87)}${glow(-5,-122,40)}
 </g>`
 
-const ferry = `<g id="ship" transform="translate(525 238)">
-  <g class="heading"><g class="bob">
+const ferry = `<g id="ferry">
     <ellipse rx="99" ry="7" fill="#0b203f" opacity=".68"/>
     <g fill="#f2d6ce" opacity=".55" class="smoke">
       <circle cx="-34" cy="-86" r="7"/><circle cx="-48" cy="-93" r="9"/><circle cx="-66" cy="-98" r="6"/>
@@ -62,10 +61,8 @@ const ferry = `<g id="ship" transform="translate(525 238)">
     <circle cx="-51" cy="-20" r="11" fill="none" stroke="#df5c40" stroke-width="5" stroke-dasharray="8 9.28"/>
     <circle cx="10" cy="-107" r="4" fill="white"/>${glow(10,-107,21)}
     <path d="M-111 1H82M-64 9H-19M25 10H59" stroke="#88e1eb" fill="none" stroke-width="3" stroke-linecap="round"/>
-  </g></g>
 </g>`
-export const harbor = `<svg class="harbor" aria-hidden="true" viewBox="0 0 1080 448">
-  <defs>
+const harbor = `
     <linearGradient id="dusk" x2="0" y2="1">
       <stop stop-color="#0b1635"/><stop offset=".45" stop-color="#24458a"/><stop offset=".83" stop-color="#a372ae"/><stop offset="1" stop-color="#ffac89"/>
     </linearGradient>
@@ -78,7 +75,7 @@ export const harbor = `<svg class="harbor" aria-hidden="true" viewBox="0 0 1080 
     <linearGradient id="ray">
       <stop stop-color="#fee4a6" stop-opacity="0"/><stop offset="1" stop-color="#fff7ae" stop-opacity=".42"/>
     </linearGradient>
-  </defs>
+  <g id="harbor">
   <path fill="url(#dusk)" d="M0-150H1080V220H0Z"/>
   ${repeat(162,i=>`<circle class="star" cx="${i*367%1080}" cy="${i*61%293-140}" r="${.6+i%5*.24}" opacity="${.4+i%4*.15}" fill="#fff3c2"/>`)}
   ${[[143,64],[266,39],[335,104],[82,121],[455,56],[585,29],[679,129],[782,96],[1012,39],[986,103],[514,-36],[342,-68]].map(([x,y],i)=>star(x,y,.58+(i%3)*.24)).join("")}
@@ -100,16 +97,20 @@ export const harbor = `<svg class="harbor" aria-hidden="true" viewBox="0 0 1080 
   <path fill="#264262" d="M0 182L61 196L34 200L117 220H0ZM810 212L880 195L919 203L876 205L940 218H794Z"/>
   <g transform="translate(211 210)">${pier}</g>
   <g transform="translate(865 218) scale(-.86 .8)">${pier}</g>
+  </g>
   ${ferry}
+  <g id="shore">
   <path fill="#0c1b32" d="M0 348L44 362L62 391L127 410L195 551H0ZM1080 370L1023 387L983 439L944 445L798 631H1080Z"/>
   <path fill="#1a3850" d="M0 348L44 361L58 381L33 370L14 408ZM65 394L125 410L105 428ZM1080 370L1023 387L1008 412L1058 396Z"/>
   ${repeat(22,i=>star((101+i*217)%880+63,244+i*53%251,.3+i%3*.2))}
-</svg>`
+  </g>`
 
-export const buoy = `<svg viewBox="0 0 108 112" aria-hidden="true">
-  <ellipse cx="54" cy="95" rx="49" ry="9" fill="#0b2245" opacity=".68"/>
-  <path d="M8 92Q-7 101 35 104M80 106Q112 103 101 94M36 109H66" stroke="#82dfe8" stroke-width="3" stroke-linecap="round" fill="none"/>
-  <g class="bob" stroke="#112038" stroke-width="3.5" stroke-linejoin="round">
+// The lantern's glass and its glow light up, so the view draws those two between these.
+const buoy = `<g id="float">
+    <ellipse cx="54" cy="95" rx="49" ry="9" fill="#0b2245" opacity=".68"/>
+    <path d="M8 92Q-7 101 35 104M80 106Q112 103 101 94M36 109H66" stroke="#82dfe8" stroke-width="3" stroke-linecap="round" fill="none"/>
+  </g>
+  <g id="buoy">
     <path d="M19 73Q54 61 89 73L80 93Q54 101 28 93Z" fill="#e56744"/>
     <path d="M22 81Q54 88 86 81L83 88Q54 94 25 88Z" stroke="none" fill="#ffe5a8"/>
     <ellipse cx="54" cy="73" rx="35" ry="8" fill="#ffb457"/>
@@ -117,15 +118,14 @@ export const buoy = `<svg viewBox="0 0 108 112" aria-hidden="true">
     <circle cx="54" cy="13" r="6" fill="none"/>
     <path d="M34 52V26H74V52L66 58H42Z" fill="#293952"/>
     <path d="M32 26L43 16H65L76 26Z" fill="#fa8347"/>
-    <rect class="glass" x="38" y="29" width="32" height="21" rx="2" fill="#83bcca" stroke="none"/>
+  </g>
+  <g id="cage">
     <path d="M47 28V53M61 28V53"/>
     <path d="M40 62H51L50 70H38Z" fill="#fbd191" stroke="none"/>
-    <circle cx="54" cy="40" r="66" fill="url(#bloom)" stroke="none" class="shine"/>
-  </g>
-</svg>`
+  </g>`
 
-export const moss = `<svg viewBox="0 0 150 150" aria-hidden="true">
-  <defs><clipPath id="port"><circle cx="75" cy="75" r="72"/></clipPath></defs>
+const moss = `<clipPath id="port"><circle cx="75" cy="75" r="72"/></clipPath>
+  <g id="moss">
   <circle cx="75" cy="75" r="73" fill="#38758a" stroke="#dcac65" stroke-width="3"/>
   <g clip-path="url(#port)">
     <path d="M0 86Q32 57 74 79T150 58V150H0Z" fill="#234667"/>
@@ -153,4 +153,20 @@ export const moss = `<svg viewBox="0 0 150 150" aria-hidden="true">
       </g>
     </g>
   </g>
-</svg>`
+  </g>`
+
+const icons = `<g id="anchor" fill="none" stroke="currentColor" stroke-width="4.8" stroke-linecap="round" stroke-linejoin="round">
+    <circle cx="28" cy="10" r="6"/><path d="M28 16V50M17 23H39M6 34Q8 45 28 51Q48 45 50 34M3 41L6 32L14 36M42 36L50 32L53 41"/>
+  </g>
+  <g id="badge">
+    <path fill="#b75140" d="M11 23L8 43L17 39L22 44L25 28L28 41L35 37L39 41L33 22Z"/>
+    <circle cx="22" cy="18" r="16" fill="#e89e42" stroke="#ffdb83" stroke-width="3"/>
+    <path d="M22 5L25 14L35 14L27 20L30 30L22 24L14 30L17 20L9 14L19 14Z" fill="#fff6ae"/>
+  </g>
+  <path id="again-icon" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"
+    d="M4 4V11H11M4 11A8 8 0 1 1 6 18"/>`
+
+/** Everything the view draws by reference. */
+export const art = `<svg style="position:absolute;width:0;height:0" aria-hidden="true"><defs>
+${harbor}${buoy}${moss}${icons}
+</defs></svg>`
