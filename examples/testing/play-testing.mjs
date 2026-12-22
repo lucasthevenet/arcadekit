@@ -1,49 +1,7 @@
 import { standalone } from "../shared/standalone.mjs"
 
-await standalone("testing", "Echo Pass", `
-<main>
-  <header>
-    <h1><svg viewBox="0 0 82 46" aria-hidden="true" class="wings">
-      <path d="M1 8H81L76 16H6ZM9 20H73L68 27H14ZM17 31H65L60 37H22Z" fill="#af4328"/>
-      <circle cx="41" cy="23" r="20" fill="#123d48" stroke="#f9f4e7" stroke-width="3"/>
-      <path d="M41 10l3.3 8.6 9 .4-7 6 2.3 9L41 29l-7.6 5 2.3-9-7-6 9-.4z" fill="#ffbe42"/>
-    </svg>Echo Pass</h1>
-    <div class="score">
-      <div id="tally" aria-hidden="true"></div>
-      <strong><b id="score">0</b>/8 <span>hoops</span></strong>
-      <button id="reset" type="button" aria-label="Restart demo" title="Restart demo (R)">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4v6h6M3 10a9 9 0 1 1 1 7"/></svg>
-      </button>
-    </div>
-  </header>
-  <section>
-    <div id="stage">
-      <canvas tabindex="0" aria-label="Fly the yellow plane through the striped hoops. Hold Space to climb and release to dive."></canvas>
-      <div id="status">Autopilot</div>
-      <div id="finish" hidden><h2 id="result"></h2>Hold to fly again</div>
-    </div>
-    <div class="controls">
-      <button id="fly"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13l8-8 8 8M4 20l8-8 8 8"/></svg>Hold to climb</button>
-      <p>Hold Space or tap to fly.<br>Release to dive.</p>
-      <div class="signal"><span class="pilot">Pilot</span><span class="echo">Echo</span>
-        <output id="lag">0 ms</output>
-        <select id="link" aria-label="Simulated connection">
-          <option value="clear">Clear</option><option value="valley" selected>Valley</option><option value="storm">Storm</option>
-        </select>
-      </div>
-    </div>
-  </section>
-  <aside>
-    <div class="report">
-      <h2><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3h8m-6 0v6L4 19q-1 2 2 2h12q3 0 2-2L14 9V3M7 14h10"/></svg>Flight checks</h2>
-      <p id="summary" role="status">Test 64 input sequences, checkpoint restores and cleanup.</p>
-    </div>
-    <div class="checks">
-      <label><input id="tight" type="checkbox"> Lower speed limit</label>
-      <button id="check">Run checks</button>
-    </div>
-  </aside>
-</main>`, `
+await standalone("testing", "Echo Pass", `<div id="game"></div>`, `
+#game{display:contents}
 :root{--ink:#103743;--paper:#f9f4e7;--gold:#ffc24b;--rust:#ad4128;--muted:#466267}
 body{min-height:100dvh;display:grid;place-items:center;padding:24px 18px;color:var(--ink);
 background:radial-gradient(#77633f14 .8px,transparent .9px) 0 0/6px 6px,var(--paper);

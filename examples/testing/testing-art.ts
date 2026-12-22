@@ -98,8 +98,9 @@ function airplane(p: Pen, y: number, v: number, echo: boolean, tick: number) {
   p.restore()
 }
 
-export function course(canvas: HTMLCanvasElement) {
-  const p = canvas.getContext("2d")!, mountains = panorama(peaks), trees = panorama(forest)
+/** Prerender the scenery, then paint one frame of the flight on a stage this wide. */
+export function course() {
+  const mountains = panorama(peaks), trees = panorama(forest)
   const clouds = panorama(p => {
     for (const [x, y, s] of [[40, 102, 0.75], [178, 48, 1.17], [488, 77, 0.8], [818, 28, 0.51],
       [930, 108, 1.19], [1190, 55, 0.83]] as const) {
@@ -111,18 +112,11 @@ export function course(canvas: HTMLCanvasElement) {
       p.restore()
     }
   })
-  const sky = p.createLinearGradient(0, 0, 0, 263)
-  sky.addColorStop(0, "#60baca")
-  sky.addColorStop(0.78, "#ffe6ab")
-  sky.addColorStop(1, "#ffca80")
-  return (state: State, echo: Pose, alpha: number) => {
-    const rect = canvas.getBoundingClientRect()
-    if (!rect.width || !rect.height) return
-    const width = height * rect.width / rect.height
-    const scale = Math.min(2, devicePixelRatio)
-    const w = Math.round(rect.width * scale), h = Math.round(rect.height * scale)
-    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h }
-    p.setTransform(w / width, 0, 0, h / height, 0, 0)
+  return (p: Pen, width: number, state: State, echo: Pose, alpha: number) => {
+    const sky = p.createLinearGradient(0, 0, 0, 263)
+    sky.addColorStop(0, "#60baca")
+    sky.addColorStop(0.78, "#ffe6ab")
+    sky.addColorStop(1, "#ffca80")
     p.fillStyle = sky
     p.fillRect(0, 0, width, height)
     const tick = state.tick + alpha, x = Math.max(183, width * 0.26)
