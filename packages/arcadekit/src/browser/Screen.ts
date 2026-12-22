@@ -18,6 +18,7 @@ import type { AnyScreen, RootLogic, Screen, Sent } from "../internal/kernel/scre
 import type { Shape } from "../internal/kernel/contract.js"
 import type { InScope } from "../internal/kernel/contract.js"
 import { type PaintFailed, painting, Painting, type Timing } from "../internal/kernel/paint.js"
+import type { Asset } from "../assets/index.js"
 import { declared, keyDown, padDown, type Options as SeatOptions, stations } from "../internal/kernel/station.js"
 import * as Tick from "../Tick.js"
 import { live } from "./devices.js"
@@ -53,8 +54,13 @@ export interface Handle<E = never, PR = never> {
   readonly tick: Effect.Effect<void, TickFailed | E, Scope.Scope | PR>
   /** Hand a physical source to the seat waiting for a binding. The real devices do this themselves. */
   readonly tap: (seat: number, source: ButtonSource) => void
-  /** Paint every mounted renderer surface once, between host ticks. `run` does this on every animation frame. */
-  readonly draw: (at: Timing, time: number) => PaintFailed | undefined
+  /**
+   * Paint every mounted renderer surface once, between host ticks. `run` does this on every animation frame.
+   *
+   * A view that threw while drawing is a bug in the game and comes back as `PaintFailed`. A manifest a panel could
+   * not load comes back as the store's own `Asset.LoadError`, which `run` fails with.
+   */
+  readonly draw: (at: Timing, time: number) => PaintFailed | Asset.LoadError | undefined
 }
 
 /**
@@ -152,7 +158,7 @@ export function attach<S extends Shape, U, B, R, R2, E = never, PR = never>(
  */
 export function run<S extends Shape, U, B, R, R2, E = never, PR = never>(
   screen: Screen<RootLogic<S, U, B, R>, R2, Html.Elements>, element: Element, options: Options<E, PR> = {}
-): Effect.Effect<never, never, Exclude<R | R2, Hosted> | BindingStore | Scope.Scope | PR> {
+): Effect.Effect<never, Asset.LoadError, Exclude<R | R2, Hosted> | BindingStore | Scope.Scope | PR> {
   return Effect.gen(function*() {
     const handle = yield* attach(screen, element, options)
     const win = element.ownerDocument.defaultView!
@@ -166,7 +172,8 @@ export function run<S extends Shape, U, B, R, R2, E = never, PR = never>(
       for (let step = 0; step < timing.steps; step++) yield* Effect.orDie(handle.tick)
       const failed = handle.draw(timing, time)
       // A view that throws while drawing is a bug in the game, so it ends the run instead of failing every frame.
-      if (failed) return yield* Effect.die(failed)
+      // An asset the store could not load is not: it ends the run with the store's own error, never swallowed.
+      if (failed) return yield* failed._tag === "AssetLoadError" ? Effect.fail(failed) : Effect.die(failed)
     }))
-  }) as Effect.Effect<never, never, Exclude<R | R2, Hosted> | BindingStore | Scope.Scope | PR>
+  }) as Effect.Effect<never, Asset.LoadError, Exclude<R | R2, Hosted> | BindingStore | Scope.Scope | PR>
 }

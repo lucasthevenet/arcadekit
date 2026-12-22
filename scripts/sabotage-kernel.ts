@@ -19,6 +19,7 @@ type Source =
   | "internal/kernel/host.ts"
   | "internal/kernel/timeline.ts"
   | "internal/kernel/world.ts"
+  | "internal/kernel/paint.ts"
   | "internal/kernel/checkpoint.ts"
   | "input/frame.ts"
   | "input/sampler.ts"
@@ -52,6 +53,19 @@ const sabotages: readonly Sabotage[] = [
     edits: [["export const MaxRounds = 64", "export const MaxRounds = 63"]] },
   { rule: "nothing sent is delivered within the tick", breaks: "a photo finish", file: "internal/kernel/program.ts",
     edits: [["for (let round = 1, inbox = turn(); inbox", "for (let round = 1, inbox = turn().slice(0, 0); inbox"]] },
+
+  // What a renderer panel knows while the commit asks it for children
+  { rule: "a panel with no size of its own reads no surface",
+    breaks: "a panel drawn inside another reads that surface's size",
+    file: "internal/kernel/paint.ts",
+    edits: [["world: at.world, size: size ?? at.surface ?? [0, 0]", "world: at.world, size: size ?? [0, 0]"]] },
+  { rule: "a surface stops at the panel that opened it",
+    breaks: "a panel drawn inside another reads that surface's size",
+    file: "internal/kernel/program.ts",
+    edits: [[
+      "(view: Sight | undefined, above: readonly [number, number] | undefined) => view?.size ?? above",
+      "(view: Sight | undefined, above: readonly [number, number] | undefined) => view?.size ?? (above && undefined)"
+    ]] },
 
   // Scope
   { rule: "a lookup may answer the reader itself", breaks: "scope: a boat sees its rivals",
@@ -287,7 +301,7 @@ function run(): { readonly failed: readonly string[]; readonly passed: readonly 
   })
   if (built.status !== 0) return { failed: [], passed: [], error: `build failed\n${built.stdout}${built.stderr}` }
   const tested = spawnSync("pnpm", [
-    "exec", "vitest", "run", "--project", "unit", "test/scene-kernel.test.ts", "test/scene-world.test.ts",
+    "exec", "vitest", "run", "--project", "unit", "test/scene-kernel.test.ts", "test/scene-world.test.ts", "test/scene-paint.test.ts",
     "--reporter=json",
     `--outputFile=${report}`
   ], { cwd: root, encoding: "utf8", timeout: 300_000 })
@@ -305,9 +319,12 @@ function run(): { readonly failed: readonly string[]; readonly passed: readonly 
   } catch {
     return { failed: [], passed: [], error: `no report\n${tested.stdout}${tested.stderr}` }
   }
-  // The conformance half of `scene-kernel`, plus the world suite, which only the production kernel has.
+  // The conformance half of `scene-kernel`, the world suite, which only the production kernel has, and the one
+  // check of `scene-paint` that pins what a renderer panel knows about its surface.
+  const surfaces = "a panel drawn inside another reads that surface's size"
   const mine = results.testResults.flatMap(file =>
     file.assertionResults.filter(test =>
+      test.title.startsWith(surfaces) ||
       test.ancestorTitles.some(title => title.includes("(production)") || title.includes("ECS world"))))
   return {
     failed: mine.filter(test => test.status !== "passed").map(test => test.title),

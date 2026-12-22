@@ -57,9 +57,10 @@ const panel = Ui.custom(Race, {
 })
 const controls = Ui.mount(session, panel, "controls")
 export type Checks = [
-  // A tree that cues sound carries the device and the asset store, and its cues never fail the host.
+  // A tree that cues sound carries the device and the asset store, and its cues never fail the host. A host fails
+  // only for an asset its store could not load, whether or not this tree draws one.
   Check<Equal<Effect.Services<typeof opening>, Asset.Store | Audio.Mixer | Actions.BindingStore | Scope.Scope>>,
-  Check<Equal<Effect.Error<typeof opening>, never>>,
+  Check<Equal<Effect.Error<typeof opening>, Asset.LoadError>>,
   Check<Equal<Effect.Services<typeof display>, Scope.Scope>>,
   Check<Equal<Effect.Services<typeof controls>, Log | Scope.Scope>>,
   Check<Equal<Effect.Services<typeof shot>, Asset.Store | Audio.Mixer | Scope.Scope>>,

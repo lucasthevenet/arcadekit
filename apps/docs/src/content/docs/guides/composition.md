@@ -216,7 +216,7 @@ The host paints the result of `view(h, model)` in order. Wind Relay draws the sk
 
 Each named helper exposes `active` (a binding exists), `status` (`"active"`, `"paused"`, `"sleeping"` or `undefined`), `pending` (a session change is loading) and `hosted`. Use these to choose a different view of an existing child. Define those views once so the host can reuse their assets and native objects. A shared surface accepts one placement per child. A [browser scene](/guides/game/#place-the-arena-in-a-view) can display multiple viewports for the same child.
 
-Keep `view` pure. The host can call a parent view with the proposed state to prepare an incoming child's [assets](/guides/assets/#give-each-view-its-own-assets) before committing a transition. Headless sessions never evaluate views.
+Keep `view` pure. The host can call a parent view with the proposed state to prepare an incoming child's [assets](/guides/assets/#give-each-panel-its-own-assets) before committing a transition. Headless sessions never evaluate views.
 
 In a browser app, start `Effect.runFork(mount(canvas))` and interrupt the returned fiber to unmount. Focus the canvas, press Enter to start, Space to boost, P to pause and Enter to resume or leave results.
 

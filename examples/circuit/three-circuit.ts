@@ -1,18 +1,22 @@
-import { Effect } from "effect"
+/**
+ * Coral Loop on Three.js. The same scene and course as the other two, drawn in three dimensions.
+ */
+import { Effect, Fiber, Layer } from "effect"
+import { KeyValueStore } from "effect/persistence"
+import { Actions } from "arcadekit"
 import { Asset } from "arcadekit/assets"
-import { BrowserHost } from "arcadekit/browser"
+import { Screen } from "arcadekit/browser"
 import { Three } from "@arcadekit/three"
-import { Circuit, Restart } from "../assets/assets.ts"
+import { GarageLogic, Pad, SprintLogic } from "../assets/assets.ts"
 
-export const screen = Three.configure({ background: 0x246b7a, antialias: true, pixelRatio: 2 })
-  .scene(Circuit)
+export const panel = Three.configure({ background: 0x246b7a, antialias: true, pixelRatio: 2 })
+  .scene(SprintLogic)
   .make({
     size: [480, 200],
-    profiles: [{ name: "Controls", onPress: { Space: new Restart() } }],
     view(h) {
       const toWorld = (pixel: number) => pixel / 50 - 4.8
       const x = toWorld(h.lerp(m => m.x) + 24)
-      const finish = toWorld(h.prepared.course.finish)
+      const finish = toWorld(h.props.course.finish)
       const box = (key: string, color: number, position: Three.Vec3, scale: Three.Vec3) =>
         h.box(key, { color, position, scale, lit: true })
       return h.group("circuit",
@@ -45,5 +49,23 @@ export const screen = Three.configure({ background: 0x246b7a, antialias: true, p
     }
   })
 
-export const play = (canvas: HTMLCanvasElement) =>
-  BrowserHost.run(screen, {}, canvas).pipe(Effect.provide(Asset.layer()))
+
+/** The page around the track, and the root that selects the sprint once the garage has its course. */
+export const sprint = Screen.scene(SprintLogic).make({
+  view: h => h.div(h.viewport(panel, { label: "Coral Loop on Three.js. Press Space to send the car back to the start." }))
+})
+
+export const screen = Screen.scene(GarageLogic).make({
+  view: h => h.main(h.children.sprint(sprint))
+})
+
+const bindings = Layer.provide(Actions.layerBindings({ key: "three-circuit" }), KeyValueStore.layerMemory)
+
+export const play = (element: HTMLElement) =>
+  Screen.run(screen, element, { actions: [Pad] }).pipe(Effect.provide(bindings), Effect.provide(Asset.layer()))
+
+export const mount = (element: HTMLElement) => {
+  const fiber = Effect.runFork(Effect.scoped(play(element)))
+  window.addEventListener("pagehide", () => Effect.runFork(Fiber.interrupt(fiber)), { once: true })
+  return fiber
+}

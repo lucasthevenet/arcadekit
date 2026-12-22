@@ -1,13 +1,19 @@
-import { Effect } from "effect"
+import { Effect, Fiber, Layer } from "effect"
+import { KeyValueStore } from "effect/persistence"
+import { Actions } from "arcadekit"
 import { Asset } from "arcadekit/assets"
-import { BrowserHost, Canvas } from "arcadekit/browser"
-import { Art, Circuit, Restart } from "./assets.ts"
+import { Canvas, Screen } from "arcadekit/browser"
+import { Art, GarageLogic, Pad, SprintLogic } from "./assets.ts"
 
-export const screen = Canvas.scene(Circuit).withAssets({ car: Art.car }).make({
+/**
+ * The track. `withAssets` names the manifest this panel draws with, and `h.assets` holds its loaded values.
+ *
+ * The surface acquires that manifest before the first draw, so the panel never shows a frame without its car.
+ */
+export const track = Canvas.scene(SprintLogic).withAssets({ car: Art.car }).make({
   size: [480, 160],
-  profiles: [{ name: "Controls", onPress: { Space: new Restart() } }],
   view(h, model) {
-    const { name, finish } = h.prepared.course
+    const { finish, name } = h.props.course
     const done = model.x === finish
     return [
       h.rect("sky", { x: 0, y: 0, width: 480, height: 160, fill: "#102940" }),
@@ -21,6 +27,30 @@ export const screen = Canvas.scene(Circuit).withAssets({ car: Art.car }).make({
   }
 })
 
+/** The page around the track. The canvas and this HTML are two views of one scene. */
+export const sprint = Screen.scene(SprintLogic).make({
+  view: h => h.div(h.viewport(track, { label: "Coral Loop. Press Space to send the car back to the start." }))
+})
+
+/** The root. It shows nothing until the garage has the course, because the sprint has no props before then. */
+export const screen = Screen.scene(GarageLogic).make({
+  view: (h, model) => h.main(
+    model.course === undefined
+      ? h.p.attrs({ id: "loading" }).children("Loading the course…")
+      : h.children.sprint(sprint)
+  )
+})
+
+// Coral Loop has no rebinding screen, so its bindings live for the page.
+const bindings = Layer.provide(Actions.layerBindings({ key: "assets" }), KeyValueStore.layerMemory)
+
 /** Mount on localhost or HTTPS so Web Crypto can verify the course. */
-export const play = (canvas: HTMLCanvasElement) =>
-  BrowserHost.run(screen, {}, canvas).pipe(Effect.provide(Asset.layer()))
+export const play = (element: HTMLElement) =>
+  Screen.run(screen, element, { actions: [Pad] }).pipe(Effect.provide(bindings), Effect.provide(Asset.layer()))
+
+/** Interrupting the host on `pagehide` closes the surface, which gives every lease back. */
+export const mount = (element: HTMLElement) => {
+  const fiber = Effect.runFork(Effect.scoped(play(element)))
+  window.addEventListener("pagehide", () => Effect.runFork(Fiber.interrupt(fiber)), { once: true })
+  return fiber
+}

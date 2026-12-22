@@ -83,10 +83,21 @@ export type RootLogic<S extends Shape, U, B, R> = Logic<S & { readonly tier: "lo
 type LocalScreen<S extends Shape, U, B, R, V extends View.Elements> =
   Screen<Logic<S & { readonly tier: "local" }, U, B, unknown>, R, V>
 
+/** What a view may say about a child it draws, beyond which one it is. */
+export interface Drawing {
+  /**
+   * What a screen reader calls this child's surface. A renderer panel draws on a canvas, which has no text of its
+   * own, so name it here; without a name it falls back to the scene's own name.
+   */
+  readonly label?: string
+}
+
 /** Draw a child the logic selected. It is absent, not hidden, when logic did not select it. */
 type Draw<E, V extends View.Elements> = <R>(
   screen: Screen<LogicIn<E>, R, V>,
-  ...options: E extends readonly unknown[] ? [options?: { readonly key: ShapeOfLogic<LogicIn<E>>["key"] }] : []
+  ...options: E extends readonly unknown[]
+    ? [options?: Drawing & { readonly key: ShapeOfLogic<LogicIn<E>>["key"] }]
+    : [options?: Drawing]
 ) => View.Child<never, R>
 
 export interface AlreadySelected<Name> {
@@ -121,7 +132,7 @@ export type Helper<S extends Shape, U, B, V extends View.Elements> =
     /** Add a local child here. It lives while the view keeps placing it under the same parent and key. */
     readonly place: <C extends Shape, U2, B2, R2>(
       screen: LocalScreen<C, U2, B2, R2, V> & (C["name"] extends SelectedNames<B> ? AlreadySelected<C["name"]> : unknown),
-      ...options: {} extends Put<C> ? [options?: Put<C>] : [options: Put<C>]
+      ...options: {} extends Put<C> ? [options?: Put<C> & Drawing] : [options: Put<C> & Drawing]
     ) => View.Child<never, R2>
   }
 
@@ -178,6 +189,8 @@ export function host<V extends View.Elements>(define: Component.Define<V>) {
         const place = (at: Seen): Placement => {
           const drawn = new Map<string, Sight>()
           const placed: Child[] = []
+          /** The surface `h.viewport` opened on this node, which the children drawn inside it sit on. */
+          let surface: readonly [number, number] | undefined
           const children = new Proxy({}, {
             get: (_target, name) => (screen: AnyScreen) => {
               if (typeof name === "string" && screen?.scene) drawn.set(name, screen)
@@ -189,7 +202,8 @@ export function host<V extends View.Elements>(define: Component.Define<V>) {
             actions: reading(compiled.ids, at.input), children, links: Object.fromEntries(at.links),
             viewport: (panel: Sight) => {
               // The panel draws the same node, so its own slots and placements belong to this one.
-              const within = panel.place(at)
+              surface = panel.size ?? surface
+              const within = panel.place({ ...at, ...(panel.size && { surface: panel.size }) })
               for (const [name, sight] of within.drawn) drawn.set(name, sight)
               placed.push(...within.placed)
               return nothing
@@ -203,17 +217,17 @@ export function host<V extends View.Elements>(define: Component.Define<V>) {
             new Proxy(helper, { get: (target, key) => key in target ? target[key as never] : nothing }) as never,
             at.model as S["model"]
           )
-          return { drawn, placed }
+          return { drawn, placed, ...(surface && { surface }) }
         }
 
         const view = (h: View.WithTags<Tagged, Snapshot, V>) => {
           const snapshot = h.props
           const children = new Proxy({}, {
-            get: (_target, name) => (screen: AnyScreen, given?: { readonly key?: unknown }) => {
+            get: (_target, name) => (screen: AnyScreen, given?: { readonly key?: unknown; readonly label?: string }) => {
               if (typeof name !== "string") return null
               const found = snapshot.children.get(name) ?? []
               const one = given?.key === undefined ? found[0] : found.find(it => it.key === String(given.key))
-              return one === undefined ? null : drawn(h, screen, one)
+              return one === undefined ? null : drawn(h, screen, named(one, given?.label))
             }
           })
           const helper = Object.create(h, {
@@ -234,9 +248,11 @@ export function host<V extends View.Elements>(define: Component.Define<V>) {
                 })
             },
             place: {
-              value: (screen: AnyScreen, given?: { readonly key?: unknown; readonly props?: Model }) => {
+              value: (
+                screen: AnyScreen, given?: { readonly key?: unknown; readonly props?: Model; readonly label?: string }
+              ) => {
                 const one = snapshot.placed.get(pathOf(snapshot.path, childOf(screen, given)))
-                return one === undefined ? null : drawn(h, screen, one)
+                return one === undefined ? null : drawn(h, screen, named(one, given?.label))
               }
             }
           }) as Helper<S, U, B, V>
@@ -249,6 +265,10 @@ export function host<V extends View.Elements>(define: Component.Define<V>) {
     }
   }
 }
+
+/** A child's snapshot with the name its parent gave its surface, when it gave one. */
+const named = (snapshot: Snapshot, label: string | undefined) =>
+  label === undefined ? snapshot : { ...snapshot, label }
 
 /** Mount a child's component on its own committed node. */
 const drawn = <V extends View.Elements>(

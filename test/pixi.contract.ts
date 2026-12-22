@@ -1,6 +1,6 @@
 import { Input } from "arcadekit"
 import { Pixi } from "@arcadekit/pixi"
-import { Art, Circuit } from "../examples/assets/assets.ts"
+import { Art, SprintLogic } from "../examples/assets/assets.ts"
 import { Rink } from "../examples/rink/rink.ts"
 
 Pixi.scene(Rink).make({
@@ -14,10 +14,10 @@ Pixi.scene(Rink).make({
   }
 })
 
-Pixi.scene(Circuit).withAssets(Art).make({
+Pixi.scene(SprintLogic).withAssets(Art).make({
   size: [320, 180],
   view(h) {
-    // @ts-expect-error prepared course data is not an image
+    // @ts-expect-error the course is data, not an image
     h.sprite("bad", h.assets.course)
     // @ts-expect-error renderer-specific vocabulary
     h.camera("wrong")

@@ -204,31 +204,31 @@ window of the last `retain` confirmed ticks (default 600, ten seconds at 60 Hz),
 | Family | Constructs | Still missing |
 | --- | --- | --- |
 | abilities | scene, HTML view | — |
-| accessibility | announcements from a view | **accessibility announcements** have no kernel equivalent; the family is **not yet migrated** |
-| ai | scene, canvas view | — |
-| animation | scene | — |
-| assets | `Asset.*`, canvas view, `Session.open` | **asset manifests / `withAssets`** on a kernel panel, and the scoped lease a scene would hold for its lifetime (`$.run` cannot hold one) |
+| accessibility | announcements from a view | does not use the scene API (grep: no `Scene.define`, `Browser.scene`, `Canvas.scene` or host); **accessibility announcements** still have no kernel equivalent |
+| ai | scene, canvas view | **not yet migrated** |
+| animation | scene | uses `Scene.define` and steps it by hand (`examples/animation/animation.ts`); **not yet migrated** and not in any phase-5 list |
+| assets | `Asset.*`, canvas view, `Session.open` | **migrated** (`examples/assets/assets.ts`): `withAssets` on a kernel panel, the surface holding the lease, and prepared data as props from a local parent. |
 | audio | `Audio.*`, assets | **migrated** (`examples/audio/cues.ts`): `Audio.cue` from `on`, `press` or `step`, and `WebAudio.pauseWhileHidden` |
-| camera | `Camera2D` | camera nodes work; a quality-driven camera can read `h.cost` and feed `Quality.adaptive`, but the family is **not yet migrated** |
-| circuit | Pixi, Three, assets | assets (above) |
+| camera | `Camera2D` | does not use the scene API (grep); camera nodes work, and a quality-driven camera can read `h.cost` |
+| circuit | Pixi, Three, assets | **migrated** (`examples/circuit/*-circuit.ts`): `withAssets` on all four renderers |
 | commands | scene, `$.run`, commands | `$.run` takes an Effect or a `Command.Request` in a local scene; feeds are `$.watch` / `$.unwatch` |
 | constraints | world, `Input.layout` | — |
 | couriers | world | — |
-| dialogue | scene | — |
+| dialogue | scene | uses `Scene.define` (`examples/dialogue/dialogue.ts`); **not yet migrated** and not in any phase-5 list |
 | dominoes | world, Three, rapier | world and Three work; the family itself is **not yet migrated** |
 | harbor | kernel already (phase 3) | — |
-| input | layouts, rebinding, canvas | — |
+| input | layouts, rebinding, canvas | **not yet migrated** |
 | inspector | `Inspector.*` | **inspector**: node paths and the profiler hook exist (`Probe.timing`), the module does not |
 | inventory | scene | — |
 | landing | world, canvas | — |
-| level | `Level.*`, assets | assets (above) |
-| lighting | Three | — |
+| level | `Level.*`, assets | assets are done; the family is **not yet migrated** |
+| lighting | Three | **not yet migrated** |
 | multiplayer | `Multiplayer.*` | §5 covers it; the family is **not yet migrated** |
-| navigation | scene, canvas | — |
+| navigation | scene, canvas | **not yet migrated** |
 | outbox | `Outbox.*`, `Policy` | `Policy` reaches a session a tree opens; **the outbox itself** has no kernel equivalent |
-| particles | drawing only | — |
+| particles | drawing only | does not use the scene API (grep) |
 | players | roster, per-player input, `ServerHost` | roster and per-player input work; the family is **not yet migrated** |
-| plugins | `Plugin.*` | **plugins** have no kernel equivalent |
+| plugins | `Plugin.*` | **plugins** have no kernel equivalent; its save and restore buttons can use `$.checkpoint` and `Session.local(logic, { resume })`; **not yet migrated** |
 | pong | scene, canvas | **migrated** (`examples/pong/court.ts`) |
 | profiling | `Inspector.*`, world | inspector (above) |
 | progression | scene | — |
@@ -244,15 +244,15 @@ window of the last `retain` confirmed ticks (default 600, ten seconds at 60 Hz),
 | shared | shared scenes | — |
 | social | scene | — |
 | spatial | world, canvas | — |
-| sprites | `Camera2D`, `Level` | — |
+| sprites | `Camera2D`, `Level` | does not use the scene API (grep) |
 | testing | `Story` | `Story.run` and `Story.simulate` cover the tree |
 | timeline | replay | — |
 | timers | timers | — |
 | turns | scene | — |
 | worker | worker transport | `SessionHost` serves a `MessagePort` (`Transport.port`); the family is **not yet migrated** |
 
-What no kernel scene can express yet, in one list: the outbox, `Inspector`, replication projections and interest,
-plugins, and asset manifests on a panel (with the scoped lease a scene would hold for its lifetime).
+What no kernel scene can express yet, in one list: the outbox, `Inspector`, replication projections and interest, and
+plugins.
 
 Done since: a `Policy` runs on the authority of any session a local tree opens, `Screen.run` and `Story.run` take
 `policies`; `$.run` in a local scene takes a command ticket as well as an Effect, and `$.watch` / `$.unwatch` hold a
@@ -265,3 +265,7 @@ Closed in this phase: audio (`Audio.cue` driven by `on`, `press` or `step`, with
 adaptive quality's frame cost (`h.cost`), on-screen input zones (`Actions.press({ zone })`,
 `Actions.pointer(axis, { zone })`), and scene transitions, which now blend: a crossfade follows the scene that
 draws the surface's bottom layer, so replacing that scene crossfades on the Canvas 2D adapter and a toast over it does not.
+Also closed: asset manifests on a renderer panel (`withAssets` on all four renderers, with the surface owning each
+lease and a load failure ending the host with `Asset.LoadError`), the surface size a panel without its own `size`
+reads while the commit asks it for children, and the accessible name a view gives a panel it draws with
+`h.children.<name>(panel, { label })`.

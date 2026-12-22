@@ -317,3 +317,18 @@ it.live("a panel reads what its previous draw cost, which is what adaptive quali
     // A cost above the budget drops the resolution, so the number a panel reports really drives the controller.
     expect(controller.resolution()).toBe(0.5)
   }), 20_000)
+
+/** A canvas has no text of its own, so a view that draws a panel as a child must be able to name it. */
+const Named = Scene.local({ name: "Named" })
+const NamedLogic = Named.logic({ children: () => ({ busy: Scene.child(BusyLogic) }) })
+const NamedView = Screen.scene(NamedLogic).make({
+  view: h => h.main.children(h.children.busy(BusyPanel, { label: "The busy panel" }))
+})
+
+it.live("a panel drawn with h.children takes an accessible name, as h.viewport does", () =>
+  Effect.gen(function*() {
+    const element = yield* mount
+    yield* Effect.forkScoped(Screen.run(NamedView, element, { actions: [Pad] }).pipe(Effect.provide(memory)))
+    yield* until(() => expect(element.querySelector("canvas")).not.toBeNull())
+    expect(element.querySelector("canvas")!.getAttribute("aria-label")).toBe("The busy panel")
+  }))

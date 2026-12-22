@@ -56,8 +56,13 @@ const unread: Reads = { get: () => undefined, all: () => new Map() }
 interface Place {
   readonly path: string
   readonly view: Sight | undefined
+  /** The surface this node is drawn on: the nearest view with a size of its own, at or above it. */
+  readonly surface: readonly [number, number] | undefined
   readonly seats: readonly Seat[]
 }
+
+/** A renderer panel with a size of its own starts a surface; everything below it is drawn on that one. */
+const surfaceOf = (view: Sight | undefined, above: readonly [number, number] | undefined) => view?.size ?? above
 
 const seatsOf = (roster: readonly string[]): readonly Seat[] =>
   roster.map((player, seat) => Object.freeze({ seat, player }))
@@ -72,7 +77,7 @@ const noteOf = (message: unknown): Note | undefined => {
   return typeof to === "string" && typeof tag === "string" ? message as Note : undefined
 }
 
-type Picked = Child & { readonly path: string }
+type Picked = Child & { readonly path: string; readonly surface?: readonly [number, number] }
 
 const pathOf = (parent: string, child: Child) =>
   `${parent}/${child.scene.name}${child.key === undefined ? "" : `:${child.key}`}`
@@ -118,9 +123,12 @@ function select(
     if (link) links.set(child.name, link)
   }
   const drawn = views.ask(node, at, reads(at.path), links)
+  // A view that opened a surface with `h.viewport` draws its children on that one, not on the surface above it.
+  const on = drawn?.surface ?? at.surface
   return once([...named, ...drawn?.placed ?? []].map(child => {
     const view = child.view ?? (child.name === undefined ? undefined : drawn?.drawn.get(child.name))
-    return { ...child, ...(view && { view }), path: pathOf(at.path, child) }
+    const surface = surfaceOf(view, on)
+    return { ...child, ...(view && { view }), ...(surface && { surface }), path: pathOf(at.path, child) }
   }))
 }
 
@@ -185,7 +193,7 @@ export interface ProgramOptions {
 export function program(root: Record_, {
   tier = "simulation", globals = [], dt = 1 / 60, props: given = {}, view, inside, checkpointOf, linkAt
 }: ProgramOptions = {}) {
-  const start: Place = { path: root.name, view, seats: [] }
+  const start: Place = { path: root.name, view, surface: view?.size, seats: [] }
   /**
    * What every view placed at the last commit, by node path. Reviving a tree reuses it instead of running the views
    * again: a view may place a child on an action or a link, and asking it twice with different values would mount
@@ -229,6 +237,7 @@ export function program(root: Record_, {
       if (!at.view) return undefined
       const made = at.view.place({
         model: node.model, props: node.props, key: node.key, tick, seats: at.seats, world: node.world, links,
+        ...(at.surface && { surface: at.surface }),
         input: action => routed(at.path, action), get: reads.get, all: reads.all
       })
       record.set(at.path, made)
@@ -271,7 +280,7 @@ export function program(root: Record_, {
           scene: child.scene, model: node.model, props: child.props ?? {}, key: node.key, world: node.world
         }
         for (const picked of select(self, at, roster, reads, views, named => visitor.ahead?.(named, next))) {
-          step(picked, { path: picked.path, view: picked.view, seats: at.seats }, next)
+          step(picked, { path: picked.path, view: picked.view, surface: picked.surface, seats: at.seats }, next)
         }
         return
       }
@@ -289,6 +298,7 @@ export function program(root: Record_, {
         const here: Place = {
           path: shownAt(at.path, foreign),
           view: drawing,
+          surface: surfaceOf(drawing, up ? up.drawn?.surface ?? up.at.surface : at.surface),
           seats
         }
         const held = visitor.remote(foreign, here, up?.held ?? next)
@@ -300,8 +310,13 @@ export function program(root: Record_, {
           here, reads(here.path), noLinks
         )
         above.set(foreign.within, { at: here, held, drawn })
+        const below = drawn?.surface ?? here.surface
         for (const picked of (drawn?.placed ?? []).map(one => ({ ...one, path: pathOf(here.path, one) }))) {
-          step(picked, { path: picked.path, view: picked.view, seats }, held)
+          step(
+            picked,
+            { path: picked.path, view: picked.view, surface: surfaceOf(picked.view, below), seats },
+            held
+          )
         }
       }
     }

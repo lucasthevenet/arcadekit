@@ -15,9 +15,12 @@ import * as Scope from "effect/Scope"
 import * as Stream from "effect/Stream"
 import { Mount, type View } from "effect/ui"
 import { Html } from "effect/ui/html"
+import * as FiberSet from "effect/FiberSet"
 import type { Action, Value } from "../../input/actions.js"
 import type * as Message from "../../Message.js"
 import type { Adapter, Content, Size } from "../../browser/Renderer.js"
+import { Asset, type Manifest } from "../../assets/index.js"
+import { leases, type Leases, type Values } from "./leases.js"
 import { compiledOf, recordOf } from "./contract.js"
 import type {
   Logic, LogicIn, Placement as Put, Provides, Reader, SelectedNames, Shape, ShapeOfLogic
@@ -61,10 +64,15 @@ interface Device {
 interface Drawing {
   readonly surface: Snapshot
   behind?: string
+  /** The leases this surface holds for the panels it draws that declared a manifest. */
+  readonly assets?: Leases
 }
 
 /** One mounted scene. A replacement at the same path is another one, so nothing native outlives its scene. */
 const identity = (snapshot: Snapshot) => `${snapshot.path}#${snapshot.mounted}`
+
+/** Tickets handed to the panels that declare a manifest, so each one's leases are its own. */
+let panels = 0
 
 /** One mounted surface of the tree. */
 export interface Surface {
@@ -78,13 +86,13 @@ export interface Surface {
  */
 export class Painting extends Context.Service<Painting, {
   readonly add: (surface: Surface) => Effect.Effect<void, never, Scope.Scope>
-  readonly fail: (error: PaintFailed) => void
+  readonly fail: (error: PaintFailed | Asset.LoadError) => void
 }>()("arcadekit/kernel/Painting") {}
 
 /** Open a registry for one host. `draw` paints every mounted surface in mount order. */
 export function painting() {
   const surfaces = new Set<Surface>()
-  let failure: PaintFailed | undefined
+  let failure: PaintFailed | Asset.LoadError | undefined
   const service = Painting.of({
     fail: error => { failure ??= error },
     add: surface =>
@@ -141,7 +149,10 @@ export type Helper<S extends Shape, U, B, H, N> =
     readonly props: S["props"]
     /** The commit being drawn. */
     readonly tick: number
-    /** The logical size of the surface this view draws on. */
+    /**
+     * The logical size of the surface this view draws on: this panel's own `size`, or that of the panel it is drawn
+     * inside. It is `[0, 0]` only for a panel with no size that no surface draws.
+     */
     readonly size: Size
     /** Where the display is between the previous commit and this one. */
     readonly alpha: number
@@ -180,6 +191,8 @@ export interface Panel<out L, out R, H, N> extends Sight {
   readonly draw: H
   /** The nodes this panel contributes, with its children already in place. */
   readonly paint: (snapshot: Snapshot, at: Timing, size: Size, on: Drawing) => readonly N[]
+  /** What `withAssets` declared, with a ticket unique to this panel so two panels of one node hold separate leases. */
+  readonly assets?: { readonly manifest: Manifest.Entries; readonly ticket: number }
   readonly "~arcadekit/Requirements"?: (_: never) => R
 }
 
@@ -264,14 +277,31 @@ const Paint = Mount.make(
       )
       yield* Effect.scoped(Effect.gen(function*() {
         const device = yield* panel.open(canvas)
+        // Every lease this surface holds lives in this scope, so closing the surface releases all of them at once.
+        const fork = yield* FiberSet.makeRuntime<Asset.Store>()
+        const held = leases({
+          fork,
+          acquire: manifest => Asset.load(manifest),
+          failed: cause => registry.fail(
+            cause instanceof Asset.LoadError ? cause : new PaintFailed({ scene: name, cause })
+          )
+        })
+        // The panel that owns the surface acquires before the first draw, so its first frame is never blank.
+        if (panel.assets) yield* held.hold(`${panel.assets.ticket}@${identity(snapshot)}`, panel.assets.manifest)
         // What the previous draw of this surface cost, so that a view can feed `Quality.adaptive` a real number.
         let cost = 0
+        let settled = snapshot.tick
         yield* registry.add({
           path: snapshot.path,
           draw: (at, time) => {
             const started = performance.now()
             try {
-              const on: Drawing = { surface: snapshot }
+              // Once per commit: a panel this surface stopped drawing gives its lease back.
+              if (snapshot.tick !== settled) {
+                settled = snapshot.tick
+                held.settle()
+              }
+              const on: Drawing = { surface: snapshot, assets: held }
               const nodes = panel.paint(snapshot, { ...at, cost }, panel.size, on)
               device.present(nodes, snapshot.mounted, hash(on.behind ?? identity(snapshot)), time)
             } catch (cause) {
@@ -282,10 +312,13 @@ const Paint = Mount.make(
           }
         })
         yield* Effect.never
-      })).pipe(Effect.catchCause(cause =>
-        Cause.hasInterruptsOnly(cause)
-          ? Effect.void
-          : Effect.sync(() => registry.fail(new PaintFailed({ scene: name, cause: Cause.squash(cause) })))))
+      })).pipe(Effect.catchCause(cause => {
+        if (Cause.hasInterruptsOnly(cause)) return Effect.void
+        const error = Cause.squash(cause)
+        return Effect.sync(() => registry.fail(
+          error instanceof Asset.LoadError ? error : new PaintFailed({ scene: name, cause: error })
+        ))
+      }))
       return yield* Effect.never
     })
 )
@@ -295,15 +328,37 @@ type Needs<T> = T extends Drawn<infer R> ? R : never
 type Item<A> = A extends readonly (infer T)[] ? T : A
 type Services<A> = Needs<Item<A>>
 
-/** What `Canvas.scene(logic)` and its kind return: the one way to give a kernel scene a renderer view. */
-export interface Brush<S extends Shape, U, B, R, H, N> {
-  make<A extends Content<N | Drawn<never>>>(options: {
+/**
+ * The one way to give a kernel scene a renderer view.
+ *
+ * `X` is what `withAssets` adds to the view's helper, and `W` what it adds to the view's requirements. A view's
+ * needs are the panel's, never the logic's: the scene a host selects is the same one with or without a manifest.
+ */
+export interface Make<S extends Shape, U, B, R, H, N, X, W> {
+  make<A extends Content<N | Drawn<unknown>>>(options: {
     /** A surface of its own, in logical units. Without it this panel is only drawn inside another of this renderer. */
     readonly size?: Size
     /** Milliseconds to blend the outgoing scene over the incoming one when this surface's scene is replaced. */
     readonly crossfadeMs?: number
-    readonly view: (h: Helper<S, U, B, H, N>, model: S["model"]) => A
-  }): Painted<Logic<S, U, B, R>, R | Exclude<Services<A>, Provides<S, B>>, H, N>
+    readonly view: (h: Helper<S, U, B, H, N> & X, model: S["model"]) => A
+  }): Painted<Logic<S, U, B, R>, R | W | Exclude<Services<A>, Provides<S, B>>, H, N>
+}
+
+/** What `Canvas.scene(logic)` and its kind return. */
+export interface Brush<S extends Shape, U, B, R, H, N> extends Make<S, U, B, R, H, N, unknown, never> {
+  /**
+   * Name the assets every draw of this panel needs. `h.assets` then holds each loaded value under its own name, and
+   * the surface that draws this panel holds the lease: a panel with a `size` acquires its manifest in its own
+   * surface's scope before the first draw, and one without a size is acquired by the surface that draws it, the
+   * first time it does, and draws nothing until the values are in hand.
+   *
+   * **The placement pass has no assets.** The commit asks a view which children it places before anything is loaded,
+   * so `h.assets` holds no values there and a view must not decide its children from them. Read the model, the
+   * props, the tick or an action for that instead.
+   */
+  withAssets<const M extends Manifest.Entries>(
+    manifest: M
+  ): Make<S, U, B, R, H, N, { readonly assets: Asset.Values<M> }, Asset.Store>
 }
 
 /**
@@ -316,8 +371,9 @@ export function painter<H, N, F>(adapter: Adapter<H, N, F>) {
     const compiled = compiledOf(logic.contract)
     if (!record || !compiled) throw new TypeError("Expected the logic of a Scene.simulation or Scene.local")
 
-    return {
-      make<A extends Content<N | Drawn<never>>>(options: {
+    /** `ticket` is unique to each panel, so two panels drawing one node hold their own lease. */
+    const build = (manifest?: Manifest.Entries, ticket = 0) => ({
+      make<A extends Content<N | Drawn<unknown>>>(options: {
         readonly size?: Size
         readonly crossfadeMs?: number
         readonly view: (h: Helper<S, U, B, H, N>, model: S["model"]) => A
@@ -343,7 +399,7 @@ export function painter<H, N, F>(adapter: Adapter<H, N, F>) {
           const helper = {
             key: at.key ?? undefined, props: at.props, seats: at.seats,
             get: byName(at.get), all: byName(at.all),
-            tick: at.tick, world: at.world, size: size ?? [0, 0],
+            tick: at.tick, world: at.world, size: size ?? at.surface ?? [0, 0],
             // No display has drawn this commit yet, so it is all of the way to the model the commit settled on.
             alpha: 1, dropped: 0, backlog: 0, cost: 0,
             lerp: (read: (model: unknown) => number) => read(at.model),
@@ -361,6 +417,13 @@ export function painter<H, N, F>(adapter: Adapter<H, N, F>) {
         }
 
         const paint = (snapshot: Snapshot, at: Timing, surface: Size, on: Drawing): readonly N[] => {
+          let values: Values | undefined
+          if (manifest !== undefined) {
+            if (!on.assets) throw new TypeError(`${record.name} declares assets and no surface holds its lease`)
+            values = on.assets.of(`${ticket}@${identity(snapshot)}`, manifest)
+            // Nothing to draw with yet. The siblings this surface draws are unaffected.
+            if (values === undefined) return []
+          }
           const children = new Proxy({}, {
             get: (_target, name) => (panel: AnyPanel, given?: { readonly key?: unknown }) => {
               if (typeof name !== "string") return null
@@ -389,6 +452,7 @@ export function painter<H, N, F>(adapter: Adapter<H, N, F>) {
             all: byName(snapshot.all),
             children,
             links: Object.fromEntries(snapshot.links),
+            ...(values !== undefined && { assets: values }),
             lerp: (read: (model: unknown) => number) => {
               const start = read(snapshot.previous ?? snapshot.model)
               return start + at.alpha * (read(snapshot.model) - start)
@@ -409,6 +473,7 @@ export function painter<H, N, F>(adapter: Adapter<H, N, F>) {
           draw: adapter.draw,
           place,
           paint,
+          ...(manifest !== undefined && { assets: { manifest, ticket } }),
           ...(size && {
             size,
             open: (canvas: HTMLCanvasElement) => Effect.map(adapter.open(canvas, size, crossfadeMs), device => ({
@@ -451,6 +516,11 @@ export function painter<H, N, F>(adapter: Adapter<H, N, F>) {
         return { ...panel, component } as unknown as
           Painted<Logic<S, U, B, R>, R | Exclude<Services<A>, Provides<S, B>>, H, N>
       }
-    }
+    })
+
+    return {
+      ...build(),
+      withAssets: (manifest: Manifest.Entries) => build(manifest, ++panels)
+    } as unknown as Brush<S, U, B, R, H, N>
   }
 }

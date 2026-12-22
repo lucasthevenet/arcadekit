@@ -8,7 +8,7 @@
 import { expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
 import { Actions, Scene, Session } from "arcadekit"
-import { Screen } from "arcadekit/browser"
+import { Canvas, Screen } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
 
 const Pad = Actions.actions("probe", {
@@ -115,6 +115,34 @@ it.effect("the commit asks each view once a host tick, whatever else reads the t
     yield* story.tick(4)
     // Routing a frame into each session, reviving the tree and reading a snapshot must not run the views again.
     expect(asked).toBe(4)
+  }))
+
+// ---------------------------------------------------------------------------------------------------------------
+// What a renderer panel knows about its surface while the commit asks it for children
+// ---------------------------------------------------------------------------------------------------------------
+
+/** A panel with no surface of its own: it is drawn inside the one above it, and reads that one's size. */
+const Badge = Scene.local({ name: "Badge" })
+const BadgeLogic = Badge.logic({})
+const BadgePanel = Canvas.scene(BadgeLogic).make({
+  view: h => h.rect("badge", { x: 0, y: 0, width: h.size[0], height: h.size[1], fill: "#fff" })
+})
+
+/** The placement pass runs this too, so a child placed on the surface's size appears only when that size is right. */
+const Inner = Canvas.scene(BadgeLogic).make({
+  view: h => [h.place(BadgePanel, { key: "always" }), h.size[1] === 180 ? h.place(BadgePanel, { key: "sized" }) : null]
+})
+const Stage = Canvas.scene(DotLogic).make({ size: [320, 180], view: h => [h.place(Inner, { key: "inner" })] })
+const Viewing = Screen.scene(DotLogic).make({ view: h => h.div(h.viewport(Stage, { label: "A stage" })) })
+const Around = Screen.scene(ShellLogic).make({ view: h => h.main.children(h.children.dot(Viewing)) })
+
+it.effect("a panel drawn inside another reads that surface's size while the commit asks it for children", () =>
+  Effect.gen(function*() {
+    const story = yield* Story.run(Around, { seats: 1, actions: [Pad] })
+    yield* story.tick(2)
+    const paths = story.state.nodes.map(node => node.path)
+    expect(paths.some(path => path.endsWith("Badge:always"))).toBe(true)
+    expect(paths.some(path => path.endsWith("Badge:sized"))).toBe(true)
   }))
 
 const Dial = Scene.simulation({ name: "Dial", input: { open: Pad.open }, model: Schema.Struct({ held: Schema.Int }) })

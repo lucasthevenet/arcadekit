@@ -143,12 +143,16 @@ export interface Child {
 export interface Placement {
   readonly drawn: ReadonlyMap<string, Sight>
   readonly placed: readonly Child[]
+  /** The surface an HTML view opened on this node with `h.viewport`, which the children it draws sit on. */
+  readonly surface?: readonly [number, number]
 }
 
 /** A view, as the commit sees it: the logic it belongs to and what it places. */
 export interface Sight {
   readonly scene: Record_
   readonly place: (at: Seen) => Placement
+  /** A renderer panel with a surface of its own, in logical units. An HTML view and a sizeless panel have none. */
+  readonly size?: readonly [number, number]
 }
 
 /**
@@ -161,6 +165,11 @@ export interface Seen {
   readonly key: string | null
   /** The commit being decided. */
   readonly tick: number
+  /**
+   * The surface this node is drawn on, which is the nearest renderer panel with a size of its own, at or above it.
+   * A node no surface draws has none.
+   */
+  readonly surface?: readonly [number, number]
   /** The stations of this machine and the roster member each one plays. */
   readonly seats: readonly Seat[]
   /** The routed value of one action at this node, by action id. Routing uses the last commit, as the tick does. */

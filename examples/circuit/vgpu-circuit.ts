@@ -1,9 +1,14 @@
-import { Effect } from "effect"
+/**
+ * Coral Loop on vgpu. The same scene and course as the other two, with a WGSL background behind the track.
+ */
+import { Effect, Fiber, Layer } from "effect"
+import { KeyValueStore } from "effect/persistence"
 import { prepareShader } from "@vgpu/wgsl/prepare"
+import { Actions } from "arcadekit"
 import { Asset } from "arcadekit/assets"
-import { BrowserHost } from "arcadekit/browser"
+import { Screen } from "arcadekit/browser"
 import { Vgpu } from "@arcadekit/vgpu"
-import { Art, Circuit, Restart } from "../assets/assets.ts"
+import { Art, GarageLogic, Pad, SprintLogic } from "../assets/assets.ts"
 
 // Prepare once outside the view. A production build can import a precompiled WGSL module.
 const coast = prepareShader(`
@@ -31,14 +36,13 @@ const coast = prepareShader(`
   }
 `)
 
-export const screen = Vgpu.configure({ pixelRatio: 2, scaleMode: "nearest" })
-  .scene(Circuit)
+export const panel = Vgpu.configure({ pixelRatio: 2, scaleMode: "nearest" })
+  .scene(SprintLogic)
   .withAssets({ car: Art.car })
   .make({
     size: [480, 200],
-    profiles: [{ name: "Controls", onPress: { Space: new Restart() } }],
     view(h) {
-      const { start, finish } = h.prepared.course
+      const { start, finish } = h.props.course
       const x = h.lerp(m => m.x)
       return [
         h.effect("coast", coast, { time: h.tick / 60 }),
@@ -63,5 +67,23 @@ export const screen = Vgpu.configure({ pixelRatio: 2, scaleMode: "nearest" })
     }
   })
 
-export const play = (canvas: HTMLCanvasElement) =>
-  BrowserHost.run(screen, {}, canvas).pipe(Effect.provide(Asset.layer()))
+
+/** The page around the track, and the root that selects the sprint once the garage has its course. */
+export const sprint = Screen.scene(SprintLogic).make({
+  view: h => h.div(h.viewport(panel, { label: "Coral Loop on vgpu. Press Space to send the car back to the start." }))
+})
+
+export const screen = Screen.scene(GarageLogic).make({
+  view: h => h.main(h.children.sprint(sprint))
+})
+
+const bindings = Layer.provide(Actions.layerBindings({ key: "vgpu-circuit" }), KeyValueStore.layerMemory)
+
+export const play = (element: HTMLElement) =>
+  Screen.run(screen, element, { actions: [Pad] }).pipe(Effect.provide(bindings), Effect.provide(Asset.layer()))
+
+export const mount = (element: HTMLElement) => {
+  const fiber = Effect.runFork(Effect.scoped(play(element)))
+  window.addEventListener("pagehide", () => Effect.runFork(Fiber.interrupt(fiber)), { once: true })
+  return fiber
+}
