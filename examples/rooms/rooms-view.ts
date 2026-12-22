@@ -1,46 +1,67 @@
 /**
- * The page the Windward Cup runs: an imperative lobby that owns the socket, and the scene tree that races.
+ * The page the Windward Cup runs: one local scene that walks through port, lobby and race.
  *
- * The lobby speaks its own small protocol until the room says the match is on, then hands that same socket to the
- * tree through `Session.Transport`. The room decides which member this page plays; the page never names one.
+ * A visit to the club is a feed. It opens the socket, speaks the lobby's small protocol and reports what it hears,
+ * until the room says the match is on. Then the race joins over that same socket through `Session.Transport`, and the
+ * feed holds it open. The room decides which member this page plays; the page never names one.
  */
-import { Context, Deferred, Effect, Fiber, FiberSet, Layer } from "effect"
+import { Effect, Fiber, FiberSet, Layer, Option, Queue, Schema, Stream } from "effect"
 import { KeyValueStore } from "effect/persistence"
 import { Input, Message, Scene, Session, Tick } from "arcadekit"
 import { Canvas, Browser } from "arcadekit/browser"
 import { Transport } from "arcadekit/transport"
 import { countdown, Course, CourseLogic, finish, Pad, Skipper, SkipperLogic, Trim, type Side } from "./rooms.ts"
 import { paint } from "./rooms-paint.ts"
-import { club, wire, type Lobby, type Request, type Welcome } from "./rooms-service.ts"
+import { club, Greeting, Lobby, Update, Welcome, wire, type Request } from "./rooms-service.ts"
 
-const el = (id: string) => document.getElementById(id)!
-const button = (id: string) => el(id) as HTMLButtonElement
-const text = (id: string, value: string) => { el(id).textContent = value }
-const note = document.querySelector("p")!
-const links = document.querySelector("nav")!
-const draw = paint()
-/** The still harbour behind the lobby. The race draws the same picture on the view's own surface. */
-const harbour = (el("harbor") as HTMLCanvasElement).getContext("2d")!
 const endpoint = document.querySelector<HTMLMetaElement>('meta[name="cup-server"]')?.content
 const invitation = new URLSearchParams(location.hash.slice(1)).get("join")
-const name = el("name") as HTMLInputElement
 const key = "windward.session"
-let ticket: Welcome | undefined
-let action = "poll"
-let interrupt: (() => void) | undefined
-let mode: Request["mode"] = "solo"
-/** What the lobby settled before it handed the socket over: the match, and the name in each lane. */
-let match = ""
-let crew: Readonly<Record<Side, string>> = { red: "Coral", blue: "Azure" }
+const draw = paint()
+const names = { red: "Coral", blue: "Azure" } as const
+const seats = { red: 0, blue: 1 } as const
 
-/** The two page actions the race view offers. The lobby owns the socket, so it runs them. */
-export class Helm extends Context.Service<Helm, {
-  readonly drop: Effect.Effect<void>
-  readonly done: Effect.Effect<void>
-}>()("windward-cup/Helm") {}
+const modes = Schema.Literals(["solo", "quick", "private", "invite", "resume"])
+class Rename extends Message.make("Rename", { input: { name: Schema.String } }) {}
+class Start extends Message.make("Start", { input: { mode: modes } }) {}
+class Ready extends Message.make("Ready") {}
+class Leave extends Message.make("Leave") {}
+class Drop extends Message.make("Drop") {}
+class Port extends Message.make("Port") {}
+/** What a visit reports, in order: the ticket, the lobby as it changes, then the match or how the visit ended. */
+class Welcomed extends Message.make("Welcomed", { input: { ticket: Welcome } }) {}
+class Seen extends Message.make("Seen", { input: { lobby: Lobby } }) {}
+class Refused extends Message.make("Refused", { input: { error: Schema.String } }) {}
+class Lost extends Message.make("Lost") {}
 
-export class Drop extends Message.make("Drop", {}) {}
-export class Done extends Message.make("Done", {}) {}
+const Model = Schema.Struct({
+  screen: Schema.Literals(["home", "connecting", "lobby", "race", "away"]),
+  /** The page was opened through an invitation, so port offers nothing else. */
+  invited: Schema.Boolean,
+  /** Counts visits, since each one is a feed of its own. */
+  visit: Schema.Int,
+  name: Schema.String, note: Schema.String,
+  ticket: Schema.NullOr(Welcome), lobby: Schema.NullOr(Lobby)
+})
+type Model = typeof Model.Type
+const sailor = (lobby: Lobby | null, side: Side) =>
+  lobby?.members.find(p => p.role === "player" && p.seat === seats[side])
+const self = (m: Model) => m.lobby?.members.find(p => p.id === m.ticket?.id)
+const feed = (m: Model) => "visit/" + m.visit
+
+const home = (m: Model): Model => ({
+  ...m, screen: "home", invited: false, ticket: null, lobby: null,
+  note: endpoint ? "Race the computer, find another skipper or invite a friend."
+    : "Race the computer with an in-memory connection."
+})
+const away = (m: Model, note: string): Model => ({ ...m, screen: "away", lobby: null, note })
+
+/** The page's own root. Who sails which lane is all the race asks of it. */
+export const Harbor = Scene.local({
+  name: "Harbor", model: Model,
+  messages: [Rename, Start, Ready, Leave, Drop, Port, Welcomed, Seen, Refused, Lost],
+  shares: ({ model }) => ({ red: sailor(model.lobby, "red"), blue: sailor(model.lobby, "blue") })
+})
 
 export const CupCanvas = Canvas.scene(CourseLogic).make({
   size: [920, 380],
@@ -67,14 +88,16 @@ export const SkipperScreen = Browser.scene(SkipperLogic).make({
 })
 
 export const CupScreen = Browser.scene(CourseLogic).make({
+  uses: [Harbor],
   view: (h, model) => {
+    const crew = h.get(Harbor)
     const skippers = h.all(Skipper)
     const me = h.seats[0]?.player
     const mine = me === undefined ? undefined : skippers.get(me)?.side
     const sailed = (side: Side) => [...skippers].find(([, skipper]) => skipper.side === side)
     const lane = (side: Side) => {
       const at = sailed(side)
-      const who = at === undefined ? "CPU" : at[0] === me ? "You" : crew[side]
+      const who = at === undefined ? "CPU" : at[0] === me ? "You" : crew?.[side]?.name ?? names[side]
       return who + " · " + Math.min(100, Math.floor(100 * model[side].distance / finish)) + "%"
     }
     return h.div.children(
@@ -99,188 +122,223 @@ export const CupScreen = Browser.scene(CourseLogic).make({
   }
 })
 
-/** The page's own root: the race below it is one session, and the two page actions sit beside it. */
-export const Harbor = Scene.local({ name: "Harbor", messages: [Drop, Done] })
-export const HarborLogic = Harbor.logic({
-  uses: [Scene.optional(Course)],
-  children: () => ({ cup: Session.online(CourseLogic, { room: match, seats: 2 }) }),
-  update: {
-    Drop: $ => $.run(Helm.use(helm => helm.drop)),
-    Done: $ => $.run(Helm.use(helm => helm.done))
-  }
-})
-
-export const HarborView = Browser.scene(HarborLogic).make({
-  view: h => {
-    const winner = h.get(Course)?.winner ?? ""
-    return h.div.children(
-      h.children.cup(CupScreen),
-      h.div.class("row").children(
-        h.button.attrs({ id: "drop", ...(winner ? { hidden: "" } : {}) }).on("click", new Drop())
-          .children("Drop link"),
-        h.button.attrs({ id: "done", ...(winner ? {} : { hidden: "" }) }).on("click", new Done())
-          .children("Back to port")
-      )
-    )
-  }
-})
-
-/** The room this page already reached. The lobby opened the socket and the room named the member. */
-const served = (connection: Transport.Connection, member: string | null) =>
-  Layer.succeed(Session.Transport)(Session.Transport.of({
-    join: () => Effect.succeed({ connection, member, signature: wire.signature, maxPlayers: 2 })
-  }))
-
-const bindings = Layer.provide(Input.layerBindings({ key: "windward" }), KeyValueStore.layerMemory)
-
-function save(value?: Welcome) {
-  ticket = value
+/** Keep the ticket for a reload of this tab, or forget it. */
+const keep = (ticket: Welcome | null) => Effect.sync(() => {
   if (!endpoint) return
   try {
     if (ticket) sessionStorage.setItem(key, JSON.stringify(ticket))
     else sessionStorage.removeItem(key)
   } catch { /* Embedded browsers may restrict storage. The current page still has the ticket. */ }
-}
-function show(panel: string, status: string) {
-  for (const section of document.querySelectorAll("section")) section.hidden = section.id !== panel
-  el("roster").hidden = panel !== "lobby"
-  el("harbor").hidden = panel === "race"
-  links.hidden = !endpoint || (panel !== "lobby" && panel !== "race") || !ticket?.watch
-  el("invite").hidden = panel !== "lobby" || !ticket?.invite
-  text("status", status)
-}
-function home() {
-  save()
-  show("home", "Harbor")
-  el("accept").hidden = true
-  el("solo").hidden = false
-  el("quick").hidden = el("private").hidden = !endpoint
-  note.textContent = endpoint ? "Race the computer, find another skipper or invite a friend." : "Race the computer with an in-memory connection."
-}
-function away(message: string) {
-  show("away", "Offline")
-  note.textContent = message
-  button("resume").hidden = !ticket
+})
+function kept() {
+  if (!endpoint || invitation) return null
+  try {
+    return Option.getOrNull(Schema.decodeUnknownOption(Schema.fromJsonString(Welcome))(sessionStorage.getItem(key)))
+  } catch { return null } // Storage unavailable.
 }
 
-function lobby(view: Lobby, id: string) {
-  const you = view.members.find(p => p.id === id)!
-  for (const [seat, lane] of (["red", "blue"] as const).entries()) {
-    const p = view.members.find(p => p.role === "player" && p.seat === seat)
-    text(lane, p ? p.name + (p.id === id ? " (you)" : "") + (p.reservedUntil ? " · Away" : p.ready ? " · Ready" : "") : "Open seat")
-  }
-  show("lobby", view.visibility === "public" ? "Quick match" : "Private")
-  el("invite").hidden ||= view.members.filter(p => p.role === "player").length === 2
-  button("ready").hidden = you.role === "spectator"
-  text("ready", you.ready ? "Cancel ready" : "Ready")
-  button("ready").onclick = () => { action = you.ready ? "wait" : "ready" }
-  note.textContent = you.role === "spectator" ? "Watching the lobby. The race starts when both skippers are ready."
-    : you.ready ? "Waiting for the other skipper…" : "Ready up to start. Each invitation works once."
-}
-
-/** Hand the lobby's socket to the tree and let it run the match until the page leaves it. */
-function game(link: Transport.Connection, view: Lobby, you: string) {
-  const me = view.members.find(p => p.id === you)!
-  const seat = me.role === "player" ? me.seat : null
-  match = view.id
-  crew = {
-    red: view.members.find(p => p.role === "player" && p.seat === 0)?.name ?? "Coral",
-    blue: view.members.find(p => p.role === "player" && p.seat === 1)?.name ?? "Azure"
-  }
-  show("race", seat === null ? "Spectator" : seat === 0 ? "Coral" : "Azure")
-  el("game").replaceChildren()
-  return Browser.run(HarborView, el("game"), { actions: [Pad], clock: Tick.fixed(30) }).pipe(
-    Effect.provide(bindings),
-    Effect.provide(served(link, seat === null ? null : String(seat)))
-  )
-}
-
-const main = Effect.scoped(Effect.gen(function*() {
+const main = Effect.gen(function*() {
   const local = endpoint ? undefined : yield* club
   const run = yield* FiberSet.makeRuntime()
-  function start(selected: Request["mode"]) {
-    if (interrupt) return
-    mode = selected
-    action = "poll"
-    show("", "Connecting")
-    note.textContent = "Joining the fleet…"
-    const task = Effect.scoped(Effect.gen(function*() {
-      let link: Transport.Connection
-      if (local) {
-        const [client, server] = yield* Transport.pair()
-        run(local.serve(server))
-        link = client
-      } else {
-        const url = new URL(endpoint!, location.href)
-        url.protocol = location.protocol === "https:" ? "wss:" : "ws:"
-        link = yield* Transport.connect(url)
-      }
-      const request: Request = {
-        mode, name: name.value.trim() || "Sailor", credential: ticket?.credential ?? "",
-        code: mode === "resume" ? ticket!.resumeToken : mode === "invite" ? invitation! : ""
-      }
+  /** What the page says at the next poll, and the socket the room put the match on. */
+  let say = "poll"
+  let berth: { readonly connection: Transport.Connection; readonly member: string | null } | undefined
+
+  const connect = Effect.gen(function*() {
+    if (local) {
+      const [client, server] = yield* Transport.pair()
+      run(local.serve(server))
+      return client
+    }
+    const url = new URL(endpoint!, location.href)
+    url.protocol = location.protocol === "https:" ? "wss:" : "ws:"
+    return yield* Transport.connect(url)
+  })
+  const visit = (request: Request) =>
+    Stream.callback<Welcomed | Seen | Refused | Lost | Port>(queue => Effect.gen(function*() {
+      const link = yield* connect
       yield* link.send(JSON.stringify(request))
-      const welcome: Welcome | { error: string } = JSON.parse(yield* link.receive)
-      if ("error" in welcome) {
-        if (welcome.error !== "busy") save()
-        away(welcome.error === "invitation" ? "This invitation was used or expired." :
-          welcome.error === "busy" ? "Still closing the last connection. Try again." : "That seat is unavailable.")
-        return
-      }
-      save(welcome)
-      for (const id of ["invite", "watch"] as const) {
-        const a = el(id) as HTMLAnchorElement
-        if (welcome[id]) a.href = location.pathname + "#join=" + welcome[id]
-        else a.removeAttribute("href")
-      }
+      const ticket = yield* Schema.decodeUnknownEffect(Greeting)(yield* link.receive)
+      if ("error" in ticket) return yield* Queue.offer(queue, new Refused(ticket))
+      yield* Queue.offer(queue, new Welcomed({ ticket }))
       while (true) {
-        const next = action
-        action = "poll"
+        const next = say
+        say = "poll"
         yield* link.send(next)
-        if (next === "leave") return home()
-        const state: Lobby | { error: string } = JSON.parse(yield* link.receive)
-        if ("error" in state) return home()
-        if (state.phase === "playing") {
-          // The view asks to leave through `Helm`; whichever answer comes first ends the match on this page.
-          const left = yield* Deferred.make<"drop" | "done">()
-          const how = yield* Effect.raceFirst(
-            Effect.as(game(link, state, welcome.id), "done" as const),
-            Deferred.await(left)
-          ).pipe(Effect.provideService(Helm, {
-            drop: Effect.sync(() => Deferred.doneUnsafe(left, Effect.succeed("drop" as const))),
-            done: Effect.sync(() => Deferred.doneUnsafe(left, Effect.succeed("done" as const)))
-          }))
-          return how === "drop" ? away("Your seat is reserved for 30 seconds.") : home()
+        if (next === "leave") return yield* Queue.offer(queue, new Port())
+        const lobby = yield* Schema.decodeUnknownEffect(Update)(yield* link.receive)
+        if ("error" in lobby) return yield* Queue.offer(queue, new Port())
+        if (lobby.phase === "playing") {
+          const me = lobby.members.find(p => p.id === ticket.id)
+          berth = { connection: link, member: me?.role === "player" ? String(me.seat) : null }
+          yield* Queue.offer(queue, new Seen({ lobby }))
+          return yield* Effect.never
         }
-        lobby(state, welcome.id)
+        yield* Queue.offer(queue, new Seen({ lobby }))
         yield* Effect.sleep(180)
       }
-    }))
-    const fiber = run(task.pipe(
-      Effect.catch(() => Effect.sync(() => away(ticket ? "Your seat is reserved for 30 seconds." : "Connection unavailable."))),
-      Effect.ensuring(Effect.sync(() => { interrupt = undefined }))
-    ))
-    interrupt = () => fiber.interruptUnsafe()
-  }
+    }).pipe(Effect.catch(() => Queue.offer(queue, new Lost())), Effect.andThen(Queue.end(queue))))
 
-  for (const id of ["solo", "quick", "private", "resume"] as const) button(id).onclick = () => start(id)
-  button("accept").onclick = () => start("invite")
-  button("leave").onclick = () => { action = "leave" }
-  button("return").onclick = home
+  const HarborLogic = Harbor.logic({
+    uses: [Scene.optional(Course)],
+    children: ({ model: { screen, lobby } }) => ({
+      cup: screen === "race" && lobby ? Session.online(CourseLogic, { room: lobby.id, seats: 2 }) : null
+    }),
+    init: () => {
+      const ticket = kept()
+      const port = home({
+        screen: "home", invited: false, visit: 0, name: "Sailor", note: "", ticket: null, lobby: null
+      })
+      return ticket ? away({ ...port, ticket }, "A recent seat may still be available.")
+        : endpoint && invitation
+        ? { ...port, invited: true, note: "Enter your skipper name to join the private invitation." }
+        : port
+    },
+    update: {
+      Rename: ($, { name }) => $.evolve({ name }),
+      Start($, { mode }) {
+        const m = $.model
+        if (m.screen !== "home" && m.screen !== "away") return $
+        const next: Model = { ...m, screen: "connecting", visit: m.visit + 1, note: "Joining the fleet…" }
+        return $.set(next).run(Effect.sync(() => { say = "poll" })).watch(feed(next), visit({
+          mode, name: m.name.trim() || "Sailor", credential: m.ticket?.credential ?? "",
+          code: mode === "resume" ? m.ticket!.resumeToken : mode === "invite" ? invitation! : ""
+        }))
+      },
+      Ready: $ => {
+        const ready = self($.model)?.ready
+        return $.run(Effect.sync(() => { say = ready ? "wait" : "ready" }))
+      },
+      Leave: $ => $.run(Effect.sync(() => { say = "leave" })),
+      Drop: $ => $.set(away($.model, "Your seat is reserved for 30 seconds.")).unwatch(feed($.model)),
+      Port: $ => $.set(home($.model)).unwatch(feed($.model)).run(keep(null)),
+      Welcomed: ($, { ticket }) => $.evolve({ ticket }).run(keep(ticket)),
+      Seen($, { lobby }) {
+        if (lobby.phase === "playing") return $.evolve({ screen: "race", lobby })
+        const you = self({ ...$.model, lobby })
+        return $.evolve({
+          screen: "lobby", lobby,
+          note: you?.role === "spectator" ? "Watching the lobby. The race starts when both skippers are ready."
+            : you?.ready ? "Waiting for the other skipper…" : "Ready up to start. Each invitation works once."
+        })
+      },
+      Refused($, { error }) {
+        const ticket = error === "busy" ? $.model.ticket : null
+        return $.set(away(
+          { ...$.model, ticket },
+          error === "invitation" ? "This invitation was used or expired." :
+            error === "busy" ? "Still closing the last connection. Try again." : "That seat is unavailable."
+        )).run(keep(ticket))
+      },
+      Lost: $ => $.set(away(
+        $.model, $.model.ticket ? "Your seat is reserved for 30 seconds." : "Connection unavailable."
+      ))
+    }
+  })
 
-  draw(harbour)
-  if (endpoint && !invitation) {
-    try { ticket = JSON.parse(sessionStorage.getItem(key) ?? "null") ?? undefined } catch { /* Storage unavailable. */ }
-  }
-  if (ticket) away("A recent seat may still be available.")
-  else if (endpoint && invitation) {
-    history.replaceState(null, "", location.pathname)
-    show("home", "Invited")
-    el("solo").hidden = el("quick").hidden = el("private").hidden = true
-    el("accept").hidden = false
-    note.textContent = "Enter your skipper name to join the private invitation."
-  } else home()
-  yield* Effect.never
-}))
-const app = Effect.runFork(main)
-window.addEventListener("pagehide", () => Effect.runFork(Fiber.interrupt(app)))
+  /** The still harbour. The race draws the same picture on its own surface. */
+  const Still = Canvas.configure({ pixelRatio: 2 }).scene(HarborLogic).make({
+    size: [920, 380], view: h => h.paint("harbour", ctx => draw(ctx))
+  })
+
+  const HarborView = Browser.scene(HarborLogic).make({
+    view(h, m) {
+      const { screen, invited, note, ticket, lobby } = m
+      const you = self(m)
+      const winner = h.get(Course)?.winner ?? ""
+      const online = endpoint !== undefined
+      const off = (hidden: boolean) => hidden && { hidden: "" }
+      // Space trims the sail, so it is kept from the browser. On these buttons it still means a click.
+      const button = (id: string, label: string, message: Start | Ready | Leave | Drop | Port, hidden = false) =>
+        h.button.attrs({ id, ...off(hidden) }).on("click", message)
+          .on("keydown", ({ code, repeat }) => code === "Space" && !repeat ? message : undefined, { preventDefault: true })
+          .children(label)
+      const lane = (side: Side) => {
+        const p = sailor(lobby, side)
+        return p ? p.name + (p === you ? " (you)" : "") + (p.reservedUntil ? " · Away" : p.ready ? " · Ready" : "")
+          : "Open seat"
+      }
+      const link = (id: "invite" | "watch", label: string, hidden = false) =>
+        h.a.attrs({
+          id, target: "_blank", rel: "noopener noreferrer", ...off(hidden),
+          ...(ticket?.[id] && { href: location.pathname + "#join=" + ticket[id] })
+        }).children(label + " ", h.svg.attrs({ width: "13", height: "13", viewBox: "0 0 16 16", "aria-hidden": "true" }).children(
+          h.path.attrs({ d: "M3 13L13 3M4 3H13V12", stroke: "currentColor", fill: "none", "stroke-width": "2" })))
+      const status = () => {
+        switch (screen) {
+          case "home": return invited ? "Invited" : "Harbor"
+          case "connecting": return "Connecting"
+          case "lobby": return lobby?.visibility === "public" ? "Quick match" : "Private"
+          case "race": return you?.role === "player" ? names[you.seat === 0 ? "red" : "blue"] : "Spectator"
+          case "away": return "Offline"
+          default: return screen satisfies never
+        }
+      }
+      return h.main(
+        h.header(
+          h.h1(
+            h.svg.attrs({ viewBox: "0 0 60 60", "aria-hidden": "true" }).children(
+              h.path.attrs({ d: "M6 42h48L44 53H15Z", fill: "#153855" }),
+              h.path.attrs({ d: "M29 37V3L7 37Z", fill: "#ec573e" }),
+              h.path.attrs({ d: "M34 14L53 37H34Z", fill: "#138caa" }),
+              h.path.attrs({ d: "M33 3L50 7L33 11Z", fill: "#ec573e" })
+            ),
+            "Windward Cup"
+          ),
+          h.span.attr("id", "status").children(status())
+        ),
+        h.div.attrs({ id: "harbor", ...off(screen === "race") }).children(
+          screen !== "race" && h.viewport(Still, { label: "The harbour before the race" })),
+        h.div.attrs({ id: "roster", ...off(screen !== "lobby") }).children(
+          h.span.attr("id", "red").children(lane("red")), h.span.attr("id", "blue").children(lane("blue"))),
+        h.section.attrs({ id: "home", ...off(screen !== "home") }).children(
+          h.label(
+            "Skipper name ",
+            h.input.attrs({ id: "name", value: "Sailor", maxlength: "20", autocomplete: "off" })
+              .on("input", ({ value }) => new Rename({ name: value }))
+          ),
+          h.div.class("row").children(
+            button("solo", "Solo race", new Start({ mode: "solo" }), invited).class("primary"),
+            button("quick", "Quick match", new Start({ mode: "quick" }), invited || !online).class("accent"),
+            button("private", "Private room", new Start({ mode: "private" }), invited || !online),
+            button("accept", "Accept invitation", new Start({ mode: "invite" }), !invited).class("primary")
+          )
+        ),
+        h.section.attrs({ id: "lobby", ...off(screen !== "lobby") }).children(h.div.class("row").children(
+          button("ready", you?.ready ? "Cancel ready" : "Ready", new Ready(), you?.role === "spectator").class("primary"),
+          button("leave", "Leave lobby", new Leave())
+        )),
+        h.section.attrs({ id: "race", ...off(screen !== "race") }).children(
+          screen === "race" && h.children.cup(CupScreen),
+          h.div.class("row").children(
+            button("drop", "Drop link", new Drop(), winner !== ""), button("done", "Back to port", new Port(), winner === ""))
+        ),
+        h.section.attrs({ id: "away", ...off(screen !== "away") }).children(h.div.class("row").children(
+          button("resume", "Reconnect", new Start({ mode: "resume" }), ticket === null).class("primary"),
+          button("return", "Back to port", new Port())
+        )),
+        h.p.attr("role", "status").children(note),
+        h.nav.attrs({
+          "aria-label": "Invitation links",
+          ...off(!online || screen !== "lobby" && screen !== "race" || !ticket?.watch)
+        }).children(
+          link("invite", "Invite player",
+            screen !== "lobby" || !ticket?.invite || lobby?.members.filter(p => p.role === "player").length === 2),
+          link("watch", "Spectator link")
+        )
+      )
+    }
+  })
+
+  /** The room this page already reached. The lobby opened the socket and the room named the member. */
+  const served = Layer.succeed(Session.Transport)(Session.Transport.of({
+    join: () => Effect.sync(() => ({ ...berth!, signature: wire.signature, maxPlayers: 2 }))
+  }))
+  if (endpoint && invitation) history.replaceState(null, "", location.pathname)
+  return yield* Browser.run(HarborView, document.getElementById("game")!, {
+    actions: [Pad], clock: Tick.fixed(30), swallow: ["Space"]
+  }).pipe(Effect.provide(served))
+}).pipe(Effect.provide(Layer.provide(Input.layerBindings({ key: "windward" }), KeyValueStore.layerMemory)))
+
+const app = Effect.runFork(Effect.scoped(main))
+window.addEventListener("pagehide", () => Effect.runFork(Fiber.interrupt(app)), { once: true })
