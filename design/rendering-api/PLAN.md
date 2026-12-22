@@ -71,11 +71,11 @@ Sizes are relative: S fits in a day, M in a few days, L in a week or more. Each 
 
 ### Phase 1: actions and frames (M)
 
-- Add `Input.actions`, `Input.axis`, `Input.button({ global, repeat })`, seats, and the `Frame` type with `{ held, pressed }` buttons and press groups.
-- Sample presses at the device (`input/controller.ts`, `browser/devices.ts`, `testing/TestDevices.ts`), so sub-tick taps survive.
-- Add frame encoding to the wire codec as wire version 8 (`multiplayer/wire.ts`). Prediction repeats held values and clears `pressed`, groups and messages.
-- Lower the old `Input.layout` onto actions, with one action per control. Old scenes keep working on the new frames.
-- **Done when** unit tests cover short taps, repeats, groups and prediction, and the existing input, multiplayer and browser input suites pass unchanged.
+- Add `Input.actions`, `Input.axis`, `Input.button({ global, repeat })`, seats, and the `Frame` type with `{ held, pressed }` buttons and press groups. If the names collide with today's `Input` exports, the new API lives in a temporary `Actions` module that phase 6 folds into `Input`.
+- Add a sampler that finds presses as devices report them (`input/Devices.ts`, `testing/TestDevices.ts`), so sub-tick taps survive.
+- Add a Schema codec for frames, and `predict`, which repeats held values and clears `pressed`, groups and messages.
+- Phase 1 is standalone. It does not rewire the old runtime or bump the multiplayer wire. Lowering `Input.layout` onto actions would only serve code that phase 6 deletes, so sessions adopt the new frame in phase 3 instead, together with wire version 8.
+- **Done when** unit tests cover short taps, repeats, groups, prediction and the codec, and the existing input, multiplayer and browser input suites pass unchanged.
 
 ### Phase 2: the simulation kernel (L)
 
@@ -99,7 +99,7 @@ This phase is the core. It adds `Scene.simulation` and leaves `Scene.define` on 
 - `Session.local(logic, { seats, seed, frozen })` and `Session.online(logic, { room, seats })` become values a local scene selects as children. The roster becomes per-tick input with fixed slots.
 - Rewrite `multiplayer/timeline.ts` on the kernel's `tick`. The confirm path (`multiplayer/commit.ts`) runs policies on confirmed events and submits their results as D2 messages. Delete `Capture` and `layoutOf`.
 - Rewrite `replay/playback.ts` as a loop over the kernel's `tick`, and drop its copy of `match.step`. Recordings move to replay format 9 with seed, root props, roster changes and post-routing frames. `replay/evidence.ts` reads format 5 checkpoints.
-- Bring `server`, `replication` and `worker` onto the new session. Their wire is already the frame from phase 1.
+- Move the multiplayer wire to version 8, which carries the frame from phase 1. Bring `server`, `replication` and `worker` onto the new session.
 - **Done when** the rollback checks at 1, 4 and 9 ticks of delay pass against the production kernel through the real timeline, and so do the join and leave checks. `examples/harbor` must also replay from a recording and from a checkpoint. The multiplayer, replay, server and rooms suites must pass for scenes written on the new API. Old scenes stay on the old path until phase 5.
 
 ### Phase 4: the local tier and hosts (L)
