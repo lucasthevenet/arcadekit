@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { buildExample, test } from "./example-browser.mjs"
+import { buildExample, soon, test } from "./example-browser.mjs"
 
 test("IndexedDB recovers a lost reply after reload", async ({ browser }) => {
   const html = await buildExample("outbox")
@@ -12,7 +12,7 @@ test("IndexedDB recovers a lost reply after reload", async ({ browser }) => {
   await page.goto("http://localhost/")
   const wait = status => page.waitForFunction(s => document.querySelector("#local").textContent.startsWith(s), status)
   await wait("Ready")
-  assert.equal(await page.textContent("output"), "IndexedDB")
+  await soon(async () => assert.equal(await page.textContent("output"), "IndexedDB"))
   assert.ok(await page.evaluate(() => document.body.scrollWidth <= innerWidth))
   await page.click("#sail")
   await wait("pending")

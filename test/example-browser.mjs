@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert"
 import { readFile } from "node:fs/promises"
 import { chromium } from "playwright"
-import { beforeAll, test as base } from "vitest"
+import { beforeAll, test as base, vi } from "vitest"
 import { chromiumPath } from "./chromium.ts"
 import { build } from "esbuild"
 import { Effect } from "effect"
@@ -25,6 +25,19 @@ export async function buildExample(name) {
   return readFile("dist/" + name + ".html", "utf8")
 }
 
+/** Retry a check until it holds. A page answers an input on its next committed tick, not inside the event. */
+export const soon = check => vi.waitFor(check, { timeout: 5000, interval: 20 })
+
+/** Tab still walks the page: a game takes the keys it plays with and leaves the rest to the browser. */
+async function tabs(page) {
+  await page.waitForSelector("button:enabled")
+  for (let i = 0; i < 12; i++) {
+    await page.keyboard.press("Tab")
+    if (await page.evaluate(() => document.activeElement.tagName === "BUTTON")) return
+  }
+  assert.fail("Tab never reached a button")
+}
+
 export function browserTest(name, check) {
   let html
   beforeAll(async () => { html = await buildExample(name) })
@@ -42,6 +55,7 @@ export function browserTest(name, check) {
       return page
     }
     await check(open)
+    await tabs(await open())
     assert.deepEqual(errors, [])
   })
 }

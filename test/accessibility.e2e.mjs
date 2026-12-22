@@ -1,22 +1,23 @@
 import assert from "node:assert/strict"
-import { browserTest } from "./example-browser.mjs"
+import { browserTest, soon } from "./example-browser.mjs"
 
 browserTest("accessibility", async open => {
   const page = await open(360, true)
   const buttons = page.locator("section button")
-  assert.equal(await page.getAttribute("main", "data-reduced-motion"), "true")
+  await soon(async () => assert.equal(await page.getAttribute("main", "data-reduced-motion"), "true"))
   await page.uncheck("#sound")
   await buttons.first().focus()
   await page.keyboard.press("Enter")
   await page.waitForFunction(() => document.querySelector("#caption").textContent === "Low bell rings")
   await page.keyboard.press("End")
   await page.keyboard.press("Space")
+  await soon(async () => assert.equal(await page.textContent("#caption"), "High bell rings"))
   await page.keyboard.press("ArrowLeft")
   await page.keyboard.press("Enter")
-  assert.equal(await page.textContent("output"), "Melody complete!")
+  await soon(async () => assert.equal(await page.textContent("output"), "Melody complete!"))
   await page.click("#reset")
   await page.selectOption("select", "ar")
-  assert.equal(await page.getAttribute("main", "dir"), "rtl")
+  await soon(async () => assert.equal(await page.getAttribute("main", "dir"), "rtl"))
   await page.check("#large")
   await page.check("#contrast")
   assert.ok(await page.evaluate(() => document.body.scrollWidth <= innerWidth))

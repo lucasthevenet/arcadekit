@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert"
-import { browserTest } from "./example-browser.mjs"
+import { browserTest, soon } from "./example-browser.mjs"
 import { Crossing } from "../examples/timeline/timeline.ts"
 
 browserTest("timeline", async open => {
@@ -11,7 +11,7 @@ browserTest("timeline", async open => {
   await page.waitForFunction(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(true)))))
   assert.equal(await position(), paused)
   await page.locator("#seek").fill("166")
-  assert.equal(await page.innerText("#cue"), "Preview")
+  await soon(async () => assert.equal(await page.innerText("#cue"), "Preview"))
   await page.tap("#toggle")
   await page.waitForFunction(() => document.getElementById("cue").textContent === "Lanterns on")
   await page.tap("#skip")

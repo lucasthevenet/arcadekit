@@ -13,6 +13,7 @@ browserTest("rollback", async open => {
   await page.waitForFunction(() => Number(document.getElementById("count").textContent) > 0)
 
   await page.click("#pause")
+  await page.waitForFunction(() => document.getElementById("pause").textContent === "Resume")
   const frozen = await page.textContent("#confirmed")
   await page.waitForTimeout(200)
   assert.equal(await page.textContent("#confirmed"), frozen)

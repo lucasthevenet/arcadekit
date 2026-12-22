@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { Effect } from "effect"
 import { Property } from "arcadekit/testing"
 import { Flight, FlightLogic } from "../examples/testing/testing.ts"
-import { browserTest } from "./example-browser.mjs"
+import { browserTest, soon } from "./example-browser.mjs"
 
 browserTest("testing", async open => {
   const page = await open()
@@ -12,11 +12,11 @@ browserTest("testing", async open => {
   await page.waitForFunction(() => document.querySelector("#lag").textContent === "0 ms")
   await page.keyboard.down("Space")
   await page.waitForSelector('#status[data-mode="pilot"]')
-  assert.equal(await page.getAttribute("#fly", "aria-pressed"), "true")
+  await soon(async () => assert.equal(await page.getAttribute("#fly", "aria-pressed"), "true"))
   await page.keyboard.up("Space")
-  assert.equal(await page.getAttribute("#fly", "aria-pressed"), "false")
+  await soon(async () => assert.equal(await page.getAttribute("#fly", "aria-pressed"), "false"))
   await page.click("#reset")
-  assert.equal(await page.textContent("#status"), "Autopilot")
+  await soon(async () => assert.equal(await page.textContent("#status"), "Autopilot"))
   await page.click("#check")
   await page.waitForSelector('aside[data-result="passed"]')
   assert.match(await page.textContent("#summary"), /64 runs passed.*No leaks/)
