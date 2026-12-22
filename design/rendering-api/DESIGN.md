@@ -52,7 +52,8 @@ Scene.simulation({ name, key?, props?, model?, messages?, events?, input?, captu
 Scene.local({ ...same })
 Event.make(tag, fields)          // a fact a scene emits
 Message.make(tag, fields)        // an intent any scene in scope may send
-Message.player(tag, fields)      // the only kind that may enter a simulation from outside
+Message.player(tag, fields)      // a player may submit it to a simulation scene
+Message.authority(tag, fields)   // only the session authority may submit it, such as a policy's result
 
 // Logic: one call
 Contract.logic({ uses?, children?, owner?, init, update, press?, on?, step? })
@@ -298,7 +299,7 @@ export const CrewLogic = Crew.logic({ // Scene.local, keyed by player
 })
 ```
 
-An effect that belongs to the match and not to a player, such as submitting a score, stays a `Policy`. It runs on the authority for confirmed events, as it does today.
+An effect that belongs to the match and not to a player, such as submitting a score, stays a `Policy`. It runs on the authority for confirmed events, as it does today. When its result must reach the simulation, the policy returns a `Message.authority`. Only the session authority may submit one. It enters the next frame beside the player messages, so it is recorded and replayed like any other input, and replay never runs the policy.
 
 ## 9. Discarded transitions
 
@@ -326,7 +327,11 @@ Create a transition in the branch that returns it. `const hit = $.evolve(...)` f
 | Commands and subscriptions in simulation logic | `$.run` in local scenes, or a `Policy` |
 | `Session.start` around a view, `join`, `cancelJoin`, `leave`, `Hosted` | `Session.local` and `Session.online` as children |
 
-`Message`, `Event`, `Player.Id`, schemas, clocks, random streams, `Policy`, physical binding sources, renderers, interpolation and prepared data keep their current roles. The prototype leaves out what does not change.
+`Message`, `Event`, `Player.Id`, schemas, clocks, random streams, `Policy`, physical binding sources, renderers and interpolation keep their current roles. The prototype leaves out what does not change.
+
+**Prepared data.** A commit is synchronous, so a simulation scene never waits for a loader. It receives prepared data through its props or through the start data of its `Session`, which the local parent loads before it selects the session. `withPrepared` keeps serving fixtures. Only a local scene may load its own data asynchronously. It is mounted at the first commit after its data is ready, which no peer has to agree on.
+
+**The ECS world.** A world stays inside its scene, and its transaction covers one handler as it does today. `shares` projects the model and props only. A scene that wants others to see world data copies it into its model.
 
 ## 11. Alternatives rejected
 
@@ -495,4 +500,3 @@ Three candidates answered the brief independently. [JUDGE.md](JUDGE.md) compares
 - Should `uses` include a scene's own children implicitly, if a later TypeScript version infers `children` into `on` within one call?
 - Should declaring and addressing an instance be spelled `Logic.of(key, props)` and `Contract.at(key)`?
 - Should `shares` be limited to data, so that an inspector can serialize it?
-- How does the result of a `Policy` enter a recording? It needs a message that the authority submits, which the prototype does not type.

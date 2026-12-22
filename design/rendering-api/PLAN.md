@@ -47,11 +47,11 @@ The package is `1.0.0-alpha.2` in changeset `pre` mode, and it promises no stabi
 
 **One tick function.** The new kernel exposes one `tick(state, roster, frames)`. Local hosts, sessions, multiplayer rollback, replay and `Story` all call it. This removes couplings 1 and 2 instead of porting them.
 
-## Decisions needed before phase 2
+## Decisions
 
-The surveys found four conflicts that DESIGN.md does not settle.
+The surveys found four conflicts that DESIGN.md did not settle. All four recommendations were accepted, and phase 0 writes them into DESIGN.md.
 
-| | Conflict | Recommendation |
+| | Conflict | Decision |
 | --- | --- | --- |
 | D1 | **Async prepared data.** The design commits synchronously, but `prepared` loaders run in a fiber and install children later (`tree.ts:212-276`). | Only local scenes may load data asynchronously. A local child is mounted when its data is ready, which is safe because the local tier is not replicated. A simulation scene gets its prepared data through props or the session's start data, which the local parent loads before it selects the `Session`. Today's `withPrepared` already covers fixtures and replicated scenes. |
 | D2 | **How a `Policy` result enters a recording** (DESIGN.md section 15). | Add `Message.authority`, a message only the session authority may submit. It enters the frame like a player message, so it is recorded and replayed. |
@@ -64,9 +64,9 @@ Sizes are relative: S fits in a day, M in a few days, L in a week or more. Each 
 
 ### Phase 0: a conformance suite from the model (S)
 
-- Move the rules of `model/run.ts` into `test/scene-kernel.conformance.ts`. The suite runs against a `KernelDriver` interface. The first driver wraps `model/kernel.ts`, so the suite is green before any package code changes.
-- Move `game/negative.ts` and the Harbor Rush game into `test/scene-api.contract.ts` and `examples/harbor/`. They stay excluded from `tsconfig.test.json` until phase 2 exports the API.
-- Resolve D1 to D4 in DESIGN.md. D4 changes the model, its checks and `sabotage.ts`.
+- Move the checks of `model/run.ts` into a list that takes a kernel driver. `model/run.ts` keeps running that list under Node for `sabotage.ts`, and `test/scene-kernel.test.ts` runs it in the `unit` project. The first driver wraps `model/kernel.ts`, so the suite is green before any package code changes.
+- Write D1 to D4 into DESIGN.md. D4 changes the model, its checks and `sabotage.ts`.
+- `game/negative.ts` and Harbor Rush stay in `design/rendering-api/` until phase 2 exports the API they need.
 - **Done when** the conformance suite runs in `pnpm test` against the model, and `sabotage.ts` still catches every rule.
 
 ### Phase 1: actions and frames (M)
