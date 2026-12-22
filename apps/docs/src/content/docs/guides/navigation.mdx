@@ -16,7 +16,7 @@ import Pathfinding from "../../../components/examples/Pathfinding.astro"
 
 ```ts
 import { Schema } from "effect"
-import { Scene, Tick } from "arcadekit"
+import { Scene } from "arcadekit"
 import { Vec2 } from "arcadekit/math"
 import { Nav, Steering } from "arcadekit/navigation"
 
@@ -27,13 +27,13 @@ const map = Nav.grid([
 ])
 const start = Vec2.make(0, 1)
 const goal = Vec2.make(3, 1)
-const Courier = Scene.define({
+const Courier = Scene.simulation({
   name: "Courier",
-  clock: Tick.fixed(60),
   model: Schema.Struct({
     position: Vec2.schema, route: Nav.searchSchema, next: Schema.Int
   })
-}).logic({
+})
+const CourierLogic = Courier.logic({
   init: () => ({ position: start, route: Nav.start(map, start, goal), next: 0 }),
   step({ model, dt }) {
     const route = Nav.advance(model.route, 2)

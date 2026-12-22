@@ -49,9 +49,23 @@ export function surface({ element, win }: Target, options: Options = {}) {
     if (down && swallow.has(event.code)) event.preventDefault()
     if (!down || !event.repeat) each(reader => reader.key(event.code, down)) // The kernel owns repeats.
   }
+  /** The renderer surface under the pointer: the canvas the event landed on, inside this mounted element. */
+  const painted = (event: PointerEvent) => {
+    const target = event.target
+    if (!(target instanceof Element)) return undefined
+    const canvas = target.closest("canvas")
+    if (canvas === null || !element.contains(canvas)) return undefined
+    const rect = canvas.getBoundingClientRect()
+    if (!rect.width || !rect.height) return undefined
+    return {
+      x: (event.clientX - rect.left) / rect.width,
+      y: (event.clientY - rect.top) / rect.height
+    }
+  }
   const pointer = (event: PointerEvent) => {
     if (!inside()) return
     const rect = element.getBoundingClientRect()
+    const on = painted(event)
     const type = event.type === "pointerdown"
       ? "down"
       : event.type === "pointermove" ? "move" : "up"
@@ -64,7 +78,8 @@ export function surface({ element, win }: Target, options: Options = {}) {
       x: rect.width ? (event.clientX - rect.left) / rect.width : 0.5,
       y: rect.height ? (event.clientY - rect.top) / rect.height : 0.5,
       dx: event.movementX,
-      dy: event.movementY
+      dy: event.movementY,
+      ...(on && { on })
     }
     each(reader => reader.pointer(sample))
   }

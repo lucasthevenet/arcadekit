@@ -1,10 +1,10 @@
 import type { Effect, Scope } from "effect"
 import { Schema } from "effect"
 import type { Policy } from "arcadekit"
-import { Event, Scene } from "arcadekit"
+import { Event, Scene, Session } from "arcadekit"
 import { SessionAuth } from "arcadekit/rooms"
 import * as Rooms from "../examples/rooms/directory.ts"
-import { type Scores, type Unavailable } from "../examples/race/ranked.ts"
+import { type Scores, type Unavailable } from "./legacy-ranked.ts"
 
 export class Scored extends Event.make("Scored", { points: Schema.Int }) {}
 const Ranked = Scene.simulation({
@@ -19,7 +19,7 @@ interface Accounts { readonly accounts: unique symbol }
 declare const authenticate: SessionAuth.Verify<{ token: string }, "expired", Accounts>
 /** A policy of the match carries both what the host needs and how the match can end. */
 declare const ranking: Policy.Authority<Unavailable, Scores>
-const opening = Rooms.open(rules, { props: { runId: "a" } }, {
+const opening = Rooms.open(at => Session.online(rules, { ...at, props: { runId: "a" } }), {
   teams: ["red", "blue"], authenticate, server: { signature: "ranked/1", policies: [ranking] }
 })
 declare const directory: Effect.Success<typeof opening>
@@ -37,8 +37,8 @@ export type Checks = [
   Check<Equal<Effect.Success<typeof member.read>["members"][number]["role"], "player" | "spectator">>
 ]
 // @ts-expect-error Rooms preserve required scene props
-Rooms.open(rules, {}, { teams: ["red", "blue"], authenticate, server: { signature: "ranked/1" } })
-Rooms.open(rules, { props: { runId: "a" } }, {
+Rooms.open(at => Session.online(rules, at), { teams: ["red", "blue"], authenticate, server: { signature: "ranked/1" } })
+Rooms.open(at => Session.online(rules, { ...at, props: { runId: "a" } }), {
   teams: ["red"],
   authenticate,
   // @ts-expect-error The match is named after the room, never by its caller

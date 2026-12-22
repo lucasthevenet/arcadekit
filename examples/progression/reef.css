@@ -165,3 +165,4 @@ kbd{display:grid;place-content:center;min-width:24px;height:24px;border:1px soli
   .air{font-size:13px}
 }
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+#game{display:contents}

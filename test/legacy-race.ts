@@ -1,0 +1,61 @@
+import { Schema } from "effect"
+import { Message, Event, Scene, Tick } from "arcadekit"
+
+export class Boosted extends Event.make("Boosted", {
+  readyAt: Schema.Int
+}) {}
+
+export class CoolingDown extends Event.make("CoolingDown", {
+  remaining: Schema.Int
+}) {}
+export class Empty extends Event.make("Empty") {}
+export class RaceOver extends Event.make("RaceOver") {}
+
+export class Boost extends Message.make("Boost") {}
+
+export class Finished extends Event.make("Finished", {
+  ticks: Schema.Int
+}) {}
+
+const RaceDef = Scene.define({
+  name: "Race",
+  props: Schema.Struct({ runId: Schema.String }),
+  model: Schema.Struct({
+    distance: Schema.Int, charges: Schema.Int,
+    readyAt: Schema.Int, finished: Schema.Boolean
+  }),
+  clock: Tick.fixed(60),
+  messages: [Boost],
+  events: [Boosted, CoolingDown, Empty, RaceOver, Finished]
+})
+
+export const Race = RaceDef.logic({
+  init: () => ({
+    distance: 0, charges: 2, readyAt: 0, finished: false
+  }),
+
+  update: {
+    Boost: $ => {
+      const { model: m, tick } = $
+      if (m.finished) return $.emit(new RaceOver())
+      if (m.charges === 0) return $.emit(new Empty())
+      if (tick < m.readyAt) return $.emit(new CoolingDown({ remaining: m.readyAt - tick }))
+      const readyAt = tick + 30
+      return $.evolve({ charges: n => n - 1, readyAt, distance: n => n + 12 })
+        .emit(new Boosted({ readyAt }))
+    }
+  },
+
+  step: $ => {
+    if ($.model.finished) return $.model
+    if ($.model.distance + 1 >= 100)
+      return $.evolve({ distance: 100, finished: true }).emit(new Finished({ ticks: $.tick }))
+    return $.evolve({ distance: n => n + 1 })
+  },
+
+  invariants: {
+    ValidCharges: m => m.charges >= 0 && m.charges <= 2,
+    ValidDistance: m => m.distance >= 0 && m.distance <= 100,
+    FinishAtLine: m => m.finished === (m.distance === 100)
+  }
+})

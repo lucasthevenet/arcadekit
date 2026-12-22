@@ -12,7 +12,7 @@ import type * as Message from "../../Message.js"
 import type { Action, Value } from "../../input/actions.js"
 import { compiledOf, recordOf } from "./contract.js"
 import type {
-  AnyContract, Contract, Logic, LogicIn, Placement as Put, Provides, Reader, SelectedNames, Shape, ShapeOfLogic
+  AnyContract, Contract, Logic, LogicIn, Placement as Put, Provides, Reading, SelectedNames, Shape, ShapeOfLogic
 } from "./contract.js"
 import type { Child, Link, Model, Placement, Record_, Seat as Station, Seen, Sight } from "./records.js"
 import type { Id as PlayerId } from "../roster.js"
@@ -105,11 +105,13 @@ export interface AlreadySelected<Name> {
 }
 
 /** What a view is given: the host's elements, this scene's state, reads, the seats, and the two ways to add children. */
-export type Helper<S extends Shape, U, B, V extends View.Elements> =
+export type Helper<S extends Shape, U, B, V extends View.Elements, Also = readonly []> =
   & View.WithTags<Sends<S>, S["props"], V>
-  & Reader<U>
+  & Reading<U, Also>
   & {
     readonly key: S["key"]
+    /** The commit this view draws. A local scene reads its host's tick; a simulation's view reads its session's. */
+    readonly tick: number
     /** The stations of this machine and the roster member each one plays. */
     readonly seats: readonly Seat[]
     /**
@@ -182,8 +184,10 @@ export function host<V extends View.Elements>(define: Component.Define<V>) {
     })
 
     return {
-      make<A extends View.Content<Sends<S>, any>>(options: {
-        readonly view: (h: Helper<S, U, B, V>, model: S["model"]) => A
+      make<A extends View.Content<Sends<S>, any>, const Also extends readonly AnyContract[] = readonly []>(options: {
+        /** Scenes this view reads that its logic does not, such as this machine's camera. Each may be missing. */
+        readonly uses?: Also
+        readonly view: (h: Helper<S, U, B, V, Also>, model: S["model"]) => A
       }): Screen<Logic<S, U, B, R>, R | Exclude<View.Requirements<A>, Provides<S, B>>, V> {
         /** What the commit asks: the view of each slot, and the local children this view adds. */
         const place = (at: Seen): Placement => {
@@ -198,7 +202,8 @@ export function host<V extends View.Elements>(define: Component.Define<V>) {
             }
           })
           const helper = {
-            key: at.key ?? undefined, props: at.props, seats: at.seats, get: byName(at.get), all: byName(at.all),
+            key: at.key ?? undefined, tick: at.tick, props: at.props, seats: at.seats,
+            get: byName(at.get), all: byName(at.all),
             actions: reading(compiled.ids, at.input), children, links: Object.fromEntries(at.links),
             viewport: (panel: Sight) => {
               // The panel draws the same node, so its own slots and placements belong to this one.
@@ -232,6 +237,7 @@ export function host<V extends View.Elements>(define: Component.Define<V>) {
           })
           const helper = Object.create(h, {
             key: { value: snapshot.key ?? undefined },
+            tick: { value: snapshot.tick },
             props: { value: snapshot.props },
             seats: { value: snapshot.seats },
             actions: { value: reading(compiled.ids, action => snapshot.input[action]) },
@@ -255,7 +261,7 @@ export function host<V extends View.Elements>(define: Component.Define<V>) {
                 return one === undefined ? null : drawn(h, screen, named(one, given?.label))
               }
             }
-          }) as Helper<S, U, B, V>
+          }) as Helper<S, U, B, V, Also>
           return options.view(helper, snapshot.model as S["model"]) as View.Content<Tagged, never>
         }
 

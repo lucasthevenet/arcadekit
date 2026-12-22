@@ -1,140 +1,142 @@
 # Implement scene rules
 
-Import `Scene`, `Tick`, `Input`, `Message` and `Event` from `arcadekit` and `Schema` from `effect`. Use the scene's concrete inferred type throughout so TypeScript can check the handlers, bindings and tests against the same contract.
+Import `Scene`, `Actions`, `Message` and `Event` from `arcadekit` and `Schema` from `effect`. Let TypeScript infer the types. The contract types every handler, test and view that uses it.
 
-## Declare the scene
+## Name the actions
 
-`Scene.define(spec).logic(program)` produces a reusable scene. Define it once and create an independent state for each run. For steering alone, start with `input`, `init` and `step`. Add messages and their outcomes when the player can make a discrete request.
+An action is a control with a name and default bindings. `Actions.actions(group, { ... })` declares a group. Use an axis for a value from -1 to 1 and a button for anything on or off. Two scenes may use the same action, and one physical key may serve several.
 
-| Field in `spec` | Purpose |
+```ts
+// src/run/controls.ts
+import { Actions } from "arcadekit"
+
+const left = { x: 0, y: 0, width: 0.5, height: 1 }
+const right = { ...left, x: 0.5 }
+
+export const Boat = Actions.actions("boat", {
+  steer: Actions.axis([
+    Actions.keys("ArrowLeft", "ArrowRight"), Actions.padAxis("LeftX"), Actions.pointer("x", { zone: left })
+  ]),
+  lamp: Actions.button([Actions.key("Space"), Actions.pad("South"), Actions.press({ zone: right })])
+})
+export const Menu = Actions.actions("menu", {
+  confirm: Actions.button([Actions.key("Enter"), Actions.pad("South")]),
+  switch: Actions.button([Actions.key("Tab"), Actions.pad("Right")]),
+  pause: Actions.button([Actions.key("Escape"), Actions.pad("Start")])
+})
+```
+
+A pointer axis reads the position inside its zone. Zones are fractions of the surface. Read [Input and local players](https://arcadekit.dev/guides/input/).
+
+## Declare the contract
+
+`Scene.simulation(options)` declares rules everybody shares. `Scene.local(options)` declares a scene of one machine. Every field but `name` is optional.
+
+| Field | Purpose |
 | --- | --- |
-| `name`, `clock` | A stable name and `Tick.fixed(hz)`. Composed scenes share a tick rate. |
-| `model` | A synchronous schema for committed state. Use `Schema.Struct` for records, `Schema.Int` for counts, `Schema.Finite` for positions and `Schema.Array` for collections. |
-| `props`, `prepared` | Optional schemas for caller-supplied settings and data prepared before initialization |
-| `input` | Named continuous controls from `Input.axis()` and `Input.button()` |
-| `messages` | The message classes that the scene accepts, including scheduled messages |
-| `events` | All outward facts, shared by update handlers and the simulation step. |
-| `world` | An optional [ECS world plan](./worlds.md) |
-| `version` | A compatibility boundary for [checkpoints](./persistence.md) |
+| `name` | A stable name. Checkpoints, handlers under `on` and replays use it. |
+| `key` | Makes the scene a collection, one per key. With `Player.Id`, each belongs to that player. |
+| `props` | A schema for what the parent passes in |
+| `model` | A synchronous schema for the state. Use `Schema.Struct` for records, `Schema.Int` for counts, `Schema.Finite` for positions and a `Schema.Union` of tagged structs for phases. |
+| `input` | The actions this scene listens to, under the names its handlers use |
+| `messages` | The message classes the scene handles, timers included |
+| `events` | The facts it can emit |
+| `shares` | What other scenes read, as a function of model and props. Without it nobody can read this scene. |
+| `captures` | Actions that nothing outside this scene's subtree receives while it exists, or `"all"` |
+| `invariants` | Conditions on model, props and world that hold after every tick, by name |
+| `world` | An [ECS world](./worlds.md) for this scene. Simulations only. |
 
-In `program.init(ctx)`, return a fresh model. Use `ctx.props`, `ctx.prepared`, seeded randomness and the writable world as needed. A direct call to `scene.initial(props, options)` starts at tick zero. Pass `{}` for absent props. Options can include `seed` and must include `prepared` when its schema is declared.
-
-The [course model](./modeling.md) belongs to a single run. The harbor passes the course ID on entry. Both the solo campaign and an online match use this definition.
+| Declaration | Use |
+| --- | --- |
+| `Message.make(tag, { input })` | A request between scenes, or a timer. A player cannot send it to a simulation. |
+| `Message.player(tag, { input })` | A request a player may send to a simulation. The handler knows who as `$.player`. |
+| `Message.authority(tag, { input })` | A fact only the server or the local host may submit, such as a service's answer |
+| `Event.make(tag, fields)` | Something that happened |
 
 ```ts
 // src/run/Run.ts
 import { Schema } from "effect"
-import { Input, Scene, Tick } from "arcadekit"
-import { beacons, CourseId, fogTick, hz, lampTarget, RunModel } from "./Course.ts"
-import { BeaconLit, CloseCourse, LightBeacon, OutOfReach, RunClosed, RunEnded } from "./Run.messages.ts"
-
-const race = Scene.define({
-  name: "Run", clock: Tick.fixed(hz),
-  props: Schema.Struct({ course: CourseId }),
-  model: RunModel,
-  input: Input.layout({ move: Input.axis() }),
-  messages: [LightBeacon, CloseCourse],
-  events: [BeaconLit, RunEnded, OutOfReach, RunClosed]
-})
-```
-
-Read [A first scene](https://arcadekit.dev/guides/scene/).
-
-## Define messages and handlers
-
-Declare message classes by extending the corresponding factory. Use stable, distinct tags. Supply a record of Effect schema fields for a payload. Register the classes and send instances.
-
-| Declaration | Handler in `make` |
-| --- | --- |
-| `Event.make(tag, fields)` | Emit a fact with `$.emit(event)` for a parent, policy or observer. |
-| `Message.make(tag, { input })` | Implement `update[tag]($, message)` synchronously. Use `Message.player` for an authenticated request. |
-
-Omit unused fields. The message's `input` describes its payload. The scene's `input` describes held controls. Returning `$.model` accepts a request without a change. Chain `.set`, `.evolve`, `.emit` and `.run` as needed.
-
-At external boundaries, validate unknown messages with `yield* scene.decodeMessage(value)`. A valid payload still needs authorization and a gameplay decision.
-
-A player asks to light the next beacon. The scene determines the index and elapsed time. The deadline can end a run through the same event as the last light.
-
-```ts
-// src/run/Run.messages.ts
-import { Schema } from "effect"
-import { Message, Event } from "arcadekit"
-import { CourseId } from "./Course.ts"
+import { Event, Message, Scene } from "arcadekit"
+import { Boat } from "./controls.ts"
+import { beacons, CourseId, fogTick, lampTarget, RunModel } from "./Course.ts"
 
 export class BeaconLit extends Event.make("BeaconLit", { index: Schema.Int }) {}
+export class OutOfReach extends Event.make("OutOfReach", { targetX: Schema.Finite }) {}
 export class RunEnded extends Event.make("RunEnded", {
   course: CourseId, ticks: Schema.Int, cleared: Schema.Boolean
 }) {}
-export class OutOfReach extends Event.make("OutOfReach", { targetX: Schema.Finite }) {}
-export class RunClosed extends Event.make("RunClosed") {}
+class FogClosed extends Message.make("FogClosed") {}
 
-export class LightBeacon extends Message.player("LightBeacon") {}
-export class CloseCourse extends Message.make("CloseCourse") {}
-```
-
-The [crew protocol](./multiplayer.md) derives its player requests directly from `LightBeacon`. `CloseCourse` is an internal timer message. Keep it out of the player protocol.
-
-Read [Decisions and facts](https://arcadekit.dev/guides/messages/).
-
-## Follow a tick in order
-
-`scene.step(previous, { input, messages })` advances one tick. Keep each returned `frame.state` for the next call.
-
-1. The scene samples the controls. Omitted axes are zero and omitted buttons are false. `ctx.tick` is the tick being simulated and `ctx.dt` is its duration in seconds.
-2. Due timers run in key order, followed by external messages in submission order. Each result is applied immediately. The next message sees its model. A blocked attempt can emit a fact and leave the model unchanged.
-3. The optional `program.step(ctx)` handles continuous changes. In an ECS world this hook runs after the gameplay systems. See [world phases](./worlds.md) for ordering with other systems.
-4. The scene validates the final model and named `invariants` before publishing. Each invariant reads the model and world and returns a boolean. A failed check leaves the previous snapshot intact.
-
-In `step`, return the existing model, a replacement or the result of `ctx.evolve(patch)`. A patch maps fields to values or updater functions. Treat nested data as immutable. Use `.emit(event)` for a declared fact. Model changes are explicit.
-
-Use `frame.events` for ordered facts, `frame.receipts` for external messages and `frame.scheduled` for timer keys and their receipts. A receipt confirms processing. Use events or state for the outcome.
-
-On the last light, emit `BeaconLit` before `RunEnded`. A second request in that tick sees the finished run. On the deadline, the scheduled fog message sets `finishedAt` before the lamp update runs. That update can rely on the model without checking the deadline again.
-
-```ts
-// src/run/Run.ts, continuing the scene above
-export const Run = race.make({
-  init(ctx) {
-    ctx.after("fog", fogTick, new CloseCourse())
-    return { x: 40, lit: 0, finishedAt: null }
-  },
-  update: {
-    LightBeacon($) {
-      const { props: { course }, model, tick } = $
-      const target = lampTarget(course, model)
-      if (!target) return $.emit(new RunClosed())
-      if (!target.inReach) return $.emit(new OutOfReach({ targetX: target.x }))
-      const index = model.lit
-      const lit = $.evolve({ lit: index + 1 }).emit(new BeaconLit({ index }))
-      if (index + 1 !== beacons[course].length) return lit
-      $.cancel("fog")
-      return lit.evolve({ finishedAt: tick }).emit(new RunEnded({ course, ticks: tick, cleared: true }))
-    },
-    CloseCourse($) {
-      if ($.tick !== fogTick || $.model.finishedAt !== null) return $.model
-      return $.evolve({ finishedAt: $.tick }).emit(
-        new RunEnded({ course: $.props.course, ticks: $.tick, cleared: false })
-      )
-    }
-  },
-  step(ctx) {
-    if (ctx.model.finishedAt !== null) return ctx.model
-    return ctx.evolve({ x: x => Math.max(40, Math.min(280, x + ctx.input.move * 120 * ctx.dt)) })
-  },
-  invariants: { OnCourse: m => m.x >= 40 && m.x <= 280 }
+export const Run = Scene.simulation({
+  name: "Run",
+  props: Schema.Struct({ course: CourseId }),
+  model: RunModel,
+  input: { steer: Boat.steer, lamp: Boat.lamp },
+  messages: [FogClosed],
+  events: [BeaconLit, OutOfReach, RunEnded],
+  invariants: { OnCourse: ({ model }) => model.x >= 40 && model.x <= 280 }
 })
 ```
 
-See [Test gameplay](./testing.md).
+Read [A first scene](https://arcadekit.dev/guides/scene/) and [Messages and events](https://arcadekit.dev/guides/messages/).
 
-## Schedule work and draw randomness
+## Write the logic
 
-The context in `init`, `step` and the third argument of each event handler provides the scheduler and random streams.
+```ts
+// src/run/Run.ts, continued
+export const RunLogic = Run.logic({
+  init: $ => {
+    $.after("fog", fogTick, new FogClosed())
+    return { x: 40, lit: 0, finishedAt: null }
+  },
+  update: {
+    FogClosed: $ => $.evolve({ finishedAt: $.tick })
+      .emit(new RunEnded({ course: $.props.course, ticks: $.tick, cleared: false }))
+  },
+  press: {
+    lamp: $ => {
+      const { props: { course }, model, tick } = $
+      const target = lampTarget(course, model)
+      if (!target) return $
+      if (!target.inReach) return $.emit(new OutOfReach({ targetX: target.x }))
+      const lit = $.evolve({ lit: model.lit + 1 }).emit(new BeaconLit({ index: model.lit }))
+      if (model.lit + 1 < beacons[course].length) return lit
+      return lit.evolve({ finishedAt: tick }).cancel("fog")
+        .emit(new RunEnded({ course, ticks: tick, cleared: true }))
+    }
+  },
+  step: $ => $.model.finishedAt !== null ? $
+    : $.evolve({ x: x => Math.max(40, Math.min(280, x + $.input.steer * 120 * $.dt)) })
+})
+```
 
-- Use a tick comparison for a simple cooldown. For a message that must run without input, use `ctx.after(key, ticks, message)` once or `ctx.every(key, ticks, message)` repeatedly. Delays are positive integers.
-- Reusing a key replaces the future timer. `ctx.cancel(key)` cancels future occurrences. The current tick's due batch is already fixed, so a recurring message can cancel its next occurrence.
-- Use `ctx.random()` or `ctx.random.for(key)()` for an independent stream. Keep draw functions local to the callback. The state carries stream cursors forward. Give cosmetic effects separate randomness so changing particle counts leaves gameplay unchanged.
+| Handler | Runs |
+| --- | --- |
+| `init` | Once, when the scene is created. Return the first model. It can start timers with `$.after` and fill the world. |
+| `children` | After every commit. Return the child scenes this state needs. See [Compose the game](./runtime.md). |
+| `press` | On the tick a button goes down |
+| `update` | For each message, by tag. The second argument is the message. |
+| `on` | For each event of a scene in `uses`, by scene and tag |
+| `step` | Once per tick |
 
-The deadline above uses `after` and is cancelled on an early finish. In the [harbor](./worlds.md), a separate `"ferries"` stream controls traffic. Adding a ferry there cannot change the outcome of a run.
+Every handler gets `$` and returns a transition.
 
-Read [Schedule messages and split random streams](https://arcadekit.dev/guides/time/).
+- `$.model`, `$.props`, `$.input`, `$.tick` and `$.dt` describe the moment. A button in `$.input` tells whether it is held, so use `press` for something that should happen once.
+- `$.evolve({ field: value })` changes fields. A function receives the previous value. `$.set(model)` replaces the model, which is how a tagged union changes phase.
+- `.emit(event)`, `.after(key, ticks, message)`, `.cancel(key)` and `.send(Other, message)` chain in any order. Return the last link. Dropping one is an error.
+- `$.random()` draws from this scene's own stream. A scene that draws more never changes another scene's numbers. Give cosmetic effects separate randomness in the view.
+- In a local scene, `.run(effect)` starts an Effect. If it succeeds with a message of this scene, that message comes back to `update`.
+
+On the last light, `BeaconLit` is emitted before `RunEnded`. A second press finds no target and changes nothing. On an early finish the lamp cancels the fog.
+
+## Follow a tick in order
+
+1. Every scene has its first turn, parents before children. Within a scene, due timers run in key order, then player messages in the order they were sent, then presses, then `step`. A scene with a world runs its systems between them. See [world phases](./worlds.md).
+2. Messages and events sent so far are delivered. Handlers may send more, and rounds repeat until nothing is left.
+3. Children are selected again, every model is checked against its schema and `invariants`, and the tick commits. A failure keeps the previous commit.
+
+Each handler sees the model the previous one left. A read of another scene sees it as it was when the round began, so the order of scenes never matters. On the deadline tick, the fog timer runs before the lamp press, so the press finds the run finished.
+
+A timer is due `ticks` ticks after it was set. Setting a key again replaces it. A timer that should repeat sets itself again in its own handler.
+
+Read [Timers and random numbers](https://arcadekit.dev/guides/time/) and [Test gameplay](./testing.md).

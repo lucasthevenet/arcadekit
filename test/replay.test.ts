@@ -3,10 +3,10 @@ import { it } from "@effect/vitest"
 import { Deferred, Effect, Schema } from "effect"
 import { Message, Event, Session, Input, Policy, Scene, Tick } from "arcadekit"
 import { Replay, Snapshot } from "arcadekit/replay"
-import { Couriers, Dispatch, Packages } from "../examples/couriers/couriers.ts"
-import { Boost, Boosted, CoolingDown, Finished, Race } from "../examples/race/race.ts"
-import { Continue, Lobby, Pause, PauseRun, Start, WindRelay } from "../examples/relay/relay.ts"
-import { Rink } from "../examples/rink/rink.ts"
+import { Couriers, Dispatch, Packages } from "./legacy-couriers.ts"
+import { Boost, Boosted, CoolingDown, Finished, Race } from "./legacy-race.ts"
+import { Continue, Lobby, Pause, PauseRun, Start, WindRelay } from "./legacy-relay.ts"
+import { Rink } from "./legacy-rink.ts"
 
 const practice = Race
 

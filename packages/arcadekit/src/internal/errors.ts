@@ -6,7 +6,11 @@ export class Lagged extends Data.TaggedError("Lagged")<{
   readonly index: number
 }> {}
 export class InvalidMessage extends Data.TaggedError("InvalidMessage")<{ readonly cause: unknown }> {}
-export class InvalidCheckpoint extends Data.TaggedError("InvalidCheckpoint")<{ readonly cause: unknown }> {}
+export class InvalidCheckpoint extends Data.TaggedError("InvalidCheckpoint")<{ readonly cause: unknown }> {
+  override get message() {
+    return `InvalidCheckpoint: ${this.cause instanceof Error ? this.cause.message : String(this.cause)}`
+  }
+}
 export class InvariantViolation extends Data.TaggedError("InvariantViolation")<{
   readonly scene: string
   readonly tick: number
@@ -14,6 +18,19 @@ export class InvariantViolation extends Data.TaggedError("InvariantViolation")<{
 }> {
   override get message() {
     return `${this.scene} failed ${this.rule} at tick ${this.tick}`
+  }
+}
+
+/** A handler returned a model, or a parent selected props, that the scene's own schema refuses. */
+export class InvalidState extends Data.TaggedError("InvalidState")<{
+  readonly scene: string
+  readonly tick: number
+  readonly part: "model" | "props"
+  readonly cause: unknown
+}> {
+  override get message() {
+    const why = this.cause instanceof Error ? this.cause.message : String(this.cause)
+    return `${this.scene} has invalid ${this.part} at tick ${this.tick}: ${why}`
   }
 }
 

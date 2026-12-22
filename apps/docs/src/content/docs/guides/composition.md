@@ -3,223 +3,251 @@ title: "Compose scenes"
 topics: [core, browser]
 ---
 
-## Share a simulation tick
+A game is a tree of scenes. There are two kinds, and the difference decides where a scene can go.
 
-Give each child a name in `children` and select its scene with `Scene.child`. Each child has its own model, timers and random streams. The parent supplies the tick duration. A composed scene still has one `initial`, `step` and `checkpoint`, so you can use it directly with rollback, replay and workers.
+| | `Scene.simulation` | `Scene.local` |
+| --- | --- | --- |
+| For | Rules every machine must agree on | Menus, HUDs, dialogs and anything one machine owns |
+| Runs | On every peer, and again after a rollback | Once per tick, on this machine |
+| Saved and replayed | Yes | No |
+| Can start effects | No | Yes, with `$.run` and `$.watch` |
+| Can read | Other simulation scenes | Both kinds |
 
-This board uses the same counter twice. Restarting the round changes its key while the match counter keeps running.
+The root is a local scene. It opens a simulation as a **session**, which owns the clock, the random seed, the players and the checkpoint of that part of the tree.
 
-```ts
-import { Schema } from "effect"
-import { Message, Scene, Tick } from "arcadekit"
+## Build a small game
 
-class Restart extends Message.make("Restart") {}
-const Counter = Scene.define({
-  name: "Counter", model: Schema.Int
-}).logic({
-  init: () => 0,
-  step: $ => $.model + 1
-})
-
-const Board = Scene.define({
-  name: "Board", clock: Tick.fixed(30), model: Schema.Int, messages: [Restart],
-  children: ({ model }) => ({
-    match: Scene.child(Counter, {}),
-    round: Scene.child(Counter, { key: String(model) })
-  })
-}).logic({
-  init: () => 1,
-  update: { Restart: $ => $.model + 1 }
-})
-
-const first = Board.step(Board.initial({}))
-const next = Board.step(first.state, { messages: [new Restart()] })
-next.state.children.match.model // 2
-next.state.children.round.model // 0
-```
-
-The selector receives `{ model, props }`. Keeping the name, scene and key stable retains the instance. Props apply at creation. Return `false` to remove the child. Changes to the parent model select the children for the next tick.
-
-Active children step in declaration order before their parent. Use `onEmit` to map a child event into a parent message. Include any data the parent needs in the event. The frame retains the encoded events, paths and producer information in `frame.childEvents`. Read committed state from `state.children` or `h.children` in a view.
-
-A local session can supply controls for each scene, for example `session.step({ Race: { move: 1 } })` for a child scene named `Race`. Root controls stay with the root. See [Read controls by player ID](/guides/game/#read-controls-by-player-id) for handling multiple players in a single scene.
-
-## Run the same tree in a session
-
-A single `children({ model, props })` declaration can mix conditional children and children with subscriptions. Direct calls to `step` compute state, events and command requests synchronously. A session owns the effects associated with each committed instance.
-
-- Local play commits a successful tick immediately. Each child can own resources, policies, command requests and subscriptions. A failed tick publishes no partial state.
-- In rollback, the authority commits those effects on confirmation. A prediction discarded before confirmation never opens a subscription or runs a command. Clients reconstruct the same child state without acquiring authority resources.
-- Replay verifies the recorded inputs and transitions without running effects. A child that needs data in `init` must have it before simulation. For rollback, bind that data with `Scene.withPrepared` or pass it as props. A local session can also prepare new children asynchronously.
-
-Adding children preserves the root session's `scene`, `player`, `players`, `send(message)`, `step(input)` and `read` operations. For example, `session.read(s => s.children.round.model)` reads the round in the board above. When a session manages multiple instances, use `session.send(scene, message, { instance })` to address one of them. A single binding can use `join`, `cancelJoin` and `leave` to switch to a session with its own clock. Keep that connection in the local parent outside the rollback simulation.
-
-In [Wind Relay](../../../../../../examples/relay/relay.ts), the parent starts in the lobby. Starting a run selects the race. Pausing keeps the racer in place and adds a menu. The race reports `Finished` and the parent switches to results on the same tick.
+This runner has a title, a race, a pause menu and a result. Start with the contracts. A contract is what other scenes may know, so none of them has to import another scene's rules.
 
 ```ts
 import { Effect, Schema } from "effect"
-import { Message, Scene, Session } from "arcadekit"
-import { Race } from "./examples/race/race.ts"
-import { Lobby, Pause, Results, Start, PauseRun, Continue, ReturnHome } from "./examples/relay/relay.ts"
+import { Actions, Event, Message, Scene, Session } from "arcadekit"
 
-class ShowResults extends Message.make("ShowResults", { input: { ticks: Schema.Int } }) {}
-const Model = Schema.Union([
-  Schema.TaggedStruct("Lobby", { paused: Schema.Boolean }),
-  Schema.TaggedStruct("Racing", { runId: Schema.String, paused: Schema.Boolean }),
-  Schema.TaggedStruct("Results", { runId: Schema.String, ticks: Schema.Int })
-])
-const home = () => ({ _tag: "Lobby", paused: false } as const)
+const Pad = Actions.actions("relay", {
+  boost: Actions.button([Actions.key("Space")]),
+  pause: Actions.button([Actions.key("KeyP")]),
+  confirm: Actions.button([Actions.key("Enter")])
+})
 
-const WindRelay = Scene.define({
-  name: "WindRelay", model: Model, clock: Race.spec.clock,
-  messages: [Start, PauseRun, Continue, ReturnHome, ShowResults],
+class Finished extends Event.make("Finished", { ticks: Schema.Int }) {}
+class Start extends Message.make("Start") {}
+class Home extends Message.make("Home") {}
+
+const Race = Scene.simulation({
+  name: "Race",
+  input: { boost: Pad.boost },
+  model: Schema.Struct({ distance: Schema.Int, ticks: Schema.Int }),
+  events: [Finished],
+  shares: ({ model }) => ({ distance: model.distance })
+})
+
+const App = Scene.local({
+  name: "App",
+  messages: [Start, Home],
+  model: Schema.Union([
+    Schema.TaggedStruct("Title", {}),
+    Schema.TaggedStruct("Racing", { run: Schema.Int }),
+    Schema.TaggedStruct("Results", { ticks: Schema.Int })
+  ])
+})
+```
+
+The race reports what happened with an event. It does not know who listens.
+
+```ts
+const RaceLogic = Race.logic({
+  init: () => ({ distance: 0, ticks: 0 }),
+  press: { boost: $ => $.evolve({ distance: n => n + 12 }) },
+  step: $ => {
+    if ($.model.distance >= 100) return $
+    const next = { distance: $.model.distance + 1, ticks: $.model.ticks + 1 }
+    return next.distance >= 100 ? $.set(next).emit(new Finished({ ticks: next.ticks })) : $.set(next)
+  }
+})
+```
+
+## Select children from the model
+
+`children` runs on every commit and returns the scenes that should exist. Leave one out by returning `false`. `on` handles the events of a scene named in `uses`.
+
+```ts
+const Menu = Scene.local({ name: "Menu", input: { confirm: Pad.confirm } })
+const MenuLogic = Menu.logic({
+  uses: [App],
+  press: { confirm: $ => $.send(App, new Start()) }
+})
+
+const Results = Scene.local({
+  name: "Results", props: Schema.Struct({ ticks: Schema.Int }), input: { confirm: Pad.confirm }
+})
+const ResultsLogic = Results.logic({
+  uses: [App],
+  press: { confirm: $ => $.send(App, new Home()) }
+})
+
+const AppLogic = App.logic({
+  uses: [Scene.optional(Race)],
+  init: () => ({ _tag: "Title" }),
   children: ({ model }) => ({
-    lobby: model._tag === "Lobby" && Scene.child(Lobby, {
-      props: {}, status: model.paused ? "sleeping" : "active"
-    }),
-    race: model._tag === "Racing" && Scene.child(Race, {
-      key: model.runId, props: { runId: model.runId },
-      status: model.paused ? "paused" : "active",
-      onEmit: event => event._tag === "Finished" ? new ShowResults({ ticks: event.ticks }) : undefined
-    }),
-    pause: model._tag !== "Results" && model.paused && Scene.child(Pause, { props: {} }),
-    results: model._tag === "Results" && Scene.child(Results, {
-      props: { runId: model.runId, ticks: model.ticks }
-    })
-  })
-}).logic({
-  init: home,
+    menu: model._tag === "Title" && Scene.child(MenuLogic),
+    race: model._tag === "Racing" && Session.local(RaceLogic, { key: model.run }),
+    results: model._tag === "Results" && Scene.child(ResultsLogic, { props: { ticks: model.ticks } })
+  }),
   update: {
-    Start: ($, { runId }) => $.set({ _tag: "Racing", runId, paused: false }),
-    ShowResults: ($, { ticks }) => $.model._tag === "Racing"
-      ? $.set({ _tag: "Results", runId: $.model.runId, ticks }) : $.model,
-    PauseRun: $ => $.model._tag === "Results" ? $.model : $.set({ ...$.model, paused: true }),
-    Continue: $ => $.model._tag === "Results" ? $.model : $.set({ ...$.model, paused: false }),
-    ReturnHome: $ => $.set(home())
+    Start: $ => $.set({ _tag: "Racing", run: $.tick }),
+    Home: $ => $.set({ _tag: "Title" })
+  },
+  on: {
+    Race: { Finished: ($, { ticks }) => $.set({ _tag: "Results", ticks }) }
   }
 })
 ```
 
-## Handle child events
+- A child lives while its **name and key** stay the same. A new key starts it over, which is how each run begins fresh. Props can change on any commit without restarting it.
+- Give an array of children with different keys for a list, such as one boat per player.
+- `Scene.child` adds a child to this tree. `Session.local` opens a simulation. `Session.online` opens one that is [shared with other machines](/guides/rooms/).
+- A removed child loses its state, its timers and its running effects.
 
-The child reports what happened with `$.emit`. Its parent listens through `onEmit` on that child binding. The callback receives the event. Return a message declared by the parent to run its `update`, or `undefined` to ignore the event. Wind Relay maps `Finished` to `ShowResults` and ignores the other race events. The same `Finished` event remains available to a score policy or an audio cue.
+## Reach another scene
 
-You can also provide a handler map. TypeScript requires one handler for every event tag. ArcadeKit looks up the handler when the child emits the event. In [Landing](../../../../../../examples/landing/landing-canvas.ts), the child emits only `Landed` and includes the elapsed ticks in its payload.
+List a scene in `uses` and you can read it, message it and listen to it. It has to be **in scope**, which means it is an ancestor, one of your own children, or a child of an ancestor. No wiring passes through the scenes in between.
+
+| To | Write | Notes |
+| --- | --- | --- |
+| Read what it shares | `$.get(Race)` | Only the value `shares` returns, never the whole model |
+| Read a collection | `$.all(Boat)` | A map from key to shared value |
+| Ask it to do something | `$.send(App, new Start())` | Delivered in the same tick, after this round |
+| Hear what happened | `on: { Race: { Finished } }` | A local scene hears only confirmed events, each one once |
+
+TypeScript checks the scope. If `MenuLogic` is used in a tree with no `App`, the host refuses to compile it and names the missing scene. Wrap a scene in `Scene.optional` when it may be absent. Reading it can then give `undefined` and messages to it are dropped. A session is always optional to its parent, because an online room may still be connecting.
+
+A local scene cannot change a simulation directly. It can send it a [player message](/guides/messages/#player-messages), which travels with that player's input.
+
+## Pause with a scene that captures
+
+A modal is a scene that captures controls. While it exists, nothing outside it receives them. There is no focus to manage and no paused flag to check in the race.
 
 ```ts
-const landing = Scene.child(scene, {
-  props: {},
-  onEmit: {
-    Landed: ({ ticks }) => new ShowResult({ ticks })
-  }
+class Resumed extends Event.make("Resumed") {}
+
+const PauseMenu = Scene.local({
+  name: "PauseMenu", captures: "all", input: { confirm: Pad.confirm }, events: [Resumed]
+})
+const PauseMenuLogic = PauseMenu.logic({ press: { confirm: $ => $.emit(new Resumed()) } })
+
+const Pause = Scene.local({
+  name: "Pause", model: Schema.Struct({ open: Schema.Boolean }), input: { pause: Pad.pause }
+})
+const PauseLogic = Pause.logic({
+  uses: [Scene.optional(PauseMenu)],
+  init: () => ({ open: false }),
+  children: ({ model }) => ({ menu: model.open && Scene.child(PauseMenuLogic) }),
+  press: { pause: $ => $.evolve({ open: open => !open }) },
+  on: { PauseMenu: { Resumed: $ => $.set({ open: false }) } }
 })
 ```
 
-During simulation, the parent processes mapped messages as the child emits them, before the parent finishes its step. An independent session delivers its confirmed events at the local tick boundary. Replay derives them from the child events, so they have no separate input receipts. Only ordinary parent messages can be returned. Player messages require an authenticated sender.
+`captures: "all"` takes every control. List actions or groups to take only those. An action declared `global: true`, such as a screenshot, reaches everyone and cannot be captured.
 
-## Child lifetimes
+This menu blocks the controls and lets the race run on behind it, which is the only choice in a match other people are playing. To stop a solo game as well, keep the open flag where the session is selected and pass `frozen` to `Session.local`.
 
-The runtime keeps a child while its **binding name, scene and key** stay the same. Props initialize the instance. Change the key to start a new run with new props. Return `false`, `null` or `undefined` to remove a child and release its resources.
+## Place scenes that only a view needs
 
-| Child status | Local ticks and player input | Visible | Keeps state and resources |
-| --- | --- | --- | --- |
-| `"active"` (default) | Yes | Yes | Yes |
-| `"paused"` | No | Yes | Yes |
-| `"sleeping"` | No | No | Yes |
-
-A paused parent also pauses active descendants. A sleeping parent hides the entire subtree. An independently hosted session keeps its own network clock. To keep gameplay running under a menu, leave its status active and declare the menu alongside it.
+The pause belongs to the page around the race. Nothing in the rules depends on it. A view can add such a scene itself with `h.place`.
 
 ```ts
-const play = Effect.scoped(Effect.gen(function*() {
-  const match = yield* Session.open(WindRelay, {})
-  yield* match.send(WindRelay, new Start({ runId: "practice" }))
-  const race = (yield* match.step()).state.current
-  yield* match.send(WindRelay, new PauseRun())
-  const paused = (yield* match.step()).state
-  // WindRelay (active), Race (paused), Pause (active)
-  yield* match.send(WindRelay, new Continue())
-  const resumed = (yield* match.step()).state.current
-  return { menu: paused.current.name, sameRace: resumed.id === race.id }
-}))
+import { Canvas, Screen } from "arcadekit/browser"
 
-await Effect.runPromise(play) // { menu: "Pause", sameRace: true }
-```
-
-Children step before their parent. The committed state applies to the next tick. `snapshot.scenes` lists parents before children and siblings in declaration order. `snapshot.current` follows the last active child at each level. Give different scene definitions unique names and share one fixed tick rate across the local tree. For multiple instances of one scene, use `match.send(scene, message, { instance: id })`.
-
-## Place the child in a browser view
-
-The parent owns the child even if its view is absent. In `Browser.scene`, place a renderer or an Effect UI view alongside HTML. Use `h.children.race(Track)` for a renderer and `h.children.race(WebRace)` for an HTML scene. Both can present the same instance, as in [Rally](/guides/game/#place-the-arena-in-a-view). `h.children.race.active` reports whether the child exists. Read `h.children.race.status` for its activity. A temporary tooltip can be an ordinary Effect UI component.
-
-## Load and switch safely
-
-For scenes without a `prepared` schema, `Scene.withPreparation(Scene.prepare(Race, state => acquireCourse(state.props.runId)))` runs after initialization. These resource hooks run in registration order and discard their results. Use `Effect.acquireRelease` or `Effect.addFinalizer` to tie resource lifetimes to the instance. A scene that needs data in `init` can declare a `prepared` schema as shown in [assets](/guides/assets/). `Scene.resources` adds an after-init hook to either kind of scene.
-
-`Session.open` waits for the initial tree. Later changes prepare new siblings together while the previous children keep running. They switch together on a tick boundary. A browser host drives those ticks automatically. With `Session.open`, keep calling `match.step()` while work is pending.
-
-`snapshot.pending` identifies outstanding work. A failed load leaves the previous children installed and reports `Session.TransitionFailed` through `snapshot.lastTransition`. Change the key to retry. Choosing a different set of children cancels obsolete work. A match-owned policy such as a score submission can finish after its source scene exits.
-
-[Save and resume](/guides/save/) explains how a save made during a load preserves the installed children. For a persistent child that switches between a local and a hosted session, see [Rally](/guides/game/).
-
-## Mount the relay
-
-[The Canvas example](../../../../../../examples/relay/relay-canvas.ts) uses the same `WindRelay` logic as the headless session. A child view borrows the root's surface and clock. Only the root needs a size. Define a view for each binding you want to show.
-
-```ts
-import { BrowserHost, Canvas } from "arcadekit/browser"
-import { Boost } from "./examples/race/race.ts"
-
-const Home = Canvas.scene(Lobby).make({
-  view: h => h.text("start", {
-    x: 24, y: 80, font: "bold 20px sans-serif", fill: "#fff", value: "Enter to start"
-  })
-})
-
-const Track = Canvas.scene(Race).make({
-  profiles: [{ name: "Controls", onPress: { Space: new Boost() } }],
-  view: h => h.circle("runner", {
-    x: 24 + h.lerp(m => m.distance) * 4.32, y: 80, radius: 9, fill: "#7cedcf"
-  })
-})
-
-const Menu = Canvas.scene(Pause).make({
-  view: h => h.text("resume", {
-    x: 24, y: 48, font: "bold 20px sans-serif", fill: "#fff", value: "Enter to resume"
-  })
-})
-
-const Finish = Canvas.scene(Results).make({
-  view: h => h.text("time", {
-    x: 24, y: 80, font: "bold 20px sans-serif", fill: "#fff",
-    value: `Finished in ${h.props.ticks} ticks. Enter to return`
-  })
-})
-
-const screen = Canvas.scene(WindRelay).make({
+const Track = Canvas.scene(RaceLogic).make({
   size: [480, 160],
-  view: (h, model) => [
+  view: h => [
     h.rect("sky", { x: 0, y: 0, width: h.size[0], height: h.size[1], fill: "#102a43" }),
-    h.children.lobby(Home, { profiles: [{ name: "Shortcuts", onPress: { Enter: new Start({ runId: "practice" }) } }] }),
-    h.children.race(Track, { profiles: [{ name: "Shortcuts", onPress: { Space: new Boost(), KeyP: new PauseRun() } }] }),
-    model._tag === "Racing" && !model.paused ? h.text("hint", {
-      x: 24, y: 132, font: "14px sans-serif", fill: "#fff", value: "P to pause"
-    }) : null,
-    h.children.pause(Menu, { profiles: [{ name: "Shortcuts", onPress: { Enter: new Continue() } }] }),
-    h.children.results(Finish, { profiles: [{ name: "Shortcuts", onPress: { Enter: new ReturnHome() } }] })
+    h.circle("runner", { x: 24 + h.lerp(m => m.distance) * 4.32, y: 80, radius: 9, fill: "#7cedcf" })
   ]
 })
 
-const mount = (canvas: HTMLCanvasElement) => BrowserHost.run(screen, {}, canvas)
+const PauseView = Screen.scene(PauseLogic).make({
+  view: h => h.div(h.children.menu(
+    Screen.scene(PauseMenuLogic).make({ view: h => h.p("Paused. Press Enter to resume.") })
+  ))
+})
+
+const RaceView = Screen.scene(RaceLogic).make({
+  view: h => h.section(
+    h.viewport(Track, { label: "The race. Press Space to boost." }),
+    h.place(PauseView)
+  )
+})
+
+const AppView = Screen.scene(AppLogic).make({
+  view: h => h.main(
+    h.children.menu(Screen.scene(MenuLogic).make({ view: h => h.p("Press Enter to start.") })),
+    h.children.race(RaceView),
+    h.children.results(Screen.scene(ResultsLogic).make({
+      view: h => h.p(`Finished in ${h.props.ticks} ticks. Press Enter to return.`)
+    }))
+  )
+})
+
+const play = (element: Element) => Effect.scoped(Screen.run(AppView, element, { actions: [Pad] }))
 ```
 
-The host paints the result of `view(h, model)` in order. Wind Relay draws the sky, places the current child, adds a hint during play and places the pause menu on top. A paused track stays visible. An absent or sleeping child returns `null`. Omitting a placement leaves the underlying game running.
+`h.children.race(RaceView)` draws a child the logic selected and draws nothing while there is none. Not drawing a child leaves it running. `h.place(PauseView)` creates a local scene that lives while the view keeps placing it. A view can only place local scenes, so a drawing can never change what a simulation contains.
 
-Each named helper exposes `active` (a binding exists), `status` (`"active"`, `"paused"`, `"sleeping"` or `undefined`), `pending` (a session change is loading) and `hosted`. Use these to choose a different view of an existing child. Define those views once so the host can reuse their assets and native objects. A shared surface accepts one placement per child. A [browser scene](/guides/game/#place-the-arena-in-a-view) can display multiple viewports for the same child.
+A view reads the scenes its logic lists in `uses`. It can list more of its own with `make({ uses: [Camera], view })`. The view of a simulation may read a local scene this way, for example to draw from the angle this player chose. The simulation still knows nothing about it. `h.get(Camera)` may be `undefined`, because nothing promises that the camera is mounted. [Domino Run](../../../../../../examples/dominoes/dominoes-three.ts) places its camera button beside the board and reads the angle in the Three.js view.
 
-Keep `view` pure. The host can call a parent view with the proposed state to prepare an incoming child's [assets](/guides/assets/#give-each-panel-its-own-assets) before committing a transition. Headless sessions never evaluate views.
+Define views outside `view` when they hold a renderer, so the canvas survives from one commit to the next. Keep `view` pure. A headless run also calls it, to learn which scenes it places.
 
-In a browser app, start `Effect.runFork(mount(canvas))` and interrupt the returned fiber to unmount. Focus the canvas, press Enter to start, Space to boost, P to pause and Enter to resume or leave results.
+## Test the whole tree
 
-The active panel supplies input bindings. Messages go to the nearest scene that declares them, starting with the focused child and moving up the tree. The track binds Space to `Boost`. Its placement replaces the defaults with Space for `Boost` and P for `PauseRun`. Race handles `Boost` and WindRelay handles `PauseRun`. A gamepad can send the same message with `triggers: [Input.press(Input.pad("Start"), new PauseRun())]`.
+`Story.run` plays the same tree without a browser. Controls take the same route as hardware.
 
-Input clears on a foreground change. On Canvas 2D, set `crossfadeMs: 150` beside `size` for an optional visual transition. The host blends the prior canvas bitmap with the incoming scene without retaining the old instance or delaying input. The WebGL and WebGPU adapters use immediate switches and report `Renderer.Unavailable` if a crossfade is requested.
+```ts
+import { Story } from "arcadekit/testing"
+
+const walkthrough = Effect.scoped(Effect.gen(function*() {
+  const story = yield* Story.run(AppView, { actions: [Pad] })
+  yield* story.press(0, Pad.confirm)
+  yield* story.tick(10)
+  const before = yield* story.model(Race)
+  yield* story.press(0, Pad.pause)
+  yield* story.press(0, Pad.boost)
+  const paused = yield* story.model(Race)
+  yield* story.press(0, Pad.confirm)
+  yield* story.press(0, Pad.boost)
+  const resumed = yield* story.model(Race)
+  return { before, paused, resumed }
+}))
+```
+
+The boost pressed under the menu never reaches the race. The one after it does.
+
+## Draw several scenes on one canvas
+
+A panel without a `size` draws inside another panel of the same renderer. Children paint where their call appears in the list, so a parent can draw a background behind one and a frame in front of it.
+
+```ts
+const Banner = Canvas.scene(PauseMenuLogic).make({
+  view: h => h.text("paused", {
+    x: 24, y: 48, font: "bold 20px sans-serif", fill: "#fff", value: "Enter to resume"
+  })
+})
+const PauseLayer = Canvas.scene(PauseLogic).make({ view: h => h.children.menu(Banner) })
+
+const Framed = Canvas.scene(RaceLogic).make({
+  size: [480, 160],
+  view: h => [
+    h.rect("sky", { x: 0, y: 0, width: 480, height: 160, fill: "#102a43" }),
+    h.place(PauseLayer),
+    h.rect("frame", { x: 0, y: 156, width: 480, height: 4, fill: "#fff" })
+  ]
+})
+```
+
+Set `crossfadeMs: 150` beside `size` to blend the old picture over the new one when the scene at the back of the canvas is replaced. Only Canvas 2D can do this. The other renderers switch at once and report `Renderer.Unavailable` if you ask for a fade.
+
+## Load before you switch
+
+Rules never wait. A local scene loads what a simulation needs and passes it as props when it selects the session, so every peer starts from the same data. [Assets](/guides/assets/) shows a course loaded that way. [Save and resume](/guides/save/) shows how a session starts from a checkpoint.
+
+[Harbor Rush](../../../../../../examples/harbor/app.ts) puts all of this together with four players, rebinding, a HUD and settings inside a pause menu.

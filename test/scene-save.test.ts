@@ -96,7 +96,7 @@ describe("a session checkpoint taken from a local tree", () => {
         expect(yield* tree.model(Sea)).toBeUndefined()
         const link = (yield* tree.view(Dock))?.links.get("sea")
         expect(link?.status).toBe("rejected")
-        expect(link?.reason).toContain("InvalidCheckpoint")
+        expect(link?.reason).toMatch(/^InvalidCheckpoint: (?!InvalidCheckpoint)/)
       }),
       Save.memory
     ))))

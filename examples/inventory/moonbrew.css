@@ -1,4 +1,5 @@
 *{box-sizing:border-box}
+#game{display:contents}
 [hidden]{display:none!important}
 :root{color-scheme:dark;--gold:#ffda91;--text:#fff3dc;--muted:#c3b6d4;--stroke:#564669;--ink:#171326}
 body{margin:0;background:radial-gradient(ellipse at 33% 20%,#302144 0,transparent 60%),#110f20;color:var(--text);

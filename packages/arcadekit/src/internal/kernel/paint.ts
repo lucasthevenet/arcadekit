@@ -23,7 +23,7 @@ import { Asset, type Manifest } from "../../assets/index.js"
 import { leases, type Leases, type Values } from "./leases.js"
 import { compiledOf, recordOf } from "./contract.js"
 import type {
-  Logic, LogicIn, Placement as Put, Provides, Reader, SelectedNames, Shape, ShapeOfLogic
+  AnyContract, Logic, LogicIn, Placement as Put, Provides, Reading, SelectedNames, Shape, ShapeOfLogic
 } from "./contract.js"
 import { hash } from "./records.js"
 import type { Child, Link, Model, Placement, Seen, Sight } from "./records.js"
@@ -141,9 +141,9 @@ type Draw<E, H, N> = <R>(
 ) => Drawn<R> | null
 
 /** What a renderer view is given: the adapter's vocabulary, this scene's state, the reads, seats and children. */
-export type Helper<S extends Shape, U, B, H, N> =
+export type Helper<S extends Shape, U, B, H, N, Also = readonly []> =
   & H
-  & Reader<U>
+  & Reading<U, Also>
   & {
     readonly key: S["key"]
     readonly props: S["props"]
@@ -335,12 +335,14 @@ type Services<A> = Needs<Item<A>>
  * needs are the panel's, never the logic's: the scene a host selects is the same one with or without a manifest.
  */
 export interface Make<S extends Shape, U, B, R, H, N, X, W> {
-  make<A extends Content<N | Drawn<unknown>>>(options: {
+  make<A extends Content<N | Drawn<unknown>>, const Also extends readonly AnyContract[] = readonly []>(options: {
+    /** Scenes this view reads that its logic does not, such as this machine's camera. Each may be missing. */
+    readonly uses?: Also
     /** A surface of its own, in logical units. Without it this panel is only drawn inside another of this renderer. */
     readonly size?: Size
     /** Milliseconds to blend the outgoing scene over the incoming one when this surface's scene is replaced. */
     readonly crossfadeMs?: number
-    readonly view: (h: Helper<S, U, B, H, N> & X, model: S["model"]) => A
+    readonly view: (h: Helper<S, U, B, H, N, Also> & X, model: S["model"]) => A
   }): Painted<Logic<S, U, B, R>, R | W | Exclude<Services<A>, Provides<S, B>>, H, N>
 }
 
@@ -373,10 +375,11 @@ export function painter<H, N, F>(adapter: Adapter<H, N, F>) {
 
     /** `ticket` is unique to each panel, so two panels drawing one node hold their own lease. */
     const build = (manifest?: Manifest.Entries, ticket = 0) => ({
-      make<A extends Content<N | Drawn<unknown>>>(options: {
+      make<A extends Content<N | Drawn<unknown>>, const Also extends readonly AnyContract[] = readonly []>(options: {
+        readonly uses?: Also
         readonly size?: Size
         readonly crossfadeMs?: number
-        readonly view: (h: Helper<S, U, B, H, N>, model: S["model"]) => A
+        readonly view: (h: Helper<S, U, B, H, N, Also>, model: S["model"]) => A
       }): Painted<Logic<S, U, B, R>, R | Exclude<Services<A>, Provides<S, B>>, H, N> {
         const { size, crossfadeMs = 0 } = options
         if (size && (size.length !== 2 || !size.every(n => Number.isSafeInteger(n) && n > 0))) {

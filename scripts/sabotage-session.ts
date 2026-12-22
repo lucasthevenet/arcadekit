@@ -112,13 +112,21 @@ const sabotages: readonly Sabotage[] = [
   // The session around them
   { rule: "a policy result is never submitted", breaks: "submits a policy result as a Message.authority",
     file: "internal/kernel/session.ts",
-    edits: [["              queue(authority).push({ to, tag: answer.message._tag, body: answer.message })\n", ""]] },
+    edits: [["        queue(authority!).push({ to, tag: message._tag, body: message })", "        void queue(authority!), message"]] },
+  { rule: "a session without peers pays for fingerprints", breaks: "fingerprints no session that has no peer",
+    file: "internal/kernel/session.ts",
+    edits: [["plan.mode === \"local\" && options.role === undefined ? 0 : checkpointInterval", "checkpointInterval"]] },
+  { rule: "a slow policy holds up the tick", breaks: "never holds up the game",
+    file: "internal/kernel/session.ts",
+    edits: [["    if (home === undefined) return answer\n", "    if (home !== undefined) return answer\n    if (home === undefined) return answer\n"]] },
+  { rule: "a policy may fall behind without end", breaks: "stops the match when it fails, and when it falls too far behind",
+    file: "internal/kernel/session.ts", edits: [["waiting.length >= policyLimit", "waiting.length < 0 && policyLimit > 0"]] },
   { rule: "a player message travels in the authority's frame", breaks: "drops an authority message that arrives",
     file: "internal/kernel/session.ts",
     edits: [["      queue(player).push({ to, tag: message._tag, body: message })", "      queue(authority ?? player).push({ to, tag: message._tag, body: message })"]] },
   { rule: "a frozen session still ticks", breaks: "a frozen local session does not advance",
     file: "internal/kernel/session.ts",
-    edits: [["        if (plan.frozen) return Effect.succeed(line.predicted)\n", ""]] },
+    edits: [["        if (frozen) return Effect.succeed(line.predicted)\n", ""]] },
 
   // The wire
   { rule: "the wire drops press groups", breaks: "carries a press group across the wire",
@@ -254,12 +262,24 @@ const sabotages: readonly Sabotage[] = [
   { rule: "a transition the handler built and dropped passes unnoticed",
     breaks: "never reaches the world, and is a tick failure rather than a silent loss",
     file: "internal/kernel/program.ts",
-    edits: [["      if (end.depth !== built) throw new Error(", "      if (false as boolean) throw new Error("]] }
+    edits: [["      if (end.depth !== call.built) throw new Error(", "      if (false as boolean) throw new Error("]] },
+
+  // Message bodies that travelled
+  { rule: "a body that travelled is handed over as it arrived",
+    breaks: "carries a message body with a schema of its own through a recording",
+    file: "internal/kernel/program.ts",
+    edits: [["    made = scene.decode(tag, body ?? { _tag: tag })", "    made = tag ? body : null"]] },
+  { rule: "a body that does not fit its schema fails the tick",
+    breaks: "drops a message body that does not fit its schema and goes on with the tick",
+    file: "internal/kernel/program.ts",
+    edits: [["  } catch {\n    made = Dropped\n  }", "  } catch (cause) {\n    throw cause\n  }"]] }
 ]
 
 const suites = [
   "test/scene-link.test.ts",
   "test/scene-session.test.ts",
+  "test/scene-policy.test.ts",
+  "test/scene-memory.test.ts",
   "test/scene-multiplayer.test.ts",
   "test/scene-world-rollback.test.ts",
   "test/harbor.test.ts",

@@ -6,109 +6,162 @@ sidebar: { attrs: { data-interactive: "true", title: Includes an interactive exa
 
 import Analog from "../../../components/examples/Analog.astro"
 
-Define one player’s controls with `Input.layout`. Choose the devices in the view. Each tick receives axes in `[-1, 1]`, vectors inside the unit disk and boolean buttons.
+Declare a feature's controls beside the feature. An action has a name and default sources. A scene lists the actions it reads.
 
 ```ts
-import { Input } from "arcadekit"
+import { Schema } from "effect"
+import { Actions, Scene } from "arcadekit"
 
-const Pilot = Input.layout({ move: Input.vector({ steps: 127 }), throttle: Input.axis(), brake: Input.button() })
-const turning = Input.sample(Pilot, { move: { x: 0.7, y: 0.7 } })
+export const Skate = Actions.actions("skate", {
+  steer: Actions.axis([Actions.keys("KeyA", "KeyD"), Actions.padAxis("LeftX", { deadZone: 0.15 })], { steps: 64 }),
+  jump: Actions.button([Actions.key("Space"), Actions.pad("South"), Actions.press()])
+})
+
+export const Skater = Scene.simulation({
+  name: "Skater", input: Skate, model: Schema.Struct({ x: Schema.Finite, height: Schema.Finite })
+})
+export const SkaterLogic = Skater.logic({
+  init: () => ({ x: 0, height: 0 }),
+  press: { jump: $ => $.model.height > 0 ? $ : $.evolve({ height: 1 }) },
+  step: $ => $.evolve({
+    x: x => x + $.input.steer * $.dt,
+    height: height => Math.max(0, height - 2 * $.dt)
+  })
+})
 ```
 
-Missing controls take their neutral values. The optional `steps` quantizes each component per direction. The wire codec encodes a quantized vector as a pair of integers. Local play, rollback and replay use the same bounded values. Bind a vector with `Input.wasd`, `Input.arrows`, `Input.xy(x, y)` or `Input.analog(Input.stick("Left"), { deadZone: 0.15 })` for a radial dead zone.
+- **An axis** is a number in `[-1, 1]`. The source that is furthest from zero wins. `steps` rounds each side of zero to that many values, which keeps network frames small.
+- **A button** is a boolean. Any of its sources can hold it. Read `$.input.jump` in `step` for a held button. Use `press` for something that happens once. A tap that starts and ends between two ticks still arrives as a press.
+- **A repeating button** presses again while it is held. `{ repeat: true }` waits 20 ticks and then presses every 6. Pass `{ delay, interval }` to choose.
+
+Every renderer uses the same actions. A recording stores the sampled values, so an old recording still plays after you change a binding.
+
+Give the host the groups it should sample.
+
+```ts
+import { Effect } from "effect"
+import { Canvas, Screen } from "arcadekit/browser"
+import { Skate, SkaterLogic } from "./skate.ts"
+
+const Rink = Canvas.scene(SkaterLogic).make({
+  size: [320, 180],
+  view: (h, model) => h.circle("skater", { x: 160 + 150 * model.x, y: 140 - 60 * model.height, radius: 8, fill: "teal" })
+})
+
+const play = (element: Element) => Effect.scoped(Screen.run(Screen.game(Rink), element, { actions: [Skate] }))
+```
+
+## Sources
+
+| Axis source | Reads |
+| --- | --- |
+| `keys("KeyA", "KeyD")` | Two physical keys as negative and positive. Opposing keys cancel. |
+| `padAxis("LeftX", { deadZone, curve })` | A gamepad stick. |
+| `pointer("x")` | A mouse or pen over the mounted element. The left or top edge is −1 and the center is 0. |
+| `pointer("x", { zone })` | The same inside one region, given as `{ x, y, width, height }` in fractions from the top left. A finger that is down in the region moves it too. |
+| `pointer("x", { surface: true })` | The position on the canvas under the pointer. It is 0 while the pointer is over the page around it. |
+| `wheel("y")` | The notches turned since the last tick. |
+
+| Button source | Reads |
+| --- | --- |
+| `key("Space")` | A physical key code. |
+| `pad("South")` | A gamepad button by its standard name or index. |
+| `press({ device, button, zone, surface })` | A click, a pen tap or a finger. Every option narrows it. |
+
+The host leaves keys to the browser while Ctrl, Alt, Meta or text composition is active, and while the player types in a field. It reads gamepads once per tick, so a pad tap that falls entirely between two reads can be missed. Losing the window's focus or hiding the page lets go of everything held.
+
+## Shape a stick
+
+A worn stick seldom returns to its exact center. Give every stick that steers a dead zone.
 
 Move the stick toward the center. Inside the shaded dead zone, `steer` stays at zero. Outside it, the curve softens small movements. The dashed line shows the raw input.
 
 <Analog />
 
-Canvas, PixiJS, Three.js and vgpu all use the same controls. Replays store the sampled values and the messages that ran, so changing a binding leaves old recordings playable.
+The value leaves the dead zone from zero, and full deflection stays full. The host shapes the stick when it samples the device, before the strongest source is chosen. A drifting stick therefore never beats a key.
+
+## Several players on one machine
+
+A **seat** is a place to play at this machine. Pass `{ seats: 2 }` to `Screen.run`. Give a seat its own defaults where two players share a device.
 
 ```ts
-import { Input } from "arcadekit"
-import { Canvas } from "arcadekit/browser"
-import { Rink } from "./examples/rink/rink.ts"
-import { Boost, Race } from "./examples/race/race.ts"
+import { Actions } from "arcadekit"
 
-const steer = Input.strongest(
-  Input.keys("KeyA", "KeyD"),
-  Input.analog(Input.padAxis("LeftX"), { deadZone: 0.15, curve: 1.4, quantize: 64 }),
-  Input.touchAxis("x")
-)
-const rink = Canvas.scene(Rink).make({
-  size: [320, 180], profiles: [{ name: "Controls", bindings: { steer } }],
-  view: (h, model) => h.circle("skater", { x: model.x, y: 90, radius: 8, fill: "teal" })
-})
+const half = (seat: number) => ({ x: seat / 2, y: 0, width: 0.5, height: 1 })
 
-const boost = Input.any(Input.key("Space"), Input.mouse(), Input.touch(), Input.pad("South"))
-const run = Canvas.scene(Race).make({
-  size: [320, 180], profiles: [{ name: "Controls", triggers: [Input.press(boost, new Boost())] }],
-  view: (h, model) => h.circle("runner", { x: model.distance, y: 90, radius: 8, fill: "coral" })
+export const Pilot = Actions.actions("pilot", {
+  move: Actions.axis([Actions.keys("KeyA", "KeyD")], { seats: { 1: [Actions.keys("ArrowLeft", "ArrowRight")] } }),
+  fire: Actions.button([Actions.press({ zone: half(0) })], { seats: { 1: [Actions.press({ zone: half(1) })] } })
 })
 ```
 
-Use `bindings` for held values. Use `triggers` for one-shot messages, including taps that begin and end between ticks. A combined button fires when its overall value changes. Commands preserve event order. Browser key repeats are ignored. `Input.repeat(source, message, { delay: 18, interval: 4 })` fires immediately, again 18 ticks later, then every four ticks. `Input.release` fires on the falling edge. The command queue uses `inputCapacity` (default 256) and reports `Session.InputFull` on overflow.
+`Session.local(logic, { seats: 2 })` puts both seats into the simulation. Each seat becomes one player of its roster. A scene keyed by `Player.Id` reads its own player's controls in `$.input`, so most games never look up another player's input. The option `pads: { 0: 0, 1: 1 }` pairs seats with gamepads. An unpaired seat reads every gamepad.
 
-| Source | Behavior |
-| --- | --- |
-| `key(code)`, `keys(negative, positive)` | Physical keyboard codes. Opposing keys cancel. The canvas leaves Ctrl, Alt, Meta and text composition to the browser. |
-| `mouse("left")`, `pointer("x")` | Mouse or pen buttons and position relative to the canvas. Left and top are −1, center is zero, right and bottom are 1. |
-| `delta("x", 80)`, `wheel("y", 100)` | Accumulate motion or scroll until the next tick, divide by the scale, clamp and reset. Wheel line and page units use 16 pixels and the canvas height. |
-| `touch(zone)`, `touchAxis("y", zone)` | The default zone spans the canvas. Set `{ x, y, width, height }` in fractions from the top left. The first finger that starts in a zone drives its axis, clamped to that zone even during a drag outside. |
-| `pad("South")`, `padAxis("LeftX")`, `padValue("RightTrigger")` | Read a button, stick or analog button value from the paired gamepad or any unclaimed gamepad. Use standard names or numeric indices. Missing devices are neutral. |
-| `buttons(negative, positive)`, `threshold(axis, -0.5)` | Convert two buttons to an axis or an axis to a button. A negative threshold selects the negative direction. |
-| `any(...)`, `chord(...)`, `strongest(...)` | Hold any button, hold every button, or select the largest absolute axis value. Earlier axes win ties. |
-| `analog(axis, options)` | Rescale after a dead zone, apply an exponent, optionally invert and quantize. The step count is per direction. |
+[Gate Rush](../../../../../../examples/input/input-canvas.ts) runs two lanes this way. In its view, `h.seats` lists the seats with the player each one plays.
 
-Click or tab into the canvas for keyboard input. The host polls gamepads on animation frames, so a tap entirely between polls can be missed. The host captures active pointers and disables browser touch gestures on the canvas while touch bindings are active. Blur, visibility changes, inspector suspension, foreground changes and rebinding clear held state and pending commands. A held gamepad button must be released before it can fire again.
+## Rebind controls
 
-## Pair profiles with local seats
-
-A named profile describes controls for a single player. Pair it with a seat to route the frame and with a gamepad to claim that device. Other profiles read the unclaimed gamepads. Keyboard and pointer sources can be shared.
+The host mounts one local scene, `Actions.Bindings`, that holds the bindings of every seat. Read it and message it like any other scene.
 
 ```ts
-const layout = Input.layout({ move: Input.vector(), sprint: Input.button() })
-const keys = Input.profile(layout, {
-  name: "Keys", bindings: { move: Input.wasd, sprint: Input.key("ShiftLeft") }
+import { Actions, Message, Scene } from "arcadekit"
+import { Screen } from "arcadekit/browser"
+import { Pilot } from "./pilot.ts"
+
+class Change extends Message.make("Change") {}
+class Arrows extends Message.make("Arrows") {}
+
+const Keys = Scene.local({ name: "Keys", messages: [Change, Arrows] })
+const KeysLogic = Keys.logic({
+  uses: [Actions.Bindings],
+  update: {
+    // The next key or button that seat 0 presses becomes its fire button.
+    Change: $ => $.send(Actions.Bindings, new Actions.Listen({ seat: 0, action: Pilot.fire.id })),
+    Arrows: $ => $.send(Actions.Bindings, new Actions.Rebind({
+      seat: 0, binding: Actions.bind(Pilot.move, Actions.keys("ArrowLeft", "ArrowRight"))
+    }))
+  }
 })
-const pad = Input.profile(layout, {
-  name: "Pad", bindings: { move: Input.stick("Left"), sprint: Input.pad("West") }
+
+export const KeysView = Screen.scene(KeysLogic).make({
+  view: h => {
+    const { label, listening } = h.get(Actions.Bindings)
+    return h.div(
+      h.button.on("click", new Change()).children(listening ? "Press a key" : label(0, Pilot.fire)),
+      h.button.on("click", new Arrows()).children("Use the arrow keys")
+    )
+  }
 })
-const profiles = [keys, Input.pair(pad, { seat: 1, gamepad: 0 })]
-const reader = Input.controllers(layout, profiles, { players: 2 })
-const frames = reader.sample()
 ```
 
-Use `Input.rebind(keys, { move: Input.arrows })` to derive a new profile. Save patches with `Schema.Record(Schema.String, Schema.NullOr(Input.Binding))`. Each seat keeps the strongest axis or vector and combines held buttons. Later profiles take precedence for commands on the same physical source.
+`new Actions.ResetBindings({ seat: 0 })` restores a seat's defaults. Listening works for buttons. Set an axis with `Rebind`.
 
-## Select active profiles
+Bindings last as long as the page unless you store them. `Actions.layerBindings({ key: "controls" })` keeps them in Effect's `KeyValueStore`. A stored binding that no longer decodes is ignored, and the seat falls back to its defaults.
 
-Give a renderer a list such as `profiles: [keys, pad]` or derive the list from confirmed state with `profiles: ({ model }) => model.paused ? [menu] : [keys, pad]`. A child placement can replace that list, including passing `[]` to disable controls. Use screen-local state for preferences like a keyboard swap. [Gate Rush](../../../../../../examples/input/input-canvas.ts) shows this with two players.
+## Decide who receives input
 
-Pass `{ players: 2 }` as the last argument to `BrowserHost.run` or `BrowserHost.mountEffect`. Read the local slots from `h.slots`. Each paired profile addresses one seat. A shortcut can target the nearest ancestor declaring its message.
+Several scenes can list the same action, and each of them receives it. A scene that lists an action in `captures` keeps it inside its own subtree for as long as it exists. A pause menu needs nothing else to stop the game underneath it from moving. [Compose scenes](/guides/composition/) shows menus, dialogs and more than one captor.
 
-## Custom drivers
+`global: true` marks a button that nothing can capture, such as a screenshot key.
 
-For your own tick loop, open a scoped reader from `arcadekit/browser`. With the [multiplayer race](../../../../../../examples/multiplayer/multiplayer.ts), step with the sample's controls and send each of its commands.
+## Drive a page of your own
+
+`Actions.sampler` turns device events into frames without a host. Tests and custom loops use it.
 
 ```ts
-import { BrowserInput } from "arcadekit/browser"
-import { Dash, Race as OnlineRace } from "./examples/multiplayer/multiplayer.ts"
+import { Effect } from "effect"
+import { Actions, Session } from "arcadekit"
+import { Skate, Skater, SkaterLogic } from "./skate.ts"
 
-const reader = yield* BrowserInput.open(canvas, OnlineRace.input, [{
-  name: "Online",
-  bindings: { move: Input.keys("KeyA", "KeyD") },
-  triggers: [Input.press(Input.pad("South"), new Dash())]
-}])
-// Once per local prediction tick
-const { input, commands } = yield* reader.sample
-for (const command of commands) yield* client.player.send(command)
-const frame = yield* client.step(input)
+const run = Effect.gen(function*() {
+  const session = Session.run(Session.local(SkaterLogic))
+  const seat = Actions.sampler({ actions: [Skate] })
+  seat.key("KeyD", true)
+  for (let i = 0; i < 60; i++) yield* session.tick({ 0: seat.sample() })
+  return session.model(Skater)
+})
 ```
 
-`BrowserHost` already owns a reader. Only open a separate one for a canvas you drive yourself. Use `reader.frames` to sample every seat at once. Run `pnpm run test:input` for the Chromium checks, including touch cancellation, simulated gamepads and scope cleanup.
+`Actions.read(frame, Skate.steer)` reads one action from a frame. In a test, [`Story`](/guides/testing/) holds and presses actions directly.
 
-## Local players
-
-Pass `{ players: 2 }` to `Session.open` to allocate two stable slots. The first handle is also available as `session.player`. Send a discrete request from `session.players[1]!.send(message)` to bind the second player. Pass an array of `{ input, commands }` frames to `session.step`. Omitted slots receive neutral controls. Queued messages run first, followed by sampled commands in slot order.
-
-During a tick, `$.players` holds the complete roster with input for each slot. A player message handler can read `$.player.input` directly. `$.input` is always the first slot. Use [`$.inputOf(id)`](/guides/game/#read-controls-by-player-id) for a `Player.Id` stored in the model. An absent, unknown, `null` or `undefined` ID gives the layout’s neutral values. Use either `input` or `players` in a batch.
+Run `pnpm run test:input` for the Chromium checks, including touch cancellation, simulated gamepads and cleanup.

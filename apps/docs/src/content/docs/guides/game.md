@@ -125,7 +125,7 @@ const WebSurvey = Browser.scene(Survey).make({
 
 - Give repeated placements of the same renderer distinct `key` values. A stable instance, renderer, input mode and key keep the canvas mounted.
 - A renderer with `bindings`, `onPress` or `triggers` takes input by default. One viewport per instance can own these controls. Set `input: false` on secondary views. Two instances of the same logic can each have controls.
-- Use `onMount` for work tied to a canvas, such as [picking](../../../../../../examples/ai/ai-canvas.ts) or [rebinding controls](../../../../../../examples/input/input-canvas.ts). It receives `{ canvas, send, input, resize }` and returns a scoped Effect. `input` is available on interactive surfaces. Register cleanup with `Effect.addFinalizer`.
+- On the scene kernel a viewport has no `onMount`, because the work it carried is a scene or an action. Where a click lands on a surface is `Actions.press({ surface: true })` with `Actions.pointer("x", { surface: true })`, as in [picking a flower](../../../../../../examples/ai/ai.ts); rebinding is the built-in `Actions.Bindings` scene, as in [Gate Rush](../../../../../../examples/input/input-canvas.ts).
 - Provide renderer services such as the asset store to the browser host. `BrowserHost.run` and the mounted handle's `awaitExit` report `Browser.ViewportError` with the scene name and underlying cause when a viewport fails.
 
 ## Drive a session manually
@@ -212,6 +212,6 @@ Replace `h.viewport(draw, options)` with a renderer built by `Canvas.scene(logic
 
 Pass the scene directly to `Session.open`, `Session.restore`, `Session.start` and the replay functions. Move modifiers to `Scene.withPolicy` and `Scene.withPreparation`. Use `scene.pipe(Scene.withPrepared(data))` for a fixture. Handle `Session.TickFailed` for tick errors and use `Message.Ticket` for confirmation.
 
-Use `Canvas.scene(root).make({ size, view })` for a [shared renderer surface](/guides/composition/#mount-the-relay). Place each child with `h.children`. Pixi, Three and Vgpu use the same convention.
+Use `Canvas.scene(root).make({ size, view })` for a [shared renderer surface](/guides/composition/#draw-several-scenes-on-one-canvas). Place each child with `h.children`. Pixi, Three and Vgpu use the same convention.
 
 Declare player messages once with `Message.player`. Remove custom command schemas and intent mappings. Change client submissions to `client.player.send(message)` and move network-only selectors to `client.prediction.read` or `client.prediction.changes` on a managed client. Upgrade all peers together to wire version 7. Composed checkpoints use format 4. Replay format 8 records slot membership changes, player messages and named child requests. Make new saves and recordings for this release.

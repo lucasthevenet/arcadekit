@@ -1,21 +1,22 @@
 ---
-import { Rink } from "../../../../../examples/rink/rink.ts"
+import { Rink, RinkLogic } from "../../../../../examples/rink/rink.ts"
+import { Story } from "arcadekit/testing"
 import Example from "./Example.astro"
 import Controls from "./Controls.astro"
 
-const start = Rink.initial({})
+const start = Story.simulate(RinkLogic).model(Rink)!
 ---
 <Example id="scene-step" label="Step a fixed-rate scene">
-  <Fragment slot="call"><b>Rink.step</b>(state, {"{ input }"})</Fragment>
+  <Fragment slot="call"><b>story.tick</b>()</Fragment>
   <div class="rink">
     <svg viewBox="0 0 320 68" aria-hidden="true">
       <rect x="1" y="1" width="318" height="66" rx="19" fill="var(--panel)" />
       <path d="M80 1v66M240 1v66M160 1v66" stroke="var(--rim)" />
       <circle cx="160" cy="34" r="20" />
       {[40, 280].map(x => <circle cx={x} cy="34" r="10" />)}
-      <circle data-skater cx={start.model.x} cy="34" r="8" stroke="var(--surface)" fill="var(--teal)" />
+      <circle data-skater cx={start.x} cy="34" r="8" stroke="var(--surface)" fill="var(--teal)" />
     </svg>
-    <output><span>tick <b data-tick>{start.tick}</b></span><span>steer <b data-axis>1</b></span><span>x <b data-x>{start.model.x}</b></span></output>
+    <output><span>tick <b data-tick>0</b></span><span>steer <b data-axis>1</b></span><span>x <b data-x>{start.x}</b></span></output>
   </div>
   <Controls>
     <div class="directions" role="group" aria-label="Steer">
@@ -31,19 +32,23 @@ const start = Rink.initial({})
 </Example>
 
 <script>
-  import { Rink } from "../../../../../examples/rink/rink.ts"
+  import { Player } from "arcadekit"
+  import { Story } from "arcadekit/testing"
+  import { Pad, Rink, RinkLogic } from "../../../../../examples/rink/rink.ts"
   import { sound } from "./sounds.ts"
 
   const root = document.querySelector("#scene-step")!
   const directions = root.querySelectorAll<HTMLButtonElement>("[data-steer]")
-  let state = Rink.initial({})
+  const you = Player.Id.make("0")
+  let story = Story.simulate(RinkLogic, { roster: [you] })
   let steer = 1
 
   function render() {
-    root.querySelector("[data-skater]")!.setAttribute("cx", String(state.model.x))
-    root.querySelector("[data-tick]")!.textContent = String(state.tick)
+    const { x } = story.model(Rink)!
+    root.querySelector("[data-skater]")!.setAttribute("cx", String(x))
+    root.querySelector("[data-tick]")!.textContent = String(story.state.tick)
     root.querySelector("[data-axis]")!.textContent = String(steer)
-    root.querySelector("[data-x]")!.textContent = String(state.model.x)
+    root.querySelector("[data-x]")!.textContent = String(x)
     directions.forEach(button => button.ariaPressed = String(Number(button.dataset.steer) === steer))
   }
 
@@ -54,14 +59,13 @@ const start = Rink.initial({})
   }))
   root.querySelectorAll<HTMLButtonElement>("[data-ticks]").forEach(button => button.addEventListener("click", () => {
     const ticks = Number(button.dataset.ticks)
-    for (let i = 0; i < ticks; i++) {
-      state = Rink.step(state, { input: { steer } }).state
-    }
+    story.hold(you, Pad.steer, steer)
+    story.tick(ticks)
     render()
     sound("step", ticks === 1 ? 0 : 7)
   }))
   root.querySelector("[data-reset]")!.addEventListener("click", () => {
-    state = Rink.initial({})
+    story = Story.simulate(RinkLogic, { roster: [you] })
     steer = 1
     render()
   })

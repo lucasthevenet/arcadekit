@@ -1,77 +1,53 @@
 import { strict as assert } from "node:assert"
-import { build } from "esbuild"
-import { buildExample, test } from "./example-browser.mjs"
 import { Effect } from "effect"
-import { Session } from "arcadekit"
+import { Player, Session } from "arcadekit"
 import { Replay } from "arcadekit/replay"
-import { Cast, Cancel, Skybloom } from "../examples/abilities/abilities.ts"
+import { Cancel, Cast, SkybloomLogic } from "../examples/abilities/abilities.ts"
+import { browserTest, checkSessionReplay } from "./example-browser.mjs"
 
-test("Skybloom casts, cooldowns and replay agree across runtimes", async ({ browser }) => {
-  const run = await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-    const game = yield* Session.open(Skybloom, {})
-    const recorder = yield* Replay.record(game, { checkpointInterval: 40 })
-    const rain = target => new Cast({ request: { _tag: "Rain", target } })
-    const beam = target => new Cast({ request: { _tag: "Sunbeam", target } })
-    const timeline = {
-      1: rain(0), 2: rain(1), 37: beam(0), 81: new Cancel(), 84: beam(0),
-      178: rain(1), 214: beam(1), 307: rain(2), 343: beam(2),
-      436: new Cast({ request: { _tag: "Bloom" } }), 450: new Cancel()
-    }
-    const checkpoints = []
-    const rejected = []
-    for (let tick = 1; tick <= 520; tick++) {
-      if (timeline[tick]) yield* game.send(timeline[tick])
-      const { state: { model }, events } = yield* game.step()
-      for (const event of events) if (event._tag === "Blocked") rejected.push([tick, event.reason._tag])
-      if (tick === 81) {
-        assert.equal(model.spells.active, null)
-        assert.equal(model.trees[0].growth, 1)
-      }
-      if (tick === 168) assert.equal(model.spells.resources.light, 3)
-      if (tick === 427) assert.equal(model.spells.resources.light, 9)
-      if (tick === 436) assert.equal(model.spells.resources.light, 0)
-      if ([145, 487, 520].includes(tick)) checkpoints.push(yield* game.checkpoint)
-    }
-    assert.deepEqual(rejected, [[2, "Cooldown"], [450, "Uninterruptible"]])
-    assert.equal(yield* game.read(s => s.model.bloomedAt), 508)
-    return { json: Replay.encode(yield* recorder.stop), checkpoints }
-  })))
+const keeper = Player.Id.make("0")
+const read = game => game.state.nodes.find(node => node.path === "Skybloom").model
 
-  const bundle = await build({
-    stdin: {
-      contents: `import { Effect } from "effect"
-        import { Session } from "arcadekit"
-        import { Replay } from "arcadekit/replay"
-        import { Skybloom } from "./examples/abilities/abilities.ts"
-        export const verify = json => Effect.runPromise(Effect.gen(function*() {
-          const tape = yield* Replay.decode(json)
-          const game = Skybloom
-          const beam = yield* Replay.seek(game, tape, 145)
-          const bloom = yield* Replay.seek(game, tape, 487)
-          const end = yield* Replay.verify(game, tape)
-          return [beam.checkpoint, bloom.checkpoint, end.checkpoint]
-        }))`,
-      resolveDir: process.cwd()
-    },
-    bundle: true, globalName: "skybloom", write: false
-  })
-
-  const html = await buildExample("abilities")
-  const errors = []
-  const open = async (width, hasTouch = false) => {
-    const page = await browser.newPage({ viewport: { width, height: 844 }, hasTouch })
-    page.setDefaultTimeout(7000)
-    page.on("pageerror", e => errors.push(e.message))
-    page.on("request", r => errors.push(r.url()))
-    await page.setContent(html)
-    await page.locator("#Rain:enabled").waitFor()
-    return page
+/** A whole garden in Node: two trees grown, one beam cancelled, and Bloom refusing to be interrupted. */
+const record = Effect.gen(function*() {
+  const game = Session.run(Session.local(SkybloomLogic, { seats: 1 }), { record: true })
+  const rain = target => new Cast({ request: { _tag: "Rain", target } })
+  const beam = target => new Cast({ request: { _tag: "Sunbeam", target } })
+  const timeline = {
+    1: rain(0), 2: rain(1), 37: beam(0), 81: new Cancel(), 84: beam(0),
+    178: rain(1), 214: beam(1), 307: rain(2), 343: beam(2),
+    436: new Cast({ request: { _tag: "Bloom" } }), 450: new Cancel()
   }
-  const light = (page, n) => page.waitForFunction(value =>
-    document.getElementById("light").textContent === String(value), n)
+  const rejected = []
+  let seen = 0
+  for (let tick = 1; tick <= 520; tick++) {
+    if (timeline[tick]) game.send(keeper, "Skybloom", timeline[tick])
+    yield* game.tick()
+    for (const fact of game.heard.slice(seen)) {
+      if (fact.tag === "Blocked") rejected.push([tick, fact.body.reason._tag])
+    }
+    seen = game.heard.length
+    const model = read(game)
+    if (tick === 81) {
+      assert.equal(model.spells.active, null)
+      assert.equal(model.trees[0].growth, 1)
+    }
+    if (tick === 168) assert.equal(model.spells.resources.light, 3)
+    if (tick === 427) assert.equal(model.spells.resources.light, 9)
+    if (tick === 436) assert.equal(model.spells.resources.light, 0)
+  }
+  assert.deepEqual(rejected, [[2, "Cooldown"], [450, "Uninterruptible"]])
+  assert.equal(read(game).bloomedAt, 508)
+  return Replay.encodeSession(game.recording())
+})
+
+browserTest("abilities", async open => {
   const page = await open(1180)
-  await page.addScriptTag({ content: bundle.outputFiles[0].text })
-  assert.deepEqual(await page.evaluate(json => skybloom.verify(json), run.json), run.checkpoints)
+  await page.locator("#Rain:enabled").waitFor()
+  await checkSessionReplay(page, "abilities", "SkybloomLogic", record, 145)
+
+  const light = (at, n) =>
+    at.waitForFunction(value => document.getElementById("light").textContent === String(value), n)
   await page.locator("#island1").click()
   await page.locator('#island1[aria-pressed="true"]').waitFor()
   await page.keyboard.press("1")
@@ -94,6 +70,7 @@ test("Skybloom casts, cooldowns and replay agree across runtimes", async ({ brow
   await page.close()
 
   const phone = await open(390, true)
+  await phone.locator("#Rain:enabled").waitFor()
   const tap = id => phone.locator("#" + id).tap()
   for (const n of [3, 6, 9]) {
     await tap("Rain")
@@ -108,8 +85,11 @@ test("Skybloom casts, cooldowns and replay agree across runtimes", async ({ brow
   assert.ok(await phone.locator("#Bloom").isDisabled())
   for (const width of [320, 390, 680, 681, 850, 851, 1080]) {
     await phone.setViewportSize({ width, height: 844 })
-    assert.ok(await phone.evaluate(() => document.body.scrollWidth <= innerWidth &&
-      [...document.querySelectorAll("button")].every(b => b.scrollWidth <= b.clientWidth)), "Layout at " + width)
+    assert.ok(
+      await phone.evaluate(() =>
+        document.body.scrollWidth <= innerWidth &&
+        [...document.querySelectorAll("button")].every(b => b.scrollWidth <= b.clientWidth)),
+      "Layout at " + width
+    )
   }
-  assert.deepEqual(errors, [])
 })

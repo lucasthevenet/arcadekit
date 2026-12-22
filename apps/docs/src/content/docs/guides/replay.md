@@ -3,62 +3,82 @@ title: "Replay and debug a run"
 topics: [replay]
 ---
 
-Attach a recorder to an open session, composed match or browser handle. The [replay example](../../../../../../examples/race/play-replay.ts) records a race, closes it, then runs a second timeline from the same starting checkpoint.
+A recording holds what went into a session: the seed, the props, who was in the match and what each player did on each tick. The rules are deterministic, so the logic turns the same input back into the same run. The [replay example](../../../../../../examples/race/play-replay.ts) records a race and replays it.
 
 ```ts
 import { Effect } from "effect"
 import { Session } from "arcadekit"
 import { Replay } from "arcadekit/replay"
-import { Boost, Race } from "./examples/race/race.ts"
+import { Boost, Race, RaceLogic } from "./examples/race/race.ts"
 
 const inspect = Effect.gen(function*() {
-  const live = yield* Session.open(Race, { runId: "practice" })
-  const recorder = yield* Replay.record(live, { checkpointInterval: 15 })
+  const live = Session.run(
+    Session.local(RaceLogic, { props: { runId: "practice" } }),
+    { record: true, checkpointInterval: 15 }
+  )
   for (let tick = 1; tick <= 76; tick++) {
-    if (tick === 1 || tick === 31) yield* live.send(new Boost())
-    yield* live.step()
+    if (tick === 1 || tick === 31) live.send("0", Race, new Boost())
+    yield* live.tick()
   }
-  const json = Replay.encode(yield* recorder.stop)
-  const recording = yield* Replay.decode(json)
-  const finish = yield* Replay.verify(Race, recording)
-  const boost = yield* Replay.seek(Race, recording, 31)
-  const fork = yield* Replay.branch(Race, recording, 30)
-  const withoutBoost = yield* fork.step()
-  return [finish.tick, boost.state.model.distance, withoutBoost.state.model.distance] // [76, 55, 43]
+
+  const recording = yield* Replay.decodeSession(Replay.encodeSession(live.recording()!))
+  const finish = yield* Replay.verifySession(RaceLogic, recording)
+  const boost = yield* Replay.run(RaceLogic, recording, { at: 31, seek: true })
+  return [finish.tick, boost.model(Race)?.distance] // [76, 55]
 })
 
-await Effect.runPromise(Effect.scoped(inspect))
+await Effect.runPromise(inspect)
 ```
 
-Use the same logic that produced the recording. Verification, seeking and branching read the recorded data without starting live commands, acquiring resources or submitting confirmed scores. When a branch can enter a new child that needs prepared data, supply a pure fixture in `prepare`.
+Player `"0"` is seat 0 of a local session. `Story.run` records every session, so a test gets a recording from `yield* story.recording(Race)`. A page records when `Screen.run` or `Screen.attach` receives `record: true`. With `attach`, read it from `handle.shell.sessions`.
+
+Use the same logic that produced the recording. Replaying needs no services. It starts no effects and submits no scores, because a simulation has neither.
 
 ## What to inspect
 
 | Operation | Result |
 | --- | --- |
-| `yield* recorder.snapshot` | An immutable recording so far. `yield* recorder.stop` also detaches the recorder. Closing the scope detaches it automatically. |
-| `yield* Replay.verify(Race, recording)` | Re-executes every retained tick from the initial checkpoint, checking inputs, receipts, facts, state, routes and checkpoint fingerprints. Returns the final position. |
-| `yield* Replay.seek(Race, recording, tick)` | Replays from the closest **earlier** checkpoint. Uses absolute ticks. The requested tick still runs, so its receipts and events are available. Use `verify` to check the entire prefix. |
-| `yield* Replay.branch(Race, recording, tick)` | A fresh scoped headless handle at that position. Send new messages and step it independently. You can attach another recorder to this handle. |
-| `Replay.diff(left, right)` | The first difference between two recordings with a common starting point, or `undefined`. |
-| `Snapshot.hash(json)` and `Snapshot.diff(left, right)` | Fingerprint a checkpoint or locate its first different field, including nested scene and world data. Keys are compared in canonical order. Array order matters. |
+| `Replay.run(logic, recording, { at, seek })` | The position at a tick, or at the end when you leave out `at`. With `seek` it starts from the closest earlier checkpoint. Without it, every tick runs. |
+| `Replay.verifySession(logic, recording)` | Runs every tick and compares each checkpoint the recording carries. Returns the final position. |
+| `Replay.diffSession(left, right)` | Where two recordings first part, or `undefined`. |
+| `Snapshot.hash(json)` and `Snapshot.diff(left, right)` | Fingerprint a checkpoint, or find its first different field. Keys are compared in canonical order. Array order matters. |
 
-A position contains `tick`, `state`, `hash` and a JSON `checkpoint`. Read the root model and its nested children through `state.model` and `state.children`, including when verifying a network recording. A single-scene position has `frame`. A composed position has `frames` for the source scenes that stepped, in simulation order. Its `state.current` and `state.scenes` show the committed tree after child selection. The initial position has no frame to report.
+A position has `tick`, `hash`, a JSON `checkpoint` and the `facts` of its last tick, which are the events that tick emitted. Read a scene with `position.model(Race)` and its ECS world with `position.world(Race)`. Pass the key as a second argument for one member of a collection.
 
-`Replay.Diverged` gives the first mismatching `tick`, the scene when applicable, a field `path` and the `expected` and `actual` values. `Replay.SimulationFailed` includes the tick, scene and thrown cause. Malformed, incompatible or out-of-range requests fail with `Replay.InvalidReplay`. If encoding a live tick fails, the recorder detaches and reports `Replay.RecordingError` through its snapshot and stop effects. The game keeps running.
+`Replay.Diverged` gives the `tick`, the `scene`, a field `path` and the `expected` and `actual` values. It reports the first checkpoint that no longer matches. Record with `checkpointInterval: 1` to learn the exact tick. `Replay.SimulationFailed` carries the tick and the cause when a rule throws. A damaged recording, a recording of another scene and a tick outside the recording fail with `Replay.InvalidReplay`.
 
-## Recording boundaries and cost
+## Try another ending
 
-- The recorder observes committed ticks, including the sampled controls and ordered messages with their outcomes. A failed tick or unprocessed command stays out of the recording. New children enter at the recorded tick with their loaded props and prepared data. Failed and pending loads have markers. The recording excludes loader errors, resources, policy results and browser timing.
-- Verification and seeking run the synchronous scene rules and routes. They never call live policies, data loaders or resource hooks. Keep the simulation engine alive for Rapier scenes. A branch starts with fresh queues and no pending load. For future entries requiring prepared data, pass pure fixtures such as `{ prepare: { Course: props => ({ speed: props.index + 1 }) } }` as the fourth argument to `Replay.branch`.
-- The default retains up to 3,600 ticks with a checkpoint every 60. Set `maxTicks` and `checkpointInterval` to change the budget. Old ticks expire in whole checkpoint intervals. Check `recording.initial.tick` and `recording.endTick` for the retained range.
-- Recording computes a fingerprint every tick and stores model values and outcomes. ECS worlds use per-tick hashes and periodic full checkpoints. Use `{ worlds: "full" }` for exact world field paths on every tick. This can be expensive for large worlds and physics snapshots. Sessions without recorders skip this work.
-- Supply the same optional `{ build: "rules-and-content-v2" }` to recording and playback when code or assets affect compatibility beyond the checkpoint versions. Fingerprints are diagnostic. Only load trusted recordings, and review props, messages and model data before sharing them.
+A position's checkpoint starts a new session. Send different input and compare the two runs.
 
-Run `pnpm run test:replay` to replay a Node Rapier recording in Chromium and verify browser keyboard input in Node. This checks the installed builds on the same machine.
+```ts
+const branch = Effect.gen(function*() {
+  const run = (resume?: string) => Effect.gen(function*() {
+    const race = Session.run(
+      Session.local(RaceLogic, { props: { runId: "practice" }, ...(resume !== undefined && { resume }) }),
+      { record: true }
+    )
+    if (resume === undefined) race.send("0", Race, new Boost())
+    for (let tick = 0; tick < 30; tick++) yield* race.tick()
+    return race.recording()!
+  })
+  const original = yield* run()
+  const start = yield* Replay.run(RaceLogic, original, { at: 0 })
+  const without = yield* run(start.checkpoint)
+  return Replay.diffSession(original, without)?.tick // 1
+})
 
-When a hosted child reports events, replay stores the confirmed snapshot the parent saw alongside those events. Offline verification can run the parent’s handlers without joining a session.
+await Effect.runPromise(branch)
+```
 
-Replay format 8 stores the complete input of each slot. Ordered receipts carry commands once, so replay never submits a command twice. It records the ordered arena events once per frame. For deterministic children it verifies the binding path, encoded events, sources and nested checkpoint, including timers and random streams. Each emission range points to the submission, timer, step, system or reaction that produced it. Replay verifies these links even if the final state and event payloads match. Receipts record the submitted message and optional player, with the tick supplied by the frame.
+## What a recording holds
 
-The recording stores slot membership in checkpoints and records changes on the tick they took effect. Playback, verification, seeking and branching resolve each player message against that tick's roster. The recording includes public member IDs. Account keys, reconnect secrets, retry counters and connection generations stay outside the simulation. Committed tree edits still identify each join, cancellation or leave by its owner, binding name and instance ID. Earlier recordings require their original runtime.
+- Only confirmed ticks. A prediction that rollback takes back is never recorded, and neither is a tick that failed.
+- Only the simulation. Menus, the HUD, key bindings and browser timing are outside it. So are the requests a [policy](/guides/messages/#ask-a-service-about-an-event) makes. Its answer enters as a message, and the recording holds that message.
+- A checkpoint every 60 ticks. Change it with `checkpointInterval`, or pass `0` for none. Checkpoints make seeking fast and give `verifySession` something to compare. Large ECS worlds and physics snapshots make them expensive.
+- The whole session. Ticks do not expire, so leave recording off in a game that runs for hours.
+- Public member IDs. Account keys, reconnect secrets and connection details stay outside the simulation. Review the props, messages and model before you share a recording, and only load recordings you trust.
+
+This is replay format 9, which carries checkpoint format 5. Earlier recordings need the version of ArcadeKit that made them.
+
+Run `pnpm run test:replay` to replay a Node Rapier recording in Chromium and a browser keyboard run in Node.

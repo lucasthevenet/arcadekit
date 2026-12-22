@@ -1,39 +1,39 @@
 import { Console, Effect } from "effect"
-import { Session } from "arcadekit"
-import { Boost, Race } from "../race/race.ts"
-import { Continue, PauseRun, WindRelay, ReturnHome, Start } from "./relay.ts"
+import { Story } from "arcadekit/testing"
+import { Race } from "../race/race.ts"
+import { RelayScreen } from "./relay-canvas.ts"
+import { Keys, Results } from "./relay.ts"
 
 const play = Effect.gen(function*() {
-  const match = yield* Session.open(WindRelay, {})
+  // The whole tree without a page: real scenes, real keys, and a clock that moves only when told to.
+  const story = yield* Story.run(RelayScreen, { actions: [Keys] })
   const show = Effect.gen(function*() {
-    const { tick, scenes } = yield* match.read(s => s)
-    yield* Console.log(`Match tick ${tick} · ` + scenes.map(s =>
-      `${s.name} (${s.status}, tick ${s.state.tick})`).join(" + "))
+    const race = yield* story.model(Race)
+    const scenes = story.state.nodes.map(node => node.path.split("/").at(-1))
+    yield* Console.log(`Tick ${story.state.tick} · ${scenes.join(" + ")}${race ? ` · race tick ${race.ticks}` : ""}`)
   })
 
   yield* show
-  yield* match.send(WindRelay, new Start({ runId: "practice" }))
-  yield* match.step()
+  yield* story.press(0, Keys.confirm)
   yield* show
+  yield* story.press(0, Keys.boost)
+  yield* story.tick(10)
 
-  for (let tick = 1; tick <= 100; tick++) {
-    if (tick === 1 || tick === 31) yield* match.send(Race, new Boost())
-    if (tick === 12) yield* match.send(WindRelay, new PauseRun())
-    const { current } = (yield* match.step()).state
-    if (current.name === "Pause") {
-      yield* show
-      for (let i = 0; i < 19; i++) yield* match.step()
-      yield* match.send(WindRelay, new Continue())
-      yield* match.step()
-      yield* show
-    } else if (current.name === "Results") {
-      yield* show
-      yield* Console.log(`${current.state.props.runId} finished in ${current.state.props.ticks} race ticks`)
-      break
-    }
+  yield* story.press(0, Keys.pause)
+  yield* show
+  yield* story.tick(20)
+  yield* show
+  yield* story.press(0, Keys.confirm)
+
+  // The race unmounts itself: `WindRelay` hears `Finished` and moves on.
+  for (let race = yield* story.model(Race); race; race = yield* story.model(Race)) {
+    if (race.ticks === 40) yield* story.press(0, Keys.boost)
+    else yield* story.tick()
   }
-  yield* match.send(WindRelay, new ReturnHome())
-  yield* match.step()
+  yield* show
+  const results = yield* story.view(Results)
+  yield* Console.log(`Finished in ${(results!.props as { ticks: number }).ticks} race ticks`)
+  yield* story.press(0, Keys.confirm)
   yield* show
 })
 

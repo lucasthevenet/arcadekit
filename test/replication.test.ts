@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { it } from "@effect/vitest"
 import { Effect, Fiber, Latch, Schema, Stream } from "effect"
 import { TestClock } from "effect/testing"
+import { Session } from "arcadekit"
 import { Replica, Interest } from "arcadekit/replication"
 import { SessionAuth } from "arcadekit/rooms"
 import * as Rooms from "../examples/rooms/directory.ts"
@@ -328,7 +329,7 @@ it.effect("room membership binds a fresh private stream on reconnect and keeps v
     const a = (yield* auth.issue("A")).credential
     const b = (yield* auth.issue("B")).credential
     const c = (yield* auth.issue("C")).credential
-    const rooms = yield* Rooms.open(CourseLogic, {}, {
+    const rooms = yield* Rooms.open(at => Session.online(CourseLogic, at), {
       authenticate: auth.authenticate, teams: ["sun", "sea"], server: { signature: "cup/replica", dt: 1 / 30 }
     })
     const host = yield* rooms.create(a), other = yield* rooms.join(b, host.room)

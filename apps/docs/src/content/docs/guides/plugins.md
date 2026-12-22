@@ -17,8 +17,24 @@ const kite = Plugin.define({
 const plan = Plugin.assemble([kite, wind], { require: ["replay"], build: "festival/1" })
 ```
 
-Register `components`, `resources`, `relations` and `systems` with the plugins and pass `plan.world` to `Scene.define`. The ECS scheduler still enforces system access and ordering. Keep all mutable simulation state in that world. `Plugin.contract(plan, state.world)` verifies a capture, restore and digest round trip. A capability declaration is a claim to test against gameplay, including replay and rollback.
+Register `components`, `resources`, `relations` and `systems` with the plugins and pass `plan.world` to `Scene.simulation`. The ECS scheduler still enforces system access and ordering. Keep all mutable simulation state in that world. `Plugin.contract(plan, state.world)` verifies a capture, restore and digest round trip. A capability declaration is a claim to test against gameplay, including replay and rollback.
 
 Declare exact plugin dependencies in `requires`, exclusive responsibilities in `owns` and host requirements in `needs`. Pass available host features as `host` to assembly. If a plugin contributes an Effect `layer`, declare dependencies on its providers. Supply `plan.layer` to the host with `Effect.provide`. External service requirements and errors remain in the type. Layers own external resources, which are outside checkpoints.
 
 `plan.manifest` lists resolved plugins and deterministic configuration. Bump the version when behavior changes and pass `plan.build` to replay recording, verification and multiplayer. This diagnostic fingerprint also versions the ECS checkpoint layout. Run `pnpm run test:plugins` for configuration changes and `pnpm run bench:plugins` for dependency assembly.
+
+## A plugin on the scene kernel
+
+A scene kernel game needs no plugin API, because the tree already is one. A plugin is a module that exports a scene with its own model, world, actions and systems; `uses` names the scenes it reads, so a missing dependency is a type error where the tree is built rather than a version range resolved at startup; and one build of a game is the logic that selects those scenes. [Kite Festival](../../../../../../examples/plugins/plugins.ts) is a weather scene, a kite scene that uses it, and two builds of a festival that differ by one line.
+
+```ts
+export const festival = (options: { readonly kite: boolean }) => Festival.logic({
+  uses: [Weather, Scene.optional(Kite)],
+  children: ({ props }) => ({
+    weather: Scene.child(WeatherLogic, { props: { strength: props.strength } }),
+    kite: options.kite && Scene.child(KiteLogic)
+  })
+})
+```
+
+Saving is `$.checkpoint(name)` on the local scene that selected the session, and restoring is `resume` on the next `Session.local`. A checkpoint describes the tree it came from, so a build without the kite refuses a save that has one and reports the node it could not place; the link reads `rejected` and `h.links` carries the reason. What the assembler does and the tree does not: exact dependency versions, `owns` conflicts between packages that never meet, declared capabilities and host features, one ECS schedule assembled from several packages, and a `build` fingerprint to put in a recording.

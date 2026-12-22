@@ -69,7 +69,7 @@ const now: Parameters<Screen.Handle["draw"]>[0] = { alpha: 1, dropped: 0, backlo
 
 /** The tree under one store this test owns, so it can read the leases that store holds. */
 const attach = (
-  opening: Effect.Effect<Screen.Handle, never, Actions.BindingStore | Asset.Store | Scope.Scope>, element: Element
+  opening: Effect.Effect<Screen.Handle, never, Asset.Store | Scope.Scope>, element: Element
 ) =>
   Effect.gen(function*() {
     const store = yield* Asset.make()

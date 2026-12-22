@@ -3,8 +3,8 @@ import { Input } from "arcadekit"
 import { BrowserInput, Canvas } from "arcadekit/browser"
 import { Multiplayer } from "arcadekit/multiplayer"
 import { Dash, Race as Network } from "../examples/multiplayer/multiplayer.ts"
-import { Race } from "../examples/race/race.ts"
-import { Continue } from "../examples/relay/relay.ts"
+import { Race } from "./legacy-race.ts"
+import { Continue } from "./legacy-relay.ts"
 
 const layout = Input.layout({ move: Input.axis(), select: Input.button() })
 const profile = Input.profile(layout, {

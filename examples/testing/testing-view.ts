@@ -1,6 +1,6 @@
 import { Effect, Exit, Scope } from "effect"
 import { Tick } from "arcadekit"
-import { Flight, finish, flightChecks, gates, hz, openFlight, type Mode } from "./testing.ts"
+import { finish, flightChecks, gates, hz, openFlight, type Mode } from "./testing.ts"
 import { course } from "./testing-art.ts"
 
 const element = (id: string) => document.getElementById(id)!
@@ -12,7 +12,7 @@ const profile = element("link") as HTMLSelectElement
 const tight = element("tight") as HTMLInputElement
 const summary = element("summary")
 const report = document.querySelector("aside")!
-const clock = Tick.driver(Flight.spec.clock)
+const clock = Tick.driver(Tick.fixed(hz))
 const tally = gates.map(() => element("tally").appendChild(document.createElement("i")))
 const mode = () => profile.value as Mode
 function launch() {

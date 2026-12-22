@@ -10,7 +10,7 @@ import { Transport } from "arcadekit/transport"
 import { WorkerHost } from "arcadekit/worker"
 import { RaceLogic } from "../examples/harbor/index.ts"
 import { Current, CurrentLogic, Dive, Pad, Pause, project, room, signature, Turn } from "../examples/worker/worker.ts"
-import { Starfall, Paint } from "../examples/timers/timers.ts"
+import { Paint, Starfall } from "./legacy-starfall.ts"
 
 // `WorkerHost` serves scenes of the old runtime, which phase 6 deletes. Little Current itself hosts a kernel session
 // on its thread now, so these cases keep their own copy of the rules it used to have.

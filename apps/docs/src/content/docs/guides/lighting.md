@@ -14,10 +14,10 @@ import { Scene } from "arcadekit"
 import { RenderGraph, Three } from "@arcadekit/three"
 import { outline, bloom } from "./examples/lighting/lighting-three.ts"
 
-const World = Scene.define({ name: "World" }).logic({})
-const Game = Scene.define({
-  name: "Game", children: () => ({ world: Scene.child(World, { props: {} }) })
-}).logic({})
+const WorldLogic = Scene.simulation({ name: "World" }).logic({})
+const GameLogic = Scene.simulation({ name: "Game" }).logic({
+  children: () => ({ world: Scene.child(WorldLogic) })
+})
 
 const world = RenderGraph.panel()
 const graph = world.pipe(
@@ -25,7 +25,7 @@ const graph = world.pipe(
   bloom
 )
 
-const Board = Three.scene(World).make({
+const Board = Three.scene(WorldLogic).make({
   view: h => [
     h.camera("eye", { fov: 50, panel: world }),
     h.plane("back", { scale: 4, color: 0x51dfcc }),
@@ -33,7 +33,7 @@ const Board = Three.scene(World).make({
   ]
 })
 
-const screen = Three.configure({ graph }).scene(Game).make({
+const screen = Three.configure({ graph }).scene(GameLogic).make({
   size: [640, 360],
   view: h => [
     h.children.world(Board),
@@ -105,7 +105,7 @@ const renderer = Three.configure({ graph, shadows: true })
 
 Replace the named pass table and output key with image references. A scene pass covering every panel becomes `RenderGraph.surface()`. Replace each shader's string inputs with those images in `uniforms`, and pass the last shader to the root renderer. Choose `panel()` and bind the matching camera when an effect needs depth or must run before overlays.
 
-The host scopes targets, textures and materials to the mounted renderer. A [browser viewport](/guides/game/#place-the-arena-in-a-view) or a standalone leaf screen opened with `screen.open(canvas)` uses the same graph. Targets follow the drawing buffer on resize. Context loss pauses presentation and releases GPU resources. The next restored draw recreates them. Closing the scope releases the current resources.
+The host scopes targets, textures and materials to the mounted renderer. A canvas placed with [`h.viewport`](/guides/scene/#put-html-around-the-canvas) and a scene run on its own with `Screen.game` use the same graph. Targets follow the drawing buffer on resize. Context loss pauses presentation and releases GPU resources. The next restored draw recreates them. Closing the scope releases the current resources.
 
 ## Lights and shadows
 

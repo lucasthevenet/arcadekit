@@ -14,7 +14,7 @@ export { record, type Options, type Recorder } from "./record.js"
  * `design/rendering-api/PLAN.md` deletes format 8 and folds these into `encode`, `decode` and `Recording`.
  */
 export {
-  decodeSession, encodeSession, fingerprint, run,
+  decodeSession, diffSession, encodeSession, fingerprint, run, verifySession,
   type SessionPosition, type SessionRecording, type RunOptions
 } from "./session.js"
 export type { Compatibility, Error, Program }

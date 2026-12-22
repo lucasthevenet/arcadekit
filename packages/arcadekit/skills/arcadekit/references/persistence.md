@@ -4,41 +4,48 @@ Choose the data by what should survive.
 
 | Goal | Representation |
 | --- | --- |
-| Resume a compatible run | A checkpoint from the scene, session or browser handle |
+| Resume a run on the same build | A checkpoint of its session |
 | Keep settings, personal bests and unlocks across versions | A `Save.define` profile with migrations |
-| Inspect why a run diverged | A recording from `Replay.record` |
+| Inspect why a run diverged | A recording |
 | Deliver an award across a process restart | A committed outbox entry and a receiver that deduplicates |
 
 ## Resume a committed tick
 
-Use `scene.checkpoint(state)` to serialize a snapshot and `yield* scene.restore(json)` to validate and resume it. Compare the next tick of the restored run with uninterrupted play using the same input batch.
+A checkpoint is one session as a string. It holds the tick, seed and roster, and every scene with its model, timers, random stream and world. The menus around it are local and are not in it. Props are not in it either, so store what the parent needs to select the session again.
 
-For a session or composed match, capture `yield* handle.checkpoint`. Resume in a fresh scope with `yield* Session.restore(game, json)` or `yield* BrowserHost.restore(screen, json, canvas)`. Restore the whole composition to preserve child order, status, instance IDs and local scene clocks. The parent’s `children` declaration rebuilds the bindings and event handlers.
+- In a local scene, `$.checkpoint("run")` returns the checkpoint of the session its `children` calls `run`, or `undefined` while it is closed.
+- Pass it back as `Session.local(RunLogic, { props, resume })`. `resume` is read when the session opens. Change the `key` to load into a running tree.
+- `init` does not run again. The next tick continues as if nothing had happened.
+- A checkpoint this logic cannot continue from is refused whole. The view reads the reason from `h.links.run`. Handle it and keep what progress you can.
+- Treat checkpoints as trusted data of one build. Changing a model, a scene's name or its children makes older ones unreadable.
 
-- A checkpoint captures committed state including seeded streams, future timers, prepared data and world snapshots. Queued requests, in-flight loaders and unfinished policies stay with the original runtime. A restored model may cause a new load. Hosted children return to their declared local sessions. Wait for required confirmations before capture.
-- Restore validates the snapshot and skips initialization and data preparation. Live resources and view assets are acquired again. Keep any physics engine alive for the full restored session.
-- Treat checkpoints as trusted, build-compatible data. Use stable names and bump the relevant scene, world or game version for incompatible changes. Handle an incompatible checkpoint explicitly, preserving recoverable progress.
-
-A player suspends a practice run at the edge of lamp range. Check that the restored run accepts the same press and keeps the same deadline.
+A player suspends a run at the edge of lamp range. The restored run accepts the same press and keeps the same deadline.
 
 ```ts
 // test/Resume.test.ts
-import { expect, it } from "@effect/vitest"
-import { Effect } from "effect"
-import { Run } from "../src/run/Run.ts"
-import { LightBeacon } from "../src/run/Run.messages.ts"
+import { expect, it } from "vitest"
+import { Player } from "arcadekit"
+import { Story } from "arcadekit/testing"
+import { Boat } from "../src/run/controls.ts"
+import { Run, RunLogic } from "../src/run/Run.ts"
 
-it.effect("resuming in lamp range preserves the next tick", () =>
-  Effect.gen(function*() {
-    let state = Run.initial({ course: "cove" }, { seed: 7 })
-    for (let i = 0; i < 114; i++) state = Run.step(state, { input: { move: 1 } }).state
+const keeper = Player.Id.make("keeper")
+const options = { props: { course: "cove" }, roster: [keeper], seed: 7 } as const
 
-    const restored = yield* Run.restore(Run.checkpoint(state))
-    const batch = { messages: [Run.local(new LightBeacon())] }
-    const next = Run.step(restored, batch)
-    expect(next.state.model.lit).toBe(1)
-    expect(Run.checkpoint(next.state)).toBe(Run.checkpoint(Run.step(state, batch).state))
-  }))
+it("resuming in lamp range preserves the next tick", () => {
+  const played = Story.simulate(RunLogic, options)
+  played.hold(keeper, Boat.steer, 1)
+  played.tick(114)
+
+  const resumed = Story.simulate(RunLogic, options)
+  resumed.restore(played.checkpoint())
+  for (const story of [played, resumed]) {
+    story.hold(keeper, Boat.steer, 0)
+    story.press(keeper, Boat.lamp)
+  }
+  expect(resumed.model(Run)!.lit).toBe(1)
+  expect(resumed.checkpoint()).toBe(played.checkpoint())
+})
 ```
 
 Read [Save and resume a match](https://arcadekit.dev/guides/save/).
@@ -53,7 +60,7 @@ Use `Save` from `arcadekit/save` for long-lived data. Keep settings and unlocked
 
 For the browser, provide `IndexedDB.layer(databaseName)` from `arcadekit/save` around the program. In tests provide `Save.memory` once around related reads and writes. Use `readPrevious` for recovery. Test an old slot, competing writers and a fresh installation.
 
-The [record policy](./runtime.md) passes the course and elapsed ticks from `RunEnded`. Each course has its own slot. A faster clear replaces the record while keeping the player's ghost preference.
+The [campaign](./runtime.md) runs this for a clear, with the course and ticks from `RunEnded`. Each course has its own slot. A faster clear replaces the record and keeps the player's ghost preference.
 
 ```ts
 // src/profile/BestTimes.ts
@@ -70,54 +77,60 @@ export const BestTimes = Save.define("best-times", {
 
 export const recordBest = (course: CourseId, ticks: number) => Effect.gen(function*() {
   const prior = Option.getOrUndefined(yield* BestTimes.read(course))
-  if (prior && prior.value.bestTicks <= ticks) return prior.revision
-  return yield* BestTimes.write({
+  if (prior && prior.value.bestTicks <= ticks) return
+  yield* BestTimes.write({
     slot: course, expectedRevision: prior?.revision ?? 0,
     value: { bestTicks: ticks, showGhost: prior?.value.showGhost ?? true }
   })
-}).pipe(Effect.retry({ times: 2, while: error => error instanceof Save.Conflict }))
+}).pipe(
+  Effect.retry({ times: 2, while: error => error instanceof Save.Conflict }),
+  Effect.catch(error => Effect.logWarning("Could not save best time", course, error._tag))
+)
 ```
 
-Retry the whole read and comparison on `Save.Conflict`. Repeating the write alone would reuse a stale revision and could miss a better time set in another tab. After two retries, or for any other storage error, the [campaign policy](./runtime.md) handles the failure.
+Retry the whole read and comparison on `Save.Conflict`. Repeating the write alone would reuse a stale revision and could miss a better time set in another tab. After two retries, or for any other storage error, the failure is logged and play goes on.
 
 ## Record and inspect a run
 
-Use `Replay` from `arcadekit/replay` to isolate a failure and reproduce it without live input.
+Use `Replay` from `arcadekit/replay` to isolate a failure and reproduce it without live input. A recording holds the roster, the seed and what each player did on each confirmed tick. Menus and services are outside it, so replaying needs neither.
 
-1. Attach `const recorder = yield* Replay.record(handle)` before the interaction. Capture `const recording = yield* recorder.stop` inside the scope.
-2. Run `yield* Replay.verify(game, recording)` to check every retained tick. On divergence, locate the first mismatched tick and field. Compare the seed, message order, prepared data, code and content versions.
-3. Use `Replay.seek` for one tick or `Replay.branch` to try new messages. Verification and seeking run rules without live policies or loaders. Supply compatible fixtures when branching into a scene that requires prepared data.
-4. Bound the retained ticks and checkpoint interval. Only load trusted recordings. Check recorded props and model data before sharing a replay.
+1. Record with `Session.run(child, { record: true })`, or pass `record: true` to `Screen.run`. `Story.run` always records.
+2. `yield* Replay.verifySession(logic, recording)` runs every tick and compares each checkpoint. On divergence, `Replay.Diverged` names the tick, the scene and the field.
+3. `yield* Replay.run(logic, recording, { at })` returns the position at one tick. Read it with `position.model(Run)`.
+4. Only load trusted recordings. Check recorded props and model data before sharing one.
 
-To investigate a missed lamp press, record the [practice session](./runtime.md) through the suspect tick. This run presses on tick 114, one tick too early, just as in the [boundary test](./testing.md).
+This test plays a clear with the menus around it, checks the saved record and replays the run without them. The recording is taken before the last press, because the session closes when the campaign moves to results.
 
 ```ts
-// test/LampReplay.test.ts
-import { expect, it } from "@effect/vitest"
-import { Effect } from "effect"
-import { Session } from "arcadekit"
-import { Replay } from "arcadekit/replay"
-import { Run } from "../src/run/Run.ts"
-import { LightBeacon } from "../src/run/Run.messages.ts"
-
-it.effect("replay preserves a lamp press made one tick too early", () =>
+// test/Campaign.test.ts, continued
+it.effect("a clear is saved, shown, and replays to the same end", () =>
   Effect.gen(function*() {
-    const session = yield* Session.open(Run, { course: "cove" })
-    const recorder = yield* Replay.record(session)
-    for (let i = 0; i < 113; i++) yield* session.step({ move: 1 })
-    const ticket = yield* session.player.send(new LightBeacon())
-    yield* session.step({ move: 1 })
-    const receipt = yield* ticket.awaitConfirmed
-    const end = yield* Replay.verify(Run, yield* recorder.stop)
-    expect(receipt.tick).toBe(114)
-    expect(end.state.model).toEqual({ x: 268, lit: 0, finishedAt: null })
-  }))
+    const story = yield* open
+    yield* story.press(0, Menu.confirm)
+    let recording = yield* story.recording(Run)
+    for (const [steer, ticks] of [[1, 118], [-1, 124], [1, 60]] as const) {
+      yield* story.hold(0, Boat.steer, steer)
+      yield* story.tick(ticks)
+      yield* story.hold(0, Boat.steer, 0)
+      recording = yield* story.recording(Run)
+      yield* story.press(0, Boat.lamp)
+    }
+    yield* story.tick(2)
+    const model = yield* story.model(Campaign)
+    expect(model).toMatchObject({ _tag: "Results", cleared: true })
+    // The save runs beside the tree, so give it a turn.
+    yield* Effect.yieldNow
+    const best = Option.getOrThrow(yield* BestTimes.read("cove"))
+    expect(best.value.bestTicks).toBe((model as { readonly ticks: number }).ticks)
+    const end = yield* Replay.verifySession(RunLogic, recording!)
+    expect(end.model(Run)!.lit).toBe(2)
+  }).pipe(Effect.scoped, Effect.provide(Save.memory)))
 ```
 
 Read [Replay and debug a run](https://arcadekit.dev/guides/replay/).
 
 ## Deliver durable results
 
-Attach `Policy.durable(box).on` with an `Outbox` from `arcadekit/outbox` when a result and delivery request must commit together. Choose a stable key for the award, such as match ID plus objective ID. Simulation confirmation happens before asynchronous storage may finish. Wait for `box.awaitStored(key)` with a timeout and monitor session failures before acknowledging persistence. Deliveries can repeat after interruption, so enforce key uniqueness at the receiver.
+Use an `Outbox` from `arcadekit/outbox` when a result and its delivery request must commit together. Choose a stable key for the award, such as match ID plus objective ID. Deliveries can repeat after interruption, so enforce key uniqueness at the receiver. Wait for storage with a timeout before you tell the player it is safe.
 
 Read [Durable results and delivery](https://arcadekit.dev/guides/outbox/).

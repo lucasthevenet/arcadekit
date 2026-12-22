@@ -2,13 +2,14 @@ import { strict as assert } from "node:assert"
 import { readFileSync } from "node:fs"
 import { it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Scene, Tick } from "arcadekit"
+import { Actions, Player, Scene, Session, Tick } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Component, Prefab, Query, World } from "arcadekit/ecs"
 import { Level, Partition, Region } from "arcadekit/level"
 import { Bounds2, Bounds3, Mat4, Vec2, Vec3 } from "arcadekit/math"
-import { Multiplayer } from "arcadekit/multiplayer"
-import { Alpine, Drive, length, Ready, request, Reset, Stops } from "../examples/level/level.ts"
+import { Replay } from "arcadekit/replay"
+import { Story } from "arcadekit/testing"
+import { Alpine, AlpineLogic, Drive, length, Ready, request, Reset, Stops } from "../examples/level/level.ts"
 
 const things = Level.define({ Gem: Schema.Struct({ points: Schema.FiniteFromString }), Start: Schema.Struct({}) })
 const markers = [
@@ -161,64 +162,99 @@ const section = (id: string) => {
 it("Alpine Post waits at inactive boundaries, ignores stale loads and clears a scheduled change on reset", () => {
   const ready = (id: string) => new Ready({ chunks: [section(id)] })
   const east = new Drive({ direction: 1 }), west = new Drive({ direction: -1 })
-  let state = Alpine.initial({})
+  const driver = Player.Id.make("0")
+  const story = Story.simulate(AlpineLogic, { roster: [driver] })
+  const model = () => story.model(Alpine)!
   const advance = (n: number, ...messages: (Drive | Ready | Reset)[]) => {
-    for (let i = 0; i < n; i++) state = Alpine.step(state, i ? {} : { messages: messages.map(Alpine.local) }).state
+    for (const message of messages) story.submit(driver, Alpine, message)
+    story.tick(n)
   }
   advance(60, east)
-  assert.equal(state.model.x, 190)
+  assert.equal(model().x, 190)
+  // The world a scene owns is its own, so the chunk it spawned from shows in the regions it reports.
   advance(24, ready("1"))
-  assert.equal(state.world.size, 0)
+  assert.deepEqual(model().regions.active, [])
+  assert.equal(model().regions.pending.length, 1)
   advance(1)
-  assert.equal(state.world.size, 2)
+  assert.deepEqual(model().regions.active.map(c => c.id), ["1"])
   advance(160)
-  assert.deepEqual(request(state.model).enter, ["2"])
-  assert.ok(state.model.x < length && state.model.x >= length - 4)
+  assert.deepEqual(request(model()).enter, ["2"])
+  assert.ok(model().x < length && model().x >= length - 4)
   advance(125, west)
   advance(1, ready("2"))
-  assert.deepEqual(state.model.regions.pending, [])
+  assert.deepEqual(model().regions.pending, [])
   advance(20, east)
   advance(1, ready("2"))
-  assert.equal(state.model.regions.pending.length, 1)
+  assert.equal(model().regions.pending.length, 1)
   advance(25, new Reset())
-  assert.deepEqual(request(state.model), { enter: ["1"], leave: [] })
-  assert.equal(state.world.size, 0)
-  assert.equal(state.model.collected.length, 0)
+  assert.deepEqual(request(model()), { enter: ["1"], leave: [] })
+  assert.deepEqual(model().regions.active, [])
+  assert.equal(model().collected.length, 0)
 })
 
-it.effect("a late authority frame rolls back across region activation and matches a mid-load reconnect", () =>
+it.effect("a late announcement rolls a predicted section back and replays to the same state", () =>
   Effect.gen(function*() {
-    // The host owns the dispatcher seat and announces each loaded chunk.
-    const rules = Multiplayer.bind(Multiplayer.define(Alpine, {
-      maxPlayers: 2, hashInterval: 1
-    }), ["dispatcher", "driver"])
-    const host = yield* Multiplayer.host(rules, {}, { match: "alpine", maxPrediction: 32 })
-    const snapshot = yield* host.snapshot("dispatcher")
-    const dispatcher = yield* Multiplayer.client(rules, "dispatcher", snapshot, { maxPrediction: 32 })
-    const driver = yield* Multiplayer.client(rules, "driver", yield* host.snapshot("driver"), { maxPrediction: 32 })
-    yield* dispatcher.player.send(new Ready({ chunks: [section("1")] }))
-    yield* host.receive("dispatcher", (yield* dispatcher.step()).packet)
-    const frames: string[] = []
-    let joining = ""
-    for (let tick = 1; tick <= 26; tick++) {
-      yield* host.receive("driver", (yield* driver.step()).packet)
-      yield* host.step()
-      frames.push(yield* host.confirm())
-      if (tick === 20) joining = yield* host.snapshot()
-      if (tick === 24) assert.equal(yield* host.read(s => s.predicted.world.size), 0)
-      if (tick === 25) assert.equal(yield* host.read(s => s.predicted.world.size), 2)
+    // The dispatcher's machine is the authority and the driver's frames reach it; the window is wider than the
+    // stretch below, so the authority waits for the driver instead of confirming its own prediction.
+    const dispatch = Player.Id.make("0"), driver = Player.Id.make("1")
+    const game = Session.run(Session.online(AlpineLogic, { room: "alpine", seats: 2 }), {
+      role: "authority", authority: dispatch, record: true, checkpointInterval: 1,
+      maxPrediction: 48, confirmationDelay: 36
+    })
+    game.line.enroll(1, [dispatch, driver])
+    const both = { [dispatch]: Actions.neutral, [driver]: Actions.neutral }
+    for (let tick = 1; tick <= 104; tick++) {
+      yield* game.tick(both)
+      yield* game.confirm(tick)
     }
-    assert.equal(yield* driver.read(s => s.predicted.world.size), 0)
-    const update = yield* driver.receive(frames[0]!)
-    assert.deepEqual(update.rollback, { from: 1, through: 26 })
-    assert.equal(yield* driver.read(s => s.predicted.world.size), 2)
-    for (const frame of frames.slice(1)) yield* driver.receive(frame)
-    const resumed = yield* Multiplayer.spectator(rules, joining, { maxPrediction: 32 })
-    assert.equal(yield* resumed.read(s => s.predicted.model.regions.pending[0]!.tick), 25)
-    for (const frame of frames.slice(20)) yield* resumed.receive(frame)
-    assert.equal(yield* driver.checkpoint, yield* host.checkpoint)
-    assert.equal(yield* resumed.checkpoint, yield* host.checkpoint)
+    assert.deepEqual(request(game.model(Alpine)!), { enter: ["1"], leave: [] })
+
+    // Thirty ticks neither machine has acknowledged, so the empty route below is a prediction.
+    for (let i = 0; i < 30; i++) yield* game.tick()
+    assert.deepEqual(game.model(Alpine)!.regions.active, [])
+    assert.deepEqual(game.progress().missing, [dispatch, driver])
+
+    // The section the dispatcher announced on the first of them arrives late, and it activates inside the re-run.
+    game.send(dispatch, Alpine.name, new Ready({ chunks: [section("1")] }))
+    game.line.submit(105, dispatch, game.outgoing(dispatch, Actions.neutral))
+    for (let tick = 106; tick <= 134; tick++) game.line.submit(tick, dispatch, Actions.neutral)
+    for (let tick = 105; tick <= 134; tick++) game.line.submit(tick, driver, Actions.neutral)
+    yield* game.confirm(134)
+    assert.deepEqual(game.progress(), { confirmed: 134, predicted: 134, rollbacks: 1, mispredicted: 1, missing: [] })
+    assert.deepEqual(game.model(Alpine)!.regions.active.map(c => c.id), ["1"])
+
+    // The recording carries the announced plans, so a replay never needs the editor files.
+    const tape = yield* Replay.decodeSession(Replay.encodeSession(game.recording()!))
+    const end = yield* Replay.run(AlpineLogic, tape)
+    assert.deepEqual(end.diverged, [])
+    assert.equal(end.checkpoint, game.checkpoint())
   }))
+
+it("the authority drops a peer's unreadable announcement and keeps the match running", () => {
+  // A frame carries a message as data, and a peer can send one that does not fit the schema it claims.
+  const dispatch = Player.Id.make("0"), driver = Player.Id.make("1")
+  const game = Session.run(Session.online(AlpineLogic, { room: "alpine", seats: 2 }), {
+    role: "authority", authority: dispatch, checkpointInterval: 1, maxPrediction: 48, confirmationDelay: 2
+  })
+  game.line.enroll(1, [dispatch, driver])
+  const broken = {
+    actions: {}, groups: [],
+    messages: [{ to: Alpine.name, tag: "Ready", body: { _tag: "Ready", chunks: [{ id: "1" }] } }]
+  }
+  const both = { [dispatch]: Actions.neutral, [driver]: broken }
+  for (let tick = 1; tick <= 4; tick++) {
+    Effect.runSync(game.tick(both))
+    Effect.runSync(game.confirm(tick))
+  }
+  assert.equal(game.progress().confirmed, 4)
+  assert.deepEqual(game.model(Alpine)!.regions.pending, [])
+  assert.deepEqual(request(game.model(Alpine)!), { enter: ["1"], leave: [] })
+
+  // An announcement the scene can read is still heard, in the frame right after the one it dropped.
+  game.send(dispatch, Alpine.name, new Ready({ chunks: [section("1")] }))
+  Effect.runSync(game.tick(both))
+  assert.equal(game.model(Alpine)!.regions.pending.length, 1)
+})
 
 it("2D and 3D interest includes shared boundaries and is independent of player and region order", () => {
   const entries = [{ id: "z", value: 4, bounds: box(-10) }, { id: "a", value: 2, bounds: box(0) },

@@ -7,31 +7,33 @@ Imagine pressing Space just before the first gem. Three things have to happen. T
 
 ## Read the input
 
-A **scene** describes the rules of a game. Gem Run asks for a single button called `jump`. The browser can connect Space, a click or a tap to that button. The scene receives the same value for all three.
+A **scene** describes the rules of a game. Gem Run asks for a single button called `jump`. The game connects Space, a click and a tap to that button. The scene receives the same value for all three.
 
 ## Advance one tick
 
 The scene keeps the runner’s position, speed and collected gems in its **model**. Every simulation step, or **tick**, takes the previous state and an input sample and produces a new state.
 
-Here are two possible starts to the same run. You'll define `Run` in the next lesson.
+Here are two possible starts to the same run. You'll define `Run`, its logic and its `Pad` in the next lesson. A **story** plays a scene without a browser.
 
 ```ts
-const start = Run.initial({})
-const walk = Run.step(start, { input: { jump: false } })
-const leap = Run.step(start, { input: { jump: true } })
+const walk = Story.simulate(RunLogic)
+walk.tick()
+
+const leap = Story.simulate(RunLogic)
+leap.press(Player.Id.make("0"), Pad.jump)
 ```
 
-| State | Distance from the left | Height above ground |
+| Model | Distance from the left | Height above ground |
 | --- | ---: | ---: |
-| `start.model` | 16 px | 0 px |
-| `walk.state.model` | 18 px | 0 px |
-| `leap.state.model` | 18 px | 4 px |
+| before the first tick | 16 px | 0 px |
+| `walk.model(Run)` after one tick | 18 px | 0 px |
+| `leap.model(Run)` after one tick | 18 px | 4 px |
 
-Both calls start from the same position. The first call leaves `start` intact, so the second can try a different input. That’s also how a test can compare two jumps without opening a browser.
+Both stories start from the same position and differ only in their input. The same input always gives the same run. That’s how a test can compare two jumps without opening a browser.
 
 ## Draw the result
 
-In the browser, `BrowserHost` reads input and advances the scene at its chosen rate. Gem Run uses `Tick.fixed(60)`, so 60 ticks represent one second. The display can refresh at a different rate.
+In the browser, `Screen.run` reads input and advances the scene at a fixed rate. The default is 60 ticks per second. The display can refresh at a different rate.
 
 The **view** reads the model and draws the runner and the remaining gems. Moving from a square to an animated sprite only changes the view. The jump still reaches the same height on the same tick.
 

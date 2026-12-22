@@ -1,52 +1,71 @@
 import { Schema } from "effect"
-import { Message, Scene } from "arcadekit"
-import { Race } from "../race/race.ts"
+import { Actions, Event, Message, Scene, Session } from "arcadekit"
+import { Race, RaceLogic } from "../race/race.ts"
 
-export class Start extends Message.make("Start", { input: { runId: Schema.String } }) {}
-export class PauseRun extends Message.make("PauseRun") {}
-export class Continue extends Message.make("Continue") {}
-export class ReturnHome extends Message.make("ReturnHome") {}
-class ShowResults extends Message.make("ShowResults", { input: { ticks: Schema.Int } }) {}
+export const Keys = Actions.actions("relay", {
+  confirm: Actions.button([Actions.key("Enter")]),
+  boost: Actions.button([Actions.key("Space")]),
+  pause: Actions.button([Actions.key("KeyP")])
+})
 
-export const Lobby = Scene.define({ name: "Lobby" }).logic({})
-export const Pause = Scene.define({ name: "Pause" }).logic({})
-export const Results = Scene.define({
-  name: "Results",
-  props: Schema.Struct({ runId: Schema.String, ticks: Schema.Int })
-}).logic({})
+/** The screens say what happened. Only the relay knows what comes next. */
+export class Confirmed extends Event.make("Confirmed") {}
 
-const Model = Schema.Union([
-  Schema.TaggedStruct("Lobby", { paused: Schema.Boolean }),
-  Schema.TaggedStruct("Racing", { runId: Schema.String, paused: Schema.Boolean }),
-  Schema.TaggedStruct("Results", { runId: Schema.String, ticks: Schema.Int })
-])
-const home = () => ({ _tag: "Lobby", paused: false } as const)
+const confirming = { events: [Confirmed], input: { confirm: Keys.confirm } } as const
 
-export const WindRelay = Scene.define({
-  name: "WindRelay", model: Model, clock: Race.spec.clock,
-  messages: [Start, PauseRun, Continue, ReturnHome, ShowResults],
+export const Lobby = Scene.local({ name: "Lobby", ...confirming })
+export const LobbyLogic = Lobby.logic({ press: { confirm: $ => $.emit(new Confirmed()) } })
+
+/** While the menu exists, nothing below it hears a key. */
+export const Pause = Scene.local({ name: "Pause", ...confirming, captures: "all" })
+export const PauseLogic = Pause.logic({ press: { confirm: $ => $.emit(new Confirmed()) } })
+
+export const Results = Scene.local({
+  name: "Results", ...confirming, props: Schema.Struct({ runId: Schema.String, ticks: Schema.Int })
+})
+export const ResultsLogic = Results.logic({ press: { confirm: $ => $.emit(new Confirmed()) } })
+
+/** Continue a saved race. It opens paused. */
+export class Resume extends Message.make("Resume", {
+  input: { runId: Schema.String, checkpoint: Schema.String }
+}) {}
+
+export const WindRelay = Scene.local({
+  name: "WindRelay",
+  model: Schema.Union([
+    Schema.TaggedStruct("Lobby", {}),
+    Schema.TaggedStruct("Racing", {
+      runId: Schema.String, paused: Schema.Boolean, checkpoint: Schema.NullOr(Schema.String)
+    }),
+    Schema.TaggedStruct("Results", { runId: Schema.String, ticks: Schema.Int })
+  ]),
+  messages: [Resume],
+  input: { pause: Keys.pause }
+})
+
+export const WindRelayLogic = WindRelay.logic({
+  uses: [Scene.optional(Lobby), Scene.optional(Race), Scene.optional(Pause), Scene.optional(Results)],
   children: ({ model }) => ({
-    lobby: model._tag === "Lobby" && Scene.child(Lobby, {
-      props: {}, status: model.paused ? "sleeping" : "active"
+    lobby: model._tag === "Lobby" && Scene.child(LobbyLogic),
+    race: model._tag === "Racing" && Session.local(RaceLogic, {
+      props: { runId: model.runId }, frozen: model.paused,
+      ...(model.checkpoint !== null && { resume: model.checkpoint })
     }),
-    race: model._tag === "Racing" && Scene.child(Race, {
-      key: model.runId, props: { runId: model.runId },
-      status: model.paused ? "paused" : "active",
-      onEmit: event => event._tag === "Finished" ? new ShowResults({ ticks: event.ticks }) : undefined
-    }),
-    pause: model._tag !== "Results" && model.paused && Scene.child(Pause, { props: {} }),
-    results: model._tag === "Results" && Scene.child(Results, {
-      props: { runId: model.runId, ticks: model.ticks }
-    })
-  })
-}).logic({
-  init: home,
+    pause: model._tag === "Racing" && model.paused && Scene.child(PauseLogic),
+    results: model._tag === "Results" &&
+      Scene.child(ResultsLogic, { props: { runId: model.runId, ticks: model.ticks } })
+  }),
+  init: () => ({ _tag: "Lobby" as const }),
   update: {
-    Start: ($, { runId }) => $.set({ _tag: "Racing", runId, paused: false }),
-    ShowResults: ($, { ticks }) => $.model._tag === "Racing"
-      ? $.set({ _tag: "Results", runId: $.model.runId, ticks }) : $.model,
-    PauseRun: $ => $.model._tag === "Results" ? $.model : $.set({ ...$.model, paused: true }),
-    Continue: $ => $.model._tag === "Results" ? $.model : $.set({ ...$.model, paused: false }),
-    ReturnHome: $ => $.set(home())
+    Resume: ($, { runId, checkpoint }) => $.set({ _tag: "Racing", runId, paused: true, checkpoint })
+  },
+  press: {
+    pause: $ => $.model._tag === "Racing" ? $.set({ ...$.model, paused: true }) : $
+  },
+  on: {
+    Lobby: { Confirmed: $ => $.set({ _tag: "Racing", runId: "practice", paused: false, checkpoint: null }) },
+    Pause: { Confirmed: $ => $.model._tag === "Racing" ? $.set({ ...$.model, paused: false }) : $ },
+    Race: { Finished: ($, { runId, ticks }) => $.set({ _tag: "Results", runId, ticks }) },
+    Results: { Confirmed: $ => $.set({ _tag: "Lobby" }) }
   }
 })

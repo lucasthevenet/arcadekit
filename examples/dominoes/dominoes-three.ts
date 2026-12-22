@@ -1,11 +1,11 @@
-import { Effect } from "effect"
+import { Effect, Schema } from "effect"
 import * as T from "three"
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js"
 import { Three } from "@arcadekit/three"
-import { Input } from "arcadekit"
+import { Message, Scene } from "arcadekit"
 import { Quat, Vec3 } from "arcadekit/math"
 import { Body } from "arcadekit/physics/3d"
-import { board, count, type dominoes, Push, Restart, size, tiles } from "./dominoes.ts"
+import { board, count, type dominoes, size, tiles } from "./dominoes.ts"
 
 // A single texture and beveled mesh serve the entire line of tiles.
 function pieces() {
@@ -40,9 +40,24 @@ function pieces() {
   }
 }
 
-type Logic = Effect.Success<typeof dominoes>["scene"]
+export class Turn extends Message.make("Turn") {}
 
-export const boardView = (scene: Logic, overhead: () => boolean) => Effect.gen(function*() {
+/**
+ * Where this machine looks from. No tick depends on it, so it is a local scene that the page places beside the board,
+ * and turning it never reaches the physics.
+ */
+export const Camera = Scene.local({
+  name: "Camera", messages: [Turn], model: Schema.Struct({ overhead: Schema.Boolean }),
+  shares: ({ model }) => model.overhead
+})
+export const CameraLogic = Camera.logic({
+  init: () => ({ overhead: false }),
+  update: { Turn: $ => $.evolve({ overhead: overhead => !overhead }) }
+})
+
+type Logic = Effect.Success<typeof dominoes>["DominoRunLogic"]
+
+export const boardView = (logic: Logic) => Effect.gen(function*() {
   const { geometry, materials } = yield* Effect.acquireRelease(
     Effect.sync(pieces), assets => Effect.sync(assets.dispose)
   )
@@ -64,21 +79,15 @@ export const boardView = (scene: Logic, overhead: () => boolean) => Effect.gen(f
         }
       })
     }
-  }).scene(scene).make({
+  }).scene(logic).make({
     size: [1080, 540],
-    profiles: [{
-      name: "Controls",
-      triggers: [
-        Input.press(Input.any(Input.key("Space"), Input.mouse(), Input.touch()), new Push()),
-        Input.press(Input.key("KeyR"), new Restart())
-      ]
-    }],
+    uses: [Camera],
     view(h) {
       const { world } = h
       return h.group("table",
         h.camera("eye", {
           projection: "orthographic", height: 0.32, far: 2,
-          position: overhead() ? [0, 0.8, 0.001] : [0.14, 0.5, 0.67], lookAt: [0, 0.007, 0]
+          position: h.get(Camera) ? [0, 0.8, 0.001] : [0.14, 0.5, 0.67], lookAt: [0, 0.007, 0]
         }),
         h.ambientLight("sky", { intensity: 1.8 }),
         h.directionalLight("sun", { position: [-0.2, 0.4, 0.23], intensity: 2.15 }),

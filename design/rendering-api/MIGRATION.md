@@ -18,6 +18,10 @@ accepts a kernel logic.
 | `scene.initial({})`, `scene.step(state)`, `scene.checkpoint`, `scene.restore` | `Story.simulate(logic)` in a test, `Session.run(Session.local(logic), {})` headless |
 | `Session.open(scene, props)` | `Session.run(Session.local(logic, { props }), {})`, or a `Session.local` child of a local scene |
 | `Multiplayer.define/bind/host/client` | `Session.online(logic, { room, seats })` plus a `Session.Transport` layer, or `SessionHost.host/join` directly |
+| `$.every(key, n, msg)` | `$.after(key, n, msg)` set again from the message's own handler, which also lets the last one stop |
+| `$.after` in `init` | `$.after` in `init` **(new in this phase)**: the delay counts from the commit that mounts the node, not from the start of the session |
+| a view that stops calling `step` to pause | `frozen` on `Session.local` is live **(new in this phase)**: the tree selects its own session with the clock stopped |
+| `$.random.for(key)` | one `$.random()` per node: a draw that must not move another's goes in its own scene, which has its own stream |
 
 ```ts
 // Before
@@ -45,7 +49,7 @@ one machine and may run Effects (`$.run`) is a `Scene.local`. A local scene is t
 | `Input.touch()` | `Actions.press({ device: "touch" })` **(new in this phase)** |
 | `Input.any(a, b)` as a press trigger | one `Actions.button([a, b])`: any listed source holds it |
 | `Input.wheel("y")` | `Actions.wheel("y")` **(new in this phase)**, clamped to ±1 per 100 px |
-| `Input.zone(...)` (a region of the surface) | `Actions.press({ device, zone })` and `Actions.pointer("x", { zone })` **(new in this phase)**: a zone is a region in fractions of the surface from its top left |
+| `Input.zone(...)` (a region of the surface) | `Actions.press({ device, zone })` and `Actions.pointer("x", { zone })` **(new in this phase)**: a zone is a region in fractions of the surface from its top left. `{ surface: true }` **(new in this phase)** reads the position inside the canvas the event landed on, which is what picking needs |
 | `profiles: [{ triggers: [Input.press(src, new Msg())] }]` on a renderer view | declare the action on the scene (`input: { ... }`) and act in `step`/`press` |
 | `$.input.turn` in a scene | `$.input.turn` (unchanged); `h.actions.turn` in an HTML view, `h.input.turn` in a renderer view (`h.input` is the HTML element of that name) |
 | `inputOf(player, action)` in a system | `input.seats` on the system context, when it declares `actions` |
@@ -62,7 +66,7 @@ scene lists the action and reads it, so routing, ownership and rollback all see 
 | `h.viewport(Court, { label })` | `h.viewport(CourtView, { label })` — unchanged in shape; the panel is now built from the same kernel logic |
 | `h.children.x(part)` in a renderer view | `h.children.x(panel)` — unchanged |
 | `Composition` slots in a view | `h.children.<name>(childView)` and `h.place(localView, { key, props })` |
-| `h.tick` | `h.tick` |
+| `h.tick` | `h.tick`, on a renderer view and on an HTML view alike **(HTML added in this phase)** |
 | `h.alpha`, interpolation by hand | `h.alpha` and `h.lerp(m => m.x)`, which reads between the previous commit and this one |
 | `BrowserHost.run(Screen, props, element)` | `Screen.run(view, element, { actions, seats, clock })` |
 | `h.world` in a renderer view | `h.world` (a scene that declares `world`) |
@@ -180,6 +184,10 @@ Design choices this phase made, where the design was silent:
   nothing down. A link that breaks takes its peer out of the broadcast instead of ending the match for everyone.
 - **Both ends must agree on the rate.** The start packet carries the authority's seconds a tick and a peer whose
   clock disagrees is refused at the handshake, because two rates are two simulations and no fingerprint would match.
+- **A message body that travelled is decoded again.** A body in a frame is JSON by the time a peer or a recording
+  hands it back, so the kernel turns it into its message class before a handler sees it, and a payload with a schema
+  of its own survives the wire and a replay. A body that does not fit its schema is dropped on every peer alike and
+  the tick goes on, because one malformed packet must not end the match for everyone.
 - **One roster member per machine online.** The room names which station speaks for it (`seat`, default 0); other
   stations of the same machine drive local scenes but not the online session. Couch co-op over one connection would
   need the protocol to carry several members per peer. `h.seats` in a view inside an online session is that one
@@ -215,52 +223,52 @@ window of the last `retain` confirmed ticks (default 600, ten seconds at 60 Hz),
 
 | Family | Constructs | Still missing |
 | --- | --- | --- |
-| abilities | scene, HTML view | — |
+| abilities | scene, HTML view | **migrated** (`examples/abilities/abilities.ts`): the keeper's aim is local, the canvas panel belongs to the local node and reads the garden through the session |
 | accessibility | announcements from a view | does not use the scene API (grep: no `Scene.define`, `Browser.scene`, `Canvas.scene` or host); **accessibility announcements** still have no kernel equivalent |
-| ai | scene, canvas view | **not yet migrated** |
-| animation | scene | uses `Scene.define` and steps it by hand (`examples/animation/animation.ts`); **not yet migrated** and not in any phase-5 list |
+| ai | scene, canvas view | **migrated** (`examples/ai/ai.ts`): picking a flower is `Actions.press({ surface: true })` with `Actions.pointer(axis, { surface: true })` |
+| animation | scene | **migrated** (`examples/animation/animation.ts`): the page runs it with `Session.run` and reads it with `Running.model` |
 | assets | `Asset.*`, canvas view, `Session.open` | **migrated** (`examples/assets/assets.ts`): `withAssets` on a kernel panel, the surface holding the lease, and prepared data as props from a local parent. |
 | audio | `Audio.*`, assets | **migrated** (`examples/audio/cues.ts`): `Audio.cue` from `on`, `press` or `step`, and `WebAudio.pauseWhileHidden` |
 | camera | `Camera2D` | does not use the scene API (grep); camera nodes work, and a quality-driven camera can read `h.cost` |
 | circuit | Pixi, Three, assets | **migrated** (`examples/circuit/*-circuit.ts`): `withAssets` on all four renderers |
-| commands | scene, `$.run`, commands | `$.run` takes an Effect or a `Command.Request` in a local scene; feeds are `$.watch` / `$.unwatch` |
-| constraints | world, `Input.layout` | — |
-| couriers | world | — |
-| dialogue | scene | uses `Scene.define` (`examples/dialogue/dialogue.ts`); **not yet migrated** and not in any phase-5 list |
-| dominoes | world, Three, rapier | world and Three work; the family itself is **not yet migrated** |
+| commands | scene, `$.run`, commands | **migrated** (`examples/commands/commands.ts`): `init` asks for the first forecast with `$.after`, and `step` keeps the station's feed under its key |
+| constraints | world, rapier 2D | **migrated** (`examples/constraints/constraints.ts`): the walk system reads `actions: { walk }` |
+| couriers | world | **migrated** (`examples/couriers/couriers.ts`) |
+| dialogue | scene | **migrated** (`examples/dialogue/dialogue.ts`) |
+| dominoes | world, Three, rapier 3D | **migrated** (`examples/dominoes/dominoes.ts`): the camera is a local scene the page places, and the Three.js view reads it through its own `uses` |
 | harbor | kernel already (phase 3) | — |
-| input | layouts, rebinding, canvas | **not yet migrated** |
+| input | layouts, rebinding, canvas | **migrated** (`examples/input/input.ts`): per-seat default sources on the action, `Actions.Bindings` for rebinding; an axis cannot be rebound by listening, and a zone is a fraction of the page rather than of the canvas |
 | inspector | `Inspector.*` | **inspector**: node paths and the profiler hook exist (`Probe.timing`), the module does not |
-| inventory | scene | — |
-| landing | world, canvas | — |
-| level | `Level.*`, assets | assets are done; the family is **not yet migrated** |
-| lighting | Three | **not yet migrated** |
+| inventory | scene | **migrated** (`examples/inventory/inventory.ts`): the shop owns the items, the local bench holds the selection until the shop says how the attempt ended |
+| landing | world, canvas | **migrated** (`examples/landing/`): a kernel simulation holds the solver's world, and `Physics2D.Contact` reaches `update` like any other message. `test/scene-physics.test.ts` covers rollback and restore |
+| level | `Level.*`, assets | **migrated** (`examples/level/level.ts`): spawned links live in a world resource because `$.write` runs after the handler, and a `Dispatcher` local scene loads maps with `$.run` |
+| lighting | Three | **migrated** (`examples/lighting/lighting.ts`): the renderer's own background is mirrored into a module value the view writes |
 | multiplayer | `Multiplayer.*` | §5 covers it; the family is **not yet migrated** |
-| navigation | scene, canvas | **not yet migrated** |
-| outbox | `Outbox.*`, `Policy` | `Policy` reaches a session a tree opens; **the outbox itself** has no kernel equivalent |
+| navigation | scene, canvas | **migrated** (`examples/navigation/navigation.ts`): one simulation with a cursor, surface-relative pointer actions for picking |
+| outbox | `Outbox.*`, `Policy` | **migrated** (`examples/outbox/outbox.ts`): its own `Crossing` simulation, and `Policy.onConfirmed` commits the parcel on the authority; the page is still an Effect program, not a tree |
 | particles | drawing only | does not use the scene API (grep) |
 | players | roster, per-player input, `ServerHost` | **migrated** (`examples/players/arena.ts`, `round.ts`): a `Scene.simulation` keyed by `Player.Id` per member, laps banked by the scene above, and eligibility held by each entrant instead of a list saved at launch |
-| plugins | `Plugin.*` | **plugins** have no kernel equivalent; its save and restore buttons can use `$.checkpoint` and `Session.local(logic, { resume })`; **not yet migrated** |
+| plugins | `Plugin.*` | **migrated** (`examples/plugins/plugins.ts`) with no new API: a plugin is a scene a build selects, `uses` is its dependency, and a checkpoint from a build with the kite is refused by one without it. Lost: dependency versions, `owns`, capability and host claims, one schedule from several packages, and a `build` fingerprint in a recording |
 | pong | scene, canvas | **migrated** (`examples/pong/court.ts`) |
 | profiling | `Inspector.*`, world | inspector (above) |
-| progression | scene | — |
-| quality | `Quality.*`, camera | `h.cost` reports what the previous draw of the surface took, which is what `Quality.adaptive` samples; the family is **not yet migrated** |
-| race | `Policy`, `Replay`, `Session.open` | `Policy` and replay recording both work from a tree |
+| progression | scene | **migrated** (`examples/progression/progression.ts`): the reef is the game, the local scene keeps the last thing it said |
+| quality | `Quality.*`, camera | **migrated** (`examples/quality/quality.ts`): the view samples `h.cost` into `Quality.adaptive` and `Canvas.configure({ resolution })` reads the chosen step |
+| race | `Policy`, `Replay`, `Session.open` | **migrated** (`examples/race/race.ts`, `ranked.ts`): `Policy.onConfirmed` sees the event alone, so the event carries the run id |
 | rally | `ClientHost`, `ServerHost`, `Multiplayer` | §5 covers the link and the pacing; matchmaking belongs in the `Session.Transport` layer; the family is **not yet migrated** |
-| relay | `Session.open`, canvas | — |
+| relay | scene, canvas | **migrated** (`examples/relay/relay.ts`) |
 | replication | `Multiplayer`, projections | **replication projections and interest** for kernel nodes |
-| rink | canvas, layouts | — |
+| rink | canvas | **migrated** (`examples/rink/rink.ts`) |
 | rollback | `Multiplayer`, `Inspector` | **migrated** (`examples/rollback/*`): the lab hosts a kernel session and two clients in the page and reads prediction, correction and rollback counts out of Coral's own `session.progress()`, so it keeps no copy of the simulation. It carries its own two-lane sprint (`examples/rollback/rollback-scene.ts`) instead of the online race, which still serves `Multiplayer` and `Replica`. `Inspector` has no kernel equivalent, so the page's own readout replaced it, and the last rewind range became the count of mispredicted ticks, which is what `Progress` reports |
 | rooms | `Multiplayer`, `ServerHost` | **migrated** (`examples/rooms/*`): one kernel session per room, `teams` in seat order sizes the match, `host.admit` holds every member for the room's lifetime so a dropped page reconnects to its own seat, and the lobby hands its socket to the tree through `Session.Transport`. A replicated projection cannot ride on a room until `Replica` moves onto session hosts |
 | server | `ServerHost`, `ClientHost` | **migrated** (`examples/server/server.ts`): `SessionHost.host` with `admit`, `Seat.serve` and `SessionHost.pace` |
 | shared | shared scenes | — |
 | social | scene | — |
-| spatial | world, canvas | — |
+| spatial | world, canvas | **migrated** (`examples/spatial/spatial.ts`): a system moves the satellites from a clock resource, because `$.write` lands after the handler and the step indexes where they are now |
 | sprites | `Camera2D`, `Level` | does not use the scene API (grep) |
-| testing | `Story` | `Story.run` and `Story.simulate` cover the tree |
-| timeline | replay | — |
-| timers | timers | — |
-| turns | scene | — |
+| testing | `Story` | **migrated** (`examples/testing/`) |
+| timeline | `Timeline` | does not use the scene API (grep) |
+| timers | timers | **migrated** (`examples/timers/timers.ts`): `init` schedules, each `Rise` sets the next one, and the sky is its own scene so that its draws leave the stars alone |
+| turns | scene | **migrated** (`examples/turns/turns.ts`): the bot plays in `step`, and the local table covers the cards between rounds |
 | worker | worker transport | **migrated** (`examples/worker/*`): the thread hosts the session on `Transport.port(self)` and paces it, the page joins that match through `Session.Transport` and draws the shoal from the model. `WorkerHost` keeps serving old scenes until phase 6 |
 
 What no kernel scene can express yet, in one list: the outbox, `Inspector`, replication projections and interest, and

@@ -4,8 +4,8 @@ import { Asset } from "arcadekit/assets"
 import { Browser, BrowserHost, Canvas, Screen } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
 import { Art, Course, GarageLogic, SprintLogic } from "../examples/assets/assets.ts"
-import { Race } from "../examples/race/race.ts"
-import { Lobby, WindRelay } from "../examples/relay/relay.ts"
+import { Race } from "./legacy-race.ts"
+import { Lobby, WindRelay } from "./legacy-relay.ts"
 
 type Check<T extends true> = T
 type Equal<X, Y> = [X, Y] extends [Y, X] ? true : false

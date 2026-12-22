@@ -11,12 +11,13 @@ import type { ButtonSource } from "../input/actions.js"
 import { Devices } from "../input/Devices.js"
 import { BindingStore, BindingsLogic } from "../input/rebinding.js"
 import type { TickFailed } from "../internal/errors.js"
-import { recordOf } from "../internal/kernel/contract.js"
 import { type Options as ShellOptions, shell, type Shell } from "../internal/kernel/local.js"
 import { host } from "../internal/kernel/screen.js"
-import type { AnyScreen, RootLogic, Screen, Sent } from "../internal/kernel/screen.js"
-import type { Shape } from "../internal/kernel/contract.js"
-import type { InScope } from "../internal/kernel/contract.js"
+import type { AnyScreen, Drawing, RootLogic, Screen, Sent } from "../internal/kernel/screen.js"
+import { type Child, declare } from "../internal/kernel/session.js"
+import {
+  type AnyLogic, type Closed, type InScope, local, type Logic, type Placement, recordOf, type Shape
+} from "../internal/kernel/contract.js"
 import { type PaintFailed, painting, Painting, type Timing } from "../internal/kernel/paint.js"
 import type { Asset } from "../assets/index.js"
 import { declared, keyDown, padDown, type Options as SeatOptions, stations } from "../internal/kernel/station.js"
@@ -34,6 +35,49 @@ export type { Helper, Screen, Snapshot } from "../internal/kernel/screen.js"
  * @since 1.0.0-alpha.3
  */
 export const scene = host<Html.Elements>(Html.component as never)
+
+/** How a page plays its one game: how many stations share the machine, and the seed of its random stream. */
+export interface GameOptions extends Drawing {
+  readonly seats?: number
+  readonly seed?: number
+}
+
+const Page = local({ name: "Page" })
+
+/**
+ * A page that is one game: it opens the simulation as a local session and shows this view of it, a renderer panel or
+ * an HTML screen. Write a local scene of your own instead once the page has a menu, a pause or a second game.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Actions, Scene } from "arcadekit"
+ * import { Canvas, Screen } from "arcadekit/browser"
+ *
+ * const Pad = Actions.actions("pad", { go: Actions.button([Actions.key("Space")]) })
+ * const Box = Scene.simulation({ name: "Box", input: { go: Pad.go } })
+ * const BoxView = Canvas.scene(Box.logic({})).make({
+ *   size: [320, 180], view: h => h.rect("box", { x: 0, y: 0, width: 20, height: 20, fill: h.input.go ? "red" : "teal" })
+ * })
+ *
+ * export const play = (element: Element) =>
+ *   Effect.runFork(Effect.scoped(Screen.run(Screen.game(BoxView), element, { actions: [Pad] })))
+ * ```
+ *
+ * @category Constructors
+ * @since 1.0.0-alpha.3
+ */
+export function game<S extends Shape & { readonly tier: "simulation" }, U, B, R, R2>(
+  view: Screen<Logic<S, U, B, R> & Closed<R>, R2, Html.Elements>,
+  ...options: {} extends Placement<S> ? [options?: Placement<S> & GameOptions] : [options: Placement<S> & GameOptions]
+): Screen<RootLogic<Shape & { readonly tier: "local" }, readonly [], {}, never>, R2, Html.Elements> {
+  const { label, ...placement } = (options[0] ?? {}) as GameOptions
+  const only = declare(view.logic as AnyLogic, "local", placement)
+  const logic = Page.logic({ children: () => ({ game: only as Child<Logic<S, U, B, never>> }) })
+  return scene(logic).make({
+    view: h => h.main(h.children.game(view as never, { ...(label !== undefined && { label }) }))
+  }) as never
+}
 
 export interface Options<E = never, PR = never>
   extends Omit<ShellOptions<E, PR>, "above" | "dt">, SeatOptions, SurfaceOptions
@@ -71,7 +115,7 @@ export interface Handle<E = never, PR = never> {
  */
 export function attach<S extends Shape, U, B, R, R2, E = never, PR = never>(
   screen: Screen<RootLogic<S, U, B, R>, R2, Html.Elements>, element: Element, options: Options<E, PR> = {}
-): Effect.Effect<Handle<E, PR>, never, Exclude<R | R2, Hosted> | BindingStore | Scope.Scope> {
+): Effect.Effect<Handle<E, PR>, never, Exclude<R | R2, Hosted> | Scope.Scope> {
   return Effect.gen(function*() {
     const store = yield* BindingStore
     const saved = yield* store.load
@@ -146,7 +190,7 @@ export function attach<S extends Shape, U, B, R, R2, E = never, PR = never>(
         return surfaces.failure
       }
     }
-  }) as Effect.Effect<Handle<E, PR>, never, Exclude<R | R2, Hosted> | BindingStore | Scope.Scope>
+  }) as Effect.Effect<Handle<E, PR>, never, Exclude<R | R2, Hosted> | Scope.Scope>
 }
 
 /**
@@ -158,7 +202,7 @@ export function attach<S extends Shape, U, B, R, R2, E = never, PR = never>(
  */
 export function run<S extends Shape, U, B, R, R2, E = never, PR = never>(
   screen: Screen<RootLogic<S, U, B, R>, R2, Html.Elements>, element: Element, options: Options<E, PR> = {}
-): Effect.Effect<never, Asset.LoadError, Exclude<R | R2, Hosted> | BindingStore | Scope.Scope | PR> {
+): Effect.Effect<never, Asset.LoadError, Exclude<R | R2, Hosted> | Scope.Scope | PR> {
   return Effect.gen(function*() {
     const handle = yield* attach(screen, element, options)
     const win = element.ownerDocument.defaultView!
@@ -175,5 +219,5 @@ export function run<S extends Shape, U, B, R, R2, E = never, PR = never>(
       // An asset the store could not load is not: it ends the run with the store's own error, never swallowed.
       if (failed) return yield* failed._tag === "AssetLoadError" ? Effect.fail(failed) : Effect.die(failed)
     }))
-  }) as Effect.Effect<never, Asset.LoadError, Exclude<R | R2, Hosted> | BindingStore | Scope.Scope | PR>
+  }) as Effect.Effect<never, Asset.LoadError, Exclude<R | R2, Hosted> | Scope.Scope | PR>
 }

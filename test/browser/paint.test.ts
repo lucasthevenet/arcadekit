@@ -332,3 +332,36 @@ it.live("a panel drawn with h.children takes an accessible name, as h.viewport d
     yield* until(() => expect(element.querySelector("canvas")).not.toBeNull())
     expect(element.querySelector("canvas")!.getAttribute("aria-label")).toBe("The busy panel")
   }))
+
+class Turn extends Message.make("Turn") {}
+const Eye = Scene.local({
+  name: "Eye", messages: [Turn], model: Schema.Struct({ overhead: Schema.Boolean }),
+  shares: ({ model }) => model.overhead
+})
+const EyeView = Screen.scene(Eye.logic({
+  init: () => ({ overhead: false }), update: { Turn: $ => $.evolve({ overhead: overhead => !overhead }) }
+})).make({
+  view: (h, { overhead }) => h.button.attrs({ id: "turn" }).on("click", () => new Turn())
+    .children(overhead ? "above" : "side")
+})
+const SeenPanel = Canvas.scene(DotLogic).make({
+  size: [20, 20], uses: [Eye],
+  view: h => h.rect("sky", { x: 0, y: 0, width: 20, height: 20, fill: h.get(Eye) ? "#0f0" : "#f00" })
+})
+const SeenView = Screen.scene(DotLogic).make({
+  uses: [Eye],
+  view: h => h.div(h.place(EyeView), h.output(h.get(Eye) ? "from above" : "from the side"), h.viewport(SeenPanel))
+})
+
+it.live("the view of a simulation reads a scene of its own machine that the simulation knows nothing about", () =>
+  Effect.gen(function*() {
+    const element = yield* mount
+    yield* Effect.forkScoped(Screen.run(Screen.game(SeenView), element, { actions: [Pad] }).pipe(Effect.provide(memory)))
+    const seen = () => {
+      const [red, green] = element.querySelector("canvas")!.getContext("2d")!.getImageData(10, 10, 1, 1).data
+      return [red, green, element.querySelector("output")!.textContent]
+    }
+    yield* until(() => expect(seen()).toEqual([255, 0, "from the side"]))
+    element.querySelector<HTMLButtonElement>("#turn")!.click()
+    yield* until(() => expect(seen()).toEqual([0, 255, "from above"]))
+  }))

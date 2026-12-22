@@ -7,7 +7,7 @@ import { Quat, Vec3 } from "arcadekit/math"
 import { Multiplayer } from "arcadekit/multiplayer"
 import { Body, Groups, Physics3D, Shape } from "arcadekit/physics/3d"
 import { Rapier3D } from "@arcadekit/rapier/3d"
-import { count, dominoes, Push, Restart, settings, tiles } from "../examples/dominoes/dominoes.ts"
+import { count, dominoes, Push, Restart, settings, tiles } from "./legacy-dominoes.ts"
 
 const zero = { gravity: Vec3.zero }
 const inspect = Query.make({ read: Body.parts })

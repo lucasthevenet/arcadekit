@@ -1,13 +1,13 @@
 import { Effect, Schema } from "effect"
-import { Message, Player, Scene, Tick } from "arcadekit"
+import { Message, Player, Scene } from "arcadekit"
 import { Component, Entity, Field, Phase, Query, Relation, Resource, System, World } from "arcadekit/ecs"
 import {
-  RecordDelivery, Cargo, Courier, Couriers, Course, Delivered,
+  RecordDelivery, Cargo, Courier, Course, Delivered,
   Drift, FinishLine, Frozen, Movers, Packages, Position
 } from "../examples/couriers/couriers.ts"
 
 declare const id: Entity.Entity
-const view = Couriers.initial({}).world
+const view = Course.initial(() => {})
 const Extra = Component.struct("Extra", { z: Field.u16() })
 const Other = Resource.make("Other", Schema.Int, () => 0)
 const state = view.rows(Movers)[0]!
@@ -86,11 +86,10 @@ const follow = System.define("Follow", { phase: Phase.motion, relations: [Owner]
 World.define({ components: [], relations: [Parent], systems: [follow] })
 // @ts-expect-error tags can only be attached or detached
 Query.make({ write: { frozen: Frozen } })
-const simple = Scene.define({ name: "Plain", model: Schema.Struct({}), clock: Tick.fixed(60) })
-simple.logic({ init: () => ({}), step: $ => {
+Scene.simulation({ name: "Plain" }).logic({ step: $ => {
   // @ts-expect-error scene has no ECS plan
   $.world.rows(Movers)
-  return $.model
+  return $
 } })
 
 class Jump extends Message.player("Jump") {}

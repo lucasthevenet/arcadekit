@@ -5,8 +5,8 @@ import { Event, Session, Policy, Scene, Tick } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Audio } from "arcadekit/audio"
 import { WebAudio } from "arcadekit/browser"
-import { Boost, Boosted, Finished, Race } from "../examples/race/race.ts"
-import { Start, WindRelay } from "../examples/relay/relay.ts"
+import { Boost, Boosted, Finished, Race } from "./legacy-race.ts"
+import { Start, WindRelay } from "./legacy-relay.ts"
 
 const withAudio = <E>(
   program: Effect.Effect<void, E, Scope.Scope | Asset.Store | Audio.Mixer>,

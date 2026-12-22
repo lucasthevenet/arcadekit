@@ -146,6 +146,9 @@ describe("a kernel session over the wire", () => {
     expect(read).toMatchObject({ scene: "Race", seed: 1, roster: ["0", "1"], authority: "0", player: "1" })
     expect(() => wire.receiveStart("another", wire.start(match, payload), "1")).toThrow(/match/)
     expect(() => wire.receiveStart(match, wire.start(match, payload), "0")).toThrow(/Incompatible session, match or player/)
+    // Two prediction windows are the one setting a host and a client can disagree on by accident, so it is named.
+    const narrow = Multiplayer.sessionProtocol({ scene: "Race", signature: "harbor/1", maxPrediction: 4 })
+    expect(() => narrow.receiveStart(match, wire.start(match, payload), "1")).toThrow(/Expected maxPrediction 4, not/)
   })
 })
 

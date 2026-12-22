@@ -1,8 +1,10 @@
 import { strict as assert } from "node:assert"
 import { test } from "vitest"
 import { Schema } from "effect"
+import { Player } from "arcadekit"
 import { Animation } from "arcadekit/animation"
-import { Post, Jump, end, flight } from "../examples/animation/animation.ts"
+import { Story } from "arcadekit/testing"
+import { end, flight, Jump, Post, PostLogic } from "../examples/animation/animation.ts"
 
 const sheet = Animation.sheet({ width: 32, height: 16, columns: 3, rows: 2, margin: 1, spacing: 2 })
 const pet = Animation.define({
@@ -83,15 +85,20 @@ test("invalid transitions, clips, blend weights and cursors are rejected", () =>
 })
 
 test("the catch marker awards each on-time letter once and rejects a second jump", () => {
-  let state = Post.initial({})
-  const ticks = []
+  const story = Story.simulate(PostLogic)
+  const keeper = Player.Id.make("0")
+  const ticks: number[] = []
+  let seen = 0
   for (let i = 0; i < end; i++) {
-    const messages = i % flight === 26 ? [new Jump(), new Jump()] : []
-    const frame = Post.step(state, { messages })
-    if (messages.length) assert.equal(frame.events[1]!._tag, "Busy")
-    if (frame.events.some(e => e._tag === "Delivered")) ticks.push(frame.state.tick)
-    state = frame.state
+    const jumping = i % flight === 26
+    if (jumping) for (const message of [new Jump(), new Jump()]) story.submit(keeper, Post, message)
+    story.tick()
+    const facts = story.events.slice(seen)
+    seen = story.events.length
+    // The second jump of a tick lands mid-leap, so it is refused.
+    if (jumping) assert.equal(facts[1]?.tag, "Busy")
+    if (facts.some(fact => fact.tag === "Delivered")) ticks.push(story.state.tick)
   }
-  assert.equal(state.model.score, 5)
+  assert.equal(story.model(Post)?.score, 5)
   assert.deepEqual(ticks, [36, 108, 180, 252, 324])
 })

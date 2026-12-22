@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { Message, Event, Scene, Tick } from "arcadekit"
+import { Event, Message, Scene } from "arcadekit"
 import { Component, Field, Phase, Prefab, Query, Resource, System, World } from "arcadekit/ecs"
 
 export const Position = Component.struct("Position", { x: Field.i32(), y: Field.i32() })
@@ -13,7 +13,7 @@ export class Dispatched extends Event.make("Dispatched", { parcel: Schema.String
 export class Delivered extends Event.make("Delivered", { parcel: Schema.String, tick: Schema.Int }) {}
 export class InvalidSpeed extends Event.make("InvalidSpeed") {}
 export class RecordDelivery extends Message.make("RecordDelivery", { input: { parcel: Schema.String } }) {}
-export class Dispatch extends Message.make("Dispatch", { input: { parcel: Schema.String, speed: Schema.Int } }) {}
+export class Dispatch extends Message.player("Dispatch", { input: { parcel: Schema.String, speed: Schema.Int } }) {}
 
 export const Movers = Query.make({ read: { v: Velocity }, write: { p: Position }, without: [Frozen] })
 export const Drift = System.define("Drift", { phase: Phase.motion, query: Movers }).make(({ rows }) => {
@@ -41,13 +41,21 @@ export const Course = World.define({
   systems: [Drift, Delivery]
 })
 
-export const deliveryRoute = (distance: number) => Scene.define({
-  name: "Couriers", clock: Tick.fixed(60), world: Course,
+export const Couriers = Scene.simulation({
+  name: "Couriers",
+  props: Schema.Struct({ distance: Schema.Int }),
   model: Schema.Struct({ delivered: Schema.Int }),
-  messages: [Dispatch, RecordDelivery], events: [Dispatched, InvalidSpeed, Delivered]
-}).logic({
-  init({ world }) {
-    world.setResource(FinishLine, distance)
+  world: Course,
+  messages: [Dispatch, RecordDelivery],
+  events: [Dispatched, InvalidSpeed, Delivered],
+  invariants: {
+    NoMissedDeliveries: ({ world }) => world.rows(Packages).every(row => row.at.x < world.resource(FinishLine))
+  }
+})
+
+export const CouriersLogic = Couriers.logic({
+  init({ props, world }) {
+    world.setResource(FinishLine, props.distance)
     return { delivered: 0 }
   },
   update: {
@@ -61,10 +69,5 @@ export const deliveryRoute = (distance: number) => Scene.define({
     },
     RecordDelivery: ($, { parcel }) => $.evolve({ delivered: n => n + 1 })
       .emit(new Delivered({ parcel, tick: $.tick }))
-  },
-  invariants: {
-    NoMissedDeliveries: (_, world) => world.rows(Packages).every(row => row.at.x < world.resource(FinishLine))
   }
 })
-
-export const Couriers = deliveryRoute(12)

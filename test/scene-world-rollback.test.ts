@@ -73,7 +73,9 @@ describe("the cost of confirming a tick that carries a world", () => {
     })
     session.line.submit(1, "1", push(1))
     session.line.advance()
-    const predicted = (session.state.nodes.at(-1)!.model as { far: number }).far
+    const predicted = session.model(Patch)!.far
+    // The prediction is ahead of what the peers agree on, and each commit is read by the same contract.
+    expect(predicted).toBeGreaterThan(Session.at(session.confirmed).model(Patch)!.far)
     runs.count = 0
 
     session.line.enroll(1, ["0", "1"])
@@ -81,7 +83,7 @@ describe("the cost of confirming a tick that carries a world", () => {
     session.line.submit(1, "1", push(1))
     Effect.runSync(session.confirm(1))
     expect(runs.count).toBe(1)
-    expect((session.confirmed.nodes.at(-1)!.model as { far: number }).far).toBeGreaterThan(predicted)
+    expect(Session.at(session.confirmed).model(Patch)!.far).toBeGreaterThan(predicted)
     expect(session.progress()).toMatchObject({ rollbacks: 1, mispredicted: 1 })
   })
 

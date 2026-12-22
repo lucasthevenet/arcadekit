@@ -1,10 +1,10 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Event, Scene, Tick } from "arcadekit"
+import { Actions, Event, Player, Scene, Session, Tick } from "arcadekit"
 import { Component, Phase, Prefab, Query, System, World } from "arcadekit/ecs"
-import { Multiplayer } from "arcadekit/multiplayer"
-import { Meadow, Select, Weather } from "../examples/ai/ai.ts"
+import { Story } from "arcadekit/testing"
+import { Meadow, MeadowLogic, Select, Weather } from "../examples/ai/ai.ts"
 import { Behavior, Statechart } from "arcadekit/ai"
 
 class Alert extends Event.make("Alert", { level: Schema.Int }) {}
@@ -254,57 +254,70 @@ it.effect("agents sharing a tree keep independent ECS cursors after checkpoint a
   assert.equal(factory.checkpoint(first), saved)
 }))
 
+const keeper = Player.Id.make("0")
+
 it("retargeting mid-gather cancels that wait and carrying keeps its load through rain", () => {
-  let state = Meadow.initial({})
-  for (let i = 0; i < 95; i++) state = Meadow.step(state).state
-  assert.equal(state.model.bee.active, "Gather")
-  state = Meadow.step(state, { messages: [new Select({ flower: 1 })] }).state
-  assert.equal(state.model.bee.active, "Fly")
-  assert.equal(state.model.bee.board.nectar, null)
-  for (let i = 0; i < 120; i++) state = Meadow.step(state).state
-  assert.equal(state.model.bee.active, "Carry")
-  assert.equal(state.model.bee.board.nectar, 1)
-  state = Meadow.step(state, { messages: [Meadow.local(new Weather()), new Select({ flower: 2 })] }).state
-  assert.equal(state.model.bee.active, "Shelter")
-  for (let i = 0; i < 239; i++) state = Meadow.step(state).state
-  assert.equal(state.model.sky.value, "Drizzle")
-  assert.equal(state.model.bee.board.nectar, 1)
-  for (let i = 0; i < 160; i++) state = Meadow.step(state).state
-  assert.equal(state.model.sky.value, "Sunny")
-  assert.equal(state.model.bee.board.honey, 1)
-  assert.equal(state.model.bee.board.nectar, null)
-  assert.equal(state.model.flower, 2)
+  const story = Story.simulate(MeadowLogic, { roster: [keeper] })
+  const bee = () => {
+    const model = story.model(Meadow)
+    assert.ok(model, "the meadow is in the tree")
+    return model
+  }
+  story.tick(95)
+  assert.equal(bee().bee.active, "Gather")
+  story.submit(keeper, Meadow, new Select({ flower: 1 }))
+  story.tick()
+  assert.equal(bee().bee.active, "Fly")
+  assert.equal(bee().bee.board.nectar, null)
+  story.tick(120)
+  assert.equal(bee().bee.active, "Carry")
+  assert.equal(bee().bee.board.nectar, 1)
+  for (const message of [new Weather(), new Select({ flower: 2 })]) story.submit(keeper, Meadow, message)
+  story.tick()
+  assert.equal(bee().bee.active, "Shelter")
+  story.tick(239)
+  assert.equal(bee().sky.value, "Drizzle")
+  assert.equal(bee().bee.board.nectar, 1)
+  story.tick(160)
+  assert.equal(bee().sky.value, "Sunny")
+  assert.equal(bee().bee.board.honey, 1)
+  assert.equal(bee().bee.board.nectar, null)
+  assert.equal(bee().flower, 2)
 })
 
-it.effect("late rain rolls a predicted harvest back and matches an in-order scene and client", () =>
+it.effect("late rain rolls a predicted harvest back and matches an in-order scene", () =>
   Effect.gen(function*() {
-    const rules = Multiplayer.bind(Multiplayer.define(Meadow, {
-      maxPlayers: 1
-    }), ["keeper"])
-    const host = yield* Multiplayer.host(rules, {}, { match: "pollination" })
-    const client = yield* Multiplayer.client(rules, "keeper", yield* host.snapshot("keeper"))
-    let expected = Meadow.initial({})
-    for (let i = 0; i < 104; i++) {
-      yield* host.receive("keeper", (yield* client.step()).packet)
-      yield* host.step()
-      yield* client.receive(yield* host.confirm())
-      expected = Meadow.step(expected).state
+    // The keeper's machine sends its frames to this one, which is the authority and predicts what has not arrived.
+    // The window is wider than the stretch below, so the authority waits for the keeper instead of confirming a
+    // prediction after the default grace of six ticks.
+    const game = Session.run(Session.online(MeadowLogic, { room: "pollination", seats: 1 }), {
+      role: "authority", authority: keeper, checkpointInterval: 1, maxPrediction: 24, confirmationDelay: 12
+    })
+    game.line.enroll(1, [keeper])
+    for (let tick = 1; tick <= 104; tick++) {
+      yield* game.tick({ [keeper]: Actions.neutral })
+      yield* game.confirm(tick)
     }
-    assert.equal(expected.model.bee.active, "Gather")
-    const packets: string[] = []
-    for (let i = 0; i < 8; i++) {
-      if (i === 0) yield* client.player.send(new Weather())
-      packets.push((yield* client.step()).packet)
-      yield* host.step()
-      expected = Meadow.step(expected, { messages: i === 0 ? [Meadow.local(new Weather())] : [] }).state
-    }
-    assert.equal(yield* host.read(s => s.predicted.model.bee.active), "Carry")
-    const correction = yield* host.receive("keeper", packets[0]!)
-    assert.deepEqual(correction.rollback, { from: 105, through: 112 })
-    for (const packet of packets.slice(1)) yield* host.receive("keeper", packet)
-    for (let i = 0; i < packets.length; i++) yield* client.receive(yield* host.confirm())
-    assert.equal(expected.model.bee.active, "Shelter")
-    assert.equal(expected.model.bee.board.nectar, null)
-    assert.equal(yield* host.checkpoint, Meadow.checkpoint(expected))
-    assert.equal(yield* client.checkpoint, yield* host.checkpoint)
+    assert.equal(game.model(Meadow)?.bee.active, "Gather")
+
+    // Eight ticks the keeper's frames have not reached yet, so the harvest below is a prediction.
+    for (let i = 0; i < 8; i++) yield* game.tick()
+    assert.equal(game.model(Meadow)?.bee.active, "Carry")
+    assert.deepEqual(game.progress().missing, [keeper])
+
+    // The rain the keeper called for on the first of them arrives late and the whole stretch runs again.
+    game.send(keeper, Meadow.name, new Weather())
+    game.line.submit(105, keeper, game.outgoing(keeper, Actions.neutral))
+    for (let tick = 106; tick <= 112; tick++) game.line.submit(tick, keeper, Actions.neutral)
+    yield* game.confirm(112)
+    assert.deepEqual(game.progress(), { confirmed: 112, predicted: 112, rollbacks: 1, mispredicted: 1, missing: [] })
+    assert.equal(game.model(Meadow)?.bee.active, "Shelter")
+    assert.equal(game.model(Meadow)?.bee.board.nectar, null)
+
+    // A scene that heard the same message in order from the start stands exactly where the corrected one does.
+    const story = Story.simulate(MeadowLogic, { roster: [keeper] })
+    story.tick(104)
+    story.submit(keeper, Meadow, new Weather())
+    story.tick(8)
+    assert.deepEqual(story.model(Meadow), game.model(Meadow))
   }))

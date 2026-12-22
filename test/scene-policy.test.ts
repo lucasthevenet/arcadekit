@@ -1,6 +1,6 @@
 /** Policies of a session a local tree opened: they run on the authority and answer with `Message.authority`. */
 import * as Context from "effect/Context"
-import { Effect, Layer, Ref, Schema } from "effect"
+import { Deferred, Effect, Layer, Ref, Schema } from "effect"
 import { describe, expect, it } from "vitest"
 import { Actions, Event, Message, Policy, Scene, Session } from "arcadekit"
 import { Screen } from "arcadekit/browser"
@@ -68,6 +68,67 @@ describe("a policy of a session a local tree opened", () => {
       }),
       ledgerLayer
     ))))
+
+  it("never holds up the game, and its answer lands whenever it is ready", () =>
+    Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+      const reply = yield* Deferred.make<string>()
+      const slow = Policy.onConfirmed(Harbor, Crossed).make(() =>
+        Effect.map(Deferred.await(reply), note => [Policy.submit(Harbor, new Stamp({ note }))]))
+      const story = yield* Story.run(DockView, { policies: [slow] })
+      yield* story.tick(8)
+      expect(yield* story.model(Harbor)).toEqual({ lap: 1, stamp: "" })
+      yield* Deferred.succeed(reply, "late")
+      yield* Effect.yieldNow
+      yield* story.tick(2)
+      expect(yield* story.model(Harbor)).toEqual({ lap: 1, stamp: "late" })
+    }))))
+
+  it("stops the match when it fails, and when it falls too far behind", () =>
+    Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+      const failing = Policy.onConfirmed(Harbor, Crossed).make(() => Effect.fail("no ledger" as const))
+      const broken = yield* Story.run(DockView, { policies: [failing] })
+      yield* broken.tick(1)
+      expect(yield* Effect.flip(broken.tick(1))).toBe("no ledger")
+      expect(yield* Effect.flip(broken.tick(1))).toBe("no ledger")
+
+      class Beat extends Event.make("Beat") {}
+      const Drum = Scene.simulation({ name: "Drum", events: [Beat] })
+      const stuck = Policy.onConfirmed(Drum, Beat).make(() => Effect.never)
+      const session = Session.run(
+        Session.local(Drum.logic({ step: $ => $.emit(new Beat()) })), { policies: [stuck] })
+      const home = yield* Effect.scope
+      const beats = Effect.forEach(Array.from({ length: 200 }), () => session.tick({}, home), { discard: true })
+      const error = yield* Effect.flip(beats)
+      expect(error).toMatchObject({ _tag: "TickFailed", cause: { _tag: "PolicyBusy" } })
+      // The tick it refused never ran, so the last commit is whole.
+      expect(session.state.tick).toBe(error.tick - 1)
+    }))))
+
+  it("is interrupted when the game closes, and outlives the session it heard", () =>
+    Effect.runPromise(Effect.gen(function*() {
+      const log: string[] = []
+      const Pier = Scene.local({ name: "Pier", model: Schema.Struct({ open: Schema.Boolean }) })
+      const PierView = Screen.scene(Pier.logic({
+        init: () => ({ open: true }),
+        children: ({ model }) => ({ sea: model.open && Session.local(HarborLogic) }),
+        step: $ => $.tick === 4 ? $.set({ open: false }) : $
+      })).make({ view: h => h.div.children("pier") })
+      const reply = yield* Deferred.make<void>()
+      const slow = Policy.onConfirmed(Harbor, Crossed).make(() =>
+        Deferred.await(reply).pipe(
+          Effect.andThen(Effect.sync(() => { log.push("sent") })),
+          Effect.andThen(Effect.never),
+          Effect.onInterrupt(() => Effect.sync(() => { log.push("interrupted") }))))
+      yield* Effect.scoped(Effect.gen(function*() {
+        const story = yield* Story.run(PierView, { policies: [slow] })
+        yield* story.tick(6)
+        expect(yield* story.model(Harbor)).toBeUndefined()
+        yield* Deferred.succeed(reply, undefined)
+        yield* Effect.yieldNow
+        expect(log).toEqual(["sent"])
+      }))
+      expect(log).toEqual(["sent", "interrupted"])
+    })))
 
   it("runs on the authority of an online match and on none of its clients", () =>
     Effect.runPromise(Effect.gen(function*() {

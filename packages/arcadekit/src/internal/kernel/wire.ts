@@ -139,9 +139,12 @@ export function sessionProtocol(options: ProtocolOptions) {
     },
     receiveStart(match: string, packet: string, player: string | null) {
       const { _tag: _tag, version: _version, digest: expected, ...data } = readStart(JSON.parse(packet))
-      if (data.scene !== scene || data.signature !== signature || data.maxPrediction !== maxPrediction ||
-          data.match !== match || data.player !== player || hash(data as never) !== expected) {
+      if (data.scene !== scene || data.signature !== signature || data.match !== match || data.player !== player ||
+          hash(data as never) !== expected) {
         throw new TypeError("Incompatible session, match or player")
+      }
+      if (data.maxPrediction !== maxPrediction) {
+        throw new TypeError(`Expected maxPrediction ${maxPrediction}, not ${data.maxPrediction}`)
       }
       // Two clocks that disagree run two different simulations, and no fingerprint would ever match again. A peer
       // that states no rate is a build from before the field, which the signature already pins to one clock.

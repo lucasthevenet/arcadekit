@@ -2,7 +2,7 @@ import { Context, Effect } from "effect"
 import { Asset } from "arcadekit/assets"
 import { Browser, BrowserHost, Canvas } from "arcadekit/browser"
 import { ArenaLogic, Boost, Play, RallyLogic } from "../examples/rally/rally.ts"
-import { Race } from "../examples/race/race.ts"
+import { Race } from "./legacy-race.ts"
 
 const board = Canvas.scene(ArenaLogic).withAssets({ sign: Asset.text("sign") }).make({
   size: [800, 360],

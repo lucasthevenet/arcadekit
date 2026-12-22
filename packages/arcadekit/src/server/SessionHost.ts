@@ -129,6 +129,7 @@ export function host<E = never, R = never>(
   return Effect.gen(function*() {
     const { match, signature, maxPlayers, maxPrediction, ...rest } = options
     const authority = options.authority ?? child.session.room ?? "0"
+    const home = yield* Effect.scope
     const session = open<E, R>(child, {
       ...rest, role: "authority", authority, ...(maxPrediction !== undefined && { maxPrediction })
     })
@@ -295,7 +296,7 @@ export function host<E = never, R = never>(
             if (Object.hasOwn(frames, member) || speaking.has(member)) continue
             session.line.submit(next, member, neutral)
           }
-          yield* session.tick(frames)
+          yield* session.tick(frames, home)
           const heard = Object.fromEntries(attached.flatMap(peer =>
             peer.player === null ? [] : [[peer.player, peer.heard] as const]))
           while (broadcast < session.confirmed.tick) {

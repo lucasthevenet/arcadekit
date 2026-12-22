@@ -4,12 +4,13 @@ import { buildExample, test } from "./example-browser.mjs"
 import { Effect } from "effect"
 import { Session } from "arcadekit"
 import { Replay } from "arcadekit/replay"
-import { Answer, Ferry, Signal } from "../examples/dialogue/dialogue.ts"
+import { Answer, Ferry, FerryLogic, Signal } from "../examples/dialogue/dialogue.ts"
+
+const blocked = ["RadioBlocked", "QuestBlocked", "WrongSignal", "WaitForOrders"]
 
 test("The Last Ferry preserves dialogue choices across replay and reload", async ({ browser }) => {
-  const run = await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-    const game = yield* Session.open(Ferry, {})
-    const recorder = yield* Replay.record(game, { checkpointInterval: 4 })
+  const run = await Effect.runPromise(Effect.gen(function*() {
+    const game = Session.run(Session.local(FerryLogic), { record: true, checkpointInterval: 4 })
     const say = (node, turn, choice) => new Answer({ reply: { node, turn, choice } })
     const flash = lamp => new Signal({ lamp })
     const messages = [
@@ -20,32 +21,29 @@ test("The Last Ferry preserves dialogue choices across replay and reload", async
     ]
     const checkpoints = [], refusals = []
     for (const message of messages) {
-      yield* game.send(message)
-      const { state, events } = yield* game.step()
-      for (const e of events) {
-        if (["RadioBlocked", "QuestBlocked", "WrongSignal", "WaitForOrders"].includes(e._tag)) {
-          refusals.push(e.reason?._tag ?? e._tag)
-        }
+      game.send("0", Ferry.name, message)
+      yield* game.tick()
+      for (const fact of game.drain()) {
+        if (blocked.includes(fact.tag)) refusals.push(fact.body.reason?._tag ?? fact.tag)
       }
-      if ([5, 13, messages.length].includes(state.tick)) checkpoints.push(yield* game.checkpoint)
+      if ([5, 13, messages.length].includes(game.state.tick)) checkpoints.push(game.checkpoint())
     }
     assert.deepEqual(refusals, ["Stale", "Unavailable", "WrongSignal", "Stale"])
-    assert.equal(yield* game.read(s => s.model.badges), 2)
-    return { json: Replay.encode(yield* recorder.stop), checkpoints }
-  })))
+    assert.equal(game.model(Ferry).badges, 2)
+    return { json: Replay.encodeSession(game.recording()), checkpoints }
+  }))
 
   const bundle = await build({
     stdin: {
       contents: `import { Effect } from "effect"
-        import { Session } from "arcadekit"
         import { Replay } from "arcadekit/replay"
-        import { Ferry } from "./examples/dialogue/dialogue.ts"
+        import { FerryLogic } from "./examples/dialogue/dialogue.ts"
         export const verify = json => Effect.runPromise(Effect.gen(function*() {
-          const tape = yield* Replay.decode(json)
-          const game = Ferry
-          const lights = yield* Replay.seek(game, tape, 5)
-          const crossing = yield* Replay.seek(game, tape, 13)
-          const end = yield* Replay.verify(game, tape)
+          const tape = yield* Replay.decodeSession(json)
+          const lights = yield* Replay.run(FerryLogic, tape, { at: 5, seek: true })
+          const crossing = yield* Replay.run(FerryLogic, tape, { at: 13, seek: true })
+          const end = yield* Replay.run(FerryLogic, tape)
+          if (end.diverged.length > 0) throw new Error("Diverged at " + end.diverged.join())
           return [lights.checkpoint, crossing.checkpoint, end.checkpoint]
         }))`,
       resolveDir: process.cwd()

@@ -318,7 +318,7 @@ export interface Scene<D extends Spec> extends Pipeable {
   readonly restore: (checkpoint: string) => Effect.Effect<State<D>, InvalidCheckpoint>
 }
 
-export { InvalidMessage, InvalidCheckpoint, InvariantViolation } from "./internal/errors.js"
+export { InvalidMessage, InvalidCheckpoint, InvalidState, InvariantViolation } from "./internal/errors.js"
 
 /**
  * Define the contract of a scene and call `.logic` to supply its behavior.

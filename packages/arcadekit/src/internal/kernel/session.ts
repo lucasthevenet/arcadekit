@@ -6,17 +6,20 @@
  * `design/rendering-api/PLAN.md` calls `open` from the local tier's commit instead of from `Session.run`; nothing else
  * about a session changes then, which is why the seam is one function.
  */
+import * as Cause from "effect/Cause"
 import * as Effect from "effect/Effect"
+import type * as Scope from "effect/Scope"
 import { type Frame, neutral } from "../../input/frame.js"
 import type * as Policy from "../../Policy.js"
 import { recorder, type SessionRecording } from "../../replay/session.js"
 import { freeze } from "../data.js"
-import { TickFailed } from "../errors.js"
+import { PolicyBusy, TickFailed } from "../errors.js"
 import { Id as PlayerId } from "../roster.js"
 import { type AnyLogic, compiledOf, recordOf } from "./contract.js"
 import { load, save } from "./checkpoint.js"
 import { program, type Program } from "./program.js"
-import type { Fact, Model, Note, Record_, State } from "./records.js"
+import { type Reads, reads } from "./reading.js"
+import { type Fact, type Model, nodeAt, type Note, type Record_, type State } from "./records.js"
 import { type Progress, sessionTimeline, type Timeline } from "./timeline.js"
 
 /** What a session is, as data. A local scene selects one; `open` runs it. */
@@ -48,6 +51,8 @@ const seatIds = (count: number) => Array.from({ length: count }, (_, slot) => Pl
 
 /** How far a prediction may run ahead of the confirmed tick when nobody says otherwise. */
 export const defaultWindow = 12
+/** How many events may wait for their policies before the match stops instead of falling further behind. */
+const policyLimit = 64
 
 export interface OpenOptions<E = never, R = never> {
   /** Policies of this session. They run only when this machine is the authority. */
@@ -61,7 +66,7 @@ export interface OpenOptions<E = never, R = never> {
   readonly role?: "authority" | "client"
   /** Record every confirmed tick in replay format 9. */
   readonly record?: boolean
-  /** Anchor and fingerprint every nth confirmed tick. */
+  /** Anchor a recording, and fingerprint an online match, every nth confirmed tick. Zero does neither. */
   readonly checkpointInterval?: number
   /** How far a prediction may run ahead of the confirmed tick. Online only. */
   readonly maxPrediction?: number
@@ -82,7 +87,7 @@ export interface OpenOptions<E = never, R = never> {
   readonly checkpoint?: string
 }
 
-export interface Running<E = never, R = never> {
+export interface Running<E = never, R = never> extends Reads {
   readonly plan: Plan
   readonly program: Program
   /** The rollback timeline. The wire and the host drive late frames and confirmations through it. */
@@ -97,26 +102,27 @@ export interface Running<E = never, R = never> {
   /** Every fact confirmed since the previous call, handed out exactly once so the queue stays bounded. */
   readonly drain: () => readonly Fact[]
   /** Queue a player message for the next tick. It is dropped unless the target accepts it from this player. */
-  readonly send: (player: string, scene: string, message: { readonly _tag: string }, key?: string) => void
+  readonly send: (
+    player: string, scene: string | { readonly name: string }, message: { readonly _tag: string }, key?: unknown
+  ) => void
   /** Queue a player message for a node of this simulation by its path, which a local tree addresses it by. */
   readonly post: (player: string, note: Note) => void
   /** Take a player's queued messages into a frame, for a host that sends its own frames instead of calling `tick`. */
   readonly outgoing: (player: string, frame: Frame) => Frame
   /** Raise or lower the seat count of a local session. Raising admits a player, lowering lets one leave. */
   readonly seat: (count: number) => void
-  /** One tick from this machine's frames. The policies of the ticks it confirms run before it returns. */
-  readonly tick: (frames?: Readonly<Record<string, Frame>>) => Effect.Effect<State, TickFailed | E, R>
+  /** Stop or start the clock of a local session, which is how a tree pauses a game only this machine plays. */
+  readonly freeze: (frozen: boolean) => void
+  /**
+   * One tick from this machine's frames. The policies of the ticks it confirms run in `home`, beside the ticks that
+   * follow, and one that fails stops the next tick. Without a `home` this tick waits for them, which suits a test.
+   */
+  readonly tick: (frames?: Readonly<Record<string, Frame>>, home?: Scope.Scope) => Effect.Effect<State, TickFailed | E, R>
   /** Declare every frame up to a tick final. A host calls this when the authority says so. */
-  readonly confirm: (through: number) => Effect.Effect<State, TickFailed | E, R>
+  readonly confirm: (through: number, home?: Scope.Scope) => Effect.Effect<State, TickFailed | E, R>
   readonly checkpoint: () => string
   /** The recording so far, or `undefined` when this session does not record. */
   readonly recording: () => SessionRecording | undefined
-}
-
-/** The path of the node a message is addressed to, found in the predicted tree. */
-function pathOf(state: State, scene: string, key: string | undefined): string | undefined {
-  const suffix = key === undefined ? `/${scene}` : `/${scene}:${key}`
-  return state.nodes.find(node => node.path === scene || node.path.endsWith(suffix))?.path
 }
 
 /**
@@ -138,6 +144,7 @@ export function open<E = never, R = never>(child: Child<AnyLogic>, options: Open
   const game = program(record as Record_, { tier: "simulation", props: plan.props, ...(dt !== undefined && { dt }) })
 
   let seats = plan.seats
+  let frozen = plan.frozen
   const anchor = options.checkpoint ?? plan.resume
   const start = anchor === undefined ? game.start(seatIds(seats), plan.seed) : load(game, anchor)
   const heard: Fact[] = []
@@ -151,7 +158,8 @@ export function open<E = never, R = never>(child: Child<AnyLogic>, options: Open
     ...(authority !== undefined && { authority }),
     maxPrediction: window,
     ...(retain !== undefined && { retain }),
-    hashInterval: checkpointInterval,
+    // A fingerprint costs a whole checkpoint, so a session with no peer to compare it with takes none.
+    hashInterval: plan.mode === "local" && options.role === undefined ? 0 : checkpointInterval,
     onConfirmed: confirmed => {
       heard.push(...confirmed.facts)
       tape?.add(confirmed)
@@ -192,37 +200,66 @@ export function open<E = never, R = never>(child: Child<AnyLogic>, options: Open
       : { ...frame, messages: [...frame.messages, ...notes] as Frame["messages"] }
   }
 
+  /** Events a policy has still to handle, in tick order. One worker at a time takes them, so answers keep that order. */
+  const waiting: { readonly tick: number; readonly fact: Fact; readonly policy: Policy.Authority<E, R> }[] = []
+  let working = false
+  let broken: Cause.Cause<E> | undefined
+
+  const answer = Effect.gen(function*() {
+    for (let next = waiting.shift(); next !== undefined; next = waiting.shift()) {
+      const { tick, fact, policy } = next
+      const answers = yield* policy.run({ tick, key: fact.key, event: fact.body })
+      for (const { scene, key, message } of answers) {
+        const to = nodeAt(line.predicted, scene, key)?.path
+        if (to === undefined) continue // The scene is gone, so the result has nowhere to land.
+        queue(authority!).push({ to, tag: message._tag, body: message })
+      }
+    }
+  }).pipe(Effect.ensuring(Effect.sync(() => { working = false })))
+
   /**
    * Run the policies of every confirmed tick that carried events, then submit what they answered. Only the authority
    * does. A client also knows who the authority is, and a policy that ran on every machine would act once per player.
    */
-  const settled = Effect.suspend<void, E, R>(() => {
+  const settled = (home: Scope.Scope | undefined) => Effect.suspend<void, E, R>(() => {
     const due = confirmations.splice(0)
-    if (role !== "authority" || policies.length === 0 || due.length === 0 || authority === undefined) return Effect.void
-    return Effect.forEach(due, ({ tick, facts }) =>
-      Effect.forEach(facts, fact =>
-        Effect.forEach(
-          policies.filter(policy => policy.scene === fact.scene && policy.tag === fact.tag),
-          policy => Effect.map(policy.run({ tick, key: fact.key, event: fact.body }), answers => {
-            for (const answer of answers) {
-              const to = pathOf(line.predicted, answer.scene, answer.key)
-              if (to === undefined) continue // The scene is gone, so the result has nowhere to land.
-              queue(authority).push({ to, tag: answer.message._tag, body: answer.message })
-            }
-          }), { discard: true }), { discard: true }), { discard: true })
+    if (role !== "authority" || authority === undefined) return Effect.void
+    for (const { tick, facts } of due) {
+      for (const fact of facts) {
+        for (const policy of policies) {
+          if (policy.scene === fact.scene && policy.tag === fact.tag) waiting.push({ tick, fact, policy })
+        }
+      }
+    }
+    if (working || waiting.length === 0) return Effect.void
+    working = true
+    if (home === undefined) return answer
+    const worker = Effect.catchCause(answer, cause => Effect.sync(() => {
+      if (!Cause.hasInterruptsOnly(cause)) broken = cause
+    }))
+    return Effect.flatMap(Effect.forkIn(worker, home, { startImmediately: true }), () =>
+      broken === undefined ? Effect.void : Effect.failCause(broken))
   })
+
+  /** A policy that failed, or fell too far behind, stops the match before the next tick changes anything. */
+  const blocked = (tick: number): Effect.Effect<never, TickFailed | E> | undefined =>
+    broken !== undefined ? Effect.failCause(broken)
+      : waiting.length >= policyLimit ? Effect.fail(new TickFailed({ tick, cause: new PolicyBusy() }))
+      : undefined
 
   return {
     plan,
     program: game,
     line,
+    ...reads(() => line.predicted),
     get state() { return line.predicted },
     get confirmed() { return line.confirmed },
     progress: line.progress,
     heard: heard as readonly Fact[],
     drain: () => heard.splice(0, heard.length),
     send(player, scene, message, key) {
-      const to = pathOf(line.predicted, scene, key)
+      const name = typeof scene === "string" ? scene : scene.name
+      const to = nodeAt(line.predicted, name, key === undefined ? undefined : String(key))?.path
       if (to === undefined) return
       queue(player).push({ to, tag: message._tag, body: message })
     },
@@ -239,10 +276,16 @@ export function open<E = never, R = never>(child: Child<AnyLogic>, options: Open
       if (!Number.isSafeInteger(count) || count < 1) throw new RangeError("Expected at least one seat")
       seats = count
     },
-    tick(frames = {}) {
+    freeze(next) {
+      if (plan.mode !== "local") throw new TypeError("Only a local session owns its clock")
+      frozen = next
+    },
+    tick(frames = {}, home) {
       return Effect.suspend<State, TickFailed | E, R>(() => {
-        if (plan.frozen) return Effect.succeed(line.predicted)
+        if (frozen) return Effect.succeed(line.predicted)
         const next = line.progress().predicted + 1
+        const stop = blocked(next)
+        if (stop) return stop
         const local = plan.mode === "local"
         // A local session owns its roster. Online, the authority enrols each tick through the timeline.
         const mine = local ? seatIds(seats) : Object.keys(frames)
@@ -259,17 +302,19 @@ export function open<E = never, R = never>(child: Child<AnyLogic>, options: Open
         } catch (cause) {
           return cause instanceof TickFailed ? Effect.fail(cause) : Effect.fail(new TickFailed({ tick: next, cause }))
         }
-        return Effect.as(settled, line.predicted)
+        return Effect.as(settled(home), line.predicted)
       })
     },
-    confirm(through) {
+    confirm(through, home) {
       return Effect.suspend<State, TickFailed | E, R>(() => {
+        const stop = blocked(through)
+        if (stop) return stop
         try {
           line.settle(through)
         } catch (cause) {
           return cause instanceof TickFailed ? Effect.fail(cause) : Effect.fail(new TickFailed({ tick: through, cause }))
         }
-        return Effect.as(settled, line.confirmed)
+        return Effect.as(settled(home), line.confirmed)
       })
     },
     checkpoint: () => save(game, line.confirmed),

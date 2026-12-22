@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { Effect, type Scope } from "effect"
 import { Session, type Scene } from "arcadekit"
 import { Profiler } from "arcadekit/inspector"
-import { Couriers, Dispatch } from "../examples/couriers/couriers.ts"
+import { Couriers, Dispatch } from "../test/legacy-couriers.ts"
 import { Drop, pegDrop } from "../examples/profiling/profiling.ts"
 
 function compare<D extends Scene.Spec>(

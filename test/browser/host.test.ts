@@ -2,7 +2,7 @@ import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { userEvent } from "vitest/browser"
 import { BrowserHost } from "arcadekit/browser"
-import { Screen } from "../../examples/rink/rink.ts"
+import { Screen } from "../legacy-rink.ts"
 
 it.live("the focused canvas accepts keyboard input and releases it on unmount", () => Effect.gen(function*() {
   const canvas = yield* Effect.acquireRelease(

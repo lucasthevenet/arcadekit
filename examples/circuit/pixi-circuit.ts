@@ -3,9 +3,7 @@
  *
  * The car texture is the panel's, so `withAssets` names it and the surface that draws the panel holds the lease.
  */
-import { Effect, Fiber, Layer } from "effect"
-import { KeyValueStore } from "effect/persistence"
-import { Actions } from "arcadekit"
+import { Effect, Fiber } from "effect"
 import { Asset } from "arcadekit/assets"
 import { Screen } from "arcadekit/browser"
 import { Pixi } from "@arcadekit/pixi"
@@ -56,10 +54,8 @@ export const screen = Screen.scene(GarageLogic).make({
   view: h => h.main(h.children.sprint(sprint))
 })
 
-const bindings = Layer.provide(Actions.layerBindings({ key: "pixi-circuit" }), KeyValueStore.layerMemory)
-
 export const play = (element: HTMLElement) =>
-  Screen.run(screen, element, { actions: [Pad] }).pipe(Effect.provide(bindings), Effect.provide(Asset.layer()))
+  Screen.run(screen, element, { actions: [Pad] }).pipe(Effect.provide(Asset.layer()))
 
 export const mount = (element: HTMLElement) => {
   const fiber = Effect.runFork(Effect.scoped(play(element)))

@@ -28,6 +28,10 @@ cite it name the check as DESIGN.md section 13 lists it.
 These are findings, not rows. Each is a rule a current test asserts that nothing on the kernel asserts, because the
 kernel has no equivalent. They are listed before the tables because they decide what phase 6 actually gives up.
 
+Two rules the first version of this inventory missed are closed: a model or props that break their own schema fail the
+tick with `InvalidState`, and what a commit holds is frozen. `test/scene-invariants.test.ts` covers both. The old
+runtime did both on every commit, and no old test asserted either by name.
+
 ### 1. `Scene.Status`: a paused or sleeping subtree
 
 **What goes.** A child with `status: "paused"` or `"sleeping"` keeps its model, its tick count, its random stream and
@@ -111,9 +115,9 @@ keyboard diagonals, no `-0`, and an integer pair on the wire. And the whole shap
 **What the kernel has** (`input/actions.ts`): `axis(sources, { steps, seats })` and `button(sources, { repeat,
 global, seats })` only, over `key`, `keys`, `pad`, `padAxis`, `pointer`, `press`, `wheel`. The strongest source wins
 an axis and any source holds a button, so `any` and `strongest` are folded in, and `repeat` moved onto the button.
-**A stick's dead zone, a response curve, a two-axis vector with a radial clamp, a chord of two buttons, and a
-per-tick pointer delta have no kernel equivalent.** A game that needs a dead zone must apply it in `step`, where it
-costs a tick of latency on a threshold crossing and is no longer part of the recorded frame.
+`padAxis("LeftX", { deadZone, curve })` keeps the dead zone and the response curve, applied when the device is
+sampled, because `step` cannot tell a drifting stick from a key. **A two-axis vector with a radial clamp and a radial
+dead zone, a chord of two buttons, and a per-tick pointer delta have no kernel equivalent.**
 
 **Asserted today by:** `input-layout.test.ts` (all 3), `input.test.ts` "sticks rescale dead zones, apply curves and
 quantize…", "taps are ordered between ticks, chords fire on the combined edge…", "pointer positions persist and
@@ -328,7 +332,7 @@ Every case is about asynchronous preparation of a simulation scene (finding 3).
 | --- | --- | --- |
 | taps are ordered between ticks, chords fire on the combined edge and repeats use ticks | Several edges within one tick keep their order; a chord fires on the combined edge; `repeat` is measured in ticks | repeat half rewritten in `test/actions.test.ts` (`Actions.button({ repeat })`); ordering covered by `test/scene-kernel.test.ts: a held button is pressed once, and a prediction repeats the hold and not the press`; **chords gone** (finding 5) |
 | a button combined across devices stays held until the last source releases | Any listed source holds a button | rewritten in `test/actions.test.ts` — `Actions.button([key, pad, press])`, "any source holds a button" |
-| sticks rescale dead zones, apply curves and quantize before threshold crossings | — | gone (finding 5) |
+| sticks rescale dead zones, apply curves and quantize before threshold crossings | A stick at rest reads 0 inside its dead zone, leaves it from 0 and follows its curve | covered by `test/actions.test.ts`: a resting stick reads nothing inside its dead zone, and leaves it from zero. `threshold` is gone (finding 5) |
 | a gamepad disconnect cancels that pad without dropping another player's press | Unplugging one seat's pad does not touch another seat's press | rewritten in `test/browser/input.test.ts` (per-seat samplers) |
 | touch zones follow each contact independently until lift or cancellation | Each contact keeps its zone until lift or cancel | rewritten in `test/browser/input.test.ts` — `Actions.press({ device: "touch", zone })` and `Actions.pointer("x", { zone })` |
 | pointer positions persist and deltas accumulate for exactly one tick | A pointer position persists; a delta lasts one tick | position half rewritten in `test/actions.test.ts`; **delta gone** (finding 5); the wheel's one-tick life is rewritten in `test/browser/input.test.ts` |
@@ -488,7 +492,7 @@ Imports `examples/multiplayer` and `ClientHost`/`ServerHost`.
 
 ## test/property.test.ts — 6 cases
 
-`Property` drives `Scene.define`'s pure API and `invariants`.
+`Property` drives `Scene.define`'s pure API and `invariants`. Its kernel form is `SceneProperty`, and all six cases have a counterpart in `test/scene-property.test.ts`.
 
 | Test | Rule it protects | Disposition |
 | --- | --- | --- |
@@ -562,7 +566,7 @@ reading the world needs the `Story.world` I added.
 | --- | --- | --- |
 | enqueue is bounded and each ticket confirms the corresponding outcome | finding 8 | gone because there is no ticket (DESIGN.md §5 Delivery) |
 | policies obtain services from the caller and publish the finish once | A policy runs with the caller's services and fires once per confirmed event | covered by `test/scene-policy.test.ts: runs on the confirmed event and submits its result into the simulation` and `: hears each confirmed event once, however long the tree runs` |
-| a slow policy never suspends the tick and a full queue leaves the next tick intact | A policy runs outside the tick; a full policy queue does not corrupt the next tick | covered by `test/scene-policy.test.ts: runs on the confirmed event and submits its result into the simulation` (the result enters the *next* frame, so the tick never waits); the bounded-queue half is **rewritten in `test/scene-policy.test.ts`** |
+| a slow policy never suspends the tick and a full queue leaves the next tick intact | A policy runs outside the tick; a full policy queue does not corrupt the next tick | covered by `test/scene-policy.test.ts`: "never holds up the game, and its answer lands whenever it is ready" and "stops the match when it fails, and when it falls too far behind". Phase 4 ran the policy inside the tick, so a slow one did stop the game; phase 5 found that and fixed it |
 | scope exit interrupts running work and closes pending tickets | Closing the scope interrupts policies and feeds | covered by `test/scene-feeds.test.ts: stops a pending ticket when the scene that started it unmounts` and `test/scene-link.test.ts: closes the tree's links when the tree itself goes` |
 | policy errors propagate to awaitExit and stop accepting input | A failing policy stops the session | rewritten in `test/scene-policy.test.ts` |
 | a broken invariant stops the session with the previous checkpoint | A broken rule stops the tick and leaves the last commit | covered by `scene-invariants.test.ts`: "stops the tick that breaks a rule and keeps the commit before it" |

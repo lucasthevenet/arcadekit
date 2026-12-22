@@ -8,7 +8,7 @@ import { Asset } from "arcadekit/assets"
 import { BrowserHost, type Renderer } from "arcadekit/browser"
 import { Pixi } from "@arcadekit/pixi"
 import { Three } from "@arcadekit/three"
-import { Rink } from "../examples/rink/rink.ts"
+import { Rink } from "./legacy-rink.ts"
 import { Art } from "../examples/assets/assets.ts"
 import { model, triangle } from "./triangle.ts"
 

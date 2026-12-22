@@ -4,7 +4,7 @@ import { Rapier2D } from "@arcadekit/rapier/2d"
 import { Replay } from "arcadekit/replay"
 import { settings } from "../examples/landing/landing.ts"
 import { pausedLanding } from "./paused-landing.ts"
-import { Screen } from "../examples/rink/rink.ts"
+import { Screen } from "./legacy-rink.ts"
 
 export function verify(json: string) {
   return Effect.runPromise(Effect.gen(function*() {

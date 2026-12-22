@@ -102,8 +102,15 @@ export interface Record_ {
   readonly submits?: readonly string[]
   /** Tags of the messages only the session authority may submit. */
   readonly authorized?: readonly string[]
+  /**
+   * Turn a message body that travelled in a frame back into the message it was. A body built inside this tree is
+   * already one and comes back unchanged, so a payload with a schema of its own survives a recording and the wire.
+   */
+  readonly decode?: (tag: string, body: unknown) => unknown
   /** The public projection of model and props. Without it a reader sees the model itself. */
   readonly shares?: (state: { readonly model: unknown; readonly props: Model }) => unknown
+  /** Throws when a value does not fit the schema the scene declared for it. */
+  readonly checks?: { readonly [Part in "model" | "props"]?: (value: unknown) => unknown }
   /** Rules by name that every commit of the scene keeps. */
   readonly invariants?: Readonly<Record<string,
     (state: { readonly model: unknown; readonly props: Model; readonly world?: unknown }) => boolean>>
@@ -111,7 +118,12 @@ export interface Record_ {
   readonly world?: WorldPlan
   /** Action ids the world's systems read, beyond the ones the scene itself lists. */
   readonly systemInput?: readonly string[]
-  readonly init?: ($: Pick<Turn, "key" | "props" | "random" | "world">) => unknown
+  readonly init?: (
+    $: Pick<Turn, "key" | "props" | "random" | "world"> & {
+      /** Schedule a timer from the moment the node exists. It is due `ticks` ticks after the commit that mounts it. */
+      readonly after: (key: string, ticks: number, tag: string, body?: unknown) => void
+    }
+  ) => unknown
   readonly children?: (at: {
     readonly model: unknown
     readonly props: Model
@@ -324,3 +336,15 @@ export function draw(state: number): readonly [value: number, next: number] {
 
 export const hash = (text: string) =>
   [...text].reduce((h, c) => Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0, 2166136261)
+
+/**
+ * The node a caller outside the tree means by a contract's name. A child placed under a key only to restart it, such
+ * as one race per run, is found without the key.
+ */
+export function nodeAt(state: Pick<State, "nodes">, name: string, key?: string): Node | undefined {
+  const named = state.nodes.filter(node => {
+    const own = node.key === null ? name : `${name}:${node.key}`
+    return node.path === own || node.path.endsWith(`/${own}`)
+  })
+  return key === undefined ? named.find(node => node.key === null) ?? named[0] : named.find(node => node.key === key)
+}

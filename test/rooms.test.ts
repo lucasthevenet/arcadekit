@@ -16,7 +16,7 @@ const setup = Effect.gen(function*() {
   const guests = yield* SessionAuth.guests()
   const names = ["Alba", "Bea", "Casey", "Drew"] as const
   const [a, b, c, d] = yield* Effect.forEach(names, name => Effect.map(guests.issue(name), ticket => ticket.credential))
-  const rooms = yield* Rooms.open(CourseLogic, {}, {
+  const rooms = yield* Rooms.open(at => Session.online(CourseLogic, at), {
     teams: ["sun", "sea"], authenticate: guests.authenticate, maxRooms: 3, maxSpectators: 1,
     maxInvites: 2, inviteMs: 200, graceMs: 500, server: { ...wire }
   })
@@ -250,7 +250,7 @@ it.effect("host policy failure closes the room, releases the roster and reaches 
     const guests = yield* SessionAuth.guests()
     const a = yield* guests.issue("Alba"), b = yield* guests.issue("Bea")
     const policy = Policy.onConfirmed(Beacon, Ping).make(() => Effect.fail("service down"))
-    const rooms = yield* Rooms.open(BeaconLogic, {}, {
+    const rooms = yield* Rooms.open(at => Session.online(BeaconLogic, at), {
       teams: ["sun", "sea"], authenticate: guests.authenticate, server: { ...wire, policies: [policy] }
     })
     const owner = yield* rooms.create(a.credential)
@@ -288,7 +288,7 @@ it.effect("room administration and directory scope close all admissions and acti
 it.effect("idle reservations wake at their deadline and preempt a later invitation without polling", () =>
   Effect.gen(function*() {
     const guests = yield* SessionAuth.guests()
-    const rooms = yield* Rooms.open(CourseLogic, {}, {
+    const rooms = yield* Rooms.open(at => Session.online(CourseLogic, at), {
       teams: ["sun", "sea"], authenticate: guests.authenticate, graceMs: 75, inviteMs: 1000, server: { ...wire }
     })
     const owner = yield* rooms.create((yield* guests.issue("Owner")).credential)
@@ -306,7 +306,7 @@ it.effect("idle reservations wake at their deadline and preempt a later invitati
 it.effect("larger teams balance by roster order, protect reserved seats and transfer leadership", () =>
   Effect.gen(function*() {
     const guests = yield* SessionAuth.guests()
-    const rooms = yield* Rooms.open(CourseLogic, {}, {
+    const rooms = yield* Rooms.open(at => Session.online(CourseLogic, at), {
       teams: ["red", "red", "blue", "blue"], authenticate: guests.authenticate, server: { ...wire }
     })
     const enter = (name: string) => Effect.flatMap(guests.issue(name), t => rooms.matchmake(t.credential))

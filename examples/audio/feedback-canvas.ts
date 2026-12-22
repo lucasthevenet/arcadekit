@@ -1,6 +1,5 @@
 /** The views of Wind Sprint: the track on a canvas, and the HTML page that reads the same scenes around it. */
 import { Effect, Layer } from "effect"
-import { KeyValueStore } from "effect/persistence"
 import { Actions } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Canvas, Screen, WebAudio } from "arcadekit/browser"
@@ -55,7 +54,6 @@ export function play(element: HTMLElement) {
     yield* Screen.run(PracticeView, element, { actions: [Pad] })
   })).pipe(Effect.provide(Layer.mergeAll(
     Asset.layer(),
-    WebAudio.layer(),
-    Layer.provide(Actions.layerBindings({ key: "sprint" }), KeyValueStore.layerMemory)
+    WebAudio.layer()
   )))
 }

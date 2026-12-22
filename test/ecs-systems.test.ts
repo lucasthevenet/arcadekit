@@ -1,11 +1,12 @@
 import { strict as assert } from "node:assert"
-import { it } from "@effect/vitest"
+import { it } from "vitest"
 import { Effect, Option, Schema } from "effect"
-import { Session, Input, Scene, Tick } from "arcadekit"
+import { Actions, Player, Scene, Session } from "arcadekit"
 import { Component, Field, Phase, Prefab, Query, Resource, System, World } from "arcadekit/ecs"
+import { Story } from "arcadekit/testing"
 import { RecordDelivery, Delivered, Drift, Frozen, Movers, Position, Velocity } from "../examples/couriers/couriers.ts"
 
-const blank = { name: "Particle", clock: Tick.fixed(60), model: Schema.Struct({}) }
+const you = Player.Id.make("0")
 const Particle = Prefab.make("Particle", { p: Position, v: Velocity })
 const data = (x: number) => ({ p: { x, y: -x }, v: { x: 1, y: 2 } })
 const components = [Position, Velocity, Frozen] as const
@@ -36,16 +37,17 @@ it("compilation orders phases and dependencies and rejects ambiguous schedules",
   assert.throws(() => Query.make({ read: { entity: Velocity } }), /alias/)
 })
 
-it("systems must declare compatible scene inputs and facts", () => {
+it("systems must declare compatible scene actions, messages and facts", () => {
   const event = System.define("Emit", { phase: Phase.commit, events: [Delivered] }).make(() => {})
-  const drive = System.define("Drive", { phase: Phase.input, input: Input.layout({ x: Input.axis() }) }).make(() => {})
-  const init = () => ({})
-  assert.throws(() => Scene.define({
-    ...blank, world: World.define({ components: [], systems: [event] })
-  }).logic({ init }), /Undeclared event/)
-  assert.throws(() => Scene.define({
-    ...blank, input: Input.layout({ x: Input.button() }), world: World.define({ components: [], systems: [drive] })
-  }).logic({ init }), /incompatible input/)
+  const Pad = Actions.actions("systems", { go: Actions.button([Actions.key("KeyG")]) })
+  const drive = System.define("Drive", { phase: Phase.input, actions: { go: Pad.go } }).make(() => {})
+  const say = System.define("Say", { phase: Phase.commit, messages: [RecordDelivery] }).make(() => {})
+  const host = (system: unknown) => () => Scene.simulation({
+    name: "Particle", world: World.define({ components: [], systems: [system as never] })
+  }).logic({})
+  assert.throws(host(event), /Undeclared event/)
+  assert.throws(host(say), /Undeclared game message/)
+  assert.throws(host(drive), /does not list systems.go/)
 })
 
 it("rows, resources, commands, and scene writers expire and no read aliases allow writes", () => {
@@ -61,16 +63,19 @@ it("rows, resources, commands, and scene writers expire and no read aliases allo
     captured.push(() => $.resources.n, () => $.rows.forEach(() => {}), () => $.random())
   })
   const world = World.define({ components, systems: [inspect], resources: [global] })
-  const scene = Scene.define({ ...blank, world }).logic({
+  const Test = Scene.simulation({ name: "Particle", world })
+  const story = Story.simulate(Test.logic({
     init({ world }) {
       world.spawn(Particle, data(1))
       captured.push(() => world.spawn(Particle, data(3)))
       return {}
-    }
-  })
-  const frame = scene.step(scene.initial({}))
+    },
+    step: $ => $.tick === 1 ? $.write(world => { captured.push(() => world.spawn(Particle, data(4))) }) : $
+  }))
+  story.tick()
+  assert.equal(captured.length, 8)
   for (const access of captured) assert.throws(access, /expired/)
-  assert.equal(frame.state.world.rows(Movers)[0]!.p.x, 2)
+  assert.equal(story.world(Test)!.rows(Movers)[0]!.p.x, 2)
 })
 
 it("chunk and row kernels agree on holes, multiple blocks and a tail without exposing live buffers", () => {
@@ -94,7 +99,8 @@ it("chunk and row kernels agree on holes, multiple blocks and a tail without exp
   })
   function simulate(system: typeof Drift | typeof bulk) {
     const world = World.define({ components, systems: [system] })
-    const scene = Scene.define({ ...blank, world }).logic({
+    const Test = Scene.simulation({ name: "Particle", world })
+    const story = Story.simulate(Test.logic({
       init({ world }) {
         for (let i = 0; i < 8300; i++) {
           const id = world.spawn(Particle, data(i))
@@ -102,12 +108,12 @@ it("chunk and row kernels agree on holes, multiple blocks and a tail without exp
         }
         return {}
       }
-    })
-    const initial = scene.initial({})
-    const next = scene.step(initial).state
+    }))
+    const initial = story.world(Test)!
+    story.tick()
     leaked?.fill(-1)
-    assert.equal(initial.world.rows(Movers)[0]!.p.x, 1)
-    return next.world.rows(Query.make({ read: { pos: Position, vel: Velocity } }))
+    assert.equal(initial.rows(Movers)[0]!.p.x, 1)
+    return story.world(Test)!.rows(Query.make({ read: { pos: Position, vel: Velocity } }))
   }
   const result = simulate(bulk)
   assert.ok(readEntity)
@@ -118,27 +124,27 @@ it("chunk and row kernels agree on holes, multiple blocks and a tail without exp
   assert.equal(result[1]!.vel.x, 1)
 })
 
-it.effect("a throwing kernel leaves no partial updates and the session keeps its last checkpoint", () => Effect.gen(function*() {
+it("a throwing kernel leaves no partial updates and the session keeps its last checkpoint", () => {
   const broken = System.define("Break", spec).make(({ rows }) => {
     rows.forEach(({ p }) => { p.x++ })
     throw new Error("simulated failure")
   })
-  const world = World.define({ components, systems: [broken] })
-  const scene = Scene.define({ ...blank, world }).logic({
+  const Test = Scene.simulation({ name: "Particle", world: World.define({ components, systems: [broken] }) })
+  const TestLogic = Test.logic({
     init({ world }) { world.spawn(Particle, data(42)); return {} }
   })
-  const initial = scene.initial({})
-  const saved = scene.checkpoint(initial)
-  assert.throws(() => scene.step(initial), /simulated failure/)
-  assert.equal(scene.checkpoint(initial), saved)
-  yield* Effect.scoped(Effect.gen(function*() {
-    const match = yield* Session.open(scene, {})
-    const error = yield* Effect.flip(match.step())
-    assert.ok(error instanceof Session.TickFailed)
-    assert.equal(yield* match.checkpoint, saved)
-    assert.equal(yield* Effect.flip(match.awaitExit), error)
-  }))
-}))
+  const story = Story.simulate(TestLogic)
+  const saved = story.checkpoint()
+  assert.throws(() => story.tick(), /simulated failure/)
+  assert.equal(story.checkpoint(), saved)
+  const session = Session.run(Session.local(TestLogic, { seats: 2 }))
+  const start = session.checkpoint()
+  const error = Effect.runSync(Effect.flip(session.tick()))
+  assert.ok(error instanceof Session.TickFailed)
+  assert.equal(error.tick, 1)
+  assert.equal(session.checkpoint(), start)
+  assert.equal(session.world(Test)!.rows(Movers)[0]!.p.x, 42)
+})
 
 it("packed fields validate on ingestion, and invalid runtime callbacks cannot bypass synchrony", () => {
   const Flags = Component.struct("Flags", { n: Field.u8(), x: Field.f32() })
@@ -153,11 +159,11 @@ it("packed fields validate on ingestion, and invalid runtime callbacks cannot by
   assert.throws(() => world.commands(state, w => { w.attach(id, Frozen) }), /already/)
   assert.ok(state.has(id, Frozen))
   const invalid = System.define("Async", spec).make(() => Effect.void as never)
-  const bad = Scene.define({ ...blank, world: World.define({ components, systems: [invalid] }) }).logic({ init: () => ({}) })
-  assert.throws(() => bad.step(bad.initial({})), /synchronous/)
+  const Bad = Scene.simulation({ name: "Particle", world: World.define({ components, systems: [invalid] }) })
+  assert.throws(() => Story.simulate(Bad.logic({})).tick(), /synchronous/)
 })
 
-it("delivers system output in order after return, with no external receipts", () => {
+it("delivers system output in order after return", () => {
   let running = false
   const delivery = System.define("Delivery", {
     phase: Phase.contacts, events: [Delivered], messages: [RecordDelivery]
@@ -169,51 +175,38 @@ it("delivers system output in order after return, with no external receipts", ()
     running = false
   })
   const world = World.define({ components: [], systems: [delivery] })
-  const init = () => ({})
-  assert.throws(() => Scene.define({ ...blank, world, events: [Delivered] }).logic({ init }), /Undeclared game message/)
-  const scene = Scene.define({ ...blank, world, messages: [RecordDelivery], events: [Delivered] }).logic({
-    init, update: {
+  const Test = Scene.simulation({ name: "Particle", world, messages: [RecordDelivery], events: [Delivered] })
+  const story = Story.simulate(Test.logic({
+    update: {
       RecordDelivery($, { parcel }) {
         assert.equal(running, false)
         return $.emit(new Delivered({ parcel, tick: $.tick }))
       }
     }
-  })
-  const frame = scene.step(scene.initial({}))
-  assert.deepEqual(frame.events.map(e => e.parcel), ["first", "second", "third"])
-  assert.deepEqual(frame.receipts, [])
+  }), { roster: [you] })
+  story.tick()
+  assert.deepEqual(story.events.map(fact => (fact.body as Delivered).parcel), ["first", "second", "third"])
 })
 
-it("does not route output events back to update", () => {
-  const world = World.define({ components: [] })
-  const scene = Scene.define({ ...blank, world, events: [Delivered] })
-  // @ts-expect-error an output event is never an update handler
-  assert.throws(() => scene.logic({ init: () => ({}), update: { Delivered: () => ({}) } }), /Unknown update/)
-})
-
-it("late game messages observe a frozen gameplay model and cannot hide an asynchronous step", () => {
+it("late game messages observe a frozen gameplay model", () => {
   const late = System.define("Late", { phase: Phase.cleanup, messages: [RecordDelivery] }).make(({ send }) => {
     send(new RecordDelivery({ parcel: "box" }))
   })
-  const definition = Scene.define({
-    ...blank, messages: [RecordDelivery], model: Schema.Struct({ n: Schema.Int }),
+  const Test = Scene.simulation({
+    name: "Particle", messages: [RecordDelivery], model: Schema.Struct({ n: Schema.Int }),
     world: World.define({ components: [], systems: [late] })
   })
-  const init = () => ({ n: 0 })
-  const scene = definition.logic({
-    init, step: $ => $.evolve({ n: 4 }),
+  const story = Story.simulate(Test.logic({
+    init: () => ({ n: 0 }), step: $ => $.evolve({ n: 4 }),
     update: {
-      RecordDelivery: ({ model }) => {
-        assert.ok(Object.isFrozen(model))
-        return { n: model.n + 1 }
+      RecordDelivery: $ => {
+        assert.ok(Object.isFrozen($.model))
+        return $.evolve({ n: n => n + 1 })
       }
     }
-  })
-  assert.equal(scene.step(scene.initial({})).state.model.n, 5)
-  const bad = definition.logic({
-    init, step: () => Effect.void as never, update: { RecordDelivery: init }
-  })
-  assert.throws(() => bad.step(bad.initial({})), /synchronous/)
+  }))
+  story.tick()
+  assert.deepEqual(story.model(Test), { n: 5 })
 })
 
 it("packed chunks use native integer widths and reject non-finite float writes atomically", () => {
@@ -231,17 +224,18 @@ it("packed chunks use native integer widths and reject non-finite float writes a
     })
   })
   const world = World.define({ components: [Signal], systems: [advance] })
-  const scene = Scene.define({ ...blank, world }).logic({
+  const Test = Scene.simulation({ name: "Particle", world })
+  const story = Story.simulate(Test.logic({
     init({ world }) {
       world.spawn(Sample, { signal: { sequence: 255, level: 0, ["__proto__"]: 1 } })
       return {}
     }
-  })
-  const first = scene.step(scene.initial({})).state
-  const value = first.world.rows(signals)[0]!.s
+  }))
+  story.tick()
+  const value = story.world(Test)!.rows(signals)[0]!.s
   assert.equal(value.sequence, 0)
   assert.equal(value.level, Math.fround(0.1))
   assert.equal(value.__proto__, -42)
-  assert.throws(() => scene.step(first), /Non-finite/)
-  assert.deepEqual(first.world.rows(signals)[0]!.s, value)
+  assert.throws(() => story.tick(), /Non-finite/)
+  assert.deepEqual(story.world(Test)!.rows(signals)[0]!.s, value)
 })

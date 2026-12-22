@@ -1,33 +1,40 @@
 import { strict as assert } from "node:assert"
 import { Effect } from "effect"
 import { Rapier3D } from "@arcadekit/rapier/3d"
-import { count, dominoes, Push, Restart, settings } from "../examples/dominoes/dominoes.ts"
+import { Player } from "arcadekit"
+import { Story } from "arcadekit/testing"
+import { count, dominoes, settings, Tabletop } from "../examples/dominoes/dominoes.ts"
 
+const player = Player.Id.make("player")
 // Time only live simulation. Include ECS, contact processing and binary snapshots.
 // Repeat the measured ticks from an earlier turn in the track to check replay.
 const run = Effect.gen(function*() {
-  const { scene } = yield* dominoes
-  let state = scene.initial({})
+  const { DominoRun, DominoRunLogic } = yield* dominoes
+  const open = () => Story.simulate(DominoRunLogic, { roster: [player] })
+  type Table = ReturnType<typeof open>
   // Keep measuring moving tiles after each tabletop run finishes.
-  function advance(s: typeof state) {
-    if (s.model.fallen === count) return scene.step(s, { messages: [new Restart()] }).state
-    if (!s.model.running) return scene.step(s, { messages: [scene.local(new Push())] }).state
-    return scene.step(s).state
+  function advance(table: Table) {
+    const { fallen, running } = table.model(DominoRun)!
+    if (fallen === count) table.press(player, Tabletop.reset)
+    else if (!running) table.press(player, Tabletop.push)
+    table.tick()
   }
-  while (state.tick < 60) state = advance(state)
-  const start = scene.checkpoint(state)
+  const live = open()
+  for (let i = 0; i < 60; i++) advance(live)
+  const start = live.checkpoint()
   const times: number[] = []
   let runs = 0
   for (let i = 0; i < 600; i++) {
     const before = performance.now()
-    state = advance(state)
+    advance(live)
     times.push(performance.now() - before)
-    if (state.model.fallen === count) runs++
+    if (live.model(DominoRun)!.fallen === count) runs++
   }
-  const finish = scene.checkpoint(state)
-  let replay = yield* scene.restore(start)
-  while (replay.tick < state.tick) replay = advance(replay)
-  assert.ok(scene.checkpoint(replay) === finish, "3D solver replay diverged")
+  const finish = live.checkpoint()
+  const replay = open()
+  replay.restore(start)
+  for (const _ of times) advance(replay)
+  assert.ok(replay.checkpoint() === finish, "3D solver replay diverged")
   assert.ok(runs > 0)
   times.sort((a, b) => a - b)
   const percentile = (p: number) => +times[Math.ceil(times.length * p) - 1]!.toFixed(3)

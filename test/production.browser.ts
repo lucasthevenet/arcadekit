@@ -1,7 +1,7 @@
 import { Effect } from "effect"
 import { Rapier3D } from "@arcadekit/rapier/3d"
 import { Snapshot } from "arcadekit/replay"
-import { count, dominoes, Push, settings } from "../examples/dominoes/dominoes.ts"
+import { count, dominoes, Push, settings } from "./legacy-dominoes.ts"
 
 export * as saves from "./save.browser.ts"
 export { record } from "./replay.browser.ts"

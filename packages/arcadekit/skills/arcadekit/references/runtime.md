@@ -1,140 +1,161 @@
-# Run a game and own its resources
+# Compose a game and own its resources
 
-Import `Game`, `Session`, `Scene` and `Policy` from `arcadekit`. Choose one driver for each session. Run Effect operations in the scope that owns the game.
+## Choose how a simulation runs
 
-## Choose a driver
-
-| Need | Entry point | Tick owner |
+| Need | Entry point | Who advances it |
 | --- | --- | --- |
-| Pure simulation, preview or unit test | `scene.initial(props)` and `scene.step(state, batch)` | The caller passes the last committed state. |
-| Automatically driven local play | `Session.start(scene, props)` | The session owns its fixed clock and reports failures through `awaitExit`. |
-| A session with policies, streams or recording | `yield* Session.open(scene, props)` in an Effect scope | The caller invokes `session.step(input)`. |
-| Effect UI scene | `BrowserHost.run(screen, props, element)` | The session owns its fixed clock. The browser draws committed frames. |
-| Renderer with sampled controls | `BrowserHost.mountEffect(screen, props, canvas)` | The browser host owns animation frames, input and stepping. |
-| Dedicated worker | `WorkerHost.open` paired with `WorkerHost.serve` from `arcadekit/worker` | The main thread requests steps and owns DOM input. |
-| Network play | [Multiplayer](./multiplayer.md), or `ClientHost.join` from `arcadekit/client` with `ServerHost.start` | Each client predicts ahead of the authority by a measured lead. The authority confirms. |
-
-## Keep the application running
-
-Use one root scene for the application. Bind a child with `const arena = Scene.child(ArenaLogic, { props })` and `children: () => ({ arena })` on `Scene.define`. Return `$.run(arena.join(matchmake(playlist)))`, `$.run(arena.cancelJoin())` or `$.run(arena.leave())` from the parent's update. Keep the party in the root scope. Acquire the assignment in a shorter scope before calling `ClientHost.join`. Practice stays playable until a validated snapshot is ready. Only the client drives its online clock. Bound children recover locally on restore.
-
-Run the tree with `Session.start(rootLogic, props)` or complete a presentation with `Browser.scene(rootLogic).make({ view })`. Place a child with `h.children.arena(WebArena)` for HTML or `h.children.arena(Track)` for a renderer. They can share the instance. Read `arena.pending`, `arena.hosted`, `arena.active` and `arena.status` from the view's `h.children`. Use `BrowserHost.attach(screen, session, element)` to mount a scoped view on a longer-lived session.
-
-## Drive a manual session
-
-1. Pass compiled logic to `yield* Session.open(scene, props)` in an Effect scope. Supply any required services around the scope.
-2. Queue a message with `const ticket = yield* session.send(message)`. This reserves a place for the next tick.
-3. Advance with `yield* session.step(input)`. Read the receipt with `yield* ticket.awaitConfirmed` after stepping. Waiting on a ticket before a manual step would stall this driver.
-4. Use `session.read(select)` for the latest selection and `session.changes(select)` for distinct updates. A slow consumer can skip intermediate selections. Use `session.events` for confirmed facts and handle `Session.Lagged` if a reader falls behind.
-
-`Session.InputFull` means the queue is full. `Session.PolicyBusy` on a manual step leaves queued work intact so the driver can retry. A browser host stops on overload. Observe `awaitExit` for a failed tick or policy.
-
-A practice driver can check a player's first interaction without the campaign, a renderer or a profile store. The keeper tries the lamp at the starting position. The request is refused and the pilot still moves the boat to 42.
-
-```ts
-// src/game/Practice.ts
-import { Effect } from "effect"
-import { Session } from "arcadekit"
-import { Run } from "../run/Run.ts"
-import { LightBeacon } from "../run/Run.messages.ts"
-
-
-export const firstTick = Effect.scoped(Effect.gen(function*() {
-  const session = yield* Session.open(Run, { course: "cove" })
-  const ticket = yield* session.player.send(new LightBeacon())
-  yield* session.step({ move: 1 })
-  const receipt = yield* ticket.awaitConfirmed
-  return { receipt, x: yield* session.read(s => s.model.x) }
-}))
-```
-
-Read [Run a match](https://arcadekit.dev/guides/game/) and [worker simulation](https://arcadekit.dev/guides/worker/).
+| A test or tool | `Story.simulate(logic, options)` | The caller |
+| A headless run with policies or a recording | `Session.run(Session.local(logic, options))` | The caller, with `yield* session.tick()` |
+| Play in a browser | A child `Session.local(logic, options)` of a local scene, under `Screen.run(view, element)` | The browser host |
+| Network play | A child `Session.online(logic, options)` | The client, ahead of the server. See [Multiplayer](./multiplayer.md). |
+| A dedicated server | `SessionHost` from `arcadekit/server` | The server |
 
 ## Derive the scene tree from the model
 
-Listen to child events with `onEmit` on a `Scene.child` binding. Supply a callback or one handler per tag. Each receives the event and returns a parent message or `undefined`. Handle the message in the parent's `update`. The same event can trigger a policy. Keep state that must outlive a child in the parent.
+`children` returns the scenes the current state needs, by name. It runs after every commit. A child that is still returned keeps its state. One that is no longer returned is closed, with its timers and running Effects. There is no push or pop.
+
+- `Scene.child(logic, { props, key })` selects a child of the same tier.
+- `Session.local(logic, { props, seats, seed, frozen, resume, key })` selects a simulation from a local scene. `frozen` stops its clock.
+- An array selects a collection. Give each a `key`.
+- Write `condition && Scene.child(...)`. `false` means no child.
+- Change the `key` to start a child again from `init`.
+
+A selected course starts a run. Its `RunEnded` event moves the campaign to results. The parent names no detail of how a run is won.
 
 ```ts
+// src/game/Campaign.ts
 import { Schema } from "effect"
-import { Message, Scene } from "arcadekit"
-import { Harbor } from "../harbor/Harbor.ts"
+import { Scene, Session } from "arcadekit"
+import { Harbor, HarborLogic } from "../harbor/Harbor.ts"
+import { recordBest } from "../profile/BestTimes.ts"
+import { Menu } from "../run/controls.ts"
 import { CourseId } from "../run/Course.ts"
-import { Run } from "../run/Run.ts"
-import { Pause } from "./Pause.ts"
-import { Results } from "./Results.ts"
-import { RecordBest } from "./RecordBest.ts"
+import { Run, RunLogic } from "../run/Run.ts"
+import { Pause, PauseLogic } from "./Pause.ts"
+import { Results, ResultsLogic } from "./Results.ts"
 
-export class Depart extends Message.make("Depart", { input: { course: CourseId } }) {}
-export class PauseRun extends Message.make("PauseRun") {}
-export class Resume extends Message.make("Resume") {}
-export class Home extends Message.make("Home") {}
-class ShowResults extends Message.make("ShowResults", {
-  input: { course: CourseId, ticks: Schema.Int, cleared: Schema.Boolean }
-}) {}
+export const Campaign = Scene.local({
+  name: "Campaign",
+  model: Schema.Union([
+    Schema.TaggedStruct("Harbor", {}),
+    Schema.TaggedStruct("Running", { course: CourseId, paused: Schema.Boolean }),
+    Schema.TaggedStruct("Results", { course: CourseId, ticks: Schema.Int, cleared: Schema.Boolean })
+  ]),
+  input: { pause: Menu.pause }
+})
 
-const Model = Schema.Union([
-  Schema.TaggedStruct("Harbor", {}),
-  Schema.TaggedStruct("Running", { course: CourseId, paused: Schema.Boolean }),
-  Schema.TaggedStruct("Results", { course: CourseId, ticks: Schema.Int, cleared: Schema.Boolean })
-])
-export const Root = Scene.define({
-  name: "BeaconRun", clock: Run.spec.clock, model: Model, messages: [Depart, PauseRun, Resume, Home, ShowResults],
+export const CampaignLogic = Campaign.logic({
+  uses: [
+    Scene.optional(Harbor), Scene.optional(Run), Scene.optional(Pause), Scene.optional(Results)
+  ],
+  init: () => ({ _tag: "Harbor" }),
   children: ({ model }) => ({
-    harbor: model._tag === "Harbor" && Scene.child(Harbor, { props: {} }),
-    run: model._tag === "Running" && Scene.child(Run, {
-      props: { course: model.course }, key: model.course, status: model.paused ? "paused" : "active",
-      onEmit: event => event._tag === "RunEnded"
-        ? new ShowResults({ course: event.course, ticks: event.ticks, cleared: event.cleared }) : undefined
-    }),
-    pause: model._tag === "Running" && model.paused && Scene.child(Pause, { props: {} }),
-    results: model._tag === "Results" && Scene.child(Results, {
+    harbor: model._tag === "Harbor" && Scene.child(HarborLogic),
+    run: model._tag === "Running" &&
+      Session.local(RunLogic, { props: { course: model.course }, frozen: model.paused }),
+    pause: model._tag === "Running" && model.paused && Scene.child(PauseLogic),
+    results: model._tag === "Results" && Scene.child(ResultsLogic, {
       props: { course: model.course, ticks: model.ticks, cleared: model.cleared }
     })
-  })
-}).logic({
-  init: () => ({ _tag: "Harbor" }),
-  update: {
-    Depart: ($, { course }) => $.set({ _tag: "Running", course, paused: false }),
-    ShowResults: ($, { course, ticks, cleared }) => $.set({ _tag: "Results", course, ticks, cleared }),
-    PauseRun: $ => $.model._tag === "Running" ? $.set({ ...$.model, paused: true }) : $.model,
-    Resume: $ => $.model._tag === "Running" ? $.set({ ...$.model, paused: false }) : $.model,
-    Home: $ => $.set({ _tag: "Harbor" })
+  }),
+  press: {
+    pause: $ => $.model._tag === "Running" ? $.set({ ...$.model, paused: true }) : $
+  },
+  on: {
+    Harbor: { Departed: ($, { course }) => $.set({ _tag: "Running", course, paused: false }) },
+    Pause: { Resumed: $ => $.model._tag === "Running" ? $.set({ ...$.model, paused: false }) : $ },
+    Run: {
+      RunEnded: ($, { course, ticks, cleared }) => {
+        const over = $.set({ _tag: "Results", course, ticks, cleared })
+        return cleared ? over.run(recordBest(course, ticks)) : over
+      }
+    },
+    Results: { Left: $ => $.set({ _tag: "Harbor" }) }
   }
 })
-export const Campaign = Root.pipe(Scene.withPolicy(RecordBest))
 ```
 
-A stable name, scene and key keep a child alive. Change the key to restart, or return `false` to release it. A paused scene stays visible without local input or ticks. A sleeping scene is also hidden. The session lists siblings in declaration order. The view controls paint order. Restore uses this same declaration. Read [Compose scenes](https://arcadekit.dev/guides/composition/).
-
-## React to confirmed facts
-
-Use `Policy.on(scene, EventClass).make(handler)` for an Effect that should run after confirmation. Install it with `const Ranked = scene.pipe(Scene.withPolicy(policy))`. Supply services around `Session.open(Ranked, props)` or the [browser host](./browser.md) running `Canvas.scene(Ranked)`. The original scene is still available for practice.
-
-Policies run in confirmed event order on the authority. Their context includes the committed model for the tick. If a handler needs a per-event value, include it in the fact. A confirmed ticket means the simulation committed. A policy can still be running or fail later. Wait for any required acknowledgement before scope exit. For work that must survive a process restart, see [durable results](./persistence.md).
-
-An unhandled policy failure ends the session. Decide which effects are essential. In Beacon Run, the results screen can show the finish time immediately. The campaign tries to [save a personal best](./persistence.md) only for a clear. A failed write should leave the crew free to play again. Report that failure and avoid claiming a record was saved until the write succeeds.
+The harbor and the menus say what happened and let the parent decide what follows. A session starts when its child is selected, so choosing a course is only a change of model.
 
 ```ts
-// src/game/RecordBest.ts
-import { Effect } from "effect"
-import { Policy } from "arcadekit"
-import { Run } from "../run/Run.ts"
-import { RunEnded } from "../run/Run.messages.ts"
-import { recordBest } from "../profile/BestTimes.ts"
+// src/harbor/Harbor.ts
+import { Schema } from "effect"
+import { Event, Scene, Session } from "arcadekit"
+import { Menu } from "../run/controls.ts"
+import { CourseId } from "../run/Course.ts"
+import { TrafficLogic } from "./Traffic.ts"
 
-export const RecordBest = Policy.on(Run, RunEnded).make(({ event }) => {
-  if (!event.cleared) return Effect.void
-  return recordBest(event.course, event.ticks).pipe(
-    Effect.asVoid,
-    Effect.catch(error => Effect.logWarning("Could not save best time", event.course, error._tag))
-  )
+export class Departed extends Event.make("Departed", { course: CourseId }) {}
+
+export const Harbor = Scene.local({
+  name: "Harbor",
+  model: Schema.Struct({ course: CourseId }),
+  input: { confirm: Menu.confirm, switch: Menu.switch },
+  events: [Departed]
+})
+
+export const HarborLogic = Harbor.logic({
+  init: () => ({ course: "cove" }),
+  children: () => ({ traffic: Session.local(TrafficLogic) }),
+  press: {
+    confirm: $ => $.emit(new Departed({ course: $.model.course })),
+    switch: $ => $.evolve({ course: course => course === "cove" ? "strait" : "cove" })
+  }
 })
 ```
+
+## Reach another scene
+
+List a contract in `uses` to read it with `$.get`, message it with `$.send` or listen to it under `on`. The nearest one is found first, among this scene's children, then its ancestors' children, then the root. Nothing is passed down by hand.
+
+- A scene that must be there is a plain entry. TypeScript refuses a tree that lacks it.
+- A scene that may be missing is `Scene.optional(Other)`. Reads return `undefined`, and messages to it are dropped. A session's scenes are always optional to the scene that selects it.
+- `$.get(Other)` returns what `Other` declares in `shares`. A collection takes a key, and `$.all(Other)` returns every member except the reader.
+- A local scene can send a simulation only `Message.player` messages. A simulation cannot use a local scene, so a menu never affects a replay.
+- Prefer an event when the emitter should not know who listens, and a message when the sender wants something done.
+
+Read [Compose scenes](https://arcadekit.dev/guides/composition/).
+
+## Open a modal
+
+A scene with `captures` takes those actions away from every scene outside its subtree while it exists. `"all"` takes everything. The scenes below it keep running and read neutral input. Nobody asks whether a menu is open.
+
+```ts
+// src/game/Pause.ts
+import { Event, Scene } from "arcadekit"
+import { Menu } from "../run/controls.ts"
+
+export class Resumed extends Event.make("Resumed") {}
+
+export const Pause = Scene.local({
+  name: "Pause",
+  input: { confirm: Menu.confirm, pause: Menu.pause },
+  captures: "all",
+  events: [Resumed]
+})
+
+export const PauseLogic = Pause.logic({
+  press: { confirm: $ => $.emit(new Resumed()), pause: $ => $.emit(new Resumed()) }
+})
+```
+
+The capture is one rule and `frozen` is another. A chat box captures and lets the race go on. In an online match nobody may stop the clock, so the pause menu only captures. A key that was down when a capture began has to be released before it counts again.
+
+## Call services
+
+Call a service from a local scene with `$.run(effect)`. Events of a session reach local scenes once they are confirmed, so a request made there is made once, even if the network rolled the simulation back.
+
+In Beacon Run a clear tries to [save a personal best](./persistence.md). Only a clear counts. The results appear at once, and a failed write leaves the player free to play again.
+
+- An Effect that succeeds with one of the scene's messages sends it back to the scene. Map success and failure to messages when the screen should show them. Avoid claiming a record was saved until the write succeeds.
+- An Effect that fails is logged and the game goes on. Handle the errors the player should know about.
+- For cancellation, queues or a stream, use `Command` from `arcadekit/commands` and `$.watch`. Read [Commands](https://arcadekit.dev/guides/commands/).
+- When the rules themselves need an answer, such as a server's approval, use a policy that submits a `Message.authority`. Read [Ask a service about an event](https://arcadekit.dev/guides/messages/).
+
+A service a scene needs appears in the type of the finished program. Provide its Layer once, [at the entry](./layout.md).
 
 ## Bind resources to the right lifetime
 
-- **Data required by the rules.** Declare `prepared` and attach a loader with `Scene.withPreparation(Scene.prepare(scene, load))`. The result is validated before `init` and included in checkpoints. Use `scene.pipe(Scene.withPrepared(data))` for fixture data.
-- **Per-instance resources.** Attach `Scene.resources(scene, acquire)` with `Scene.withPreparation` on the scene or a parent. Use `Effect.acquireRelease` or `Effect.addFinalizer` inside the hook. Resources are acquired after initialization and reacquired on restore.
-- **Requests and streams.** Return `$.run(request)` and declare `subscriptions` on the scene. Map replies to messages with `Command.match`. The instance owns both commands and streams. `Command.latest` lets a new selection supersede an older request. Route accepted gameplay results back as typed messages so replay can reproduce them.
-
-Read [Load assets](https://arcadekit.dev/guides/assets/) and [Commands and subscriptions](https://arcadekit.dev/guides/commands/).
+- **Data required by the rules.** Load it in a local scene, keep it in the model and pass it to the simulation as `props`. Select the session only when the data is there.
+- **Art and sound.** The view that draws them declares them. See [Load art and play sounds](./browser.md).
+- **The whole application.** Acquire it in the scope around `Screen.run`.

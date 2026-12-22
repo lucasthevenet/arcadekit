@@ -48,6 +48,15 @@ describe("the local host", () => {
       expect(yield* reopened.model(Card)).toEqual({ name: "none" })
     }))))
 
+  it("refuses to send from a scene that is not there, so a test cannot pass for nothing", () =>
+    Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+      const Door = Scene.local({ name: "Door", messages: [Toggle] })
+      const Hall = Scene.local({ name: "Hall" })
+      const story = yield* Story.run(Screen.scene(Hall.logic({})).make({ view: h => h.div.children("empty") }))
+      const exit = yield* Effect.exit(story.send(Door, new Toggle()))
+      expect(String(exit)).toContain("No Door to send from")
+    }))))
+
   it("leaves an online session out of the tree until its room answers", () =>
     Effect.runPromise(Effect.scoped(Effect.gen(function*() {
       const Sim = Scene.simulation({ name: "Sim", model: Schema.Struct({ n: Schema.Int }) })

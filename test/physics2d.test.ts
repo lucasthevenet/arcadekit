@@ -1,15 +1,16 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
+import { Story } from "arcadekit/testing"
 import { Effect, Option, Schema } from "effect"
 import { Session, Input, Scene, Tick } from "arcadekit"
 import { Entity, Phase, Query, System, World } from "arcadekit/ecs"
 import { Body, Groups, Physics2D, Shape } from "arcadekit/physics/2d"
 import { Physics3D } from "arcadekit/physics/3d"
 import { Rapier2D } from "@arcadekit/rapier/2d"
-import { landing, settings } from "../examples/landing/landing.ts"
-import { drop } from "../examples/landing/landing-canvas.ts"
+import { landing, settings } from "./legacy-landing.ts"
+import { drop, Pad } from "../examples/landing/landing-canvas.ts"
 import { pausedLanding } from "./paused-landing.ts"
-import { Continue, PauseRun } from "../examples/relay/relay.ts"
+import { Continue, PauseRun } from "./legacy-relay.ts"
 
 const inspect = Query.make({ read: Body.parts })
 const zero = { gravity: { x: 0, y: 0 } }
@@ -326,14 +327,13 @@ it.effect("invalid dimensions, collision groups, settings and undeclared contact
 
 it.effect("a physical contact routes a match after the sensor has updated the scene model", () =>
   Effect.scoped(Effect.gen(function*() {
-    const { Drop } = yield* drop
-    const match = yield* Session.open(Drop, {})
-    for (let i = 0; i < 45; i++) yield* match.step()
-    const during = yield* match.read(s => s.current)
-    assert.equal(during.name, "Landing")
-    assert.equal(during.state.model.crossed, true)
-    for (let i = 45; i < 60; i++) yield* match.step()
-    const landed = yield* match.read(s => s.current)
-    assert.equal(landed.name, "Result")
-    assert.equal(landed.state.props.ticks, 60)
-  })).pipe(Effect.provide(Rapier2D.layer(settings))))
+    const physics = yield* Rapier2D.make(settings)
+    const { Drop, Landing, DropView } = drop(physics)
+    const match = yield* Story.run(DropView, { actions: [Pad] })
+    yield* match.tick(45)
+    assert.equal((yield* match.model(Landing))?.crossed, true)
+    yield* match.tick(15)
+    // The page swaps the falling world for the result, so the landing session is no longer there to read.
+    assert.equal(yield* match.model(Landing), undefined)
+    assert.equal((yield* match.model(Drop))?.ticks, 60)
+  })))

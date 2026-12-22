@@ -6,7 +6,7 @@ import { Screen } from "arcadekit/browser"
 import { Component, Field, Phase, Prefab, Query, System, World } from "arcadekit/ecs"
 import { Story } from "arcadekit/testing"
 
-class Spend extends Message.player("Spend", { input: { coins: Schema.Int } }) {}
+class Spend extends Message.player("Spend", { input: { coins: Schema.Finite } }) {}
 
 const Purse = Scene.simulation({
   name: "Purse",
@@ -26,10 +26,45 @@ const PurseLogic = Purse.logic({
 const player = Player.Id.make("0")
 const open = (start = 3) => Session.run(Session.local(PurseLogic, { props: { start } }))
 const spend = (coins: number) => ({
-  "0": { actions: {}, groups: [], messages: [{ to: "Purse", tag: "Spend", body: { coins } }] }
+  "0": { actions: {}, groups: [], messages: [{ to: "Purse", tag: "Spend", body: { _tag: "Spend", coins } }] }
 })
 
 describe("scene invariants", () => {
+  it("refuses a model or props its own schema refuses, before anything reads them", () =>
+    Effect.runPromise(Effect.gen(function*() {
+      const session = open()
+      const before = session.checkpoint()
+      const failed = yield* Effect.flip(session.tick(spend(0.5)))
+      expect(failed).toMatchObject({
+        _tag: "TickFailed", cause: { _tag: "InvalidState", scene: "Purse", tick: 1, part: "model" }
+      })
+      expect(session.checkpoint()).toBe(before)
+      expect(() => open(1.5)).toThrow(/Purse has invalid (model|props) at tick 0/)
+
+      const Shop = Scene.simulation({ name: "Shop" })
+      const shop = Story.simulate(Shop.logic({
+        children: ({ players }) => ({ purse: Scene.child(PurseLogic, { props: { start: players.length > 1 ? NaN : 3 } }) })
+      }), { roster: [player] })
+      shop.roster([player, Player.Id.make("1")])
+      expect(() => shop.tick()).toThrow(/Shop\/Purse has invalid props at tick 1/)
+    })))
+
+  it("freezes a commit, so a handler cannot rewrite a tick that already happened", () => {
+    const Trail = Scene.simulation({ name: "Trail", model: Schema.Struct({ steps: Schema.Array(Schema.Int) }) })
+    const story = Story.simulate(Trail.logic({
+      init: () => ({ steps: [0] }),
+      step: $ => {
+        if ($.tick < 2) return $.evolve({ steps: steps => [...steps, $.tick] })
+        ;($.model.steps as number[]).push($.tick)
+        return $
+      }
+    }))
+    story.tick()
+    const first = story.model(Trail)!
+    expect(() => story.tick()).toThrow(/not extensible/)
+    expect(first).toEqual({ steps: [0, 1] })
+  })
+
   it("stops the tick that breaks a rule and keeps the commit before it", () =>
     Effect.runPromise(Effect.gen(function*() {
       const session = open()

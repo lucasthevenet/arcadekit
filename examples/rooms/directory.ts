@@ -52,12 +52,12 @@ function watched(connection: Transport.Connection, broke: Deferred.Deferred<void
  *
  * Each room is its own kernel session: the room's id names the match, a seat is one member of that match, and the
  * directory holds every seat for as long as the room lives, so a skipper who drops reconnects to the same member.
+ * `match` declares the session of one room. That is where a game passes its props.
  */
-export function open<S extends Scene.Shape & { readonly tier: "simulation" }, U, B, R,
-  const T extends string, Proof, A, AuthR, E = never, HR = never>(
-  logic: Scene.Logic<S, U, B, R> & Scene.Closed<R>, props: Scene.Placement<S>,
+export function open<const T extends string, Proof, A, AuthR, E = never, HR = never>(
+  match: (options: { readonly room: string; readonly seats: number }) => Session.Child<Scene.AnyLogic>,
   options: Options<T, Proof, A, AuthR, E, HR>
-): Effect.Effect<Directory<Proof, T, A, E>, never, Scope.Scope | R | AuthR | HR> {
+): Effect.Effect<Directory<Proof, T, A, E>, never, Scope.Scope | AuthR | HR> {
   return Effect.gen(function*() {
     const limit = capacity(options.maxRooms ?? 128)
     const spectators = options.maxSpectators ?? 8
@@ -108,7 +108,7 @@ export function open<S extends Scene.Shape & { readonly tier: "simulation" }, U,
     }
 
     const scope = yield* Effect.scope
-    const context = yield* Effect.context<R | AuthR | HR>()
+    const context = yield* Effect.context<AuthR | HR>()
     const clock = yield* Clock.Clock
     const now = () => clock.currentTimeMillisUnsafe()
     const gate = Semaphore.makeUnsafe(1)
@@ -264,7 +264,7 @@ export function open<S extends Scene.Shape & { readonly tier: "simulation" }, U,
         const { host, seats } = yield* Effect.gen(function*() {
           // The room's id names the match, which is what every peer builds its wire from.
           const host = yield* SessionHost.host<E, HR>(
-            Session.online(logic, { ...props, room: room.id, seats: teams.length } as never),
+            match({ room: room.id, seats: teams.length }),
             { ...options.server, match: room.id, maxPlayers: teams.length }
           )
           // Every member of the match is held here for as long as the room lives, so a dropped peer finds its seat.

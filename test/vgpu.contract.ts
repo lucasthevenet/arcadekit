@@ -4,8 +4,8 @@ import { Vgpu } from "@arcadekit/vgpu"
 import { Asset } from "arcadekit/assets"
 import { BrowserHost, Renderer } from "arcadekit/browser"
 import { Art, SprintLogic } from "../examples/assets/assets.ts"
-import { WindRelay } from "../examples/relay/relay.ts"
-import { Race } from "../examples/race/race.ts"
+import { WindRelay } from "./legacy-relay.ts"
+import { Race } from "./legacy-race.ts"
 
 declare const shader: ShaderSource
 declare const options: DrawOptions

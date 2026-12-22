@@ -3,7 +3,7 @@ import { Asset } from "arcadekit/assets"
 import { BrowserHost, Renderer } from "arcadekit/browser"
 import { Three } from "@arcadekit/three"
 import { Art, SprintLogic } from "../examples/assets/assets.ts"
-import { Race } from "../examples/race/race.ts"
+import { Race } from "./legacy-race.ts"
 
 const view = Three.scene(Race).withAssets({ car: Three.gltf("car.glb"), png: Art.car }).make({
   size: [320, 180],

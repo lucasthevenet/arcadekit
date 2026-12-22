@@ -1,6 +1,4 @@
-import { Effect, Fiber, Layer } from "effect"
-import { KeyValueStore } from "effect/persistence"
-import { Actions } from "arcadekit"
+import { Effect, Fiber } from "effect"
 import { Asset } from "arcadekit/assets"
 import { Canvas, Screen } from "arcadekit/browser"
 import { Art, GarageLogic, Pad, SprintLogic } from "./assets.ts"
@@ -41,12 +39,9 @@ export const screen = Screen.scene(GarageLogic).make({
   )
 })
 
-// Coral Loop has no rebinding screen, so its bindings live for the page.
-const bindings = Layer.provide(Actions.layerBindings({ key: "assets" }), KeyValueStore.layerMemory)
-
 /** Mount on localhost or HTTPS so Web Crypto can verify the course. */
 export const play = (element: HTMLElement) =>
-  Screen.run(screen, element, { actions: [Pad] }).pipe(Effect.provide(bindings), Effect.provide(Asset.layer()))
+  Screen.run(screen, element, { actions: [Pad] }).pipe(Effect.provide(Asset.layer()))
 
 /** Interrupting the host on `pagehide` closes the surface, which gives every lease back. */
 export const mount = (element: HTMLElement) => {

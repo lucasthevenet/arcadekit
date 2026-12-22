@@ -4,21 +4,41 @@ import { Effect, Schema, Stream } from "effect"
 import { Message, Scene, Session } from "arcadekit"
 import { Command, Subscription } from "arcadekit/commands"
 import { Story } from "arcadekit/testing"
-import { Forecast, Radio, Tune } from "../examples/commands/commands.ts"
+import { Forecast, Radio, RadioView, Tune } from "../examples/commands/commands.ts"
 
-it.effect("pure steps describe work and only the committed session starts it", () =>
+let calls = 0
+// Every tick of the tree needs the service its scenes ask for, so the whole run is given one station.
+const station = Forecast.toLayer(() =>
+  Effect.sync(() => {
+    calls++
+    return "Fog"
+  }))
+
+it.live("a handler describes the work and the committed tick starts it, once", () =>
   Effect.scoped(Effect.gen(function*() {
-    const tune = new Tune({ route: "Gorge" })
-    Story.start(Radio, {}).send(tune).step().requested("lookout/Forecast").done()
-    let calls = 0
-    const radio = yield* Session.open(Radio, {}).pipe(Effect.provide(Forecast.toLayer(() =>
-      Effect.sync(() => { calls++; return "Fog" }))))
-    yield* radio.send(tune)
-    assert.equal((yield* radio.step()).state.model.weather, "Tuning…")
-    yield* Effect.yieldNow
-    assert.equal((yield* radio.step()).state.model.weather, "Fog")
+    const radio = yield* Story.run(RadioView, {})
+    const weather = Effect.map(radio.model(Radio), model => model!.weather)
+    /** Tick until the reply is in, which is what a host does while the work runs beside it. */
+    const reported = Effect.gen(function*() {
+      for (let i = 0; i < 100; i++) {
+        if ((yield* weather) === "Fog") return i
+        yield* Effect.sleep("2 millis")
+        yield* radio.tick()
+      }
+      return assert.fail("the forecast never came back")
+    })
+    // The radio asks for its own first forecast, so the tick that mounts it has already described one.
+    yield* radio.tick()
+    assert.equal(yield* weather, "Tuning…")
+    yield* reported
     assert.equal(calls, 1)
-  })))
+    // Tuning again asks the station again, and the reply lands on the route that asked for it.
+    yield* radio.send(Radio, new Tune({ route: "Gorge" }))
+    yield* radio.tick(2)
+    yield* reported
+    assert.equal(calls, 2)
+    assert.equal((yield* radio.model(Radio))!.route, "Gorge")
+  }).pipe(Effect.provide(station))))
 
 it.effect("a child owns subscriptions and pending commands until replacement", () =>
   Effect.scoped(Effect.gen(function*() {

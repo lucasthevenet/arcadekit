@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { Message, Event, Scene, Tick } from "arcadekit"
+import { Event, Message, Scene } from "arcadekit"
 
 export class Boosted extends Event.make("Boosted", {
   readyAt: Schema.Int
@@ -11,51 +11,52 @@ export class CoolingDown extends Event.make("CoolingDown", {
 export class Empty extends Event.make("Empty") {}
 export class RaceOver extends Event.make("RaceOver") {}
 
-export class Boost extends Message.make("Boost") {}
+export class Boost extends Message.player("Boost") {}
 
 export class Finished extends Event.make("Finished", {
+  runId: Schema.String,
   ticks: Schema.Int
 }) {}
 
-const RaceDef = Scene.define({
+export const Race = Scene.simulation({
   name: "Race",
   props: Schema.Struct({ runId: Schema.String }),
   model: Schema.Struct({
-    distance: Schema.Int, charges: Schema.Int,
+    ticks: Schema.Int, distance: Schema.Int, charges: Schema.Int,
     readyAt: Schema.Int, finished: Schema.Boolean
   }),
-  clock: Tick.fixed(60),
   messages: [Boost],
-  events: [Boosted, CoolingDown, Empty, RaceOver, Finished]
+  events: [Boosted, CoolingDown, Empty, RaceOver, Finished],
+  // What a HUD or another scene may read.
+  shares: ({ model }) => ({ distance: model.distance, charges: model.charges }),
+  invariants: {
+    ValidCharges: ({ model }) => model.charges >= 0 && model.charges <= 2,
+    ValidDistance: ({ model }) => model.distance >= 0 && model.distance <= 100,
+    FinishAtLine: ({ model }) => model.finished === (model.distance === 100)
+  }
 })
 
-export const Race = RaceDef.logic({
-  init: () => ({
-    distance: 0, charges: 2, readyAt: 0, finished: false
-  }),
+export const RaceLogic = Race.logic({
+  init: () => ({ ticks: 0, distance: 0, charges: 2, readyAt: 0, finished: false }),
 
   update: {
     Boost: $ => {
-      const { model: m, tick } = $
-      if (m.finished) return $.emit(new RaceOver())
-      if (m.charges === 0) return $.emit(new Empty())
-      if (tick < m.readyAt) return $.emit(new CoolingDown({ remaining: m.readyAt - tick }))
-      const readyAt = tick + 30
-      return $.evolve({ charges: n => n - 1, readyAt, distance: n => n + 12 })
-        .emit(new Boosted({ readyAt }))
+      const { charges, finished, readyAt } = $.model
+      // Messages arrive before the step, so this is the tick that is about to run.
+      const tick = $.model.ticks + 1
+      if (finished) return $.emit(new RaceOver())
+      if (charges === 0) return $.emit(new Empty())
+      if (tick < readyAt) return $.emit(new CoolingDown({ remaining: readyAt - tick }))
+      return $.evolve({ charges: n => n - 1, readyAt: tick + 30, distance: n => n + 12 })
+        .emit(new Boosted({ readyAt: tick + 30 }))
     }
   },
 
   step: $ => {
-    if ($.model.finished) return $.model
+    if ($.model.finished) return $
+    const ticks = $.model.ticks + 1
     if ($.model.distance + 1 >= 100)
-      return $.evolve({ distance: 100, finished: true }).emit(new Finished({ ticks: $.tick }))
-    return $.evolve({ distance: n => n + 1 })
-  },
-
-  invariants: {
-    ValidCharges: m => m.charges >= 0 && m.charges <= 2,
-    ValidDistance: m => m.distance >= 0 && m.distance <= 100,
-    FinishAtLine: m => m.finished === (m.distance === 100)
+      return $.evolve({ ticks, distance: 100, finished: true }).emit(new Finished({ runId: $.props.runId, ticks }))
+    return $.evolve({ ticks, distance: n => n + 1 })
   }
 })

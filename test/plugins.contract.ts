@@ -1,8 +1,12 @@
-import { Context, Effect, Layer, Schema } from "effect"
+import { Schema } from "effect"
 import { Plugin } from "arcadekit/plugins"
 import { Resource } from "arcadekit/ecs"
-import { Height, festival } from "../examples/plugins/plugins.ts"
-const { world } = festival(2).plan
+import { Context, Effect, Layer } from "effect"
+import { Story } from "arcadekit/testing"
+import { KiteLogic } from "../examples/plugins/plugins.ts"
+
+const Height = Resource.make("Height", Schema.Finite, () => 140)
+const { world } = Plugin.assemble([{ id: "kite", version: 1, resources: [Height] }])
 const initial: number = world.initial().resource(Height)
 void initial
 // @ts-expect-error not registered by these plugins
@@ -16,3 +20,5 @@ class Hud extends Context.Service<Hud, string>()("Hud") {}
 const layer = Plugin.assemble([{ id: "hud", version: 1, layer: Layer.effect(Hud, Host) }]).layer
 // @ts-expect-error external service still required
 Effect.runPromise(Hud.pipe(Effect.provide(layer)))
+// @ts-expect-error the kite needs weather in scope, which no tree gives it here
+Story.simulate(KiteLogic)

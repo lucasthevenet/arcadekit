@@ -12,49 +12,95 @@ A scene advances one tick at a time. Choose **Right** and step once. At 60 ticks
 
 ```ts
 import { Schema } from "effect"
-import { Input, Scene, Tick } from "arcadekit"
+import { Actions, Scene } from "arcadekit"
 
-const Rink = Scene.define({
+const Pad = Actions.actions("rink", {
+  steer: Actions.axis([Actions.keys("ArrowLeft", "ArrowRight")])
+})
+
+const Rink = Scene.simulation({
   name: "Rink",
-  clock: Tick.fixed(60),
-  input: Input.layout({ steer: Input.axis() }),
+  input: { steer: Pad.steer },
   model: Schema.Struct({ x: Schema.Finite })
-}).logic({
+})
+
+const RinkLogic = Rink.logic({
   init: () => ({ x: 160 }),
   step: $ => $.evolve({
     x: x => Math.max(8, Math.min(312, x + $.input.steer * 120 * $.dt))
   })
 })
-
-const start = Rink.initial({})
-const next = Rink.step(start, { input: { steer: 1 } })
-console.log(next.state.model.x) // 162
 ```
 
-A tick samples a complete input state. An omitted axis is zero and an omitted button is false. `$.dt` is the step duration in seconds. Use `$.random()` for seeded draws and keep wall time, I/O and mutable external data out of rules. The engine freezes committed records and arrays. Avoid mutable containers and use synchronous schemas with JSON-compatible encodings.
+A scene comes in three parts. Each one can live in its own file.
+
+| Part | Holds | Who imports it |
+| --- | --- | --- |
+| **Contract** (`Rink`) | Name, model, controls, messages and events | Any scene that reads or messages this one |
+| **Logic** (`RinkLogic`) | The rules, with no drawing | Tests, servers, replays and views |
+| **View** (`RinkView`, below) | How one renderer draws the model | The page |
+
+`$.input` holds the value of each control for this tick. An axis is a number from -1 to 1 and a button is true while it is held. `$.dt` is the length of a tick in seconds.
+
+Every machine in a match runs the same rules, so a simulation must give the same result everywhere. Use `$.random()` for chance. Keep wall time, I/O and data that changes elsewhere out of the rules. The engine freezes models, so return a new one or use `$.evolve`. Use synchronous schemas with JSON-compatible encodings.
+
+## Step it by hand
+
+A story plays a scene without a browser. Time moves only when you call `tick`.
+
+```ts
+import { Player } from "arcadekit"
+import { Story } from "arcadekit/testing"
+
+const you = Player.Id.make("0")
+const story = Story.simulate(RinkLogic, { roster: [you] })
+story.hold(you, Pad.steer, 1)
+story.tick()
+console.log(story.model(Rink)?.x) // 162
+```
 
 ## Draw the same scene
 
 ```ts
-import { Effect, Fiber, Layer } from "effect"
-import { BrowserHost, Canvas } from "arcadekit/browser"
+import { Effect, Fiber } from "effect"
+import { Canvas, Screen } from "arcadekit/browser"
 
-const screen = Canvas.scene(Rink).make({
+const RinkView = Canvas.scene(RinkLogic).make({
   size: [320, 180],
-  profiles: [{ name: "Controls", bindings: { steer: Input.keys("ArrowLeft", "ArrowRight") } }],
-  view: h => h.circle("skater", {
-    x: h.lerp(m => m.x), y: 90, radius: 8, fill: "#137c72"
-  })
+  view: h => h.circle("skater", { x: h.lerp(m => m.x), y: 90, radius: 8, fill: "#137c72" })
 })
 
-export function mount(canvas: HTMLCanvasElement) {
-  const fiber = Effect.runFork(Layer.launch(BrowserHost.mount(screen, {}, canvas)))
+export function mount(element: HTMLElement) {
+  const fiber = Effect.runFork(Effect.scoped(
+    Screen.run(Screen.game(RinkView), element, { actions: [Pad] })
+  ))
   return () => Effect.runPromise(Fiber.interrupt(fiber))
 }
 ```
 
-Every renderer calls `view(h, model)`. Read the committed model directly from the second argument. A view that only needs the helper can omit that argument. Here `h.lerp(m => m.x)` smooths movement between simulation ticks. On a graphical surface the helper also carries `h.props`, `h.tick`, `h.size` and the scene's declared `h.world`, `h.prepared` or `h.assets`. A [parent view](/guides/composition/#mount-the-relay) uses the same arguments.
+Every renderer calls `view(h, model)`. Read the committed model from the second argument. `h.lerp(m => m.x)` smooths movement between two ticks. The helper also carries `h.props`, `h.tick`, `h.input` and `h.size`, and `h.world` or `h.assets` when the scene or its view declares them.
 
-Use `mount` with a canvas in a browser app and click or tab into it to steer. The [complete example](../../../../../../examples/rink/rink.ts) exports the running fiber. The host samples held keys each tick. Map one-shot messages with `onPress` using keyboard codes such as `Space`. Repeats are ignored. Losing focus clears the keys and resets the clock.
+`Screen.game` makes a page of one game. List the action groups the page uses in `actions` so the host knows what to sample. Interrupting the fiber stops the clock and releases the canvas and its listeners. This is the [complete example](../../../../../../examples/rink/rink.ts).
 
-The clock rounds absolute timestamps to microseconds. The local default runs up to five ticks per frame, discards any excess elapsed time and reports the dropped count to the view. Use `{ backlog: "retain" }` to catch up across frames. Drawing interpolates between the last two committed states.
+## Put HTML around the canvas
+
+`Screen.scene` gives the same logic an HTML view. `h.viewport` draws the canvas inside it. The canvas and the HTML are two views of one scene.
+
+```ts
+const RinkScreen = Screen.scene(RinkLogic).make({
+  view: (h, model) => h.div(
+    h.viewport(RinkView, { label: "The rink. Steer with the arrow keys." }),
+    h.output(`${Math.round(model.x)} px`)
+  )
+})
+
+const page = Screen.game(RinkScreen)
+```
+
+Give each canvas a label, since a screen reader finds nothing else in it.
+
+## How time works
+
+`Screen.run` runs 60 ticks per second whatever the display does. Pass `{ clock: Tick.fixed(30) }` to change that. After a slow frame it runs up to five ticks to catch up and drops the rest. A hidden page stops its clock.
+
+A game with a menu, a pause or a second player needs more than one scene. [Compose scenes](/guides/composition/) shows how they fit together.

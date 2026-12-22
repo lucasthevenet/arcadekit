@@ -1,5 +1,4 @@
-import type { Renderer } from "arcadekit/browser"
-import { type Alpine, letters, stations } from "./level.ts"
+import { letters, type Model, type Stage, stations } from "./level.ts"
 
 export const width = 1040, height = 416
 type Brush = CanvasRenderingContext2D
@@ -196,8 +195,7 @@ function cache(w: number, h: number, draw: (c: Brush) => void) {
 
 export function painter() {
   const back = cache(width, height, backdrop), woods = cache(1024, 350, ridge)
-  type Frame = Renderer.Frame<typeof Alpine.spec>
-  return (c: Brush, m: Frame["model"], { world, tick, lerp }: Pick<Frame, "world" | "tick" | "lerp">, zoom: number) => {
+  return (c: Brush, m: Model, { world, tick, lerp }: Stage, zoom: number) => {
     const center = Math.abs(lerp(s => s.x) - m.x) > 4 ? m.x : lerp(s => s.x)
     const focus = 335
     c.drawImage(back, 0, 0, width, height)

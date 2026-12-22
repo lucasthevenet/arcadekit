@@ -12,6 +12,27 @@ import { Boat, Course, Race, RaceLogic, Scoreboard } from "../examples/harbor/in
 
 const run = <A, E>(effect: Effect.Effect<A, E>) => Effect.runSync(effect as Effect.Effect<A, never>)
 
+// A message whose body has a schema of its own: it travels as JSON and must arrive as the message it was.
+class Crate extends Schema.Class<Crate>("Crate")({ id: Schema.String, weight: Schema.Int }) {
+  get heavy() {
+    return this.weight > 3
+  }
+}
+class Stow extends Message.player("Stow", { input: { crates: Schema.Array(Crate) } }) {}
+const Hold = Scene.simulation({
+  name: "Hold", model: Schema.Struct({ weight: Schema.Int, heavy: Schema.Int }), messages: [Stow]
+})
+const HoldLogic = Hold.logic({
+  init: () => ({ weight: 0, heavy: 0 }),
+  update: {
+    Stow: ($, { crates }) =>
+      $.evolve({
+        weight: weight => weight + crates.reduce((total, crate) => total + crate.weight, 0),
+        heavy: count => count + crates.filter(crate => crate.heavy).length
+      })
+  }
+})
+
 const sail = (session: Session.Running, ticks: number) => {
   for (let i = 0; i < ticks; i++) run(session.tick())
 }
@@ -89,6 +110,45 @@ describe("kernel sessions", () => {
     const straight = run(Replay.run(RaceLogic, tape, { at: 95 }))
     expect(sought.checkpoint).toEqual(straight.checkpoint)
     expect(sought.hash).toEqual(straight.hash)
+  })
+
+  it("carries a message body with a schema of its own through a recording", () => {
+    const game = Session.run(Session.local(HoldLogic, { seats: 1 }), { record: true })
+    const crates = [new Crate({ id: "a", weight: 3 }), new Crate({ id: "b", weight: 4 })]
+    game.send(Player.Id.make("0"), Hold.name, new Stow({ crates }))
+    sail(game, 2)
+    expect(game.model(Hold)).toEqual({ weight: 7, heavy: 1 })
+
+    // The body left as JSON in the tape, so a replay only reaches the same commit if the kernel reads it back.
+    const tape = run(Replay.decodeSession(Replay.encodeSession(game.recording()!)))
+    const again = run(Replay.run(HoldLogic, tape))
+    expect(again.state).toEqual(game.confirmed)
+    expect(again.diverged).toEqual([])
+  })
+
+  it("drops a message body that does not fit its schema and goes on with the tick", () => {
+    const peer = Player.Id.make("1")
+    const game = Session.run(Session.online(HoldLogic, { room: "hold", seats: 2 }), {
+      role: "authority", authority: Player.Id.make("0"), confirmationDelay: 2
+    })
+    game.line.enroll(1, [Player.Id.make("0"), peer])
+    // A field missing, another message's body, no body at all, and a body that is not even an object.
+    const bodies = [{ _tag: "Stow", crates: [{ id: "a" }] }, { _tag: "Tip" }, undefined, null, 7, "Stow", [[]]]
+    const broken = {
+      actions: {}, groups: [], messages: bodies.map(body => ({ to: Hold.name, tag: "Stow", body }))
+    } as Actions.Frame
+    const frames = { "0": Actions.neutral, "1": broken }
+    for (let tick = 1; tick <= 3; tick++) {
+      run(game.tick(frames))
+      run(game.confirm(tick))
+    }
+    expect(game.progress()).toMatchObject({ confirmed: 3 })
+    expect(game.model(Hold)).toEqual({ weight: 0, heavy: 0 })
+
+    // A body the scene can read is still heard, in the frame right after the one it dropped.
+    game.send(peer, Hold.name, new Stow({ crates: [new Crate({ id: "a", weight: 2 })] }))
+    run(game.tick(frames))
+    expect(game.model(Hold)).toEqual({ weight: 2, heavy: 0 })
   })
 
   it("rejects a recording that belongs to another scene", () => {

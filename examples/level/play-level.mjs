@@ -6,7 +6,7 @@ const bundle = await build({
   stdin: {
     contents: `import { Effect } from "effect"
       import { play } from "./examples/level/level-canvas.ts"
-      const game = Effect.runFork(play(${JSON.stringify(sources)}).pipe(Effect.tapError(error =>
+      const game = Effect.runFork(play(document.getElementById("ui"), ${JSON.stringify(sources)}).pipe(Effect.tapError(error =>
         Effect.sync(() => { document.getElementById("ui").textContent = error.message }))))
       window.addEventListener("pagehide", () => game.interruptUnsafe(), { once: true })`,
     resolveDir: process.cwd()
@@ -99,7 +99,7 @@ footer{justify-content:space-between;gap:10px;margin:17px 2px;color:#4d6978;font
   .camera small{font-size:10px}
 }
   main { display: grid; grid-template-columns: minmax(0,1fr) }
-  #ui, .hud { display: contents }
+  #ui, .page, .hud { display: contents }
   canvas { grid-area: 3 / 1 }
   section { grid-row: 4 }
   .view { grid-area: 3 / 1; z-index: 1; pointer-events: none }

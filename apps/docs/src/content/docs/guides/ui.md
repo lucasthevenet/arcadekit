@@ -3,70 +3,92 @@ title: "Add a HUD"
 topics: [ui]
 ---
 
-`RaceHud` below is a standard `Html.component` from `effect/ui/html`. It displays two props and emits a tagged request when the player clicks a native button. The component's status text announces changes to the boost count and the finish without reading every tick aloud.
+A HUD is a local scene. It reads what the game shares and sends requests as the player who uses it. Its own state, such as an open panel, never enters the game, a save or a replay.
 
 ```ts
 import { Schema } from "effect"
-import { UiSchema } from "effect/ui"
-import { Html } from "effect/ui/html"
-import { Select, Ui } from "arcadekit/ui"
-import { Boost, Race } from "./examples/race/race.ts"
+import { Message, Scene } from "arcadekit"
+import { Screen } from "arcadekit/browser"
 
-const Click = UiSchema.TaggedEnum({ Boost: {} })
-const Requests = UiSchema.TaggedEnum({ RequestedBoost: {} })
-
-const RaceHud = Html.component({
-  name: "RaceHud",
-  props: Schema.Struct({ charges: Schema.Int, finished: Schema.Boolean }),
-  model: Schema.Struct({}),
-  message: Click,
-  events: Requests
-}).make({
-  init: () => ({}),
-  update: { Boost: $ => $.emit(Requests.RequestedBoost()) },
-  view: h => h.div(
-    h.span.attr("role", "status").children(h.props.finished ? "Finished!" : `${h.props.charges} boosts left`),
-    h.button.disabled(h.props.finished || h.props.charges === 0).on("click", Click.Boost()).children("Boost")
-  )
+class Boost extends Message.player("Boost") {}
+const Race = Scene.simulation({
+  name: "Race",
+  model: Schema.Struct({ distance: Schema.Int, charges: Schema.Int }),
+  messages: [Boost],
+  shares: ({ model }) => ({ charges: model.charges, finished: model.distance >= 100 })
 })
-
-const Hud = Ui.overlay(Race, RaceHud, {
-  props: Select.struct({
-    charges: m => m.charges,
-    finished: m => m.finished
-  }),
-  messages: { RequestedBoost: () => new Boost() }
+const RaceLogic = Race.logic({
+  init: () => ({ distance: 0, charges: 3 }),
+  update: {
+    Boost: $ => $.model.charges === 0 ? $
+      : $.evolve({ charges: n => n - 1, distance: n => n + 12 })
+  },
+  step: $ => $.evolve({ distance: n => Math.min(100, n + 1) })
 })
-```
-
-Use `const hud = yield* Ui.mount(game, Hud, panel)` with a session, match or browser handle and a dedicated DOM element. The overlay observes the current state and subsequent changes on the game's clock. It reuses the same component while the instance is active, setting props only when the selection changes. Use `props: (model, state) => ...` for selectors that need the tick or scene props, or provide `equals` for a custom comparison.
-
-Each event handler returns a scene message or `undefined`. Messages enter the same bounded queue as other gameplay input. The bridge also buffers up to 64 pending emissions. Overflow fails `hud.awaitExit` with `Session.InputFull`. The caller can stop the overlay with `hud.stop` or close its scope. Pausing, sleeping or replacing the scene unmounts its HUD. An old button cannot submit to a new instance. Custom UI toolkits can implement `Ui.custom` with a scoped mount that returns a prop setter.
-
-The Effect UI API is experimental in Effect 4.2.1. This checkout uses TypeScript 7.0.2. TypeScript 5.9.3 reports declaration errors even for a standalone `effect/ui/html` import. Projects using 5.9 can use `skipLibCheck` for that dependency check.
-
-## Keep controls local to a mounted screen
-
-Register extra screen messages with ArcadeKit’s `Message.make`. The model uses Effect Schema. Effect UI runs the host update and supplies the HTML helpers.
-
-```ts
-import { Schema } from "effect"
-import { Message } from "arcadekit"
-import { Browser } from "arcadekit/browser"
-import { Race, Boost } from "./examples/race/race.ts"
 
 class Toggle extends Message.make("Toggle") {}
-const Panel = Browser.scene(Race, {
-  model: Schema.Struct({ open: Schema.Boolean }), messages: [Toggle]
-}).make({
-  init: () => ({ open: false }),
-  update: { Toggle: $ => $.evolve({ open: value => !value }) },
-  view: (h, model) => h.div(
-    h.button.on("click", new Toggle()).children("Controls"),
-    h.local.open && h.p("Press Boost to accelerate."),
-    h.button.on("click", new Boost()).children("Boost " + model.charges)
-  )
+class Boosting extends Message.make("Boosting") {}
+const Hud = Scene.local({
+  name: "Hud", model: Schema.Struct({ help: Schema.Boolean }), messages: [Toggle, Boosting]
+})
+const HudLogic = Hud.logic({
+  uses: [Race],
+  init: () => ({ help: false }),
+  update: {
+    Toggle: $ => $.evolve({ help: open => !open }),
+    Boosting: $ => $.send(Race, new Boost())
+  }
+})
+
+const HudView = Screen.scene(HudLogic).make({
+  view: (h, model) => {
+    const { charges, finished } = h.get(Race)
+    return h.aside(
+      h.span.attr("role", "status").children(finished ? "Finished!" : `${charges} boosts left`),
+      h.button.disabled(finished || charges === 0).on("click", new Boosting()).children("Boost"),
+      h.button.on("click", new Toggle()).children("Controls"),
+      model.help && h.p("Press Boost to accelerate.")
+    )
+  }
+})
+
+const RaceScreen = Screen.scene(RaceLogic).make({
+  view: h => h.main(h.place(HudView))
 })
 ```
 
-Each mount owns `h.local`. It survives game state updates and resets on remount. Only `Boost` enters the game queue. The screen's `Toggle` creates no game ticket or replay entry. Use distinct tags for the two registries.
+`h.place` adds the HUD to the view that needs it. The race does not know the HUD exists, so a server runs the same rules without it. `uses: [Race]` makes the reads and messages typed, and the HUD compiles only in a tree that has a race.
+
+- **Only shared values are visible.** `shares` picks what other scenes may read. The rest of the model can change without touching the HUD.
+- **A view can also send directly.** Inside a view of the race itself, `h.button.on("click", new Boost())` sends the player message without a local scene. Use a local scene once the UI has state or controls of its own.
+- **Announce changes, not ticks.** The status text above changes with the boost count, so a screen reader stays quiet while the distance grows.
+- **The view redraws after a commit.** Effect UI compares the result and updates only the elements that changed.
+
+## One HUD per player
+
+Give a local scene the key `Player.Id` and it belongs to that player. It receives only that seat's controls, and its messages are sent as that player.
+
+```ts
+import { Player } from "arcadekit"
+
+const Panel = Scene.local({ name: "Panel", key: Player.Id, messages: [Boosting] })
+const PanelLogic = Panel.logic({
+  uses: [Race],
+  update: { Boosting: $ => $.send(Race, new Boost()) }
+})
+const PanelView = Screen.scene(PanelLogic).make({
+  view: h => h.button.on("click", new Boosting()).children(`Boost player ${h.key}`)
+})
+
+const SplitScreen = Screen.scene(RaceLogic).make({
+  view: h => h.main(...h.seats.map(({ player }) => h.place(PanelView, { key: player })))
+})
+```
+
+`h.seats` lists the players at this machine, so an online match draws panels for the people here and none for the others.
+
+## Use your own component
+
+Any `Html.component` from `effect/ui/html` works inside a view. Use one for markup that takes props and emits events, such as a slider. Use a scene for anything that reads the game, listens to controls or has to be tested with it.
+
+The Effect UI API is experimental in Effect 4.2.1. This checkout uses TypeScript 7.0.2. TypeScript 5.9.3 reports declaration errors even for a standalone `effect/ui/html` import. Projects using 5.9 can use `skipLibCheck` for that dependency check.

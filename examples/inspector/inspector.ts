@@ -1,7 +1,7 @@
 import { Effect } from "effect"
 import { BrowserHost, Canvas } from "arcadekit/browser"
 import { Inspector } from "arcadekit/inspector"
-import { deliveryRoute, Dispatch, Packages } from "../couriers/couriers.ts"
+import { deliveryRoute, Dispatch, Packages } from "../../test/legacy-couriers.ts"
 
 const local = new Dispatch({ parcel: "local", speed: 1 })
 const express = new Dispatch({ parcel: "express", speed: 2 })

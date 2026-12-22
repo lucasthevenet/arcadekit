@@ -16,18 +16,21 @@ Use a world for entities that share data and behavior. Keep match-wide state in 
 1. Declare components with `Component.struct` for packed numeric fields, `Component.tag` for membership and `Component.value` for schema-backed values replaced as a whole. Use `Resource.make` for a value shared by systems in one world.
 2. Group the components of a spawnable entity with `Prefab.make`. Declare read and write access with `Query.make`. Include resource access on the system.
 3. Use `System.define(name, { phase, query }).make(handler)`. Write only declared writable fields inside a row or chunk callback. Cursors can be reused. Retain values or entity references.
-4. Pass a `World.define` plan with the components and systems to the scene's `world` field. Spawn initial entities in `init` with `world.spawn(prefab, values)`.
-5. Read committed data with `state.world.rows(query)` or `h.world` in Canvas. To keep a reference across a restore, save `Entity.ref(id)` and use `restored.world.resolve(ref)`. Handle `Option.none` if the entity has despawned. A reused index belongs to a new generation.
+4. Pass a `World.define` plan with the components and systems to the contract's `world` field. Only a simulation has one. Spawn initial entities in `init` with `$.world.spawn(prefab, values)`.
+5. In later handlers read `$.world` and edit it with `$.write(world => { ... })`, which is part of the transition you return. Read committed data with `h.world` in a renderer view and `story.world(Scene)` in a test. To keep a reference across a restore, save `Entity.ref(id)` and call `resolve(ref)` on the restored world. Handle `Option.none` if the entity has despawned. A reused index belongs to a new generation.
 
-The [campaign](./runtime.md) has a busy harbor behind the course selector. Every ferry follows the same traffic rule. The player's boat in `Run` still uses a single position and a range check.
+No other scene can read a world. Put what they need, such as a count, in the model and in `shares`.
+
+The [harbor](./runtime.md) has a busy bay behind the course selector. Every ferry follows the same traffic rule. The player's boat in `Run` still uses a single position and a range check. Traffic is a simulation of its own, so its random numbers cannot change a run.
 
 ```ts
 // src/harbor/Traffic.ts
+import { Scene } from "arcadekit"
 import { Component, Field, Phase, Prefab, Query, System, World } from "arcadekit/ecs"
 
 const Position = Component.struct("Position", { x: Field.f32() })
 const Speed = Component.struct("Speed", { value: Field.f32() })
-export const Ferry = Prefab.make("Ferry", { position: Position, speed: Speed })
+const Ferry = Prefab.make("Ferry", { position: Position, speed: Speed })
 export const ferries = Query.make({ read: { speed: Speed }, write: { position: Position } })
 
 const Sail = System.define("Sail", { phase: Phase.motion, query: ferries })
@@ -37,31 +40,31 @@ const Sail = System.define("Sail", { phase: Phase.motion, query: ferries })
     })
   })
 
-export const Traffic = World.define({ components: [Position, Speed], systems: [Sail] })
-```
+export const Traffic = Scene.simulation({
+  name: "Traffic",
+  world: World.define({ components: [Position, Speed], systems: [Sail] })
+})
 
-The harbor scene declares `world: Traffic`. Seed its initial traffic once and draw the committed rows in the harbor panel. The selection logic and the `Departed` event are omitted here.
-
-```ts
-// src/harbor/Harbor.ts, inside the scene's logic
-init(ctx) {
-  const draw = ctx.random.for("ferries")
-  for (let i = 0; i < 12; i++) {
-    ctx.world.spawn(Ferry, {
-      position: { x: draw() * 320 },
-      speed: { value: 8 + draw() * 12 }
-    })
+export const TrafficLogic = Traffic.logic({
+  init: $ => {
+    for (let i = 0; i < 12; i++) {
+      $.world.spawn(Ferry, {
+        position: { x: $.random() * 320 },
+        speed: { value: 8 + $.random() * 12 }
+      })
+    }
+    return {}
   }
-  return { course: "cove" }
-}
+})
 ```
 
 ## Order changes within a tick
 
-The phases run in order from `input` through `decisions`, `intent`, `motion`, `physics`, `contacts`, `gameplay`, `cleanup` and `commit`. The [scene's message decisions](./building-blocks.md) run after the `input` systems and before the `decisions` systems. The scene's `step` runs after the `gameplay` systems.
+The phases run in order from `input` through `decisions`, `intent`, `motion`, `physics`, `contacts`, `gameplay`, `cleanup` and `commit`. The scene's [due timers and player messages](./building-blocks.md) run after the `input` systems and before `decisions`. Its presses and `step` run after `gameplay`.
 
 - Order competing writers in one phase explicitly with `System.before`, `System.after` or `System.group`. Field writes are visible to the next system. Structural commands inside a system require `commands: true` and become visible at phase boundaries.
-- Declare system-emitted facts on the system and scene. For a model change, declare a game message on both and call `send` in the system. The scene handles it when the system returns.
+- Declare the events a system emits on the system and the scene. For a model change, declare a message on both and call `send` in the system. The scene handles it when the system returns.
+- A system reads the scene's `input`. `players` has one entry per member with that member's input. `random.for(key)` draws a stream that starts again each tick.
 - For modules that contribute related systems and resources, `Plugin.assemble` from `arcadekit/plugins` composes declarations and Layers.
 
 Read [ECS](https://arcadekit.dev/guides/ecs/) and [Plugins](https://arcadekit.dev/guides/plugins/).
@@ -82,36 +85,43 @@ Read [Levels](https://arcadekit.dev/guides/level/), [Math and spatial queries](h
 | 2D | `Body`, `Shape`, `Joint`, `Physics2D` from `arcadekit/physics/2d` | `Rapier2D` from `@arcadekit/rapier/2d` with `@dimforge/rapier2d-compat` |
 | 3D | `Body`, `Shape`, `Joint`, `Physics3D` from `arcadekit/physics/3d` | `Rapier3D` from `@arcadekit/rapier/3d` with `@dimforge/rapier3d-compat` |
 
-Install `@arcadekit/rapier` at the core version and the solver peer for your dimension. Check its required version in the adapter manifest. Acquire `Rapier2D.make` or `Rapier3D.make` in an Effect scope around scene construction and the entire run. Include the physics plan in `World.define`. Spawn bodies with `Body.prefab` and `Body.at`. Read the resulting physics frame from `state.world.resource(physics.frame)`.
+Install `@arcadekit/rapier` at the core version and the solver peer for your dimension. Check its required version in the adapter manifest. Acquire `Rapier2D.make` or `Rapier3D.make` in an Effect scope around the contract and the entire run. Include the physics plan in `World.define`. Spawn bodies with `Body.prefab` and `Body.at`. Read the resulting frame with `world.resource(physics.frame)`.
 
 Use metres, seconds and radians. `Shape.box` takes full dimensions. Apply controls in intent or motion and let the physics phase integrate bodies. Directly setting `Body.Pose` teleports a body. Read contacts after physics. For one reward per contact use the `begin` phase and account for sensors. A persisting overlap can produce `stay` every tick.
 
 The optional harbor editor previews how far a ferry can approach a pier before contact. The editor owns the solver scope. Its preview uses metres and a top-down view, independent of the race's logical screen coordinates.
 
 ```ts
-// src/editor/DockPreview.ts, inside the editor's scoped Effect
-const physics = yield* Rapier2D.make({ gravity: { x: 0, y: 0 } })
-const Preview = Scene.define({
-  name: "DockPreview", clock: Tick.fixed(60),
-  model: Schema.Struct({}), world: World.define(physics)
-}).logic({
-  init({ world }) {
-    const pier = Body.fixed({ shape: Shape.box(1, 8) })
-    const hull = Body.dynamic({ shape: Shape.box(2, 1) })
-    world.spawn(Body.prefab, Body.at(pier, { x: 6, y: 0 }))
-    world.spawn(Body.prefab, Body.at(hull, { x: 0, y: 0, vx: 3 }))
-    return {}
-  }
-})
+// src/editor/DockPreview.ts
+import { Effect } from "effect"
+import { Scene } from "arcadekit"
+import { World } from "arcadekit/ecs"
+import { Body, Shape } from "arcadekit/physics/2d"
+import { Story } from "arcadekit/testing"
+import { Rapier2D } from "@arcadekit/rapier/2d"
 
-let state = Preview.initial({})
-for (let i = 0; i < 180; i++) {
-  state = Preview.step(state).state
-  const frame = state.world.resource(physics.frame)
-  if (frame.contacts.some(c => c.phase === "begin")) break
-}
+export const preview = Effect.scoped(Effect.gen(function*() {
+  const physics = yield* Rapier2D.make({ gravity: { x: 0, y: 0 } })
+  const Preview = Scene.simulation({ name: "DockPreview", world: World.define(physics) })
+  const PreviewLogic = Preview.logic({
+    init: ({ world }) => {
+      const pier = Body.fixed({ shape: Shape.box(1, 8) })
+      const hull = Body.dynamic({ shape: Shape.box(2, 1) })
+      world.spawn(Body.prefab, Body.at(pier, { x: 6, y: 0 }))
+      world.spawn(Body.prefab, Body.at(hull, { x: 0, y: 0, vx: 3 }))
+      return {}
+    }
+  })
+
+  const story = Story.simulate(PreviewLogic)
+  for (let tick = 1; tick <= 180; tick++) {
+    story.tick()
+    const frame = story.world(Preview)!.resource(physics.frame)
+    if (frame.contacts.some(contact => contact.phase === "begin")) return tick
+  }
+}))
 ```
 
-To route contacts through scene handlers, declare `Physics2D.Contact` or `Physics3D.Contact` in scene `messages`. Emit gameplay events explicitly for observers. Keep the solver alive for queries, restored branches and replay. Match the engine version and settings when restoring.
+To route contacts through scene handlers, declare `Physics2D.Contact` or `Physics3D.Contact` in the contract's `messages`. Emit gameplay events explicitly for observers. Keep the solver alive for queries, restored branches and replay. Match the engine version and settings when restoring.
 
 Read [2D physics](https://arcadekit.dev/guides/physics2d/), [3D physics](https://arcadekit.dev/guides/physics3d/) and [Constraints](https://arcadekit.dev/guides/constraints/).

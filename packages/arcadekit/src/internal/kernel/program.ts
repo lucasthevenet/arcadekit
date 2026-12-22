@@ -4,46 +4,18 @@
  * It is a port of `design/rendering-api/model/kernel.ts`, and the conformance suite in `test/scene-kernel.test.ts`
  * runs the same 49 checks against both, so the semantics cannot drift.
  */
-import { InvariantViolation } from "../errors.js"
+import { freeze } from "../data.js"
+import { InvalidCheckpoint, InvalidState, InvariantViolation } from "../errors.js"
 import { neutral } from "../../input/frame.js"
 import { received, route, strongest } from "./routing.js"
 import {
   byText, type Child, draw, type Fact, type Foreign, type Frame, hash, type Input, type Inside, type Link, type Live,
   MaxRounds, type Model, type Node, type Note, type Placement, type Probe, type Record_, type Seat, type Sight,
-  type State, type Timer, type Transition, type Turn
+  type State, type Timer
 } from "./records.js"
+import { blank, type Call, draftOf, lookup, type Mail, Turn } from "./turn.js"
 import { fromPlayers } from "../../Roster.js"
 import { type Ground, grounds, initial, moveWorld, streams, type WorldFrame } from "./world.js"
-
-interface Mail {
-  readonly to: Live
-  readonly label: string
-  readonly run: NonNullable<Record_["step"]>
-  readonly from: string | null
-  readonly body: unknown
-}
-
-interface Posted {
-  readonly to: Live
-  readonly tag: string
-  readonly body: unknown
-}
-
-interface Draft {
-  readonly model: unknown
-  readonly timers: readonly Timer[]
-  readonly mail: readonly Mail[]
-  readonly facts: readonly Fact[]
-  /** Local tier only: Effects and command tickets to start, and messages for a simulation behind a session. */
-  readonly effects: readonly unknown[]
-  /** Local tier only: feeds to open, or to cancel when the stream is null. */
-  readonly feeds: readonly { readonly key: string; readonly stream: unknown | null }[]
-  readonly posted: readonly Posted[]
-  /** Simulation tier only: edits of this scene's ECS world, applied once the transition is accepted. */
-  readonly writes: readonly ((world: never) => undefined)[]
-  /** How many transitions this one was built from. The handler keeps one chain, so the last link counts them all. */
-  readonly depth: number
-}
 
 /** What a view reads when the commit asks it for its children. */
 interface Reads {
@@ -63,19 +35,45 @@ interface Place {
 }
 
 /** A renderer panel with a size of its own starts a surface; everything below it is drawn on that one. */
+/** Whether two sets of props hold the same values, since a parent builds a new object on every commit. */
+const alike = (a: Model, b: Model) => {
+  const names = Object.keys(a)
+  return names.length === Object.keys(b).length && names.every(name => Object.is(a[name], b[name]))
+}
+
 const surfaceOf = (view: Sight | undefined, above: readonly [number, number] | undefined) => view?.size ?? above
 
 const seatsOf = (roster: readonly string[]): readonly Seat[] =>
   roster.map((player, seat) => Object.freeze({ seat, player }))
-
-const DraftOf = Symbol.for("arcadekit/kernel/Draft")
-const draftOf = (value: unknown) => (value as { readonly [DraftOf]?: Draft } | null)?.[DraftOf]
 
 /** Read one player message out of a frame. Anything else in `messages` belongs to another reader. */
 const noteOf = (message: unknown): Note | undefined => {
   if (message === null || typeof message !== "object") return undefined
   const { to, tag } = message as Partial<Note>
   return typeof to === "string" && typeof tag === "string" ? message as Note : undefined
+}
+
+/**
+ * What a frame's body decoded to, so that a rollback re-running the same frame decodes it once.
+ *
+ * A frame can come from another machine, so a body that does not fit its schema is dropped rather than failing the
+ * tick: every peer reads the same bytes with the same schema and drops the same message, and the match goes on.
+ */
+const Dropped = Symbol.for("arcadekit/kernel/Dropped")
+const read = new WeakMap<object, unknown>()
+const bodyOf = (scene: Record_, { tag, body }: Note) => {
+  if (scene.decode === undefined) return body ?? null
+  const known = typeof body === "object" && body !== null ? body : undefined
+  if (known !== undefined && read.has(known)) return read.get(known)
+  let made: unknown
+  try {
+    // A message without fields may arrive as its tag alone.
+    made = scene.decode(tag, body ?? { _tag: tag })
+  } catch {
+    made = Dropped
+  }
+  if (known !== undefined) read.set(known, made)
+  return made
 }
 
 type Picked = Child & { readonly path: string; readonly surface?: readonly [number, number] }
@@ -157,20 +155,6 @@ function arrival(session: Live, seen: Inside): ReadonlyMap<string, Live> {
     byPath.set(path, live)
   }
   return byPath
-}
-
-/** The children of a node. A session node stands for the simulation inside it, so its own children answer in its place. */
-const under = (live: Live): readonly Live[] =>
-  live.children.flatMap(child => child.session === undefined ? [child] : child.children)
-
-/** The reader's children, then each ancestor's children, nearest first, then the root. The reader is never an answer. */
-function lookup(reader: Live, name: string): readonly Live[] {
-  for (let at: Live | undefined = reader; at; at = at.parent) {
-    const found = under(at).filter(live => live !== reader && live.scene.name === name)
-    if (found.length > 0) return found
-    if (!at.parent && at !== reader && at.scene.name === name) return [at]
-  }
-  return []
 }
 
 export interface ProgramOptions {
@@ -348,7 +332,9 @@ export function program(root: Record_, {
           own = saved.get(path)
           // Mounted at the coming commit: a node first ticks after the commit that made it.
           if (own === undefined) return undefined
-        } else if (own?.path !== path) throw new Error(`InvalidCheckpoint: expected ${path}, found ${own?.path}`)
+        } else if (own?.path !== path || own.key !== (child.key ?? null)) {
+          throw new InvalidCheckpoint({ cause: new TypeError(`expected ${path}, found ${own?.path}`) })
+        }
         taken++
         const node = restore ? restore(scene, own) : own
         const live: Live = {
@@ -375,13 +361,30 @@ export function program(root: Record_, {
     })
     if (tier !== "local") {
       const orphan = state.nodes[taken]
-      if (orphan) throw new Error(`InvalidCheckpoint: nothing selects ${orphan.path}`)
+      if (orphan) throw new InvalidCheckpoint({ cause: new TypeError(`nothing selects ${orphan.path}`) })
     }
     return order
   }
 
-  /** Hold one node to the rules its scene declared. */
-  function judge(scene: Record_, node: Node, props: Model, at: number) {
+  /**
+   * Hold one node to its schemas and the rules its scene declared. What its last life already passed is not read twice.
+   *
+   * What passes is frozen: every later tick, a rollback and a reader share these objects, so a handler that wrote
+   * into one would change ticks that already happened.
+   */
+  function judge(scene: Record_, node: Node, props: Model, at: number, last?: Live) {
+    const fit = (part: "model" | "props", value: unknown, held: unknown) => {
+      const check = scene.checks?.[part]
+      if (value === held) return
+      try {
+        check?.(value)
+        freeze(value)
+      } catch (cause) {
+        throw new InvalidState({ scene: node.path, tick: at, part, cause })
+      }
+    }
+    fit("model", node.model, last?.node.model)
+    fit("props", props, last && alike(last.props, props) ? props : undefined)
     if (scene.invariants === undefined) return
     const { model, world } = node
     for (const [rule, holds] of Object.entries(scene.invariants)) {
@@ -431,16 +434,24 @@ export function program(root: Record_, {
           random = next
           return value
         }
-        // `init` is the only place that fills a world from nothing, so it alone receives the writer.
+        // `init` is the only place that fills a world from nothing, so it alone receives the writer. It schedules
+        // the same way, because a timer that runs from the moment a scene exists has no other handler to start it.
         let model: unknown
+        let timers: readonly Timer[] = []
+        const after = (key: string, ticks: number, tag: string, body?: unknown) => {
+          timers = [
+            ...timers.filter(timer => timer.key !== key),
+            { key, due: state.tick + Math.max(1, ticks), tag, ...(body !== undefined && { body }) }
+          ].sort((a, b) => byText(a.key, b.key))
+        }
         const fill = (world: unknown) => {
-          model = scene.init?.({ key, props, random: stream, world }) ?? {}
+          model = scene.init?.({ key, props, random: stream, world, after }) ?? {}
         }
         let world: unknown
         if (scene.world === undefined) fill(undefined)
         else world = initial(scene.world, writer => void fill(writer))
         node = {
-          path, key, mounted: state.tick, opener, model, timers: [], random,
+          path, key, mounted: state.tick, opener, model, timers, random,
           ...(scene.world !== undefined && { world })
         }
       }
@@ -472,7 +483,7 @@ export function program(root: Record_, {
     walk<Above>(state.roster, sight(find, live => desk.get(live)?.model ?? live.node.model), views, {
       own(child, _at, parent) {
         const made = make(child, parent)
-        judge(child.scene, made.node, child.props ?? {}, state.tick)
+        judge(child.scene, made.node, child.props ?? {}, state.tick, made.next.live)
         nodes.push(made.node)
         return made
       },
@@ -524,6 +535,7 @@ export function program(root: Record_, {
     }
 
     const value = (live: Live, action: string) => strongest(hears, input, live, action)
+    const valueOf = (live: Live, player: string, action: string) => received(hears, input, live, player, action)
 
     function run(live: Live, label: string, handler: Record_["step"], given: {
       readonly cause?: string | null
@@ -534,92 +546,32 @@ export function program(root: Record_, {
       if (!handler) return
       const own = desk.get(live)!
       const { cause = null, player = null, from = null, body = null } = given
+      // The same body runs again when a rollback repeats this tick.
+      if (tier !== "local") freeze(body)
       const soil = ground(live)
-      const start: Draft = {
-        model: own.model, timers: own.timers, mail: [], facts: [], effects: [], feeds: [], posted: [], writes: [],
-        depth: 0
+      const start = blank(own.model, own.timers)
+      const call: Call = {
+        live, tick: now, dt, roster, here, body, from, player, own, world: () => soil?.view(), read,
+        value, valueOf, checkpointOf, built: 0
       }
-      /** Every transition the handler built, so one it branched off and threw away cannot pass unnoticed. */
-      let built = 0
-      const transition = (draft: Draft): Transition => {
-        const next = (change: Partial<Draft>) => {
-          built++
-          return transition({ ...draft, ...change, depth: draft.depth + 1 })
-        }
-        const without = (key: string) => draft.timers.filter(timer => timer.key !== key)
-        const made: Transition & { readonly [DraftOf]: Draft } = {
-          [DraftOf]: draft,
-          model: draft.model,
-          set: model => next({ model }),
-          evolve: patch => {
-            const fields = Object.entries(patch).map(([field, change]) => {
-              const previous = (draft.model as Readonly<Record<string, unknown>>)[field]
-              return [field, typeof change === "function" ? (change as (value: unknown) => unknown)(previous) : change]
-            })
-            return next({ model: { ...draft.model as object, ...Object.fromEntries(fields) } })
-          },
-          emit: (tag, body = null) => {
-            const name = live.scene.name, on = `${name}.${tag}`
-            const mail = here.flatMap((to): Mail[] => {
-              const run = to.scene.on?.[on]
-              const hears = run && to.scene.uses?.includes(name) && lookup(to, name).includes(live)
-              return hears ? [{ to, label: on, run, from: live.node.key, body }] : []
-            })
-            return next({
-              facts: [...draft.facts, { scene: name, key: live.node.key, tag, body }],
-              mail: [...draft.mail, ...mail]
-            })
-          },
-          send: (scene, tag, body = null, key) => {
-            const to = lookup(live, scene).find(it => key === undefined || it.node.key === key)
-            if (to?.remote !== undefined) return next({ posted: [...draft.posted, { to, tag, body }] })
-            const run = to?.scene.update?.[tag]
-            return next(to && run ? { mail: [...draft.mail, { to, label: tag, run, from: null, body }] } : {})
-          },
-          after: (key, ticks, tag, body) => next({
-            timers: [...without(key), { key, due: now + Math.max(1, ticks), tag, ...(body !== undefined && { body }) }]
-              .sort((a, b) => byText(a.key, b.key))
-          }),
-          cancel: key => next({ timers: without(key) }),
-          run: effect => next({ effects: [...draft.effects, effect] }),
-          watch: (key, stream) => next({ feeds: [...draft.feeds, { key, stream }] }),
-          unwatch: key => next({ feeds: [...draft.feeds, { key, stream: null }] }),
-          write: change => next({ writes: [...draft.writes, change] })
-        }
-        return made
-      }
-      const returned = handler({
-        ...transition(start), key: live.node.key, props: live.props, tick: now, dt, body, from, player,
-        seat: player === null ? 0 : Math.max(0, roster.indexOf(player)),
-        input: action => value(live, action),
-        get: (scene, key) => {
-          const target = lookup(live, scene).find(it => key === undefined || it.node.key === key)
-          return target && read(target)
-        },
-        all: scene => new Map(lookup(live, scene).map(it => [it.node.key, read(it)])),
-        random: () => {
-          const [value, next] = draw(own.random)
-          own.random = next
-          return value
-        },
-        world: soil?.view(),
-        inputOf: (player, action) => received(hears, input, live, player, action),
-        // A session is a child of this node, so one name of its own `children` addresses it.
-        checkpoint: name => {
-          const child = live.children.find(it => it.slot === name && it.session !== undefined)
-          return child && checkpointOf?.(child.node.path)
-        }
-      } satisfies Turn)
+      const returned = handler(new Turn(start, call))
       const end = draftOf(returned) ?? { ...start, model: returned }
       // A handler keeps one chain of transitions. Any other link it built is work it dropped: a lost `evolve`, or a
       // world edit that would never reach the world.
-      if (end.depth !== built) throw new Error(`${live.scene.name}.${label} discarded a transition`)
+      if (end.depth !== call.built) throw new Error(`${live.scene.name}.${label} discarded a transition`)
       if (end.writes.length > 0 && soil === undefined) {
         throw new TypeError(`${live.scene.name} has no world to write`)
       }
       for (const change of end.writes) soil!.write(change)
       if (cause !== null && end.model !== own.model) changed.set(live, cause)
-      own.model = end.model
+      if (end.model !== own.model) {
+        // Later handlers and other scenes read this before the commit judges it.
+        try {
+          own.model = freeze(end.model)
+        } catch (cause) {
+          throw new InvalidState({ scene: live.node.path, tick: now, part: "model", cause })
+        }
+      }
       own.timers = end.timers
       outbox.push(...end.mail.map(mail => ({ ...mail, sender: live, cause })))
       facts.push(...end.facts.map(fact => ({ ...fact, sender: live })))
@@ -701,7 +653,10 @@ export function program(root: Record_, {
           const official = player === authority && scene.authorized?.includes(note.tag) === true
           const admitted = (mine || official) &&
             (tier === "local" ? listens(live, player) : live.owner === null || live.owner === player)
-          if (admitted) run(live, note.tag, scene.update?.[note.tag], { cause: player, player, body: note.body ?? null })
+          if (!admitted) continue
+          const body = bodyOf(scene, note)
+          if (body === Dropped) continue
+          run(live, note.tag, scene.update?.[note.tag], { cause: player, player, body })
         }
       }
     }

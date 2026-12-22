@@ -1,5 +1,5 @@
 /** A session that runs for hours must hold no more than one that just started. */
-import { Effect, Schema } from "effect"
+import { Effect, Schema, SchemaGetter } from "effect"
 import { describe, expect, it } from "vitest"
 import { Actions, Event, Scene, Session } from "arcadekit"
 import { Screen } from "arcadekit/browser"
@@ -20,7 +20,7 @@ const CounterLogic = Counter.logic({
 describe("bounded memory", () => {
   it("keeps only the retained window of confirmed input and fingerprints", () =>
     Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-      const session = Session.run(Session.local(CounterLogic), { retain: 4, checkpointInterval: 1 })
+      const session = Session.run(Session.local(CounterLogic), { role: "authority", retain: 4, checkpointInterval: 1 })
       for (let i = 0; i < 40; i++) yield* session.tick({})
       const { line } = session
       expect(line.confirmed.tick).toBe(40)
@@ -36,6 +36,27 @@ describe("bounded memory", () => {
       expect(() => line.verify(1, "nonsense")).not.toThrow()
       expect(() => line.verify(40, "nonsense")).toThrow()
     }))))
+
+  it("fingerprints no session that has no peer, because one costs a whole checkpoint", () =>
+    Effect.runPromise(Effect.gen(function*() {
+      let saved = 0
+      const Weighty = Scene.simulation({
+        name: "Weighty",
+        model: Schema.Int.pipe(Schema.decodeTo(Schema.Int, {
+          decode: SchemaGetter.passthrough(),
+          encode: SchemaGetter.transform(n => { saved++; return n })
+        }))
+      })
+      const child = Session.local(Weighty.logic({ init: () => 0 }))
+      const count = (options: { readonly role?: "authority" }) => Effect.gen(function*() {
+        const session = Session.run(child, options)
+        const before = saved
+        for (let i = 0; i < 120; i++) yield* session.tick({})
+        return saved - before
+      })
+      expect(yield* count({})).toBe(0)
+      expect(yield* count({ role: "authority" })).toBeGreaterThan(0)
+    })))
 
   it("hands each confirmed fact to the tree exactly once and keeps none after", () =>
     Effect.runPromise(Effect.scoped(Effect.gen(function*() {

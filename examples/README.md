@@ -6,7 +6,7 @@ Each folder holds one project: its scene, views, art and the `play-*` script tha
 
 ## Pair a renderer with HTML controls
 
-Start with [Domino Run](dominoes/dominoes-view.ts) for Three.js or [Orbit Survey](spatial/spatial-canvas.ts) for Canvas. Both place a renderer inside an Effect UI layout with `h.viewport(board)`. Pass that browser scene and a container to `BrowserHost.run`. The board, HUD and buttons share one running game.
+Start with [Domino Run](dominoes/dominoes-view.ts) for Three.js or [Orbit Survey](spatial/spatial-canvas.ts) for Canvas. Both place a renderer inside an Effect UI layout with `h.viewport(Board)`. Pass that view and a container to `Screen.run`. The board, HUD and buttons are views of one scene.
 
 | Task | Example |
 | --- | --- |

@@ -1,5 +1,6 @@
 import { Schema } from "effect"
-import { Input, Scene, Tick } from "arcadekit"
+import { Actions, Player, Scene } from "arcadekit"
+import { Story } from "arcadekit/testing"
 
 export const gems = [
   { x: 128, height: 28 },
@@ -9,17 +10,22 @@ export const gems = [
 export const finish = 304
 const start = { x: 16, height: 0, vy: 0, collected: [] }
 
-export const Run = Scene.define({
-  name: "Gem Run",
-  clock: Tick.fixed(60),
-  input: Input.layout({ jump: Input.button() }),
+export const Pad = Actions.actions("pad", {
+  jump: Actions.button([Actions.key("Space"), Actions.press()])
+})
+
+export const Run = Scene.simulation({
+  name: "GemRun",
+  input: { jump: Pad.jump },
   model: Schema.Struct({
     x: Schema.Finite,
     height: Schema.Finite,
     vy: Schema.Finite,
     collected: Schema.Array(Schema.Int)
   })
-}).logic({
+})
+
+export const RunLogic = Run.logic({
   init: () => start,
   step({ model, input, dt }) {
     if (model.x >= finish) return start
@@ -37,13 +43,16 @@ export const Run = Scene.define({
   }
 })
 
+const you = Player.Id.make("0")
+
+/** Play one lap that jumps on a tick, and keep the runner's model after every tick. */
 export function simulate(jumpTick: number) {
-  let state = Run.initial({})
-  const frames = [state]
-  while (state.model.x < finish) {
-    const jump = state.tick + 1 === jumpTick
-    state = Run.step(state, { input: { jump } }).state
-    frames.push(state)
+  const story = Story.simulate(RunLogic, { roster: [you] })
+  const frames = [story.model(Run)!]
+  while (frames.at(-1)!.x < finish) {
+    story.hold(you, Pad.jump, frames.length === jumpTick)
+    story.tick()
+    frames.push(story.model(Run)!)
   }
   return frames
 }

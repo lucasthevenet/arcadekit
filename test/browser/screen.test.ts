@@ -4,7 +4,7 @@ import { Context, Effect, Layer, Schema } from "effect"
 import { KeyValueStore } from "effect/persistence"
 import { userEvent } from "vitest/browser"
 import { Actions, Message, Player, Scene, Session } from "arcadekit"
-import { Screen } from "arcadekit/browser"
+import { Canvas, Screen } from "arcadekit/browser"
 
 const Pad = Actions.actions("probe", { load: Actions.button([Actions.key("KeyL")]) })
 
@@ -164,4 +164,58 @@ it.live("an HTML view of a scene with actions keeps the input element and reads 
     yield* until(() => expect(element.querySelector("#held")!.textContent).toBe("down"))
     yield* Effect.promise(() => userEvent.keyboard("{/l}"))
     yield* until(() => expect(element.querySelector("#held")!.textContent).toBe("up"))
+  }))
+
+class Remap extends Message.make("Remap") {}
+
+it.live("a page that provides no store keeps its bindings while it is open", () => Effect.gen(function*() {
+  const element = yield* mount
+  const Setup = Scene.local({ name: "Setup", messages: [Remap] })
+  const SetupLogic = Setup.logic({
+    uses: [Actions.Bindings],
+    update: {
+      Remap: $ => $.send(Actions.Bindings, new Actions.Rebind({
+        seat: 0, binding: { action: Pad.load.id, sources: [Actions.key("KeyQ")] }
+      }))
+    }
+  })
+  const SetupView = Screen.scene(SetupLogic).make({
+    view: h => h.button.attrs({ class: "setup" }).on("click", new Remap())
+      .children(h.get(Actions.Bindings).label(0, Pad.load))
+  })
+  yield* Effect.forkScoped(Screen.run(SetupView, element, { actions: [Pad] }))
+  const button = () => element.querySelector<HTMLElement>(".setup")!
+  yield* until(() => expect(button()?.textContent).toContain("L"))
+  button().click()
+  yield* until(() => expect(button().textContent).toContain("Q"))
+}))
+
+it.live("a page that is one game shows a renderer panel or a screen of it, with its seats, seed and props", () =>
+  Effect.gen(function*() {
+    const Tug = Scene.simulation({
+      name: "Tug", props: Schema.Struct({ rope: Schema.Int }), model: Schema.Struct({ pull: Schema.Int, luck: Schema.Finite }),
+      input: { load: Pad.load }
+    })
+    const TugLogic = Tug.logic({
+      init: $ => ({ pull: $.props.rope, luck: $.random() }),
+      press: { load: $ => $.evolve({ pull: n => n + 1 }) }
+    })
+    const TugScreen = Screen.scene(TugLogic).make({
+      view: (h, model) => h.p.attrs({ class: "tug", "data-luck": String(model.luck) })
+        .children(`${model.pull} for ${h.seats.length}`)
+    })
+    const TugPanel = Canvas.scene(TugLogic).make({
+      size: [40, 20], view: (h, model) => h.rect("rope", { x: 0, y: 0, width: model.pull, height: 20, fill: "red" })
+    })
+    const html = yield* mount, painted = yield* mount
+    const options = { props: { rope: 5 }, seats: 2, seed: 9 }
+    yield* Effect.forkScoped(Screen.run(Screen.game(TugScreen, options), html, { actions: [Pad], seats: 2 }))
+    yield* Effect.forkScoped(Screen.run(Screen.game(TugPanel, { ...options, label: "A rope" }), painted, { actions: [Pad] }))
+    const shown = () => html.querySelector<HTMLElement>("main > .tug")
+    yield* until(() => expect(shown()?.textContent).toBe("5 for 2"))
+    yield* Effect.promise(() => userEvent.keyboard("l"))
+    yield* until(() => expect(shown()?.textContent).toBe("6 for 2"))
+    const seeded = Session.run(Session.local(TugLogic, options)).state.nodes[0]!.model as { readonly luck: number }
+    expect(Number(shown()?.dataset["luck"])).toBe(seeded.luck)
+    yield* until(() => expect(painted.querySelector("main canvas")?.getAttribute("aria-label")).toBe("A rope"))
   }))

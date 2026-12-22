@@ -7,6 +7,8 @@ import { commands, Offline } from "./internal/commands.js"
 import type { Ticket } from "./Message.js"
 import type * as Player from "./Player.js"
 import { local as bindPlayer } from "./internal/dispatch.js"
+import { reads, type Address, type Reads, type ShapeIn } from "./internal/kernel/reading.js"
+import type { State } from "./internal/kernel/records.js"
 import * as Kernel from "./internal/kernel/session.js"
 import * as Effect from "effect/Effect"
 import * as Fiber from "effect/Fiber"
@@ -269,9 +271,51 @@ export function start<T extends Scene.Any, F, A>(
 // Kernel sessions. A simulation of the new kernel, behind a clock, a seed, a roster and a checkpoint of its own.
 // ---------------------------------------------------------------------------------------------------------------------
 
-export type { Plan, Child, OpenOptions, Running } from "./internal/kernel/session.js"
+export type { Plan, Child, OpenOptions } from "./internal/kernel/session.js"
+export type { Reads } from "./internal/kernel/reading.js"
 
 type Root = Scene.Shape & { readonly tier: "simulation" }
+
+/**
+ * A session a host drives itself. `model` and `world` read the predicted commit.
+ *
+ * @category Sessions
+ * @since 1.0.0-alpha.3
+ */
+export interface Running<E = never, R = never> extends Omit<Kernel.Running<E, R>, "send"> {
+  /** Queue a player's message for the next tick. It is dropped unless the scene accepts it from this player. */
+  readonly send: {
+    <C extends Scene.AnyContract>(
+      player: string, scene: C, message: ShapeIn<C>["submits"] | ShapeIn<C>["authorizes"], ...key: Address<C>
+    ): void
+    /** The same for a host that relays messages and knows the scene only by name. */
+    (player: string, scene: string, message: { readonly _tag: string }, key?: string): void
+  }
+}
+
+/**
+ * Read one commit of a session by contract. `session.model` reads the prediction, which is what a game draws. Use this
+ * for the commit every peer agrees on.
+ *
+ * @example
+ * ```ts
+ * import { Scene, Session } from "arcadekit"
+ * import { Effect, Schema } from "effect"
+ *
+ * const Counter = Scene.simulation({ name: "Counter", model: Schema.Struct({ ticks: Schema.Int }) })
+ * const CounterLogic = Counter.logic({ init: () => ({ ticks: 0 }), step: $ => $.evolve({ ticks: n => n + 1 }) })
+ *
+ * const program = Effect.gen(function*() {
+ *   const session = Session.run(Session.local(CounterLogic))
+ *   yield* session.tick()
+ *   return Session.at(session.confirmed).model(Counter)?.ticks
+ * })
+ * ```
+ *
+ * @category Sessions
+ * @since 1.0.0-alpha.3
+ */
+export const at = (commit: State): Reads => reads(() => commit)
 
 export interface LocalOptions {
   /** Seat n plays roster slot n. The option is live: raising it admits a player, lowering it lets one leave. */
@@ -377,6 +421,6 @@ export function online<S extends Root, U, B, R>(
  */
 export function run<L extends Scene.AnyLogic, E = never, R = never>(
   child: Kernel.Child<L>, options: Kernel.OpenOptions<E, R> = {}
-): Kernel.Running<E, R> {
-  return Kernel.open<E, R>(child as Kernel.Child<Scene.AnyLogic>, options)
+): Running<E, R> {
+  return Kernel.open<E, R>(child as Kernel.Child<Scene.AnyLogic>, options) as Running<E, R>
 }

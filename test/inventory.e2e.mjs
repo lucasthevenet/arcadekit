@@ -1,127 +1,127 @@
 import { strict as assert } from "node:assert"
-import { build } from "esbuild"
-import { buildExample, test } from "./example-browser.mjs"
 import { Effect } from "effect"
-import { Session } from "arcadekit"
+import { Player } from "arcadekit"
 import { Replay } from "arcadekit/replay"
-import { Brew, Deliver, Gather, Moonbrew, Move, ReturnItem, coins } from "../examples/inventory/inventory.ts"
+import { Story } from "arcadekit/testing"
+import {
+  Bench, BenchView, Brew, Deliver, Moonbrew, Pluck, Return, Split, Touch
+} from "../examples/inventory/inventory.ts"
+import { browserTest, checkSessionReplay } from "./example-browser.mjs"
 
-test("Moonbrew crafting and replay agree across runtimes", async ({ browser }) => {
-  const run = await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-    const game = yield* Session.open(Moonbrew, {})
-    const recorder = yield* Replay.record(game, { checkpointInterval: 4 })
-    const gather = item => new Gather({ item })
-    const brew = recipe => new Brew({ recipe })
-    const deliver = recipe => new Deliver({ recipe })
-    const messages = [
-      new Move({ from: 0, to: 7, one: true }),
-      new ReturnItem({ slot: 7 }),
-      brew("Rose"), brew("Rose"), deliver("Rose"), deliver("Rose"),
-      brew("Dew"), gather("Moonleaf"), gather("Moonleaf"), brew("Dew"), deliver("Dew"),
-      gather("Starcap"), gather("Sunberry"), gather("Starcap"), gather("Sunberry"),
-      brew("Dusk"), deliver("Dusk")
-    ]
-    const checkpoints = []
-    const rejected = []
-    for (const message of messages) {
-      yield* game.send(message)
-      const { state, events } = yield* game.step()
-      for (const e of events) {
-        if (["Blocked", "AlreadyBrewed", "KeepPotion"].includes(e._tag)) {
-          rejected.push(e._tag)
-        }
-      }
-      if ([3, 7, messages.length].includes(state.tick)) checkpoints.push(yield* game.checkpoint)
-    }
-    assert.deepEqual(rejected, ["AlreadyBrewed", "Blocked", "Blocked"])
-    assert.equal(yield* game.read(s => coins(s.model)), 75)
-    return { json: Replay.encode(yield* recorder.stop), checkpoints }
-  })))
+/** A whole shift at the bench in Node, as the frames the shop recorded. */
+const record = Effect.gen(function*() {
+  const story = yield* Story.run(BenchView, { roster: [Player.Id.make("first")] })
+  const bench = message => Effect.andThen(story.send(Bench, message), story.tick(3))
+  const shop = (...messages) =>
+    Effect.andThen(Effect.forEach(messages, message => story.send(Moonbrew, message)), story.tick(3))
+  const bag = Effect.map(story.model(Moonbrew), game => game.bag)
+  const note = Effect.map(story.model(Bench), seen => seen.note)
 
-  const bundle = await build({
-    stdin: {
-      contents: `import { Effect } from "effect"
-        import { Session } from "arcadekit"
-        import { Replay } from "arcadekit/replay"
-        import { Moonbrew } from "./examples/inventory/inventory.ts"
-        export const verify = json => Effect.runPromise(Effect.gen(function*() {
-          const tape = yield* Replay.decode(json)
-          const game = Moonbrew
-          const brewed = yield* Replay.seek(game, tape, 3)
-          const refused = yield* Replay.seek(game, tape, 7)
-          const end = yield* Replay.verify(game, tape)
-          return [brewed.checkpoint, refused.checkpoint, end.checkpoint]
-        }))`,
-      resolveDir: process.cwd()
-    },
-    bundle: true, globalName: "moonbrew", write: false
-  })
+  yield* bench(new Touch({ slot: 0 }))
+  yield* bench(new Split())
+  yield* bench(new Touch({ slot: 7 }))
+  assert.equal((yield* bag).slots[7]?.quantity, 1, "one Moonleaf was split into the last slot")
+  yield* bench(new Touch({ slot: 7 }))
+  yield* bench(new Return())
+  assert.equal((yield* bag).slots[7], null)
 
-  const html = await buildExample("inventory")
-  const errors = []
-  const open = async (width, hasTouch = false) => {
-    const page = await browser.newPage({ viewport: { width, height: 844 }, hasTouch })
-    page.setDefaultTimeout(4000)
-    page.on("pageerror", e => errors.push(e.message))
-    page.on("request", r => errors.push(r.url()))
-    await page.setContent(html)
-    const press = id => hasTouch ? page.locator("#" + id).tap() : page.locator("#" + id).click()
-    const label = id => page.locator("#" + id).getAttribute("aria-label")
-    const value = id => page.locator("#" + id).innerText()
-    return { page, press, label, value }
-  }
-  const { page, press, value, label } = await open(1180)
-  await page.addScriptTag({ content: bundle.outputFiles[0].text })
-  assert.deepEqual(await page.evaluate(json => moonbrew.verify(json), run.json), run.checkpoints)
-  await page.locator("#slot-0").press("Enter")
+  // Asking twice in one tick: the second ask is refused, and the bench says so.
+  yield* shop(new Brew({ recipe: "Rose" }), new Brew({ recipe: "Rose" }))
+  assert.equal(yield* note, "You already brewed that order.")
+  yield* shop(new Deliver({ recipe: "Rose" }), new Deliver({ recipe: "Rose" }))
+  assert.equal(yield* note, "Gather 1 more Rose")
+
+  yield* shop(new Brew({ recipe: "Dew" }))
+  assert.equal(yield* note, "Gather 2 more Moonleaf")
+  for (let i = 0; i < 2; i++) yield* bench(new Pluck({ item: "Moonleaf" }))
+  yield* shop(new Brew({ recipe: "Dew" }), new Deliver({ recipe: "Dew" }))
+  for (const item of ["Starcap", "Sunberry", "Starcap", "Sunberry"]) yield* bench(new Pluck({ item }))
+  yield* shop(new Brew({ recipe: "Dusk" }), new Deliver({ recipe: "Dusk" }))
+
+  const end = yield* story.model(Moonbrew)
+  assert.equal(end.delivered.slots.filter(Boolean).length, 3, "every order was delivered")
+  const taken = yield* story.recording(Moonbrew)
+  assert.ok(taken, "the shift recorded nothing")
+  return Replay.encodeSession(taken)
+})
+
+browserTest("inventory", async open => {
+  const page = await open(1180)
+  await checkSessionReplay(page, "inventory", "MoonbrewLogic", record, 7)
+
+  const press = (id, touch = false) => touch ? page.locator("#" + id).tap() : page.locator("#" + id).click()
+  const until = (id, attribute, pattern) =>
+    page.waitForFunction(([at, of, re]) => {
+      const found = document.getElementById(at)
+      const value = of === "text" ? found?.innerText : found?.getAttribute(of)
+      return value !== undefined && value !== null && new RegExp(re).test(value)
+    }, [id, attribute, pattern.source])
+
+  await press("slot-0")
+  await until("slot-0", "aria-pressed", /true/)
   await press("split")
   await press("slot-1")
-  assert.match(await value("feedback"), /empty or matching/)
+  await until("feedback", "text", /empty or matching/)
+  // The refusal left the stack in hand, so the next slot still receives it.
   await press("slot-7")
-  assert.match(await label("slot-7"), /Moonleaf ×1/)
+  await until("slot-7", "aria-label", /Moonleaf ×1/)
   await press("slot-7")
   await press("return")
-  assert.match(await label("slot-7"), /Empty/)
+  await until("slot-7", "aria-label", /Empty/)
   await press("reset")
+  await until("slot-7", "aria-label", /Empty/)
   await press("order-Dusk")
-  assert.match(await value("action"), /Starcap/)
+  await until("action", "text", /Starcap/)
   assert.ok(await page.locator("#action").isDisabled())
   await press("gather-Starcap")
+  await until("action", "text", /Brew Dusk Tonic ×2/)
   await press("action")
-  assert.match(await value("action"), /Deliver for 40/)
+  await until("action", "text", /Deliver for 40/)
   await press("slot-1")
+  await until("slot-1", "aria-pressed", /true/)
   assert.ok(await page.locator("#return").isDisabled())
   await press("split")
   await press("slot-6")
-  assert.match(await label("slot-6"), /Dusk Tonic ×1/)
+  await until("slot-6", "aria-label", /Dusk Tonic ×1/)
   await press("action")
-  assert.equal(await value("coins"), "40")
-  assert.match(await label("slot-6"), /Empty/)
+  await until("coins", "text", /^40$/)
+  await until("slot-6", "aria-label", /Empty/)
   await press("reset")
-  assert.equal(await value("coins"), "0")
+  await until("coins", "text", /^0$/)
   await page.close()
 
   const phone = await open(390, true)
-  await phone.press("action")
-  assert.match(await phone.value("action"), /Deliver for 15/)
-  await phone.press("action")
-  assert.equal(await phone.value("progress"), "1 / 3 filled")
-  await phone.press("gather-Moonleaf")
-  await phone.press("action")
-  await phone.press("action")
-  for (const item of ["Sunberry", "Starcap", "Starcap", "Sunberry"]) await phone.press("gather-" + item)
-  await phone.press("action")
-  await phone.press("action")
-  assert.equal(await phone.value("coins"), "75")
-  assert.equal(await phone.value("capacity"), "0 / 8 slots")
-  assert.ok(await phone.page.locator("#splash").isVisible())
-  await phone.press("again")
-  assert.equal(await phone.value("coins"), "0")
-  assert.equal(await phone.value("progress"), "0 / 3 filled")
+  const tap = id => phone.locator("#" + id).tap()
+  const wait = (id, pattern) =>
+    phone.waitForFunction(([at, re]) => new RegExp(re).test(document.getElementById(at).innerText), [id, pattern.source])
+  await tap("action")
+  await wait("action", /Deliver for 15/)
+  await tap("action")
+  await wait("progress", /1 \/ 3 filled/)
+  await tap("gather-Moonleaf")
+  await wait("action", /Brew Crystal Dew/)
+  await tap("action")
+  await wait("action", /Deliver for 20/)
+  await tap("action")
+  await wait("progress", /2 \/ 3 filled/)
+  for (const item of ["Sunberry", "Starcap", "Starcap", "Sunberry"]) await tap("gather-" + item)
+  await wait("action", /Brew Dusk Tonic ×2/)
+  await tap("action")
+  await wait("action", /Deliver for 40/)
+  await tap("action")
+  await wait("coins", /^75$/)
+  await wait("capacity", /^0 \/ 8 slots$/)
+  assert.ok(await phone.locator("#splash").isVisible())
+  await tap("again")
+  await wait("coins", /^0$/)
+  await wait("progress", /0 \/ 3 filled/)
   for (const width of [320, 375, 390, 620, 720, 850, 851, 1001, 1100]) {
-    await phone.page.setViewportSize({ width, height: 844 })
-    assert.ok(await phone.page.evaluate(() => document.body.scrollWidth <= innerWidth &&
-      [...document.querySelectorAll("button")].every(b => b.scrollWidth <= b.clientWidth)), "Layout at " + width)
+    await phone.setViewportSize({ width, height: 844 })
+    assert.ok(
+      await phone.evaluate(() =>
+        document.body.scrollWidth <= innerWidth &&
+        [...document.querySelectorAll("button")].every(b => b.scrollWidth <= b.clientWidth)),
+      "Layout at " + width
+    )
   }
-  assert.deepEqual(errors, [])
 })

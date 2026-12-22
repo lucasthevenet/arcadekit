@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import { Effect, Latch, Schema, Stream } from "effect"
 import { Message, Session, Scene } from "arcadekit"
 import { Command, Subscription } from "arcadekit/commands"
-import { Rink } from "../examples/rink/rink.ts"
+import { Rink } from "./legacy-rink.ts"
 import { forecast, Forecast, type Route } from "../examples/commands/commands.ts"
 
 function until(done: () => boolean) {

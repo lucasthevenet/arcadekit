@@ -4,7 +4,7 @@ import { Effect } from "effect"
 import { createMockAdapter, getMockGPUDeviceInstrumentation, type Gpu, type Surface } from "vgpu/mock"
 import { Renderer } from "arcadekit/browser"
 import { Vgpu } from "@arcadekit/vgpu"
-import { Rink } from "../examples/rink/rink.ts"
+import { Rink } from "./legacy-rink.ts"
 
 function setup() {
   let target: GPUCanvasConfiguration | undefined

@@ -19,6 +19,7 @@ type Source =
   | "internal/kernel/routing.ts"
   | "internal/kernel/session.ts"
   | "internal/kernel/timeline.ts"
+  | "input/sampler.ts"
 
 type Edits = readonly (readonly [from: string, to: string])[]
 
@@ -133,7 +134,7 @@ const sabotages: readonly Sabotage[] = [
   { rule: "a refused checkpoint takes down the tree instead of its own subtree",
     breaks: "leaves the session unmounted and says why when the checkpoint is not this logic's",
     file: "internal/kernel/local.ts",
-    edits: [["links.set(path, { room: null, status: \"rejected\", member: null, reason: String(cause) })",
+    edits: [["links.set(path, { room: null, status: \"rejected\", member: null, reason: cause instanceof Error ? cause.message : String(cause) })",
       "throw cause"]] },
 
   // Bounded memory
@@ -168,6 +169,24 @@ const sabotages: readonly Sabotage[] = [
     breaks: "leaves the room when its session child is deselected", file: "internal/kernel/program.ts",
     edits: [["  const before = new Map(here.map(live => [live.node.path, live]))",
       "  const before = new Map(order.map(live => [live.node.path, live]))"]] },
+
+  // Where a pointer landed: a zone is a region of the page, a surface is the drawing the player aimed at
+  { rule: "a surface source answers off the surface too",
+    breaks: "a surface pointer reads the canvas under it and ignores the page around it",
+    file: "input/sampler.ts",
+    edits: [
+      ["(source.surface !== true || at.on !== undefined)", "(source.surface !== true || at.x !== undefined)"],
+      ["          const at = onSurface()\n", "          const at = onSurface() ?? { x: mouse.x, y: mouse.y }\n"]
+    ] },
+  { rule: "a surface axis measures from the page rather than from the surface",
+    breaks: "a surface pointer reads the canvas under it and ignores the page around it",
+    file: "input/sampler.ts",
+    edits: [["          return at === undefined ? 0 : clamp(2 * at[source.axis] - 1)",
+      "          return at === undefined ? 0 : mouse[source.axis]"]] },
+  { rule: "a session's frozen flag is read on every pass, not only at its open", breaks: "pausing stops the night's clock",
+    file: "internal/kernel/local.ts",
+    edits: [["if (running?.plan.mode === \"local\") running.freeze(child.session.frozen)",
+      "if (running?.plan.mode === \"local\") running.freeze(running.plan.frozen)"]] },
   // A machine plays one member of a room, whoever else the roster holds.
   { rule: "a view inside an online session takes the whole roster for its own stations",
     breaks: "shows a view inside the match the one station this machine plays",
@@ -186,7 +205,7 @@ const suites = [
   "test/scene-online.test.ts", "test/scene-memory.test.ts", "test/scene-link.test.ts",
   "test/scene-seats.test.ts",
   "test/scene-policy.test.ts", "test/scene-feeds.test.ts", "test/scene-save.test.ts",
-  "test/scene-paint.test.ts", "test/scene-audio.test.ts"
+  "test/scene-paint.test.ts", "test/scene-audio.test.ts", "test/timers.test.ts", "test/actions.test.ts"
 ]
 
 const root = join(dirname(import.meta.dirname), "")

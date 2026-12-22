@@ -1,37 +1,57 @@
 ---
-title: "Schedule messages and split random streams"
+title: "Schedule messages and use random numbers"
 topics: [core]
 ---
 
-The `init`, `update` and `step` handlers can schedule typed scene messages. Delays are positive integer simulation ticks. Pausing the scene pauses its timers.
+A simulation reads no clock and calls no `Math.random`. It counts ticks and draws from a seeded stream, so every machine and every replay sees the same run.
+
+## Schedule a message
+
+`$.after(key, ticks, message)` delivers a message to the same scene later. A garden that grows once a second for five seconds:
 
 ```ts
 import { Schema } from "effect"
-import { Message, Event, Scene, Tick } from "arcadekit"
+import { Event, Message, Scene } from "arcadekit"
+import { Story } from "arcadekit/testing"
 
 class Grew extends Event.make("Grew") {}
 class Grow extends Message.make("Grow") {}
-const Garden = Scene.define({
-  name: "Garden", clock: Tick.fixed(30), model: Schema.Int, messages: [Grow], events: [Grew]
-}).logic({
-  init($) {
-    $.after("first", 1, new Grow())
-    $.every("season", 30, new Grow())
-    return 0
+
+const Garden = Scene.simulation({
+  name: "Garden", model: Schema.Struct({ height: Schema.Int }), messages: [Grow], events: [Grew]
+})
+const GardenLogic = Garden.logic({
+  init: $ => {
+    $.after("season", 60, new Grow())
+    return { height: 0 }
   },
   update: {
-    Grow($) {
-      const count = $.model
-      if (count >= 5) $.cancel("season")
-      return $.set(count + 1 + Math.floor($.random.for("growth")() * 2)).emit(new Grew())
+    Grow: $ => {
+      const height = $.model.height + 1 + Math.floor($.random() * 2)
+      const grown = $.set({ height }).emit(new Grew())
+      return height < 5 ? grown.after("season", 60, new Grow()) : grown
     }
   }
 })
+
+const story = Story.simulate(GardenLogic, { seed: 7 })
+story.tick(60)
+console.log(story.model(Garden)!.height > 0) // true
 ```
 
-- A key identifies one pending timer. Scheduling with that key replaces it. `cancel(key)` returns whether it removed a timer. A recurring timer schedules its next occurrence before dispatch, so it can cancel itself.
-- At tick start the scene takes the complete due batch. It runs those messages in ascending key order before external messages. Handlers can only change future ticks. `frame.scheduled` pairs timer keys with receipts, and `frame.receipts` corresponds to external messages alone.
-- `$.random()` keeps the original seeded sequence. `$.random.for(key)` returns a draw function for a separate stream derived from the initial seed. Reusing the same name continues that stream. Use stable keys, since the scene retains each used cursor. ECS systems can also use named streams. Keep all draw functions inside their callback.
-- Checkpoints include future timers, message payloads and stream cursors. Replay compares scheduled receipts and regenerates them from simulation state. Old checkpoints without an original seed start new named streams from the saved default cursor.
+- A delay is a whole number of ticks, at least one. Ticks run 60 times a second unless the host sets another `clock`. `$.dt` is the length of one tick in seconds.
+- The key names one pending timer. Scheduling the same key again replaces it, and `$.cancel(key)` removes it.
+- Outside `init`, `after` and `cancel` are part of the transition like `set`, so return the result. To repeat, let the handler schedule the next one.
+- Due timers run at the start of a tick, before player messages, in the order of their keys.
+- Timers belong to the scene. They end when it unmounts, stop while its session is frozen and are saved in its [checkpoint](/guides/save/).
+- `$.tick` is the session's tick, not the scene's age. A scene that needs its own time counts `ticks` in its model.
 
-Run `pnpm run test:timers` for a browser replay and `pnpm run bench:timers` for 512 recurring timers across 16 streams.
+## Draw random numbers
+
+`$.random()` returns a number from zero up to one. Each scene has a stream of its own, derived from the session's seed and the scene's place in the tree. A draw in one scene never changes the numbers another scene gets, so put a rule that needs independent luck in a child scene. A cosmetic scene can draw as often as it likes without moving the enemies.
+
+The seed is an option of the session, as in `Session.local(GardenLogic, { seed: 7 })`. A checkpoint keeps the position of every stream.
+
+[Entity systems](/guides/ecs/) draw from the same stream with `random()`. They can also call `random.for("sparks")` for a stream derived from the seed, the scene, the tick and that name. It starts fresh on every tick.
+
+Try [Starfall](../../../../../../examples/timers/timers.ts). Repainting its sky draws random numbers and leaves every star where it was.

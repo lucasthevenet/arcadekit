@@ -189,7 +189,8 @@ test("a zoned axis follows a finger dragged across its own half", () => {
 test("every physical source a seat can be bound to round trips through the binding codec", () => {
   const sources: readonly Actions.Source[] = [
     Actions.key("Space"), Actions.pad("South"), Actions.press({ device: "touch", zone: left }),
-    Actions.keys("KeyA", "KeyD"), Actions.padAxis("LeftX"), Actions.pointer("x", { zone: right }),
+    Actions.keys("KeyA", "KeyD"), Actions.padAxis("LeftX"), Actions.padAxis("LeftY", { deadZone: 0.15, curve: 2 }),
+    Actions.pointer("x", { zone: right }),
     Actions.wheel("y")
   ]
   for (const source of sources) {
@@ -197,4 +198,68 @@ test("every physical source a seat can be bound to round trips through the bindi
     assert.deepEqual(Schema.decodeUnknownSync(Schema.Array(Actions.Source))(JSON.parse(text)), [source])
   }
   assert.throws(() => Actions.press({ zone: { x: 0.8, y: 0, width: 0.5, height: 1 } }), RangeError)
+})
+
+test("a resting stick reads nothing inside its dead zone, and leaves it from zero", () => {
+  const Helm = Actions.actions("helm", {
+    steer: Actions.axis([Actions.padAxis("LeftX", { deadZone: 0.2 }), Actions.keys("KeyA", "KeyD")]),
+    aim: Actions.axis([Actions.padAxis("RightX", { deadZone: 0.2, curve: 2 })])
+  })
+  const seats = TestDevices.seats({ actions: [Helm] })
+  const stick = (at: number) => seats.axis(0, "LeftX", at).axis(0, "RightX", at).sample()[0]!
+  // A worn stick rests off its center. It must not steer, nor beat a key.
+  assert.deepEqual(stick(0.2).actions, {})
+  assert.deepEqual(stick(-0.12).actions, {})
+  assert.equal(Actions.read(seats.key("KeyA", true).sample()[0]!, Helm.steer), -1)
+  seats.key("KeyA", false)
+  assert.ok(Actions.read(stick(0.21), Helm.steer) < 0.02)
+  assert.ok(Math.abs(Actions.read(stick(-0.6), Helm.steer) + 0.5) < 1e-12)
+  assert.ok(Math.abs(Actions.read(stick(-0.6), Helm.aim) + 0.25) < 1e-12)
+  assert.equal(Actions.read(stick(1), Helm.aim), 1)
+  for (const options of [{ deadZone: 1 }, { deadZone: -0.1 }, { deadZone: Number.NaN }, { curve: 0 }]) {
+    assert.throws(() => Actions.padAxis("LeftX", options), RangeError)
+  }
+})
+
+const Chart = Actions.actions("map", {
+  x: Actions.axis([Actions.pointer("x", { surface: true })]),
+  y: Actions.axis([Actions.pointer("y", { surface: true })]),
+  place: Actions.button([Actions.press({ surface: true })])
+})
+
+test("a surface pointer reads the canvas under it and ignores the page around it", () => {
+  const seats = TestDevices.seats({ actions: [Chart] })
+  // The pointer is over the page but not over a renderer surface, so neither the axes nor the press answer.
+  const outside = seats.pointer({ type: "move", id: 1, device: "mouse", x: 0.2, y: 0.9, buttons: 0 })
+  assert.deepEqual(outside.sample()[0]!.actions, {})
+  const over = seats.pointer({
+    type: "move", id: 1, device: "mouse", x: 0.2, y: 0.4, buttons: 0, on: { x: 0.75, y: 0.25 }
+  })
+  assert.deepEqual(over.sample()[0]!.actions, { "map.x": 0.5, "map.y": -0.5 })
+  const down = seats.pointer({
+    type: "down", id: 1, device: "mouse", x: 0.2, y: 0.4, buttons: 1, on: { x: 0.75, y: 0.25 }
+  })
+  assert.deepEqual(Actions.read(down.sample()[0]!, Chart.place), true)
+  // A press on the page outside every surface is not a press on the map.
+  const chrome = seats.pointer({ type: "up", id: 1, device: "mouse", x: 0.2, y: 0.9, buttons: 0 })
+    .pointer({ type: "down", id: 2, device: "mouse", x: 0.2, y: 0.9, buttons: 1 })
+  assert.equal(Actions.read(chrome.sample()[0]!, Chart.place), false)
+})
+
+test("a surface pointer cannot also name a zone of the mounted element", () => {
+  const zone = { x: 0, y: 0, width: 0.5, height: 1 }
+  assert.throws(() => Actions.pointer("x", { zone, surface: true }))
+  assert.throws(() => Actions.press({ zone, surface: true }))
+})
+
+test("a tap too short to span a tick is read where it landed, and a lifted finger steers nothing", () => {
+  const seats = TestDevices.seats({ actions: [Chart] })
+  const at = (type: "down" | "up", x: number, y: number, buttons: number) =>
+    seats.pointer({ type, id: 7, device: "touch", x: 0.5, y: 0.5, buttons, on: { x, y } })
+  const tap = at("down", 0.75, 0.25, 1).pointer({
+    type: "up", id: 7, device: "touch", x: 0.5, y: 0.5, buttons: 0
+  }).sample()[0]!
+  assert.deepEqual(tap.actions, { "map.x": 0.5, "map.y": -0.5, "map.place": { held: false, pressed: true } })
+  // The next tick holds nothing: the finger is gone.
+  assert.deepEqual(seats.sample()[0]!.actions, {})
 })

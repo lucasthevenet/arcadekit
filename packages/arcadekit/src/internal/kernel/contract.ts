@@ -5,7 +5,7 @@
  * `records.ts`, so the types are the only place that knows about schemas, actions, messages and events.
  */
 import type * as Effect from "effect/Effect"
-import type * as Schema from "effect/Schema"
+import * as Schema from "effect/Schema"
 import type * as Scope from "effect/Scope"
 import type * as Stream from "effect/Stream"
 import type * as Command from "../../commands/Command.js"
@@ -13,8 +13,10 @@ import type * as Event from "../../Event.js"
 import type { Action, Buttons, Captures, Group, Value } from "../../input/actions.js"
 import type * as Message from "../../Message.js"
 import type * as World from "../world.js"
+import { sync } from "../data.js"
 import { Id as PlayerId } from "../roster.js"
 import type { Child as Selection_, Model, Record_, Transition as Change, Turn } from "./records.js"
+import { DraftOf, draftOf } from "./turn.js"
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Contract: what other modules may know about a scene. A contract is also the typed key others reach it by.
@@ -165,6 +167,13 @@ export interface Reader<U> {
     ReadonlyMap<ShapeIn<C>["key"], ShapeIn<C>["shares"]>
 }
 
+/**
+ * The scenes a view reads beyond its logic's own `uses`. A view never decides a tick, so the view of a simulation may
+ * read a local scene here, such as the camera of the machine that draws it. The logic did not ask for them, so
+ * nothing promises they are mounted, and each read may be `undefined`.
+ */
+export type Reading<U, Also> = Reader<U | { readonly [I in keyof Also]: Optional<Also[I]> }>
+
 /** A simulation scene accepts only player messages from outside the simulation. */
 type Accepts<From extends Tier, C> = From extends "local"
   ? ShapeIn<C>["tier"] extends "local" ? ShapeIn<C>["message"] : ShapeIn<C>["submits"]
@@ -300,9 +309,19 @@ type Exact<S extends Shape, P> =
   & (P extends { readonly update: infer H }
     ? { readonly update: Record<Exclude<keyof H, Tagged<S["message"]>>, never> } : unknown)
 
+/** What `init` may schedule: a timer due from the moment the node exists, since no handler of its own has run yet. */
+interface Scheduling<S extends Shape> {
+  /** Deliver a message to this scene in `ticks` ticks, counted from the commit that mounts it. At least one. */
+  readonly after: (key: string, ticks: number, message: S["message"]) => void
+}
+
 /** `init` fills the world from nothing, so it is the one handler that sees the writer and reads no other scene. */
-type Init<S extends Shape> =
-  ($: Common<S> & ([S["writer"]] extends [undefined] ? unknown : { readonly world: S["writer"] })) => S["model"]
+type Init<S extends Shape> = (
+  $:
+    & Common<S>
+    & ([S["message"]] extends [never] ? unknown : Scheduling<S>)
+    & ([S["writer"]] extends [undefined] ? unknown : { readonly world: S["writer"] })
+) => S["model"]
 
 export type Program<S extends Shape, U> = Behavior<S, U>
   & ({} extends S["model"] ? { readonly init?: Init<S> } : { readonly init: Init<S> })
@@ -408,6 +427,8 @@ export interface Compiled {
   readonly owned: boolean
   readonly ids: Readonly<Record<string, Action>>
   readonly messages: Readonly<Record<string, Message.Any>>
+  /** Tags of the declared events. */
+  readonly events: ReadonlySet<string>
 }
 
 const Held = Symbol.for("arcadekit/Scene/Contract")
@@ -444,52 +465,161 @@ const capturedIds = (captures: Captures | undefined): "all" | readonly string[] 
   return Object.freeze(ids.map(action => action.id))
 }
 
+/**
+ * Read a frame's message body as the message it is. The classes validate, so a body that reached this machine as
+ * data is decoded once, and one this tree built is already an instance and is kept as it is.
+ */
+const decoderOf = (messages: readonly Message.Any[] | undefined) => {
+  if (!messages || messages.length === 0) return undefined
+  const classes = new Map(messages.map(message => [message.tag, message as unknown as Schema.Codec<unknown>]))
+  const readers = new Map<string, (body: unknown) => unknown>()
+  return (tag: string, body: unknown) => {
+    const made = classes.get(tag)
+    if (made === undefined || body instanceof (made as unknown as new (...args: never[]) => unknown)) return body
+    let read = readers.get(tag)
+    if (read === undefined) {
+      read = Schema.decodeUnknownSync(made)
+      readers.set(tag, read)
+    }
+    return read(body)
+  }
+}
+
 const tagsOf = (messages: readonly Message.Any[] | undefined, source: string) =>
   messages?.filter(message => (message as { readonly source?: string }).source === source).map(message => message.tag)
 
-/** The facade a handler sees: the kernel's turn, addressed by contract, event and message instead of by text. */
-function faced(core: Change | Turn, compiled: Compiled): Record<string, unknown> {
-  const made: Record<string, unknown> = {
-    ...core,
-    set: (model: unknown) => faced(core.set(model), compiled),
-    evolve: (patch: Readonly<Record<string, unknown>>) => faced(core.evolve(patch), compiled),
-    emit: (event: { readonly _tag: string }) => faced(core.emit(event._tag, event), compiled),
-    send: (scene: { readonly name: string }, message: { readonly _tag: string }, key?: string) =>
-      faced(core.send(scene.name, message._tag, message, key), compiled),
-    after: (key: string, ticks: number, message: { readonly _tag: string }) =>
-      faced(core.after(key, ticks, message._tag, message), compiled),
-    cancel: (key: string) => faced(core.cancel(key), compiled),
-    run: (effect: unknown) => faced(core.run(effect), compiled),
-    watch: (key: string, stream: unknown) => faced(core.watch(key, stream), compiled),
-    unwatch: (key: string) => faced(core.unwatch(key), compiled),
-    write: (change: (world: never) => undefined) => faced(core.write(change), compiled)
+/** A timer brings back a message, so it can only carry one this scene handles. */
+function scheduled(compiled: Compiled, message: { readonly _tag: string }) {
+  if (message._tag in compiled.messages) return
+  throw new TypeError(`${compiled.options.name} does not declare the message ${message._tag}`)
+}
+
+/**
+ * The facade a handler sees: the kernel's turn, addressed by contract, event and message instead of by text.
+ *
+ * Each method is a getter that returns a function, so `({ evolve }) => evolve(...)` works and a handler pays only for
+ * the ones it reads.
+ */
+class Facade {
+  readonly #core: Change
+  readonly #compiled: Compiled
+  constructor(core: Change, compiled: Compiled) {
+    this.#core = core
+    this.#compiled = compiled
   }
-  if ("get" in core) {
-    const turn = core as Turn
-    made["key"] = turn.key ?? undefined
-    made["world"] = turn.world
-    made["get"] = (scene: { readonly name: string }, key?: string) => turn.get(scene.name, key)
-    made["all"] = (scene: { readonly name: string }) => turn.all(scene.name)
-    made["player"] = turn.player ?? undefined
-    made["seat"] = turn.seat
-    made["checkpoint"] = turn.checkpoint
-    const input: Record<string, unknown> = {}
-    for (const [name, action] of Object.entries(compiled.ids)) {
-      Object.defineProperty(input, name, {
-        enumerable: true,
-        get: () => action.control._tag === "Axis" ? turn.input(action.id) : turn.input(action.id) !== 0
-      })
+  get [DraftOf]() {
+    return draftOf(this.#core)
+  }
+  get model() {
+    return this.#core.model
+  }
+  get set() {
+    return (model: unknown) => new Facade(this.#core.set(model), this.#compiled)
+  }
+  get evolve() {
+    return (patch: Readonly<Record<string, unknown>>) => new Facade(this.#core.evolve(patch), this.#compiled)
+  }
+  get emit() {
+    return (event: { readonly _tag: string }) => {
+      const compiled = this.#compiled
+      if (!compiled.events.has(event._tag)) throw new TypeError(`${compiled.options.name} does not declare the event ${event._tag}`)
+      return new Facade(this.#core.emit(event._tag, event), compiled)
     }
-    made["input"] = input
   }
-  return made
+  get send() {
+    return (scene: { readonly name: string }, message: { readonly _tag: string }, key?: string) =>
+      new Facade(this.#core.send(scene.name, message._tag, message, key), this.#compiled)
+  }
+  get after() {
+    return (key: string, ticks: number, message: { readonly _tag: string }) => {
+      scheduled(this.#compiled, message)
+      return new Facade(this.#core.after(key, ticks, message._tag, message), this.#compiled)
+    }
+  }
+  get cancel() {
+    return (key: string) => new Facade(this.#core.cancel(key), this.#compiled)
+  }
+  get run() {
+    return (effect: unknown) => new Facade(this.#core.run(effect), this.#compiled)
+  }
+  get watch() {
+    return (key: string, stream: unknown) => new Facade(this.#core.watch(key, stream), this.#compiled)
+  }
+  get unwatch() {
+    return (key: string) => new Facade(this.#core.unwatch(key), this.#compiled)
+  }
+  get write() {
+    return (change: (world: never) => undefined) => new Facade(this.#core.write(change), this.#compiled)
+  }
+}
+
+/** What a handler starts from: the facade of its turn, with everything it may read. */
+class Handled extends Facade {
+  readonly #turn: Turn
+  readonly #ids: Compiled["ids"]
+  #input: Readonly<Record<string, unknown>> | undefined
+  constructor(turn: Turn, compiled: Compiled) {
+    super(turn, compiled)
+    this.#turn = turn
+    this.#ids = compiled.ids
+  }
+  get key() {
+    return this.#turn.key ?? undefined
+  }
+  get props() {
+    return this.#turn.props
+  }
+  get tick() {
+    return this.#turn.tick
+  }
+  get dt() {
+    return this.#turn.dt
+  }
+  get from() {
+    return this.#turn.from
+  }
+  get player() {
+    return this.#turn.player ?? undefined
+  }
+  get seat() {
+    return this.#turn.seat
+  }
+  get world() {
+    return this.#turn.world
+  }
+  get random() {
+    return () => this.#turn.random()
+  }
+  get checkpoint() {
+    return (name: string) => this.#turn.checkpoint(name)
+  }
+  get get() {
+    return (scene: { readonly name: string }, key?: string) => this.#turn.get(scene.name, key)
+  }
+  get all() {
+    return (scene: { readonly name: string }) => this.#turn.all(scene.name)
+  }
+  get input() {
+    if (this.#input) return this.#input
+    const input: Record<string, unknown> = {}
+    for (const name of Object.keys(this.#ids)) {
+      const { id, control } = this.#ids[name]!
+      const value = this.#turn.input(id)
+      input[name] = control._tag === "Axis" ? value : value !== 0
+    }
+    return this.#input = input
+  }
 }
 
 type Loose = (...args: never[]) => unknown
 
 /** Wrap a typed handler so that the kernel can call it with one untyped turn. */
 const wrapped = (handler: Loose, compiled: Compiled): NonNullable<Record_["step"]> =>
-  $ => (handler as (a: unknown, b: unknown) => unknown)(faced($, compiled), $.body)
+  $ => {
+    const next = (handler as (a: unknown, b: unknown) => unknown)(new Handled($, compiled), $.body)
+    sync(next)
+    return next
+  }
 
 const mapped = (handlers: Readonly<Record<string, Loose>> | undefined, compiled: Compiled, name = (tag: string) => tag) =>
   handlers === undefined ? undefined : Object.freeze(Object.fromEntries(
@@ -553,12 +683,15 @@ function held(name: string): Record_ {
   return made
 }
 
+const strict = { onExcessProperty: "error" } as const
+
 function compile(compiled: Compiled, program: Program_): Record_ {
   const options = compiled.options as Options & Pick<Record_, "shares" | "invariants">
   const uses = program.uses?.map(nameOf)
   const captures = capturedIds(options.captures)
   const submits = tagsOf(options.messages, "player")
   const authorized = tagsOf(options.messages, "authority")
+  const decode = decoderOf(options.messages)
   const input = Object.values(compiled.ids).map(action => action.id)
   // A world's systems may read only the actions the scene lists, and may send and emit only what it declares.
   const systemInput = options.world?.["~arcadekit/World"].scene({
@@ -580,13 +713,26 @@ function compile(compiled: Compiled, program: Program_): Record_ {
     ...(captures !== undefined && { captures }),
     ...(submits && submits.length > 0 && { submits }),
     ...(authorized && authorized.length > 0 && { authorized }),
+    ...(decode && { decode }),
     ...(options.shares && { shares: options.shares }),
     ...(options.invariants && { invariants: options.invariants }),
     ...(options.world && { world: options.world }),
     ...(systemInput && systemInput.length > 0 && { systemInput }),
     ...(program.init && {
-      init: ($: Pick<Turn, "key" | "props" | "random" | "world">) =>
-        (program.init as (a: unknown) => unknown)({ ...$, key: $.key ?? undefined })
+      init: ($: Pick<Turn, "key" | "props" | "random" | "world"> & {
+        readonly after: (key: string, ticks: number, tag: string, body?: unknown) => void
+      }) => {
+        const model = (program.init as (a: unknown) => unknown)({
+          ...$,
+          key: $.key ?? undefined,
+          after(key: string, ticks: number, message: { readonly _tag: string }) {
+            scheduled(compiled, message)
+            $.after(key, ticks, message._tag, message)
+          }
+        })
+        sync(model)
+        return model
+      }
     }),
     ...(program.children && {
       children: (at: { readonly model: unknown; readonly props: Model; readonly key: string | null; readonly roster: readonly string[] }) =>
@@ -596,11 +742,43 @@ function compile(compiled: Compiled, program: Program_): Record_ {
     ...(press && { press }),
     ...(on && { on }),
     ...(program.step && { step: wrapped(program.step, compiled) }),
+    checks: Object.freeze({
+      ...(options.model && { model: Schema.decodeUnknownSync(Schema.toType(options.model), strict) }),
+      ...(options.props && { props: Schema.decodeUnknownSync(Schema.toType(options.props), strict) })
+    }),
     codecs: Object.freeze({
       ...(options.model && { model: options.model }),
       ...(options.messages && options.messages.length > 0 && { messages: compiled.messages })
     })
   }) as Record_
+}
+
+const behavior = ["uses", "children", "owner", "init", "update", "press", "on", "step"]
+
+/** What the types already refuse, said by name to a caller who has none. */
+function known(compiled: Compiled, program: Program_) {
+  const { name } = compiled.options
+  for (const option of Object.keys(program)) {
+    if (!behavior.includes(option)) throw new TypeError(`${name} has an unknown logic option ${option}`)
+  }
+  for (const tag of Object.keys(compiled.messages)) {
+    if (!program.update?.[tag]) throw new TypeError(`${name} does not handle its message ${tag}`)
+  }
+  for (const tag of Object.keys(program.update ?? {})) {
+    if (!(tag in compiled.messages)) throw new TypeError(`${name} handles ${tag}, which it does not declare`)
+  }
+  for (const press of Object.keys(program.press ?? {})) {
+    if (compiled.ids[press]?.control._tag !== "Button") throw new TypeError(`${name} has no button ${press}`)
+  }
+}
+
+const unique = (scene: string, declared: readonly { readonly tag: string }[] | undefined) => {
+  const tags = new Set<string>()
+  for (const { tag } of declared ?? []) {
+    if (tags.has(tag)) throw new TypeError(`${scene} declares ${tag} twice`)
+    tags.add(tag)
+  }
+  return tags
 }
 
 const allowed = ["name", "key", "props", "model", "messages", "events", "input", "captures", "shares", "world", "invariants"]
@@ -615,9 +793,11 @@ const declare = <T extends Tier>(tier: T) => (options: Options & { readonly shar
   if (!options.name.trim() || options.name.includes("/") || options.name.includes(":")) {
     throw new TypeError("A scene needs a name without a slash or a colon")
   }
+  unique(options.name, options.messages)
   const compiled: Compiled = Object.freeze({
     options,
     tier,
+    events: unique(options.name, options.events),
     owned: options.key === (PlayerId as unknown),
     ids: idsOf(options.input),
     messages: Object.freeze(Object.fromEntries((options.messages ?? []).map(message => [message.tag, message])))
@@ -630,6 +810,7 @@ const declare = <T extends Tier>(tier: T) => (options: Options & { readonly shar
       if (tier === "simulation" && program.owner !== undefined) {
         throw new TypeError("Only a local scene can be shared")
       }
+      known(compiled, program)
       return Object.freeze({
         contract: this,
         uses: Object.freeze([...program.uses ?? []]),

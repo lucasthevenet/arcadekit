@@ -7,13 +7,14 @@ The [example directory](../../../../../../examples/rooms/directory.ts) hosts one
 
 ```ts
 import { Effect } from "effect"
+import { Session } from "arcadekit"
 import { SessionAuth } from "arcadekit/rooms"
 import * as Rooms from "./examples/rooms/directory.ts"
 import { CourseLogic } from "./examples/rooms/rooms.ts"
 
 const fleet = Effect.scoped(Effect.gen(function*() {
   const guests = yield* SessionAuth.guests()
-  const rooms = yield* Rooms.open(CourseLogic, {}, {
+  const rooms = yield* Rooms.open(at => Session.online(CourseLogic, at), {
     authenticate: guests.authenticate,
     // One entry per member of the match, in seat order. Seat zero sails Coral.
     teams: ["Coral", "Azure"],
@@ -34,7 +35,7 @@ const fleet = Effect.scoped(Effect.gen(function*() {
 }))
 ```
 
-Supply `Rooms.open` with the logic of a simulation scene. The length of `teams` is the size of the match: the directory fills those ordered seats from authenticated members before starting it, and a seat is named to the page by its number, never by the page itself. Reconnecting rotates a seat's secret. To change the layout, pass a different `teams`.
+Pass `Rooms.open` a function that declares the session of one room. Give the scene its props there. The length of `teams` is the size of the match: the directory fills those ordered seats from authenticated members before starting it, and a seat is named to the page by its number, never by the page itself. Reconnecting rotates a seat's secret. To change the layout, pass a different `teams`.
 
 ## Admission and team selection
 

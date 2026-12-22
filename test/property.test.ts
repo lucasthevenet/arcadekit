@@ -4,8 +4,8 @@ import { Arbitrary, Effect, Schema } from "effect"
 import { Input, Scene, Tick } from "arcadekit"
 import { Property } from "arcadekit/testing"
 import { Dash, Track } from "../examples/multiplayer/multiplayer.ts"
-import { Boost, Race } from "../examples/race/race.ts"
-import { Catch, Paint, Starfall } from "../examples/timers/timers.ts"
+import { Boost, Race } from "./legacy-race.ts"
+import { Catch, Paint, Starfall } from "./legacy-starfall.ts"
 
 it.effect("arbitraries follow the scene's message classes, legal controls and supplied seed", () => Effect.gen(function*() {
   const cases = Property.scenarios(Track, { minTicks: 16, maxTicks: 16, gameSeed: 0xffff_ffff })

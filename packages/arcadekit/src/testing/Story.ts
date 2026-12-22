@@ -9,15 +9,18 @@ import type { Frame, Press } from "../input/frame.js"
 import { compiledOf, recordOf } from "../internal/kernel/contract.js"
 import { load, save } from "../internal/kernel/checkpoint.js"
 import { program } from "../internal/kernel/program.js"
-import type { Child, Fact, Input, Model, Note, Record_, State } from "../internal/kernel/records.js"
+import {
+  type Child, type Fact, type Input, type Model, nodeAt, type Note, type Record_, type State
+} from "../internal/kernel/records.js"
 import { Id as PlayerId } from "../internal/roster.js"
 import type { ButtonSource } from "../input/actions.js"
 import type { GamepadState } from "../input/signals.js"
 import type { TickFailed } from "../internal/errors.js"
-import { BindingsLogic, BindingStore } from "../input/rebinding.js"
+import { BindingsLogic } from "../input/rebinding.js"
 import { type Options as LocalOptions, shell } from "../internal/kernel/local.js"
 import type { InScope } from "../internal/kernel/contract.js"
 import type { AnyScreen, RootLogic, Screen, Snapshot } from "../internal/kernel/screen.js"
+import { type Address, type Reads, reads, type ShapeIn } from "../internal/kernel/reading.js"
 import { declared, type Options as StationOptions, stations } from "../internal/kernel/station.js"
 import type { SessionRecording } from "../replay/session.js"
 
@@ -163,11 +166,9 @@ interface Received {
 }
 
 type Stubbed<T> = T extends Stub<infer Name> ? Scene.InScope<Name> : never
-type ShapeIn<C> = C extends Scene.Contract<infer S> ? S : never
-type Address<C> = ShapeIn<C>["key"] extends undefined ? [] : [key: ShapeIn<C>["key"]]
 
 /** Virtual input plus a read-only look at any node. Time moves only through `tick`. */
-export interface Story {
+export interface Story extends Reads {
   /** The last commit. */
   readonly state: State
   readonly tick: (ticks?: number) => void
@@ -184,10 +185,6 @@ export interface Story {
   ) => void
   /** The members of every later tick, in slot order. */
   readonly roster: (members: readonly Player.Id[]) => void
-  /** The model of a node, or `undefined` when it does not exist. */
-  readonly model: <C extends Scene.AnyContract>(scene: C, ...key: Address<C>) => ShapeIn<C>["model"] | undefined
-  /** The committed ECS world of a node, or `undefined` when it does not exist or declared none. */
-  readonly world: <C extends Scene.AnyContract>(scene: C, ...key: Address<C>) => ShapeIn<C>["world"] | undefined
   /** What the node's `$.input` held on the last tick. */
   readonly input: <C extends Scene.AnyContract>(scene: C, ...key: Address<C>) =>
     { readonly [K in keyof ShapeIn<C>["input"]]: ActionValue<ShapeIn<C>["input"][K]> } | undefined
@@ -245,11 +242,6 @@ export function stub<S extends Scene.Shape>(
     ? [...shared].map(([key, value]): Child => ({ scene: stubbed(contract, () => value, log), key: String(key) }))
     : [{ scene: stubbed(contract, () => shared, log) } satisfies Child]
   return { name: contract.name, "~arcadekit/Stub": { children, log } }
-}
-
-const nodeAt = (state: State, name: string, key: string | undefined) => {
-  const suffix = key === undefined ? `/${name}` : `/${name}:${key}`
-  return state.nodes.find(node => node.path === name || node.path.endsWith(suffix))
 }
 
 function open(logic: unknown, settings: Settings, stubs: readonly Stub<string>[]): Story {
@@ -345,12 +337,7 @@ function open(logic: unknown, settings: Settings, stubs: readonly Stub<string>[]
     roster(next) {
       members = next
     },
-    model(scene, ...key) {
-      return nodeAt(state, scene.name, key[0] === undefined ? undefined : String(key[0]))?.model as never
-    },
-    world(scene, ...key) {
-      return nodeAt(state, scene.name, key[0] === undefined ? undefined : String(key[0]))?.world as never
-    },
+    ...reads(() => state),
     input(scene, ...key) {
       const path = pathOf(scene, key[0] === undefined ? undefined : String(key[0]))
       if (path === undefined) return undefined
@@ -413,7 +400,7 @@ export interface Local<E = never, R = never> {
   readonly press: (seat: number, action: Action<string, Button>) => Effect.Effect<void, TickFailed | E, Scope.Scope | R>
   /** Press a physical button through the seat's bindings, for rebinding screens and buttons bound to two actions. */
   readonly tap: (seat: number, source: ButtonSource) => Effect.Effect<void, TickFailed | E, Scope.Scope | R>
-  /** Raise a message as this node's view would. */
+  /** Raise a message as this node's view would. It throws when the node does not exist. */
   readonly send: <C extends Scene.AnyContract>(
     scene: C, message: { readonly _tag: string }, ...key: Address<C>
   ) => Effect.Effect<void>
@@ -442,9 +429,6 @@ const padState = (button: number): GamepadState => ({
   buttons: Array.from({ length: button + 1 }, (_, at) => ({ pressed: at === button, value: at === button ? 1 : 0 }))
 })
 
-/** A story starts from the declared bindings. A rebind lives in the scene, so there is nothing to keep. */
-const forgets: BindingStore["Service"] = { load: Effect.succeed([]), save: () => Effect.void }
-
 /**
  * Run a whole application headless. Views are evaluated for the children they place, and nothing is painted.
  *
@@ -453,7 +437,7 @@ const forgets: BindingStore["Service"] = { load: Effect.succeed([]), save: () =>
  */
 export function run<S extends Scene.Shape, U, B, R, R2, E = never, PR = never>(
   screen: Screen<RootLogic<S, U, B, R>, R2>, options: Settings & StationOptions & Pick<LocalOptions<E, PR>, "policies"> = {}
-): Effect.Effect<Local<E, PR>, never, Exclude<R | R2, InScope<"Bindings"> | Scope.Scope | BindingStore> | Scope.Scope> {
+): Effect.Effect<Local<E, PR>, never, Exclude<R | R2, InScope<"Bindings"> | Scope.Scope> | Scope.Scope> {
   return Effect.gen(function*() {
     const tree = shell<E, PR>(screen as AnyScreen, {
       ...options,
@@ -481,7 +465,7 @@ export function run<S extends Scene.Shape, U, B, R, R2, E = never, PR = never>(
         const frame = frames[String(seat)]
         if (frame) frames[String(seat)] = { ...frame, actions: { ...frame.actions, ...Object.fromEntries(actions) } }
       }
-      yield* Effect.provideService(tree.tick(frames), BindingStore, forgets)
+      yield* tree.tick(frames)
       for (const source of down) {
         if (source._tag === "Key") seats.seats.forEach(seat => seat.key(source.code, false))
         else seats.seats.forEach(seat => seat.poll([]))
@@ -523,7 +507,9 @@ export function run<S extends Scene.Shape, U, B, R, R2, E = never, PR = never>(
       send: (scene, message, ...key) =>
         Effect.sync(() => {
           const at = node(scene, key[0] === undefined ? undefined : String(key[0]))
-          if (at) tree.raise({ path: at.path, message })
+          // A scene that is not there has no view to click, so the test is wrong and would pass for nothing.
+          if (!at) throw new Error(`No ${scene.name}${key[0] === undefined ? "" : `:${String(key[0])}`} to send from`)
+          tree.raise({ path: at.path, message })
         }),
       model: (scene, ...key) =>
         Effect.sync(() => node(scene, key[0] === undefined ? undefined : String(key[0]))?.model as never),
@@ -543,5 +529,5 @@ export function run<S extends Scene.Shape, U, B, R, R2, E = never, PR = never>(
       recording: scene => Effect.sync(() => sessionAt(scene)?.recording()),
       checkpoint: scene => Effect.sync(() => sessionAt(scene)?.checkpoint())
     } satisfies Local<E, PR>
-  }) as Effect.Effect<Local<E, PR>, never, Exclude<R | R2, InScope<"Bindings"> | Scope.Scope | BindingStore> | Scope.Scope>
+  }) as Effect.Effect<Local<E, PR>, never, Exclude<R | R2, InScope<"Bindings"> | Scope.Scope> | Scope.Scope>
 }

@@ -57,7 +57,11 @@ const sabotages: readonly Sabotage[] = [
   // Scene invariants
   { rule: "a commit is not held to the rules of its scenes", breaks: "stops the tick that breaks a rule",
     file: "internal/kernel/program.ts",
-    edits: [["        judge(child.scene, made.node, child.props ?? {}, state.tick)\n", ""]] },
+    edits: [["        judge(child.scene, made.node, child.props ?? {}, state.tick, made.next.live)\n", ""]] },
+  { rule: "a model its own schema refuses is committed", breaks: "refuses a model or props its own schema refuses",
+    file: "internal/kernel/program.ts", edits: [["check?.(value)", "void check"]] },
+  { rule: "a handler can write into a commit", breaks: "freezes a commit",
+    file: "internal/kernel/program.ts", edits: [["freeze(value)", "void freeze"]] },
   { rule: "a checkpoint is not held to the rules of its scenes", breaks: "refuses a checkpoint that breaks a rule",
     file: "internal/kernel/checkpoint.ts", edits: [["  program.judge(loaded)\n", ""]] },
 
@@ -76,10 +80,10 @@ const sabotages: readonly Sabotage[] = [
 
   // Scope
   { rule: "a lookup may answer the reader itself", breaks: "scope: a boat sees its rivals",
-    file: "internal/kernel/program.ts",
+    file: "internal/kernel/turn.ts",
     edits: [["live => live !== reader && live.scene.name === name", "live => live.scene.name === name"]] },
   { rule: "a lookup skips the reader's children", breaks: "scope: own children come first",
-    file: "internal/kernel/program.ts",
+    file: "internal/kernel/turn.ts",
     edits: [["let at: Live | undefined = reader; at;", "let at: Live | undefined = reader.parent; at;"]] },
 
   // Captures
@@ -207,8 +211,8 @@ const sabotages: readonly Sabotage[] = [
   { rule: "timers fire a tick late", breaks: "a timer fires on its tick", file: "internal/kernel/program.ts",
     edits: [["node.timers.filter(timer => timer.due <= now)", "node.timers.filter(timer => timer.due < now)"]] },
   { rule: "scheduling a key again adds a timer", breaks: "a timer fires on its tick",
-    file: "internal/kernel/program.ts", edits: [["timers: [...without(key), { key, due:", "timers: [...draft.timers, { key, due:"]] },
-  { rule: "timers run in scheduling order", breaks: "round 0 runs timers", file: "internal/kernel/program.ts",
+    file: "internal/kernel/turn.ts", edits: [["timers: [...this.without(key), { key, due,", "timers: [...this.draft.timers, { key, due,"]] },
+  { rule: "timers run in scheduling order", breaks: "round 0 runs timers", file: "internal/kernel/turn.ts",
     edits: [[".sort((a, b) => byText(a.key, b.key))", '.sort(() => byText("", ""))']] },
   { rule: "a cancelled timer still fires", breaks: "round 0 runs timers", file: "internal/kernel/program.ts",
     edits: [["due = own.timers.find(", "due = node.timers.find("]] },
@@ -221,10 +225,10 @@ const sabotages: readonly Sabotage[] = [
 
   // Transitions, random, checkpoint
   { rule: "no check for discarded transitions", breaks: "a handler that drops", file: "internal/kernel/program.ts",
-    edits: [["if (end.depth !== built) throw", "if (end.depth !== built && false) throw"]] },
+    edits: [["if (end.depth !== call.built) throw", "if (end.depth !== call.built && (false as boolean)) throw"]] },
   { rule: "only a handler that returns the untouched context counts as dropping one",
     breaks: "a handler that drops", file: "internal/kernel/program.ts",
-    edits: [["if (end.depth !== built) throw", "if (built > 0 && end.depth === 0) throw"]] },
+    edits: [["if (end.depth !== call.built) throw", "if (call.built > 0 && end.depth === 0) throw"]] },
   { rule: "random streams depend on the scenes mounted before", breaks: "another scene's draws",
     file: "internal/kernel/program.ts",
     edits: [["hash(`${state.seed}/${path}/${state.tick}`)", "hash(`${state.seed}/${nodes.length}/${state.tick}`)"]] },
@@ -268,6 +272,19 @@ const sabotages: readonly Sabotage[] = [
       "{ ...input, confirmed: confirmed.flatMap(fact => seats.map(key => ({ ...fact, key }))) }"
     ]] },
 
+  // What arrives from outside the types
+  { rule: "a checkpoint may hold a timer no tick could have left", breaks: "refuses a timer already due and keeps the game it had",
+    file: "internal/kernel/checkpoint.ts", edits: [["      plausible(scene, own, state.tick)", "      void plausible"]] },
+  { rule: "a checkpoint may give a node another key than its path", breaks: "refuses another key than the path says and keeps the game it had",
+    file: "internal/kernel/program.ts", edits: [["own?.path !== path || own.key !== (child.key ?? null)", "own?.path !== path"]] },
+  { rule: "a checkpoint may list a player twice", breaks: "refuses a member twice in a scene with no children",
+    file: "internal/kernel/checkpoint.ts", edits: [["new Set(read.roster).size !== read.roster.length", "false"]] },
+  { rule: "a handler may wait", breaks: "refuses a handler that waits",
+    file: "internal/kernel/contract.ts", edits: [["    sync(next)\n", "    void sync\n"]] },
+  { rule: "a scene may emit an event it does not declare", breaks: "refuses to emit what the scene did not declare",
+    file: "internal/kernel/contract.ts", edits: [["!compiled.events.has(event._tag)", "false"]] },
+  { rule: "an unknown logic option is ignored", breaks: "names an option that does not exist, on a contract and on its logic",
+    file: "internal/kernel/contract.ts", edits: [["!behavior.includes(option)", "!behavior.includes(option) && !option"]] },
   // An ECS world inside a simulation scene
   { rule: "a world is not carried through its codec in a checkpoint",
     breaks: "saves, restores and replays the world with its node", file: "internal/kernel/checkpoint.ts",
@@ -290,7 +307,11 @@ const sabotages: readonly Sabotage[] = [
     edits: [["        seats: players as never,", "        seats: [] as never,"]] },
   { rule: "the commit keeps the open reader instead of the finished world",
     breaks: "saves, restores and replays the world with its node", file: "internal/kernel/world.ts",
-    edits: [["      return transaction.finish()", "      transaction.finish()\n      return transaction.reader"]] }
+    edits: [["      return transaction.finish()", "      transaction.finish()\n      return transaction.reader"]] },
+  { rule: "a timer set in init counts from the node's own mount", breaks: "a node mounted long after the start",
+    file: "internal/kernel/program.ts",
+    edits: [["{ key, due: state.tick + Math.max(1, ticks), tag, ...(body !== undefined && { body }) }",
+      "{ key, due: Math.max(1, ticks), tag, ...(body !== undefined && { body }) }"]] }
 ]
 
 const root = join(dirname(import.meta.dirname), "")
@@ -309,12 +330,15 @@ function run(): { readonly failed: readonly string[]; readonly passed: readonly 
   if (built.status !== 0) return { failed: [], passed: [], error: `build failed\n${built.stdout}${built.stderr}` }
   const tested = spawnSync("pnpm", [
     "exec", "vitest", "run", "--project", "unit", "test/scene-kernel.test.ts", "test/scene-world.test.ts",
-    "test/scene-invariants.test.ts", "test/scene-paint.test.ts",
+    "test/scene-timers.test.ts",
+    "test/scene-invariants.test.ts", "test/scene-rounds.test.ts", "test/scene-checkpoint.test.ts",
+    "test/scene-paint.test.ts",
     "--reporter=json",
     `--outputFile=${report}`
   ], { cwd: root, encoding: "utf8", timeout: 300_000 })
   let results: {
     readonly testResults: readonly {
+      readonly name: string
       readonly assertionResults: readonly {
         readonly ancestorTitles: readonly string[]
         readonly title: string
@@ -330,11 +354,12 @@ function run(): { readonly failed: readonly string[]; readonly passed: readonly 
   // The conformance half of `scene-kernel`, the world suite, which only the production kernel has, and the one
   // check of `scene-paint` that pins what a renderer panel knows about its surface.
   const surfaces = "a panel drawn inside another reads that surface's size"
+  // The timers a scene sets in `init` are checked by a suite of their own.
   const mine = results.testResults.flatMap(file =>
     file.assertionResults.filter(test =>
-      test.title.startsWith(surfaces) ||
+      file.name.endsWith("scene-timers.test.ts") || test.title.startsWith(surfaces) ||
       test.ancestorTitles.some(title => title.includes("(production)") || title.includes("ECS world") ||
-        title === "scene invariants")))
+        ["scene invariants", "scene rounds", "scene checkpoint"].includes(title))))
   return {
     failed: mine.filter(test => test.status !== "passed").map(test => test.title),
     passed: mine.filter(test => test.status === "passed").map(test => test.title)

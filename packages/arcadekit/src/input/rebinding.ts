@@ -94,16 +94,22 @@ export const Bindings = local({
   }
 })
 
+/** Loads the bindings of every seat as a page opens and saves them as they change. */
+export interface BindingStore {
+  readonly load: Effect.Effect<readonly Binding[]>
+  readonly save: (bindings: readonly Binding[]) => Effect.Effect<void>
+}
+
 /**
- * Where the built-in scene loads and saves its model. The default keeps nothing.
+ * Where the built-in scene loads and saves its model. The default keeps nothing, so bindings last as long as the
+ * page. Provide `layerBindings` to remember them.
  *
  * @category Rebinding
  * @since 1.0.0-alpha.3
  */
-export class BindingStore extends Context.Service<BindingStore, {
-  readonly load: Effect.Effect<readonly Binding[]>
-  readonly save: (bindings: readonly Binding[]) => Effect.Effect<void>
-}>()("arcadekit/Input/BindingStore") {}
+export const BindingStore: Context.Reference<BindingStore> = Context.Reference<BindingStore>(
+  "arcadekit/Input/BindingStore", { defaultValue: () => ({ load: Effect.succeed([]), save: () => Effect.void }) }
+)
 
 const Stored = Schema.Array(BindingSchema)
 
@@ -116,7 +122,7 @@ const Stored = Schema.Array(BindingSchema)
  */
 export const layerBindings = (
   options: { readonly key: string }
-): Layer.Layer<BindingStore, never, KeyValueStore.KeyValueStore> =>
+): Layer.Layer<never, never, KeyValueStore.KeyValueStore> =>
   Layer.effect(BindingStore)(Effect.gen(function*() {
     const store = KeyValueStore.toSchemaStore(yield* KeyValueStore.KeyValueStore, Stored)
     return {

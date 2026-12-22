@@ -1,8 +1,8 @@
 // End-to-end scene ticks, including copy-on-write, queries, and snapshot publication.
 import { strict as assert } from "node:assert"
 import { performance } from "node:perf_hooks"
-import { Schema } from "effect"
-import { Scene, Tick } from "arcadekit"
+import { Effect } from "effect"
+import { Scene, Session } from "arcadekit"
 import { Phase, Prefab, System, World } from "arcadekit/ecs"
 import { Drift, Frozen, Movers, Position, Velocity } from "../examples/couriers/couriers.ts"
 
@@ -18,7 +18,8 @@ const Bulk = System.define("Bulk", { phase: Phase.motion, query: Movers }).make(
 
 function movement(count: number, system: typeof Drift | typeof Bulk) {
   const world = World.define({ components: [Position, Velocity, Frozen], systems: [system] })
-  const scene = Scene.define({ name: "Movement", clock: Tick.fixed(60), model: Schema.Struct({}), world }).logic({
+  const Movement = Scene.simulation({ name: "Movement", world })
+  const session = Session.run(Session.local(Movement.logic({
     init({ world }) {
       for (let i = 0; i < count; i++) {
         world.spawn(Particle, {
@@ -28,21 +29,21 @@ function movement(count: number, system: typeof Drift | typeof Bulk) {
       }
       return {}
     }
-  })
-  let state = scene.initial({})
+  })))
   const times: number[] = []
   return {
     run(measure: boolean) {
       const start = performance.now()
-      state = scene.step(state).state
+      Effect.runSync(session.tick())
       if (measure) times.push(performance.now() - start)
     },
     verify() {
-      assert.equal(state.world.size, count)
-      assert.equal(state.world.count(Movers), count)
-      for (const { p, entity: { index: i } } of state.world.rows(Movers)) {
-        assert.equal(p.x, i % 101 + state.tick * (i % 11 - 5))
-        assert.equal(p.y, i % 113 + state.tick * (i % 13 - 6))
+      const state = session.world(Movement)!, { tick } = session.state
+      assert.equal(state.size, count)
+      assert.equal(state.count(Movers), count)
+      for (const { p, entity: { index: i } } of state.rows(Movers)) {
+        assert.equal(p.x, i % 101 + tick * (i % 11 - 5))
+        assert.equal(p.y, i % 113 + tick * (i % 13 - 6))
       }
       times.sort((a, b) => a - b)
       const percentile = (p: number) => +times[Math.ceil(times.length * p) - 1]!.toFixed(3)

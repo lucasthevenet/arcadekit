@@ -16,11 +16,8 @@ const art = {
 }
 const bundle = await build({
   stdin: {
-    contents: `import { Effect } from "effect"
-      import { play } from "./examples/abilities/abilities-canvas.ts"
-      const game = Effect.runFork(play.pipe(Effect.tapError(error =>
-        Effect.sync(() => { document.getElementById("ui").textContent = error.message }))))
-      window.addEventListener("pagehide", () => game.interruptUnsafe(), { once: true })`,
+    contents: `import { start } from "./examples/abilities/abilities-canvas.ts"
+      start()`,
     resolveDir: process.cwd()
   },
   bundle: true, minify: true, write: false

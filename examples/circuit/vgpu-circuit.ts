@@ -1,10 +1,8 @@
 /**
  * Coral Loop on vgpu. The same scene and course as the other two, with a WGSL background behind the track.
  */
-import { Effect, Fiber, Layer } from "effect"
-import { KeyValueStore } from "effect/persistence"
+import { Effect, Fiber } from "effect"
 import { prepareShader } from "@vgpu/wgsl/prepare"
-import { Actions } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Screen } from "arcadekit/browser"
 import { Vgpu } from "@arcadekit/vgpu"
@@ -77,10 +75,8 @@ export const screen = Screen.scene(GarageLogic).make({
   view: h => h.main(h.children.sprint(sprint))
 })
 
-const bindings = Layer.provide(Actions.layerBindings({ key: "vgpu-circuit" }), KeyValueStore.layerMemory)
-
 export const play = (element: HTMLElement) =>
-  Screen.run(screen, element, { actions: [Pad] }).pipe(Effect.provide(bindings), Effect.provide(Asset.layer()))
+  Screen.run(screen, element, { actions: [Pad] }).pipe(Effect.provide(Asset.layer()))
 
 export const mount = (element: HTMLElement) => {
   const fiber = Effect.runFork(Effect.scoped(play(element)))

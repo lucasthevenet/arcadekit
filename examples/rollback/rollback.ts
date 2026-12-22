@@ -9,7 +9,7 @@ import { Effect } from "effect"
 import { Session, Tick } from "arcadekit"
 import { SessionHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
-import { Dash, Pad, TrackLogic, Track, type Model } from "./rollback-scene.ts"
+import { Dash, Pad, Track, TrackLogic } from "./rollback-scene.ts"
 import { draw } from "./rollback-track.ts"
 
 const room = "lab", signature = "rollback-lab/1", hz = 30
@@ -33,10 +33,6 @@ const holding = (link: Transport.Connection, held: Held[], now: () => number, la
     send: (packet: string) => Effect.sync(() => void held.push({ due: now() + lag(), packet })),
     close: link.close
   })
-
-/** The sprint as the lab draws it: the track's own model, out of the commit it was read from. */
-const sprint = (state: { readonly nodes: ReadonlyArray<{ readonly path: string; readonly model: unknown }> }) =>
-  state.nodes.find(node => node.path === Track.name)!.model as Model
 
 export const play = Effect.scoped(Effect.gen(function*() {
   const host = yield* SessionHost.host(Session.online(TrackLogic, { room, seats: 2 }), {
@@ -140,7 +136,7 @@ export const play = Effect.scoped(Effect.gen(function*() {
     for (let i = 0; i < count; i++) yield* advance
     const { session } = coral.client
     const progress = session.progress()
-    draw(ctx, sprint(session.state), sprint(session.confirmed))
+    draw(ctx, session.model(Track)!, Session.at(session.confirmed).model(Track)!)
     el("predicted").textContent = String(progress.predicted)
     el("confirmed").textContent = String(progress.confirmed)
     el("count").textContent = String(progress.rollbacks)

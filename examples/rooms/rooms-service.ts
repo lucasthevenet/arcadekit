@@ -1,4 +1,5 @@
 import { Effect, Exit, FiberSet, Schema, Scope } from "effect"
+import { Session } from "arcadekit"
 import { SessionAuth } from "arcadekit/rooms"
 import { SessionHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
@@ -46,7 +47,7 @@ function pacer(member: Member, seat: number) {
 
 export const club = Effect.gen(function*() {
   const guests = yield* SessionAuth.guests()
-  const rooms = yield* Rooms.open(CourseLogic, {}, {
+  const rooms = yield* Rooms.open(at => Session.online(CourseLogic, at), {
     authenticate: guests.authenticate, teams: ["Coral", "Azure"],
     graceMs: 30_000, inviteMs: 300_000, server: { ...wire, confirmationDelay: 2 }
   })

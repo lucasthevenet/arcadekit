@@ -5,21 +5,18 @@
  * so a single host owns the clock, the input and the surface.
  */
 import { Schema } from "effect"
-import { Actions, Message, Scene, Session } from "arcadekit"
+import { Actions, Scene } from "arcadekit"
 import { Canvas, Screen } from "arcadekit/browser"
-
-export class Turn extends Message.player("Turn") {}
 
 const serve = { x: 400, y: 180, dx: 5, dy: 3 }
 
-/** Reversing the paddle is a press, so the court reads it as an action rather than a DOM event. */
+/** One press reverses the paddle, however long it is held. */
 export const Pad = Actions.actions("court", {
   turn: Actions.button([Actions.key("Space"), Actions.press()])
 })
 
 export const Court = Scene.simulation({
   name: "LumenCourt",
-  messages: [Turn],
   input: { turn: Pad.turn },
   model: Schema.Struct({
     x: Schema.Finite, y: Schema.Finite, dx: Schema.Finite, dy: Schema.Finite,
@@ -29,13 +26,12 @@ export const Court = Scene.simulation({
 
 export const CourtLogic = Court.logic({
   init: () => ({ ...serve, left: 180, right: 180, direction: 1, you: 0, cpu: 0 }),
-  update: { Turn: $ => $.evolve({ direction: direction => -direction }) },
+  press: { turn: $ => $.evolve({ direction: direction => -direction }) },
   step: $ => {
     const m = $.model
-    const turned = $.input.turn ? -m.direction : m.direction
     const clamp = (v: number) => Math.max(52, Math.min(308, v))
-    const left = clamp(m.left + turned * 4)
-    const direction = left === 52 ? 1 : left === 308 ? -1 : turned
+    const left = clamp(m.left + m.direction * 4)
+    const direction = left === 52 ? 1 : left === 308 ? -1 : m.direction
     const right = clamp(m.right + Math.max(-2.6, Math.min(2.6, m.y - m.right)))
     const x = m.x + m.dx, y = m.y + m.dy
     let dx = m.dx
@@ -111,10 +107,5 @@ export const CourtScreen = Screen.scene(CourtLogic).make({
   )
 })
 
-/** A tree's root is a local scene. It holds the one session this game plays. */
-export const Table = Scene.local({ name: "Table" })
-export const TableLogic = Table.logic({ children: () => ({ court: Session.local(CourtLogic) }) })
-
-export const WebCourt = Screen.scene(TableLogic).make({
-  view: h => h.main.children(h.children.court(CourtScreen))
-})
+/** The whole page is this one game, so nothing else needs a scene. */
+export const WebCourt = Screen.game(CourtScreen)

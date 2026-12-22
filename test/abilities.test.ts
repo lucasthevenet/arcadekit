@@ -1,12 +1,14 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Effect, Option, Result, Schema } from "effect"
-import { Scene, Tick } from "arcadekit"
+import { Actions, Player, Scene, Session, Tick } from "arcadekit"
 import { Ability } from "arcadekit/abilities"
 import { Component, Prefab, Query, World } from "arcadekit/ecs"
-import { Multiplayer } from "arcadekit/multiplayer"
 import { Save } from "arcadekit/save"
-import { Cancel, Cast, Skybloom, Spells } from "../examples/abilities/abilities.ts"
+import { Story } from "arcadekit/testing"
+import {
+  Cancel, Cast, type Model, Skybloom, SkybloomLogic
+} from "../examples/abilities/abilities.ts"
 
 const Kit = Ability.define({
   name: "Flight",
@@ -234,78 +236,97 @@ it.effect("ECS actors keep separate timers and typed targets in checkpoint and d
   }).pipe(Effect.provide(Save.memory))
 }))
 
+
+const keeper = Player.Id.make("keeper")
+const wind = Player.Id.make("wind")
+
+/** The garden as one session predicts it now. */
+const read = (game: { readonly state: { readonly nodes: readonly { readonly path: string; readonly model: unknown }[] } }) =>
+  game.state.nodes.find(node => node.path === "Skybloom")!.model as Model
+
 it("restarting a partly completed channel awards light only for new growth", () => {
   const rain = new Cast({ request: { _tag: "Rain", target: 1 } })
   const beam = new Cast({ request: { _tag: "Sunbeam", target: 1 } })
-  let state = Skybloom.initial({})
+  const story = Story.simulate(SkybloomLogic, { roster: [keeper] })
+  let seen = 0
   const step = (...messages: Array<Cast | Cancel>) => {
-    const frame = Skybloom.step(state, { messages: messages.map(Skybloom.local) })
-    state = frame.state
-    return frame.events.map(e => e._tag === "Blocked" ? e.reason._tag : e._tag)
+    for (const message of messages) story.submit(keeper, Skybloom, message)
+    story.tick()
+    const fresh = story.events.slice(seen)
+    seen = story.events.length
+    return fresh.map(fact =>
+      fact.tag === "Blocked" ? (fact.body as { readonly reason: { readonly _tag: string } }).reason._tag : fact.tag)
   }
+  const garden = () => story.model(Skybloom)!
   assert.deepEqual(step(beam, rain, rain), ["InvalidTarget", "Started", "Busy", "Pulsed"])
-  while (state.tick < 36) step()
+  while (story.state.tick < 36) step()
   step(beam)
-  while (state.tick < 72) step()
-  assert.equal(state.model.trees[1].growth, 1)
+  while (story.state.tick < 72) step()
+  assert.equal(garden().trees[1].growth, 1)
   assert.deepEqual(step(new Cancel(), beam), ["Interrupted", "Started"])
   // At tick 130 the second pulse finishes the tree. The third pulse at 157 has no work left.
-  while (state.tick < 130) step()
-  assert.equal(state.model.spells.resources.light, 3)
-  assert.equal(state.model.spells.active?.request._tag, "Sunbeam")
-  while (state.tick < 165) step()
-  assert.equal(state.model.trees[1].grewAt, 130)
-  assert.equal(state.model.spells.resources.light, 3)
+  while (story.state.tick < 130) step()
+  assert.equal(garden().spells.resources.light, 3)
+  assert.equal(garden().spells.active?.request._tag, "Sunbeam")
+  while (story.state.tick < 165) step()
+  assert.equal(garden().trees[1].grewAt, 130)
+  assert.equal(garden().spells.resources.light, 3)
   assert.deepEqual(step(beam), ["InvalidTarget"])
 })
 
-it.effect("a late cancellation rolls back predicted growth and light for the host and both players", () =>
-  Effect.gen(function*() {
-    const rules = Multiplayer.bind(Multiplayer.define(Skybloom, {
-      maxPlayers: 2, hashInterval: 1
-    }), ["keeper", "wind"])
-    const host = yield* Multiplayer.host(rules, {}, { match: "garden" })
-    const snapshot = yield* host.snapshot("keeper")
-    const keeper = yield* Multiplayer.client(rules, "keeper", snapshot)
-    const wind = yield* Multiplayer.client(rules, "wind", yield* host.snapshot("wind"))
-    let reference = Skybloom.initial({}, { players: 2 })
-    for (let tick = 1; tick <= 60; tick++) {
-      const commands: Array<typeof Spells.request.Type> = tick === 1 ? [{ _tag: "Rain", target: 0 }] :
-        tick === 37 ? [{ _tag: "Sunbeam", target: 0 }] : []
-      reference = Skybloom.step(reference, { messages: commands.map(request => Skybloom.local(new Cast({ request }))) }).state
-      for (const command of commands) yield* keeper.player.send(new Cast({ request: command }))
-      yield* host.receive("keeper", (yield* keeper.step()).packet)
-      yield* host.step()
-      const packet = yield* host.confirm()
-      yield* keeper.receive(packet)
-      yield* wind.receive(packet)
+it("a late cancellation rolls back predicted growth and light, and every peer lands on the same commit", () => {
+  const empty: Actions.Frame = { actions: {}, groups: [], messages: [] }
+  const roster = [keeper, wind]
+  const length = 70
+  const stopped = 64
+  const open = () =>
+    Session.run(Session.online(SkybloomLogic, { room: "garden", seats: 2 }), { role: "client", authority: keeper })
+
+  /** One member's frame carrying one message, as it looks once it has crossed a network. */
+  const framed = (player: Player.Id, message: Cast | Cancel): Actions.Frame => {
+    const source = open()
+    source.send(player, "Skybloom", message)
+    return JSON.parse(JSON.stringify(source.outgoing(player, empty)))
+  }
+  const rain = framed(keeper, new Cast({ request: { _tag: "Rain", target: 0 } }))
+  const beam = framed(keeper, new Cast({ request: { _tag: "Sunbeam", target: 0 } }))
+  const cancel = framed(wind, new Cancel())
+
+  const mine = (tick: number) => tick === 1 ? rain : tick === 37 ? beam : empty
+  /** Every tick up to `through`, with both members' frames in on time. */
+  const play = (game: ReturnType<typeof open>, through: number) => {
+    for (let tick = 1; tick <= through; tick++) {
+      game.line.enroll(tick, roster)
+      game.line.submit(tick, keeper, mine(tick))
+      game.line.submit(tick, wind, tick === stopped ? cancel : empty)
+      game.line.advance()
+      Effect.runSync(game.confirm(tick))
     }
-    let delayed
-    for (let tick = 61; tick <= 70; tick++) {
-      const cancel = tick === 64
-      reference = Skybloom.step(reference, { messages: cancel ? [{ player: { slot: 1 }, message: new Cancel() }] : [] }).state
-      if (cancel) yield* wind.player.send(new Cancel())
-      const { packet } = yield* wind.step()
-      if (cancel) delayed = packet
-      yield* keeper.step()
-      yield* host.step()
-    }
-    assert.ok(delayed)
-    const predicted = yield* host.read(s => s.predicted.model)
-    assert.equal(predicted.spells.resources.light, 1)
-    assert.equal(predicted.trees[0].growth, 1)
-    const correction = yield* host.receive("wind", delayed)
-    assert.deepEqual(correction.rollback, { from: 64, through: 70 })
-    const corrected = yield* host.read(s => s.predicted.model)
-    assert.equal(corrected.spells.resources.light, 0)
-    assert.equal(corrected.trees[0].growth, 0)
-    for (let i = 0; i < 10; i++) {
-      const packet = yield* host.confirm()
-      yield* keeper.receive(packet)
-      yield* wind.receive(packet)
-    }
-    const expected = Skybloom.checkpoint(reference)
-    assert.equal(yield* host.checkpoint, expected)
-    assert.equal(yield* keeper.checkpoint, expected)
-    assert.equal(yield* wind.checkpoint, expected)
-  }))
+  }
+  const clean = open()
+  play(clean, length)
+
+  // The same match, with the cancellation and the ticks after it predicted before the wind's frame lands.
+  const slow = open()
+  play(slow, stopped - 1)
+  for (let tick = stopped; tick <= length; tick++) {
+    slow.line.enroll(tick, roster)
+    slow.line.submit(tick, keeper, mine(tick))
+    slow.line.advance()
+  }
+
+  // Without the cancellation the beam ran to its second pulse, so the tree grew and paid a light.
+  const predicted = read(slow)
+  assert.equal(predicted.spells.resources.light, 1)
+  assert.equal(predicted.trees[0].growth, 1)
+  for (let tick = stopped; tick <= length; tick++) {
+    slow.line.submit(tick, wind, tick === stopped ? cancel : empty)
+  }
+  Effect.runSync(slow.confirm(length))
+  const corrected = read(slow)
+  assert.equal(corrected.spells.resources.light, 0)
+  assert.equal(corrected.trees[0].growth, 0)
+  assert.ok(slow.progress().rollbacks > 0)
+  assert.equal(slow.checkpoint(), clean.checkpoint())
+  assert.deepEqual(slow.heard, clean.heard)
+})

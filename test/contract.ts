@@ -2,8 +2,8 @@
 import { Effect, Schema, type Scope } from "effect"
 import { Message, Event, Session, Policy, Scene, Tick } from "arcadekit"
 import { Story } from "arcadekit/testing"
-import { Boost, Finished, Race } from "../examples/race/race.ts"
-import { Ranked, Scores, type Unavailable } from "../examples/race/ranked.ts"
+import { Boost, Finished, Race } from "./legacy-race.ts"
+import { Ranked, Scores, type Unavailable } from "./legacy-ranked.ts"
 
 import { ArenaLogic as Arena, RallyLogic as Rally, type Lobby, type Matchmaking, type Party } from "../examples/rally/rally.ts"
 import { WebRally } from "../examples/rally/rally-track.ts"

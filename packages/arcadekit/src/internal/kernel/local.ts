@@ -180,11 +180,16 @@ export function shell<E = never, R = never>(screen: AnyScreen, options: Options<
       if (live.session === undefined) continue
       const { path, mounted } = live.node
       wanted.set(path, mounted)
+      const child = live.session as Parameters<typeof open>[0]
       // Another life of the same path is another session: the old one goes before the new one opens.
-      if (life.get(path) === mounted) continue
+      if (life.get(path) === mounted) {
+        // `frozen` is the one part of a plan that stays live, so a tree can stop the clock of its own game.
+        const running = sessions.get(path)
+        if (running?.plan.mode === "local") running.freeze(child.session.frozen)
+        continue
+      }
       release(path)
       life.set(path, mounted)
-      const child = live.session as Parameters<typeof open>[0]
       if (child.session.mode === "online") {
         // The room answers out of tick, so the session's subtree stays unmounted until it does.
         links.set(path, { room: child.session.room ?? null, status: "connecting", member: null })
@@ -198,7 +203,7 @@ export function shell<E = never, R = never>(screen: AnyScreen, options: Options<
           record: keep, ...(dt !== undefined && { dt }), ...(policies.length > 0 && { policies })
         }))
       } catch (cause) {
-        links.set(path, { room: null, status: "rejected", member: null, reason: String(cause) })
+        links.set(path, { room: null, status: "rejected", member: null, reason: cause instanceof Error ? cause.message : String(cause) })
         continue
       }
       links.set(path, { room: null, status: "live", member: seats[0] ?? null })
@@ -267,7 +272,7 @@ export function shell<E = never, R = never>(screen: AnyScreen, options: Options<
         given.set(path, { roster: running.state.roster, frames: passed.get(path) ?? {} })
         previous.set(path, running.state)
         const client = clients.get(path)
-        if (client === undefined) yield* running.tick(passed.get(path) ?? {})
+        if (client === undefined) yield* running.tick(passed.get(path) ?? {}, yield* Effect.scope)
         else {
           // An online session speaks for one station of this machine, the one the room gave a roster member.
           const seat = seats[talking.get(path) ?? 0] ?? seats[0]!

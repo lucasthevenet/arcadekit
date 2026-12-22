@@ -5,7 +5,7 @@ const bundle = await build({
   stdin: {
     contents: `import { Effect } from "effect"
       import { play } from "./examples/ai/ai-canvas.ts"
-      const game = Effect.runFork(play)
+      const game = Effect.runFork(play(document.getElementById("ui")))
       window.addEventListener("pagehide", () => game.interruptUnsafe(), { once: true })`,
     resolveDir: process.cwd()
   },

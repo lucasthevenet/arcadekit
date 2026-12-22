@@ -1,65 +1,71 @@
 import { strict as assert } from "node:assert"
-import { it } from "@effect/vitest"
-import { Effect, Option, Schema } from "effect"
-import { Message, Session, Input, Scene, Tick } from "arcadekit"
+import { it } from "vitest"
+import { Option, Schema } from "effect"
+import { Actions, Message, Player, Scene } from "arcadekit"
 import { Entity, Phase, Query, Resource, System, World } from "arcadekit/ecs"
 import { Story } from "arcadekit/testing"
 import {
-  Cargo, Courier, Couriers, Course, Delivered, Dispatch, Dispatched, Drift, FinishLine,
+  Cargo, Courier, Couriers, CouriersLogic, Course, Delivered, Dispatch, Dispatched, Drift, FinishLine,
   Frozen, InvalidSpeed, Movers, Packages, Position, Velocity
 } from "../examples/couriers/couriers.ts"
 
+const you = Player.Id.make("0")
 const payload = (x = 0) => ({ position: { x, y: 8 }, velocity: { x: 1, y: -1 }, cargo: { parcel: "box" } })
 const send = () => new Dispatch({ parcel: "a", speed: 3 })
-const blank = { name: "Test", clock: Tick.fixed(60), model: Schema.Struct({}) }
 
-it("decision facts spawn before motion, system facts drive the model and the existing story cursor", () => {
-  const story = Story.start(Couriers, {})
-  story.send(new Dispatch({ parcel: "a", speed: 0 })).step().emitted(new InvalidSpeed())
-  assert.equal(story.state.world.size, 0)
-  story.send(send()).step().emitted(new Dispatched({ parcel: "a", speed: 3 }))
-  const [parcel] = story.state.world.rows(Packages)
+it("decision facts spawn before motion, and system facts drive the model", () => {
+  const story = Story.simulate(CouriersLogic, { props: { distance: 12 }, roster: [you] })
+  const run = (ticks = 1) => {
+    const before = story.events.length
+    story.tick(ticks)
+    return story.events.slice(before).map(fact => fact.body)
+  }
+  story.submit(you, Couriers, new Dispatch({ parcel: "a", speed: 0 }))
+  assert.deepEqual(run(), [new InvalidSpeed()])
+  assert.equal(story.world(Couriers)!.size, 0)
+  story.submit(you, Couriers, send())
+  assert.deepEqual(run(), [new Dispatched({ parcel: "a", speed: 3 })])
+  const [parcel] = story.world(Couriers)!.rows(Packages)
   assert.equal(parcel!.at.x, 3)
-  story.step(3).emitted(new Delivered({ parcel: "a", tick: 5 })).expect({ delivered: 1 }).done()
-  assert.equal(story.state.world.size, 0)
+  assert.deepEqual(run(3), [new Delivered({ parcel: "a", tick: 5 })])
+  assert.deepEqual(story.model(Couriers), { delivered: 1 })
+  assert.equal(story.world(Couriers)!.size, 0)
   assert.equal(parcel!.at.x, 3)
   assert.ok(Object.isFrozen(parcel!.cargo))
 })
 
-it.effect("a system fact can route a live game, and a replacement owns a fresh world", () =>
-  Effect.gen(function*() {
-    const done = Scene.define({ ...blank, name: "Done", props: Schema.Struct({ parcel: Schema.String }) })
-      .logic({ init: () => ({}) })
-    class Complete extends Message.make("Complete", { input: { parcel: Schema.String } }) {}
-    class Again extends Message.make("Again") {}
-    const game = Scene.define({
-      name: "Delivery", messages: [Again, Complete], model: Schema.Struct({ parcel: Schema.NullOr(Schema.String) }),
-      children: ({ model }) => ({
-        couriers: model.parcel === null && Scene.child(Couriers, {
-          props: {}, onEmit: event => event._tag === "Delivered" ? new Complete({ parcel: event.parcel }) : undefined
-        }),
-        done: model.parcel !== null && Scene.child(done, { props: { parcel: model.parcel } })
-      })
-    }).logic({
-      init: () => ({ parcel: null }),
-      update: { Complete: ($, { parcel }) => $.set({ parcel }), Again: $ => $.set({ parcel: null }) }
-    })
-    const match = yield* Session.open(game, {})
-    const ticket = yield* match.send(Couriers, send())
-    const first = (yield* match.step()).state.current
-    assert.equal(first.name, "Couriers")
-    const id = first.state.world.rows(Movers)[0]!.entity
-    assert.ok((yield* ticket.awaitConfirmed).tick > 0)
-    for (let t = 0; t < 3; t++) yield* match.step()
-    assert.deepEqual(yield* match.read(s => s.current.state.props), { parcel: "a" })
-    yield* match.send(game, new Again())
-    yield* match.step()
-    yield* match.send(Couriers, send())
-    const again = (yield* match.step()).state.current
-    assert.equal(again.name, "Couriers")
-    assert.equal(again.state.world.size, 1)
-    assert.equal(again.state.world.has(id), false)
-  }))
+it("a system fact can route a game, and a replacement owns a fresh world", () => {
+  class Again extends Message.player("Again") {}
+  const Done = Scene.simulation({ name: "Done", props: Schema.Struct({ parcel: Schema.String }) })
+  const DoneLogic = Done.logic({})
+  const Delivery = Scene.simulation({
+    name: "Delivery", messages: [Again], model: Schema.Struct({ parcel: Schema.NullOr(Schema.String) })
+  })
+  const story = Story.simulate(Delivery.logic({
+    uses: [Scene.optional(Couriers)],
+    children: ({ model }) => ({
+      couriers: model.parcel === null && Scene.child(CouriersLogic, { props: { distance: 12 } }),
+      done: model.parcel !== null && Scene.child(DoneLogic, { props: { parcel: model.parcel } })
+    }),
+    init: () => ({ parcel: null }),
+    update: { Again: $ => $.set({ parcel: null }) },
+    on: { Couriers: { Delivered: ($, { parcel }) => $.set({ parcel }) } }
+  }), { roster: [you] })
+  story.submit(you, Couriers, send())
+  story.tick()
+  const id = story.world(Couriers)!.rows(Movers)[0]!.entity
+  story.tick(3)
+  assert.deepEqual(story.model(Delivery), { parcel: "a" })
+  assert.equal(story.world(Couriers), undefined)
+  assert.ok(story.model(Done))
+  story.submit(you, Delivery, new Again())
+  story.tick()
+  assert.equal(story.world(Couriers)!.size, 0)
+  story.submit(you, Couriers, send())
+  story.tick()
+  assert.equal(story.world(Couriers)!.size, 1)
+  assert.equal(story.world(Couriers)!.has(id), false)
+})
 
 it("entity identity is world-local, generation-safe and stable across immutable snapshots", () => {
   const start = Course.initial(w => { w.spawn(Courier, payload()) })
@@ -111,19 +117,20 @@ it("same-phase structural changes wait for the barrier and later phases see them
   const world = World.define({
     components: [Position, Velocity, Cargo, Frozen], systems: [Drift, Mark, Check]
   })
-  const scene = Scene.define({ ...blank, world }).logic({
+  const Test = Scene.simulation({ name: "Test", world })
+  const story = Story.simulate(Test.logic({
     init({ world }) { world.spawn(Courier, payload()); return {} },
-    step($) { observed.push($.world.count(Movers)); return $.model }
-  })
-  const state = scene.step(scene.initial({})).state
+    step($) { observed.push($.world.count(Movers)); return $ }
+  }))
+  story.tick()
   assert.deepEqual(observed, [1, 0])
-  assert.equal(state.world.rows(Packages)[0]!.at.x, 0)
-  assert.equal(state.world.count(Movers), 0)
+  assert.equal(story.world(Test)!.rows(Packages)[0]!.at.x, 0)
+  assert.equal(story.world(Test)!.count(Movers), 0)
 })
 
-it("resource access, sparse values, inputs, frequency and system order are explicit", () => {
+it("resource access, sparse values, actions, frequency and system order are explicit", () => {
   const Total = Resource.make("Total", Schema.Int, () => 0)
-  const input = Input.layout({ boost: Input.button() })
+  const Pad = Actions.actions("ecs", { boost: Actions.button([Actions.key("Space")]) })
   const Multiply = System.define("Multiply", {
     phase: Phase.motion, write: { total: Total }, query: Query.make({ write: { package: Cargo } })
   }).make(({ resources, rows }) => {
@@ -131,21 +138,28 @@ it("resource access, sparse values, inputs, frequency and system order are expli
     rows.forEach(row => { row.package = { parcel: row.package.parcel + "!" } })
   }).pipe(System.after("Count"), System.every(2), System.when(({ tick }) => tick <= 2))
   const Count = System.define("Count", {
-    phase: Phase.motion, input, write: { total: Total }, read: { line: FinishLine }
-  }).make(({ resources, input }) => { resources.total += input.boost ? resources.line : 1 })
+    phase: Phase.motion, actions: { boost: Pad.boost }, write: { total: Total }, read: { line: FinishLine }
+  }).make(({ resources, seats }) => {
+    resources.total += seats.some(seat => seat.input.boost) ? resources.line : 1
+  })
   const world = World.define({
     components: [Position, Velocity, Cargo], resources: [Total, FinishLine], systems: [Multiply, Count]
   })
   assert.deepEqual(world.plan.map(s => s.name), ["Count", "Multiply"])
-  const scene = Scene.define({ ...blank, input, world }).logic({
+  const Test = Scene.simulation({ name: "Test", world, input: { boost: Pad.boost } })
+  const story = Story.simulate(Test.logic({
     init({ world }) { world.spawn(Courier, payload()); return {} }
-  })
-  const first = scene.step(scene.initial({}), { input: { boost: true } }).state
-  assert.equal(first.world.resource(Total), 12)
-  const second = scene.step(first).state
-  assert.equal(second.world.resource(Total), 26)
-  const fourth = scene.step(scene.step(second).state).state
-  assert.equal(fourth.world.resource(Total), 28)
-  assert.equal(first.world.rows(Packages)[0]!.cargo.parcel, "box")
-  assert.equal(fourth.world.rows(Packages)[0]!.cargo.parcel, "box!")
+  }), { roster: [you] })
+  story.hold(you, Pad.boost, true)
+  story.tick()
+  const first = story.world(Test)!
+  assert.equal(first.resource(Total), 12)
+  story.hold(you, Pad.boost, false)
+  story.tick()
+  assert.equal(story.world(Test)!.resource(Total), 26)
+  story.tick(2)
+  const fourth = story.world(Test)!
+  assert.equal(fourth.resource(Total), 28)
+  assert.equal(first.rows(Packages)[0]!.cargo.parcel, "box")
+  assert.equal(fourth.rows(Packages)[0]!.cargo.parcel, "box!")
 })

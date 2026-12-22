@@ -1,21 +1,15 @@
-import { Input } from "arcadekit"
-import { Browser, BrowserHost, Canvas } from "arcadekit/browser"
-import { Configure, Select, Survey, positions, size, systems } from "./spatial.ts"
+import { Effect, Layer } from "effect"
+import { KeyValueStore } from "effect/persistence"
+import { Actions } from "arcadekit"
+import { Canvas, Screen } from "arcadekit/browser"
+import { Configure, positions, Scanner, size, SurveyLogic, systems } from "./spatial.ts"
 
 const stars = Array.from({ length: 235 }, (_, i) => ({
   x: (i * 131 + i * i * 19) % 960, y: (i * 179 + Math.floor(i / 3) * 71) % 480
 }))
 
-export const screen = Canvas.scene(Survey).make({
+export const Chart = Canvas.scene(SurveyLogic).make({
   size,
-  profiles: [{
-    name: "Controls",
-    bindings: {
-      x: Input.pointer("x"), y: Input.pointer("y"), drag: Input.mouse(), touching: Input.touch(),
-      touchX: Input.touchAxis("x"), touchY: Input.touchAxis("y")
-    },
-    triggers: [Input.press(Input.mouse(), new Select())]
-  }],
   view(h, model) {
     const { world } = h
     const nodes: Canvas.Node[] = []
@@ -68,7 +62,7 @@ export const screen = Canvas.scene(Survey).make({
   }
 })
 
-const Controls = Browser.scene(Survey).make({
+const SurveyView = Screen.scene(SurveyLogic).make({
   view: (h, m) => {
     const configure = (mode = m.mode, paused = m.paused, radius = m.radius) =>
       new Configure({ mode, paused, radius })
@@ -85,7 +79,7 @@ const Controls = Browser.scene(Survey).make({
           h.button.attr("id", "pause").on("click", configure(m.mode, !m.paused)).children(m.paused ? "Resume" : "Pause")
         )
       ),
-      h.viewport(screen, { label: "Five planets, each with eight satellites and four moons" }),
+      h.viewport(Chart, { label: "Five planets, each with eight satellites and four moons" }),
       h.section(
         h.div(h.small("In range"), h.strong(h.span.attr("id", "count").children(String(m.hits.length)), " / 60")),
         h.div(h.small("Nearest · distance"), h.strong.attr("id", "near").children(
@@ -101,4 +95,7 @@ const Controls = Browser.scene(Survey).make({
   }
 })
 
-export const play = BrowserHost.run(Controls, {}, document.getElementById("ui")!)
+export const play = Screen.run(Screen.game(SurveyView), document.getElementById("ui")!, { actions: [Scanner] }).pipe(
+  Effect.scoped,
+  Effect.provide(Layer.provide(Actions.layerBindings({ key: "spatial" }), KeyValueStore.layerMemory))
+)
