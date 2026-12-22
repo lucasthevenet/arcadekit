@@ -17,6 +17,10 @@ export const Id = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(
 )
 export type Id = typeof Id.Type
 
+/** A station on one machine. Seat n of a session plays its roster slot n. */
+export const Seat = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
+export type Seat = typeof Seat.Type
+
 export const Status = Schema.Union([
   Schema.Struct({ slot: Schema.Int, member: Id, present: Schema.Literal(true) }),
   Schema.Struct({ slot: Schema.Int, member: Schema.NullOr(Id), present: Schema.Literal(false) })

@@ -4,6 +4,7 @@
  * `Scene.ts` re-exports what is public here. Everything in this file compiles down to the untyped `Record_` of
  * `records.ts`, so the types are the only place that knows about schemas, actions, messages and events.
  */
+import type * as Effect from "effect/Effect"
 import type * as Schema from "effect/Schema"
 import type * as Event from "../../Event.js"
 import type { Action, Buttons, Captures, Group, Value } from "../../input/actions.js"
@@ -86,7 +87,7 @@ export interface Contract<out S extends Shape> {
 export type AnyContract = Contract<Shape>
 type ShapeIn<C> = C extends Contract<infer S> ? S : never
 
-interface Declared<S extends Shape> extends Contract<S> {
+export interface Declared<S extends Shape> extends Contract<S> {
   /** Implement the contract. */
   readonly logic: <
     const U extends readonly Dependency<S["tier"]>[] = [],
@@ -99,7 +100,9 @@ interface Declared<S extends Shape> extends Contract<S> {
       /** Select child scenes from own state, on every commit. */
       readonly children?: (state: Selection<S>) => B
     } & P & Program<S, NoInfer<U>> & Exact<S, P>
-  ) => Logic<S, U, B, Exclude<Requires<U>, Provided<B>> | Exclude<ChildrenRequire<B>, Provides<S, B>>>
+  ) => Logic<
+    S, U, B, Exclude<Requires<U>, Provided<B>> | Exclude<ChildrenRequire<B>, Provides<S, B>> | Services<P>
+  >
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -154,17 +157,27 @@ type Patch<M> = { readonly [K in keyof M]?: M[K] | ((value: M[K]) => M[K]) }
  *
  * A simulation scene has no `run`: every peer re-runs it, so it can only be told the result of an effect.
  */
-export interface Step<S extends Shape, U = readonly []> {
-  readonly set: (model: S["model"]) => Step<S, U>
-  readonly evolve: (patch: Patch<S["model"]>) => Step<S, U>
-  readonly emit: (event: S["event"]) => Step<S, U>
+export type Step<S extends Shape, U = readonly [], R = never> =
+  & Transition<S, U, R>
+  & (S["tier"] extends "local" ? Effectful<S, U, R> : unknown)
+
+export interface Transition<S extends Shape, U = readonly [], R = never> {
+  readonly "~arcadekit/Services"?: (_: never) => R
+  readonly set: (model: S["model"]) => Step<S, U, R>
+  readonly evolve: (patch: Patch<S["model"]>) => Step<S, U, R>
+  readonly emit: (event: S["event"]) => Step<S, U, R>
   /** Deliver a message to a scene in `uses` in the next round of this tick. */
-  readonly send: <C extends Used<U>>(scene: C, message: Accepts<S["tier"], C>, ...key: Address<C>) => Step<S, U>
+  readonly send: <C extends Used<U>>(scene: C, message: Accepts<S["tier"], C>, ...key: Address<C>) => Step<S, U, R>
   /** Deliver a message to this scene in `ticks` ticks, at least one. Scheduling the same key again replaces it. */
-  readonly after: (key: string, ticks: number, message: S["message"]) => Step<S, U>
-  readonly cancel: (key: string) => Step<S, U>
+  readonly after: (key: string, ticks: number, message: S["message"]) => Step<S, U, R>
+  readonly cancel: (key: string) => Step<S, U, R>
 }
-export type Transition<S extends Shape, U = readonly []> = Step<S, U>
+
+/** Only local scenes start effects. A simulation is re-run by every peer, so it can only be told a result. */
+interface Effectful<S extends Shape, U, R> {
+  /** Run an Effect outside the tick. Its result comes back as a message to this scene. */
+  readonly run: <A extends S["message"] | void, R2>(effect: Effect.Effect<A, never, R2>) => Step<S, U, R | R2>
+}
 
 interface Common<S extends Shape> {
   readonly props: S["props"]
@@ -190,7 +203,7 @@ type Pressed<S extends Shape> = S["tier"] extends "simulation"
 /** A player message says who submitted it. A scene owned by one player only ever sees its owner's. */
 type Submitted<S extends Shape, A> = [A] extends [S["submits"]] ? Pressed<S> : unknown
 
-type Next<S extends Shape, U> = S["model"] | Step<S, U>
+type Next<S extends Shape, U> = S["model"] | Step<S, U, unknown>
 type Tagged<A> = A extends { readonly _tag: infer T extends string } ? T : never
 type Handlers<A, $, N> = { readonly [T in Tagged<A>]: ($: $, value: Extract<A, { readonly _tag: T }>) => N }
 type Emitters<C> = C extends AnyContract ? [ShapeIn<C>["event"]] extends [never] ? never : C : never
@@ -236,6 +249,15 @@ export type Program<S extends Shape, U> = Behavior<S, U>
         ) => Next<S, U>
       }
     })
+
+// A program without handlers infers as its constraint, whose services are `unknown`: that means none.
+type Returned<F> = F extends (...args: never[]) => infer N
+  ? N extends { readonly "~arcadekit/Services"?: (_: never) => infer R } ? unknown extends R ? never : R : never
+  : never
+type Deep<H> = H extends (...args: never[]) => unknown ? Returned<H>
+  : H extends object ? { [K in keyof H]-?: Deep<H[K]> }[keyof H] : never
+// `-?` keeps an omitted handler from adding `undefined` to what the logic requires.
+type Services<P> = { [K in keyof P]-?: K extends "update" | "press" | "on" | "step" ? Deep<P[K]> : never }[keyof P]
 
 /** A contract with its behavior. Pure and headless: a replay, a story and a server need nothing else. */
 export interface Logic<S extends Shape, U, B, out R> {
@@ -290,7 +312,7 @@ export type Picks<T extends Tier> = Readonly<Record<
 
 type Entry<V> = V extends readonly (infer C)[] ? C : V
 export type LogicIn<V> = Entry<V> extends infer C ? C extends { readonly logic: infer L } ? L : never : never
-type ChildrenRequire<B> = { readonly [K in keyof B]: RequirementsOf<LogicIn<B[K]>> }[keyof B]
+type ChildrenRequire<B> = { readonly [K in keyof B]-?: RequirementsOf<LogicIn<B[K]>> }[keyof B]
 type NameIn<V> = ShapeOfLogic<LogicIn<V>>["name"]
 
 /**
@@ -368,7 +390,8 @@ function faced(core: Change | Turn, compiled: Compiled): Record<string, unknown>
       faced(core.send(scene.name, message._tag, message, key), compiled),
     after: (key: string, ticks: number, message: { readonly _tag: string }) =>
       faced(core.after(key, ticks, message._tag, message), compiled),
-    cancel: (key: string) => faced(core.cancel(key), compiled)
+    cancel: (key: string) => faced(core.cancel(key), compiled),
+    run: (effect: unknown) => faced(core.run(effect), compiled)
   }
   if ("get" in core) {
     const turn = core as Turn
@@ -376,7 +399,7 @@ function faced(core: Change | Turn, compiled: Compiled): Record<string, unknown>
     made["get"] = (scene: { readonly name: string }, key?: string) => turn.get(scene.name, key)
     made["all"] = (scene: { readonly name: string }) => turn.all(scene.name)
     made["player"] = turn.player ?? undefined
-    made["seat"] = turn.player ?? undefined
+    made["seat"] = turn.seat
     const input: Record<string, unknown> = {}
     for (const [name, action] of Object.entries(compiled.ids)) {
       Object.defineProperty(input, name, {
@@ -419,20 +442,42 @@ const nameOf = (dependency: unknown): string => {
 /** Flatten the named children of one commit into the kernel's ordered list. */
 function picked(selected: Readonly<Record<string, unknown>>): readonly Selection_[] {
   const children: Selection_[] = []
-  for (const entry of Object.values(selected)) {
+  for (const [name, entry] of Object.entries(selected)) {
     for (const one of Array.isArray(entry) ? entry : [entry]) {
-      const child = one as { readonly logic?: unknown; readonly key?: unknown; readonly props?: Model } | false | null
+      const child = one as {
+        readonly logic?: unknown
+        readonly key?: unknown
+        readonly props?: Model
+        readonly mount?: string
+        readonly session?: unknown
+      } | false | null
       if (!child || child.logic === undefined) continue
       const scene = recordOf(child.logic)
       if (scene === undefined) throw new TypeError("Select a child with Scene.child")
       children.push({
-        scene,
+        // A session is a simulation of its own: the local tree keeps its place and nothing of its logic.
+        scene: child.mount === "session" ? held(scene.name) : scene,
+        name,
         ...(child.key !== undefined && { key: String(child.key) }),
-        ...(child.props !== undefined && { props: child.props })
+        ...(child.props !== undefined && { props: child.props }),
+        // The whole child, because only a host that opens the session needs its logic and its plan.
+        ...(child.mount === "session" && { session: child })
       })
     }
   }
   return children
+}
+
+const places = new Map<string, Record_>()
+
+/** The place a session holds in the local tree: its name, and nothing a local tick could run. */
+function held(name: string): Record_ {
+  const found = places.get(name)
+  if (found) return found
+  // A session belongs to its roster, so whatever its view places is shared and not the seat's who opened it.
+  const made = Object.freeze({ name, owner: "shared" as const })
+  places.set(name, made)
+  return made
 }
 
 function compile(compiled: Compiled, program: Program_): Record_ {
@@ -521,6 +566,19 @@ export const simulation = declare("simulation") as unknown as <const O extends O
     readonly shares?: (state: Published<O>) => V
   }
 ) => Declared<ShapeOf<"simulation", O, V>>
+
+/**
+ * Declare a scene of this machine's presentation: shell, HUD, menus. The same primitives, and no checkpoint.
+ *
+ * @category Constructors
+ * @since 1.0.0-alpha.3
+ */
+export const local = declare("local") as unknown as <const O extends Options, V = never>(
+  options: { readonly [K in keyof O]: O[K] } & Record<Exclude<keyof O, keyof Options | "shares">, never> & {
+    /** The public view of the model. Without it nobody can read the scene, only message it and handle its events. */
+    readonly shares?: (state: Published<O>) => V
+  }
+) => Declared<ShapeOf<"local", O, V>>
 
 /**
  * Mark a dependency that may be missing. Reads give `undefined` and sends are dropped.

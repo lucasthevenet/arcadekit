@@ -46,6 +46,8 @@ export interface Transition {
   readonly send: (scene: string, tag: string, body?: unknown, key?: string) => Transition
   readonly after: (key: string, ticks: number, tag: string, body?: unknown) => Transition
   readonly cancel: (key: string) => Transition
+  /** Local tier only: an Effect whose result comes back as a message to this scene. */
+  readonly run: (effect: unknown) => Transition
 }
 
 export interface Turn extends Transition {
@@ -58,6 +60,8 @@ export interface Turn extends Transition {
   readonly from: string | null
   /** Who pressed or submitted. */
   readonly player: string | null
+  /** The station that pressed or submitted. A local scene reads this in place of `player`. */
+  readonly seat: number
   readonly input: (action: string) => number
   /** Other scenes as they were when this round began, through their `shares` when they have one. */
   readonly get: (scene: string, key?: string) => unknown
@@ -109,6 +113,61 @@ export interface Child {
   readonly scene: Record_
   readonly key?: string
   readonly props?: Model
+  /** The entry of `children` this child came from. A view draws a slot by that name. */
+  readonly name?: string
+  /** The view this child is drawn with, learned from the parent's view. */
+  readonly view?: Sight
+  /** Local tier only: this child is a simulation behind a session of its own. */
+  readonly session?: unknown
+}
+
+/** What the commit asks a view: which view draws each slot, and which local children the view adds. */
+export interface Placement {
+  readonly drawn: ReadonlyMap<string, Sight>
+  readonly placed: readonly Child[]
+}
+
+/** A view, as the commit sees it: the logic it belongs to and what it places. */
+export interface Sight {
+  readonly scene: Record_
+  readonly place: (at: Seen) => Placement
+}
+
+/** What a view reads while the commit asks it for its children. */
+export interface Seen {
+  readonly model: unknown
+  readonly props: Model
+  readonly key: string | null
+  /** The stations of this machine and the roster member each one plays. */
+  readonly seats: readonly Seat[]
+  readonly get: (scene: string, key?: string) => unknown
+  readonly all: (scene: string) => ReadonlyMap<string | null, unknown>
+}
+
+export interface Seat {
+  readonly seat: number
+  readonly player: string
+}
+
+/** A node of a session's simulation, as the local tree sees it: readable and addressable, never run here. */
+export interface Foreign {
+  readonly node: Node
+  readonly scene: Record_
+  readonly props: Model
+  readonly owner: string | null
+  /** The node's path inside the simulation. */
+  readonly within: string
+  /** The entry of the parent's `children` this node came from. */
+  readonly slot?: string
+  /** The parent's path inside the simulation, absent for the simulation's root. */
+  readonly under: string | undefined
+}
+
+/** What a local tree sees of one session. */
+export interface Inside {
+  readonly nodes: readonly Foreign[]
+  /** Members of the session's roster in slot order. Seat n plays slot n. */
+  readonly roster: readonly string[]
 }
 
 export interface Timer {
@@ -148,6 +207,10 @@ export interface Probe {
   readonly mail?: (round: number, from: string, to: string, tag: string) => void
   /** Events of the committed tick, by round, then by the emitter's place in the tree. */
   readonly emitted?: (fact: Fact) => void
+  /** Local tier only: an Effect a handler started, with the node that started it. */
+  readonly ran?: (path: string, effect: unknown, seat: string) => void
+  /** Local tier only: a message for a simulation behind a session, which travels in a seat's next frame. */
+  readonly submitted?: (session: string, note: Note, seat: string) => void
 }
 
 /** A committed node joined with what can be derived again: its logic, props, owner and place in the tree. */
@@ -158,6 +221,16 @@ export interface Live {
   readonly parent: Live | undefined
   readonly owner: string | null
   readonly children: Live[]
+  /** The entry of the parent's `children` this node came from. A view draws that slot by name. */
+  readonly slot?: string
+  /** The view that draws this node, when one does. */
+  readonly view?: Sight
+  /** The stations this node answers to. A session replaces them with its roster. */
+  readonly seats?: readonly Seat[]
+  /** Set on a node of a session's simulation: the session's path and the node's path inside it. */
+  readonly remote?: { readonly at: string; readonly within: string }
+  /** Set on the node of a session: what it is a session of. */
+  readonly session?: unknown
 }
 
 export const MaxRounds = 64

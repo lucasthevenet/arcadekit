@@ -75,6 +75,10 @@ export function route(
   }))
 
   return {
+    /** Whether this node answers to a member at all: its owner, and the seat that opened it, come first. */
+    listens,
+    /** The scene that captures everything, if one does. Views outside it are inert. */
+    modal: front(order.filter(live => live.scene.captures === "all")),
     hears(live: Live, player: string, action: string) {
       if (!listens(live, player) || blocked.get(player)?.now.has(action)) return false
       const winner = captor(player, action)
