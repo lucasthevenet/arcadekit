@@ -5,7 +5,7 @@ import { Multiplayer } from "arcadekit/multiplayer"
 import { Replay } from "arcadekit/replay"
 import { Ranked, type Scores, type Unavailable } from "./legacy-ranked.ts"
 import { Boost } from "./legacy-race.ts"
-import { Race, Dash } from "../examples/multiplayer/multiplayer.ts"
+import { Race, Dash } from "./legacy-track.ts"
 
 const net = Multiplayer.bind(Multiplayer.define(Ranked, {
   maxPlayers: 2

@@ -15,7 +15,7 @@ import { Transport } from "arcadekit/transport"
 import { Couriers, Dispatch } from "./legacy-couriers.ts"
 import { dominoes, settings as settings3D } from "./legacy-dominoes.ts"
 import { landing, settings } from "./legacy-landing.ts"
-import { Race } from "../examples/multiplayer/multiplayer.ts"
+import { Race } from "./legacy-track.ts"
 import { Drop, pegDrop } from "../examples/profiling/profiling.ts"
 import { Lobby, Pause, PauseRun } from "./legacy-relay.ts"
 

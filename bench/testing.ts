@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { Effect } from "effect"
 import { Leaks, Property } from "arcadekit/testing"
-import { Track } from "../examples/multiplayer/multiplayer.ts"
+import { Track } from "../test/legacy-track.ts"
 import { finish, gates, openFlight } from "../examples/testing/testing.ts"
 
 const properties = (runs: number) => Property.check(Track, {}, {

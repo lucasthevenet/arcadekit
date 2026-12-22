@@ -15,8 +15,10 @@
  */
 import type * as Cause from "effect/Cause"
 import * as Data from "effect/Data"
+import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
 import * as Fiber from "effect/Fiber"
+import * as Queue from "effect/Queue"
 import type * as Scope from "effect/Scope"
 import * as Semaphore from "effect/Semaphore"
 import { type Frame, merge, neutral, predict } from "../input/frame.js"
@@ -28,6 +30,7 @@ import type { State } from "../internal/kernel/records.js"
 import type { Child, OpenOptions, Running } from "../internal/kernel/session.js"
 import { declare, defaultWindow, open } from "../internal/kernel/session.js"
 import { sessionProtocol, type Wire } from "../internal/kernel/wire.js"
+import { pressure } from "../transport/connection.js"
 import * as Transport from "../transport/Transport.js"
 import { TickFailed } from "../internal/errors.js"
 
@@ -40,6 +43,13 @@ export interface Options<E = never, R = never> extends Omit<OpenOptions<E, R>, "
   readonly signature: string
   readonly maxPlayers?: number
   readonly maxPrediction?: number
+  /** Packets that may wait for one peer before the host gives its link up. 64 by default. */
+  readonly sendCapacity?: number
+  /**
+   * Packets one peer may send between two ticks of the host. A peer cannot predict past the window, so an honest one
+   * never comes near it. 32 by default, or twice the window when that is more.
+   */
+  readonly inputBudget?: number
 }
 
 export interface Peer {
@@ -50,6 +60,8 @@ export interface Peer {
   readonly heard: number
   /** False once the link broke. The match goes on without it, and its member plays neutral. */
   readonly live: boolean
+  /** Packets that wait for this peer's link to take them. */
+  readonly queued: number
 }
 
 /** Why a room would not seat a caller. */
@@ -98,7 +110,8 @@ export interface Host<E = never, R = never> {
   readonly admit: (options?: AdmitOptions) => Effect.Effect<Seat, SeatRejected, Scope.Scope>
   /**
    * Attach an authenticated connection. It receives the session's start packet, then every confirmed tick. A
-   * connection with a player submits that player's frames; a spectator submits nothing.
+   * connection with a player submits that player's frames; a spectator submits nothing. The host closes the connection
+   * when it gives the link up and when the scope closes, so the other end always learns that the match let go of it.
    */
   readonly serve: (player: string | null, connection: Transport.Connection) =>
     Effect.Effect<void, Transport.Failure, Scope.Scope>
@@ -110,6 +123,12 @@ export interface Host<E = never, R = never> {
 interface Attached {
   readonly player: string | null
   readonly connection: Transport.Connection
+  /** What this peer has still to be sent. Its own writer empties it, so a slow link holds nobody else up. */
+  readonly outbox: Queue.Queue<string>
+  /** Done once the link is given up, which ends its reader and its writer. */
+  readonly over: Deferred.Deferred<void>
+  /** Packets that arrived since the last tick. */
+  burst: number
   sent: number
   received: number
   /** The newest tick a frame of this peer arrived for, which is what tells it how much lead to hold. */
@@ -127,7 +146,7 @@ export function host<E = never, R = never>(
   child: Child<AnyLogic>, options: Options<E, R>
 ): Effect.Effect<Host<E, R>, never, Scope.Scope> {
   return Effect.gen(function*() {
-    const { match, signature, maxPlayers, maxPrediction, ...rest } = options
+    const { match, signature, maxPlayers, maxPrediction, sendCapacity = 64, inputBudget, ...rest } = options
     const authority = options.authority ?? child.session.room ?? "0"
     const home = yield* Effect.scope
     const session = open<E, R>(child, {
@@ -141,6 +160,10 @@ export function host<E = never, R = never>(
     })
     const rate = Math.round(1 / (options.dt ?? 1 / 60))
     const window = maxPrediction ?? defaultWindow
+    const budget = inputBudget ?? Math.max(32, window * 2)
+    for (const limit of [sendCapacity, budget]) {
+      if (!Number.isSafeInteger(limit) || limit < 1) throw new RangeError("Expected a positive packet limit")
+    }
     const attached: Attached[] = []
     let broadcast = session.confirmed.tick
     /** The members the session was opened with. They are the match's own: a seat of one is held, never created. */
@@ -191,16 +214,20 @@ export function host<E = never, R = never>(
       })
 
     /**
-     * A broken link stops being spoken to. Only the scope that served it takes the peer off the list. What it sent
-     * ahead goes with it, unless another link already speaks for the same member.
+     * A broken link stops being spoken to, and is closed so that the other end learns of it and can come back. Only
+     * the scope that served it takes the peer off the list. What it sent ahead goes with it, unless another link
+     * already speaks for the same member.
      */
     const drop = (peer: Attached) =>
-      Effect.sync(() => {
-        if (!peer.live) return
+      Effect.suspend(() => {
+        if (!peer.live) return Effect.void
         peer.live = false
+        Deferred.doneUnsafe(peer.over, Effect.void)
         const { player } = peer
-        if (player === null || attached.some(other => other.live && other.player === player)) return
-        session.line.withdraw(player)
+        if (player !== null && !attached.some(other => other.live && other.player === player)) {
+          session.line.withdraw(player)
+        }
+        return peer.connection.close
       })
 
     /**
@@ -210,16 +237,28 @@ export function host<E = never, R = never>(
      */
     const absorb = (peer: Attached, packet: string) => {
       peer.received++
+      if (++peer.burst > budget) throw pressure("inbound")
       const { tick, player: from, frame } = wire.receiveInput(match, packet)
       if (peer.player === null || from !== peer.player || tick > session.confirmed.tick + window) return
       peer.heard = Math.max(peer.heard, tick)
       session.line.submit(tick, from, frame)
     }
 
+    /** Leave one packet for a peer's writer. A link that has fallen a whole queue behind will not catch up. */
+    const post = (peer: Attached, packet: string) => {
+      if (!peer.live) return Effect.void
+      if (!Queue.offerUnsafe(peer.outbox, packet)) return drop(peer)
+      peer.sent++
+      return Effect.void
+    }
+
     /** Attach one authenticated link: the start packet, then every confirmed tick until the scope closes. */
     const serve = (player: string | null, connection: Transport.Connection) =>
       Effect.gen(function*() {
-        const peer: Attached = { player, connection, sent: 0, received: 0, heard: 0, live: true }
+        const peer: Attached = {
+          player, connection, outbox: yield* Queue.dropping<string>(sendCapacity), over: Deferred.makeUnsafe(),
+          burst: 0, sent: 0, received: 0, heard: 0, live: true
+        }
         attached.push(peer)
         yield* connection.send(wire.start(match, {
           seed: session.confirmed.seed,
@@ -231,12 +270,18 @@ export function host<E = never, R = never>(
         }))
         peer.sent++
         // A link that breaks and a packet that makes no sense end this peer alone, never the match.
-        const read = yield* Effect.forkScoped(Effect.catchCause(
-          Effect.forever(Effect.flatMap(connection.receive, packet => Effect.sync(() => absorb(peer, packet)))),
-          () => drop(peer)
-        ))
+        const guard = (work: Effect.Effect<never, Transport.Failure>) =>
+          Effect.forkScoped(Effect.catchCause(Effect.raceFirst(work, Deferred.await(peer.over)), () => drop(peer)), {
+            startImmediately: true
+          })
+        const read = yield* guard(Effect.forever(Effect.flatMap(connection.receive, packet =>
+          Effect.sync(() => absorb(peer, packet)))))
+        // It takes all that waits in one go, so a link that accepts at once has everything by the end of the tick.
+        const write = yield* guard(Effect.forever(Effect.flatMap(Queue.take(peer.outbox), connection.send), {
+          disableYield: true
+        }))
         yield* Effect.addFinalizer(() => Effect.andThen(
-          Fiber.interrupt(read),
+          Fiber.interruptAll([read, write]),
           Effect.andThen(drop(peer), Effect.sync(() => {
             const at = attached.indexOf(peer)
             if (at >= 0) attached.splice(at, 1)
@@ -249,8 +294,8 @@ export function host<E = never, R = never>(
       wire,
       serve,
       get peers() {
-        return attached.map(({ player, sent, received, heard, live }) =>
-          Object.freeze({ player, sent, received, heard, live }))
+        return attached.map(({ player, outbox, sent, received, heard, live }) =>
+          Object.freeze({ player, sent, received, heard, live, queued: Queue.sizeUnsafe(outbox) }))
       },
       rate,
       get members() {
@@ -280,6 +325,7 @@ export function host<E = never, R = never>(
         return Effect.gen(function*() {
           // Let every reader take what has already arrived, so a host that runs ticks back to back still hears its peers.
           yield* Effect.yieldNow
+          for (const peer of attached) peer.burst = 0
           const next = session.progress().predicted + 1
           // A member admitted or released since the last tick joins or leaves the roster from this tick on.
           // One whose seat closed is out for a tick even if it was handed out again meanwhile, so that whoever took it
@@ -308,14 +354,10 @@ export function host<E = never, R = never>(
               frames: input.frames, roster: input.roster, heard,
               ...(digest !== undefined && { hash: digest })
             })
-            for (const peer of attached) {
-              if (!peer.live) continue
-              // One broken link does not end the match for everyone else: the peer goes quiet and the tick stands.
-              const gone = yield* Effect.catch(Effect.as(peer.connection.send(packet), false), () =>
-                Effect.as(drop(peer), true))
-              if (!gone) peer.sent++
-            }
+            for (const peer of attached) yield* post(peer, packet)
           }
+          // Let every writer hand over what its link can take, so a tick is on its way when this returns.
+          yield* Effect.yieldNow
         })
       }
     }

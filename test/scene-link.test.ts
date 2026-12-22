@@ -333,6 +333,68 @@ describe("the authority and a member it stops hearing", () => {
       expect(host.session.confirmed.tick).toBeGreaterThan(10)
     }))))
 
+  it("tells a peer it gave up, so that the page can join again", () =>
+    Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+      const { client, link } = yield* open
+      yield* link.send("{ not a packet")
+      const ended = yield* Effect.flip(Effect.timeout(Effect.forever(Effect.andThen(Effect.sleep(1), client.settle)), 2_000))
+      expect(ended).toMatchObject({ _tag: "TransportFailure", reason: "closed" })
+    }))))
+
+  it("goes on at full pace while one peer's link takes nothing, and gives that link up", () =>
+    Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+      const host = yield* SessionHost.host(plan, {
+        match: "harbor", signature: "link/1", authority: "1", sendCapacity: 4
+      })
+      let taken = 0, writing = false, closed = 0
+      // It takes the start packet and then blocks inside its first commit.
+      yield* host.serve(null, {
+        receive: Effect.never,
+        send: () => Effect.suspend(() => {
+          if (taken++ === 0) return Effect.void
+          writing = true
+          return Effect.ensuring(Effect.never, Effect.sync(() => { writing = false }))
+        }),
+        close: Effect.sync(() => { closed++ })
+      })
+      const [link, remote] = yield* Transport.pair()
+      yield* host.serve("0", remote)
+      const client = yield* SessionHost.join(RaceLogic, link, { match: "harbor", signature: "link/1", player: "0" })
+      const tick = Effect.gen(function*() {
+        yield* client.tick(Actions.neutral)
+        yield* host.advance({ "1": Actions.neutral })
+        yield* Effect.sleep(1)
+        yield* client.settle
+      })
+      yield* Effect.timeout(Effect.andThen(tick, Effect.andThen(tick, tick)), 2_000)
+      expect(writing).toBe(true)
+      expect(host.peers[0]).toMatchObject({ live: true, queued: 2 })
+      yield* Effect.timeout(Effect.repeat(tick, { times: 4 }), 2_000)
+      expect(host.peers.map(peer => peer.live)).toEqual([false, true])
+      expect(client.session.confirmed.tick).toBe(host.session.confirmed.tick)
+      expect({ writing, closed }).toEqual({ writing: false, closed: 1 })
+    }))))
+
+  it("gives up a peer that floods it, and counts afresh every tick", () =>
+    Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+      const host = yield* SessionHost.host(plan, {
+        match: "harbor", signature: "link/1", authority: "1", inputBudget: 3
+      })
+      const [link, remote] = yield* Transport.pair()
+      yield* host.serve("0", remote)
+      const packet = host.wire.input("harbor", "0", 1, Actions.neutral)
+      const send = (count: number) =>
+        Effect.andThen(Effect.repeat(link.send(packet), { times: count - 1 }), Effect.sleep(5))
+      yield* send(3)
+      yield* host.advance({ "1": Actions.neutral })
+      yield* send(3)
+      expect(host.peers[0]).toMatchObject({ live: true, received: 6 })
+      yield* send(1)
+      expect(host.peers[0]!.live).toBe(false)
+      yield* host.advance({ "1": Actions.neutral })
+      expect(host.session.confirmed.tick).toBe(2)
+    }))))
+
   it("stores no frame for a tick no honest peer could have reached", () =>
     Effect.runPromise(Effect.scoped(Effect.gen(function*() {
       const { host, link } = yield* open

@@ -3,7 +3,7 @@ import { Multiplayer } from "arcadekit/multiplayer"
 import { Replica } from "arcadekit/replication"
 import { ServerHost } from "arcadekit/server"
 import type { Transport } from "arcadekit/transport"
-import { Dash, Race, Track } from "../examples/multiplayer/multiplayer.ts"
+import { Dash, Race, Track } from "./legacy-track.ts"
 
 const contract = Replica.define({
   name: "race", version: 1, entity: Schema.Finite, shared: Schema.Int, owner: Schema.String,

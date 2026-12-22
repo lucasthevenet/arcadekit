@@ -8,7 +8,7 @@ import { SessionAuth } from "arcadekit/rooms"
 import * as Rooms from "../examples/rooms/directory.ts"
 import { ServerHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
-import { Dash, Race, Track } from "../examples/multiplayer/multiplayer.ts"
+import { Dash, Race, Track } from "./legacy-track.ts"
 import { CourseLogic } from "../examples/rooms/rooms.ts"
 
 const match = "final"

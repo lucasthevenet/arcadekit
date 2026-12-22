@@ -2,7 +2,7 @@ import { Effect } from "effect"
 import { Input } from "arcadekit"
 import { BrowserInput, Canvas } from "arcadekit/browser"
 import { Multiplayer } from "arcadekit/multiplayer"
-import { Dash, Race as Network } from "../examples/multiplayer/multiplayer.ts"
+import { Dash, Race as Network } from "./legacy-track.ts"
 import { Race } from "./legacy-race.ts"
 import { Continue } from "./legacy-relay.ts"
 

@@ -3,7 +3,7 @@ import { it } from "@effect/vitest"
 import { Arbitrary, Effect, Schema } from "effect"
 import { Input, Scene, Tick } from "arcadekit"
 import { Property } from "arcadekit/testing"
-import { Dash, Track } from "../examples/multiplayer/multiplayer.ts"
+import { Dash, Track } from "./legacy-track.ts"
 import { Boost, Race } from "./legacy-race.ts"
 import { Catch, Paint, Starfall } from "./legacy-starfall.ts"
 

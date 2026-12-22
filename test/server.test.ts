@@ -7,7 +7,7 @@ import { Multiplayer } from "arcadekit/multiplayer"
 import { Replay } from "arcadekit/replay"
 import { ServerHost, SessionHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
-import { Dash, Dashed, Race, Track } from "../examples/multiplayer/multiplayer.ts"
+import { Dash, Dashed, Race, Track } from "./legacy-track.ts"
 import { RaceLogic, TapBoost } from "../examples/harbor/index.ts"
 
 const options = { match: "cup", seed: 99 }

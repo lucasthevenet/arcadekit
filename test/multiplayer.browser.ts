@@ -1,39 +1,48 @@
-import { Effect } from "effect"
-import { Multiplayer } from "arcadekit/multiplayer"
-import { Inspector } from "arcadekit/inspector"
+import { Effect, Queue } from "effect"
+import { SessionHost } from "arcadekit/server"
 import { Replay } from "arcadekit/replay"
-import { Dash, Race } from "../examples/multiplayer/multiplayer.ts"
+import type { Transport } from "arcadekit/transport"
+import { Car, Dash, Pad, TrackLogic } from "../examples/multiplayer/multiplayer.ts"
 
-export function play(player: "coral" | "mint") {
+export const wire = { match: "browser", signature: "race/1", maxPlayers: 2 }
+
+export function play(player: string) {
   return Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-    const snapshot = yield* Effect.promise(() => fetch("/join/" + player, { signal: AbortSignal.timeout(10_000) }).then(r => r.text()))
-    const client = yield* Multiplayer.client(Race, player, snapshot)
-    const recorder = yield* Replay.record(client)
-    const inspector = yield* Inspector.mount(client, { open: true, maxTicks: 60 })
+    const inbox = yield* Queue.unbounded<string>()
+    let packets: string[] = []
+    const link: Transport.Connection = {
+      receive: Queue.take(inbox) as Effect.Effect<string>,
+      send: packet => Effect.sync(() => { packets.push(packet) }),
+      close: Effect.void
+    }
+    yield* Queue.offer(inbox, yield* Effect.promise(() =>
+      fetch("/join/" + player, { signal: AbortSignal.timeout(10_000) }).then(r => r.text())))
+    const client = yield* SessionHost.join(TrackLogic, link, { ...wire, player, record: true })
 
     for (let round = 0; round < 15; round++) {
-      const packets: string[] = []
+      packets = []
+      client.session.send(player, Car, new Dash(), player)
       for (let i = 0; i < 4; i++) {
-        if (i === 0) yield* client.player.send(new Dash())
-        const step = yield* client.step({ move: (round + i) % 2 === 0 ? 1 : -1 })
-        packets.push(step.packet)
+        yield* client.tick({ actions: { [Pad.move.id]: (round + i) % 2 === 0 ? 1 : -1 }, groups: [], messages: [] })
       }
-      const frames = yield* Effect.promise(async () => {
+      const commits = yield* Effect.promise(async () => {
         const response = await fetch("/" + player, {
           method: "POST", body: JSON.stringify(packets), signal: AbortSignal.timeout(10_000)
         })
         if (!response.ok) throw new Error("Network exchange failed")
         return await response.json() as string[]
       })
-      for (const frame of frames) yield* client.receive(frame)
+      yield* Queue.offerAll(inbox, commits)
+      // The link's reader takes them in its own fiber.
+      while (client.session.confirmed.tick < (round + 1) * 4) {
+        yield* Effect.sleep(1)
+        yield* client.settle
+      }
     }
-    const recording = yield* recorder.stop
-    const history = yield* inspector.recording
     return {
-      checkpoint: yield* client.checkpoint,
-      replay: Replay.encode(recording),
-      rollbacks: yield* client.read(s => s.rollbacks),
-      inspector: Replay.diff(recording, history) === undefined && history.endTick === 60
+      checkpoint: client.session.checkpoint(),
+      replay: Replay.encodeSession(client.session.recording()!),
+      rollbacks: client.session.progress().rollbacks
     }
   })))
 }
