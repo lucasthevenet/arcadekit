@@ -491,8 +491,10 @@ describe("the authority and a member it stops hearing", () => {
       expect(taps()).toBe(12)
       // The client has followed the match by itself since, and its newer frames let go of the button.
       expect(held()).toBe(false)
-      yield* Effect.sleep(5)
-      yield* client.settle
+      while (client.session.confirmed.tick < host.session.confirmed.tick) {
+        yield* Effect.yieldNow
+        yield* client.settle
+      }
       expect(client.session.checkpoint()).toBe(host.session.checkpoint())
     }))))
 
