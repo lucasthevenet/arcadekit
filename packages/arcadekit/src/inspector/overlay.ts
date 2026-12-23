@@ -2,7 +2,8 @@
  * The inspector panel of a game: the transport, the tick window, the tabs and the exports.
  *
  * It lives in an iframe of its own so the page's styles, fonts and scripts cannot reach it, and it reads a window the
- * tracker retains, so scrubbing never asks the game to run a tick again.
+ * tracker retains, so scrubbing never asks the game to run a tick again. The page draws the selected tick from the
+ * same window.
  */
 import type { Program } from "../internal/kernel/program.js"
 import type { State } from "../internal/kernel/records.js"
@@ -191,6 +192,19 @@ export function panel(host: HTMLIFrameElement, source: Source, tracked: Tracked,
     el("count").textContent = String(count)
   }
 
+  /** Stop the game on the tick the panel holds and draw it there. An opened file leaves the game alone. */
+  function rewind() {
+    const browsing = held && opened === undefined
+    if (live === undefined || !(browsing || live.clock.paused)) return
+    const past = browsing && tick < tracked.latest ? current()?.commits : undefined
+    try {
+      live.clock.pause(past)
+    } catch {
+      live.clock.pause()
+      error = "The page cannot draw this tick"
+    }
+  }
+
   function render() {
     if (main.hidden) return
     if (!held && !opened) {
@@ -205,6 +219,7 @@ export function panel(host: HTMLIFrameElement, source: Source, tracked: Tracked,
       timeline()
     }
     sessions()
+    rewind()
     transport()
     for (const name of tabs) el(name).setAttribute("aria-pressed", String(tab === name))
     filters.hidden = tab !== "activity"
@@ -459,9 +474,10 @@ export function panel(host: HTMLIFrameElement, source: Source, tracked: Tracked,
   el("report").onclick = () => download("profile")
   show(options.open ?? false)
 
-  // A live panel refreshes on its own, slower than the game, and never while a pointer is down inside it.
+  // A live panel refreshes on its own, slower than the game, and never under a press on the rows a refresh replaces.
+  // The profile keeps its controls.
   const timer = win.setInterval(() => {
-    if (main.hidden || view.active) return
+    if (main.hidden || (tab !== "profile" && view.active)) return
     if (!held && !opened) render()
     else collisions?.paint()
   }, 100)

@@ -22,7 +22,7 @@ export function debug(element: HTMLElement) {
 
 A page is a tree: the local scenes of the page itself, and the sessions they select as children. The transport bar's picker says which part the panel reads. **Local tree** shows every node, the sessions included; a session shows that board on its own, with the clock, the checkpoint and the recording that belong to it.
 
-**Pause** stops the host clock, so every session under it stops with it. Use the arrows to browse the window or advance one tick while paused. Scrubbing the timeline reads a committed tick: models, worlds, events and messages come from that commit, while the canvas keeps drawing the live state. **Resume** returns to the live edge.
+**Pause** stops the host clock, so every session under it stops with it. Use the arrows to browse the window or advance one tick while paused. Scrubbing the timeline, or selecting an activity row or a profile bar, pauses the game on that tick. The panel and the page both show it: models, worlds and physics bodies go back to where that commit had them, and forward again as you return. No tick runs again. Input is not kept, so a view that draws its controls shows them released. **Resume** returns to the live edge.
 
 | Tab | What to look for |
 | --- | --- |
