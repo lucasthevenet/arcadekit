@@ -5,7 +5,7 @@
 import { strict as assert } from "node:assert"
 import { readFile } from "node:fs/promises"
 import { build } from "esbuild"
-import { test } from "./example-browser.mjs"
+import { soon, test } from "./example-browser.mjs"
 import { Effect } from "effect"
 
 import { Replay } from "arcadekit/replay"
@@ -107,6 +107,68 @@ test("switch live profile views with one click across a refresh", async ({ brows
   await dispose()
 })
 
+/**
+ * Hold a press for longer than the live panel's refresh interval, as a person does. The mouse goes to where the control
+ * is, because the refresh replaces it too often for Playwright to call it stable.
+ */
+async function press(page, control) {
+  const box = await soon(async () => {
+    const found = await control.boundingBox()
+    assert.ok(found)
+    return found
+  })
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  await page.mouse.down()
+  await page.waitForTimeout(250)
+  await page.mouse.up()
+}
+
+test("select a scene of a live tree with a press that outlasts a refresh", async ({ browser }) => {
+  const { page, ui, click, tick, advance, dispose } = await setup(browser, "rink")
+  await click("launcher")
+  await advance(0)
+  await advance(17)
+  await tick(2)
+  const scenes = ui.locator(".scene")
+  const pressed = ui.locator(".scene[aria-pressed=true]")
+  assert.equal(await scenes.count(), 3)
+  for (const index of [2, 1]) {
+    await press(page, scenes.nth(index))
+    assert.equal(await pressed.getAttribute("title"), await scenes.nth(index).getAttribute("title"))
+  }
+  // The panel goes on following the game once the press ends.
+  await advance(34)
+  await tick(3)
+  assert.match(await ui.locator("#status").innerText(), /Live/i)
+
+  // The space bar clicks on release too, and the keyboard goes back to the game when the page takes the focus.
+  await scenes.nth(0).focus()
+  await page.keyboard.down("Space")
+  await page.waitForTimeout(250)
+  await page.keyboard.up("Space")
+  assert.equal(await pressed.getAttribute("title"), await scenes.nth(0).getAttribute("title"))
+  await page.locator("canvas").focus()
+  await page.waitForTimeout(250)
+  assert.equal(await page.evaluate(() => document.activeElement.tagName), "CANVAS")
+  await dispose()
+})
+
+test("browse the world and the activity of a live session", async ({ browser }) => {
+  const { page, ui, click, tick, dispose } = await setup(browser, "couriers")
+  await tick(1)
+  await press(page, ui.getByRole("button", { name: "Next entity" }))
+  assert.equal(await ui.getByRole("spinbutton", { name: "Entity index" }).inputValue(), "1")
+  const component = ui.locator(".branch", { hasText: "Position" })
+  await press(page, component)
+  assert.equal(await component.getAttribute("aria-expanded"), "false")
+  await click("activity")
+  const row = ui.locator(".log").first()
+  await press(page, row)
+  assert.equal(await row.getAttribute("aria-expanded"), "true")
+  assert.ok(await ui.locator("#content .branch").count() > 0)
+  await dispose()
+})
+
 test("scrub and export a recorded scene", async ({ browser }) => {
   const { page, ui, click, tick, advance, scrub, dispose } = await setup(browser, "rink")
   const state = () => page.evaluate(() => game.state())
@@ -126,7 +188,7 @@ test("scrub and export a recorded scene", async ({ browser }) => {
   await ui.locator("#session").selectOption({ index: 1 })
   assert.equal(await ui.locator("#content .changed").innerText(), "174")
 
-  // A paused game keeps its tick whatever the display does, and its page keeps the last frame.
+  // A paused game keeps its tick whatever the display does.
   await click("pause")
   await advance(2000)
   assert.deepEqual(await state(), [8, 174])
@@ -134,9 +196,16 @@ test("scrub and export a recorded scene", async ({ browser }) => {
   await tick(3)
   // The oldest commit has none before it to compare with, so its value is shown and not marked.
   assert.match(await ui.locator("#content").innerText(), /\b164\b/)
+  // The canvas draws the selected tick, and the game stays where it was.
+  const drawn = () => page.evaluate(() => [game.pixel(158), game.pixel(180)])
   await advance(3000)
-  assert.equal(await page.evaluate(() => game.pixel(174)), 255)
+  assert.deepEqual(await drawn(), [255, 0])
   assert.deepEqual(await state(), [8, 174])
+  await scrub(8)
+  await advance(3017)
+  assert.deepEqual(await drawn(), [0, 255])
+  await scrub(3)
+  await tick(3)
   assert.equal(JSON.parse(await page.evaluate(() => game.checkpoint())).tick, 3)
 
   async function download(id) {

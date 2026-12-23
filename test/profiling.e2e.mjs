@@ -38,6 +38,26 @@ browserTest("profiling", async open => {
   await byId("latest").click()
   await page.waitForTimeout(80)
   assert.notEqual(await pixels(), past)
+
+  // The board itself follows the timeline: back to where the marbles were, and forward to where they are.
+  const board = async () => {
+    await page.waitForTimeout(80)
+    return page.locator("article canvas").evaluate(canvas => canvas.toDataURL())
+  }
+  const scrub = to => byId("cursor").evaluate((slider, at) => {
+    slider.value = slider[at]
+    slider.dispatchEvent(new Event("input"))
+  }, to)
+  await byId("pause").click()
+  const present = await board()
+  assert.ok(await board() === present, "the marbles moved while paused")
+  await scrub("min")
+  const earlier = await board()
+  assert.ok(earlier !== present, "the marbles did not go back")
+  assert.ok(await board() === earlier, "the marbles moved on a held tick")
+  await scrub("max")
+  assert.ok(await board() === present, "the marbles did not return")
+  await byId("latest").click()
   await mode("Frames")
   assert.match(await byId("content").innerText(), /Mean FPS/)
   assert.match(await byId("content").innerText(), /Display interval/)
