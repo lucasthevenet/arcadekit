@@ -166,7 +166,7 @@ const rules: readonly Sabotage[] = [
   { rule: "what a late frame did is lost", breaks: "lets a tap and a message that came after", file: "server/SessionHost.ts",
     edits: [["            const did = peer.late.shift()", "        const did = peer.late.shift() && undefined"]] },
   { rule: "a repeated late packet does it again", breaks: "lets a tap and a message that came after", file: "server/SessionHost.ts",
-    edits: [["      if (again) return\n", ""]] },
+    edits: [["if (again) return", "if (again && false) return"]] },
   { rule: "what a late frame held is forgotten", breaks: "a stick let go in a frame that comes too late", file: "server/SessionHost.ts",
     edits: [["if (tick === peer.heard) session.line.hold(from, given)", ""]] },
   { rule: "an older late frame takes over", breaks: "late frames that arrive out of order", file: "server/SessionHost.ts",
