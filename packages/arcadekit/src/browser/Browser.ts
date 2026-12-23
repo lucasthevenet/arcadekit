@@ -177,7 +177,7 @@ export function attach<S extends Shape, U, B, R, R2, E = never, PR = never>(
       found => found._tag === "Some" ? found.value : live(win)
     )
     // Gamepads come from the host's shared poll; keys and pointers from the element this tree is mounted on.
-    const keys = surface({ element, win }, options)
+    const keys = surface({ element, win }, { drives: seats.drives, waiting: () => seats.listening() !== null }, options)
     yield* Effect.addFinalizer(() => Effect.sync(() => keys.close()))
     const stop = seats.seats.flatMap(seat => [devices.listen(seat, { gamepad: true }), keys.listen(seat)])
     // While a seat waits for a binding it is mute, and the next source it drives becomes the binding.

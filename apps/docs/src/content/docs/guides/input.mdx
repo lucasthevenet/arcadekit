@@ -68,7 +68,29 @@ const play = (element: Element) => Effect.scoped(Browser.run(Browser.game(Rink),
 | `pad("South")` | A gamepad button by its standard name or index. |
 | `press({ device, button, zone, surface })` | A click, a pen tap or a finger. Every option narrows it. |
 
-The host leaves keys to the browser while Ctrl, Alt, Meta or text composition is active, and while the player types in a field. It reads gamepads once per tick, so a pad tap that falls entirely between two reads can be missed. Losing the window's focus or hiding the page lets go of everything held.
+The host leaves keys to the browser while Ctrl, Alt, Meta or text composition is active, and while the player types in a field. [Share the keyboard with the page](#share-the-keyboard-with-the-page) covers the rest. It reads gamepads once per tick, so a pad tap that falls entirely between two reads can be missed. Losing the window's focus or hiding the page lets go of everything held.
+
+## Share the keyboard with the page
+
+A key that drives an action belongs to the game, so an arrow that steers does not also scroll the page. The browser keeps every other key. Tab still moves between buttons unless you bind it. The host follows the current bindings, so a player who moves an action to another key moves this too.
+
+A button, link or `<summary>` reached with the keyboard keeps the keys that press it. Space and Enter press it and do not reach the game. After a click, the focus stays on the button, but the next Space goes to the game. While a seat [waits for a binding](#rebind-controls), the next key always goes to the host.
+
+Pass `swallow` to `Browser.run` to choose the keys yourself. The list replaces the bound keys, and `[]` keeps nothing from the browser. The game still hears every bound key.
+
+```ts
+import { Effect } from "effect"
+import { Input, Scene } from "arcadekit"
+import { Browser, Canvas } from "arcadekit/browser"
+
+const Menu = Input.actions("menu", { close: Input.button([Input.key("Escape")]), go: Input.button([Input.key("Space")]) })
+const Yard = Scene.simulation({ name: "Yard", input: Menu })
+const YardView = Canvas.scene(Yard.logic({})).make({ size: [320, 180], view: () => [] })
+
+// Escape still closes a native dialog on the page around the game.
+const play = (element: Element) =>
+  Effect.scoped(Browser.run(Browser.game(YardView), element, { actions: [Menu], swallow: ["Space"] }))
+```
 
 ## Shape a stick
 

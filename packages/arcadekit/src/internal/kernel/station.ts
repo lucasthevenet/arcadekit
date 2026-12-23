@@ -5,7 +5,7 @@
  * which is why a story that taps a physical button exercises the routing a player would.
  */
 import type { Binding, ButtonSource, Source } from "../../input/actions.js"
-import { key as keyOf, pad as padOf } from "../../input/actions.js"
+import { key as keyOf, pad as padOf, sourcesOf } from "../../input/actions.js"
 import type { Action, Group } from "../../input/actions.js"
 import { type Frame, neutral } from "../../input/frame.js"
 import { Rebind } from "../../input/rebinding.js"
@@ -31,6 +31,8 @@ export interface Stations {
   readonly refresh: () => void
   /** Hand a physical button to a seat: its next binding while it listens, nothing otherwise. */
   readonly tap: (seat: number, source: ButtonSource) => boolean
+  /** Whether a seat drives an action with this key, by its own binding or the declared default. */
+  readonly drives: (code: string) => boolean
   /** Which seat waits for a binding, if one does. */
   readonly listening: () => { readonly seat: number; readonly action: string } | null
   /** The path of the built-in bindings scene the host mounted above the root. */
@@ -86,6 +88,9 @@ export function stations(tree: Pick<Shell, "snapshots" | "raise">, options: Opti
   return {
     path,
     seats,
+    drives: code => seats.some((_, seat) => own.some(action => sourcesOf(action, seat, bindings).some(source =>
+      source._tag === "Key" ? source.code === code
+        : source._tag === "Keys" && (source.negative === code || source.positive === code)))),
     listening: () => model()?.listening ?? null,
     frames(pads) {
       const waiting = model()?.listening
