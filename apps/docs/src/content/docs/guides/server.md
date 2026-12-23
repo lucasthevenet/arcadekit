@@ -61,6 +61,7 @@ A link closing leaves the seat intact, and serving a new connection on the same 
 ## Own the clock and the connections
 
 - **Clock.** `SessionHost.pace(host)` advances the match at its own rate until its scope closes. Its options take `maxSteps` and `backlog` to control catch-up. For a shared clock or a test, run `yield* host.advance()` once per tick instead. Set `dt` to the scene's seconds per tick on the host and on every client. A client at another rate is refused.
+- **Failure.** A rule or a policy that fails ends the match. `pace` logs the cause and the host closes every link, so each client learns that the match is over. The host takes no new connection after that. `pace` then fails with the same cause, for a server that restarts the match or reports it elsewhere.
 - **Confirmation.** The host confirms a tick when the frame of every member is in. `confirmationDelay` is the number of ticks it waits for a late one, half of `maxPrediction` by default. A smaller delay confirms sooner and leaves less time for a slow link.
 - **Members.** `host.members` lists the roster with `present` and `held`. `present` means a live link speaks for the member. `held` means a seat is taken, so nobody else can have it. `admit` fails with `SessionHost.SeatRejected` and the reason `full`, `occupied` or `denied`.
 - **Spectators.** `host.serve(null, connection)` attaches a peer that watches. It holds no member and submits nothing.

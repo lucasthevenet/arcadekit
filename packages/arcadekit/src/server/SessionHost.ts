@@ -11,7 +11,7 @@
  * A client paces itself: each `advance` steps zero, one or two ticks to hold the lead it measured from the ticks the
  * authority reports hearing it up to, and never runs further ahead than `maxPrediction`.
  */
-import type * as Cause from "effect/Cause"
+import * as Cause from "effect/Cause"
 import * as Data from "effect/Data"
 import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
@@ -31,7 +31,7 @@ import { recordOf, type AnyLogic, type ServicesOf } from "../internal/kernel/con
 import type { Publisher } from "../replication/model.js"
 import type { Transport as Rooms } from "../Session.js"
 import type { Projector } from "../replication/session.js"
-import { pressure } from "../transport/connection.js"
+import { closed, pressure } from "../transport/connection.js"
 import * as Transport from "../transport/Transport.js"
 import { TickFailed } from "../internal/errors.js"
 
@@ -118,11 +118,15 @@ export interface Host<E = never, R = never> {
   /**
    * Attach an authenticated connection. It receives the session's start packet, then every confirmed tick. A
    * connection with a player submits that player's frames; a spectator submits nothing. The host closes the connection
-   * when it gives the link up and when the scope closes, so the other end always learns that the match let go of it.
+   * when it gives the link up, when the match ends and when the scope closes, so the other end always learns that the
+   * match let go of it. A match that has ended closes the connection at once and fails.
    */
   readonly serve: (player: string | null, connection: Transport.Connection) =>
     Effect.Effect<void, Transport.Failure, Scope.Scope>
-  /** One tick of the authority's own frames, then one commit per tick it confirmed. */
+  /**
+   * One tick of the authority's own frames, then one commit per tick it confirmed. A failure ends the match: every link
+   * is closed, and each later call fails the same way.
+   */
   readonly advance: (frames?: Readonly<Record<string, Frame>>) =>
     Effect.Effect<void, Transport.Failure | TickFailed | E, R>
 }
@@ -214,6 +218,8 @@ export function host<E = never, R = never, L extends AnyLogic = AnyLogic>(
     const roster = () => [...own, ...extra]
     /** The roster the peers have been told about, so a change is enrolled once. */
     let enrolled = own.join()
+    /** Why the match ended. Its next tick can never run, so nobody is left waiting for one. */
+    let ended: Cause.Cause<Transport.Failure | TickFailed | E> | undefined
 
     /**
      * Hold one member. A caller that names none takes a free member of the match, and when every one of them is
@@ -320,6 +326,10 @@ export function host<E = never, R = never, L extends AnyLogic = AnyLogic>(
     /** Attach one authenticated link: the start packet, then every confirmed tick until the scope closes. */
     const serve = (player: string | null, connection: Transport.Connection) =>
       Effect.gen(function*() {
+        if (ended !== undefined) {
+          yield* connection.close
+          return yield* Effect.fail(closed())
+        }
         const peer: Attached = {
           player, connection, publisher: projection?.open(match, player),
           outbox: yield* Queue.dropping<string>(sendCapacity), over: Deferred.makeUnsafe(),
@@ -394,6 +404,7 @@ export function host<E = never, R = never, L extends AnyLogic = AnyLogic>(
       },
       advance(frames = {}) {
         return Effect.gen(function*() {
+          if (ended !== undefined) return yield* Effect.failCause(ended)
           // Let every reader take what has already arrived, so a host that runs ticks back to back still hears its peers.
           yield* Effect.yieldNow
           const next = session.progress().predicted + 1
@@ -459,7 +470,11 @@ export function host<E = never, R = never, L extends AnyLogic = AnyLogic>(
           }
           // Let every writer hand over what its link can take, so a tick is on its way when this returns.
           yield* Effect.yieldNow
-        })
+        }).pipe(Effect.onError(cause => {
+          if (ended !== undefined || Cause.hasInterruptsOnly(cause)) return Effect.void
+          ended = cause
+          return Effect.forEach([...attached], drop, { discard: true })
+        }))
       }
     }
   })
@@ -486,14 +501,21 @@ export interface Client<E = never, R = never> {
  * Advance a host at its own rate until the scope closes, which is the clock a standalone server runs on. A tick the
  * machine is late for is dropped rather than caught up, so a match never runs faster than its rate.
  *
+ * It returns only by failing, when the match ends. A server usually forks it, so it logs why before it does.
+ *
  * @category Sessions
  * @since 1.0.0-alpha.3
  */
 export function pace<E = never, R = never>(
   host: Host<E, R>, options: Tick.Options = {}
 ): Effect.Effect<never, Transport.Failure | TickFailed | E, R> {
-  return drive(Tick.fixed(host.rate), options, Effect.as(host.advance(), true)) as
-    Effect.Effect<never, Transport.Failure | TickFailed | E, R>
+  return Effect.tapCause(
+    drive(Tick.fixed(host.rate), options, Effect.as(host.advance(), true)) as
+      Effect.Effect<never, Transport.Failure | TickFailed | E, R>,
+    cause => Cause.hasInterruptsOnly(cause)
+      ? Effect.void
+      : Effect.logError(`The match in ${host.session.plan.room} ended`, cause)
+  )
 }
 
 export interface JoinOptions<E = never, R = never> extends Omit<OpenOptions<E, R>, "role" | "checkpoint"> {
