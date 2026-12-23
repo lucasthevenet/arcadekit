@@ -1,10 +1,13 @@
-/** Policies of a session a local tree opened: they run on the authority and answer with `Message.authority`. */
+/** Policies of a session, local or hosted: they run on the authority and answer with `Message.authority`. */
 import * as Context from "effect/Context"
 import { Deferred, Effect, Layer, Ref, Schema } from "effect"
 import { describe, expect, it } from "vitest"
-import { Input, Message, Policy, Scene, Session } from "arcadekit"
+import { Input, Message, Player, Policy, Scene, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
+import { Replay } from "arcadekit/replay"
+import { SessionHost } from "arcadekit/server"
 import { Story } from "arcadekit/testing"
+import { Transport } from "arcadekit/transport"
 
 class Crossed extends Message.make("Crossed", { lap: Schema.Int }) {}
 class Stamp extends Message.authority("Stamp", { note: Schema.String }) {}
@@ -157,5 +160,90 @@ describe("a policy of a session a local tree opened", () => {
       const story = yield* Story.run(DockView)
       yield* story.tick(4)
       expect(yield* story.model(Harbor)).toEqual({ lap: 1, stamp: "" })
+    }))))
+})
+
+describe("a policy of a hosted match", () => {
+  const wire = { match: "sea", signature: "policy/1", maxPlayers: 2 }
+  const stamping = Policy.onConfirmed(Harbor, Crossed).make(({ message }) =>
+    Effect.succeed([Policy.submit(Harbor, new Stamp({ note: `lap ${message.lap}` }))]))
+
+  // A server plays nobody, so it goes by the room's name or by one of its own. A host may also play, or name, a member.
+  for (const [who, authority] of [
+    ["the room", undefined], ["a name nobody plays", "port"],
+    ["a member with a link", "0"], ["a member without one", "1"]
+  ] as const) {
+    it(`is answered on every machine and in the recording when the authority is ${who}`, () =>
+      Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+        const host = yield* SessionHost.host(Session.online(HarborLogic, { room: "sea", seats: 2 }), {
+          ...wire, ...(authority !== undefined && { authority }), policies: [stamping], record: true
+        })
+        const seat = yield* host.admit({ player: "0" })
+        const [mine, theirs] = yield* Transport.pair()
+        yield* seat.serve(theirs)
+        const client = yield* SessionHost.join(HarborLogic, mine, { ...wire, player: "0" })
+        // The clock of `SessionHost.pace` hands the match no frames of its own, and neither does this one.
+        for (let at = 0; at < 20; at++) {
+          yield* client.advance()
+          yield* host.advance()
+        }
+        while (client.session.confirmed.tick < host.session.confirmed.tick) {
+          yield* Effect.yieldNow
+          yield* client.settle
+        }
+        expect(host.session.model(Harbor)).toEqual({ lap: 1, stamp: "lap 1" })
+        expect(client.session.confirmed).toEqual(host.session.confirmed)
+
+        const tape = yield* Replay.decode(Replay.encode(host.session.recording()!))
+        const again = yield* Replay.run(HarborLogic, tape)
+        expect(again.state).toEqual(host.session.confirmed)
+        // It was said once, and a tick in which the authority says nothing holds the frames of the members alone.
+        const said = tape.ticks.flatMap(({ frames }) => Object.values(frames).flatMap(frame => frame.messages))
+        expect(said).toHaveLength(1)
+        expect(new Set(tape.ticks.map(({ frames }) => Object.keys(frames).length))).toEqual(
+          new Set(authority === "0" || authority === "1" ? [2] : [2, 3]))
+      }))))
+  }
+
+  it("is answered in a match nobody has joined yet", () =>
+    Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+      const host = yield* SessionHost.host(Session.online(HarborLogic, { room: "sea", seats: 0 }), {
+        ...wire, policies: [stamping]
+      })
+      yield* Effect.repeat(host.advance(), { times: 5 })
+      expect(host.session.confirmed.roster).toEqual([])
+      expect(host.session.model(Harbor)).toEqual({ lap: 1, stamp: "lap 1" })
+    }))))
+
+  it("tells a scene its answer whoever owns the scene", () =>
+    Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+      const Boat = Scene.simulation({
+        name: "Boat", key: Player.Id, model: Schema.Struct({ stamp: Schema.String }), accepts: [Stamp], emits: [Crossed]
+      })
+      const BoatLogic = Boat.logic({
+        init: () => ({ stamp: "" }),
+        on: { Stamp: ($, { note }) => $.set({ stamp: note }) },
+        step: $ => $.tick === 2 ? $.emit(new Crossed({ lap: 1 })) : $
+      })
+      const FleetLogic = Scene.simulation({ name: "Fleet" }).logic({
+        children: ({ players }) => ({ boats: players.map(key => Scene.child(BoatLogic, { key })) })
+      })
+      const naming = Policy.onConfirmed(Boat, Crossed).make(({ key }) =>
+        Effect.succeed([Policy.submit(Boat, new Stamp({ note: `boat ${key}` }), key)]))
+      const stamps = (session: Session.Reads) =>
+        ["0", "1"].map(key => session.model(Boat, Player.Id.make(key))?.stamp)
+      const both = ["boat 0", "boat 1"]
+
+      const host = yield* SessionHost.host(Session.online(FleetLogic, { room: "sea", seats: 2 }), {
+        ...wire, policies: [naming]
+      })
+      yield* Effect.repeat(host.advance(), { times: 9 })
+      expect(stamps(host.session)).toEqual(both)
+
+      for (const authority of ["0", "nobody"]) {
+        const local = yield* Session.run(Session.local(FleetLogic, { seats: 2 }), { authority, policies: [naming] })
+        yield* Effect.repeat(local.tick(), { times: 5 })
+        expect(stamps(local)).toEqual(both)
+      }
     }))))
 })

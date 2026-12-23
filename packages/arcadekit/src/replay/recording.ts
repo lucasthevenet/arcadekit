@@ -67,7 +67,7 @@ const format = Schema.Struct({
   start: counter,
   /** The checkpoint of `start`. */
   checkpoint: Schema.String,
-  /** The member whose frames may carry a `Message.authority`. */
+  /** Whose frames may carry a `Message.authority`. It need not be a member. */
   authority: Schema.optionalKey(Schema.String),
   /** Roster changes in tick order. The first one is the roster of the first recorded tick. */
   roster: Schema.NonEmptyArray(change),

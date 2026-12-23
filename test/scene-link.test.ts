@@ -518,6 +518,43 @@ describe("the authority and a member it stops hearing", () => {
       expect(host.session.model(Court)).toEqual({ fines: 5, waves: 2 })
     }))))
 
+  it("keeps what a member does beside what is said and pressed for it on the host", () =>
+    Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+      const judged = Session.online(CourtLogic, { room: "court", seats: 2 })
+      const host = yield* SessionHost.host(judged, { match: "court", signature: "link/1", authority: "1" })
+      const [link, remote] = yield* Transport.pair()
+      yield* host.serve("1", remote)
+      const heard = (count: number) =>
+        Effect.gen(function*() { while (host.peers[0]!.received < count) yield* Effect.yieldNow })
+      const wave = (tick: number, by: number) =>
+        link.send(host.wire.input("court", "1", tick, Input.raise(Input.neutral, Pad.Wave({ by }))))
+      const court = () => host.session.model(Court)
+
+      // The member's frame of tick 1 is here before the host speaks, and its frame of tick 2 comes after the tick ran.
+      yield* wave(1, 1)
+      yield* heard(1)
+      host.session.submit(Court, new Fined({ by: 5 }))
+      host.session.press("1", Pad.Wave({ by: 10 }))
+      yield* host.advance()
+      expect(court()).toEqual({ fines: 5, waves: 11 })
+      host.session.submit(Court, new Fined({ by: 5 }))
+      host.session.press("0", Pad.Wave({ by: 100 }))
+      yield* host.advance()
+      expect(court()).toEqual({ fines: 10, waves: 111 })
+      yield* wave(2, 1)
+      yield* heard(2)
+      yield* host.advance()
+      expect(court()).toEqual({ fines: 10, waves: 112 })
+
+      // A choice that came too late for its own tick joins the same tick as the next answer.
+      yield* Effect.repeat(host.advance(), { times: 19 })
+      yield* wave(3, 1000)
+      yield* heard(3)
+      host.session.submit(Court, new Fined({ by: 5 }))
+      yield* Effect.repeat(host.advance(), { times: 19 })
+      expect(court()).toEqual({ fines: 15, waves: 1112 })
+    }))))
+
   it("takes nothing for a tick before the link was served, and no more late frames than a window holds", () =>
     Effect.runPromise(Effect.scoped(Effect.gen(function*() {
       const host = yield* SessionHost.host(plan, {

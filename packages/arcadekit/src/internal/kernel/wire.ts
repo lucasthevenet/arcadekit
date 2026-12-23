@@ -72,7 +72,7 @@ export interface ProtocolOptions {
   readonly scene: string
   /** The game's rules and content, so two builds that disagree never share a session. */
   readonly signature: string
-  /** Members of the session. The frame record of a commit may name no one else. */
+  /** Members of the session. The frame record of a commit may name no one else but the authority. */
   readonly maxPlayers?: number
   readonly maxPrediction?: number
   /** Seconds one tick stands for. A peer whose clock runs at another rate is refused at the first packet. */
@@ -87,8 +87,10 @@ export interface ProtocolOptions {
  */
 export function sessionProtocol(options: ProtocolOptions) {
   const { scene, signature, maxPlayers = 16, maxPrediction = 12, dt = 1 / 60 } = options
+  /** One frame for every member, and one for an authority that plays nobody and has something to say. */
+  const maxFrames = maxPlayers + 1
   // A member's frame of one tick can carry the choices of one that came too late for its own.
-  const maxCommit = 2 * maxInput * maxPlayers + 1024
+  const maxCommit = 2 * maxInput * maxFrames + 1024
 
   const guard = (data: { readonly match: string; readonly signature: string }, match: string) => {
     if (data.signature !== signature || data.match !== match) throw new TypeError("Wrong protocol or match")
@@ -121,7 +123,7 @@ export function sessionProtocol(options: ProtocolOptions) {
     receiveCommit(match: string, packet: string) {
       const data = readCommit(JSON.parse(bounded(packet, maxCommit)))
       guard(data, match)
-      if (Object.keys(data.frames).length > maxPlayers) throw new TypeError("Too many members in one commit")
+      if (Object.keys(data.frames).length > maxFrames) throw new TypeError("Too many members in one commit")
       if (data.roster && data.roster.length > maxPlayers) throw new TypeError("Roster too large")
       return freeze({
         tick: data.tick,

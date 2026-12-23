@@ -210,14 +210,13 @@ const rules: readonly Sabotage[] = [
   { rule: "a tick hears one choice of each action", breaks: "every choice of a tick is heard",
     file: "internal/kernel/program.ts", edits: [["for (const data of entry) {\n              const body", "for (const data of entry.slice(0, 1)) {\n              const body"]] },
   { rule: "any player may message a simulation", breaks: "a simulation takes a message only from its authority",
-    file: "internal/kernel/program.ts",
-    edits: [["player === authority && scene.authorized", "(player === authority || true) && scene.authorized"]] },
+    file: "internal/kernel/program.ts", edits: [["authority === undefined ? [] : [authority]", "authority === undefined ? [] : roster"]] },
   { rule: "the authority may send a scene any message", breaks: "a simulation takes a message only from its authority",
     file: "internal/kernel/program.ts", edits: [["scene.authorized?.includes(note.tag) === true", "note.tag !== \"\""]] },
   { rule: "a local scene takes a message from every seat", breaks: "a local scene takes a message only from the seat",
     file: "internal/kernel/program.ts",
-    edits: [["scene.update?.[note.tag] !== undefined && listens(live, player)",
-      "scene.update?.[note.tag] !== undefined && (listens(live, player) || true)"]] },
+    edits: [["scene.update?.[note.tag] !== undefined && listens(live, speaker)",
+      "scene.update?.[note.tag] !== undefined && (listens(live, speaker) || true)"]] },
 
   // Transitions, random, checkpoint
   { rule: "no check for discarded transitions", breaks: "a handler that drops", file: "internal/kernel/program.ts",

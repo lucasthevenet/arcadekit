@@ -564,6 +564,8 @@ export function program(root: Record_, {
     let facts: (Fact & { readonly sender: Live })[] = []
     /** The feeds a scene has stopped in this tick. What one of them had already handed over is not heard after that. */
     const stopped = new Map<Live, Set<string>>()
+    /** Whose frames bring messages: any seat's to a local scene, and to a simulation those of its authority alone. */
+    const speakers = tier === "local" ? roster : authority === undefined ? [] : [authority]
     /** By the sender's place in the tree. The sort is stable, so what one sender did stays in call order. */
     const ordered = <A extends { readonly sender: Live }>(sent: readonly A[]) =>
       sent.toSorted((a, b) => order.indexOf(a.sender) - order.indexOf(b.sender))
@@ -678,19 +680,18 @@ export function program(root: Record_, {
         own.timers = own.timers.filter(timer => timer !== due)
         run(live, due.tag, scene.update?.[due.tag], { body: due.body ?? null })
       }
-      for (const player of roster) {
-        for (const message of frames[player]?.messages ?? []) {
+      for (const speaker of speakers) {
+        for (const message of frames[speaker]?.messages ?? []) {
           const note = noteOf(message)
           if (note === undefined || note.to !== node.path) continue
           if (note.feed !== undefined && stopped.get(live)?.has(note.feed)) continue
-          // A simulation is told things by its authority alone. Whatever a player does there is input.
+          // The authority speaks to a scene whoever owns it. Whatever a player does in a simulation is input.
           const admitted = tier === "local"
-            ? scene.update?.[note.tag] !== undefined && listens(live, player)
-            : player === authority && scene.authorized?.includes(note.tag) === true &&
-              (live.owner === null || live.owner === player)
+            ? scene.update?.[note.tag] !== undefined && listens(live, speaker)
+            : scene.authorized?.includes(note.tag) === true
           if (!admitted) continue
           const body = bodyOf(scene, note)
-          if (body !== Dropped) run(live, note.tag, scene.update?.[note.tag], { cause: player, body })
+          if (body !== Dropped) run(live, note.tag, scene.update?.[note.tag], { cause: speaker, body })
         }
       }
       const handled = new Set<string>()
