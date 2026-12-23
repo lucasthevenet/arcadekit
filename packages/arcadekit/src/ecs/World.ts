@@ -1,7 +1,8 @@
+import type * as Context from "effect/Context"
 import * as Equal from "effect/Equal"
 import * as Option from "effect/Option"
 import { freeze } from "../internal/data.js"
-import { PhysicsDebug, type Geometry, type Plan, type Transaction } from "../internal/world.js"
+import { PhysicsDebug, type Geometry, type Needs, type Plan, type Transaction } from "../internal/world.js"
 import type { Commands } from "./Commands.js"
 import type * as Component from "./Component.js"
 import type * as Entity from "./Entity.js"
@@ -15,6 +16,8 @@ import { schedule } from "./internal/schedule.js"
 import { Draft, type Store, alive, codec, empty, read, related, table } from "./internal/storage.js"
 
 export interface View<C extends Component.Any, R extends Resource.Any, L extends Relation.Any = never> extends Relation.Reader<L> {
+  /** What the resources of this world need from the program that runs it, such as `Physics2D.Engine`. */
+  readonly "~arcadekit/Services"?: (_: never) => Needs<R>
   readonly size: number
   readonly resolve: (ref: Entity.Ref) => Option.Option<Entity.Entity>
   readonly has: (entity: Entity.Entity, component?: C) => boolean
@@ -146,7 +149,7 @@ export function define<const C extends Component.Any, const R extends Resource.A
     "~arcadekit/World": Object.freeze({
       produces: scheduler.produces, scene: scheduler.scene, begin,
       encode: (state: unknown) => checkpoint.encode(lookup(state)),
-      decode: (raw: unknown) => publish(checkpoint.decode(raw)),
+      decode: (raw: unknown, services: Context.Context<never>) => publish(checkpoint.decode(raw, services)),
       metrics(view) {
         const store = lookup(view)
         let columnBytes = 0

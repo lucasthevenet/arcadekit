@@ -17,7 +17,7 @@ If you use the [Skills CLI](https://skills.sh/), run `npx skills sync` from your
 A scene has a contract, its logic and any number of views. The contract says what other scenes may know. The logic holds the rules. A simulation reads no clock and starts no effects, so it runs the same way in a test, in a browser, on a server and in a replay.
 
 ```ts
-import { Schema } from "effect"
+import { Effect, Schema } from "effect"
 import { Input, Player, Scene } from "arcadekit"
 import { Story } from "arcadekit/testing"
 
@@ -33,15 +33,18 @@ const RinkLogic = Rink.logic({
 })
 
 const player = Player.Id.make("0")
-const story = Story.simulate(RinkLogic, { roster: [player] })
-story.hold(player, Pad.steer, 1)
-story.tick()
-console.log(story.model(Rink)?.x) // 162
+const glide = Effect.gen(function*() {
+  const story = yield* Story.simulate(RinkLogic, { roster: [player] })
+  story.hold(player, Pad.steer, 1)
+  story.tick()
+  return story.model(Rink)?.x
+})
+console.log(Effect.runSync(glide)) // 162
 ```
 
 The core includes `arcadekit/testing`, `arcadekit/ecs`, `arcadekit/assets`, `arcadekit/audio`, `arcadekit/ui` and `arcadekit/browser`.
 
-Define bodies, shapes and joints in `arcadekit/physics/2d` or `arcadekit/physics/3d`. For Rapier, install [`@arcadekit/rapier`](https://github.com/lucasthevenet/arcadekit/tree/main/packages/rapier) and the solver for your dimension. Import `Rapier2D` from `@arcadekit/rapier/2d` with `@dimforge/rapier2d-compat@0.21.0`, or `Rapier3D` from `@arcadekit/rapier/3d` with `@dimforge/rapier3d-compat@0.21.0`.
+Define bodies, shapes and joints with `arcadekit/physics/2d` or `arcadekit/physics/3d`, and the physics of a world with `Physics2D.define` or `Physics3D.define`. Your program provides the solver as an Effect layer. For Rapier, install [`@arcadekit/rapier`](https://github.com/lucasthevenet/arcadekit/tree/main/packages/rapier) and the solver for your dimension. Provide `Rapier2D.layer` from `@arcadekit/rapier/2d` with `@dimforge/rapier2d-compat@0.21.0`, or `Rapier3D.layer` from `@arcadekit/rapier/3d` with `@dimforge/rapier3d-compat@0.21.0`.
 
 Import `Vec2`, `Vec3`, `Quat`, `Mat3`, `Mat4`, `Bounds2`, `Bounds3` and `Scalar` from `arcadekit/math`. Use `Transform2D` and `Transform3D` from `arcadekit/spatial` to resolve parented entities, then build an immutable `Spatial2D` or `Spatial3D` grid or BVH for overlap, radius, nearest and ray queries.
 

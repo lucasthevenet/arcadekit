@@ -28,7 +28,7 @@ pnpm exec vitest run --project unit test/race.test.ts
 | --- | --- |
 | [packages/arcadekit](packages/arcadekit/) | Core library, public entry points and optional integrations |
 | [packages/pixi](packages/pixi/), [packages/three](packages/three/), [packages/vgpu](packages/vgpu/) | Renderer adapters and their peer dependencies |
-| [packages/rapier](packages/rapier/) | Rapier engines for 2D and 3D physics |
+| [packages/rapier](packages/rapier/) | The Rapier solver for 2D and 3D physics, as Effect layers |
 | [test](test/) | Type contracts, unit tests, browser tests and end-to-end tests |
 | [examples](examples/README.md) | Runnable fixtures and instructions for checking behavior manually |
 | [bench](bench/) | Benchmarks for individual subsystems |

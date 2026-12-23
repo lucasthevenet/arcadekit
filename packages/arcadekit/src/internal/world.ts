@@ -1,3 +1,4 @@
+import type * as Context from "effect/Context"
 import type * as Message from "../Message.js"
 import type * as Resource from "../ecs/Resource.js"
 import type { Id } from "../Player.js"
@@ -14,6 +15,10 @@ export interface Random {
   readonly for: (key: string) => () => number
 }
 
+/** The services a value says it needs. Nothing, or a phantom that infers as `unknown`, means none. */
+export type Needs<A> = A extends { readonly "~arcadekit/Services"?: (_: never) => infer R }
+  ? unknown extends R ? never : R : never
+
 export const PhysicsContacts = Symbol("arcadekit/PhysicsContacts")
 export interface ContactSource {
   readonly type: Message.Any
@@ -22,6 +27,13 @@ export interface ContactSource {
 }
 
 export const PhysicsDebug = Symbol("arcadekit/PhysicsDebug")
+
+/** The services of the program, on what a system receives. Only the physics step reads it, to find its solver. */
+export const PhysicsServices = Symbol("arcadekit/PhysicsServices")
+
+/** Decodes a physics frame in place of its schema, because only the solver can check the bytes it wrote. */
+export const PhysicsLoad = Symbol("arcadekit/PhysicsLoad")
+export type Load = (data: unknown, services: Context.Context<never>) => unknown
 
 /** Snapshot counters and lazy line vertices for the inspector's collision overlay. */
 export interface Geometry {
@@ -35,6 +47,8 @@ export interface Geometry {
 /** The core calls this interface only when the scene opts into an ECS world. */
 export interface Frame {
   readonly timer?: Timer | undefined
+  /** What the program that opened this simulation was given. */
+  readonly services: Context.Context<never>
   readonly tick: number
   readonly dt: number
   readonly random: Random
@@ -73,7 +87,7 @@ export interface Plan<V = unknown, W = unknown> {
     }) => readonly string[]
     readonly begin: (previous?: unknown) => Transaction<V, W>
     readonly encode: (view: unknown) => unknown
-    readonly decode: (data: unknown) => V
+    readonly decode: (data: unknown, services: Context.Context<never>) => V
     readonly metrics?: (view: unknown) => {
       readonly entities: number
       readonly slots: number

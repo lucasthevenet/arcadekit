@@ -1,7 +1,7 @@
 {
   "name": "@arcadekit/rapier",
   "version": "1.0.0-alpha.2",
-  "description": "Scoped Rapier physics engines for 2D and 3D Arcadekit scenes",
+  "description": "Rapier physics layers for 2D and 3D Arcadekit scenes",
   "type": "module",
   "license": "MIT",
   "repository": {

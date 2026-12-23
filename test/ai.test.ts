@@ -217,7 +217,7 @@ it("invalid trees, asynchronous actions and invalid board updates are rejected",
   assert.throws(() => asyncGuard.step(asyncGuard.initial(0)), /boolean/)
 })
 
-it("agents sharing a tree keep independent ECS cursors after checkpoint and restore", () => {
+it.effect("agents sharing a tree keep independent ECS cursors after checkpoint and restore", () => Effect.gen(function*() {
   const Brain = Component.value("Brain", work.schema)
   const Mode = Component.value("Mode", duty.schema)
   const Worker = Prefab.make("Worker", { brain: Brain, mode: Mode })
@@ -238,10 +238,10 @@ it("agents sharing a tree keep independent ECS cursors after checkpoint and rest
       return {}
     }
   })
-  const live = Story.simulate(FactoryLogic)
+  const live = yield* Story.simulate(FactoryLogic)
   live.tick()
   const saved = live.checkpoint()
-  const restored = Story.simulate(FactoryLogic)
+  const restored = yield* Story.simulate(FactoryLogic)
   restored.restore(saved)
   for (let i = 0; i < 5; i++) {
     live.tick()
@@ -252,15 +252,15 @@ it("agents sharing a tree keep independent ECS cursors after checkpoint and rest
     assert.equal(row.mode.value, "Asleep")
     assert.equal(row.brain.board.paid, row.entity.index % 2 ? 2 : 1)
   }
-  const again = Story.simulate(FactoryLogic)
+  const again = yield* Story.simulate(FactoryLogic)
   again.restore(saved)
   assert.equal(again.checkpoint(), saved)
-})
+}))
 
 const keeper = Player.Id.make("0")
 
-it("retargeting mid-gather cancels that wait and carrying keeps its load through rain", () => {
-  const story = Story.simulate(MeadowLogic, { roster: [keeper] })
+it.effect("retargeting mid-gather cancels that wait and carrying keeps its load through rain", () => Effect.gen(function*() {
+  const story = yield* Story.simulate(MeadowLogic, { roster: [keeper] })
   const bee = () => {
     const model = story.model(Meadow)
     assert.ok(model, "the meadow is in the tree")
@@ -286,14 +286,14 @@ it("retargeting mid-gather cancels that wait and carrying keeps its load through
   assert.equal(bee().bee.board.honey, 1)
   assert.equal(bee().bee.board.nectar, null)
   assert.equal(bee().flower, 2)
-})
+}))
 
 it.effect("late rain rolls a predicted harvest back and matches an in-order scene", () =>
   Effect.gen(function*() {
     // The keeper's machine sends its frames to this one, which is the authority and predicts what has not arrived.
     // The window is wider than the stretch below, so the authority waits for the keeper instead of confirming a
     // prediction after the default grace of six ticks.
-    const game = Session.run(Session.online(MeadowLogic, { room: "pollination", seats: 1 }), {
+    const game = yield* Session.run(Session.online(MeadowLogic, { room: "pollination", seats: 1 }), {
       role: "authority", authority: keeper, checkpointInterval: 1, maxPrediction: 24, confirmationDelay: 12
     })
     game.line.enroll(1, [keeper])
@@ -318,7 +318,7 @@ it.effect("late rain rolls a predicted harvest back and matches an in-order scen
     assert.equal(game.model(Meadow)?.bee.board.nectar, null)
 
     // A scene that heard the same message in order from the start stands exactly where the corrected one does.
-    const story = Story.simulate(MeadowLogic, { roster: [keeper] })
+    const story = yield* Story.simulate(MeadowLogic, { roster: [keeper] })
     story.tick(104)
     story.submit(keeper, Meadow, new Weather())
     story.tick(8)

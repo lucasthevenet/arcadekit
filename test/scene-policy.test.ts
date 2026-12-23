@@ -94,7 +94,7 @@ describe("a policy of a session a local tree opened", () => {
       class Beat extends Event.make("Beat") {}
       const Drum = Scene.simulation({ name: "Drum", events: [Beat] })
       const stuck = Policy.onConfirmed(Drum, Beat).make(() => Effect.never)
-      const session = Session.run(
+      const session = yield* Session.run(
         Session.local(Drum.logic({ step: $ => $.emit(new Beat()) })), { policies: [stuck] })
       const home = yield* Effect.scope
       const beats = Effect.forEach(Array.from({ length: 200 }), () => session.tick({}, home), { discard: true })
@@ -139,7 +139,7 @@ describe("a policy of a session a local tree opened", () => {
           return []
         }))
       for (const role of ["authority", "client"] as const) {
-        const session = Session.run(Session.online(HarborLogic, { room: "sea", seats: 1 }), {
+        const session = yield* Session.run(Session.online(HarborLogic, { room: "sea", seats: 1 }), {
           role, authority: "0", policies: [record(role)]
         })
         for (let at = 1; at <= 4; at++) {

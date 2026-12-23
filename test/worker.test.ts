@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { it } from "@effect/vitest"
-import { describe, expect, it as test } from "vitest"
+import { describe, expect, it as test } from "@effect/vitest"
 import { Effect } from "effect"
 import { Player, Session } from "arcadekit"
 import { SessionHost } from "arcadekit/server"
@@ -15,8 +15,8 @@ const skipper = Player.Id.make("0")
 const shoal = () => Story.simulate(CurrentLogic, { roster: [skipper] })
 
 describe("the shoal of Little Current", () => {
-  test("turns on its player's own message and says so once", () => {
-    const story = shoal()
+  test.effect("turns on its player's own message and says so once", () => Effect.gen(function*() {
+    const story = yield* shoal()
     story.tick(2)
     story.submit(skipper, Current, new Turn())
     story.tick()
@@ -25,10 +25,10 @@ describe("the shoal of Little Current", () => {
     expect(story.events.filter(fact => fact.tag === "Turned").length).toBe(1)
     story.tick(3)
     expect(story.events.filter(fact => fact.tag === "Turned").length).toBe(1)
-  })
+  }))
 
-  test("stops swimming while paused and picks up where it left off", () => {
-    const story = shoal()
+  test.effect("stops swimming while paused and picks up where it left off", () => Effect.gen(function*() {
+    const story = yield* shoal()
     story.tick(5)
     const swum = story.model(Current)!
     expect(swum.steps).toBe(5)
@@ -41,10 +41,10 @@ describe("the shoal of Little Current", () => {
     story.submit(skipper, Current, new Pause())
     story.tick()
     expect(story.model(Current)!.steps).toBe(6)
-  })
+  }))
 
-  test("steers between the press of a dive button and its release", () => {
-    const story = shoal()
+  test.effect("steers between the press of a dive button and its release", () => Effect.gen(function*() {
+    const story = yield* shoal()
     story.tick()
     const start = story.model(Current)!.y
     story.submit(skipper, Current, new Dive({ by: -1 }))
@@ -54,19 +54,19 @@ describe("the shoal of Little Current", () => {
     story.submit(skipper, Current, new Dive({ by: 0 }))
     story.tick(3)
     expect(story.model(Current)!.y).toBe(rising)
-  })
+  }))
 
-  test("holding the dive axis steers with no message at all", () => {
-    const story = shoal()
+  test.effect("holding the dive axis steers with no message at all", () => Effect.gen(function*() {
+    const story = yield* shoal()
     story.tick()
     const start = story.model(Current)!.y
     story.hold(skipper, Pad.dive, 1)
     story.tick(3)
     expect(story.model(Current)!.y).toBeGreaterThan(start)
-  })
+  }))
 
-  test("every fish is a pure function of the head of the shoal", () => {
-    const story = shoal()
+  test.effect("every fish is a pure function of the head of the shoal", () => Effect.gen(function*() {
+    const story = yield* shoal()
     story.tick(7)
     const model = story.model(Current)!
     const buffer = project(model)
@@ -75,7 +75,7 @@ describe("the shoal of Little Current", () => {
     const reused = project(model, buffer)
     expect(reused).toBe(buffer)
     expect(new Float32Array(reused)[1]).toBe(model.turns)
-  })
+  }))
 })
 
 it.live("a worker thread hosts the match over its port and the page plays the member it is given", () =>

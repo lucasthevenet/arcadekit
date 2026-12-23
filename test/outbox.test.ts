@@ -14,7 +14,7 @@ const item = parcel(crossing, 100)
 it.live("confirmation stores a complete result, with immutable idempotency across replays", () =>
   Effect.gen(function*() {
     const { queue, record } = harbor(Outbox.memory())
-    const race = Session.run(Session.local(CrossingLogic), { policies: [record] })
+    const race = yield* Session.run(Session.local(CrossingLogic), { policies: [record] })
     for (let i = 1; i < length; i++) yield* race.tick()
     assert.equal(yield* queue.read(crossing), undefined)
     yield* race.tick()

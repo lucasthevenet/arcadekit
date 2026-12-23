@@ -51,13 +51,13 @@ const GameLogic = Game.logic({
 
 `$.checkpoint("race")` takes the name from `children` and reads the last confirmed tick. It returns `undefined` while that session is not open. `$.run` writes outside the tick, so a slow disk never holds up the game.
 
-A headless session has the same two ends. `Session.run(child).checkpoint()` returns the string, and `Session.local(logic, { resume })` starts from it.
+A headless session has the same two ends. Open it with `const session = yield* Session.run(child)`. `session.checkpoint()` returns the string, and `Session.local(logic, { resume })` starts from it.
 
 - `resume` is read once, when the session opens. Give the child a new `key` to load another save into a running tree.
 - The seed, the roster and the tick come from the checkpoint. `init` does not run.
 - Props are not in the checkpoint. Pass the ones the session was saved with, because the first scene may select its children from them.
 - Messages sent for the next tick and policies still waiting for an answer are not in a checkpoint. Wait for the ones you need before you save.
-- A checkpoint this logic cannot continue from is refused whole. The session stays closed, and the view reads why from `h.links.race`, whose `status` is `"rejected"`. Headless, it throws `InvalidCheckpoint`.
+- A checkpoint this logic cannot continue from is refused whole. The session stays closed, and the view reads why from `h.links.race`, whose `status` is `"rejected"`. Headless, `Session.run` fails with `InvalidCheckpoint`.
 - A checkpoint belongs to one build. Changing a model, a scene's name or its children makes older ones unreadable. Store progress that must outlive a release as described below, and only load checkpoints you trust.
 
 This is checkpoint format 5. Earlier saves need the version of ArcadeKit that made them.

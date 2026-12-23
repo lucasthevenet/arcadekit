@@ -52,10 +52,10 @@ const rules: readonly Sabotage[] = [
   // Root props
   { rule: "a session starts its root without props", breaks: "gives the root its props in the session",
     file: "internal/kernel/session.ts",
-    edits: [["{ tier: \"simulation\", props: plan.props, ", "{ tier: \"simulation\", "]] },
+    edits: [["tier: \"simulation\", props: plan.props, ", "tier: \"simulation\", "]] },
   { rule: "a replay starts its root without props", breaks: "gives the root its props in the session",
     file: "replay/recording.ts",
-    edits: [["program(record, { props: recording.props as Model })", "program(record, { props: {} as Model })"]] },
+    edits: [["{ services, props: recording.props as Model }", "{ services, props: {} as Model }"]] },
 
   // Recording and replay
   { rule: "a recording leaves out the roster changes", breaks: "carries the roster changes a replay needs",

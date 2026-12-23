@@ -14,7 +14,7 @@ const projector = contract.project(GridLogic, {
   shared: () => 42, entities: () => grid, interest: () => visible, id: item => item.id,
   entity: ({ x, y }, state) => ({ x: x + (y === 0 ? state.tick % 20 : 0), y })
 })
-const session = Session.run(Session.local(GridLogic, { seats: 2 }))
+const session = Effect.runSync(Session.run(Session.local(GridLogic, { seats: 2 })))
 const plan = projector.bind(session.program, "bench/1")
 const count = 1000
 const publisher = plan.open("bench", "1"), full = plan.open("bench", "1")

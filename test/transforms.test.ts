@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert"
-import { test } from "vitest"
-import { Option } from "effect"
+import { it } from "@effect/vitest"
+import { Effect, Option } from "effect"
 import { Scene } from "arcadekit"
 import { Component, Entity, Phase, Prefab, Query, System, World } from "arcadekit/ecs"
 import { Bounds2, Mat3, Mat4, Quat, Vec2, Vec3 } from "arcadekit/math"
@@ -28,7 +28,7 @@ function sceneGraph() {
   return { view, end: ids[0]!, mid: ids[1]!, root: ids[2]! }
 }
 
-test("child-first views resolve ancestors once and provide independent spatial snapshots", () => {
+it("child-first views resolve ancestors once and provide independent spatial snapshots", () => {
   const { view, end, mid, root } = sceneGraph()
   const hierarchy = Transform2D.hierarchy(view)
   const matrices = view.rows(Transform2D.query).map(r => Transform2D.matrix(r.local))
@@ -51,7 +51,7 @@ test("child-first views resolve ancestors once and provide independent spatial s
   assert.equal(Option.getOrThrow(view.resolve(hit.entity)), end)
 })
 
-test("keepWorld reparenting preserves shear and queues the matrix with the link", () => {
+it("keepWorld reparenting preserves shear and queues the matrix with the link", () => {
   const { view, end, root, mid } = sceneGraph()
   const original = Transform2D.world(view, end)
   const moved = tree.commands(view, w => {
@@ -69,7 +69,7 @@ test("keepWorld reparenting preserves shear and queues the matrix with the link"
   assert.deepEqual(Transform2D.world(view, end), original)
 })
 
-test("deferred writes copy their inputs and validate presence when structural edits commit", () => {
+it("deferred writes copy their inputs and validate presence when structural edits commit", () => {
   const { view, end } = sceneGraph()
   const row = { ...local({ x: 12 }) }
   const next = tree.commands(view, w => {
@@ -85,7 +85,7 @@ test("deferred writes copy their inputs and validate presence when structural ed
   assert.equal(Option.getOrThrow(view.get(end, Local)).x, 3)
 })
 
-test("invalid graph edits, singular parents and missing transforms never corrupt a previous snapshot", () => {
+it("invalid graph edits, singular parents and missing transforms never corrupt a previous snapshot", () => {
   const { view, end, root, mid } = sceneGraph()
   const before = Transform2D.world(view, end)
   assert.throws(() => tree.commands(view, w => Transform2D.reparent(w, root, end, { keepWorld: true })), /Cycle/)
@@ -99,7 +99,7 @@ test("invalid graph edits, singular parents and missing transforms never corrupt
   assert.deepEqual(Transform2D.world(orphan, end), Transform2D.matrix(Option.getOrThrow(view.get(end, Local))))
 })
 
-test("deep child-first chains do not depend on the JS call stack", () => {
+it("deep child-first chains do not depend on the JS call stack", () => {
   const count = 12_000
   const result = tree.initial(w => {
     let child = w.spawn(Joint, { local: local({ x: 1 }) })
@@ -114,7 +114,7 @@ test("deep child-first chains do not depend on the JS call stack", () => {
   assert.deepEqual(Transform2D.world(result, first.entity), first.matrix)
 })
 
-test("a system reads typed borrowed rows after motion and restores a graph with fresh handles", () => {
+it.effect("a system reads typed borrowed rows after motion and restores a graph with fresh handles", () => Effect.gen(function*() {
   const move = System.define("Move", {
     phase: Phase.motion, query: Query.make({ write: { local: Local }, without: [Leaf] })
   }).make($ => {
@@ -138,9 +138,9 @@ test("a system reads typed borrowed rows after motion and restores a graph with 
       return {}
     }
   })
-  const next = Story.simulate(TransformLogic)
+  const next = yield* Story.simulate(TransformLogic)
   next.tick()
-  const copy = Story.simulate(TransformLogic)
+  const copy = yield* Story.simulate(TransformLogic)
   copy.restore(next.checkpoint())
   const old = next.world(Transform)!.rows(Transform2D.query)[1]!.entity
   const fresh = Option.getOrThrow(copy.world(Transform)!.resolve(Entity.ref(old)))
@@ -151,9 +151,9 @@ test("a system reads typed borrowed rows after motion and restores a graph with 
   next.tick()
   assert.equal(copy.checkpoint(), next.checkpoint())
   assert.deepEqual(seen, [5, 7, 7])
-})
+}))
 
-test("3D reparenting retains rotations, reflections and nonuniform scales", () => {
+it("3D reparenting retains rotations, reflections and nonuniform scales", () => {
   const { Local, Parent, local, world, reparent, hierarchy, query } = Transform3D
   const plan = World.define({ components: [Local], relations: [Parent] })
   const prefab = Prefab.make("3D", { local: Local })

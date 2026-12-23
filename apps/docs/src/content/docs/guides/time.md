@@ -10,7 +10,7 @@ A simulation reads no clock and calls no `Math.random`. It counts ticks and draw
 `$.after(key, ticks, message)` delivers a message to the same scene later. A garden that grows once a second for five seconds:
 
 ```ts
-import { Schema } from "effect"
+import { Effect, Schema } from "effect"
 import { Event, Message, Scene } from "arcadekit"
 import { Story } from "arcadekit/testing"
 
@@ -34,9 +34,12 @@ const GardenLogic = Garden.logic({
   }
 })
 
-const story = Story.simulate(GardenLogic, { seed: 7 })
-story.tick(60)
-console.log(story.model(Garden)!.height > 0) // true
+const season = Effect.gen(function*() {
+  const story = yield* Story.simulate(GardenLogic, { seed: 7 })
+  story.tick(60)
+  return story.model(Garden)!.height
+})
+console.log(Effect.runSync(season) > 0) // true
 ```
 
 - A delay is a whole number of ticks, at least one. Ticks run 60 times a second unless the host sets another `clock`. `$.dt` is the length of one tick in seconds.

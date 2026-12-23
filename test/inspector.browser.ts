@@ -69,7 +69,7 @@ export async function rink() {
 
 export async function couriers() {
   const scope = Scope.makeUnsafe()
-  const session = Session.run(Session.local(CouriersLogic, { props: { distance: 12 } }))
+  const session = await Effect.runPromise(Session.run(Session.local(CouriersLogic, { props: { distance: 12 } })))
   const tool = await Effect.runPromise(
     Scope.provide(Inspector.mount(session, { open: true, tab: "world", maxTicks: 3 }), scope))
   const step = Effect.asVoid(session.tick())
@@ -84,7 +84,7 @@ export async function couriers() {
 /** What a tool refuses, and what a stopped one answers. */
 export function refusals() {
   return Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-    const session = Session.run(Session.local(CouriersLogic, { props: { distance: 12 } }))
+    const session = yield* Session.run(Session.local(CouriersLogic, { props: { distance: 12 } }))
     const window_ = yield* Effect.flip(Inspector.mount(session, { maxTicks: 0 }))
     const inspector = yield* Inspector.mount(session, { maxTicks: 1 })
     const second = yield* Effect.flip(Inspector.mount(session))

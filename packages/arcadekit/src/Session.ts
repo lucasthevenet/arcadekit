@@ -1,6 +1,7 @@
 import * as Context from "effect/Context"
-import type * as Effect from "effect/Effect"
+import * as Effect from "effect/Effect"
 import type * as Scope from "effect/Scope"
+import { InvalidCheckpoint } from "./internal/errors.js"
 import * as Kernel from "./internal/kernel/session.js"
 import { reads, type Address, type Reads, type ShapeIn } from "./internal/kernel/reading.js"
 import type { State } from "./internal/kernel/records.js"
@@ -46,7 +47,7 @@ export interface Running<E = never, R = never> extends Omit<Kernel.Running<E, R>
  * const CounterLogic = Counter.logic({ init: () => ({ ticks: 0 }), step: $ => $.evolve({ ticks: n => n + 1 }) })
  *
  * const program = Effect.gen(function*() {
- *   const session = Session.run(Session.local(CounterLogic))
+ *   const session = yield* Session.run(Session.local(CounterLogic))
  *   yield* session.tick()
  *   return Session.at(session.confirmed).model(Counter)?.ticks
  * })
@@ -198,11 +199,20 @@ export function replica<S, V, O, M extends readonly Command[] = readonly []>(
  * Run a session headless. A local scene that selects the same child opens the same session, so this is the whole seam
  * between a session and whatever hosts it.
  *
+ * It opens in the program that yields it, which provides the solver of a scene with physics. A `resume` or a
+ * `checkpoint` that does not follow from the logic fails with `InvalidCheckpoint`.
+ *
  * @category Sessions
  * @since 1.0.0-alpha.3
  */
 export function run<L extends Scene.AnyLogic, E = never, R = never>(
   child: Kernel.Child<L>, options: Kernel.OpenOptions<E, R> = {}
-): Running<E, R> {
-  return Kernel.open<E, R>(child as Kernel.Child<Scene.AnyLogic>, options) as Running<E, R>
+): Effect.Effect<Running<E, R>, InvalidCheckpoint, Exclude<Scene.ServicesOf<L>, Transport>> {
+  return Effect.contextWith((services: Context.Context<Exclude<Scene.ServicesOf<L>, Transport>>) => {
+    try {
+      return Effect.succeed(Kernel.open<E, R>(child as Kernel.Child<Scene.AnyLogic>, services, options) as Running<E, R>)
+    } catch (cause) {
+      return cause instanceof InvalidCheckpoint ? Effect.fail(cause) : Effect.die(cause)
+    }
+  })
 }

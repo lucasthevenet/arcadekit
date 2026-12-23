@@ -4,7 +4,8 @@
  * A scene sees a roster change at the commit that follows it, so the quorum the round reads is the roster of
  * the tick before.
  */
-import { describe, expect, it } from "vitest"
+import { Effect } from "effect"
+import { describe, expect, it } from "@effect/vitest"
 import { Player } from "arcadekit"
 import { Story } from "arcadekit/testing"
 import { countdown, Entrant, Play, quorum, Round, RoundLogic } from "../examples/players/round.ts"
@@ -20,16 +21,16 @@ const eligible = (story: Story.Story) =>
   story.state.nodes.filter(node => node.path.includes("Entrant:") && (node.model as { eligible: boolean }).eligible)
 
 /** A round of forty members, one tick after the countdown started. */
-const counting = (members = quorum) => {
-  const story = Story.simulate(RoundLogic, { roster: ids(members) })
+const counting = (members = quorum) => Effect.gen(function*() {
+  const story = yield* Story.simulate(RoundLogic, { roster: ids(members) })
   story.tick()
   expect(story.model(Round)!.phase).toBe("Countdown")
   return story
-}
+})
 
 describe("a sixty-four player round", () => {
-  it("waits until forty members are in the match and counts down from there", () => {
-    const story = Story.simulate(RoundLogic, { roster: ids(quorum - 1) })
+  it.effect("waits until forty members are in the match and counts down from there", () => Effect.gen(function*() {
+    const story = yield* Story.simulate(RoundLogic, { roster: ids(quorum - 1) })
     story.tick(2)
     expect(story.model(Round)!.phase).toBe("Waiting")
     expect(launchAt(story)).toBeUndefined()
@@ -40,19 +41,19 @@ describe("a sixty-four player round", () => {
     story.tick()
     expect(story.model(Round)!.phase).toBe("Countdown")
     expect(launchAt(story)).toBe(story.state.tick + countdown)
-  })
+  }))
 
-  it("keeps the deadline the first forty set when more members arrive", () => {
-    const story = counting()
+  it.effect("keeps the deadline the first forty set when more members arrive", () => Effect.gen(function*() {
+    const story = yield* counting()
     const due = launchAt(story)
     story.roster(ids(64))
     story.tick(4)
     expect(launchAt(story)).toBe(due)
     expect(story.model(Round)!.phase).toBe("Countdown")
-  })
+  }))
 
-  it("cancels the countdown when the match drops below forty and starts a fresh one when it fills again", () => {
-    const story = counting()
+  it.effect("cancels the countdown when the match drops below forty and starts a fresh one when it fills again", () => Effect.gen(function*() {
+    const story = yield* counting()
     story.roster(ids(quorum - 1))
     story.tick(2)
     expect(story.model(Round)!.phase).toBe("Waiting")
@@ -64,10 +65,10 @@ describe("a sixty-four player round", () => {
     // Nothing started while the match was short, even though the first countdown's due tick has long passed.
     story.tick(countdown - 2)
     expect(story.model(Round)!.phase).toBe("Countdown")
-  })
+  }))
 
-  it("starts the round on the due tick and lets the members of that moment play", () => {
-    const story = counting(64)
+  it.effect("starts the round on the due tick and lets the members of that moment play", () => Effect.gen(function*() {
+    const story = yield* counting(64)
     expect(eligible(story)).toHaveLength(0)
     story.tick(countdown - 1)
     expect(story.model(Round)!.phase).toBe("Countdown")
@@ -79,10 +80,10 @@ describe("a sixty-four player round", () => {
     story.submit(Player.Id.make("63"), Entrant, new Play(), Player.Id.make("63"))
     story.tick()
     expect(story.model(Round)!.plays).toBe(2)
-  })
+  }))
 
-  it("admits a member after the launch that cannot play in the round it arrived for", () => {
-    const story = counting()
+  it.effect("admits a member after the launch that cannot play in the round it arrived for", () => Effect.gen(function*() {
+    const story = yield* counting()
     story.tick(countdown - 1)
     story.roster(ids(quorum + 1))
     story.tick(2)
@@ -92,10 +93,10 @@ describe("a sixty-four player round", () => {
     story.submit(late, Entrant, new Play(), late)
     story.tick()
     expect(story.model(Round)!.plays).toBe(0)
-  })
+  }))
 
-  it("gives the next holder of a member no eligibility the last one left behind", () => {
-    const story = counting()
+  it.effect("gives the next holder of a member no eligibility the last one left behind", () => Effect.gen(function*() {
+    const story = yield* counting()
     story.tick(countdown)
     expect(story.model(Round)!.phase).toBe("Playing")
     const seat = Player.Id.make("39")
@@ -110,5 +111,5 @@ describe("a sixty-four player round", () => {
     story.submit(seat, Entrant, new Play(), seat)
     story.tick()
     expect(story.model(Round)!.plays).toBe(0)
-  })
+  }))
 })

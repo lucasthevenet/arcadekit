@@ -139,7 +139,7 @@ import { Session } from "arcadekit"
 import { Boost, Race, RaceLogic } from "./examples/race/race.ts"
 
 const run = Effect.gen(function*() {
-  const race = Session.run(Session.local(RaceLogic, { props: { runId: "practice" } }))
+  const race = yield* Session.run(Session.local(RaceLogic, { props: { runId: "practice" } }))
   race.send("0", Race, new Boost())
   yield* race.tick()
   return race.model(Race)?.distance

@@ -6,8 +6,8 @@
  * mounted at tick 500 waits as long as one mounted at tick 0.
  */
 import { strict as assert } from "node:assert"
-import { it } from "vitest"
-import { Schema } from "effect"
+import { it } from "@effect/vitest"
+import { Effect, Schema } from "effect"
 import { Message, type Player, Scene } from "arcadekit"
 import { Story } from "arcadekit/testing"
 
@@ -35,8 +35,8 @@ const HostLogic = Host.logic({
   step: $ => $.tick === 10 ? $.evolve({ open: true }) : $
 })
 
-it("a node mounted long after the start waits from its own mount", () => {
-  const story = Story.simulate(HostLogic)
+it.effect("a node mounted long after the start waits from its own mount", () => Effect.gen(function*() {
+  const story = yield* Story.simulate(HostLogic)
   story.tick(10)
   assert.equal(story.model(Late)?.pings, 0)
   story.tick(2)
@@ -45,10 +45,10 @@ it("a node mounted long after the start waits from its own mount", () => {
   assert.equal(story.model(Late)!.pings, 1)
   story.tick(3)
   assert.equal(story.model(Late)!.pings, 2)
-})
+}))
 
-it("a timer set in init is saved and restored once, not set again", () => {
-  const story = Story.simulate(LateLogic)
+it.effect("a timer set in init is saved and restored once, not set again", () => Effect.gen(function*() {
+  const story = yield* Story.simulate(LateLogic)
   const saved = JSON.parse(story.checkpoint())
   assert.deepEqual(saved.nodes[0].timers, [{ key: "ping", due: 3, tag: "Ping", body: { _tag: "Ping" } }])
   story.tick(2)
@@ -63,9 +63,9 @@ it("a timer set in init is saved and restored once, not set again", () => {
   story.tick(1)
   assert.equal(story.model(Late)!.pings, 1)
   assert.equal(story.checkpoint(), after)
-})
+}))
 
-it("refuses a delay that is not a whole number of ticks, and keeps the commit before it", () => {
+it.effect("refuses a delay that is not a whole number of ticks, and keeps the commit before it", () => Effect.gen(function*() {
   const Delay = Scene.simulation({
     name: "Delay", props: Schema.Struct({ first: Schema.Any }), model: Schema.Struct({}), messages: [Ping, Ask]
   })
@@ -78,9 +78,9 @@ it("refuses a delay that is not a whole number of ticks, and keeps the commit be
   })
   const bad = [0, -1, 1.5, Infinity, NaN, Number.MAX_SAFE_INTEGER]
   for (const first of bad.slice(0, 5)) {
-    assert.throws(() => Story.simulate(DelayLogic, { props: { first } }), /timer of one tick or more/)
+    assert.throws(() => Effect.runSync(Story.simulate(DelayLogic, { props: { first } })), /timer of one tick or more/)
   }
-  const story = Story.simulate(DelayLogic, { props: { first: 5 } })
+  const story = yield* Story.simulate(DelayLogic, { props: { first: 5 } })
   story.tick()
   const before = story.checkpoint()
   for (const ticks of bad) {
@@ -89,4 +89,4 @@ it("refuses a delay that is not a whole number of ticks, and keeps the commit be
     assert.equal(story.checkpoint(), before)
     story.restore(before)
   }
-})
+}))

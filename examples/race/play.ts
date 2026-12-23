@@ -3,7 +3,7 @@ import { Boost, Race } from "./race.ts"
 import { ranked, Scores } from "./ranked.ts"
 
 const play = Effect.gen(function*() {
-  const race = ranked("practice")
+  const race = yield* ranked("practice")
   for (let tick = 1; tick <= 100; tick++) {
     const boosting = tick === 1 || tick === 2 || tick === 31
     if (boosting) race.send("0", Race, new Boost())

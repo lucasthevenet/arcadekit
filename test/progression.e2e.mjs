@@ -10,7 +10,7 @@ const read = game => game.state.nodes.find(node => node.path === "ReefRunner").m
 
 /** A whole dive in Node, one message a tick: two respecs, every upgrade and the vault at the end. */
 const record = Effect.gen(function*() {
-  const game = Session.run(Session.local(ReefRunnerLogic, { seats: 1 }), { record: true })
+  const game = yield* Session.run(Session.local(ReefRunnerLogic, { seats: 1 }), { record: true })
   const move = to => new Move({ to })
   const tank = new Train({ skill: "Tank" })
   const messages = [

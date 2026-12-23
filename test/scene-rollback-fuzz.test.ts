@@ -7,7 +7,7 @@
  * checkpoint, world included, and each confirmed event must be the same.
  */
 import { Effect, Schema } from "effect"
-import { expect, it } from "vitest"
+import { expect, it } from "@effect/vitest"
 import { Input, Event, Message, Scene, Session } from "arcadekit"
 import { Component, Field, Phase, Prefab, Query, System, World } from "arcadekit/ecs"
 
@@ -86,21 +86,21 @@ function match(random: ReturnType<typeof generator>) {
   })
 }
 
-function play(seed: number) {
+const play = (seed: number) => Effect.gen(function*() {
   const random = generator(seed)
   const truth = match(random)
 
-  const clean = open()
+  const clean = yield* open()
   const expected = [clean.checkpoint()]
   for (let tick = 1; tick <= length; tick++) {
     clean.line.enroll(tick, truth[tick]!.roster)
     for (const player of everyone) clean.line.submit(tick, player, received(truth[tick]!.frames[player]))
     clean.line.advance()
-    Effect.runSync(clean.confirm(tick))
+    yield* clean.confirm(tick)
     expected.push(clean.checkpoint())
   }
 
-  const client = open()
+  const client = yield* open()
   const arrived = truth.map(() => new Set<string>())
   let ahead = 0
   for (let confirmed = 0; confirmed < length;) {
@@ -120,19 +120,19 @@ function play(seed: number) {
       confirmed++
       ahead = Math.max(ahead, confirmed)
       client.line.enroll(confirmed, truth[confirmed]!.roster)
-      Effect.runSync(client.confirm(confirmed))
+      yield* client.confirm(confirmed)
       if (client.checkpoint() !== expected[confirmed]) return `state differs at tick ${confirmed}`
     }
   }
   if (client.progress().rollbacks === 0) return "never rolled back"
   return JSON.stringify(client.heard) === JSON.stringify(clean.heard) ? "same" : "events differ"
-}
+})
 
-it("confirms the same commits and events in any arrival order", () => {
+it.effect("confirms the same commits and events in any arrival order", () => Effect.gen(function*() {
   const wrong: string[] = []
   for (let seed = 1; seed <= 60; seed++) {
-    const outcome = play(seed)
+    const outcome = yield* play(seed)
     if (outcome !== "same") wrong.push(`seed ${seed}: ${outcome}`)
   }
   expect(wrong).toEqual([])
-}, 60_000)
+}), 60_000)

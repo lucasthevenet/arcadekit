@@ -88,8 +88,9 @@ Probe.logic({ step: $ => $.emit(new LapCompleted({ lap: 1 })) })
 Probe.logic({ step: $ => $.run() })
 // @ts-expect-error Only a local scene is opened by a seat, so only a local scene can be shared.
 Probe.logic({ owner: "shared" })
-// @ts-expect-error Finish is not a player message, so no client may submit it.
-Story.simulate(CourseLogic, { props: { laps: 1 } }).submit(player, Course, new Finish({ player }))
+Effect.map(Story.simulate(CourseLogic, { props: { laps: 1 } }), story =>
+  // @ts-expect-error Finish is not a player message, so no client may submit it.
+  story.submit(player, Course, new Finish({ player })))
 
 // 9. Input.
 // @ts-expect-error A button source cannot drive an axis.

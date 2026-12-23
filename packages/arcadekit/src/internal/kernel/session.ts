@@ -6,6 +6,7 @@
  * local tier's commit calls it for a selected child and `Session.run` for a headless one.
  */
 import * as Cause from "effect/Cause"
+import type * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import type * as Scope from "effect/Scope"
 import { type Frame, neutral } from "../../input/frame.js"
@@ -138,9 +139,11 @@ export interface Running<E = never, R = never> extends Reads {
 
 /**
  * Run a session plan. Construction is synchronous, because a simulation starts no effects; only `tick` is an Effect,
- * and only because a policy may be.
+ * and only because a policy may be. `services` are those of the program that opens it, which hold its physics solver.
  */
-export function open<E = never, R = never>(child: Child<AnyLogic>, options: OpenOptions<E, R> = {}): Running<E, R> {
+export function open<E = never, R = never>(
+  child: Child<AnyLogic>, services: Context.Context<never>, options: OpenOptions<E, R> = {}
+): Running<E, R> {
   const record = recordOf(child.logic)
   if (record === undefined) throw new TypeError("Expected the logic of a Scene.simulation")
   const plan = child.session
@@ -153,7 +156,9 @@ export function open<E = never, R = never>(child: Child<AnyLogic>, options: Open
   }
   const role = plan.mode === "local" ? "authority" : options.role ?? "client"
   const authority = options.authority ?? (plan.mode === "local" ? seatIds(Math.max(plan.seats, 1))[0] : undefined)
-  const game = program(record as Record_, { tier: "simulation", props: plan.props, ...(dt !== undefined && { dt }) })
+  const game = program(record as Record_, {
+    services, tier: "simulation", props: plan.props, ...(dt !== undefined && { dt })
+  })
 
   let seats = plan.seats
   let frozen = plan.frozen

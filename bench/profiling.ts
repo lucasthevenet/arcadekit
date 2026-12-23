@@ -13,23 +13,21 @@ import { Session } from "arcadekit"
 import { Profiler } from "arcadekit/inspector"
 import { Rapier2D } from "@arcadekit/rapier/2d"
 import { Couriers, CouriersLogic, Dispatch } from "../examples/couriers/couriers.ts"
-import { Drop, pegDrop, settings } from "../examples/profiling/profiling.ts"
+import { Drop, PegDrop, PegDropLogic } from "../examples/profiling/profiling.ts"
 
-const run = <A, E>(effect: Effect.Effect<A, E>) => Effect.runSync(effect as Effect.Effect<A, never>)
-
-interface Case {
+interface Case<E, R> {
   readonly name: string
-  readonly open: () => Session.Running
+  readonly open: Effect.Effect<Session.Running, E, R>
   readonly contract: { readonly name: string }
   readonly message: { readonly _tag: string }
   readonly every: number
   readonly ticks: number
 }
 
-function compare({ contract, every, message, name, open, ticks }: Case) {
+const compare = <E, R>({ contract, every, message, name, open, ticks }: Case<E, R>) => Effect.gen(function*() {
   const once = (watched: boolean) =>
     Effect.scoped(Effect.gen(function*() {
-      const game = open()
+      const game = yield* open
       const profile = watched ? yield* Profiler.attach(game, { maxTicks: 120 }) : undefined
       const start = performance.now()
       for (let i = 0; i < ticks; i++) {
@@ -50,8 +48,8 @@ function compare({ contract, every, message, name, open, ticks }: Case) {
   const watched: number[] = []
   // Warm both paths, then alternate the order to reduce JIT and GC bias.
   for (let round = 0; round <= 8; round++) {
-    const first = run(once(round % 2 === 0))
-    const second = run(once(round % 2 !== 0))
+    const first = yield* once(round % 2 === 0)
+    const second = yield* once(round % 2 !== 0)
     assert.equal(first.checkpoint, second.checkpoint)
     if (!round) continue
     plain.push(round % 2 ? first.us : second.us)
@@ -66,26 +64,23 @@ function compare({ contract, every, message, name, open, ticks }: Case) {
     `${name} · 8 × ${ticks} ticks · median µs/tick   plain ${a.toFixed(2)}   profiled ${b.toFixed(2)}` +
       `   delta ${(b - a).toFixed(2)}`
   )
-}
-
-compare({
-  name: "Couriers",
-  open: () => Session.run(Session.local(CouriersLogic, { seats: 1, seed: 123, props: { distance: 12 } })),
-  contract: Couriers,
-  message: new Dispatch({ parcel: "test", speed: 1 }),
-  every: 6,
-  ticks: 2000
 })
 
-await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-  const physics = yield* Rapier2D.make(settings)
-  const { PegDrop, PegDropLogic } = pegDrop(physics)
-  compare({
+await Effect.runPromise(Effect.gen(function*() {
+  yield* compare({
+    name: "Couriers",
+    open: Session.run(Session.local(CouriersLogic, { seats: 1, seed: 123, props: { distance: 12 } })),
+    contract: Couriers,
+    message: new Dispatch({ parcel: "test", speed: 1 }),
+    every: 6,
+    ticks: 2000
+  })
+  yield* compare({
     name: "PegDrop",
-    open: () => Session.run(Session.local(PegDropLogic, { seats: 1, seed: 123 })),
+    open: Session.run(Session.local(PegDropLogic, { seats: 1, seed: 123 })),
     contract: PegDrop,
     message: new Drop({ x: 2, burst: true }),
     every: 90,
     ticks: 240
   })
-})))
+}).pipe(Effect.provide(Rapier2D.layer)))

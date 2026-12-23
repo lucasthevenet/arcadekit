@@ -124,7 +124,7 @@ it("glTF walks only the selected scene in source order and composes column-major
   }
 })
 
-it("spawn bindings survive ECS restore and unloading never removes a recycled slot", () => {
+it.effect("spawn bindings survive ECS restore and unloading never removes a recycled slot", () => Effect.gen(function*() {
   const points = Component.value("Points", Schema.Int)
   const gem = Prefab.make("Gem", { points })
   const query = Query.make({ read: { points } })
@@ -143,10 +143,10 @@ it("spawn bindings survive ECS restore and unloading never removes a recycled sl
       return $
     }
   })
-  const first = Story.simulate(VaultLogic, { props: plan })
+  const first = yield* Story.simulate(VaultLogic, { props: plan })
   assert.equal(first.world(Vault)!.rows(query)[0]!.points, 7)
   const links = first.model(Vault)!.links
-  const story = Story.simulate(VaultLogic, { props: plan })
+  const story = yield* Story.simulate(VaultLogic, { props: plan })
   story.restore(first.checkpoint())
   story.tick()
   assert.equal(story.world(Vault)!.size, 0)
@@ -155,7 +155,7 @@ it("spawn bindings survive ECS restore and unloading never removes a recycled sl
   assert.equal(second.points, 100)
   assert.equal(second.entity.index, links[0]!.entity.index)
   assert.notEqual(second.entity.generation, links[0]!.entity.generation)
-})
+}))
 
 const box = (x: number) => Bounds2.make(Vec2.make(x, -5), Vec2.make(x + 10, 5))
 
@@ -164,11 +164,11 @@ const section = (id: string) => {
   return { id, value: Effect.runSync(Level.decode(Stops, "tiled", source)) }
 }
 
-it("Alpine Post waits at inactive boundaries, ignores stale loads and clears a scheduled change on reset", () => {
+it.effect("Alpine Post waits at inactive boundaries, ignores stale loads and clears a scheduled change on reset", () => Effect.gen(function*() {
   const ready = (id: string) => new Ready({ chunks: [section(id)] })
   const east = new Drive({ direction: 1 }), west = new Drive({ direction: -1 })
   const driver = Player.Id.make("0")
-  const story = Story.simulate(AlpineLogic, { roster: [driver] })
+  const story = yield* Story.simulate(AlpineLogic, { roster: [driver] })
   const model = () => story.model(Alpine)!
   const advance = (n: number, ...messages: (Drive | Ready | Reset)[]) => {
     for (const message of messages) story.submit(driver, Alpine, message)
@@ -195,14 +195,14 @@ it("Alpine Post waits at inactive boundaries, ignores stale loads and clears a s
   assert.deepEqual(request(model()), { enter: ["1"], leave: [] })
   assert.deepEqual(model().regions.active, [])
   assert.equal(model().collected.length, 0)
-})
+}))
 
 it.effect("a late announcement rolls a predicted section back and replays to the same state", () =>
   Effect.gen(function*() {
     // The dispatcher's machine is the authority and the driver's frames reach it; the window is wider than the
     // stretch below, so the authority waits for the driver instead of confirming its own prediction.
     const dispatch = Player.Id.make("0"), driver = Player.Id.make("1")
-    const game = Session.run(Session.online(AlpineLogic, { room: "alpine", seats: 2 }), {
+    const game = yield* Session.run(Session.online(AlpineLogic, { room: "alpine", seats: 2 }), {
       role: "authority", authority: dispatch, record: true, checkpointInterval: 1,
       maxPrediction: 48, confirmationDelay: 36
     })
@@ -235,10 +235,10 @@ it.effect("a late announcement rolls a predicted section back and replays to the
     assert.equal(end.checkpoint, game.checkpoint())
   }))
 
-it("the authority drops a peer's unreadable announcement and keeps the match running", () => {
+it.effect("the authority drops a peer's unreadable announcement and keeps the match running", () => Effect.gen(function*() {
   // A frame carries a message as data, and a peer can send one that does not fit the schema it claims.
   const dispatch = Player.Id.make("0"), driver = Player.Id.make("1")
-  const game = Session.run(Session.online(AlpineLogic, { room: "alpine", seats: 2 }), {
+  const game = yield* Session.run(Session.online(AlpineLogic, { room: "alpine", seats: 2 }), {
     role: "authority", authority: dispatch, checkpointInterval: 1, maxPrediction: 48, confirmationDelay: 2
   })
   game.line.enroll(1, [dispatch, driver])
@@ -248,8 +248,8 @@ it("the authority drops a peer's unreadable announcement and keeps the match run
   }
   const both = { [dispatch]: Input.neutral, [driver]: broken }
   for (let tick = 1; tick <= 4; tick++) {
-    Effect.runSync(game.tick(both))
-    Effect.runSync(game.confirm(tick))
+    yield* game.tick(both)
+    yield* game.confirm(tick)
   }
   assert.equal(game.progress().confirmed, 4)
   assert.deepEqual(game.model(Alpine)!.regions.pending, [])
@@ -257,9 +257,9 @@ it("the authority drops a peer's unreadable announcement and keeps the match run
 
   // An announcement the scene can read is still heard, in the frame right after the one it dropped.
   game.send(dispatch, Alpine.name, new Ready({ chunks: [section("1")] }))
-  Effect.runSync(game.tick(both))
+  yield* game.tick(both)
   assert.equal(game.model(Alpine)!.regions.pending.length, 1)
-})
+}))
 
 it("2D and 3D interest includes shared boundaries and is independent of player and region order", () => {
   const entries = [{ id: "z", value: 4, bounds: box(-10) }, { id: "a", value: 2, bounds: box(0) },

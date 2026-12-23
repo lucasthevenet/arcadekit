@@ -1,5 +1,6 @@
 import * as Equal from "effect/Equal"
 import type { Entity } from "arcadekit/ecs"
+import type { Physics } from "arcadekit/physics"
 
 /** The shared layer needs only collision metadata. Geometry and motion stay in the dimensional adapters. */
 export interface Material {
@@ -7,14 +8,10 @@ export interface Material {
   readonly groups?: number
 }
 
-export interface Binding<B extends Material = Material> {
-  readonly entity: Entity.Ref
-  readonly config: B
-  readonly body: number
-  readonly collider: number
-}
+export type Binding<B extends Material = Material> = Physics.Link<B>
 
-export interface Solver<W, B extends Material> {
+/** A native world and the bodies behind its colliders. */
+export interface Live<W, B extends Material> {
   readonly world: W
   readonly colliders: ReadonlyMap<number, Binding<B>>
 }

@@ -1,7 +1,7 @@
 import type { Entity } from "../Entity.js"
 import type * as Relation from "../Relation.js"
 import type * as Message from "../../Message.js"
-import { PhysicsContacts, type ContactSource, type Frame } from "../../internal/world.js"
+import { PhysicsContacts, PhysicsServices, type ContactSource, type Frame } from "../../internal/world.js"
 import type * as Component from "../Component.js"
 import * as Phase from "../Phase.js"
 import type * as Resource from "../Resource.js"
@@ -155,7 +155,8 @@ function run(system: System.System, draft: Draft, frame: Frame) {
     ...(spec.query && { rows: rows(draft, spec.query, guard) }),
     ...(spec.commands && draft.commands(guard, spec.relations ?? [])),
     ...(spec.messages && { send }),
-    ...(spec.events && { emit })
+    ...(spec.events && { emit }),
+    [PhysicsServices]: frame.services
   })
   try {
     synchronous(system.run(context as never))

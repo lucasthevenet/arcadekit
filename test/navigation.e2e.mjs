@@ -9,7 +9,7 @@ import { arrived, Budget, chart, Edit, Harbor, HarborLogic, Toggle } from "../ex
 test("route changes during a search survive checkpoint restore and replay", async ({ browser }) => {
   // Record a detour with checkpoints during both searches.
   const run = await Effect.runPromise(Effect.gen(function*() {
-    const session = Session.run(Session.local(HarborLogic), { record: true, checkpointInterval: 10 })
+    const session = yield* Session.run(Session.local(HarborLogic), { record: true, checkpointInterval: 10 })
     const send = message => session.send("0", Harbor.name, message)
     let midway
     for (let i = 0; i < 450; i++) {

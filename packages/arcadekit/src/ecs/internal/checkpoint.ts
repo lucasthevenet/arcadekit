@@ -1,4 +1,6 @@
+import type * as Context from "effect/Context"
 import { freeze } from "../../internal/data.js"
+import { type Load, PhysicsLoad } from "../../internal/world.js"
 import type * as Component from "../Component.js"
 import type * as Relation from "../Relation.js"
 import type * as Resource from "../Resource.js"
@@ -45,7 +47,7 @@ export function checkpoints(
     }
   }
 
-  function decode(raw: unknown): Store {
+  function decode(raw: unknown, services: Context.Context<never>): Store {
     checkKeys(raw, ["layout", "generations", "free", "rows", "resources", "links"])
     const { generations, free, rows, resources: values, links } = raw
     if (JSON.stringify(raw.layout) !== signature) throw new TypeError("World layout or version mismatch")
@@ -84,7 +86,10 @@ export function checkpoints(
       }
       store.tables.set(c, data)
     })
-    resources.forEach((r, i) => store.resources.set(r, freeze(codec(r).decode(values[i]))))
+    resources.forEach((r, i) => {
+      const load = (r as { readonly [PhysicsLoad]?: Load })[PhysicsLoad]
+      store.resources.set(r, freeze(load ? load(values[i], services) : codec(r).decode(values[i])))
+    })
     relations.forEach((relation, i) => {
       const edges: unknown = links[i]
       if (!Array.isArray(edges)) throw new TypeError("Invalid links")

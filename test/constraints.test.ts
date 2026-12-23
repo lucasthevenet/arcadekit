@@ -3,9 +3,9 @@ import { it } from "@effect/vitest"
 import { Effect, Option, Schema } from "effect"
 import { Scene } from "arcadekit"
 import { Entity, Query, World } from "arcadekit/ecs"
-import { Body, Joint, Shape } from "arcadekit/physics/2d"
+import { Body, Joint, Physics2D, Shape } from "arcadekit/physics/2d"
 import { Rapier2D } from "@arcadekit/rapier/2d"
-import { Body as B3, Joint as J3, Shape as S3 } from "arcadekit/physics/3d"
+import { Body as B3, Joint as J3, Physics3D, Shape as S3 } from "arcadekit/physics/3d"
 import { Rapier3D } from "@arcadekit/rapier/3d"
 import { Vec3 } from "arcadekit/math"
 import { Story } from "arcadekit/testing"
@@ -25,7 +25,7 @@ it("joint rules reject invalid axes, limits, stiffness, anchors and body IDs", (
 
 it.effect("revolute joints survive a body rebuild and rollback but never follow a recycled slot", () =>
   Effect.gen(function*() {
-    const p = yield* Rapier2D.make({ substeps: 2 })
+    const p = Physics2D.define({ substeps: 2 })
     const pin = Body.fixed({ shape: Shape.circle(0.1) })
     const Pinned = Scene.simulation({ name: "Constraints", model: Schema.Int, world: World.define(p) })
     const PinnedLogic = Pinned.logic({
@@ -47,9 +47,9 @@ it.effect("revolute joints survive a body rebuild and rollback but never follow 
         return $
       }
     })
-    const live = Story.simulate(PinnedLogic)
+    const live = yield* Story.simulate(PinnedLogic)
     live.tick(30)
-    const copy = Story.simulate(PinnedLogic)
+    const copy = yield* Story.simulate(PinnedLogic)
     copy.restore(live.checkpoint())
     for (let i = 31; i <= 150; i++) {
       live.tick()
@@ -63,12 +63,12 @@ it.effect("revolute joints survive a body rebuild and rollback but never follow 
     const [newPin, ball] = live.world(Pinned)!.rows(all)
     assert.equal(newPin!.entity.generation, 2)
     assert.ok(ball!.pose.y < -5)
-  }))
+  }).pipe(Effect.provide(Rapier2D.layer)))
 
 it.effect("3D constraints, motor limits and contacts resume on a fresh solver", () => Effect.gen(function*() {
-  const run = (saved?: string) => Effect.scoped(Effect.gen(function*() {
-    const p = yield* Rapier3D.make()
-    const Rig = Scene.simulation({ name: "Constraints", model: Schema.Int, world: World.define(p) })
+  // Each run has a solver of its own.
+  const run = (saved?: string) => Effect.gen(function*() {
+    const Rig = Scene.simulation({ name: "Constraints", model: Schema.Int, world: World.define(Physics3D.define()) })
     const RigLogic = Rig.logic({
       init({ world }) {
         const pin = B3.fixed({ shape: S3.sphere(.05) })
@@ -88,7 +88,7 @@ it.effect("3D constraints, motor limits and contacts resume on a fresh solver", 
         return 0
       }
     })
-    const story = Story.simulate(RigLogic)
+    const story = yield* Story.simulate(RigLogic)
     if (saved) story.restore(saved)
     while (story.state.tick < 20) story.tick()
     const mid = story.checkpoint()
@@ -99,14 +99,14 @@ it.effect("3D constraints, motor limits and contacts resume on a fresh solver", 
     assert.ok(Math.abs(rows[5]!.pose.y + 1.5) < .01)
     for (const i of [7, 9, 11]) assert.ok(Math.abs(rows[i]!.pose.y + 1) < .05)
     return { mid, end: story.checkpoint() }
-  }))
+  }).pipe(Effect.provide(Rapier3D.layer))
   const { mid, end } = yield* run()
   assert.equal((yield* run(mid)).end, end)
 }))
 
 it.effect("kinematic motion detects floor and wall, ignores sensors and can filter an obstacle", () =>
   Effect.gen(function*() {
-    const p = yield* Rapier2D.make()
+    const p = Physics2D.define()
     const Walk = Scene.simulation({ name: "Constraints", model: Schema.Int, world: World.define(p) })
     const WalkLogic = Walk.logic({
       init({ world }) {
@@ -117,7 +117,7 @@ it.effect("kinematic motion detects floor and wall, ignores sensors and can filt
         return 0
       }
     })
-    const story = Story.simulate(WalkLogic)
+    const story = yield* Story.simulate(WalkLogic)
     story.tick()
     const saved = story.checkpoint()
     const world = story.world(Walk)!
@@ -132,18 +132,18 @@ it.effect("kinematic motion detects floor and wall, ignores sensors and can filt
     assert.ok(Option.isNone(frame.moveCharacter({ ...hero!, generation: 7 }, { x: 1, y: 0 })))
     assert.throws(() => frame.moveCharacter(floor!, { x: 1, y: 0 }))
     assert.throws(() => frame.moveCharacter(hero!, { x: 1, y: 0 }, { snap: -1 }))
-    const restored = Story.simulate(WalkLogic)
+    const restored = yield* Story.simulate(WalkLogic)
     restored.restore(saved)
     assert.deepEqual(
       restored.world(Walk)!.resource(p.frame).moveCharacter(hero!, { x: 3, y: -.1 }, { snap: .2 }).pipe(Option.getOrThrow),
       result
     )
     assert.equal(story.checkpoint(), saved)
-  }))
+  }).pipe(Effect.provide(Rapier2D.layer)))
 
 it.effect("3D character sweeps return world contacts without pushing obstacles or retaining controllers", () =>
   Effect.gen(function*() {
-    const p = yield* Rapier3D.make({ gravity: Vec3.zero })
+    const p = Physics3D.define({ gravity: Vec3.zero })
     const Sweep = Scene.simulation({ name: "Constraints", model: Schema.Int, world: World.define(p) })
     const SweepLogic = Sweep.logic({
       init({ world }) {
@@ -152,7 +152,7 @@ it.effect("3D character sweeps return world contacts without pushing obstacles o
         return 0
       }
     })
-    const live = Story.simulate(SweepLogic)
+    const live = yield* Story.simulate(SweepLogic)
     live.tick()
     const frame = live.world(Sweep)!.resource(p.frame)
     const checkpoint = live.checkpoint()
@@ -165,9 +165,9 @@ it.effect("3D character sweeps return world contacts without pushing obstacles o
       assert.ok(result.collisions[0]!.normal.z < -.99)
     }
     live.tick()
-    const restored = Story.simulate(SweepLogic)
+    const restored = yield* Story.simulate(SweepLogic)
     restored.restore(checkpoint)
     restored.tick()
     assert.equal(restored.checkpoint(), live.checkpoint())
     assert.equal(live.world(Sweep)!.rows(poses)[1]!.pose.z, 2)
-  }))
+  }).pipe(Effect.provide(Rapier3D.layer)))

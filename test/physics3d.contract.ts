@@ -1,14 +1,26 @@
-import type { Effect, Scope } from "effect"
+import type { Effect, Layer } from "effect"
+import { Scene } from "arcadekit"
 import { Entity, Phase, Prefab, Query, System, World } from "arcadekit/ecs"
 import { Quat, Vec2, Vec3 } from "arcadekit/math"
+import type { Physics2D } from "arcadekit/physics/2d"
 import { Body, Groups, Physics3D, Shape } from "arcadekit/physics/3d"
+import { Story } from "arcadekit/testing"
 import { Rapier3D } from "@arcadekit/rapier/3d"
 
-declare const engine: Physics3D.Integration
 declare const ref: Entity.Ref
-const settings = Physics3D.define({ gravity: Vec3.make(0, -9.81, 0) })
-const acquire: Effect.Effect<Physics3D.Integration, Rapier3D.InitializationError, Scope.Scope> = Rapier3D.make(settings)
-void acquire
+const physics: Physics3D.Definition = Physics3D.define({ gravity: Vec3.make(0, -9.81, 0) })
+const running: Layer.Layer<Physics3D.Engine, Rapier3D.InitializationError> = Rapier3D.layer
+void running
+// @ts-expect-error the solver can fail to load
+const infallible: Layer.Layer<Physics3D.Engine> = Rapier3D.layer
+// @ts-expect-error the options belong to the definition
+Rapier3D.layer({ lengthUnit: 2 })
+const DropLogic = Scene.simulation({ name: "Drop", world: World.define(physics) }).logic({})
+void (Story.simulate(DropLogic) satisfies Effect.Effect<unknown, never, Physics3D.Engine>)
+// @ts-expect-error a story steps the physics
+void (Story.simulate(DropLogic) satisfies Effect.Effect<unknown>)
+// @ts-expect-error a 2D solver does not run a 3D world
+void (Story.simulate(DropLogic) satisfies Effect.Effect<unknown, never, Physics2D.Engine>)
 const rotation = Quat.fromAxisAngle(Vec3.unitZ, 0.6)
 const block = Body.dynamic({
   shape: Shape.compound([
@@ -18,7 +30,7 @@ const block = Body.dynamic({
   groups: Groups.make(1, 3)
 })
 const piece = Prefab.make("Piece", Body.parts)
-const view = World.define(engine).initial(w => {
+const view = World.define(physics).initial(w => {
   const id = w.spawn(piece, Body.at(block, { ...Vec3.zero, rotation, angular: Vec3.unitX }))
   w.set(id, Body.Pose, Body.pose(Vec3.one, rotation))
   w.set(id, Body.Impulse, Body.motion(Vec3.unitX, Vec3.unitZ))
@@ -29,7 +41,7 @@ const view = World.define(engine).initial(w => {
   // @ts-expect-error portable references must be resolved
   w.despawn(ref)
 })
-const frame = view.resource(engine.frame)
+const frame = view.resource(physics.frame)
 frame.castShape(Shape.capsule(1, 0.25), { ...Vec3.one, rotation }, Vec3.unitX, 10)
 frame.overlap(Shape.sphere(1), Body.pose(Vec3.zero))
 // @ts-expect-error no Z component
@@ -43,10 +55,10 @@ Shape.box(3, 4)
 // @ts-expect-error contacts are immutable
 frame.contacts[0]!.phase = "stay"
 // @ts-expect-error a physics system requires the matching frame resource
-World.define({ components: engine.components, systems: engine.systems })
+World.define({ components: physics.components, systems: physics.systems })
 
 const steer = Query.make({ write: { velocity: Body.Velocity }, read: { pose: Body.Pose } })
-System.define("Spin", { query: steer, phase: Phase.motion, read: { last: engine.frame } }).make($ => {
+System.define("Spin", { query: steer, phase: Phase.motion, read: { last: physics.frame } }).make($ => {
   $.rows.forEach(({ pose, velocity }) => {
     velocity.angularY = Body.rotation(pose).w
     // @ts-expect-error read-only query column

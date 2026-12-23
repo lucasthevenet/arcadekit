@@ -1,17 +1,10 @@
 import type * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import * as Message from "../Message.js"
-import type * as System from "../ecs/System.js"
 import type * as Entity from "../ecs/Entity.js"
-import type * as Resource from "../ecs/Resource.js"
-import { PhysicsContacts, PhysicsDebug, type Geometry } from "../internal/world.js"
 
+export { MissingEngine } from "../internal/errors.js"
 export type { Geometry } from "../internal/world.js"
-
-/** Attach lazy inspector diagnostics to a frame resource without changing its checkpoint schema. */
-export function withDiagnostics<R extends Resource.Any>(resource: R, inspect: (frame: Resource.Data<R>) => Geometry): R {
-  return Object.freeze({ ...resource, [PhysicsDebug]: inspect })
-}
 
 /** Schema for the entity references stored in contacts, constraints and checkpoints. */
 export const entityRef = Schema.Struct({
@@ -26,18 +19,6 @@ export class Contact extends Message.make("Contact", { input: {
   substep: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 } }) {
   static readonly source = "engine"
-}
-
-/** Associate the solver's frame resource with its dimension-specific contact message. */
-export function withContacts<S extends System.System, R extends Resource.Any>(
-  system: S, resource: R, type: typeof Contact
-): S {
-  if (!Object.values(system.spec.write ?? {}).includes(resource)) throw new TypeError("Expected a writable physics frame")
-  const source = Object.freeze({
-    resource, type,
-    read: (frame: { readonly contacts: readonly Contact[] }) => frame.contacts.map(contact => new type(contact))
-  })
-  return Object.freeze({ ...system, spec: Object.freeze({ ...system.spec, [PhysicsContacts]: source }) })
 }
 
 export interface Filter {
@@ -81,9 +62,8 @@ export interface CharacterMotion<V> {
   readonly collisions: readonly { readonly entity: Entity.Ref; readonly normal: V; readonly point: V }[]
 }
 
-/** Read-only results from the most recent physics phase. Distances are in metres. */
-export interface Frame<V, P, S> {
-  readonly contacts: readonly Contact[]
+/** Questions about the bodies of one world. Distances are in metres. */
+export interface Queries<V, P, S> {
   /** Compute a safe displacement for a kinematic collider. The caller owns the velocity update. */
   readonly moveCharacter: (entity: Entity.Ref, desired: V, options?: CharacterOptions<V>) => Option.Option<CharacterMotion<V>>
   readonly manifolds: (a: Entity.Ref, b: Entity.Ref) => readonly Manifold<V>[]
@@ -91,4 +71,52 @@ export interface Frame<V, P, S> {
   readonly castShape: (shape: S, pose: P, direction: V, distance: number, filter?: Filter) => Option.Option<Hit<V>>
   readonly overlap: (shape: S, pose: P, filter?: Filter) => readonly Entity.Ref[]
   readonly point: (point: V, filter?: Filter) => readonly Entity.Ref[]
+}
+
+/** Read-only results from the most recent physics phase. A world that has not ticked yet has no contacts and no hits. */
+export interface Frame<V, P, S> extends Queries<V, P, S> {
+  readonly contacts: readonly Contact[]
+}
+
+/** One entity in a solver: the body it was built from and the handles the solver gave it. */
+export interface Link<B> {
+  readonly entity: Entity.Ref
+  readonly config: B
+  readonly body: number
+  readonly collider: number
+}
+
+/** A solver's state after one tick, as plain data. It holds everything the next tick depends on. */
+export interface Snapshot<B> {
+  /** The `version` of the solver that wrote the bytes, and the only one that reads them. */
+  readonly solver: string
+  readonly bytes: Uint8Array
+  /** One entry per body, in entity order. */
+  readonly links: readonly Link<B>[]
+  readonly contacts: readonly Contact[]
+}
+
+/** The queries of one snapshot, with the outline of its colliders for the inspector. */
+export interface Restored<V, P, S> extends Queries<V, P, S> {
+  /** Pairs of endpoints, one coordinate after another. */
+  readonly lines: () => Float32Array
+}
+
+/**
+ * What a solver package implements, as `Physics2D.Solver` or `Physics3D.Solver`. One solver serves every world that
+ * runs under its layer. Rollback and branches hand it snapshots in any order, so it may keep a live world only as a
+ * cache.
+ *
+ * `settings` is the same object for every call of one definition.
+ */
+export interface Solver<Settings, B, Rows, V, P, S> {
+  /** Names the solver, its version and the layout of its bytes. A snapshot of another version never reaches it. */
+  readonly version: string
+  /**
+   * Advance a world by one tick of `dt` seconds. `previous` is `undefined` on its first tick. The rows come in entity
+   * order. Apply their impulses and clear them, then write the new poses and velocities back.
+   */
+  readonly step: (settings: Settings, previous: Snapshot<B> | undefined, rows: Rows, dt: number) => Snapshot<B>
+  /** Check that the bytes and the links fit together, and answer queries about them. Throws when they do not. */
+  readonly restore: (settings: Settings, snapshot: Snapshot<B>) => Restored<V, P, S>
 }

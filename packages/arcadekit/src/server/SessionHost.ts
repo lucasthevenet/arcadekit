@@ -27,8 +27,9 @@ import type { Note, State } from "../internal/kernel/records.js"
 import type { Child, OpenOptions, Running } from "../internal/kernel/session.js"
 import { declare, defaultWindow, open } from "../internal/kernel/session.js"
 import { sessionProtocol, type Wire } from "../internal/kernel/wire.js"
-import { recordOf, type AnyLogic } from "../internal/kernel/contract.js"
+import { recordOf, type AnyLogic, type ServicesOf } from "../internal/kernel/contract.js"
 import type { Publisher } from "../replication/model.js"
+import type { Transport as Rooms } from "../Session.js"
 import type { Projector } from "../replication/session.js"
 import { pressure } from "../transport/connection.js"
 import * as Transport from "../transport/Transport.js"
@@ -172,14 +173,14 @@ const lateness = 600
  */
 export function host<E = never, R = never, L extends AnyLogic = AnyLogic>(
   child: Child<L>, options: Options<E, R, L>
-): Effect.Effect<Host<E, R>, never, Scope.Scope> {
+): Effect.Effect<Host<E, R>, never, Exclude<ServicesOf<L>, Rooms> | Scope.Scope> {
   return Effect.gen(function*() {
     const {
       match, signature, maxPlayers, maxPrediction, sendCapacity = 64, inputBudget, replication, ...rest
     } = options
     const authority = options.authority ?? child.session.room ?? "0"
     const home = yield* Effect.scope
-    const session = open<E, R>(child, {
+    const session = open<E, R>(child, yield* Effect.context<never>(), {
       ...rest, role: "authority", authority, ...(maxPrediction !== undefined && { maxPrediction })
     })
     const wire = sessionProtocol({
@@ -507,9 +508,9 @@ export interface JoinOptions<E = never, R = never> extends Omit<OpenOptions<E, R
  * @category Sessions
  * @since 1.0.0-alpha.3
  */
-export function join<E = never, R = never>(
-  logic: AnyLogic, connection: Transport.Connection, options: JoinOptions<E, R>
-): Effect.Effect<Client<E, R>, Transport.Failure, Scope.Scope> {
+export function join<E = never, R = never, L extends AnyLogic = AnyLogic>(
+  logic: L, connection: Transport.Connection, options: JoinOptions<E, R>
+): Effect.Effect<Client<E, R>, Transport.Failure, ServicesOf<L> | Scope.Scope> {
   return Effect.gen(function*() {
     const { match, signature, player, maxPlayers, maxPrediction, ...rest } = options
     const first = yield* connection.receive
@@ -523,6 +524,7 @@ export function join<E = never, R = never>(
     const start = wire.receiveStart(match, first, player)
     const session = open<E, R>(
       declare(logic, "online", { room: match, seats: start.roster.length, props: start.props as never }),
+      yield* Effect.context<never>(),
       {
         ...rest, role: "client", checkpoint: start.checkpoint, maxPrediction: window,
         ...(start.authority !== null && { authority: start.authority })

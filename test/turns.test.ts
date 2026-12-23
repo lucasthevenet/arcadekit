@@ -94,8 +94,8 @@ it("invalid definitions, malformed choices and inconsistent saves fail at the bo
 
 const fox = Player.Id.make("0")
 
-it("every Orchard Draft path settles in three rounds, and each one resumes from its checkpoint", () => {
-  const story = Story.simulate(OrchardLogic, { roster: [fox] })
+it.effect("every Orchard Draft path settles in three rounds, and each one resumes from its checkpoint", () => Effect.gen(function*() {
+  const story = yield* Story.simulate(OrchardLogic, { roster: [fox] })
   let matches = 0
   const outcomes = new Set<number>()
   const visit = () => {
@@ -126,7 +126,7 @@ it("every Orchard Draft path settles in three rounds, and each one resumes from 
   visit()
   assert.deepEqual(outcomes, new Set([1, 0, -1]))
   assert.equal(matches, 663)
-})
+}))
 
 it("the table opens its harvest screen on the confirmed round and deals a new draft on restart", () =>
   Effect.runPromise(Effect.scoped(Effect.gen(function*() {

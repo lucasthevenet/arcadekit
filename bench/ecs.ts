@@ -19,7 +19,7 @@ const Bulk = System.define("Bulk", { phase: Phase.motion, query: Movers }).make(
 function movement(count: number, system: typeof Drift | typeof Bulk) {
   const world = World.define({ components: [Position, Velocity, Frozen], systems: [system] })
   const Movement = Scene.simulation({ name: "Movement", world })
-  const session = Session.run(Session.local(Movement.logic({
+  const session = Effect.runSync(Session.run(Session.local(Movement.logic({
     init({ world }) {
       for (let i = 0; i < count; i++) {
         world.spawn(Particle, {
@@ -29,7 +29,7 @@ function movement(count: number, system: typeof Drift | typeof Bulk) {
       }
       return {}
     }
-  })))
+  }))))
   const times: number[] = []
   return {
     run(measure: boolean) {

@@ -1,6 +1,6 @@
 /** Rules a scene declares and every commit keeps: in a tick, at the start, in its world, and in a checkpoint. */
 import { Effect, Schema } from "effect"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it } from "@effect/vitest"
 import { Message, Player, Scene, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Component, Field, Phase, Prefab, Query, System, World } from "arcadekit/ecs"
@@ -32,26 +32,26 @@ const spend = (coins: number) => ({
 describe("scene invariants", () => {
   it("refuses a model or props its own schema refuses, before anything reads them", () =>
     Effect.runPromise(Effect.gen(function*() {
-      const session = open()
+      const session = yield* open()
       const before = session.checkpoint()
       const failed = yield* Effect.flip(session.tick(spend(0.5)))
       expect(failed).toMatchObject({
         _tag: "TickFailed", cause: { _tag: "InvalidState", scene: "Purse", tick: 1, part: "model" }
       })
       expect(session.checkpoint()).toBe(before)
-      expect(() => open(1.5)).toThrow(/Purse has invalid (model|props) at tick 0/)
+      expect(() => Effect.runSync(open(1.5))).toThrow(/Purse has invalid (model|props) at tick 0/)
 
       const Shop = Scene.simulation({ name: "Shop" })
-      const shop = Story.simulate(Shop.logic({
+      const shop = yield* Story.simulate(Shop.logic({
         children: ({ players }) => ({ purse: Scene.child(PurseLogic, { props: { start: players.length > 1 ? NaN : 3 } }) })
       }), { roster: [player] })
       shop.roster([player, Player.Id.make("1")])
       expect(() => shop.tick()).toThrow(/Shop\/Purse has invalid props at tick 1/)
     })))
 
-  it("freezes a commit, so a handler cannot rewrite a tick that already happened", () => {
+  it.effect("freezes a commit, so a handler cannot rewrite a tick that already happened", () => Effect.gen(function*() {
     const Trail = Scene.simulation({ name: "Trail", model: Schema.Struct({ steps: Schema.Array(Schema.Int) }) })
-    const story = Story.simulate(Trail.logic({
+    const story = yield* Story.simulate(Trail.logic({
       init: () => ({ steps: [0] }),
       step: $ => {
         if ($.tick < 2) return $.evolve({ steps: steps => [...steps, $.tick] })
@@ -63,11 +63,11 @@ describe("scene invariants", () => {
     const first = story.model(Trail)!
     expect(() => story.tick()).toThrow(/not extensible/)
     expect(first).toEqual({ steps: [0, 1] })
-  })
+  }))
 
   it("stops the tick that breaks a rule and keeps the commit before it", () =>
     Effect.runPromise(Effect.gen(function*() {
-      const session = open()
+      const session = yield* open()
       yield* session.tick(spend(1))
       const before = session.checkpoint()
       const failed = yield* Effect.flip(session.tick(spend(5)))
@@ -80,25 +80,28 @@ describe("scene invariants", () => {
       expect(session.state.nodes[0]!.model).toEqual({ coins: 0 })
     })))
 
-  it("judges a scene with its props, and from the moment it exists", () => {
-    const story = Story.simulate(PurseLogic, { props: { start: 2 } })
+  it.effect("judges a scene with its props, and from the moment it exists", () => Effect.gen(function*() {
+    const story = yield* Story.simulate(PurseLogic, { props: { start: 2 } })
     expect(() => {
       story.submit(player, Purse, new Spend({ coins: -1 }))
       story.tick()
     }).toThrow(/Purse failed NeverRicher at tick 1/)
-    expect(() => open(-1)).toThrow(/Purse failed NeverInDebt at tick 0/)
-  })
+    expect(() => Effect.runSync(open(-1))).toThrow(/Purse failed NeverInDebt at tick 0/)
+  }))
 
-  it("refuses a checkpoint that breaks a rule", () => {
-    const saved = open().checkpoint()
+  it.effect("refuses a checkpoint that breaks a rule", () => Effect.gen(function*() {
+    const saved = (yield* open()).checkpoint()
     const forged = saved.replace("\"coins\":3", "\"coins\":-3")
     expect(forged).not.toBe(saved)
-    expect(() => Session.run(Session.local(PurseLogic, { props: { start: 3 }, resume: saved }))).not.toThrow()
-    expect(() => Session.run(Session.local(PurseLogic, { props: { start: 3 }, resume: forged })))
-      .toThrow(/Purse failed NeverInDebt/)
-  })
+    const resume = (checkpoint: string) =>
+      Session.run(Session.local(PurseLogic, { props: { start: 3 }, resume: checkpoint }))
+    expect((yield* resume(saved)).checkpoint()).toBe(saved)
+    const refused = yield* Effect.flip(resume(forged))
+    expect(refused).toBeInstanceOf(Session.InvalidCheckpoint)
+    expect(refused.message).toMatch(/Purse failed NeverInDebt/)
+  }))
 
-  it("judges the world, which no other scene can see", () => {
+  it.effect("judges the world, which no other scene can see", () => Effect.gen(function*() {
     const Position = Component.struct("Position", { x: Field.i32() })
     const Van = Prefab.make("Van", { position: Position })
     const vans = Query.make({ read: { position: Position } })
@@ -109,7 +112,7 @@ describe("scene invariants", () => {
       name: "Road", world: World.define({ components: [Position], systems: [Drive] }),
       invariants: { BeforeTheLine: ({ world }) => world.rows(vans).every(row => row.position.x < 3) }
     })
-    const story = Story.simulate(Road.logic({
+    const story = yield* Story.simulate(Road.logic({
       init: ({ world }) => {
         world.spawn(Van, { position: { x: 0 } })
         return {}
@@ -118,7 +121,7 @@ describe("scene invariants", () => {
     story.tick(2)
     expect(() => story.tick()).toThrow(/Road failed BeforeTheLine at tick 3/)
     expect(story.world(Road)?.rows(vans).map(row => row.position.x)).toEqual([2])
-  })
+  }))
 
   it("holds a local scene to its rules too", () =>
     Effect.runPromise(Effect.scoped(Effect.gen(function*() {

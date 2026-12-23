@@ -2,15 +2,16 @@
  * What a session needs to run again, and nothing else.
  *
  * A recording holds the seed, the root props, the roster changes and one frame per member per tick, taken after the
- * local pass. Playback is a plain loop over the kernel's tick, so there is no second copy of it, and it needs no
- * services, because a simulation starts no effects. A policy result travels as a `Message.authority` inside the
+ * local pass. Playback is a plain loop over the kernel's tick, so there is no second copy of it. A simulation starts no
+ * effects, so playback needs only the solver of its physics. A policy result travels as a `Message.authority` inside the
  * authority's frame, so it is replayed like any other input and the policy never runs again.
  */
+import type * as Context from "effect/Context"
 import * as Data from "effect/Data"
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import { Frame as FrameCodec } from "../input/frame.js"
-import { type AnyLogic, recordOf } from "../internal/kernel/contract.js"
+import { type AnyLogic, recordOf, type ServicesOf } from "../internal/kernel/contract.js"
 import { load, save } from "../internal/kernel/checkpoint.js"
 import { program, type Program } from "../internal/kernel/program.js"
 import { type Reads, reads } from "../internal/kernel/reading.js"
@@ -268,20 +269,21 @@ export function over(
 }
 
 /**
- * Replay a recording from the logic alone. A simulation starts no effects, so there is nothing else to provide.
+ * Replay a recording from the logic alone. A simulation starts no effects, so only the solver of its physics is left
+ * to provide.
  *
  * @category Replay
  * @since 1.0.0-alpha.3
  */
-export function run(
-  logic: AnyLogic, recording: Recording, options: RunOptions = {}
-): Effect.Effect<Position, InvalidReplay | SimulationFailed> {
-  return Effect.suspend<Position, InvalidReplay | SimulationFailed, never>(() => {
+export function run<L extends AnyLogic>(
+  logic: L, recording: Recording, options: RunOptions = {}
+): Effect.Effect<Position, InvalidReplay | SimulationFailed, ServicesOf<L>> {
+  return Effect.contextWith((services: Context.Context<ServicesOf<L>>) => {
     const record = recordOf(logic)
     if (record === undefined) {
       return Effect.fail(new InvalidReplay({ cause: new TypeError("Expected the logic of a Scene.simulation") }))
     }
-    return over(program(record, { props: recording.props as Model }), recording, options)
+    return over(program(record, { services, props: recording.props as Model }), recording, options)
   })
 }
 
@@ -302,9 +304,9 @@ function parted(tick: number, expected: string, actual: string): Diverged | unde
  * @category Replay
  * @since 1.0.0-alpha.3
  */
-export function verify(
-  logic: AnyLogic, recording: Recording
-): Effect.Effect<Position, InvalidReplay | SimulationFailed | Diverged> {
+export function verify<L extends AnyLogic>(
+  logic: L, recording: Recording
+): Effect.Effect<Position, InvalidReplay | SimulationFailed | Diverged, ServicesOf<L>> {
   return Effect.gen(function*() {
     const end = yield* run(logic, recording)
     const at = end.diverged[0]

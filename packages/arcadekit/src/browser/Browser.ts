@@ -68,7 +68,7 @@ const Page = local({ name: "Page" })
 export function game<S extends Shape & { readonly tier: "simulation" }, U, B, R, R2>(
   view: Screen<Logic<S, U, B, R> & Closed<R>, R2, Html.Elements>,
   ...options: {} extends Placement<S> ? [options?: Placement<S> & GameOptions] : [options: Placement<S> & GameOptions]
-): Screen<RootLogic<Shape & { readonly tier: "local" }, readonly [], {}, never>, R2, Html.Elements> {
+): Screen<RootLogic<Shape & { readonly tier: "local" }, readonly [], {}, R>, R2, Html.Elements> {
   const { label, ...placement } = (options[0] ?? {}) as GameOptions
   const only = declare(view.logic as AnyLogic, "local", placement)
   const logic = Page.logic({ children: () => ({ game: only as Child<Logic<S, U, B, never>> }) })
@@ -165,7 +165,7 @@ export function attach<S extends Shape, U, B, R, R2, E = never, PR = never>(
     const saved = yield* store.load
     const surfaces = painting()
     const actions = declared(options.actions)
-    const tree = shell<E, PR>(screen as AnyScreen, {
+    const tree = shell<E, PR>(screen as AnyScreen, yield* Effect.context<never>(), {
       ...options,
       dt: (options.clock ?? sixty).dt,
       above: [{ scene: recordOf(BindingsLogic)!, props: { actions, saved } }]

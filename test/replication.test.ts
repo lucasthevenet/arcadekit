@@ -17,7 +17,7 @@ const Track = Scene.simulation({
 })
 const TrackLogic = Track.logic({ init: () => ({ coral: 0, mint: 0, ready: { coral: 0, mint: 0 } }) })
 const roster = racers.map(id => Player.Id.make(id))
-const session = Session.run(Session.online(TrackLogic, { room: match, seats: 2 }))
+const session = Effect.runSync(Session.run(Session.online(TrackLogic, { room: match, seats: 2 })))
 const initial = { ...session.confirmed, roster }
 
 const contract = Replica.define({

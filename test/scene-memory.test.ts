@@ -20,7 +20,7 @@ const CounterLogic = Counter.logic({
 describe("bounded memory", () => {
   it("keeps only the retained window of confirmed input and fingerprints", () =>
     Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-      const session = Session.run(Session.local(CounterLogic), { role: "authority", retain: 4, checkpointInterval: 1 })
+      const session = yield* Session.run(Session.local(CounterLogic), { role: "authority", retain: 4, checkpointInterval: 1 })
       for (let i = 0; i < 40; i++) yield* session.tick({})
       const { line } = session
       expect(line.confirmed.tick).toBe(40)
@@ -49,7 +49,7 @@ describe("bounded memory", () => {
       })
       const child = Session.local(Weighty.logic({ init: () => 0 }))
       const count = (options: { readonly role?: "authority" }) => Effect.gen(function*() {
-        const session = Session.run(child, options)
+        const session = yield* Session.run(child, options)
         const before = saved
         for (let i = 0; i < 120; i++) yield* session.tick({})
         return saved - before
@@ -60,7 +60,7 @@ describe("bounded memory", () => {
 
   it("hands each confirmed fact to the tree exactly once and keeps none after", () =>
     Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-      const session = Session.run(Session.local(CounterLogic), {})
+      const session = yield* Session.run(Session.local(CounterLogic), {})
       yield* session.tick({})
       yield* session.tick({})
       expect(session.heard.length).toBe(2)

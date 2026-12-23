@@ -1,5 +1,6 @@
 import { strict as assert } from "node:assert"
-import { test } from "vitest"
+import { Effect } from "effect"
+import { it } from "@effect/vitest"
 import { Scene, Session } from "arcadekit"
 import { Component, Phase, Prefab, Query, Relation, System, World } from "arcadekit/ecs"
 import { Story } from "arcadekit/testing"
@@ -29,8 +30,8 @@ const TreeLogic = Tree.logic({
   }
 })
 
-test("one outgoing link, many links, deterministic reverse lookup and parent cycle checks", () => {
-  const w = Story.simulate(TreeLogic).world(Tree)!
+it.effect("one outgoing link, many links, deterministic reverse lookup and parent cycle checks", () => Effect.gen(function*() {
+  const w = (yield* Story.simulate(TreeLogic)).world(Tree)!
   const ids = w.rows(Nodes).map(row => row.entity)
   const a = ids[0]!, b = ids[1]!, c = ids[2]!, d = ids[3]!
   assert.deepEqual(w.targets(d, Team), [a, c])
@@ -46,10 +47,10 @@ test("one outgoing link, many links, deterministic reverse lookup and parent cyc
   })
   assert.deepEqual(moved.sources(a, Parent), [b, c])
   assert.deepEqual(w.sources(a, Parent), [b])
-})
+}))
 
-test("deletion computes the complete cascade, checks surviving references and clears dangling edges", () => {
-  const w = Story.simulate(TreeLogic).world(Tree)!
+it.effect("deletion computes the complete cascade, checks surviving references and clears dangling edges", () => Effect.gen(function*() {
+  const w = (yield* Story.simulate(TreeLogic)).world(Tree)!
   const ids = w.rows(Nodes).map(row => row.entity)
   const a = ids[0]!, b = ids[1]!, c = ids[2]!, d = ids[3]!
   const lock = tree.commands(w, $ => $.relate(d, Locked, c))
@@ -65,10 +66,10 @@ test("deletion computes the complete cascade, checks surviving references and cl
   assert.throws(() => tree.commands(next, $ => $.relate(d, Follows, c)), /Stale/)
   const recycled = tree.commands(next, $ => { $.spawn(Unit, {}) })
   assert.deepEqual(recycled.targets(d, Follows), [])
-})
+}))
 
-test("relation checkpoints restore new identities and reject cycles or absent endpoints", () => {
-  const story = Story.simulate(TreeLogic)
+it.effect("relation checkpoints restore new identities and reject cycles or absent endpoints", () => Effect.gen(function*() {
+  const story = yield* Story.simulate(TreeLogic)
   const first = story.world(Tree)!
   const save = story.checkpoint()
   story.restore(save)
@@ -82,9 +83,9 @@ test("relation checkpoints restore new identities and reject cycles or absent en
     json.nodes[0].world.links[0].push(bad)
     assert.throws(() => story.restore(JSON.stringify(json)), Session.InvalidCheckpoint)
   }
-})
+}))
 
-test("systems can follow only declared relations and link edits are deferred", () => {
+it.effect("systems can follow only declared relations and link edits are deferred", () => Effect.gen(function*() {
   const report: number[] = []
   const link = System.define("Link", { phase: Phase.motion, commands: true, query: Nodes, relations: [Team] })
     .make($ => {
@@ -99,6 +100,7 @@ test("systems can follow only declared relations and link edits are deferred", (
   })
   const world = World.define({ components: [Node], relations, systems: [check, link] })
   const Links = Scene.simulation({ name: "Links", world })
-  Story.simulate(Links.logic({ init({ world }) { world.spawn(Unit, {}); return {} } })).tick()
+  const story = yield* Story.simulate(Links.logic({ init({ world }) { world.spawn(Unit, {}); return {} } }))
+  story.tick()
   assert.deepEqual(report, [0, 1])
-})
+}))

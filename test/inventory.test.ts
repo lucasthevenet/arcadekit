@@ -172,9 +172,9 @@ it.effect("ECS owners and durable profiles preserve exact slots on restore", () 
       }).set($.model + 1)
     }
   })
-  const story = Story.simulate(MarketLogic)
+  const story = yield* Story.simulate(MarketLogic)
   const start = story.checkpoint()
-  const restored = Story.simulate(MarketLogic)
+  const restored = yield* Story.simulate(MarketLogic)
   restored.restore(start)
   assert.deepEqual(restored.world(Market)!.rows(query)[0]!.backpack, initial)
   restored.tick()
@@ -224,8 +224,8 @@ it("random transfers and rearrangements conserve every item and agree with the c
 const me = Player.Id.make("first")
 const rival = Player.Id.make("second")
 
-it("the same order cannot consume or pay twice, including several messages in one tick", () => {
-  const story = Story.simulate(MoonbrewLogic, { roster: [me] })
+it.effect("the same order cannot consume or pay twice, including several messages in one tick", () => Effect.gen(function*() {
+  const story = yield* Story.simulate(MoonbrewLogic, { roster: [me] })
   for (const message of [new Brew({ recipe: "Rose" }), new Brew({ recipe: "Rose" }), new Deliver({ recipe: "Rose" }),
     new Deliver({ recipe: "Rose" }), new Brew({ recipe: "Rose" })]) story.submit(me, Moonbrew, message)
   story.tick()
@@ -235,38 +235,38 @@ it("the same order cannot consume or pay twice, including several messages in on
   assert.equal(coins(shop), 15)
   assert.equal(Satchel.count(shop.bag, "Moonleaf"), 1)
   assert.equal(Satchel.count(shop.delivered, "Rose"), 1)
-})
+}))
 
-it("a late brew rolls back a competing one without spending the shared stock twice", () => {
+it.effect("a late brew rolls back a competing one without spending the shared stock twice", () => Effect.gen(function*() {
   const empty: Input.Frame = { actions: {}, groups: [], messages: [] }
   const roster = [me, rival]
   const open = () =>
     Session.run(Session.online(MoonbrewLogic, { room: "shop", seats: 2 }), { role: "client", authority: me })
 
   /** The frame each apprentice sends on tick 1, as it looks once it has crossed a network. */
-  const asked = (player: Player.Id, recipe: "Rose" | "Dew") => {
-    const source = open()
+  const asked = (player: Player.Id, recipe: "Rose" | "Dew") => Effect.gen(function*() {
+    const source = yield* open()
     source.send(player, "Moonbrew", new Brew({ recipe }))
     return JSON.parse(JSON.stringify(source.outgoing(player, empty))) as Input.Frame
-  }
-  const mine = asked(me, "Rose")
-  const theirs = asked(rival, "Dew")
+  })
+  const mine = yield* asked(me, "Rose")
+  const theirs = yield* asked(rival, "Dew")
 
-  const clean = open()
+  const clean = yield* open()
   clean.line.enroll(1, roster)
   clean.line.submit(1, me, mine)
   clean.line.submit(1, rival, theirs)
   clean.line.advance()
-  Effect.runSync(clean.confirm(1))
+  yield* clean.confirm(1)
 
   // The rival's brew lands first and is predicted on its own, then the frame that beats it to the stock arrives.
-  const late = open()
+  const late = yield* open()
   late.line.enroll(1, roster)
   late.line.submit(1, rival, theirs)
   late.line.advance()
   assert.equal(Satchel.count(read(late), "Dew"), 1)
   late.line.submit(1, me, mine)
-  Effect.runSync(late.confirm(1))
+  yield* late.confirm(1)
 
   assert.ok(late.progress().rollbacks > 0)
   assert.equal(late.checkpoint(), clean.checkpoint())
@@ -275,4 +275,4 @@ it("a late brew rolls back a competing one without spending the shared stock twi
   assert.equal(Satchel.count(read(late), "Moonleaf"), 1)
   assert.equal(Satchel.count(read(late), "Dew"), 0)
   assert.equal(Satchel.count(read(late), "Rose"), 1)
-})
+}))

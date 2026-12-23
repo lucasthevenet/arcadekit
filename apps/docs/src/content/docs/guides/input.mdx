@@ -176,7 +176,7 @@ import { Input, Session } from "arcadekit"
 import { Skate, Skater, SkaterLogic } from "./skate.ts"
 
 const run = Effect.gen(function*() {
-  const session = Session.run(Session.local(SkaterLogic))
+  const session = yield* Session.run(Session.local(SkaterLogic))
   const seat = Input.sampler({ actions: [Skate] })
   seat.key("KeyD", true)
   for (let i = 0; i < 60; i++) yield* session.tick({ 0: seat.sample() })

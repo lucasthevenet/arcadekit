@@ -1,6 +1,6 @@
 /** Who is in a match: the shape of a member and of a roster, wherever one is read back from outside. */
 import { Effect, Schema } from "effect"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it } from "@effect/vitest"
 import { Player, Scene, Session } from "arcadekit"
 import { Replay } from "arcadekit/replay"
 
@@ -14,18 +14,16 @@ const TableLogic = Table.logic({
   children: ({ players }) => ({ seats: players.map(key => Scene.child(SeatLogic, { key })) })
 })
 
-const run = <A, E>(effect: Effect.Effect<A, E>) => Effect.runSync(effect as Effect.Effect<A, never>)
-
 /** One member, a second who joins at tick 3, and the recording of it. */
-function table() {
-  const session = Session.run(Session.local(TableLogic, { seats: 1 }), { record: true })
-  run(session.tick())
-  run(session.tick())
+const table = Effect.gen(function*() {
+  const session = yield* Session.run(Session.local(TableLogic, { seats: 1 }), { record: true })
+  yield* session.tick()
+  yield* session.tick()
   session.seat(2)
-  run(session.tick())
-  run(session.tick())
+  yield* session.tick()
+  yield* session.tick()
   return session
-}
+})
 
 describe("a member", () => {
   it("has a name of 1 to 256 characters that keeps its string form", () => {
@@ -35,30 +33,32 @@ describe("a member", () => {
     expect(Schema.encodeSync(Player.Id)(id)).toBe("alice")
   })
 
-  it("is in the roster from the tick it joins on, and its scene takes its first step on the next", () => {
-    const session = table()
+  it.effect("is in the roster from the tick it joins on, and its scene takes its first step on the next", () => Effect.gen(function*() {
+    const session = yield* table
     expect(session.confirmed.roster).toEqual(["0", "1"])
     const since = session.confirmed.nodes.flatMap(({ path, model }) =>
       path.endsWith(":0") || path.endsWith(":1") ? [(model as { since: number }).since] : [])
     expect(since).toEqual([1, 4])
-  })
+  }))
 })
 
 describe("a roster read back from outside", () => {
-  it("is refused in a checkpoint that seats a member twice", () => {
-    const saved = JSON.parse(table().checkpoint()) as { roster: string[] }
+  it.effect("is refused in a checkpoint that seats a member twice", () => Effect.gen(function*() {
+    const saved = JSON.parse((yield* table).checkpoint()) as { roster: string[] }
     const twice = JSON.stringify({ ...saved, roster: ["0", "0"] })
-    expect(() => Session.run(Session.local(TableLogic, { resume: twice }))).toThrow(Session.InvalidCheckpoint)
-  })
+    expect(yield* Effect.flip(Session.run(Session.local(TableLogic, { resume: twice }))))
+      .toBeInstanceOf(Session.InvalidCheckpoint)
+  }))
 
-  it("is refused in a checkpoint whose members and scenes disagree", () => {
-    const saved = JSON.parse(table().checkpoint()) as { roster: string[] }
+  it.effect("is refused in a checkpoint whose members and scenes disagree", () => Effect.gen(function*() {
+    const saved = JSON.parse((yield* table).checkpoint()) as { roster: string[] }
     const alone = JSON.stringify({ ...saved, roster: ["0"] })
-    expect(() => Session.run(Session.local(TableLogic, { resume: alone }))).toThrow(Session.InvalidCheckpoint)
-  })
+    expect(yield* Effect.flip(Session.run(Session.local(TableLogic, { resume: alone }))))
+      .toBeInstanceOf(Session.InvalidCheckpoint)
+  }))
 
-  it("is refused in a recording that seats a member twice, or whose changes do not line up with its ticks", () => {
-    const tape = JSON.parse(Replay.encode(table().recording()!)) as { roster: { at: number; members: string[] }[] }
+  it.effect("is refused in a recording that seats a member twice, or whose changes do not line up with its ticks", () => Effect.gen(function*() {
+    const tape = JSON.parse(Replay.encode((yield* table).recording()!)) as { roster: { at: number; members: string[] }[] }
     expect(tape.roster).toEqual([{ at: 1, members: ["0"] }, { at: 3, members: ["0", "1"] }])
     const [first, second] = tape.roster as [typeof tape.roster[0], typeof tape.roster[0]]
     const damaged = {
@@ -69,9 +69,9 @@ describe("a roster read back from outside", () => {
       "no roster at all": []
     }
     for (const [why, roster] of Object.entries(damaged)) {
-      const error = run(Effect.flip(Replay.decode(JSON.stringify({ ...tape, roster }))))
+      const error = yield* Effect.flip(Replay.decode(JSON.stringify({ ...tape, roster })))
       expect(error, why).toBeInstanceOf(Replay.InvalidReplay)
     }
-    expect(run(Replay.decode(JSON.stringify(tape))).roster).toEqual(tape.roster)
-  })
+    expect((yield* Replay.decode(JSON.stringify(tape))).roster).toEqual(tape.roster)
+  }))
 })

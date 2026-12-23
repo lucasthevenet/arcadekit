@@ -124,26 +124,5 @@ export function assemble<const P extends Definition>(plugins: readonly P[], opti
   }) as unknown as World.World<C, R, L>
   let layer: Layer.Layer<never, unknown, unknown> = Layer.empty
   for (const item of sorted) if (item.layer) layer = Layer.provideMerge(item.layer, layer)
-  const codec = world["~arcadekit/World"]
-  type State = World.View<C, R, L>
-  const capture = (state: State) => JSON.stringify({ build, world: codec.encode(state) })
-  const restore = (json: string) => {
-    const data = JSON.parse(json)
-    if (data?.build !== build) throw new TypeError("Incompatible plugin manifest")
-    return codec.decode(data.world)
-  }
-  const digest = (state: State) => hash(JSON.parse(capture(state)))
-  return Object.freeze({ manifest, build, world, capture, restore, digest, layer: layer as Merged<Layers<P>> })
-}
-
-/** Round trip real world data and compare canonical fingerprints. */
-export function contract<A>(plan: {
-  readonly capture: (state: A) => string
-  readonly restore: (checkpoint: string) => A
-  readonly digest: (state: A) => string
-}, state: A) {
-  const original = plan.digest(state)
-  const restored = plan.restore(plan.capture(state))
-  if (original !== plan.digest(restored)) throw new TypeError("Plugin checkpoint diverged")
-  return original
+  return Object.freeze({ manifest, build, world, layer: layer as Merged<Layers<P>> })
 }

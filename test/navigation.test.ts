@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
-import { Schema, pipe } from "effect"
+import { Effect, Schema, pipe } from "effect"
 import { Scene } from "arcadekit"
 import { Resource, World } from "arcadekit/ecs"
 import { Vec2 } from "arcadekit/math"
@@ -190,7 +190,7 @@ it("following a corridor boundary keeps the fixed coordinate exactly on the mesh
   }
 })
 
-it("a scene can branch and resume an in-flight search stored as an ECS resource", () => {
+it.effect("a scene can branch and resume an in-flight search stored as an ECS resource", () => Effect.gen(function*() {
   const map = Nav.grid([[1, 1, 1], [0, 0, 1], [1, 1, 1]])
   const route = Resource.make("Route", Nav.searchSchema, () => Nav.start(map, Vec2.zero, p(0, 2)))
   const Patrol = Scene.simulation({
@@ -199,10 +199,10 @@ it("a scene can branch and resume an in-flight search stored as an ECS resource"
   const PatrolLogic = Patrol.logic({
     step: $ => $.write(world => void world.setResource(route, Nav.advance(world.resource(route), 2)))
   })
-  const live = Story.simulate(PatrolLogic)
+  const live = yield* Story.simulate(PatrolLogic)
   live.tick()
   const saved = live.checkpoint()
-  const replay = Story.simulate(PatrolLogic)
+  const replay = yield* Story.simulate(PatrolLogic)
   replay.restore(saved)
   for (let i = 0; i < 4; i++) {
     live.tick()
@@ -210,10 +210,10 @@ it("a scene can branch and resume an in-flight search stored as an ECS resource"
     assert.equal(live.checkpoint(), replay.checkpoint())
   }
   assert.equal(live.world(Patrol)!.resource(route)._tag, "Found")
-  const again = Story.simulate(PatrolLogic)
+  const again = yield* Story.simulate(PatrolLogic)
   again.restore(saved)
   assert.equal(again.checkpoint(), saved)
-})
+}))
 
 it("steering slows near a goal and consumes a distance budget across repeated points and turns", () => {
   assert.deepEqual(Steering.seek(Vec2.zero, p(3, 4), 5), p(3, 4))

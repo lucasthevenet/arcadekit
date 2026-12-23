@@ -194,7 +194,7 @@ const keeper = (game: Session.Running) => {
 
 it.effect("a mid-quest save resumes at the same prompt, including rejected and repeated messages", () => Effect.gen(function*() {
   const [a, b, c] = lamps.map(lamp => new Signal({ lamp }))
-  const game = Session.run(Session.local(FerryLogic), {})
+  const game = yield* Session.run(Session.local(FerryLogic), {})
   assert.deepEqual(yield* turn(game, answer(help), a!, a!, answer(bell)),
     ["Answered", "Accepted", "Flashed", "QuestBlocked", "RadioBlocked"])
   const saved = keeper(game)
@@ -206,7 +206,7 @@ it.effect("a mid-quest save resumes at the same prompt, including rejected and r
     return Option.getOrThrow(yield* profile.read("dock")).value
   }).pipe(Effect.provide(Save.memory))
   // A session resumed from the checkpoint stands exactly where the saved one does, and goes on the same way.
-  const resumed = Session.run(Session.local(FerryLogic, { resume: game.checkpoint() }), {})
+  const resumed = yield* Session.run(Session.local(FerryLogic, { resume: game.checkpoint() }), {})
   assert.deepEqual(resumed.model(Ferry), model)
   const batch = [b!, c!, answer(bell), answer(bell)] as const
   assert.deepEqual(yield* turn(resumed, ...batch), ["Flashed", "Flashed", "Answered", "Claimed", "RadioBlocked"])
@@ -228,7 +228,7 @@ it.effect("a late question retracts a predicted quest reward before the confirme
         return []
       }))
     // Two keepers share the radio. This machine is the authority, so it predicts and runs the policies it confirms.
-    const game = Session.run(Session.online(FerryLogic, { room: "pier", seats: 2 }), {
+    const game = yield* Session.run(Session.online(FerryLogic, { room: "pier", seats: 2 }), {
       role: "authority", authority: "0", policies: [reward], record: true, checkpointInterval: 1
     })
     game.line.enroll(1, ["0", "1"])

@@ -46,7 +46,7 @@ const pilot = Player.Id.make("0")
 export const openFlight = (mode: Mode) => Effect.gen(function*() {
   const network = yield* TestNetwork.pair({ seed: 21, downstream: links[mode] })
   const devices = TestDevices.seats({ actions: [Stick] })
-  const story = Story.simulate(FlightLogic, { roster: [pilot] })
+  const story = yield* Story.simulate(FlightLogic, { roster: [pilot] })
   const now = (): State => ({ tick: story.state.tick, model: story.model(Flight)! })
   let state = now()
   let echo: Pose = { tick: 0, y: state.model.y, velocity: 0 }

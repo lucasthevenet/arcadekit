@@ -12,7 +12,7 @@ import { Replay } from "arcadekit/replay"
 import { Boost, Race, RaceLogic } from "./examples/race/race.ts"
 
 const inspect = Effect.gen(function*() {
-  const live = Session.run(
+  const live = yield* Session.run(
     Session.local(RaceLogic, { props: { runId: "practice" } }),
     { record: true, checkpointInterval: 15 }
   )
@@ -32,7 +32,7 @@ await Effect.runPromise(inspect)
 
 Player `"0"` is seat 0 of a local session. `Story.run` records every session, so a test gets a recording from `yield* story.recording(Race)`. A page records when `Browser.run` or `Browser.attach` receives `record: true`. With `attach`, read it from `handle.shell.sessions`.
 
-Use the same logic that produced the recording. Replaying needs no services. It starts no effects and submits no scores, because a simulation has neither.
+Use the same logic that produced the recording. Replaying starts no effects and submits no scores, because a simulation has neither. A scene with [physics](/guides/physics2d/) needs its solver layer here too, at the version that made the recording.
 
 ## What to inspect
 
@@ -54,7 +54,7 @@ A position's checkpoint starts a new session. Send different input and compare t
 ```ts
 const branch = Effect.gen(function*() {
   const run = (resume?: string) => Effect.gen(function*() {
-    const race = Session.run(
+    const race = yield* Session.run(
       Session.local(RaceLogic, { props: { runId: "practice" }, ...(resume !== undefined && { resume }) }),
       { record: true }
     )

@@ -1,5 +1,5 @@
-import { Schema } from "effect"
-import { describe, expect, it } from "vitest"
+import { Effect, Schema } from "effect"
+import { describe, expect, it } from "@effect/vitest"
 import { Message, Player, Scene } from "arcadekit"
 import { Story } from "arcadekit/testing"
 
@@ -21,8 +21,8 @@ const one = Player.Id.make("one")
 const two = Player.Id.make("two")
 
 describe("Message.authority", () => {
-  it("accepts a policy result from the authority and from nobody else", () => {
-    const story = Story.simulate(JudgeLogic, { roster: [one, two], authority: two })
+  it.effect("accepts a policy result from the authority and from nobody else", () => Effect.gen(function*() {
+    const story = yield* Story.simulate(JudgeLogic, { roster: [one, two], authority: two })
 
     story.submit(one, Judge, new Verdict({ ok: true }))
     story.tick()
@@ -31,5 +31,5 @@ describe("Message.authority", () => {
     story.submit(two, Judge, new Verdict({ ok: true }))
     story.tick()
     expect(story.model(Judge)).toEqual({ ok: true })
-  })
+  }))
 })

@@ -33,7 +33,7 @@ const TimersLogic = Timers.logic({
 
 const run = <A, E>(effect: Effect.Effect<A, E>) => Effect.runSync(effect as Effect.Effect<A, never>)
 const open = (checkpoint?: string) =>
-  Session.run(Session.local(TimersLogic, { seats: 1, seed: 7 }), checkpoint === undefined ? {} : { checkpoint })
+  run(Session.run(Session.local(TimersLogic, { seats: 1, seed: 7 }), checkpoint === undefined ? {} : { checkpoint }))
 
 const game = open()
 for (let i = 0; i < 120; i++) run(game.tick())

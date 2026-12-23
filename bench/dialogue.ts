@@ -16,7 +16,7 @@ const routes = [
     say({ node: "village", turn: 3, choice: "dock" }), new Restart()]
 ]
 const open = (resume?: string) =>
-  Session.run(Session.local(FerryLogic, resume === undefined ? {} : { resume }), {})
+  Effect.runSync(Session.run(Session.local(FerryLogic, resume === undefined ? {} : { resume })))
 type Ferries = readonly ReturnType<typeof open>[]
 
 // Stagger complete trips across independent headless sessions, alternating ports.

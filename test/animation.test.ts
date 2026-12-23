@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert"
-import { test } from "vitest"
-import { Schema } from "effect"
+import { it } from "@effect/vitest"
+import { Effect, Schema } from "effect"
 import { Player } from "arcadekit"
 import { Animation } from "arcadekit/animation"
 import { Story } from "arcadekit/testing"
@@ -16,14 +16,14 @@ const pet = Animation.define({
   }
 })
 
-test("atlas geometry includes margins and spaces and rejects cells outside the grid", () => {
+it("atlas geometry includes margins and spaces and rejects cells outside the grid", () => {
   assert.deepEqual(sheet.frame(0), [1, 1, 32, 16])
   assert.deepEqual(sheet.frame(5), [69, 19, 32, 16])
   assert.deepEqual([sheet.width, sheet.height], [102, 36])
   for (const n of [-1, 6, 1.5]) assert.throws(() => sheet.frame(n))
 })
 
-test("variable-duration frames and markers follow tick boundaries regardless of sampling", () => {
+it("variable-duration frames and markers follow tick boundaries regardless of sampling", () => {
   let s = pet.initial()
   const fired: string[] = [], frames: number[] = []
   for (let i = 0; i < 8; i++) {
@@ -39,7 +39,7 @@ test("variable-duration frames and markers follow tick boundaries regardless of 
   assert.equal(pet.duration("Idle"), 4)
 })
 
-test("a mid-fade interruption preserves visible weights and resumes exactly from a save", () => {
+it("a mid-fade interruption preserves visible weights and resumes exactly from a save", () => {
   const run = pet.send(pet.initial(), "Run")
   assert.deepEqual(pet.sample(run), pet.sample(pet.initial()))
   const half = pet.step(pet.step(run).state).state
@@ -60,7 +60,7 @@ test("a mid-fade interruption preserves visible weights and resumes exactly from
   assert.equal(pet.play(result.state, "Sit", { restart: true }).tick, 0)
 })
 
-test("unhandled signals do nothing, a completed clip follows its target, repeated interruption stays bounded", () => {
+it("unhandled signals do nothing, a completed clip follows its target, repeated interruption stays bounded", () => {
   let s = pet.initial()
   assert.equal(pet.send(s, "Sit"), s)
   s = pet.send(s, "Run")
@@ -73,7 +73,7 @@ test("unhandled signals do nothing, a completed clip follows its target, repeate
   assert.ok(Schema.is(pet.schema)(s))
 })
 
-test("invalid transitions, clips, blend weights and cursors are rejected", () => {
+it("invalid transitions, clips, blend weights and cursors are rejected", () => {
   for (const clip of [{ frames: [] }, { frames: [6] }, { frames: [0], loop: true, next: "A" },
     { frames: [0], ticks: 0 }, { frames: [0], markers: [{ tick: 2, name: "Late" }] }]) {
     assert.throws(() => Animation.define({ name: "Invalid", sheet, initial: "A", clips: { A: clip as Animation.Clip<"A"> } }))
@@ -84,8 +84,8 @@ test("invalid transitions, clips, blend weights and cursors are rejected", () =>
   assert.throws(() => pet.step({ ...start, blend: { elapsed: 1, ticks: 2, from: [{ clip: "Idle", frame: 0, weight: .1 }] } }))
 })
 
-test("the catch marker awards each on-time letter once and rejects a second jump", () => {
-  const story = Story.simulate(PostLogic)
+it.effect("the catch marker awards each on-time letter once and rejects a second jump", () => Effect.gen(function*() {
+  const story = yield* Story.simulate(PostLogic)
   const keeper = Player.Id.make("0")
   const ticks: number[] = []
   let seen = 0
@@ -101,4 +101,4 @@ test("the catch marker awards each on-time letter once and rejects a second jump
   }
   assert.equal(story.model(Post)?.score, 5)
   assert.deepEqual(ticks, [36, 108, 180, 252, 324])
-})
+}))

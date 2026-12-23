@@ -473,8 +473,8 @@ describe("the authority and a member it stops hearing", () => {
     }))))
 
   it("refuses to hold a tick open for longer than a prediction may run", () => {
-    expect(() => Session.run(plan, { role: "authority", authority: "1", maxPrediction: 4, confirmationDelay: 5 }))
-      .toThrow(/grace/)
+    const long = Session.run(plan, { role: "authority", authority: "1", maxPrediction: 4, confirmationDelay: 5 })
+    expect(() => Effect.runSync(long)).toThrow(/grace/)
   })
 
   it("gives a member with no connection a neutral frame and not a repeat of its last one", () =>

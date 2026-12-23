@@ -5,6 +5,7 @@
  * not a path, because a generated case is written before anyone knows which nodes will exist when it is sent.
  */
 import * as Arbitrary from "effect/Arbitrary"
+import type * as Context from "effect/Context"
 import * as Data from "effect/Data"
 import * as Effect from "effect/Effect"
 import * as Equal from "effect/Equal"
@@ -203,14 +204,14 @@ function look(state: State, events: readonly Fact[]): Look {
   }
 }
 
-function evaluate(logic: Scene.AnyLogic, options: Assertion & { readonly props?: unknown }) {
+function evaluate<L extends Scene.AnyLogic>(logic: L, options: Assertion & { readonly props?: unknown }) {
   const { checkpointEvery: interval, invariant } = options
   if (interval !== undefined && (!Number.isSafeInteger(interval) || interval < 1)) {
     throw new RangeError("Expected a positive checkpoint interval")
   }
   const { record } = rootOf(logic)
-  return (scenario: Scenario) => Effect.suspend(() => {
-    const game = program(record, { props: (options.props ?? {}) as Model })
+  return (scenario: Scenario) => Effect.contextWith((services: Context.Context<Scene.ServicesOf<L>>) => {
+    const game = program(record, { services, props: (options.props ?? {}) as Model })
     let tick = 0, phase: Violation["phase"] = "initial"
 
     /** Everything one tick receives: a press on the tick a control goes down, and each message at a node of its scene. */
@@ -284,8 +285,8 @@ function evaluate(logic: Scene.AnyLogic, options: Assertion & { readonly props?:
  */
 export function run<S extends Root, U, B, R>(
   logic: Scene.Logic<S, U, B, R> & Scene.Closed<R>, scenario: Scenario, ...args: Args<S, RunOptions<S>>
-): Effect.Effect<Look, Violation> {
-  return evaluate(logic as Scene.AnyLogic, args[0] ?? {})(scenario)
+): Effect.Effect<Look, Violation, Scene.ServicesOf<Scene.Logic<S, U, B, R>>> {
+  return evaluate<Scene.Logic<S, U, B, R>>(logic, args[0] ?? {})(scenario)
 }
 
 /**
@@ -311,10 +312,10 @@ export function run<S extends Root, U, B, R>(
  */
 export function check<S extends Root, U, B, R>(
   logic: Scene.Logic<S, U, B, R> & Scene.Closed<R>, ...args: Args<S, CheckOptions<S>>
-): Effect.Effect<Arbitrary.Passed, Failure> {
+): Effect.Effect<Arbitrary.Passed, Failure, Scene.ServicesOf<Scene.Logic<S, U, B, R>>> {
   const options: Arbitrary.CheckOptions & Generation & Assertion & { readonly props?: unknown } = args[0] ?? {}
-  const root = logic as Scene.AnyLogic
-  const play = evaluate(root, options)
+  const root: Scene.AnyLogic = logic
+  const play = evaluate<Scene.Logic<S, U, B, R>>(logic, options)
   const checked = Arbitrary.checkEffect(scenarios(root, options), scenario => Effect.as(play(scenario), true), {
     ...options, size: options.size ?? options.maxTicks ?? 60
   })

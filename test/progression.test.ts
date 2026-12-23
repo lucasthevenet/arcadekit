@@ -199,8 +199,8 @@ const diver = Player.Id.make("diver")
 const rival = Player.Id.make("rival")
 
 /** A dive on its own, with a helper that plays a whole turn's worth of messages in one tick. */
-const dive = () => {
-  const story = Story.simulate(ReefRunnerLogic, { roster: [diver] })
+const dive = () => Effect.gen(function*() {
+  const story = yield* Story.simulate(ReefRunnerLogic, { roster: [diver] })
   let seen = 0
   return {
     story,
@@ -213,11 +213,11 @@ const dive = () => {
       return fresh
     }
   }
-}
+})
 const tags = (facts: readonly { readonly tag: string }[]) => facts.map(fact => fact.tag)
 
-it("one catch can cross two levels, and backtracking or changing upgrades never duplicates rewards", () => {
-  const { play, reef, story } = dive()
+it.effect("one catch can cross two levels, and backtracking or changing upgrades never duplicates rewards", () => Effect.gen(function*() {
+  const { play, reef, story } = yield* dive()
   assert.deepEqual(tags(play(move(1), tank, fins, move(9))),
     ["Moved", "Collected", "LeveledUp", "Trained", "Blocked", "NeedFins"])
   play(new Respec(), tank, new Respec(), tank)
@@ -242,19 +242,19 @@ it("one catch can cross two levels, and backtracking or changing upgrades never 
     ["Vault"]
   )
   const ending = story.checkpoint()
-  const resumed = dive()
+  const resumed = yield* dive()
   resumed.story.restore(saved)
   resumed.play(...finish)
   assert.equal(resumed.story.checkpoint(), ending)
-})
+}))
 
-it("a magnet picks up neighbors, and an empty tank stops movement until capacity increases", () => {
-  const fast = dive()
+it.effect("a magnet picks up neighbors, and an empty tank stops movement until capacity increases", () => Effect.gen(function*() {
+  const fast = yield* dive()
   fast.play(move(1), fins, move(9), move(16), magnet, move(23))
   assert.equal(fast.reef().diver.xp, 50)
   assert.equal(fast.reef().remaining.includes(22), false)
 
-  const slow = dive()
+  const slow = yield* dive()
   const tired = slow.play(...Array.from({ length: 13 }, (_, i) => move(1 - i % 2)))
   assert.equal(air(slow.reef()), 0)
   assert.ok(canExtend(slow.reef()))
@@ -265,7 +265,7 @@ it("a magnet picks up neighbors, and an empty tank stops movement until capacity
   assert.equal(slow.reef().diver.xp, 10)
   slow.play(move(0), move(1), move(0), new Respec())
   assert.equal(canExtend(slow.reef()), false)
-})
+}))
 
 it.effect("a competing upgrade rolls back predicted movement and XP before confirmed level rewards run", () =>
   Effect.gen(function*() {
@@ -283,22 +283,22 @@ it.effect("a competing upgrade rolls back predicted movement and XP before confi
         role: "authority", authority: diver, policies: [rewards]
       })
     /** One member's frame carrying one message, as it looks once it has crossed a network. */
-    const framed = (player: Player.Id, message: Move | Train): Input.Frame => {
-      const source = open()
+    const framed = (player: Player.Id, message: Move | Train) => Effect.gen(function*() {
+      const source = yield* open()
       source.send(player, "ReefRunner", message)
-      return JSON.parse(JSON.stringify(source.outgoing(player, empty)))
-    }
-    const upgrade = framed(diver, tank)
-    const rush = [fins, move(9), move(16)].map(message => framed(rival, message))
-    const route = [move(2), move(9), move(16)].map(message => framed(rival, message))
-    const read = (game: ReturnType<typeof open>) =>
+      return JSON.parse(JSON.stringify(source.outgoing(player, empty))) as Input.Frame
+    })
+    const upgrade = yield* framed(diver, tank)
+    const rush = yield* Effect.forEach([fins, move(9), move(16)], message => framed(rival, message))
+    const route = yield* Effect.forEach([move(2), move(9), move(16)], message => framed(rival, message))
+    const read = (game: Session.Running) =>
       game.state.nodes.find(node => node.path === "ReefRunner")!.model as Model
 
-    const game = open()
+    const game = yield* open()
     // The rival's first move is in on time, and its reward is confirmed.
     game.line.enroll(1, roster)
     game.line.submit(1, diver, empty)
-    game.line.submit(1, rival, framed(rival, move(1)))
+    game.line.submit(1, rival, yield* framed(rival, move(1)))
     game.line.advance()
     yield* game.confirm(1)
     assert.deepEqual(paid, [2])

@@ -282,8 +282,7 @@ const rules: readonly Sabotage[] = [
   // An ECS world inside a simulation scene
   { rule: "a world is not carried through its codec in a checkpoint",
     breaks: "saves, restores and replays the world with its node", file: "internal/kernel/checkpoint.ts",
-    edits: [["{ world: moveWorld(scene.world, own.world, way) }",
-      "{ world: way === \"encode\" ? own.world : moveWorld(scene.world, own.world, way) }"]] },
+    edits: [["\"encode\", saveWorld)", "\"encode\", (plan, world) => world ?? saveWorld(plan, world))"]] },
   { rule: "a world is compared as an opaque handle",
     breaks: "notices a world that a rollback changed", file: "internal/kernel/program.ts",
     edits: [["      if (!state.nodes.some(node => node.world !== undefined)) return JSON.stringify(state)",

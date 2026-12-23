@@ -19,7 +19,7 @@ Define the layout once and give each player, chest or merchant a separate state.
 <Code code={pottery} lang="ts" title="pottery.ts" />
 
 ```ts
-import { Result, Schema } from "effect"
+import { Effect, Result, Schema } from "effect"
 import { Message, Event, Player, Scene } from "arcadekit"
 import { Story } from "arcadekit/testing"
 import { Pack, Pottery } from "./pottery"
@@ -45,11 +45,14 @@ const WorkshopLogic = Workshop.logic({
 })
 
 const player = Player.Id.make("potter")
-const story = Story.simulate(WorkshopLogic, { roster: [player] })
-story.submit(player, Workshop, new Craft({ recipe: "Fire", batches: 2 }))
-story.tick()
-Pack.count(story.model(Workshop)!, "Cup") // 2
-Pack.count(story.model(Workshop)!, "Mold") // 1
+const pack = Effect.runSync(Effect.gen(function*() {
+  const story = yield* Story.simulate(WorkshopLogic, { roster: [player] })
+  story.submit(player, Workshop, new Craft({ recipe: "Fire", batches: 2 }))
+  story.tick()
+  return story.model(Workshop)!
+}))
+Pack.count(pack, "Cup") // 2
+Pack.count(pack, "Mold") // 1
 ```
 
 `Pottery.craft` consumes all inputs for the requested batch, checks the retained tools once, then places all outputs. The clay can free a slot for the cups. A missing tool or insufficient space rejects the entire batch. An output from one repetition cannot fund the next repetition within that batch. Preview a recipe by checking the same result in a view. Check it again against the current model when the message arrives.

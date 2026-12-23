@@ -1,5 +1,5 @@
 import { Effect } from "effect"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it } from "@effect/vitest"
 import { Input, Player, Session } from "arcadekit"
 import { Replay } from "arcadekit/replay"
 import { Story } from "arcadekit/testing"
@@ -31,8 +31,8 @@ const sail = (story: Story.Story, ticks: number) => {
 }
 
 describe("harbor rush, headless", () => {
-  it("runs a race from the countdown to the finish", () => {
-    const story = Story.simulate(RaceLogic, { props: { laps: 1 }, roster, seed: 7 })
+  it.effect("runs a race from the countdown to the finish", () => Effect.gen(function*() {
+    const story = yield* Story.simulate(RaceLogic, { props: { laps: 1 }, roster, seed: 7 })
     expect(story.model(Race)).toEqual({ phase: "Start" })
 
     // While the countdown exists it captures every `sail.*`, so the boats cannot move.
@@ -53,10 +53,10 @@ describe("harbor rush, headless", () => {
     expect(story.model(Course)?.finished.length).toBeGreaterThanOrEqual(1)
     expect(story.model(Scoreboard)?.laps[one]).toBe(1)
     expect(story.events.filter(event => event.tag === "RaceOver")).toHaveLength(1)
-  })
+  }))
 
-  it("decides a photo finish by tree order", () => {
-    const story = Story.simulate(RaceLogic, { props: { laps: 1 }, roster, seed: 7 })
+  it.effect("decides a photo finish by tree order", () => Effect.gen(function*() {
+    const story = yield* Story.simulate(RaceLogic, { props: { laps: 1 }, roster, seed: 7 })
     sail(story, 181)
     while (roster.some(player => (story.model(Boat, player)?.rounded ?? 0) < 2)) {
       pilot(story)
@@ -87,10 +87,10 @@ describe("harbor rush, headless", () => {
     expect(won).toHaveLength(1)
     expect(won[0]?.body).toEqual({ _tag: "Won", player: one })
     expect(story.model(Scoreboard)?.laps).toEqual({ [one]: 1, [two]: 1 })
-  })
+  }))
 
-  it("keeps a boat's own steering inside its open inventory", () => {
-    const story = Story.simulate(RaceLogic, { props: { laps: 1 }, roster, seed: 7 })
+  it.effect("keeps a boat's own steering inside its open inventory", () => Effect.gen(function*() {
+    const story = yield* Story.simulate(RaceLogic, { props: { laps: 1 }, roster, seed: 7 })
     sail(story, 181)
 
     story.press(one, Sail.inventory)
@@ -111,7 +111,7 @@ describe("harbor rush, headless", () => {
     expect(story.model(Boat, one)?.boost).toBeGreaterThan(100)
     expect(story.model(Inventory)).toBeUndefined()
     expect(story.events.some(event => event.tag === "Used")).toBe(true)
-  })
+  }))
 })
 
 describe("harbor rush, on a session", () => {
@@ -130,24 +130,24 @@ describe("harbor rush, on a session", () => {
   }
 
   /** A real race on a local session, recorded in replay format 9. */
-  const sailed = (ticks: number) => {
-    const game = Session.run(Session.local(RaceLogic, { seats: 2, seed: 7, props: { laps: 1 } }), {
+  const sailed = (ticks: number) => Effect.gen(function*() {
+    const game = yield* Session.run(Session.local(RaceLogic, { seats: 2, seed: 7, props: { laps: 1 } }), {
       record: true, checkpointInterval: 25
     })
     for (let at = 0; at < ticks; at++) {
-      Effect.runSync(game.tick({ "0": steer(game, "0"), "1": steer(game, "1") }))
+      yield* game.tick({ "0": steer(game, "0"), "1": steer(game, "1") })
     }
     return game
-  }
+  })
 
-  it("replays a recorded race, and the same race from a serialized checkpoint", () => {
-    const game = sailed(400)
+  it.effect("replays a recorded race, and the same race from a serialized checkpoint", () => Effect.gen(function*() {
+    const game = yield* sailed(400)
     const played = game.confirmed
     expect((game.state.nodes.find(node => node.path === "Race/Boat:0")!.model as { rounded: number }).rounded)
       .toBeGreaterThan(0)
 
-    const tape = Effect.runSync(Replay.decode(Replay.encode(game.recording()!)))
-    const whole = Effect.runSync(Replay.run(RaceLogic, tape))
+    const tape = yield* Replay.decode(Replay.encode(game.recording()!))
+    const whole = yield* Replay.run(RaceLogic, tape)
     expect(whole.state).toEqual(played)
     expect(whole.diverged).toEqual([])
 
@@ -156,11 +156,11 @@ describe("harbor rush, on a session", () => {
       entry.checkpoint === undefined ? [] : [tape.start + index + 1])
     expect(anchors.length).toBeGreaterThan(4)
     for (const anchor of anchors) {
-      const sought = Effect.runSync(Replay.run(RaceLogic, tape, { at: anchor, seek: true }))
+      const sought = yield* Replay.run(RaceLogic, tape, { at: anchor, seek: true })
       expect(sought.tick).toBe(anchor)
       expect(sought.checkpoint).toEqual(tape.ticks[anchor - tape.start - 1]!.checkpoint)
     }
-    const resumed = Effect.runSync(Replay.run(RaceLogic, tape, { at: tape.start + tape.ticks.length, seek: true }))
+    const resumed = yield* Replay.run(RaceLogic, tape, { at: tape.start + tape.ticks.length, seek: true })
     expect(resumed.hash).toBe(whole.hash)
-  })
+  }))
 })

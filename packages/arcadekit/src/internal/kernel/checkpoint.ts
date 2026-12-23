@@ -5,11 +5,12 @@
  * the logic of every node again without a registry, and a tree that does not follow from its models is rejected.
  */
 import * as Schema from "effect/Schema"
-import { InvalidCheckpoint } from "../errors.js"
+import { InvalidCheckpoint, MissingEngine } from "../errors.js"
 import { checkpoint as checkpointFormat } from "../formats.js"
 import type { Program } from "./program.js"
 import { byText, type Node, type Record_, type State, type Timer } from "./records.js"
-import { moveWorld } from "./world.js"
+import type { Plan as WorldPlan } from "../world.js"
+import { loadWorld, saveWorld } from "./world.js"
 
 const counter = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER - 1 }))
 const text = Schema.String.check(Schema.isNonEmpty())
@@ -49,15 +50,15 @@ const decodeEnvelope = Schema.decodeUnknownSync(envelope, strict)
 
 const codecFor = (scene: Record_, tag: string) => scene.codecs?.messages?.[tag]
 
-/** Carry a model and its timers through a codec. The kernel never looks at either. */
-const through = (scene: Record_, own: Node, way: "encode" | "decode"): Node => {
+/** Carry a node through its codecs. The kernel never looks at a model, a timer's body or a world. */
+const through = (scene: Record_, own: Node, way: "encode" | "decode", world: (plan: WorldPlan, value: unknown) => unknown): Node => {
   const model = scene.codecs?.model
   const move = <A>(codec: Schema.ConstraintCodec<unknown, unknown> | undefined, value: A) =>
     codec === undefined ? value
       : way === "encode" ? Schema.encodeUnknownSync(codec, strict)(value) : Schema.decodeUnknownSync(codec, strict)(value)
   return {
     ...own,
-    ...(scene.world !== undefined && own.world !== undefined && { world: moveWorld(scene.world, own.world, way) }),
+    ...(scene.world !== undefined && own.world !== undefined && { world: world(scene.world, own.world) }),
     model: move(model, own.model),
     timers: own.timers.map((saved): Timer => {
       const codec = codecFor(scene, saved.tag)
@@ -87,7 +88,7 @@ function plausible(scene: Record_, own: Node, tick: number) {
  * @since 1.0.0-alpha.3
  */
 export function save(program: Program, state: State): string {
-  const saved = program.nodes(state, (scene, own) => through(scene, own, "encode")).map(live => live.node)
+  const saved = program.nodes(state, (scene, own) => through(scene, own, "encode", saveWorld)).map(live => live.node)
   return JSON.stringify({ format: checkpointFormat, scene: program.name, ...state, nodes: saved })
 }
 
@@ -106,12 +107,12 @@ export function load(program: Program, checkpoint: string): State {
     const state = read as State
     const nodes = program.nodes(state, (scene, own) => {
       plausible(scene, own, state.tick)
-      return through(scene, own, "decode")
+      return through(scene, own, "decode", (plan, data) => loadWorld(plan, data, program.services))
     }).map(live => live.node)
     const loaded: State = { ...state, nodes }
     program.judge(loaded)
     return loaded
   } catch (cause) {
-    throw cause instanceof InvalidCheckpoint ? cause : new InvalidCheckpoint({ cause })
+    throw cause instanceof InvalidCheckpoint || cause instanceof MissingEngine ? cause : new InvalidCheckpoint({ cause })
   }
 }

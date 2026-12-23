@@ -24,7 +24,7 @@ const start = Effect.gen(function*() {
       []
     )
   )
-  const session = Session.run(Session.local(RaceLogic, { props: { runId: "cup/42" } }), { policies: [award] })
+  const session = yield* Session.run(Session.local(RaceLogic, { props: { runId: "cup/42" } }), { policies: [award] })
   return { session, box }
 })
 ```

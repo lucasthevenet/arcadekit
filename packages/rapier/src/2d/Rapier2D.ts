@@ -8,36 +8,43 @@ export class InitializationError extends Data.TaggedError("RapierInitializationE
   readonly cause: unknown
 }> {}
 
-/** Acquire once around scene construction and play. Each scope owns its own solver and queue. */
-export function make(options: Physics2D.Options = {}) {
-  const config = Physics2D.define(options)
-  const acquire = Effect.tryPromise({
-    try: async () => {
-      const engine = await import("./internal/engine.js")
-      return engine.open(config)
-    },
-    catch: cause => new InitializationError({ cause })
-  })
-  return Effect.map(
-    Effect.acquireRelease(acquire, instance => Effect.sync(instance.close)),
-    instance => instance.api
-  )
+// The solver is a large WASM module, so it loads with the layer and not with this file.
+async function load() {
+  const engine = await import("./internal/engine.js")
+  return engine.start()
 }
 
 /**
- * Provide `Physics2D.Engine` for the lifetime of the program using this layer.
+ * Run the 2D physics of a program with Rapier.
+ *
+ * Provide it once, where the program runs. It serves every world made with `Physics2D.define`, whatever its settings.
+ * The solver loads when the program starts and is freed when the program ends.
  *
  * @example
  * ```ts
  * import { Effect } from "effect"
+ * import { Scene, Session } from "arcadekit"
+ * import { World } from "arcadekit/ecs"
  * import { Physics2D } from "arcadekit/physics/2d"
  * import { Rapier2D } from "@arcadekit/rapier/2d"
  *
+ * const Drop = Scene.simulation({ name: "Drop", world: World.define(Physics2D.define({ substeps: 2 })) })
+ * const DropLogic = Drop.logic({ init: () => ({}) })
+ *
  * const program = Effect.gen(function*() {
- *   const engine = yield* Physics2D.Engine
- *   return engine.frame.name
+ *   const game = yield* Session.run(Session.local(DropLogic))
+ *   yield* game.tick()
  * })
- * export const run = program.pipe(Effect.provide(Rapier2D.layer({ substeps: 2 })))
+ * export const run = program.pipe(Effect.provide(Rapier2D.layer))
  * ```
+ *
+ * @category Layers
+ * @since 1.0.0-alpha.0
  */
-export const layer = (options: Physics2D.Options = {}) => Layer.effect(Physics2D.Engine, make(options))
+export const layer: Layer.Layer<Physics2D.Engine, InitializationError> = Layer.effect(Physics2D.Engine, Effect.map(
+  Effect.acquireRelease(
+    Effect.tryPromise({ try: load, catch: cause => new InitializationError({ cause }) }),
+    ({ close }) => Effect.sync(close)
+  ),
+  ({ solver }) => solver
+))

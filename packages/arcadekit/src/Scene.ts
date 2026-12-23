@@ -7,17 +7,21 @@
  *
  * @example
  * ```ts
- * import { Schema } from "effect"
+ * import { Effect, Schema } from "effect"
  * import { Scene, Session } from "arcadekit"
  *
  * const Counter = Scene.simulation({ name: "Counter", model: Schema.Struct({ ticks: Schema.Int }) })
  * const CounterLogic = Counter.logic({ init: () => ({ ticks: 0 }), step: $ => $.evolve({ ticks: n => n + 1 }) })
  *
- * export const session = Session.run(Session.local(CounterLogic))
+ * export const count = Effect.gen(function*() {
+ *   const session = yield* Session.run(Session.local(CounterLogic))
+ *   yield* session.tick()
+ *   return session.model(Counter)!.ticks
+ * })
  * ```
  */
 export { child, local, optional, simulation } from "./internal/kernel/contract.js"
 export type {
   AnyContract, AnyLogic, Closed, Context, Contract, Dependency, InScope, Logic, Options, Optional, Picks, Placement,
-  Provides, Reader, RequirementsOf, Shape, ShapeOf, ShapeOfLogic, Step, Tier
+  Provides, Reader, RequirementsOf, ServicesOf, Shape, ShapeOf, ShapeOfLogic, Step, Tier
 } from "./internal/kernel/contract.js"

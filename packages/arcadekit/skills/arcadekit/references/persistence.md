@@ -23,7 +23,8 @@ A player suspends a run at the edge of lamp range. The restored run accepts the 
 
 ```ts
 // test/Resume.test.ts
-import { expect, it } from "vitest"
+import { expect, it } from "@effect/vitest"
+import { Effect } from "effect"
 import { Player } from "arcadekit"
 import { Story } from "arcadekit/testing"
 import { Boat } from "../src/run/controls.ts"
@@ -32,12 +33,12 @@ import { Run, RunLogic } from "../src/run/Run.ts"
 const keeper = Player.Id.make("keeper")
 const options = { props: { course: "cove" }, roster: [keeper], seed: 7 } as const
 
-it("resuming in lamp range preserves the next tick", () => {
-  const played = Story.simulate(RunLogic, options)
+it.effect("resuming in lamp range preserves the next tick", () => Effect.gen(function*() {
+  const played = yield* Story.simulate(RunLogic, options)
   played.hold(keeper, Boat.steer, 1)
   played.tick(114)
 
-  const resumed = Story.simulate(RunLogic, options)
+  const resumed = yield* Story.simulate(RunLogic, options)
   resumed.restore(played.checkpoint())
   for (const story of [played, resumed]) {
     story.hold(keeper, Boat.steer, 0)
@@ -45,7 +46,7 @@ it("resuming in lamp range preserves the next tick", () => {
   }
   expect(resumed.model(Run)!.lit).toBe(1)
   expect(resumed.checkpoint()).toBe(played.checkpoint())
-})
+}))
 ```
 
 Read [Save and resume a match](https://arcadekit.dev/guides/save/).
@@ -92,9 +93,9 @@ Retry the whole read and comparison on `Save.Conflict`. Repeating the write alon
 
 ## Record and inspect a run
 
-Use `Replay` from `arcadekit/replay` to isolate a failure and reproduce it without live input. A recording holds the roster, the seed and what each player did on each confirmed tick. Menus and services are outside it, so replaying needs neither.
+Use `Replay` from `arcadekit/replay` to isolate a failure and reproduce it without live input. A recording holds the roster, the seed and what each player did on each confirmed tick. Menus and services are outside it, so replaying needs neither. A scene with physics still needs its solver layer.
 
-1. Record with `Session.run(child, { record: true })`, or pass `record: true` to `Browser.run`. `Story.run` always records.
+1. Record with `yield* Session.run(child, { record: true })`, or pass `record: true` to `Browser.run`. `Story.run` always records.
 2. `yield* Replay.verify(logic, recording)` runs every tick and compares each checkpoint. On divergence, `Replay.Diverged` names the tick, the scene and the field.
 3. `yield* Replay.run(logic, recording, { at })` returns the position at one tick. Read it with `position.model(Run)`.
 4. Only load trusted recordings. Check recorded props and model data before sharing one.

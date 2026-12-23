@@ -6,7 +6,7 @@
  * `test/browser/inspect.test.ts`, where there is a document to mount it in.
  */
 import { Effect, Schema } from "effect"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it } from "@effect/vitest"
 import { Message, Scene, Session } from "arcadekit"
 import { Collisions, Profiler } from "arcadekit/inspector"
 import { track } from "../packages/arcadekit/src/inspector/tracking.js"
@@ -26,8 +26,8 @@ const dispatch = (game: Session.Running, parcel: string, speed: number) =>
   }))
 
 describe("the inspector's tracker", () => {
-  it("keeps one entry per tick, with the commit of the session in it", () => {
-    const game = racing()
+  it.effect("keeps one entry per tick, with the commit of the session in it", () => Effect.gen(function*() {
+    const game = yield* racing()
     const log = track(game)
     sail(game, 5)
     const entries = log.entries()
@@ -35,10 +35,10 @@ describe("the inspector's tracker", () => {
     expect(entries.at(-1)!.commits.get("")!.tick).toBe(5)
     expect(log.latest).toBe(5)
     log.close()
-  })
+  }))
 
-  it("measures the ECS systems of each node that ran, under the path of that node", () => {
-    const game = racing()
+  it.effect("measures the ECS systems of each node that ran, under the path of that node", () => Effect.gen(function*() {
+    const game = yield* racing()
     const log = track(game)
     sail(game, 3)
     const nodes = log.entries().at(-1)!.nodes
@@ -52,10 +52,10 @@ describe("the inspector's tracker", () => {
     }
     expect(race.ms).toBeGreaterThanOrEqual(0)
     log.close()
-  })
+  }))
 
-  it("asks the clock for nothing once it has closed, and nothing at all before it opens", () => {
-    const game = racing()
+  it.effect("asks the clock for nothing once it has closed, and nothing at all before it opens", () => Effect.gen(function*() {
+    const game = yield* racing()
     let calls = 0
     const now = () => {
       calls++
@@ -70,11 +70,11 @@ describe("the inspector's tracker", () => {
     log.close()
     sail(game, 3)
     expect(calls).toBe(watched)
-  })
+  }))
 
-  it("lets go of what it took when a part of the host refuses it", () => {
+  it.effect("lets go of what it took when a part of the host refuses it", () => Effect.gen(function*() {
     const watching = { tree: false, sessions: 0 }
-    const game = racing()
+    const game = yield* racing()
     const host = {
       shell: {
         ...{ state: game.state, snapshots: () => new Map(), nodes: () => [], links: new Map(), seats: [] },
@@ -90,10 +90,10 @@ describe("the inspector's tracker", () => {
     }
     expect(() => track(host as never)).toThrow("A tool already watches this host")
     expect(watching).toEqual({ tree: false, sessions: 0 })
-  })
+  }))
 
-  it("lets one tool watch a session at a time", () => {
-    const game = racing()
+  it.effect("lets one tool watch a session at a time", () => Effect.gen(function*() {
+    const game = yield* racing()
     const log = track(game)
     expect(() => track(game)).toThrow("already watches")
     log.close()
@@ -101,20 +101,20 @@ describe("the inspector's tracker", () => {
     sail(game, 2)
     expect(second.entries().map(entry => entry.tick)).toEqual([1, 2])
     second.close()
-  })
+  }))
 
-  it("keeps the window to its size and no more", () => {
-    const game = racing()
+  it.effect("keeps the window to its size and no more", () => Effect.gen(function*() {
+    const game = yield* racing()
     const log = track(game, { maxTicks: 4 })
     sail(game, 20)
     const entries = log.entries()
     expect(entries).toHaveLength(4)
     expect(entries.at(-1)!.tick).toBe(20)
     log.close()
-  })
+  }))
 
-  it("clears the tick that has just committed with the rest", () => {
-    const game = racing()
+  it.effect("clears the tick that has just committed with the rest", () => Effect.gen(function*() {
+    const game = yield* racing()
     const log = track(game)
     sail(game, 3)
     log.clear()
@@ -122,10 +122,10 @@ describe("the inspector's tracker", () => {
     sail(game, 1)
     expect(log.entries().map(entry => entry.tick)).toEqual([4])
     log.close()
-  })
+  }))
 
-  it("reads the memory of the worlds in the commit", () => {
-    const game = racing()
+  it.effect("reads the memory of the worlds in the commit", () => Effect.gen(function*() {
+    const game = yield* racing()
     const log = track(game)
     dispatch(game, "a", 2)
     sail(game, 3)
@@ -134,60 +134,60 @@ describe("the inspector's tracker", () => {
     expect(memory.columnBytes).toBeGreaterThan(0)
     expect(memory.slots).toBeGreaterThanOrEqual(memory.entities)
     log.close()
-  })
+  }))
 
-  it("reports how far a session predicts and how often it rolled back", () => {
-    const game = racing()
+  it.effect("reports how far a session predicts and how often it rolled back", () => Effect.gen(function*() {
+    const game = yield* racing()
     const log = track(game)
     sail(game, 3)
     expect(log.report().ticks.at(-1)!.network).toMatchObject({ lead: 0, rollbacks: 0 })
     log.close()
-  })
+  }))
 })
 
 describe("Profiler.attach", () => {
-  it("summarizes the ticks it watched", () => {
-    const game = racing()
-    const report = run(Effect.scoped(Effect.gen(function*() {
+  it.effect("summarizes the ticks it watched", () => Effect.gen(function*() {
+    const game = yield* racing()
+    const report = yield* Effect.scoped(Effect.gen(function*() {
       const profile = yield* Profiler.attach(game, { hz: 50 })
       sail(game, 6)
       return yield* profile.snapshot
-    })))
+    }))
     expect(report.format).toBe(2)
     expect(report.summary.budgetMs).toBe(20)
     expect(report.ticks).toHaveLength(6)
     expect(report.ticks.every(tick => tick.ms !== null)).toBe(true)
     expect(report.summary.sampleErrors).toBe(0)
     expect(report.frames).toHaveLength(0)
-  })
+  }))
 
-  it("stops watching at the end of its scope", () => {
-    const game = racing()
-    run(Effect.scoped(Effect.gen(function*() {
+  it.effect("stops watching at the end of its scope", () => Effect.gen(function*() {
+    const game = yield* racing()
+    yield* Effect.scoped(Effect.gen(function*() {
       yield* Profiler.attach(game)
       sail(game, 2)
-    })))
+    }))
     // The session is free again, which is only true if the probe was taken away.
     const log = track(game)
     log.close()
-  })
+  }))
 
-  it("adds the traffic a reader counts to what the session knows", () => {
-    const game = racing()
+  it.effect("adds the traffic a reader counts to what the session knows", () => Effect.gen(function*() {
+    const game = yield* racing()
     const tally = Profiler.traffic()
     tally.packet("sent", "hello")
     tally.packet("received", "hi")
-    const report = run(Effect.scoped(Effect.gen(function*() {
+    const report = yield* Effect.scoped(Effect.gen(function*() {
       const profile = yield* Profiler.attach(game, { network: tally.read })
       sail(game, 3)
       return yield* profile.snapshot
-    })))
+    }))
     expect(report.ticks.at(-1)!.network).toMatchObject({ sentBytes: 5, receivedBytes: 2, sentPackets: 1, lead: 0 })
-  })
+  }))
 
-  it("counts a reader that throws as a sample error instead of failing the panel", () => {
-    const game = racing()
-    const report = run(Effect.scoped(Effect.gen(function*() {
+  it.effect("counts a reader that throws as a sample error instead of failing the panel", () => Effect.gen(function*() {
+    const game = yield* racing()
+    const report = yield* Effect.scoped(Effect.gen(function*() {
       const profile = yield* Profiler.attach(game, {
         network: () => {
           throw new Error("no link")
@@ -195,21 +195,21 @@ describe("Profiler.attach", () => {
       })
       sail(game, 3)
       return yield* profile.snapshot
-    })))
+    }))
     expect(report.summary.sampleErrors).toBeGreaterThan(0)
     expect(report.ticks).toHaveLength(3)
-  })
+  }))
 })
 
 describe("Collisions.lines", () => {
-  it("answers with the solvers of a world, and with nothing at all without one", () => {
-    const game = racing()
+  it.effect("answers with the solvers of a world, and with nothing at all without one", () => Effect.gen(function*() {
+    const game = yield* racing()
     dispatch(game, "a", 2)
     const node = game.program.nodes(game.state).find(live => live.scene.name === "Couriers")!
     // The courier world has no physics solver, so there is nothing to draw and nothing to throw.
     expect(Collisions.lines(Couriers, node.node.world as never)).toEqual([])
     expect(Collisions.lines(Couriers, undefined)).toEqual([])
-  })
+  }))
 })
 
 class Ping extends Message.make("Ping", { input: { n: Schema.Int } }) {}
@@ -224,8 +224,8 @@ const TowerLogic = Tower.logic({
 })
 
 describe("the activity log", () => {
-  it("stamps each event with the tick it was emitted in", () => {
-    const game = racing()
+  it.effect("stamps each event with the tick it was emitted in", () => Effect.gen(function*() {
+    const game = yield* racing()
     const log = track(game, { log: true })
     dispatch(game, "a", 12)
     sail(game, 3)
@@ -236,11 +236,11 @@ describe("the activity log", () => {
     // The courier crosses the line in the same tick it was dispatched, so both events belong to tick 1.
     expect(rows.find(row => row.name === "Delivered")!.tick).toBe(1)
     log.close()
-  })
+  }))
 
-  it("leaves the session's own confirmed events alone while it watches", () => {
-    const watched = racing()
-    const plain = racing()
+  it.effect("leaves the session's own confirmed events alone while it watches", () => Effect.gen(function*() {
+    const watched = yield* racing()
+    const plain = yield* racing()
     const log = track(watched, { log: true })
     dispatch(watched, "kite", 3)
     dispatch(plain, "kite", 3)
@@ -251,10 +251,10 @@ describe("the activity log", () => {
     expect(facts).toEqual(plain.drain().map(fact => fact.tag))
     expect(log.entries().some(entry => entry.rows.some(row => row.kind === "Event"))).toBe(true)
     log.close()
-  })
+  }))
 
-  it("records the message one node sent to another, with the round it was delivered in", () => {
-    const game = Session.run(Session.local(TowerLogic, { seats: 1, seed: 1 }))
+  it.effect("records the message one node sent to another, with the round it was delivered in", () => Effect.gen(function*() {
+    const game = yield* Session.run(Session.local(TowerLogic, { seats: 1, seed: 1 }))
     const log = track(game, { log: true })
     sail(game, 3)
     const mail = log.entries().flatMap(entry => entry.rows).filter(row => row.kind === "Message")
@@ -262,10 +262,10 @@ describe("the activity log", () => {
     expect(mail[0]).toMatchObject({ tick: 1, scene: "Tower" })
     expect(mail[0]!.value).toMatchObject({ from: "Tower", to: "Tower/Bell", round: 1 })
     log.close()
-  })
+  }))
 
-  it("marks the tick a node was mounted in", () => {
-    const game = Session.run(Session.local(TowerLogic, { seats: 1, seed: 1 }))
+  it.effect("marks the tick a node was mounted in", () => Effect.gen(function*() {
+    const game = yield* Session.run(Session.local(TowerLogic, { seats: 1, seed: 1 }))
     const log = track(game, { log: true })
     sail(game, 5)
     const rows = log.entries().flatMap(entry => entry.rows).filter(row => row.kind === "Transition")
@@ -273,23 +273,23 @@ describe("the activity log", () => {
     expect(rows[0]).toMatchObject({ tick: 2, kind: "Transition", name: "Mounted", scene: "Bell" })
     expect(rows[0]!.value).toMatchObject({ path: "Tower/Bell:late" })
     log.close()
-  })
+  }))
 
-  it("keeps no rows when nobody asked for them", () => {
-    const game = racing()
+  it.effect("keeps no rows when nobody asked for them", () => Effect.gen(function*() {
+    const game = yield* racing()
     const log = track(game)
     dispatch(game, "a", 12)
     sail(game, 4)
     expect(log.entries().flatMap(entry => entry.rows)).toEqual([])
     log.close()
-  })
+  }))
 })
 
 describe("a world the tracker cannot read", () => {
-  it("counts nothing for a scene with no world and still times the tick", () => {
+  it.effect("counts nothing for a scene with no world and still times the tick", () => Effect.gen(function*() {
     const Plain = Scene.simulation({ name: "Plain", model: Schema.Struct({ n: Schema.Int }) })
     const PlainLogic = Plain.logic({ init: () => ({ n: 0 }), step: $ => $.evolve({ n: n => n + 1 }) })
-    const game = Session.run(Session.local(PlainLogic, { seats: 1, seed: 1 }))
+    const game = yield* Session.run(Session.local(PlainLogic, { seats: 1, seed: 1 }))
     const log = track(game)
     sail(game, 3)
     const entry = log.entries().at(-1)!
@@ -297,6 +297,6 @@ describe("a world the tracker cannot read", () => {
     expect(entry.ms).toBeNull()
     expect(entry.memory.entities).toBe(0)
     log.close()
-  })
+  }))
 })
 

@@ -101,14 +101,53 @@ A custom renderer no longer implements `resize`. Its `open` receives the size on
 
 | Before | Now |
 | --- | --- |
-| `Session.open(logic, props)` | `Session.run(Session.local(logic, { props }))` |
-| `Session.restore(logic, checkpoint)` | `Session.run(Session.local(logic, { resume: checkpoint }))` |
+| `Session.open(logic, props)` | `yield* Session.run(Session.local(logic, { props }))` |
+| `Session.restore(logic, checkpoint)` | `yield* Session.run(Session.local(logic, { resume: checkpoint }))` |
 | `session.step(frame)` | `session.tick({ [player]: frame })` |
-| `scene.initial()`, `scene.step(state)` | `Story.simulate(logic)` and `story.tick()` |
+| `scene.initial()`, `scene.step(state)` | `const story = yield* Story.simulate(logic)` and `story.tick()` |
 | `Replay.record`, `Replay.branch` | `record: true` on `Session.run`, then `Replay.run` with `at` and `seek` |
 | `session.player.send` with a receipt | `Message.player`. Read the outcome from the model or from a confirmed event. |
 
+`Session.run`, `Story.simulate` and `Story.scene` are Effects, for every game and not only for one with physics. Write `yield*` before the call inside an `Effect.gen`. If you use an earlier snapshot of this release, that is the only change to your calls. The session or story you get works as before, so `story.tick()` stays a plain call and `session.tick()` stays an Effect.
+
+- Turn a plain `it("...", () => { ... })` into `it.effect("...", () => Effect.gen(function*() { ... }))` from `@effect/vitest`.
+- In a script with no Effect program, use `Effect.runSync(Story.simulate(logic))`.
+- `Session.run` fails with `Session.InvalidCheckpoint` when it cannot open `resume` or `checkpoint`. It used to throw.
+
 In a tree, `$.checkpoint("race")` reads the checkpoint of a session the scene selected. [Save and resume](/guides/save/) shows the whole round trip.
+
+## Physics
+
+The core now describes the physics, and Rapier is a layer that the program provides once.
+
+```ts
+// Was: const physics = yield* Rapier2D.make({ substeps: 2 }), with the scene built after it
+const physics = Physics2D.define({ substeps: 2 })
+const Drop = Scene.simulation({ name: "Drop", world: World.define(physics) })
+const DropLogic = Drop.logic({ init: () => ({}) })
+
+const play = Effect.gen(function*() {
+  const session = yield* Session.run(Session.local(DropLogic))
+  yield* session.tick()
+}).pipe(Effect.provide(Rapier2D.layer))
+```
+
+1. Replace each `Rapier2D.make(options)`, `Rapier2D.define(options)` and `yield* Physics2D.Engine` with `Physics2D.define(options)`.
+2. Move the scene, its logic and its views to the top of the module. Remove the function or the Effect that only passed the physics in.
+3. Provide `Rapier2D.layer` where the program runs. It takes no options.
+4. Rename `"Rapier2D"` to `"Physics2D"` in the `before` and `after` of your systems.
+
+The same steps apply to 3D. These names changed as well.
+
+| Before | Now |
+| --- | --- |
+| `Physics2D.Integration` | `Physics2D.Definition` |
+| `Physics.withContacts`, `Physics.withDiagnostics` | Removed. The core adds contacts and diagnostics to every solver. |
+| A solver of your own as a set of systems | A layer that provides [`Physics2D.Engine`](/guides/physics2d/#use-another-solver) |
+| `plan.capture(state)`, `plan.restore(json)`, `plan.digest(state)` | `session.checkpoint()`, and `resume` in `Session.local`. |
+| `Plugin.contract(plan, state)` | `story.checkpoint()` and `story.restore(checkpoint)` in a test. |
+
+Checkpoints and recordings of a scene with physics from an earlier version do not load. Everything else in a checkpoint keeps its format.
 
 ## Multiplayer
 
