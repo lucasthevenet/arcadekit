@@ -11,7 +11,7 @@ import { Replay } from "arcadekit/replay"
 import { Transport } from "arcadekit/transport"
 import { Couriers, CouriersLogic, Dispatch } from "../examples/couriers/couriers.ts"
 import { dominoes, settings as settings3D } from "../examples/dominoes/dominoes.ts"
-import { landing, settings } from "../examples/landing/landing.ts"
+import { Landing, LandingLogic, physics as landing } from "../examples/landing/landing.ts"
 import { Drop, pegDrop, settings as settingsDrop } from "../examples/profiling/profiling.ts"
 
 /** The world of a session with one node. */
@@ -19,7 +19,6 @@ const worldOf = (state: Session.Running["state"]) => state.nodes[0]!.world as ne
 
 it.live("Rapier 2D history exposes solver lines and contacts without changing future checkpoints", () =>
   Effect.gen(function*() {
-    const { Landing, LandingLogic } = landing(yield* Rapier2D.make(settings))
     const session = Session.run(Session.local(LandingLogic))
     const profile = yield* Profiler.attach(session)
     yield* session.tick()
@@ -42,7 +41,7 @@ it.live("Rapier 2D history exposes solver lines and contacts without changing fu
     const plain = Session.run(Session.local(LandingLogic))
     for (let i = 0; i < 43; i++) yield* plain.tick()
     assert.equal(session.checkpoint(), plain.checkpoint())
-  }), 10_000)
+  }).pipe(Effect.provide(landing.layer)), 10_000)
 
 it.live("Rapier 3D exposes line pairs from a live board without retaining a native world in the report", () =>
   Effect.gen(function*() {

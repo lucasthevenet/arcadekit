@@ -1,14 +1,14 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Story } from "arcadekit/testing"
-import { Effect, Option } from "effect"
+import { Effect, Exit, Layer, Option, Scope } from "effect"
 import { Input, Player, Scene, Session } from "arcadekit"
 import { Entity, Phase, Query, System, World } from "arcadekit/ecs"
 import { Body, Groups, Physics2D, Shape } from "arcadekit/physics/2d"
 import { Physics3D } from "arcadekit/physics/3d"
 import { Rapier2D } from "@arcadekit/rapier/2d"
-import { drop, Pad } from "../examples/landing/landing-canvas.ts"
-import { landing, Landed, settings } from "../examples/landing/landing.ts"
+import { Drop, DropView, Pad } from "../examples/landing/landing-canvas.ts"
+import { Landed, Landing, LandingLogic, physics as landing } from "../examples/landing/landing.ts"
 
 const inspect = Query.make({ read: Body.parts })
 const zero = { gravity: { x: 0, y: 0 } }
@@ -28,16 +28,14 @@ function arena(physics: Physics2D.Integration, ...bodies: ReturnType<typeof Body
 
 it.effect("a sensor admits the ball, a solid stops it and mid-contact restore preserves each tick", () =>
   Effect.gen(function*() {
-    const physics = yield* Rapier2D.make(settings)
-    const { Landing, LandingLogic } = landing(physics)
     // Only the solver may produce a contact, so a scene that declares another engine's message has no producer.
     assert.throws(() => Scene.simulation({
-      name: "Physics", world: World.define(physics), messages: [Physics3D.Contact]
+      name: "Physics", world: World.define(landing), messages: [Physics3D.Contact]
     }).logic({ update: { Contact: $ => $.model } }), /missing engine producer/)
 
     const live = Story.simulate(LandingLogic)
     const report: [number, boolean, string][] = []
-    const read = () => live.world(Landing)!.resource(physics.frame)
+    const read = () => live.world(Landing)!.resource(landing.frame)
     for (let i = 0; i < 42; i++) {
       live.tick()
       for (const e of read().contacts) if (e.phase !== "stay") report.push([live.state.tick, e.sensor, e.phase])
@@ -60,7 +58,7 @@ it.effect("a sensor admits the ball, a solid stops it and mid-contact restore pr
       copied = clone.events.length
       assert.deepEqual(mirrored, facts)
       assert.equal(clone.checkpoint(), live.checkpoint())
-      assert.deepEqual(clone.world(Landing)!.resource(physics.frame).contacts, read().contacts)
+      assert.deepEqual(clone.world(Landing)!.resource(landing.frame).contacts, read().contacts)
       assert.deepEqual(facts.map(e => e.tag), live.state.tick === 60 ? ["Landed"] : [])
       for (const e of read().contacts) {
         assert.equal(e.a.index < e.b.index, true)
@@ -81,10 +79,10 @@ it.effect("a sensor admits the ball, a solid stops it and mid-contact restore pr
     assert.deepEqual(frame.manifolds(a, { ...b, generation: 99 }), [])
     const restored = Story.simulate(LandingLogic)
     restored.restore(live.checkpoint())
-    assert.deepEqual(restored.world(Landing)!.resource(physics.frame).manifolds(a, b), [contact])
+    assert.deepEqual(restored.world(Landing)!.resource(landing.frame).manifolds(a, b), [contact])
     // The fact the solver's contact produced carries the tick the ball landed on.
     assert.deepEqual(live.events.map(fact => fact.body), [new Landed({ ticks: 60 })])
-  }).pipe(Effect.provide(Rapier2D.layer(settings))))
+  }).pipe(Effect.provide(landing.layer)))
 
 it.effect("queries normalize directions, apply filters, expose portable refs and keep older frames readable", () =>
   Effect.gen(function*() {
@@ -295,6 +293,7 @@ it.effect("restore rejects corrupted snapshots, incompatible settings and invali
     const saved = story.checkpoint()
     const json = JSON.parse(saved)
     const frame = json.nodes[0].world.resources[0]
+    assert.equal(frame.version, "rapier2d/0.21.0/1")
     for (const patch of [
       { version: "old" }, { checksum: -1 }, { bytes: "broken" }, { unexpected: true },
       { links: [] }, { links: [{ ...frame.links[0], body: 99 }] },
@@ -325,6 +324,58 @@ it.effect("scoped solvers are independent and released frames cannot access nati
   assert.equal(b.story.checkpoint(), b.save)
 }))
 
+it.effect("a scene declared before its solver loads matches one built from make and cannot start without the layer", () =>
+  Effect.gen(function*() {
+    const options = { substeps: 2 }
+    const bodies = [
+      Body.at(Body.fixed({ shape: Shape.box(12, 0.5) }), { x: 0, y: -0.25 }),
+      Body.at(Body.dynamic({ shape: Shape.circle(0.25) }), { x: 0, y: 1 })
+    ]
+    const land = ({ Arena, ArenaLogic }: ReturnType<typeof arena>, physics: Physics2D.Integration) => {
+      const story = Story.simulate(ArenaLogic)
+      story.tick(40)
+      assert.equal(story.world(Arena)!.resource(physics.frame).contacts.length, 1)
+      return story.checkpoint()
+    }
+    const physics = Rapier2D.define(options)
+    const scene = arena(physics, ...bodies)
+    assert.throws(() => Story.simulate(scene.ArenaLogic), /scope has closed or was never opened.*`layer`/)
+    const declared = yield* Effect.sync(() => land(scene, physics)).pipe(Effect.provide(physics.layer))
+    const acquired = yield* Effect.scoped(Effect.map(Rapier2D.make(options), made => land(arena(made, ...bodies), made)))
+    assert.equal(declared, acquired)
+  }))
+
+it.effect("a definition runs until its last scope closes, and opening it again resumes the same session", () =>
+  Effect.gen(function*() {
+    const physics = Rapier2D.define(zero)
+    const { Arena, ArenaLogic } = arena(physics,
+      Body.at(Body.dynamic({ shape: Shape.circle(1) }), { x: 0, y: 0, vx: 60 }))
+    const open = Effect.gen(function*() {
+      const scope = yield* Scope.make()
+      yield* Layer.buildWithScope(physics.layer, scope)
+      return Scope.close(scope, Exit.void)
+    })
+    const [closeOne, closeTwo] = yield* Effect.all([open, open], { concurrency: 2 })
+    const story = Story.simulate(ArenaLogic)
+    story.tick()
+    const frame = story.world(Arena)!.resource(physics.frame)
+    const found = frame.point({ x: 1, y: 0 })
+    assert.equal(found.length, 1)
+    yield* closeOne
+    story.tick()
+    yield* closeTwo
+    assert.throws(() => story.tick(), /scope has closed/)
+    assert.throws(() => frame.point({ x: 1, y: 0 }), /scope has closed/)
+
+    const close = yield* open
+    story.tick()
+    assert.deepEqual(frame.point({ x: 1, y: 0 }), found)
+    const steady = Story.simulate(ArenaLogic)
+    steady.tick(3)
+    assert.equal(story.checkpoint(), steady.checkpoint())
+    yield* close
+  }))
+
 it.effect("invalid dimensions, collision groups, settings and undeclared contact events fail early", () =>
   Effect.gen(function*() {
     assert.throws(() => Shape.circle(0))
@@ -335,6 +386,8 @@ it.effect("invalid dimensions, collision groups, settings and undeclared contact
     assert.throws(() => Body.dynamic({ shape: Shape.circle(1), restitution: 1.2 }))
     assert.throws(() => Physics2D.define({ substeps: 0 }))
     assert.throws(() => Physics2D.define({ gravity: { x: 0, y: NaN } }))
+    assert.throws(() => Rapier2D.define({ substeps: 0 }), RangeError)
+    assert.throws(() => Rapier2D.make({ substeps: 0 }), RangeError)
     assert.throws(() => Scene.simulation({ name: "Physics", messages: [Physics2D.Contact] }).logic({
       update: { Contact: $ => $.model }
     }), /missing engine producer/)
@@ -342,8 +395,6 @@ it.effect("invalid dimensions, collision groups, settings and undeclared contact
 
 it.effect("a physical contact routes a match after the sensor has updated the scene model", () =>
   Effect.scoped(Effect.gen(function*() {
-    const physics = yield* Rapier2D.make(settings)
-    const { Drop, Landing, DropView } = drop(physics)
     const match = yield* Story.run(DropView, { actions: [Pad] })
     yield* match.tick(45)
     assert.equal((yield* match.model(Landing))?.crossed, true)
@@ -351,4 +402,4 @@ it.effect("a physical contact routes a match after the sensor has updated the sc
     // The page swaps the falling world for the result, so the landing session is no longer there to read.
     assert.equal(yield* match.model(Landing), undefined)
     assert.equal((yield* match.model(Drop))?.ticks, 60)
-  })))
+  })).pipe(Effect.provide(landing.layer)))

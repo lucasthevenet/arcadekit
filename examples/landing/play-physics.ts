@@ -1,11 +1,8 @@
 import { Effect, Option } from "effect"
 import { Session } from "arcadekit"
-import { Rapier2D } from "@arcadekit/rapier/2d"
-import { landing, settings } from "./landing.ts"
+import { Landing, LandingLogic, physics } from "./landing.ts"
 
 const play = Effect.gen(function*() {
-  const physics = yield* Rapier2D.make(settings)
-  const { Landing, LandingLogic } = landing(physics)
   let game = Session.run(Session.local(LandingLogic))
   for (let tick = 1; tick <= 90; tick++) {
     yield* game.tick()
@@ -23,4 +20,4 @@ const play = Effect.gen(function*() {
   console.log(game.model(Landing), "Top of ball", hit.point.y.toFixed(2), "m")
 })
 
-await Effect.runPromise(Effect.scoped(play))
+await Effect.runPromise(play.pipe(Effect.provide(physics.layer)))
