@@ -10,7 +10,7 @@ import type { ButtonSource } from "../input/actions.js"
 import { Devices } from "../input/Devices.js"
 import { BindingStore, BindingsLogic } from "../input/rebinding.js"
 import type { TickFailed, Unavailable } from "../internal/errors.js"
-import { type Options as ShellOptions, shell, type Shell } from "../internal/kernel/local.js"
+import { type Commits, type Options as ShellOptions, shell, type Shell } from "../internal/kernel/local.js"
 import { host } from "../internal/kernel/screen.js"
 import type { AnyScreen, Drawing, RootLogic, Screen, Sent } from "../internal/kernel/screen.js"
 import { type Child, declare } from "../internal/kernel/session.js"
@@ -124,7 +124,8 @@ export interface Clock {
   /** Simulation steps per second, whatever the display does. */
   readonly hz: number
   readonly paused: boolean
-  readonly pause: () => void
+  /** Stop the simulation. The page draws the commits of an earlier tick when it is given some, else the newest. */
+  readonly pause: (past?: Commits) => void
   readonly resume: () => void
   /** Run one host tick while paused. It happens on the next tick the host asks for. */
   readonly step: () => void
@@ -221,6 +222,13 @@ export function attach<S extends Shape, U, B, R, R2, E = never, PR = never>(
     let shown: number | undefined
     let steps = 0
     let latest = tree.snapshots()
+    let past: Commits | undefined
+    /** Put one tick on the page: an earlier one a tool asked for, or the newest. */
+    const present = (at?: Commits) => {
+      latest = tree.snapshots(at)
+      past = at
+      root.setProps(tree.root(latest))
+    }
     const tick = Effect.gen(function*() {
       if (paused) {
         if (due === 0) return
@@ -231,8 +239,7 @@ export function attach<S extends Shape, U, B, R, R2, E = never, PR = never>(
       watching?.ticked?.(tree.state.tick, performance.now() - started)
       steps++
       seats.refresh()
-      latest = tree.snapshots()
-      root.setProps(tree.root(latest))
+      present()
     })
     yield* tick
     return {
@@ -240,11 +247,13 @@ export function attach<S extends Shape, U, B, R, R2, E = never, PR = never>(
       clock: {
         hz: (options.clock ?? sixty).hz,
         get paused() { return paused },
-        pause() {
+        pause(at) {
+          if (!paused) shown = undefined
           paused = true
-          shown = undefined
+          if (at !== past) present(at)
         },
         resume() {
+          if (past !== undefined) present()
           paused = false
           due = 0
           shown = undefined
@@ -262,7 +271,8 @@ export function attach<S extends Shape, U, B, R, R2, E = never, PR = never>(
       tap: (seat, source) => void seats.tap(seat, source),
       draw(at, time) {
         const started = watching?.drawn === undefined ? 0 : performance.now()
-        surfaces.draw(at, time, latest)
+        // Display time goes on while the clock stands still, and a stopped game must not move with it.
+        surfaces.draw(paused ? { ...at, alpha: 1 } : at, time, latest)
         if (watching?.drawn !== undefined) {
           watching.drawn({
             tick: tree.state.tick,

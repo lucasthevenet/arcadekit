@@ -258,7 +258,7 @@ export function program(root: Record_, {
    * children their views place, so one tree holds both tiers while only this tier's nodes are this tier's own.
    */
   function walk<P>(
-    roster: readonly string[], reads: (path: string) => Reads, views: Views, visitor: Visitor<P>
+    roster: readonly string[], reads: (path: string) => Reads, views: Views, visitor: Visitor<P>, show = inside
   ) {
     const step = (child: Picked, at: Place, parent: P | undefined) => {
       const entered = visitor.own(child, at, parent)
@@ -273,7 +273,7 @@ export function program(root: Record_, {
         }
         return
       }
-      const seen = inside?.(at.path, child.session)
+      const seen = show?.(at.path, child.session)
       if (!seen) return
       visitor.arrive(seen, next)
       const seats = seen.seats ?? seatsOf(seen.roster)
@@ -332,9 +332,12 @@ export function program(root: Record_, {
    * Find the logic of every node again by asking each parent what it selects. No registry is needed.
    *
    * `restore` runs before a node is read, which is how a checkpoint decodes each model with the scene it belongs to.
-   * A local tree has no checkpoint, so it is revived by path and tolerates a node the tree no longer reaches.
+   * A local tree has no checkpoint, so it is revived by path and tolerates a node the tree no longer reaches. `show`
+   * replaces what its session nodes show, for a commit whose sessions have moved on.
    */
-  function revive(state: State, restore?: (scene: Record_, node: Node) => Node): readonly Live[] {
+  function revive(
+    state: State, restore?: (scene: Record_, node: Node) => Node, show?: ProgramOptions["inside"]
+  ): readonly Live[] {
     if (restore === undefined && derived.of === state) return derived.order
     const order: Live[] = []
     const saved = new Map(state.nodes.map(node => [node.path, node]))
@@ -373,7 +376,7 @@ export function program(root: Record_, {
         parent.children.push(live)
         return live
       }
-    })
+    }, show)
     if (tier !== "local") {
       const orphan = state.nodes[taken]
       if (orphan) throw new InvalidCheckpoint({ cause: new TypeError(`nothing selects ${orphan.path}`) })

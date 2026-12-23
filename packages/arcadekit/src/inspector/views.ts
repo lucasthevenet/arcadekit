@@ -47,6 +47,13 @@ export function views(doc: Document, render: () => void, select: (tick: number) 
   let selected: string | undefined
   let limit = 80
   const toggled = new Set<string>()
+  // A draw replaces the control under a press, and a control replaced before the release never clicks. Chrome does not
+  // match `:active` from a script, so the press is followed by its own events.
+  let pressed = false
+  for (const start of ["pointerdown", "keydown"]) content.addEventListener(start, () => { pressed = true })
+  for (const end of ["pointerup", "pointercancel", "contextmenu", "keyup", "blur"]) {
+    doc.defaultView!.addEventListener(end, () => { pressed = false })
+  }
 
   function node<K extends keyof HTMLElementTagNameMap>(tag: K, style: string, ...children: (Node | string)[]) {
     const element = doc.createElement(tag)
@@ -252,7 +259,7 @@ export function views(doc: Document, render: () => void, select: (tick: number) 
       content.scrollTop = 0
     },
     get active() {
-      return content.matches(":active") || doc.activeElement?.className === "entity"
+      return pressed || doc.activeElement?.className === "entity"
     }
   }
 }

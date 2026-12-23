@@ -61,11 +61,18 @@ export interface Options<E = never, R = never> {
   readonly above?: readonly { readonly scene: Record_; readonly props?: Readonly<Record<string, unknown>> }[]
 }
 
+/** What one host tick committed: the local tree at the empty path, and each session at the path of its node. */
+export type Commits = ReadonlyMap<string, State>
+
 export interface Shell<E = never, R = never> {
   /** The last local commit. */
   readonly state: State
-  /** Every node of the tree, local and simulated, as its view sees it. */
-  readonly snapshots: () => ReadonlyMap<string, Snapshot>
+  /**
+   * Every node of the tree, local and simulated, as its view sees it. Pass the commits of an earlier tick, the local
+   * tree at the empty path and each session at the path of its node, to see that tick instead. Nobody keeps the input
+   * of an earlier tick, so its controls read as released.
+   */
+  readonly snapshots: (past?: Commits) => ReadonlyMap<string, Snapshot>
   /**
    * Every node of one commit of the local tree, with the logic, props and place each one derives from it. A tool
    * reads a retained commit this way; the tree itself reads `state`.
@@ -163,29 +170,34 @@ export function shell<E = never, R = never>(
     linkAt: path => links.get(path),
     inside: (path, plan) => {
       plans.set(path, plan)
-      const shown = replicas.get(path)
-      // A projection is one node: the scene the view declared, with the newest view received as its model.
-      if (shown) {
-        return {
-          nodes: [shownNode(path, shown.scene, shown.view)],
-          roster: [],
-          seats: shown.peer.player === null ? [] : [{ seat: talking.get(path) ?? 0, player: shown.peer.player }]
-        } satisfies Inside
-      }
-      const running = sessions.get(path)
-      if (!running) return undefined
-      // One machine plays one member of a room, so the views inside an online session see that station alone, and a
-      // spectator none at all.
-      const client = clients.get(path)
-      const seats = client === undefined ? undefined
-        : client.player === null ? [] : [{ seat: talking.get(path) ?? 0, player: client.player }]
-      return {
-        nodes: running.program.nodes(running.state).map(foreign),
-        roster: running.state.roster,
-        ...(seats !== undefined && { seats })
-      } satisfies Inside
+      return shows(path, sessions.get(path)?.state)
     }
   })
+
+  /** What a session node shows of its session, at one commit of it. */
+  function shows(path: string, at: State | undefined): Inside | undefined {
+    const shown = replicas.get(path)
+    // A projection is one node: the scene the view declared, with the newest view received as its model.
+    if (shown) {
+      return {
+        nodes: [shownNode(path, shown.scene, shown.view)],
+        roster: [],
+        seats: shown.peer.player === null ? [] : [{ seat: talking.get(path) ?? 0, player: shown.peer.player }]
+      } satisfies Inside
+    }
+    const running = sessions.get(path)
+    if (!running || !at) return undefined
+    // One machine plays one member of a room, so the views inside an online session see that station alone, and a
+    // spectator none at all.
+    const client = clients.get(path)
+    const seats = client === undefined ? undefined
+      : client.player === null ? [] : [{ seat: talking.get(path) ?? 0, player: client.player }]
+    return {
+      nodes: running.program.nodes(at).map(foreign),
+      roster: at.roster,
+      ...(seats !== undefined && { seats })
+    } satisfies Inside
+  }
 
   let state = game.start(seats, seed)
   /** The commit before the last one, which is what a renderer view interpolates from. */
@@ -518,16 +530,19 @@ export function shell<E = never, R = never>(
   }
 
   /** Every node of the tree as its view sees it: the committed models, the reads, and what each view may draw. */
-  function taken(): readonly Taken[] {
-    const order = game.nodes(state)
+  function taken(past?: Commits): readonly Taken[] {
+    const shown = past?.get("") ?? state
+    const input = past === undefined ? last : { roster: seats, frames: {} }
+    const order = game.nodes(shown, undefined, past && (path => shows(path, past.get(path))))
     const here = order.filter(live => live.remote === undefined)
-    const { hears, modal } = route(here, state.spent, last, globals)
+    const { hears, modal } = route(here, shown.spent, input, globals)
     const read = (target: Live) =>
       target.scene.shares ? target.scene.shares({ model: target.node.model, props: target.props }) : target.node.model
     const paths = new Map(order.map(live => [live, live.node.path]))
     const earlier = new Map(before.nodes.map(node => [node.path, node]))
     /** The model of a node at the commit before this one. A node mounted at this commit has none. */
     const was = (live: Live) => {
+      if (past !== undefined) return undefined
       const saved = live.remote === undefined
         ? earlier.get(live.node.path)
         : previous.get(live.remote.at)?.nodes.find(node => node.path === live.remote!.within)
@@ -544,8 +559,9 @@ export function shell<E = never, R = never>(
         name: live.scene.name,
         key: live.node.key,
         mounted: live.node.mounted,
-        tick: live.remote === undefined ? state.tick
-          : sessions.get(live.remote.at)?.state.tick ?? replicas.get(live.remote.at)?.view.tick ?? state.tick,
+        tick: live.remote === undefined ? shown.tick
+          : (past === undefined ? sessions.get(live.remote.at)?.state : past.get(live.remote.at))?.tick
+            ?? replicas.get(live.remote.at)?.view.tick ?? shown.tick,
         model: live.node.model,
         ...(was(live) && { previous: was(live)!.model }),
         ...(live.node.world !== undefined && { world: live.node.world }),
@@ -554,8 +570,8 @@ export function shell<E = never, R = never>(
         inert: modal !== undefined && !inside(live, modal),
         // A simulation routes its own pass, so a node inside a session reads what that session gave it.
         input: live.remote === undefined
-          ? Object.fromEntries((live.scene.input ?? []).map(action => [action, strongest(hears, last, live, action)]))
-          : reading(live.remote.at, live.remote.within),
+          ? Object.fromEntries((live.scene.input ?? []).map(action => [action, strongest(hears, input, live, action)]))
+          : past !== undefined ? {} : reading(live.remote.at, live.remote.within),
         links: new Map(live.children.flatMap(child =>
           child.session !== undefined && child.slot !== undefined && links.has(child.node.path)
             ? [[child.slot, links.get(child.node.path)!] as const]
@@ -581,8 +597,8 @@ export function shell<E = never, R = never>(
       if (open !== undefined && watching !== undefined) throw new Error("A tool already watches this tree")
       watching = open
     },
-    snapshots: () => snapshots(taken()),
-    nodes: game.nodes,
+    snapshots: past => snapshots(taken(past)),
+    nodes: state => game.nodes(state),
     root(all = snapshots(taken())) {
       // The application's own root, not the host's: a view asks for the slots its logic selected.
       return all.get(where)!

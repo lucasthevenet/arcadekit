@@ -8,6 +8,7 @@ import type { Clock } from "../browser/Browser.js"
 import type { Program } from "../internal/kernel/program.js"
 import type { Link, Live, Model, Probe, Seat, State, Timer } from "../internal/kernel/records.js"
 import type { Plan as WorldPlan } from "../internal/world.js"
+import type { Commits } from "../internal/kernel/local.js"
 import type { Snapshot } from "../internal/kernel/screen.js"
 import type { Progress } from "../internal/kernel/timeline.js"
 import type { Recording } from "../replay/recording.js"
@@ -27,7 +28,7 @@ export interface Simulation {
 export interface Tree {
   readonly state: State
   readonly watch: (open: (() => Probe | undefined) | undefined) => void
-  readonly snapshots: () => ReadonlyMap<string, Snapshot>
+  readonly snapshots: (past?: Commits) => ReadonlyMap<string, Snapshot>
   readonly nodes: (state: State) => readonly Live[]
   readonly sessions: ReadonlyMap<string, Simulation>
   readonly links: ReadonlyMap<string, Link>
