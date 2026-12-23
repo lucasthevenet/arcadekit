@@ -1,12 +1,6 @@
 import { standalone } from "../shared/standalone.mjs"
 
-await standalone("camera", "Twin Trails", `<main>
-<header><h1>Twin Trails</h1><output>Red rover</output></header>
-<canvas width="960" height="480" aria-label="Park with two rovers and a shared map"></canvas>
-<nav><button id="mode">Solo view</button><button id="shake">Shake camera</button>
-<label>Zoom <input type="range" min="0.6" max="2" step="0.1" value="1"></label></nav>
-<p>Tap a trail to drive. Tap the map to send the selected rover farther away.</p>
-</main>`, `
+await standalone("camera", "Twin Trails", `<div id="game"></div>`, `
 body{background:#142f2d;color:#f1f4d8;font:16px system-ui}
 main{width:min(95%,960px);margin:6vh auto}
 header,nav,label{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}

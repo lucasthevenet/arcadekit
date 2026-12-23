@@ -1,112 +1,138 @@
-import { Effect, Schema } from "effect"
-import { Session } from "arcadekit"
+import { Effect, Fiber, Layer, Schema, Stream } from "effect"
+import { KeyValueStore } from "effect/persistence"
+import { Component, Mount } from "effect/ui"
+import { Input } from "arcadekit"
+import { Browser } from "arcadekit/browser"
 import {
-  Answer, context, Ferry, FerryLogic, lamps, Log, QuestBlocked, Radio, RadioBlocked, Restart, route, Signal, signals,
-  WaitForOrders, WrongSignal, type Lamp
+  answers, context, DeskLogic, Ferry, FerryLogic, Keys, lamps, Log, Radio, Restart, ringable, route, Signal, signals,
+  type Model
 } from "./dialogue.ts"
 
-/**
- * The harbor is hand-drawn SVG in the page, so this page hosts the session itself rather than placing a view: it
- * submits the keeper's turns as player messages and reads the scene back through its contract.
- */
-const game = Session.run(Session.local(FerryLogic), {})
-// Each turn is one simulation tick. The boat's motion and water are presentation only.
-const refused = Schema.is(Schema.Union([RadioBlocked, QuestBlocked, WrongSignal, WaitForOrders]))
-const el = (id: string) => document.getElementById(id)!
-const button = (id: string) => el(id) as HTMLButtonElement
-const play = (message: Answer | Signal | Restart) => {
-  game.send("0", Ferry.name, message)
-  Effect.runSync(game.tick())
-  const reason = game.drain().map(fact => fact.body).find(refused)
-  if (reason) {
-    el("hint").textContent = reason._tag === "WrongSignal" ?
-      "Try buoy " + reason.expected + " next. Follow the chart from left to right." :
-      "Check the captain’s latest instructions."
-    return
+/** An answer leaves the page with its line. If it held the focus, the next one takes it, or else a buoy does. */
+const KeepFocus = Mount.make("KeepFocus", { args: { turn: Schema.Int } }, (node: HTMLElement, _args, changes) =>
+  Effect.gen(function*() {
+    const page = node.ownerDocument
+    let held: EventTarget | null = null
+    const focused = (event: FocusEvent) => { held = event.target }
+    yield* Effect.acquireRelease(
+      Effect.sync(() => page.addEventListener("focusin", focused)),
+      () => Effect.sync(() => page.removeEventListener("focusin", focused))
+    )
+    yield* Stream.runForEach(changes, () => Effect.sync(() => {
+      if (!(held instanceof HTMLElement) || held.isConnected || page.activeElement !== page.body) return
+      const next = node.querySelector<HTMLElement>(":enabled") ?? page.querySelector<HTMLElement>(".lamp:enabled")
+      next?.focus({ preventScroll: true })
+    }))
+  }).pipe(Effect.as(Component.noop)))
+
+const FerryView = Browser.scene(FerryLogic).make({
+  view(h, m) {
+    const { node, text, ended } = Radio.view(m.radio, context(m))
+    const beacons = Log.view(m.log, "Beacons")
+    const path = route(m)
+    const count = signals(m)
+    const lit = new Set(beacons.objectives.filter(o => o.current > 0).map(o => o.id))
+    const village = node === "village" || node === "villageEnd"
+    const offset = ended ? 206 : count * 48
+    const icon = (id: string, size: string) =>
+      h.svg.attrs({ viewBox: size, "aria-hidden": "true" }).children(h.use.attr("href", "#" + id))
+    return h.div(
+      h.header(
+        h.h1(icon("anchor", "0 0 56 56"), "The Last Ferry"),
+        h.div.class("tools").children(
+          h.div.class("medals").attr("title", "Keeper badges").children(
+            icon("badge", "0 0 44 44"), h.span(h.strong.attr("id", "badges").children(String(m.badges)), " / 2")),
+          h.button.attrs({ id: "reset", title: "Restart (R)", "aria-label": "Restart" }).on("click", new Restart())
+            .children(icon("again-icon", "0 0 24 24"))
+        )
+      ),
+      h.article(
+        h.section.attrs({ id: "scene", "aria-label": "Harbor", "data-node": node }).children(
+          h.div.class("ocean").children(
+            h.svg.class("harbor").attrs({ "aria-hidden": "true", viewBox: "0 0 1080 448" }).children(
+              h.use.attr("href", "#harbor"),
+              h.g.attr("id", "ship").style({
+                transform: `translate(${535 + (village ? -offset : offset)}px, ${ended ? 231 : 238 + count * 3}px)`
+              }).children(h.g.class("heading").children(h.g.class("bob").children(h.use.attr("href", "#ferry")))),
+              h.use.attr("href", "#shore")
+            ),
+            ...lamps.map(id =>
+              h.button.key(id).attrs({ id, "aria-label": "Buoy " + id + (lit.has(id) ? ", lit" : ", dark") })
+                .class("lamp", lit.has(id) && "lit", path?.slice(0, count).includes(id) && "signalled")
+                .disabled(!ringable(m, id)).on("click", new Signal({ lamp: id }))
+                .children(
+                  h.svg.attrs({ viewBox: "0 0 108 112", "aria-hidden": "true" }).children(
+                    h.use.attr("href", "#float"),
+                    h.g.class("bob").attrs({ stroke: "#112038", "stroke-width": "3.5", "stroke-linejoin": "round" }).children(
+                      h.use.attr("href", "#buoy"),
+                      h.rect.class("glass").attrs(
+                        { x: "38", y: "29", width: "32", height: "21", rx: "2", fill: "#83bcca", stroke: "none" }),
+                      h.use.attr("href", "#cage"),
+                      h.circle.class("shine").attrs({ cx: "54", cy: "40", r: "66", fill: "url(#bloom)", stroke: "none" })
+                    )
+                  ),
+                  h.span(id)
+                )
+            )
+          )
+        ),
+        h.div.class("status").attrs({
+          id: "status", ...(!["lights", "cove", "village"].includes(node) && { hidden: "" })
+        }).children(
+          h.span.attr("id", "task").children(
+            path ? Log.status(m.log, "Crossing") === "Active" ? "Signal the route" : "Channel clear" :
+              beacons.status === "Active" ? "Light the buoys" : "All lanterns lit"),
+          h.div.attr("id", "chart").children(...(path ?? lamps).flatMap((id, i) => {
+            const done = path ? count > i : lit.has(id)
+            const mark = h.span.class(done ? "done" : path && i === count && "current")
+              .attr("aria-label", id + (done ? " complete" : " pending")).children(id)
+            return i && path ? [h.text("→"), mark] : [mark]
+          }))
+        ),
+        h.section.class("panel").attr("aria-label", "Conversation").children(
+          h.div.class("portrait").children(icon("moss", "0 0 150 150")),
+          h.div.class("conversation").attr("aria-live", "polite").children(
+            h.div.class("title").children(
+              h.h2("Moss"), h.span.attr("id", "role").children(ended ? "Journey complete" : "Ferry captain")),
+            h.p.attr("id", "line").children(text)
+          ),
+          h.div.attr("id", "answers").onMount(KeepFocus({ turn: m.radio.turn })).children(
+            ...answers(m).map(({ id, text, enabled, message }) =>
+              h.button.key(node + id).attr("id", id).disabled(!enabled).on("click", message).children(text)))
+        )
+      )
+    )
   }
-  render()
-  if (message._tag === "Signal") {
-    const lamp = button(message.lamp)
-    lamp.getAnimations().forEach(a => a.cancel())
-    if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      lamp.animate([{ filter: "brightness(1.9)" }, { filter: "brightness(1)" }], 440)
-    }
-  }
-}
-const reset = () => play(new Restart())
-function addChoice(id: string, text: string, enabled: boolean, message: () => void) {
-  const choice = document.createElement("button")
-  choice.id = id
-  choice.disabled = !enabled
-  choice.textContent = text
-  choice.onclick = message
-  el("answers").append(choice)
-}
-function render() {
-  const m = game.model(Ferry)
-  if (m === undefined) return
-  const view = Radio.view(m.radio, context(m))
-  const beacons = Log.view(m.log, "Beacons")
-  const active = beacons.status === "Active"
+})
+
+function hint(m: Model) {
+  const { node, ended } = Radio.view(m.radio, context(m))
   const path = route(m)
-  const count = signals(m)
-  const guiding = Log.status(m.log, "Crossing") === "Active"
-  const lit = new Set(beacons.objectives.filter(o => o.current > 0).map(o => o.id))
-  el("scene").dataset.node = view.node
-  el("line").textContent = view.text
-  el("badges").textContent = String(m.badges)
-  el("role").textContent = view.ended ? "Journey complete" : "Ferry captain"
-  el("status").hidden = !["lights", "cove", "village"].includes(view.node)
-  el("task").textContent = path ? (guiding ? "Signal the route" : "Channel clear") :
-    active ? "Light the buoys" : "All lanterns lit"
-  const chart = el("chart")
-  chart.replaceChildren()
-  for (const [i, id] of (path ?? lamps).entries()) {
-    if (i && path) chart.append("→")
-    const mark = document.createElement("span")
-    const done = path ? count > i : lit.has(id)
-    mark.textContent = id
-    mark.className = done ? "done" : path && i === count ? "current" : ""
-    mark.setAttribute("aria-label", id + (done ? " complete" : " pending"))
-    chart.append(mark)
-  }
-  for (const id of lamps) {
-    const b = button(id)
-    b.classList.toggle("lit", lit.has(id))
-    b.disabled = !(active && !lit.has(id) || guiding)
-    b.setAttribute("aria-label", "Buoy " + id + (lit.has(id) ? ", lit" : ", dark"))
-  }
-  const ship = document.getElementById("ship")!
-  const village = view.node === "village" || view.node === "villageEnd"
-  const offset = view.ended ? 206 : count * 48
-  const x = 535 + (village ? -offset : offset)
-  ship.style.transform = "translate(" + x + "px, " + (view.ended ? 231 : 238 + count * 3) + "px)"
-  const answers = el("answers")
-  const hadFocus = answers.contains(document.activeElement)
-  answers.replaceChildren()
-  for (const { reply, text, enabled } of view.choices) {
-    addChoice(reply.choice, text, enabled, () => play(new Answer({ reply })))
-  }
-  const next = view.next
-  if (next) addChoice("next", "Back to the captain", true, () => play(new Answer({ reply: next })))
-  if (view.ended) addChoice("again", "Play again", true, reset)
-  if (hadFocus) (answers.querySelector<HTMLButtonElement>(":enabled") ?? document.querySelector<HTMLButtonElement>(".lamp:enabled"))?.focus({ preventScroll: true })
-  el("hint").textContent = view.ended ? "Two badges earned. Try the other route for a different ending." :
-    active ? "Tap the unlit buoys in any order." : guiding ? "Next signal · " + path![count] :
-    view.node === "chart" ? "Your choice changes the route and the ending." :
-    view.node === "lights" ? "Ring the bell to earn your first badge." :
+  return ended ? "Two badges earned. Try the other route for a different ending." :
+    Log.status(m.log, "Beacons") === "Active" ? "Tap the unlit buoys in any order." :
+    Log.status(m.log, "Crossing") === "Active" ? "Next signal · " + path![signals(m)] :
+    node === "chart" ? "Your choice changes the route and the ending." :
+    node === "lights" ? "Ring the bell to earn your first badge." :
     path ? "Bring the ferry in to earn your second badge." : "Choose a reply to continue."
 }
 
-for (const id of lamps) button(id).onclick = () => play(new Signal({ lamp: id }))
-button("reset").onclick = reset
-window.addEventListener("keydown", e => {
-  if (e.altKey || e.metaKey || e.ctrlKey || e.repeat) return
-  if (e.code === "KeyR") return reset()
-  if (e.code === "Digit1" || e.code === "Digit2") {
-    el("answers").querySelectorAll("button")[e.code === "Digit1" ? 0 : 1]?.click()
+const DeskView = Browser.scene(DeskLogic).make({
+  view(h, { refusal }) {
+    const m = h.get(Ferry)
+    return h.main(
+      h.children.ferry(FerryView),
+      h.footer(
+        h.span.attrs({ id: "hint", role: "status" }).children(refusal || m && hint(m)),
+        h.span.class("keys").children(
+          h.kbd("1"), h.kbd("2"), " Reply ", h.kbd("A"), h.kbd("B"), h.kbd("C"), " Signal")
+      )
+    )
   }
-  const key = e.code.slice(3) as Lamp
-  if (e.code.startsWith("Key") && lamps.includes(key)) button(key).click()
 })
-render()
+
+const bindings = Layer.provide(Input.layerBindings({ key: "dialogue" }), KeyValueStore.layerMemory)
+const fiber = Effect.runFork(
+  Effect.scoped(Browser.run(DeskView, document.getElementById("game")!, { actions: [Keys], swallow: [] }))
+    .pipe(Effect.provide(bindings))
+)
+window.addEventListener("pagehide", () => Effect.runFork(Fiber.interrupt(fiber)), { once: true })

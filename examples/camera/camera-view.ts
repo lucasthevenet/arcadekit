@@ -1,12 +1,9 @@
-import { Camera2D, Viewport } from "arcadekit/camera"
-import { Canvas } from "arcadekit/browser"
-import { map, setup, surface, travel } from "./camera.ts"
+import { Effect, Fiber, Layer } from "effect"
+import { KeyValueStore } from "effect/persistence"
+import { Input } from "arcadekit"
+import { Browser, Canvas } from "arcadekit/browser"
+import { map, Pad, Shake, shown, Split, surface, TwinTrailsLogic, Zoom, type Rover } from "./camera.ts"
 
-const canvas = document.querySelector("canvas")!
-const ctx = canvas.getContext("2d")!
-const overview = document.querySelector("output")!
-const zoom = document.querySelector("input")!
-const mode = document.querySelector<HTMLButtonElement>("#mode")!
 const forest = document.createElement("canvas")
 forest.width = 1920
 forest.height = 960
@@ -48,35 +45,9 @@ for (let i = 0; i < 800; i++) {
   dot(g, x - r * .3, y - r * .58, r * .39, "#6dbd57")
 }
 
-let rovers = setup(true, 1)
-let active = 0
-let shake = 30
-mode.onclick = () => {
-  rovers = setup(rovers.length === 1, +zoom.value)
-  active = 0
-  mode.textContent = rovers.length === 1 ? "Split view" : "Solo view"
-}
-zoom.oninput = () => {
-  for (const r of rovers) r.camera = Camera2D.make({ ...r.camera, zoom: +zoom.value })
-}
-document.querySelector<HTMLButtonElement>("#shake")!.onclick = () => { shake = 0 }
-canvas.onpointerdown = event => {
-  const p = Viewport.pointer(surface, canvas.getBoundingClientRect(), event)
-  if (Viewport.contains(map.viewport, p)) rovers[active]!.goal = map.screenToWorld(p)
-  else {
-    const index = rovers.findIndex(r => Viewport.contains(r.camera.viewport, p))
-    if (index < 0) return
-    active = index
-    rovers[index]!.goal = rovers[index]!.camera.screenToWorld(p)
-  }
-}
-function paint() {
+function paint(ctx: CanvasRenderingContext2D, rovers: readonly Rover[]) {
   ctx.fillStyle = "#142f2d"
   ctx.fillRect(0, 0, 960, 480)
-  rovers.forEach((r, i) => {
-    travel(r)
-    if (active === i && shake < 30) r.camera = Camera2D.shake(r.camera, { amplitude: 14, elapsed: shake++, duration: 30 })
-  })
   for (const { camera } of rovers) Canvas.withCamera(ctx, camera, () => {
     ctx.drawImage(forest, 0, 0)
     for (const { goal, color, at, heading } of rovers) {
@@ -109,8 +80,36 @@ function paint() {
     dot(ctx, p.x, p.y, 7, "#142f2d")
     dot(ctx, p.x, p.y, 5, color)
   }
-  const r = rovers[active]!
-  overview.value = `${active ? "Blue" : "Red"} · ${Math.round(r.at.x)}, ${Math.round(r.at.y)}`
-  requestAnimationFrame(paint)
 }
-paint()
+
+export const Park = Canvas.scene(TwinTrailsLogic).make({
+  size: [surface.width, surface.height],
+  view: (h, model) => h.paint("park", ctx => paint(ctx, shown(model)))
+})
+
+export const TwinTrailsView = Browser.scene(TwinTrailsLogic).make({
+  view(h, { rovers, active, zoom }) {
+    const { at } = rovers[active]!
+    return h.main(
+      h.header(
+        h.h1("Twin Trails"),
+        h.output(`${active ? "Blue" : "Red"} · ${Math.round(at.x)}, ${Math.round(at.y)}`)
+      ),
+      h.viewport(Park, { label: "Park with two rovers and a shared map" }),
+      h.nav(
+        h.button.attr("id", "mode").on("click", new Split()).children(rovers.length === 1 ? "Split view" : "Solo view"),
+        h.button.attr("id", "shake").on("click", new Shake()).children("Shake camera"),
+        h.label("Zoom ", h.input.attrs({ type: "range", min: "0.6", max: "2", step: "0.1" }).value(String(zoom))
+          .on("input", ({ value }) => new Zoom({ zoom: Number(value) })))
+      ),
+      h.p("Tap a trail to drive. Tap the map to send the selected rover farther away.")
+    )
+  }
+})
+
+const bindings = Layer.provide(Input.layerBindings({ key: "camera" }), KeyValueStore.layerMemory)
+const fiber = Effect.runFork(
+  Effect.scoped(Browser.run(TwinTrailsView, document.getElementById("game")!, { actions: [Pad], swallow: [] }))
+    .pipe(Effect.provide(bindings))
+)
+window.addEventListener("pagehide", () => Effect.runFork(Fiber.interrupt(fiber)), { once: true })

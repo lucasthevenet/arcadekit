@@ -13,6 +13,7 @@ browserTest("rollback", async open => {
   await page.waitForFunction(() => Number(document.getElementById("count").textContent) > 0)
 
   await page.click("#pause")
+  await page.waitForFunction(() => document.getElementById("pause").textContent === "Resume")
   const frozen = await page.textContent("#confirmed")
   await page.waitForTimeout(200)
   assert.equal(await page.textContent("#confirmed"), frozen)
@@ -21,4 +22,4 @@ browserTest("rollback", async open => {
   // The lab reads prediction and correction out of Coral's own session, so both lanes really moved.
   assert.ok(await page.evaluate(() =>
     document.querySelector("canvas").getContext("2d").getImageData(400, 170, 1, 1).data[3] === 255))
-})
+}, { keyboard: true })

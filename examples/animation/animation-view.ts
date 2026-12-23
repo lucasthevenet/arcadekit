@@ -1,59 +1,62 @@
-import { Effect } from "effect"
-import { Session, Tick } from "arcadekit"
-import { clock, deliveries, end, flight, Jump, Pip, Post, PostLogic, sheet } from "./animation.ts"
+import { Effect, Fiber, Layer } from "effect"
+import { KeyValueStore } from "effect/persistence"
+import { Input } from "arcadekit"
+import { Browser } from "arcadekit/browser"
+import { Act, clock, deliveries, end, flight, LedgeLogic, Pip, Post, PostLogic, sheet, Wings } from "./animation.ts"
 
-/** The ledge is hand-drawn SVG, so the page drives the session itself and draws between its ticks. */
-const el = (id: string) => document.getElementById(id)!
-const driver = Tick.driver(clock)
-let game = Session.run(Session.local(PostLogic), { dt: clock.dt })
-let queued = false
-let started = false
-const layers = Array.from(document.querySelectorAll<SVGSVGElement>(".pose"))
-function draw(alpha: number) {
-  const tick = game.state.tick
-  const model = game.model(Post)
-  if (model === undefined) return
-  const active = started && tick < end
-  const poses = Pip.sample(model.pip, alpha)
-  layers.forEach((layer, i) => {
-    const pose = poses[i]
-    layer.style.opacity = String(pose?.weight ?? 0)
-    if (pose) layer.setAttribute("viewBox", sheet.frame(pose.frame).join(" "))
-  })
-  const current = Math.floor(tick / flight)
-  const caught = Math.floor(model.last / flight) === current
-  el("mail").style.opacity = active && !caught ? "1" : "0"
-  el("mail").setAttribute("transform", `translate(${750 - (tick % flight + alpha) * 10} 118)`)
-  el("zone").classList.toggle("ready", active && !caught && Math.abs(tick % flight - 26) <= 7)
-  el("bonus").style.opacity = model.last > 0 && tick - model.last < 18 ? "1" : "0"
-  el("info").textContent = tick === end ? "Delivered " + model.score + " of " + deliveries + " letters" :
-    "Mailbag   " + model.score + " / " + deliveries
-  el("go").textContent = !started ? "Start" : active ? "Flap" : "Play again"
-}
-function act() {
-  if (started && game.state.tick < end) queued = true
-  else {
-    // A session is the whole run, so playing again opens a new one.
-    game = Session.run(Session.local(PostLogic), { dt: clock.dt })
-    driver.reset()
-    started = true
+const Stage = Browser.scene(PostLogic).make({
+  view(h, { pip, last }) {
+    const letter = Math.floor(h.tick / flight), at = h.tick % flight
+    const waiting = h.tick > 0 && h.tick < end && Math.floor(last / flight) !== letter
+    const poses = Pip.sample(pip)
+    return h.svg.attrs({
+      id: "stage", viewBox: "0 0 760 400", role: "img", "aria-label": "A puffin on a rocky ledge below the mail route"
+    }).children(
+      h.use.attr("href", "#ledge"),
+      h.rect.attrs({
+        id: "zone", x: "415", y: "76", width: "150", height: "84", rx: "28",
+        "stroke-dasharray": "9 6", stroke: "#276076", "stroke-width": "4", fill: "#fffce854"
+      }).class(waiting && Math.abs(at - 26) <= 7 && "ready"),
+      // A letter glides from tick to tick, and the next one is a new element, so it never glides back.
+      h.g.key("mail" + letter).attr("id", "mail")
+        .style({ opacity: waiting ? "1" : "0", transform: `translate(${750 - at * 10}px, 118px)` })
+        .children(h.use.attr("href", "#letter")),
+      // A blend shows up to three poses at once, each through its own window onto the atlas.
+      ...[0, 1, 2].map(i => {
+        const pose = poses[i]
+        return h.svg.key("pose" + i).class("pose").attrs({
+          x: "290", y: "82", width: "160", height: "240", overflow: "hidden",
+          viewBox: sheet.frame(pose?.frame ?? 0).join(" ")
+        }).style({ opacity: String(pose?.weight ?? 0) }).children(h.use.attr("href", "#atlas"))
+      }),
+      h.svgText.attrs({ id: "bonus", x: "360", y: "50", "font-size": "32", "font-weight": "900", fill: "#184b51" })
+        .style({ opacity: last > 0 && h.tick - last < 18 ? "1" : "0" }).children("+1")
+    )
   }
-}
-el("go").onclick = el("stage").onclick = act
-window.addEventListener("keydown", e => {
-  if (e.code !== "Space" || e.ctrlKey || e.metaKey) return
-  e.preventDefault()
-  if (!e.repeat) act()
 })
-function frame(now: number) {
-  const { steps, alpha } = driver.advance(now)
-  if (started) for (let i = 0; i < steps && game.state.tick < end; i++) {
-    if (queued) game.send("0", Post.name, new Jump())
-    Effect.runSync(game.tick())
-    queued = false
+
+const LedgeView = Browser.scene(LedgeLogic).make({
+  view(h, { run, flying }) {
+    const score = h.get(Post) ?? 0
+    const over = run > 0 && !flying
+    return h.main(
+      h.header(
+        h.h1("Puffin Post"),
+        h.b.attr("id", "info").children(
+          over ? `Delivered ${score} of ${deliveries} letters` : `Mailbag   ${score} / ${deliveries}`)
+      ),
+      h.div.on("click", new Act()).children(h.children.post(Stage)),
+      h.footer(
+        h.p("Flap when a letter enters the striped zone.", h.br, h.small("Tap the scene or press Space.")),
+        h.button.attr("id", "go").on("click", new Act()).children(flying ? "Flap" : over ? "Play again" : "Start")
+      )
+    )
   }
-  draw(alpha)
-  requestAnimationFrame(frame)
-}
-draw(0)
-requestAnimationFrame(frame)
+})
+
+const bindings = Layer.provide(Input.layerBindings({ key: "animation" }), KeyValueStore.layerMemory)
+const fiber = Effect.runFork(
+  Effect.scoped(Browser.run(LedgeView, document.getElementById("game")!, { actions: [Wings], clock, swallow: ["Space"] }))
+    .pipe(Effect.provide(bindings))
+)
+window.addEventListener("pagehide", () => Effect.runFork(Fiber.interrupt(fiber)), { once: true })

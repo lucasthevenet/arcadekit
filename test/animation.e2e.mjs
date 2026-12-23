@@ -15,6 +15,9 @@ browserTest("animation", async open => {
       await page.waitForSelector("#zone.ready")
       await flap()
       await page.waitForSelector("#zone:not(.ready)")
+      // A flap late in the zone delivers just after the letter has left it.
+      await page.waitForFunction(text => document.getElementById("info").textContent.includes(text), text, { timeout: 500 })
+        .catch(() => {})
     }
     assert.ok((await score()).includes(text), await score())
   }
@@ -23,4 +26,4 @@ browserTest("animation", async open => {
   const { x, y, width, height } = await page.locator("#stage").boundingBox()
   await deliver(() => page.touchscreen.tap(x + width / 2, y + height / 2), "2 / 5")
   assert.ok(await page.locator(".pose").count() > 0)
-})
+}, { keyboard: true })

@@ -41,6 +41,10 @@ article{border-radius:24px;overflow:hidden;background:#172b46;box-shadow:0 0 0 1
 .lamp span{font-size:16px;font-weight:800;color:#f4f5e2;border:1.5px solid #a4c7d7;
   background:#132943;display:grid;place-items:center;border-radius:50%;width:32px;height:32px;box-shadow:0 3px 6px #071a32ad}
 .lamp .shine{opacity:0;transition:opacity .3s}
+.lamp.lit{animation:lit .44s}
+.lamp.signalled{animation:signalled .44s}
+@keyframes lit{0%{filter:brightness(1.9)}100%{filter:brightness(1)}}
+@keyframes signalled{0%{filter:brightness(1.9)}100%{filter:brightness(1)}}
 .lamp.lit .shine{opacity:1}
 .lamp.lit .glass{fill:#fffaa3}
 .lamp:enabled span{border-color:#ffdc85;color:#142138;background:#ffce62;box-shadow:0 0 0 4px #ffd67444,0 3px 6px #0e2141}

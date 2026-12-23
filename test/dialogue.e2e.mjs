@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert"
 import { build } from "esbuild"
-import { buildExample, test } from "./example-browser.mjs"
+import { buildExample, soon, tabs, test } from "./example-browser.mjs"
 import { Effect } from "effect"
 import { Session } from "arcadekit"
 import { Replay } from "arcadekit/replay"
@@ -66,29 +66,27 @@ test("The Last Ferry preserves dialogue choices across replay and reload", async
   const page = await open(1180)
   await page.addScriptTag({ content: bundle.outputFiles[0].text })
   assert.deepEqual(await page.evaluate(json => ferry.verify(json), run.json), run.checkpoints)
-  const key = k => page.keyboard.press(k)
-  assert.ok(await page.locator("#A").isDisabled())
-  await key("2")
-  assert.match(await page.locator("#line").innerText(), /ducklings/)
-  await key("1")
-  assert.equal(await page.locator("#ask").count(), 0)
-  await key("1")
-  await key("a")
-  assert.ok(await page.locator("#A").isDisabled())
-  assert.ok(await page.locator("#bell").isDisabled())
-  await key("c")
-  await key("b")
-  await key("1")
-  assert.equal(await page.locator("#badges").innerText(), "1")
-  await key("1")
-  await key("a")
-  assert.match(await page.locator("#hint").innerText(), /Try buoy B/)
-  assert.ok(await page.locator("#dock").isDisabled())
-  for (const k of ["b", "a", "c", "1"]) await key(k)
-  assert.match(await page.locator("#line").innerText(), /Safe in Moon Cove/)
-  assert.equal(await page.locator("#badges").innerText(), "2")
-  await key("r")
-  assert.equal(await page.locator("#badges").innerText(), "0")
+  const reads = (id, text) => async () => assert.match(await page.locator("#" + id).innerText(), text)
+  const off = id => async () => assert.ok(await page.locator("#" + id).isDisabled())
+  const key = async (k, ...settled) => {
+    await page.keyboard.press(k)
+    for (const check of settled) await soon(check)
+  }
+  await soon(off("A"))
+  await key("2", reads("line", /ducklings/))
+  await key("1", reads("line", /Evening, keeper/), async () => assert.equal(await page.locator("#ask").count(), 0))
+  await key("1", reads("line", /light its lantern/))
+  await key("a", off("A"), off("bell"))
+  await key("c", off("C"))
+  await key("b", off("B"))
+  await key("1", reads("badges", /^1$/))
+  await key("1", reads("line", /Moon Cove/))
+  await key("a", reads("hint", /Try buoy B/), off("dock"))
+  await key("b", reads("hint", /Next signal · A/))
+  await key("a", reads("hint", /Next signal · C/))
+  await key("c", reads("hint", /Bring the ferry in/))
+  await key("1", reads("line", /Safe in Moon Cove/), reads("badges", /^2$/))
+  await key("r", reads("badges", /^0$/))
   await page.close()
 
   const phone = await open(390, true)
@@ -105,10 +103,11 @@ test("The Last Ferry preserves dialogue choices across replay and reload", async
   }
   await phone.setViewportSize({ width: 320, height: 710 })
   for (const id of ["C", "B", "A", "dock"]) await tap(id)
-  assert.match(await phone.locator("#line").innerText(), /made it to Bellwick/)
+  await soon(async () => assert.match(await phone.locator("#line").innerText(), /made it to Bellwick/))
   assert.equal(await phone.locator("#badges").innerText(), "2")
   await tap("again")
-  assert.equal(await phone.locator("#badges").innerText(), "0")
+  await soon(async () => assert.equal(await phone.locator("#badges").innerText(), "0"))
   assert.ok(await phone.locator("#ask").isVisible())
+  await tabs(phone)
   assert.deepEqual(errors, [])
 })

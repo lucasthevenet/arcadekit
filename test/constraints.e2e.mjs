@@ -37,7 +37,7 @@ browserTest("constraints", async open => {
     bundle: true, globalName: "testBell", write: false
   })
   const page = await open(380, true)
-  await page.waitForFunction(() => document.getElementById("hero").hasAttribute("transform"))
+  await page.waitForSelector("#hero[transform]", { state: "attached" })
   await page.addScriptTag({ content: bundle.outputFiles[0].text })
   assert.equal(await page.evaluate(json => testBell.resume(json), result.checkpoint), result.end)
   await page.keyboard.down("ArrowRight")
@@ -49,4 +49,4 @@ browserTest("constraints", async open => {
   await page.mouse.down()
   await page.waitForFunction(() => document.getElementById("rings").textContent === "1")
   await page.mouse.up()
-})
+}, { keyboard: true })

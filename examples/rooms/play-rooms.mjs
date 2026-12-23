@@ -1,27 +1,6 @@
 import { standalone } from "../shared/standalone.mjs"
 
-const arrow = '<svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 13L13 3M4 3H13V12" stroke="currentColor" fill="none" stroke-width="2"/></svg>'
-await standalone("rooms", "Windward Cup", `<main>
-<header><h1><svg viewBox="0 0 60 60" aria-hidden="true"><path d="M6 42h48L44 53H15Z" fill="#153855"/><path d="M29 37V3L7 37Z" fill="#ec573e"/><path d="M34 14L53 37H34Z" fill="#138caa"/><path d="M33 3L50 7L33 11Z" fill="#ec573e"/></svg>Windward Cup</h1><span id="status">Harbor</span></header>
-<canvas id="harbor" width="1840" height="760" aria-label="The harbour before the race"></canvas>
-<div id="roster" hidden><span id="red"></span><span id="blue"></span></div>
-<section id="home">
-  <label>Skipper name <input id="name" value="Sailor" maxlength="20" autocomplete="off"></label>
-  <div class="row"><button id="solo" class="primary">Solo race</button>
-  <button id="quick" class="accent">Quick match</button><button id="private">Private room</button>
-  <button id="accept" class="primary" hidden>Accept invitation</button></div>
-</section>
-<section id="lobby" hidden><div class="row">
-  <button id="ready" class="primary">Ready</button><button id="leave">Leave lobby</button>
-</div></section>
-<section id="race" hidden><div id="game"></div></section>
-<section id="away" hidden><div class="row"><button id="resume" class="primary">Reconnect</button>
-  <button id="return">Back to port</button></div></section>
-<p role="status"></p>
-<nav aria-label="Invitation links" hidden>
-  <a id="invite" target="_blank" rel="noopener noreferrer">Invite player ${arrow}</a>
-  <a id="watch" target="_blank" rel="noopener noreferrer">Spectator link ${arrow}</a>
-</nav></main>`, `
+await standalone("rooms", "Windward Cup", `<div id="game"></div>`, `
 body{background:#fbf5e8;color:#153855;font:16px/1.5 system-ui,sans-serif}
 main{width:min(93%,910px,112vh);margin:clamp(16px,5vh,54px) auto 20px}
 header,h1,#roster,.row,nav{display:flex;align-items:center}

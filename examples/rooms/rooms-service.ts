@@ -11,15 +11,27 @@ const Hello = Schema.fromJsonString(Schema.Struct({
   name: Schema.String, code: Schema.String, credential: Schema.String
 }))
 export type Request = typeof Hello.Type
-export type Welcome = {
-  readonly id: string
-  readonly credential: string
-  readonly resumeToken: string
-  readonly seat: number | null
-  readonly invite?: string
-  readonly watch?: string
+export const Welcome = Schema.Struct({
+  id: Schema.String, credential: Schema.String, resumeToken: Schema.String, seat: Schema.NullOr(Schema.Int),
+  invite: Schema.optionalKey(Schema.String), watch: Schema.optionalKey(Schema.String)
+})
+export type Welcome = typeof Welcome.Type
+const about = {
+  id: Schema.String, name: Schema.String, ready: Schema.Boolean, reservedUntil: Schema.NullOr(Schema.Finite)
 }
-export type Lobby = Rooms.View<"Coral" | "Azure">
+/** What a page needs of a room's view. */
+export const Lobby = Schema.Struct({
+  id: Schema.String, visibility: Schema.Literals(["public", "private"]), phase: Schema.Literals(["lobby", "playing"]),
+  members: Schema.Array(Schema.Union([
+    Schema.Struct({ ...about, role: Schema.Literal("player"), seat: Schema.Int }),
+    Schema.Struct({ ...about, role: Schema.Literal("spectator") })
+  ]))
+})
+export type Lobby = typeof Lobby.Type
+const refused = Schema.Struct({ error: Schema.String })
+export const Greeting = Schema.fromJsonString(Schema.Union([refused, Welcome]))
+export const Update = Schema.fromJsonString(Schema.Union([refused, Lobby]))
+type View = Rooms.View<"Coral" | "Azure">
 type Member = Rooms.Member<"Coral" | "Azure", never>
 
 /** Every peer of the match, the pacer included, is hosted at this rate and signs its packets with this. */
@@ -54,7 +66,7 @@ export const club = Effect.gen(function*() {
   const owner = yield* Effect.scope
   const run = yield* FiberSet.makeRuntime()
 
-  function seatOf(state: Lobby, id: string) {
+  function seatOf(state: View, id: string) {
     const mine = state.members.find(member => member.id === id)
     return mine?.role === "player" ? mine.seat : null
   }

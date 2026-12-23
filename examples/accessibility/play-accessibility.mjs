@@ -1,10 +1,8 @@
 import { controls } from "../shared/controls.mjs"
 
 await controls("accessibility", "Bell Garden", {
-  body: `<section role="group"></section><div id="caption" aria-hidden="true"></div>
-<nav><button id="reset"></button><select aria-label="Language / اللغة"><option value="en">English</option><option value="ar">العربية</option></select></nav>
-<footer></footer>`,
-  hint: "", paper: "#133936", accent: "#ffe598", css: `
+  header: "", body: `<div id="game"></div>`,
+  paper: "#133936", accent: "#ffe598", css: `
 main{font-size:calc(1rem * var(--text-scale));padding-bottom:var(--safe-bottom)}
 h1{font-size:clamp(1.65em,6vw,3em)}output{font-size:1.2em}
 section{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3%;margin:2em auto 1em}

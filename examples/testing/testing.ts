@@ -37,8 +37,10 @@ export const FlightLogic = Flight.logic({
 })
 
 export type Mode = keyof typeof links
-export interface Pose { readonly tick: number; readonly y: number; readonly velocity: number }
-export interface State { readonly tick: number; readonly model: typeof Plane.Type }
+export const Pose = Schema.Struct({ tick: Schema.Int, y: Schema.Finite, velocity: Schema.Finite })
+export type Pose = typeof Pose.Type
+export const State = Schema.Struct({ tick: Schema.Int, model: Plane })
+export type State = typeof State.Type
 const pilot = Player.Id.make("0")
 
 export const openFlight = (mode: Mode) => Effect.gen(function*() {

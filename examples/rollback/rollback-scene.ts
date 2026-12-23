@@ -28,7 +28,7 @@ export const Racer = Scene.simulation({
   shares: ({ model, props }) => ({ lane: props.lane, speed: model.speed, dashes: model.dashes })
 })
 
-const sprint = Schema.Struct({ tick: Schema.Int, coral: Schema.Finite, mint: Schema.Finite })
+export const sprint = Schema.Struct({ tick: Schema.Int, coral: Schema.Finite, mint: Schema.Finite })
 export type Model = typeof sprint.Type
 export const Track = Scene.simulation({ name: "Sprint", model: sprint, shares: ({ model }) => model })
 

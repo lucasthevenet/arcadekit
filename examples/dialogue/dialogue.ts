@@ -1,11 +1,9 @@
 /**
- * The Last Ferry on the scene tree: one simulation scene holding a conversation and a quest journal.
- *
- * The page around it is hand-drawn SVG, so it hosts the session itself with `Session.run` instead of placing a
- * view: it sends the keeper's answers as player messages and reads the scene back by its contract.
+ * The Last Ferry on the scene tree: one simulation scene holding a conversation and a quest journal, and the
+ * keeper's desk around it, which turns keys into answers and explains the ones the captain refused.
  */
 import { Result, Schema } from "effect"
-import { Message, Event, Scene } from "arcadekit"
+import { Event, Input, Message, Scene, Session } from "arcadekit"
 import { Dialogue } from "arcadekit/dialogue"
 import { Quest } from "arcadekit/quests"
 
@@ -83,11 +81,10 @@ class Accepted extends Event.make("Accepted", { quest: Log.id }) {}
 export class Claimed extends Event.make("Claimed", { quest: Log.id }) {}
 class Flashed extends Event.make("Flashed", { lamp, target: Log.objective }) {}
 class Restarted extends Event.make("Restarted") {}
-// A page outside the tree hears these through the session, so it narrows a fact's body with their schemas.
-export class RadioBlocked extends Event.make("RadioBlocked", { reason: Radio.failure }) {}
-export class QuestBlocked extends Event.make("QuestBlocked", { reason: Log.failure }) {}
-export class WaitForOrders extends Event.make("WaitForOrders") {}
-export class WrongSignal extends Event.make("WrongSignal", { expected: lamp }) {}
+class RadioBlocked extends Event.make("RadioBlocked", { reason: Radio.failure }) {}
+class QuestBlocked extends Event.make("QuestBlocked", { reason: Log.failure }) {}
+class WaitForOrders extends Event.make("WaitForOrders") {}
+class WrongSignal extends Event.make("WrongSignal", { expected: lamp }) {}
 export class Answer extends Message.player("Answer", { input: { reply: Radio.reply } }) {}
 export class Signal extends Message.player("Signal", { input: { lamp } }) {}
 export class Restart extends Message.player("Restart") {}
@@ -98,6 +95,7 @@ export const Ferry = Scene.simulation({
     Answered, Accepted, Claimed, RadioBlocked, QuestBlocked, Flashed, WaitForOrders,
     WrongSignal, Restarted
   ],
+  shares: ({ model }) => model,
   invariants: {
     "One badge per claimed quest": ({ model: m }) =>
       m.badges === Log.ids.filter(quest => Log.status(m.log, quest) === "Completed").length
@@ -148,3 +146,72 @@ export const FerryLogic = Ferry.logic({
     Restart: $ => $.set(start()).emit(new Restarted())
   }
 })
+
+export const Keys = Input.actions("keeper", {
+  first: Input.button([Input.key("Digit1")]),
+  second: Input.button([Input.key("Digit2")]),
+  a: Input.button([Input.key("KeyA")]),
+  b: Input.button([Input.key("KeyB")]),
+  c: Input.button([Input.key("KeyC")]),
+  restart: Input.button([Input.key("KeyR")])
+})
+
+/** What the keeper can say now, in the order the page and the number keys offer it. */
+export function answers(m: Model) {
+  const { choices, next, ended } = Radio.view(m.radio, context(m))
+  return [
+    ...choices.map(({ reply, text, enabled }) => ({ id: reply.choice!, text, enabled, message: new Answer({ reply }) })),
+    ...(next ? [{ id: "next", text: "Back to the captain", enabled: true, message: new Answer({ reply: next }) }] : []),
+    ...(ended ? [{ id: "again", text: "Play again", enabled: true, message: new Restart() }] : [])
+  ]
+}
+/** Whether a buoy can be tapped: a dark one while lighting, any of them while guiding the ferry in. */
+export function ringable(m: Model, lamp: Lamp) {
+  const { status, objectives } = Log.view(m.log, "Beacons")
+  return Log.status(m.log, "Crossing") === "Active" ||
+    status === "Active" && objectives.find(o => o.id === lamp)!.current === 0
+}
+
+export const Desk = Scene.local({
+  name: "Desk",
+  /** Why the last answer or signal was turned down, until one is taken. */
+  model: Schema.Struct({ refusal: Schema.String }),
+  input: Keys
+})
+export const DeskLogic = Desk.logic({
+  uses: [Scene.optional(Ferry)],
+  children: () => ({ ferry: Session.local(FerryLogic) }),
+  init: () => ({ refusal: "" }),
+  on: {
+    LastFerry: {
+      Answered: $ => $.set({ refusal: "" }),
+      Flashed: $ => $.set({ refusal: "" }),
+      Restarted: $ => $.set({ refusal: "" }),
+      RadioBlocked: $ => $.set({ refusal: confused }),
+      QuestBlocked: $ => $.set({ refusal: confused }),
+      WaitForOrders: $ => $.set({ refusal: confused }),
+      WrongSignal: ($, { expected }) =>
+        $.set({ refusal: "Try buoy " + expected + " next. Follow the chart from left to right." })
+    }
+  },
+  press: {
+    first: $ => {
+      const answer = said($.get(Ferry), 0)
+      return answer ? $.send(Ferry, answer) : $
+    },
+    second: $ => {
+      const answer = said($.get(Ferry), 1)
+      return answer ? $.send(Ferry, answer) : $
+    },
+    a: $ => rung($.get(Ferry), "A") ? $.send(Ferry, new Signal({ lamp: "A" })) : $,
+    b: $ => rung($.get(Ferry), "B") ? $.send(Ferry, new Signal({ lamp: "B" })) : $,
+    c: $ => rung($.get(Ferry), "C") ? $.send(Ferry, new Signal({ lamp: "C" })) : $,
+    restart: $ => $.send(Ferry, new Restart())
+  }
+})
+const confused = "Check the captain’s latest instructions."
+function said(m: Model | undefined, at: number) {
+  const answer = m && answers(m)[at]
+  return answer?.enabled ? answer.message : undefined
+}
+const rung = (m: Model | undefined, lamp: Lamp) => m !== undefined && ringable(m, lamp)
