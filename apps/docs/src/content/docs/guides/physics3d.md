@@ -33,26 +33,28 @@ import { Effect, Option } from "effect"
 import { Scene } from "arcadekit"
 import { World } from "arcadekit/ecs"
 import { Quat, Vec3 } from "arcadekit/math"
-import { Body, Physics3D, Shape } from "arcadekit/physics/3d"
+import { Body, Shape } from "arcadekit/physics/3d"
 import { Story } from "arcadekit/testing"
 import { Rapier3D } from "@arcadekit/rapier/3d"
 
-const run = Effect.gen(function*() {
-  const physics = yield* Physics3D.Engine
-  const Tumble = Scene.simulation({ name: "Tumble", world: World.define(physics) })
-  const TumbleLogic = Tumble.logic({
-    init({ world }) {
-      const floor = Body.fixed({ shape: Shape.box(10, 0.5, 10) })
-      const crate = Body.dynamic({ shape: Shape.box(1, 1, 1), friction: 0.7, ccd: true })
-      world.spawn(Body.prefab, Body.at(floor, Vec3.make(0, -0.25, 0)))
-      world.spawn(Body.prefab, Body.at(crate, {
-        x: 0, y: 3, z: 0,
-        rotation: Quat.fromAxisAngle(Vec3.unitY, Math.PI / 4),
-        angular: Vec3.make(0, 0, 1)
-      }))
-      return {}
-    }
-  })
+const physics = Rapier3D.define({ substeps: 2 })
+const floor = Body.fixed({ shape: Shape.box(10, 0.5, 10) })
+const crate = Body.dynamic({ shape: Shape.box(1, 1, 1), friction: 0.7, ccd: true })
+
+const Tumble = Scene.simulation({ name: "Tumble", world: World.define(physics) })
+const TumbleLogic = Tumble.logic({
+  init({ world }) {
+    world.spawn(Body.prefab, Body.at(floor, Vec3.make(0, -0.25, 0)))
+    world.spawn(Body.prefab, Body.at(crate, {
+      x: 0, y: 3, z: 0,
+      rotation: Quat.fromAxisAngle(Vec3.unitY, Math.PI / 4),
+      angular: Vec3.make(0, 0, 1)
+    }))
+    return {}
+  }
+})
+
+const run = Effect.sync(() => {
   const story = Story.simulate(TumbleLogic)
   story.tick(90)
   const frame = story.world(Tumble)!.resource(physics.frame)
@@ -60,10 +62,14 @@ const run = Effect.gen(function*() {
   if (Option.isSome(hit)) console.log(hit.value.entity, hit.value.point)
 })
 
-await Effect.runPromise(run.pipe(Effect.provide(Rapier3D.layer({ substeps: 2 }))))
+await Effect.runPromise(run.pipe(Effect.provide(physics.layer)))
 ```
 
-Use `yield* Rapier3D.make(options)` inside `Effect.scoped` to acquire a solver directly. The same [physics phase, contact ordering, groups and snapshot rules](/guides/physics2d/#connecting-game-systems) apply in 3D. The default gravity is `{ x: 0, y: -9.81, z: 0 }`. Keep the layer or scope alive for the entire session, including restores and historical queries. A restore requires matching dimension, Rapier version and settings.
+`Rapier3D.define` does not load the solver, so you can declare the definition, scenes, logic and views anywhere, including at the top of a module. `Session.run`, `Browser.run` and `Story.simulate` must happen under the layer. Keep it provided for the entire session, including restores and historical queries.
+
+To keep a scene independent of the solver, build it inside the program from `yield* Physics3D.Engine` and provide `Rapier3D.layer(options)`. Domino Run works this way. `Rapier3D.make(options)` returns the value of that service and runs its solver in the current scope.
+
+The same [physics phase, contact ordering, groups and snapshot rules](/guides/physics2d/#connecting-game-systems) apply in 3D. The default gravity is `{ x: 0, y: -9.81, z: 0 }`. A restore requires matching dimension, Rapier version and settings.
 
 Set `lengthUnit` to the typical size of a dynamic body in metres (default `1`). Rapier uses it to scale contact prediction and solver tolerances. [Domino Run](../../../../../../examples/dominoes/dominoes.ts) uses `lengthUnit: 0.05` for 5 cm tiles, keeping the prediction distance smaller than the gap between neighbours. Gravity and the simulation clock stay the same.
 

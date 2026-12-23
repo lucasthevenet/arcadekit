@@ -1,6 +1,7 @@
-import type { Effect, Scope } from "effect"
+import type { Effect, Layer, Scope } from "effect"
 import { Entity, Phase, Prefab, Query, System, World } from "arcadekit/ecs"
 import { Body, Groups, Physics2D, Shape } from "arcadekit/physics/2d"
+import { Plugin } from "arcadekit/plugins"
 import { Rapier2D } from "@arcadekit/rapier/2d"
 
 declare const engine: Physics2D.Integration
@@ -8,6 +9,13 @@ declare const ref: Entity.Ref
 const config = Physics2D.define({ gravity: { x: 0, y: -10 } })
 const acquire: Effect.Effect<Physics2D.Integration, Rapier2D.InitializationError, Scope.Scope> = Rapier2D.make(config)
 void acquire
+const physics: Rapier2D.Definition = Rapier2D.define(config)
+const running: Layer.Layer<never, Rapier2D.InitializationError> = physics.layer
+const assembled: typeof running = Plugin.assemble([Plugin.define({ id: "physics", version: 1, ...physics })]).layer
+void assembled
+// @ts-expect-error the solver can fail to load
+const infallible: Layer.Layer<never> = physics.layer
+World.define(physics)
 const orb = Body.dynamic({ shape: Shape.circle(0.5), groups: Groups.make(1, 2) })
 const prefab = Prefab.make("Orb", Body.parts)
 const level = World.define(engine)

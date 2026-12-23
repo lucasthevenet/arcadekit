@@ -1,4 +1,4 @@
-import type { Effect, Scope } from "effect"
+import type { Effect, Layer, Scope } from "effect"
 import { Entity, Phase, Prefab, Query, System, World } from "arcadekit/ecs"
 import { Quat, Vec2, Vec3 } from "arcadekit/math"
 import { Body, Groups, Physics3D, Shape } from "arcadekit/physics/3d"
@@ -9,6 +9,12 @@ declare const ref: Entity.Ref
 const settings = Physics3D.define({ gravity: Vec3.make(0, -9.81, 0) })
 const acquire: Effect.Effect<Physics3D.Integration, Rapier3D.InitializationError, Scope.Scope> = Rapier3D.make(settings)
 void acquire
+const physics: Rapier3D.Definition = Rapier3D.define(settings)
+const running: Layer.Layer<never, Rapier3D.InitializationError> = physics.layer
+void running
+// @ts-expect-error the solver can fail to load
+const infallible: Layer.Layer<never> = physics.layer
+World.define(physics)
 const rotation = Quat.fromAxisAngle(Vec3.unitZ, 0.6)
 const block = Body.dynamic({
   shape: Shape.compound([

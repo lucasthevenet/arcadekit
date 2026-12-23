@@ -1,17 +1,10 @@
 import R from "@dimforge/rapier3d-compat"
-import { Entity, Query } from "arcadekit/ecs"
+import { Entity } from "arcadekit/ecs"
 import { Quat, Vec3 } from "arcadekit/math"
 import { Body, Groups, type Joint, type Shape } from "arcadekit/physics/3d"
 import { reconcile, type Binding as Link } from "../../internal/bodies.js"
 import { connect } from "../../internal/joints.js"
-
-type Parts = typeof Body.parts
-export const bodies: Query.Query<Pick<Parts, "body">, Omit<Parts, "body">, never> = Query.make({
-  read: { body: Body.Config },
-  write: { pose: Body.Pose, velocity: Body.Velocity, impulse: Body.Impulse }
-})
-type Rows = Query.Rows<typeof bodies>
-type Row = Query.Row<typeof bodies>
+import type { Row, Rows } from "./rows.js"
 
 export type Binding = Link<Body.Definition>
 

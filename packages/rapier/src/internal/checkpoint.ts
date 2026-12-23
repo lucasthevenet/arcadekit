@@ -60,7 +60,7 @@ export function restore<W extends World, B extends Material>(
 
 /** Snapshots own private binary data. Only explicit scene checkpoints pay for Base64. */
 export function frames<B extends Material, F extends { readonly contacts: readonly Physics.Contact[] }, const N extends string>(
-  name: N, version: string, settings: string, config: Schema.Codec<B>, empty: Snapshot<B>,
+  name: N, version: string, settings: string, config: Schema.Codec<B>, empty: () => Snapshot<B>,
   validate: (snapshot: Snapshot<B>) => void, create: (snapshot: Snapshot<B>) => F
 ) {
   const link = Schema.Struct({ entity: Physics.entityRef, config, body: Schema.Finite, collider: Schema.Finite })
@@ -106,6 +106,6 @@ export function frames<B extends Material, F extends { readonly contacts: readon
       return { ...data, version, settings, checksum: checksum(data) }
     })
   }))
-  const resource = Resource.make(name, codec, () => wrap(empty))
+  const resource = Resource.make(name, codec, () => wrap(empty()))
   return { resource, unwrap, wrap }
 }

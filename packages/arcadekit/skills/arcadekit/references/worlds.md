@@ -85,11 +85,11 @@ Read [Levels](https://arcadekit.dev/guides/level/), [Math and spatial queries](h
 | 2D | `Body`, `Shape`, `Joint`, `Physics2D` from `arcadekit/physics/2d` | `Rapier2D` from `@arcadekit/rapier/2d` with `@dimforge/rapier2d-compat` |
 | 3D | `Body`, `Shape`, `Joint`, `Physics3D` from `arcadekit/physics/3d` | `Rapier3D` from `@arcadekit/rapier/3d` with `@dimforge/rapier3d-compat` |
 
-Install `@arcadekit/rapier` at the core version and the solver peer for your dimension. Check its required version in the adapter manifest. Acquire `Rapier2D.make` or `Rapier3D.make` in an Effect scope around the contract and the entire run. Include the physics plan in `World.define`. Spawn bodies with `Body.prefab` and `Body.at`. Read the resulting frame with `world.resource(physics.frame)`.
+Install `@arcadekit/rapier` at the core version and the solver peer for your dimension. Check its required version in the adapter manifest. Describe the physics with `Rapier2D.define` or `Rapier3D.define` and pass the result to `World.define`. The definition does not load the solver, so declare it, the scenes and the views at the top of a module. Provide `physics.layer` to the program. `Session.run`, `Browser.run` and `Story.simulate` must happen under that layer, or the scene throws when it starts. Spawn bodies with `Body.prefab` and `Body.at`. Read the resulting frame with `world.resource(physics.frame)`.
 
 Use metres, seconds and radians. `Shape.box` takes full dimensions. Apply controls in intent or motion and let the physics phase integrate bodies. Directly setting `Body.Pose` teleports a body. Read contacts after physics. For one reward per contact use the `begin` phase and account for sensors. A persisting overlap can produce `stay` every tick.
 
-The optional harbor editor previews how far a ferry can approach a pier before contact. The editor owns the solver scope. Its preview uses metres and a top-down view, independent of the race's logical screen coordinates.
+The optional harbor editor previews how far a ferry can approach a pier before contact. The solver loads when the editor runs `preview` and closes with it. The preview uses metres and a top-down view, independent of the race's logical screen coordinates.
 
 ```ts
 // src/editor/DockPreview.ts
@@ -100,27 +100,30 @@ import { Body, Shape } from "arcadekit/physics/2d"
 import { Story } from "arcadekit/testing"
 import { Rapier2D } from "@arcadekit/rapier/2d"
 
-export const preview = Effect.scoped(Effect.gen(function*() {
-  const physics = yield* Rapier2D.make({ gravity: { x: 0, y: 0 } })
-  const Preview = Scene.simulation({ name: "DockPreview", world: World.define(physics) })
-  const PreviewLogic = Preview.logic({
-    init: ({ world }) => {
-      const pier = Body.fixed({ shape: Shape.box(1, 8) })
-      const hull = Body.dynamic({ shape: Shape.box(2, 1) })
-      world.spawn(Body.prefab, Body.at(pier, { x: 6, y: 0 }))
-      world.spawn(Body.prefab, Body.at(hull, { x: 0, y: 0, vx: 3 }))
-      return {}
-    }
-  })
+const physics = Rapier2D.define({ gravity: { x: 0, y: 0 } })
+const pier = Body.fixed({ shape: Shape.box(1, 8) })
+const hull = Body.dynamic({ shape: Shape.box(2, 1) })
 
+const Preview = Scene.simulation({ name: "DockPreview", world: World.define(physics) })
+const PreviewLogic = Preview.logic({
+  init: ({ world }) => {
+    world.spawn(Body.prefab, Body.at(pier, { x: 6, y: 0 }))
+    world.spawn(Body.prefab, Body.at(hull, { x: 0, y: 0, vx: 3 }))
+    return {}
+  }
+})
+
+export const preview = Effect.sync(() => {
   const story = Story.simulate(PreviewLogic)
   for (let tick = 1; tick <= 180; tick++) {
     story.tick()
     const frame = story.world(Preview)!.resource(physics.frame)
     if (frame.contacts.some(contact => contact.phase === "begin")) return tick
   }
-}))
+}).pipe(Effect.provide(physics.layer))
 ```
+
+To keep a scene independent of the solver, build it inside the program from `yield* Physics2D.Engine` and provide `Rapier2D.layer(options)`. `Rapier2D.make(options)` returns the value of that service and runs its solver in the current scope.
 
 To route contacts through scene handlers, declare `Physics2D.Contact` or `Physics3D.Contact` in the contract's `messages`. Emit gameplay events explicitly for observers. Keep the solver alive for queries, restored branches and replay. Match the engine version and settings when restoring.
 

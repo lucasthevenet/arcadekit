@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
-import { Effect, Option, Schema } from "effect"
+import { Effect, Exit, Layer, Option, Schema, Scope } from "effect"
 import { Input, Player, Scene, Session } from "arcadekit"
 import { Entity, Phase, Query, System, World } from "arcadekit/ecs"
 import { Quat, Vec3 } from "arcadekit/math"
@@ -330,6 +330,7 @@ it.effect("corrupt, foreign and incompatible 3D snapshots are rejected and close
     const save = story.checkpoint()
     const json = JSON.parse(save)
     const info = json.nodes[0].world.resources[0]
+    assert.equal(info.version, "rapier3d/0.21.0/1")
     for (const patch of [{ version: "rapier2d/0.21.0/1" }, { bytes: "invalid" }, { checksum: 0 }, { links: [] }]) {
       json.nodes[0].world.resources[0] = { ...info, ...patch }
       assert.throws(() => story.restore(JSON.stringify(json)), Session.InvalidCheckpoint)
@@ -345,6 +346,33 @@ it.effect("corrupt, foreign and incompatible 3D snapshots are rejected and close
   assert.throws(() => story.tick(), /scope has closed/)
   assert.equal(story.checkpoint(), save)
 }))
+
+it.effect("a 3D scene declared from a definition runs while any scope is open and matches one built from make", () =>
+  Effect.gen(function*() {
+    const spin = Body.at(Body.dynamic({ shape: Shape.box(1, 2, 3) }), { ...Vec3.zero, angular: Vec3.unitY })
+    const physics = Rapier3D.define({ lengthUnit: 0.5 })
+    const { StudioLogic } = arena(physics, spin)
+    assert.throws(() => Story.simulate(StudioLogic), /scope has closed or was never opened.*`layer`/)
+    const open = Effect.gen(function*() {
+      const scope = yield* Scope.make()
+      yield* Layer.buildWithScope(physics.layer, scope)
+      return Scope.close(scope, Exit.void)
+    })
+    const [closeOne, closeTwo] = yield* Effect.all([open, open], { concurrency: 2 })
+    const story = Story.simulate(StudioLogic)
+    story.tick()
+    yield* closeOne
+    story.tick()
+    yield* closeTwo
+    assert.throws(() => story.tick(), /scope has closed/)
+    yield* Effect.sync(() => story.tick()).pipe(Effect.provide(physics.layer))
+    const steady = yield* Effect.scoped(Effect.map(Rapier3D.make({ lengthUnit: 0.5 }), made => {
+      const other = Story.simulate(arena(made, spin).StudioLogic)
+      other.tick(3)
+      return other.checkpoint()
+    }))
+    assert.equal(story.checkpoint(), steady)
+  }))
 
 it.effect("invalid 3D shapes, body options, engine settings and undeclared events fail early", () =>
   Effect.gen(function*() {
