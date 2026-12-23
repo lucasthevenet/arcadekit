@@ -32,10 +32,11 @@ import { join as joinMatch, type Client } from "../../server/SessionHost.js"
 
 const seatIds = (count: number) => Array.from({ length: count }, (_, slot) => PlayerId.make(String(slot)) as string)
 
-/** What a command or a feed hands back: the message, and the seat whose frame carries it. */
+/** What a command or a feed hands back: the message, the seat whose frame carries it, and the key of the feed. */
 interface Reply {
   readonly result: unknown
   readonly seat: string
+  readonly feed?: string
 }
 
 /** What a view raised: input for every scene that listens to it, or a message for the view's own local scene. */
@@ -230,6 +231,11 @@ export function shell<E = never, R = never>(
     const made: Note[] = []
     pending.set(seat, made)
     return made
+  }
+
+  /** Drop what a stopped feed has handed over and no tick has taken yet. */
+  function forget(path: string, feed: string) {
+    for (const [seat, notes] of pending) pending.set(seat, notes.filter(note => note.to !== path || note.feed !== feed))
   }
 
   /** Forget one life of a session node and queue the scope its link lives in for closing. */
@@ -510,8 +516,14 @@ export function shell<E = never, R = never>(
         const owner = yield* owned(node)
         const held = owners.get(node.path)!.feeds
         if (stream === null) held.delete(key)
-        else held.set(key, { key, stream: Stream.map(stream as Stream.Stream<unknown>, result => ({ result, seat })) })
+        else {
+          held.set(key, {
+            key, stream: Stream.map(stream as Stream.Stream<unknown>, result => ({ result, seat, feed: key }))
+          })
+        }
         yield* Effect.ignore(owner.subscriptions([...held.values()]))
+        // The feed ran on until here, so it may have spoken while this tick closed a link.
+        if (stream === null) forget(node.path, key)
       }
     })
   }
@@ -525,11 +537,11 @@ export function shell<E = never, R = never>(
       const { path, mounted } = node
       // Its own scope, so that a scene that ends leaves nothing behind in the scope of a host that runs for hours.
       const scope = yield* Scope.fork(yield* Effect.scope)
-      const owner = yield* Command.open<Reply>(({ result, seat }) => {
+      const owner = yield* Command.open<Reply>(({ result, seat, feed }) => {
         const tag = (result as { readonly _tag?: string } | null)?._tag
         if (typeof tag !== "string") return
         if (state.nodes.some(node => node.path === path && node.mounted === mounted)) {
-          queue(seat).push({ to: path, tag, body: result })
+          queue(seat).push({ to: path, tag, body: result, ...(feed !== undefined && { feed }) })
         }
       }, { onDefect: cause => console.error(`A command of ${path} failed`, cause) }).pipe(Scope.provide(scope))
       owners.set(path, { mounted, owner, scope, feeds: new Map() })

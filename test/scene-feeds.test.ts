@@ -1,7 +1,7 @@
 /** Command tickets and long-lived feeds in a local scene: their schedules, and what unmounting stops. */
-import { Deferred, Effect, Queue, Schema, Stream } from "effect"
+import { Deferred, Effect, Layer, Queue, Schema, Stream } from "effect"
 import { describe, expect, it } from "vitest"
-import { Message, Scene } from "arcadekit"
+import { Input, Message, Scene, Session } from "arcadekit"
 import { Command } from "arcadekit/commands"
 import { Browser } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
@@ -158,5 +158,92 @@ describe("a feed in a local scene", () => {
       yield* Effect.sleep("10 millis")
       yield* story.tick(2)
       expect((yield* story.model(Beat))?.pulse).toBe(1)
+    }))))
+
+  /** A message that says which stream it came from, so a case can tell an old feed from the one that replaced it. */
+  class Heard extends Message.make("Heard", { from: Schema.String }) {}
+  const Log = Schema.Struct({ heard: Schema.Array(Schema.String) })
+  const saying = (from: string, beats: Queue.Dequeue<void>) =>
+    Stream.map(Stream.fromQueue(beats), () => new Heard({ from }))
+
+  it("hears nothing more from a feed it stopped, though more was already waiting", () =>
+    Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+      const old = yield* Queue.make<void>(), other = yield* Queue.make<void>()
+      const Listener = Scene.local({ name: "Listener", model: Log, accepts: [Heard, Listen] })
+      const ListenerLogic = Listener.logic({
+        init: () => ({ heard: [] }),
+        on: {
+          Listen: $ => $.watch("line", saying("old", old)).watch("other", saying("other", other)),
+          // The first word is enough: this feed is replaced under its own key, and the other one goes on.
+          Heard: ($, { from }) => {
+            const next = $.evolve({ heard: heard => [...heard, from] })
+            return from === "old" ? next.unwatch("line").watch("line", saying("new", old)) : next
+          }
+        }
+      })
+      const story = yield* Story.run(Browser.scene(ListenerLogic).make({ view: h => h.p.children("line") }))
+      yield* story.send(Listener, new Listen({ on: true }))
+      yield* story.tick(2)
+
+      // Three words of one feed and one of another are waiting when the next tick starts.
+      yield* Queue.offerAll(old, [undefined, undefined, undefined])
+      yield* Queue.offer(other, undefined)
+      yield* Effect.sleep("10 millis")
+      yield* story.tick(3)
+      expect((yield* story.model(Listener))?.heard).toEqual(["old", "other"])
+
+      // The feed that took its place under the same key is heard.
+      yield* Queue.offer(old, undefined)
+      yield* Effect.sleep("10 millis")
+      yield* story.tick(2)
+      expect((yield* story.model(Listener))?.heard).toEqual(["old", "other", "new"])
+    }))))
+
+  it("hears nothing from a feed that speaks while the tick that stopped it is closing a link", () =>
+    Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+      const line = yield* Queue.make<void>(), bell = yield* Queue.make<void>()
+      let left = 0
+      const Track = Scene.simulation({ name: "Track" })
+      const Reins = Input.actions("Reins", { Leave: Input.button([Input.key("KeyL")]) })
+      const Rider = Scene.local({
+        name: "Rider", model: Schema.Struct({ riding: Schema.Boolean, ...Log.fields }), accepts: [Heard], input: Reins
+      })
+      const RiderLogic = Rider.logic({
+        init: () => ({ riding: true, heard: [] }),
+        children: ({ model }) => ({ track: model.riding && Session.online(Track.logic({}), { room: "track" }) }),
+        on: {
+          Heard: ($, { from }) => $.evolve({ heard: heard => [...heard, from] }),
+          Leave: $ => $.evolve({ riding: false }).unwatch("line")
+        },
+        step: $ => $.model.riding ? $.watch("line", saying("line", line)).watch("bell", saying("bell", bell)) : $
+      })
+      // Leaving the room takes a while, and both feeds hear about it first.
+      const transport = Layer.succeed(Session.Transport)(Session.Transport.of({
+        join: () => Effect.andThen(
+          Effect.addFinalizer(() => Effect.gen(function*() {
+            yield* Queue.offer(line, undefined)
+            yield* Queue.offer(bell, undefined)
+            yield* Effect.sleep("10 millis")
+            left++
+          })),
+          Effect.never
+        )
+      }))
+      yield* Effect.gen(function*() {
+        const story = yield* Story.run(
+          Browser.scene(RiderLogic).make({ view: h => h.p.children("rider") }), { actions: [Reins], seats: 2 }
+        )
+        yield* story.tick(2)
+        yield* Queue.offer(line, undefined)
+        yield* Effect.sleep("10 millis")
+        yield* story.tick()
+        expect((yield* story.model(Rider))?.heard).toEqual(["line"])
+
+        // The other seat leaves, so the feed it stops is not one of its own.
+        yield* story.press(1, Reins.Leave)
+        yield* story.tick(2)
+        expect(left).toBe(1)
+        expect(yield* story.model(Rider)).toEqual({ riding: false, heard: ["line", "bell"] })
+      }).pipe(Effect.provide(transport))
     }))))
 })

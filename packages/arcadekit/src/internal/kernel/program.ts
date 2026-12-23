@@ -562,6 +562,8 @@ export function program(root: Record_, {
     let settled = new Map(order.map(live => [live, live.node.model]))
     let outbox: (Mail & { readonly sender: Live; readonly cause: string | null })[] = []
     let facts: (Fact & { readonly sender: Live })[] = []
+    /** The feeds a scene has stopped in this tick. What one of them had already handed over is not heard after that. */
+    const stopped = new Map<Live, Set<string>>()
     /** By the sender's place in the tree. The sort is stable, so what one sender did stays in call order. */
     const ordered = <A extends { readonly sender: Live }>(sent: readonly A[]) =>
       sent.toSorted((a, b) => order.indexOf(a.sender) - order.indexOf(b.sender))
@@ -616,7 +618,10 @@ export function program(root: Record_, {
       const seat = live.owner ?? live.node.opener ?? cause ?? player ?? roster[0]
       if (seat === undefined) return
       for (const effect of end.effects) probe.ran?.(live.node.path, effect, seat)
-      for (const { key, stream } of end.feeds) probe.watched?.(live.node.path, key, stream, seat)
+      for (const { key, stream } of end.feeds) {
+        if (stream === null) stopped.set(live, (stopped.get(live) ?? new Set()).add(key))
+        probe.watched?.(live.node.path, key, stream, seat)
+      }
       for (const raised of end.presses) probe.pressed?.(raised, seat)
     }
 
@@ -677,6 +682,7 @@ export function program(root: Record_, {
         for (const message of frames[player]?.messages ?? []) {
           const note = noteOf(message)
           if (note === undefined || note.to !== node.path) continue
+          if (note.feed !== undefined && stopped.get(live)?.has(note.feed)) continue
           // A simulation is told things by its authority alone. Whatever a player does there is input.
           const admitted = tier === "local"
             ? scene.update?.[note.tag] !== undefined && listens(live, player)

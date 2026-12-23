@@ -23,6 +23,8 @@ export interface Note {
   readonly to: string
   readonly tag: string
   readonly body?: unknown
+  /** Local tier only: the key of the feed it came from. A scene that has stopped the feed does not hear it. */
+  readonly feed?: string
 }
 
 /** What a scene emitted in a committed tick, as a local scene and a policy hear it. */
