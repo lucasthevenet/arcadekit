@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert"
 import { build } from "esbuild"
-import { buildExample, soon, test } from "./example-browser.mjs"
+import { buildExample, soon, tabs, test } from "./example-browser.mjs"
 import { Effect } from "effect"
 import { Session } from "arcadekit"
 import { Replay } from "arcadekit/replay"
@@ -108,5 +108,6 @@ test("The Last Ferry preserves dialogue choices across replay and reload", async
   await tap("again")
   await soon(async () => assert.equal(await phone.locator("#badges").innerText(), "0"))
   assert.ok(await phone.locator("#ask").isVisible())
+  await tabs(phone)
   assert.deepEqual(errors, [])
 })

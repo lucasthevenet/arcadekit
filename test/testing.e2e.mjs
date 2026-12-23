@@ -43,4 +43,4 @@ browserTest("testing", async open => {
   await phone.waitForSelector('aside[data-result="passed"]')
   assert.equal(await phone.getAttribute("aside", "data-replay"), null)
   assert.ok(await phone.evaluate(() => document.body.scrollWidth <= innerWidth))
-})
+}, { keyboard: true })

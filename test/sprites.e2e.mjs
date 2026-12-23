@@ -17,4 +17,4 @@ browserTest("sprites", async open => {
   await page.waitForFunction(() => document.querySelector("output").value.includes("1 /"))
   await page.click("#play")
   await soon(async () => assert.equal(await page.textContent("#play"), "Resume"))
-})
+}, { keyboard: true })

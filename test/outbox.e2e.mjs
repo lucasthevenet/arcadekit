@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { buildExample, soon, test } from "./example-browser.mjs"
+import { buildExample, soon, tabs, test } from "./example-browser.mjs"
 
 test("IndexedDB recovers a lost reply after reload", async ({ browser }) => {
   const html = await buildExample("outbox")
@@ -28,5 +28,6 @@ test("IndexedDB recovers a lost reply after reload", async ({ browser }) => {
   await page.reload()
   await wait("delivered · 2")
   assert.ok(await page.isDisabled("#retry"))
+  await tabs(page)
   assert.deepEqual(errors, [])
 })

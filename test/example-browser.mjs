@@ -29,7 +29,7 @@ export async function buildExample(name) {
 export const soon = check => vi.waitFor(check, { timeout: 5000, interval: 20 })
 
 /** Tab still walks the page: a game takes the keys it plays with and leaves the rest to the browser. */
-async function tabs(page) {
+export async function tabs(page) {
   await page.waitForSelector("button:enabled")
   for (let i = 0; i < 12; i++) {
     await page.keyboard.press("Tab")
@@ -38,7 +38,11 @@ async function tabs(page) {
   assert.fail("Tab never reached a button")
 }
 
-export function browserTest(name, check) {
+/**
+ * `keyboard` also checks that Tab still reaches the page's buttons. A page that leaves `swallow` at its default keeps
+ * Tab from the browser, so only the examples that name their own keys ask for it.
+ */
+export function browserTest(name, check, { keyboard = false } = {}) {
   let html
   beforeAll(async () => { html = await buildExample(name) })
   test(name + " standalone game", async ({ browser }) => {
@@ -55,7 +59,7 @@ export function browserTest(name, check) {
       return page
     }
     await check(open)
-    await tabs(await open())
+    if (keyboard) await tabs(await open())
     assert.deepEqual(errors, [])
   })
 }

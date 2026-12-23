@@ -22,4 +22,4 @@ browserTest("rollback", async open => {
   // The lab reads prediction and correction out of Coral's own session, so both lanes really moved.
   assert.ok(await page.evaluate(() =>
     document.querySelector("canvas").getContext("2d").getImageData(400, 170, 1, 1).data[3] === 255))
-})
+}, { keyboard: true })

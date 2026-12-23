@@ -26,4 +26,4 @@ browserTest("animation", async open => {
   const { x, y, width, height } = await page.locator("#stage").boundingBox()
   await deliver(() => page.touchscreen.tap(x + width / 2, y + height / 2), "2 / 5")
   assert.ok(await page.locator(".pose").count() > 0)
-})
+}, { keyboard: true })

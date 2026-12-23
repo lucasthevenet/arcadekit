@@ -37,4 +37,4 @@ browserTest("accessibility", async open => {
   await page.waitForFunction(() => !document.querySelector("main").hasAttribute("dir"))
   assert.equal(await page.locator("div[role=status]").count(), 0)
   assert.equal(await buttons.count(), 0, "The host takes down what it mounted")
-})
+}, { keyboard: true })

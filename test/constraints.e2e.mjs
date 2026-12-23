@@ -49,4 +49,4 @@ browserTest("constraints", async open => {
   await page.mouse.down()
   await page.waitForFunction(() => document.getElementById("rings").textContent === "1")
   await page.mouse.up()
-})
+}, { keyboard: true })

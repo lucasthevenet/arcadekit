@@ -16,7 +16,7 @@ browserTest("rooms", async open => {
   await p.tap("#resume")
   await p.waitForSelector("#race:visible")
   assert.equal(await p.textContent("#status"), "Coral")
-})
+}, { keyboard: true })
 
 test("matchmaking, invitations, spectator access and reconnection over WebSockets", async ({ browser }) => {
   const scope = Scope.makeUnsafe()

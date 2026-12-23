@@ -21,4 +21,4 @@ browserTest("timeline", async open => {
   await page.tap("#reset")
   await page.waitForFunction(() => +document.querySelector("#seek").value < 30)
   assert.equal(await page.innerText("#cue"), "Departure")
-})
+}, { keyboard: true })

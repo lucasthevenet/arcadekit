@@ -13,4 +13,4 @@ browserTest("particles", async open => {
   await reads("2400 sparks · 350 dropped")
   await page.click("#pause")
   await page.waitForFunction(() => parseInt(document.querySelector("output").value) < 2400)
-})
+}, { keyboard: true })
