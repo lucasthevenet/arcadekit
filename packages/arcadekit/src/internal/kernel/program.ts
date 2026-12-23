@@ -1,8 +1,8 @@
 /**
- * The tick of the scene design as a pure function: admit, route, round 0, more rounds, commit. Both tiers run it.
+ * The tick as a pure function: admit, route, round 0, more rounds, commit. Both tiers run it.
  *
- * It is a port of `design/rendering-api/model/kernel.ts`, and the conformance suite in `test/scene-kernel.test.ts`
- * runs the same 49 checks against both, so the semantics cannot drift.
+ * The conformance suite in `test/scene-kernel.test.ts` runs the same checks against this kernel and against the small
+ * model in `test/scene-kernel-model`, so the semantics cannot drift.
  */
 import type * as Context from "effect/Context"
 import type { Id as PlayerId } from "../../Player.js"

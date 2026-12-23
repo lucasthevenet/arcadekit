@@ -160,7 +160,7 @@ describe("kernel sessions", () => {
   }))
 })
 
-// A policy that answers a confirmed event with a `Message.authority`, which is decision D2 of the plan ---------------
+// A policy that answers a confirmed event with a `Message.authority` -----------------------------------------------
 
 class Scored extends Event.make("Scored", { points: Schema.Int }) {}
 class Awarded extends Message.authority("Awarded", { input: { total: Schema.Int } }) {}
