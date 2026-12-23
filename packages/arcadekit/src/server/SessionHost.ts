@@ -300,9 +300,12 @@ export function host<E = never, R = never, L extends AnyLogic = AnyLogic>(
       peer.ticks.add(tick)
       const given = peer.publisher === undefined ? frame : addressed(from, frame)
       if (tick > confirmed.tick) return session.line.submit(tick, from, given)
-      // Its tick is settled, so what it held is history. What the player did once still happens, in the next open tick,
-      // and only once, however often the link repeats the packet.
-      const did = again ? undefined : once(given)
+      if (again) return
+      // Its tick is settled and stays as it was. What the newest frame holds is what the player holds now, so the open
+      // ticks are predicted from it. What the player did once still happens, in the next open tick, and only once,
+      // however often the link repeats the packet.
+      if (tick === peer.heard) session.line.hold(from, given)
+      const did = once(given)
       if (did !== undefined && peer.late.length < window) peer.late.push(did)
     }
 
