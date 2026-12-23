@@ -135,9 +135,6 @@ Effect.runSync(Property.run(DropLogic, { seed: 1, roster: [], ticks: [] }))
 Effect.runSync(Story.simulate(PlainLogic))
 Effect.runSync(Story.scene(PlainLogic, { stubs: [] }))
 Effect.runSync(Property.check(PlainLogic))
-// @ts-expect-error a plugin's world is checked by the solver that wrote it
-Effect.runSync(build.restore(""))
-Effect.runSync(Plugin.assemble([{ id: "mine", version: 1, resources: [Mine] }]).restore(""))
 const Missing = Scene.simulation({ name: "Missing", shares: () => 1 })
 const Lost = Scene.simulation({ name: "Lost", world: level }).logic({ uses: [Missing] })
 // @ts-expect-error a scene out of scope is still refused

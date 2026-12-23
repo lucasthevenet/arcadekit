@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { it } from "@effect/vitest"
 import { Context, Effect, Layer, Schema } from "effect"
-import { Session } from "arcadekit"
+import { Scene, Session } from "arcadekit"
 import { Phase, Resource, System } from "arcadekit/ecs"
 import { Scalar } from "arcadekit/math"
 import { Plugin } from "arcadekit/plugins"
@@ -42,22 +42,22 @@ const KitePlugin = Plugin.define({
 })
 const festival = (strength: number) => Plugin.assemble([KitePlugin, breeze(strength)], { require: ["replay"] })
 
-it.effect("dependency order, schedules, configuration and checkpoint contracts are stable", () => Effect.gen(function*() {
+it.effect("dependency order, schedules, configuration and checkpoints are stable", () => Effect.gen(function*() {
   const plan = festival(2)
   const other = Plugin.assemble([breeze(2), KitePlugin])
   assert.equal(plan.build, other.build)
   assert.deepEqual(plan.manifest.map(p => p.id), ["weather", "kite"])
   assert.deepEqual(plan.world.plan.map(s => s.name), ["Breeze", "Sail"])
-  // A kernel scene owns its world, so what a plan round trips here is world data rather than a stepped scene's.
-  const state = plan.world.initial(world => {
-    world.setResource(Height, 151.5)
-    world.setResource(Wind, .375)
-  })
-  const key = yield* Plugin.contract(plan, state)
-  const restored = yield* other.restore(plan.capture(state))
-  assert.equal(key, other.digest(restored))
-  assert.equal(restored.resource(Height), state.resource(Height))
-  assert.match((yield* Effect.flip(festival(3).restore(plan.capture(state)))).message, /Incompatible/)
+  const play = ({ world }: typeof plan) =>
+    Story.simulate(Scene.simulation({ name: "Festival", world }).logic({ init: () => ({}) }))
+  const story = yield* play(plan), same = yield* play(other), stronger = yield* play(festival(3))
+  story.tick(10)
+  same.restore(story.checkpoint())
+  story.tick(10)
+  same.tick(10)
+  assert.equal(same.checkpoint(), story.checkpoint())
+  // The world carries the fingerprint of its build, so a save does not load under another configuration.
+  assert.throws(() => stronger.restore(story.checkpoint()), Session.InvalidCheckpoint)
   const config = { a: [2, 3] }
   const p = Plugin.define({ id: "a", version: 1, config })
   config.a.push(4)

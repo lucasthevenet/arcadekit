@@ -1,4 +1,4 @@
-import * as Context from "effect/Context"
+import type * as Context from "effect/Context"
 import { freeze } from "../../internal/data.js"
 import { type Load, PhysicsLoad } from "../../internal/world.js"
 import type * as Component from "../Component.js"
@@ -47,7 +47,7 @@ export function checkpoints(
     }
   }
 
-  function decode(raw: unknown, services = Context.empty()): Store {
+  function decode(raw: unknown, services: Context.Context<never>): Store {
     checkKeys(raw, ["layout", "generations", "free", "rows", "resources", "links"])
     const { generations, free, rows, resources: values, links } = raw
     if (JSON.stringify(raw.layout) !== signature) throw new TypeError("World layout or version mismatch")

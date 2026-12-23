@@ -1,5 +1,3 @@
-import type * as Context from "effect/Context"
-import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import * as Schema from "effect/Schema"
 import type { Any as Component } from "../ecs/Component.js"
@@ -9,8 +7,6 @@ import type { System } from "../ecs/System.js"
 import * as World from "../ecs/World.js"
 import { hash } from "../replay/values.js"
 import { freeze } from "../internal/data.js"
-import { InvalidCheckpoint } from "../internal/errors.js"
-import type { Needs } from "../internal/world.js"
 
 export type Capability = "headless" | "replay" | "rollback"
 export interface Definition {
@@ -128,31 +124,5 @@ export function assemble<const P extends Definition>(plugins: readonly P[], opti
   }) as unknown as World.World<C, R, L>
   let layer: Layer.Layer<never, unknown, unknown> = Layer.empty
   for (const item of sorted) if (item.layer) layer = Layer.provideMerge(item.layer, layer)
-  const codec = world["~arcadekit/World"]
-  type State = World.View<C, R, L>
-  const capture = (state: State) => JSON.stringify({ build, world: codec.encode(state) })
-  /** The program that restores a world with physics provides the solver that checks it. */
-  const restore = (json: string) => Effect.contextWith((services: Context.Context<Needs<R>>) => Effect.try({
-    try: () => {
-      const data = JSON.parse(json)
-      if (data?.build !== build) throw new TypeError("Incompatible plugin manifest")
-      return codec.decode(data.world, services)
-    },
-    catch: cause => new InvalidCheckpoint({ cause })
-  }))
-  const digest = (state: State) => hash(JSON.parse(capture(state)))
-  return Object.freeze({ manifest, build, world, capture, restore, digest, layer: layer as Merged<Layers<P>> })
-}
-
-/** Round trip real world data and compare canonical fingerprints. */
-export function contract<A, E, R>(plan: {
-  readonly capture: (state: A) => string
-  readonly restore: (checkpoint: string) => Effect.Effect<A, E, R>
-  readonly digest: (state: A) => string
-}, state: A): Effect.Effect<string, E, R> {
-  return Effect.map(plan.restore(plan.capture(state)), restored => {
-    const original = plan.digest(state)
-    if (original !== plan.digest(restored)) throw new TypeError("Plugin checkpoint diverged")
-    return original
-  })
+  return Object.freeze({ manifest, build, world, layer: layer as Merged<Layers<P>> })
 }

@@ -30,7 +30,7 @@ The same steps apply to 3D. `Physics.withContacts` and `Physics.withDiagnostics`
 
 **Sessions and stories.** This change is for every game. `Session.run(child)`, `Story.simulate(logic)` and `Story.scene(logic, options)` return an Effect that opens the session or the story. Write `yield*` before the call, and turn a plain `it` test into `it.effect`. In a script with no Effect program, use `Effect.runSync(Story.simulate(logic))`. The story you get stays synchronous. `Session.run` now fails with `Session.InvalidCheckpoint` for a bad `resume` or `checkpoint`. It used to throw.
 
-**Plugins.** `plan.restore(json)` and `Plugin.contract(plan, state)` are Effects as well. `restore` fails with `InvalidCheckpoint`.
+**Plugins.** `Plugin.contract`, `plan.capture`, `plan.restore` and `plan.digest` are gone. Save with `session.checkpoint()` and load with `resume`. In a test, use `story.checkpoint()` and `story.restore(checkpoint)`. A save still loads only under the plugin build that wrote it.
 
 **Types.** `Scene.ServicesOf<typeof Logic>` names the services that a logic needs from its program.
 

@@ -149,7 +149,7 @@ export function define<const C extends Component.Any, const R extends Resource.A
     "~arcadekit/World": Object.freeze({
       produces: scheduler.produces, scene: scheduler.scene, begin,
       encode: (state: unknown) => checkpoint.encode(lookup(state)),
-      decode: (raw: unknown, services?: Context.Context<never>) => publish(checkpoint.decode(raw, services)),
+      decode: (raw: unknown, services: Context.Context<never>) => publish(checkpoint.decode(raw, services)),
       metrics(view) {
         const store = lookup(view)
         let columnBytes = 0

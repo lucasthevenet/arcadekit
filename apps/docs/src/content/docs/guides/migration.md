@@ -144,7 +144,8 @@ The same steps apply to 3D. These names changed as well.
 | `Physics2D.Integration` | `Physics2D.Definition` |
 | `Physics.withContacts`, `Physics.withDiagnostics` | Removed. The core adds contacts and diagnostics to every solver. |
 | A solver of your own as a set of systems | A layer that provides [`Physics2D.Engine`](/guides/physics2d/#use-another-solver) |
-| `plan.restore(json)` and `Plugin.contract(plan, state)` | Effects. Write `yield*` before them. |
+| `plan.capture(state)`, `plan.restore(json)`, `plan.digest(state)` | `session.checkpoint()`, and `resume` in `Session.local`. |
+| `Plugin.contract(plan, state)` | `story.checkpoint()` and `story.restore(checkpoint)` in a test. |
 
 Checkpoints and recordings of a scene with physics from an earlier version do not load. Everything else in a checkpoint keeps its format.
 

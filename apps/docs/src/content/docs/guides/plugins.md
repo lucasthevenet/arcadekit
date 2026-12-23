@@ -17,11 +17,11 @@ const kite = Plugin.define({
 const plan = Plugin.assemble([kite, wind], { require: ["replay"], build: "festival/1" })
 ```
 
-Register `components`, `resources`, `relations` and `systems` with the plugins and pass `plan.world` to `Scene.simulation`. The ECS scheduler still enforces system access and ordering. Keep all mutable simulation state in that world. `yield* Plugin.contract(plan, plan.world.initial())` verifies a capture, restore and digest round trip. A capability declaration is a claim to test against gameplay, including replay and rollback.
+Register `components`, `resources`, `relations` and `systems` with the plugins and pass `plan.world` to `Scene.simulation`. The ECS scheduler still enforces system access and ordering. Keep all mutable simulation state in that world. To test that it survives a save, tick a `Story` of the scene and pass its `checkpoint()` to `restore`. A capability declaration is a claim to test against gameplay, including replay and rollback.
 
 Declare exact plugin dependencies in `requires`, exclusive responsibilities in `owns` and host requirements in `needs`. Pass available host features as `host` to assembly. If a plugin contributes an Effect `layer`, declare dependencies on its providers. Supply `plan.layer` to the host with `Effect.provide`. External service requirements and errors remain in the type. Layers own external resources, which are outside checkpoints.
 
-`plan.manifest` lists resolved plugins and deterministic configuration. `plan.build` is a fingerprint of that list. Bump a version when behavior changes and use the fingerprint in the `signature` of a match, so two builds that disagree never play together. `plan.capture` and `plan.restore` use it as well. `plan.restore` is an Effect that fails with `InvalidCheckpoint` for a capture from another build. If the world has physics, it requires the solver layer. Run `pnpm run test:plugins` for configuration changes and `pnpm run bench:plugins` for dependency assembly.
+`plan.manifest` lists resolved plugins and deterministic configuration. `plan.build` is a fingerprint of that list. Bump a version when behavior changes and use the fingerprint in the `signature` of a match, so two builds that disagree never play together. `plan.world` carries it as well, so a checkpoint from another build fails with `InvalidCheckpoint`. Run `pnpm run test:plugins` for configuration changes and `pnpm run bench:plugins` for dependency assembly.
 
 ## Use a scene as a plugin
 

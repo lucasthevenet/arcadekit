@@ -87,7 +87,7 @@ export interface Plan<V = unknown, W = unknown> {
     }) => readonly string[]
     readonly begin: (previous?: unknown) => Transaction<V, W>
     readonly encode: (view: unknown) => unknown
-    readonly decode: (data: unknown, services?: Context.Context<never>) => V
+    readonly decode: (data: unknown, services: Context.Context<never>) => V
     readonly metrics?: (view: unknown) => {
       readonly entities: number
       readonly slots: number

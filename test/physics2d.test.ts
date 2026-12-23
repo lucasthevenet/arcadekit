@@ -448,27 +448,20 @@ it.effect("matches of one scene that tick in turn never reload each other, and m
     assert.deepEqual(many, few)
   }).pipe(Effect.provide(Rapier2D.layer)))
 
-it.effect("a plugin build restores the physics it captured, and refuses damaged bytes", () => Effect.gen(function*() {
+it.effect("physics runs and restores through a plugin build", () => Effect.gen(function*() {
   const plan = Plugin.assemble([Plugin.define({ id: "physics", version: 1, ...drop })])
-  const Plugged = Scene.simulation({ name: "Plugged", world: plan.world })
-  const story = yield* Story.simulate(Plugged.logic({
+  const PluggedLogic = Scene.simulation({ name: "Plugged", world: plan.world }).logic({
     init: ({ world }) => {
       world.spawn(Body.prefab, Body.at(Body.dynamic({ shape: Shape.circle(0.5) }), { x: 0, y: 5 }))
       return {}
     }
-  }))
+  })
+  const story = yield* Story.simulate(PluggedLogic), copy = yield* Story.simulate(PluggedLogic)
   story.tick(10)
-  const world = story.world(Plugged)!
-  assert.equal(yield* Plugin.contract(plan, world), plan.digest(world))
-  const saved = plan.capture(world)
-  const { y } = world.rows(inspect)[0]!.pose
-  const restored = yield* plan.restore(saved)
-  assert.equal(restored.resource(drop.frame).point({ x: 0, y }).length, 1)
-  const data = JSON.parse(saved)
-  data.world.resources[0].checksum++
-  const refused = yield* Effect.flip(plan.restore(JSON.stringify(data)))
-  assert.equal(refused._tag, "InvalidCheckpoint")
-  assert.match(refused.message, /Corrupt physics data/)
+  copy.restore(story.checkpoint())
+  story.tick(10)
+  copy.tick(10)
+  assert.equal(copy.checkpoint(), story.checkpoint())
 }).pipe(Effect.provide(Rapier2D.layer)))
 
 it.effect("a world that has not ticked needs no solver, and an untyped program without one is told which", () =>
