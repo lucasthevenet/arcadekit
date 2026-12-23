@@ -237,10 +237,11 @@ describe("harbor on a session", () => {
 
 // Rules of the timeline that only a session shows: what a prediction repeats, and what a recording carries ----------
 
+const Pad = Input.actions("Taps", { Go: Input.button([Input.key("Space")]) })
 const Taps = Scene.simulation({
   name: "Taps",
   model: Schema.Struct({ taps: Schema.Int, down: Schema.Int }),
-  input: Input.actions("Taps", { Go: Input.button([Input.key("Space")]) })
+  input: Pad
 })
 const TapsLogic = Taps.logic({
   init: () => ({ taps: 0, down: 0 }),
@@ -294,6 +295,40 @@ describe("the timeline", () => {
     expect(game.confirmed.nodes[0]!.model).toEqual({ taps: 1, down: 1 })
     expect(game.state.nodes[0]!.model).toEqual({ taps: 1, down: 3 })
     expect(game.progress()).toMatchObject({ rollbacks: 1, mispredicted: 1 })
+  }))
+
+  it.effect("keeps a guess that says what the frame says, and records the frame", () => Effect.gen(function*() {
+    const game = yield* Session.run(Session.online(TapsLogic, { room: "taps", seats: 1 }), { role: "client" })
+    // The page has a button for Go and no device drives it, so only the frame of the click names it.
+    const click = Input.raise(Input.neutral, Pad.Go)
+    game.line.submit(1, "0", click)
+    for (let at = 0; at < 4; at++) game.line.advance()
+    // The guess for tick 2 holds a released button, and the frame of tick 2 holds none. A stick at rest is no news either.
+    const rest = { ...Input.neutral, actions: { "Taps.Steer": 0 } }
+    game.line.submit(2, "0", Input.neutral)
+    game.line.submit(3, "0", rest)
+    game.line.advance()
+    expect(game.progress()).toMatchObject({ predicted: 5, rollbacks: 0 })
+
+    game.line.settle(3)
+    expect([1, 2, 3].map(tick => game.line.inputAt(tick)!.frames["0"])).toEqual([click, Input.neutral, rest])
+    // A second click is news.
+    game.line.submit(4, "0", click)
+    game.line.advance()
+    expect(game.progress()).toMatchObject({ rollbacks: 1 })
+    expect(game.state.nodes[0]!.model).toEqual({ taps: 2, down: 2 })
+  }))
+
+  it.effect("counts a late choice beside the same choice made in time", () => Effect.gen(function*() {
+    const game = yield* Session.run(Session.online(HoldLogic, { room: "hold", seats: 1 }), { role: "client" })
+    const stow = Input.raise(Input.neutral, Dock.Stow({ crates: [new Crate({ id: "a", weight: 3 })] }))
+    // The first came too late for its own tick and happens in tick 1. The frame of tick 1 then brings the second.
+    game.line.add(1, "0", stow)
+    game.line.advance()
+    expect(game.model(Hold)).toEqual({ weight: 3, heavy: 0 })
+    game.line.submit(1, "0", stow)
+    game.line.settle(1)
+    expect(game.model(Hold)).toEqual({ weight: 6, heavy: 0 })
   }))
 })
 

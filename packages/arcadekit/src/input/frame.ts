@@ -50,9 +50,11 @@ export const Frame: Schema.Codec<Frame> = Schema.Struct({
  * @since 1.0.0-alpha.3
  */
 export function predict(frame: Frame): Frame {
-  const actions = Object.entries(frame.actions).flatMap(([action, value]) =>
-    isChosen(value) ? [] : [[action, isPress(value) ? { held: value.held, pressed: false } : value] as const])
-  return freeze({ actions: Object.fromEntries(actions), groups: [], messages: [] })
+  const actions: Record<string, Entry> = {}
+  for (const [action, value] of Object.entries(frame.actions)) {
+    if (!isChosen(value)) actions[action] = isPress(value) ? { held: value.held, pressed: false } : value
+  }
+  return freeze({ actions, groups: [], messages: [] })
 }
 
 /**
