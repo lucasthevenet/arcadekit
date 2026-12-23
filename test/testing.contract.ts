@@ -25,7 +25,7 @@ Property.check(RaceLogic, { props: { runId: "one" }, scenes: [Race] })
 const seats = TestDevices.seats({ actions: [Pad] })
 const [frame] = seats.at(1, d => d.key("KeyD", true)).sample()
 const move = Input.read(frame!, Pad.move), go = Input.read(frame!, Pad.go)
-const story = Story.simulate(TrackLogic)
+const story = Effect.runSync(Story.simulate(TrackLogic))
 story.submit(you, Track, new Dash())
 const opening = TestNetwork.pair()
 declare const link: Effect.Success<typeof opening>

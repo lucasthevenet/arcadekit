@@ -5,7 +5,8 @@ import { Input, Message, Scene, Session } from "arcadekit"
 import { Canvas, Browser } from "arcadekit/browser"
 import { Query } from "arcadekit/ecs"
 import { Body } from "arcadekit/physics/2d"
-import { Landing, LandingLogic, physics } from "./landing.ts"
+import { Rapier2D } from "@arcadekit/rapier/2d"
+import { Landing, LandingLogic } from "./landing.ts"
 
 /** Space drops a new ball, by key or by the button that sends the same message. */
 export const Pad = Input.actions("landing", {
@@ -84,6 +85,6 @@ export const DropView = Browser.scene(DropLogic).make({
 /** The browser entry. Interrupt the fiber to release the host and the solver. */
 export const play = (element: HTMLElement) =>
   Effect.scoped(Browser.run(DropView, element, { actions: [Pad] })).pipe(Effect.provide([
-    physics.layer,
+    Rapier2D.layer,
     Layer.provide(Input.layerBindings({ key: "landing" }), KeyValueStore.layerMemory)
   ]))

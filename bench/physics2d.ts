@@ -7,7 +7,7 @@
 import { Effect, Schema } from "effect"
 import { Scene, Session } from "arcadekit"
 import { Phase, Query, System, World } from "arcadekit/ecs"
-import { Body, Shape } from "arcadekit/physics/2d"
+import { Body, Physics2D, Shape } from "arcadekit/physics/2d"
 import { Rapier2D } from "@arcadekit/rapier/2d"
 
 const push = System.define("Push", {
@@ -23,25 +23,26 @@ const push = System.define("Push", {
   })
 })
 
-export const benchmark = Effect.scoped(Effect.gen(function*() {
-  const physics = yield* Rapier2D.make()
-  const world = World.define({ ...physics, systems: [push, ...physics.systems] })
-  const Stack = Scene.simulation({ name: "Stack", model: Schema.Struct({}), world })
-  const StackLogic = Stack.logic({
-    init({ world }) {
-      const floor = Body.fixed({ shape: Shape.box(200, 1) })
-      const ball = Body.dynamic({ shape: Shape.circle(0.4), restitution: 0.15, canSleep: false })
-      world.spawn(Body.prefab, Body.at(floor, { x: 0, y: -0.5 }))
-      for (let i = 0; i < 128; i++) {
-        world.spawn(Body.prefab, Body.at(ball, { x: (i % 16) - 8, y: 0.75 + Math.floor(i / 16) * 0.9 }))
-      }
-      return {}
+const physics = Physics2D.define()
+const world = World.define({ ...physics, systems: [push, ...physics.systems] })
+const Stack = Scene.simulation({ name: "Stack", model: Schema.Struct({}), world })
+const StackLogic = Stack.logic({
+  init({ world }) {
+    const floor = Body.fixed({ shape: Shape.box(200, 1) })
+    const ball = Body.dynamic({ shape: Shape.circle(0.4), restitution: 0.15, canSleep: false })
+    world.spawn(Body.prefab, Body.at(floor, { x: 0, y: -0.5 }))
+    for (let i = 0; i < 128; i++) {
+      world.spawn(Body.prefab, Body.at(ball, { x: (i % 16) - 8, y: 0.75 + Math.floor(i / 16) * 0.9 }))
     }
-  })
+    return {}
+  }
+})
+
+export const benchmark = Effect.gen(function*() {
   const open = (checkpoint?: string) =>
     Session.run(Session.local(StackLogic, { seats: 1 }), checkpoint === undefined ? {} : { checkpoint })
 
-  const game = open()
+  const game = yield* open()
   for (let i = 0; i < 90; i++) yield* game.tick()
   const save = game.checkpoint()
   const times: number[] = []
@@ -54,7 +55,7 @@ export const benchmark = Effect.scoped(Effect.gen(function*() {
   }
   if (!contacts || game.world(Stack)!.size !== 129) throw new Error("Expected 128 balls and contacts")
   const checkpoint = game.checkpoint()
-  const restored = open(save)
+  const restored = yield* open(save)
   while (restored.state.tick < game.state.tick) yield* restored.tick()
   if (restored.checkpoint() !== checkpoint) throw new Error("Physics replay diverged")
   times.sort((a, b) => a - b)
@@ -67,4 +68,4 @@ export const benchmark = Effect.scoped(Effect.gen(function*() {
     p95ms: percentile(0.95),
     p99ms: percentile(0.99)
   }
-}))
+}).pipe(Effect.provide(Rapier2D.layer))

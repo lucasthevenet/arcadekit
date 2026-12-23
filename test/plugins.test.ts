@@ -42,7 +42,7 @@ const KitePlugin = Plugin.define({
 })
 const festival = (strength: number) => Plugin.assemble([KitePlugin, breeze(strength)], { require: ["replay"] })
 
-it("dependency order, schedules, configuration and checkpoint contracts are stable", () => {
+it.effect("dependency order, schedules, configuration and checkpoint contracts are stable", () => Effect.gen(function*() {
   const plan = festival(2)
   const other = Plugin.assemble([breeze(2), KitePlugin])
   assert.equal(plan.build, other.build)
@@ -53,16 +53,16 @@ it("dependency order, schedules, configuration and checkpoint contracts are stab
     world.setResource(Height, 151.5)
     world.setResource(Wind, .375)
   })
-  const key = Plugin.contract(plan, state)
-  const restored = other.restore(plan.capture(state))
+  const key = yield* Plugin.contract(plan, state)
+  const restored = yield* other.restore(plan.capture(state))
   assert.equal(key, other.digest(restored))
   assert.equal(restored.resource(Height), state.resource(Height))
-  assert.throws(() => festival(3).restore(plan.capture(state)), /Incompatible/)
+  assert.match((yield* Effect.flip(festival(3).restore(plan.capture(state)))).message, /Incompatible/)
   const config = { a: [2, 3] }
   const p = Plugin.define({ id: "a", version: 1, config })
   config.a.push(4)
   assert.deepEqual(p.config.a, [2, 3])
-})
+}))
 
 it("fail fast on invalid graphs, owners, capability claims and host requirements", () => {
   const a = { id: "a", version: 1 }
@@ -116,22 +116,22 @@ it.effect("Layer requirements flow through the graph and partial startup release
     assert.deepEqual(trace, ["open", "release", "open", "release"])
   }))
 
-it("a scene runs on its own once the scenes it names are in scope", () => {
-  const sky = Story.simulate(WeatherLogic, { props: { strength: 2 } })
+it.effect("a scene runs on its own once the scenes it names are in scope", () => Effect.gen(function*() {
+  const sky = yield* Story.simulate(WeatherLogic, { props: { strength: 2 } })
   for (let i = 0; i < 23; i++) sky.tick()
   assert.notEqual(sky.model(Weather)?.wind, 0)
-})
+}))
 
 it.effect("a save of a build with the kite round trips, and a build without it refuses the save", () =>
   Effect.gen(function*() {
-  const game = Session.run(Session.local(builds.full, { props: { strength: 2 } }), {})
+  const game = yield* Session.run(Session.local(builds.full, { props: { strength: 2 } }), {})
   for (let i = 0; i < 60; i++) yield* game.tick()
   const wind = game.model(Weather)
   const height = game.model(Kite)
   assert.ok(height !== undefined && height.height !== 140)
   const saved = game.checkpoint()
 
-  const again = Session.run(Session.local(builds.full, { props: { strength: 2 }, resume: saved }), {})
+  const again = yield* Session.run(Session.local(builds.full, { props: { strength: 2 }, resume: saved }), {})
   assert.deepEqual(again.model(Weather), wind)
   assert.deepEqual(again.model(Kite), height)
   for (let i = 0; i < 10; i++) {
@@ -141,8 +141,8 @@ it.effect("a save of a build with the kite round trips, and a build without it r
   assert.deepEqual(again.model(Kite), game.model(Kite))
 
   // The kite is a scene this build never selects, so the save has a node with nowhere to go.
-  assert.throws(
-    () => Session.run(Session.local(builds.bare, { props: { strength: 2 }, resume: saved }), {}),
-    /nothing selects Festival\/Kite/
-  )
+  const refused = yield* Effect.flip(
+    Session.run(Session.local(builds.bare, { props: { strength: 2 }, resume: saved }), {}))
+  assert.equal(refused._tag, "InvalidCheckpoint")
+  assert.match(refused.message, /nothing selects Festival\/Kite/)
   }))

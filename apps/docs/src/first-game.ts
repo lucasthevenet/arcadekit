@@ -1,4 +1,4 @@
-import { Schema } from "effect"
+import { Effect, Schema } from "effect"
 import { Input, Player, Scene } from "arcadekit"
 import { Story } from "arcadekit/testing"
 
@@ -47,7 +47,7 @@ const you = Player.Id.make("0")
 
 /** Play one lap that jumps on a tick, and keep the runner's model after every tick. */
 export function simulate(jumpTick: number) {
-  const story = Story.simulate(RunLogic, { roster: [you] })
+  const story = Effect.runSync(Story.simulate(RunLogic, { roster: [you] }))
   const frames = [story.model(Run)!]
   while (frames.at(-1)!.x < finish) {
     story.hold(you, Pad.jump, frames.length === jumpTick)

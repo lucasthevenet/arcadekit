@@ -11,7 +11,7 @@ import { Body, Physics2D, Shape } from "arcadekit/physics/2d"
 
 export const scores = [10, 25, 50, 100, 50, 25, 10]
 export const scale = 50
-export const settings = Physics2D.define({ gravity: { x: 0, y: 18 }, substeps: 2 })
+const physics = Physics2D.define({ gravity: { x: 0, y: 18 }, substeps: 2 })
 const ball = Body.dynamic({ shape: Shape.circle(.17), restitution: .54, friction: .08, ccd: true })
 const peg = Body.fixed({ shape: Shape.circle(.1), restitution: .55 })
 const wall = Body.fixed({ shape: Shape.box(.2, 11) })
@@ -44,41 +44,39 @@ const feeder = System.define("Feeder", { phase: Phase.intent, every: 42, command
   spawn(Marble, { ...Body.at(ball, { x: 1 + random() * 9.2, y: .36, vx: random() - .5 }), born: { tick } })
 })
 
-/** The scene carries the engine's components, so it is built where the engine is. */
-export const pegDrop = (physics: Physics2D.Integration) => {
-  const world = World.define({
-    ...physics, components: [...physics.components, Born], systems: [feeder, ...physics.systems, collect]
-  })
-  const PegDrop = Scene.simulation({
-    name: "PegDrop",
-    world,
-    model: Schema.Struct({ score: Schema.Int, landed: Schema.Int }),
-    messages: [Drop, AddScore],
-    events: [Released, Scored],
-    shares: ({ model }) => model
-  })
-  const PegDropLogic = PegDrop.logic({
-    init({ world }) {
-      for (const x of [0, 11.2]) world.spawn(Body.prefab, Body.at(wall, { x, y: 4 }))
-      for (const point of pegs) world.spawn(Body.prefab, Body.at(peg, point))
-      for (let i = 1; i < 7; i++) world.spawn(Body.prefab, Body.at(divider, { x: i * 1.6, y: 7.8 }))
-      return { score: 0, landed: 0 }
+const world = World.define({
+  ...physics, components: [...physics.components, Born], systems: [feeder, ...physics.systems, collect]
+})
+
+export const PegDrop = Scene.simulation({
+  name: "PegDrop",
+  world,
+  model: Schema.Struct({ score: Schema.Int, landed: Schema.Int }),
+  messages: [Drop, AddScore],
+  events: [Released, Scored],
+  shares: ({ model }) => model
+})
+
+export const PegDropLogic = PegDrop.logic({
+  init({ world }) {
+    for (const x of [0, 11.2]) world.spawn(Body.prefab, Body.at(wall, { x, y: 4 }))
+    for (const point of pegs) world.spawn(Body.prefab, Body.at(peg, point))
+    for (let i = 1; i < 7; i++) world.spawn(Body.prefab, Body.at(divider, { x: i * 1.6, y: 7.8 }))
+    return { score: 0, landed: 0 }
+  },
+  update: {
+    Drop($, { x, burst }) {
+      const { random, tick } = $
+      const count = Math.min(burst ? 20 : 1, 80 - $.world.count(marbles))
+      if (count <= 0) return $.model
+      return $.write(world => {
+        for (let i = 0; i < count; i++) {
+          const at = burst ? .6 + (i % 10) * 1.1 + random() * .14 : Math.max(.4, Math.min(10.8, x))
+          const y = i < 10 ? .91 : .3
+          world.spawn(Marble, { ...Body.at(ball, { x: at, y, vx: random() * 2 - 1 }), born: { tick } })
+        }
+      }).emit(new Released({ x, burst }))
     },
-    update: {
-      Drop($, { x, burst }) {
-        const { random, tick } = $
-        const count = Math.min(burst ? 20 : 1, 80 - $.world.count(marbles))
-        if (count <= 0) return $.model
-        return $.write(world => {
-          for (let i = 0; i < count; i++) {
-            const at = burst ? .6 + (i % 10) * 1.1 + random() * .14 : Math.max(.4, Math.min(10.8, x))
-            const y = i < 10 ? .91 : .3
-            world.spawn(Marble, { ...Body.at(ball, { x: at, y, vx: random() * 2 - 1 }), born: { tick } })
-          }
-        }).emit(new Released({ x, burst }))
-      },
-      AddScore: ($, { points }) => $.evolve({ score: n => n + points, landed: n => n + 1 }).emit(new Scored({ points }))
-    }
-  })
-  return { PegDrop, PegDropLogic }
-}
+    AddScore: ($, { points }) => $.evolve({ score: n => n + points, landed: n => n + 1 }).emit(new Scored({ points }))
+  }
+})

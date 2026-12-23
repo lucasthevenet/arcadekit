@@ -42,7 +42,7 @@ it("each Rapier entry point only needs the matching optional peer", async () => 
   }
 })
 
-it("importing a Rapier entry point leaves its solver for a definition to load", async () => {
+it("importing a Rapier entry point leaves its solver for the layer to load", async () => {
   for (const dimension of ["2d", "3d"]) {
     const modules = await initial(`@arcadekit/rapier/${dimension}`)
     assert.ok(modules.some(path => path.endsWith(`Rapier${dimension.toUpperCase()}.js`)), "follows the entry point")

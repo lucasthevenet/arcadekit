@@ -11,7 +11,7 @@ import { Input, Message, Scene, Session } from "arcadekit"
 import { Canvas, Browser } from "arcadekit/browser"
 import { Inspector } from "arcadekit/inspector"
 import { Rapier2D } from "@arcadekit/rapier/2d"
-import { Drop, marbles, pegDrop, pegs, scale, scores, settings } from "./profiling.ts"
+import { Drop, marbles, PegDrop, PegDropLogic, pegs, scale, scores } from "./profiling.ts"
 
 const panel = document.getElementById("ui")!
 const size = [560, 420] as const
@@ -83,83 +83,80 @@ const Arcade = Scene.local({
   shares: ({ model }) => model
 })
 
-export const play = Effect.gen(function*() {
-  const physics = yield* Rapier2D.make(settings)
-  const { PegDrop, PegDropLogic } = pegDrop(physics)
-
-  const Board = Canvas.configure({ pixelRatio: 2 }).scene(PegDropLogic).make({
-    size,
-    view(h) {
-      const nodes = [h.image("board", { image: board, x: 0, y: 0, width: 560, height: 420 })]
-      for (const { entity, pose } of h.world.rows(marbles)) {
-        const x = pose.x * scale, y = pose.y * scale
-        const key = "ball" + entity.index
-        nodes.push(
-          h.circle(key + "-halo", { x, y, radius: 14, fill: "#ffbc4726" }),
-          h.circle(key, { x, y, radius: 8.5, fill: "#de7122" }),
-          h.circle(key + "-gold", { x, y: y - 1, radius: 7.5, fill: "#ffc15b" }),
-          h.circle(key + "-light", { x: x - 2, y: y - 3, radius: 3, fill: "#fff7c9" })
-        )
-      }
-      return nodes
+const Board = Canvas.configure({ pixelRatio: 2 }).scene(PegDropLogic).make({
+  size,
+  view(h) {
+    const nodes = [h.image("board", { image: board, x: 0, y: 0, width: 560, height: 420 })]
+    for (const { entity, pose } of h.world.rows(marbles)) {
+      const x = pose.x * scale, y = pose.y * scale
+      const key = "ball" + entity.index
+      nodes.push(
+        h.circle(key + "-halo", { x, y, radius: 14, fill: "#ffbc4726" }),
+        h.circle(key, { x, y, radius: 8.5, fill: "#de7122" }),
+        h.circle(key + "-gold", { x, y: y - 1, radius: 7.5, fill: "#ffc15b" }),
+        h.circle(key + "-light", { x: x - 2, y: y - 3, radius: 3, fill: "#fff7c9" })
+      )
     }
-  })
+    return nodes
+  }
+})
 
-  const Stage = Browser.scene(PegDropLogic).make({
-    view: h => h.viewport(Board, { label: "Pegboard. Tap to drop a marble or press space for a burst." })
-  })
+const Stage = Browser.scene(PegDropLogic).make({
+  view: h => h.viewport(Board, { label: "Pegboard. Tap to drop a marble or press space for a burst." })
+})
 
-  /** The pointer axis reads -1 to 1 across the surface; the board is 11.2 units wide. */
-  const aimed = (aim: number) => Math.max(.4, Math.min(10.8, (aim + 1) / 2 * 11.2))
+/** The pointer axis reads -1 to 1 across the surface; the board is 11.2 units wide. */
+const aimed = (aim: number) => Math.max(.4, Math.min(10.8, (aim + 1) / 2 * 11.2))
 
-  const ArcadeLogic = Arcade.logic({
-    uses: [Scene.optional(PegDrop)],
-    children: () => ({ board: Session.local(PegDropLogic, { seats: 1 }) }),
-    init: () => ({ score: 0, landed: 0 }),
-    update: { Burst: $ => $.send(PegDrop, new Drop({ x: 5.6, burst: true })) },
-    press: {
-      drop: $ => $.send(PegDrop, new Drop({ x: aimed($.input.aim), burst: false })),
-      burst: $ => $.send(PegDrop, new Drop({ x: 5.6, burst: true }))
-    },
-    on: {
-      PegDrop: {
-        Scored: ($, { points }) => $.evolve({ score: score => score + points, landed: landed => landed + 1 })
-      }
+const ArcadeLogic = Arcade.logic({
+  uses: [Scene.optional(PegDrop)],
+  children: () => ({ board: Session.local(PegDropLogic, { seats: 1 }) }),
+  init: () => ({ score: 0, landed: 0 }),
+  update: { Burst: $ => $.send(PegDrop, new Drop({ x: 5.6, burst: true })) },
+  press: {
+    drop: $ => $.send(PegDrop, new Drop({ x: aimed($.input.aim), burst: false })),
+    burst: $ => $.send(PegDrop, new Drop({ x: 5.6, burst: true }))
+  },
+  on: {
+    PegDrop: {
+      Scored: ($, { points }) => $.evolve({ score: score => score + points, landed: landed => landed + 1 })
     }
-  })
+  }
+})
 
-  const ArcadeView = Browser.scene(ArcadeLogic).make({
-    view: (h, model) =>
-      h.div(
-        h.header(
-          h.div(
-            h.div.attrs({ class: "label" }).children(h.i(), " ARCADEKIT ", h.b("/"), " PROFILING"),
-            h.h1("Peg ", h.em("Drop"))
-          ),
-          h.div.attrs({ class: "score" }).children(
-            h.span("LIVE SCORE"),
-            h.output.attrs({ id: "score" }).children(String(model.score).padStart(6, "0"))
-          )
+const ArcadeView = Browser.scene(ArcadeLogic).make({
+  view: (h, model) =>
+    h.div(
+      h.header(
+        h.div(
+          h.div.attrs({ class: "label" }).children(h.i(), " ARCADEKIT ", h.b("/"), " PROFILING"),
+          h.h1("Peg ", h.em("Drop"))
         ),
-        h.div.attrs({ class: "board" }).children(h.children.board(Stage)),
-        h.section(
-          h.div(
-            h.strong("Tap the board to drop a marble."),
-            h.p.attrs({ id: "hint" }).children("Aim for the gold slot. Press ", h.kbd("Space"), " for a burst.")
-          ),
-          h.button.attrs({ id: "burst", type: "button" }).on("click", new Burst()).children(
-            h.svg.attrs({ viewBox: "0 0 24 24", width: "22", height: "22", fill: "currentColor", "aria-hidden": "true" })
-              .children(
-                h.circle.attrs({ cx: "6", cy: "8", r: "4" }),
-                h.circle.attrs({ cx: "17", cy: "6", r: "4" }),
-                h.circle.attrs({ cx: "13", cy: "17", r: "4" })
-              ),
-            "Burst ×20"
-          )
+        h.div.attrs({ class: "score" }).children(
+          h.span("LIVE SCORE"),
+          h.output.attrs({ id: "score" }).children(String(model.score).padStart(6, "0"))
+        )
+      ),
+      h.div.attrs({ class: "board" }).children(h.children.board(Stage)),
+      h.section(
+        h.div(
+          h.strong("Tap the board to drop a marble."),
+          h.p.attrs({ id: "hint" }).children("Aim for the gold slot. Press ", h.kbd("Space"), " for a burst.")
+        ),
+        h.button.attrs({ id: "burst", type: "button" }).on("click", new Burst()).children(
+          h.svg.attrs({ viewBox: "0 0 24 24", width: "22", height: "22", fill: "currentColor", "aria-hidden": "true" })
+            .children(
+              h.circle.attrs({ cx: "6", cy: "8", r: "4" }),
+              h.circle.attrs({ cx: "17", cy: "6", r: "4" }),
+              h.circle.attrs({ cx: "13", cy: "17", r: "4" })
+            ),
+          "Burst ×20"
         )
       )
-  })
+    )
+})
 
+export const play = Effect.gen(function*() {
   const handle = yield* Browser.attach(ArcadeView, panel, { actions: [Pad] })
   yield* Inspector.mount(handle, {
     open: innerWidth >= 940,
@@ -174,7 +171,10 @@ export const play = Effect.gen(function*() {
     }
   })
   yield* Browser.drive(handle, panel)
-}).pipe(Effect.provide(Layer.provide(Input.layerBindings({ key: "pegdrop" }), KeyValueStore.layerMemory)))
+}).pipe(Effect.provide([
+  Rapier2D.layer,
+  Layer.provide(Input.layerBindings({ key: "pegdrop" }), KeyValueStore.layerMemory)
+]))
 
 const run = Effect.runFork(Effect.scoped(play).pipe(Effect.catchCause(cause =>
   Effect.sync(() => {

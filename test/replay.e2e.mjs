@@ -4,17 +4,18 @@ import { test } from "./example-browser.mjs"
 import { Effect } from "effect"
 import { Session } from "arcadekit"
 import { Replay } from "arcadekit/replay"
-import { LandingLogic, physics } from "../examples/landing/landing.ts"
+import { Rapier2D } from "@arcadekit/rapier/2d"
+import { LandingLogic } from "../examples/landing/landing.ts"
 import { RinkLogic } from "../examples/rink/rink.ts"
 
 test("Node and Chromium exchange Rapier and keyboard recordings", async ({ browser }) => {
   const recorded = await Effect.runPromise(Effect.gen(function*() {
-    const session = Session.run(Session.local(LandingLogic), { record: true, checkpointInterval: 15 })
+    const session = yield* Session.run(Session.local(LandingLogic), { record: true, checkpointInterval: 15 })
     for (let i = 1; i <= 75; i++) yield* session.tick()
     const json = Replay.encode(session.recording())
     const { hash } = yield* Replay.verify(LandingLogic, yield* Replay.decode(json))
     return { json, hash }
-  }).pipe(Effect.provide(physics.layer)))
+  }).pipe(Effect.provide(Rapier2D.layer)))
 
   const bundle = await build({ entryPoints: ["test/replay.browser.ts"], bundle: true, write: false, globalName: "checks" })
   const page = await browser.newPage()

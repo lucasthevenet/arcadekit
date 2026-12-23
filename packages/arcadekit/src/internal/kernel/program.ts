@@ -4,6 +4,7 @@
  * It is a port of `design/rendering-api/model/kernel.ts`, and the conformance suite in `test/scene-kernel.test.ts`
  * runs the same 49 checks against both, so the semantics cannot drift.
  */
+import type * as Context from "effect/Context"
 import type { Id as PlayerId } from "../../Player.js"
 import { freeze } from "../data.js"
 import { InvalidCheckpoint, InvalidState, InvariantViolation } from "../errors.js"
@@ -16,7 +17,7 @@ import {
 } from "./records.js"
 import { sightOf } from "./sights.js"
 import { blank, type Call, draftOf, lookup, type Mail, Turn } from "./turn.js"
-import { type Ground, grounds, initial, moveWorld, streams, type WorldFrame } from "./world.js"
+import { type Ground, grounds, initial, saveWorld, streams, type WorldFrame } from "./world.js"
 
 /** What a view reads when the commit asks it for its children. */
 interface Reads {
@@ -159,6 +160,8 @@ function arrival(session: Live, seen: Inside): ReadonlyMap<string, Live> {
 }
 
 export interface ProgramOptions {
+  /** What the program that opens this one was given. A world finds the solver of its physics here. */
+  readonly services: Context.Context<never>
   readonly tier?: "simulation" | "local"
   /** Action ids no scene may capture. They reach every scene that lists them. */
   readonly globals?: readonly string[]
@@ -177,8 +180,8 @@ export interface ProgramOptions {
 }
 
 export function program(root: Record_, {
-  tier = "simulation", globals = [], dt = 1 / 60, props: given = {}, view, inside, checkpointOf, linkAt
-}: ProgramOptions = {}) {
+  services, tier = "simulation", globals = [], dt = 1 / 60, props: given = {}, view, inside, checkpointOf, linkAt
+}: ProgramOptions) {
   const start: Place = { path: root.name, view, surface: view?.size, seats: [] }
   /**
    * What every view placed at the last commit, by node path. Reviving a tree reuses it instead of running the views
@@ -632,6 +635,7 @@ export function program(root: Record_, {
         tick: now,
         dt,
         timer: probe.timing?.(node.path),
+        services,
         random: Object.assign(() => {
           const value = desk.get(live)!
           const [drawn, next] = draw(value.random)
@@ -742,6 +746,7 @@ export function program(root: Record_, {
     start: (roster: readonly string[], seed = 1): State =>
       commit({ tick: 0, seed, roster, spent: {} }, new Map(), new Map(), new Map()),
     tick,
+    services,
     /** Hold every node of a state that came from outside to the rules its scene declared. */
     judge: (state: State) => {
       for (const { scene, node, props } of revive(state)) judge(scene, node, props, state.tick)
@@ -757,7 +762,7 @@ export function program(root: Record_, {
       const nodes = revive(state).map(({ node, scene }) =>
         node.world === undefined || scene.world === undefined
           ? node
-          : { ...node, world: moveWorld(scene.world, node.world, "encode") })
+          : { ...node, world: saveWorld(scene.world, node.world) })
       return JSON.stringify({ ...state, nodes })
     },
     /** The name every path starts with. */

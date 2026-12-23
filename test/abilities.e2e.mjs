@@ -10,7 +10,7 @@ const read = game => game.state.nodes.find(node => node.path === "Skybloom").mod
 
 /** A whole garden in Node: two trees grown, one beam cancelled, and Bloom refusing to be interrupted. */
 const record = Effect.gen(function*() {
-  const game = Session.run(Session.local(SkybloomLogic, { seats: 1 }), { record: true })
+  const game = yield* Session.run(Session.local(SkybloomLogic, { seats: 1 }), { record: true })
   const rain = target => new Cast({ request: { _tag: "Rain", target } })
   const beam = target => new Cast({ request: { _tag: "Sunbeam", target } })
   const timeline = {

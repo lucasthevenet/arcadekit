@@ -184,7 +184,7 @@ it.effect("a server, a replica and player input use the link through the public 
 it.effect("replica views converge despite loss, jitter, duplication and a temporary outage", () =>
   Effect.gen(function*() {
     const link = yield* TestNetwork.pair({ seed: 3, latency: 3, jitter: 3, loss: 0.2, duplicate: 0.25, reorder: true })
-    const session = Session.run(Session.local(ReefLogic, { seats: 1 }))
+    const session = yield* Session.run(Session.local(ReefLogic, { seats: 1 }))
     const publisher = survey.bind(session.program, signature).open(room, Player.Id.make("0"))
     const receiver = Replica.receiver(ChartView, { player: "0", match: room, signature, history: 2 })
     const truth = [session.confirmed]

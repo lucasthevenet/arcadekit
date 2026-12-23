@@ -13,7 +13,7 @@ browserTest("profiling", async open => {
   const ui = page.frameLocator("iframe[title='Arcadekit inspector']")
   const byId = name => ui.locator("#" + name)
   const mode = name => ui.getByRole("button", { name, exact: true }).click()
-  await ui.locator(".system", { hasText: "Rapier2D" }).waitFor()
+  await ui.locator(".system", { hasText: "Physics2D" }).waitFor()
   await page.waitForFunction(() => Number(document.querySelector("#score").textContent) > 0)
   await page.click("#burst")
   await page.locator("article canvas").click({ position: { x: 192, y: 100 } })

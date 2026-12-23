@@ -1,6 +1,6 @@
 /** Checkpoint format 5 as untrusted text: what is refused, by what, and what a refusal leaves behind. */
-import { Schema, SchemaGetter } from "effect"
-import { describe, expect, it } from "vitest"
+import { Effect, Schema, SchemaGetter } from "effect"
+import { describe, expect, it } from "@effect/vitest"
 import { Event, Message, Player, Scene } from "arcadekit"
 import { Story } from "arcadekit/testing"
 
@@ -29,26 +29,26 @@ const BoardLogic = Board.logic({
   }
 })
 
-const saved = () => {
-  const story = Story.simulate(BoardLogic, { seed: 3, roster: [you] })
+const saved = () => Effect.gen(function*() {
+  const story = yield* Story.simulate(BoardLogic, { seed: 3, roster: [you] })
   story.submit(you, Board, new Add({ by: 2 }))
   story.submit(you, Tally, new Add({ by: 4 }), you)
   story.tick(2)
   return story
-}
+})
 
 type Loose = Record<string, unknown> & { nodes: Record<string, unknown>[] }
 
 describe("scene checkpoint", () => {
-  it("carries on exactly where it was saved, pending timers included", () => {
-    const live = saved(), copy = Story.simulate(BoardLogic, { roster: [you] })
+  it.effect("carries on exactly where it was saved, pending timers included", () => Effect.gen(function*() {
+    const live = yield* saved(), copy = yield* Story.simulate(BoardLogic, { roster: [you] })
     copy.restore(live.checkpoint())
     expect(copy.checkpoint()).toBe(live.checkpoint())
     live.tick(6)
     copy.tick(6)
     expect(copy.model(Board)).toEqual({ total: 2, open: true })
     expect(copy.checkpoint()).toBe(live.checkpoint())
-  })
+  }))
 
   const broken: Readonly<Record<string, (state: Loose) => void>> = {
     "another format": state => { state["format"] = 4 },
@@ -85,35 +85,36 @@ describe("scene checkpoint", () => {
     }
   }
 
-  it.each(Object.keys(broken))("refuses %s and keeps the game it had", name => {
-    const story = saved(), before = story.checkpoint()
+  it.effect.each(Object.keys(broken))("refuses %s and keeps the game it had", name => Effect.gen(function*() {
+    const story = yield* saved(), before = story.checkpoint()
     const state = JSON.parse(before) as Loose
     broken[name]!(state)
     expect(JSON.stringify(state)).not.toBe(before)
     expect(() => story.restore(JSON.stringify(state))).toThrow(expect.objectContaining({ _tag: "InvalidCheckpoint" }))
     expect(story.checkpoint()).toBe(before)
-  })
+  }))
 
-  it("refuses a member twice in a scene with no children", () => {
+  it.effect("refuses a member twice in a scene with no children", () => Effect.gen(function*() {
     const Lone = Scene.simulation({ name: "Lone" })
-    const story = Story.simulate(Lone.logic({}), { roster: [you] })
+    const story = yield* Story.simulate(Lone.logic({}), { roster: [you] })
     const forged = JSON.stringify({ ...JSON.parse(story.checkpoint()) as object, roster: [you, you] })
     expect(() => story.restore(forged)).toThrow(/twice/)
-  })
+  }))
 
-  it("refuses text that is not JSON", () => {
-    expect(() => saved().restore("{")).toThrow(expect.objectContaining({ _tag: "InvalidCheckpoint" }))
-  })
+  it.effect("refuses text that is not JSON", () => Effect.gen(function*() {
+    const story = yield* saved()
+    expect(() => story.restore("{")).toThrow(expect.objectContaining({ _tag: "InvalidCheckpoint" }))
+  }))
 })
 
-it("runs a codec at the boundary only, never between two ticks", () => {
+it.effect("runs a codec at the boundary only, never between two ticks", () => Effect.gen(function*() {
   let encoded = 0, decoded = 0
   const Level = Schema.String.pipe(Schema.decodeTo(Schema.Int, {
     decode: SchemaGetter.transform((text: string) => (decoded++, Number(text))),
     encode: SchemaGetter.transform((level: number) => (encoded++, String(level)))
   }))
   const Climb = Scene.simulation({ name: "Climb", model: Schema.Struct({ level: Level }) })
-  const story = Story.simulate(Climb.logic({ init: () => ({ level: 1 }), step: $ => $.evolve({ level: n => n + 1 }) }))
+  const story = yield* Story.simulate(Climb.logic({ init: () => ({ level: 1 }), step: $ => $.evolve({ level: n => n + 1 }) }))
   story.tick(5)
   expect([encoded, decoded]).toEqual([0, 0])
   const text = story.checkpoint()
@@ -122,4 +123,4 @@ it("runs a codec at the boundary only, never between two ticks", () => {
   story.restore(text)
   expect(story.model(Climb)).toEqual({ level: 6 })
   expect([encoded, decoded]).toEqual([1, 1])
-})
+}))

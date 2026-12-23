@@ -1,5 +1,6 @@
 import { strict as assert } from "node:assert"
-import { it } from "vitest"
+import { it } from "@effect/vitest"
+import { Effect } from "effect"
 import { Player } from "arcadekit"
 import { Story } from "arcadekit/testing"
 import {
@@ -8,8 +9,8 @@ import {
 
 const you = Player.Id.make("0")
 
-function start(runId: string) {
-  const story = Story.simulate(RaceLogic, { props: { runId }, roster: [you], seed: 9 })
+const start = (runId: string) => Effect.gen(function*() {
+  const story = yield* Story.simulate(RaceLogic, { props: { runId }, roster: [you], seed: 9 })
   return {
     story,
     get model() { return story.model(Race)! },
@@ -21,10 +22,10 @@ function start(runId: string) {
       return story.events.slice(before).map(fact => fact.body)
     }
   }
-}
+})
 
-it("a boost is legal on the exact cooldown boundary", () => {
-  const race = start("r7")
+it.effect("a boost is legal on the exact cooldown boundary", () => Effect.gen(function*() {
+  const race = yield* start("r7")
   assert.deepEqual(race.run(1, 1), [new Boosted({ readyAt: 31 })])
   assert.deepEqual([race.model.distance, race.model.charges], [13, 1])
   assert.deepEqual(race.run(1, 1), [new CoolingDown({ remaining: 29 })])
@@ -37,29 +38,29 @@ it("a boost is legal on the exact cooldown boundary", () => {
   assert.deepEqual([race.model.distance, race.model.finished], [100, true])
   assert.deepEqual(race.run(1, 1), [new RaceOver()])
   assert.equal(race.model.ticks, 76)
-})
+}))
 
-it("two boosts in one tick see each other's changes", () => {
-  const race = start("same-tick")
+it.effect("two boosts in one tick see each other's changes", () => Effect.gen(function*() {
+  const race = yield* start("same-tick")
   const before = race.model
   assert.deepEqual(race.run(1, 2), [new Boosted({ readyAt: 31 }), new CoolingDown({ remaining: 30 })])
   assert.equal(race.model.charges, 1)
   assert.equal(before.charges, 2)
-})
+}))
 
-it("an overshoot emits both facts in order and clamps before checking invariants", () => {
-  const race = start("late")
+it.effect("an overshoot emits both facts in order and clamps before checking invariants", () => Effect.gen(function*() {
+  const race = yield* start("late")
   assert.deepEqual(race.run(97), [])
   assert.deepEqual(race.run(1, 1), [new Boosted({ readyAt: 128 }), new Finished({ runId: "late", ticks: 98 })])
   assert.equal(race.model.distance, 100)
-})
+}))
 
 // 5,565 schedules in all. The slices are of about equal size, so a slow machine stays inside the limit of one test.
-it.each([[1, 14], [15, 30], [31, 50], [51, 105]])(
-  "every two-boost schedule from tick %i to %i agrees with an arithmetic oracle across a checkpoint", (from, to) => {
+it.effect.each([[1, 14], [15, 30], [31, 50], [51, 105]] as const)(
+  "every two-boost schedule from tick %i to %i agrees with an arithmetic oracle across a checkpoint", ([from, to]) => Effect.gen(function*() {
   for (let a = from; a <= to; a++) {
     // A story keeps every frame it ran, so one for the whole grid would hold over half a million.
-    const { story } = start("grid")
+    const { story } = yield* start("grid")
     const beginning = story.checkpoint()
     for (let b = a; b <= 105; b++) {
       // A boost saves twelve ticks unless it crosses the line immediately.
@@ -87,4 +88,4 @@ it.each([[1, 14], [15, 30], [31, 50], [51, 105]])(
       assert.deepEqual(finishes.map(fact => (fact.body as Finished).ticks), [finish])
     }
   }
-})
+}))

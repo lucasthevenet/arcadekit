@@ -33,11 +33,11 @@ import { Effect, Option } from "effect"
 import { Scene } from "arcadekit"
 import { World } from "arcadekit/ecs"
 import { Quat, Vec3 } from "arcadekit/math"
-import { Body, Shape } from "arcadekit/physics/3d"
+import { Body, Physics3D, Shape } from "arcadekit/physics/3d"
 import { Story } from "arcadekit/testing"
 import { Rapier3D } from "@arcadekit/rapier/3d"
 
-const physics = Rapier3D.define({ substeps: 2 })
+const physics = Physics3D.define({ substeps: 2 })
 const floor = Body.fixed({ shape: Shape.box(10, 0.5, 10) })
 const crate = Body.dynamic({ shape: Shape.box(1, 1, 1), friction: 0.7, ccd: true })
 
@@ -54,22 +54,20 @@ const TumbleLogic = Tumble.logic({
   }
 })
 
-const run = Effect.sync(() => {
-  const story = Story.simulate(TumbleLogic)
+const run = Effect.gen(function*() {
+  const story = yield* Story.simulate(TumbleLogic)
   story.tick(90)
   const frame = story.world(Tumble)!.resource(physics.frame)
   const hit = frame.raycast(Vec3.make(0, 8, 0), Vec3.make(0, -1, 0), 12)
   if (Option.isSome(hit)) console.log(hit.value.entity, hit.value.point)
 })
 
-await Effect.runPromise(run.pipe(Effect.provide(physics.layer)))
+await Effect.runPromise(run.pipe(Effect.provide(Rapier3D.layer)))
 ```
 
-`Rapier3D.define` does not load the solver, so you can declare the definition, scenes, logic and views anywhere, including at the top of a module. `Session.run`, `Browser.run` and `Story.simulate` must happen under the layer. Keep it provided for the entire session, including restores and historical queries.
+The definition names no solver, so you can declare it, the scenes, the logic and the views at the top of a module. Provide `Rapier3D.layer` once, where the program runs. If you forget it, the program does not compile. Keep it provided for the entire session, including restores and queries on earlier frames.
 
-To keep a scene independent of the solver, build it inside the program from `yield* Physics3D.Engine` and provide `Rapier3D.layer(options)`. Domino Run works this way. `Rapier3D.make(options)` returns the value of that service and runs its solver in the current scope.
-
-The same [physics phase, contact ordering, groups and snapshot rules](/guides/physics2d/#connecting-game-systems) apply in 3D. The default gravity is `{ x: 0, y: -9.81, z: 0 }`. A restore requires matching dimension, Rapier version and settings.
+The same [physics phase, contact ordering, groups and snapshot rules](/guides/physics2d/#connecting-game-systems) apply in 3D. The default gravity is `{ x: 0, y: -9.81, z: 0 }`. A restore requires the same dimension, solver version and settings.
 
 Set `lengthUnit` to the typical size of a dynamic body in metres (default `1`). Rapier uses it to scale contact prediction and solver tolerances. [Domino Run](../../../../../../examples/dominoes/dominoes.ts) uses `lengthUnit: 0.05` for 5 cm tiles, keeping the prediction distance smaller than the gap between neighbours. Gravity and the simulation clock stay the same.
 

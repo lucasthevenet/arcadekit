@@ -1,6 +1,6 @@
 /** An ECS world inside a kernel simulation scene: it is the scene's own, and it is saved, replayed and corrected. */
 import { strict as assert } from "node:assert"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
 import { Input, Event, Message, Player, Scene, Session } from "arcadekit"
 import { Component, Field, Phase, Prefab, Query, Resource, System, World } from "arcadekit/ecs"
@@ -80,40 +80,40 @@ const FieldLogic = Field_.logic({
 })
 
 describe("an ECS world in a kernel simulation scene", () => {
-  it("runs its systems in round 0, around the messages and the step", () => {
-    const story = Story.simulate(FieldLogic)
+  it.effect("runs its systems in round 0, around the messages and the step", () => Effect.gen(function*() {
+    const story = yield* Story.simulate(FieldLogic)
     story.tick()
     // Drift moved the one mover by 1, and `Tally` sent `Counted` through the scene's own update.
     expect(story.model(Track)).toEqual({ far: 1, counted: 1, movers: 1 })
     story.tick(2)
     expect(story.model(Track)).toEqual({ far: 3, counted: 3, movers: 1 })
-  })
+  }))
 
-  it("edits the world only when the handler's transition is the one it keeps", () => {
-    const story = Story.simulate(FieldLogic)
+  it.effect("edits the world only when the handler's transition is the one it keeps", () => Effect.gen(function*() {
+    const story = yield* Story.simulate(FieldLogic)
     story.submit(Player.Id.make("0"), Track, new Spawn())
     story.tick()
     expect(story.model(Track)?.movers).toBe(2)
     expect(story.model(Track)?.far).toBe(101)
-  })
+  }))
 
-  it("gives every system the routed actions of each member", () => {
-    const story = Story.simulate(FieldLogic, { roster: [Player.Id.make("0"), Player.Id.make("1")] })
+  it.effect("gives every system the routed actions of each member", () => Effect.gen(function*() {
+    const story = yield* Story.simulate(FieldLogic, { roster: [Player.Id.make("0"), Player.Id.make("1")] })
     story.hold(Player.Id.make("0"), Pad.push, 1)
     story.hold(Player.Id.make("1"), Pad.push, 0.5)
     story.tick()
     // 1 from Drift, plus 1 + 0.5 quantized to four steps from Push.
     expect(story.model(Track)?.far).toBeCloseTo(2.5, 5)
-  })
+  }))
 
-  it("keeps the world inside the scene: `shares` projects the model alone", () => {
-    const story = Story.simulate(FieldLogic)
+  it.effect("keeps the world inside the scene: `shares` projects the model alone", () => Effect.gen(function*() {
+    const story = yield* Story.simulate(FieldLogic)
     story.tick(2)
     expect(story.model(Watch)).toEqual({ heard: 2, keys: ["far"] })
-  })
+  }))
 
-  it("saves, restores and replays the world with its node", () => {
-    const story = Story.simulate(FieldLogic)
+  it.effect("saves, restores and replays the world with its node", () => Effect.gen(function*() {
+    const story = yield* Story.simulate(FieldLogic)
     story.submit(Player.Id.make("0"), Track, new Spawn())
     story.tick(4)
     const checkpoint = story.checkpoint()
@@ -121,17 +121,17 @@ describe("an ECS world in a kernel simulation scene", () => {
     story.tick(3)
     const later = story.state
 
-    const resumed = Story.simulate(FieldLogic)
+    const resumed = yield* Story.simulate(FieldLogic)
     resumed.restore(checkpoint)
     expect(resumed.model(Track)?.far).toBe(far)
     resumed.tick(3)
     expect(resumed.model(Track)).toEqual(story.model(Track))
     expect(resumed.state.nodes.map(node => node.path)).toEqual(later.nodes.map(node => node.path))
-  })
+  }))
 
   it("corrects a predicted world when a late frame contradicts it", () =>
     Effect.runSync(Effect.scoped(Effect.gen(function*() {
-      const session = Session.run(Session.online(FieldLogic, { room: "track", seats: 2 }), {
+      const session = yield* Session.run(Session.online(FieldLogic, { room: "track", seats: 2 }), {
         role: "client", authority: "0"
       })
       const push = (value: number): Input.Frame => ({ actions: { [Pad.push.id]: value }, groups: [], messages: [] })
@@ -156,7 +156,7 @@ describe("an ECS world in a kernel simulation scene", () => {
       expect(session.progress().rollbacks).toBeGreaterThan(0)
     }))))
 
-  it("notices a world that a rollback changed, even when the models agree", () => {
+  it.effect("notices a world that a rollback changed, even when the models agree", () => Effect.gen(function*() {
     const bare = World.define({ components: [Position], systems: [Push] })
     const Quiet = Scene.simulation({ name: "Quiet", world: bare, input: { push: Pad.push } })
     const QuietLogic = Quiet.logic({
@@ -165,7 +165,7 @@ describe("an ECS world in a kernel simulation scene", () => {
         return {}
       }
     })
-    const session = Session.run(Session.online(QuietLogic, { room: "quiet", seats: 2 }), {
+    const session = yield* Session.run(Session.online(QuietLogic, { room: "quiet", seats: 2 }), {
       role: "client", authority: "0"
     })
     const push = (value: number): Input.Frame => ({ actions: { [Pad.push.id]: value }, groups: [], messages: [] })
@@ -174,12 +174,12 @@ describe("an ECS world in a kernel simulation scene", () => {
     session.line.enroll(1, ["0", "1"])
     session.line.submit(1, "0", push(1))
     session.line.submit(1, "1", push(0))
-    Effect.runSync(session.confirm(1))
+    yield* session.confirm(1)
     // The model is empty, so only the world can tell the corrected tick from the predicted one.
     expect(session.progress().mispredicted).toBe(1)
-  })
+  }))
 
-  it("refuses a world on a local scene and a system that reads an action the scene does not list", () => {
+  it.effect("refuses a world on a local scene and a system that reads an action the scene does not list", () => Effect.gen(function*() {
     assert.throws(() => Scene.local({ name: "Shelf", world } as never), /Only a simulation scene/)
     // A scene that declares no world has no `$.write`. Reaching for one anyway is a tick failure, never a silent drop.
     const Bare = Scene.simulation({ name: "Bare", messages: [Spawn], model: Schema.Struct({ n: Schema.Int }) })
@@ -187,7 +187,7 @@ describe("an ECS world in a kernel simulation scene", () => {
       init: () => ({ n: 0 }),
       update: { Spawn: ($: { readonly write: (change: () => undefined) => unknown }) => $.write(() => undefined) }
     } as never)
-    const bare = Story.simulate(BareLogic)
+    const bare = yield* Story.simulate(BareLogic)
     bare.submit(Player.Id.make("0"), Bare, new Spawn())
     assert.throws(() => bare.tick(), /has no world to write/)
     const Hidden = System.define("Hidden", { phase: Phase.input, actions: { honk: Pad.honk } }).make(() => {})
@@ -196,10 +196,10 @@ describe("an ECS world in a kernel simulation scene", () => {
       () => Scene.simulation({ name: "Quiet", world: unlisted }).logic({}),
       /does not list drive\.honk/
     )
-  })
+  }))
 
-  it("a headless story reads the committed world of a node", () => {
-    const story = Story.simulate(TrackLogic)
+  it.effect("a headless story reads the committed world of a node", () => Effect.gen(function*() {
+    const story = yield* Story.simulate(TrackLogic)
     story.tick()
     // `model` only ever shows what the scene chose to project; the rows themselves need the world.
     const before = story.world(Track)
@@ -214,5 +214,5 @@ describe("an ECS world in a kernel simulation scene", () => {
     // A node that declared no world reads `undefined`, as does a contract that is not in this tree at all.
     expect(story.world(Watch)).toBe(undefined)
     expect(story.world(Scene.simulation({ name: "Elsewhere" }))).toBe(undefined)
-  })
+  }))
 })

@@ -1,6 +1,6 @@
 /** A replay taken from a running tree: record one of its sessions, write it out, read it back and scrub. */
 import { Effect, Schema } from "effect"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it } from "@effect/vitest"
 import { Input, Message, Scene, Session } from "arcadekit"
 import { Replay, Snapshot } from "arcadekit/replay"
 import { Browser } from "arcadekit/browser"
@@ -95,14 +95,14 @@ describe("a replay recorded from a local tree", () => {
 })
 
 /** A race recorded with an anchor on every tick, so a difference names the tick it began at. */
-const raced = (boosts: readonly number[], ticks: number, checkpointInterval = 1) => {
-  const race = Session.run(Session.local(RaceLogic, { props: { runId: "r7" } }), { record: true, checkpointInterval })
+const raced = (boosts: readonly number[], ticks: number, checkpointInterval = 1) => Effect.gen(function*() {
+  const race = yield* Session.run(Session.local(RaceLogic, { props: { runId: "r7" } }), { record: true, checkpointInterval })
   for (let tick = 1; tick <= ticks; tick++) {
     if (boosts.includes(tick)) race.send("0", Race, new Boost())
-    Effect.runSync(race.tick())
+    yield* race.tick()
   }
   return race.recording()!
-}
+})
 
 describe("what a replay says when it differs", () => {
   const Roll = Scene.simulation({ name: "Roll", model: Schema.Struct({ x: Schema.Finite }), messages: [Bump] })
@@ -114,74 +114,74 @@ describe("what a replay says when it differs", () => {
       return $.evolve({ x: x => x + $.random() + (change === "model" && $.tick === 4 ? 1 : 0) })
     }
   })
-  const rolled = (checkpointInterval: number) => {
-    const game = Session.run(Session.local(roll(), { seed: 55 }), { record: true, checkpointInterval })
-    for (let tick = 1; tick <= 12; tick++) Effect.runSync(game.tick())
+  const rolled = (checkpointInterval: number) => Effect.gen(function*() {
+    const game = yield* Session.run(Session.local(roll(), { seed: 55 }), { record: true, checkpointInterval })
+    for (let tick = 1; tick <= 12; tick++) yield* game.tick()
     return { game, tape: game.recording()! }
-  }
+  })
 
-  it("names the first tick, scene and field a changed rule moves", () => {
-    const { game, tape } = rolled(1)
-    expect(Effect.runSync(Replay.verify(roll(), tape)).checkpoint).toBe(game.checkpoint())
-    const error = Effect.runSync(Effect.flip(Replay.verify(roll("model"), tape)))
+  it.effect("names the first tick, scene and field a changed rule moves", () => Effect.gen(function*() {
+    const { game, tape } = yield* rolled(1)
+    expect((yield* Replay.verify(roll(), tape)).checkpoint).toBe(game.checkpoint())
+    const error = yield* Effect.flip(Replay.verify(roll("model"), tape))
     expect(error).toBeInstanceOf(Replay.Diverged)
     const { tick, scene, path, expected, actual } = error as Replay.Diverged
     expect({ tick, scene, path }).toEqual({ tick: 4, scene: "Roll", path: ["nodes", 0, "model", "x"] })
     expect(Number(actual) - Number(expected)).toBeCloseTo(1, 10)
-  })
+  }))
 
-  it("names the anchor when it has nothing closer, and a tick that throws by its tick", () => {
-    const { game, tape } = rolled(5)
-    expect(Effect.runSync(Effect.flip(Replay.verify(roll("model"), tape)))).toMatchObject({ _tag: "Diverged", tick: 5 })
-    expect(Effect.runSync(Effect.flip(Replay.verify(roll("throw"), tape))))
+  it.effect("names the anchor when it has nothing closer, and a tick that throws by its tick", () => Effect.gen(function*() {
+    const { game, tape } = yield* rolled(5)
+    expect(yield* Effect.flip(Replay.verify(roll("model"), tape))).toMatchObject({ _tag: "Diverged", tick: 5 })
+    expect(yield* Effect.flip(Replay.verify(roll("throw"), tape)))
       .toMatchObject({ _tag: "SimulationFailed", tick: 4, scene: "Roll" })
     // A seek runs only the tail after the nearest anchor, so it never reaches the tick that throws.
-    const end = Effect.runSync(Replay.run(roll("throw"), tape, { seek: true }))
+    const end = yield* Replay.run(roll("throw"), tape, { seek: true })
     expect(end.checkpoint).toBe(game.checkpoint())
-  })
+  }))
 
-  it("leaves a tick that failed, and what was queued for it, out of the recording", () => {
-    const game = Session.run(Session.local(roll("throw")), { record: true })
-    for (let tick = 1; tick <= 3; tick++) Effect.runSync(game.tick())
+  it.effect("leaves a tick that failed, and what was queued for it, out of the recording", () => Effect.gen(function*() {
+    const game = yield* Session.run(Session.local(roll("throw")), { record: true })
+    for (let tick = 1; tick <= 3; tick++) yield* game.tick()
     game.send("0", Roll, new Bump())
-    expect(Effect.runSync(Effect.flip(game.tick()))).toBeInstanceOf(Session.TickFailed)
+    expect(yield* Effect.flip(game.tick())).toBeInstanceOf(Session.TickFailed)
     const tape = game.recording()!
     expect(tape.ticks).toHaveLength(3)
     expect(JSON.stringify(tape)).not.toContain("Bump")
-    expect(Effect.runSync(Replay.verify(roll(), tape)).checkpoint).toBe(game.checkpoint())
-  })
+    expect((yield* Replay.verify(roll(), tape)).checkpoint).toBe(game.checkpoint())
+  }))
 
-  it("finds the first input two recordings do not share, whatever their anchors", () => {
-    expect(Replay.diff(raced([1, 31], 40), raced([1, 31], 40, 7))).toBeUndefined()
-    expect(Replay.diff(raced([1, 31], 40), raced([1, 33], 40))).toMatchObject({
+  it.effect("finds the first input two recordings do not share, whatever their anchors", () => Effect.gen(function*() {
+    expect(Replay.diff(yield* raced([1, 31], 40), yield* raced([1, 31], 40, 7))).toBeUndefined()
+    expect(Replay.diff(yield* raced([1, 31], 40), yield* raced([1, 33], 40))).toMatchObject({
       tick: 31, path: ["frames", "0", "messages", 0], actual: undefined
     })
-    expect(Replay.diff(raced([], 3), raced([], 5))).toMatchObject({ tick: 4, path: ["tick"], actual: 4 })
+    expect(Replay.diff(yield* raced([], 3), yield* raced([], 5))).toMatchObject({ tick: 4, path: ["tick"], actual: 4 })
     // A decoded recording compares like the one it was written from.
-    const tape = raced([1], 5)
-    const read = Effect.runSync(Replay.decode(Replay.encode(tape)))
+    const tape = yield* raced([1], 5)
+    const read = yield* Replay.decode(Replay.encode(tape))
     expect(Replay.diff(tape, read)).toBeUndefined()
-  })
+  }))
 
-  it("compares snapshots by field and not by the order they were written in", () => {
-    const { game } = rolled(1)
+  it.effect("compares snapshots by field and not by the order they were written in", () => Effect.gen(function*() {
+    const { game } = yield* rolled(1)
     const left = game.checkpoint()
     const turned = JSON.stringify(Object.fromEntries(Object.entries(JSON.parse(left) as object).reverse()))
     expect(turned).not.toBe(left)
     expect(Snapshot.hash(turned)).toBe(Snapshot.hash(left))
     expect(Snapshot.diff(left, turned)).toBeUndefined()
-  })
+  }))
 
-  it("pinpoints one component field of an ECS world, past the ticks its entity lived", () => {
-    const game = Session.run(Session.local(CouriersLogic, { props: { distance: 12 } }), {
+  it.effect("pinpoints one component field of an ECS world, past the ticks its entity lived", () => Effect.gen(function*() {
+    const game = yield* Session.run(Session.local(CouriersLogic, { props: { distance: 12 } }), {
       record: true, checkpointInterval: 1
     })
     game.send("0", Couriers, new Dispatch({ parcel: "first", speed: 2 }))
-    for (let tick = 1; tick <= 7; tick++) Effect.runSync(game.tick())
+    for (let tick = 1; tick <= 7; tick++) yield* game.tick()
     const tape = game.recording()!
-    const before = Effect.runSync(Replay.run(CouriersLogic, tape, { at: 4 }))
+    const before = yield* Replay.run(CouriersLogic, tape, { at: 4 })
     expect(before.world(Couriers)!.rows(Packages)[0]!.at.x).toBe(8)
-    const end = Effect.runSync(Replay.verify(CouriersLogic, tape))
+    const end = yield* Replay.verify(CouriersLogic, tape)
     expect(end.model(Couriers)).toEqual({ delivered: 1 })
     expect(end.world(Couriers)!.size).toBe(0)
 
@@ -190,22 +190,22 @@ describe("what a replay says when it differs", () => {
     state.nodes[0]!.world.rows[0]![0]![1].x = 5
     edited.ticks[1]!.checkpoint = JSON.stringify(state)
     edited.ticks[1]!.hash = Snapshot.hash(edited.ticks[1]!.checkpoint)
-    const changed = Effect.runSync(Replay.decode(JSON.stringify(edited)))
-    expect(Effect.runSync(Effect.flip(Replay.verify(CouriersLogic, changed)))).toMatchObject({
+    const changed = yield* Replay.decode(JSON.stringify(edited))
+    expect(yield* Effect.flip(Replay.verify(CouriersLogic, changed))).toMatchObject({
       tick: 2, scene: "Couriers", path: ["nodes", 0, "world", "rows", 0, 0, 1, "x"], expected: 5, actual: 4
     })
-  })
+  }))
 })
 
 describe("scrubbing a race", () => {
-  it("starts another timeline from any tick without touching the first", () => {
-    const tape = raced([1, 31], 76)
-    const point = Effect.runSync(Replay.run(RaceLogic, tape, { at: 30 }))
+  it.effect("starts another timeline from any tick without touching the first", () => Effect.gen(function*() {
+    const tape = yield* raced([1, 31], 76)
+    const point = yield* Replay.run(RaceLogic, tape, { at: 30 })
     expect(point.facts).toEqual([])
-    const branch = Session.run(Session.local(RaceLogic, { props: { runId: "r7" }, resume: point.checkpoint }))
-    while (!branch.model(Race)!.finished) Effect.runSync(branch.tick())
+    const branch = yield* Session.run(Session.local(RaceLogic, { props: { runId: "r7" }, resume: point.checkpoint }))
+    while (!branch.model(Race)!.finished) yield* branch.tick()
     // Without the second boost the line is twelve ticks further away.
     expect(branch.model(Race)!.ticks).toBe(88)
-    expect(Effect.runSync(Replay.run(RaceLogic, tape)).model(Race)!.ticks).toBe(76)
-  })
+    expect((yield* Replay.run(RaceLogic, tape)).model(Race)!.ticks).toBe(76)
+  }))
 })

@@ -6,6 +6,7 @@
  * through the session node their tree grafts it onto, and reach it only with a player message in the next frame.
  */
 import * as Cause from "effect/Cause"
+import type * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Scope from "effect/Scope"
@@ -91,9 +92,12 @@ export interface Shell<E = never, R = never> {
 
 /**
  * Open a local tree on a root screen. Construction is synchronous: a local scene that loads data receives it as
- * props, and only `tick` is an Effect, because a handler of a local scene may start one.
+ * props, and only `tick` is an Effect, because a handler of a local scene may start one. Every session the tree opens
+ * finds its physics solver in `services`, whatever program ticks the tree.
  */
-export function shell<E = never, R = never>(screen: AnyScreen, options: Options<E, R> = {}): Shell<E, R> {
+export function shell<E = never, R = never>(
+  screen: AnyScreen, services: Context.Context<never>, options: Options<E, R> = {}
+): Shell<E, R> {
   const record = recordOf(screen.logic)
   if (record === undefined) throw new TypeError("Expected the logic of a Scene.local")
   const { seats: count = 1, seed = 1, dt, record: keep = false, globals = [], policies = [], above = [] } = options
@@ -150,6 +154,7 @@ export function shell<E = never, R = never>(screen: AnyScreen, options: Options<
   })
 
   const game = program(top, {
+    services,
     tier: "local",
     globals,
     ...(dt !== undefined && { dt }),
@@ -238,7 +243,7 @@ export function shell<E = never, R = never>(screen: AnyScreen, options: Options<
       // A checkpoint the plan names may not belong to this logic. That leaves the subtree unmounted and says why,
       // instead of taking down the tree that offered to resume it.
       try {
-        sessions.set(path, open<E, R>(child, {
+        sessions.set(path, open<E, R>(child, services, {
           record: keep, ...(dt !== undefined && { dt }), ...(policies.length > 0 && { policies })
         }))
       } catch (cause) {
@@ -321,7 +326,8 @@ export function shell<E = never, R = never>(screen: AnyScreen, options: Options<
         record: keep,
         ...(dt !== undefined && { dt }),
         ...(policies.length > 0 && { policies })
-      })
+        // The tick's scope holds the link. The rest of the match is given what the tree was opened with.
+      }).pipe(Scope.provide(yield* Effect.scope), Effect.provideContext(services))
       // The node may have been deselected while the room answered. That join belongs to a life that is over.
       if (life.get(path) !== mounted) return
       clients.set(path, client)

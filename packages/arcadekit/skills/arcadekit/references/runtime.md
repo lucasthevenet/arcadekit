@@ -4,8 +4,8 @@
 
 | Need | Entry point | Who advances it |
 | --- | --- | --- |
-| A test or tool | `Story.simulate(logic, options)` | The caller |
-| A headless run with policies or a recording | `Session.run(Session.local(logic, options))` | The caller, with `yield* session.tick()` |
+| A test or tool | `yield* Story.simulate(logic, options)` | The caller |
+| A headless run with policies or a recording | `yield* Session.run(Session.local(logic, options))` | The caller, with `yield* session.tick()` |
 | Play in a browser | A child `Session.local(logic, options)` of a local scene, under `Browser.run(view, element)` | The browser host |
 | Network play | A child `Session.online(logic, options)` | The client, ahead of the server. See [Multiplayer](./multiplayer.md). |
 | A dedicated server | `SessionHost` from `arcadekit/server` | The server |

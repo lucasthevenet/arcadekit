@@ -1,6 +1,6 @@
 /** Rally Bay's court: one paddle per member, a side the room gives nobody, serving and scoring. */
 import { Effect } from "effect"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it } from "@effect/vitest"
 import { Player, Session } from "arcadekit"
 import { SessionHost } from "arcadekit/server"
 import { Story } from "arcadekit/testing"
@@ -17,8 +17,8 @@ const rally = (story: Story.Story, by = "0") => {
 }
 
 describe("the court of Rally Bay", () => {
-  it("gives every member its own paddle and moves each with that member's own controls", () => {
-    const story = bay()
+  it.effect("gives every member its own paddle and moves each with that member's own controls", () => Effect.gen(function*() {
+    const story = yield* bay()
     story.tick()
     expect([...new Set(["0", "1"].map(member => story.model(Paddle, Player.Id.make(member))?.target))]).toEqual([200])
 
@@ -32,10 +32,10 @@ describe("the court of Rally Bay", () => {
     expect(story.model(Paddle, Player.Id.make("1"))?.target).toBe(352)
     expect(story.model(Court)!.coral.y).toBeLessThan(200)
     expect(story.model(Court)!.blue.y).toBeGreaterThan(200)
-  })
+  }))
 
-  it("plays a side the room has given nobody, and more slowly than a member", () => {
-    const story = bay(["0"])
+  it.effect("plays a side the room has given nobody, and more slowly than a member", () => Effect.gen(function*() {
+    const story = yield* bay(["0"])
     rally(story)
     const was = story.model(Court)!
     story.tick(4)
@@ -44,10 +44,10 @@ describe("the court of Rally Bay", () => {
     expect(story.model(Paddle, Player.Id.make("1"))).toBeUndefined()
     expect(Math.abs(now.blue.y - was.blue.y)).toBeLessThanOrEqual(4 * 7)
     expect(now.blue.y).not.toBe(was.blue.y)
-  })
+  }))
 
-  it("holds the rally until the serve lands, then moves the ball", () => {
-    const story = bay()
+  it.effect("holds the rally until the serve lands, then moves the ball", () => Effect.gen(function*() {
+    const story = yield* bay()
     story.tick()
     story.submit(Player.Id.make("0"), Court, new Serve())
     story.tick()
@@ -59,10 +59,10 @@ describe("the court of Rally Bay", () => {
     expect(story.model(Court)!.dx).not.toBe(0)
     story.tick()
     expect(story.model(Court)!.x).not.toBe(400)
-  })
+  }))
 
-  it("scores against the side the ball passed and ends the match at five", () => {
-    const story = bay(["0"])
+  it.effect("scores against the side the ball passed and ends the match at five", () => Effect.gen(function*() {
+    const story = yield* bay(["0"])
     rally(story)
     for (let i = 0; i < 600 && story.model(Court)!.playing; i++) story.tick()
     const end = story.model(Court)!
@@ -70,34 +70,34 @@ describe("the court of Rally Bay", () => {
     expect(Math.max(end.coral.score, end.blue.score)).toBe(5)
     expect(end.playing).toBe(false)
     expect(end.dx).toBe(0)
-  })
+  }))
 
-  it("takes a nudge from a paddle's own view with no control held", () => {
-    const story = bay()
+  it.effect("takes a nudge from a paddle's own view with no control held", () => Effect.gen(function*() {
+    const story = yield* bay()
     story.tick()
     story.submit(Player.Id.make("1"), Paddle, new Nudge({ by: 46 }), Player.Id.make("1"))
     story.tick(3)
     expect(story.model(Paddle, Player.Id.make("1"))?.target).toBe(246)
     expect(story.model(Court)!.blue.y).toBeGreaterThan(200)
-  })
+  }))
 
-  it("drops a member's paddle when the room releases it and plays that side itself", () => {
-    const story = bay()
+  it.effect("drops a member's paddle when the room releases it and plays that side itself", () => Effect.gen(function*() {
+    const story = yield* bay()
     rally(story)
     expect(story.model(Paddle, Player.Id.make("1"))).toBeDefined()
     story.roster([Player.Id.make("0")])
     story.tick(2)
     expect(story.model(Paddle, Player.Id.make("1"))).toBeUndefined()
     expect(story.model(Court)!.playing).toBe(true)
-  })
+  }))
 
-  it("stops the rally while the room holds nobody at all", () => {
-    const story = bay()
+  it.effect("stops the rally while the room holds nobody at all", () => Effect.gen(function*() {
+    const story = yield* bay()
     rally(story)
     story.roster([])
     story.tick(2)
     expect(story.model(Court)!.playing).toBe(false)
-  })
+  }))
 })
 
 describe("a page joining the court", () => {

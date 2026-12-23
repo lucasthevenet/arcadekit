@@ -9,7 +9,7 @@ import { flowers, height, Meadow, MeadowLogic, Select, Weather, width } from "..
 test("the garden simulation matches Node for 610 ticks and reacts to pointer and touch", async ({ browser }) => {
   // The bee takes shelter with nectar, then finishes its delivery and changes destination.
   const run = await Effect.runPromise(Effect.gen(function*() {
-    const session = Session.run(Session.local(MeadowLogic), { record: true, checkpointInterval: 30 })
+    const session = yield* Session.run(Session.local(MeadowLogic), { record: true, checkpointInterval: 30 })
     const send = message => session.send("0", Meadow.name, message)
     const checkpoints = []
     for (let tick = 1; tick <= 610; tick++) {

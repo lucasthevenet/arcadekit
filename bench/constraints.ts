@@ -3,13 +3,12 @@ import { Effect } from "effect"
 import { Player } from "arcadekit"
 import { Story } from "arcadekit/testing"
 import { Rapier2D } from "@arcadekit/rapier/2d"
-import { bellWalk, Hike } from "../examples/constraints/constraints.ts"
+import { BellWalk, BellWalkLogic, Hike } from "../examples/constraints/constraints.ts"
 
 const hiker = Player.Id.make("hiker")
 await Effect.runPromise(Effect.gen(function*() {
-  const { BellWalk, BellWalkLogic } = yield* bellWalk
-  const open = () => Story.simulate(BellWalkLogic, { roster: [hiker] })
-  const live = open()
+  const open = Story.simulate(BellWalkLogic, { roster: [hiker] })
+  const live = yield* open
   live.hold(hiker, Hike.walk, 1)
   live.tick(120)
   const checkpoint = live.checkpoint()
@@ -21,7 +20,7 @@ await Effect.runPromise(Effect.gen(function*() {
     live.tick()
     times.push(performance.now() - start)
   }
-  const replay = open()
+  const replay = yield* open
   replay.restore(checkpoint)
   for (let i = 0; i < times.length; i++) {
     replay.hold(hiker, Hike.walk, walk(i))
@@ -33,4 +32,4 @@ await Effect.runPromise(Effect.gen(function*() {
   times.sort((a, b) => a - b)
   const ms = (p: number) => +times[Math.ceil(p * times.length) - 1]!.toFixed(3)
   console.table({ ticks: times.length, rings, p50ms: ms(.5), p95ms: ms(.95), p99ms: ms(.99) })
-}).pipe(Effect.provide(Rapier2D.layer({ substeps: 2 }))))
+}).pipe(Effect.provide(Rapier2D.layer)))

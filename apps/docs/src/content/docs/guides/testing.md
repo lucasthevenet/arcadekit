@@ -3,24 +3,25 @@ title: "Test a scene"
 topics: [testing]
 ---
 
-`Story.simulate` runs a simulation without a browser. Time moves only when the test says so.
+`Story.simulate` runs a simulation without a browser. It is an Effect that opens a story, so write the test with `it.effect` from `@effect/vitest`. The story itself is synchronous. Time moves only when the test says so.
 
 ```ts
-import { expect, it } from "vitest"
+import { expect, it } from "@effect/vitest"
+import { Effect } from "effect"
 import { Player } from "arcadekit"
 import { Story } from "arcadekit/testing"
 import { Boost, Race, RaceLogic } from "./examples/race/race.ts"
 
 const you = Player.Id.make("you")
 
-it("boosts once, then waits for the cooldown", () => {
-  const story = Story.simulate(RaceLogic, { props: { runId: "test" }, roster: [you] })
+it.effect("boosts once, then waits for the cooldown", () => Effect.gen(function*() {
+  const story = yield* Story.simulate(RaceLogic, { props: { runId: "test" }, roster: [you] })
   story.submit(you, Race, new Boost())
   story.submit(you, Race, new Boost())
   story.tick()
   expect(story.model(Race)).toMatchObject({ distance: 13, charges: 1 })
   expect(story.events.map(event => event.tag)).toEqual(["Boosted", "CoolingDown"])
-})
+}))
 ```
 
 | Method | What it does |
@@ -33,7 +34,7 @@ it("boosts once, then waits for the cooldown", () => {
 | `events` | Every event so far, in order, with its `scene`, `key`, `tag` and `body`. |
 | `checkpoint()`, `restore(json)` | Save the state and go back to it. |
 
-`props`, `roster` and `seed` start the simulation. There are two players, `"0"` and `"1"`, when you leave out `roster`. [The race tests](../../../../../../test/race.test.ts) cover two messages on the same tick, the exact cooldown boundary and 5,565 schedules with checkpoint restores.
+`props`, `roster` and `seed` start the simulation. There are two players, `"0"` and `"1"`, when you leave out `roster`. A scene with [physics](/guides/physics2d/) needs its solver, so end the test with `.pipe(Effect.provide(Rapier2D.layer))`. [The race tests](../../../../../../test/race.test.ts) cover two messages on the same tick, the exact cooldown boundary and 5,565 schedules with checkpoint restores.
 
 ## Test one scene of a tree
 
@@ -58,11 +59,11 @@ const BuoyLogic = Buoy.logic({
   step: $ => $.get(Tide) > 3 ? $.send(Bell, new Ring()) : $
 })
 
-it("rings the bell at high tide", () => {
-  const story = Story.scene(BuoyLogic, { stubs: [Story.stub(Tide, 4), Story.stub(Bell, null)] })
+it.effect("rings the bell at high tide", () => Effect.gen(function*() {
+  const story = yield* Story.scene(BuoyLogic, { stubs: [Story.stub(Tide, 4), Story.stub(Bell, null)] })
   story.tick()
   expect(story.sent.map(message => message.tag)).toEqual(["Ring"])
-})
+}))
 ```
 
 Forget a stub and the test does not compile. A keyed scene takes a `Map` from key to value.
@@ -72,7 +73,6 @@ Forget a stub and the test does not compile. A keyed scene takes a `Map` from ke
 `Story.run` takes the root view. Menus, bindings, sessions and services all run. Nothing is painted.
 
 ```ts
-import { Effect } from "effect"
 import { Input } from "arcadekit"
 import { RelayScreen } from "./examples/relay/relay-canvas.ts"
 import { Keys } from "./examples/relay/relay.ts"

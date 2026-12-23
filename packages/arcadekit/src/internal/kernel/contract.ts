@@ -128,7 +128,8 @@ export interface Declared<S extends Shape> extends Contract<S> {
       readonly children?: (state: Selection<S>) => B
     } & P & Program<S, NoInfer<U>> & Exact<S, P>
   ) => Logic<
-    S, U, B, Exclude<Requires<U>, Provided<B>> | Exclude<ChildrenRequire<B>, Provides<S, B>> | Services<P>
+    S, U, B,
+    Exclude<Requires<U>, Provided<B>> | Exclude<ChildrenRequire<B>, Provides<S, B>> | Services<P> | World.Needs<S["world"]>
   >
 }
 
@@ -336,9 +337,7 @@ export type Program<S extends Shape, U> = Behavior<S, U>
     })
 
 // A program without handlers infers as its constraint, whose services are `unknown`: that means none.
-type Returned<F> = F extends (...args: never[]) => infer N
-  ? N extends { readonly "~arcadekit/Services"?: (_: never) => infer R } ? unknown extends R ? never : R : never
-  : never
+type Returned<F> = F extends (...args: never[]) => infer N ? World.Needs<N> : never
 type Deep<H> = H extends (...args: never[]) => unknown ? Returned<H>
   : H extends object ? { [K in keyof H]-?: Deep<H[K]> }[keyof H] : never
 // `-?` keeps an omitted handler from adding `undefined` to what the logic requires.
@@ -354,9 +353,12 @@ export interface Logic<S extends Shape, U, B, out R> {
 export type AnyLogic = Logic<Shape, unknown, unknown, unknown>
 export type ShapeOfLogic<L> = L extends { readonly contract: Contract<infer S> } ? S : never
 export type RequirementsOf<L> = L extends { readonly "~arcadekit/Requirements"?: (_: never) => infer R } ? R : never
+/** What the program that runs a logic provides, such as `Physics2D.Engine` for a scene with 2D physics. */
+export type ServicesOf<L> = unknown extends RequirementsOf<L> ? never : Provided_<RequirementsOf<L>>
+type Provided_<R> = R extends { readonly "~arcadekit/InScope": unknown } ? never : R
 
-/** A tree with nothing left in scope. `Replay`, `Story` and the hosts accept only this. */
-export type Closed<R> = [R] extends [never] ? unknown
+/** A tree with nothing left in scope. `Story`, sessions and pages accept only this. Services may still be missing. */
+export type Closed<R> = [NameOf<R>] extends [never] ? unknown
   : { readonly "~arcadekit/OutOfScope": { readonly [K in NameOf<R>]: "is not in scope" } }
 type NameOf<R> = R extends InScope<infer Name> ? Name : never
 

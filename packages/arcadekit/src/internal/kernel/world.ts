@@ -5,6 +5,7 @@
  * it is checkpointed, rolled back, replayed and fingerprinted with the model beside it. One transaction covers one
  * tick of one node; the writer a handler gets is revoked when that handler returns, so nothing escapes its turn.
  */
+import type * as Context from "effect/Context"
 import type { Frame as WorldFrame, Plan as WorldPlan, Transaction } from "../world.js"
 import { draw, hash } from "./records.js"
 
@@ -62,9 +63,12 @@ export function initial(plan: WorldPlan, build: (writer: never) => void): unknow
   }
 }
 
-/** Carry a world through its plan's codec, for a checkpoint. */
-export const moveWorld = (plan: WorldPlan, value: unknown, way: "encode" | "decode"): unknown =>
-  way === "encode" ? plannedIn(plan).encode(value) : plannedIn(plan).decode(value)
+/** Write a world through its plan's codec, for a checkpoint. */
+export const saveWorld = (plan: WorldPlan, view: unknown): unknown => plannedIn(plan).encode(view)
+
+/** Read a world back. The services hold the solver that checks its physics. */
+export const loadWorld = (plan: WorldPlan, data: unknown, services: Context.Context<never>): unknown =>
+  plannedIn(plan).decode(data, services)
 
 /**
  * A stream per key, seeded from the session's seed, the node's path and the tick, so that it is the same on every

@@ -29,7 +29,7 @@ export function builders<B extends { readonly kind: "dynamic" | "fixed" | "kinem
   return { dynamic: define("dynamic"), fixed: define("fixed"), kinematic: define("kinematic") }
 }
 
-export function settings(gravity: readonly number[], substeps: number) {
+export function validate(gravity: readonly number[], substeps: number) {
   if (!Number.isSafeInteger(substeps) || substeps < 1 || substeps > 64) throw new RangeError("Expected 1 to 64 substeps")
   if (!gravity.every(n => Number.isFinite(n) && Number.isFinite(Math.fround(n)))) {
     throw new RangeError("Expected finite gravity")

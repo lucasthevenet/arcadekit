@@ -2,11 +2,11 @@
 
 Choose the smallest test that can observe the failure. Use `Story.simulate` for rules, `Story.run` for bindings, menus and services, and a browser for focus, drawing and teardown. Import `Story` and `Property` from `arcadekit/testing`.
 
-Import `it` and `expect` from `@effect/vitest`. Plain `it` is enough for `Story.simulate`. Use `it.effect` for `Story.run`, which returns Effects.
+Import `it` and `expect` from `@effect/vitest` and write each test as `it.effect` with a generator. `Story.simulate`, `Story.scene` and `Story.run` are Effects, so `yield*` them. The story from the first two is synchronous, so `tick`, `hold` and `model` are plain calls on it. Every method of a `Story.run` story is an Effect. For a scene with physics, end the test with `.pipe(Effect.provide(Rapier2D.layer))`.
 
 ## Specify behavior with a story
 
-`Story.simulate(logic, { props, roster, seed })` starts a simulation at tick zero and moves only when told to.
+`yield* Story.simulate(logic, { props, roster, seed })` starts a simulation at tick zero and moves only when told to.
 
 | Method | What it does |
 | --- | --- |
@@ -22,7 +22,8 @@ In [Beacon Run](./building-blocks.md) the first cove beacon is at 280 with a rea
 
 ```ts
 // test/Run.test.ts
-import { expect, it } from "vitest"
+import { expect, it } from "@effect/vitest"
+import { Effect } from "effect"
 import { Player } from "arcadekit"
 import { Story } from "arcadekit/testing"
 import { Boat } from "../src/run/controls.ts"
@@ -30,10 +31,10 @@ import { fogTick } from "../src/run/Course.ts"
 import { Run, RunLogic } from "../src/run/Run.ts"
 
 const keeper = Player.Id.make("keeper")
-const run = () => Story.simulate(RunLogic, { props: { course: "cove" }, roster: [keeper], seed: 7 })
+const run = Story.simulate(RunLogic, { props: { course: "cove" }, roster: [keeper], seed: 7 })
 
-it("lights each beacon once, in course order", () => {
-  const story = run()
+it.effect("lights each beacon once, in course order", () => Effect.gen(function*() {
+  const story = yield* run
   story.hold(keeper, Boat.steer, 1)
   story.tick(113)
   expect(story.model(Run)).toMatchObject({ x: 266, lit: 0 })
@@ -52,10 +53,10 @@ it("lights each beacon once, in course order", () => {
   expect(story.model(Run)).toMatchObject({ lit: 3, finishedAt: 288 })
   expect(story.events.map(event => event.tag))
     .toEqual(["OutOfReach", "BeaconLit", "BeaconLit", "BeaconLit", "RunEnded"])
-})
+}))
 ```
 
-To test one scene that reads others, use `Story.scene(logic, { stubs: [Story.stub(Other, shared)] })`. It supplies fixed values for the scenes in `uses`, and `sent` lists the messages it sent them.
+To test one scene that reads others, use `yield* Story.scene(logic, { stubs: [Story.stub(Other, shared)] })`. It supplies fixed values for the scenes in `uses`, and `sent` lists the messages it sent them.
 
 Read [Test a scene](https://arcadekit.dev/guides/testing/).
 
@@ -70,15 +71,15 @@ Hold the boat at the first beacon until just before the deadline. The fog closes
 
 ```ts
 // test/Run.test.ts, continued
-it("the fog wins a tie with the lamp", () => {
-  const story = run()
+it.effect("the fog wins a tie with the lamp", () => Effect.gen(function*() {
+  const story = yield* run
   story.hold(keeper, Boat.steer, 1)
   story.tick(fogTick - 1)
   expect(story.model(Run)).toEqual({ x: 280, lit: 0, finishedAt: null })
   story.press(keeper, Boat.lamp)
   expect(story.model(Run)).toEqual({ x: 280, lit: 0, finishedAt: fogTick })
   expect(story.events.map(event => event.tag)).toEqual(["RunEnded"])
-})
+}))
 ```
 
 ## Generate inputs and reproduce failures

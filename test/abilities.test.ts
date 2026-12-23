@@ -220,12 +220,12 @@ it.effect("ECS actors keep separate timers and typed targets in checkpoint and d
       }).set(total)
     }
   })
-  const live = Story.simulate(FormationLogic)
+  const live = yield* Story.simulate(FormationLogic)
   live.tick(4)
   assert.equal(live.model(Formation), 7)
   const mid = live.world(Formation)!.rows(actors)[0]!.powers
   assert.equal(live.world(Formation)!.rows(actors)[1]!.powers.resources.energy, 8)
-  const restored = Story.simulate(FormationLogic)
+  const restored = yield* Story.simulate(FormationLogic)
   restored.restore(live.checkpoint())
   for (let i = 0; i < 8; i++) {
     live.tick()
@@ -249,10 +249,10 @@ const wind = Player.Id.make("wind")
 const read = (game: { readonly state: { readonly nodes: readonly { readonly path: string; readonly model: unknown }[] } }) =>
   game.state.nodes.find(node => node.path === "Skybloom")!.model as Model
 
-it("restarting a partly completed channel awards light only for new growth", () => {
+it.effect("restarting a partly completed channel awards light only for new growth", () => Effect.gen(function*() {
   const rain = new Cast({ request: { _tag: "Rain", target: 1 } })
   const beam = new Cast({ request: { _tag: "Sunbeam", target: 1 } })
-  const story = Story.simulate(SkybloomLogic, { roster: [keeper] })
+  const story = yield* Story.simulate(SkybloomLogic, { roster: [keeper] })
   let seen = 0
   const step = (...messages: Array<Cast | Cancel>) => {
     for (const message of messages) story.submit(keeper, Skybloom, message)
@@ -277,9 +277,9 @@ it("restarting a partly completed channel awards light only for new growth", () 
   assert.equal(garden().trees[1].grewAt, 130)
   assert.equal(garden().spells.resources.light, 3)
   assert.deepEqual(step(beam), ["InvalidTarget"])
-})
+}))
 
-it("a late cancellation rolls back predicted growth and light, and every peer lands on the same commit", () => {
+it.effect("a late cancellation rolls back predicted growth and light, and every peer lands on the same commit", () => Effect.gen(function*() {
   const empty: Input.Frame = { actions: {}, groups: [], messages: [] }
   const roster = [keeper, wind]
   const length = 70
@@ -288,32 +288,32 @@ it("a late cancellation rolls back predicted growth and light, and every peer la
     Session.run(Session.online(SkybloomLogic, { room: "garden", seats: 2 }), { role: "client", authority: keeper })
 
   /** One member's frame carrying one message, as it looks once it has crossed a network. */
-  const framed = (player: Player.Id, message: Cast | Cancel): Input.Frame => {
-    const source = open()
+  const framed = (player: Player.Id, message: Cast | Cancel) => Effect.gen(function*() {
+    const source = yield* open()
     source.send(player, "Skybloom", message)
-    return JSON.parse(JSON.stringify(source.outgoing(player, empty)))
-  }
-  const rain = framed(keeper, new Cast({ request: { _tag: "Rain", target: 0 } }))
-  const beam = framed(keeper, new Cast({ request: { _tag: "Sunbeam", target: 0 } }))
-  const cancel = framed(wind, new Cancel())
+    return JSON.parse(JSON.stringify(source.outgoing(player, empty))) as Input.Frame
+  })
+  const rain = yield* framed(keeper, new Cast({ request: { _tag: "Rain", target: 0 } }))
+  const beam = yield* framed(keeper, new Cast({ request: { _tag: "Sunbeam", target: 0 } }))
+  const cancel = yield* framed(wind, new Cancel())
 
   const mine = (tick: number) => tick === 1 ? rain : tick === 37 ? beam : empty
   /** Every tick up to `through`, with both members' frames in on time. */
-  const play = (game: ReturnType<typeof open>, through: number) => {
+  const play = (game: Session.Running, through: number) => Effect.gen(function*() {
     for (let tick = 1; tick <= through; tick++) {
       game.line.enroll(tick, roster)
       game.line.submit(tick, keeper, mine(tick))
       game.line.submit(tick, wind, tick === stopped ? cancel : empty)
       game.line.advance()
-      Effect.runSync(game.confirm(tick))
+      yield* game.confirm(tick)
     }
-  }
-  const clean = open()
-  play(clean, length)
+  })
+  const clean = yield* open()
+  yield* play(clean, length)
 
   // The same match, with the cancellation and the ticks after it predicted before the wind's frame lands.
-  const slow = open()
-  play(slow, stopped - 1)
+  const slow = yield* open()
+  yield* play(slow, stopped - 1)
   for (let tick = stopped; tick <= length; tick++) {
     slow.line.enroll(tick, roster)
     slow.line.submit(tick, keeper, mine(tick))
@@ -327,11 +327,11 @@ it("a late cancellation rolls back predicted growth and light, and every peer la
   for (let tick = stopped; tick <= length; tick++) {
     slow.line.submit(tick, wind, tick === stopped ? cancel : empty)
   }
-  Effect.runSync(slow.confirm(length))
+  yield* slow.confirm(length)
   const corrected = read(slow)
   assert.equal(corrected.spells.resources.light, 0)
   assert.equal(corrected.trees[0].growth, 0)
   assert.ok(slow.progress().rollbacks > 0)
   assert.equal(slow.checkpoint(), clean.checkpoint())
   assert.deepEqual(slow.heard, clean.heard)
-})
+}))

@@ -45,15 +45,15 @@ const CounterLogic = Counter.logic({
   }
 })
 
-it("a timer payload crosses a checkpoint through its own codec", () => {
-  const story = Story.simulate(CounterLogic)
+it.effect("a timer payload crosses a checkpoint through its own codec", () => Effect.gen(function*() {
+  const story = yield* Story.simulate(CounterLogic)
   // The queue holds the encoded body, so a non-identity codec is written and read exactly once.
   assert.deepEqual(JSON.parse(story.checkpoint()).nodes[0].timers, [
     { key: "a", due: 2, tag: "Add", body: { _tag: "Add", value: "1" } },
     { key: "b", due: 3, tag: "Add", body: { _tag: "Add", value: "2" } }
   ])
   const waiting = story.checkpoint()
-  const copy = Story.simulate(CounterLogic)
+  const copy = yield* Story.simulate(CounterLogic)
   copy.restore(waiting)
   copy.tick(2)
   story.tick(2)
@@ -65,11 +65,11 @@ it("a timer payload crosses a checkpoint through its own codec", () => {
   // Tick 3 is due two timers, and they run in key order: "b" before the "c" the first one set.
   assert.deepEqual(copy.model(Counter), [1, 2, 4])
   assert.equal(JSON.parse(copy.checkpoint()).nodes[0].timers.length, 0)
-})
+}))
 
-it("every star is catchable once across different skies and the last timer stops", () => {
-  const plain = Story.simulate(StarfallLogic, { roster: [me] })
-  const colored = Story.simulate(StarfallLogic, { roster: [me] })
+it.effect("every star is catchable once across different skies and the last timer stops", () => Effect.gen(function*() {
+  const plain = yield* Story.simulate(StarfallLogic, { roster: [me] })
+  const colored = yield* Story.simulate(StarfallLogic, { roster: [me] })
   for (let i = 0; i < rounds * period; i++) {
     assert.equal(plain.model(Starfall)!.star, colored.model(Starfall)!.star)
     const cell = plain.model(Starfall)!.star
@@ -95,41 +95,41 @@ it("every star is catchable once across different skies and the last timer stops
   const settled = plain.model(Starfall)
   plain.tick()
   assert.deepEqual(plain.model(Starfall), settled)
-})
+}))
 
-it("a repaint that arrives late replays the same scheduled star and stream cursor", () => {
+it.effect("a repaint that arrives late replays the same scheduled star and stream cursor", () => Effect.gen(function*() {
   const open = () =>
     Session.run(Session.online(StarfallLogic, { room: "sky", seats: 2 }), { role: "client", authority: me })
   const painted = period - 1
 
   /** What one member's frame looks like once it has crossed a network. */
   const received = (frame: Input.Frame): Input.Frame => JSON.parse(JSON.stringify(frame))
-  const source = open()
+  const source = yield* open()
   source.send(other, "Sky", new Paint())
   const repaint = received(source.outgoing(other, empty))
 
   /** One whole match, with the repaint in the frame of the tick it was sent on. */
-  const straight = (paint: boolean) => {
-    const game = open()
+  const straight = (paint: boolean) => Effect.gen(function*() {
+    const game = yield* open()
     for (let tick = 1; tick <= period; tick++) {
       game.line.enroll(tick, both)
       game.line.submit(tick, me, empty)
       game.line.submit(tick, other, paint && tick === painted ? repaint : empty)
       game.line.advance()
-      Effect.runSync(game.confirm(tick))
+      yield* game.confirm(tick)
     }
     return game
-  }
-  const bare = straight(false)
-  const clean = straight(true)
+  })
+  const bare = yield* straight(false)
+  const clean = yield* straight(true)
 
-  const late = open()
+  const late = yield* open()
   for (let tick = 1; tick < painted; tick++) {
     late.line.enroll(tick, both)
     late.line.submit(tick, me, empty)
     late.line.submit(tick, other, empty)
     late.line.advance()
-    Effect.runSync(late.confirm(tick))
+    yield* late.confirm(tick)
   }
   // The repaint's own tick and the ones after it are predicted before its frame lands.
   for (let tick = painted; tick <= period; tick++) {
@@ -140,7 +140,7 @@ it("a repaint that arrives late replays the same scheduled star and stream curso
   const predicted = nodes(bare.checkpoint()).get("Starfall")!
   late.line.submit(painted, other, repaint)
   for (let tick = painted + 1; tick <= period; tick++) late.line.submit(tick, other, empty)
-  Effect.runSync(late.confirm(period))
+  yield* late.confirm(period)
 
   assert.ok(late.progress().rollbacks > 0)
   assert.equal(late.checkpoint(), clean.checkpoint())
@@ -149,7 +149,7 @@ it("a repaint that arrives late replays the same scheduled star and stream curso
   assert.notEqual(after.model.sky, predicted.model.sky)
   assert.deepEqual({ ...after.model, sky: predicted.model.sky }, predicted.model)
   assert.deepEqual(after.timers, predicted.timers)
-})
+}))
 
 it.effect("pausing stops the night's clock, resuming keeps the run, and dawn offers a new one", () =>
   Effect.gen(function*() {

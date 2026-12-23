@@ -1,10 +1,9 @@
 import R from "@dimforge/rapier2d-compat"
 import { Entity } from "arcadekit/ecs"
 import { Vec2 } from "arcadekit/math"
-import { type Body, Groups, type Joint, type Shape } from "arcadekit/physics/2d"
+import { type Body, Groups, type Joint, type Physics2D, type Shape } from "arcadekit/physics/2d"
 import { reconcile, type Binding as Link } from "../../internal/bodies.js"
 import { connect } from "../../internal/joints.js"
-import type { Row, Rows } from "./rows.js"
 
 export type Binding = Link<Body.Definition>
 
@@ -16,7 +15,7 @@ export function geometry(shape: Shape.Shape): R.Shape {
   }
 }
 
-function create(world: R.World, { entity, body: config, pose, velocity }: Row): Binding {
+function create(world: R.World, { entity, body: config, pose, velocity }: Physics2D.Row): Binding {
   const desc = config.kind === "dynamic" ? R.RigidBodyDesc.dynamic()
     : config.kind === "kinematic" ? R.RigidBodyDesc.kinematicVelocityBased() : R.RigidBodyDesc.fixed()
   desc.setTranslation(pose.x, pose.y).setRotation(pose.angle)
@@ -35,7 +34,7 @@ function create(world: R.World, { entity, body: config, pose, velocity }: Row): 
   return { entity: Entity.ref(entity), config, body: rb.handle, collider: collider.handle }
 }
 
-function push(rb: R.RigidBody, { pose, velocity, body }: Row) {
+function push(rb: R.RigidBody, { pose, velocity, body }: Physics2D.Row) {
   // Rewriting unmodified positions would teleport bodies and prevent sleeping.
   const p = rb.translation()
   if (p.x !== pose.x || p.y !== pose.y) rb.setTranslation(pose, true)
@@ -57,7 +56,7 @@ function descriptor(j: Joint.Definition) {
   }
 }
 
-export function synchronize(world: R.World, previous: readonly Binding[], rows: Rows) {
+export function synchronize(world: R.World, previous: readonly Binding[], rows: Physics2D.Rows) {
   const result = reconcile(previous, rows, link => world.removeRigidBody(world.getRigidBody(link.body)), (row, old) => {
     const link = old ?? create(world, row)
     const rb = world.getRigidBody(link.body)
@@ -83,7 +82,7 @@ export function synchronize(world: R.World, previous: readonly Binding[], rows: 
   return result
 }
 
-export function publish(world: R.World, links: readonly Binding[], rows: Rows) {
+export function publish(world: R.World, links: readonly Binding[], rows: Physics2D.Rows) {
   let index = 0
   rows.forEach(({ pose, velocity }) => {
     const rb = world.getRigidBody(links[index++]!.body)

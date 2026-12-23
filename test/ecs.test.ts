@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert"
-import { it } from "vitest"
-import { Option, Schema } from "effect"
+import { it } from "@effect/vitest"
+import { Effect, Option, Schema } from "effect"
 import { Input, Message, Player, Scene } from "arcadekit"
 import { Entity, Phase, Query, Resource, System, World } from "arcadekit/ecs"
 import { Story } from "arcadekit/testing"
@@ -13,8 +13,8 @@ const you = Player.Id.make("0")
 const payload = (x = 0) => ({ position: { x, y: 8 }, velocity: { x: 1, y: -1 }, cargo: { parcel: "box" } })
 const send = () => new Dispatch({ parcel: "a", speed: 3 })
 
-it("decision facts spawn before motion, and system facts drive the model", () => {
-  const story = Story.simulate(CouriersLogic, { props: { distance: 12 }, roster: [you] })
+it.effect("decision facts spawn before motion, and system facts drive the model", () => Effect.gen(function*() {
+  const story = yield* Story.simulate(CouriersLogic, { props: { distance: 12 }, roster: [you] })
   const run = (ticks = 1) => {
     const before = story.events.length
     story.tick(ticks)
@@ -32,16 +32,16 @@ it("decision facts spawn before motion, and system facts drive the model", () =>
   assert.equal(story.world(Couriers)!.size, 0)
   assert.equal(parcel!.at.x, 3)
   assert.ok(Object.isFrozen(parcel!.cargo))
-})
+}))
 
-it("a system fact can route a game, and a replacement owns a fresh world", () => {
+it.effect("a system fact can route a game, and a replacement owns a fresh world", () => Effect.gen(function*() {
   class Again extends Message.player("Again") {}
   const Done = Scene.simulation({ name: "Done", props: Schema.Struct({ parcel: Schema.String }) })
   const DoneLogic = Done.logic({})
   const Delivery = Scene.simulation({
     name: "Delivery", messages: [Again], model: Schema.Struct({ parcel: Schema.NullOr(Schema.String) })
   })
-  const story = Story.simulate(Delivery.logic({
+  const story = yield* Story.simulate(Delivery.logic({
     uses: [Scene.optional(Couriers)],
     children: ({ model }) => ({
       couriers: model.parcel === null && Scene.child(CouriersLogic, { props: { distance: 12 } }),
@@ -65,7 +65,7 @@ it("a system fact can route a game, and a replacement owns a fresh world", () =>
   story.tick()
   assert.equal(story.world(Couriers)!.size, 1)
   assert.equal(story.world(Couriers)!.has(id), false)
-})
+}))
 
 it("entity identity is world-local, generation-safe and stable across immutable snapshots", () => {
   const start = Course.initial(w => { w.spawn(Courier, payload()) })
@@ -105,7 +105,7 @@ it("entity identity is world-local, generation-safe and stable across immutable 
   assert.equal(World.diff(start, start, Movers).changed.length, 0)
 })
 
-it("same-phase structural changes wait for the barrier and later phases see them", () => {
+it.effect("same-phase structural changes wait for the barrier and later phases see them", () => Effect.gen(function*() {
   const observed: number[] = []
   const Active = Query.make({ with: [Position, Velocity], without: [Frozen] })
   const Mark = System.define("Mark", { phase: Phase.intent, commands: true, query: Active })
@@ -118,7 +118,7 @@ it("same-phase structural changes wait for the barrier and later phases see them
     components: [Position, Velocity, Cargo, Frozen], systems: [Drift, Mark, Check]
   })
   const Test = Scene.simulation({ name: "Test", world })
-  const story = Story.simulate(Test.logic({
+  const story = yield* Story.simulate(Test.logic({
     init({ world }) { world.spawn(Courier, payload()); return {} },
     step($) { observed.push($.world.count(Movers)); return $ }
   }))
@@ -126,9 +126,9 @@ it("same-phase structural changes wait for the barrier and later phases see them
   assert.deepEqual(observed, [1, 0])
   assert.equal(story.world(Test)!.rows(Packages)[0]!.at.x, 0)
   assert.equal(story.world(Test)!.count(Movers), 0)
-})
+}))
 
-it("resource access, sparse values, actions, frequency and system order are explicit", () => {
+it.effect("resource access, sparse values, actions, frequency and system order are explicit", () => Effect.gen(function*() {
   const Total = Resource.make("Total", Schema.Int, () => 0)
   const Pad = Input.actions("ecs", { boost: Input.button([Input.key("Space")]) })
   const Multiply = System.define("Multiply", {
@@ -147,7 +147,7 @@ it("resource access, sparse values, actions, frequency and system order are expl
   })
   assert.deepEqual(world.plan.map(s => s.name), ["Count", "Multiply"])
   const Test = Scene.simulation({ name: "Test", world, input: { boost: Pad.boost } })
-  const story = Story.simulate(Test.logic({
+  const story = yield* Story.simulate(Test.logic({
     init({ world }) { world.spawn(Courier, payload()); return {} }
   }), { roster: [you] })
   story.hold(you, Pad.boost, true)
@@ -162,4 +162,4 @@ it("resource access, sparse values, actions, frequency and system order are expl
   assert.equal(fourth.resource(Total), 28)
   assert.equal(first.rows(Packages)[0]!.cargo.parcel, "box")
   assert.equal(fourth.rows(Packages)[0]!.cargo.parcel, "box!")
-})
+}))

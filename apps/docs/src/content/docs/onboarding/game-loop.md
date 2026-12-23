@@ -13,13 +13,13 @@ A **scene** describes the rules of a game. Gem Run asks for a single button call
 
 The scene keeps the runner’s position, speed and collected gems in its **model**. Every simulation step, or **tick**, takes the previous state and an input sample and produces a new state.
 
-Here are two possible starts to the same run. You'll define `Run`, its logic and its `Pad` in the next lesson. A **story** plays a scene without a browser.
+Here are two possible starts to the same run. You'll define `Run`, its logic and its `Pad` in the next lesson. A **story** plays a scene without a browser. `Story.simulate` opens one inside an Effect, so you write `yield*` before it.
 
 ```ts
-const walk = Story.simulate(RunLogic)
+const walk = yield* Story.simulate(RunLogic)
 walk.tick()
 
-const leap = Story.simulate(RunLogic)
+const leap = yield* Story.simulate(RunLogic)
 leap.press(Player.Id.make("0"), Pad.jump)
 ```
 

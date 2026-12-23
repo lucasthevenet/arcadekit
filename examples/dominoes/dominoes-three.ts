@@ -5,7 +5,7 @@ import { Three } from "@arcadekit/three"
 import { Message, Scene } from "arcadekit"
 import { Quat, Vec3 } from "arcadekit/math"
 import { Body } from "arcadekit/physics/3d"
-import { board, count, type dominoes, size, tiles } from "./dominoes.ts"
+import { board, count, DominoRunLogic, size, tiles } from "./dominoes.ts"
 
 // A single texture and beveled mesh serve the entire line of tiles.
 function pieces() {
@@ -55,9 +55,8 @@ export const CameraLogic = Camera.logic({
   update: { Turn: $ => $.evolve({ overhead: overhead => !overhead }) }
 })
 
-type Logic = Effect.Success<typeof dominoes>["DominoRunLogic"]
-
-export const boardView = (logic: Logic) => Effect.gen(function*() {
+/** The board. The scope that opens it owns the mesh and the materials every tile shares. */
+export const boardView = Effect.gen(function*() {
   const { geometry, materials } = yield* Effect.acquireRelease(
     Effect.sync(pieces), assets => Effect.sync(assets.dispose)
   )
@@ -79,7 +78,7 @@ export const boardView = (logic: Logic) => Effect.gen(function*() {
         }
       })
     }
-  }).scene(logic).make({
+  }).scene(DominoRunLogic).make({
     size: [1080, 540],
     uses: [Camera],
     view(h) {

@@ -46,7 +46,7 @@ Create `src/game.ts` with the same code the preview uses.
 
 ## Test a jump
 
-`simulate(38)` starts a fresh run and presses jump for exactly one tick. `Story` plays a scene without a browser and moves time only when you call `tick`. The model never changes in place, so `simulate` can keep one per tick and you can inspect any of them by its index. That's how the playback slider can move backwards.
+`simulate(38)` starts a fresh run and presses jump for exactly one tick. `Story` plays a scene without a browser and moves time only when you call `tick`. `Story.simulate` is an Effect, because some scenes need a service such as a physics solver. This one needs none, so `Effect.runSync` can open it from a plain function. The model never changes in place, so `simulate` can keep one per tick and you can inspect any of them by its index. That's how the playback slider can move backwards.
 
 Set [the jump](#gem-run) to tick **48** and drag playback to tick **72**. By then the runner has collected two gems. Save this test as `src/game.test.ts` to check that moment and the final score.
 

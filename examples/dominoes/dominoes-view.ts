@@ -3,7 +3,7 @@ import { KeyValueStore } from "effect/persistence"
 import { Input } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Rapier3D } from "@arcadekit/rapier/3d"
-import { count, dominoes, Push, Restart, settings, Tabletop } from "./dominoes.ts"
+import { count, DominoRunLogic, Push, Restart, Tabletop } from "./dominoes.ts"
 import { boardView, CameraLogic, Turn } from "./dominoes-three.ts"
 
 const panel = document.getElementById("ui")!
@@ -18,8 +18,7 @@ const Angle = Browser.scene(CameraLogic).make({
 })
 
 const play = Effect.scoped(Effect.gen(function*() {
-  const { DominoRunLogic } = yield* dominoes
-  const Board = yield* boardView(DominoRunLogic)
+  const Board = yield* boardView
   const DominoRunView = Browser.scene(DominoRunLogic).make({
     view: (h, model) => h.div(
       h.header(
@@ -60,7 +59,7 @@ const play = Effect.scoped(Effect.gen(function*() {
 
   yield* Browser.run(Browser.game(DominoRunView), panel, { actions: [Tabletop] })
 })).pipe(Effect.provide([
-  Rapier3D.layer(settings),
+  Rapier3D.layer,
   Layer.provide(Input.layerBindings({ key: "dominoes" }), KeyValueStore.layerMemory)
 ]))
 

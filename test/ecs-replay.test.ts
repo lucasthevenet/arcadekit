@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert"
-import { test } from "vitest"
-import { Option, Schema } from "effect"
+import { it } from "@effect/vitest"
+import { Effect, Option, Schema } from "effect"
 import { Player, Scene, Session } from "arcadekit"
 import { Component, Entity, Field, Phase, Prefab, Query, Resource, System, World } from "arcadekit/ecs"
 import { Story } from "arcadekit/testing"
@@ -39,8 +39,8 @@ const ScoutsLogic = Scouts.logic({
   }
 })
 
-test("a checkpoint preserves slot reuse order, codecs, resources, random draws and subsequent motion", () => {
-  const live = Story.simulate(ScoutsLogic, { seed: 43 })
+it.effect("a checkpoint preserves slot reuse order, codecs, resources, random draws and subsequent motion", () => Effect.gen(function*() {
+  const live = yield* Story.simulate(ScoutsLogic, { seed: 43 })
   const start = live.world(Scouts)!
   live.tick()
   const save = live.checkpoint()
@@ -48,7 +48,7 @@ test("a checkpoint preserves slot reuse order, codecs, resources, random draws a
   assert.deepEqual(saved.free, [3, 1])
   assert.deepEqual(saved.resources, ["1"])
   assert.deepEqual(saved.rows[1], [[0, "2"], [2, "4"], [4, "6"]])
-  const copy = Story.simulate(ScoutsLogic)
+  const copy = yield* Story.simulate(ScoutsLogic)
   copy.restore(save)
   const first = live.world(Scouts)!.rows(All)[0]!.entity
   assert.equal(copy.world(Scouts)!.has(first), false)
@@ -64,10 +64,10 @@ test("a checkpoint preserves slot reuse order, codecs, resources, random draws a
     if (t === 3) assert.deepEqual(Entity.ref(now.rows(All)[3]!.entity), { index: 3, generation: 2 })
   }
   assert.equal(start.rows(All)[0]!.point.x, 0)
-})
+}))
 
-test("restore rejects malformed rows, slot references, unknown keys and incompatible plans", () => {
-  const story = Story.simulate(ScoutsLogic)
+it.effect("restore rejects malformed rows, slot references, unknown keys and incompatible plans", () => Effect.gen(function*() {
+  const story = yield* Story.simulate(ScoutsLogic)
   story.tick()
   const save = story.checkpoint()
   const base = JSON.parse(save)
@@ -83,31 +83,31 @@ test("restore rejects malformed rows, slot references, unknown keys and incompat
     const raw = JSON.stringify({ ...base, nodes: [{ ...node, world: { ...node.world, ...changes } }] })
     assert.throws(() => story.restore(raw), Session.InvalidCheckpoint, JSON.stringify(changes))
   }
-  const changed = Story.simulate(Scene.simulation({ name: "Scouts", world: World.define({
+  const changed = yield* Story.simulate(Scene.simulation({ name: "Scouts", world: World.define({
     version: 2, components: [Point, Score], resources: [Rounds], systems: [Scatter]
   }) }).logic({}))
   assert.throws(() => changed.restore(save), Session.InvalidCheckpoint)
-  const plain = Story.simulate(Scene.simulation({ name: "Scouts" }).logic({}))
+  const plain = yield* Story.simulate(Scene.simulation({ name: "Scouts" }).logic({}))
   assert.throws(() => plain.restore(save), Session.InvalidCheckpoint)
   assert.throws(() => story.restore(plain.checkpoint()), Session.InvalidCheckpoint)
   assert.equal(story.checkpoint(), save)
-})
+}))
 
-test("branching from the same state shares no writes, commands or cached query results", () => {
+it.effect("branching from the same state shares no writes, commands or cached query results", () => Effect.gen(function*() {
   const open = () => Story.simulate(CouriersLogic, { props: { distance: 12 }, roster: [you] })
-  const base = open()
-  const branch = (speed: number) => {
-    const story = open()
+  const base = yield* open()
+  const branch = (speed: number) => Effect.gen(function*() {
+    const story = yield* open()
     story.restore(base.checkpoint())
     story.submit(you, Couriers, new Dispatch({ speed, parcel: "box" }))
     story.tick()
     return story
-  }
-  const a = branch(3)
-  const b = branch(8)
+  })
+  const a = yield* branch(3)
+  const b = yield* branch(8)
   assert.equal(base.world(Couriers)!.count(Movers), 0)
   assert.equal(a.world(Couriers)!.rows(Movers)[0]!.p.x, 3)
   assert.equal(b.world(Couriers)!.rows(Movers)[0]!.p.x, 8)
-  assert.equal(branch(3).checkpoint(), a.checkpoint())
+  assert.equal((yield* branch(3)).checkpoint(), a.checkpoint())
   assert.equal(b.world(Couriers)!.has(a.world(Couriers)!.rows(Movers)[0]!.entity), false)
-})
+}))

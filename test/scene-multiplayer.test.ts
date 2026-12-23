@@ -5,7 +5,7 @@
  * predicts the authority's input for as many ticks as the link is late and corrects itself when the truth arrives.
  */
 import { Effect } from "effect"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it } from "@effect/vitest"
 import { Input, Session } from "arcadekit"
 import { SessionHost } from "arcadekit/server"
 import { TestNetwork } from "arcadekit/testing"
@@ -39,10 +39,10 @@ describe("a kernel session over the wire", () => {
     Effect.runSync(Effect.scoped(Effect.gen(function*() {
       const link = yield* TestNetwork.pair({ latency: 3 })
       const plan = { room: match, seats: 2, props: { laps: 1 } }
-      const host = Session.run(Session.online(RaceLogic, plan), {
+      const host = yield* Session.run(Session.online(RaceLogic, plan), {
         role: "authority", authority: "0", checkpointInterval: 10
       })
-      const guest = Session.run(Session.online(RaceLogic, plan), { role: "client", authority: "0" })
+      const guest = yield* Session.run(Session.online(RaceLogic, plan), { role: "client", authority: "0" })
       const truth = new Map<number, Commit>()
       let broadcast = 0
 
@@ -100,7 +100,7 @@ describe("a kernel session over the wire", () => {
   it("catches a peer that confirmed a different tick", () =>
     Effect.runSync(Effect.gen(function*() {
       const plan = { room: match, seats: 1, props: { laps: 1 } }
-      const host = Session.run(Session.online(RaceLogic, plan), {
+      const host = yield* Session.run(Session.online(RaceLogic, plan), {
         role: "authority", authority: "0", checkpointInterval: 1
       })
       host.line.enroll(1, ["0"])
@@ -134,8 +134,8 @@ describe("a kernel session over the wire", () => {
     expect(read.tick).toBe(4)
   })
 
-  it("hands a joining peer the checkpoint, the seed and the roster", () => {
-    const host = Session.run(Session.online(RaceLogic, { room: match, seats: 2, props: { laps: 1 } }), {
+  it.effect("hands a joining peer the checkpoint, the seed and the roster", () => Effect.gen(function*() {
+    const host = yield* Session.run(Session.online(RaceLogic, { room: match, seats: 2, props: { laps: 1 } }), {
       role: "authority", authority: "0"
     })
     const payload = {
@@ -149,7 +149,7 @@ describe("a kernel session over the wire", () => {
     // Two prediction windows are the one setting a host and a client can disagree on by accident, so it is named.
     const narrow = SessionHost.sessionProtocol({ scene: "Race", signature: "harbor/1", maxPrediction: 4 })
     expect(() => narrow.receiveStart(match, wire.start(match, payload), "1")).toThrow(/Expected maxPrediction 4, not/)
-  })
+  }))
 })
 
 describe("press groups", () => {

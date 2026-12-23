@@ -1,8 +1,9 @@
 import R from "@dimforge/rapier2d-compat"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
+import type { Physics } from "arcadekit/physics"
 import { type Physics2D, Shape } from "arcadekit/physics/2d"
-import type { Solver } from "../../internal/bodies.js"
+import type { Live } from "../../internal/bodies.js"
 import { finite, gather, queryTools } from "../../internal/queries.js"
 import { character } from "../../internal/character.js"
 import { geometry, type Binding } from "./bodies.js"
@@ -21,7 +22,9 @@ function unit(v: Physics2D.Vector, distance: number) {
 }
 
 /** Capture a snapshot key, never an escaping live Rapier object. */
-export function queries(read: () => Solver<R.World, Binding["config"]>): Omit<Physics2D.Frame, "contacts"> {
+export function queries(
+  read: () => Live<R.World, Binding["config"]>
+): Physics.Queries<Physics2D.Vector, Physics2D.Pose, Shape.Shape> {
   return {
     moveCharacter: character<Physics2D.Vector, R.Collider, R.World, Binding>(
       read, vector, unit, R.QueryFilterFlags.EXCLUDE_SENSORS, (world, handle, offset, run) => {

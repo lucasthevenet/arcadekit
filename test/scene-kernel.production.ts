@@ -8,6 +8,7 @@
  * - Devices. The model samples two snapshots; the package samples an ordered stream, so the snapshots are replayed
  *   into a real `Input.sampler`, which is what makes the press and press-group checks test production code.
  */
+import * as Context from "effect/Context"
 import { Input as Pads } from "arcadekit"
 import type { KernelDriver, Machine, Peer } from "../design/rendering-api/model/driver.ts"
 import type { Bindings, Devices } from "../design/rendering-api/model/host.ts"
@@ -67,7 +68,7 @@ const behind = (adapter: unknown) => compiled.get(adapter as Program)!
 
 export const productionDriver: KernelDriver = {
   program(root, options = {}) {
-    const kernel = program(root as unknown as Record_, options)
+    const kernel = program(root as unknown as Record_, { services: Context.empty(), ...options })
     const made: Program = {
       start: (roster, seed) => kernel.start(roster, seed) as unknown as State,
       tick: (state, input, probe) =>

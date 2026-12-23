@@ -130,7 +130,7 @@ export class Unavailable extends Data.TaggedError("ProfilerUnavailable")<{ reado
  * const CounterLogic = Counter.logic({ init: () => ({ ticks: 0 }), step: $ => $.evolve({ ticks: n => n + 1 }) })
  *
  * export const report = Effect.scoped(Effect.gen(function*() {
- *   const session = Session.run(Session.local(CounterLogic))
+ *   const session = yield* Session.run(Session.local(CounterLogic))
  *   const profile = yield* Profiler.attach(session, { maxTicks: 120 })
  *   yield* session.tick()
  *   return yield* profile.snapshot

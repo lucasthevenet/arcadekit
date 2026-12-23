@@ -215,7 +215,7 @@ it.live("a page that is one game shows a renderer panel or a screen of it, with 
     yield* until(() => expect(shown()?.textContent).toBe("5 for 2"))
     yield* Effect.promise(() => userEvent.keyboard("l"))
     yield* until(() => expect(shown()?.textContent).toBe("6 for 2"))
-    const seeded = Session.run(Session.local(TugLogic, options)).state.nodes[0]!.model as { readonly luck: number }
+    const seeded = (yield* Session.run(Session.local(TugLogic, options))).state.nodes[0]!.model as { readonly luck: number }
     expect(Number(shown()?.dataset["luck"])).toBe(seeded.luck)
     yield* until(() => expect(painted.querySelector("main canvas")?.getAttribute("aria-label")).toBe("A rope"))
   }))

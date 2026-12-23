@@ -3,23 +3,21 @@ import { Effect } from "effect"
 import { Rapier3D } from "@arcadekit/rapier/3d"
 import { Player } from "arcadekit"
 import { Story } from "arcadekit/testing"
-import { count, dominoes, settings, Tabletop } from "../examples/dominoes/dominoes.ts"
+import { count, DominoRun, DominoRunLogic, Tabletop } from "../examples/dominoes/dominoes.ts"
 
 const player = Player.Id.make("player")
 // Time only live simulation. Include ECS, contact processing and binary snapshots.
 // Repeat the measured ticks from an earlier turn in the track to check replay.
 const run = Effect.gen(function*() {
-  const { DominoRun, DominoRunLogic } = yield* dominoes
-  const open = () => Story.simulate(DominoRunLogic, { roster: [player] })
-  type Table = ReturnType<typeof open>
+  const open = Story.simulate(DominoRunLogic, { roster: [player] })
   // Keep measuring moving tiles after each tabletop run finishes.
-  function advance(table: Table) {
+  function advance(table: Story.Story) {
     const { fallen, running } = table.model(DominoRun)!
     if (fallen === count) table.press(player, Tabletop.reset)
     else if (!running) table.press(player, Tabletop.push)
     table.tick()
   }
-  const live = open()
+  const live = yield* open
   for (let i = 0; i < 60; i++) advance(live)
   const start = live.checkpoint()
   const times: number[] = []
@@ -31,7 +29,7 @@ const run = Effect.gen(function*() {
     if (live.model(DominoRun)!.fallen === count) runs++
   }
   const finish = live.checkpoint()
-  const replay = open()
+  const replay = yield* open
   replay.restore(start)
   for (const _ of times) advance(replay)
   assert.ok(replay.checkpoint() === finish, "3D solver replay diverged")
@@ -45,4 +43,4 @@ const run = Effect.gen(function*() {
   })
 })
 
-await Effect.runPromise(run.pipe(Effect.provide(Rapier3D.layer(settings))))
+await Effect.runPromise(run.pipe(Effect.provide(Rapier3D.layer)))

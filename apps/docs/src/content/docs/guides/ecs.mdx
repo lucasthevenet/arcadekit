@@ -53,7 +53,7 @@ const DemoLogic = Demo.logic({
 })
 
 export const drift = Effect.gen(function*() {
-  const session = Session.run(Session.local(DemoLogic))
+  const session = yield* Session.run(Session.local(DemoLogic))
   const start = session.world(Demo)!
   yield* session.tick()
   console.log(session.world(Demo)!.rows(Movers)[0]?.p.x) // 33

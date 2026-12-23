@@ -46,17 +46,21 @@ Every machine in a match runs the same rules, so a simulation must give the same
 
 ## Step it by hand
 
-A story plays a scene without a browser. Time moves only when you call `tick`.
+A story plays a scene without a browser. `Story.simulate` is an Effect that opens one. After that, every call on the story is plain and synchronous. Time moves only when you call `tick`.
 
 ```ts
+import { Effect } from "effect"
 import { Player } from "arcadekit"
 import { Story } from "arcadekit/testing"
 
 const you = Player.Id.make("0")
-const story = Story.simulate(RinkLogic, { roster: [you] })
-story.hold(you, Pad.steer, 1)
-story.tick()
-console.log(story.model(Rink)?.x) // 162
+const glide = Effect.gen(function*() {
+  const story = yield* Story.simulate(RinkLogic, { roster: [you] })
+  story.hold(you, Pad.steer, 1)
+  story.tick()
+  return story.model(Rink)?.x
+})
+console.log(Effect.runSync(glide)) // 162
 ```
 
 ## Draw the same scene

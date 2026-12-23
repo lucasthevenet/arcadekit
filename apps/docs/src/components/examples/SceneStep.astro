@@ -1,10 +1,11 @@
 ---
+import { Effect } from "effect"
 import { Rink, RinkLogic } from "../../../../../examples/rink/rink.ts"
 import { Story } from "arcadekit/testing"
 import Example from "./Example.astro"
 import Controls from "./Controls.astro"
 
-const start = Story.simulate(RinkLogic).model(Rink)!
+const start = Effect.runSync(Story.simulate(RinkLogic)).model(Rink)!
 ---
 <Example id="scene-step" label="Step a fixed-rate scene">
   <Fragment slot="call"><b>story.tick</b>()</Fragment>
@@ -32,6 +33,7 @@ const start = Story.simulate(RinkLogic).model(Rink)!
 </Example>
 
 <script>
+  import { Effect } from "effect"
   import { Player } from "arcadekit"
   import { Story } from "arcadekit/testing"
   import { Pad, Rink, RinkLogic } from "../../../../../examples/rink/rink.ts"
@@ -40,7 +42,8 @@ const start = Story.simulate(RinkLogic).model(Rink)!
   const root = document.querySelector("#scene-step")!
   const directions = root.querySelectorAll<HTMLButtonElement>("[data-steer]")
   const you = Player.Id.make("0")
-  let story = Story.simulate(RinkLogic, { roster: [you] })
+  const open = () => Effect.runSync(Story.simulate(RinkLogic, { roster: [you] }))
+  let story = open()
   let steer = 1
 
   function render() {
@@ -65,7 +68,7 @@ const start = Story.simulate(RinkLogic).model(Rink)!
     sound("step", ticks === 1 ? 0 : 7)
   }))
   root.querySelector("[data-reset]")!.addEventListener("click", () => {
-    story = Story.simulate(RinkLogic, { roster: [you] })
+    story = open()
     steer = 1
     render()
   })

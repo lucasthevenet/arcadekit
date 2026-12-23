@@ -18,7 +18,7 @@ test("Orbit Survey matches Node for 100 ticks and 1000 poses", async ({ browser 
   }
 
   const run = await Effect.runPromise(Effect.gen(function*() {
-    const session = Session.run(Session.local(SurveyLogic), { record: true, checkpointInterval: 25 })
+    const session = yield* Session.run(Session.local(SurveyLogic), { record: true, checkpointInterval: 25 })
     const pointer = Input.sampler({ actions: [Scanner] })
     const at = i => ({ x: i / 100, y: (1 + Math.cos(i / 10)) / 2 })
     for (let i = 0; i < 100; i++) {

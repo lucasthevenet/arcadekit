@@ -13,6 +13,17 @@ export class InvalidCheckpoint extends Data.TaggedError("InvalidCheckpoint")<{ r
     return `InvalidCheckpoint: ${this.cause instanceof Error ? this.cause.message : String(this.cause)}`
   }
 }
+
+/** A world with physics ran without a solver. */
+export class MissingEngine extends Data.TaggedError("MissingEngine")<{
+  readonly dimension: 2 | 3
+}> {
+  override get message() {
+    const { dimension: n } = this
+    return `Physics${n}D.Engine is missing. Make this call inside a program that is given its layer, such as Rapier${n}D.layer from "@arcadekit/rapier/${n}d"`
+  }
+}
+
 export class InvariantViolation extends Data.TaggedError("InvariantViolation")<{
   readonly scene: string
   readonly tick: number

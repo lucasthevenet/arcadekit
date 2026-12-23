@@ -2,7 +2,8 @@
 import { Effect } from "effect"
 import { Browser } from "arcadekit/browser"
 import { Replay } from "arcadekit/replay"
-import { LandingLogic, physics } from "../examples/landing/landing.ts"
+import { Rapier2D } from "@arcadekit/rapier/2d"
+import { LandingLogic } from "../examples/landing/landing.ts"
 import { Pad, RinkView } from "../examples/rink/rink.ts"
 import { services, stage } from "./surfaces.ts"
 
@@ -10,7 +11,7 @@ export function verify(json: string) {
   return Effect.runPromise(Effect.gen(function*() {
     const end = yield* Replay.verify(LandingLogic, yield* Replay.decode(json))
     return { hash: end.hash, model: end.state.nodes[0]!.model }
-  }).pipe(Effect.provide(physics.layer)))
+  }).pipe(Effect.provide(Rapier2D.layer)))
 }
 
 export function record() {

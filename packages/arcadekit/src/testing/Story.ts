@@ -1,3 +1,4 @@
+import type * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import type * as Scope from "effect/Scope"
 import type * as Scene from "../Scene.js"
@@ -117,7 +118,9 @@ export function stub<S extends Scene.Shape>(
   return { name: contract.name, "~arcadekit/Stub": { children, log } }
 }
 
-function open(logic: unknown, settings: Settings, stubs: readonly Stub<string>[]): Story {
+function open(
+  logic: unknown, services: Context.Context<never>, settings: Settings, stubs: readonly Stub<string>[]
+): Story {
   const record = recordOf(logic)
   if (record === undefined) throw new TypeError("Expected the logic of a Scene.simulation")
   const placement = settings as { readonly key?: unknown; readonly props?: Model }
@@ -135,7 +138,7 @@ function open(logic: unknown, settings: Settings, stubs: readonly Stub<string>[]
   }
   // With stubs the scene under test is a child of a nameless root; without them it is the root itself.
   const root = stubs.length > 0 || placement.key !== undefined || placement.props !== undefined ? alone : record
-  const game = program(root)
+  const game = program(root, { services })
 
   let members = settings.roster ?? [PlayerId.make("0"), PlayerId.make("1")]
   let state = game.start(members, settings.seed)
@@ -245,8 +248,9 @@ export function scene<S extends Scene.Shape, U, B, R, const T extends readonly S
   logic: Scene.Logic<S, U, B, R>,
   options: Scene.Placement<S> & { readonly stubs: T } & Settings
     & Scene.Closed<Exclude<R, Stubbed<T[number]>>>
-): Story {
-  return open(logic, options as Settings, (options as { readonly stubs: T }).stubs)
+): Effect.Effect<Story, never, Scene.ServicesOf<Scene.Logic<S, U, B, R>>> {
+  return Effect.map(Effect.context<Scene.ServicesOf<Scene.Logic<S, U, B, R>>>(), services =>
+    open(logic, services, options as Settings, (options as { readonly stubs: T }).stubs))
 }
 
 /**
@@ -258,8 +262,9 @@ export function scene<S extends Scene.Shape, U, B, R, const T extends readonly S
 export function simulate<S extends Scene.Shape, U, B, R>(
   logic: Scene.Logic<S, U, B, R> & Scene.Closed<R>,
   options?: Scene.Placement<S> & Settings
-): Story {
-  return open(logic, (options ?? {}) as Settings, [])
+): Effect.Effect<Story, never, Scene.ServicesOf<Scene.Logic<S, U, B, R>>> {
+  return Effect.map(Effect.context<Scene.ServicesOf<Scene.Logic<S, U, B, R>>>(), services =>
+    open(logic, services, (options ?? {}) as Settings, []))
 }
 
 /** Virtual devices over a whole local tree. Every method is an Effect, because a local handler may start one. */
@@ -312,7 +317,7 @@ export function run<S extends Scene.Shape, U, B, R, R2, E = never, PR = never>(
   screen: Screen<RootLogic<S, U, B, R>, R2>, options: Settings & StationOptions & Pick<LocalOptions<E, PR>, "policies"> = {}
 ): Effect.Effect<Local<E, PR>, never, Exclude<R | R2, InScope<"Bindings"> | Scope.Scope> | Scope.Scope> {
   return Effect.gen(function*() {
-    const tree = shell<E, PR>(screen as AnyScreen, {
+    const tree = shell<E, PR>(screen as AnyScreen, yield* Effect.context<never>(), {
       ...options,
       record: true,
       above: [{ scene: recordOf(BindingsLogic)!, props: { actions: declared(options.actions), saved: [] } }]

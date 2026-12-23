@@ -7,7 +7,7 @@
  *
  * Run with `node --expose-gc bench/scene-world.ts`.
  */
-import { Schema } from "effect"
+import { Effect, Schema } from "effect"
 import { Input, Scene, Session } from "arcadekit"
 import { Component, Field, Phase, Prefab, Query, System, World } from "arcadekit/ecs"
 
@@ -59,7 +59,7 @@ function heap() {
 
 /** One local session: enrol, submit and settle, which is one run of the tick and no comparison. */
 function offline(size: number) {
-  const { line } = Session.run(Session.local(swarm(size), { seats: 1 }))
+  const { line } = Effect.runSync(Session.run(Session.local(swarm(size), { seats: 1 })))
   const times: number[] = []
   for (let tick = 1; tick <= samples + warmup; tick++) {
     const start = performance.now()
@@ -79,7 +79,7 @@ function offline(size: number) {
  * it does not.
  */
 function client(size: number, lead: number, changeEvery: number) {
-  const { line } = Session.run(Session.local(swarm(size), { seats: 2 }))
+  const { line } = Effect.runSync(Session.run(Session.local(swarm(size), { seats: 2 })))
   const seats = ["0", "1"]
   const pushing: Input.Frame = { actions: { "bench.push": 1 }, groups: [], messages: [] }
   const frameAt = (tick: number) => Math.floor(tick / changeEvery) % 2 === 0 ? Input.neutral : pushing

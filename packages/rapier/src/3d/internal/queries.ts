@@ -1,9 +1,10 @@
 import R from "@dimforge/rapier3d-compat"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
+import type { Physics } from "arcadekit/physics"
 import { Quat, Vec3 } from "arcadekit/math"
 import { Body, type Physics3D, Shape } from "arcadekit/physics/3d"
-import type { Solver } from "../../internal/bodies.js"
+import type { Live } from "../../internal/bodies.js"
 import { finite, gather, queryTools } from "../../internal/queries.js"
 import { character } from "../../internal/character.js"
 import { geometry, type Binding } from "./bodies.js"
@@ -26,7 +27,9 @@ function rotation(pose: Physics3D.Pose) {
 }
 
 /** Capture a snapshot key, never an escaping live Rapier object. */
-export function queries(read: () => Solver<R.World, Binding["config"]>): Omit<Physics3D.Frame, "contacts"> {
+export function queries(
+  read: () => Live<R.World, Binding["config"]>
+): Physics.Queries<Physics3D.Vector, Physics3D.Pose, Shape.Shape> {
   return {
     moveCharacter: character<Physics3D.Vector, R.Collider, R.World, Binding>(
       read, vector, unit, R.QueryFilterFlags.EXCLUDE_SENSORS, (world, handle, offset, run) => {

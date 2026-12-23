@@ -80,12 +80,12 @@ Read [Levels](https://arcadekit.dev/guides/level/), [Math and spatial queries](h
 
 ## Add a physics solver
 
-| Dimension | Core definitions | Adapter and solver peer |
+| Dimension | Core definitions | Solver layer and its peer |
 | --- | --- | --- |
-| 2D | `Body`, `Shape`, `Joint`, `Physics2D` from `arcadekit/physics/2d` | `Rapier2D` from `@arcadekit/rapier/2d` with `@dimforge/rapier2d-compat` |
-| 3D | `Body`, `Shape`, `Joint`, `Physics3D` from `arcadekit/physics/3d` | `Rapier3D` from `@arcadekit/rapier/3d` with `@dimforge/rapier3d-compat` |
+| 2D | `Body`, `Shape`, `Joint`, `Physics2D` from `arcadekit/physics/2d` | `Rapier2D.layer` from `@arcadekit/rapier/2d` with `@dimforge/rapier2d-compat` |
+| 3D | `Body`, `Shape`, `Joint`, `Physics3D` from `arcadekit/physics/3d` | `Rapier3D.layer` from `@arcadekit/rapier/3d` with `@dimforge/rapier3d-compat` |
 
-Install `@arcadekit/rapier` at the core version and the solver peer for your dimension. Check its required version in the adapter manifest. Describe the physics with `Rapier2D.define` or `Rapier3D.define` and pass the result to `World.define`. The definition does not load the solver, so declare it, the scenes and the views at the top of a module. Provide `physics.layer` to the program. `Session.run`, `Browser.run` and `Story.simulate` must happen under that layer, or the scene throws when it starts. Spawn bodies with `Body.prefab` and `Body.at`. Read the resulting frame with `world.resource(physics.frame)`.
+Install `@arcadekit/rapier` at the core version and the solver peer for your dimension. Check its required version in the adapter manifest. Describe the physics with `Physics2D.define` or `Physics3D.define` and pass the result to `World.define`. The definition names no solver, so declare it, the scenes and the views at the top of a module. Provide `Rapier2D.layer` or `Rapier3D.layer` once, where the program runs. The layers take no options. A program without the layer does not compile. Spawn bodies with `Body.prefab` and `Body.at`. Read the resulting frame with `world.resource(physics.frame)`.
 
 Use metres, seconds and radians. `Shape.box` takes full dimensions. Apply controls in intent or motion and let the physics phase integrate bodies. Directly setting `Body.Pose` teleports a body. Read contacts after physics. For one reward per contact use the `begin` phase and account for sensors. A persisting overlap can produce `stay` every tick.
 
@@ -96,11 +96,11 @@ The optional harbor editor previews how far a ferry can approach a pier before c
 import { Effect } from "effect"
 import { Scene } from "arcadekit"
 import { World } from "arcadekit/ecs"
-import { Body, Shape } from "arcadekit/physics/2d"
+import { Body, Physics2D, Shape } from "arcadekit/physics/2d"
 import { Story } from "arcadekit/testing"
 import { Rapier2D } from "@arcadekit/rapier/2d"
 
-const physics = Rapier2D.define({ gravity: { x: 0, y: 0 } })
+const physics = Physics2D.define({ gravity: { x: 0, y: 0 } })
 const pier = Body.fixed({ shape: Shape.box(1, 8) })
 const hull = Body.dynamic({ shape: Shape.box(2, 1) })
 
@@ -113,18 +113,16 @@ const PreviewLogic = Preview.logic({
   }
 })
 
-export const preview = Effect.sync(() => {
-  const story = Story.simulate(PreviewLogic)
+export const preview = Effect.gen(function*() {
+  const story = yield* Story.simulate(PreviewLogic)
   for (let tick = 1; tick <= 180; tick++) {
     story.tick()
     const frame = story.world(Preview)!.resource(physics.frame)
     if (frame.contacts.some(contact => contact.phase === "begin")) return tick
   }
-}).pipe(Effect.provide(physics.layer))
+}).pipe(Effect.provide(Rapier2D.layer))
 ```
 
-To keep a scene independent of the solver, build it inside the program from `yield* Physics2D.Engine` and provide `Rapier2D.layer(options)`. `Rapier2D.make(options)` returns the value of that service and runs its solver in the current scope.
-
-To route contacts through scene handlers, declare `Physics2D.Contact` or `Physics3D.Contact` in the contract's `messages`. Emit gameplay events explicitly for observers. Keep the solver alive for queries, restored branches and replay. Match the engine version and settings when restoring.
+To route contacts through scene handlers, declare `Physics2D.Contact` or `Physics3D.Contact` in the contract's `messages`. Emit gameplay events explicitly for observers. Keep the solver alive for queries, restored branches and replay. A checkpoint opens only with the same solver version and settings.
 
 Read [2D physics](https://arcadekit.dev/guides/physics2d/), [3D physics](https://arcadekit.dev/guides/physics3d/) and [Constraints](https://arcadekit.dev/guides/constraints/).

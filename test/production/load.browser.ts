@@ -4,7 +4,7 @@ import { Browser } from "arcadekit/browser"
 import { Profiler } from "arcadekit/inspector"
 import { Replay } from "arcadekit/replay"
 import { Rapier2D } from "@arcadekit/rapier/2d"
-import { pegDrop, settings } from "../../examples/profiling/profiling.ts"
+import { PegDropLogic } from "../../examples/profiling/profiling.ts"
 import { services } from "../surfaces.ts"
 import { backdrop, board, Burst, Pad } from "./board.ts"
 import { budgets, sampler } from "./metrics.ts"
@@ -76,11 +76,10 @@ function foreground(doc: Document) {
 function validate(element: HTMLElement, recording: string, seconds: number) {
   return Effect.scoped(Effect.gen(function*() {
     const assets = yield* recoverAssets
-    const scenes = pegDrop(yield* Rapier2D.make(settings))
-    const replay = yield* Replay.verify(scenes.PegDropLogic, yield* Replay.decode(recording))
+    const replay = yield* Replay.verify(PegDropLogic, yield* Replay.decode(recording))
     const start = replay.state.tick
     const image = backdrop()
-    const open = (checkpoint: string) => Browser.attach(board(scenes, image, checkpoint), element, { actions: [Pad] })
+    const open = (checkpoint: string) => Browser.attach(board(image, checkpoint), element, { actions: [Pad] })
 
     // A damaged save is refused by its own session. The page around it keeps running, and says why.
     const { latest, prior } = yield* recoverSave(replay.checkpoint)
@@ -88,7 +87,7 @@ function validate(element: HTMLElement, recording: string, seconds: number) {
     if (rejected.status !== "rejected") throw new Error("Expected the damaged checkpoint to fail")
     clean(element)
     // The page opens the board and runs its next tick in one go, so that tick is what a restore is held to.
-    const expected = Session.run(Session.local(scenes.PegDropLogic, { resume: replay.checkpoint }))
+    const expected = yield* Session.run(Session.local(PegDropLogic, { resume: replay.checkpoint }))
     yield* expected.tick()
     for (let i = 0; i < 3; i++) {
       yield* Effect.scoped(Effect.gen(function*() {
@@ -140,5 +139,5 @@ function validate(element: HTMLElement, recording: string, seconds: number) {
       save: { rejected: rejected.reason?.split(":")[0], revision: prior.revision },
       graphics, seconds, budgets, total, windows, score: score() - before, ...trial(), resumes: clock.resumes
     }
-  })).pipe(Effect.provide(services))
+  })).pipe(Effect.provide([services, Rapier2D.layer]))
 }

@@ -1,7 +1,7 @@
 import { Schema } from "effect"
 import { Input, Message, Scene, Session } from "arcadekit"
 import { Browser, Canvas } from "arcadekit/browser"
-import { Drop, marbles, type pegDrop, pegs, scale, scores } from "../../examples/profiling/profiling.ts"
+import { Drop, marbles, PegDrop, PegDropLogic, pegs, scale, scores } from "../../examples/profiling/profiling.ts"
 
 const accents = ["#74aaff", "#a699fc", "#63ddcd", "#ffd669", "#63ddcd", "#a699fc", "#74aaff"]
 const width = 560, height = 420
@@ -79,7 +79,7 @@ const Trial = Scene.local({
 })
 
 /** A page that carries on with a saved board. The counters say how many drops the board itself reported. */
-export function board({ PegDrop, PegDropLogic }: ReturnType<typeof pegDrop>, image: HTMLCanvasElement, resume: string) {
+export function board(image: HTMLCanvasElement, resume: string) {
   const Board = Canvas.configure({ pixelRatio: 2 }).scene(PegDropLogic).make({
     size: [width, height],
     view(h) {

@@ -4,7 +4,7 @@
  */
 import { strict as assert } from "node:assert"
 import { Effect, Schema } from "effect"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it } from "@effect/vitest"
 import { Input, Message, Player, Scene, Session } from "arcadekit"
 import { Component, Field, Phase, Prefab, Query, System, World } from "arcadekit/ecs"
 import { Browser } from "arcadekit/browser"
@@ -48,8 +48,8 @@ const PatchLogic = Patch.logic({
 })
 
 describe("the cost of confirming a tick that carries a world", () => {
-  it("runs a predicted tick once when the frames it guessed turn out to be the real ones", () => {
-    const session = Session.run(Session.online(PatchLogic, { room: "patch", seats: 2 }), {
+  it.effect("runs a predicted tick once when the frames it guessed turn out to be the real ones", () => Effect.gen(function*() {
+    const session = yield* Session.run(Session.online(PatchLogic, { room: "patch", seats: 2 }), {
       role: "client", authority: "0"
     })
     session.line.submit(1, "1", push(1))
@@ -62,13 +62,13 @@ describe("the cost of confirming a tick that carries a world", () => {
     session.line.enroll(1, ["0", "1"])
     session.line.submit(1, "0", Input.neutral)
     session.line.submit(1, "1", push(1))
-    Effect.runSync(session.confirm(1))
+    yield* session.confirm(1)
     expect(runs.count).toBe(1)
     expect(session.progress()).toMatchObject({ confirmed: 1, rollbacks: 0, mispredicted: 0 })
-  })
+  }))
 
-  it("runs it again, once, when a frame contradicts the guess", () => {
-    const session = Session.run(Session.online(PatchLogic, { room: "patch", seats: 2 }), {
+  it.effect("runs it again, once, when a frame contradicts the guess", () => Effect.gen(function*() {
+    const session = yield* Session.run(Session.online(PatchLogic, { room: "patch", seats: 2 }), {
       role: "client", authority: "0"
     })
     session.line.submit(1, "1", push(1))
@@ -81,14 +81,14 @@ describe("the cost of confirming a tick that carries a world", () => {
     session.line.enroll(1, ["0", "1"])
     session.line.submit(1, "0", push(4))
     session.line.submit(1, "1", push(1))
-    Effect.runSync(session.confirm(1))
+    yield* session.confirm(1)
     expect(runs.count).toBe(1)
     expect(Session.at(session.confirmed).model(Patch)!.far).toBeGreaterThan(predicted)
     expect(session.progress()).toMatchObject({ rollbacks: 1, mispredicted: 1 })
-  })
+  }))
 
-  it("leaves a tail that rested on a prediction that held exactly where it was", () => {
-    const session = Session.run(Session.online(PatchLogic, { room: "patch", seats: 2 }), {
+  it.effect("leaves a tail that rested on a prediction that held exactly where it was", () => Effect.gen(function*() {
+    const session = yield* Session.run(Session.online(PatchLogic, { room: "patch", seats: 2 }), {
       role: "client", authority: "0"
     })
     for (let at = 1; at <= 5; at++) {
@@ -102,12 +102,12 @@ describe("the cost of confirming a tick that carries a world", () => {
       session.line.submit(at, "0", Input.neutral)
       session.line.submit(at, "1", push(1))
     }
-    Effect.runSync(session.confirm(3))
+    yield* session.confirm(3)
     // Three ticks confirmed and no tick re-run: the predictions already held, and so does everything above them.
     expect(runs.count).toBe(0)
     expect((session.state.nodes.at(-1)!.model as { far: number }).far).toBe(tip)
     expect(session.progress()).toMatchObject({ confirmed: 3, predicted: 5, rollbacks: 0 })
-  })
+  }))
 })
 
 describe("a world on a keyed scene", () => {
@@ -132,8 +132,8 @@ describe("a world on a keyed scene", () => {
     children: () => ({ plots: ["north", "south"].map(key => Scene.child(PlotLogic, { key })) })
   })
 
-  it("gives each member its own world", () => {
-    const story = Story.simulate(RowsLogic)
+  it.effect("gives each member its own world", () => Effect.gen(function*() {
+    const story = yield* Story.simulate(RowsLogic)
     story.tick()
     expect(story.model(Plot, "north")).toEqual({ movers: 1 })
     expect(story.model(Plot, "south")).toEqual({ movers: 1 })
@@ -143,24 +143,24 @@ describe("a world on a keyed scene", () => {
     // The edit belongs to the member it was sent to; its sibling's world never saw it.
     expect(story.model(Plot, "north")).toEqual({ movers: 2 })
     expect(story.model(Plot, "south")).toEqual({ movers: 1 })
-  })
+  }))
 
-  it("saves and restores one world per member", () => {
-    const story = Story.simulate(RowsLogic)
+  it.effect("saves and restores one world per member", () => Effect.gen(function*() {
+    const story = yield* Story.simulate(RowsLogic)
     story.submit(Player.Id.make("0"), Plot, new Spawn(), "south")
     story.tick(2)
     const checkpoint = story.checkpoint()
 
-    const resumed = Story.simulate(RowsLogic)
+    const resumed = yield* Story.simulate(RowsLogic)
     resumed.restore(checkpoint)
     expect(resumed.model(Plot, "north")).toEqual({ movers: 1 })
     expect(resumed.model(Plot, "south")).toEqual({ movers: 2 })
-  })
+  }))
 })
 
 describe("restoring a world", () => {
-  it("refuses a checkpoint whose systems are no longer the ones that saved it", () => {
-    const story = Story.simulate(PatchLogic)
+  it.effect("refuses a checkpoint whose systems are no longer the ones that saved it", () => Effect.gen(function*() {
+    const story = yield* Story.simulate(PatchLogic)
     story.tick(3)
     const checkpoint = story.checkpoint()
 
@@ -183,13 +183,13 @@ describe("restoring a world", () => {
       step: $ => $
     })
 
-    const resumed = Story.simulate(LaterLogic)
+    const resumed = yield* Story.simulate(LaterLogic)
     assert.throws(() => resumed.restore(checkpoint), /World layout or version mismatch/)
-  })
+  }))
 
   it("leaves the session unmounted and says why when a tree resumes such a checkpoint", () =>
     Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-      const saved = Story.simulate(PatchLogic)
+      const saved = yield* Story.simulate(PatchLogic)
       saved.tick(2)
       const checkpoint = saved.checkpoint()
 
@@ -214,7 +214,7 @@ describe("restoring a world", () => {
 })
 
 describe("a transition the handler drops", () => {
-  it("never reaches the world, and is a tick failure rather than a silent loss", () => {
+  it.effect("never reaches the world, and is a tick failure rather than a silent loss", () => Effect.gen(function*() {
     const Loose = Scene.simulation({
       name: "Loose",
       world,
@@ -237,8 +237,8 @@ describe("a transition the handler drops", () => {
       step: $ => $.evolve({ far: $.world.rows(seen).reduce((best, row) => Math.max(best, row.position.x), 0) })
     })
 
-    const story = Story.simulate(LooseLogic)
+    const story = yield* Story.simulate(LooseLogic)
     story.submit(Player.Id.make("0"), Loose, new Spawn())
     assert.throws(() => story.tick(), /Loose\..* discarded a transition/)
-  })
+  }))
 })

@@ -145,6 +145,7 @@
     "@arcadekit/three": "workspace:*",
     "@arcadekit/vgpu": "workspace:*",
     "@changesets/cli": "3.2.0",
+    "@dimforge/rapier2d-compat": "0.21.0",
     "@effect/vitest": "4.2.1",
     "@types/node": "^24.19.5",
     "@types/three": "0.187.0",

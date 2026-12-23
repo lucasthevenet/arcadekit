@@ -3,13 +3,12 @@ import { build } from "esbuild"
 import { Effect } from "effect"
 import { Rapier2D } from "@arcadekit/rapier/2d"
 import { Story } from "arcadekit/testing"
-import { bellWalk, Hike } from "../examples/constraints/constraints.ts"
+import { BellWalk, BellWalkLogic, Hike } from "../examples/constraints/constraints.ts"
 import { browserTest } from "./example-browser.mjs"
 
 browserTest("constraints", async open => {
   const result = await Effect.runPromise(Effect.gen(function*() {
-    const { BellWalk, BellWalkLogic } = yield* bellWalk
-    const story = Story.simulate(BellWalkLogic, { roster: ["0"] })
+    const story = yield* Story.simulate(BellWalkLogic, { roster: ["0"] })
     story.hold("0", Hike.walk, 1)
     story.tick(135)
     assert.ok(story.model(BellWalk).rings > 0)
@@ -17,22 +16,21 @@ browserTest("constraints", async open => {
     story.hold("0", Hike.walk, -1)
     story.tick(90)
     return { checkpoint, end: story.checkpoint() }
-  }).pipe(Effect.provide(Rapier2D.layer({ substeps: 2 }))))
+  }).pipe(Effect.provide(Rapier2D.layer)))
   const bundle = await build({
     stdin: {
       resolveDir: process.cwd(),
       contents: `import { Effect } from "effect"
         import { Rapier2D } from "@arcadekit/rapier/2d"
         import { Story } from "arcadekit/testing"
-        import { bellWalk, Hike } from "./examples/constraints/constraints.ts"
+        import { BellWalkLogic, Hike } from "./examples/constraints/constraints.ts"
         export const resume = checkpoint => Effect.runPromise(Effect.gen(function*() {
-          const { BellWalkLogic } = yield* bellWalk
-          const story = Story.simulate(BellWalkLogic, { roster: ["0"] })
+          const story = yield* Story.simulate(BellWalkLogic, { roster: ["0"] })
           story.restore(checkpoint)
           story.hold("0", Hike.walk, -1)
           story.tick(90)
           return story.checkpoint()
-        }).pipe(Effect.provide(Rapier2D.layer({ substeps: 2 }))))`
+        }).pipe(Effect.provide(Rapier2D.layer)))`
     },
     bundle: true, globalName: "testBell", write: false
   })
