@@ -2,12 +2,12 @@ import assert from "node:assert/strict"
 import { it } from "@effect/vitest"
 import { Effect, Exit, Fiber, Schema, Scope, Stream } from "effect"
 import { TestClock } from "effect/testing"
-import { Event, Policy, Scene, Session } from "arcadekit"
+import { Message, Policy, Scene, Session } from "arcadekit"
 import { SessionAuth } from "arcadekit/rooms"
 import * as Rooms from "../examples/rooms/directory.ts"
 import { SessionHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
-import { CourseLogic, Skipper, Trim } from "../examples/rooms/rooms.ts"
+import { CourseLogic, Pad } from "../examples/rooms/rooms.ts"
 import { RaceLogic } from "../examples/harbor/index.ts"
 
 /** Every peer of a room's match is hosted at this rate and signs its packets with this. */
@@ -212,7 +212,7 @@ it.effect("rejoining during play holds the seat and resumes on the same match", 
     const [ignored, duplicate] = yield* Transport.pair()
     assert.equal((yield* Effect.flip(owner.serve(duplicate)))._tag, "RoomFailure")
     assert.equal((yield* Effect.flip(ignored.receive)).reason, "closed")
-    client.session.send("0", Skipper.name, new Trim(), "0")
+    client.session.press("0", Pad.Trim)
     yield* Effect.orDie(client.advance())
     yield* TestClock.adjust(68)
     const before = client.session.confirmed.tick
@@ -238,8 +238,8 @@ it.effect("rejoining during play holds the seat and resumes on the same match", 
   }), 5000)
 
 // A fixture with one confirmed event, so a policy that fails has exactly one tick to fail on.
-class Ping extends Event.make("Ping") {}
-const Beacon = Scene.simulation({ name: "Beacon", model: Schema.Struct({ pings: Schema.Int }), events: [Ping] })
+class Ping extends Message.make("Ping") {}
+const Beacon = Scene.simulation({ name: "Beacon", model: Schema.Struct({ pings: Schema.Int }), emits: [Ping] })
 const BeaconLogic = Beacon.logic({
   init: () => ({ pings: 0 }),
   step: $ => $.tick === 1 ? $.evolve({ pings: n => n + 1 }).emit(new Ping()) : $

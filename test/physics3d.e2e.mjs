@@ -5,12 +5,12 @@ import { Effect } from "effect"
 import { Session } from "arcadekit"
 import { Rapier3D } from "@arcadekit/rapier/3d"
 import { Replay } from "arcadekit/replay"
-import { count, DominoRun, DominoRunLogic, Push } from "../examples/dominoes/dominoes.ts"
+import { count, DominoRun, DominoRunLogic, Tabletop } from "../examples/dominoes/dominoes.ts"
 
 test("the domino chain matches 300 Rapier ticks and renders in Three", async ({ browser }) => {
   const run = await Effect.runPromise(Effect.gen(function*() {
     const match = yield* Session.run(Session.local(DominoRunLogic), { record: true, checkpointInterval: 60 })
-    match.send("0", DominoRun.name, new Push())
+    match.press("0", Tabletop.Push)
     for (let i = 0; i < 300; i++) yield* match.tick()
     return {
       json: Replay.encode(match.recording()), checkpoint: match.checkpoint(),

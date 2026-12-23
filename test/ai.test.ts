@@ -1,17 +1,17 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Input, Event, Player, Scene, Session } from "arcadekit"
+import { Input, Message, Player, Scene, Session } from "arcadekit"
 import { Component, Phase, Prefab, Query, System, World } from "arcadekit/ecs"
 import { Story } from "arcadekit/testing"
-import { Meadow, MeadowLogic, Select, Weather } from "../examples/ai/ai.ts"
+import { Controls, Meadow, MeadowLogic } from "../examples/ai/ai.ts"
 import { Behavior, Statechart } from "arcadekit/ai"
 
-class Alert extends Event.make("Alert", { level: Schema.Int }) {}
-class Leave extends Event.make("Leave") {}
-class Wake extends Event.make("Wake") {}
+class Alert extends Message.make("Alert", { level: Schema.Int }) {}
+class Leave extends Message.make("Leave") {}
+class Wake extends Message.make("Wake") {}
 const duty = Statechart.make({
-  name: "Duty", initial: "Working", events: [Alert, Leave, Wake],
+  name: "Duty", initial: "Working", accepts: [Alert, Leave, Wake],
   states: {
     Working: { initial: "Patrol", on: { Alert: "Asleep", Leave: "Asleep" }, after: { ticks: 6, target: "Asleep" } },
     Patrol: { parent: "Working", initial: "Look", on: { Wake: "Patrol" } },
@@ -25,7 +25,7 @@ const duty = Statechart.make({
 })
 const decodeMode = Schema.decodeUnknownSync(duty.schema)
 
-it("statecharts descend to the initial leaf, try guards in order and bubble unmatched events", () => {
+it("statecharts descend to the initial leaf, try guards in order and bubble unmatched messages", () => {
   const start = duty.initial()
   assert.ok(duty.matches(start, "Working") && duty.matches(start, "Patrol") && duty.matches(start, "Look"))
   assert.equal(duty.matches(start, "Move"), false)
@@ -91,7 +91,7 @@ it("a simultaneous child timeout wins, then the overdue parent fires on the next
 })
 
 it("malformed statecharts and dynamic handler errors fail at the boundary", () => {
-  const compile = (states: object) => Statechart.make({ name: "X", initial: "A", events: [Wake], states: states as never })
+  const compile = (states: object) => Statechart.make({ name: "X", initial: "A", accepts: [Wake], states: states as never })
   for (const states of [
     {}, { A: { parent: "Missing" } }, { A: { initial: "A" } }, { A: {}, B: { parent: "A" } },
     { A: { parent: "B", initial: "B" }, B: { parent: "A", initial: "A" } },
@@ -268,14 +268,13 @@ it.effect("retargeting mid-gather cancels that wait and carrying keeps its load 
   }
   story.tick(95)
   assert.equal(bee().bee.active, "Gather")
-  story.submit(keeper, Meadow, new Select({ flower: 1 }))
-  story.tick()
+  story.press(keeper, Controls.Select({ flower: 1 }))
   assert.equal(bee().bee.active, "Fly")
   assert.equal(bee().bee.board.nectar, null)
   story.tick(120)
   assert.equal(bee().bee.active, "Carry")
   assert.equal(bee().bee.board.nectar, 1)
-  for (const message of [new Weather(), new Select({ flower: 2 })]) story.submit(keeper, Meadow, message)
+  for (const input of [Controls.Weather, Controls.Select({ flower: 2 })]) story.raise(keeper, input)
   story.tick()
   assert.equal(bee().bee.active, "Shelter")
   story.tick(239)
@@ -309,7 +308,7 @@ it.effect("late rain rolls a predicted harvest back and matches an in-order scen
     assert.deepEqual(game.progress().missing, [keeper])
 
     // The rain the keeper called for on the first of them arrives late and the whole stretch runs again.
-    game.send(keeper, Meadow.name, new Weather())
+    game.press(keeper, Controls.Weather)
     game.line.submit(105, keeper, game.outgoing(keeper, Input.neutral))
     for (let tick = 106; tick <= 112; tick++) game.line.submit(tick, keeper, Input.neutral)
     yield* game.confirm(112)
@@ -317,10 +316,10 @@ it.effect("late rain rolls a predicted harvest back and matches an in-order scen
     assert.equal(game.model(Meadow)?.bee.active, "Shelter")
     assert.equal(game.model(Meadow)?.bee.board.nectar, null)
 
-    // A scene that heard the same message in order from the start stands exactly where the corrected one does.
+    // A scene that heard the same press in order from the start stands exactly where the corrected one does.
     const story = yield* Story.simulate(MeadowLogic, { roster: [keeper] })
     story.tick(104)
-    story.submit(keeper, Meadow, new Weather())
+    story.raise(keeper, Controls.Weather)
     story.tick(8)
     assert.deepEqual(story.model(Meadow), game.model(Meadow))
   }))

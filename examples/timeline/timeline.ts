@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { Message, Scene } from "arcadekit"
+import { Input, Scene } from "arcadekit"
 import { Timeline, Tween } from "arcadekit/timeline"
 
 const { sequence, parallel, cue, wait } = Timeline
@@ -21,15 +21,17 @@ export const Crossing = Timeline.define({
   )
 })
 
-export class Toggle extends Message.make("Toggle") {}
-export class Replay extends Message.make("Replay") {}
-export class Skip extends Message.make("Skip") {}
-export class Seek extends Message.make("Seek", { input: { tick: Schema.Int } }) {}
+export const Controls = Input.actions("Theater", {
+  Toggle: Input.button(),
+  Replay: Input.button(),
+  Skip: Input.button(),
+  Seek: Input.choice({ tick: Schema.Int })
+})
 
 /** The cutscene is presentation, so its cursor lives in a local scene. `cue` is the caption in the header. */
 const viewing = Schema.Struct({ playback: Crossing.schema, cue: Schema.String })
 type Viewing = typeof viewing.Type
-export const Theater = Scene.local({ name: "Moonrise", model: viewing, messages: [Toggle, Replay, Skip, Seek] })
+export const Theater = Scene.local({ name: "Moonrise", model: viewing, input: Controls })
 
 const opening = (): Viewing => ({ playback: Crossing.initial(), cue: "Departure" })
 const played = (was: Viewing, { state, cues }: ReturnType<typeof Crossing.advance>): Viewing =>
@@ -37,7 +39,7 @@ const played = (was: Viewing, { state, cues }: ReturnType<typeof Crossing.advanc
 
 export const TheaterLogic = Theater.logic({
   init: opening,
-  update: {
+  on: {
     Toggle($) {
       const { playback } = $.model
       if (playback.status === "Finished") return $.set(opening())

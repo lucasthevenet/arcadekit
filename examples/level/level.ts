@@ -1,5 +1,5 @@
 import { Effect, Schema } from "effect"
-import { Input, Message, Event, Scene, Session } from "arcadekit"
+import { Input, Message, Scene, Session } from "arcadekit"
 import { Component, type Entity, Prefab, Query, Resource, World } from "arcadekit/ecs"
 import { Level, Partition, Region } from "arcadekit/level"
 import { Bounds2, Vec2 } from "arcadekit/math"
@@ -44,12 +44,9 @@ export function request(m: Model) {
   return Region.diff(m.regions, Partition.interest(index, [area]))
 }
 
-class Announced extends Event.make("Announced", { change: Region.changeSchema(Stops.schema) }) {}
-export class Ready extends Message.player("Ready", { input: { chunks: Schema.Array(Schema.Struct({ id: Schema.String, value: Stops.schema })) } }) {}
-class Departed extends Event.make("Departed", { direction }) {}
-class Restarted extends Event.make("Restarted") {}
-export class Drive extends Message.player("Drive", { input: { direction } }) {}
-export class Reset extends Message.player("Reset") {}
+class Announced extends Message.make("Announced", { change: Region.changeSchema(Stops.schema) }) {}
+class Departed extends Message.make("Departed", { direction }) {}
+class Restarted extends Message.make("Restarted") {}
 
 /** Which objects each loaded section spawned. They point at entities, so they live with the world, not the model. */
 const Sections = Resource.make(
@@ -63,41 +60,30 @@ export interface Stage {
   readonly world: ReturnType<typeof world.initial>
 }
 
-/** The driving keys. A button of the page sends the same messages. */
-export const Controls = Input.actions("alpine", {
-  west: Input.button([Input.key("ArrowLeft")]),
-  east: Input.button([Input.key("ArrowRight")]),
-  stop: Input.button([Input.key("Space")]),
-  restart: Input.button([Input.key("KeyR")])
+/** The driving keys. The buttons of the page raise them too. */
+export const Controls = Input.actions("Alpine", {
+  West: Input.button([Input.key("ArrowLeft")]),
+  East: Input.button([Input.key("ArrowRight")]),
+  Stop: Input.button([Input.key("Space")]),
+  Restart: Input.button([Input.key("KeyR")])
 })
+
+const chunks = Schema.Array(Schema.Struct({ id: Schema.String, value: Stops.schema }))
+/** The sections this machine has loaded. They come from outside the simulation, as every other input does. */
+export const Freight = Input.actions("Freight", { Ready: Input.choice({ chunks }) })
 const heading = (m: Model, direction: Direction) =>
   ({ direction, left: direction === 0 ? m.left : direction === -1 })
 
 export const Alpine = Scene.simulation({
-  name: "AlpinePost", model, messages: [Drive, Ready, Reset],
-  input: { west: Controls.west, east: Controls.east, stop: Controls.stop, restart: Controls.restart },
-  events: [Departed, Announced, Restarted],
+  name: "AlpinePost", model, input: { ...Controls, ...Freight },
+  emits: [Departed, Announced, Restarted],
   world,
   // What the dispatcher of this machine must fetch next, and which run it belongs to.
   shares: ({ model }) => ({ ...request(model), restart: model.restart })
 })
 export const AlpineLogic = Alpine.logic({
   init: initial,
-  press: {
-    west: $ => $.evolve(heading($.model, -1)).emit(new Departed({ direction: -1 })),
-    east: $ => $.evolve(heading($.model, 1)).emit(new Departed({ direction: 1 })),
-    stop: $ => $.evolve(heading($.model, 0)).emit(new Departed({ direction: 0 })),
-    restart: $ => $.write(world => {
-      for (const links of world.resource(Sections)) Level.despawn(world, links.objects)
-      world.setResource(Sections, [])
-    }).set({ ...initial(), restart: $.tick }).emit(new Restarted())
-  },
-  update: {
-    Drive: ($, { direction }) => $.evolve(heading($.model, direction)).emit(new Departed({ direction })),
-    Reset: $ => $.write(world => {
-      for (const links of world.resource(Sections)) Level.despawn(world, links.objects)
-      world.setResource(Sections, [])
-    }).set({ ...initial(), restart: $.tick }).emit(new Restarted()),
+  on: {
     Ready($, { chunks }) {
       const { enter, leave } = request($.model)
       // Discard completions made obsolete by a change of direction.
@@ -105,7 +91,14 @@ export const AlpineLogic = Alpine.logic({
       if (chunks.length !== enter.length || chunks.some((chunk, i) => chunk.id !== enter[i])) return $.model
       const change = { tick: $.tick + 24, enter: chunks, leave }
       return $.evolve({ regions: r => Region.schedule(r, change) }).emit(new Announced({ change }))
-    }
+    },
+    West: $ => $.evolve(heading($.model, -1)).emit(new Departed({ direction: -1 })),
+    East: $ => $.evolve(heading($.model, 1)).emit(new Departed({ direction: 1 })),
+    Stop: $ => $.evolve(heading($.model, 0)).emit(new Departed({ direction: 0 })),
+    Restart: $ => $.write(world => {
+      for (const links of world.resource(Sections)) Level.despawn(world, links.objects)
+      world.setResource(Sections, [])
+    }).set({ ...initial(), restart: $.tick }).emit(new Restarted())
   },
   step($) {
     const m = $.model
@@ -145,21 +138,21 @@ export const AlpineLogic = Alpine.logic({
   }
 })
 
-export class Loaded extends Message.make("Loaded", { input: { chunks: Schema.Array(Schema.Struct({ id: Schema.String, value: Stops.schema })) } }) {}
+export class Loaded extends Message.make("Loaded", { chunks }) {}
 
 /**
  * The dispatcher of this machine. Loading maps is work outside simulation time, so a local scene owns the session and
- * fetches what the train asks for, then hands the plans over as a `Ready` message. Replays and restores never need
- * the editor files again.
+ * fetches what the train asks for, then hands the plans over as `Freight.Ready`. That is input, which a session records,
+ * so replays and restores never need the editor files again.
  */
 export const Dispatcher = Scene.local({
-  name: "Dispatcher", model: Schema.Struct({ asked: Schema.String }), messages: [Loaded]
+  name: "Dispatcher", model: Schema.Struct({ asked: Schema.String }), accepts: [Loaded]
 })
 export const dispatcher = (maps: ReturnType<typeof catalog>) => Dispatcher.logic({
   uses: [Scene.optional(Alpine)],
   children: () => ({ route: Session.local(AlpineLogic) }),
   init: () => ({ asked: "" }),
-  update: { Loaded: ($, { chunks }) => $.send(Alpine, new Ready({ chunks })) },
+  on: { Loaded: ($, { chunks }) => $.press(Freight.Ready({ chunks })) },
   step($) {
     const wanted = $.get(Alpine)
     if (wanted === undefined || !wanted.enter.length) return $.model

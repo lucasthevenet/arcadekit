@@ -2,7 +2,7 @@ import { Effect } from "effect"
 import { Session } from "arcadekit"
 import { Rapier3D } from "@arcadekit/rapier/3d"
 import { Snapshot } from "arcadekit/replay"
-import { count, DominoRun, DominoRunLogic, Push } from "../examples/dominoes/dominoes.ts"
+import { count, DominoRunLogic, Tabletop } from "../examples/dominoes/dominoes.ts"
 
 export * as saves from "./save.browser.ts"
 export { record } from "./replay.browser.ts"
@@ -10,7 +10,7 @@ export { record } from "./replay.browser.ts"
 // The same simulation runs unbundled on Node and in the optimized browser build.
 export const tabletop = () => Effect.runPromise(Effect.gen(function*() {
   let session = yield* Session.run(Session.local(DominoRunLogic, { seed: 25 }))
-  session.send("0", DominoRun, new Push())
+  session.press("0", Tabletop.Push)
   const hashes = []
   for (let i = 1; i <= 300; i++) {
     yield* session.tick()

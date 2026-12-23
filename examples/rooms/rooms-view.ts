@@ -10,7 +10,7 @@ import { KeyValueStore } from "effect/persistence"
 import { Input, Message, Scene, Session, Tick } from "arcadekit"
 import { Canvas, Browser } from "arcadekit/browser"
 import { Transport } from "arcadekit/transport"
-import { countdown, Course, CourseLogic, finish, Pad, Skipper, SkipperLogic, Trim, type Side } from "./rooms.ts"
+import { countdown, Course, CourseLogic, finish, Pad, Skipper, SkipperLogic, type Side } from "./rooms.ts"
 import { paint } from "./rooms-paint.ts"
 import { club, Greeting, Lobby, Update, Welcome, wire, type Request } from "./rooms-service.ts"
 
@@ -22,16 +22,20 @@ const names = { red: "Coral", blue: "Azure" } as const
 const seats = { red: 0, blue: 1 } as const
 
 const modes = Schema.Literals(["solo", "quick", "private", "invite", "resume"])
-class Rename extends Message.make("Rename", { input: { name: Schema.String } }) {}
-class Start extends Message.make("Start", { input: { mode: modes } }) {}
-class Ready extends Message.make("Ready") {}
-class Leave extends Message.make("Leave") {}
-class Drop extends Message.make("Drop") {}
-class Port extends Message.make("Port") {}
+/** The page's own buttons and its name field. */
+const Dock = Input.actions("Dock", {
+  Rename: Input.choice({ name: Schema.String }),
+  Start: Input.choice({ mode: modes }),
+  Ready: Input.button(),
+  Leave: Input.button(),
+  Drop: Input.button(),
+  Port: Input.button()
+})
 // What a visit reports: its ticket, the lobby at every poll, and why it ended.
-class Welcomed extends Message.make("Welcomed", { input: { ticket: Welcome } }) {}
-class Seen extends Message.make("Seen", { input: { lobby: Lobby } }) {}
-class Refused extends Message.make("Refused", { input: { error: Schema.String } }) {}
+class Welcomed extends Message.make("Welcomed", { ticket: Welcome }) {}
+class Seen extends Message.make("Seen", { lobby: Lobby }) {}
+class Refused extends Message.make("Refused", { error: Schema.String }) {}
+class Ended extends Message.make("Ended") {}
 class Lost extends Message.make("Lost") {}
 
 const Model = Schema.Struct({
@@ -59,7 +63,8 @@ const away = (m: Model, note: string): Model => ({ ...m, screen: "away", lobby: 
 /** The page's own root. Who sails which lane is all the race asks of it. */
 export const Harbor = Scene.local({
   name: "Harbor", model: Model,
-  messages: [Rename, Start, Ready, Leave, Drop, Port, Welcomed, Seen, Refused, Lost],
+  input: Dock,
+  accepts: [Welcomed, Seen, Refused, Ended, Lost],
   shares: ({ model }) => ({ red: sailor(model.lobby, "red"), blue: sailor(model.lobby, "blue") })
 })
 
@@ -81,7 +86,7 @@ export const SkipperScreen = Browser.scene(SkipperLogic).make({
         h.div(),
         h.i.attr("style", "left:" + (1 - Math.abs(progress % 96 / 48 - 1)) * 100 + "%")
       ),
-      h.button.attrs({ id: "trim", ...(waiting || cooling ? { disabled: "" } : {}) }).on("click", new Trim())
+      h.button.attrs({ id: "trim", ...(waiting || cooling ? { disabled: "" } : {}) }).on("click", Pad.Trim)
         .children(waiting ? "Ready in " + Math.ceil((countdown - progress) / 30) : cooling ? "Sailing…" : "Trim sail")
     )
   }
@@ -156,7 +161,7 @@ const main = Effect.gen(function*() {
     return yield* Transport.connect(url)
   })
   const visit = (request: Request) =>
-    Stream.callback<Welcomed | Seen | Refused | Lost | Port>(queue => Effect.gen(function*() {
+    Stream.callback<Welcomed | Seen | Refused | Ended | Lost>(queue => Effect.gen(function*() {
       const link = yield* connect
       yield* link.send(JSON.stringify(request))
       const ticket = yield* Schema.decodeUnknownEffect(Greeting)(yield* link.receive)
@@ -166,9 +171,9 @@ const main = Effect.gen(function*() {
         const next = say
         say = "poll"
         yield* link.send(next)
-        if (next === "leave") return yield* Queue.offer(queue, new Port())
+        if (next === "leave") return yield* Queue.offer(queue, new Ended())
         const lobby = yield* Schema.decodeUnknownEffect(Update)(yield* link.receive)
-        if ("error" in lobby) return yield* Queue.offer(queue, new Port())
+        if ("error" in lobby) return yield* Queue.offer(queue, new Ended())
         if (lobby.phase === "playing") {
           const me = lobby.members.find(p => p.id === ticket.id)
           berth = { connection: link, member: me?.role === "player" ? String(me.seat) : null }
@@ -195,7 +200,7 @@ const main = Effect.gen(function*() {
         ? { ...port, invited: true, note: "Enter your skipper name to join the private invitation." }
         : port
     },
-    update: {
+    on: {
       Rename: ($, { name }) => $.evolve({ name }),
       Start($, { mode }) {
         const m = $.model
@@ -231,6 +236,7 @@ const main = Effect.gen(function*() {
             error === "busy" ? "Still closing the last connection. Try again." : "That seat is unavailable."
         )).run(keep(ticket))
       },
+      Ended: $ => $.set(home($.model)).unwatch(feed($.model)).run(keep(null)),
       Lost: $ => $.set(away(
         $.model, $.model.ticket ? "Your seat is reserved for 30 seconds." : "Connection unavailable."
       ))
@@ -250,9 +256,9 @@ const main = Effect.gen(function*() {
       const online = endpoint !== undefined
       const off = (hidden: boolean) => hidden && { hidden: "" }
       // Space trims the sail, so it is kept from the browser. On these buttons it still means a click.
-      const button = (id: string, label: string, message: Start | Ready | Leave | Drop | Port, hidden = false) =>
-        h.button.attrs({ id, ...off(hidden) }).on("click", message)
-          .on("keydown", ({ code, repeat }) => code === "Space" && !repeat ? message : undefined, { preventDefault: true })
+      const button = (id: string, label: string, input: Input.Pressable, hidden = false) =>
+        h.button.attrs({ id, ...off(hidden) }).on("click", input)
+          .on("keydown", ({ code, repeat }) => code === "Space" && !repeat ? input : undefined, { preventDefault: true })
           .children(label)
       const lane = (side: Side) => {
         const p = sailor(lobby, side)
@@ -296,27 +302,27 @@ const main = Effect.gen(function*() {
           h.label(
             "Skipper name ",
             h.input.attrs({ id: "name", value: "Sailor", maxlength: "20", autocomplete: "off" })
-              .on("input", ({ value }) => new Rename({ name: value }))
+              .on("input", ({ value }) => Dock.Rename({ name: value }))
           ),
           h.div.class("row").children(
-            button("solo", "Solo race", new Start({ mode: "solo" }), invited).class("primary"),
-            button("quick", "Quick match", new Start({ mode: "quick" }), invited || !online).class("accent"),
-            button("private", "Private room", new Start({ mode: "private" }), invited || !online),
-            button("accept", "Accept invitation", new Start({ mode: "invite" }), !invited).class("primary")
+            button("solo", "Solo race", Dock.Start({ mode: "solo" }), invited).class("primary"),
+            button("quick", "Quick match", Dock.Start({ mode: "quick" }), invited || !online).class("accent"),
+            button("private", "Private room", Dock.Start({ mode: "private" }), invited || !online),
+            button("accept", "Accept invitation", Dock.Start({ mode: "invite" }), !invited).class("primary")
           )
         ),
         h.section.attrs({ id: "lobby", ...off(screen !== "lobby") }).children(h.div.class("row").children(
-          button("ready", you?.ready ? "Cancel ready" : "Ready", new Ready(), you?.role === "spectator").class("primary"),
-          button("leave", "Leave lobby", new Leave())
+          button("ready", you?.ready ? "Cancel ready" : "Ready", Dock.Ready, you?.role === "spectator").class("primary"),
+          button("leave", "Leave lobby", Dock.Leave)
         )),
         h.section.attrs({ id: "race", ...off(screen !== "race") }).children(
           screen === "race" && h.children.cup(CupScreen),
           h.div.class("row").children(
-            button("drop", "Drop link", new Drop(), winner !== ""), button("done", "Back to port", new Port(), winner === ""))
+            button("drop", "Drop link", Dock.Drop, winner !== ""), button("done", "Back to port", Dock.Port, winner === ""))
         ),
         h.section.attrs({ id: "away", ...off(screen !== "away") }).children(h.div.class("row").children(
-          button("resume", "Reconnect", new Start({ mode: "resume" }), ticket === null).class("primary"),
-          button("return", "Back to port", new Port())
+          button("resume", "Reconnect", Dock.Start({ mode: "resume" }), ticket === null).class("primary"),
+          button("return", "Back to port", Dock.Port)
         )),
         h.p.attr("role", "status").children(note),
         h.nav.attrs({

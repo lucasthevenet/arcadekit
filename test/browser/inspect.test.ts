@@ -11,17 +11,17 @@ import { KeyValueStore } from "effect/persistence"
 import { Input, Scene, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Inspector, Profiler } from "arcadekit/inspector"
-import { Couriers, CouriersLogic, Dispatch } from "../../examples/couriers/couriers.ts"
+import { Couriers, CouriersLogic, Orders } from "../../examples/couriers/couriers.ts"
 
-const Pad = Input.actions("probe", { send: Input.button([Input.key("KeyS")]) })
+const Pad = Input.actions("Probe", { Send: Input.button([Input.key("KeyS")]) })
 
 const Depot = Scene.local({ name: "Depot", model: Schema.Struct({ sent: Schema.Int }), input: Pad })
 const DepotLogic = Depot.logic({
   uses: [Scene.optional(Couriers)],
   children: () => ({ route: Session.local(CouriersLogic, { props: { distance: 12 }, seats: 1 }) }),
   init: () => ({ sent: 0 }),
-  press: {
-    send: $ => $.evolve({ sent: n => n + 1 }).send(Couriers, new Dispatch({ parcel: "p", speed: 2 }))
+  on: {
+    Send: $ => $.evolve({ sent: n => n + 1 }).press(Orders.Dispatch({ parcel: "p", speed: 2 }))
   }
 })
 const DepotView = Browser.scene(DepotLogic).make({

@@ -1,5 +1,5 @@
 import * as Effect from "effect/Effect"
-import type * as Event from "./Event.js"
+import type * as Message from "./Message.js"
 import type * as Scene from "./Scene.js"
 import { compiledOf } from "./internal/kernel/contract.js"
 
@@ -10,19 +10,19 @@ export interface Submission {
   readonly message: { readonly _tag: string }
 }
 
-/** What a policy of a session sees. A simulation has no services, so the event is the whole context. */
-export interface Occasion<S extends Scene.Shape, F extends Event.Any> {
+/** What a policy of a session sees. A simulation has no services, so the message is the whole context. */
+export interface Occasion<S extends Scene.Shape, M extends Message.Any> {
   readonly tick: number
   /** The key of the scene that emitted it, if it is a collection. */
   readonly key: S["key"]
-  readonly event: F["Type"]
+  readonly message: M["Type"]
 }
 
-/** A policy of a session: confirmed events of one scene, on the authority, in tick order. */
+/** A policy of a session: one message a scene emits in confirmed ticks, on the authority, in tick order. */
 export interface Authority<E = never, R = never> {
   readonly scene: string
   readonly tag: string
-  readonly run: (occasion: { readonly tick: number; readonly key: string | null; readonly event: unknown }) =>
+  readonly run: (occasion: { readonly tick: number; readonly key: string | null; readonly message: unknown }) =>
     Effect.Effect<readonly Submission[], E, R>
 }
 
@@ -38,10 +38,9 @@ export function submit<S extends Scene.Shape>(
   message: S["authorizes"],
   ...key: S["key"] extends undefined ? [] : [key: S["key"]]
 ): Submission {
-  const compiled = compiledOf(scene)
-  const tag = (message as { readonly _tag: string })._tag
-  if (compiled !== undefined && compiled.messages[tag] === undefined) {
-    throw new TypeError(`${scene.name} declares no message ${tag}`)
+  const { _tag: tag } = message as { readonly _tag: string }
+  if (compiledOf(scene)?.accepts[tag]?.source !== "authority") {
+    throw new TypeError(`${scene.name} does not list ${tag} in accepts as a Message.authority`)
   }
   return Object.freeze({
     scene: scene.name,
@@ -51,40 +50,40 @@ export function submit<S extends Scene.Shape>(
 }
 
 /**
- * Subscribe to a confirmed event of a session. The handler runs only on the authority and may answer with
- * `Policy.submit`, which puts a `Message.authority` in the next frame.
+ * Act on a message a scene emitted, once the tick it was emitted in is confirmed. The handler runs only on the
+ * authority and may answer with `Policy.submit`, which puts a `Message.authority` in the next frame.
  *
  * @example
  * ```ts
- * import { Event, Policy, Scene } from "arcadekit"
+ * import { Message, Policy, Scene } from "arcadekit"
  * import { Effect, Schema } from "effect"
  *
- * class Won extends Event.make("Won", { lap: Schema.Int }) {}
- * const Race = Scene.simulation({ name: "Race", model: Schema.Struct({ lap: Schema.Int }), events: [Won] })
+ * class Won extends Message.make("Won", { lap: Schema.Int }) {}
+ * const Race = Scene.simulation({ name: "Race", model: Schema.Struct({ lap: Schema.Int }), emits: [Won] })
  *
- * export const announce = Policy.onConfirmed(Race, Won).make(({ event }) =>
- *   Effect.as(Effect.log("lap", event.lap), [])
+ * export const announce = Policy.onConfirmed(Race, Won).make(({ message }) =>
+ *   Effect.as(Effect.log("lap", message.lap), [])
  * )
  * ```
  *
  * @category Constructors
  * @since 1.0.0-alpha.3
  */
-export function onConfirmed<S extends Scene.Shape, F extends Event.Any>(
-  scene: Scene.Contract<S>, event: F & (F["Type"] extends S["event"] ? unknown : never)
+export function onConfirmed<S extends Scene.Shape, M extends Message.Any>(
+  scene: Scene.Contract<S>, message: M & (M["Type"] extends S["emits"] ? unknown : never)
 ) {
-  if (!compiledOf(scene)?.options.events?.includes(event)) {
-    throw new TypeError(`${scene.name} declares no event ${event.tag}`)
+  if (!compiledOf(scene)?.options.emits?.includes(message)) {
+    throw new TypeError(`${scene.name} does not list ${message.tag} in emits`)
   }
   return {
     make<E, R>(
-      handle: (occasion: Occasion<S, F>) => Effect.Effect<readonly Submission[], E, R>
+      handle: (occasion: Occasion<S, M>) => Effect.Effect<readonly Submission[], E, R>
     ): Authority<E, R> {
       return Object.freeze({
         scene: scene.name,
-        tag: event.tag,
-        run: ({ tick, key, event: body }: { readonly tick: number; readonly key: string | null; readonly event: unknown }) =>
-          Effect.suspend(() => handle({ tick, key: key ?? undefined, event: body } as Occasion<S, F>))
+        tag: message.tag,
+        run: ({ tick, key, message: body }: { readonly tick: number; readonly key: string | null; readonly message: unknown }) =>
+          Effect.suspend(() => handle({ tick, key: key ?? undefined, message: body } as Occasion<S, M>))
       })
     }
   }

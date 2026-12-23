@@ -3,6 +3,7 @@
  * on tick T captures from T + 1, and the answer holds for every handler of the tick.
  */
 import { neutral } from "../../input/frame.js"
+import { isPress, level } from "../input.js"
 import { byText, type Input, inside, type Live, type State } from "./records.js"
 
 /**
@@ -16,8 +17,7 @@ export function strongest(
   action: string
 ) {
   return roster.reduce((best, player) => {
-    const raw = hears(live, player, action) ? frames[player]?.actions[action] ?? 0 : 0
-    const own = typeof raw === "number" ? raw : Number(raw.held || raw.pressed)
+    const own = hears(live, player, action) ? level(frames[player]?.actions[action]) : 0
     return Math.abs(own) > Math.abs(best) ? own : best
   }, 0)
 }
@@ -30,8 +30,7 @@ export function received(
   player: string,
   action: string
 ) {
-  const raw = hears(live, player, action) ? frames[player]?.actions[action] ?? 0 : 0
-  return typeof raw === "number" ? raw : Number(raw.held || raw.pressed)
+  return hears(live, player, action) ? level(frames[player]?.actions[action]) : 0
 }
 
 export function route(
@@ -70,7 +69,7 @@ export function route(
     const { actions, groups } = frames[player] ?? neutral
     const isHeld = (action: string) => {
       const value = actions[action]
-      return typeof value === "object" && value.held
+      return isPress(value) && value.held
     }
     const now = new Set(spent[player]?.filter(isHeld))
     for (const action of groups.flat()) now.delete(action) // A new press is decided afresh.

@@ -15,10 +15,10 @@ export class Scores extends Context.Service<Scores, {
 }>()("race/Scores") {}
 
 /** Runs once per confirmed finish, on the machine that owns the match. The race never waits for it or knows it. */
-export const submitResult = Policy.onConfirmed(Race, Finished).make(({ event }) =>
+export const submitResult = Policy.onConfirmed(Race, Finished).make(({ message }) =>
   Effect.gen(function*() {
     const scores = yield* Scores
-    yield* scores.submit({ runId: event.runId, ticks: event.ticks, key: "race-result/" + event.runId })
+    yield* scores.submit({ runId: message.runId, ticks: message.ticks, key: "race-result/" + message.runId })
     return []
   })
 )

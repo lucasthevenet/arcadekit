@@ -2,7 +2,7 @@ import { Effect, Fiber, Layer } from "effect"
 import { KeyValueStore } from "effect/persistence"
 import { Input } from "arcadekit"
 import { Browser, Canvas } from "arcadekit/browser"
-import { Crossing, Replay, Seek, Skip, TheaterLogic, Toggle } from "./timeline.ts"
+import { Controls, Crossing, TheaterLogic } from "./timeline.ts"
 
 function path(c: CanvasRenderingContext2D, fill: string, d: string) {
   c.fillStyle = fill
@@ -93,14 +93,14 @@ export const TheaterView = Browser.scene(TheaterLogic).make({
     h.viewport(Lake, { label: "A sailboat crossing a mountain lake at moonrise" }),
     h.div(
       h.input.attrs({ id: "seek", type: "range", "aria-label": "Timeline", min: "0", max: String(Crossing.duration) })
-        .value(String(tick)).on("input", ({ value }) => new Seek({ tick: Number(value) })),
+        .value(String(tick)).on("input", ({ value }) => Controls.Seek({ tick: Number(value) })),
       h.output.attr("id", "time").children(seconds(tick) + " / " + seconds(Crossing.duration) + " s")
     ),
     h.footer(
-      h.button.attr("id", "toggle").on("click", new Toggle())
+      h.button.attr("id", "toggle").on("click", Controls.Toggle)
         .children(status === "Paused" ? "Resume" : status === "Running" ? "Pause" : "Play"),
-      h.button.attr("id", "reset").on("click", new Replay()).children("Replay"),
-      h.button.attr("id", "skip").disabled(status === "Finished").on("click", new Skip()).children("Skip to harbor")
+      h.button.attr("id", "reset").on("click", Controls.Replay).children("Replay"),
+      h.button.attr("id", "skip").disabled(status === "Finished").on("click", Controls.Skip).children("Skip to harbor")
     )
   )
 })

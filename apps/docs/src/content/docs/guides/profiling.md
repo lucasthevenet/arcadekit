@@ -48,12 +48,12 @@ export const debug = (element: HTMLElement) =>
 import { Effect } from "effect"
 import { Session } from "arcadekit"
 import { Profiler } from "arcadekit/inspector"
-import { CouriersLogic } from "./examples/couriers/couriers.ts"
+import { CouriersLogic, Orders } from "./examples/couriers/couriers.ts"
 
 const measured = Effect.scoped(Effect.gen(function*() {
   const game = yield* Session.run(Session.local(CouriersLogic, { seats: 1, props: { distance: 12 } }))
   const profile = yield* Profiler.attach(game, { maxTicks: 120 })
-  game.post("0", { to: "Couriers", tag: "Dispatch", body: { _tag: "Dispatch", parcel: "local", speed: 1 } })
+  game.press("0", Orders.Dispatch({ parcel: "local", speed: 1 }))
   for (let i = 0; i < 12; i++) yield* game.tick()
   return yield* profile.snapshot
 }))

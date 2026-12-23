@@ -1,98 +1,169 @@
 ---
-title: "Messages and facts"
+title: "Handle input and messages"
 topics: [core]
 ---
 
-A **message** asks a scene to do something. An **event** reports a fact, something that happened. Declare both on the contract.
+The rules of a scene go in one of two places. **`step` runs on every tick. `on` runs when something happens.** Speed, gravity and a countdown belong in `step`. A jump, a timer that rings and a lap another scene completed belong in `on`.
+
+`on` handles everything by its name. This table says where each thing goes.
+
+| What happens | List it in | Handle it in |
+| --- | --- | --- |
+| A tick passes | – | `step` |
+| A player does something | `input` | `on: { Boost }` |
+| A scene, a timer or an effect tells this scene something | `accepts` | `on: { HideBanner }` |
+| Another scene announces something | `uses`, with that scene | `on: { Boat: { LapCompleted } }` |
+
+What this scene announces to others goes in `emits`. The regatta below has one of each.
 
 ```ts
 import { Schema } from "effect"
-import { Event, Message, Scene } from "arcadekit"
+import { Input, Message, Scene } from "arcadekit"
 
-class Boosted extends Event.make("Boosted", { readyAt: Schema.Int }) {}
-class CoolingDown extends Event.make("CoolingDown", { remaining: Schema.Int }) {}
-class Boost extends Message.player("Boost") {}
+const Sail = Input.actions("Sail", { Boost: Input.button([Input.key("Space")]) })
+class LapCompleted extends Message.make("LapCompleted", { lap: Schema.Int }) {}
+class HideBanner extends Message.make("HideBanner") {}
 
-const Race = Scene.simulation({
-  name: "Race",
-  model: Schema.Struct({ distance: Schema.Int, readyAt: Schema.Int }),
-  messages: [Boost],
-  events: [Boosted, CoolingDown]
+const Boat = Scene.simulation({
+  name: "Boat",
+  model: Schema.Struct({ x: Schema.Finite, lap: Schema.Int }),
+  input: Sail,
+  emits: [LapCompleted]
 })
-```
+const BoatLogic = Boat.logic({
+  init: () => ({ x: 0, lap: 0 }),
+  on: {
+    Boost: $ => $.evolve({ x: x => x + 12 })
+  },
+  step: $ => {
+    const x = $.model.x + 1
+    if (x < 100) return $.evolve({ x })
+    const lap = $.model.lap + 1
+    return $.set({ x: 0, lap }).emit(new LapCompleted({ lap }))
+  }
+})
 
-Every declared message has one handler. TypeScript reports a missing one. A handler returns the next model, or a transition built from `$`.
-
-```ts
-const RaceLogic = Race.logic({
-  init: () => ({ distance: 0, readyAt: 0 }),
-  update: {
-    Boost: $ => {
-      if ($.model.readyAt > $.tick) {
-        return $.emit(new CoolingDown({ remaining: $.model.readyAt - $.tick }))
-      }
-      const readyAt = $.tick + 30
-      return $.evolve({ distance: n => n + 12, readyAt }).emit(new Boosted({ readyAt }))
-    }
+const Regatta = Scene.simulation({
+  name: "Regatta",
+  model: Schema.Struct({ banner: Schema.String }),
+  accepts: [HideBanner]
+})
+const RegattaLogic = Regatta.logic({
+  uses: [Boat],
+  children: () => ({ boat: Scene.child(BoatLogic) }),
+  init: () => ({ banner: "" }),
+  on: {
+    Boat: {
+      LapCompleted: ($, { lap }) => $.set({ banner: `Lap ${lap}` }).after("banner", 120, new HideBanner())
+    },
+    HideBanner: $ => $.set({ banner: "" })
   }
 })
 ```
 
-`$.set`, `$.evolve`, `$.emit`, `$.send` and `$.after` each return a new transition. Chain them and return the last one. In development, a handler that returns an earlier one fails with its name, because the later change would be lost. Return `$` to change nothing.
+The names in one `on` have to differ. If a button and a scene in `uses` share a name, TypeScript asks you to rename one of them.
 
-The next message sees the updated model. After the messages of a tick, `step` runs last. The engine checks the model against its schema and the scene's `invariants` before it commits the tick. If either fails, the tick is refused and the commit before it stands.
+A handler returns the next model, or a transition built from `$`. `$.set`, `$.evolve`, `$.emit`, `$.send` and `$.after` each return a new transition. Chain them and return the last one. In development, a handler that returns an earlier one fails with its name, because the later change would be lost. Return `$` to change nothing.
 
-## Who may send what
+## Input is what a player does
 
-| Declared with | Sent by |
-| --- | --- |
-| `Message.make` | Other scenes, with `$.send`, and a scene's own timers |
-| `Message.player` | A player, from a view or a local scene, and other scenes |
-| `Message.authority` | The machine that hosts the match, to report a result such as a saved score |
-
-This is how a match stays safe. A player can only submit the messages the scene declared for players.
-
-## Player messages
-
-A player message travels in that player's input frame. It is recorded, replayed, sent to the other machines and rolled back with the rest of the input. The handler knows who sent it.
+Declare a **button** for something that comes without data and a **choice** for something that carries some, such as a map or a card.
 
 ```ts
 import { Player } from "arcadekit"
 
-class Vote extends Message.player("Vote", { input: { map: Schema.String } }) {}
+const Ballot = Input.actions("Ballot", {
+  Vote: Input.choice({ map: Schema.String }),
+  Ready: Input.button([Input.key("Enter")])
+})
+
 const Lobby = Scene.simulation({
-  name: "Lobby", messages: [Vote], model: Schema.Struct({ votes: Schema.Record(Player.Id, Schema.String) })
+  name: "Lobby", input: Ballot,
+  model: Schema.Struct({ votes: Schema.Record(Player.Id, Schema.String), ready: Schema.Array(Player.Id) })
 })
 const LobbyLogic = Lobby.logic({
-  init: () => ({ votes: {} }),
-  update: {
-    Vote: ($, { map }) => $.evolve({ votes: votes => ({ ...votes, [$.player]: map }) })
+  init: () => ({ votes: {}, ready: [] }),
+  on: {
+    Vote: ($, { map }) => $.evolve({ votes: votes => ({ ...votes, [$.player]: map }) }),
+    Ready: $ => $.model.ready.includes($.player) ? $ : $.evolve({ ready: all => [...all, $.player] })
   }
 })
 ```
 
-A scene keyed by `Player.Id` accepts player messages from its owner alone. A message to a scene that is gone, or from a player who may not send it, is dropped. An online game cannot avoid that, since the scene may have ended while the message was on its way.
-
-Prefer a [control](/guides/input/) for anything a player does with a button. It reaches the rules the same way and can be rebound. Use a message when it carries data, such as a map name or a card.
-
-## Listen to events
-
-Name the scene in `uses` and handle its events in `on`. A simulation hears another simulation's events in the same tick. A local scene hears a session's events once they are **confirmed**, each one exactly once, so a sound never plays for a prediction that was wrong.
+A key, a gamepad or a click can press a button. A choice needs its data, so a view makes it. A click in a menu is input like any other. For a button that exists only on the page, write `Input.button()` without a source.
 
 ```ts
-const Cues = Scene.local({ name: "Cues", model: Schema.Struct({ boosts: Schema.Int }) })
+import { Browser } from "arcadekit/browser"
+
+const LobbyView = Browser.scene(LobbyLogic).make({
+  view: h => h.main(
+    ...["dunes", "harbor"].map(map => h.button.on("click", Ballot.Vote({ map })).children(map)),
+    h.button.on("click", Ballot.Ready).children("Ready")
+  )
+})
+```
+
+Input travels in the frame of the player who gave it. It is recorded, replayed, sent to the other machines and rolled back. In a simulation `$.player` says whose it is, and in a local scene `$.seat` does. A scene keyed by `Player.Id` hears its own player and nobody else.
+
+This is how a match stays safe. From a player, a simulation takes the input its scenes list and nothing more. [Input](/guides/input/) covers devices, on-screen buttons and choices.
+
+## Messages are what scenes tell each other
+
+`Message.make` declares one. Where a contract lists it says which way it goes.
+
+| | `accepts` | `emits` |
+| --- | --- | --- |
+| Means | What this scene can be told | What this scene announces |
+| Who sends it | A scene that uses this one, with `$.send`. The scene itself, with `$.after`, `$.run` and `$.watch`. | The scene itself, with `$.emit` |
+| Who handles it | This scene, by the message's name. TypeScript reports a missing handler. | Any scene that lists this one in `uses`, under this scene's name |
+
+Ask who should know whom. A boat that announces a lap does not care who counts it, so the lap is in the boat's `emits`. A boat that a storm slows down is told so, and `Slow` is in its `accepts`.
+
+```ts
+class Slow extends Message.make("Slow") {}
+const Dinghy = Scene.simulation({
+  name: "Dinghy", model: Schema.Struct({ speed: Schema.Finite }), accepts: [Slow]
+})
+const DinghyLogic = Dinghy.logic({
+  init: () => ({ speed: 3 }),
+  on: { Slow: $ => $.evolve({ speed: 1 }) }
+})
+
+const Storm = Scene.simulation({ name: "Storm" })
+const StormLogic = Storm.logic({
+  uses: [Dinghy],
+  step: $ => $.tick === 300 ? $.send(Dinghy, new Slow()) : $
+})
+```
+
+A message to a scene that is gone is dropped. [Compose scenes](/guides/composition/#reach-another-scene) covers which scenes are in scope.
+
+## What happens first
+
+In one tick a scene handles what came in since the last one, in this order: what a session confirmed, due timers, messages, input. Then it runs `step`. Each handler sees the model the last one left. What scenes send or announce on the way is delivered after that, in the same tick, and `step` does not run again.
+
+Input is handled player by player, in the order of the contract's `input` list. A button counts once per tick, whoever presses it. Every choice counts.
+
+The engine then checks the model against its schema and the scene's `invariants`. If either fails, the tick is refused and the commit before it stands.
+
+## Listen from a local scene
+
+A simulation hears another simulation in the same tick. A local scene hears a session once the message is **confirmed**, each one exactly once, so a sound never plays for a prediction that was wrong.
+
+```ts
+const Cues = Scene.local({ name: "Cues", model: Schema.Struct({ laps: Schema.Int }) })
 const CuesLogic = Cues.logic({
-  uses: [Race],
-  init: () => ({ boosts: 0 }),
-  on: { Race: { Boosted: $ => $.evolve({ boosts: n => n + 1 }) } }
+  uses: [Boat],
+  init: () => ({ laps: 0 }),
+  on: { Boat: { LapCompleted: $ => $.evolve({ laps: n => n + 1 }) } }
 })
 ```
 
 [Audio](/guides/audio/) runs a cue from a handler like this one.
 
-## Ask a service about an event
+## Ask a service
 
-A simulation cannot wait for a server. When the rules need an answer from one, a **policy** hears the confirmed event, does the work and submits the answer as a `Message.authority`.
+A simulation cannot wait for a server. When the rules need an answer from one, a **policy** hears the confirmed message, does the work and submits the answer. The answer is a `Message.authority`, which only the machine that hosts the match can send.
 
 ```ts
 import { Context, Effect } from "effect"
@@ -102,28 +173,26 @@ class Judge extends Context.Service<Judge, {
   readonly score: (map: string) => Effect.Effect<number>
 }>()("guide/Judge") {}
 
-class Played extends Event.make("Played", { map: Schema.String }) {}
-class Scored extends Message.authority("Scored", { input: { points: Schema.Int } }) {}
+class Played extends Message.make("Played", { map: Schema.String }) {}
+class Scored extends Message.authority("Scored", { points: Schema.Int }) {}
 
 const Round = Scene.simulation({
-  name: "Round", events: [Played], messages: [Scored], model: Schema.Struct({ points: Schema.NullOr(Schema.Int) })
+  name: "Round", accepts: [Scored], emits: [Played], model: Schema.Struct({ points: Schema.NullOr(Schema.Int) })
 })
 const RoundLogic = Round.logic({
   init: () => ({ points: null }),
-  update: { Scored: ($, { points }) => $.set({ points }) },
+  on: { Scored: ($, { points }) => $.set({ points }) },
   step: $ => $.tick === 60 ? $.emit(new Played({ map: "dunes" })) : $
 })
 
-export const judging = Policy.onConfirmed(Round, Played).make(({ event }) =>
+export const judging = Policy.onConfirmed(Round, Played).make(({ message }) =>
   Effect.gen(function*() {
     const judge = yield* Judge
-    return [Policy.submit(Round, new Scored({ points: yield* judge.score(event.map) }))]
+    return [Policy.submit(Round, new Scored({ points: yield* judge.score(message.map) }))]
   })
 )
 ```
 
-Install it where the game starts, with `Browser.run(view, element, { policies: [judging] })`. The game keeps running while the policy works, and the answer enters the next tick after it is ready. The answer is recorded as input, so a [replay](/guides/replay/) never asks the service again.
+Install it where the game starts, with `Browser.run(view, element, { policies: [judging] })`. The game keeps running while the policy works, and the answer enters the next tick after it is ready. The answer is recorded with the input, so a [replay](/guides/replay/) never asks the service again.
 
-In a match with several players, only the machine that hosts it runs policies. They take events one at a time, in order. A policy that fails stops the match, and so does one that falls 64 events behind. Handle an expected failure inside the policy, and return `[]` when there is nothing to submit. Give the service a key such as the run's ID, so that a repeated request changes nothing. [Durable results](/guides/outbox/) covers a result that must survive a crash.
-
-[Compose scenes](/guides/composition/#reach-another-scene) covers which scenes are in scope.
+In a match with several players, only the machine that hosts it runs policies. They take messages one at a time, in order. A policy that fails stops the match, and so does one that falls 64 messages behind. Handle an expected failure inside the policy, and return `[]` when there is nothing to submit. Give the service a key such as the run's ID, so that a repeated request changes nothing. [Durable results](/guides/outbox/) covers a result that must survive a crash.

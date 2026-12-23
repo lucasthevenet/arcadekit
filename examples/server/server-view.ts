@@ -9,7 +9,7 @@ import { KeyValueStore } from "effect/persistence"
 import { Input, Scene, Session, Tick } from "arcadekit"
 import { Canvas, Browser } from "arcadekit/browser"
 import { Transport } from "arcadekit/transport"
-import { Court, CourtLogic, Nudge, Pad, Paddle, PaddleLogic, room, Serve } from "./server.ts"
+import { Court, CourtLogic, Pad, Paddle, PaddleLogic, room } from "./server.ts"
 import { court } from "./server-court.ts"
 
 /** Which side this machine plays, out of the paddles the match holds. A spectator plays none. */
@@ -29,9 +29,9 @@ export const PaddleScreen = Browser.scene(PaddleLogic).make({
     const arrow = (d: string) =>
       h.svg.attrs({ viewBox: "0 0 24 24", "aria-hidden": "true" }).children(h.path.attr("d", d))
     return h.span.class("pad").children(
-      h.button.attrs({ id: "up", "aria-label": "Move up" }).on("click", new Nudge({ by: -46 }))
+      h.button.attrs({ id: "up", "aria-label": "Move up" }).on("click", Pad.Nudge({ by: -46 }))
         .children(arrow("M5 11l7-7 7 7M12 5v15")),
-      h.button.attrs({ id: "down", "aria-label": "Move down" }).on("click", new Nudge({ by: 46 }))
+      h.button.attrs({ id: "down", "aria-label": "Move down" }).on("click", Pad.Nudge({ by: 46 }))
         .children(arrow("M5 13l7 7 7-7M12 19V4"))
     )
   }
@@ -67,7 +67,7 @@ export const CourtScreen = Browser.scene(CourtLogic).make({
       ),
       h.nav.attr("aria-label", "Game controls").children(
         ...h.seats.map(({ player }) => h.children.paddles(PaddleScreen, { key: player })),
-        h.button.attrs({ id: "start", ...(model.playing ? { disabled: "" } : {}) }).on("click", new Serve())
+        h.button.attrs({ id: "start", ...(model.playing ? { disabled: "" } : {}) }).on("click", Pad.Serve)
           .children(model.playing ? "Rally · " + model.rally : won ? "Play again" : "Serve")
       )
     )

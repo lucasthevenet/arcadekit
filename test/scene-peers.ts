@@ -43,7 +43,7 @@ export function machine(local: Program, simulation: Program, path: string, seats
 export interface Peer {
   readonly state: State
   readonly mispredicted: number
-  /** Confirmed events, in tick order, as a local scene hears them. */
+  /** What confirmed ticks emitted, in tick order, as a local scene hears it. */
   readonly heard: readonly Fact[]
 }
 

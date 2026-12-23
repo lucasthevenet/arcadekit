@@ -6,9 +6,7 @@ import { Component, Prefab, Query, World } from "arcadekit/ecs"
 import { Crafting, Inventory } from "arcadekit/inventory"
 import { Save } from "arcadekit/save"
 import { Story } from "arcadekit/testing"
-import {
-  Brew, coins, Deliver, type Model, Moonbrew, MoonbrewLogic, Satchel
-} from "../examples/inventory/inventory.ts"
+import { coins, type Model, Moonbrew, MoonbrewLogic, Satchel, Shop } from "../examples/inventory/inventory.ts"
 
 /** The shop's bag as one session predicts it now. */
 const read = (game: { readonly state: { readonly nodes: readonly { readonly path: string; readonly model: unknown }[] } }) =>
@@ -224,12 +222,14 @@ it("random transfers and rearrangements conserve every item and agree with the c
 const me = Player.Id.make("first")
 const rival = Player.Id.make("second")
 
-it.effect("the same order cannot consume or pay twice, including several messages in one tick", () => Effect.gen(function*() {
+it.effect("the same order cannot consume or pay twice, including twice in one tick", () => Effect.gen(function*() {
   const story = yield* Story.simulate(MoonbrewLogic, { roster: [me] })
-  for (const message of [new Brew({ recipe: "Rose" }), new Brew({ recipe: "Rose" }), new Deliver({ recipe: "Rose" }),
-    new Deliver({ recipe: "Rose" }), new Brew({ recipe: "Rose" })]) story.submit(me, Moonbrew, message)
-  story.tick()
-  assert.deepEqual(story.events.map(fact => fact.tag),
+  const brew = Shop.Brew({ recipe: "Rose" }), deliver = Shop.Deliver({ recipe: "Rose" })
+  for (const inputs of [[brew, brew], [deliver, deliver], [brew]]) {
+    for (const input of inputs) story.raise(me, input)
+    story.tick()
+  }
+  assert.deepEqual(story.emitted.map(fact => fact.tag),
     ["Brewed", "AlreadyBrewed", "Delivered", "Blocked", "AlreadyBrewed"])
   const shop = story.model(Moonbrew)!
   assert.equal(coins(shop), 15)
@@ -246,7 +246,7 @@ it.effect("a late brew rolls back a competing one without spending the shared st
   /** The frame each apprentice sends on tick 1, as it looks once it has crossed a network. */
   const asked = (player: Player.Id, recipe: "Rose" | "Dew") => Effect.gen(function*() {
     const source = yield* open()
-    source.send(player, "Moonbrew", new Brew({ recipe }))
+    source.press(player, Shop.Brew({ recipe }))
     return JSON.parse(JSON.stringify(source.outgoing(player, empty))) as Input.Frame
   })
   const mine = yield* asked(me, "Rose")

@@ -3,7 +3,7 @@
  * keeper's desk around it, which turns keys into answers and explains the ones the captain refused.
  */
 import { Result, Schema } from "effect"
-import { Event, Input, Message, Scene, Session } from "arcadekit"
+import { Input, Message, Scene, Session } from "arcadekit"
 import { Dialogue } from "arcadekit/dialogue"
 import { Quest } from "arcadekit/quests"
 
@@ -76,22 +76,26 @@ export function route(m: Model): readonly Lamp[] | undefined {
 }
 export const signals = (m: Model) => Log.view(m.log, "Crossing").objectives[0]!.current
 
-class Answered extends Event.make("Answered", { reply: Radio.reply }) {}
-class Accepted extends Event.make("Accepted", { quest: Log.id }) {}
-export class Claimed extends Event.make("Claimed", { quest: Log.id }) {}
-class Flashed extends Event.make("Flashed", { lamp, target: Log.objective }) {}
-class Restarted extends Event.make("Restarted") {}
-class RadioBlocked extends Event.make("RadioBlocked", { reason: Radio.failure }) {}
-class QuestBlocked extends Event.make("QuestBlocked", { reason: Log.failure }) {}
-class WaitForOrders extends Event.make("WaitForOrders") {}
-class WrongSignal extends Event.make("WrongSignal", { expected: lamp }) {}
-export class Answer extends Message.player("Answer", { input: { reply: Radio.reply } }) {}
-export class Signal extends Message.player("Signal", { input: { lamp } }) {}
-export class Restart extends Message.player("Restart") {}
+class Answered extends Message.make("Answered", { reply: Radio.reply }) {}
+class Accepted extends Message.make("Accepted", { quest: Log.id }) {}
+export class Claimed extends Message.make("Claimed", { quest: Log.id }) {}
+class Flashed extends Message.make("Flashed", { lamp, target: Log.objective }) {}
+class Restarted extends Message.make("Restarted") {}
+class RadioBlocked extends Message.make("RadioBlocked", { reason: Radio.failure }) {}
+class QuestBlocked extends Message.make("QuestBlocked", { reason: Log.failure }) {}
+class WaitForOrders extends Message.make("WaitForOrders") {}
+class WrongSignal extends Message.make("WrongSignal", { expected: lamp }) {}
+
+/** What a keeper does on the pier. The page's buttons raise it, and so do the number and letter keys of the desk. */
+export const Watch = Input.actions("Watch", {
+  Answer: Input.choice({ reply: Radio.reply }),
+  Signal: Input.choice({ lamp }),
+  Restart: Input.button([Input.key("KeyR")])
+})
 
 export const Ferry = Scene.simulation({
-  name: "LastFerry", model, messages: [Answer, Signal, Restart],
-  events: [
+  name: "LastFerry", model, input: Watch,
+  emits: [
     Answered, Accepted, Claimed, RadioBlocked, QuestBlocked, Flashed, WaitForOrders,
     WrongSignal, Restarted
   ],
@@ -104,7 +108,7 @@ export const Ferry = Scene.simulation({
 
 export const FerryLogic = Ferry.logic({
   init: start,
-  update: {
+  on: {
     Answer($, { reply }) {
       const { model } = $
       const response = Radio.respond(model.radio, reply, context(model))
@@ -147,22 +151,21 @@ export const FerryLogic = Ferry.logic({
   }
 })
 
-export const Keys = Input.actions("keeper", {
-  first: Input.button([Input.key("Digit1")]),
-  second: Input.button([Input.key("Digit2")]),
-  a: Input.button([Input.key("KeyA")]),
-  b: Input.button([Input.key("KeyB")]),
-  c: Input.button([Input.key("KeyC")]),
-  restart: Input.button([Input.key("KeyR")])
+export const Keys = Input.actions("Keeper", {
+  First: Input.button([Input.key("Digit1")]),
+  Second: Input.button([Input.key("Digit2")]),
+  A: Input.button([Input.key("KeyA")]),
+  B: Input.button([Input.key("KeyB")]),
+  C: Input.button([Input.key("KeyC")])
 })
 
 /** What the keeper can say now, in the order the page and the number keys offer it. */
 export function answers(m: Model) {
   const { choices, next, ended } = Radio.view(m.radio, context(m))
   return [
-    ...choices.map(({ reply, text, enabled }) => ({ id: reply.choice!, text, enabled, message: new Answer({ reply }) })),
-    ...(next ? [{ id: "next", text: "Back to the captain", enabled: true, message: new Answer({ reply: next }) }] : []),
-    ...(ended ? [{ id: "again", text: "Play again", enabled: true, message: new Restart() }] : [])
+    ...choices.map(({ reply, text, enabled }) => ({ id: reply.choice!, text, enabled, input: Watch.Answer({ reply }) })),
+    ...(next ? [{ id: "next", text: "Back to the captain", enabled: true, input: Watch.Answer({ reply: next }) }] : []),
+    ...(ended ? [{ id: "again", text: "Play again", enabled: true, input: Watch.Restart }] : [])
   ]
 }
 /** Whether a buoy can be tapped: a dark one while lighting, any of them while guiding the ferry in. */
@@ -183,6 +186,17 @@ export const DeskLogic = Desk.logic({
   children: () => ({ ferry: Session.local(FerryLogic) }),
   init: () => ({ refusal: "" }),
   on: {
+    First: $ => {
+      const answer = said($.get(Ferry), 0)
+      return answer ? $.press(answer) : $
+    },
+    Second: $ => {
+      const answer = said($.get(Ferry), 1)
+      return answer ? $.press(answer) : $
+    },
+    A: $ => rung($.get(Ferry), "A") ? $.press(Watch.Signal({ lamp: "A" })) : $,
+    B: $ => rung($.get(Ferry), "B") ? $.press(Watch.Signal({ lamp: "B" })) : $,
+    C: $ => rung($.get(Ferry), "C") ? $.press(Watch.Signal({ lamp: "C" })) : $,
     LastFerry: {
       Answered: $ => $.set({ refusal: "" }),
       Flashed: $ => $.set({ refusal: "" }),
@@ -193,25 +207,11 @@ export const DeskLogic = Desk.logic({
       WrongSignal: ($, { expected }) =>
         $.set({ refusal: "Try buoy " + expected + " next. Follow the chart from left to right." })
     }
-  },
-  press: {
-    first: $ => {
-      const answer = said($.get(Ferry), 0)
-      return answer ? $.send(Ferry, answer) : $
-    },
-    second: $ => {
-      const answer = said($.get(Ferry), 1)
-      return answer ? $.send(Ferry, answer) : $
-    },
-    a: $ => rung($.get(Ferry), "A") ? $.send(Ferry, new Signal({ lamp: "A" })) : $,
-    b: $ => rung($.get(Ferry), "B") ? $.send(Ferry, new Signal({ lamp: "B" })) : $,
-    c: $ => rung($.get(Ferry), "C") ? $.send(Ferry, new Signal({ lamp: "C" })) : $,
-    restart: $ => $.send(Ferry, new Restart())
   }
 })
 const confused = "Check the captain’s latest instructions."
 function said(m: Model | undefined, at: number) {
   const answer = m && answers(m)[at]
-  return answer?.enabled ? answer.message : undefined
+  return answer?.enabled ? answer.input : undefined
 }
 const rung = (m: Model | undefined, lamp: Lamp) => m !== undefined && ringable(m, lamp)

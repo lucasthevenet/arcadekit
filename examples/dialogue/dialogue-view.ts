@@ -4,8 +4,7 @@ import { Component, Mount } from "effect/ui"
 import { Input } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import {
-  answers, context, DeskLogic, Ferry, FerryLogic, Keys, lamps, Log, Radio, Restart, ringable, route, Signal, signals,
-  type Model
+  answers, context, DeskLogic, Ferry, FerryLogic, Keys, lamps, Log, Radio, ringable, route, signals, Watch, type Model
 } from "./dialogue.ts"
 
 /** An answer leaves the page with its line. If it held the focus, the next one takes it, or else a buoy does. */
@@ -42,7 +41,7 @@ const FerryView = Browser.scene(FerryLogic).make({
         h.div.class("tools").children(
           h.div.class("medals").attr("title", "Keeper badges").children(
             icon("badge", "0 0 44 44"), h.span(h.strong.attr("id", "badges").children(String(m.badges)), " / 2")),
-          h.button.attrs({ id: "reset", title: "Restart (R)", "aria-label": "Restart" }).on("click", new Restart())
+          h.button.attrs({ id: "reset", title: "Restart (R)", "aria-label": "Restart" }).on("click", Watch.Restart)
             .children(icon("again-icon", "0 0 24 24"))
         )
       ),
@@ -59,7 +58,7 @@ const FerryView = Browser.scene(FerryLogic).make({
             ...lamps.map(id =>
               h.button.key(id).attrs({ id, "aria-label": "Buoy " + id + (lit.has(id) ? ", lit" : ", dark") })
                 .class("lamp", lit.has(id) && "lit", path?.slice(0, count).includes(id) && "signalled")
-                .disabled(!ringable(m, id)).on("click", new Signal({ lamp: id }))
+                .disabled(!ringable(m, id)).on("click", Watch.Signal({ lamp: id }))
                 .children(
                   h.svg.attrs({ viewBox: "0 0 108 112", "aria-hidden": "true" }).children(
                     h.use.attr("href", "#float"),
@@ -97,8 +96,8 @@ const FerryView = Browser.scene(FerryLogic).make({
             h.p.attr("id", "line").children(text)
           ),
           h.div.attr("id", "answers").onMount(KeepFocus({ turn: m.radio.turn })).children(
-            ...answers(m).map(({ id, text, enabled, message }) =>
-              h.button.key(node + id).attr("id", id).disabled(!enabled).on("click", message).children(text)))
+            ...answers(m).map(({ id, text, enabled, input }) =>
+              h.button.key(node + id).attr("id", id).disabled(!enabled).on("click", input).children(text)))
         )
       )
     )
@@ -132,7 +131,7 @@ const DeskView = Browser.scene(DeskLogic).make({
 
 const bindings = Layer.provide(Input.layerBindings({ key: "dialogue" }), KeyValueStore.layerMemory)
 const fiber = Effect.runFork(
-  Effect.scoped(Browser.run(DeskView, document.getElementById("game")!, { actions: [Keys], swallow: [] }))
+  Effect.scoped(Browser.run(DeskView, document.getElementById("game")!, { actions: [Keys, Watch], swallow: [] }))
     .pipe(Effect.provide(bindings))
 )
 window.addEventListener("pagehide", () => Effect.runFork(Fiber.interrupt(fiber)), { once: true })

@@ -9,6 +9,7 @@ import type { Id as PlayerId } from "../../Player.js"
 import { freeze } from "../data.js"
 import { InvalidCheckpoint, InvalidState, InvariantViolation } from "../errors.js"
 import { neutral } from "../../input/frame.js"
+import { isChosen, isPress } from "../input.js"
 import { received, route, strongest } from "./routing.js"
 import {
   byText, type Child, draw, dueIn, type Fact, type Foreign, type Frame, hash, type Input, type Inside, type Link, type Live,
@@ -48,7 +49,7 @@ const surfaceOf = (view: Sight | undefined, above: readonly [number, number] | u
 const seatsOf = (roster: readonly string[]): readonly Seat[] =>
   roster.map((player, seat) => Object.freeze({ seat, player }))
 
-/** Read one player message out of a frame. Anything else in `messages` belongs to another reader. */
+/** Read one addressed message out of a frame. A frame can come from another machine, so anything may stand there. */
 const noteOf = (message: unknown): Note | undefined => {
   if (message === null || typeof message !== "object") return undefined
   const { to, tag } = message as Partial<Note>
@@ -56,27 +57,28 @@ const noteOf = (message: unknown): Note | undefined => {
 }
 
 /**
- * What a frame's body decoded to, so that a rollback re-running the same frame decodes it once.
+ * What a body in a frame decoded to, so that a rollback re-running the same frame decodes it once.
  *
  * A frame can come from another machine, so a body that does not fit its schema is dropped rather than failing the
- * tick: every peer reads the same bytes with the same schema and drops the same message, and the match goes on.
+ * tick: every peer reads the same bytes with the same schema and drops the same one, and the match goes on.
  */
 const Dropped = Symbol.for("arcadekit/kernel/Dropped")
 const read = new WeakMap<object, unknown>()
-const bodyOf = (scene: Record_, { tag, body }: Note) => {
-  if (scene.decode === undefined) return body ?? null
+const decoded = (body: unknown, decode: (body: unknown) => unknown) => {
   const known = typeof body === "object" && body !== null ? body : undefined
   if (known !== undefined && read.has(known)) return read.get(known)
   let made: unknown
   try {
-    // A message without fields may arrive as its tag alone.
-    made = scene.decode(tag, body ?? { _tag: tag })
+    made = decode(body)
   } catch {
     made = Dropped
   }
   if (known !== undefined) read.set(known, made)
   return made
 }
+/** A message without fields may arrive as its tag alone. */
+const bodyOf = ({ decode }: Record_, { tag, body }: Note) =>
+  decode === undefined ? body ?? null : decoded(body ?? { _tag: tag }, value => decode(tag, value))
 
 type Picked = Child & { readonly path: string; readonly surface?: readonly [number, number] }
 
@@ -531,6 +533,14 @@ export function program(root: Record_, {
   function tick(state: State, input: Input, probe: Probe = {}): State {
     const { roster, frames, confirmed = [], authority } = input
     const order = revive(state), now = state.tick + 1
+    if (probe.input) {
+      for (const player of roster) {
+        for (const [action, entry] of Object.entries(frames[player]?.actions ?? {})) {
+          if (isChosen(entry)) for (const data of entry) probe.input(player, action, data)
+          else if (isPress(entry) && entry.pressed) probe.input(player, action)
+        }
+      }
+    }
     /** This tier's own nodes. A simulation node a session shows is read and addressed here, never run or routed. */
     const here = order.filter(live => live.remote === undefined)
     const { hears, listens, spent } = route(here, state.spent, input, globals)
@@ -607,23 +617,16 @@ export function program(root: Record_, {
       if (seat === undefined) return
       for (const effect of end.effects) probe.ran?.(live.node.path, effect, seat)
       for (const { key, stream } of end.feeds) probe.watched?.(live.node.path, key, stream, seat)
-      for (const { to, tag, body } of end.posted) {
-        probe.submitted?.(to.remote!.at, { to: to.remote!.within, tag, body }, seat)
-      }
+      for (const raised of end.presses) probe.pressed?.(raised, seat)
     }
 
-    /**
-     * What reaches a scene from outside the tick, and its step. A scene with an ECS world runs its systems around
-     * the two halves of round 0, in phase order.
-     */
+    /** What reaches a scene from outside the tick, then its step. A scene with an ECS world runs its systems between. */
     function first(live: Live) {
       const soil = ground(live)
-      if (soil === undefined) {
-        outside(live)
-        own(live)
-        return
-      }
-      soil.round(worldFrame(live), () => outside(live), () => own(live))
+      const step = () => run(live, "step", live.scene.step)
+      if (soil !== undefined) return soil.round(worldFrame(live), () => outside(live), step)
+      outside(live)
+      step()
     }
 
     /** The ECS frame of one node: its clock, its routed input per member, and the ways a system reaches its scene. */
@@ -651,11 +654,14 @@ export function program(root: Record_, {
           for (const message of read()) run(live, type.tag, scene.update?.[type.tag], { body: message })
         },
         send: message => run(live, message._tag, scene.update?.[message._tag], { body: message }),
-        record: event => run(live, "system", $ => $.emit(event._tag, event))
+        record: message => run(live, "system", $ => $.emit(message._tag, message))
       }
     }
 
-    /** Round 0, first half: the events a session confirmed, due timers and the player messages of this tick. */
+    /**
+     * Round 0, first half, in this order: what the scenes of a session emitted, due timers, messages, and what the
+     * players did.
+     */
     function outside(live: Live) {
       const { scene, node } = live
       for (const { scene: name, key, tag, body } of confirmed) {
@@ -671,46 +677,46 @@ export function program(root: Record_, {
         for (const message of frames[player]?.messages ?? []) {
           const note = noteOf(message)
           if (note === undefined || note.to !== node.path) continue
-          const mine = tier === "local"
-            ? scene.update?.[note.tag] !== undefined
-            : scene.submits?.includes(note.tag) === true
-          const official = player === authority && scene.authorized?.includes(note.tag) === true
-          const admitted = (mine || official) &&
-            (tier === "local" ? listens(live, player) : live.owner === null || live.owner === player)
+          // A simulation is told things by its authority alone. Whatever a player does there is input.
+          const admitted = tier === "local"
+            ? scene.update?.[note.tag] !== undefined && listens(live, player)
+            : player === authority && scene.authorized?.includes(note.tag) === true &&
+              (live.owner === null || live.owner === player)
           if (!admitted) continue
           const body = bodyOf(scene, note)
-          if (body === Dropped) continue
-          run(live, note.tag, scene.update?.[note.tag], { cause: player, player, body })
+          if (body !== Dropped) run(live, note.tag, scene.update?.[note.tag], { cause: player, body })
         }
       }
-    }
-
-    /** Round 0, second half: this tick's presses and the scene's own step. */
-    function own(live: Live) {
-      const { scene } = live
       const handled = new Set<string>()
       for (const player of roster) {
         for (const action of scene.input ?? []) {
-          const button = frames[player]?.actions[action]
-          if (typeof button !== "object" || !button.pressed || handled.has(action) || !hears(live, player, action)) {
-            continue
+          const entry = frames[player]?.actions[action]
+          const decode = scene.choices?.[action]
+          // Most of a frame is held and starts nothing here, so who hears an entry is asked last.
+          if (decode === undefined) {
+            if (!isPress(entry) || !entry.pressed || handled.has(action) || !hears(live, player, action)) continue
+            handled.add(action) // One press per action per tick, the lowest slot first.
+            run(live, action, scene.press?.[action], { cause: player, player })
+          } else if (isChosen(entry) && hears(live, player, action)) {
+            // Two players who choose on one tick are both heard, and so are two choices of one player.
+            for (const data of entry) {
+              const body = decoded(data, decode)
+              if (body !== Dropped) run(live, action, scene.press?.[action], { cause: player, player, body })
+            }
           }
-          handled.add(action) // One press per action per tick, the lowest slot first.
-          run(live, action, scene.press?.[action], { cause: player, player })
         }
       }
-      run(live, "step", scene.step)
     }
 
     const visited = probe.reverse ? here.toReversed() : here
-    const events: Fact[] = []
+    const emitted: Fact[] = []
     /** Between rounds: reads move forward, and what was sent becomes the next inbox. */
     function turn() {
       // Nothing sent and nothing told: there is no round to read in, and the commit reads the desk.
       if (outbox.length === 0 && facts.length === 0) return outbox
       settled = new Map(order.map(live => [live, desk.get(live)!.model]))
       const inbox = ordered(outbox)
-      events.push(...ordered(facts).map(({ sender: _sender, ...fact }) => fact))
+      emitted.push(...ordered(facts).map(({ sender: _sender, ...fact }) => fact))
       outbox = []
       facts = []
       return inbox
@@ -740,7 +746,7 @@ export function program(root: Record_, {
       return live === undefined ? 0 : strongest(hears, input, live, action)
     }
     const next = commit({ tick: now, seed: state.seed, roster, spent }, before, desk, changed, shown, routed)
-    for (const event of events) probe.emitted?.(event)
+    for (const fact of emitted) probe.emitted?.(fact)
     return next
   }
 
@@ -779,17 +785,20 @@ export function program(root: Record_, {
       return Object.fromEntries((live.scene.input ?? []).map(action =>
         [action, strongest(hears, input, live, action)]))
     },
-    /** What a node lets a session inside it have of one player's raw frame: the first of the two routing passes. */
+    /**
+     * What a node lets a session inside it have of one player's raw frame: the first of the two routing passes. The
+     * messages of a raw frame are addressed to this tree, so none of them goes along.
+     */
     pass(state: State, input: Input, path: string, player: string): Frame {
       const order = revive(state)
       const { hears } = route(order.filter(live => live.remote === undefined), state.spent, input, globals)
       const session = order.find(live => live.node.path === path)
-      const { actions, groups, messages } = input.frames[player] ?? neutral
+      const { actions, groups } = input.frames[player] ?? neutral
       const open = (action: string) => session !== undefined && hears(session, player, action)
       return {
         actions: Object.fromEntries(Object.entries(actions).filter(([action]) => open(action))),
         groups: groups.map(group => group.filter(open)).filter(group => group.length > 1),
-        messages
+        messages: []
       }
     }
   }

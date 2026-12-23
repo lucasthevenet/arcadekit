@@ -5,7 +5,7 @@
  * beside it. The page that shows it is in `profiling-view.ts`; the clock lives on the host, not in the scene.
  */
 import { Schema } from "effect"
-import { Event, Message, Scene } from "arcadekit"
+import { Input, Message, Scene } from "arcadekit"
 import { Component, Field, Phase, Prefab, Query, System, World } from "arcadekit/ecs"
 import { Body, Physics2D, Shape } from "arcadekit/physics/2d"
 
@@ -22,13 +22,15 @@ export const marbles = Query.make({ read: { pose: Body.Pose, born: Born } })
 export const pegs = Array.from({ length: 6 }, (_, row) =>
   Array.from({ length: row % 2 ? 8 : 9 }, (_, i) => ({ x: 1.2 + 1.1 * i + (row % 2) * .55, y: 1.65 + row * .99 }))).flat()
 
-class AddScore extends Message.make("AddScore", { input: { points: Schema.Int } }) {}
-export class Scored extends Event.make("Scored", { points: Schema.Int }) {}
-class Released extends Event.make("Released", { x: Schema.Number, burst: Schema.Boolean }) {}
-export class Drop extends Message.player("Drop", { input: { x: Schema.Number, burst: Schema.Boolean } }) {}
+class AddScore extends Message.make("AddScore", { points: Schema.Int }) {}
+export class Scored extends Message.make("Scored", { points: Schema.Int }) {}
+class Released extends Message.make("Released", { x: Schema.Number, burst: Schema.Boolean }) {}
+
+/** A marble dropped at `x`, or a burst of twenty across the board. */
+export const Feed = Input.actions("Feed", { Drop: Input.choice({ x: Schema.Number, burst: Schema.Boolean }) })
 
 const collect = System.define("Collect", {
-  query: marbles, phase: Phase.contacts, messages: [AddScore], commands: true
+  query: marbles, phase: Phase.contacts, sends: [AddScore], commands: true
 }).make(({ rows, despawn, send, tick }) => {
   rows.forEach(({ pose, entity, born }) => {
     if (pose.y >= 7.78) {
@@ -52,8 +54,9 @@ export const PegDrop = Scene.simulation({
   name: "PegDrop",
   world,
   model: Schema.Struct({ score: Schema.Int, landed: Schema.Int }),
-  messages: [Drop, AddScore],
-  events: [Released, Scored],
+  input: Feed,
+  accepts: [AddScore],
+  emits: [Released, Scored],
   shares: ({ model }) => model
 })
 
@@ -64,7 +67,7 @@ export const PegDropLogic = PegDrop.logic({
     for (let i = 1; i < 7; i++) world.spawn(Body.prefab, Body.at(divider, { x: i * 1.6, y: 7.8 }))
     return { score: 0, landed: 0 }
   },
-  update: {
+  on: {
     Drop($, { x, burst }) {
       const { random, tick } = $
       const count = Math.min(burst ? 20 : 1, 80 - $.world.count(marbles))

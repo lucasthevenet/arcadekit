@@ -1,5 +1,5 @@
 import { Effect, Schema } from "effect"
-import { Message, Scene } from "arcadekit"
+import { Input, Message, Scene } from "arcadekit"
 import { Component, Entity, Field, Phase, Query, Relation, Resource, System, World } from "arcadekit/ecs"
 import {
   RecordDelivery, Cargo, Courier, Course, Delivered,
@@ -38,7 +38,7 @@ Course.initial(world => {
 })
 
 const spec = { phase: Phase.motion, query: Movers } as const
-System.define("Editor", { ...spec, read: { line: FinishLine }, events: [Delivered] }).make($ => {
+System.define("Editor", { ...spec, read: { line: FinishLine }, emits: [Delivered] }).make($ => {
   $.rows.forEach(row => {
     row.p.x += row.v.x
     // @ts-expect-error read-only column
@@ -92,14 +92,14 @@ Scene.simulation({ name: "Plain" }).logic({ step: $ => {
   return $
 } })
 
-class Jump extends Message.player("Jump") {}
-// @ts-expect-error a system cannot supply an authenticated player identity
-System.define("Impersonate", { phase: Phase.motion, messages: [Jump] })
+const Reins = Input.actions("Reins", { Jump: Input.button() })
+// @ts-expect-error only a player gives input
+System.define("Impersonate", { phase: Phase.motion, sends: [Reins.Jump] })
 class Approved extends Message.authority("Approved") {}
 // @ts-expect-error only a policy speaks for the authority
-System.define("Forge", { phase: Phase.motion, messages: [Approved] })
-System.define("Record", { phase: Phase.motion, messages: [RecordDelivery] }).make(({ send }) => {
+System.define("Forge", { phase: Phase.motion, sends: [Approved] })
+System.define("Record", { phase: Phase.motion, sends: [RecordDelivery] }).make(({ send }) => {
   send(new RecordDelivery({ parcel: "box" }))
-  // @ts-expect-error events are outputs
+  // @ts-expect-error the system does not list this message in what it sends
   send(new Delivered({ parcel: "box", tick: 1 }))
 })

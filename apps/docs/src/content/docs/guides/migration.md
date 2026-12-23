@@ -14,7 +14,7 @@ The math, spatial, navigation, camera, animation, timeline, particle, inventory,
 ## Move one game
 
 1. Turn each `Scene.define` into `Scene.simulation` or `Scene.local`. Rules, physics and anything a replay must reproduce go into a simulation. Menus, HUDs, dialogs, loading and sound go into a local scene.
-2. Declare controls as named actions beside the scene that reads them. Delete the layouts and the profiles on views.
+2. Declare what a player can do as named actions beside the scene that handles them, requests with data included. Delete the layouts and the profiles on views.
 3. Add a local root that selects the simulation with `Session.local`, or with `Session.online` for a match. `Browser.game(View)` makes that root for a page with nothing else on it.
 4. Replace `BrowserHost.run` with `Browser.run`, `Session.open` with `Session.run` and the match hosts with `SessionHost`.
 5. Move tests to `Story`.
@@ -27,7 +27,7 @@ import { Input, Scene } from "arcadekit"
 import { Browser, Canvas } from "arcadekit/browser"
 
 // Was: input: Input.layout({ turn: Input.button() }) and profiles on the view
-const Pad = Input.actions("court", { turn: Input.button([Input.key("Space"), Input.press()]) })
+const Pad = Input.actions("Court", { Turn: Input.button([Input.key("Space"), Input.press()]) })
 
 // Was: Scene.define({ name, clock: Tick.fixed(60), model, ... })
 const Court = Scene.simulation({
@@ -35,7 +35,7 @@ const Court = Scene.simulation({
 })
 const CourtLogic = Court.logic({
   init: () => ({ y: 90, speed: 2 }),
-  press: { turn: $ => $.evolve({ speed: speed => -speed }) },
+  on: { Turn: $ => $.evolve({ speed: speed => -speed }) },
   step: $ => $.evolve({ y: y => Math.max(20, Math.min(160, y + $.model.speed)) })
 })
 
@@ -55,7 +55,11 @@ const play = (element: Element) => Effect.scoped(Browser.run(Browser.game(CourtV
 | `Scene.define({ name, clock, model })` | `Scene.simulation({ name, model })` or `Scene.local({ name, model })` |
 | `clock` on the scene | `clock` on the host, or `dt` on `Session.run` and `SessionHost.host` |
 | `children: ({ model }) => ({ race: Scene.child(Race) })` on the contract | `children` on the logic. Return `false` for a child that should not exist. |
-| `Scene.child(Race, { onEmit })` | `uses: [Race]` with `on: { Race: { Finished: ($, event) => ... } }` |
+| `messages: [Slow]` on the contract | `accepts: [Slow]` for what other scenes, timers and effects tell this one. What a player asks for is [input](#input). |
+| `events: [Finished]` on the contract, `Event.make` | `emits: [Finished]`, `Message.make` |
+| `Message.make("Slow", { input: { ticks } })` | `Message.make("Slow", { ticks })` |
+| `update: { Slow: ... }` on the logic | `on: { Slow: ... }` |
+| `Scene.child(Race, { onEmit })` | `uses: [Race]` with `on: { Race: { Finished: ($, message) => ... } }` |
 | `state.children.race` | `$.get(Race)`, which returns what the contract `shares` |
 | `status: "paused"` on a child | `frozen` on `Session.local`, or a scene that `captures` controls. See [pausing](/guides/composition/#pause-with-a-scene-that-captures). |
 | `Scene.withPreparation` | A local scene loads with `$.run` and passes the result as `props` |
@@ -66,20 +70,21 @@ const play = (element: Element) => Effect.scoped(Browser.run(Browser.game(CourtV
 | `arena.join(effect)`, `Session` handles as children | `Session.online(logic, { room })` as a child, with a `Session.Transport` layer |
 | `Game`, `Roster` | Removed. The root scene and `Session` options take their place. |
 
-A press used to submit a message. It now reaches a `press` handler, or `$.input` in `step`. Messages remain for requests with a payload, buttons in HTML and requests between scenes.
+A press used to submit a message. Now it is input, like everything a player does. `on` handles it by the control's name, and `$.input` reads it in `step`. A request that carries data is an `Input.choice`, and an HTML button raises either one. Messages remain for what scenes, timers and effects tell a scene. [Handle input and messages](/guides/messages/) has the whole picture.
 
 ## Input
 
 | Before | Now |
 | --- | --- |
-| `Input.layout({ turn: Input.button() })` with `profiles` | `Input.actions("court", { turn: Input.button([Input.key("Space")]) })` |
+| `Input.layout({ turn: Input.button() })` with `profiles` | `Input.actions("Court", { Turn: Input.button([Input.key("Space")]) })` |
+| `Message.make("Play", { input: { card } })` that a player sent | `Play: Input.choice({ card })` in `Input.actions` |
 | `Input.vector()` | Two axes. Clamp the pair in the scene when diagonals must not be faster. |
-| `onPress`, `triggers` on a view | `press: { turn: $ => ... }` on the logic |
+| `onPress`, `triggers` on a view | `on: { Turn: $ => ... }` on the logic |
 | `Input.mouse()`, `Input.touch()` | `Input.press({ device: "mouse" })`, `Input.press({ device: "touch" })` |
 | `Input.any(a, b)`, `Input.strongest(a, b)` | List both sources |
 | `Input.analog(source, options)` | `deadZone` and `curve` on `Input.padAxis` |
 | `Input.touch(zone)`, `Input.touchAxis(axis, zone)` | `zone` on `Input.press` and `Input.pointer`, in fractions of the mounted element |
-| `$.inputOf(id)`, `$.player.input` | A scene keyed by `Player.Id` reads its own player in `$.input`. A system declares `actions` and reads `input.seats`. |
+| `$.inputOf(id)`, `$.player.input` | A scene keyed by `Player.Id` reads its own player in `$.input`. A system lists its controls in `actions` and reads each player's from `seats`. |
 | Profile selection and patches | `Input.Bindings`, a local scene you read and message. See [rebinding](/guides/input/#rebind-controls). |
 
 ## Views
@@ -106,9 +111,10 @@ A custom renderer no longer implements `resize`. Its `open` receives the size on
 | `session.step(frame)` | `session.tick({ [player]: frame })` |
 | `scene.initial()`, `scene.step(state)` | `const story = yield* Story.simulate(logic)` and `story.tick()` |
 | `Replay.record`, `Replay.branch` | `record: true` on `Session.run`, then `Replay.run` with `at` and `seek` |
-| `session.player.send` with a receipt | `Message.player`. Read the outcome from the model or from a confirmed event. |
+| `session.player.send` with a receipt | `session.press(player, input)`. Read the outcome from the model or from a confirmed message. |
+| `Policy.onConfirmed` with `({ event })` | `({ message })` |
 
-`Session.run`, `Story.simulate` and `Story.scene` are Effects, for every game and not only for one with physics. Write `yield*` before the call inside an `Effect.gen`. If you use an earlier snapshot of this release, that is the only change to your calls. The session or story you get works as before, so `story.tick()` stays a plain call and `session.tick()` stays an Effect.
+`Session.run`, `Story.simulate` and `Story.scene` are Effects, for every game and not only for one with physics. Write `yield*` before the call inside an `Effect.gen`. The session or story you get works as before, so `story.tick()` stays a plain call and `session.tick()` stays an Effect.
 
 - Turn a plain `it("...", () => { ... })` into `it.effect("...", () => Effect.gen(function*() { ... }))` from `@effect/vitest`.
 - In a script with no Effect program, use `Effect.runSync(Story.simulate(logic))`.
@@ -170,7 +176,7 @@ The imports `arcadekit/client`, `arcadekit/multiplayer`, `arcadekit/worker` and 
 
 - Chords, trigger thresholds and pointer deltas as sources. Read the sampled actions and combine them in the scene.
 - Rebinding an axis by listening for a key. Send `Input.Rebind` with the sources instead.
-- Deadlines on a request. A press or a message that reaches the authority late happens in the next open tick.
+- Deadlines on a request. A press or a choice that reaches the authority late happens in the next open tick.
 - Drawing from a worker onto an `OffscreenCanvas`. The worker runs the match and the page draws it.
 - Interpolation settings of a replica. A view uses `h.lerp`.
 - One subtree that stops while its siblings go on. Freeze the whole session, or skip the work in `step`.
@@ -179,8 +185,30 @@ The imports `arcadekit/client`, `arcadekit/multiplayer`, `arcadekit/worker` and 
 
 | Alpha 2 | Now |
 | --- | --- |
-| `Action.make` and `actions` | `Message.player` for a request a player sends, `Message.make` for one a scene sends, and `messages` on the contract |
-| `Rejection` | Emit an event, or leave the model as it is |
+| `Action.make` and `actions` | `Input.button` or `Input.choice` for what a player asks for, listed in `input`. `Message.make` for what a scene asks for, listed in `accepts`. |
+| `decide` and `evolve` on the logic | `on`. One handler changes the model and emits what happened. |
+| `Rejection` | Emit a message, or leave the model as it is |
 | `Scene.replace`, `Scene.push`, `Scene.pop`, `Scene.parallel` | `children` on the logic, selected from the model |
 | `Route.on` | `on` in the scene that decides, which changes the model that `children` reads |
 | `Game.open`, `Game.restore`, `Game.withPolicy` | `Session.run`, `resume` and `policies` |
+
+## Names only earlier snapshots had
+
+If you already moved a game to a snapshot of this release, these are the names that changed after it.
+
+| Snapshot | Now |
+| --- | --- |
+| `update`, `press` and `on` on the logic | One `on` |
+| `messages` and `events` on the contract | `accepts` and `emits` |
+| `Event.make("Finished", { ticks })` | `Message.make("Finished", { ticks })` |
+| `Message.make("Slow", { input: { ticks } })` | `Message.make("Slow", { ticks })`, and `Message.authority` alike |
+| `Message.player("Play", { input: { card } })` in `messages` | `Play: Input.choice({ card })` in `Input.actions`, listed in `input` |
+| `$.send(Race, new Boost())` from a local scene to a simulation | `$.press(Pad.Boost)`, or a button of the page that raises `Pad.Boost` itself |
+| `session.send(player, Race, new Boost())` | `session.press(player, Pad.Boost)`, and `session.submit(Scene, message)` for a `Message.authority` |
+| `story.submit(player, Race, new Boost())`, `story.events` | `story.raise(player, Pad.Boost)`, `story.emitted` |
+| `messages` and `events` on an ECS system | `sends` and `emits` |
+| `events` on a statechart | `accepts` |
+| `messages` on `Replica.define` | `input`, with the choices a view may make |
+| `post` and `maxMessages` of `Property` | `choice` and `maxChoices` |
+
+Names of controls and their groups are now written in PascalCase. Nothing enforces it. Stored bindings and recordings hold the old names, so they are lost when you rename a control.

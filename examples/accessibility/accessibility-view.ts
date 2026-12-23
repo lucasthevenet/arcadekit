@@ -1,7 +1,7 @@
 import { Effect, Fiber, Layer, Schema, Stream } from "effect"
 import { KeyValueStore } from "effect/persistence"
 import { Component, Mount } from "effect/ui"
-import { Input, Message, Scene } from "arcadekit"
+import { Input, Scene } from "arcadekit"
 import { Accessibility, Captions, Focus, Haptics } from "arcadekit/accessibility"
 import { Browser } from "arcadekit/browser"
 import { notes, play, words } from "./accessibility.ts"
@@ -12,18 +12,17 @@ const options = ["captions", "quiet", "large", "contrast", "vibration", "sound"]
 /** How long a caption stays, in ticks. */
 const reading = 96
 
-class Ring extends Message.make("Ring", { input: { note: Schema.Literals(notes) } }) {}
-class Reset extends Message.make("Reset") {}
-class Speak extends Message.make("Speak", { input: { locale: Schema.String } }) {}
-class Prefer extends Message.make("Prefer", { input: { option: Schema.Literals(options), on: Schema.Boolean } }) {}
-
-/** The keyboard already moves between the bells. A controller does the same through these. */
-const Pad = Input.actions("bells", {
-  left: Input.button([Input.pad("Left")]),
-  right: Input.button([Input.pad("Right")]),
-  up: Input.button([Input.pad("Up")]),
-  down: Input.button([Input.pad("Down")]),
-  activate: Input.button([Input.pad("South")])
+const Controls = Input.actions("Bells", {
+  Ring: Input.choice({ note: Schema.Literals(notes) }),
+  Reset: Input.button(),
+  Speak: Input.choice({ locale: Schema.String }),
+  Prefer: Input.choice({ option: Schema.Literals(options), on: Schema.Boolean }),
+  // The keyboard already moves between the bells. A controller does the same through these.
+  Left: Input.button([Input.pad("Left")]),
+  Right: Input.button([Input.pad("Right")]),
+  Up: Input.button([Input.pad("Up")]),
+  Down: Input.button([Input.pad("Down")]),
+  Activate: Input.button([Input.pad("South")])
 })
 const direction = Schema.Literals(["left", "right", "up", "down", "first", "activate"])
 
@@ -35,7 +34,7 @@ const model = Schema.Struct({
   /** The last move asked of the bells' focus group. */
   move: Schema.Struct({ turn: Schema.Int, to: direction })
 })
-const Garden = Scene.local({ name: "Garden", model, messages: [Ring, Reset, Speak, Prefer], input: Pad })
+const Garden = Scene.local({ name: "Garden", model, input: Controls })
 
 /** Arrow keys walk the bells inside this element, and every new move asked for walks them too. */
 const Bells = Mount.make("Bells", { args: { turn: Schema.Int, to: direction } }, (node: HTMLElement, _args, changes) =>
@@ -73,7 +72,7 @@ const program = Effect.gen(function*() {
         vibration: false, sound: true
       }
     }),
-    update: {
+    on: {
       Ring($, { note }) {
         const { text } = words($.model.locale)
         const score = play($.model.score, note)
@@ -100,14 +99,12 @@ const program = Effect.gen(function*() {
             case "sound": return
             default: return option satisfies never
           }
-        }))
-    },
-    press: {
-      left: $ => $.evolve({ move: move("left")($.model) }),
-      right: $ => $.evolve({ move: move("right")($.model) }),
-      up: $ => $.evolve({ move: move("up")($.model) }),
-      down: $ => $.evolve({ move: move("down")($.model) }),
-      activate: $ => $.evolve({ move: move("activate")($.model) })
+        })),
+      Left: $ => $.evolve({ move: move("left")($.model) }),
+      Right: $ => $.evolve({ move: move("right")($.model) }),
+      Up: $ => $.evolve({ move: move("up")($.model) }),
+      Down: $ => $.evolve({ move: move("down")($.model) }),
+      Activate: $ => $.evolve({ move: move("activate")($.model) })
     }
   })
 
@@ -118,7 +115,7 @@ const program = Effect.gen(function*() {
       return h.div(
         h.header(h.h1(text("title")), h.output(score === 3 ? text("win") : text("score", { n: score }))),
         h.section.attrs({ role: "group", "aria-label": text("notes") }).onMount(Bells(move)).children(
-          ...notes.map(note => h.button.on("click", new Ring({ note })).children(
+          ...notes.map(note => h.button.on("click", Controls.Ring({ note })).children(
             h.svg.attrs({ viewBox: "0 0 100 100", "aria-hidden": "true" }).children(
               h.circle.attrs({ cx: "50", cy: "18", r: "12", fill: "none", stroke: colors[note], "stroke-width": "6" }),
               h.circle.attrs({ cx: "50", cy: "77", r: "13", fill: "#ffa25c" }),
@@ -133,15 +130,15 @@ const program = Effect.gen(function*() {
         ),
         h.div.attrs({ id: "caption", "aria-hidden": "true" }).children(prefer.captions && track.at(h.tick)[0]?.text),
         h.nav(
-          h.button.attr("id", "reset").on("click", new Reset()).children(text("reset")),
-          h.select.attr("aria-label", "Language / اللغة").on("change", ({ value }) => new Speak({ locale: value })).children(
+          h.button.attr("id", "reset").on("click", Controls.Reset).children(text("reset")),
+          h.select.attr("aria-label", "Language / اللغة").on("change", ({ value }) => Controls.Speak({ locale: value })).children(
             h.option.attr("value", "en").selected(locale === "en").children("English"),
             h.option.attr("value", "ar").selected(locale === "ar").children("العربية")
           )
         ),
         h.footer(...options.map(option => h.label(
           h.input.attrs({ id: option, type: "checkbox" }).checked(prefer[option])
-            .on("change", ({ checked }) => new Prefer({ option, on: checked })),
+            .on("change", ({ checked }) => Controls.Prefer({ option, on: checked })),
           h.span(text(option))
         ))),
         h.p(text("hint"))
@@ -149,7 +146,7 @@ const program = Effect.gen(function*() {
     }
   })
 
-  return yield* Browser.run(GardenView, document.getElementById("game")!, { actions: [Pad], swallow: [] })
+  return yield* Browser.run(GardenView, document.getElementById("game")!, { actions: [Controls], swallow: [] })
 }).pipe(Effect.provide(Layer.provide(Input.layerBindings({ key: "accessibility" }), KeyValueStore.layerMemory)))
 
 const fiber = Effect.runFork(Effect.scoped(program))

@@ -1,6 +1,6 @@
 import * as Data from "effect/Data"
 import type * as Schema from "effect/Schema"
-import type * as Message from "../Message.js"
+import type { Group } from "../input/actions.js"
 import type * as Player from "../Player.js"
 import type * as Scene from "../Scene.js"
 import type { Projector, SessionProjection } from "./session.js"
@@ -10,19 +10,16 @@ export class Failure extends Data.TaggedError("ReplicationFailure")<{
   readonly cause?: unknown
 }> {}
 
-/** A message a player may send. */
-export type Command = Message.Any & { readonly source: "player" }
-
 export interface Contract<S, V = never, O = never> {
   /** Stable application protocol name. Bump version whenever the wire format changes. */
   readonly name: string
   readonly version: number
   readonly shared: Schema.ConstraintCodec<S, unknown>
   /**
-   * The player messages a peer may send. A view of the replica raises one, and the host hands it to the scene of the
-   * simulation that accepts it: the one the player owns, or else the first shared one.
+   * What a member may do in the match. A peer knows none of the scenes that listen, so it sends the authority only the
+   * choices listed here. Buttons and axes need no entry.
    */
-  readonly messages?: readonly Command[]
+  readonly input?: Group
   readonly entity?: Schema.ConstraintCodec<V, unknown>
   readonly owner?: Schema.ConstraintCodec<O, unknown>
 }
@@ -75,7 +72,7 @@ export interface EntityProjection<T, P extends string, X, V> {
 }
 
 /** Public view definition. Only server code needs to supply the projection. */
-export interface Definition<S, V, O, M extends readonly Command[] = readonly []> extends Contract<S, V, O> {
+export interface Definition<S, V, O> extends Contract<S, V, O> {
   /**
    * Project the commits of a session. `SessionHost.host(..., { replication })` installs the result, and from
    * then on each peer of that host receives this view of its own member instead of the committed tree.
@@ -84,7 +81,7 @@ export interface Definition<S, V, O, M extends readonly Command[] = readonly []>
     logic: L, options: SessionProjection<Scene.ShapeOfLogic<NoInfer<L>>["model"], X, S, V, O>
   ) => Projector<L>
   /** The scene a peer of such a session shows. One value per definition, so a view and a child name the same scene. */
-  readonly scene: Received<S, V, O, M>
+  readonly scene: Received<S, V, O>
 }
 
 type ShapeIn<C> = C extends Scene.Contract<infer S> ? S : never
@@ -113,16 +110,15 @@ export interface Commit<M> {
  * The scene a replicated peer shows: a node of the simulation's tier whose model is the newest view received. No tick
  * fills it, so it has no logic of its own; the link does, which is what keeps a replicated peer from simulating.
  */
-export interface Shown<S, V, O, M extends readonly Command[] = readonly []> extends Scene.Shape {
+export interface Shown<S, V, O> extends Scene.Shape {
   readonly name: string
   readonly tier: "simulation"
   readonly key: undefined
   readonly props: {}
   readonly model: View<S, V, O>
-  readonly message: M[number]["Type"]
-  readonly submits: M[number]["Type"]
+  readonly accepts: never
   readonly authorizes: never
-  readonly event: never
+  readonly emits: never
   readonly input: {}
   readonly shares: View<S, V, O>
   readonly world: undefined
@@ -130,7 +126,7 @@ export interface Shown<S, V, O, M extends readonly Command[] = readonly []> exte
 }
 
 /** The logic of that scene. `Session.replica` mounts it and a view draws it, and neither runs it. */
-export type Received<S, V, O, M extends readonly Command[] = readonly []> = Scene.Logic<Shown<S, V, O, M>, readonly [], {}, never>
+export type Received<S, V, O> = Scene.Logic<Shown<S, V, O>, readonly [], {}, never>
 
 /** A single connection's encoder. Control packets can acknowledge a sent snapshot or request a full refresh. */
 export interface Publisher<T> {

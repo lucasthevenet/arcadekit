@@ -3,11 +3,11 @@ import { Effect } from "effect"
 import { Player, Session } from "arcadekit"
 import { SessionHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
-import { Car, Dash, Pad, TrackLogic } from "./multiplayer.ts"
+import { Car, Pad, TrackLogic } from "./multiplayer.ts"
 
 const wire = { match: "practice", signature: "race/1" }
 const [coral, mint] = [Player.Id.make("0"), Player.Id.make("1")]
-const drive = { actions: { [Pad.move.id]: 1 }, groups: [], messages: [] }
+const drive = { actions: { [Pad.Move.id]: 1 }, groups: [], messages: [] }
 
 await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
   const host = yield* SessionHost.host(Session.online(TrackLogic, { room: wire.match, seats: 2 }), wire)
@@ -36,7 +36,7 @@ await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
     yield* a.settle
     yield* b.settle
   })
-  b.session.send(mint, Car, new Dash(), mint)
+  b.session.press(mint, Pad.Dash)
   for (let i = 0; i < 4; i++) yield* tick
   console.log("Coral predicted Mint at", a.session.model(Car, mint)?.x)
 

@@ -4,7 +4,7 @@ import { Effect, Option, Schema } from "effect"
 import { Player, Scene, Session } from "arcadekit"
 import { Component, Entity, Field, Phase, Prefab, Query, Resource, System, World } from "arcadekit/ecs"
 import { Story } from "arcadekit/testing"
-import { Couriers, CouriersLogic, Dispatch, Movers } from "../examples/couriers/couriers.ts"
+import { Couriers, CouriersLogic, Movers, Orders } from "../examples/couriers/couriers.ts"
 
 const you = Player.Id.make("0")
 const Point = Component.struct("Point", { x: Field.i32(), y: Field.f64() })
@@ -99,8 +99,7 @@ it.effect("branching from the same state shares no writes, commands or cached qu
   const branch = (speed: number) => Effect.gen(function*() {
     const story = yield* open()
     story.restore(base.checkpoint())
-    story.submit(you, Couriers, new Dispatch({ speed, parcel: "box" }))
-    story.tick()
+    story.press(you, Orders.Dispatch({ speed, parcel: "box" }))
     return story
   })
   const a = yield* branch(3)

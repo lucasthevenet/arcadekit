@@ -7,7 +7,7 @@ import { SessionHost } from "arcadekit/server"
 import { Story } from "arcadekit/testing"
 import { Transport } from "arcadekit/transport"
 import { RaceLogic } from "../examples/harbor/index.ts"
-import { Current, CurrentLogic, Dive, Pad, Pause, project, room, signature, Turn } from "../examples/worker/worker.ts"
+import { Current, CurrentLogic, Pad, project, room, signature } from "../examples/worker/worker.ts"
 
 // Little Current: the page's controls, and what the thread confirms.
 
@@ -15,16 +15,16 @@ const skipper = Player.Id.make("0")
 const shoal = () => Story.simulate(CurrentLogic, { roster: [skipper] })
 
 describe("the shoal of Little Current", () => {
-  test.effect("turns on its player's own message and says so once", () => Effect.gen(function*() {
+  test.effect("turns when its player asks and says so once", () => Effect.gen(function*() {
     const story = yield* shoal()
     story.tick(2)
-    story.submit(skipper, Current, new Turn())
+    story.raise(skipper, Pad.Turn)
     story.tick()
     expect(story.model(Current)!.direction).toBe(-1)
     expect(story.model(Current)!.turns).toBe(1)
-    expect(story.events.filter(fact => fact.tag === "Turned").length).toBe(1)
+    expect(story.emitted.filter(fact => fact.tag === "Turned").length).toBe(1)
     story.tick(3)
-    expect(story.events.filter(fact => fact.tag === "Turned").length).toBe(1)
+    expect(story.emitted.filter(fact => fact.tag === "Turned").length).toBe(1)
   }))
 
   test.effect("stops swimming while paused and picks up where it left off", () => Effect.gen(function*() {
@@ -32,13 +32,13 @@ describe("the shoal of Little Current", () => {
     story.tick(5)
     const swum = story.model(Current)!
     expect(swum.steps).toBe(5)
-    story.submit(skipper, Current, new Pause())
+    story.raise(skipper, Pad.Pause)
     story.tick(5)
     const held = story.model(Current)!
     expect(held.steps).toBe(5)
     expect(held.x).toBe(swum.x)
     expect(held.running).toBe(false)
-    story.submit(skipper, Current, new Pause())
+    story.raise(skipper, Pad.Pause)
     story.tick()
     expect(story.model(Current)!.steps).toBe(6)
   }))
@@ -47,20 +47,20 @@ describe("the shoal of Little Current", () => {
     const story = yield* shoal()
     story.tick()
     const start = story.model(Current)!.y
-    story.submit(skipper, Current, new Dive({ by: -1 }))
+    story.raise(skipper, Pad.Steer({ by: -1 }))
     story.tick(3)
     const rising = story.model(Current)!.y
     expect(rising).toBeLessThan(start)
-    story.submit(skipper, Current, new Dive({ by: 0 }))
+    story.raise(skipper, Pad.Steer({ by: 0 }))
     story.tick(3)
     expect(story.model(Current)!.y).toBe(rising)
   }))
 
-  test.effect("holding the dive axis steers with no message at all", () => Effect.gen(function*() {
+  test.effect("holding the dive axis steers as the dive buttons do", () => Effect.gen(function*() {
     const story = yield* shoal()
     story.tick()
     const start = story.model(Current)!.y
-    story.hold(skipper, Pad.dive, 1)
+    story.hold(skipper, Pad.Dive, 1)
     story.tick(3)
     expect(story.model(Current)!.y).toBeGreaterThan(start)
   }))
@@ -102,7 +102,7 @@ it.live("a worker thread hosts the match over its port and the page plays the me
 
     for (let at = 0; at < 12; at++) {
       const before = host.session.confirmed.tick
-      yield* client.tick({ actions: { [Pad.dive.id]: 1 }, groups: [], messages: [] })
+      yield* client.tick({ actions: { [Pad.Dive.id]: 1 }, groups: [], messages: [] })
       // A port delivers on the next turn of the event loop, so the host confirms a moment later.
       for (let tries = 0; tries < 100 && host.session.confirmed.tick === before; tries++) {
         yield* Effect.sleep("1 millis")

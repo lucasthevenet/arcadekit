@@ -1,6 +1,6 @@
 ---
 name: arcadekit
-description: Build, extend, test and debug TypeScript games with Arcadekit (the arcadekit package) and Effect 4. Use for gameplay modeling, scenes, messages, Story tests, browser input and rendering, ECS, physics, saves, replay and multiplayer in an Arcadekit project.
+description: Build, extend, test and debug TypeScript games with Arcadekit (the arcadekit package) and Effect 4. Use for gameplay modeling, scenes, input, messages, Story tests, browser controls and rendering, ECS, physics, saves, replay and multiplayer in an Arcadekit project.
 ---
 
 # Build games with Arcadekit
@@ -9,8 +9,8 @@ A game is a tree of scenes. Each scene has three parts, usually in different fil
 
 | Part | What it says | Who imports it |
 | --- | --- | --- |
-| **Contract** | `Scene.simulation(...)` or `Scene.local(...)`. The name, model, input, messages, events and what others may read. | Any scene that talks to it |
-| **Logic** | `Contract.logic(...)`. How the model starts and changes, and which children exist. | The parent that selects it, and tests |
+| **Contract** | `Scene.simulation(...)` or `Scene.local(...)`. The name, the model, the input it handles, the messages it accepts and emits, and what others may read. | Any scene that talks to it |
+| **Logic** | `Contract.logic(...)`. How the model starts, what changes it, and which children exist. `on` handles what happens, and `step` runs every tick. | The parent that selects it, and tests |
 | **View** | `Canvas.scene(logic).make(...)`, or `Browser`, `Pixi`, `Three` or `Vgpu`. How it looks. | The view that places it |
 
 There are two tiers. A **simulation** holds the rules everybody must agree on. It is deterministic, and it can be tested, replayed, saved and shared over a network. A **local** scene belongs to one machine. Menus, pause, a HUD and requests to services go there. A local scene opens a simulation with `Session.local` or `Session.online`.
@@ -25,9 +25,9 @@ Read only the references relevant to the change. Their TypeScript snippets come 
 
 1. [Model the game](./references/modeling.md). Define the player's choices, timing, feedback and win or loss conditions. Decide which values to store and which to derive.
 2. [Lay out the project](./references/layout.md). Check package versions and separate rules from the renderer and services.
-3. [Implement the scene](./references/building-blocks.md). Declare the contract, then write handlers for presses, messages, timers and each tick.
+3. [Implement the scene](./references/building-blocks.md). Declare the contract, then handle what happens in `on` and what goes on all the time in `step`.
 4. [Test the rules](./references/testing.md). Use `Story`, check exact tick boundaries, exercise real bindings and reproduce failures.
-5. [Compose the game](./references/runtime.md). Select children from the model, react to their events, open sessions and call services.
+5. [Compose the game](./references/runtime.md). Select children from the model, react to what they emit, open sessions and call services.
 6. [Make it playable](./references/browser.md). Bind devices, draw each scene, load assets, add sound or a HUD and clean up on unmount.
 
 For more specific requirements, see the following references.
@@ -40,15 +40,16 @@ For more specific requirements, see the following references.
 
 | What the player needs | Where it belongs |
 | --- | --- |
-| Steering, braking or anything held | An axis or button in the contract's `input`, read as `$.input.steer` in `step`. |
-| One press that does something once | A button in `input` and a handler under `press`. |
-| A request with data, such as buying an item | `Message.player` in `messages` and a handler under `update`. The local scene sends it. |
-| An outcome other scenes need to know | An event. Chain `.emit(event)` and handle it under `on` in the scene that cares. |
+| Steering, braking or anything held | An axis or button in the contract's `input`, read as `$.input.Steer` in `step`. |
+| One press that does something once | A button in `input` and a handler under `on`. |
+| A request with data, such as buying an item | An `Input.choice` in `input` and a handler under `on`. The view raises it, as `.on("click", Shop.Buy({ item }))`. |
+| An outcome other scenes need to know | A message in `emits`. Chain `.emit(message)` and handle it in the scene that cares, under `on` and the emitter's name. |
+| One scene asking another for something | A message in the other scene's `accepts`. Chain `.send(Other, message)`. |
 | Motion or progress over time | The scene's `step`, or a system in an ECS world. |
-| Something that happens later | `$.after(key, ticks, message)`. |
+| Something that happens later | `$.after(key, ticks, message)`, with the message in the scene's own `accepts`. |
 | A menu that takes over the controls | A local scene with `captures`. The scenes under it receive neutral input while it exists. |
 | A pause | `frozen` on `Session.local`. The clock of that session stops. |
-| A save, a request or a sound | `$.run(effect)` in a local scene, from the handler of a confirmed event. |
+| A save, a request or a sound | `$.run(effect)` in a local scene, from the handler of what the session emitted. |
 
 ## Preserve deterministic play
 

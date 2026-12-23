@@ -6,7 +6,7 @@
  * room has given nobody is played by the court itself.
  */
 import { Schema } from "effect"
-import { Input, Event, Message, Player, Scene } from "arcadekit"
+import { Input, Message, Player, Scene } from "arcadekit"
 
 /**
  * The room both ends name. A session takes the match id from the room its tree asked for, so the page and the
@@ -17,24 +17,24 @@ export const room = "bay"
 /** The playfield inside the surface, in fractions of it, so a finger dragged over the court aims a paddle. */
 const field = { x: 60 / 920, y: 45 / 490, width: 800 / 920, height: 400 / 490 }
 
-export const Pad = Input.actions("rally", {
-  aim: Input.axis([
+export const Pad = Input.actions("Rally", {
+  Aim: Input.axis([
     Input.pointer("y", { zone: field }),
     Input.keys("ArrowUp", "ArrowDown"),
     Input.keys("KeyW", "KeyS"),
     Input.padAxis("LeftY")
   ], { steps: 127 }),
   /** A control is in hand. While none is, the court plays this side. */
-  hold: Input.button([
+  Hold: Input.button([
     Input.press({ zone: field }), Input.key("ArrowUp"), Input.key("ArrowDown"),
     Input.key("KeyW"), Input.key("KeyS")
   ]),
-  serve: Input.button([Input.key("Space"), Input.pad("South")])
+  /** One step of the page's own arrow buttons. */
+  Nudge: Input.choice({ by: Schema.Int }),
+  Serve: Input.button([Input.key("Space"), Input.pad("South")])
 })
 
-export class Nudge extends Message.player("Nudge", { input: { by: Schema.Int } }) {}
-export class Serve extends Message.player("Serve") {}
-export class Served extends Event.make("Served", { by: Player.Id }) {}
+export class Served extends Message.make("Served", { by: Player.Id }) {}
 
 const clamp = (n: number, limit: number) => Math.max(-limit, Math.min(n, limit))
 /** How far from the middle a paddle reaches. */
@@ -45,16 +45,15 @@ export const Paddle = Scene.simulation({
   key: Player.Id,
   props: Schema.Struct({ side: Schema.Literals(["coral", "blue"]) }),
   model: Schema.Struct({ target: Schema.Int }),
-  messages: [Nudge],
-  input: { aim: Pad.aim, hold: Pad.hold },
+  input: { Aim: Pad.Aim, Hold: Pad.Hold, Nudge: Pad.Nudge },
   shares: ({ model, props }) => ({ side: props.side, target: model.target })
 })
 
 /** A paddle holds where its own player wants to be. The court moves it, so one set of rules meets the ball. */
 export const PaddleLogic = Paddle.logic({
   init: () => ({ target: 200 }),
-  update: { Nudge: ($, { by }) => $.evolve({ target: y => 200 + clamp(y - 200 + by, reach) }) },
-  step: $ => ($.input.hold ? $.evolve({ target: 200 + Math.round($.input.aim * reach) }) : $)
+  on: { Nudge: ($, { by }) => $.evolve({ target: y => 200 + clamp(y - 200 + by, reach) }) },
+  step: $ => ($.input.Hold ? $.evolve({ target: 200 + Math.round($.input.Aim * reach) }) : $)
 })
 
 const bat = Schema.Struct({ y: Schema.Int, score: Schema.Int })
@@ -65,18 +64,11 @@ const ball = Schema.Struct({
 export type Model = typeof ball.Type
 const idle = { playing: false, x: 400, y: 200, dx: 0, dy: 0, rally: 0 }
 
-/** A serve clears the scores and puts the ball in play ten ticks later, whoever asked for it. */
-const opened = (m: Model, tick: number): Model => ({
-  ...m, ...idle, playing: true, serveAt: tick + 10,
-  coral: { ...m.coral, score: 0 }, blue: { ...m.blue, score: 0 }
-})
-
 export const Court = Scene.simulation({
   name: "RallyBay",
   model: ball,
-  messages: [Serve],
-  events: [Served],
-  input: { serve: Pad.serve },
+  emits: [Served],
+  input: { Serve: Pad.Serve },
   shares: ({ model }) => model
 })
 
@@ -88,11 +80,12 @@ export const CourtLogic = Court.logic({
       Scene.child(PaddleLogic, { key, props: { side: slot === 0 ? "coral" as const : "blue" as const } }))
   }),
   init: () => ({ coral: { y: 200, score: 0 }, blue: { y: 200, score: 0 }, serveAt: 0, tick: 0, ...idle }),
-  update: {
-    Serve: $ => $.model.playing ? $ : $.set(opened($.model, $.tick)).emit(new Served({ by: $.player }))
-  },
-  press: {
-    serve: $ => $.model.playing ? $ : $.set(opened($.model, $.tick)).emit(new Served({ by: $.player }))
+  on: {
+    // A serve clears the scores and puts the ball in play ten ticks later, whoever asked for it.
+    Serve: $ => $.model.playing ? $ : $.evolve({
+      ...idle, playing: true, serveAt: $.tick + 10,
+      coral: { ...$.model.coral, score: 0 }, blue: { ...$.model.blue, score: 0 }
+    }).emit(new Served({ by: $.player }))
   },
   step($) {
     // The court carries its own tick, so a page can show the clock it runs on and two peers can be compared by eye.

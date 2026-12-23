@@ -4,7 +4,7 @@ import { Input } from "arcadekit"
 import { Canvas, Browser } from "arcadekit/browser"
 import { Vec2 } from "arcadekit/math"
 import { Nav } from "arcadekit/navigation"
-import { arrived, Budget, chart, Controls, HarborLogic, Pick, PilotLogic, Reset, Toggle } from "./navigation.ts"
+import { arrived, chart, Controls, HarborLogic, PilotLogic } from "./navigation.ts"
 import { boat, buoy, cell, flag, height, paint, terrain, width } from "./harbor-art.ts"
 
 // The sprites are offscreen canvases, built once when the page loads this module.
@@ -69,7 +69,7 @@ export const MapView = Canvas.scene(HarborLogic).make({
   }
 })
 
-/** The page around the chart. It reads the same scene the canvas draws and sends the pilot's messages to it. */
+/** The page around the chart. It reads the same scene the canvas draws, and its buttons are more of the pilot's input. */
 export const ChartView = Browser.scene(HarborLogic).make({
   view(h, m) {
     const blocked = m.route._tag === "Unreachable"
@@ -78,19 +78,19 @@ export const ChartView = Browser.scene(HarborLogic).make({
     const sail = blocked ? "No route" : arrived(m) ? "Sail again" : m.sailing ? "Pause" : m.next ? "Resume" : "Set sail"
     const tool = (id: typeof m.tool, title: string, path: string) =>
       h.button.attrs({ id, type: "button", "aria-pressed": m.tool === id ? "true" : "false" })
-        .on("click", new Pick({ tool: id })).children(
+        .on("click", Controls.Pick({ tool: id })).children(
           h.svg.attrs({ viewBox: "0 0 24 24", "aria-hidden": "true" }).children(h.path.attrs({ d: path })), title
         )
     return h.div.children(
       h.header.children(
         h.h1.children("Harbor Pilot"),
         h.nav.attrs({ "aria-label": "Boat controls" }).children(
-          h.button.attrs({ id: "reset", type: "button" }).on("click", new Reset()).children(
+          h.button.attrs({ id: "reset", type: "button" }).on("click", Controls.Clear).children(
             h.svg.attrs({ viewBox: "0 0 24 24", "aria-hidden": "true" })
               .children(h.path.attrs({ d: "M3 4v6h6 M3 10a9 9 0 1 1 2 8" })),
             "Reset"
           ),
-          h.button.attrs({ id: "sail", type: "button" }).disabled(blocked).on("click", new Toggle()).children(sail)
+          h.button.attrs({ id: "sail", type: "button" }).disabled(blocked).on("click", Controls.Sail).children(sail)
         )
       ),
       h.viewport(MapView, {
@@ -119,7 +119,7 @@ export const ChartView = Browser.scene(HarborLogic).make({
             h.input.attrs({
               id: "budget", type: "range", min: "1", max: "8", value: String(m.budget),
               "aria-labelledby": "budget-label"
-            }).on("input", ({ value }) => new Budget({ budget: Number(value) })),
+            }).on("input", ({ value }) => Controls.Budget({ budget: Number(value) })),
             h.output.attrs({ id: "value", for: "budget" }).children(String(m.budget))
           )
         )

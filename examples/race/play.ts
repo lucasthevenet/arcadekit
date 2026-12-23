@@ -1,12 +1,12 @@
 import { Console, Effect } from "effect"
-import { Boost, Race } from "./race.ts"
+import { Pad, Race } from "./race.ts"
 import { ranked, Scores } from "./ranked.ts"
 
 const play = Effect.gen(function*() {
   const race = yield* ranked("practice")
   for (let tick = 1; tick <= 100; tick++) {
     const boosting = tick === 1 || tick === 2 || tick === 31
-    if (boosting) race.send("0", Race, new Boost())
+    if (boosting) race.press("0", Pad.Boost)
     yield* race.tick()
     const [fact] = race.drain()
     const { distance, finished } = race.model(Race)!

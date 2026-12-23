@@ -9,7 +9,7 @@ import { Level, Partition, Region } from "arcadekit/level"
 import { Bounds2, Bounds3, Mat4, Vec2, Vec3 } from "arcadekit/math"
 import { Replay } from "arcadekit/replay"
 import { Story } from "arcadekit/testing"
-import { Alpine, AlpineLogic, Drive, length, Ready, request, Reset, Stops } from "../examples/level/level.ts"
+import { Alpine, AlpineLogic, Controls, Freight, length, request, Stops } from "../examples/level/level.ts"
 
 const things = Level.define({ Gem: Schema.Struct({ points: Schema.FiniteFromString }), Start: Schema.Struct({}) })
 const markers = [
@@ -165,13 +165,13 @@ const section = (id: string) => {
 }
 
 it.effect("Alpine Post waits at inactive boundaries, ignores stale loads and clears a scheduled change on reset", () => Effect.gen(function*() {
-  const ready = (id: string) => new Ready({ chunks: [section(id)] })
-  const east = new Drive({ direction: 1 }), west = new Drive({ direction: -1 })
+  const ready = (id: string) => Freight.Ready({ chunks: [section(id)] })
+  const { East: east, West: west } = Controls
   const driver = Player.Id.make("0")
   const story = yield* Story.simulate(AlpineLogic, { roster: [driver] })
   const model = () => story.model(Alpine)!
-  const advance = (n: number, ...messages: (Drive | Ready | Reset)[]) => {
-    for (const message of messages) story.submit(driver, Alpine, message)
+  const advance = (n: number, ...inputs: Input.Pressable[]) => {
+    for (const input of inputs) story.raise(driver, input)
     story.tick(n)
   }
   advance(60, east)
@@ -191,7 +191,7 @@ it.effect("Alpine Post waits at inactive boundaries, ignores stale loads and cle
   advance(20, east)
   advance(1, ready("2"))
   assert.equal(model().regions.pending.length, 1)
-  advance(25, new Reset())
+  advance(25, Controls.Restart)
   assert.deepEqual(request(model()), { enter: ["1"], leave: [] })
   assert.deepEqual(model().regions.active, [])
   assert.equal(model().collected.length, 0)
@@ -220,7 +220,7 @@ it.effect("a late announcement rolls a predicted section back and replays to the
     assert.deepEqual(game.progress().missing, [dispatch, driver])
 
     // The section the dispatcher announced on the first of them arrives late, and it activates inside the re-run.
-    game.send(dispatch, Alpine.name, new Ready({ chunks: [section("1")] }))
+    game.press(dispatch, Freight.Ready({ chunks: [section("1")] }))
     game.line.submit(105, dispatch, game.outgoing(dispatch, Input.neutral))
     for (let tick = 106; tick <= 134; tick++) game.line.submit(tick, dispatch, Input.neutral)
     for (let tick = 105; tick <= 134; tick++) game.line.submit(tick, driver, Input.neutral)
@@ -236,16 +236,13 @@ it.effect("a late announcement rolls a predicted section back and replays to the
   }))
 
 it.effect("the authority drops a peer's unreadable announcement and keeps the match running", () => Effect.gen(function*() {
-  // A frame carries a message as data, and a peer can send one that does not fit the schema it claims.
+  // A choice crosses the network as data, and a peer can send one that does not fit the schema it claims.
   const dispatch = Player.Id.make("0"), driver = Player.Id.make("1")
   const game = yield* Session.run(Session.online(AlpineLogic, { room: "alpine", seats: 2 }), {
     role: "authority", authority: dispatch, checkpointInterval: 1, maxPrediction: 48, confirmationDelay: 2
   })
   game.line.enroll(1, [dispatch, driver])
-  const broken = {
-    actions: {}, groups: [],
-    messages: [{ to: Alpine.name, tag: "Ready", body: { _tag: "Ready", chunks: [{ id: "1" }] } }]
-  }
+  const broken = { actions: { [Freight.Ready.id]: [{ chunks: [{ id: "1" }] }] }, groups: [], messages: [] }
   const both = { [dispatch]: Input.neutral, [driver]: broken }
   for (let tick = 1; tick <= 4; tick++) {
     yield* game.tick(both)
@@ -256,7 +253,7 @@ it.effect("the authority drops a peer's unreadable announcement and keeps the ma
   assert.deepEqual(request(game.model(Alpine)!), { enter: ["1"], leave: [] })
 
   // An announcement the scene can read is still heard, in the frame right after the one it dropped.
-  game.send(dispatch, Alpine.name, new Ready({ chunks: [section("1")] }))
+  game.press(dispatch, Freight.Ready({ chunks: [section("1")] }))
   yield* game.tick(both)
   assert.equal(game.model(Alpine)!.regions.pending.length, 1)
 }))

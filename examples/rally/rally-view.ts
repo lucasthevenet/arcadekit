@@ -62,7 +62,7 @@ const ServerPanel = Html.component({
 
 /** One sampled tick with the boost going down, which is how the pacer plays its member. */
 const tap: Input.Frame = Object.freeze({
-  actions: { [Pad.boost.id]: { held: true, pressed: true } }, groups: [], messages: []
+  actions: { [Pad.Boost.id]: { held: true, pressed: true } }, groups: [], messages: []
 })
 
 const demo = Effect.scoped(Effect.gen(function*() {

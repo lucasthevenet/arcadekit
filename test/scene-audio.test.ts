@@ -1,8 +1,8 @@
-/** Sound from a scene on the kernel: a cue is heard once per confirmed event, never twice for a prediction. */
+/** Sound from a scene on the kernel: a cue is heard once per confirmed message, never twice for a prediction. */
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Effect, Layer, Schema, Scope } from "effect"
-import { Event, Message, Scene, Session } from "arcadekit"
+import { Input, Message, Scene, Session } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Audio } from "arcadekit/audio"
 import { WebAudio } from "arcadekit/browser"
@@ -12,33 +12,33 @@ import { Story } from "arcadekit/testing"
 const boop = Asset.sound("data:audio/wav,boop")
 const ding = Asset.sound("data:audio/wav,ding")
 
-class Hit extends Event.make("Hit", { at: Schema.Int }) {}
-class Over extends Event.make("Over", {}) {}
-class Strike extends Message.player("Strike") {}
+class Hit extends Message.make("Hit", { at: Schema.Int }) {}
+class Over extends Message.make("Over", {}) {}
+const Sticks = Input.actions("Sticks", { Strike: Input.button() })
 class Reset extends Message.make("Reset") {}
 
 const Drum = Scene.simulation({
   name: "Drum",
   model: Schema.Struct({ hits: Schema.Int, done: Schema.Boolean }),
-  messages: [Strike],
-  events: [Hit, Over]
+  input: Sticks,
+  emits: [Hit, Over]
 })
 
 const DrumLogic = Drum.logic({
   init: () => ({ hits: 0, done: false }),
-  update: {
+  on: {
     Strike: $ =>
       $.model.done ? $.model : $.evolve({ hits: hits => hits + 1 }).emit(new Hit({ at: $.model.hits + 1 }))
   },
   step: $ => $.model.hits >= 3 && !$.model.done ? $.evolve({ done: true }).emit(new Over({})) : $.model
 })
 
-const Band = Scene.local({ name: "Band", model: Schema.Int, messages: [Reset] })
+const Band = Scene.local({ name: "Band", model: Schema.Int, accepts: [Reset] })
 const BandLogic = Band.logic({
   uses: [Scene.optional(Drum)],
   init: () => 0,
-  update: { Reset: $ => $.set($.model + 1) },
   on: {
+    Reset: $ => $.set($.model + 1),
     Drum: {
       Hit: $ => $.run(Audio.cue(boop, { bus: "effects" })),
       Over: $ => $.run(Audio.cue(ding, { bus: "effects", priority: 5 }))
@@ -59,14 +59,14 @@ const withTree = <A, E>(
   program: Effect.Effect<A, E, Scope.Scope | Asset.Store | Audio.Mixer>, device: Layer.Layer<Audio.Mixer>
 ) => Effect.scoped(program).pipe(Effect.provide(Layer.merge(Asset.layer(), device)))
 
-it.live("a local scene cues one sound for each confirmed event of its session", () => {
+it.live("a local scene cues one sound for each message its session confirmed", () => {
   const { urls, device } = played()
   return withTree(
     Effect.gen(function*() {
       const story = yield* Story.run(BandView)
       yield* story.tick()
       for (let i = 0; i < 3; i++) {
-        yield* story.send(Drum, new Strike())
+        yield* story.click(Drum, Sticks.Strike)
         yield* story.tick()
       }
       yield* story.tick()
@@ -83,13 +83,13 @@ it.live("a scene that is replaced hears nothing of its old session and cues its 
     Effect.gen(function*() {
       const story = yield* Story.run(BandView)
       yield* story.tick()
-      yield* story.send(Drum, new Strike())
+      yield* story.click(Drum, Sticks.Strike)
       yield* story.tick()
       yield* story.send(Band, new Reset())
       yield* story.tick()
       yield* story.tick()
       // The new session starts at zero hits, so its first strike is a first hit again.
-      yield* story.send(Drum, new Strike())
+      yield* story.click(Drum, Sticks.Strike)
       yield* story.tick()
       yield* Effect.sleep(50)
       assert.deepEqual(urls, [boop.source.url, boop.source.url])
@@ -110,7 +110,7 @@ it.live("a cue outlives the scene that started it and the tree releases it at th
     yield* Effect.scoped(Effect.gen(function*() {
       const story = yield* Story.run(BandView)
       yield* story.tick()
-      yield* story.send(Drum, new Strike())
+      yield* story.click(Drum, Sticks.Strike)
       yield* story.tick()
       yield* Effect.sleep(50)
       assert.deepEqual(urls, [boop.source.url])
@@ -149,7 +149,7 @@ it.live("a cue whose clip cannot load reports the failure and leaves the tree ti
     Effect.gen(function*() {
       const story = yield* Story.run(BrokenView)
       yield* story.tick()
-      yield* story.send(Drum, new Strike())
+      yield* story.click(Drum, Sticks.Strike)
       yield* story.tick()
       yield* Effect.sleep(200)
       assert.deepEqual(seen, ["AssetLoadError"])

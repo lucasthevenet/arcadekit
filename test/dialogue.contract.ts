@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { Message, Event } from "arcadekit"
+import { Message } from "arcadekit"
 import { Dialogue } from "arcadekit/dialogue"
 import { Quest } from "arcadekit/quests"
 
@@ -13,7 +13,7 @@ const log = Log.initial()
 const light = Log.view(log, "Light")
 const key: "fuel" | "wick" = light.objectives[0]!.id
 Log.advance(log, { quest: "Light", objective: key })
-const Report = Message.make("Report", { input: { target: Log.objective } })
+const Report = Message.make("Report", { target: Log.objective })
 new Report({ target: { quest: "Sail", objective: "flag" } })
 // @ts-expect-error only declared quests can be started
 Log.accept(log, "Unknown")
@@ -46,7 +46,7 @@ const continuation: "tip" | undefined = prompt.next?.node
 void [choice, continuation]
 Pier.respond(state, { node: "hello", choice: "ask", turn: 0 }, context)
 Pier.respond(state, { node: "tip", choice: null, turn: 1 }, context)
-class Answer extends Message.make("Answer", { input: { reply: Pier.reply } }) {}
+class Answer extends Message.make("Answer", { reply: Pier.reply }) {}
 new Answer({ reply: { node: "hello", choice: "go", turn: 0 } })
 // @ts-expect-error guard inputs must match the context schema
 Pier.view(state, { lit: 1 })
@@ -66,4 +66,4 @@ const Solo = Dialogue.define({ name: "Solo", initial: "a", nodes: { a: { text: "
 Solo.respond(Solo.initial(), { node: "a", choice: null, turn: 0 })
 Solo.view(Solo.initial())
 
-export const outcomes = [Event.make("Saved", { log: Log.schema }), Event.make("Blocked", { reason: Log.failure })] as const
+export const outcomes = [Message.make("Saved", { log: Log.schema }), Message.make("Blocked", { reason: Log.failure })] as const

@@ -12,12 +12,12 @@ export const links = {
   storm: { latency: 23, jitter: 7, loss: 0.38, duplicate: 0.08, reorder: true }
 } as const
 
-const Stick = Input.actions("stick", { climb: Input.button([Input.key("Space")]) })
+const Stick = Input.actions("Stick", { Climb: Input.button([Input.key("Space")]) })
 
 const Plane = Schema.Struct({ y: Schema.Finite, velocity: Schema.Finite, passed: Schema.Int, score: Schema.Int })
 export const Flight = Scene.simulation({
   name: "EchoPass",
-  input: { climb: Stick.climb },
+  input: { Climb: Stick.Climb },
   model: Plane,
   invariants: {
     Score: ({ model: m }) => 0 <= m.score && m.score <= m.passed && m.passed <= gates.length,
@@ -28,7 +28,7 @@ export const FlightLogic = Flight.logic({
   init: () => ({ y: 183, velocity: 0, passed: 0, score: 0 }),
   step: $ => {
     const { model: m, input, tick } = $
-    const v = Math.max(-6, Math.min(6, m.velocity * 0.87 + (input.climb ? -0.95 : 0.95)))
+    const v = Math.max(-6, Math.min(6, m.velocity * 0.87 + (input.Climb ? -0.95 : 0.95)))
     const y = Math.max(34, Math.min(height - 35, m.y + v))
     const atGate = m.passed < gates.length && tick === crossing(m.passed)
     const hit = atGate && Math.abs(y - gates[m.passed]!) <= radius
@@ -56,7 +56,7 @@ export const openFlight = (mode: Mode) => Effect.gen(function*() {
     const aim = gates[passed] ?? 165
     const climb = held === "auto" ? y + velocity * 4 > aim : held
     const [frame] = devices.key("Space", climb).sample()
-    story.hold(pilot, Stick.climb, Input.read(frame!, Stick.climb))
+    story.hold(pilot, Stick.Climb, Input.read(frame!, Stick.Climb))
     story.tick()
     state = now()
     // Full poses make loss harmless. A delayed or duplicated sample must never move the echo backwards.
@@ -86,7 +86,7 @@ export const flightChecks = (mode: Mode, strict: boolean) => Leaks.check(resourc
   if (result._tag !== "Falsified") throw new Error(result._tag)
   const example = result.shrunkInput
   const problem = yield* Effect.flip(Property.run(FlightLogic, example, { invariant }))
-  const keys = example.ticks.map(turn => turn[pilot]?.held?.[Stick.climb.id] ? "hold" : "release")
+  const keys = example.ticks.map(turn => turn[pilot]?.held?.[Stick.Climb.id] ? "hold" : "release")
   return {
     ok: false,
     text: `Speed exceeded ${limit} at tick ${problem.tick}. Replayed ${keys.length} inputs — ${keys.join(", ")}.`,

@@ -9,7 +9,7 @@ import { SessionHost } from "arcadekit/server"
 import { Story } from "arcadekit/testing"
 import { Transport } from "arcadekit/transport"
 import {
-  ArenaLogic, CancelSearch, Found, Leave, Matchmaking, Pad, Parted, Party, Play, Rally
+  ArenaLogic, Found, Lounge, Matchmaking, Pad, Parted, Party, Rally
 } from "../examples/rally/rally.ts"
 import { WebRally } from "../examples/rally/rally-track.ts"
 
@@ -138,7 +138,7 @@ const alone = (story: Story.Local, queue: Queue) =>
   awaits(story, queue, Effect.map(story.model(Rally), model => model?.room), room => room === null)
 
 const play = Effect.fnUntraced(function*(story: Story.Local, queue: Queue) {
-  yield* story.send(Rally, new Play({ playlist: "race" }))
+  yield* story.click(Rally, Lounge.Play({ playlist: "race" }))
   yield* until(story, queue, () => queue.searches() > 0)
 })
 
@@ -173,12 +173,12 @@ it("keeps practice playable through a search, and a cancel hands the reservation
     yield* play(story, queue)
     expect(queue.released()).toBe(0)
     // Practice is this page's own match, so it goes on taking boosts while the queue searches.
-    yield* story.press(0, Pad.boost)
+    yield* story.press(0, Pad.Boost)
     yield* settle(story, queue, 2)
     expect(yield* boosts(story, "practice")).toBe(1)
     expect(yield* status(story, "race")).toBeUndefined()
 
-    yield* story.send(Rally, new CancelSearch())
+    yield* story.click(Rally, Lounge.CancelSearch)
     yield* until(story, queue, () => queue.released() === 1)
     expect(yield* story.model(Rally)).toEqual({ room: null, searching: false, runs: 0 })
     // The same practice is still there, with the boost it was given.
@@ -192,7 +192,7 @@ it("plays the match once its link is live and brings a fresh practice back when 
   return Effect.runPromise(Effect.scoped(Effect.gen(function*() {
     const story = yield* Story.run(WebRally, { actions: [Pad], seats: 1 })
     yield* beat(story, queue)
-    yield* story.press(0, Pad.boost)
+    yield* story.press(0, Pad.Boost)
     yield* settle(story, queue, 2)
     yield* play(story, queue)
     yield* queue.offer()
@@ -209,7 +209,7 @@ it("plays the match once its link is live and brings a fresh practice back when 
     expect(held).toBe(1)
 
     // A boost now goes to this page's member of the match, and to nobody else's.
-    yield* story.press(0, Pad.boost)
+    yield* story.press(0, Pad.Boost)
     yield* settle(story, queue, 12)
     expect(yield* boosts(story, "race")).toBe(1)
     expect(yield* boosts(story, "practice")).toBe(held)
@@ -231,7 +231,7 @@ it("stays in practice when a room arrives after the search was called off", () =
     const story = yield* Story.run(WebRally, { actions: [Pad], seats: 1 })
     yield* beat(story, queue)
     yield* play(story, queue)
-    yield* story.send(Rally, new CancelSearch())
+    yield* story.click(Rally, Lounge.CancelSearch)
     yield* until(story, queue, () => queue.released() === 1)
 
     // A room that arrives once the page has stopped searching is nobody's, so the page does not take it.
@@ -248,7 +248,7 @@ it("keeps practice when the room refuses the page, and reports the break on the 
   return Effect.runPromise(Effect.scoped(Effect.gen(function*() {
     const story = yield* Story.run(WebRally, { actions: [Pad], seats: 1 })
     yield* beat(story, queue)
-    yield* story.press(0, Pad.boost)
+    yield* story.press(0, Pad.Boost)
     yield* settle(story, queue, 2)
     expect(yield* boosts(story, "practice")).toBe(1)
     yield* play(story, queue)
@@ -265,7 +265,7 @@ it("keeps practice when the room refuses the page, and reports the break on the 
     // A room the page never reached was no match, so it is the same practice, with the boost it had.
     expect(yield* story.model(Rally)).toEqual({ room: null, searching: false, runs: 0 })
     expect(yield* boosts(story, "practice")).toBe(1)
-    yield* story.press(0, Pad.boost)
+    yield* story.press(0, Pad.Boost)
     yield* settle(story, queue, 3)
     expect(yield* boosts(story, "practice")).toBe(2)
   })).pipe(Effect.provide(queue.layers)))
@@ -284,7 +284,7 @@ it("gives the room and the party back when the page leaves and then goes away", 
       expect(yield* reaches(story, queue, new Set(["live"]))).toBe("live")
 
       // Leaving is the page's own doing: it starts a practice over and keeps the party it came in with.
-      yield* story.send(Rally, new Leave())
+      yield* story.click(Rally, Lounge.Leave)
       yield* alone(story, queue)
       yield* until(story, queue, () => queue.released() === 1)
       expect(yield* story.model(Rally)).toEqual({ room: null, searching: false, runs: 1 })

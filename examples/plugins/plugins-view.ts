@@ -1,12 +1,11 @@
 import { Cause, Effect, Layer, Schema } from "effect"
 import { KeyValueStore } from "effect/persistence"
-import { Input, Message, Scene, Session } from "arcadekit"
+import { Input, Scene, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { builds, Kite, Weather } from "./plugins.ts"
 
-class Pack extends Message.make("Pack") {}
-class Keep extends Message.make("Keep") {}
-class Restore extends Message.make("Restore") {}
+/** The three buttons under the field. */
+export const Desk = Input.actions("Desk", { Pack: Input.button(), Save: Input.button(), Restore: Input.button() })
 
 /** The machine the festival runs on: the build it selected, the save it holds, and which flight is in the air. */
 export const Field = Scene.local({
@@ -17,7 +16,7 @@ export const Field = Scene.local({
     resume: Schema.NullOr(Schema.String),
     flight: Schema.Int
   }),
-  messages: [Pack, Keep, Restore]
+  input: Desk
 })
 
 export const FieldLogic = Field.logic({
@@ -30,9 +29,9 @@ export const FieldLogic = Field.logic({
       ...(model.resume !== null && { resume: model.resume })
     })
   }),
-  update: {
+  on: {
     Pack: $ => $.evolve({ kite: flying => !flying, resume: null, flight: n => n + 1 }),
-    Keep: $ => $.evolve({ saved: $.checkpoint("festival") ?? null }),
+    Save: $ => $.evolve({ saved: $.checkpoint("festival") ?? null }),
     Restore: $ => $.evolve({ resume: $.model.saved, flight: n => n + 1 })
   }
 })
@@ -85,11 +84,11 @@ export const FieldView = Browser.scene(FieldLogic).make({
         (model.kite ? "Weather → Kite" : "Weather") + " · flight " + model.flight + " · " + (link?.status ?? "none")
       ),
       h.nav(
-        h.button.attrs({ id: "wind", type: "button" }).on("click", new Pack())
+        h.button.attrs({ id: "wind", type: "button" }).on("click", Desk.Pack)
           .children(model.kite ? "Pack the kite away" : "Fly a kite"),
-        h.button.attrs({ id: "save", type: "button" }).on("click", new Keep()).children("Save"),
+        h.button.attrs({ id: "save", type: "button" }).on("click", Desk.Save).children("Save"),
         h.button.attrs({ id: "load", type: "button" }).disabled(model.saved === null)
-          .on("click", new Restore()).children("Restore")
+          .on("click", Desk.Restore).children("Restore")
       ),
       h.div.attr("role", "status").children(
         refused

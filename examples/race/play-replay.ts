@@ -1,7 +1,7 @@
 import { Console, Effect } from "effect"
 import { Session } from "arcadekit"
 import { Replay } from "arcadekit/replay"
-import { Boost, CoolingDown, Race, RaceLogic } from "./race.ts"
+import { CoolingDown, Pad, Race, RaceLogic } from "./race.ts"
 
 /** Race to the finish and hand back the recording. Without `resume` the race starts from its seed. */
 const run = (firstBoost: number, resume?: string) => Effect.gen(function*() {
@@ -10,7 +10,7 @@ const run = (firstBoost: number, resume?: string) => Effect.gen(function*() {
     { record: true, checkpointInterval: 15 }
   )
   for (let tick = 1; tick <= 100; tick++) {
-    if (tick === firstBoost || tick === 31) race.send("0", Race, new Boost())
+    if (tick === firstBoost || tick === 31) race.press("0", Pad.Boost)
     yield* race.tick()
     if (race.model(Race)!.finished) break
   }

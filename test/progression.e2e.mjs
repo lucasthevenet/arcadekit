@@ -2,25 +2,25 @@ import { strict as assert } from "node:assert"
 import { Effect } from "effect"
 import { Player, Session } from "arcadekit"
 import { Replay } from "arcadekit/replay"
-import { Move, ReefRunnerLogic, Respec, Train } from "../examples/progression/progression.ts"
+import { ReefRunnerLogic, Sub } from "../examples/progression/progression.ts"
 import { browserTest, checkSessionReplay } from "./example-browser.mjs"
 
 const diver = Player.Id.make("0")
 const read = game => game.state.nodes.find(node => node.path === "ReefRunner").model
 
-/** A whole dive in Node, one message a tick: two respecs, every upgrade and the vault at the end. */
+/** A whole dive in Node, one input a tick: two respecs, every upgrade and the vault at the end. */
 const record = Effect.gen(function*() {
   const game = yield* Session.run(Session.local(ReefRunnerLogic, { seats: 1 }), { record: true })
-  const move = to => new Move({ to })
-  const tank = new Train({ skill: "Tank" })
-  const messages = [
-    move(1), tank, new Train({ skill: "Fins" }), move(9), new Respec(), tank,
+  const move = to => Sub.Move({ to })
+  const tank = Sub.Train({ skill: "Tank" })
+  const inputs = [
+    move(1), tank, Sub.Train({ skill: "Fins" }), move(9), Sub.Respec, tank,
     ...[2, 9, 10, 9, 16].map(move), tank, ...[23, 22, 23, 24, 31, 32, 33, 34, 33].map(move)
   ]
   const refusals = [], levels = [], unlocks = []
   let seen = 0
-  for (const message of messages) {
-    game.send(diver, "ReefRunner", message)
+  for (const input of inputs) {
+    game.press(diver, input)
     yield* game.tick()
     for (const fact of game.heard.slice(seen)) {
       if (["NeedFins", "Locked", "Finished", "Unreachable", "OutOfAir", "Blocked"].includes(fact.tag)) {

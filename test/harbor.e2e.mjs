@@ -12,7 +12,7 @@ browserTest("harbor", async open => {
   await page.locator(".menu li[data-item='Settings'][data-at='on']").waitFor()
   await page.keyboard.press("Enter")
   await page.locator(".settings").waitFor()
-  assert.equal(await page.locator(".settings tr[data-action='ui.up'] td[data-seat='0']").textContent(), "ArrowUp Pad 12")
+  assert.equal(await page.locator(".settings tr[data-action='Ui.Up'] td[data-seat='0']").textContent(), "ArrowUp Pad 12")
   await page.keyboard.press("Backspace") // Done
   await page.locator(".settings").waitFor({ state: "detached" })
 
@@ -25,20 +25,20 @@ browserTest("harbor", async open => {
   assert.equal(await page.locator(".hud").count(), 2)
   await page.locator(".countdown").waitFor()
 
-  // Pause, open settings from the pause menu, rebind seat 0's ui.up, then resume.
+  // Pause, open settings from the pause menu, rebind seat 0's Ui.Up, then resume.
   await page.keyboard.press("Escape")
   await page.locator(".pause[data-open='yes']").waitFor()
   await page.keyboard.press("ArrowDown")
   await page.locator(".pause .menu li[data-item='Settings'][data-at='on']").waitFor()
   await page.keyboard.press("Enter")
   await page.locator(".pause .settings").waitFor()
-  await page.keyboard.press("Enter") // listen for ui.up on the seat that paused
-  await page.locator(".settings tr[data-action='ui.up'] td[data-seat='0']:text('Press a key...')").waitFor()
+  await page.keyboard.press("Enter") // listen for Ui.Up on the seat that paused
+  await page.locator(".settings tr[data-action='Ui.Up'] td[data-seat='0']:text('Press a key...')").waitFor()
   await page.keyboard.press("KeyQ")
-  const bound = page.locator(".settings tr[data-action='ui.up'] td[data-seat='0']")
+  const bound = page.locator(".settings tr[data-action='Ui.Up'] td[data-seat='0']")
   await bound.filter({ hasText: /^Q$/ }).waitFor()
   assert.equal(await bound.textContent(), "Q")
-  assert.equal(await page.locator(".settings tr[data-action='ui.up'] td[data-seat='1']").textContent(), "ArrowUp Pad 12")
+  assert.equal(await page.locator(".settings tr[data-action='Ui.Up'] td[data-seat='1']").textContent(), "ArrowUp Pad 12")
 
   await page.keyboard.press("Backspace") // leave settings
   await page.locator(".pause .settings").waitFor({ state: "detached" })

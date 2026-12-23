@@ -7,7 +7,7 @@ import { Quat, Vec3 } from "arcadekit/math"
 import { Body, Groups, Physics3D, Shape } from "arcadekit/physics/3d"
 import { Rapier3D } from "@arcadekit/rapier/3d"
 import { Story } from "arcadekit/testing"
-import { count, DominoRun, DominoRunLogic, Push, Restart, tiles } from "../examples/dominoes/dominoes.ts"
+import { count, DominoRun, DominoRunLogic, Tabletop, tiles } from "../examples/dominoes/dominoes.ts"
 
 const zero = { gravity: Vec3.zero }
 const inspect = Query.make({ read: Body.parts })
@@ -30,7 +30,7 @@ it.effect("a 3D sensor lets a sphere through, the floor supports it and contacts
   Effect.gen(function*() {
     const physics = Physics3D.define({ substeps: 2 })
     const Studio = Scene.simulation({
-      name: "Studio", world: World.define(physics), messages: [Physics3D.Contact],
+      name: "Studio", world: World.define(physics), accepts: [Physics3D.Contact],
       model: Schema.Struct({ hits: Schema.Int })
     })
     const StudioLogic = Studio.logic({
@@ -43,14 +43,14 @@ it.effect("a 3D sensor lets a sphere through, the floor supports it and contacts
         world.spawn(Body.prefab, Body.at(ball, Vec3.make(0, 5, 0.3)))
         return { hits: 0 }
       },
-      update: { Contact: ($, e) => ({ hits: $.model.hits + Number(e.phase === "begin") }) }
+      on: { Contact: ($, e) => ({ hits: $.model.hits + Number(e.phase === "begin") }) }
     })
     const story = yield* Story.simulate(StudioLogic)
     const trace: string[] = []
     for (let i = 1; i <= 90; i++) {
       story.tick()
       const frame = story.world(Studio)!.resource(physics.frame)
-      assert.deepEqual(story.events, [])
+      assert.deepEqual(story.emitted, [])
       for (const e of frame.contacts) {
         if (e.phase !== "stay") trace.push([e.a.index, e.b.index, e.phase].join("/"))
         if (e.sensor) assert.deepEqual(frame.manifolds(e.a, e.b), [])
@@ -174,7 +174,7 @@ it.effect("collision masks are mutual and a fast kinematic sensor crossing retai
     const { Studio, StudioLogic } = arena(physics, Body.at(gate, Vec3.zero), pass(2, 1), pass(4, 1), pass(2, 4))
     const story = yield* Story.simulate(StudioLogic)
     story.tick()
-    assert.deepEqual(story.events, [])
+    assert.deepEqual(story.emitted, [])
     const contacts = story.world(Studio)!.resource(physics.frame).contacts
     assert.deepEqual(contacts.map(c => [c.a.index, c.b.index, c.phase]), [[0, 1, "begin"], [0, 1, "end"]])
     assert.ok(contacts[0]!.substep < contacts[1]!.substep)
@@ -270,28 +270,28 @@ it.effect("3D body changes and recycled entity slots end old contacts before sta
 it.effect("bad rotations, illegal impulses and a later system failure leave the original solver usable", () =>
   Effect.gen(function*() {
     const physics = Physics3D.define()
-    const Keys = Input.actions("physics3d", {
-      spin: Input.button([Input.key("KeyS")]),
-      broken: Input.button([Input.key("KeyB")]),
-      fail: Input.button([Input.key("KeyF")])
+    const Keys = Input.actions("Physics3d", {
+      Spin: Input.button([Input.key("KeyS")]),
+      Broken: Input.button([Input.key("KeyB")]),
+      Fail: Input.button([Input.key("KeyF")])
     })
     const edit = System.define("Edit", {
-      phase: Phase.intent, actions: { spin: Keys.spin, broken: Keys.broken },
+      phase: Phase.intent, actions: { Spin: Keys.Spin, Broken: Keys.Broken },
       query: Query.make({ write: { p: Body.Pose, i: Body.Impulse } })
     }).make(({ seats, rows }) => {
-      const spin = seats.some(seat => seat.input.spin)
-      const broken = seats.some(seat => seat.input.broken)
+      const spin = seats.some(seat => seat.input.Spin)
+      const broken = seats.some(seat => seat.input.Broken)
       rows.forEach(({ p, i }) => {
         if (spin) i.angularZ = 1
         if (broken) p.qw = 0
       })
     })
-    const fail = System.define("Fail", { phase: Phase.cleanup, actions: { fail: Keys.fail } }).make(({ seats }) => {
-      if (seats.some(seat => seat.input.fail)) throw new Error("After physics")
+    const fail = System.define("Fail", { phase: Phase.cleanup, actions: { Fail: Keys.Fail } }).make(({ seats }) => {
+      if (seats.some(seat => seat.input.Fail)) throw new Error("After physics")
     })
     const world = World.define({ ...physics, systems: [edit, ...physics.systems, fail] })
     const Studio = Scene.simulation({
-      name: "Studio", world, input: { spin: Keys.spin, broken: Keys.broken, fail: Keys.fail }
+      name: "Studio", world, input: { Spin: Keys.Spin, Broken: Keys.Broken, Fail: Keys.Fail }
     })
     const StudioLogic = Studio.logic({
       init({ world }) {
@@ -307,7 +307,7 @@ it.effect("bad rotations, illegal impulses and a later system failure leave the 
     ahead.restore(before)
     ahead.tick()
     const after = ahead.checkpoint()
-    for (const action of [Keys.spin, Keys.broken, Keys.fail]) {
+    for (const action of [Keys.Spin, Keys.Broken, Keys.Fail]) {
       const story = yield* Story.simulate(StudioLogic)
       story.restore(before)
       story.hold(Player.Id.make("0"), action, true)
@@ -399,7 +399,7 @@ it.effect("a late push rewinds the 3D host and client to the same solver, poses 
     /** One member's frame carrying the push, as it looks once it has crossed a network. */
     const framed = Effect.gen(function*() {
       const source = yield* open
-      source.send(red, "DominoRun", new Push())
+      source.press(red, Tabletop.Push)
       return JSON.parse(JSON.stringify(source.outgoing(red, empty))) as Input.Frame
     })
     const push = yield* framed
@@ -444,7 +444,7 @@ it.effect("the full domino chain finishes from a mid-turn checkpoint on a fresh 
     const model = () => story.model(DominoRun)!
     if (saved) story.restore(saved)
     else {
-      story.submit(red, DominoRun, new Push())
+      story.raise(red, Tabletop.Push)
       story.tick()
       assert.equal(model().impacts, 0, "standing tiles should be outside the contact prediction distance")
     }
@@ -455,7 +455,7 @@ it.effect("the full domino chain finishes from a mid-turn checkpoint on a fresh 
     while (story.state.tick < 4 * 60 && model().fallen < count) story.tick()
     assert.equal(model().fallen, count)
     assert.ok(model().impacts >= count - 1)
-    story.submit(red, DominoRun, new Restart())
+    story.raise(red, Tabletop.Reset)
     const finish = story.checkpoint()
     story.tick()
     assert.deepEqual(model(), { running: false, elapsed: 0, fallen: 0, impacts: 0 })

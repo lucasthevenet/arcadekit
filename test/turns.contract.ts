@@ -1,14 +1,14 @@
 import { Schema } from "effect"
-import { Message, Event } from "arcadekit"
+import { Message } from "arcadekit"
 import { Turns } from "arcadekit/turns"
 
 const Vote = Turns.define({
   name: "Vote", players: ["Ada", "Bea"], phases: [{ id: "Bid", mode: "simultaneous" }, { id: "Buy" }],
   decision: Schema.NumberFromString
 })
-class Closed extends Event.make("Closed", { from: Vote.phase, next: Vote.schema }) {}
-class Blocked extends Event.make("Blocked", { reason: Vote.failure }) {}
-class Offer extends Message.make("Offer", { input: { bid: Vote.submission } }) {}
+class Closed extends Message.make("Closed", { from: Vote.phase, next: Vote.schema }) {}
+class Blocked extends Message.make("Blocked", { reason: Vote.failure }) {}
+class Offer extends Message.make("Offer", { bid: Vote.submission }) {}
 new Offer({ bid: { turn: 1, player: "Ada", decision: 42 } })
 const value = Vote.initial({ Bea: 5 })
 const phases: "Bid" | "Buy" = Vote.view(value).phase

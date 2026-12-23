@@ -1,5 +1,5 @@
 import { Effect, Schema, Stream } from "effect"
-import { Message, Scene } from "arcadekit"
+import { Input, Message, Scene } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Command } from "arcadekit/commands"
 
@@ -23,10 +23,15 @@ export function forecast(route: Route) {
   )
 }
 
-export class Tune extends Message.make("Tune", { input: { route: Schema.Literals(routes) } }) {}
-export class Listen extends Message.make("Listen", { input: { enabled: Schema.Boolean } }) {}
-class Report extends Message.make("Report", { input: { weather: Schema.String } }) {}
+export const Dial = Input.actions("Dial", {
+  Tune: Input.choice({ route: Schema.Literals(routes) }),
+  Listen: Input.choice({ enabled: Schema.Boolean })
+})
+class Opened extends Message.make("Opened") {}
+class Report extends Message.make("Report", { weather: Schema.String }) {}
 class Pulse extends Message.make("Pulse") {}
+
+const report = (route: Route) => forecast(route).pipe(Command.map(({ weather }) => new Report({ weather })))
 
 /** The station's own beat. One stream, kept alive under a key for as long as the radio listens. */
 const station = Stream.tick(400).pipe(Stream.as(new Pulse()))
@@ -36,21 +41,20 @@ export const Radio = Scene.local({
   model: Schema.Struct({
     route: Schema.Literals(routes), weather: Schema.String, listening: Schema.Boolean, pulse: Schema.Int
   }),
-  messages: [Tune, Listen, Report, Pulse]
+  input: Dial,
+  accepts: [Opened, Report, Pulse]
 })
 export const RadioLogic = Radio.logic({
   init: $ => {
-    // The first forecast is asked for from the moment the radio exists, which no handler of its own could do.
-    $.after("first", 1, new Tune({ route: "Ridge" }))
+    // The first forecast is asked for from the moment the radio exists, before anybody has touched the dial.
+    $.after("first", 1, new Opened())
     return { route: "Ridge" as const, weather: "", listening: true, pulse: 0 }
   },
-  update: {
-    Tune: ($, { route }) =>
-      $.evolve({ route, weather: "Tuning…" }).run(
-        forecast(route).pipe(Command.map(({ weather }) => new Report({ weather })))
-      ),
-    Report: ($, { weather }) => $.evolve({ weather }),
+  on: {
+    Tune: ($, { route }) => $.evolve({ route, weather: "Tuning…" }).run(report(route)),
     Listen: ($, { enabled }) => $.evolve({ listening: enabled }),
+    Opened: $ => $.evolve({ weather: "Tuning…" }).run(report($.model.route)),
+    Report: ($, { weather }) => $.evolve({ weather }),
     Pulse: $ => $.evolve({ pulse: n => n + 1 })
   },
   // A key that already runs keeps its feed, so asking for it on every tick is how a scene says what it wants open.
@@ -68,11 +72,11 @@ export const RadioView = Browser.scene(RadioLogic).make({
       h.nav(
         ...routes.map(route =>
           h.button.attr("aria-pressed", route === model.route ? "true" : "false")
-            .on("click", new Tune({ route })).children(route)
+            .on("click", Dial.Tune({ route })).children(route)
         ),
         h.label(
           h.input.attr("type", "checkbox").checked(model.listening)
-            .on("change", ({ checked }) => new Listen({ enabled: checked })),
+            .on("change", ({ checked }) => Dial.Listen({ enabled: checked })),
           "Radio feed"
         )
       )

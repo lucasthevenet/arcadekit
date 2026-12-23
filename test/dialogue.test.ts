@@ -7,7 +7,7 @@ import { Quest } from "arcadekit/quests"
 import { Replay } from "arcadekit/replay"
 import { Save } from "arcadekit/save"
 import {
-  Answer, Claimed, context, Ferry, FerryLogic, lamps, Log, model as ferry, Radio, Signal
+  Claimed, context, Ferry, FerryLogic, lamps, Log, model as ferry, Radio, Watch
 } from "../examples/dialogue/dialogue.ts"
 
 const ok = Result.getOrThrow
@@ -176,13 +176,15 @@ it("a journal rejects cycles, missing prerequisites, impossible counts and misma
 
 const help = { node: "welcome", turn: 0, choice: "help" } as const
 const bell = { node: "lights", turn: 1, choice: "bell" } as const
-const answer = (reply: typeof Radio.reply.Type) => new Answer({ reply })
+const answer = (reply: typeof Radio.reply.Type) => Watch.Answer({ reply })
 
-/** Hand one keeper's turns to a session, as the page does, and take the facts that tick confirmed. */
-const turn = (game: Session.Running, ...messages: readonly (Answer | Signal)[]) =>
+/** Hand one keeper's turns to a session, one a tick as the page does, and take the facts those ticks confirmed. */
+const turn = (game: Session.Running, ...inputs: readonly Input.Pressable[]) =>
   Effect.gen(function*() {
-    for (const message of messages) game.send("0", Ferry.name, message)
-    yield* game.tick()
+    for (const input of inputs) {
+      game.press("0", input)
+      yield* game.tick()
+    }
     return game.drain().map(fact => fact.tag)
   })
 
@@ -192,8 +194,8 @@ const keeper = (game: Session.Running) => {
   return model
 }
 
-it.effect("a mid-quest save resumes at the same prompt, including rejected and repeated messages", () => Effect.gen(function*() {
-  const [a, b, c] = lamps.map(lamp => new Signal({ lamp }))
+it.effect("a mid-quest save resumes at the same prompt, including rejected and repeated answers", () => Effect.gen(function*() {
+  const [a, b, c] = lamps.map(lamp => Watch.Signal({ lamp }))
   const game = yield* Session.run(Session.local(FerryLogic), {})
   assert.deepEqual(yield* turn(game, answer(help), a!, a!, answer(bell)),
     ["Answered", "Accepted", "Flashed", "QuestBlocked", "RadioBlocked"])
@@ -221,9 +223,9 @@ it.effect("a late question retracts a predicted quest reward before the confirme
   Effect.gen(function*() {
     const rewards: string[] = []
     const paid = yield* Deferred.make<void>()
-    const reward = Policy.onConfirmed(Ferry, Claimed).make(({ event }) =>
+    const reward = Policy.onConfirmed(Ferry, Claimed).make(({ message }) =>
       Effect.gen(function*() {
-        rewards.push(event.quest)
+        rewards.push(message.quest)
         yield* Deferred.succeed(paid, undefined)
         return []
       }))
@@ -232,22 +234,27 @@ it.effect("a late question retracts a predicted quest reward before the confirme
       role: "authority", authority: "0", policies: [reward], record: true, checkpointInterval: 1
     })
     game.line.enroll(1, ["0", "1"])
+    /** Three ticks of the second keeper: what they say, every buoy at once, and the bell. */
+    const second = (says: readonly Input.Pressable[], bell: Input.Pressable) => Effect.gen(function*() {
+      for (const inputs of [says, lamps.map(lamp => Watch.Signal({ lamp })), [bell]]) {
+        for (const input of inputs) game.press("1", input)
+        yield* game.tick({ "1": Input.neutral })
+      }
+    })
 
-    // Tick 1 as the room first sees it: the second keeper lights every buoy and rings the bell.
-    for (const command of [help, ...lamps, bell]) {
-      game.send("1", Ferry.name, typeof command === "string" ? new Signal({ lamp: command }) : answer(command))
-    }
-    yield* game.tick({ "1": Input.neutral })
+    // Ticks 1 to 3 as the room first sees them: the second keeper lights every buoy and rings the bell.
+    yield* second([answer(help)], answer(bell))
     assert.equal(game.model(Ferry)?.badges, 1)
     assert.equal(game.progress().confirmed, 0)
 
-    // The first keeper's question for the same tick arrives late. Confirming that tick runs it again with the real
+    // The first keeper's question for tick 1 arrives late. Confirming those ticks runs them again with the real
     // frame, which retracts the reward before the policy ever sees it.
-    game.send("0", Ferry.name, answer({ node: "welcome", turn: 0, choice: "ask" }))
+    game.press("0", answer({ node: "welcome", turn: 0, choice: "ask" }))
     game.line.submit(1, "0", game.outgoing("0", Input.neutral))
-    yield* game.confirm(1)
+    for (const tick of [2, 3]) game.line.submit(tick, "0", Input.neutral)
+    yield* game.confirm(3)
     assert.equal(game.model(Ferry)?.badges, 0)
-    assert.deepEqual(game.progress(), { confirmed: 1, predicted: 1, rollbacks: 1, mispredicted: 1, missing: [] })
+    assert.deepEqual(game.progress(), { confirmed: 3, predicted: 3, rollbacks: 1, mispredicted: 1, missing: [] })
     assert.deepEqual(rewards, [])
     assert.equal(game.model(Ferry)?.radio.node, "passengers")
     // Only the question stands: the help the second keeper offered is stale, and the lamps have no orders to follow.
@@ -255,15 +262,11 @@ it.effect("a late question retracts a predicted quest reward before the confirme
       ["Answered", "RadioBlocked", "WaitForOrders", "WaitForOrders", "WaitForOrders", "RadioBlocked"])
 
     // The second keeper answers again from the line the question left behind, and that claim is confirmed.
-    const answers = [
-      { node: "passengers", turn: 1, choice: null }, { ...help, turn: 2 }, ...lamps, { ...bell, turn: 3 }
-    ] as const
-    for (const command of answers) {
-      game.send("1", Ferry.name, typeof command === "string" ? new Signal({ lamp: command }) : answer(command))
-    }
-    yield* game.tick({ "1": Input.neutral })
-    game.line.submit(2, "0", Input.neutral)
-    yield* game.confirm(2)
+    yield* second(
+      [answer({ node: "passengers", turn: 1, choice: null }), answer({ ...help, turn: 2 })], answer({ ...bell, turn: 3 })
+    )
+    for (const tick of [4, 5, 6]) game.line.submit(tick, "0", Input.neutral)
+    yield* game.confirm(6)
     yield* Deferred.await(paid)
     assert.deepEqual(rewards, ["Beacons"])
     assert.equal(keeper(game).badges, 1)

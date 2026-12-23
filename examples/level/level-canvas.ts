@@ -5,7 +5,7 @@ import { Html } from "effect/ui/html"
 import { Input } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Canvas, Browser } from "arcadekit/browser"
-import { AlpineLogic, catalog, Controls, dispatcher, Drive, length, request, Reset, sections } from "./level.ts"
+import { AlpineLogic, catalog, Controls, dispatcher, length, request, sections } from "./level.ts"
 import { height, painter, width } from "./alpine-art.ts"
 
 const Camera = UiSchema.TaggedEnum({ Zoom: { percent: Schema.Int } })
@@ -27,7 +27,6 @@ const Zoom = Html.component({
 export const play = (element: HTMLElement, sources: readonly string[]) => Effect.scoped(Effect.gen(function*() {
   let zoom = 100
   const paint = painter()
-  const west = new Drive({ direction: -1 }), east = new Drive({ direction: 1 }), stop = new Drive({ direction: 0 })
   const screen = Canvas.configure({ pixelRatio: 2 }).scene(AlpineLogic).make({
     size: [width, height],
     view: (h, model) => h.paint("route", ctx => paint(ctx, model, h, zoom / 100))
@@ -41,21 +40,21 @@ export const play = (element: HTMLElement, sources: readonly string[]) => Effect
       const phase = remaining ? "Switch in " + remaining + (remaining === 1 ? " tick" : " ticks") :
         request(m).enter.length ? "Loading…" : active.length + (active.length === 1 ? " active section" : " active sections")
       const arrow = (d: string) => h.svg.attrs({ viewBox: "0 0 24 24", "aria-hidden": "true" }).children(h.path.attr("d", d))
-      const drive = (id: string, message: Drive) => h.button
-        .attrs({ id, "aria-pressed": m.direction === message.direction ? "true" : "false" }).on("click", message)
+      const drive = (id: string, direction: number, button: Input.Pressable) => h.button
+        .attrs({ id, "aria-pressed": m.direction === direction ? "true" : "false" }).on("click", button)
       return h.div.class("hud").children(
         h.header(
           h.h1("Alpine Post"),
           h.nav.attr("aria-label", "Train controls").children(
-            drive("west", west).children(arrow("M21 12H3m7-7-7 7 7 7"), "West"),
-            drive("stop", stop).children(
+            drive("west", -1, Controls.West).children(arrow("M21 12H3m7-7-7 7 7 7"), "West"),
+            drive("stop", 0, Controls.Stop).children(
               h.svg.attrs({ viewBox: "0 0 24 24", "aria-hidden": "true" }).children(
                 h.rect.attrs({ x: "5", y: "5", width: "14", height: "14", rx: "2", fill: "currentColor" })
               ), "Stop"
             ),
-            drive("east", east).children("East", arrow("M3 12h18m-7-7 7 7-7 7")),
+            drive("east", 1, Controls.East).children("East", arrow("M3 12h18m-7-7 7 7-7 7")),
             h.button.attrs({ id: "reset", "aria-label": "Reset", title: "Reset" })
-              .on("click", new Reset()).children(arrow("M3 4v6h6 M3 10a9 9 0 1 1 2 8"))
+              .on("click", Controls.Restart).children(arrow("M3 4v6h6 M3 10a9 9 0 1 1 2 8"))
           )
         ),
         h.viewport(screen, { label: "Train route. Left or right to travel, Space to stop and R to restart." }),
@@ -89,7 +88,7 @@ export const play = (element: HTMLElement, sources: readonly string[]) => Effect
     }
   })
 
-  // The dispatcher above the session fetches each newly requested section and hands the plans over as a message.
+  // The dispatcher above the session fetches each newly requested section and hands the plans over as input.
   const Page = Browser.scene(dispatcher(catalog(sources))).make({
     view: h => h.div.class("page").children(h.children.route(Hud))
   })

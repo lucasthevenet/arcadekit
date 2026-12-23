@@ -5,7 +5,7 @@ import * as saves from "../save.browser.ts"
 test("IndexedDB preserves both revisions after a write conflict and a quota failure", async () => {
   const session = cdp()
   const origin = location.origin
-  const expected = { scenes: ["WindRelay", "Race", "Pause"], held: true }
+  const expected = { scenes: ["WindRelay", "Race", "PauseMenu"], held: true }
   await session.send("Storage.overrideQuotaForOrigin", { origin, quotaSize: 1024 * 1024 })
   try {
     expect(await saves.create()).toBe(1)

@@ -17,7 +17,7 @@ const start = Effect.runSync(Story.simulate(RinkLogic)).model(Rink)!
       {[40, 280].map(x => <circle cx={x} cy="34" r="10" />)}
       <circle data-skater cx={start.x} cy="34" r="8" stroke="var(--surface)" fill="var(--teal)" />
     </svg>
-    <output><span>tick <b data-tick>0</b></span><span>steer <b data-axis>1</b></span><span>x <b data-x>{start.x}</b></span></output>
+    <output><span>tick <b data-tick>0</b></span><span>Steer <b data-axis>1</b></span><span>x <b data-x>{start.x}</b></span></output>
   </div>
   <Controls>
     <div class="directions" role="group" aria-label="Steer">
@@ -62,7 +62,7 @@ const start = Effect.runSync(Story.simulate(RinkLogic)).model(Rink)!
   }))
   root.querySelectorAll<HTMLButtonElement>("[data-ticks]").forEach(button => button.addEventListener("click", () => {
     const ticks = Number(button.dataset.ticks)
-    story.hold(you, Pad.steer, steer)
+    story.hold(you, Pad.Steer, steer)
     story.tick(ticks)
     render()
     sound("step", ticks === 1 ? 0 : 7)

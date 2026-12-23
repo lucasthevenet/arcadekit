@@ -24,9 +24,9 @@ Subscription.make("room", Effect.succeed("hello"))
 Effect.runPromise(Effect.scoped(Story.run(RadioView, {})))
 
 class RequestWeather extends Message.make("RequestWeather") {}
-const Weather = Scene.local({ name: "Weather", messages: [RequestWeather] })
+const Weather = Scene.local({ name: "Weather", accepts: [RequestWeather] })
 const WeatherView = Browser.scene(Weather.logic({
-  update: {
+  on: {
     RequestWeather: $ => $.run(forecast("Marsh").pipe(Command.map(() => undefined))).set({})
   }
 })).make({ view: h => h.div("weather") })

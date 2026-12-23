@@ -1,38 +1,39 @@
 /** Checkpoint format 5 as untrusted text: what is refused, by what, and what a refusal leaves behind. */
 import { Effect, Schema, SchemaGetter } from "effect"
 import { describe, expect, it } from "@effect/vitest"
-import { Event, Message, Player, Scene } from "arcadekit"
+import { Input, Message, Player, Scene } from "arcadekit"
 import { Story } from "arcadekit/testing"
 
 const you = Player.Id.make("0")
 
-class Tick extends Message.make("Tick", { input: { by: Schema.Int } }) {}
-class Add extends Message.player("Add", { input: { by: Schema.Int } }) {}
-class Added extends Event.make("Added", { by: Schema.Int }) {}
+const Slate = Input.actions("Slate", { Add: Input.choice({ by: Schema.Int }), Later: Input.choice({ by: Schema.Int }) })
+class Tick extends Message.make("Tick", { by: Schema.Int }) {}
+class Added extends Message.make("Added", { by: Schema.Int }) {}
 
 const Tally = Scene.simulation({
   name: "Tally", key: Player.Id, props: Schema.Struct({ cap: Schema.Int }), model: Schema.Struct({ n: Schema.Int }),
-  messages: [Add]
+  input: { Add: Slate.Add }
 })
-const TallyLogic = Tally.logic({ init: () => ({ n: 0 }), update: { Add: ($, { by }) => $.evolve({ n: n => n + by }) } })
+const TallyLogic = Tally.logic({ init: () => ({ n: 0 }), on: { Add: ($, { by }) => $.evolve({ n: n => n + by }) } })
 const Board = Scene.simulation({
-  name: "Board", model: Schema.Struct({ total: Schema.Int, open: Schema.Boolean }), messages: [Tick, Add], events: [Added]
+  name: "Board", model: Schema.Struct({ total: Schema.Int, open: Schema.Boolean }),
+  input: { Later: Slate.Later }, accepts: [Tick], emits: [Added]
 })
 const BoardLogic = Board.logic({
   init: () => ({ total: 0, open: true }),
   children: ({ model, players }) => ({
     tallies: model.open ? players.map(player => Scene.child(TallyLogic, { key: player, props: { cap: 9 } })) : []
   }),
-  update: {
+  on: {
     Tick: ($, { by }) => $.evolve({ total: n => n + by }),
-    Add: ($, { by }) => $.after("later", 5, new Tick({ by })).emit(new Added({ by }))
+    Later: ($, { by }) => $.after("later", 5, new Tick({ by })).emit(new Added({ by }))
   }
 })
 
 const saved = () => Effect.gen(function*() {
   const story = yield* Story.simulate(BoardLogic, { seed: 3, roster: [you] })
-  story.submit(you, Board, new Add({ by: 2 }))
-  story.submit(you, Tally, new Add({ by: 4 }), you)
+  story.raise(you, Slate.Later({ by: 2 }))
+  story.raise(you, Slate.Add({ by: 4 }))
   story.tick(2)
   return story
 })
@@ -73,8 +74,11 @@ describe("scene checkpoint", () => {
     "a random state that is not one": state => { state.nodes[0]!["random"] = -1 },
     "a timer already due": state => { state.nodes[0]!["timers"] = [{ key: "later", due: 1, tag: "Tick", body: { _tag: "Tick", by: 1 } }] },
     "a timer for no message": state => { state.nodes[0]!["timers"] = [{ key: "later", due: 9, tag: "Tock" }] },
+    "a timer for input, which only a player gives": state => {
+      state.nodes[0]!["timers"] = [{ key: "later", due: 9, tag: "Later", body: { by: 1 } }]
+    },
     "a timer whose message has another tag": state => {
-      state.nodes[0]!["timers"] = [{ key: "later", due: 9, tag: "Tick", body: { _tag: "Add", by: 1 } }]
+      state.nodes[0]!["timers"] = [{ key: "later", due: 9, tag: "Tick", body: { _tag: "Added", by: 1 } }]
     },
     "a timer whose message has a field too many": state => {
       state.nodes[0]!["timers"] = [{ key: "later", due: 9, tag: "Tick", body: { _tag: "Tick", by: 1, cheat: true } }]

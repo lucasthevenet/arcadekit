@@ -9,13 +9,14 @@ import * as Cause from "effect/Cause"
 import type * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import type * as Scope from "effect/Scope"
-import { type Frame, neutral } from "../../input/frame.js"
-import type * as Policy from "../../Policy.js"
+import type { Pressable } from "../../input/actions.js"
+import { type Frame, neutral, raise } from "../../input/frame.js"
+import * as Policy from "../../Policy.js"
 import { recorder, type Recording } from "../../replay/recording.js"
 import { freeze } from "../data.js"
 import { PolicyBusy, TickFailed } from "../errors.js"
 import { Id as PlayerId } from "../../Player.js"
-import { type AnyLogic, compiledOf, recordOf } from "./contract.js"
+import { type AnyLogic, compiledOf, type Contract, recordOf, type Shape } from "./contract.js"
 import { load, save } from "./checkpoint.js"
 import { program, type Program } from "./program.js"
 import { type Reads, reads } from "./reading.js"
@@ -56,7 +57,7 @@ const seatIds = (count: number) => Array.from({ length: count }, (_, slot) => Pl
 
 /** How far a prediction may run ahead of the confirmed tick when nobody says otherwise. */
 export const defaultWindow = 12
-/** How many events may wait for their policies before the match stops instead of falling further behind. */
+/** How much may wait for its policies before the match stops instead of falling further behind. */
 const policyLimit = 64
 
 export interface OpenOptions<E = never, R = never> {
@@ -102,17 +103,17 @@ export interface Running<E = never, R = never> extends Reads {
   /** The newest commit whose whole past is known. */
   readonly confirmed: State
   readonly progress: () => Progress
-  /** Confirmed events, in tick order, each one once. A local scene hears exactly this. */
+  /** What scenes emitted in confirmed ticks, in tick order, each message once. A local scene hears exactly this. */
   readonly heard: readonly Fact[]
-  /** Every fact confirmed since the previous call, handed out exactly once so the queue stays bounded. */
+  /** What was confirmed since the previous call, handed out exactly once so the queue stays bounded. */
   readonly drain: () => readonly Fact[]
-  /** Queue a player message for the next tick. It is dropped unless the target accepts it from this player. */
-  readonly send: (
-    player: string, scene: string | { readonly name: string }, message: { readonly _tag: string }, key?: unknown
+  /** Press a button, or make a choice, for a player on the next tick, as a click in a view does. */
+  readonly press: (player: string, input: Pressable) => void
+  /** Send a `Message.authority` to a scene on the next tick, as a policy does. Only the session's authority may. */
+  readonly submit: <S extends Shape>(
+    scene: Contract<S>, message: S["authorizes"], ...key: S["key"] extends undefined ? [] : [key: S["key"]]
   ) => void
-  /** Queue a player message for a node of this simulation by its path, which a local tree addresses it by. */
-  readonly post: (player: string, note: Note) => void
-  /** Take a player's queued messages into a frame, for a host that sends its own frames instead of calling `tick`. */
+  /** Take what was pressed for a player into a frame, for a host that sends its own frames instead of calling `tick`. */
   readonly outgoing: (player: string, frame: Frame) => Frame
   /** Raise or lower the seat count of a local session. Raising admits a player, lowering lets one leave. */
   readonly seat: (count: number) => void
@@ -165,7 +166,10 @@ export function open<E = never, R = never>(
   const anchor = options.checkpoint ?? plan.resume
   const start = anchor === undefined ? game.start(seatIds(seats), plan.seed) : load(game, anchor)
   const heard: Fact[] = []
-  const pending = new Map<string, Note[]>()
+  /** What was pressed for each member since the last tick. */
+  const pressed = new Map<string, Pressable[]>()
+  /** What the authority sends in its next frame. */
+  let notes: readonly Note[] = []
   const tape = keep
     ? recorder(game, start, { props: plan.props, checkpointInterval, ...(authority !== undefined && { authority }) })
     : undefined
@@ -203,23 +207,21 @@ export function open<E = never, R = never>(
     return Math.max(through, predicted - grace)
   }
 
-  const queue = (player: string) => {
-    const found = pending.get(player)
-    if (found) return found
-    const made: Note[] = []
-    pending.set(player, made)
-    return made
-  }
-
-  /** Fold this machine's queued messages into one member's frame. */
+  /** One member's frame with what was pressed for it, and with what the authority sends when it is the authority. */
   const carried = (player: string, frame: Frame): Frame => {
-    const notes = pending.get(player)
-    return notes === undefined || notes.length === 0
-      ? frame
-      : { ...frame, messages: [...frame.messages, ...notes] as Frame["messages"] }
+    const full = raise(frame, ...pressed.get(player) ?? [])
+    return player !== authority || notes.length === 0
+      ? full
+      : { ...full, messages: [...full.messages, ...notes] as Frame["messages"] }
   }
 
-  /** Events a policy has still to handle, in tick order. One worker at a time takes them, so answers keep that order. */
+  const post = ({ scene, key, message }: Policy.Submission) => {
+    const to = nodeAt(line.predicted, scene, key)?.path
+    // A scene that is gone is told nothing.
+    if (to !== undefined) notes = [...notes, { to, tag: message._tag, body: message }]
+  }
+
+  /** What a policy has still to handle, in tick order. One worker at a time takes them, so answers keep that order. */
   const waiting: { readonly tick: number; readonly fact: Fact; readonly policy: Policy.Authority<E, R> }[] = []
   let working = false
   let broken: Cause.Cause<E> | undefined
@@ -227,17 +229,12 @@ export function open<E = never, R = never>(
   const answer = Effect.gen(function*() {
     for (let next = waiting.shift(); next !== undefined; next = waiting.shift()) {
       const { tick, fact, policy } = next
-      const answers = yield* policy.run({ tick, key: fact.key, event: fact.body })
-      for (const { scene, key, message } of answers) {
-        const to = nodeAt(line.predicted, scene, key)?.path
-        if (to === undefined) continue // The scene is gone, so the result has nowhere to land.
-        queue(authority!).push({ to, tag: message._tag, body: message })
-      }
+      for (const submission of yield* policy.run({ tick, key: fact.key, message: fact.body })) post(submission)
     }
   }).pipe(Effect.ensuring(Effect.sync(() => { working = false })))
 
   /**
-   * Run the policies of every confirmed tick that carried events, then submit what they answered. Only the authority
+   * Run the policies of every confirmed tick in which a scene emitted, then submit what they answered. Only the authority
    * does. A client also knows who the authority is, and a policy that ran on every machine would act once per player.
    */
   const settled = (home: Scope.Scope | undefined) => Effect.suspend<void, E, R>(() => {
@@ -276,18 +273,17 @@ export function open<E = never, R = never>(
     progress: line.progress,
     heard: heard as readonly Fact[],
     drain: () => heard.splice(0, heard.length),
-    send(player, scene, message, key) {
-      const name = typeof scene === "string" ? scene : scene.name
-      const to = nodeAt(line.predicted, name, key === undefined ? undefined : String(key))?.path
-      if (to === undefined) return
-      queue(player).push({ to, tag: message._tag, body: message })
+    press(player, input) {
+      pressed.set(player, [...pressed.get(player) ?? [], input])
     },
-    post(player, note) {
-      queue(player).push(note)
+    submit(scene, message, ...key) {
+      if (role !== "authority") throw new TypeError("Only the authority of a session sends it messages")
+      post(Policy.submit(scene, message, ...key))
     },
     outgoing(player, frame) {
       const full = carried(player, frame)
-      pending.delete(player)
+      pressed.delete(player)
+      if (player === authority) notes = []
       return full
     },
     seat(count) {
@@ -315,7 +311,8 @@ export function open<E = never, R = never>(
         try {
           if (local) line.enroll(next, mine)
           for (const player of mine) line.submit(next, player, carried(player, frames[player] ?? neutral))
-          pending.clear()
+          pressed.clear()
+          notes = []
           if (local) line.settle(next)
           else {
             line.advance()

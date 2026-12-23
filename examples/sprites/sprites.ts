@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { Input, Message, Scene } from "arcadekit"
+import { Input, Scene } from "arcadekit"
 import type { Level } from "arcadekit/level"
 import { Animation } from "arcadekit/animation"
 import { Vec2 } from "arcadekit/math"
@@ -26,26 +26,22 @@ const ride = Schema.Struct({
 })
 
 /** Tap the sky, or press up or down, to change rails. */
-export const Pad = Input.actions("cart", {
-  hop: Input.button([Input.key("ArrowUp"), Input.key("ArrowDown"), Input.press({ surface: true })])
+export const Pad = Input.actions("Cart", {
+  Hop: Input.button([Input.key("ArrowUp"), Input.key("ArrowDown"), Input.press({ surface: true })]),
+  Play: Input.button()
 })
-export class Hop extends Message.make("Hop") {}
-export class Play extends Message.make("Play") {}
 
-export const Cart = Scene.local({ name: "CloudCart", model: ride, messages: [Hop, Play], input: Pad })
-
-const hop = (m: typeof ride.Type) => m.status === "Arrived" ? m : { ...m, run: { ...m.run, y: 160 - m.run.y } }
+export const Cart = Scene.local({ name: "CloudCart", model: ride, input: Pad })
 
 export const CartLogic = Cart.logic({
   init: () => ({ run: start(), status: "Waiting" }),
-  update: {
-    Hop: $ => $.set(hop($.model)),
+  on: {
+    Hop: $ => $.model.status === "Arrived" ? $ : $.evolve({ run: run => ({ ...run, y: 160 - run.y }) }),
     Play($) {
       if ($.model.status === "Arrived") return $.set({ run: start(), status: "Riding" })
       return $.evolve({ status: was => was === "Riding" ? "Paused" : "Riding" })
     }
   },
-  press: { hop: $ => $.set(hop($.model)) },
   step($) {
     if ($.model.status !== "Riding") return $
     const run = { ...$.model.run }

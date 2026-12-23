@@ -6,17 +6,18 @@
  * room hands to somebody else is a new entrant that never heard the start and cannot play this round.
  */
 import { Schema } from "effect"
-import { Event, Message, Player, Scene, Tick } from "arcadekit"
+import { Input, Message, Player, Scene, Tick } from "arcadekit"
 
 const clock = Tick.fixed(30)
 export const countdown = 30 * clock.hz
 /** How many members have to be in the match before it counts down. */
 export const quorum = 40
 
+export const Pad = Input.actions("Entrant", { Play: Input.button([Input.key("Space")]) })
+
 class Launch extends Message.make("Launch") {}
-export class Play extends Message.player("Play") {}
-export class Played extends Event.make("Played") {}
-export class RoundStarted extends Event.make("RoundStarted") {}
+export class Played extends Message.make("Played") {}
+export class RoundStarted extends Message.make("RoundStarted") {}
 
 export const Round = Scene.simulation({
   name: "Round",
@@ -24,8 +25,8 @@ export const Round = Scene.simulation({
     phase: Schema.Literals(["Waiting", "Countdown", "Playing"]),
     plays: Schema.Int
   }),
-  messages: [Launch],
-  events: [RoundStarted],
+  accepts: [Launch],
+  emits: [RoundStarted],
   shares: ({ model }) => model.phase
 })
 
@@ -37,27 +38,29 @@ export const Entrant = Scene.simulation({
   name: "Entrant",
   key: Player.Id,
   model: Schema.Struct({ eligible: Schema.Boolean }),
-  messages: [Play],
-  events: [Played],
+  input: Pad,
+  emits: [Played],
   shares: ({ model }) => model.eligible
 })
 
 export const EntrantLogic = Entrant.logic({
   uses: [Round],
   init: () => ({ eligible: false }),
-  update: { Play: $ => $.model.eligible ? $.emit(new Played()) : $ },
-  on: { Round: { RoundStarted: $ => $.evolve({ eligible: true }) } }
+  on: {
+    Play: $ => $.model.eligible ? $.emit(new Played()) : $,
+    Round: { RoundStarted: $ => $.evolve({ eligible: true }) }
+  }
 })
 
 export const RoundLogic = Round.logic({
   uses: [Entrant],
   children: ({ players }) => ({ entrants: players.map(key => Scene.child(EntrantLogic, { key })) }),
   init: () => ({ phase: "Waiting" as const, plays: 0 }),
-  update: {
+  on: {
     // The members were selected before this tick, so the entrants that hear the start are the ones in the match now.
-    Launch: $ => $.model.phase === "Countdown" ? $.evolve({ phase: "Playing" }).emit(new RoundStarted()) : $
+    Launch: $ => $.model.phase === "Countdown" ? $.evolve({ phase: "Playing" }).emit(new RoundStarted()) : $,
+    Entrant: { Played: $ => $.evolve({ plays: n => n + 1 }) }
   },
-  on: { Entrant: { Played: $ => $.evolve({ plays: n => n + 1 }) } },
   step: $ => {
     if ($.model.phase === "Playing") return $
     const enough = $.all(Entrant).size >= quorum

@@ -8,10 +8,10 @@ import { Rapier2D } from "@arcadekit/rapier/2d"
 import { Rapier3D } from "@arcadekit/rapier/3d"
 import { Replay } from "arcadekit/replay"
 import { Transport } from "arcadekit/transport"
-import { Couriers, CouriersLogic, Dispatch } from "../examples/couriers/couriers.ts"
+import { CouriersLogic, Orders } from "../examples/couriers/couriers.ts"
 import { DominoRun, DominoRunLogic } from "../examples/dominoes/dominoes.ts"
 import { Landing, LandingLogic } from "../examples/landing/landing.ts"
-import { Drop, PegDrop, PegDropLogic } from "../examples/profiling/profiling.ts"
+import { Feed, PegDropLogic } from "../examples/profiling/profiling.ts"
 
 /** The world of a session with one node. */
 const worldOf = (state: Session.Running["state"]) => state.nodes[0]!.world as never
@@ -65,7 +65,7 @@ it.live("transport wrappers count successful UTF-8 packets and pressure without 
     const profile = yield* Profiler.attach(session, {
       network: () => ({ ...traffic.read(), rttMs: 23, token: "secret" }) as Profiler.Network
     })
-    session.send("0", Couriers, new Dispatch({ parcel: "private address", speed: 1 }))
+    session.press("0", Orders.Dispatch({ parcel: "private address", speed: 1 }))
     yield* link.send("🟠")
     assert.equal(yield* two.receive, "🟠")
     yield* two.send("é")
@@ -93,7 +93,7 @@ it.live("Peg Drop records an identical score and checkpoint through replay after
   Effect.gen(function*() {
     const session = yield* Session.run(Session.local(PegDropLogic), { record: true })
     const profile = yield* Profiler.attach(session, { maxTicks: 12 })
-    session.send("0", PegDrop, new Drop({ x: 4, burst: true }))
+    session.press("0", Feed.Drop({ x: 4, burst: true }))
     for (let i = 0; i < 165; i++) yield* session.tick()
     assert.equal((yield* profile.snapshot).ticks.length, 12)
     const end = yield* Replay.verify(PegDropLogic, session.recording()!)

@@ -114,9 +114,11 @@ const rules: readonly Sabotage[] = [
 
   // Frames and press groups
   { rule: "a press is any tick a button is held", breaks: "a held button is pressed once",
-    file: "internal/kernel/program.ts", edits: [["!button.pressed || handled", "!button.held || handled"]] },
+    file: "internal/kernel/program.ts", edits: [["!entry.pressed || handled", "!entry.held || handled"]] },
   { rule: "a prediction repeats the press", breaks: "a held button is pressed once", file: "input/frame.ts",
     edits: [["{ held: value.held, pressed: false }", "{ held: value.held, pressed: value.pressed }"]] },
+  { rule: "a prediction repeats a choice", breaks: "a held button is pressed once", file: "input/frame.ts",
+    edits: [["if (!isChosen(value)) actions[action] =", "actions[action] ="]] },
   { rule: "sampling misses short taps", breaks: "a tap shorter than a tick", file: "input/sampler.ts",
     edits: [[
       "        if (holding || pressed) actions[action.id] = { held: holding, pressed }",
@@ -148,6 +150,9 @@ const rules: readonly Sabotage[] = [
       "      const open = (action: string) => session !== undefined && hears(session, player, action)",
       "      const open = (action: string) => Boolean(action) || (session !== undefined && hears(session, player, action))"
     ]] },
+  { rule: "the local pass lets every choice through", breaks: "a pause menu empties", file: "internal/kernel/program.ts",
+    edits: [["Object.entries(actions).filter(([action]) => open(action))",
+      "Object.entries(actions).filter(([action, entry]) => isChosen(entry) || open(action))"]] },
 
   // Who a scene belongs to
   { rule: "every seat operates every modal, and every press counts",
@@ -170,11 +175,11 @@ const rules: readonly Sabotage[] = [
     edits: [[' || scene.owner === "shared"', ""]] },
   { rule: "a session belongs to the seat that started it", breaks: "a race that one seat started", file: harbor,
     edits: [['name: "Race", owner: "shared",', 'name: "Race",']] },
-  { rule: "events do not carry the seat that caused them", breaks: "a scene opened by a chain of events",
+  { rule: "a message does not carry the seat that caused it", breaks: "a scene opened by a chain of messages",
     file: "internal/kernel/program.ts",
     edits: [["({ ...mail, sender: live, cause })", "({ ...mail, sender: live, cause: null })"]] },
 
-  // Roster, timers, player messages
+  // Roster, timers, choices, messages from outside the tick
   { rule: "a commit uses the old roster", breaks: "a player who joins", file: "internal/kernel/program.ts",
     edits: [[
       "commit({ tick: now, seed: state.seed, roster, spent }",
@@ -199,12 +204,20 @@ const rules: readonly Sabotage[] = [
     edits: [[".sort((a, b) => byText(a.key, b.key))", '.sort(() => byText("", ""))']] },
   { rule: "a cancelled timer still fires", breaks: "round 0 runs timers", file: "internal/kernel/program.ts",
     edits: [["due = own.timers.find(", "due = node.timers.find("]] },
-  { rule: "any player may message any scene", breaks: "a player message reaches", file: "internal/kernel/program.ts",
-    edits: [[": live.owner === null || live.owner === player)", ": true)"]] },
-  { rule: "any message may be submitted", breaks: "a message no player may submit",
+  { rule: "a choice reaches the scenes of every player", breaks: "a choice reaches the scenes of the player who made it",
     file: "internal/kernel/program.ts",
-    edits: [["? scene.update?.[note.tag] !== undefined\n            : scene.submits?.includes(note.tag) === true",
-      "? scene.update?.[note.tag] !== undefined\n            : note.tag !== \"\""]] },
+    edits: [["isChosen(entry) && hears(live, player, action)", "isChosen(entry)"]] },
+  { rule: "a tick hears one choice of each action", breaks: "every choice of a tick is heard",
+    file: "internal/kernel/program.ts", edits: [["for (const data of entry) {\n              const body", "for (const data of entry.slice(0, 1)) {\n              const body"]] },
+  { rule: "any player may message a simulation", breaks: "a simulation takes a message only from its authority",
+    file: "internal/kernel/program.ts",
+    edits: [["player === authority && scene.authorized", "(player === authority || true) && scene.authorized"]] },
+  { rule: "the authority may send a scene any message", breaks: "a simulation takes a message only from its authority",
+    file: "internal/kernel/program.ts", edits: [["scene.authorized?.includes(note.tag) === true", "note.tag !== \"\""]] },
+  { rule: "a local scene takes a message from every seat", breaks: "a local scene takes a message only from the seat",
+    file: "internal/kernel/program.ts",
+    edits: [["scene.update?.[note.tag] !== undefined && listens(live, player)",
+      "scene.update?.[note.tag] !== undefined && (listens(live, player) || true)"]] },
 
   // Transitions, random, checkpoint
   { rule: "no check for discarded transitions", breaks: "a handler that drops", file: "internal/kernel/program.ts",
@@ -241,7 +254,7 @@ const rules: readonly Sabotage[] = [
       "for (const player of roster) line.submit(tickOf(late), player, frames[player] ?? neutral)",
       "for (const player of roster) line.submit(tickOf(late), player, player === own ? frames[player] ?? neutral : neutral)"
     ]] },
-  { rule: "local scenes hear predicted events", breaks: "rollback with 9 ticks",
+  { rule: "local scenes hear what a prediction emitted", breaks: "rollback with 9 ticks",
     file: "internal/kernel/timeline.ts",
     edits: [[
       "      const made = step(tip().state, plan(tick))\n      tail.push(made)\n      return made.state",
@@ -274,10 +287,16 @@ const rules: readonly Sabotage[] = [
     file: "internal/kernel/checkpoint.ts", edits: [["new Set(read.roster).size !== read.roster.length", "false"]] },
   { rule: "a handler may wait", breaks: "refuses a handler that waits",
     file: "internal/kernel/contract.ts", edits: [["    sync(next)\n", "    void sync\n"]] },
-  { rule: "a scene may emit an event it does not declare", breaks: "refuses to emit what the scene did not declare",
-    file: "internal/kernel/contract.ts", edits: [["!compiled.events.has(event._tag)", "false"]] },
+  { rule: "a scene may emit a message it does not list", breaks: "refuses to emit what the scene did not declare",
+    file: "internal/kernel/contract.ts", edits: [["!compiled.emits.has(message._tag)", "false"]] },
   { rule: "an unknown logic option is ignored", breaks: "names an option that does not exist, on a contract and on its logic",
     file: "internal/kernel/contract.ts", edits: [["!behavior.includes(option)", "!behavior.includes(option) && !option"]] },
+  { rule: "a button may share its name with a message of the scene", breaks: "names what two of its lists would call the same",
+    file: "internal/kernel/contract.ts", edits: [["Object.hasOwn(options.input ?? {}, message.tag)", "Object.hasOwn({}, message.tag)"]] },
+  { rule: "a button may share its name with a scene that is heard", breaks: "names what two of its lists would call the same",
+    file: "internal/kernel/contract.ts", edits: [["emitted !== undefined && emitted.size > 0", "emitted !== undefined && emitted.size < 0"]] },
+  { rule: "a scene may listen to what another never emits", breaks: "names a message a scene in its uses does not emit",
+    file: "internal/kernel/contract.ts", edits: [["emitted?.has(tag) === false", "emitted?.has(tag) === null"]] },
   // An ECS world inside a simulation scene
   { rule: "a world is not carried through its codec in a checkpoint",
     breaks: "saves, restores and replays the world with its node", file: "internal/kernel/checkpoint.ts",
@@ -288,8 +307,8 @@ const rules: readonly Sabotage[] = [
       "      if (state.nodes.length >= 0) return JSON.stringify(state)"]] },
   { rule: "a world's systems all run after the step",
     breaks: "runs its systems in round 0, around the messages and the step", file: "internal/kernel/program.ts",
-    edits: [["      soil.round(worldFrame(live), () => outside(live), () => own(live))",
-      "      outside(live)\n      own(live)\n      soil.round(worldFrame(live), () => {}, () => {})"]] },
+    edits: [["      if (soil !== undefined) return soil.round(worldFrame(live), () => outside(live), step)\n      outside(live)\n      step()\n",
+      "      outside(live)\n      step()\n      soil?.round(worldFrame(live), () => {}, () => {})\n"]] },
   { rule: "a delay that is no number of ticks is taken", breaks: "refuses a delay that is not a whole number of ticks",
     file: "internal/kernel/records.ts",
     edits: [["  if (!Number.isSafeInteger(ticks) || ticks < 1 ||", "  if (ticks < -Infinity ||"]] },

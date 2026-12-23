@@ -3,16 +3,17 @@ import { Input, Message, Scene, Session } from "arcadekit"
 import { Replica } from "arcadekit/replication"
 import type { SessionHost } from "arcadekit/server"
 
-class Dash extends Message.player("Dash") {}
 class Reset extends Message.make("Reset") {}
-const Pad = Input.actions("track", { move: Input.axis([Input.keys("KeyA", "KeyD")]) })
-const Track = Scene.simulation({
-  name: "Track", input: Pad, messages: [Dash], model: Schema.Struct({ mint: Schema.Finite, ready: Schema.Int })
+const Pad = Input.actions("Track", {
+  Move: Input.axis([Input.keys("KeyA", "KeyD")]), Dash: Input.button(), Aim: Input.choice({ at: Schema.Finite })
 })
-const TrackLogic = Track.logic({ init: () => ({ mint: 0, ready: 0 }), update: { Dash: $ => $ } })
+const Track = Scene.simulation({
+  name: "Track", input: Pad, model: Schema.Struct({ mint: Schema.Finite, ready: Schema.Int })
+})
+const TrackLogic = Track.logic({ init: () => ({ mint: 0, ready: 0 }), on: { Dash: $ => $ } })
 
 const contract = Replica.define({
-  name: "race", version: 1, messages: [Dash], entity: Schema.Finite, shared: Schema.Int, owner: Schema.String
+  name: "race", version: 1, input: Pad, entity: Schema.Finite, shared: Schema.Int, owner: Schema.String
 })
 const plan = contract.project(TrackLogic, {
   shared: commit => commit.tick, owner: (commit, { member }) => `${member} ${commit.model.ready}`,
@@ -28,5 +29,5 @@ contract.project(TrackLogic, {
   // @ts-expect-error The entity projection must match the declared wire type
   entity: id => id
 })
-// @ts-expect-error Only player messages belong in the public protocol
-Replica.define({ name: "bad", version: 1, messages: [Reset], shared: Schema.Int })
+// @ts-expect-error What a peer tells the authority is input, so a replica names no messages
+Replica.define({ name: "bad", version: 1, accepts: [Reset], shared: Schema.Int })

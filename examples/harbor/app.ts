@@ -22,13 +22,13 @@ export const AppLogic = App.logic({
       Session.local(RaceLogic, { key: model.run, props: { laps: 3 }, seats: model.seats })
   }),
   init: () => ({ _tag: "Title" as const, lastWinner: null }),
-  press: { screenshot: $ => $.run(Desktop.use(desktop => desktop.screenshot)) },
-  update: {
+  on: {
     NewRace: ($, { seats }) => $.set({ _tag: "Race", run: $.tick, seats, room: null }),
     ToTitle: $ => $.set({ _tag: "Title", lastWinner: null }),
-    Quit: $ => $.run(Desktop.use(desktop => desktop.quit))
-  },
-  on: { Race: { RaceOver: ($, { winner }) => $.set({ _tag: "Title", lastWinner: winner }) } }
+    Quit: $ => $.run(Desktop.use(desktop => desktop.quit)),
+    Screenshot: $ => $.run(Desktop.use(desktop => desktop.screenshot)),
+    Race: { RaceOver: ($, { winner }) => $.set({ _tag: "Title", lastWinner: winner }) }
+  }
 })
 
 export const AppView = Browser.scene(AppLogic).make({

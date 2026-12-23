@@ -11,9 +11,9 @@ import { Input, Scene, Session } from "arcadekit"
 import { Canvas, Browser } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
 
-const Pad = Input.actions("probe", {
-  open: Input.button([Input.key("KeyO")]),
-  slide: Input.axis([Input.keys("KeyA", "KeyD")])
+const Pad = Input.actions("Probe", {
+  Open: Input.button([Input.key("KeyO")]),
+  Slide: Input.axis([Input.keys("KeyA", "KeyD")])
 })
 
 const Panel = Scene.local({ name: "Panel", props: Schema.Struct({ why: Schema.String }) })
@@ -24,12 +24,12 @@ const Dot = Scene.simulation({ name: "Dot", model: Schema.Struct({ x: Schema.Int
 const DotLogic = Dot.logic({ init: () => ({ x: 0 }), step: $ => $.evolve({ x: n => n + 1 }) })
 
 /** A shell whose view places a panel while an action is held, and another once the tick passes two. */
-const Shell = Scene.local({ name: "Shell", input: { open: Pad.open, slide: Pad.slide } })
+const Shell = Scene.local({ name: "Shell", input: { Open: Pad.Open, Slide: Pad.Slide } })
 const ShellLogic = Shell.logic({ children: () => ({ dot: Session.local(DotLogic) }) })
 const ShellView = Browser.scene(ShellLogic).make({
   view: h => h.main(
-    h.actions.open ? h.place(PanelView, { key: "held", props: { why: "held" } }) : null,
-    h.actions.slide > 0.5 ? h.place(PanelView, { key: "slid", props: { why: "slid" } }) : null,
+    h.actions.Open ? h.place(PanelView, { key: "held", props: { why: "held" } }) : null,
+    h.actions.Slide > 0.5 ? h.place(PanelView, { key: "slid", props: { why: "slid" } }) : null,
     h.children.dot(DotView)
   )
 })
@@ -44,7 +44,7 @@ const DotView = Browser.scene(DotLogic).make({
 it.effect("a view that places a child on a held action keeps that child while the action is held", () =>
   Effect.gen(function*() {
     const story = yield* Story.run(ShellView, { seats: 1, actions: [Pad] })
-    yield* story.hold(0, Pad.open, true)
+    yield* story.hold(0, Pad.Open, true)
     yield* story.tick()
     const placed = () => story.state.nodes.filter(node => node.path.includes("Panel:held")).length
     expect(placed()).toBe(1)
@@ -53,7 +53,7 @@ it.effect("a view that places a child on a held action keeps that child while th
     yield* story.tick()
     expect(placed()).toBe(1)
     expect(story.state.nodes.find(node => node.path.includes("Panel:held"))!.mounted).toBe(mounted)
-    yield* story.hold(0, Pad.open, false)
+    yield* story.hold(0, Pad.Open, false)
     yield* story.tick()
     expect(placed()).toBe(0)
   }))
@@ -61,7 +61,7 @@ it.effect("a view that places a child on a held action keeps that child while th
 it.effect("a view that places a child on an axis keeps it while the axis is pushed", () =>
   Effect.gen(function*() {
     const story = yield* Story.run(ShellView, { seats: 1, actions: [Pad] })
-    yield* story.hold(0, Pad.slide, 1)
+    yield* story.hold(0, Pad.Slide, 1)
     yield* story.tick(3)
     const placed = story.state.nodes.filter(node => node.path.includes("Panel:slid"))
     expect(placed.length).toBe(1)
@@ -145,13 +145,13 @@ it.effect("a panel drawn inside another reads that surface's size while the comm
     expect(paths.some(path => path.endsWith("Badge:sized"))).toBe(true)
   }))
 
-const Dial = Scene.simulation({ name: "Dial", input: { open: Pad.open }, model: Schema.Struct({ held: Schema.Int }) })
+const Dial = Scene.simulation({ name: "Dial", input: { Open: Pad.Open }, model: Schema.Struct({ held: Schema.Int }) })
 const DialLogic = Dial.logic({
   init: () => ({ held: 0 }),
-  step: $ => $.input.open ? $.evolve({ held: n => n + 1 }) : $
+  step: $ => $.input.Open ? $.evolve({ held: n => n + 1 }) : $
 })
 const DialView = Browser.scene(DialLogic).make({
-  view: h => h.section(h.actions.open ? h.place(PanelView, { key: "dial", props: { why: "dial" } }) : null)
+  view: h => h.section(h.actions.Open ? h.place(PanelView, { key: "dial", props: { why: "dial" } }) : null)
 })
 // The dial sits below the session's root, because the root shares its path with the session node that shows it.
 const Rig = Scene.simulation({ name: "Rig" })
@@ -167,13 +167,13 @@ it.effect("a view inside a session places a child on the action its own simulati
     const placed = () => story.state.nodes.filter(node => node.path.includes("Panel:dial"))
     yield* story.tick(2)
     expect(placed()).toEqual([])
-    yield* story.hold(0, Pad.open, true)
+    yield* story.hold(0, Pad.Open, true)
     yield* story.tick(4)
     // One mount for the whole press, and never the session node instead of the simulation it stands for.
     expect(placed().length).toBe(1)
     expect(placed()[0]!.mounted).toBe(story.state.tick - 3)
     expect((yield* story.model(Dial))?.held).toBe(4)
-    yield* story.hold(0, Pad.open, false)
+    yield* story.hold(0, Pad.Open, false)
     yield* story.tick()
     expect(placed()).toEqual([])
   }))

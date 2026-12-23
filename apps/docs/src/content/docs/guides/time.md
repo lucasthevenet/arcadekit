@@ -11,21 +11,21 @@ A simulation reads no clock and calls no `Math.random`. It counts ticks and draw
 
 ```ts
 import { Effect, Schema } from "effect"
-import { Event, Message, Scene } from "arcadekit"
+import { Message, Scene } from "arcadekit"
 import { Story } from "arcadekit/testing"
 
-class Grew extends Event.make("Grew") {}
+class Grew extends Message.make("Grew") {}
 class Grow extends Message.make("Grow") {}
 
 const Garden = Scene.simulation({
-  name: "Garden", model: Schema.Struct({ height: Schema.Int }), messages: [Grow], events: [Grew]
+  name: "Garden", model: Schema.Struct({ height: Schema.Int }), accepts: [Grow], emits: [Grew]
 })
 const GardenLogic = Garden.logic({
   init: $ => {
     $.after("season", 60, new Grow())
     return { height: 0 }
   },
-  update: {
+  on: {
     Grow: $ => {
       const height = $.model.height + 1 + Math.floor($.random() * 2)
       const grown = $.set({ height }).emit(new Grew())
@@ -45,7 +45,7 @@ console.log(Effect.runSync(season) > 0) // true
 - A delay is a whole number of ticks, at least one. Ticks run 60 times a second unless the host sets another `clock`. `$.dt` is the length of one tick in seconds.
 - The key names one pending timer. Scheduling the same key again replaces it, and `$.cancel(key)` removes it.
 - Outside `init`, `after` and `cancel` are part of the transition like `set`, so return the result. To repeat, let the handler schedule the next one.
-- Due timers run at the start of a tick, before player messages, in the order of their keys.
+- Due timers run at the start of a tick, before input, in the order of their keys.
 - Timers belong to the scene. They end when it unmounts, stop while its session is frozen and are saved in its [checkpoint](/guides/save/).
 - `$.tick` is the session's tick, not the scene's age. A scene that needs its own time counts `ticks` in its model.
 

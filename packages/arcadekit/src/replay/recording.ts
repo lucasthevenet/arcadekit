@@ -199,7 +199,7 @@ export interface Position extends Reads {
   readonly state: State
   readonly checkpoint: string
   readonly hash: string
-  /** Events of the last replayed tick, in round then tree order. */
+  /** What scenes emitted in the last replayed tick, in round then tree order. */
   readonly facts: readonly Fact[]
   /** Ticks whose recorded fingerprint did not match the replay. Empty when the replay is faithful. */
   readonly diverged: readonly number[]

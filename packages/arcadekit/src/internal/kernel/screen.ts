@@ -3,14 +3,13 @@
  *
  * A view is asked twice. The commit asks it which view draws each slot and which local children it places, through a
  * helper that answers reads and records placements and draws nothing. The host then asks it again for the real
- * elements, with the committed nodes behind `h.children` and `h.place`. Nothing a view does changes a scene: it sends
- * messages, which travel as any outsider's would.
+ * elements, with the committed nodes behind `h.children` and `h.place`. Nothing a view does changes a scene: it raises
+ * input, which is routed as a device's is, or a message for its own local scene.
  */
 import * as Schema from "effect/Schema"
 import { Component, type View } from "effect/ui"
-import type * as Message from "../../Message.js"
-import type { Action, Value } from "../../input/actions.js"
-import { compiledOf, recordOf } from "./contract.js"
+import type { Action, Pressable, Values } from "../../input/actions.js"
+import { type Compiled, compiledOf, recordOf } from "./contract.js"
 import type {
   AnyContract, Contract, Logic, LogicIn, Placement as Put, Provides, Reading, SelectedNames, Shape, ShapeOfLogic
 } from "./contract.js"
@@ -23,12 +22,16 @@ export interface Seat extends Station {
   readonly player: PlayerId
 }
 
-/** What a view may send its own scene: every message when local, player messages otherwise. */
-type Sends<S extends Shape> = S["tier"] extends "local" ? S["message"] : S["submits"]
+/** What a view raises: a button, a choice, or a message its own scene accepts when that scene is local. */
+type Raises<S extends Shape> = Pressable | (S["tier"] extends "local" ? S["accepts"] : never)
+
+/** The messages a view of this scene may raise. Only input reaches a simulation from outside. */
+export const raisable = ({ tier, accepts }: Compiled) =>
+  tier === "local" ? Object.values(accepts) as unknown as readonly Schema.Codec<Tagged>[] : []
 
 type Tagged = { readonly _tag: string }
 
-/** A message a view raised, on its way to the node that owns the view. */
+/** What a view raised, on its way to the node that owns the view. */
 export const Sent = Schema.TaggedStruct("@arcadekit/scene", { path: Schema.String, message: Schema.Unknown })
 export type Sent = typeof Sent.Type
 
@@ -58,9 +61,9 @@ export interface Snapshot {
   readonly placed: ReadonlyMap<string, Snapshot>
   /** How each session child of this node stands with its room, by the entry of `children` it came from. */
   readonly links: ReadonlyMap<string, Link>
-  /** A scene elsewhere captures everything, so this view is inert and its messages are dropped. */
+  /** A scene elsewhere captures everything, so this view is inert and what it raises is dropped. */
   readonly inert: boolean
-  /** Set on a node of a session's simulation, which a view reaches with a player message. */
+  /** Set on a node of a session's simulation, which a view reaches with input alone. */
   readonly remote?: { readonly at: string; readonly within: string }
   /** What `$.input` holds at this node, for a view that shows its controls. */
   readonly input: Readonly<Record<string, number>>
@@ -112,7 +115,7 @@ export interface AlreadySelected<Name> {
 
 /** What a view is given: the host's elements, this scene's state, reads, the seats, and the two ways to add children. */
 export type Helper<S extends Shape, U, B, V extends View.Elements, Also = readonly []> =
-  & View.WithTags<Sends<S>, S["props"], V>
+  & View.WithTags<Raises<S>, S["props"], V>
   & Reading<U, Also>
   & {
     readonly key: S["key"]
@@ -121,10 +124,10 @@ export type Helper<S extends Shape, U, B, V extends View.Elements, Also = readon
     /** The stations of this machine and the roster member each one plays. */
     readonly seats: readonly Seat[]
     /**
-     * The value of each action this scene listens to, after routing. It is `actions` and not `input` here, because
-     * `h.input` is the HTML element of the same name; a renderer view, which has no elements, reads `h.input`.
+     * What the axes and buttons of this scene's `input` read, after routing. It is `actions` and not `input` here,
+     * because `h.input` is the HTML element of the same name; a renderer view, which has no elements, reads `h.input`.
      */
-    readonly actions: { readonly [K in keyof S["input"]]: Value<S["input"][K]> }
+    readonly actions: Values<S["input"]>
     /** Children selected by logic, by name. */
     readonly children: { readonly [K in keyof B]-?: Draw<B[K], V> }
     /** How each session child stands with its room. A child that is not a session has no link. */
@@ -176,12 +179,8 @@ export function host<V extends View.Elements>(define: Component.Define<V>) {
     const record = recordOf(logic)
     const compiled = compiledOf(logic.contract)
     if (!record || !compiled) throw new TypeError("Expected the logic of a Scene.simulation or Scene.local")
-    const own = (compiled.options.messages ?? []) as readonly (Message.Any & { readonly source?: string })[]
-    // A view of a simulation scene may only submit what a player may.
-    const sendable = compiled.tier === "local" ? own : own.filter(message => message.source === "player")
-    const schema = Schema.Union([...(sendable as unknown as readonly Schema.Codec<Tagged>[]), Sent])
     const control = define({
-      name: record.name, model: Schema.Struct({}), props: Props, message: schema, events: Sent
+      name: record.name, model: Schema.Struct({}), props: Props, message: Schema.Union([...raisable(compiled), Sent]), events: Sent
     }).logic({
       init: () => ({}),
       update: ($, message) => $.emit(
@@ -190,7 +189,7 @@ export function host<V extends View.Elements>(define: Component.Define<V>) {
     })
 
     return {
-      make<A extends View.Content<Sends<S>, any>, const Also extends readonly AnyContract[] = readonly []>(options: {
+      make<A extends View.Content<Raises<S>, any>, const Also extends readonly AnyContract[] = readonly []>(options: {
         /** Scenes this view reads that its logic does not, such as this machine's camera. Each may be missing. */
         readonly uses?: Also
         readonly view: (h: Helper<S, U, B, V, Also>, model: S["model"]) => A
@@ -325,9 +324,10 @@ const byName = <A>(read: (scene: string, key?: string) => A) =>
     read(scene.name, key === undefined ? undefined : String(key))
 
 /** `$.input` for a view: an axis as its value, a button as whether it was down for any part of the tick. */
-function reading(ids: Readonly<Record<string, Action>>, value: (action: string) => number | undefined) {
+export function reading(ids: Readonly<Record<string, Action>>, value: (action: string) => number | undefined) {
   const read: Record<string, unknown> = {}
   for (const [name, action] of Object.entries(ids)) {
+    if (action.control._tag === "Choice") continue
     Object.defineProperty(read, name, {
       enumerable: true,
       get: () => action.control._tag === "Axis" ? value(action.id) ?? 0 : (value(action.id) ?? 0) !== 0

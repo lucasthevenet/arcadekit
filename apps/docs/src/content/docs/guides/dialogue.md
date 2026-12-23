@@ -48,7 +48,7 @@ console.log(sailed.node, Watch.status(log, "Crossing")) // sail Available
 
 `view` returns the speaker, text and choices in authored order. A line can have choices, a linear `next` or no outgoing link. Use `line.next` as the reply for a Continue button. A terminal line has `ended` set to true. Loops are allowed. Duplicate choice IDs within one line, missing destinations and unreachable nodes fail at definition time.
 
-Use `Captain.reply` as a message field and send the reply returned by the view. It carries the node, turn and choice ID. A delayed reply returns `Stale` even after looping back to the same line. A choice with `once: true` disappears after use. A guarded choice stays visible with `enabled: false` until its condition passes. `respond` checks again using the current context. Keep guards pure and synchronous. Omit `context` and the last argument to `view` and `respond` for a self-contained conversation.
+Use `Captain.reply` as a field of an [`Input.choice`](/guides/input/#put-a-button-on-the-page) and make that choice with the reply the view returned. It carries the node, turn and choice ID. A delayed reply returns `Stale` even after looping back to the same line. A choice with `once: true` disappears after use. A guarded choice stays visible with `enabled: false` until its condition passes. `respond` checks again using the current context. Keep guards pure and synchronous. Omit `context` and the last argument to `view` and `respond` for a self-contained conversation.
 
 ## Track progress and award rewards
 
@@ -60,7 +60,7 @@ Use `Captain.reply` as a message field and send the reply returned by the view. 
 | `Watch.abandon(log, "Lights")` | Clear an active or ready quest and its progress. It can be accepted again. |
 | `Watch.claim(log, "Lights")` | Mark a ready quest completed and unlock dependents. A second claim returns `AlreadyCompleted`. |
 
-Each change returns an Effect `Result`. Use `Watch.objective` for a typed quest and objective pair, and `Watch.failure` or `Captain.failure` for blocked attempts. In the reply’s `update` handler, validate both changes before applying the reward. Emit the claim event alongside the updated model. Run external work from a confirmed policy so a predicted reward can be rolled back.
+Each change returns an Effect `Result`. Use `Watch.objective` for a typed quest and objective pair, and `Watch.failure` or `Captain.failure` for blocked attempts. In the handler of the reply, validate both changes before applying the reward. Emit the claim alongside the updated model. Run external work from a confirmed policy so a predicted reward can be rolled back.
 
 Store `Captain.schema` and `Watch.schema` in a model, ECS value component or save profile. They preserve the conversation position, used choices and quest progress. Keep IDs stable and migrate saved data when changing the graph or objectives.
 

@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { Input, Message, Event, Scene } from "arcadekit"
+import { Input, Message, Scene } from "arcadekit"
 import { Component, Field, Prefab, Query, World } from "arcadekit/ecs"
 import { Body, Physics3D, Shape } from "arcadekit/physics/3d"
 import { Quat, Scalar, Vec3 } from "arcadekit/math"
@@ -40,26 +40,23 @@ function track() {
 const start = track()
 export const count = start.length
 const ready = { running: false, elapsed: 0, fallen: 0, impacts: 0 }
-class Started extends Event.make("Started") {}
-class Reset extends Event.make("Reset") {}
-export class Push extends Message.player("Push") {}
-export class Restart extends Message.player("Restart") {}
+class Started extends Message.make("Started") {}
+class Reset extends Message.make("Reset") {}
 
 /** Space or a tap on the board tips the first tile, and R stands them all up again. */
-export const Tabletop = Input.actions("dominoes", {
-  push: Input.button([Input.key("Space"), Input.press({ surface: true })]),
-  reset: Input.button([Input.key("KeyR")])
+export const Tabletop = Input.actions("Dominoes", {
+  Push: Input.button([Input.key("Space"), Input.press({ surface: true })]),
+  Reset: Input.button([Input.key("KeyR")])
 })
 
 const world = World.define({ ...physics, components: [...physics.components, Order] })
 type Table = World.Writer<typeof physics.components[number] | typeof Order, Physics3D.FrameResource>
 
 export const DominoRun = Scene.simulation({
-  name: "DominoRun", world, input: Tabletop, messages: [Push, Restart], events: [Started, Reset],
+  name: "DominoRun", world, input: Tabletop, emits: [Started, Reset],
   model: Schema.Struct({ running: Schema.Boolean, elapsed: Schema.Int, fallen: Schema.Int, impacts: Schema.Int })
 })
 
-// The keys and the page's buttons play by the same two rules.
 const tip = (table: Table): undefined => {
   const first = table.rows(tiles)[0]!.entity
   table.set(first, Body.Impulse, push)
@@ -80,13 +77,9 @@ export const DominoRunLogic = DominoRun.logic({
     })
     return ready
   },
-  update: {
+  on: {
     Push: $ => $.model.running ? $ : $.write(tip).evolve({ running: true }).emit(new Started()),
-    Restart: $ => $.write(stand).set(ready).emit(new Reset())
-  },
-  press: {
-    push: $ => $.model.running ? $ : $.write(tip).evolve({ running: true }).emit(new Started()),
-    reset: $ => $.write(stand).set(ready).emit(new Reset())
+    Reset: $ => $.write(stand).set(ready).emit(new Reset())
   },
   step: $ => {
     const { model, world: table } = $

@@ -19,58 +19,56 @@ function advance(tick: number, held?: Vec2.Vec2) {
 const warmup = 38
 for (let tick = 0; tick < warmup; tick++) advance(tick)
 
-/** Drag across the sky to lead the ribbon. A tap scatters sparks where it lands. */
-const Pad = Input.actions("bloom", {
-  touch: Input.button([Input.press({ surface: true })]),
-  x: Input.axis([Input.pointer("x", { surface: true })]),
-  y: Input.axis([Input.pointer("y", { surface: true })])
+/** Drag across the sky to lead the ribbon. A tap scatters sparks where it lands. The page's buttons do the rest. */
+const Pad = Input.actions("Bloom", {
+  Touch: Input.button([Input.press({ surface: true })]),
+  X: Input.axis([Input.pointer("x", { surface: true })]),
+  Y: Input.axis([Input.pointer("y", { surface: true })]),
+  Burst: Input.button(),
+  Pause: Input.button(),
+  Clear: Input.button()
 })
-class Burst extends Message.make("Burst") {}
-class Clear extends Message.make("Clear") {}
-class Pause extends Message.make("Pause") {}
-class Counted extends Message.make("Counted", { input: { count: Schema.Int, dropped: Schema.Int } }) {}
+class Counted extends Message.make("Counted", { count: Schema.Int, dropped: Schema.Int }) {}
 
 /** Change the pools once this tick commits, then report the spark counts. */
 const change = (edit: () => void) => Effect.sync(() => {
   edit()
   return new Counted({ count: sparks.count, dropped: sparks.dropped })
 })
-const pointed = ({ x, y }: { readonly x: number; readonly y: number }) =>
-  Vec2.make((x + 1) / 2 * width, (y + 1) / 2 * height)
+const pointed = ({ X, Y }: { readonly X: number; readonly Y: number }) =>
+  Vec2.make((X + 1) / 2 * width, (Y + 1) / 2 * height)
 
 const NightBloom = Scene.local({
   name: "NightBloom",
   model: Schema.Struct({ paused: Schema.Boolean, tick: Schema.Int, count: Schema.Int, dropped: Schema.Int }),
-  messages: [Burst, Clear, Pause, Counted],
-  input: Pad
+  input: Pad,
+  accepts: [Counted]
 })
 const NightBloomLogic = NightBloom.logic({
   init: () => ({
     paused: matchMedia("(prefers-reduced-motion: reduce)").matches,
     tick: warmup, count: sparks.count, dropped: sparks.dropped
   }),
-  update: {
-    Burst: $ => $.run(change(() => { sparks.burst(Vec2.make(width / 2, height / 2), 500) })),
-    Clear: $ => $.evolve({ tick: 1 }).run(change(() => {
-      sparks.reset()
-      trail.reset()
-    })),
-    Pause: $ => $.evolve({ paused: was => !was }),
-    Counted: ($, { count, dropped }) => $.evolve({ count, dropped })
-  },
-  press: {
-    touch($) {
+  on: {
+    Touch($) {
       const at = pointed($.input)
       return $.run(change(() => {
         trail.reset()
         sparks.burst(at, 250)
       }))
-    }
+    },
+    Burst: $ => $.run(change(() => { sparks.burst(Vec2.make(width / 2, height / 2), 500) })),
+    Pause: $ => $.evolve({ paused: was => !was }),
+    Clear: $ => $.evolve({ tick: 1 }).run(change(() => {
+      sparks.reset()
+      trail.reset()
+    })),
+    Counted: ($, { count, dropped }) => $.evolve({ count, dropped })
   },
   step($) {
     const { tick, paused } = $.model
     if (paused) return $
-    const held = $.input.touch ? pointed($.input) : undefined
+    const held = $.input.Touch ? pointed($.input) : undefined
     return $.evolve({ tick: tick + 1 }).run(change(() => advance(tick, held)))
   }
 })
@@ -123,9 +121,9 @@ const NightBloomView = Browser.scene(NightBloomLogic).make({
     h.header(h.h1("Night Bloom"), h.output(`${count} sparks · ${dropped} dropped`)),
     h.viewport(Sky, { label: "Field of glowing sparks" }),
     h.nav(
-      h.button.attr("id", "burst").on("click", new Burst()).children("Bloom"),
-      h.button.attr("id", "pause").on("click", new Pause()).children(paused ? "Resume" : "Pause"),
-      h.button.attr("id", "clear").on("click", new Clear()).children("Clear")
+      h.button.attr("id", "burst").on("click", Pad.Burst).children("Bloom"),
+      h.button.attr("id", "pause").on("click", Pad.Pause).children(paused ? "Resume" : "Pause"),
+      h.button.attr("id", "clear").on("click", Pad.Clear).children("Clear")
     )
   )
 })

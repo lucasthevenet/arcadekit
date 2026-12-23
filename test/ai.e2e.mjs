@@ -4,17 +4,16 @@ import { buildExample, test } from "./example-browser.mjs"
 import { Effect } from "effect"
 import { Session } from "arcadekit"
 import { Replay } from "arcadekit/replay"
-import { flowers, height, Meadow, MeadowLogic, Select, Weather, width } from "../examples/ai/ai.ts"
+import { Controls, flowers, height, Meadow, MeadowLogic, width } from "../examples/ai/ai.ts"
 
 test("the garden simulation matches Node for 610 ticks and reacts to pointer and touch", async ({ browser }) => {
   // The bee takes shelter with nectar, then finishes its delivery and changes destination.
   const run = await Effect.runPromise(Effect.gen(function*() {
     const session = yield* Session.run(Session.local(MeadowLogic), { record: true, checkpointInterval: 30 })
-    const send = message => session.send("0", Meadow.name, message)
     const checkpoints = []
     for (let tick = 1; tick <= 610; tick++) {
-      if (tick === 116) send(new Weather())
-      if (tick === 220) send(new Select({ flower: 2 }))
+      if (tick === 116) session.press("0", Controls.Weather)
+      if (tick === 220) session.press("0", Controls.Select({ flower: 2 }))
       yield* session.tick()
       const model = session.model(Meadow)
       if (tick === 388) {

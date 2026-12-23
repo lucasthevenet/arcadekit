@@ -116,11 +116,11 @@ it.live("a child can switch from Three to Canvas without replacing its parallel 
     let starts = 0
     const Table = Scene.local({ name: "Table", model: Schema.Struct({ start: Schema.Int }) })
     const TableLogic = Table.logic({ init: () => ({ start: ++starts }) })
-    const Lobby = Scene.local({ name: "Lobby", messages: [Switch], model: Schema.Struct({ flat: Schema.Boolean }) })
+    const Lobby = Scene.local({ name: "Lobby", accepts: [Switch], model: Schema.Struct({ flat: Schema.Boolean }) })
     const LobbyLogic = Lobby.logic({
       init: () => ({ flat: false }),
       children: () => ({ table: Scene.child(TableLogic) }),
-      update: { Switch: $ => $.set({ flat: true }) }
+      on: { Switch: $ => $.set({ flat: true }) }
     })
     const Board = Three.configure({ preserveDrawingBuffer: true }).scene(TableLogic).make({
       size: [96, 48],

@@ -7,7 +7,7 @@ Imagine pressing Space just before the first gem. Three things have to happen. T
 
 ## Read the input
 
-A **scene** describes the rules of a game. Gem Run asks for a single button called `jump`. The game connects Space, a click and a tap to that button. The scene receives the same value for all three.
+A **scene** describes the rules of a game. Gem Run asks for a single button called `Jump`. The game connects Space, a click and a tap to that button. The scene receives the same value for all three.
 
 ## Advance one tick
 
@@ -20,7 +20,8 @@ const walk = yield* Story.simulate(RunLogic)
 walk.tick()
 
 const leap = yield* Story.simulate(RunLogic)
-leap.press(Player.Id.make("0"), Pad.jump)
+leap.hold(Player.Id.make("0"), Pad.Jump, true)
+leap.tick()
 ```
 
 | Model | Distance from the left | Height above ground |

@@ -5,17 +5,17 @@
  * connection plays, and `$.input` holds only that member's controls.
  */
 import { Schema } from "effect"
-import { Input, Event, Message, Player, Scene } from "arcadekit"
+import { Input, Message, Player, Scene } from "arcadekit"
 
 export const lanes = ["coral", "mint"] as const
 const cooldown = 30
 
-export class Dash extends Message.player("Dash") {}
-export class Dashed extends Event.make("Dashed") {}
-export class Tired extends Event.make("Tired") {}
+export class Dashed extends Message.make("Dashed") {}
+export class Tired extends Message.make("Tired") {}
 
-export const Pad = Input.actions("race", {
-  move: Input.axis([Input.keys("KeyD", "KeyA"), Input.padAxis("LeftX", { deadZone: 0.15 })], { steps: 127 })
+export const Pad = Input.actions("Race", {
+  Move: Input.axis([Input.keys("KeyD", "KeyA"), Input.padAxis("LeftX", { deadZone: 0.15 })], { steps: 127 }),
+  Dash: Input.button([Input.key("Space"), Input.pad("South")])
 })
 
 export const Car = Scene.simulation({
@@ -23,15 +23,14 @@ export const Car = Scene.simulation({
   key: Player.Id,
   props: Schema.Struct({ lane: Schema.Literals(lanes) }),
   model: Schema.Struct({ x: Schema.Finite, ready: Schema.Int }),
-  messages: [Dash],
-  events: [Dashed, Tired],
+  emits: [Dashed, Tired],
   input: Pad
 })
 export const Track = Scene.simulation({ name: "Track" })
 
 export const CarLogic = Car.logic({
   init: () => ({ x: 0, ready: 0 }),
-  update: {
+  on: {
     Dash($) {
       if ($.model.ready > $.tick) return $.emit(new Tired())
       // The random jump is the same on every peer, because the stream is part of the replicated state.
@@ -39,7 +38,7 @@ export const CarLogic = Car.logic({
       return $.evolve({ x: x => x + jump, ready: $.tick + cooldown }).emit(new Dashed())
     }
   },
-  step: $ => $.evolve({ x: x => x + $.input.move })
+  step: $ => $.evolve({ x: x => x + $.input.Move })
 })
 
 export const TrackLogic = Track.logic({

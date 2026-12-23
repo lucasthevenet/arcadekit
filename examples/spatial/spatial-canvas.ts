@@ -2,7 +2,7 @@ import { Effect, Layer } from "effect"
 import { KeyValueStore } from "effect/persistence"
 import { Input } from "arcadekit"
 import { Canvas, Browser } from "arcadekit/browser"
-import { Configure, positions, Scanner, size, SurveyLogic, systems } from "./spatial.ts"
+import { positions, Scanner, size, SurveyLogic, systems } from "./spatial.ts"
 
 const stars = Array.from({ length: 235 }, (_, i) => ({
   x: (i * 131 + i * i * 19) % 960, y: (i * 179 + Math.floor(i / 3) * 71) % 480
@@ -65,7 +65,7 @@ export const Chart = Canvas.scene(SurveyLogic).make({
 const SurveyView = Browser.scene(SurveyLogic).make({
   view: (h, m) => {
     const configure = (mode = m.mode, paused = m.paused, radius = m.radius) =>
-      new Configure({ mode, paused, radius })
+      Scanner.Configure({ mode, paused, radius })
     return h.div(
       h.header(
         h.h1("Orbit survey"),

@@ -35,14 +35,14 @@ const options = { props: { course: "cove" }, roster: [keeper], seed: 7 } as cons
 
 it.effect("resuming in lamp range preserves the next tick", () => Effect.gen(function*() {
   const played = yield* Story.simulate(RunLogic, options)
-  played.hold(keeper, Boat.steer, 1)
+  played.hold(keeper, Boat.Steer, 1)
   played.tick(114)
 
   const resumed = yield* Story.simulate(RunLogic, options)
   resumed.restore(played.checkpoint())
   for (const story of [played, resumed]) {
-    story.hold(keeper, Boat.steer, 0)
-    story.press(keeper, Boat.lamp)
+    story.hold(keeper, Boat.Steer, 0)
+    story.press(keeper, Boat.Lamp)
   }
   expect(resumed.model(Run)!.lit).toBe(1)
   expect(resumed.checkpoint()).toBe(played.checkpoint())
@@ -107,14 +107,14 @@ This test plays a clear with the menus around it, checks the saved record and re
 it.effect("a clear is saved, shown, and replays to the same end", () =>
   Effect.gen(function*() {
     const story = yield* open
-    yield* story.press(0, Menu.confirm)
+    yield* story.press(0, Menu.Confirm)
     let recording = yield* story.recording(Run)
     for (const [steer, ticks] of [[1, 118], [-1, 124], [1, 60]] as const) {
-      yield* story.hold(0, Boat.steer, steer)
+      yield* story.hold(0, Boat.Steer, steer)
       yield* story.tick(ticks)
-      yield* story.hold(0, Boat.steer, 0)
+      yield* story.hold(0, Boat.Steer, 0)
       recording = yield* story.recording(Run)
-      yield* story.press(0, Boat.lamp)
+      yield* story.press(0, Boat.Lamp)
     }
     yield* story.tick(2)
     const model = yield* story.model(Campaign)

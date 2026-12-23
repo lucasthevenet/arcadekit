@@ -4,14 +4,14 @@
  * against the code the package ships.
  *
  * - Scene records. The model's `Scene` and the kernel's compiled record are the same shape, so the adapter is a cast.
- * - Frames. The model calls a player message a `note`; the shipped frame calls it a `message`.
+ * - Frames. The model calls a message from outside the tick a `note`; the shipped frame calls it a `message`.
  * - Devices. The model samples two snapshots; the package samples an ordered stream, so the snapshots are replayed
  *   into a real `Input.sampler`, which is what makes the press and press-group checks test production code.
  */
 import * as Context from "effect/Context"
 import { Input as Pads } from "arcadekit"
 import type { KernelDriver, Machine, Peer } from "./scene-kernel-model/driver.ts"
-import type { Bindings, Devices } from "./scene-kernel-model/host.ts"
+import type { Bindings, Choices, Devices } from "./scene-kernel-model/host.ts"
 import type { Fact, Frame, Input, Note, Probe, Program, State } from "./scene-kernel-model/kernel.ts"
 import { program } from "../packages/arcadekit/src/internal/kernel/program.js"
 import type { Frame as Shipped, Input as Carried, Record_, State as Committed } from "../packages/arcadekit/src/internal/kernel/records.js"
@@ -29,7 +29,8 @@ const report = (frame: Shipped): Frame => ({
 const given = (input: Input): Carried => ({
   roster: input.roster,
   frames: Object.fromEntries(Object.entries(input.frames).map(([player, frame]) => [player, carry(frame)])),
-  ...(input.confirmed && { confirmed: input.confirmed })
+  ...(input.confirmed && { confirmed: input.confirmed }),
+  ...(input.authority !== undefined && { authority: input.authority })
 })
 const taken = (input: Carried): Input => ({
   roster: input.roster,
@@ -44,9 +45,10 @@ const watched = (probe: Probe | undefined) => ({
 
 /**
  * Replay two device snapshots into a sampler. The sources that were already down are settled with one discarded
- * sample, so only this tick's edges remain, and a tap goes down and up before the sample that reports it.
+ * sample, so only this tick's edges remain, and a tap goes down and up before the sample that reports it. A choice
+ * comes from no device, so it joins the sampled frame as a click does.
  */
-function sample(bindings: Bindings, before: Devices, now: Devices, notes: readonly Note[] = []): Frame {
+function sample(bindings: Bindings, before: Devices, now: Devices, choices: Choices = {}): Frame {
   const actions = Object.entries(bindings).map(([id, sources]) =>
     ({ id, control: Pads.button(sources.map(source => Pads.key(source))) }))
   const seat = Pads.sampler({ actions })
@@ -58,8 +60,9 @@ function sample(bindings: Bindings, before: Devices, now: Devices, notes: readon
     seat.key(source, true)
     seat.key(source, false)
   }
-  const frame = seat.sample()
-  return { actions: { ...now.axes, ...frame.actions }, groups: frame.groups, notes }
+  const { actions: sampled, groups } = seat.sample()
+  const made = Object.entries(choices).flatMap(([id, all]) => all.map(data => ({ id, data })))
+  return report(Pads.raise({ ...Pads.neutral, actions: { ...now.axes, ...sampled }, groups }, ...made))
 }
 
 /** `machine` and `peer` drive the kernel directly, so they need the program behind an adapter, not the adapter. */
@@ -88,9 +91,9 @@ export const productionDriver: KernelDriver = {
       get shell() { return inner.shell as unknown as State },
       get state() { return inner.state as unknown as State },
       get recording() { return inner.recording.map(taken) },
-      tick(devices, notes = {}) {
+      tick(devices, choices = {}) {
         const raw = Object.fromEntries(seats.map(seat =>
-          [seat, carry(sample(bindings, before[seat] ?? idle, devices[seat] ?? idle, notes[seat]))]))
+          [seat, carry(sample(bindings, before[seat] ?? idle, devices[seat] ?? idle, choices[seat]))]))
         before = devices
         inner.tick(raw)
       }

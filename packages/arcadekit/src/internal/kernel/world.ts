@@ -17,8 +17,8 @@ export interface Ground {
   readonly view: () => unknown
   /** Apply a change a handler's transition recorded, once that transition is accepted. */
   readonly write: (change: (world: never) => undefined) => void
-  /** Run this world's systems around the two halves of round 0, in phase order. */
-  readonly round: (frame: WorldFrame, update: () => void, gameplay: () => void) => void
+  /** Run this world's systems in phase order, around what the scene handles in round 0 and its `step`. */
+  readonly round: (frame: WorldFrame, handlers: () => void, step: () => void) => void
   /** The world as the commit stores it on the node. */
   readonly finish: () => unknown
   readonly revoke: () => void
@@ -36,7 +36,7 @@ function around<V, W>(transaction: Transaction<V, W>): Ground {
         throw new TypeError("World edits must be synchronous and return undefined")
       }
     },
-    round: (frame, update, gameplay) => transaction.execute(frame, update, gameplay),
+    round: (frame, handlers, step) => transaction.execute(frame, handlers, step),
     finish() {
       open = false
       return transaction.finish()

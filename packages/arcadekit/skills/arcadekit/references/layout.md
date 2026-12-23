@@ -27,7 +27,7 @@ beacon-run/
     run/          Course.ts, controls.ts, Run.ts        the shared rules and the actions they use
     harbor/       Harbor.ts, Traffic.ts                 course selection and ferry traffic
     game/         Campaign.ts                           which screen is open, and what follows a run
-                  Pause.ts, Results.ts                  the screens around a run
+                  PauseMenu.ts, Results.ts              the screens around a run
     web/          CampaignScreen.ts, panels.ts          drawing
                   main.ts                               entry, devices and services
     profile/      BestTimes.ts                          versioned local records
@@ -49,13 +49,13 @@ A contract knows no other scene's logic, so any file can import it. Logic import
 | Responsibility | Owns | May depend on |
 | --- | --- | --- |
 | Actions | Names, control kinds and default bindings | Nothing else in the game |
-| Contract | Props, model, input, messages, events, `shares`, `captures` | Actions, schemas and other contracts' types |
+| Contract | Props, model, input, `accepts`, `emits`, `shares`, `captures` | Actions, schemas and other contracts' types |
 | Logic | Handlers, timers, children, `uses` | Contracts, pure gameplay modules, children's logic. In a local scene, services too. |
 | View | Drawing, layout and feedback | Its logic, contracts it reads, the renderer |
 | Entry | Startup, service Layers, asset lifetimes and shutdown | The root view and platform implementations |
 | Tests | Stories, invariants, device sequences and replay fixtures | The narrowest boundary that exercises the behavior |
 
-Put a contract and its logic in one file while only the parent uses them. Split them when two scenes need each other, or when a scene is read from a file its logic already imports. Keep events next to the contract that emits them. Group by gameplay feature as the code grows.
+Put a contract and its logic in one file while only the parent uses them. Split them when two scenes need each other, or when a scene is read from a file its logic already imports. Keep a message next to the contract that accepts or emits it. Group by gameplay feature as the code grows.
 
 A multiplayer client and server share the simulation. Keep credentials, authorization and private data in the server.
 

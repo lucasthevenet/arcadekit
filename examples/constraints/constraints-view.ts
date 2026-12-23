@@ -1,13 +1,11 @@
 import { Effect, Fiber, Layer, Schema } from "effect"
 import { KeyValueStore } from "effect/persistence"
-import { Input, Message, Scene, Session } from "arcadekit"
+import { Input, Scene, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Rapier2D } from "@arcadekit/rapier/2d"
-import { BellWalk, BellWalkLogic, direction, Hike, pin, Steer } from "./constraints.ts"
+import { BellWalk, BellWalkLogic, direction, Hike, pin } from "./constraints.ts"
 
-class Restart extends Message.make("Restart") {}
-class Hold extends Message.make("Hold", { input: { by: direction } }) {}
-const Page = Input.actions("trail", { restart: Input.button([Input.key("KeyR")]) })
+const Page = Input.actions("Trail", { Restart: Input.button([Input.key("KeyR")]) })
 const Trail = Scene.local({
   name: "Trail",
   model: Schema.Struct({
@@ -15,21 +13,19 @@ const Trail = Scene.local({
     /** The way the held on-screen button points, or 0. */
     by: direction
   }),
-  messages: [Restart, Hold], input: { restart: Page.restart, walk: Hike.walk }
+  input: { ...Page, ...Hike }
 })
 const arrow = { "-1": "←", "1": "→" }
-const again = (m: { readonly run: number }) => ({ run: m.run + 1, by: 0 as const })
 
 const TrailLogic = Trail.logic({
   uses: [Scene.optional(BellWalk)],
   // A new walk is a new session of the same mountain.
   children: ({ model }) => ({ walk: Session.local(BellWalkLogic, { key: String(model.run) }) }),
   init: () => ({ run: 0, by: 0 }),
-  update: {
-    Restart: $ => $.set(again($.model)),
-    Hold: ($, { by }) => $.evolve({ by }).send(BellWalk, new Steer({ by }))
-  },
-  press: { restart: $ => $.set(again($.model)) }
+  on: {
+    Restart: $ => $.set({ run: $.model.run + 1, by: 0 }),
+    Steer: ($, { by }) => $.evolve({ by })
+  }
 })
 
 const TrailView = Browser.scene(TrailLogic).make({
@@ -37,13 +33,13 @@ const TrailView = Browser.scene(TrailLogic).make({
     const trail = h.get(BellWalk)
     if (trail === undefined) return h.p("Preparing the trail…")
     const { hero, bell, rings } = trail
-    const walk = h.actions.walk || model.by
+    const walk = h.actions.Walk || model.by
     const hold = (id: string, by: -1 | 1, label: string) =>
       h.button.attrs({ id, "aria-label": label })
-        .on("pointerdown", new Hold({ by }), { capturePointer: true })
-        .on("pointerup", new Hold({ by: 0 })).on("pointercancel", new Hold({ by: 0 })).children(arrow[by])
+        .on("pointerdown", Hike.Steer({ by }), { capturePointer: true })
+        .on("pointerup", Hike.Steer({ by: 0 })).on("pointercancel", Hike.Steer({ by: 0 })).children(arrow[by])
     return h.main(
-      h.header(h.h1("Bell Walk"), h.button.attr("id", "reset").on("click", new Restart()).children("↻ Restart")),
+      h.header(h.h1("Bell Walk"), h.button.attr("id", "reset").on("click", Page.Restart).children("↻ Restart")),
       h.section(
         h.svg.attrs({
           viewBox: "0 0 1000 480", role: "img",

@@ -5,14 +5,14 @@ import { Player, Session } from "arcadekit"
 import { SessionHost } from "arcadekit/server"
 import { Story } from "arcadekit/testing"
 import { Transport } from "arcadekit/transport"
-import { Court, CourtLogic, Nudge, Pad, Paddle, room, Serve } from "../examples/server/server.ts"
+import { Court, CourtLogic, Pad, Paddle, room } from "../examples/server/server.ts"
 
 const bay = (members: readonly string[] = ["0", "1"]) =>
   Story.simulate(CourtLogic, { seed: 7, roster: members.map(member => Player.Id.make(member)) })
 
 /** Put the ball in play and reach the first tick it moves on. */
 const rally = (story: Story.Story, by = "0") => {
-  story.submit(Player.Id.make(by), Court, new Serve())
+  story.raise(Player.Id.make(by), Pad.Serve)
   story.tick(12)
 }
 
@@ -22,10 +22,10 @@ describe("the court of Rally Bay", () => {
     story.tick()
     expect([...new Set(["0", "1"].map(member => story.model(Paddle, Player.Id.make(member))?.target))]).toEqual([200])
 
-    story.hold(Player.Id.make("0"), Pad.hold, true)
-    story.hold(Player.Id.make("0"), Pad.aim, -1)
-    story.hold(Player.Id.make("1"), Pad.hold, true)
-    story.hold(Player.Id.make("1"), Pad.aim, 1)
+    story.hold(Player.Id.make("0"), Pad.Hold, true)
+    story.hold(Player.Id.make("0"), Pad.Aim, -1)
+    story.hold(Player.Id.make("1"), Pad.Hold, true)
+    story.hold(Player.Id.make("1"), Pad.Aim, 1)
     story.tick(4)
     // Each paddle holds where its own player asked for, and the court moved the sides apart.
     expect(story.model(Paddle, Player.Id.make("0"))?.target).toBe(48)
@@ -49,7 +49,7 @@ describe("the court of Rally Bay", () => {
   it.effect("holds the rally until the serve lands, then moves the ball", () => Effect.gen(function*() {
     const story = yield* bay()
     story.tick()
-    story.submit(Player.Id.make("0"), Court, new Serve())
+    story.raise(Player.Id.make("0"), Pad.Serve)
     story.tick()
     const served = story.model(Court)!
     expect(served.playing).toBe(true)
@@ -75,7 +75,7 @@ describe("the court of Rally Bay", () => {
   it.effect("takes a nudge from a paddle's own view with no control held", () => Effect.gen(function*() {
     const story = yield* bay()
     story.tick()
-    story.submit(Player.Id.make("1"), Paddle, new Nudge({ by: 46 }), Player.Id.make("1"))
+    story.raise(Player.Id.make("1"), Pad.Nudge({ by: 46 }))
     story.tick(3)
     expect(story.model(Paddle, Player.Id.make("1"))?.target).toBe(246)
     expect(story.model(Court)!.blue.y).toBeGreaterThan(200)
@@ -114,7 +114,7 @@ describe("a page joining the court", () => {
       const client = yield* SessionHost.join(CourtLogic, mine, { ...wire, player: seat.player })
       // One press, sampled on the first tick of the page, while the start packet has only just been read.
       yield* client.tick({
-        actions: { [Pad.serve.id]: { held: true, pressed: true } }, groups: [[Pad.serve.id]], messages: []
+        actions: { [Pad.Serve.id]: { held: true, pressed: true } }, groups: [[Pad.Serve.id]], messages: []
       })
       yield* Effect.yieldNow
       yield* Effect.orDie(host.advance())

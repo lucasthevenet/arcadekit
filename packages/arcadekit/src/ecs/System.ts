@@ -2,7 +2,6 @@ import * as Pipeable from "effect/Pipeable"
 import type * as Input from "../input/actions.js"
 import type * as Player from "../Player.js"
 import type * as Message from "../Message.js"
-import type * as Event from "../Event.js"
 import type { Random } from "../internal/world.js"
 import type { Commands } from "./Commands.js"
 import type * as Component from "./Component.js"
@@ -23,10 +22,12 @@ export interface Spec<C extends Component.Any = Component.Any, R extends Resourc
   readonly write?: Readonly<Record<string, R>>
   readonly commands?: boolean
   readonly relations?: readonly L[]
-  readonly messages?: readonly (Message.Any & { readonly source?: never })[]
-  readonly events?: readonly Event.Any[]
-  /** The actions this system reads, under the names it reads them by. */
-  readonly actions?: Input.Group
+  /** What this system sends its own scene, which handles it before the next system runs. The scene accepts each one. */
+  readonly sends?: readonly (Message.Any & { readonly source?: never })[]
+  /** What this system emits for the scenes and policies that listen to its scene. The scene emits each one. */
+  readonly emits?: readonly Message.Any[]
+  /** The axes and buttons this system reads, under the names it reads them by. The scene lists each one in `input`. */
+  readonly actions?: Readonly<Record<string, Input.Action<string, Input.Axis | Input.Button>>>
   readonly after?: readonly string[]
   readonly before?: readonly string[]
   readonly every?: number
@@ -40,8 +41,7 @@ type Resources<S extends Spec> = {
 }
 
 type Relations<S extends Spec> = S extends { relations: readonly Relation.Any[] } ? S["relations"][number] : never
-type Reads<S extends Spec> = S extends { actions: Input.Group }
-  ? { readonly [K in keyof S["actions"]]: Input.Value<S["actions"][K]> } : {}
+type Reads<S extends Spec> = S extends { actions: Input.Group } ? Input.Values<S["actions"]> : {}
 
 /** One member of the roster with the actions this system reads, as that member's frame left them after routing. */
 export interface Seated<A> {
@@ -58,8 +58,8 @@ export type Context<S extends Spec> = Time & Relation.Reader<Relations<S>> & {
   /** Every member of the roster in slot order, with what this system's actions held for that member. */
   readonly seats: readonly Seated<Reads<S>>[]
 } & (S extends { query: Query.Query } ? { readonly rows: Query.Rows<S["query"]> } : {}) &
-  (S extends { messages: readonly Message.Any[] } ? { readonly send: (message: S["messages"][number]["Type"]) => undefined } : {}) &
-  (S extends { events: readonly Event.Any[] } ? { readonly emit: (event: S["events"][number]["Type"]) => undefined } : {}) &
+  (S extends { sends: readonly Message.Any[] } ? { readonly send: (message: S["sends"][number]["Type"]) => undefined } : {}) &
+  (S extends { emits: readonly Message.Any[] } ? { readonly emit: (message: S["emits"][number]["Type"]) => undefined } : {}) &
   (S extends { commands: true } ? Commands<Component.Any, Relations<S>> : {})
 
 export interface System<S extends Spec = Spec> extends Pipeable.Pipeable {
@@ -99,8 +99,8 @@ export function define<const S extends Spec>(name: string, spec: S) {
     ...(spec.write && { write: Object.freeze({ ...spec.write }) }),
     ...(spec.actions && { actions: Object.freeze({ ...spec.actions }) }),
     ...(spec.relations && { relations: Object.freeze([...spec.relations]) }),
-    ...(spec.messages && { messages: Object.freeze([...spec.messages]) }),
-    ...(spec.events && { events: Object.freeze([...spec.events]) }),
+    ...(spec.sends && { sends: Object.freeze([...spec.sends]) }),
+    ...(spec.emits && { emits: Object.freeze([...spec.emits]) }),
     ...(spec.before && { before: Object.freeze([...spec.before]) }),
     ...(spec.after && { after: Object.freeze([...spec.after]) })
   }

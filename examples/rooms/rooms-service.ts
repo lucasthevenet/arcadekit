@@ -49,8 +49,8 @@ function pacer(member: Member, seat: number) {
       const tick = client.session.progress().predicted + 1
       const pull = tick >= countdown && tick % 38 === 0
       yield* Effect.orDie(client.advance({
-        actions: { [Pad.trim.id]: { held: pull, pressed: pull } },
-        groups: pull ? [[Pad.trim.id]] : [], messages: []
+        actions: { [Pad.Trim.id]: { held: pull, pressed: pull } },
+        groups: pull ? [[Pad.Trim.id]] : [], messages: []
       }))
       yield* Effect.sleep(Math.round(wire.dt * 1000))
     }

@@ -4,10 +4,8 @@
  * This is the whole contract: a program for one tree, the sampler, the prediction, a machine of two tiers, a rollback
  * peer, and the two neutral values. `test/scene-kernel.production.ts` implements it for the kernel the package ships.
  */
-import { type Bindings, type Devices, idle, machine, peer, predict, sample } from "./host.ts"
-import {
-  type Fact, type Frame, type Input, neutral, type Note, program, type Program, type Scene, type State
-} from "./kernel.ts"
+import { type Bindings, type Choices, type Devices, idle, machine, peer, predict, sample } from "./host.ts"
+import { type Fact, type Frame, type Input, neutral, program, type Program, type Scene, type State } from "./kernel.ts"
 
 /** One machine: local scenes in front, one session behind them. */
 export interface Machine {
@@ -18,7 +16,7 @@ export interface Machine {
   /** The frames after the local pass, which is what a replay needs. */
   readonly recording: readonly Input[]
   readonly tick: (
-    devices: Readonly<Record<string, Devices>>, notes?: Readonly<Record<string, readonly Note[]>>
+    devices: Readonly<Record<string, Devices>>, choices?: Readonly<Record<string, Choices>>
   ) => void
 }
 
@@ -26,7 +24,7 @@ export interface Machine {
 export interface Peer {
   readonly state: State
   readonly mispredicted: number
-  /** Confirmed events, in tick order, as a local scene hears them. */
+  /** What confirmed ticks emitted, in tick order, as a local scene hears it. */
   readonly heard: readonly Fact[]
 }
 
@@ -36,8 +34,11 @@ export interface KernelDriver {
     readonly tier?: "simulation" | "local"
     readonly globals?: readonly string[]
   }) => Program
-  /** Devices and bindings to one seat's raw frame. Press edges and press groups are found here and nowhere later. */
-  readonly sample: (bindings: Bindings, before: Devices, now: Devices, notes?: readonly Note[]) => Frame
+  /**
+   * One seat's raw frame, from its devices, its bindings and what its views chose. Press edges and press groups are
+   * found here and nowhere later.
+   */
+  readonly sample: (bindings: Bindings, before: Devices, now: Devices, choices?: Choices) => Frame
   /** The guess for a frame that has not arrived: held values continue and nothing happens twice. */
   readonly predict: (frame: Frame) => Frame
   readonly machine: (

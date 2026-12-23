@@ -2,20 +2,20 @@ import { Effect, Fiber, Schema } from "effect"
 import { Input, Scene } from "arcadekit"
 import { Canvas, Browser } from "arcadekit/browser"
 
-export const Pad = Input.actions("rink", {
-  steer: Input.axis([Input.keys("ArrowLeft", "ArrowRight")])
+export const Pad = Input.actions("Rink", {
+  Steer: Input.axis([Input.keys("ArrowLeft", "ArrowRight")])
 })
 
 export const Rink = Scene.simulation({
   name: "Rink",
-  input: { steer: Pad.steer },
+  input: { Steer: Pad.Steer },
   model: Schema.Struct({ x: Schema.Finite })
 })
 
 export const RinkLogic = Rink.logic({
   init: () => ({ x: 160 }),
   step: $ => $.evolve({
-    x: x => Math.max(8, Math.min(312, x + $.input.steer * 120 * $.dt))
+    x: x => Math.max(8, Math.min(312, x + $.input.Steer * 120 * $.dt))
   })
 })
 

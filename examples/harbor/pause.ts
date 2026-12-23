@@ -1,12 +1,12 @@
 import { Schema } from "effect"
-import { Event, Scene } from "arcadekit"
+import { Message, Scene } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { App, ToTitle } from "./app-contract.ts"
 import { System } from "./controls.ts"
 import { Menu, MenuLogic, MenuView } from "./menu.ts"
 import { Settings, SettingsLogic, SettingsView } from "./settings.ts"
 
-class Resumed extends Event.make("Resumed", {}) {}
+class Resumed extends Message.make("Resumed", {}) {}
 
 /**
  * The modal. It exists only while paused, and existing is what blocks gameplay input. It belongs to the seat that
@@ -15,7 +15,7 @@ class Resumed extends Event.make("Resumed", {}) {}
 export const PauseMenu = Scene.local({
   name: "PauseMenu",
   model: Schema.Struct({ settings: Schema.Boolean }),
-  events: [Resumed],
+  emits: [Resumed],
   captures: "all"
 })
 
@@ -55,15 +55,14 @@ const PauseMenuView = Browser.scene(PauseMenuLogic).make({
 export const Pause = Scene.local({
   name: "Pause",
   model: Schema.Struct({ open: Schema.Boolean }),
-  input: { pause: System.pause }
+  input: { Pause: System.Pause }
 })
 
 const PauseLogic = Pause.logic({
   uses: [Scene.optional(PauseMenu)],
   children: ({ model }) => ({ menu: model.open && Scene.child(PauseMenuLogic) }),
   init: () => ({ open: false }),
-  press: { pause: $ => $.evolve({ open: open => !open }) },
-  on: { PauseMenu: { Resumed: $ => $.set({ open: false }) } }
+  on: { Pause: $ => $.evolve({ open: open => !open }), PauseMenu: { Resumed: $ => $.set({ open: false }) } }
 })
 
 export const PauseView = Browser.scene(PauseLogic).make({

@@ -4,8 +4,7 @@ import { Input } from "arcadekit"
 import { Canvas, Browser } from "arcadekit/browser"
 import { Vec2 } from "arcadekit/math"
 import {
-  Advance, Controls, flowers, height, home, MeadowLogic, type Model, Pause, PatrolLogic, Reset, Select, sites, Sky,
-  Weather, width
+  Controls, flowers, height, home, MeadowLogic, type Model, PatrolLogic, sites, Sky, width
 } from "./ai.ts"
 import { bee, meadow, paint } from "./meadow-art.ts"
 
@@ -24,7 +23,7 @@ export const play = (element: HTMLElement) => Effect.scoped(Effect.gen(function*
     c.lineTo(2, 21)
     c.stroke()
   })
-  const choices = ([0, 1, 2] as const).map(flower => new Select({ flower }))
+  const choices = ([0, 1, 2] as const).map(flower => Controls.Select({ flower }))
   const screen = Canvas.scene(MeadowLogic).make({
     size: [width * 2, height * 2],
     view(h, m) {
@@ -83,19 +82,19 @@ export const play = (element: HTMLElement) => Effect.scoped(Effect.gen(function*
       return h.div.class("hud").children(
         h.header(h.h1("Pollen Patrol"),
           h.nav.attr("aria-label", "Game controls").children(
-            h.button.attr("id", "weather").on("click", new Weather()).children(
+            h.button.attr("id", "weather").on("click", Controls.Weather).children(
               wet ? sun() : rain(), h.span.attr("id", "weatherLabel").children(wet ? "Clear sky" : "Make it rain")
             ),
-            h.button.attr("id", "pause").on("click", new Pause()).children(
+            h.button.attr("id", "pause").on("click", Controls.Pause).children(
               h.svg.attrs({ viewBox: "0 0 20 20", "aria-hidden": "true" }).children(m.paused
                 ? h.path.attrs({ d: "M5 3v14l12-7Z", fill: "currentColor" })
                 : h.path.attrs({ d: "M6 4v12M14 4v12", "stroke-width": "4" })),
               h.span.attr("id", "pauseLabel").children(m.paused ? "Resume" : "Pause")
             ),
             h.button.class("icon").attrs({ id: "advance", title: "Advance one tick while paused", "aria-label": "Step one tick" })
-              .disabled(!m.paused).on("click", new Advance()).children(icon("M5 5v14l10-7ZM19 4v16")),
+              .disabled(!m.paused).on("click", Controls.Advance).children(icon("M5 5v14l10-7ZM19 4v16")),
             h.button.class("icon").attrs({ id: "reset", title: "Reset", "aria-label": "Reset" })
-              .on("click", new Reset()).children(icon("M3 4v6h6 M3 10a9 9 0 1 1 2 8"))
+              .on("click", Controls.Reset).children(icon("M3 4v6h6 M3 10a9 9 0 1 1 2 8"))
           )
         ),
         h.viewport(screen, {

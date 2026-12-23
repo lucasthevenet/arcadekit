@@ -81,7 +81,7 @@ function offline(size: number) {
 function client(size: number, lead: number, changeEvery: number) {
   const { line } = Effect.runSync(Session.run(Session.local(swarm(size), { seats: 2 })))
   const seats = ["0", "1"]
-  const pushing: Input.Frame = { actions: { "bench.push": 1 }, groups: [], messages: [] }
+  const pushing: Input.Frame = { actions: { "Bench.Push": 1 }, groups: [], messages: [] }
   const frameAt = (tick: number) => Math.floor(tick / changeEvery) % 2 === 0 ? Input.neutral : pushing
   const predicted: number[] = []
   const confirmed: number[] = []

@@ -5,7 +5,7 @@
  * rules decides the gust, the cooldown and the finish, and a lane the room has seated nobody on sails at idle speed.
  */
 import { Schema } from "effect"
-import { Input, Message, Player, Scene } from "arcadekit"
+import { Input, Player, Scene } from "arcadekit"
 
 /** Which lane a seat of the match sails. Seat zero is Coral. */
 export const sides = ["red", "blue"] as const
@@ -17,11 +17,9 @@ export const finish = 2100
 export const countdown = 90
 export const gust = (tick: number) => Math.abs(tick % 48 - 24) / 24
 
-/** The trim button of a skipper's own view. A press of the control is the same ask on any device. */
-export class Trim extends Message.player("Trim") {}
-
-export const Pad = Input.actions("cup", {
-  trim: Input.button([Input.key("Space"), Input.pad("South")])
+/** Trimming the sail, by key, by gamepad or by the button of a skipper's own view. */
+export const Pad = Input.actions("Cup", {
+  Trim: Input.button([Input.key("Space"), Input.pad("South")])
 })
 
 export const Skipper = Scene.simulation({
@@ -30,8 +28,7 @@ export const Skipper = Scene.simulation({
   props: Schema.Struct({ side: Schema.Literals(sides) }),
   /** The tick this skipper last asked to pull on, or -1 while it never has. */
   model: Schema.Struct({ asked: Schema.Int }),
-  messages: [Trim],
-  input: { trim: Pad.trim },
+  input: Pad,
   shares: ({ model, props }) => ({ side: props.side, asked: model.asked })
 })
 
@@ -50,8 +47,7 @@ export const Course = Scene.simulation({
 export const SkipperLogic = Skipper.logic({
   uses: [Scene.optional(Course)],
   init: () => ({ asked: -1 }),
-  update: { Trim: $ => $.set({ asked: $.tick }) },
-  press: { trim: $ => $.set({ asked: $.tick }) }
+  on: { Trim: $ => $.set({ asked: $.tick }) }
 })
 
 export const CourseLogic = Course.logic({

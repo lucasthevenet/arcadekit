@@ -1,19 +1,19 @@
 import { Schema } from "effect"
-import { Event, Message, Scene } from "arcadekit"
+import { Input, Message, Scene } from "arcadekit"
 
-export class Boosted extends Event.make("Boosted", {
+export const Pad = Input.actions("Race", { Boost: Input.button([Input.key("Space")]) })
+
+export class Boosted extends Message.make("Boosted", {
   readyAt: Schema.Int
 }) {}
 
-export class CoolingDown extends Event.make("CoolingDown", {
+export class CoolingDown extends Message.make("CoolingDown", {
   remaining: Schema.Int
 }) {}
-export class Empty extends Event.make("Empty") {}
-export class RaceOver extends Event.make("RaceOver") {}
+export class Empty extends Message.make("Empty") {}
+export class RaceOver extends Message.make("RaceOver") {}
 
-export class Boost extends Message.player("Boost") {}
-
-export class Finished extends Event.make("Finished", {
+export class Finished extends Message.make("Finished", {
   runId: Schema.String,
   ticks: Schema.Int
 }) {}
@@ -25,8 +25,8 @@ export const Race = Scene.simulation({
     ticks: Schema.Int, distance: Schema.Int, charges: Schema.Int,
     readyAt: Schema.Int, finished: Schema.Boolean
   }),
-  messages: [Boost],
-  events: [Boosted, CoolingDown, Empty, RaceOver, Finished],
+  input: Pad,
+  emits: [Boosted, CoolingDown, Empty, RaceOver, Finished],
   // What a HUD or another scene may read.
   shares: ({ model }) => ({ distance: model.distance, charges: model.charges }),
   invariants: {
@@ -39,10 +39,10 @@ export const Race = Scene.simulation({
 export const RaceLogic = Race.logic({
   init: () => ({ ticks: 0, distance: 0, charges: 2, readyAt: 0, finished: false }),
 
-  update: {
+  on: {
     Boost: $ => {
       const { charges, finished, readyAt } = $.model
-      // Messages arrive before the step, so this is the tick that is about to run.
+      // Input is handled before the step, so this is the tick that is about to run.
       const tick = $.model.ticks + 1
       if (finished) return $.emit(new RaceOver())
       if (charges === 0) return $.emit(new Empty())

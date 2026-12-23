@@ -12,10 +12,12 @@ const Stored = Schema.Struct({
   })),
   stamped: Schema.Boolean
 })
+const Dock = Input.actions("Dock", {
+  Sail: Input.button(),
+  Deliver: Input.choice({ lose: Schema.Boolean })
+})
 class Look extends Message.make("Look") {}
-class Sail extends Message.make("Sail") {}
-class Deliver extends Message.make("Deliver", { input: { lose: Schema.Boolean } }) {}
-class Report extends Message.make("Report", { input: { stored: Stored, said: Schema.String } }) {}
+class Report extends Message.make("Report", { stored: Stored, said: Schema.String }) {}
 class Failed extends Message.make("Failed") {}
 
 const Pier = Scene.local({
@@ -28,7 +30,8 @@ const Pier = Scene.local({
     /** Null until the store was read once. */
     stored: Schema.NullOr(Stored), said: Schema.String
   }),
-  messages: [Look, Sail, Deliver, Report, Failed]
+  input: Dock,
+  accepts: [Look, Report, Failed]
 })
 
 const play = Effect.gen(function*() {
@@ -77,6 +80,12 @@ const play = Effect.gen(function*() {
       return { run: 0, sailing: false, busy: true, stored: null, said: "" }
     },
     on: {
+      Sail: $ => $.evolve({ run: n => n + 1, sailing: true, busy: true, said: "Crossing the harbor…" }),
+      Deliver: ($, { lose }) =>
+        $.evolve({ busy: true }).run(report(deliver(lose, $.model.stored?.parcel?.status === "dead"))),
+      Look: $ => $.run(report(Effect.succeed(""))),
+      Report: ($, { stored, said }) => $.evolve({ stored, said, busy: false, sailing: false }),
+      Failed: $ => $.evolve({ said: "Unable to save this delivery." }),
       Crossing: {
         // The policy writes the parcel outside the tick, so wait until the store has it.
         Finished: $ => $.run(report(queue.awaitStored(crossing).pipe(
@@ -84,14 +93,6 @@ const play = Effect.gen(function*() {
           Effect.as($.model.stored?.parcel ? "This crossing already has a result." : "Crossing saved. The parcel is ready.")
         )))
       }
-    },
-    update: {
-      Look: $ => $.run(report(Effect.succeed(""))),
-      Sail: $ => $.evolve({ run: n => n + 1, sailing: true, busy: true, said: "Crossing the harbor…" }),
-      Deliver: ($, { lose }) =>
-        $.evolve({ busy: true }).run(report(deliver(lose, $.model.stored?.parcel?.status === "dead"))),
-      Report: ($, { stored, said }) => $.evolve({ stored, said, busy: false, sailing: false }),
-      Failed: $ => $.evolve({ said: "Unable to save this delivery." })
     }
   })
 
@@ -115,11 +116,11 @@ const play = Effect.gen(function*() {
           h.span.attr("id", "award").children(stored && (stamped ? "1 stamp" : "0 stamps"))
         ),
         h.nav(
-          h.button.attr("id", "sail").disabled(busy).on("click", new Sail()).children(parcel ? "Sail again" : "Sail"),
+          h.button.attr("id", "sail").disabled(busy).on("click", Dock.Sail).children(parcel ? "Sail again" : "Sail"),
           h.button.attr("id", "lose").disabled(busy || parcel?.status !== "pending" || stamped)
-            .on("click", new Deliver({ lose: true })).children("Lose reply"),
+            .on("click", Dock.Deliver({ lose: true })).children("Lose reply"),
           h.button.attr("id", "retry").disabled(busy || !parcel || parcel.status === "delivered")
-            .on("click", new Deliver({ lose: false })).children(parcel?.status === "dead" ? "Redrive" : "Deliver")
+            .on("click", Dock.Deliver({ lose: false })).children(parcel?.status === "dead" ? "Redrive" : "Deliver")
         ),
         h.div.attr("role", "status").children(said),
         h.p(hint)

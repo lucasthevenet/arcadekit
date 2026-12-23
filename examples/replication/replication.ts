@@ -25,17 +25,17 @@ export type Treasure = typeof kind.Type
 const sonar = { x: 0, y: 0.2, width: 1, height: 0.72 }
 
 /** Steering. A drag on the sonar aims the submarine; the keys push it. */
-export const Dive = Input.actions("reef", {
-  x: Input.axis([Input.keys("ArrowLeft", "ArrowRight"), Input.keys("KeyA", "KeyD"), Input.padAxis("LeftX")]),
-  y: Input.axis([Input.keys("ArrowUp", "ArrowDown"), Input.keys("KeyW", "KeyS"), Input.padAxis("LeftY")]),
-  aimX: Input.axis([Input.pointer("x", { zone: sonar })], { steps: 255 }),
-  aimY: Input.axis([Input.pointer("y", { zone: sonar })], { steps: 255 }),
+export const Dive = Input.actions("Reef", {
+  X: Input.axis([Input.keys("ArrowLeft", "ArrowRight"), Input.keys("KeyA", "KeyD"), Input.padAxis("LeftX")]),
+  Y: Input.axis([Input.keys("ArrowUp", "ArrowDown"), Input.keys("KeyW", "KeyS"), Input.padAxis("LeftY")]),
+  AimX: Input.axis([Input.pointer("x", { zone: sonar })], { steps: 255 }),
+  AimY: Input.axis([Input.pointer("y", { zone: sonar })], { steps: 255 }),
   /** Held while a finger or the mouse is on the sonar, which is when the submarine steers to it. */
-  point: Input.button([Input.press({ zone: sonar })])
+  Point: Input.button([Input.press({ zone: sonar })])
 })
 
 /** One pilot took one specimen, so the reef puts that site on its cooldown. */
-export class Taken extends Message.make("Taken", { input: { site: Schema.Int } }) {}
+export class Taken extends Message.make("Taken", { site: Schema.Int }) {}
 
 const site = Schema.Struct({ ...point, kind, ready: Schema.Int })
 const places = [
@@ -50,7 +50,7 @@ const clamp = (x: number, low: number, high: number) => Math.max(low, Math.min(x
 export const Reef = Scene.simulation({
   name: "LanternReef",
   model: Schema.Struct({ sites: Schema.Array(site) }),
-  messages: [Taken],
+  accepts: [Taken],
   shares: ({ model }) => model
 })
 
@@ -63,7 +63,7 @@ export const Pilot = Scene.simulation({
   key: Player.Id,
   props: Schema.Struct({ slot: Schema.Int }),
   model: Schema.Struct({ ...hull, target: kind, count: Schema.Int }),
-  input: { x: Dive.x, y: Dive.y, aimX: Dive.aimX, aimY: Dive.aimY, point: Dive.point },
+  input: { X: Dive.X, Y: Dive.Y, AimX: Dive.AimX, AimY: Dive.AimY, Point: Dive.Point },
   shares: ({ model }) => ({ x: model.x, y: model.y, facing: model.facing }),
   invariants: { onTheReef: ({ model }) => model.x >= 36 && model.x <= width - 36 }
 })
@@ -75,9 +75,9 @@ export const PilotLogic = Pilot.logic({
     ? { x: 300, y: 240, facing: 1, target: "Starfish" as const, count: 0 }
     : { x: 660, y: 240, facing: -1, target: "Scallop" as const, count: 0 },
   step($) {
-    const steering = $.input.point
-    const dx = steering ? (($.input.aimX + 1) * width / 2 - $.model.x) / 6 : $.input.x
-    const dy = steering ? (($.input.aimY + 1) * height / 2 - $.model.y) / 6 : $.input.y
+    const steering = $.input.Point
+    const dx = steering ? (($.input.AimX + 1) * width / 2 - $.model.x) / 6 : $.input.X
+    const dy = steering ? (($.input.AimY + 1) * height / 2 - $.model.y) / 6 : $.input.Y
     const speed = 6 / Math.max(1, Math.hypot(dx, dy))
     const x = clamp($.model.x + dx * speed, 36, width - 36)
     const y = clamp($.model.y + dy * speed, 40, height - 40)
@@ -98,7 +98,7 @@ export const ReefLogic = Reef.logic({
     const offset = () => Math.floor($.random() * 17) - 8
     return { sites: places.map(([x, y], i) => ({ x: x + offset(), y: y + offset(), kind: kinds[i % 3]!, ready: 0 })) }
   },
-  update: {
+  on: {
     Taken: ($, { site }) =>
       $.evolve({ sites: all => all.map((it, i) => i === site ? { ...it, ready: $.tick + 10 * hz } : it) })
   }

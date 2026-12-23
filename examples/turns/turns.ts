@@ -2,11 +2,11 @@
  * Orchard Draft on the scene tree: a turn-based simulation with a bot, under the local scene that shows it.
  *
  * `Orchard` is the replicated draft. It is the authority on whose turn it is, plays the Hare in `step` and emits what
- * happened. `Table` is this machine's screen: it turns a tap or a key into the player's `Choose`, keeps the harvest
+ * happened. `Table` is this machine's screen: it turns a key into the choice a tapped card makes, keeps the harvest
  * screen it shows between rounds, and deals a new draft by changing the session's key.
  */
 import { Result, Schema } from "effect"
-import { Input, Event, Message, Scene, Session } from "arcadekit"
+import { Input, Message, Scene, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Turns } from "arcadekit/turns"
 
@@ -33,17 +33,26 @@ export const bonus = 4
 const start = (): Model => ({
   turns: Draft.initial(), guesses: empty, picks: empty, left: null, scores: { Fox: 0, Hare: 0 }
 })
-class Submitted extends Event.make("Submitted", { choice: Draft.submission }) {}
-class Unavailable extends Event.make("Unavailable") {}
-class Denied extends Event.make("Denied", { reason: Draft.failure }) {}
+class Submitted extends Message.make("Submitted", { choice: Draft.submission }) {}
+class Unavailable extends Message.make("Unavailable") {}
+class Denied extends Message.make("Denied", { reason: Draft.failure }) {}
 /** Both players have picked, so one fruit stayed on the tree and the round is scored. */
-class Harvested extends Event.make("Harvested", { left: Fruit }) {}
+class Harvested extends Message.make("Harvested", { left: Fruit }) {}
 
 /**
- * Keep this fruit, or predict the one nobody will. The draft fills in the turn, because a player message already
- * belongs to one tick and a client that had to echo the turn would only be guessing at it.
+ * Keep this fruit, or predict the one nobody will. The draft fills in the turn, because input already belongs to one
+ * tick and a client that had to echo the turn would only be guessing at it.
  */
-export class Choose extends Message.player("Choose", { input: { decision: Fruit } }) {}
+export const Draw = Input.actions("Draw", { Choose: Input.choice({ decision: Fruit }) })
+
+/** Keys for the three cards, the harvest screen and a fresh draft. The view's buttons raise the last two themselves. */
+export const Keys = Input.actions("Orchard", {
+  Apple: Input.button([Input.key("Digit1")]),
+  Pear: Input.button([Input.key("Digit2")]),
+  Plum: Input.button([Input.key("Digit3")]),
+  Next: Input.button([Input.key("Enter")]),
+  Restart: Input.button([Input.key("KeyR")])
+})
 
 /** What one submission did: the state it left, and the fruit nobody took when it closed a round. */
 interface Played {
@@ -86,14 +95,14 @@ const played = (m: Model, player: typeof Draft.player.Type, decision: Fruit): Pl
 export const Orchard = Scene.simulation({
   name: "OrchardDraft",
   model,
-  messages: [Choose],
-  events: [Submitted, Denied, Unavailable, Harvested],
+  input: Draw,
+  emits: [Submitted, Denied, Unavailable, Harvested],
   shares: ({ model }) => model
 })
 
 export const OrchardLogic = Orchard.logic({
   init: start,
-  update: {
+  on: {
     Choose($, { decision }) {
       const m = $.model
       const view = Draft.view(m.turns)
@@ -131,31 +140,10 @@ export function hare(m: Model): Fruit {
     fruit.filter(f => f !== m.picks.Fox && f !== m.guesses.Hare).sort((a, b) => pricesNow[b] - pricesNow[a])[0]!
 }
 
-/** Keys for the three cards, the harvest screen and a fresh draft. Taps go through the view's own buttons. */
-export const Keys = Input.actions("orchard", {
-  apple: Input.button([Input.key("Digit1")]),
-  pear: Input.button([Input.key("Digit2")]),
-  plum: Input.button([Input.key("Digit3")]),
-  next: Input.button([Input.key("Enter")]),
-  restart: Input.button([Input.key("KeyR")])
-})
-
-/** Keep this fruit, raised by the card the player tapped. */
-export class Pick extends Message.make("Pick", { input: { decision: Fruit } }) {}
-/** Leave the harvest screen, or deal again when the draft is over. */
-export class Next extends Message.make("Next") {}
-/** Throw the draft away and deal a new one. */
-export class Restart extends Message.make("Restart") {}
-
 const shell = Schema.Struct({ dealt: Schema.Int, summary: Schema.Boolean })
 export type Shell = typeof shell.Type
 
-export const Table = Scene.local({
-  name: "OrchardTable",
-  model: shell,
-  messages: [Pick, Next, Restart],
-  input: Keys
-})
+export const Table = Scene.local({ name: "OrchardTable", model: shell, input: Keys })
 
 /** Leaving the harvest screen deals a new draft once this one is over. */
 const after = (seen: Shell, draft: Model | undefined): Shell =>
@@ -169,27 +157,20 @@ export const TableLogic = Table.logic({
   // A new draft is a new session, so its key carries the count of the ones before it.
   children: ({ model }) => ({ draft: Session.local(OrchardLogic, { key: String(model.dealt) }) }),
   on: {
-    // The harvest screen opens on the confirmed fact, so no round is summarized twice.
-    OrchardDraft: { Harvested: $ => $.evolve({ summary: true }) }
-  },
-  update: {
     // The draft refuses a fruit that is taken or a turn that is not the Fox's; the shell only covers the cards.
-    Pick: ($, { decision }) => $.model.summary ? $ : $.send(Orchard, new Choose({ decision })),
-    Next: $ => $.set(after($.model, $.get(Orchard))),
-    Restart: $ => $.set({ dealt: $.model.dealt + 1, summary: false })
-  },
-  press: {
-    apple: $ => $.model.summary ? $ : $.send(Orchard, new Choose({ decision: "Apple" })),
-    pear: $ => $.model.summary ? $ : $.send(Orchard, new Choose({ decision: "Pear" })),
-    plum: $ => $.model.summary ? $ : $.send(Orchard, new Choose({ decision: "Plum" })),
-    next: $ => $.model.summary ? $.set(after($.model, $.get(Orchard))) : $,
-    restart: $ => $.set({ dealt: $.model.dealt + 1, summary: false })
+    Apple: $ => $.model.summary ? $ : $.press(Draw.Choose({ decision: "Apple" })),
+    Pear: $ => $.model.summary ? $ : $.press(Draw.Choose({ decision: "Pear" })),
+    Plum: $ => $.model.summary ? $ : $.press(Draw.Choose({ decision: "Plum" })),
+    Next: $ => $.model.summary ? $.set(after($.model, $.get(Orchard))) : $,
+    Restart: $ => $.set({ dealt: $.model.dealt + 1, summary: false }),
+    // The harvest screen opens once the draft has confirmed the round, so no round is summarized twice.
+    OrchardDraft: { Harvested: $ => $.evolve({ summary: true }) }
   }
 })
 
 // ---------------------------------------------------------------------------------------------------------------------
 // The screen. One HTML view of the local scene, which reads the draft it owns through `shares`. The cards are buttons
-// that raise `Pick`, and the same three choices are keys on the scene, so a tap and a keypress take the same road.
+// that make the draft's choice, and three keys on the scene make the same one, so a tap and a keypress do the same thing.
 // ---------------------------------------------------------------------------------------------------------------------
 
 const ink = "#392d28"
@@ -278,7 +259,7 @@ export const TableView = Browser.scene(TableLogic).make({
       return h.button.key(f)
         .attrs({ id: f, class: owner === null ? "card" : "card taken" })
         .disabled(summary || owner !== null)
-        .on("click", new Pick({ decision: f }))
+        .on("click", Draw.Choose({ decision: f }))
         .children(
           h.b.attrs({ id: f + "Price" }).children("+" + prices[shown - 1]![f]),
           fruitArt(at),
@@ -292,7 +273,7 @@ export const TableView = Browser.scene(TableLogic).make({
     return h.main(
       h.header(
         h.h1("Orchard ", h.em("Draft")),
-        h.button.attrs({ id: "reset" }).on("click", new Restart()).children("↻ Restart")
+        h.button.attrs({ id: "reset" }).on("click", Keys.Restart).children("↻ Restart")
       ),
       h.section(
         h.div.attrs({ class: "scores" }).children(player("Fox"), player("Hare")),
@@ -326,7 +307,7 @@ export const TableView = Browser.scene(TableLogic).make({
         h.div.attrs({ class: "cards" }).children(card(0), card(1), card(2)),
         h.footer(
           summary && h.button.attrs({ id: "next" })
-            .on("click", finished ? new Restart() : new Next())
+            .on("click", finished ? Keys.Restart : Keys.Next)
             .children(finished ? "Play again" : "Next round →"),
           !summary && h.p.attrs({ id: "keys" }).children(
             "Tap a fruit or press ", h.kbd("1"), " ", h.kbd("2"), " ", h.kbd("3")

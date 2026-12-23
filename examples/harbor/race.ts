@@ -1,17 +1,17 @@
 import { Schema } from "effect"
-import { Event, Player, Scene } from "arcadekit"
+import { Message, Player, Scene } from "arcadekit"
 import { BoatLogic } from "./boat.ts"
 import { Countdown, CountdownLogic } from "./countdown.ts"
 import { Course, CourseLogic } from "./course.ts"
 import { ScoreboardLogic } from "./scoreboard.ts"
 
-export class RaceOver extends Event.make("RaceOver", { winner: Player.Id }) {}
+export class RaceOver extends Message.make("RaceOver", { winner: Player.Id }) {}
 
 export const Race = Scene.simulation({
   name: "Race",
   props: Schema.Struct({ laps: Schema.Int }),
   model: Schema.Struct({ phase: Schema.Literals(["Start", "Racing", "Over"]) }),
-  events: [RaceOver]
+  emits: [RaceOver]
 })
 
 export const RaceLogic = Race.logic({

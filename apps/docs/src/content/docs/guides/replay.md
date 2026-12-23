@@ -9,7 +9,7 @@ A recording holds what went into a session: the seed, the props, who was in the 
 import { Effect } from "effect"
 import { Session } from "arcadekit"
 import { Replay } from "arcadekit/replay"
-import { Boost, Race, RaceLogic } from "./examples/race/race.ts"
+import { Pad, Race, RaceLogic } from "./examples/race/race.ts"
 
 const inspect = Effect.gen(function*() {
   const live = yield* Session.run(
@@ -17,7 +17,7 @@ const inspect = Effect.gen(function*() {
     { record: true, checkpointInterval: 15 }
   )
   for (let tick = 1; tick <= 76; tick++) {
-    if (tick === 1 || tick === 31) live.send("0", Race, new Boost())
+    if (tick === 1 || tick === 31) live.press("0", Pad.Boost)
     yield* live.tick()
   }
 
@@ -43,7 +43,7 @@ Use the same logic that produced the recording. Replaying starts no effects and 
 | `Replay.diff(left, right)` | Where two recordings first part, or `undefined`. |
 | `Snapshot.hash(json)` and `Snapshot.diff(left, right)` | Fingerprint a checkpoint, or find its first different field. Keys are compared in canonical order. Array order matters. |
 
-A position has `tick`, `hash`, a JSON `checkpoint` and the `facts` of its last tick, which are the events that tick emitted. Read a scene with `position.model(Race)` and its ECS world with `position.world(Race)`. Pass the key as a second argument for one member of a collection.
+A position has `tick`, `hash`, a JSON `checkpoint` and the `facts` of its last tick, which are the messages that tick emitted. Read a scene with `position.model(Race)` and its ECS world with `position.world(Race)`. Pass the key as a second argument for one member of a collection.
 
 `Replay.Diverged` gives the `tick`, the `scene`, a field `path` and the `expected` and `actual` values. It reports the first checkpoint that no longer matches. Record with `checkpointInterval: 1` to learn the exact tick. `Replay.SimulationFailed` carries the tick and the cause when a rule throws. A damaged recording, a recording of another scene and a tick outside the recording fail with `Replay.InvalidReplay`.
 
@@ -58,7 +58,7 @@ const branch = Effect.gen(function*() {
       Session.local(RaceLogic, { props: { runId: "practice" }, ...(resume !== undefined && { resume }) }),
       { record: true }
     )
-    if (resume === undefined) race.send("0", Race, new Boost())
+    if (resume === undefined) race.press("0", Pad.Boost)
     for (let tick = 0; tick < 30; tick++) yield* race.tick()
     return race.recording()!
   })
@@ -74,10 +74,10 @@ await Effect.runPromise(branch)
 ## What a recording holds
 
 - Only confirmed ticks. A prediction that rollback takes back is never recorded, and neither is a tick that failed.
-- Only the simulation. Menus, the HUD, key bindings and browser timing are outside it. So are the requests a [policy](/guides/messages/#ask-a-service-about-an-event) makes. Its answer enters as a message, and the recording holds that message.
+- Only the simulation. Menus, the HUD, key bindings and browser timing are outside it. So are the requests a [policy](/guides/messages/#ask-a-service) makes. Its answer enters as a message, and the recording holds that message.
 - A checkpoint every 60 ticks. Change it with `checkpointInterval`, or pass `0` for none. Checkpoints make seeking fast and give `verifySession` something to compare. Large ECS worlds and physics snapshots make them expensive.
 - The whole session. Ticks do not expire, so leave recording off in a game that runs for hours.
-- Public member IDs. Account keys, reconnect secrets and connection details stay outside the simulation. Review the props, messages and model before you share a recording, and only load recordings you trust.
+- Public member IDs. Account keys, reconnect secrets and connection details stay outside the simulation. Review the props, input and model before you share a recording, and only load recordings you trust.
 
 This is replay format 9, which carries checkpoint format 5. Earlier recordings need the version of ArcadeKit that made them.
 

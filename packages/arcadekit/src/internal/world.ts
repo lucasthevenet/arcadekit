@@ -68,7 +68,8 @@ export interface Frame {
 export interface Transaction<V, W> {
   readonly reader: V
   readonly writer: W
-  readonly execute: (frame: Frame, update: () => void, gameplay: () => void) => void
+  /** Run every system in phase order. The scene's handlers run before `decisions`, and its `step` after `gameplay`. */
+  readonly execute: (frame: Frame, handlers: () => void, step: () => void) => void
   readonly finish: () => V
   readonly revoke: () => void
 }
@@ -82,8 +83,8 @@ export interface Plan<V = unknown, W = unknown> {
      */
     readonly scene: (declared: {
       readonly actions: readonly string[]
-      readonly events: readonly string[]
-      readonly messages: readonly string[]
+      readonly accepts: readonly string[]
+      readonly emits: readonly string[]
     }) => readonly string[]
     readonly begin: (previous?: unknown) => Transaction<V, W>
     readonly encode: (view: unknown) => unknown

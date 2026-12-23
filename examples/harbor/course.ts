@@ -1,20 +1,20 @@
 import { Schema } from "effect"
-import { Event, Message, Player, Scene } from "arcadekit"
+import { Message, Player, Scene } from "arcadekit"
 
 export const Buoy = Schema.Struct({ x: Schema.Finite, y: Schema.Finite })
 
 /** A boat completed its last lap. */
-export class Finish extends Message.make("Finish", { input: { player: Player.Id } }) {}
+export class Finish extends Message.make("Finish", { player: Player.Id }) {}
 
 /** The first boat is home. */
-export class Won extends Event.make("Won", { player: Player.Id }) {}
+export class Won extends Message.make("Won", { player: Player.Id }) {}
 
 export const Course = Scene.simulation({
   name: "Course",
   props: Schema.Struct({ laps: Schema.Int }),
   model: Schema.Struct({ buoys: Schema.NonEmptyArray(Buoy), finished: Schema.Array(Player.Id) }),
-  messages: [Finish],
-  events: [Won],
+  accepts: [Finish],
+  emits: [Won],
   shares: ({ model, props }) => ({
     laps: props.laps,
     finished: model.finished,
@@ -29,7 +29,7 @@ export const CourseLogic = Course.logic({
     buoys: [{ x: 20, y: 10 }, { x: 60 + $.random() * 20, y: 40 }, { x: 25, y: 70 }] as const,
     finished: []
   }),
-  update: {
+  on: {
     Finish: ($, { player }) => {
       const { finished } = $.model
       if (finished.includes(player)) return $

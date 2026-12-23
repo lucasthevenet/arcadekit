@@ -13,24 +13,24 @@ A definition has a `shared` value that everybody gets. It can add an `owner` val
 
 ```ts
 import { Effect, Schema } from "effect"
-import { Message, Player, Scene, Session } from "arcadekit"
+import { Input, Player, Scene, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Interest, Replica } from "arcadekit/replication"
 import { SessionHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
 
-class PlayCard extends Message.player("PlayCard", { input: { card: Schema.String } }) {}
+const Cards = Input.actions("Cards", { Play: Input.choice({ card: Schema.String }) })
 
 const Hand = Scene.simulation({
   name: "Hand", key: Player.Id, model: Schema.Struct({ cards: Schema.Array(Schema.String), played: Schema.Int }),
-  messages: [PlayCard]
+  input: Cards
 })
 const Duel = Scene.simulation({ name: "Duel" })
 
 const HandLogic = Hand.logic({
   init: $ => ({ cards: ["Fox", "Hare", "Owl"].slice(0, 2 + Math.floor($.random() * 2)), played: 0 }),
-  update: {
-    PlayCard: ($, { card }) => $.model.cards.includes(card)
+  on: {
+    Play: ($, { card }) => $.model.cards.includes(card)
       ? $.evolve({ cards: cards => cards.filter(it => it !== card), played: n => n + 1 })
       : $
   }
@@ -40,7 +40,7 @@ const DuelLogic = Duel.logic({
 })
 
 const DuelView = Replica.define({
-  name: "Duel", version: 1, messages: [PlayCard],
+  name: "Duel", version: 1, input: Cards,
   shared: Schema.Int, owner: Schema.Array(Schema.String)
 })
 
@@ -82,7 +82,7 @@ const table = Effect.gen(function*() {
 const FeltView = Browser.scene(DuelView.scene).make({
   view: (h, { owner, shared }) => h.main(
     h.p(`${shared} played`),
-    ...(owner ?? []).map(card => h.button.on("click", new PlayCard({ card })).children(card))
+    ...(owner ?? []).map(card => h.button.on("click", Cards.Play({ card })).children(card))
   )
 })
 
@@ -97,8 +97,8 @@ const LoungeView = Browser.scene(LoungeLogic).make({
 
 The room answers as it does for `Session.online`, through a `Session.Transport` layer. `seats: 0` asks to watch. The scene appears when the first view arrives.
 
-- The actions of the local scenes above travel to the authority with each tick, as in a rollback session. The simulation reads them with `$.input`.
-- List the player messages a view may send in `messages`. The peer never sees the tree, so the host addresses each message. It goes to the scene that member owns and that accepts it, or else to the first shared scene that accepts it.
+- Buttons and axes travel to the authority with each tick, as in a rollback session. The scenes of the simulation handle them as usual.
+- List the choices a view may make in `input`. This machine never sees the scenes of the simulation, so it cannot look up what they listen to. A choice you leave out stays here. Buttons and axes need no entry.
 - A replicated client does not predict. A player sees their own move after one round trip. The outcome arrives in a later view, and there is no receipt.
 - `lead` is how many ticks ahead of the newest view the client numbers its frames, eight by default. Give a slower link more. At the limit the client folds its frames together, so a press is late and not lost.
 

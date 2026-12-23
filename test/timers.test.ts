@@ -1,13 +1,11 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Input, Event, Message, Player, Scene, Session } from "arcadekit"
+import { Input, Message, Player, Scene, Session } from "arcadekit"
 import { Story } from "arcadekit/testing"
 import {
-  Catch, Go, Keys, letters, Night, NightView, Paint, period, rounds, Sky, Starfall, StarfallLogic
+  Hand, Keys, letters, Night, NightView, period, rounds, Sky, Starfall, StarfallLogic
 } from "../examples/timers/timers.ts"
-
-
 
 const empty: Input.Frame = { actions: {}, groups: [], messages: [] }
 const me = Player.Id.make("P")
@@ -24,12 +22,12 @@ interface Saved {
 const nodes = (checkpoint: string): Map<string, Saved> =>
   new Map((JSON.parse(checkpoint).nodes as readonly Saved[]).map(node => [node.path, node]))
 
-class Added extends Event.make("Added", { value: Schema.Int }) {}
-class Add extends Message.make("Add", { input: { value: Schema.NumberFromString } }) {}
+class Added extends Message.make("Added", { value: Schema.Int }) {}
+class Add extends Message.make("Add", { value: Schema.NumberFromString }) {}
 const add = (value: number) => new Add({ value })
 
 const Counter = Scene.simulation({
-  name: "Counter", model: Schema.Array(Schema.Int), messages: [Add], events: [Added]
+  name: "Counter", model: Schema.Array(Schema.Int), accepts: [Add], emits: [Added]
 })
 const CounterLogic = Counter.logic({
   init($) {
@@ -37,7 +35,7 @@ const CounterLogic = Counter.logic({
     $.after("b", 3, add(2))
     return []
   },
-  update: {
+  on: {
     Add($, { value }) {
       if (value === 1) return $.after("c", 1, add(4)).set([...$.model, value]).emit(new Added({ value }))
       return $.set([...$.model, value]).emit(new Added({ value }))
@@ -59,7 +57,7 @@ it.effect("a timer payload crosses a checkpoint through its own codec", () => Ef
   story.tick(2)
   // A timer the restored node never set still arrives decoded, as the number its codec names.
   assert.deepEqual(copy.model(Counter), [1])
-  assert.deepEqual(copy.events.map(fact => fact.body), [new Added({ value: 1 })])
+  assert.deepEqual(copy.emitted.map(fact => fact.body), [new Added({ value: 1 })])
   assert.equal(copy.checkpoint(), story.checkpoint())
   copy.tick(2)
   // Tick 3 is due two timers, and they run in key order: "b" before the "c" the first one set.
@@ -77,15 +75,15 @@ it.effect("every star is catchable once across different skies and the last time
     if (hit) {
       // Twice, because only the first of them may score.
       for (const story of [plain, colored]) {
-        story.submit(me, Starfall, new Catch({ cell }))
-        story.submit(me, Starfall, new Catch({ cell }))
+        story.raise(me, Hand.Catch({ cell }))
+        story.raise(me, Hand.Catch({ cell }))
       }
     }
-    colored.submit(me, Sky, new Paint())
-    const seen = plain.events.length
+    colored.raise(me, Hand.Paint)
+    const seen = plain.emitted.length
     plain.tick()
     colored.tick()
-    if (hit) assert.deepEqual(plain.events.slice(seen).map(fact => fact.tag), ["Caught", "Miss"])
+    if (hit) assert.deepEqual(plain.emitted.slice(seen).map(fact => fact.tag), ["Caught", "Miss"])
   }
   assert.deepEqual(nodes(plain.checkpoint()).get("Starfall")!.timers, [])
   assert.equal(plain.model(Starfall)!.finished, true)
@@ -105,7 +103,7 @@ it.effect("a repaint that arrives late replays the same scheduled star and strea
   /** What one member's frame looks like once it has crossed a network. */
   const received = (frame: Input.Frame): Input.Frame => JSON.parse(JSON.stringify(frame))
   const source = yield* open()
-  source.send(other, "Sky", new Paint())
+  source.press(other, Hand.Paint)
   const repaint = received(source.outgoing(other, empty))
 
   /** One whole match, with the repaint in the frame of the tick it was sent on. */
@@ -160,22 +158,22 @@ it.effect("pausing stops the night's clock, resuming keeps the run, and dawn off
     assert.deepEqual(yield* story.model(Night), { game: 0, running: false, played: false })
     assert.equal(yield* at(), 1)
 
-    yield* story.send(Night, new Go())
-    yield* story.tick(period + 2)
+    yield* story.press(0, Keys.Go)
+    yield* story.tick(period)
     assert.equal(yield* at(), 2)
     // Escape pauses, and the stars stand still until the player asks for them again.
-    yield* story.press(0, Keys.pause)
+    yield* story.press(0, Keys.Pause)
     const held = yield* story.model(Starfall)
     yield* story.tick(period * 2)
     assert.deepEqual(yield* story.model(Starfall), held)
-    yield* story.send(Night, new Go())
+    yield* story.press(0, Keys.Go)
     yield* story.tick(period)
     assert.equal(yield* at(), 3)
     assert.equal((yield* story.model(Night))?.played, true)
 
     // Catching the star that is up scores it, and a letter reaches the simulation as the tile does.
     const lit = (yield* story.model(Starfall))!.star
-    yield* story.press(0, Keys[letters[lit]! as "q"])
+    yield* story.press(0, Keys[letters[lit]!.toUpperCase() as "Q"])
     yield* story.tick(2)
     assert.equal((yield* story.model(Starfall))?.score, 1)
 
@@ -183,8 +181,7 @@ it.effect("pausing stops the night's clock, resuming keeps the run, and dawn off
     yield* story.tick(period * rounds)
     assert.equal((yield* story.model(Starfall))?.finished, true)
     assert.equal((yield* story.model(Night))?.running, false)
-    yield* story.send(Night, new Go())
-    yield* story.tick(2)
+    yield* story.press(0, Keys.Go)
     assert.deepEqual(yield* story.model(Night), { game: 1, running: true, played: true })
     assert.equal((yield* story.model(Starfall))?.score, 0)
     assert.equal((yield* story.model(Starfall))?.finished, false)

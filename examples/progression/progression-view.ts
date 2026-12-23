@@ -1,14 +1,13 @@
 /**
- * The whole page, drawn from the dive. One view holds the reef, the gauges and the upgrades, because every control
- * sends a message to the local scene, which forwards it to the reef session below.
+ * The whole page, drawn from the dive. One view holds the reef, the gauges and the upgrades, because a control can
+ * raise the input of the reef below as well as its own scene's.
  */
 import { Effect, Fiber, Layer } from "effect"
 import { KeyValueStore } from "effect/persistence"
 import { Input } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import {
-  Again, air, blocked, canExtend, capacity, Diver, DiveLogic, Keys, Learn, nothing, Reassign, ReefRunner,
-  Swim, tiles, vault, width, won
+  air, blocked, canExtend, capacity, Diver, DiveLogic, Keys, nothing, ReefRunner, Sub, tiles, vault, width, won
 } from "./progression.ts"
 
 const labels = { Fins: "Move diagonally", Tank: "+4 air per rank", Magnet: "Pull in nearby pearls" }
@@ -57,7 +56,7 @@ export const DiveView = Browser.scene(DiveLogic).make({
       h.header(
         h.div.class("brand").children(icon("gold"), h.h1("Reef ", h.span("Runner"))),
         h.button.attrs({ id: "reset", "aria-label": "Restart dive", title: "Restart (R)" })
-          .on("click", new Again()).children(loop, h.span("Restart"))
+          .on("click", Keys.Restart).children(loop, h.span("Restart"))
       ),
       h.div.class("game").children(
         h.section.attr("aria-label", "Dive").class("water").children(
@@ -89,7 +88,7 @@ export const DiveView = Browser.scene(DiveLogic).make({
                 })
                   .class("cell", here && "here", !pearl && tile !== "V" && tile !== "#" && "empty", i === vault && unlocked && "unlocked")
                   .disabled(!!blocked(m, i))
-                  .on("click", new Swim({ to: i }))
+                  .on("click", Sub.Move({ to: i }))
                   .children(
                     tile === "P" ? icon("pearl")
                       : tile === "G" ? icon("gold")
@@ -107,7 +106,7 @@ export const DiveView = Browser.scene(DiveLogic).make({
                 icon("vault"),
                 h.h2("Vault opened!"),
                 h.p.attr("id", "score").children(m.moves + " moves · " + air(m) + " air left"),
-                h.button.attr("id", "again").on("click", new Again()).children("Dive again")
+                h.button.attr("id", "again").on("click", Keys.Restart).children("Dive again")
               )
             )
           ),
@@ -135,7 +134,7 @@ export const DiveView = Browser.scene(DiveLogic).make({
                   (failure?._tag === "LevelRequired" || failure?._tag === "Prerequisite") && "needs"
                 )
                 .disabled(!ready || done)
-                .on("click", new Learn({ skill }))
+                .on("click", Sub.Train({ skill }))
                 .children(
                   icon(skill),
                   h.span.class("details").children(
@@ -160,7 +159,7 @@ export const DiveView = Browser.scene(DiveLogic).make({
                 )
             })
           ),
-          h.button.attr("id", "respec").disabled(!view.spent || done).on("click", new Reassign())
+          h.button.attr("id", "respec").disabled(!view.spent || done).on("click", Sub.Respec)
             .children(loop, "Reassign points"),
           h.div.class("goal").children(
             icon(unlocked ? "vault" : "lock"),

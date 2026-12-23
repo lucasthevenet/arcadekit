@@ -1,10 +1,18 @@
 # Implement scene rules
 
-Import `Scene`, `Input`, `Message` and `Event` from `arcadekit` and `Schema` from `effect`. Let TypeScript infer the types. The contract types every handler, test and view that uses it.
+Import `Scene`, `Input` and `Message` from `arcadekit` and `Schema` from `effect`. Let TypeScript infer the types. The contract types every handler, test and view that uses it.
 
 ## Name the actions
 
-An action is a control with a name and default bindings. `Input.actions(group, { ... })` declares a group. Use an axis for a value from -1 to 1 and a button for anything on or off. Two scenes may use the same action, and one physical key may serve several.
+An action is something a player can do. `Input.actions(group, { ... })` declares a group of them. Write the names of groups and actions in PascalCase.
+
+| Kind | Use |
+| --- | --- |
+| `Input.axis([...sources])` | A value from -1 to 1, such as steering |
+| `Input.button([...sources])` | Anything on or off. Leave out the sources for a button that is only on the page. |
+| `Input.choice({ fields })` | Something with data, such as the item to buy. Only the page or a local scene makes one, as `Shop.Buy({ item })`. |
+
+Two scenes may use the same action, and one physical key may serve several.
 
 ```ts
 // src/run/controls.ts
@@ -13,16 +21,16 @@ import { Input } from "arcadekit"
 const left = { x: 0, y: 0, width: 0.5, height: 1 }
 const right = { ...left, x: 0.5 }
 
-export const Boat = Input.actions("boat", {
-  steer: Input.axis([
+export const Boat = Input.actions("Boat", {
+  Steer: Input.axis([
     Input.keys("ArrowLeft", "ArrowRight"), Input.padAxis("LeftX"), Input.pointer("x", { zone: left })
   ]),
-  lamp: Input.button([Input.key("Space"), Input.pad("South"), Input.press({ zone: right })])
+  Lamp: Input.button([Input.key("Space"), Input.pad("South"), Input.press({ zone: right })])
 })
-export const Menu = Input.actions("menu", {
-  confirm: Input.button([Input.key("Enter"), Input.pad("South")]),
-  switch: Input.button([Input.key("Tab"), Input.pad("Right")]),
-  pause: Input.button([Input.key("Escape"), Input.pad("Start")])
+export const Menu = Input.actions("Menu", {
+  Confirm: Input.button([Input.key("Enter"), Input.pad("South")]),
+  Switch: Input.button([Input.key("Tab"), Input.pad("Right")]),
+  Pause: Input.button([Input.key("Escape"), Input.pad("Start")])
 })
 ```
 
@@ -34,13 +42,13 @@ A pointer axis reads the position inside its zone. Zones are fractions of the su
 
 | Field | Purpose |
 | --- | --- |
-| `name` | A stable name. Checkpoints, handlers under `on` and replays use it. |
+| `name` | A stable name. Checkpoints, replays and the `on` of other scenes use it. |
 | `key` | Makes the scene a collection, one per key. With `Player.Id`, each belongs to that player. |
 | `props` | A schema for what the parent passes in |
 | `model` | A synchronous schema for the state. Use `Schema.Struct` for records, `Schema.Int` for counts, `Schema.Finite` for positions and a `Schema.Union` of tagged structs for phases. |
-| `input` | The actions this scene listens to, under the names its handlers use |
-| `messages` | The message classes the scene handles, timers included |
-| `events` | The facts it can emit |
+| `input` | What a player can do here. Pass a whole group, or a record of actions under the names its handlers use. |
+| `accepts` | The messages other scenes, its own timers and its own effects may tell it |
+| `emits` | The messages it tells whoever listens |
 | `shares` | What other scenes read, as a function of model and props. Without it nobody can read this scene. |
 | `captures` | Actions that nothing outside this scene's subtree receives while it exists, or `"all"` |
 | `invariants` | Conditions on model, props and world that hold after every tick, by name |
@@ -48,21 +56,21 @@ A pointer axis reads the position inside its zone. Zones are fractions of the su
 
 | Declaration | Use |
 | --- | --- |
-| `Message.make(tag, { input })` | A request between scenes, or a timer. A player cannot send it to a simulation. |
-| `Message.player(tag, { input })` | A request a player may send to a simulation. The handler knows who as `$.player`. |
-| `Message.authority(tag, { input })` | A fact only the server or the local host may submit, such as a service's answer |
-| `Event.make(tag, fields)` | Something that happened |
+| `Message.make(tag, fields)` | What scenes tell each other, a timer included. The contract says which way it goes: a request is in `accepts`, an outcome is in `emits`. |
+| `Message.authority(tag, fields)` | What only the server or the local host may submit, such as a service's answer. It goes in `accepts`. |
+
+A player never sends a message. What a player does is input.
 
 ```ts
 // src/run/Run.ts
 import { Schema } from "effect"
-import { Event, Message, Scene } from "arcadekit"
+import { Message, Scene } from "arcadekit"
 import { Boat } from "./controls.ts"
 import { beacons, CourseId, fogTick, lampTarget, RunModel } from "./Course.ts"
 
-export class BeaconLit extends Event.make("BeaconLit", { index: Schema.Int }) {}
-export class OutOfReach extends Event.make("OutOfReach", { targetX: Schema.Finite }) {}
-export class RunEnded extends Event.make("RunEnded", {
+export class BeaconLit extends Message.make("BeaconLit", { index: Schema.Int }) {}
+export class OutOfReach extends Message.make("OutOfReach", { targetX: Schema.Finite }) {}
+export class RunEnded extends Message.make("RunEnded", {
   course: CourseId, ticks: Schema.Int, cleared: Schema.Boolean
 }) {}
 class FogClosed extends Message.make("FogClosed") {}
@@ -71,14 +79,14 @@ export const Run = Scene.simulation({
   name: "Run",
   props: Schema.Struct({ course: CourseId }),
   model: RunModel,
-  input: { steer: Boat.steer, lamp: Boat.lamp },
-  messages: [FogClosed],
-  events: [BeaconLit, OutOfReach, RunEnded],
+  input: Boat,
+  accepts: [FogClosed],
+  emits: [BeaconLit, OutOfReach, RunEnded],
   invariants: { OnCourse: ({ model }) => model.x >= 40 && model.x <= 280 }
 })
 ```
 
-Read [A first scene](https://arcadekit.dev/guides/scene/) and [Messages and events](https://arcadekit.dev/guides/messages/).
+Read [A first scene](https://arcadekit.dev/guides/scene/) and [Handle input and messages](https://arcadekit.dev/guides/messages/).
 
 ## Write the logic
 
@@ -89,12 +97,10 @@ export const RunLogic = Run.logic({
     $.after("fog", fogTick, new FogClosed())
     return { x: 40, lit: 0, finishedAt: null }
   },
-  update: {
+  on: {
     FogClosed: $ => $.evolve({ finishedAt: $.tick })
-      .emit(new RunEnded({ course: $.props.course, ticks: $.tick, cleared: false }))
-  },
-  press: {
-    lamp: $ => {
+      .emit(new RunEnded({ course: $.props.course, ticks: $.tick, cleared: false })),
+    Lamp: $ => {
       const { props: { course }, model, tick } = $
       const target = lampTarget(course, model)
       if (!target) return $
@@ -106,7 +112,7 @@ export const RunLogic = Run.logic({
     }
   },
   step: $ => $.model.finishedAt !== null ? $
-    : $.evolve({ x: x => Math.max(40, Math.min(280, x + $.input.steer * 120 * $.dt)) })
+    : $.evolve({ x: x => Math.max(40, Math.min(280, x + $.input.Steer * 120 * $.dt)) })
 })
 ```
 
@@ -114,25 +120,34 @@ export const RunLogic = Run.logic({
 | --- | --- |
 | `init` | Once, when the scene is created. Return the first model. It can start timers with `$.after` and fill the world. |
 | `children` | After every commit. Return the child scenes this state needs. See [Compose the game](./runtime.md). |
-| `press` | On the tick a button goes down |
-| `update` | For each message, by tag. The second argument is the message. |
-| `on` | For each event of a scene in `uses`, by scene and tag |
+| `on` | When something happens |
 | `step` | Once per tick |
+
+Everything that happens has one entry in `on`.
+
+| Entry in `on` | Runs |
+| --- | --- |
+| `Lamp: $ => ...` | On the tick a player presses the button `Lamp` of `input` |
+| `Buy: ($, { item }) => ...` | For each choice `Buy` of `input`, with its data |
+| `FogClosed: ($, message) => ...` | For each message in `accepts`, by tag |
+| `Run: { RunEnded: ($, message) => ... }` | For each message the scene `Run` emits, when `Run` is in `uses` |
+
+Every message in `accepts` needs a handler. Input and other scenes are optional. The names in one `on` must differ, so a scene that uses `PauseMenu` can still have a button `Pause`.
 
 Every handler gets `$` and returns a transition.
 
-- `$.model`, `$.props`, `$.input`, `$.tick` and `$.dt` describe the moment. A button in `$.input` tells whether it is held, so use `press` for something that should happen once.
+- `$.model`, `$.props`, `$.input`, `$.tick` and `$.dt` describe the moment. A button in `$.input` tells whether it is held, so use `on` for something that should happen once. A handler of input also gets `$.player`, or `$.seat` in a local scene.
 - `$.evolve({ field: value })` changes fields. A function receives the previous value. `$.set(model)` replaces the model, which is how a tagged union changes phase.
-- `.emit(event)`, `.after(key, ticks, message)`, `.cancel(key)` and `.send(Other, message)` chain in any order. Return the last link. Dropping one is an error.
+- `.emit(message)`, `.after(key, ticks, message)`, `.cancel(key)` and `.send(Other, message)` chain in any order. Return the last link. Dropping one is an error.
 - `$.random()` draws from this scene's own stream. A scene that draws more never changes another scene's numbers. Give cosmetic effects separate randomness in the view.
-- In a local scene, `.run(effect)` starts an Effect. If it succeeds with a message of this scene, that message comes back to `update`.
+- In a local scene, `.run(effect)` starts an Effect. If it succeeds with a message this scene accepts, that message comes back to `on`. `.press(input)` does what the player could do themselves.
 
 On the last light, `BeaconLit` is emitted before `RunEnded`. A second press finds no target and changes nothing. On an early finish the lamp cancels the fog.
 
 ## Follow a tick in order
 
-1. Every scene has its first turn, parents before children. Within a scene, due timers run in key order, then player messages in the order they were sent, then presses, then `step`. A scene with a world runs its systems between them. See [world phases](./worlds.md).
-2. Messages and events sent so far are delivered. Handlers may send more, and rounds repeat until nothing is left.
+1. Every scene has its first turn, parents before children. Within a scene, due timers run in key order, then input, player by player in the order the contract lists it, then `step`. A scene with a world runs its systems between input and `step`. See [world phases](./worlds.md).
+2. What scenes sent and emitted so far is delivered. Handlers may send more, and rounds repeat until nothing is left. `step` does not run again.
 3. Children are selected again, every model is checked against its schema and `invariants`, and the tick commits. A failure keeps the previous commit.
 
 Each handler sees the model the previous one left. A read of another scene sees it as it was when the round began, so the order of scenes never matters. On the deadline tick, the fog timer runs before the lamp press, so the press finds the run finished.

@@ -51,14 +51,14 @@ Read [A first scene](https://arcadekit.dev/guides/scene/) and [Load assets](http
 
 ## Name intent and outcomes
 
-- Name an action for the player's intent, such as `steer` or `lamp`, so the same rule works with a keyboard, gamepad or touchscreen.
-- Use a message for a request that carries data. Name it with a verb. List every condition that could refuse it. Give a refusal enough data to explain it to the player.
-- Name an event in the past tense. Include the result that other scenes need. For continuous motion, return the updated model from `step`. Emit an event when something significant happens, such as crossing a finish line.
+- Everything a player does is input. Name an action for the intent, such as `Steer` or `Lamp`, so the same rule works with a keyboard, gamepad or touchscreen. Write the names in PascalCase.
+- Use a choice for a request that carries data. Name it with a verb. List every condition that could refuse it. Give a refusal enough data to explain it to the player.
+- What a scene tells others is a message. Name one it emits in the past tense and include the result that other scenes need. For continuous motion, return the updated model from `step`. Emit when something significant happens, such as crossing a finish line.
 - Reserve `invariants` for states that should be impossible. A missed jump or a refused move is ordinary play. Test that the player can recover from it.
 
-Here the lamp is a press. `OutOfReach` records an attempt that failed, and `BeaconLit` is the fact. The last accepted press also records `RunEnded`. The [campaign](./runtime.md) listens for it to show results and [save the best time](./persistence.md). Neither the controls nor the view write a score.
+Here the lamp is a press. The scene emits `OutOfReach` for an attempt that failed and `BeaconLit` for one that worked. The last accepted press also emits `RunEnded`. The [campaign](./runtime.md) listens for it to show results and [save the best time](./persistence.md). Neither the controls nor the view write a score.
 
-Read [Messages and events](https://arcadekit.dev/guides/messages/).
+Read [Handle input and messages](https://arcadekit.dev/guides/messages/).
 
 ## Decide when a rule takes effect
 
@@ -85,9 +85,9 @@ Define a ruleset once. For definitions that expose `.schema` and `.initial()`, u
 | [Items and crafting](https://arcadekit.dev/guides/inventory/) | `Inventory` and `Crafting` from `arcadekit/inventory` check capacity and ingredients together. Test that a refused batch preserves every slot. |
 | [Abilities](https://arcadekit.dev/guides/abilities/) | Use `Ability` from `arcadekit/abilities` for costs, charges, cooldowns and channels. Process requests, step each actor once per tick and apply each pulse in the scene. |
 | [Turn order](https://arcadekit.dev/guides/turns/) | Use `Turns` from `arcadekit/turns` for simultaneous or sequential choices. Check the turn number and player. Advance timed windows in simulation ticks. |
-| [Dialogue and quests](https://arcadekit.dev/guides/dialogue/) | Use `Dialogue` from `arcadekit/dialogue` for guarded replies and `Quest` from `arcadekit/quests` for objectives and one-time claims. A reply can emit a fact that advances a quest. |
+| [Dialogue and quests](https://arcadekit.dev/guides/dialogue/) | Use `Dialogue` from `arcadekit/dialogue` for guarded replies and `Quest` from `arcadekit/quests` for objectives and one-time claims. A reply can emit a message that advances a quest. |
 | [Progression](https://arcadekit.dev/guides/progression/) | Use `Progression` from `arcadekit/progression` for XP, unlocks and ranks. Derive available points from the track and bought ranks. |
 
 ## Check the design
 
-Can a headless test reach the goal using only props, a seed and ordered inputs? Can the same test explain a refusal? If an answer depends on frame rate, a DOM read or a pending request, move that dependency to a local scene and send the simulation the result as a message or props.
+Can a headless test reach the goal using only props, a seed and ordered inputs? Can the same test explain a refusal? If an answer depends on frame rate, a DOM read or a pending request, move that dependency to a local scene and give the simulation the result as input or props.

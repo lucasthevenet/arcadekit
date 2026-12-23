@@ -6,14 +6,13 @@ import { Session } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Region } from "arcadekit/level"
 import { Replay } from "arcadekit/replay"
-import { Alpine, AlpineLogic, catalog, Drive, Ready, request, sections } from "../examples/level/level.ts"
+import { Alpine, AlpineLogic, catalog, Controls, Freight, request, sections } from "../examples/level/level.ts"
 import { sources } from "../examples/level/level-sources.mjs"
 
 test("Alpine Post restores streamed maps and matches 1840 ticks", async ({ browser }) => {
   // Cross every boundary twice. Evict old maps and restore pending changes during replay.
   const run = await Effect.runPromise(Effect.gen(function*() {
     const game = yield* Session.run(Session.local(AlpineLogic), { record: true, checkpointInterval: 40 })
-    const send = message => game.send("0", Alpine.name, message)
     const maps = catalog(sources)
     const checkpoints = []
     let model = game.model(Alpine)
@@ -21,9 +20,9 @@ test("Alpine Post restores streamed maps and matches 1840 ticks", async ({ brows
       const { enter, leave } = request(model)
       if (enter.length || leave.length) {
         const chunks = yield* Effect.scoped(Region.load(maps, enter))
-        send(new Ready({ chunks }))
+        game.press("0", Freight.Ready({ chunks }))
       }
-      if (tick === 1 || tick === 930) send(new Drive({ direction: tick === 1 ? 1 : -1 }))
+      if (tick === 1 || tick === 930) game.press("0", tick === 1 ? Controls.East : Controls.West)
       yield* game.tick()
       model = game.model(Alpine)
       if (tick === 40) assert.equal(model.regions.pending[0].enter[0].id, "2")

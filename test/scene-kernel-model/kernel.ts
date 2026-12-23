@@ -9,10 +9,15 @@ export type Model = Readonly<Record<string, Json>>
 
 /** `pressed` is the edge found when the device was sampled. A tap shorter than a tick is pressed and not held. */
 export interface Button { readonly held: boolean; readonly pressed: boolean }
-/** A message a player submits from outside, addressed by path. */
+/** What a player did with one action: where an axis stands, a button, or the data of every choice made. */
+export type Entry = number | Button | readonly Json[]
+/**
+ * A message from outside the tick, addressed by path: what a view or an Effect tells its own local scene, and what a
+ * session's authority tells a scene of the simulation.
+ */
 export interface Note { readonly to: string; readonly tag: string; readonly body?: Json }
 export interface Frame {
-  readonly actions: Readonly<Record<string, number | Button>>
+  readonly actions: Readonly<Record<string, Entry>>
   /** Press groups: for each physical button that went down and drives several actions, those actions. */
   readonly groups: readonly (readonly string[])[]
   readonly notes: readonly Note[]
@@ -22,10 +27,13 @@ export interface Input {
   /** Members in slot order. */
   readonly roster: readonly string[]
   readonly frames: Readonly<Record<string, Frame>>
-  /** Local tier only: events of ticks a session has just confirmed. */
+  /** Local tier only: what the scenes of a session emitted in ticks it has just confirmed. */
   readonly confirmed?: readonly Fact[]
+  /** The member whose notes a simulation takes. Nobody by default. */
+  readonly authority?: string
 }
 export const neutral: Frame = { actions: {}, groups: [], notes: [] }
+export const isButton = (entry: Entry | undefined): entry is Button => typeof entry === "object" && "held" in entry
 
 // What an author writes -----------------------------------------------------------------------------------------------
 
@@ -42,9 +50,9 @@ export interface Turn extends Transition {
   readonly props: Model
   readonly tick: number
   readonly body: Json
-  /** The key of the scene that emitted the event being handled. */
+  /** The key of the scene that emitted the message being handled. */
   readonly from: string | null
-  /** Who pressed or submitted. */
+  /** Who pressed or chose. */
   readonly player: string | null
   readonly input: (action: string) => number
   /** Other scenes as they were when this round began. */
@@ -64,15 +72,19 @@ export interface Scene {
   readonly uses?: readonly string[]
   readonly input?: readonly string[]
   readonly captures?: "all" | readonly string[]
-  /** Tags of the messages a player may submit. */
-  readonly submits?: readonly string[]
+  /** How this scene reads the data of each choice in `input`. A choice whose data it throws on is dropped. */
+  readonly choices?: Readonly<Record<string, (data: Json) => Json>>
+  /** Tags of the messages only the session's authority may send. */
+  readonly authorized?: readonly string[]
   readonly init?: ($: Pick<Turn, "key" | "props" | "random">) => Model
   readonly children?: (at: {
     readonly model: Model; readonly props: Model; readonly roster: readonly string[]
   }) => readonly (Child | false)[]
+  /** By the tag of a message. */
   readonly update?: Handlers
+  /** By the action a player pressed or chose. */
   readonly press?: Handlers
-  /** By "Scene.Event". */
+  /** By "Scene.Message", for what another scene emitted. */
   readonly on?: Handlers
   readonly step?: Handler
 }
@@ -107,7 +119,7 @@ export interface Probe {
   /** Visit scenes in reverse. The result must not change. */
   readonly reverse?: boolean
   readonly mail?: (round: number, from: string, to: string, tag: string) => void
-  /** Events of the committed tick, by round, then by the emitter's place in the tree. */
+  /** What scenes emitted in the committed tick, by round, then by the emitter's place in the tree. */
   readonly emitted?: (fact: Fact) => void
 }
 
@@ -123,6 +135,7 @@ interface Live {
 
 const MaxRounds = 64
 const byText = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0
+const attempt = <A>(read: () => A): A | undefined => { try { return read() } catch { return undefined } }
 const inside = (live: Live | undefined, top: Live): boolean =>
   live !== undefined && (live === top || inside(live.parent, top))
 
@@ -173,7 +186,7 @@ function route(order: readonly Live[], spent: State["spent"], { roster, frames }
 
   const blocked = new Map(roster.map(player => {
     const { actions, groups } = frames[player] ?? neutral
-    const isHeld = (action: string) => { const value = actions[action]; return typeof value === "object" && value.held }
+    const isHeld = (action: string) => { const entry = actions[action]; return isButton(entry) && entry.held }
     const now = new Set(spent[player]?.filter(isHeld))
     for (const action of groups.flat()) now.delete(action) // A new press is decided afresh.
     for (const group of groups) {
@@ -187,6 +200,7 @@ function route(order: readonly Live[], spent: State["spent"], { roster, frames }
     return [player, { now, later: [...now].filter(isHeld).sort(byText) }] as const
   }))
   return {
+    listens,
     hears(live: Live, player: string, action: string) {
       if (!listens(live, player) || blocked.get(player)?.now.has(action)) return false
       const winner = captor(player, action)
@@ -277,9 +291,9 @@ export function program(root: Scene, { tier = "simulation", globals = [] }: {
   }
 
   function tick(state: State, input: Input, probe: Probe = {}): State {
-    const { roster, frames, confirmed = [] } = input
+    const { roster, frames, confirmed = [], authority } = input
     const order = revive(state), now = state.tick + 1
-    const { hears, spent } = route(order, state.spent, input, globals)
+    const { hears, listens, spent } = route(order, state.spent, input, globals)
     const desk = new Map(order.map(live => {
       const { model, timers, random } = live.node
       return [live, { model, timers, random }]
@@ -295,7 +309,7 @@ export function program(root: Scene, { tier = "simulation", globals = [] }: {
 
     const value = (live: Live, action: string) => roster.reduce((best, player) => {
       const raw = hears(live, player, action) ? frames[player]?.actions[action] ?? 0 : 0
-      const own = typeof raw === "number" ? raw : Number(raw.held || raw.pressed)
+      const own = typeof raw === "number" ? raw : isButton(raw) ? Number(raw.held || raw.pressed) : 0
       return Math.abs(own) > Math.abs(best) ? own : best
     }, 0)
 
@@ -368,26 +382,36 @@ export function program(root: Scene, { tier = "simulation", globals = [] }: {
         run(live, due.tag, scene.update?.[due.tag])
       }
       for (const player of roster) for (const { to, tag, body = null } of frames[player]?.notes ?? []) {
-        const admitted = to === node.path && scene.submits?.includes(tag) && (live.owner === null || live.owner === player)
-        if (admitted) run(live, tag, scene.update?.[tag], { cause: player, player, body })
+        // A simulation is told things by its authority alone. Whatever a player does there is input.
+        const admitted = tier === "local" ? listens(live, player)
+          : player === authority && scene.authorized?.includes(tag) && (live.owner === null || live.owner === player)
+        if (to === node.path && admitted) run(live, tag, scene.update?.[tag], { cause: player, body })
       }
       const handled = new Set<string>()
       for (const player of roster) for (const action of scene.input ?? []) {
-        const button = frames[player]?.actions[action]
-        if (typeof button !== "object" || !button.pressed || handled.has(action) || !hears(live, player, action)) continue
-        handled.add(action) // One press per action per tick, the lowest slot first.
-        run(live, action, scene.press?.[action], { cause: player, player })
+        const entry = frames[player]?.actions[action], read = scene.choices?.[action]
+        if (entry === undefined || !hears(live, player, action)) continue
+        if (read) {
+          // Every choice of a tick is heard, in the order it was made.
+          for (const data of typeof entry === "object" && !isButton(entry) ? entry : []) {
+            const body = attempt(() => read(data))
+            if (body !== undefined) run(live, action, scene.press?.[action], { cause: player, player, body })
+          }
+        } else if (isButton(entry) && entry.pressed && !handled.has(action)) {
+          handled.add(action) // One press per action per tick, the lowest slot first.
+          run(live, action, scene.press?.[action], { cause: player, player })
+        }
       }
       run(live, "step", scene.step)
     }
 
     const visited = probe.reverse ? order.toReversed() : order
-    const events: Fact[] = []
+    const emitted: Fact[] = []
     /** Between rounds: reads move forward, and what was sent becomes the next inbox. */
     function turn() {
       settled = new Map(order.map(live => [live, desk.get(live)!.model]))
       const inbox = ordered(outbox)
-      events.push(...ordered(facts).map(({ sender: _, ...fact }) => fact))
+      emitted.push(...ordered(facts).map(({ sender: _, ...fact }) => fact))
       outbox = []
       facts = []
       return inbox
@@ -400,7 +424,7 @@ export function program(root: Scene, { tier = "simulation", globals = [] }: {
     }
     const before = new Map(order.map(live => [live.node.path, live]))
     const next = commit({ tick: now, seed: state.seed, roster, spent }, before, desk, changed)
-    for (const event of events) probe.emitted?.(event)
+    for (const fact of emitted) probe.emitted?.(fact)
     return next
   }
 
@@ -408,16 +432,19 @@ export function program(root: Scene, { tier = "simulation", globals = [] }: {
     start: (roster: readonly string[], seed = 1): State =>
       commit({ tick: 0, seed, roster, spent: {} }, new Map(), new Map(), new Map()),
     tick,
-    /** What a node lets a session inside it have of one player's raw frame: the first of the two routing passes. */
+    /**
+     * What a node lets a session inside it have of one player's raw frame: the first of the two routing passes. The
+     * notes of a raw frame are addressed to this tree, so none of them goes along.
+     */
     pass(state: State, input: Input, path: string, player: string): Frame {
       const order = revive(state), { hears } = route(order, state.spent, input, globals)
       const session = order.find(live => live.node.path === path)
-      const { actions, groups, notes } = input.frames[player] ?? neutral
+      const { actions, groups } = input.frames[player] ?? neutral
       const open = (action: string) => session !== undefined && hears(session, player, action)
       return {
         actions: Object.fromEntries(Object.entries(actions).filter(([action]) => open(action))),
         groups: groups.map(group => group.filter(open)).filter(group => group.length > 1),
-        notes
+        notes: []
       }
     }
   }

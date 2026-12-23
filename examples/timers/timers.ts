@@ -6,26 +6,31 @@
  * never move the stars, however late the message that repaints it arrives.
  */
 import { Schema } from "effect"
-import { Input, Event, Message, Scene, Session } from "arcadekit"
+import { Input, Message, Scene, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 
 export const period = 36
 export const rounds = 12
 export const cells = 12
 
-class Painted extends Event.make("Painted", { palette: Schema.Int }) {}
-export class Paint extends Message.player("Paint") {}
+/** What a player does to the night itself. */
+export const Hand = Input.actions("Hand", {
+  Catch: Input.choice({ cell: Schema.Int }),
+  Paint: Input.button()
+})
+
+class Painted extends Message.make("Painted", { palette: Schema.Int }) {}
 
 /** The colour of the night. It is the one thing a player can change between stars, and it changes nothing else. */
 export const Sky = Scene.simulation({
   name: "Sky",
   model: Schema.Struct({ palette: Schema.Int }),
-  messages: [Paint],
-  events: [Painted]
+  input: { Paint: Hand.Paint },
+  emits: [Painted]
 })
 export const SkyLogic = Sky.logic({
   init: () => ({ palette: 0 }),
-  update: {
+  on: {
     Paint: $ => {
       const palette = ($.model.palette + 1 + Math.floor($.random() * 3)) % 4
       return $.set({ palette }).emit(new Painted({ palette }))
@@ -38,19 +43,19 @@ const model = Schema.Struct({
 })
 export type Model = typeof model.Type
 
-class Appeared extends Event.make("Appeared") {}
-class Caught extends Event.make("Caught") {}
-class Miss extends Event.make("Miss") {}
-class Finished extends Event.make("Finished") {}
+class Appeared extends Message.make("Appeared") {}
+class Caught extends Message.make("Caught") {}
+class Miss extends Message.make("Miss") {}
+class Finished extends Message.make("Finished") {}
 class Rise extends Message.make("Rise") {}
 class Dawn extends Message.make("Dawn") {}
-export class Catch extends Message.player("Catch", { input: { cell: Schema.Int } }) {}
 
 export const Starfall = Scene.simulation({
   name: "Starfall",
   model,
-  messages: [Rise, Dawn, Catch],
-  events: [Appeared, Caught, Miss, Finished],
+  input: { Catch: Hand.Catch },
+  accepts: [Rise, Dawn],
+  emits: [Appeared, Caught, Miss, Finished],
   shares: ({ model }) => model
 })
 export const StarfallLogic = Starfall.logic({
@@ -61,8 +66,7 @@ export const StarfallLogic = Starfall.logic({
     $.after("dawn", period * rounds, new Dawn())
     return { round: 1, star: Math.floor($.random() * cells), score: 0, sky: 0, finished: false }
   },
-  on: { Sky: { Painted: ($, { palette }) => $.evolve({ sky: palette }) } },
-  update: {
+  on: {
     Rise: $ => {
       const round = $.model.round + 1
       const star = Math.floor($.random() * cells)
@@ -74,72 +78,68 @@ export const StarfallLogic = Starfall.logic({
     Catch: ($, { cell }) =>
       $.model.star >= 0 && $.model.star === cell
         ? $.evolve({ score: n => n + 1, star: -1 }).emit(new Caught())
-        : $.emit(new Miss())
+        : $.emit(new Miss()),
+    Sky: { Painted: ($, { palette }) => $.evolve({ sky: palette }) }
   }
 })
 
 /** The letter under each tile, in the order the grid reads. */
 export const letters = "qwerasdfzxcv"
 
-export const Keys = Input.actions("starfall", {
-  q: Input.button([Input.key("KeyQ")]),
-  w: Input.button([Input.key("KeyW")]),
-  e: Input.button([Input.key("KeyE")]),
-  r: Input.button([Input.key("KeyR")]),
-  a: Input.button([Input.key("KeyA")]),
-  s: Input.button([Input.key("KeyS")]),
-  d: Input.button([Input.key("KeyD")]),
-  f: Input.button([Input.key("KeyF")]),
-  z: Input.button([Input.key("KeyZ")]),
-  x: Input.button([Input.key("KeyX")]),
-  c: Input.button([Input.key("KeyC")]),
-  v: Input.button([Input.key("KeyV")]),
-  pause: Input.button([Input.key("Escape")])
+export const Keys = Input.actions("Starfall", {
+  Q: Input.button([Input.key("KeyQ")]),
+  W: Input.button([Input.key("KeyW")]),
+  E: Input.button([Input.key("KeyE")]),
+  R: Input.button([Input.key("KeyR")]),
+  A: Input.button([Input.key("KeyA")]),
+  S: Input.button([Input.key("KeyS")]),
+  D: Input.button([Input.key("KeyD")]),
+  F: Input.button([Input.key("KeyF")]),
+  Z: Input.button([Input.key("KeyZ")]),
+  X: Input.button([Input.key("KeyX")]),
+  C: Input.button([Input.key("KeyC")]),
+  V: Input.button([Input.key("KeyV")]),
+  Go: Input.button(),
+  Pause: Input.button([Input.key("Escape")])
 })
-
-export class Go extends Message.make("Go") {}
-export class Halt extends Message.make("Halt") {}
 
 const shell = Schema.Struct({ game: Schema.Int, running: Schema.Boolean, played: Schema.Boolean })
 export type Shell = typeof shell.Type
 
 /** The page around the game: which run is on, and whether its clock is turning. */
-export const Night = Scene.local({ name: "Night", model: shell, messages: [Go, Halt], input: Keys })
+export const Night = Scene.local({ name: "Night", model: shell, input: Keys })
 export const NightLogic = Night.logic({
   uses: [Scene.optional(Starfall)],
   children: ({ model }) => ({
     game: Session.local(StarfallLogic, { key: String(model.game), frozen: !model.running })
   }),
   init: () => ({ game: 0, running: false, played: false }),
-  on: { Starfall: { Finished: $ => $.evolve({ running: false }) } },
-  update: {
+  on: {
     // Playing again after dawn is a new run, which is a new session of the same logic.
     Go: $ =>
       $.set({
         game: $.get(Starfall)?.finished === true ? $.model.game + 1 : $.model.game, running: true, played: true
       }),
-    Halt: $ => $.evolve({ running: false })
-  },
-  press: {
-    q: $ => $.model.running ? $.send(Starfall, new Catch({ cell: 0 })) : $,
-    w: $ => $.model.running ? $.send(Starfall, new Catch({ cell: 1 })) : $,
-    e: $ => $.model.running ? $.send(Starfall, new Catch({ cell: 2 })) : $,
-    r: $ => $.model.running ? $.send(Starfall, new Catch({ cell: 3 })) : $,
-    a: $ => $.model.running ? $.send(Starfall, new Catch({ cell: 4 })) : $,
-    s: $ => $.model.running ? $.send(Starfall, new Catch({ cell: 5 })) : $,
-    d: $ => $.model.running ? $.send(Starfall, new Catch({ cell: 6 })) : $,
-    f: $ => $.model.running ? $.send(Starfall, new Catch({ cell: 7 })) : $,
-    z: $ => $.model.running ? $.send(Starfall, new Catch({ cell: 8 })) : $,
-    x: $ => $.model.running ? $.send(Starfall, new Catch({ cell: 9 })) : $,
-    c: $ => $.model.running ? $.send(Starfall, new Catch({ cell: 10 })) : $,
-    v: $ => $.model.running ? $.send(Starfall, new Catch({ cell: 11 })) : $,
-    pause: $ => $.evolve({ running: false })
+    Pause: $ => $.evolve({ running: false }),
+    Q: $ => $.model.running ? $.press(Hand.Catch({ cell: 0 })) : $,
+    W: $ => $.model.running ? $.press(Hand.Catch({ cell: 1 })) : $,
+    E: $ => $.model.running ? $.press(Hand.Catch({ cell: 2 })) : $,
+    R: $ => $.model.running ? $.press(Hand.Catch({ cell: 3 })) : $,
+    A: $ => $.model.running ? $.press(Hand.Catch({ cell: 4 })) : $,
+    S: $ => $.model.running ? $.press(Hand.Catch({ cell: 5 })) : $,
+    D: $ => $.model.running ? $.press(Hand.Catch({ cell: 6 })) : $,
+    F: $ => $.model.running ? $.press(Hand.Catch({ cell: 7 })) : $,
+    Z: $ => $.model.running ? $.press(Hand.Catch({ cell: 8 })) : $,
+    X: $ => $.model.running ? $.press(Hand.Catch({ cell: 9 })) : $,
+    C: $ => $.model.running ? $.press(Hand.Catch({ cell: 10 })) : $,
+    V: $ => $.model.running ? $.press(Hand.Catch({ cell: 11 })) : $,
+    Starfall: { Finished: $ => $.evolve({ running: false }) }
   }
 })
 
 /** The one button that repaints the sky, drawn by the scene that owns the colour. */
 export const SkyView = Browser.scene(SkyLogic).make({
-  view: h => h.button.attrs({ id: "sky" }).on("click", new Paint()).children("✧ Change sky")
+  view: h => h.button.attrs({ id: "sky" }).on("click", Hand.Paint).children("✧ Change sky")
 })
 
 export const StarfallView = Browser.scene(StarfallLogic).make({
@@ -167,7 +167,7 @@ export const StarfallView = Browser.scene(StarfallLogic).make({
           class: seen.star === at ? "tile lit" : "tile",
           "aria-label": (seen.star === at ? "Star " : "Sky ") + (at + 1)
         })
-        .on("click", new Catch({ cell: at }))
+        .on("click", Hand.Catch({ cell: at }))
         .children(star(), h.kbd(letters[at]!.toUpperCase()))
     return h.div.attrs({ class: "panel" }).children(
       h.div.attrs({ class: "scores" }).children(
@@ -194,7 +194,7 @@ export const NightView = Browser.scene(NightLogic).make({
       h.main(
         h.header(
           h.h1("Starfall"),
-          h.button.attrs({ id: "pause" }).disabled(!seen.running).on("click", new Halt()).children("Pause")
+          h.button.attrs({ id: "pause" }).disabled(!seen.running).on("click", Keys.Pause).children("Pause")
         ),
         h.section(
           h.div.attrs({ class: "stage" }).children(
@@ -202,7 +202,7 @@ export const NightView = Browser.scene(NightLogic).make({
             h.div.attrs({ id: "veil", ...(seen.running && { hidden: "" }) }).children(
               h.h2.attrs({ id: "title" }).children(title),
               h.p("Tap a glowing star or press its letter."),
-              h.button.attrs({ id: "go" }).on("click", new Go()).children(
+              h.button.attrs({ id: "go" }).on("click", Keys.Go).children(
                 over ? "Play again" : seen.played ? "Resume" : "Start"
               )
             )

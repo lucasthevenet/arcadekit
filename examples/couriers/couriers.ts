@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { Event, Message, Scene } from "arcadekit"
+import { Input, Message, Scene } from "arcadekit"
 import { Component, Field, Phase, Prefab, Query, Resource, System, World } from "arcadekit/ecs"
 
 export const Position = Component.struct("Position", { x: Field.i32(), y: Field.i32() })
@@ -9,11 +9,14 @@ export const Frozen = Component.tag("Frozen")
 export const FinishLine = Resource.make("FinishLine", Schema.Int, () => 12)
 export const Courier = Prefab.make("Courier", { position: Position, velocity: Velocity, cargo: Cargo })
 
-export class Dispatched extends Event.make("Dispatched", { parcel: Schema.String, speed: Schema.Int }) {}
-export class Delivered extends Event.make("Delivered", { parcel: Schema.String, tick: Schema.Int }) {}
-export class InvalidSpeed extends Event.make("InvalidSpeed") {}
-export class RecordDelivery extends Message.make("RecordDelivery", { input: { parcel: Schema.String } }) {}
-export class Dispatch extends Message.player("Dispatch", { input: { parcel: Schema.String, speed: Schema.Int } }) {}
+export class Dispatched extends Message.make("Dispatched", { parcel: Schema.String, speed: Schema.Int }) {}
+export class Delivered extends Message.make("Delivered", { parcel: Schema.String, tick: Schema.Int }) {}
+export class InvalidSpeed extends Message.make("InvalidSpeed") {}
+export class RecordDelivery extends Message.make("RecordDelivery", { parcel: Schema.String }) {}
+
+export const Orders = Input.actions("Orders", {
+  Dispatch: Input.choice({ parcel: Schema.String, speed: Schema.Int })
+})
 
 export const Movers = Query.make({ read: { v: Velocity }, write: { p: Position }, without: [Frozen] })
 export const Drift = System.define("Drift", { phase: Phase.motion, query: Movers }).make(({ rows }) => {
@@ -25,7 +28,7 @@ export const Drift = System.define("Drift", { phase: Phase.motion, query: Movers
 
 export const Packages = Query.make({ read: { at: Position, cargo: Cargo } })
 const Delivery = System.define("Delivery", {
-  phase: Phase.contacts, query: Packages, read: { line: FinishLine }, commands: true, messages: [RecordDelivery]
+  phase: Phase.contacts, query: Packages, read: { line: FinishLine }, commands: true, sends: [RecordDelivery]
 }).make(({ rows, resources, send, despawn }) => {
   rows.forEach(({ entity, at, cargo }) => {
     if (at.x >= resources.line) {
@@ -46,8 +49,9 @@ export const Couriers = Scene.simulation({
   props: Schema.Struct({ distance: Schema.Int }),
   model: Schema.Struct({ delivered: Schema.Int }),
   world: Course,
-  messages: [Dispatch, RecordDelivery],
-  events: [Dispatched, InvalidSpeed, Delivered],
+  input: Orders,
+  accepts: [RecordDelivery],
+  emits: [Dispatched, InvalidSpeed, Delivered],
   invariants: {
     NoMissedDeliveries: ({ world }) => world.rows(Packages).every(row => row.at.x < world.resource(FinishLine))
   }
@@ -58,7 +62,7 @@ export const CouriersLogic = Couriers.logic({
     world.setResource(FinishLine, props.distance)
     return { delivered: 0 }
   },
-  update: {
+  on: {
     Dispatch($, { parcel, speed }) {
       if (speed <= 0 || speed > 12) return $.emit(new InvalidSpeed())
       return $.write(world => {

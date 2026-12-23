@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { Input, Event, Message, Player, Scene } from "arcadekit"
+import { Input, Message, Player, Scene } from "arcadekit"
 
 // Each lane has the same controls, whatever the player holding them is using.
 export const lanes = ["coral", "mint"] as const
@@ -14,16 +14,16 @@ const half = (seat: number) => ({ x: seat / 2, y: 0, width: 0.5, height: 1 })
  * The controls, declared beside the game they steer. Two players share this machine, so seat 1 takes the other
  * half of the keyboard, of the screen and the second gamepad. Anything here can be rebound through `Input.Bindings`.
  */
-export const Pilot = Input.actions("rush", {
-  move: Input.axis([Input.keys("KeyA", "KeyD"), Input.padAxis("LeftX", { deadZone: 0.15 })], {
+export const Pilot = Input.actions("Rush", {
+  Move: Input.axis([Input.keys("KeyA", "KeyD"), Input.padAxis("LeftX", { deadZone: 0.15 })], {
     steps: 64, seats: { 1: [Input.keys("ArrowLeft", "ArrowRight"), Input.padAxis("LeftX", { deadZone: 0.15 })] }
   }),
-  reach: Input.axis([Input.pointer("x", { zone: half(0) })], {
+  Reach: Input.axis([Input.pointer("x", { zone: half(0) })], {
     steps: 64, seats: { 1: [Input.pointer("x", { zone: half(1) })] }
   }),
-  touching: Input.button([Input.press({ zone: half(0) })], { seats: { 1: [Input.press({ zone: half(1) })] } }),
+  Touching: Input.button([Input.press({ zone: half(0) })], { seats: { 1: [Input.press({ zone: half(1) })] } }),
   // One key starts the run for both lanes, so it reaches the race wherever a seat's attention is.
-  toggle: Input.button([Input.key("Space"), Input.pad("South")], {
+  Toggle: Input.button([Input.key("Space"), Input.pad("South")], {
     global: true, seats: { 1: [Input.pad("South")] }
   })
 })
@@ -36,21 +36,19 @@ export const Vehicle = Scene.simulation({
   key: Player.Id,
   props: Schema.Struct({ lane: Schema.Int }),
   model: Schema.Struct({ x: Schema.Finite, score: Schema.Int, run: Schema.Int }),
-  input: { move: Pilot.move, reach: Pilot.reach, touching: Pilot.touching },
+  input: { Move: Pilot.Move, Reach: Pilot.Reach, Touching: Pilot.Touching },
   shares: ({ model, props }) => ({ x: model.x, score: model.score, lane: props.lane })
 })
 
-export class Toggled extends Event.make("Toggled") {}
-export class Toggle extends Message.player("Toggle") {}
+export class Toggled extends Message.make("Toggled") {}
 
 const race = Schema.Struct({ time: Schema.Int, running: Schema.Boolean, run: Schema.Int })
 
 export const Rush = Scene.simulation({
   name: "GateRush",
   model: race,
-  messages: [Toggle],
-  events: [Toggled],
-  input: { toggle: Pilot.toggle },
+  emits: [Toggled],
+  input: { Toggle: Pilot.Toggle },
   // The gate a lane can score on this tick, so that a lane needs nothing else about the run.
   shares: ({ model }) => ({
     time: model.time, running: model.running, run: model.run,
@@ -70,7 +68,7 @@ export const VehicleLogic = Vehicle.logic({
     if (race.run !== $.model.run) return $.set({ ...start, run: race.run })
     if (!race.running) return $.model
     const { x: previous, score } = $.model
-    const target = $.input.touching ? $.input.reach : previous + $.input.move * 1.8 * $.dt
+    const target = $.input.Touching ? $.input.Reach : previous + $.input.Move * 1.8 * $.dt
     const x = Math.min(0.9, Math.max(-0.9, target))
     const point = race.gate !== undefined && Math.abs(x - race.gate) <= halfGap
     return $.evolve({ x, score: score + Number(point) })
@@ -83,8 +81,7 @@ export const RushLogic = Rush.logic({
     cars: players.slice(0, lanes.length).map((key, lane) => Scene.child(VehicleLogic, { key, props: { lane } }))
   }),
   init: () => ({ time: 0, running: false, run: 0 }),
-  press: { toggle: $ => $.set(toggled($.model)).emit(new Toggled()) },
-  update: { Toggle: $ => $.set(toggled($.model)).emit(new Toggled()) },
+  on: { Toggle: $ => $.set(toggled($.model)).emit(new Toggled()) },
   step($) {
     const m = $.model
     if (!m.running) return m

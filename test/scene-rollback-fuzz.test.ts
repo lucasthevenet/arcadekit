@@ -3,42 +3,43 @@
  *
  * A client keeps a prediction that ran with the frames its tick is confirmed with, instead of running the tick again.
  * That is only sound if every other case is marked stale. So each seed plays one match twice: once with every frame
- * in order, and once with late, repeated and out of order frames, a changing roster and messages. Each confirmed
- * checkpoint, world included, and each confirmed event must be the same.
+ * in order, and once with late, repeated and out of order frames, a changing roster and choices. Each confirmed
+ * checkpoint, world included, and each confirmed message must be the same.
  */
 import { Effect, Schema } from "effect"
 import { expect, it } from "@effect/vitest"
-import { Input, Event, Message, Scene, Session } from "arcadekit"
+import { Input, Message, Scene, Session } from "arcadekit"
 import { Component, Field, Phase, Prefab, Query, System, World } from "arcadekit/ecs"
 
 const Position = Component.struct("Position", { x: Field.f32() })
 const Mover = Prefab.make("Mover", { position: Position })
 const movers = Query.make({ write: { position: Position } })
-const Pad = Input.actions("rollback-fuzz", { push: Input.axis([Input.keys("KeyA", "KeyD")], { steps: 4 }) })
+const Pad = Input.actions("RollbackFuzz", {
+  Push: Input.axis([Input.keys("KeyA", "KeyD")], { steps: 4 }),
+  Spawn: Input.choice({ n: Schema.Int })
+})
 
-class Spawn extends Message.player("Spawn", { input: { n: Schema.Int } }) {}
-class Spawned extends Event.make("Spawned", { n: Schema.Int }) {}
+class Spawned extends Message.make("Spawned", { n: Schema.Int }) {}
 
-const Drift = System.define("Drift", { phase: Phase.motion, query: movers, actions: { push: Pad.push } })
+const Drift = System.define("Drift", { phase: Phase.motion, query: movers, actions: { Push: Pad.Push } })
   .make(({ rows, seats }) => {
-    const total = seats.reduce((sum, seat) => sum + seat.input.push, 0)
+    const total = seats.reduce((sum, seat) => sum + seat.input.Push, 0)
     rows.forEach(row => { row.position.x += total })
   })
 
 const Patch = Scene.simulation({
   name: "Patch",
   world: World.define({ components: [Position], systems: [Drift] }),
-  input: { push: Pad.push },
+  input: Pad,
   model: Schema.Struct({ spawned: Schema.Int, roll: Schema.Finite }),
-  messages: [Spawn],
-  events: [Spawned]
+  emits: [Spawned]
 })
 const PatchLogic = Patch.logic({
   init: ({ world }) => {
     world.spawn(Mover, { position: { x: 0 } })
     return { spawned: 0, roll: 0 }
   },
-  update: {
+  on: {
     Spawn: ($, { n }) =>
       $.write(world => void world.spawn(Mover, { position: { x: n } }))
         .evolve({ spawned: count => count + 1 })
@@ -74,13 +75,8 @@ function match(random: ReturnType<typeof generator>) {
     if (random.next() < 0.08) roster = random.next() < 0.5 ? everyone : ["0", "1"]
     const frame = (player: typeof everyone[number]): Input.Frame => {
       if (random.next() < 0.25) held[player] = [0, 1, -1, 0.5][random.below(4)]!
-      return {
-        actions: { [Pad.push.id]: held[player] },
-        groups: [],
-        messages: random.next() < 0.15
-          ? [{ to: "Patch", tag: "Spawn", body: { _tag: "Spawn", n: tick * 10 + Number(player) } }]
-          : []
-      }
+      const pushing = { ...Input.neutral, actions: { [Pad.Push.id]: held[player] } }
+      return random.next() < 0.15 ? Input.raise(pushing, Pad.Spawn({ n: tick * 10 + Number(player) })) : pushing
     }
     return { roster, frames: { "0": frame("0"), "1": frame("1"), "2": frame("2") } }
   })
@@ -125,10 +121,10 @@ const play = (seed: number) => Effect.gen(function*() {
     }
   }
   if (client.progress().rollbacks === 0) return "never rolled back"
-  return JSON.stringify(client.heard) === JSON.stringify(clean.heard) ? "same" : "events differ"
+  return JSON.stringify(client.heard) === JSON.stringify(clean.heard) ? "same" : "messages differ"
 })
 
-it.effect("confirms the same commits and events in any arrival order", () => Effect.gen(function*() {
+it.effect("confirms the same commits and messages in any arrival order", () => Effect.gen(function*() {
   const wrong: string[] = []
   for (let seed = 1; seed <= 60; seed++) {
     const outcome = yield* play(seed)

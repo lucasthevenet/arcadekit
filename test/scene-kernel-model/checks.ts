@@ -4,7 +4,7 @@
  */
 import type { KernelDriver, Machine } from "./driver.ts"
 import { bindings, race, shell } from "./harbor.ts"
-import type { Bindings, Devices } from "./host.ts"
+import type { Bindings, Choices, Devices } from "./host.ts"
 import type { Button, Child, Fact, Frame, Input, Json, Model, Note, Program, Scene, State } from "./kernel.ts"
 
 export interface Check {
@@ -27,15 +27,18 @@ const play = (game: Program, from: State, inputs: readonly Input[], reverse = fa
 /** Run frames for a fixed roster. */
 const drive = (game: Program, from: State, ...frames: readonly Frames[]) =>
   play(game, from, frames.map(it => ({ roster: from.roster, frames: it })))
+/** Run frames in which `a` is the authority. */
+const ruled = (game: Program, from: State, ...frames: readonly Frames[]) =>
+  play(game, from, frames.map(it => ({ roster: from.roster, frames: it, authority: "a" })))
 const failure = (run: () => unknown) => { try { run(); return "" } catch (error) { return (error as Error).message } }
 const n = (value: Json | undefined) => Number(value ?? 0)
 const plus = (field: string): Step => $ => $.evolve({ [field]: n($.model[field]) + 1 })
 const append = (field: string, value: Json): Step => $ => $.evolve({ [field]: [...$.model[field] as Json[], value] })
 
-// One long race with everything in it: three players, a join, a leave, timers, player messages, a shared button --------
+// One long race with everything in it: three players, a join, a leave, timers, a choice, a shared button ---------------
 
 const Join = 14, Leave = 26, Length = 48
-const go = { "sail.throttle": 1, "sail.steer": 1 }
+const go = { "Sail.Throttle": 1, "Sail.Steer": 1 }
 const devices = (player: string, tick: number): Devices => {
   const down = (button: string, from: number, to = from) => tick >= from && tick <= to ? [button] : []
   const buttons: Readonly<Record<string, readonly string[]>> = {
@@ -46,14 +49,13 @@ const devices = (player: string, tick: number): Devices => {
   const tapped = player === "c" && tick === 18 ? ["Space"] : []
   return { down: buttons[player]!, tapped, axes: tick % 9 === 8 ? {} : go }
 }
-const notes = (player: string, tick: number): readonly Note[] => player === "b" && tick === 12
-  ? [{ to: "Race/Boat:b", tag: "TapBoost" }, { to: "Race/Boat:a", tag: "TapBoost" }] : []
+const chosen = (player: string, tick: number): Choices => player === "b" && tick === 12 ? { "Sail.Burst": [4] } : {}
 const rosterAt = (tick: number) =>
   [["a", true] as const, ["b", tick < Leave] as const, ["c", tick >= Join] as const].flatMap(([id, here]) => here ? [id] : [])
 
 const Pause = "Game/Race/Pause", Menu = `${Pause}/PauseMenu`
 const full: Frames = { a: frame(go), b: frame(go) }
-const confirm = frame({ "ui.confirm": press })
+const confirm = frame({ "Ui.Confirm": press })
 const choices = (state: State) => model(state, Pause)["choices"]
 
 /** Everything the long race, the couch and the shells cost, built once per driver. */
@@ -63,7 +65,8 @@ interface World {
   readonly begin: State
   readonly history: readonly State[]
   readonly end: State
-  readonly events: readonly Fact[]
+  /** What every tick emitted. */
+  readonly facts: readonly Fact[]
   readonly mail: readonly string[]
   /** Three ticks in: the countdown is gone. */
   readonly racing: State
@@ -80,23 +83,23 @@ function build(driver: KernelDriver): World {
   const truth: readonly Input[] = Array.from({ length: Length }, (_, i) => ({
     roster: rosterAt(i + 1),
     frames: Object.fromEntries(rosterAt(i + 1).map(player =>
-      [player, driver.sample(bindings, devices(player, i), devices(player, i + 1), notes(player, i + 1))]))
+      [player, driver.sample(bindings, devices(player, i), devices(player, i + 1), chosen(player, i + 1))]))
   }))
   const harbor = race(driver.program), begin = harbor.start(["a", "b"])
-  const events: Fact[] = [], mail: string[] = []
+  const facts: Fact[] = [], mail: string[] = []
   const history = truth.reduce<State[]>((states, input) => [...states, harbor.tick(states.at(-1)!, input, {
-    emitted: fact => events.push(fact),
+    emitted: fact => facts.push(fact),
     mail: (round, from, to, tag) => mail.push(`${states.length} ${round} ${from} ${to} ${tag}`)
   })], [begin])
   const racing = drive(harbor, begin, full, full, full)
   const couch = driver.machine(shell(driver.program), race(driver.program), "Game/Race", bindings, ["a", "b"])
   for (let tick = 1; tick <= 40; tick++) {
     const down = tick === 10 ? ["Escape"] : tick === 15 ? ["South"] : []
-    couch.tick({ a: { down: [], axes: go }, b: { down, axes: go } })
+    couch.tick({ a: { down: [], axes: go }, b: { down, axes: go } }, { b: chosen("b", tick) })
   }
   return {
-    truth, harbor, begin, history, end: history.at(-1)!, events, mail, racing, couch,
-    bag: drive(harbor, racing, { a: frame({ "sail.inventory": press }), b: frame() }),
+    truth, harbor, begin, history, end: history.at(-1)!, facts, mail, racing, couch,
+    bag: drive(harbor, racing, { a: frame({ "Sail.Bag": press }), b: frame() }),
     opened: shell(driver.program), shared: shell(driver.program, { shared: true })
   }
 }
@@ -148,7 +151,7 @@ const beside = (
   return { passed: app.pass(app.start(["a"]), input, "App/Session", "a"), state: app.tick(app.start(["a"]), input) }
 }
 
-const fromB = (game: Program) => drive(game, game.start(["a", "b"]), { b: frame({ "system.pause": press }) })
+const fromB = (game: Program) => drive(game, game.start(["a", "b"]), { b: frame({ "System.Pause": press }) })
 
 // The checks ----------------------------------------------------------------------------------------------------------
 
@@ -236,15 +239,15 @@ export const checks: readonly Check[] = [
 
   // Order cannot be observed
   {
-    name: "visiting scenes in reverse gives the same bytes on every tick and the same events",
+    name: "visiting scenes in reverse gives the same bytes on every tick and emits the same messages",
     run: driver => {
-      const { truth, harbor, begin, history, events } = world(driver)
+      const { truth, harbor, begin, history, facts } = world(driver)
       const heard: Fact[] = []
       let state = begin
       holds(truth.every((input, i) => {
         state = harbor.tick(state, input, { reverse: true, emitted: fact => heard.push(fact) })
         return same(state, history[i + 1])
-      }) && same(heard, events))
+      }) && same(heard, facts))
     }
   },
   {
@@ -271,7 +274,7 @@ export const checks: readonly Check[] = [
     name: "an inventory takes its owner's steering and menu keys, and nothing else",
     run: driver => {
       const { harbor, bag } = world(driver)
-      const both = frame({ ...go, "ui.down": press }), state = drive(harbor, bag, { a: both, b: both })
+      const both = frame({ ...go, "Ui.Down": press }), state = drive(harbor, bag, { a: both, b: both })
       const a = model(state, "Race/Boat:a"), b = model(state, "Race/Boat:b")
       holds(a["heading"] === 0 && a["x"] === 1 && b["heading"] === 1 && model(state, "Race/Boat:a/Inventory")["index"] === 1)
     }
@@ -332,8 +335,8 @@ export const checks: readonly Check[] = [
     name: "when a capture ends, held values return and a press made meanwhile does not",
     run: driver => {
       const { harbor, begin } = world(driver)
-      const held = { a: frame({ ...go, "sail.boost": hold }) }
-      const during = drive(harbor, begin, {}, { a: frame({ ...go, "sail.boost": press }) }, held)
+      const held = { a: frame({ ...go, "Sail.Boost": hold }) }
+      const during = drive(harbor, begin, {}, { a: frame({ ...go, "Sail.Boost": press }) }, held)
       const boat = model(drive(harbor, during, held), "Race/Boat:a")
       holds(boat["x"] === 1 && boat["burn"] === 1 && boat["boosts"] === 0)
     }
@@ -345,21 +348,21 @@ export const checks: readonly Check[] = [
     run: driver => {
       const { harbor, racing } = world(driver)
       const tapped = driver.sample(bindings, driver.idle, { down: [], tapped: ["Space"] })
-      holds(same(tapped.actions, { "sail.boost": { held: false, pressed: true } }) &&
+      holds(same(tapped.actions, { "Sail.Boost": { held: false, pressed: true } }) &&
         model(drive(harbor, racing, { a: tapped }), "Race/Boat:a")["boosts"] === 1)
     }
   },
   {
-    name: "a held button is pressed once, and a prediction repeats the hold and not the press",
+    name: "a held button is pressed once, and a prediction repeats the hold and neither the press nor the choice",
     run: driver => {
       const { harbor, racing } = world(driver)
       const space: Devices = { down: ["Space"], axes: go }
-      const first = driver.sample(bindings, driver.idle, space, [{ to: "Race/Boat:a", tag: "TapBoost" }])
+      const first = driver.sample(bindings, driver.idle, space, { "Sail.Burst": [4] })
       const second = driver.sample(bindings, space, space)
       const guess = driver.predict(first)
       const boat = model(drive(harbor, racing, { a: first }, { a: second }, { a: guess }, { a: guess }), "Race/Boat:a")
-      // One press and one message boost twice, on the first tick. The hold lasts for all four.
-      holds(same(second.actions["sail.boost"], hold) && same(guess, frame({ ...go, "sail.boost": hold })) &&
+      // One press and one choice boost twice, on the first tick. The hold lasts for all four.
+      holds(same(second.actions["Sail.Boost"], hold) && same(guess, frame({ ...go, "Sail.Boost": hold })) &&
         boat["boosts"] === 2 && boat["x"] === 8 && boat["burn"] === 4)
     }
   },
@@ -371,7 +374,7 @@ export const checks: readonly Check[] = [
       const { harbor, bag } = world(driver)
       const south = driver.sample(bindings, driver.idle, { down: ["South"] })
       const boat = model(drive(harbor, bag, { a: south }), "Race/Boat:a")
-      holds(same(south.groups, [["sail.boost", "ui.confirm"]]) && same(boat["used"], [0]) && boat["boosts"] === 0)
+      holds(same(south.groups, [["Sail.Boost", "Ui.Confirm"]]) && same(boat["used"], [0]) && boat["boosts"] === 0)
     }
   },
   {
@@ -391,14 +394,14 @@ export const checks: readonly Check[] = [
       const released = drive(harbor, bag, { a: south }, { a: stillSouth }, { a: stillSouth })
       const again = drive(harbor, released, { a: driver.neutral }, { a: south }, { a: stillSouth })
       holds(at(released, "Race/Boat:a/Inventory") === undefined && model(released, "Race/Boat:a")["burn"] === 0 &&
-        same(released.spent, { a: ["sail.boost"] }) && model(again, "Race/Boat:a")["burn"] === 2 && same(again.spent, {}))
+        same(released.spent, { a: ["Sail.Boost"] }) && model(again, "Race/Boat:a")["burn"] === 2 && same(again.spent, {}))
     }
   },
   {
     name: "a local captor keeps the whole group out of the frame",
     run: driver => {
       const Chat: Scene = {
-        name: "Chat", input: ["ui.confirm"], captures: ["ui.confirm"], press: { "ui.confirm": plus("sent") }
+        name: "Chat", input: ["Ui.Confirm"], captures: ["Ui.Confirm"], press: { "Ui.Confirm": plus("sent") }
       }
       const open = beside(driver, Chat, bindings, "South"), closed = beside(driver, { name: "Chat" }, bindings, "South")
       const south = driver.sample(bindings, driver.idle, { down: ["South"] })
@@ -438,7 +441,7 @@ export const checks: readonly Check[] = [
       const { opened } = world(driver)
       const open = fromB(opened)
       // Seat a cannot move the cursor either, so b's confirm on the same tick still means "Resume".
-      const moved = drive(opened, open, { a: frame({ "ui.down": press }), b: confirm })
+      const moved = drive(opened, open, { a: frame({ "Ui.Down": press }), b: confirm })
       holds(at(open, Menu)?.opener === "b" && choices(moved) === 1 && ["a", "b"].every(seat =>
         same(opened.pass(open, { roster: ["a", "b"], frames: full }, "Game/Race", seat), driver.neutral)))
     }
@@ -464,11 +467,11 @@ export const checks: readonly Check[] = [
     }
   },
   {
-    name: "a scene opened by a chain of events belongs to the seat whose press started it",
+    name: "a scene opened by a chain of messages belongs to the seat whose press started it",
     run: driver => {
       const { opened, shared } = world(driver)
       const settings = (game: Program, seat: string) =>
-        at(drive(game, fromB(game), { [seat]: frame({ "ui.down": press }) }, { [seat]: confirm }), `${Menu}/Settings`)
+        at(drive(game, fromB(game), { [seat]: frame({ "Ui.Down": press }) }, { [seat]: confirm }), `${Menu}/Settings`)
       holds(settings(opened, "b")?.opener === "b" && settings(shared, "a")?.opener === "a" &&
         at(fromB(opened), Pause)?.opener === null)
     }
@@ -476,9 +479,9 @@ export const checks: readonly Check[] = [
   {
     name: "a race that one seat started can be paused by another, and the title one seat returned to serves everybody",
     run: driver => {
-      const game = shell(driver.program, { title: true }), down = { b: frame({ "ui.down": press }) }
+      const game = shell(driver.program, { title: true }), down = { b: frame({ "Ui.Down": press }) }
       const raced = drive(game, game.start(["a", "b"]), { a: confirm })
-      const paused = drive(game, raced, { b: frame({ "system.pause": press }) })
+      const paused = drive(game, raced, { b: frame({ "System.Pause": press }) })
       const quit = drive(game, paused, down, down, { b: confirm })
       holds(at(paused, Menu)?.opener === "b" && at(quit, "Game/Title") !== undefined && !at(quit, "Game/Race") &&
         at(drive(game, quit, { a: confirm }), "Game/Race") !== undefined)
@@ -508,7 +511,7 @@ export const checks: readonly Check[] = [
     name: "a player who returns gets a new boat, and frames of non-members are ignored",
     run: driver => {
       const { harbor, begin, racing } = world(driver)
-      const frames = { b: frame({ ...go, "sail.boost": press }) }
+      const frames = { b: frame({ ...go, "Sail.Boost": press }) }
       const [, , back] = [["a"], ["a"], ["a", "b"]].reduce<State[]>((states, roster, i) =>
         [...states, harbor.tick(states.at(-1) ?? drive(harbor, racing, frames), { roster, frames: i < 2 ? frames : {} })], [])
       const boat = at(back!, "Race/Boat:b")!
@@ -516,35 +519,9 @@ export const checks: readonly Check[] = [
     }
   },
 
-  // Timers and player messages
+  // Choices
   {
-    name: "a timer fires on its tick, and scheduling its key again moves it",
-    run: driver => {
-      const { harbor, racing } = world(driver)
-      const boost: Frames = { a: frame({ "sail.boost": press }) }
-      const fast = (...frames: readonly Frames[]) => model(drive(harbor, racing, ...frames), "Race/Boat:a")["fast"]
-      holds(fast(boost, {}, {}, {}) && !fast(boost, {}, {}, {}, {}) &&
-        fast(boost, {}, boost, {}, {}, {}) && !fast(boost, {}, boost, {}, {}, {}, {}))
-    }
-  },
-  {
-    name: "round 0 runs timers in key order, then messages, presses and step, and a timer can cancel a later one",
-    run: driver => {
-      const Clock: Scene = {
-        name: "Clock", input: ["ok"], submits: ["Note"], init: () => ({ log: [] }),
-        press: { ok: append("log", "press") },
-        update: {
-          A: $ => $.evolve({ log: [...$.model["log"] as Json[], "a"] }).cancel("c"),
-          B: append("log", "b"), C: append("log", "c"), Note: append("log", "note")
-        },
-        step: $ => $.tick === 1 ? $.after("c", 1, "C").after("b", 1, "B").after("a", 1, "A") : append("log", "step")($)
-      }
-      const game = driver.program(Clock), second = { p: frame({ ok: press }, [{ to: "Clock", tag: "Note" }]) }
-      holds(same(model(drive(game, game.start(["p"]), {}, second), "Clock")["log"], ["a", "b", "note", "press", "step"]))
-    }
-  },
-  {
-    name: "a player message reaches a scene of its sender, and is dropped by a scene another player owns",
+    name: "a choice reaches the scenes of the player who made it, and none another player owns",
     run: driver => {
       const { history } = world(driver)
       const boosts = (tick: number, id: string) => model(history[tick]!, `Race/Boat:${id}`)["boosts"]
@@ -552,15 +529,75 @@ export const checks: readonly Check[] = [
     }
   },
   {
-    name: "a message no player may submit, and one to a scene that is gone, are dropped",
+    name: "every choice of a tick is heard, by slot and then in the order made, and data that does not fit is dropped",
+    run: driver => {
+      const coins = (data: Json) => {
+        if (typeof data === "number") return data
+        throw new TypeError("Expected coins")
+      }
+      const till = driver.program({
+        name: "Till", input: ["pay"], choices: { pay: coins }, init: () => ({ log: [] }),
+        press: { pay: $ => append("log", `${$.player}${$.body}`)($) }
+      })
+      const state = drive(till, till.start(["a", "b"]), { b: frame({ pay: [3] }), a: frame({ pay: [1, "two", 2] }) })
+      holds(same(model(state, "Till")["log"], ["a1", "a2", "b3"]))
+    }
+  },
+
+  // Timers and messages from outside the tick
+  {
+    name: "a timer fires on its tick, and scheduling its key again moves it",
     run: driver => {
       const { harbor, racing } = world(driver)
-      const forged = [
-        { to: "Race/Course", tag: "Finish", body: "a" }, { to: "Race/Boat:a", tag: "Slow" },
-        { to: "Race/Boat:z", tag: "TapBoost" }
-      ]
-      const boosted = drive(harbor, racing, { a: frame({ "sail.boost": press }) })
-      holds(same(drive(harbor, boosted, { a: frame({}, forged) }), drive(harbor, boosted, {})))
+      const boost: Frames = { a: frame({ "Sail.Boost": press }) }
+      const fast = (...frames: readonly Frames[]) => model(drive(harbor, racing, ...frames), "Race/Boat:a")["fast"]
+      holds(fast(boost, {}, {}, {}) && !fast(boost, {}, {}, {}, {}) &&
+        fast(boost, {}, boost, {}, {}, {}) && !fast(boost, {}, boost, {}, {}, {}, {}))
+    }
+  },
+  {
+    name: "round 0 runs timers in key order, then messages, input and step, and a timer can cancel a later one",
+    run: driver => {
+      const Clock: Scene = {
+        name: "Clock", input: ["ok"], authorized: ["Note"], init: () => ({ log: [] }),
+        press: { ok: append("log", "press") },
+        update: {
+          A: $ => $.evolve({ log: [...$.model["log"] as Json[], "a"] }).cancel("c"),
+          B: append("log", "b"), C: append("log", "c"), Note: append("log", "note")
+        },
+        step: $ => $.tick === 1 ? $.after("c", 1, "C").after("b", 1, "B").after("a", 1, "A") : append("log", "step")($)
+      }
+      const game = driver.program(Clock), second = { a: frame({ ok: press }, [{ to: "Clock", tag: "Note" }]) }
+      holds(same(model(ruled(game, game.start(["a"]), {}, second), "Clock")["log"], ["a", "b", "note", "press", "step"]))
+    }
+  },
+  {
+    name: "a simulation takes a message only from its authority, and only one the scene expects from it",
+    run: driver => {
+      const Court: Scene = {
+        name: "Court", authorized: ["Rule"], init: () => ({ log: [] }),
+        update: { Rule: $ => append("log", $.body)($), Adjourn: append("log", "adjourned") }
+      }
+      const game = driver.program(Court), begin = game.start(["a", "b"])
+      const rule = (body: string, to = "Court"): Note => ({ to, tag: "Rule", body })
+      const said = {
+        a: frame({}, [rule("yes"), { to: "Court", tag: "Adjourn" }, rule("gone", "Court/Jury")]), b: frame({}, [rule("no")])
+      }
+      holds(same(model(ruled(game, begin, said), "Court")["log"], ["yes"]) &&
+        same(model(drive(game, begin, said), "Court")["log"], []))
+    }
+  },
+  {
+    name: "a local scene takes a message only from the seat it belongs to",
+    run: driver => {
+      const Card: Scene = { name: "Card", init: () => ({ log: [] }), update: { Say: $ => append("log", $.body)($) } }
+      const desk = driver.program({
+        name: "Desk", input: ["open"], init: () => ({ open: false }), press: { open: $ => $.evolve({ open: true }) },
+        children: ({ model }) => [model["open"] === true && { scene: Card }]
+      }, { tier: "local" })
+      const say = (body: string) => frame({}, [{ to: "Desk/Card", tag: "Say", body }])
+      const state = drive(desk, desk.start(["a", "b"]), { b: frame({ open: press }) }, { a: say("a"), b: say("b") })
+      holds(same(model(state, "Desk/Card")["log"], ["b"]))
     }
   },
 
@@ -628,7 +665,7 @@ export const checks: readonly Check[] = [
     }
   },
   {
-    name: "a pause menu empties this machine's frames, and its confirm button does not boost",
+    name: "a pause menu empties this machine's frames of keys and choices, and its confirm button does not boost",
     run: driver => {
       const { couch } = world(driver)
       const paused = couch.recording.slice(10, 15), boat = model(couch.state, "Race/Boat:b")
@@ -654,11 +691,11 @@ export const checks: readonly Check[] = [
     }
   },
   ...[1, 4, 9].map((delay): Check => ({
-    name: `rollback with ${delay} ticks of input delay converges, and each event is confirmed once`,
+    name: `rollback with ${delay} ticks of input delay converges, and each emitted message is confirmed once`,
     run: driver => {
-      const { truth, harbor, begin, end, events } = world(driver)
+      const { truth, harbor, begin, end, facts } = world(driver)
       const { state, mispredicted, heard } = driver.peer(harbor, begin, truth, "a", delay)
-      holds(mispredicted > 0 && same(state, end) && same(heard, events))
+      holds(mispredicted > 0 && same(state, end) && same(heard, facts))
     }
   }))
 ]

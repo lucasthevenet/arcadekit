@@ -53,8 +53,8 @@ export const frame = `
   <div class="filters" hidden>
     <input type="search" id="query" placeholder="Filter by name or scene" aria-label="Filter activity"/>
     <select id="kind" aria-label="Activity kind">
-      <option value="">All activity</option><option>Message</option>
-      <option>Event</option><option>Transition</option>
+      <option value="">All activity</option><option>Input</option>
+      <option>Sent</option><option>Emitted</option><option>Transition</option>
     </select>
   </div>
   <div id="content" tabindex="0"></div>

@@ -10,13 +10,13 @@ import { KeyValueStore } from "effect/persistence"
 import { Input, Scene, Session } from "arcadekit"
 import { Canvas, Browser } from "arcadekit/browser"
 import { Inspector } from "arcadekit/inspector"
-import { Couriers, CouriersLogic, Dispatch, Packages } from "../couriers/couriers.ts"
+import { Couriers, CouriersLogic, Orders, Packages } from "../couriers/couriers.ts"
 
 /** One key per route. The page lists them; the keys reach the seat that owns the page. */
-export const Pad = Input.actions("sorter", {
-  local: Input.button([Input.key("Space")]),
-  express: Input.button([Input.key("Enter")]),
-  invalid: Input.button([Input.key("KeyX")])
+export const Pad = Input.actions("Sorter", {
+  Local: Input.button([Input.key("Space")]),
+  Express: Input.button([Input.key("Enter")]),
+  Invalid: Input.button([Input.key("KeyX")])
 })
 
 /** A longer course gives eight seconds to inspect a parcel on the local route. */
@@ -75,11 +75,11 @@ const SorterLogic = Sorter.logic({
   uses: [Scene.optional(Couriers)],
   children: () => ({ route: Session.local(CouriersLogic, { props: { distance }, seats: 1 }) }),
   init: () => ({ sent: 0, refused: 0 }),
-  press: {
-    local: $ => $.evolve({ sent: n => n + 1 }).send(Couriers, new Dispatch({ parcel: "local", speed: 1 })),
-    express: $ => $.evolve({ sent: n => n + 1 }).send(Couriers, new Dispatch({ parcel: "express", speed: 2 })),
-    // The session refuses this one, which is what the Activity tab shows as an InvalidSpeed event.
-    invalid: $ => $.evolve({ refused: n => n + 1 }).send(Couriers, new Dispatch({ parcel: "overspeed", speed: 14 }))
+  on: {
+    Local: $ => $.evolve({ sent: n => n + 1 }).press(Orders.Dispatch({ parcel: "local", speed: 1 })),
+    Express: $ => $.evolve({ sent: n => n + 1 }).press(Orders.Dispatch({ parcel: "express", speed: 2 })),
+    // The session refuses this one, and the Activity tab shows the InvalidSpeed it emits.
+    Invalid: $ => $.evolve({ refused: n => n + 1 }).press(Orders.Dispatch({ parcel: "overspeed", speed: 14 }))
   }
 })
 

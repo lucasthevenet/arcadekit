@@ -2,23 +2,25 @@ import { strict as assert } from "node:assert"
 import { build } from "esbuild"
 import { buildExample, test } from "./example-browser.mjs"
 import { Effect } from "effect"
-import { Session } from "arcadekit"
+import { Input, Session } from "arcadekit"
 import { Replay } from "arcadekit/replay"
-import { arrived, Budget, chart, Edit, Harbor, HarborLogic, Toggle } from "../examples/navigation/navigation.ts"
+import { arrived, chart, Controls, Harbor, HarborLogic } from "../examples/navigation/navigation.ts"
+
+/** The frame of a tap in the middle of a cell, which drops a buoy there or takes one away. */
+const tap = (x, y) => Input.raise({
+  ...Input.neutral,
+  actions: { [Controls.X.id]: (x + 0.5) / chart.width * 2 - 1, [Controls.Y.id]: (y + 0.5) / chart.height * 2 - 1 }
+}, Controls.Tap)
 
 test("route changes during a search survive checkpoint restore and replay", async ({ browser }) => {
   // Record a detour with checkpoints during both searches.
   const run = await Effect.runPromise(Effect.gen(function*() {
     const session = yield* Session.run(Session.local(HarborLogic), { record: true, checkpointInterval: 10 })
-    const send = message => session.send("0", Harbor.name, message)
     let midway
     for (let i = 0; i < 450; i++) {
-      if (i === 0) send(new Toggle())
-      if (i === 60) {
-        send(new Budget({ budget: 1 }))
-        send(new Edit({ x: 8, y: 4, tool: "buoy" }))
-      }
-      yield* session.tick()
+      if (i === 0) session.press("0", Controls.Sail)
+      if (i === 60) session.press("0", Controls.Budget({ budget: 1 }))
+      yield* session.tick({ 0: i === 60 ? tap(8, 4) : Input.neutral })
       if (i === 74) midway = session.checkpoint()
       if (i === 69) {
         const route = session.model(Harbor).route

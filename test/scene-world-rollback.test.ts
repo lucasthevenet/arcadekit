@@ -5,7 +5,7 @@
 import { strict as assert } from "node:assert"
 import { Effect, Schema } from "effect"
 import { describe, expect, it } from "@effect/vitest"
-import { Input, Message, Player, Scene, Session } from "arcadekit"
+import { Input, Player, Scene, Session } from "arcadekit"
 import { Component, Field, Phase, Prefab, Query, System, World } from "arcadekit/ecs"
 import { Browser } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
@@ -15,35 +15,34 @@ const Mover = Prefab.make("Mover", { position: Position })
 const movers = Query.make({ write: { position: Position } })
 const seen = Query.make({ read: { position: Position } })
 
-const Pad = Input.actions("world-rollback", { push: Input.axis([Input.keys("KeyA", "KeyD")], { steps: 4 }) })
-const push = (value: number): Input.Frame => ({ actions: { [Pad.push.id]: value }, groups: [], messages: [] })
-
-class Spawn extends Message.player("Spawn") {}
+const Pad = Input.actions("WorldRollback", {
+  Push: Input.axis([Input.keys("KeyA", "KeyD")], { steps: 4 }),
+  Spawn: Input.button(),
+  Plant: Input.choice({ plot: Schema.String })
+})
+const you = Player.Id.make("0")
+const push = (value: number): Input.Frame => ({ actions: { [Pad.Push.id]: value }, groups: [], messages: [] })
 
 /** Counts its own runs, so a tick that runs twice is visible from outside the simulation. */
 const runs = { count: 0 }
-const Drift = System.define("Drift", { phase: Phase.motion, query: movers, actions: { push: Pad.push } })
+const Drift = System.define("Drift", { phase: Phase.motion, query: movers, actions: { Push: Pad.Push } })
   .make(({ rows, seats }) => {
     runs.count++
-    const total = seats.reduce((sum, seat) => sum + seat.input.push, 0)
+    const total = seats.reduce((sum, seat) => sum + seat.input.Push, 0)
     rows.forEach(row => { row.position.x += 1 + total })
   })
 
 const world = World.define({ components: [Position], systems: [Drift] })
 
 const Patch = Scene.simulation({
-  name: "Patch",
-  world,
-  input: { push: Pad.push },
-  model: Schema.Struct({ far: Schema.Finite }),
-  messages: [Spawn]
+  name: "Patch", world, input: { Push: Pad.Push, Spawn: Pad.Spawn }, model: Schema.Struct({ far: Schema.Finite })
 })
 const PatchLogic = Patch.logic({
   init: ({ world }) => {
     world.spawn(Mover, { position: { x: 0 } })
     return { far: 0 }
   },
-  update: { Spawn: $ => $.write(world => void world.spawn(Mover, { position: { x: 50 } })) },
+  on: { Spawn: $ => $.write(world => void world.spawn(Mover, { position: { x: 50 } })) },
   step: $ => $.evolve({ far: $.world.rows(seen).reduce((best, row) => Math.max(best, row.position.x), 0) })
 })
 
@@ -115,16 +114,19 @@ describe("a world on a keyed scene", () => {
     name: "Plot",
     key: Schema.String,
     world,
-    input: { push: Pad.push },
-    model: Schema.Struct({ movers: Schema.Int }),
-    messages: [Spawn]
+    input: { Push: Pad.Push, Plant: Pad.Plant },
+    model: Schema.Struct({ movers: Schema.Int })
   })
   const PlotLogic = Plot.logic({
     init: ({ world }) => {
       world.spawn(Mover, { position: { x: 0 } })
       return { movers: 1 }
     },
-    update: { Spawn: $ => $.write(world => void world.spawn(Mover, { position: { x: 7 } })) },
+    // Every plot hears the choice, so the plot it is about is in its data.
+    on: {
+      Plant: ($, { plot }) =>
+        plot === $.key ? $.write(world => void world.spawn(Mover, { position: { x: 7 } })) : $
+    },
     step: $ => $.evolve({ movers: $.world.rows(seen).length })
   })
   const Rows = Scene.simulation({ name: "Rows" })
@@ -138,16 +140,15 @@ describe("a world on a keyed scene", () => {
     expect(story.model(Plot, "north")).toEqual({ movers: 1 })
     expect(story.model(Plot, "south")).toEqual({ movers: 1 })
 
-    story.submit(Player.Id.make("0"), Plot, new Spawn(), "north")
-    story.tick()
-    // The edit belongs to the member it was sent to; its sibling's world never saw it.
+    story.press(you, Pad.Plant({ plot: "north" }))
+    // The edit belongs to the member that made it; its sibling's world never saw it.
     expect(story.model(Plot, "north")).toEqual({ movers: 2 })
     expect(story.model(Plot, "south")).toEqual({ movers: 1 })
   }))
 
   it.effect("saves and restores one world per member", () => Effect.gen(function*() {
     const story = yield* Story.simulate(RowsLogic)
-    story.submit(Player.Id.make("0"), Plot, new Spawn(), "south")
+    story.raise(you, Pad.Plant({ plot: "south" }))
     story.tick(2)
     const checkpoint = story.checkpoint()
 
@@ -168,18 +169,13 @@ describe("restoring a world", () => {
       .make(({ rows }) => rows.forEach(row => { row.position.x += 0 }))
     const changed = World.define({ components: [Position], systems: [Drift, Extra] })
     const Later = Scene.simulation({
-      name: "Patch",
-      world: changed,
-      input: { push: Pad.push },
-      model: Schema.Struct({ far: Schema.Finite }),
-      messages: [Spawn]
+      name: "Patch", world: changed, input: { Push: Pad.Push }, model: Schema.Struct({ far: Schema.Finite })
     })
     const LaterLogic = Later.logic({
       init: ({ world }) => {
         world.spawn(Mover, { position: { x: 0 } })
         return { far: 0 }
       },
-      update: { Spawn: $ => $ },
       step: $ => $
     })
 
@@ -216,18 +212,14 @@ describe("restoring a world", () => {
 describe("a transition the handler drops", () => {
   it.effect("never reaches the world, and is a tick failure rather than a silent loss", () => Effect.gen(function*() {
     const Loose = Scene.simulation({
-      name: "Loose",
-      world,
-      input: { push: Pad.push },
-      model: Schema.Struct({ far: Schema.Finite }),
-      messages: [Spawn]
+      name: "Loose", world, input: { Push: Pad.Push, Spawn: Pad.Spawn }, model: Schema.Struct({ far: Schema.Finite })
     })
     const LooseLogic = Loose.logic({
       init: ({ world }) => {
         world.spawn(Mover, { position: { x: 0 } })
         return { far: 0 }
       },
-      update: {
+      on: {
         // The write goes into one transition and the handler returns another, so the spawn would be lost.
         Spawn: $ => {
           $.write(world => void world.spawn(Mover, { position: { x: 900 } }))
@@ -238,7 +230,7 @@ describe("a transition the handler drops", () => {
     })
 
     const story = yield* Story.simulate(LooseLogic)
-    story.submit(Player.Id.make("0"), Loose, new Spawn())
+    story.raise(you, Pad.Spawn)
     assert.throws(() => story.tick(), /Loose\..* discarded a transition/)
   }))
 })

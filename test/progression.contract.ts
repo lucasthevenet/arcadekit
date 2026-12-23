@@ -1,5 +1,5 @@
 import { Result, Schema } from "effect"
-import { Message, Event } from "arcadekit"
+import { Message } from "arcadekit"
 import { Component } from "arcadekit/ecs"
 import { Progression } from "arcadekit/progression"
 
@@ -22,10 +22,10 @@ if (Result.isFailure(change)) {
   const failure: "NotLearned" | "RequiredBy" = change.failure._tag
   void failure
 }
-class Learned extends Event.make("Learned", { skill: Dive.skill, diver: Dive.schema }) {}
-class Unlocked extends Event.make("Unlocked", { reward: Dive.unlock, level: Dive.level }) {}
-class Blocked extends Event.make("Blocked", { reason: Dive.failure }) {}
-class Train extends Message.make("Train", { input: { skill: Dive.skill } }) {}
+class Learned extends Message.make("Learned", { skill: Dive.skill, diver: Dive.schema }) {}
+class Unlocked extends Message.make("Unlocked", { reward: Dive.unlock, level: Dive.level }) {}
+class Blocked extends Message.make("Blocked", { reason: Dive.failure }) {}
+class Train extends Message.make("Train", { skill: Dive.skill }) {}
 new Train({ skill: "Tank" })
 new Learned({ skill: "Sonar", diver: award.state })
 new Unlocked({ reward: "Cave", level: 3 })

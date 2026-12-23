@@ -3,7 +3,7 @@
  * `@ts-expect-error` over a line that starts compiling fails the build.
  */
 import { Effect, Schema, type Scope } from "effect"
-import { Input, Event, Message, Player, Policy, Scene, Session } from "arcadekit"
+import { Input, Message, Player, Policy, Scene, Session } from "arcadekit"
 import { Canvas, Browser } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
 import {
@@ -16,7 +16,7 @@ const player = Player.Id.make("0")
 const Probe = Scene.simulation({ name: "Probe" })
 const Nested = Scene.simulation({ name: "Nested", shares: () => 0 })
 
-export class ToTitle extends Message.make("ToTitle", {}) {}
+export class ToTitle extends Message.make("ToTitle") {}
 
 const Panel = Scene.local({ name: "Panel" })
 
@@ -69,7 +69,7 @@ Scene.child(BoatLogic, { props: { lane: 0 } })
 // @ts-expect-error Two scoreboards in one scope could not be told apart.
 Probe.logic({ children: () => ({ boards: [Scene.child(ScoreboardLogic), Scene.child(ScoreboardLogic)] }) })
 
-// 6. Consuming an event the scene never emits.
+// 6. Hearing or telling what no contract lists.
 Probe.logic({
   uses: [Boat],
   // @ts-expect-error Boats do not sink.
@@ -80,7 +80,7 @@ Probe.logic({
   // @ts-expect-error Scoreboard emits nothing.
   on: { Scoreboard: { LapCompleted: $ => $ } }
 })
-// @ts-expect-error Emitting an event the contract does not declare.
+// @ts-expect-error Probe does not list LapCompleted in `emits`.
 Probe.logic({ step: $ => $.emit(new LapCompleted({ lap: 1 })) })
 
 // 7. The tiers. A simulation starts no effects and belongs to no seat.
@@ -89,55 +89,62 @@ Probe.logic({ step: $ => $.run() })
 // @ts-expect-error Only a local scene is opened by a seat, so only a local scene can be shared.
 Probe.logic({ owner: "shared" })
 Effect.map(Story.simulate(CourseLogic, { props: { laps: 1 } }), story =>
-  // @ts-expect-error Finish is not a player message, so no client may submit it.
+  // @ts-expect-error A player gives input, never a message, so there is no way to submit one for them.
   story.submit(player, Course, new Finish({ player })))
 
 // 9. Input.
 // @ts-expect-error A button source cannot drive an axis.
-Input.bind(Sail.steer, Input.key("KeyB"))
+Input.bind(Sail.Steer, Input.key("KeyB"))
 // @ts-expect-error Nor can an axis source be a button's default.
 Input.button([Input.keys("KeyA", "KeyD")])
 Scene.simulation({ name: "Pilot", input: Sail }).logic({
   // @ts-expect-error An axis has no press.
-  press: { steer: $ => $ }
+  on: { Steer: $ => $ }
 })
 Scene.simulation({ name: "Pilot", input: Sail }).logic({
   // @ts-expect-error Horn is not an input of this scene.
-  step: $ => ($.input.horn, $)
+  step: $ => ($.input.Horn, $)
 })
 // @ts-expect-error Nothing can hold back a global action.
-Scene.simulation({ name: "Jail", captures: [System.pause] })
+Scene.simulation({ name: "Jail", captures: [System.Pause] })
 // @ts-expect-error Nor a group that contains one.
 Scene.simulation({ name: "Jail", captures: [Sail, System] })
 Scene.simulation({ name: "Modal", captures: "all" })
 
 // 10. Handlers.
-class Tilt extends Message.make("Tilt", { input: { by: Schema.Int } }) {}
-class Tilted extends Event.make("Tilted", {}) {}
+class Tilt extends Message.make("Tilt", { by: Schema.Int }) {}
+class Tilted extends Message.make("Tilted", {}) {}
 const Table = Scene.simulation({
-  name: "Table", model: Schema.Struct({ angle: Schema.Int }), messages: [Tilt], events: [Tilted]
+  name: "Table", model: Schema.Struct({ angle: Schema.Int }), accepts: [Tilt], emits: [Tilted]
 })
 // @ts-expect-error Tilt has no handler.
 Table.logic({ init: () => ({ angle: 0 }) })
-// @ts-expect-error Table has no Spin message.
-Table.logic({ init: () => ({ angle: 0 }), update: { Tilt: $ => $, Spin: () => ({ angle: 1 }) } })
+// @ts-expect-error Table does not accept Spin.
+Table.logic({ init: () => ({ angle: 0 }), on: { Tilt: $ => $, Spin: () => ({ angle: 1 }) } })
+// @ts-expect-error A button and a message of one scene cannot both be Tilt.
+Scene.simulation({ name: "Pilot", input: Input.actions("Pilot", { Tilt: Input.button() }), accepts: [Tilt] })
+Scene.simulation({ name: "Pilot", input: Input.actions("Pilot", { Boat: Input.button() }) }).logic({
+  uses: [Boat],
+  // @ts-expect-error Boat is a button here and a scene in `uses`, so `on` could mean either.
+  on: { Boat: $ => $ }
+})
 // @ts-expect-error A model needs init.
-Table.logic({ update: { Tilt: $ => $ } })
+Table.logic({ on: { Tilt: $ => $ } })
 // @ts-expect-error The model has the wrong type.
-Table.logic({ init: () => ({ angle: "0" }), update: { Tilt: $ => $ } })
+Table.logic({ init: () => ({ angle: "0" }), on: { Tilt: $ => $ } })
 // @ts-expect-error A rule answers in the same tick, so it cannot be async.
-Table.logic({ init: () => ({ angle: 0 }), update: { Tilt: async $ => $ } })
+Table.logic({ init: () => ({ angle: 0 }), on: { Tilt: async $ => $ } })
 // @ts-expect-error Nor can it return an Effect.
-Table.logic({ init: () => ({ angle: 0 }), update: { Tilt: $ => $ }, step: () => Effect.void })
+Table.logic({ init: () => ({ angle: 0 }), on: { Tilt: $ => $ }, step: () => Effect.void })
 // @ts-expect-error A model is replaced, never changed in place.
-Table.logic({ init: () => ({ angle: 0 }), update: { Tilt: $ => ($.model.angle = 3, $) } })
+Table.logic({ init: () => ({ angle: 0 }), on: { Tilt: $ => ($.model.angle = 3, $) } })
 // @ts-expect-error A transition keeps the types of the model.
-Table.logic({ init: () => ({ angle: 0 }), update: { Tilt: $ => $.evolve({ angle: "3" }) } })
+Table.logic({ init: () => ({ angle: 0 }), on: { Tilt: $ => $.evolve({ angle: "3" }) } })
 // @ts-expect-error And its fields.
-Table.logic({ init: () => ({ angle: 0 }), update: { Tilt: $ => $.evolve({ fuel: 88 }) } })
+Table.logic({ init: () => ({ angle: 0 }), on: { Tilt: $ => $.evolve({ fuel: 88 }) } })
 // @ts-expect-error The message says how far.
 new Tilt()
-// @ts-expect-error A policy can only watch an event its scene emits.
+// @ts-expect-error A policy can only watch a message its scene emits.
 Policy.onConfirmed(Table, LapCompleted)
 
 // 11. The two tiers. A local scene may see the simulation; the simulation may never see a local scene.

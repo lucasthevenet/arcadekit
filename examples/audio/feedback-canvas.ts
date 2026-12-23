@@ -1,15 +1,8 @@
 /** The views of Wind Sprint: the track on a canvas, and the HTML page that reads the same scenes around it. */
 import { Effect, Layer } from "effect"
-import { Input } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Canvas, Browser, WebAudio } from "arcadekit/browser"
-import { Boost, PracticeLogic, Restart, SprintLogic } from "./cues.ts"
-
-/** The keys the page offers. A click on the button sends the same message the key press does. */
-export const Pad = Input.actions("sprint", {
-  boost: Input.button([Input.key("Space"), Input.press()]),
-  restart: Input.button([Input.key("KeyR")])
-})
+import { Pad, PracticeLogic, SprintLogic } from "./cues.ts"
 
 export const TrackView = Canvas.scene(SprintLogic).make({
   size: [480, 96],
@@ -30,7 +23,7 @@ export const SprintHud = Browser.scene(SprintLogic).make({
       model.finished ? "Finished!" : model.charges === 1 ? "1 boost left" : `${model.charges} boosts left`
     ),
     h.button.attrs({ type: "button", id: "boost" }).disabled(model.finished || model.charges === 0)
-      .on("click", new Boost()).children("Boost")
+      .on("click", Pad.Boost).children("Boost")
   )
 })
 
@@ -38,7 +31,7 @@ export const PracticeView = Browser.scene(PracticeLogic).make({
   view: h => h.main.attrs({ class: "sprint" }).children(
     h.children.sprint(SprintHud),
     h.p("Focus the track · Space to boost · R to restart"),
-    h.button.attrs({ type: "button", id: "restart" }).on("click", new Restart()).children("Run again")
+    h.button.attrs({ type: "button", id: "restart" }).on("click", Pad.Restart).children("Run again")
   )
 })
 

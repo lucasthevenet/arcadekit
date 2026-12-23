@@ -8,11 +8,12 @@
 import { type Frame, merge, neutral, predict } from "../../input/frame.js"
 import { hash } from "../../replay/values.js"
 import { Desync, WindowExceeded } from "../errors.js"
+import { said } from "../input.js"
 import { save } from "./checkpoint.js"
 import type { Program } from "./program.js"
-import type { Fact, Input, Note, Probe, State } from "./records.js"
+import type { Fact, Input, Probe, State } from "./records.js"
 
-/** One tick: what entered it, the commit it produced, and the events that commit emitted. */
+/** One tick: what entered it, the commit it produced, and what its scenes emitted. */
 interface Step {
   readonly input: Input
   readonly state: State
@@ -35,7 +36,7 @@ export interface Confirmed {
   readonly input: Input
   /** The fingerprint of the checkpoint, on the ticks `hashInterval` covers. */
   readonly hash: string | undefined
-  /** Events of this tick, in round then tree order. A local scene hears each of them once. */
+  /** What scenes emitted in this tick, in round then tree order. A local scene hears each of them once. */
   readonly facts: readonly Fact[]
   /** Whether the prediction of this tick did not hold. */
   readonly corrected: boolean
@@ -169,6 +170,12 @@ export function sessionTimeline(program: Program, start: State, options: Options
     return base.input.roster
   }
 
+  /** A member's frame for a tick, with what the member did in a frame that came too late for its own tick. */
+  const entering = (given: Draft | undefined, player: string, frame: Frame) => {
+    const late = given?.late.get(player)
+    return late === undefined ? frame : merge(late, frame)
+  }
+
   /** What enters a tick: the frames that arrived, and a prediction of the previous frame for the rest. */
   function plan(tick: number): Input {
     const previous = stepAt(tick - 1)?.input.frames ?? {}
@@ -176,11 +183,8 @@ export function sessionTimeline(program: Program, start: State, options: Options
     const roster = rosterAt(tick)
     return {
       roster,
-      frames: Object.fromEntries(roster.map(player => {
-        const frame = given?.frames.get(player) ?? predict(previous[player] ?? neutral)
-        const late = given?.late.get(player)
-        return [player, late === undefined ? frame : merge(late, frame)]
-      })),
+      frames: Object.fromEntries(roster.map(player =>
+        [player, entering(given, player, given?.frames.get(player) ?? predict(previous[player] ?? neutral))])),
       ...(authority !== undefined && { authority })
     }
   }
@@ -203,12 +207,22 @@ export function sessionTimeline(program: Program, start: State, options: Options
 
   const submit = (tick: number, player: string, frame: Frame) => {
     if (tick <= base.state.tick) return // Its past is settled; a late copy changes nothing.
-    draft(tick).frames.set(player, frame)
+    const given = draft(tick)
+    given.frames.set(player, frame)
+    const done = stepAt(tick)
+    const ran = done?.input.frames[player]
+    if (done === undefined || ran === undefined) return mark(tick)
     // A frame that has not arrived is predicted by repeating the held one, and players hold an input for many
     // ticks at a time, so the tail has usually run this tick with exactly this frame. Then nothing it produced is
     // stale, and confirming the tick needs neither a second run nor a comparison of the two commits.
-    const ran = stepAt(tick)?.input.frames[player]
-    if (ran === undefined || JSON.stringify(ran) !== JSON.stringify(frame)) mark(tick)
+    const now = entering(given, player, frame)
+    if (JSON.stringify(ran) === JSON.stringify(now)) return
+    if (said(ran) !== said(now)) return mark(tick)
+    // Only neutral entries differ, as after a click: the next frame no longer names a button that no device drives.
+    // The commit stands, and the tick keeps the frame that was sent, so every peer records the same match.
+    tail[tick - base.state.tick - 1] = {
+      ...done, input: { ...done.input, frames: { ...done.input.frames, [player]: now } }
+    }
   }
 
   return {
@@ -301,7 +315,3 @@ export function sessionTimeline(program: Program, start: State, options: Options
     }
   }
 }
-
-/** A player message as it travels in a frame. The kernel reads exactly these fields. */
-export const note = (to: string, message: { readonly _tag: string }): Note =>
-  ({ to, tag: message._tag, body: message })

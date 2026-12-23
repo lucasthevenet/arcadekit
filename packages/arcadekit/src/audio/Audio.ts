@@ -44,16 +44,16 @@ export const snapshot = (levels: Readonly<Record<string, number>>, ms = 0) =>
  * A handler cannot await a device, so this never fails and never returns a message. The voice is released when it
  * ends, and a sound outlives the scene that started it, as the last shot of a level that just ended should.
  *
- * A local scene that cues from `on` sounds a confirmed event exactly once: the kernel delivers an event only on the
- * tick a session confirms, so a prediction that is rolled back never reaches a cue at all. A cue from `press` or
- * `step` sounds what this machine believes right now, which is what a local sound is for.
+ * A local scene that cues on a message of a simulation sounds it exactly once: it hears the message only when the
+ * session confirms the tick, so a prediction that is rolled back never reaches a cue at all. A cue for input, or from
+ * `step`, sounds what this machine believes right now, which is what a local sound is for.
  *
  * @example
  * ```ts
  * import { Audio } from "arcadekit/audio"
  *
  * declare const ping: Audio.Clip
- * // on: { "LumenCourt.Scored": $ => $.run(Audio.cue(ping, { bus: "sfx" })) }
+ * // on: { LumenCourt: { Scored: $ => $.run(Audio.cue(ping, { bus: "sfx" })) } }
  * const sound = Audio.cue(ping, { bus: "sfx" })
  * ```
  *

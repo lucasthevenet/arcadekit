@@ -7,7 +7,7 @@ These helpers use the production scene, input and transport code, in Node and in
 
 ## Generate and replay play
 
-`Property.check` plays a simulation with generated input. Each member of the roster holds controls at values their devices can produce and submits player messages. Both come from the contracts, so a case never does something a player could not do. The `invariants` a contract declares hold on every tick. Add an `invariant` to compare a commit with the one before it. Return `false` or throw to report a violation.
+`Property.check` plays a simulation with generated input. Each member of the roster holds controls at values their devices can produce and makes choices with data that fits. Both come from the contracts, so a case never does something a player could not do. The `invariants` a contract declares hold on every tick. Add an `invariant` to compare a commit with the one before it. Return `false` or throw to report a violation.
 
 ```ts
 import { Effect } from "effect"
@@ -23,12 +23,12 @@ const check = Property.check(RaceLogic, {
 await Effect.runPromise(check)
 ```
 
-The default is 1 to 60 ticks, two members, and up to two messages from each member per tick. Set equal bounds for a fixed duration. `seed` controls generation and shrinking. `simulationSeed` fixes the game's own seed. Otherwise each case has one of its own. `checkpointEvery` saves and restores along the way and compares what follows with uninterrupted play.
+The default is 1 to 60 ticks, two members, and up to two choices from each member per tick. Set equal bounds for a fixed duration. `seed` controls generation and shrinking. `simulationSeed` fixes the game's own seed. Otherwise each case has one of its own. `checkpointEvery` saves and restores along the way and compares what follows with uninterrupted play.
 
-- Input is generated for the root scene. Pass `scenes: [Race, Boat]` to include the controls and messages of its descendants. A message to a scene that is not there at that tick does nothing.
-- Pass `post` to generate your own messages, or `turn` when controls and messages depend on each other. A message that only a timer or the authority may send is never generated.
+- Input is generated for the root scene. Pass `scenes: [Race, Boat]` to include the input of its descendants. Input of a scene that is not there at that tick does nothing.
+- Pass `choice` to generate choices of your own, or `turn` when controls and choices depend on each other. A message is never generated, because no player sends one.
 - A failed check returns `Property.Failure` through the Effect error channel. When `error.result._tag` is `"Falsified"`, inspect `initialInput`, `shrunkInput`, `shrinks` and `replay`. The error message names the failing tick. Pass the token as `replay` with the same options to repeat the search. To keep a regression test after fixing the bug, run the concrete `shrunkInput` with `Property.run(logic, scenario, options)`. Shrinking is bounded and may find a local minimum.
-- For a property that needs services, pass `Property.scenarios(logic, options)` to `Arbitrary.checkEffect` from `effect`. Create mutable fixtures inside each evaluation, because shrinking evaluates many. [The property tests](../../../../../../test/scene-property.test.ts) cover custom messages, shrinking, replay and checkpoint divergence.
+- For a property that needs services, pass `Property.scenarios(logic, options)` to `Arbitrary.checkEffect` from `effect`. Create mutable fixtures inside each evaluation, because shrinking evaluates many. [The property tests](../../../../../../test/scene-property.test.ts) cover custom choices, shrinking, replay and checkpoint divergence.
 
 ## Drive virtual devices
 
@@ -38,14 +38,14 @@ The default is 1 to 60 ticks, two members, and up to two messages from each memb
 import { Input } from "arcadekit"
 import { TestDevices } from "arcadekit/testing"
 
-const Dash = Input.actions("dash", {
-  move: Input.axis([Input.keys("KeyA", "KeyD"), Input.padAxis("LeftX")]),
-  jump: Input.button([Input.key("Space")])
+const Runner = Input.actions("Runner", {
+  Move: Input.axis([Input.keys("KeyA", "KeyD"), Input.padAxis("LeftX")]),
+  Jump: Input.button([Input.key("Space")])
 })
-const seats = TestDevices.seats({ actions: [Dash] })
+const seats = TestDevices.seats({ actions: [Runner] })
 seats.at(1, d => d.key("KeyD", true).tap("Space"))
   .at(3, d => d.key("KeyD", false).axis(0, "LeftX", -0.5))
-const moves = seats.advance(3).map(([frame]) => Input.read(frame!, Dash.move)) // [1, 1, -0.5]
+const moves = seats.advance(3).map(([frame]) => Input.read(frame!, Runner.Move)) // [1, 1, -0.5]
 ```
 
 `sample()` advances one tick and returns one frame per seat. Pass `count: 2` for two seats and `bindings` to replace the defaults of a seat. `pointer`, `touch` and `wheel` use the production coordinates. Set one gamepad axis or button by name or index, replace a whole pad with `pad(slot, state)`, or unplug it with `pad(slot, null)`. `blur()` releases everything. [The action tests](../../../../../../test/actions.test.ts) cover short taps, repeats, rebinding and quantized axes.

@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Deferred, Effect, Exit, Fiber, Layer, Scope } from "effect"
-import { Event, Scene, Session } from "arcadekit"
+import { Message, Scene, Session } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Audio } from "arcadekit/audio"
 import { WebAudio } from "arcadekit/browser"
@@ -203,10 +203,10 @@ it.live("failed preparation and failed playback release partial work in a live c
   })), 4000)
 
 it.live("one cue per fact, even when the same event object is emitted twice", () => {
-  class Bell extends Event.make("Bell") {}
+  class Bell extends Message.make("Bell") {}
   // One instance, emitted twice in the same transition: a cue follows the fact, not the object.
   const bell = new Bell()
-  const Round = Scene.simulation({ name: "Round", events: [Bell] })
+  const Round = Scene.simulation({ name: "Round", emits: [Bell] })
   const RoundLogic = Round.logic({ step: $ => $.emit(bell).emit(bell) })
   const Hall = Scene.local({ name: "Hall" })
   const HallLogic = Hall.logic({

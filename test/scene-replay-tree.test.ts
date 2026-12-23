@@ -1,27 +1,24 @@
 /** A replay taken from a running tree: record one of its sessions, write it out, read it back and scrub. */
 import { Effect, Schema } from "effect"
 import { describe, expect, it } from "@effect/vitest"
-import { Input, Message, Scene, Session } from "arcadekit"
+import { Input, Scene, Session } from "arcadekit"
 import { Replay, Snapshot } from "arcadekit/replay"
 import { Browser } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
-import { Boost, Race, RaceLogic } from "../examples/race/race.ts"
-import { Couriers, CouriersLogic, Dispatch, Packages } from "../examples/couriers/couriers.ts"
+import { Pad as RacePad, Race, RaceLogic } from "../examples/race/race.ts"
+import { Couriers, CouriersLogic, Orders, Packages } from "../examples/couriers/couriers.ts"
 
-const Pad = Input.actions("replay-tree", { step: Input.button([Input.key("Space")]) })
-
-class Bump extends Message.player("Bump") {}
+const Pad = Input.actions("ReplayTree", { Step: Input.button([Input.key("Space")]), Bump: Input.button() })
 
 const Tally = Scene.simulation({
   name: "Tally",
-  input: { step: Pad.step },
-  model: Schema.Struct({ ticks: Schema.Int, bumps: Schema.Int, pressed: Schema.Int }),
-  messages: [Bump]
+  input: Pad,
+  model: Schema.Struct({ ticks: Schema.Int, bumps: Schema.Int, pressed: Schema.Int })
 })
 const TallyLogic = Tally.logic({
   init: () => ({ ticks: 0, bumps: 0, pressed: 0 }),
-  update: { Bump: $ => $.evolve({ bumps: n => n + 1 }) },
-  step: $ => $.evolve({ ticks: n => n + 1, pressed: n => $.input.step ? n + 1 : n })
+  on: { Bump: $ => $.evolve({ bumps: n => n + 1 }) },
+  step: $ => $.evolve({ ticks: n => n + 1, pressed: n => $.input.Step ? n + 1 : n })
 })
 
 const Desk = Scene.local({ name: "Desk" })
@@ -33,8 +30,8 @@ describe("a replay recorded from a local tree", () => {
     Effect.runPromise(Effect.scoped(Effect.gen(function*() {
       const story = yield* Story.run(DeskView, { actions: [Pad] })
       yield* story.tick(2)
-      yield* story.press(0, Pad.step)
-      yield* story.send(Tally, new Bump())
+      yield* story.press(0, Pad.Step)
+      yield* story.click(Tally, Pad.Bump)
       yield* story.tick(1)
       yield* story.tick(3)
 
@@ -60,7 +57,7 @@ describe("a replay recorded from a local tree", () => {
     Effect.runPromise(Effect.scoped(Effect.gen(function*() {
       const story = yield* Story.run(DeskView, { actions: [Pad] })
       for (let round = 0; round < 3; round++) {
-        yield* story.press(0, Pad.step)
+        yield* story.press(0, Pad.Step)
         yield* story.tick(3)
       }
       const read = yield* Replay.decode(Replay.encode((yield* story.recording(Tally))!))
@@ -98,17 +95,19 @@ describe("a replay recorded from a local tree", () => {
 const raced = (boosts: readonly number[], ticks: number, checkpointInterval = 1) => Effect.gen(function*() {
   const race = yield* Session.run(Session.local(RaceLogic, { props: { runId: "r7" } }), { record: true, checkpointInterval })
   for (let tick = 1; tick <= ticks; tick++) {
-    if (boosts.includes(tick)) race.send("0", Race, new Boost())
+    if (boosts.includes(tick)) race.press("0", RacePad.Boost)
     yield* race.tick()
   }
   return race.recording()!
 })
 
 describe("what a replay says when it differs", () => {
-  const Roll = Scene.simulation({ name: "Roll", model: Schema.Struct({ x: Schema.Finite }), messages: [Bump] })
+  const Roll = Scene.simulation({
+    name: "Roll", model: Schema.Struct({ x: Schema.Finite }), input: { Bump: Pad.Bump }
+  })
   const roll = (change: "none" | "model" | "throw" = "none") => Roll.logic({
     init: () => ({ x: 0 }),
-    update: { Bump: $ => $.evolve({ x: x => x + 10 }) },
+    on: { Bump: $ => $.evolve({ x: x => x + 10 }) },
     step: $ => {
       if (change === "throw" && $.tick === 4) throw new Error("oops")
       return $.evolve({ x: x => x + $.random() + (change === "model" && $.tick === 4 ? 1 : 0) })
@@ -143,7 +142,7 @@ describe("what a replay says when it differs", () => {
   it.effect("leaves a tick that failed, and what was queued for it, out of the recording", () => Effect.gen(function*() {
     const game = yield* Session.run(Session.local(roll("throw")), { record: true })
     for (let tick = 1; tick <= 3; tick++) yield* game.tick()
-    game.send("0", Roll, new Bump())
+    game.press("0", Pad.Bump)
     expect(yield* Effect.flip(game.tick())).toBeInstanceOf(Session.TickFailed)
     const tape = game.recording()!
     expect(tape.ticks).toHaveLength(3)
@@ -154,7 +153,7 @@ describe("what a replay says when it differs", () => {
   it.effect("finds the first input two recordings do not share, whatever their anchors", () => Effect.gen(function*() {
     expect(Replay.diff(yield* raced([1, 31], 40), yield* raced([1, 31], 40, 7))).toBeUndefined()
     expect(Replay.diff(yield* raced([1, 31], 40), yield* raced([1, 33], 40))).toMatchObject({
-      tick: 31, path: ["frames", "0", "messages", 0], actual: undefined
+      tick: 31, path: ["frames", "0", "actions", "Race.Boost"], actual: undefined
     })
     expect(Replay.diff(yield* raced([], 3), yield* raced([], 5))).toMatchObject({ tick: 4, path: ["tick"], actual: 4 })
     // A decoded recording compares like the one it was written from.
@@ -176,7 +175,7 @@ describe("what a replay says when it differs", () => {
     const game = yield* Session.run(Session.local(CouriersLogic, { props: { distance: 12 } }), {
       record: true, checkpointInterval: 1
     })
-    game.send("0", Couriers, new Dispatch({ parcel: "first", speed: 2 }))
+    game.press("0", Orders.Dispatch({ parcel: "first", speed: 2 }))
     for (let tick = 1; tick <= 7; tick++) yield* game.tick()
     const tape = game.recording()!
     const before = yield* Replay.run(CouriersLogic, tape, { at: 4 })

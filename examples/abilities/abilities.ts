@@ -5,7 +5,7 @@
  * so it lives in the local scene around the session, which moves the aim on when a sunbeam finishes a tree.
  */
 import { Result, Schema } from "effect"
-import { Input, Event, Message, Scene, Session } from "arcadekit"
+import { Input, Message, Scene, Session } from "arcadekit"
 import { Ability } from "arcadekit/abilities"
 
 export const islands = [0, 1, 2] as const
@@ -34,15 +34,18 @@ const initial = (): Model => ({
   spells: Spells.initial({ light: 0 }), trees: [seedling(), seedling(), seedling()], bloomedAt: null
 })
 const request = { request: Spells.request }
-class Started extends Event.make("Started", request) {}
-class Interrupted extends Event.make("Interrupted") {}
-class Pulsed extends Event.make("Pulsed", { pulse: Spells.pulse }) {}
-class Blocked extends Event.make("Blocked", { reason: Spells.failure }) {}
-class InvalidTarget extends Event.make("InvalidTarget") {}
-export class Cast extends Message.player("Cast", { input: request }) {}
-export class Cancel extends Message.player("Cancel") {}
+class Started extends Message.make("Started", request) {}
+class Interrupted extends Message.make("Interrupted") {}
+class Pulsed extends Message.make("Pulsed", { pulse: Spells.pulse }) {}
+class Blocked extends Message.make("Blocked", { reason: Spells.failure }) {}
+class InvalidTarget extends Message.make("InvalidTarget") {}
 
-// Target selection belongs to the view. The exact island is part of the recorded intent.
+/**
+ * What the keeper does in the garden. Aiming belongs to this machine, so a recorded cast names its island. A scene
+ * handles one tick's input in the order it is listed here, so a cast beside a cancel finds the old spell gone.
+ */
+export const Keeper = Input.actions("Keeper", { Cancel: Input.button(), Cast: Input.choice(request) })
+
 export function validTarget(m: Model, r: typeof Spells.request.Type) {
   if (m.bloomedAt !== null) return false
   if (r._tag === "Bloom") return true
@@ -53,8 +56,8 @@ export function validTarget(m: Model, r: typeof Spells.request.Type) {
 export const Skybloom = Scene.simulation({
   name: "Skybloom",
   model,
-  messages: [Cast, Cancel],
-  events: [Started, Blocked, InvalidTarget, Interrupted, Pulsed],
+  input: Keeper,
+  emits: [Started, Blocked, InvalidTarget, Interrupted, Pulsed],
   shares: ({ model }) => model,
   invariants: {
     "Light tracks growth until Bloom spends it": ({ model: m }) => {
@@ -65,7 +68,7 @@ export const Skybloom = Scene.simulation({
 })
 export const SkybloomLogic = Skybloom.logic({
   init: initial,
-  update: {
+  on: {
     Cast($, { request }) {
       const { failure } = Spells.status($.model.spells, request._tag)
       if (failure) return $.emit(new Blocked({ reason: failure }))
@@ -102,28 +105,23 @@ export type Spell = typeof spells[number]
 export const asked = (id: Spell, at: Island): typeof Spells.request.Type =>
   id === "Bloom" ? { _tag: "Bloom" } : { _tag: id, target: at }
 
-export const Keys = Input.actions("skybloom", {
-  left: Input.button([Input.key("ArrowLeft")]),
-  right: Input.button([Input.key("ArrowRight")]),
-  rain: Input.button([Input.key("Digit1")]),
-  sunbeam: Input.button([Input.key("Digit2")]),
-  bloom: Input.button([Input.key("Digit3")]),
-  stop: Input.button([Input.key("Escape")]),
-  restart: Input.button([Input.key("KeyR")])
+/** What the keeper does on this machine. A spell is cast at the island the keeper aims at. */
+export const Controls = Input.actions("Skybloom", {
+  Aim: Input.choice({ at: target }),
+  Left: Input.button([Input.key("ArrowLeft")]),
+  Right: Input.button([Input.key("ArrowRight")]),
+  Rain: Input.button([Input.key("Digit1")]),
+  Sunbeam: Input.button([Input.key("Digit2")]),
+  Bloom: Input.button([Input.key("Digit3")]),
+  Stop: Input.button([Input.key("Escape")]),
+  Restart: Input.button([Input.key("KeyR")])
 })
-
-export class Aim extends Message.make("Aim", { input: { at: target } }) {}
-export class Throw extends Message.make("Throw", { input: { id: Schema.Literals(spells) } }) {}
-export class Stop extends Message.make("Stop") {}
-export class Again extends Message.make("Again") {}
 
 const shell = Schema.Struct({ run: Schema.Int, opened: Schema.Int, selected: target })
 export type Shell = typeof shell.Type
 
 /** The garden around the keeper: which run is on, when it started and where the keeper is aiming. */
-export const Garden = Scene.local({
-  name: "Garden", model: shell, messages: [Aim, Throw, Stop, Again], input: Keys
-})
+export const Garden = Scene.local({ name: "Garden", model: shell, input: Controls })
 
 /** Aiming and restarting are refused while Bloom is opening the garden. */
 const locked = (m: Model | undefined) =>
@@ -134,6 +132,15 @@ export const GardenLogic = Garden.logic({
   children: ({ model }) => ({ sky: Session.local(SkybloomLogic, { key: String(model.run) }) }),
   init: () => ({ run: 0, opened: 0, selected: 0 }),
   on: {
+    Aim: ($, { at }) => locked($.get(Skybloom)) ? $ : $.evolve({ selected: at }),
+    Left: $ => locked($.get(Skybloom)) ? $ : $.evolve({ selected: islands[($.model.selected + 2) % 3]! }),
+    Right: $ => locked($.get(Skybloom)) ? $ : $.evolve({ selected: islands[($.model.selected + 1) % 3]! }),
+    Rain: $ => $.press(Keeper.Cast({ request: asked("Rain", $.model.selected) })),
+    Sunbeam: $ => $.press(Keeper.Cast({ request: asked("Sunbeam", $.model.selected) })),
+    Bloom: $ => $.press(Keeper.Cast({ request: asked("Bloom", $.model.selected) })),
+    Stop: $ => $.get(Skybloom)?.spells.active?.request._tag === "Sunbeam" ? $.press(Keeper.Cancel) : $,
+    // Starting over is a new garden, which is a new session of the same logic.
+    Restart: $ => $.set({ run: $.model.run + 1, opened: $.tick, selected: 0 }),
     Skybloom: {
       // A sunbeam that finished its tree moves the aim to the next sapling that still needs one.
       Pulsed: ($, { pulse }) => {
@@ -145,22 +152,6 @@ export const GardenLogic = Garden.logic({
         return next === undefined ? $ : $.evolve({ selected: next })
       }
     }
-  },
-  update: {
-    Aim: ($, { at }) => locked($.get(Skybloom)) ? $ : $.evolve({ selected: at }),
-    Throw: ($, { id }) => $.send(Skybloom, new Cast({ request: asked(id, $.model.selected) })),
-    Stop: $ => $.send(Skybloom, new Cancel()),
-    // Starting over is a new garden, which is a new session of the same logic.
-    Again: $ => $.set({ run: $.model.run + 1, opened: $.tick, selected: 0 })
-  },
-  press: {
-    left: $ => locked($.get(Skybloom)) ? $ : $.evolve({ selected: islands[($.model.selected + 2) % 3]! }),
-    right: $ => locked($.get(Skybloom)) ? $ : $.evolve({ selected: islands[($.model.selected + 1) % 3]! }),
-    rain: $ => $.send(Skybloom, new Cast({ request: asked("Rain", $.model.selected) })),
-    sunbeam: $ => $.send(Skybloom, new Cast({ request: asked("Sunbeam", $.model.selected) })),
-    bloom: $ => $.send(Skybloom, new Cast({ request: asked("Bloom", $.model.selected) })),
-    stop: $ => $.get(Skybloom)?.spells.active?.request._tag === "Sunbeam" ? $.send(Skybloom, new Cancel()) : $,
-    restart: $ => $.set({ run: $.model.run + 1, opened: $.tick, selected: 0 })
   }
 })
 

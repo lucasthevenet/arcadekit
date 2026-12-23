@@ -5,6 +5,7 @@
  * conformance driver hands the same shape straight to `program`, so one core answers for both.
  */
 import type * as Schema from "effect/Schema"
+import type { Pressable } from "../../input/actions.js"
 import type { Frame } from "../../input/frame.js"
 import type { Plan as WorldPlan } from "../world.js"
 
@@ -14,14 +15,17 @@ export type { WorldPlan }
 /** A model is opaque to the kernel. Only its contract's codec knows what is inside. */
 export type Model = Readonly<Record<string, unknown>>
 
-/** A message a player or the session authority submits from outside, addressed by path. */
+/**
+ * A message from outside the tick, addressed by path: what a view or an Effect tells its own local scene, and what a
+ * session's authority tells a scene of the simulation.
+ */
 export interface Note {
   readonly to: string
   readonly tag: string
   readonly body?: unknown
 }
 
-/** An event of the committed tick, as a local scene and a policy hear it. */
+/** What a scene emitted in a committed tick, as a local scene and a policy hear it. */
 export interface Fact {
   readonly scene: string
   readonly key: string | null
@@ -33,7 +37,7 @@ export interface Input {
   /** Members in slot order. */
   readonly roster: readonly string[]
   readonly frames: Readonly<Record<string, Frame>>
-  /** Local tier only: events of ticks a session has just confirmed. */
+  /** Local tier only: what the scenes of a session emitted in ticks it has just confirmed. */
   readonly confirmed?: readonly Fact[]
   /** The member whose frame may carry `Message.authority`. Nobody by default. */
   readonly authority?: string
@@ -54,6 +58,8 @@ export interface Transition {
   readonly watch: (key: string, stream: unknown) => Transition
   /** Local tier only: stop the feed under this key. Unmounting the scene stops every feed it opened. */
   readonly unwatch: (key: string) => Transition
+  /** Local tier only: press a button or make a choice for the seat this handler ran for, in its next frame. */
+  readonly press: (input: Pressable) => Transition
   /** Simulation tier only: edit this scene's ECS world once the handler's transition is accepted. */
   readonly write: (change: (world: never) => undefined) => Transition
 }
@@ -64,11 +70,11 @@ export interface Turn extends Transition {
   readonly tick: number
   readonly dt: number
   readonly body: unknown
-  /** The key of the scene that emitted the event being handled. */
+  /** The key of the scene that emitted the message being handled. */
   readonly from: string | null
-  /** Who pressed or submitted. */
+  /** Who pressed or chose. */
   readonly player: string | null
-  /** The station that pressed or submitted. A local scene reads this in place of `player`. */
+  /** The station that pressed or chose. A local scene reads this in place of `player`. */
   readonly seat: number
   readonly input: (action: string) => number
   /** Other scenes as they were when this round began, through their `shares` when they have one. */
@@ -98,9 +104,9 @@ export interface Record_ {
   readonly input?: readonly string[]
   /** Action ids nothing outside this scene's subtree receives while it exists. */
   readonly captures?: "all" | readonly string[]
-  /** Tags of the messages a player may submit. */
-  readonly submits?: readonly string[]
-  /** Tags of the messages only the session authority may submit. */
+  /** Decoders of the choices this scene listens to, by action id. */
+  readonly choices?: Readonly<Record<string, (data: unknown) => unknown>>
+  /** Tags of the messages only the session authority may send. */
   readonly authorized?: readonly string[]
   /**
    * Turn a message body that travelled in a frame back into the message it was. A body built inside this tree is
@@ -130,9 +136,11 @@ export interface Record_ {
     readonly key: string | null
     readonly roster: readonly string[]
   }) => readonly (Child | false)[]
+  /** What happens on a message, by its tag. */
   readonly update?: Handlers
+  /** What happens on a press or a choice, by action id. */
   readonly press?: Handlers
-  /** By `"Scene.Event"`. */
+  /** What happens when another scene emits, by `"Scene.Message"`. */
   readonly on?: Handlers
   readonly step?: Handler
   /** What the checkpoint encodes with. The tick never looks at them. */
@@ -281,14 +289,16 @@ export interface Probe {
   /** Visit scenes in reverse. The result must not change. */
   readonly reverse?: boolean
   readonly mail?: (round: number, from: string, to: string, tag: string) => void
-  /** Events of the committed tick, by round, then by the emitter's place in the tree. */
+  /** A press or a choice in the frames of this tick, before routing decides which scenes hear it. */
+  readonly input?: (player: string, action: string, data?: unknown) => void
+  /** What scenes emitted in the committed tick, by round, then by the emitter's place in the tree. */
   readonly emitted?: (fact: Fact) => void
   /** Local tier only: an Effect or command ticket a handler started, with the node that started it. */
   readonly ran?: (path: string, effect: unknown, seat: string) => void
   /** Local tier only: a feed a handler opened, or cancelled when `stream` is null, with the node that owns it. */
   readonly watched?: (path: string, key: string, stream: unknown | null, seat: string) => void
-  /** Local tier only: a message for a simulation behind a session, which travels in a seat's next frame. */
-  readonly submitted?: (session: string, note: Note, seat: string) => void
+  /** Local tier only: input a handler raised, which joins a seat's next frame as if a device had made it. */
+  readonly pressed?: (input: Pressable, seat: string) => void
   /** A profiler for the ECS systems of one node, by path. */
   readonly timing?: (path: string) => SystemClock | undefined
 }

@@ -1,33 +1,26 @@
 /** The views of the landing: the world on a canvas, and the page that holds it and the result beside it. */
 import { Effect, Layer, Schema } from "effect"
 import { KeyValueStore } from "effect/persistence"
-import { Input, Message, Scene, Session } from "arcadekit"
+import { Input, Scene, Session } from "arcadekit"
 import { Canvas, Browser } from "arcadekit/browser"
 import { Query } from "arcadekit/ecs"
 import { Body } from "arcadekit/physics/2d"
 import { Rapier2D } from "@arcadekit/rapier/2d"
 import { Landing, LandingLogic } from "./landing.ts"
 
-/** Space drops a new ball, by key or by the button that sends the same message. */
-export const Pad = Input.actions("landing", {
-  again: Input.button([Input.key("Space"), Input.press()])
+/** Space drops a new ball, and so does the page's button. */
+export const Pad = Input.actions("Landing", {
+  Again: Input.button([Input.key("Space"), Input.press()])
 })
-
-/** The page's button and the Space key ask for the same thing. */
-export class Again extends Message.make("Again") {}
 
 const visible = Query.make({ read: { pose: Body.Pose, body: Body.Config } })
 
 export const Drop = Scene.local({
   name: "Drop",
   model: Schema.Struct({ run: Schema.Int, ticks: Schema.NullOr(Schema.Int) }),
-  messages: [Again],
   input: Pad,
   shares: ({ model }) => model
 })
-
-const again = (model: { readonly run: number; readonly ticks: number | null }) =>
-  model.ticks === null ? model : { run: model.run + 1, ticks: null }
 
 export const DropLogic = Drop.logic({
   uses: [Scene.optional(Landing)],
@@ -36,9 +29,10 @@ export const DropLogic = Drop.logic({
     landing: model.ticks === null && Session.local(LandingLogic, { key: String(model.run) })
   }),
   init: () => ({ run: 0, ticks: null }),
-  update: { Again: $ => $.set(again($.model)) },
-  press: { again: $ => $.set(again($.model)) },
-  on: { Landing: { Landed: ($, { ticks }) => $.set({ run: $.model.run, ticks }) } }
+  on: {
+    Again: $ => $.model.ticks === null ? $ : $.set({ run: $.model.run + 1, ticks: null }),
+    Landing: { Landed: ($, { ticks }) => $.set({ run: $.model.run, ticks }) }
+  }
 })
 
 const LandingPanel = Canvas.scene(LandingLogic).make({
@@ -78,7 +72,7 @@ export const DropView = Browser.scene(DropLogic).make({
       model.ticks === null ? "Falling" : `Landed in ${model.ticks} ticks`
     ),
     h.button.attrs({ type: "button", id: "again" }).disabled(model.ticks === null)
-      .on("click", new Again()).children("Drop again")
+      .on("click", Pad.Again).children("Drop again")
   )
 })
 

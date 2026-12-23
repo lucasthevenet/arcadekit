@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { Message, Scene, Session } from "arcadekit"
+import { Input, Scene, Session } from "arcadekit"
 import { Camera2D, Viewport } from "arcadekit/camera"
 import { Bounds2, Vec2 } from "arcadekit/math"
 import { Visibility } from "arcadekit/quality"
@@ -14,9 +14,11 @@ export const SurveyLogic = Survey.logic({
   step: $ => $.evolve({ phase: p => p + $.dt })
 })
 
-export class Pan extends Message.make("Pan", { input: { position: Schema.Int } }) {}
-export class Mode extends Message.make("Mode", { input: { mode: Schema.String } }) {}
-export class Load extends Message.make("Load") {}
+export const Controls = Input.actions("Display", {
+  Pan: Input.choice({ position: Schema.Int }),
+  Mode: Input.choice({ mode: Schema.String }),
+  Load: Input.button()
+})
 
 /**
  * The display: what the viewer panned to, which resolution they chose, and whether the sky draws every star. These
@@ -24,13 +26,13 @@ export class Load extends Message.make("Load") {}
  */
 const settings = Schema.Struct({ position: Schema.Int, mode: Schema.String, heavy: Schema.Boolean })
 export type Settings = typeof settings.Type
-export const Display = Scene.local({ name: "Display", model: settings, messages: [Pan, Mode, Load] })
+export const Display = Scene.local({ name: "Display", model: settings, input: Controls })
 
 export const DisplayLogic = Display.logic({
   uses: [Scene.optional(Survey)],
   children: () => ({ sky: Session.local(SurveyLogic) }),
   init: () => ({ position: 640, mode: "auto", heavy: false }),
-  update: {
+  on: {
     Pan: ($, { position }) => $.evolve({ position }),
     Mode: ($, { mode }) => $.evolve({ mode }),
     // Drawing every star is a real cost, which is what the adaptive resolution answers to.

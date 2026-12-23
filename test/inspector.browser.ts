@@ -4,7 +4,7 @@ import { Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Inspector } from "arcadekit/inspector"
 import { Replay } from "arcadekit/replay"
-import { Couriers, CouriersLogic, Dispatch } from "../examples/couriers/couriers.ts"
+import { CouriersLogic, Orders } from "../examples/couriers/couriers.ts"
 import { Pad, RinkLogic, RinkView } from "../examples/rink/rink.ts"
 import { services } from "./surfaces.ts"
 
@@ -74,8 +74,8 @@ export async function couriers() {
     Scope.provide(Inspector.mount(session, { open: true, tab: "world", maxTicks: 3 }), scope))
   const step = Effect.asVoid(session.tick())
   await Effect.runPromise(Effect.gen(function*() {
-    session.send("0", Couriers, new Dispatch({ parcel: "<img src=x onerror=alert(1)>", speed: 1 }))
-    session.send("0", Couriers, new Dispatch({ parcel: "books", speed: 2 }))
+    session.press("0", Orders.Dispatch({ parcel: "<img src=x onerror=alert(1)>", speed: 1 }))
+    session.press("0", Orders.Dispatch({ parcel: "books", speed: 2 }))
     yield* step
   }))
   return { ...controls(scope, tool), step: () => Effect.runPromise(step) }

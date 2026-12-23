@@ -8,15 +8,16 @@
  */
 import type { Drawn } from "../browser/Browser.js"
 import type { Plan as WorldPlan } from "../internal/world.js"
-import type { Fact, Note, Probe, State, SystemClock } from "../internal/kernel/records.js"
+import type { Fact, Probe, State, SystemClock } from "../internal/kernel/records.js"
 import type { Frame, Memory, Network, Node, Options, Report, System, Tick } from "./Profiler.js"
 import { hostOf, type Simulation, type Source, sessionsOf, tickOf } from "./source.js"
 
 /** One row of the activity log. The kinds are the ones the panel filters by. */
 export interface Item {
   readonly tick: number
-  readonly kind: "Message" | "Event" | "Transition"
+  readonly kind: "Input" | "Sent" | "Emitted" | "Transition"
   readonly name: string
+  /** The scene it happened in, or the seat or player an input is from. */
   readonly scene: string
   /** The session it happened in, by the path of the node that selected it. The local tree is the empty path. */
   readonly at: string
@@ -284,20 +285,23 @@ export function track(source: Source, options: TrackOptions = {}) {
     opened.set(at, open)
     return {
       timing: path => timing(open, path),
+      // The outermost part is where input enters. A session under a host is handed what routing left of it.
+      ...(at === "" && {
+        input: (player: string, action: string, data?: unknown) =>
+          row({
+            tick: open.tick, at, kind: "Input", name: action,
+            scene: `${host === undefined ? "player" : "seat"} ${player}`, value: data === undefined ? {} : data
+          })
+      }),
       emitted: (fact: Fact) =>
         row({
-          tick: open.tick, at, kind: "Event", name: fact.tag,
+          tick: open.tick, at, kind: "Emitted", name: fact.tag,
           scene: fact.scene + (fact.key === null ? "" : ":" + fact.key), value: fact.body
         }),
       mail: (round, from, to, tag) =>
         row({
-          tick: open.tick, at, kind: "Message", name: tag, scene: sceneOf(from),
+          tick: open.tick, at, kind: "Sent", name: tag, scene: sceneOf(from),
           value: { round, from, to }
-        }),
-      submitted: (session_: string, note: Note, seat: string) =>
-        row({
-          tick: open.tick, at, kind: "Message", name: note.tag, scene: sceneOf(note.to),
-          value: { session: session_, to: note.to, seat, body: note.body }
         })
     }
   }

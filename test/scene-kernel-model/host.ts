@@ -1,5 +1,7 @@
 /** What surrounds a simulation: sampling devices, the local pass, recording, and prediction for rollback. */
-import { type Button, type Fact, type Frame, type Input, neutral, type Note, type Program, type State } from "./kernel.ts"
+import {
+  type Button, type Entry, type Fact, type Frame, type Input, isButton, type Json, neutral, type Program, type State
+} from "./kernel.ts"
 
 /** Action to the physical buttons that drive it. */
 export type Bindings = Readonly<Record<string, readonly string[]>>
@@ -11,9 +13,11 @@ export interface Devices {
   readonly axes?: Readonly<Record<string, number>>
 }
 export const idle: Devices = { down: [] }
+/** What the views of a seat chose since the last sample, by action. No device makes a choice. */
+export type Choices = Readonly<Record<string, readonly Json[]>>
 
 /** One seat's raw frame. Bindings are known here and nowhere later, so press edges and press groups are found here. */
-export function sample(bindings: Bindings, before: Devices, now: Devices, notes: readonly Note[] = []): Frame {
+export function sample(bindings: Bindings, before: Devices, now: Devices, choices: Choices = {}): Frame {
   const went = [...now.down.filter(button => !before.down.includes(button)), ...now.tapped ?? []]
   const buttons = Object.entries(bindings).flatMap(([action, sources]): [string, Button][] => {
     const held = sources.some(source => now.down.includes(source))
@@ -21,14 +25,17 @@ export function sample(bindings: Bindings, before: Devices, now: Devices, notes:
     return held || pressed ? [[action, { held, pressed }]] : []
   })
   const groups = went.map(button => Object.keys(bindings).filter(action => bindings[action]!.includes(button)))
-  return { actions: { ...now.axes, ...Object.fromEntries(buttons) }, groups: groups.filter(group => group.length > 1), notes }
+  return {
+    ...neutral, actions: { ...now.axes, ...Object.fromEntries(buttons), ...choices },
+    groups: groups.filter(group => group.length > 1)
+  }
 }
 
 /** The best guess for a frame that has not arrived: held values continue, and nothing happens twice. */
 export const predict = ({ actions }: Frame): Frame => ({
   ...neutral,
-  actions: Object.fromEntries(Object.entries(actions).map(([action, value]) =>
-    [action, typeof value === "number" ? value : { held: value.held, pressed: false }]))
+  actions: Object.fromEntries(Object.entries(actions).flatMap(([action, entry]): [string, Entry][] =>
+    isButton(entry) ? [[action, { held: entry.held, pressed: false }]] : typeof entry === "number" ? [[action, entry]] : []))
 })
 
 /** One machine: local scenes in front, one local session behind them at `path`. Seats and players share ids. */
@@ -40,9 +47,9 @@ export function machine(local: Program, simulation: Program, path: string, bindi
     get shell() { return shell },
     get state() { return state },
     recording: recording as readonly Input[],
-    tick(devices: Readonly<Record<string, Devices>>, notes: Readonly<Record<string, readonly Note[]>> = {}) {
+    tick(devices: Readonly<Record<string, Devices>>, choices: Readonly<Record<string, Choices>> = {}) {
       const raw = Object.fromEntries(seats.map(seat =>
-        [seat, sample(bindings, before[seat] ?? idle, devices[seat] ?? idle, notes[seat])]))
+        [seat, sample(bindings, before[seat] ?? idle, devices[seat] ?? idle, choices[seat])]))
       before = devices
       const input: Input = { roster: seats, frames: raw }
       const passed: Input = {
@@ -72,7 +79,7 @@ export function peer(simulation: Program, start: State, truth: readonly Input[],
     if (late >= 0) {
       const last = saved.length - 1, guess = JSON.stringify(saved[late + 1])
       saved.length = late + 1
-      // This tick is now confirmed, so its events are final. Everything after it is predicted again.
+      // This tick is now confirmed, so what it emitted is final. Everything after it is predicted again.
       saved.push(simulation.tick(saved[late]!, truth[late]!, { emitted: fact => heard.push(fact) }))
       if (guess !== undefined && guess !== JSON.stringify(saved[late + 1])) mispredicted++
       for (let tick = late + 1; tick < last; tick++) saved.push(simulation.tick(saved[tick]!, known(tick, late)))

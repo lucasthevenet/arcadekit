@@ -1,20 +1,25 @@
 /** Harbor Rush reduced to what crosses scene boundaries. The full game is in `examples/harbor`. */
 import type { KernelDriver } from "./driver.ts"
-import type { Child, Model, Scene } from "./kernel.ts"
+import type { Child, Json, Model, Scene } from "./kernel.ts"
 
 /** Every fixture is built through the driver under test, never through one kernel. */
 type Build = KernelDriver["program"]
 
-export const Sail = ["sail.steer", "sail.throttle", "sail.boost", "sail.inventory"]
-export const Ui = ["ui.down", "ui.confirm", "ui.back"]
-export const Globals = ["system.pause"]
+/** `Sail.Burst` is a choice: its data is the number of ticks the boost lasts. */
+export const Sail = ["Sail.Steer", "Sail.Throttle", "Sail.Boost", "Sail.Burst", "Sail.Bag"]
+export const Ui = ["Ui.Down", "Ui.Confirm", "Ui.Back"]
+export const Globals = ["System.Pause"]
 /** `South` is both confirm and boost. */
 export const bindings = {
-  "sail.boost": ["Space", "South"], "sail.inventory": ["Tab"],
-  "ui.down": ["Down"], "ui.confirm": ["Enter", "South"], "ui.back": ["Backspace"],
-  "system.pause": ["Escape"]
+  "Sail.Boost": ["Space", "South"], "Sail.Bag": ["Tab"],
+  "Ui.Down": ["Down"], "Ui.Confirm": ["Enter", "South"], "Ui.Back": ["Backspace"],
+  "System.Pause": ["Escape"]
 }
 const num = (model: Model | undefined, field: string) => Number(model?.[field] ?? 0)
+const ticks = (data: Json) => {
+  if (typeof data === "number") return data
+  throw new TypeError("Expected a number of ticks")
+}
 
 // Simulation ----------------------------------------------------------------------------------------------------------
 
@@ -29,38 +34,36 @@ const Course: Scene = {
   }
 }
 const Inventory: Scene = {
-  name: "Inventory", input: Ui, captures: [...Ui, "sail.steer"],
+  name: "Inventory", input: Ui, captures: [...Ui, "Sail.Steer"],
   init: () => ({ index: 0 }),
   press: {
-    "ui.down": $ => $.evolve({ index: num($.model, "index") + 1 }),
-    "ui.confirm": $ => $.emit("Used", $.model["index"]!),
-    "ui.back": $ => $.emit("Closed")
+    "Ui.Down": $ => $.evolve({ index: num($.model, "index") + 1 }),
+    "Ui.Confirm": $ => $.emit("Used", $.model["index"]!),
+    "Ui.Back": $ => $.emit("Closed")
   }
 }
 export const LapLength = 12
 const Boat: Scene = {
-  name: "Boat", owned: true, uses: ["Boat", "Inventory"], input: Sail, submits: ["TapBoost"],
+  name: "Boat", owned: true, uses: ["Boat", "Inventory"], input: Sail, choices: { "Sail.Burst": ticks },
   init: () => ({ x: 0, heading: 0, boosts: 0, fast: false, burn: 0, lap: 0, lead: 0, bag: false, used: [] }),
   children: ({ model }) => [model["bag"] === true && { scene: Inventory }],
-  update: {
-    TapBoost: $ => $.evolve({ fast: true, boosts: num($.model, "boosts") + 1 }).after("boost", 4, "Slow"),
-    Slow: $ => $.evolve({ fast: false })
-  },
+  update: { Slow: $ => $.evolve({ fast: false }) },
   press: {
-    "sail.boost": $ => $.evolve({ fast: true, boosts: num($.model, "boosts") + 1 }).after("boost", 4, "Slow"),
-    "sail.inventory": $ => $.evolve({ bag: !$.model["bag"] })
+    "Sail.Boost": $ => $.evolve({ fast: true, boosts: num($.model, "boosts") + 1 }).after("boost", 4, "Slow"),
+    "Sail.Burst": $ => $.evolve({ fast: true, boosts: num($.model, "boosts") + 1 }).after("boost", Number($.body), "Slow"),
+    "Sail.Bag": $ => $.evolve({ bag: !$.model["bag"] })
   },
   on: {
     "Inventory.Used": $ => $.evolve({ bag: false, used: [...$.model["used"] as number[], $.body] }),
     "Inventory.Closed": $ => $.evolve({ bag: false })
   },
   step: $ => {
-    const x = num($.model, "x") + $.input("sail.throttle") * ($.model["fast"] ? 2 : 1), lap = Math.floor(x / LapLength)
+    const x = num($.model, "x") + $.input("Sail.Throttle") * ($.model["fast"] ? 2 : 1), lap = Math.floor(x / LapLength)
     const rivals = [...$.all("Boat").values()].map(rival => num(rival, "x"))
     const next = $.evolve({
       x, lap, lead: num($.model, "x") - Math.max(0, ...rivals),
-      heading: num($.model, "heading") + $.input("sail.steer"),
-      burn: num($.model, "burn") + $.input("sail.boost") // The hold, where `press` is the edge.
+      heading: num($.model, "heading") + $.input("Sail.Steer"),
+      burn: num($.model, "burn") + $.input("Sail.Boost") // The hold, where `press` is the edge.
     })
     return lap > num($.model, "lap") ? next.emit("LapCompleted", lap) : next
   }
@@ -72,7 +75,7 @@ const Scoreboard: Scene = {
     "Boat.LapCompleted": $ => {
       const next = $.evolve({
         laps: { ...$.model["laps"] as object, [$.from!]: $.body },
-        /** What a read of the emitter says while its event is handled. */
+        /** What a read of the emitter says while its message is handled. */
         seen: { ...$.model["seen"] as object, [$.from!]: $.get("Boat", $.from!)?.["lap"] ?? null }
       })
       return $.body === $.get("Course")?.["laps"] ? next.send("Course", "Finish", $.from) : next
@@ -112,14 +115,14 @@ const Menu: Scene = {
   name: "Menu", input: Ui,
   init: () => ({ index: 0 }),
   press: {
-    "ui.down": $ => $.evolve({ index: num($.model, "index") + 1 }),
-    "ui.confirm": $ => $.emit("Chosen", ["Resume", "Settings", "Quit"][num($.model, "index")]!)
+    "Ui.Down": $ => $.evolve({ index: num($.model, "index") + 1 }),
+    "Ui.Confirm": $ => $.emit("Chosen", ["Resume", "Settings", "Quit"][num($.model, "index")]!)
   }
 }
 const Settings: Scene = {
   name: "Settings", input: Ui, captures: "all",
   init: () => ({ row: 0 }),
-  press: { "ui.down": $ => $.evolve({ row: num($.model, "row") + 1 }), "ui.back": $ => $.emit("Done") }
+  press: { "Ui.Down": $ => $.evolve({ row: num($.model, "row") + 1 }), "Ui.Back": $ => $.emit("Done") }
 }
 const PauseMenu = (shared: boolean): Scene => ({
   name: "PauseMenu", captures: "all", uses: ["Menu", "Settings", "Game"], ...(shared && { owner: "shared" }),
@@ -136,10 +139,10 @@ const Pause = (menu: Scene): Scene => ({
   name: "Pause", uses: ["PauseMenu"], input: Globals,
   init: () => ({ open: false, choices: 0 }),
   children: ({ model }) => [model["open"] === true && { scene: menu }],
-  press: { "system.pause": $ => $.evolve({ open: !$.model["open"] }) },
+  press: { "System.Pause": $ => $.evolve({ open: !$.model["open"] }) },
   on: { "PauseMenu.Resumed": $ => $.evolve({ open: false, choices: num($.model, "choices") + 1 }) }
 })
-/** Keyed by player, and fed by confirmed events only. */
+/** Keyed by player, and fed only by what confirmed ticks emitted. */
 const Hud: Scene = {
   name: "Hud", owned: true,
   init: () => ({ banner: null, banners: 0 }),
@@ -150,7 +153,7 @@ const Hud: Scene = {
   }
 }
 const Title: Scene = {
-  name: "Title", owner: "shared", uses: ["Game"], input: Ui, press: { "ui.confirm": $ => $.send("Game", "NewRace") }
+  name: "Title", owner: "shared", uses: ["Game"], input: Ui, press: { "Ui.Confirm": $ => $.send("Game", "NewRace") }
 }
 /** The shell. `shared` is the owner of the pause menu, and `title` starts on the title screen. */
 export const shell = (program: Build, { shared = false, title = false } = {}) => {

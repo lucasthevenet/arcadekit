@@ -9,18 +9,14 @@
  * cancelling it releases the reservation the queue was holding.
  */
 import { Context, Effect, Schema, type Scope, Stream } from "effect"
-import { Input, Event, Message, Player, Scene, Session } from "arcadekit"
+import { Input, Message, Player, Scene, Session } from "arcadekit"
 
-export const Pad = Input.actions("slipstream", {
+export const Pad = Input.actions("Slipstream", {
   /** One press is one boost, by key, click or finger. */
-  boost: Input.button([Input.key("Space"), Input.press({ surface: true })])
+  Boost: Input.button([Input.key("Space"), Input.press({ surface: true })])
 })
 
-export class Boost extends Message.player("Boost") {}
-export class Boosted extends Event.make("Boosted", { by: Player.Id }) {}
-
-/** How fast a boost leaves a racer. */
-const faster = (speed: number) => Math.min(7, speed + 2)
+export class Boosted extends Message.make("Boosted", { by: Player.Id }) {}
 
 const lane = Schema.Struct({ distance: Schema.Finite, speed: Schema.Finite, boosts: Schema.Int })
 /** One racer, as the track and its views read it. */
@@ -30,16 +26,16 @@ export const Racer = Scene.simulation({
   name: "Racer",
   key: Player.Id,
   model: lane,
-  messages: [Boost],
-  events: [Boosted],
-  input: { boost: Pad.boost },
+  emits: [Boosted],
+  input: Pad,
   shares: ({ model }) => model
 })
 
 export const RacerLogic = Racer.logic({
   init: () => ({ distance: 0, speed: 0, boosts: 0 }),
-  update: { Boost: $ => $.evolve({ speed: faster, boosts: n => n + 1 }).emit(new Boosted({ by: $.player })) },
-  press: { boost: $ => $.evolve({ speed: faster, boosts: n => n + 1 }).emit(new Boosted({ by: $.player })) },
+  on: {
+    Boost: $ => $.evolve({ speed: v => Math.min(7, v + 2), boosts: n => n + 1 }).emit(new Boosted({ by: $.player }))
+  },
   step: $ => $.evolve({ distance: d => d + 1 + $.model.speed, speed: speed => speed * 0.96 })
 })
 
@@ -62,16 +58,20 @@ export type Playlist = "race"
 
 export class Party extends Context.Service<Party, Group>()("Rally/Party") {}
 
-export class Play extends Message.make("Play", { input: { playlist: Schema.Literal("race") } }) {}
-export class CancelSearch extends Message.make("CancelSearch") {}
-export class Leave extends Message.make("Leave") {}
+/** The buttons of the page. */
+export const Lounge = Input.actions("Lounge", {
+  Play: Input.choice({ playlist: Schema.Literal("race") }),
+  CancelSearch: Input.button(),
+  Leave: Input.button()
+})
+
 /** The queue found a rival, and the room it named is ready to be joined. */
-export class Found extends Message.make("Found", { input: { room: Schema.String } }) {}
+export class Found extends Message.make("Found", { room: Schema.String }) {}
 /**
  * The search ended without a match, or the match this page was playing is over. `played` says whether there was a
  * match at all: a room the page never reached leaves the practice it was in alone.
  */
-export class Parted extends Message.make("Parted", { input: { played: Schema.Boolean } }) {}
+export class Parted extends Message.make("Parted", { played: Schema.Boolean }) {}
 
 /**
  * The queue. It holds its reservation for as long as the feed runs, so `$.unwatch` cancels a search, and it only
@@ -100,7 +100,8 @@ export const Rally = Scene.local({
     /** How many matches this page has come back from. Each one leaves a fresh practice behind it. */
     runs: Schema.Int
   }),
-  messages: [Play, CancelSearch, Leave, Found, Parted]
+  input: Lounge,
+  accepts: [Found, Parted]
 })
 
 export const RallyLogic = Rally.logic({
@@ -113,7 +114,7 @@ export const RallyLogic = Rally.logic({
     }),
     race: model.room !== null && Session.online(ArenaLogic, { props: { map: "circuit" }, room: model.room, seats: 2 })
   }),
-  update: {
+  on: {
     Play: ($, { playlist }) => $.evolve({ searching: true }).watch(queue, search(playlist)),
     CancelSearch: $ => $.evolve({ searching: false }).unwatch(queue),
     Leave: $ => $.evolve({ searching: false, room: null, runs: n => n + 1 }).unwatch(queue),

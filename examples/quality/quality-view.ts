@@ -3,7 +3,7 @@ import { KeyValueStore } from "effect/persistence"
 import { Input, Tick } from "arcadekit"
 import { Canvas, Browser } from "arcadekit/browser"
 import { Quality } from "arcadekit/quality"
-import { DisplayLogic, Load, Mode, Pan, stars, Survey, survey } from "./quality.ts"
+import { Controls, DisplayLogic, stars, Survey, survey } from "./quality.ts"
 
 const panel = document.getElementById("ui")!
 const planets = [640, 1400, 1920, 2560, 3120]
@@ -102,11 +102,11 @@ export const StarCensus = Browser.scene(DisplayLogic).make({
       h.viewport(OverView, { label: "Planet overview and visible window" }),
       h.nav(
         h.label("Pan ", h.input.attrs({ type: "range", min: "400", max: "3200", value: String(m.position) })
-          .on("input", ({ value }) => new Pan({ position: Number(value) }))),
-        h.select.attrs({ "aria-label": "Resolution" }).on("change", ({ value }) => new Mode({ mode: value })).children(
+          .on("input", ({ value }) => Controls.Pan({ position: Number(value) }))),
+        h.select.attrs({ "aria-label": "Resolution" }).on("change", ({ value }) => Controls.Mode({ mode: value })).children(
           option("auto", "Adaptive"), option("1", "High"), option(".75", "Medium"), option(".5", "Low")
         ),
-        h.button.attrs({ type: "button" }).on("click", new Load())
+        h.button.attrs({ type: "button" }).on("click", Controls.Load)
           .children(m.heavy ? "Cull offscreen stars" : "Draw every star")
       ),
       h.aside(support)

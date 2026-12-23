@@ -1,6 +1,6 @@
 import { Schema, Stream } from "effect"
 import { Rpc, type RpcClient, type RpcClientError, RpcGroup } from "effect/rpc"
-import { Message, Scene } from "arcadekit"
+import { Input, Message, Scene } from "arcadekit"
 import { Command } from "arcadekit/commands"
 
 const Failure = Schema.Literals(["Muted", "Unavailable"])
@@ -21,12 +21,15 @@ export const Social = RpcGroup.make(
 
 type SocialClient = RpcClient.FromGroup<typeof Social, RpcClientError.RpcClientError>
 
-export class SubmitChat extends Message.make("SubmitChat", { input: { text: Text } }) {}
-export class JoinParty extends Message.make("JoinParty", { input: { party: Schema.String } }) {}
-export class LeaveParty extends Message.make("LeaveParty") {}
-class Received extends Message.make("Received", { input: { notice: Notice } }) {}
+/** What a player does in the panel. The rest it hears from the party service. */
+export const Chat = Input.actions("Chat", {
+  Say: Input.choice({ text: Text }),
+  Join: Input.choice({ party: Schema.String }),
+  Leave: Input.button()
+})
+class Received extends Message.make("Received", { notice: Notice }) {}
 class Offline extends Message.make("Offline") {}
-class PostFailed extends Message.make("PostFailed", { input: { reason: Failure } }) {}
+class PostFailed extends Message.make("PostFailed", { reason: Failure }) {}
 
 /** One feed per party, so joining another one retires the first. */
 const feed = (party: string) => "inbox:" + party
@@ -39,7 +42,8 @@ export const ChatPanel = Scene.local({
     failure: Schema.NullOr(Failure),
     online: Schema.Boolean
   }),
-  messages: [SubmitChat, JoinParty, LeaveParty, Received, Offline, PostFailed]
+  input: Chat,
+  accepts: [Received, Offline, PostFailed]
 })
 
 export const makePanel = (client: SocialClient) => {
@@ -49,13 +53,13 @@ export const makePanel = (client: SocialClient) => {
   )
   return ChatPanel.logic({
     init: () => ({ party: null, last: null, failure: null, online: true }),
-    update: {
-      JoinParty: ($, { party }) =>
+    on: {
+      Join: ($, { party }) =>
         $.model.party === party ? $ : $.evolve({ party, last: null, online: true })
           .unwatch(feed($.model.party ?? party)).watch(feed(party), inbox),
-      LeaveParty: $ =>
+      Leave: $ =>
         $.model.party === null ? $ : $.evolve({ party: null }).unwatch(feed($.model.party)),
-      SubmitChat: ($, { text }) => $.evolve({ failure: null }).run(
+      Say: ($, { text }) => $.evolve({ failure: null }).run(
         Command.make("social.post", client.PostChat({ text })).pipe(
           Command.serial("social.post"),
           Command.match({

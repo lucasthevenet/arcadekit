@@ -7,8 +7,8 @@ import { Deferred, Effect, Layer } from "effect"
 import { Asset } from "arcadekit/assets"
 import { Audio } from "arcadekit/audio"
 import { Story } from "arcadekit/testing"
-import { Boost, Cues, Sprint } from "./cues.ts"
-import { Pad, PracticeView } from "./feedback-canvas.ts"
+import { Cues, Pad, Sprint } from "./cues.ts"
+import { PracticeView } from "./feedback-canvas.ts"
 
 const finished = Deferred.makeUnsafe<void>()
 const device = Audio.silent({
@@ -23,7 +23,7 @@ const device = Audio.silent({
 const play = Effect.gen(function*() {
   const story = yield* Story.run(PracticeView, { actions: [Pad] })
   for (let tick = 1; tick <= 120; tick++) {
-    if (tick === 1 || tick === 31) yield* story.send(Sprint, new Boost())
+    if (tick === 1 || tick === 31) yield* story.click(Sprint, Pad.Boost)
     yield* story.tick()
   }
   yield* Deferred.await(finished)

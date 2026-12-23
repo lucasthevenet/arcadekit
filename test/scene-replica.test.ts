@@ -5,7 +5,7 @@
  */
 import { Effect, Layer, Schema } from "effect"
 import { describe, expect, it } from "vitest"
-import { Input, Message, Player, Scene, Session } from "arcadekit"
+import { Input, Player, Scene, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Replica } from "arcadekit/replication"
 import { SessionHost } from "arcadekit/server"
@@ -13,7 +13,7 @@ import { Story } from "arcadekit/testing"
 import { Transport } from "arcadekit/transport"
 import { Chart, ChartView, Dive, Pilot, ReefLogic, room, signature, survey } from "../examples/replication/replication.ts"
 
-const steering = (x: number): Input.Frame => ({ actions: { [Dive.x.id]: x }, groups: [], messages: [] })
+const steering = (x: number): Input.Frame => ({ actions: { [Dive.X.id]: x }, groups: [], messages: [] })
 
 /** One connection, with every packet the host sent down it. */
 const tap = Effect.gen(function*() {
@@ -191,7 +191,7 @@ describe("a replicated peer", () => {
 
       // The frames of this machine travel to the authority, which is the only end that moves the submarine.
       const started = (yield* story.model(Chart.contract))!.entities.find(row => row.value._tag === "Sub")!.value
-      yield* story.hold(0, Dive.x, 1)
+      yield* story.hold(0, Dive.X, 1)
       for (let i = 0; i < 24; i++) {
         yield* story.tick()
         yield* reef.advance
@@ -244,27 +244,28 @@ describe("a replicated peer", () => {
   }, 20_000)
 })
 
-/** A card table: a hand is private to its player, and a card is played by a message, not by a control. */
-class Play extends Message.player("Play", { input: { card: Schema.Int } }) {}
-class Clear extends Message.player("Clear") {}
+/** A card table: a hand is private to its player, and only the page can play a card or clear the table. */
+const Cards = Input.actions("Cards", {
+  Play: Input.choice({ card: Schema.Int }), Clear: Input.button(), Whisper: Input.choice({ text: Schema.String })
+})
 const Hand = Scene.simulation({
-  name: "Hand", key: Player.Id, model: Schema.Struct({ cards: Schema.Array(Schema.Int) }), messages: [Play]
+  name: "Hand", key: Player.Id, model: Schema.Struct({ cards: Schema.Array(Schema.Int) }), input: { Play: Cards.Play }
 })
 const Table = Scene.simulation({
-  name: "Table", model: Schema.Struct({ cleared: Schema.Int }), messages: [Clear]
+  name: "Table", model: Schema.Struct({ cleared: Schema.Int }), input: { Clear: Cards.Clear }
 })
 const HandLogic = Hand.logic({
   init: () => ({ cards: [1, 2, 3] }),
-  update: { Play: ($, { card }) => $.evolve({ cards: all => all.filter(it => it !== card) }) }
+  on: { Play: ($, { card }) => $.evolve({ cards: all => all.filter(it => it !== card) }) }
 })
 const TableLogic = Table.logic({
   children: ({ players }) => ({ hands: players.map(key => Scene.child(HandLogic, { key })) }),
   init: () => ({ cleared: 0 }),
-  update: { Clear: $ => $.evolve({ cleared: n => n + 1 }) }
+  on: { Clear: $ => $.evolve({ cleared: n => n + 1 }) }
 })
 const Mine = Schema.Array(Schema.Int)
 const TableView = Replica.define({
-  name: "Felt", version: 1, shared: Schema.Int, owner: Mine, messages: [Play, Clear]
+  name: "Felt", version: 1, input: { Play: Cards.Play }, shared: Schema.Int, owner: Mine
 })
 const dealt = TableView.project(TableLogic, {
   shared: $ => $.model.cleared, owner: ($, { member }) => $.get(Hand, member)?.cards ?? []
@@ -273,8 +274,8 @@ const Seat = Scene.local({ name: "Seat" })
 const SeatLogic = Seat.logic({ children: () => ({ table: Session.replica(TableView.scene, { room: "table", lead: 2 }) }) })
 const Felt = Browser.scene(TableView.scene).make({
   view: h => h.div(
-    h.button.attr("id", "play").on("click", new Play({ card: 2 })).children("Play"),
-    h.button.attr("id", "clear").on("click", new Clear()).children("Clear")
+    h.button.attr("id", "play").on("click", Cards.Play({ card: 2 })).children("Play"),
+    h.button.attr("id", "clear").on("click", Cards.Clear).children("Clear")
   )
 })
 const SeatView = Browser.scene(SeatLogic).make({ view: h => h.div(h.children.table(Felt)) })
@@ -285,12 +286,18 @@ const seated = Effect.gen(function*() {
   const host = yield* SessionHost.host(Session.online(TableLogic, { room: "table", seats: 2 }), {
     ...wire, authority: "table", confirmationDelay: 1, replication: dealt
   })
+  /** Every packet this machine sent. */
+  const packets: string[] = []
   const layer = Layer.succeed(Session.Transport)(Session.Transport.of({
     join: () => Effect.gen(function*() {
       const [here, there] = yield* Transport.pair()
       const seat = yield* Effect.orDie(host.admit({ player: "1" }))
       yield* seat.serve(there)
-      return { connection: here, member: seat.player, signature: wire.signature }
+      const send: typeof here.send = packet => {
+        packets.push(packet)
+        return here.send(packet)
+      }
+      return { connection: { ...here, send }, member: seat.player, signature: wire.signature }
     })
   }))
   const story = yield* Effect.provide(Story.run(SeatView, { actions: [], seats: 1 }), layer)
@@ -301,18 +308,28 @@ const seated = Effect.gen(function*() {
   }), layer))
   for (let i = 0; i < 6; i++) yield* tick
   const hand = (player: string) => Session.at(host.session.confirmed).model(Hand, Player.Id.make(player))?.cards
-  return { host, story, tick, hand }
+  return { host, story, tick, hand, packets }
 })
 
-describe("a message from a replicated peer", () => {
+describe("a click in the view of a replicated peer", () => {
   it("reaches the scene its player owns and nobody else's", () =>
     Effect.runPromise(Effect.scoped(Effect.gen(function*() {
       const { story, tick, hand } = yield* seated
-      yield* story.send(TableView.scene.contract, new Play({ card: 2 }))
+      yield* story.click(TableView.scene.contract, Cards.Play({ card: 2 }))
       for (let i = 0; i < 4; i++) yield* tick
       expect(hand("1")).toEqual([1, 3])
       expect(hand("0")).toEqual([1, 2, 3])
       expect((yield* story.model(TableView.scene.contract))?.owner).toEqual([1, 3])
+    }))))
+
+  it("sends the authority no choice its contract does not list", () =>
+    Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+      const { story, tick, packets } = yield* seated
+      yield* story.click(TableView.scene.contract, Cards.Whisper({ text: "a secret" }))
+      yield* story.click(TableView.scene.contract, Cards.Play({ card: 2 }))
+      for (let i = 0; i < 4; i++) yield* tick
+      expect(packets.join()).toContain(Cards.Play.id)
+      expect(packets.join()).not.toMatch(/Whisper|a secret/)
     }))))
 
   it("reaches a shared scene once, and is not lost while the peer holds", () =>
@@ -320,7 +337,7 @@ describe("a message from a replicated peer", () => {
       const { host, story, tick } = yield* seated
       // The host stands still, so this peer runs out of ticks it may speak for and has to hold.
       for (let i = 0; i < 6; i++) yield* story.tick()
-      yield* story.send(TableView.scene.contract, new Clear())
+      yield* story.click(TableView.scene.contract, Cards.Clear)
       for (let i = 0; i < 3; i++) yield* story.tick()
       for (let i = 0; i < 8; i++) yield* tick
       expect(Session.at(host.session.confirmed).model(Table)?.cleared).toBe(1)

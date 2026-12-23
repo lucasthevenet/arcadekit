@@ -1,14 +1,14 @@
 import { Option, Schema } from "effect"
-import { Input, Message, Scene } from "arcadekit"
+import { Input, Scene } from "arcadekit"
 import { Phase, Query, Resource, System, World } from "arcadekit/ecs"
 import { Body, Groups, Joint, Physics2D, Shape } from "arcadekit/physics/2d"
 
-export const Hike = Input.actions("hike", {
-  walk: Input.axis([Input.keys("ArrowLeft", "ArrowRight"), Input.keys("KeyA", "KeyD")])
-})
 export const direction = Schema.Literals([-1, 0, 1])
-/** An on-screen button is held or let go, which the walk reads beside the keys. */
-export class Steer extends Message.player("Steer", { input: { by: direction } }) {}
+export const Hike = Input.actions("Hike", {
+  Walk: Input.axis([Input.keys("ArrowLeft", "ArrowRight"), Input.keys("KeyA", "KeyD")]),
+  /** An on-screen button is held or let go, which the walk reads beside the keys. */
+  Steer: Input.choice({ by: direction })
+})
 export const Steering = Resource.make("Steering", Schema.Int, () => 0)
 export const view = Query.make({ read: Body.parts })
 export const platforms = [[0, 3, 0], [3, 5, .2], [5, 10, .4]] as const
@@ -19,12 +19,12 @@ const start = { x: 1, y: .46 }
 
 const physics = Physics2D.define({ substeps: 2 })
 const walk = System.define("Walk", {
-  phase: Phase.motion, actions: { walk: Hike.walk }, read: { frame: physics.frame, steering: Steering },
+  phase: Phase.motion, actions: { Walk: Hike.Walk }, read: { frame: physics.frame, steering: Steering },
   query: Query.make({ read: { body: Body.Config, pose: Body.Pose }, write: { v: Body.Velocity } })
 }).make(({ rows, resources, input, dt }) => {
   rows.forEach(({ entity, pose, body, v }) => {
     if (body.kind !== "kinematic") return
-    const x = Math.min(9.6 - pose.x, Math.max(.4 - pose.x, (input.walk || resources.steering) * 3.5 * dt))
+    const x = Math.min(9.6 - pose.x, Math.max(.4 - pose.x, (input.Walk || resources.steering) * 3.5 * dt))
     // The controller follows the steps. The velocity-driven body can still push the bell.
     const move = resources.frame.moveCharacter(entity, { x, y: -.04 }, {
       groups: Groups.make(1, 1), step: { height: .25, width: .15 }, snap: .3
@@ -40,8 +40,8 @@ const world = World.define({
 })
 
 export const BellWalk = Scene.simulation({
-  name: "BellWalk", world, input: { walk: Hike.walk },
-  model: Schema.Struct({ rings: Schema.Int, hero: place, bell: place }), messages: [Physics2D.Contact, Steer],
+  name: "BellWalk", world, input: Hike, accepts: [Physics2D.Contact],
+  model: Schema.Struct({ rings: Schema.Int, hero: place, bell: place }),
   shares: ({ model }) => model
 })
 
@@ -61,7 +61,7 @@ export const BellWalkLogic = BellWalk.logic({
     world.spawn(Body.prefab, Body.at(walker, start))
     return { rings: 0, hero: { ...start, angle: 0 }, bell: { x: pin.x, y: pin.y - 2, angle: 0 } }
   },
-  update: {
+  on: {
     Steer: ($, { by }) => $.write(world => { world.setResource(Steering, by) }),
     Contact: ($, { phase, a, b }) => {
       if (phase !== "begin") return $

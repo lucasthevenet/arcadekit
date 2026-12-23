@@ -2,14 +2,14 @@
  * One ball, one sensor gate and one floor: the smallest physics scene there is.
  *
  * The world belongs to the simulation, so it is checkpointed, rolled back and replayed with the model beside it,
- * and the solver's own `Contact` message reaches `update` like any other.
+ * and the solver's own `Contact` message reaches `on` like any other.
  */
 import { Schema } from "effect"
-import { Event, Scene } from "arcadekit"
+import { Message, Scene } from "arcadekit"
 import { World } from "arcadekit/ecs"
 import { Body, Physics2D, Shape } from "arcadekit/physics/2d"
 
-export class Landed extends Event.make("Landed", { ticks: Schema.Int }) {}
+export class Landed extends Message.make("Landed", { ticks: Schema.Int }) {}
 
 /** Describes the physics and loads no solver. The program that runs the scene provides one, such as `Rapier2D.layer`. */
 export const physics = Physics2D.define({ gravity: { x: 0, y: -9.81 }, substeps: 2 })
@@ -21,8 +21,8 @@ export const Landing = Scene.simulation({
   name: "Landing",
   world: World.define(physics),
   model: Schema.Struct({ crossed: Schema.Boolean, landed: Schema.Boolean }),
-  messages: [Physics2D.Contact],
-  events: [Landed],
+  accepts: [Physics2D.Contact],
+  emits: [Landed],
   shares: ({ model }) => model
 })
 
@@ -33,7 +33,7 @@ export const LandingLogic = Landing.logic({
     $.world.spawn(Body.prefab, Body.at(ball, { x: 0, y: 5 }))
     return { crossed: false, landed: false }
   },
-  update: {
+  on: {
     Contact($, { phase, sensor }) {
       if (phase !== "begin") return $.model
       return sensor ? $.evolve({ crossed: true }) : $.evolve({ landed: true }).emit(new Landed({ ticks: $.tick }))

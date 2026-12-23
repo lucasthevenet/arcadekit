@@ -1,5 +1,4 @@
 import type * as Schema from "effect/Schema"
-import type * as Message from "../Message.js"
 import type * as Player from "../Player.js"
 import { randomId } from "../internal/randomId.js"
 import { capacity } from "../internal/runtime.js"
@@ -29,8 +28,6 @@ export interface Source<T> {
   readonly tick: (state: T) => number
   /** Where a recipient stands at this commit, or `undefined` when nobody holds its place. */
   readonly seated: (state: T, player: string) => { readonly slot: number; readonly member: Player.Id } | undefined
-  /** The player messages the authority accepts, so a public contract cannot omit one. */
-  readonly messages: readonly Message.Any[]
 }
 
 /** Bind projections to the authority. Each connection has a separate visibility set and baseline. */
@@ -44,12 +41,6 @@ export function project<T, P extends string, S, V, O, X>(
   if (!!codec.owner !== !!options.owner) throw new TypeError("Owner schema and projection must be supplied together")
   const rows = options.entities ? options as EntityProjection<T, P, X, V> : undefined
   if (!!contract.entity !== !!rows) throw new TypeError("Entity schema and projection must be supplied together")
-  if (contract.messages) {
-    const allowed = new Set(source.messages)
-    if (allowed.size !== contract.messages.length || contract.messages.some(message => !allowed.delete(message))) {
-      throw new TypeError("Public messages must match the player messages declared by the scene")
-    }
-  }
   const { signature } = source
   return {
     signature,

@@ -8,7 +8,7 @@ import { Effect } from "effect"
 import { describe, expect, it } from "@effect/vitest"
 import { Player } from "arcadekit"
 import { Story } from "arcadekit/testing"
-import { countdown, Entrant, Play, quorum, Round, RoundLogic } from "../examples/players/round.ts"
+import { countdown, Entrant, Pad, quorum, Round, RoundLogic } from "../examples/players/round.ts"
 
 const ids = (count: number) => Array.from({ length: count }, (_, slot) => Player.Id.make(String(slot)))
 
@@ -74,10 +74,10 @@ describe("a sixty-four player round", () => {
     expect(story.model(Round)!.phase).toBe("Countdown")
     story.tick()
     expect(story.model(Round)!.phase).toBe("Playing")
-    expect(story.events.filter(fact => fact.tag === "RoundStarted")).toHaveLength(1)
+    expect(story.emitted.filter(fact => fact.tag === "RoundStarted")).toHaveLength(1)
     expect(eligible(story)).toHaveLength(64)
-    story.submit(Player.Id.make("0"), Entrant, new Play(), Player.Id.make("0"))
-    story.submit(Player.Id.make("63"), Entrant, new Play(), Player.Id.make("63"))
+    story.raise(Player.Id.make("0"), Pad.Play)
+    story.raise(Player.Id.make("63"), Pad.Play)
     story.tick()
     expect(story.model(Round)!.plays).toBe(2)
   }))
@@ -90,7 +90,7 @@ describe("a sixty-four player round", () => {
     const late = Player.Id.make(String(quorum))
     expect(story.model(Round)!.phase).toBe("Playing")
     expect(story.model(Entrant, late)).toEqual({ eligible: false })
-    story.submit(late, Entrant, new Play(), late)
+    story.raise(late, Pad.Play)
     story.tick()
     expect(story.model(Round)!.plays).toBe(0)
   }))
@@ -108,7 +108,7 @@ describe("a sixty-four player round", () => {
     story.roster(ids(quorum))
     story.tick(2)
     expect(story.model(Entrant, seat)).toEqual({ eligible: false })
-    story.submit(seat, Entrant, new Play(), seat)
+    story.raise(seat, Pad.Play)
     story.tick()
     expect(story.model(Round)!.plays).toBe(0)
   }))

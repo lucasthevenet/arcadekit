@@ -4,7 +4,7 @@
  * Every packet carries the wire version as a literal, and a decoder rejects another number before it reads anything
  * else, so a client of another release cannot half-understand this one.
  *
- * A `Message.authority` needs no packet of its own: it travels in the authority's frame, beside the player messages.
+ * A `Message.authority` needs no packet of its own: it travels in the authority's frame, beside its input.
  */
 import * as Schema from "effect/Schema"
 import { type Frame, Frame as FrameCodec } from "../../input/frame.js"
@@ -87,7 +87,7 @@ export interface ProtocolOptions {
  */
 export function sessionProtocol(options: ProtocolOptions) {
   const { scene, signature, maxPlayers = 16, maxPrediction = 12, dt = 1 / 60 } = options
-  // A member's frame of one tick can carry the messages of one that came too late for its own.
+  // A member's frame of one tick can carry the choices of one that came too late for its own.
   const maxCommit = 2 * maxInput * maxPlayers + 1024
 
   const guard = (data: { readonly match: string; readonly signature: string }, match: string) => {
@@ -99,8 +99,8 @@ export function sessionProtocol(options: ProtocolOptions) {
     scene,
     maxPrediction,
     input(match: string, player: string, at: number, frame: Frame) {
-      // A frame is written with `JSON.stringify` and read with the codec, as a recording is: a player message carries
-      // a declared class, which only its contract's codec knows how to encode.
+      // A frame is written with `JSON.stringify` and read with the codec, as a recording is: what the authority sends
+      // carries a declared class, which only its contract's codec knows how to encode.
       return bounded(JSON.stringify({
         _tag: "Input", version: wireFormat, match, signature, tick: at, player, frame
       }), maxInput)
