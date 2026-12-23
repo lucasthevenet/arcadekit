@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { it } from "@effect/vitest"
-import { Cause, Effect, Exit, Logger, Schema } from "effect"
+import { Cause, Effect, Exit, Fiber, Logger, Schema } from "effect"
 import { Input, Player, Scene, Session } from "arcadekit"
 import { SessionHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
@@ -143,13 +143,14 @@ it.live("a match whose rule throws says so and lets its players go", () => Effec
   const seat = yield* server.admit()
   const [link, remote] = yield* Transport.pair()
   yield* seat.serve(remote)
-  // This is how the guide runs the clock, so nobody looks at the fiber.
-  yield* Effect.forkScoped(Effect.orDie(SessionHost.pace(server)).pipe(Effect.provide(Logger.layer([logger]))))
+  // This is how the guide runs the clock, which leaves the failure in a fiber nobody looks at.
+  const clock = yield* Effect.forkScoped(Effect.orDie(SessionHost.pace(server)).pipe(Effect.provide(Logger.layer([logger]))))
 
   const told = yield* Effect.exit(Effect.timeout(Effect.forever(link.receive), "3 seconds"))
   assert.ok(Exit.isFailure(told))
   assert.equal((Cause.squash(told.cause) as { readonly _tag?: string })._tag, "TransportFailure")
-  assert.equal(server.peers[0]!.live, false)
+  assert.equal(server.peers.some(peer => peer.live), false)
+  yield* Fiber.await(clock)
   assert.equal(logged.length, 1)
   assert.match(logged[0]!, /broken/)
   assert.match(logged[0]!, /the tenth tick is wrong/)

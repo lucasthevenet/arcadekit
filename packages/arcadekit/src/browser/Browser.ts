@@ -3,6 +3,7 @@
  *
  * Each host tick samples every seat, runs one local tick (which advances the sessions the tree selected) and sets the new snapshot on the mounted root.
  */
+import * as Cause from "effect/Cause"
 import * as Effect from "effect/Effect"
 import type * as Scope from "effect/Scope"
 import { BrowserHost as HtmlHost, Html } from "effect/ui/html"
@@ -89,6 +90,13 @@ export type Hosted = InScope<"Bindings"> | Painting | Scope.Scope
 
 const sixty = Tick.fixed(60)
 
+/**
+ * A rule or a view that throws is a bug in the game, and no type tells the page about it. Pages start with
+ * `Effect.runFork`, which keeps a defect to itself, so the host says why it stopped. A typed failure is the page's own.
+ */
+const reported = Effect.tapCause((cause: Cause.Cause<unknown>) =>
+  Cause.hasDies(cause) ? Effect.logError("The game stopped", cause) : Effect.void)
+
 function animationFrame(win: Window) {
   return Effect.callback<number>(resume => {
     const id = win.requestAnimationFrame(time => resume(Effect.succeed(time)))
@@ -161,7 +169,7 @@ export interface Handle<E = never, PR = never> {
 export function attach<S extends Shape, U, B, R, R2, E = never, PR = never>(
   screen: Screen<RootLogic<S, U, B, R>, R2, Html.Elements>, element: Element, options: Options<E, PR> = {}
 ): Effect.Effect<Handle<E, PR>, never, Exclude<R | R2, Hosted> | Scope.Scope> {
-  return Effect.gen(function*() {
+  return reported(Effect.gen(function*() {
     const store = yield* BindingStore
     const saved = yield* store.load
     const surfaces = painting()
@@ -241,7 +249,7 @@ export function attach<S extends Shape, U, B, R, R2, E = never, PR = never>(
       seats.refresh()
       present()
     })
-    yield* tick
+    yield* Effect.orDie(tick)
     return {
       shell: tree,
       clock: {
@@ -288,7 +296,7 @@ export function attach<S extends Shape, U, B, R, R2, E = never, PR = never>(
         return surfaces.failure
       }
     }
-  }) as Effect.Effect<Handle<E, PR>, never, Exclude<R | R2, Hosted> | Scope.Scope>
+  })) as Effect.Effect<Handle<E, PR>, never, Exclude<R | R2, Hosted> | Scope.Scope>
 }
 
 /**
@@ -317,7 +325,7 @@ export function run<S extends Shape, U, B, R, R2, E = never, PR = never>(
 export function drive<E, PR>(
   handle: Handle<E, PR>, element: Element, options: Pick<Options<E, PR>, "clock"> = {}
 ): Effect.Effect<never, Asset.LoadError | Unavailable, Scope.Scope | PR> {
-  return Effect.gen(function*() {
+  return reported(Effect.gen(function*() {
     const win = element.ownerDocument.defaultView!
     const clock = Tick.driver(options.clock ?? sixty)
     const next = animationFrame(win)
@@ -332,5 +340,5 @@ export function drive<E, PR>(
       // A missing asset or a machine without the renderer is not: it ends the run with its own error.
       if (failed) return yield* failed._tag === "PaintFailed" ? Effect.die(failed) : Effect.fail(failed)
     }))
-  }) as Effect.Effect<never, Asset.LoadError | Unavailable, Scope.Scope | PR>
+  })) as Effect.Effect<never, Asset.LoadError | Unavailable, Scope.Scope | PR>
 }
