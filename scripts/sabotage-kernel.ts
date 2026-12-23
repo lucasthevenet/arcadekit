@@ -1,8 +1,7 @@
 /**
  * The rules of the shipped kernel.
  *
- * This is `design/rendering-api/model/sabotage.ts` for the production kernel: the same rules, edited in the package
- * source instead of a copy of the model, and checked through the `production` half of `test/scene-kernel.test.ts`.
+ * Each rule is edited in the package source and checked through the `production` half of `test/scene-kernel.test.ts`.
  *
  * node --experimental-strip-types scripts/sabotage-kernel.ts [--only <text>] [--from <text>] [--check]
  */
@@ -10,7 +9,7 @@ import { sabotage, type Sabotage } from "./sabotage.ts"
 
 /** Fixtures of the suite: what surrounds a simulation there, and a record the kernel must read `owner` from. */
 const scenePeers = "./test/scene-peers.ts"
-const harbor = "./design/rendering-api/model/harbor.ts"
+const harbor = "./test/scene-kernel-model/harbor.ts"
 
 const rules: readonly Sabotage[] = [
   // Rounds and reads

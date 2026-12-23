@@ -1,10 +1,10 @@
 /**
- * The conformance suite of `design/rendering-api/DESIGN.md`, run against both kernels: the model that is the
- * specification, and the kernel the package ships. The check names are the contract between the two.
+ * The conformance suite of the scene tick, run against two kernels: the small model in `scene-kernel-model`, and the
+ * kernel the package ships. Both must pass every check.
  */
 import { describe, it } from "vitest"
-import { checks } from "../design/rendering-api/model/checks.ts"
-import { type KernelDriver, modelDriver } from "../design/rendering-api/model/driver.ts"
+import { checks } from "./scene-kernel-model/checks.ts"
+import { type KernelDriver, modelDriver } from "./scene-kernel-model/driver.ts"
 import { productionDriver } from "./scene-kernel.production.ts"
 
 const drivers: readonly (readonly [name: string, driver: KernelDriver])[] = [

@@ -1,6 +1,6 @@
 /**
- * The second `KernelDriver` of `design/rendering-api/PLAN.md`: the production kernel behind the same conformance suite
- * that runs against the model. It adapts three vocabularies and nothing else, so a check that passes here passes
+ * The second `KernelDriver`: the production kernel behind the same conformance suite that runs against the model in
+ * `scene-kernel-model`. It adapts three vocabularies and nothing else, so a check that passes here passes
  * against the code the package ships.
  *
  * - Scene records. The model's `Scene` and the kernel's compiled record are the same shape, so the adapter is a cast.
@@ -10,9 +10,9 @@
  */
 import * as Context from "effect/Context"
 import { Input as Pads } from "arcadekit"
-import type { KernelDriver, Machine, Peer } from "../design/rendering-api/model/driver.ts"
-import type { Bindings, Devices } from "../design/rendering-api/model/host.ts"
-import type { Fact, Frame, Input, Note, Probe, Program, State } from "../design/rendering-api/model/kernel.ts"
+import type { KernelDriver, Machine, Peer } from "./scene-kernel-model/driver.ts"
+import type { Bindings, Devices } from "./scene-kernel-model/host.ts"
+import type { Fact, Frame, Input, Note, Probe, Program, State } from "./scene-kernel-model/kernel.ts"
 import { program } from "../packages/arcadekit/src/internal/kernel/program.js"
 import type { Frame as Shipped, Input as Carried, Record_, State as Committed } from "../packages/arcadekit/src/internal/kernel/records.js"
 import { machine, peer } from "./scene-peers.ts"
