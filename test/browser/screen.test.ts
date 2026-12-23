@@ -1,6 +1,6 @@
 /** `Browser.run` in a real browser: its clock, its effects, whose view was clicked and whose key was typed. */
 import { afterEach, expect, it, vi } from "@effect/vitest"
-import { Context, Effect, Layer, Schema } from "effect"
+import { Cause, Context, Effect, Fiber, Layer, Logger, Schema } from "effect"
 import { KeyValueStore } from "effect/persistence"
 import { userEvent } from "vitest/browser"
 import { Input, Message, Player, Scene, Session } from "arcadekit"
@@ -219,3 +219,36 @@ it.live("a page that is one game shows a renderer panel or a screen of it, with 
     expect(Number(shown()?.dataset["luck"])).toBe(seeded.luck)
     yield* until(() => expect(painted.querySelector("main canvas")?.getAttribute("aria-label")).toBe("A rope"))
   }))
+
+const Fuse = Scene.local({ name: "Fuse", model: Schema.Struct({ left: Schema.Int }) })
+const burning = (left: number) => Browser.scene(Fuse.logic({
+  init: () => ({ left }),
+  step: $ => {
+    if ($.model.left === 0) throw new Error("the fuse ran out")
+    return $.evolve({ left: n => n - 1 })
+  }
+})).make({ view: (h, model) => h.p.children(String(model.left)) })
+
+it.live.each([["while it plays", 5], ["on its first tick", 0]] as const)(
+  "a page whose rule throws %s says why", ([, left]) => Effect.gen(function*() {
+    const element = yield* mount
+    const logged: string[] = []
+    const logger = Logger.make(({ cause }) => { logged.push(Cause.pretty(cause)) })
+    // Pages start with `Effect.runFork` and never look at the fiber.
+    yield* Effect.forkScoped(Effect.scoped(Browser.run(burning(left), element)).pipe(Effect.provide(Logger.layer([logger]))))
+    yield* until(() => expect(logged).toHaveLength(1))
+    expect(logged[0]).toContain("the fuse ran out")
+  })
+)
+
+it.live("a page that is closed reports nothing", () => Effect.gen(function*() {
+  const element = yield* mount
+  const logged: string[] = []
+  const logger = Logger.make(({ cause }) => { logged.push(Cause.pretty(cause)) })
+  const page = yield* Effect.forkScoped(Effect.scoped(Browser.run(burning(1000), element)).pipe(
+    Effect.provide(Logger.layer([logger]))
+  ))
+  yield* until(() => expect(element.querySelector("p")).not.toBeNull())
+  yield* Fiber.interrupt(page)
+  expect(logged).toEqual([])
+}))
