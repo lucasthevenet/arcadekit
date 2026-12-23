@@ -165,15 +165,19 @@ export function answers(m: Model) {
     ...(ended ? [{ id: "again", text: "Play again", enabled: true, message: new Restart() }] : [])
   ]
 }
-/** Which buoys answer the bell rope: the dark ones while lighting, and all of them while guiding the ferry in. */
+/** Whether a buoy can be tapped: a dark one while lighting, any of them while guiding the ferry in. */
 export function ringable(m: Model, lamp: Lamp) {
   const { status, objectives } = Log.view(m.log, "Beacons")
   return Log.status(m.log, "Crossing") === "Active" ||
     status === "Active" && objectives.find(o => o.id === lamp)!.current === 0
 }
 
-/** Why the last answer or signal was turned down, until one is taken. */
-export const Desk = Scene.local({ name: "Desk", model: Schema.Struct({ refusal: Schema.String }), input: Keys })
+export const Desk = Scene.local({
+  name: "Desk",
+  /** Why the last answer or signal was turned down, until one is taken. */
+  model: Schema.Struct({ refusal: Schema.String }),
+  input: Keys
+})
 export const DeskLogic = Desk.logic({
   uses: [Scene.optional(Ferry)],
   children: () => ({ ferry: Session.local(FerryLogic) }),

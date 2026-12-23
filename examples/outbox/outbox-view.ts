@@ -5,7 +5,7 @@ import { Browser } from "arcadekit/browser"
 import { Outbox, IndexedDB } from "arcadekit/outbox"
 import { Crossing, crossing, CrossingLogic, harbor, length } from "./outbox.ts"
 
-/** What the store holds about the crossing, which outlives the page. */
+/** What the store holds about the crossing: its parcel, and whether the harbor stamped it. */
 const Stored = Schema.Struct({
   parcel: Schema.NullOr(Schema.Struct({
     status: Schema.Literals(["pending", "leased", "delivered", "dead"]), attempts: Schema.Int
@@ -21,9 +21,9 @@ class Failed extends Message.make("Failed") {}
 const Pier = Scene.local({
   name: "Pier",
   model: Schema.Struct({
-    /** The crossing under way, and how many there were before it. */
+    /** Counts crossings, since each one is a session of its own. */
     run: Schema.Int, sailing: Schema.Boolean,
-    /** The store is being read or written, so no button may start anything else. */
+    /** No button may start anything: the boat is out, the store is working, or it has failed. */
     busy: Schema.Boolean,
     /** Null until the store was read once. */
     stored: Schema.NullOr(Stored), said: Schema.String
@@ -78,7 +78,7 @@ const play = Effect.gen(function*() {
     },
     on: {
       Crossing: {
-        // The policy records the parcel beside the ticks, so the boat waits at the pier until it is on disk.
+        // The policy writes the parcel outside the tick, so wait until the store has it.
         Finished: $ => $.run(report(queue.awaitStored(crossing).pipe(
           Effect.timeout("3 seconds"),
           Effect.as($.model.stored?.parcel ? "This crossing already has a result." : "Crossing saved. The parcel is ready.")

@@ -123,7 +123,7 @@ const program = Effect.gen(function*() {
       const running = report.result === "running"
       const icon = (d: string) =>
         h.svg.attrs({ viewBox: "0 0 24 24", "aria-hidden": "true" }).children(h.path.attr("d", d))
-      // Space on a focused button presses the button. Prevented here, it never reaches the plane.
+      // The page keeps Space for the plane, so these buttons answer it themselves.
       const space = <M>(message: () => M) => ({ code, repeat }: { readonly code: string; readonly repeat: boolean }) =>
         code === "Space" && !repeat ? message() : undefined
       const demo = () => {

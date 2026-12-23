@@ -10,8 +10,11 @@ class Hold extends Message.make("Hold", { input: { by: direction } }) {}
 const Page = Input.actions("trail", { restart: Input.button([Input.key("KeyR")]) })
 const Trail = Scene.local({
   name: "Trail",
-  // The button the page holds down, which the hiker hears about as a message.
-  model: Schema.Struct({ run: Schema.Int, by: direction }),
+  model: Schema.Struct({
+    run: Schema.Int,
+    /** The way the held on-screen button points, or 0. */
+    by: direction
+  }),
   messages: [Restart, Hold], input: { restart: Page.restart, walk: Hike.walk }
 })
 const arrow = { "-1": "←", "1": "→" }
@@ -31,7 +34,6 @@ const play = Effect.gen(function*() {
     press: { restart: $ => $.set(again($.model)) }
   })
 
-  /** The hiker and the bell move. The rest of the mountain is art the page defines once. */
   const TrailView = Browser.scene(TrailLogic).make({
     view(h, model) {
       const trail = h.get(BellWalk)

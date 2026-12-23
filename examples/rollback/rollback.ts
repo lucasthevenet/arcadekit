@@ -66,7 +66,7 @@ const holding = (link: Transport.Connection, held: Held[], now: () => number, la
     close: link.close
   })
 
-/** The room and its two clients. Each `advance` is one tick of all three. */
+/** The room and its two clients. Each `advance` ticks both clients once and lets the room confirm what it can. */
 const bench = Effect.gen(function*() {
   const host = yield* SessionHost.host(Session.online(TrackLogic, { room, seats: 2 }), {
     ...wire, authority: "lab"
@@ -150,13 +150,14 @@ export const play = Effect.scoped(Effect.gen(function*() {
   })
   const LabView = Browser.scene(LabLogic).make({
     view(h, { paused, delay, pedal, reading }) {
-      // Space on a focused button presses the button. Prevented here, it never becomes a dash.
+      // The page keeps Space for the dash, so the other buttons answer it themselves.
       const space = <M>(message: M) => ({ code, repeat }: { readonly code: string; readonly repeat: boolean }) =>
         code === "Space" && !repeat ? message : undefined
       const hold = (id: string, held: typeof pedal, down: boolean, key: string, label: string) =>
         h.button.attr("id", id).class(down && "down")
           .on("pointerdown", new Hold({ pedal: held }), { capturePointer: true })
           .on("pointerup", new Hold({ pedal: null })).on("pointercancel", new Hold({ pedal: null }))
+          .on("keydown", space(new Hold({ pedal: null })), { preventDefault: true })
           .children(h.kbd(key), " " + label)
       const figure = (term: string, id: string, value: string) => h.div(h.dt(term), h.dd.attr("id", id).children(value))
       return h.main(

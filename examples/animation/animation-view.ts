@@ -4,7 +4,6 @@ import { Input } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Act, clock, deliveries, end, flight, LedgeLogic, Pip, Post, PostLogic, sheet, Wings } from "./animation.ts"
 
-/** The puffin and the letter move. The rest of the ledge, and the atlas, are art the page defines once. */
 const Stage = Browser.scene(PostLogic).make({
   view(h, { pip, last }) {
     const letter = Math.floor(h.tick / flight), at = h.tick % flight
@@ -22,7 +21,7 @@ const Stage = Browser.scene(PostLogic).make({
       h.g.key("mail" + letter).attr("id", "mail")
         .style({ opacity: waiting ? "1" : "0", transform: `translate(${750 - at * 10}px, 118px)` })
         .children(h.use.attr("href", "#letter")),
-      // A blend samples up to three clips, each its own window onto the atlas.
+      // A blend shows up to three poses at once, each through its own window onto the atlas.
       ...[0, 1, 2].map(i => {
         const pose = poses[i]
         return h.svg.key("pose" + i).class("pose").attrs({

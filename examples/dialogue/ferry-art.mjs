@@ -105,7 +105,7 @@ const harbor = `
   ${repeat(22,i=>star((101+i*217)%880+63,244+i*53%251,.3+i%3*.2))}
   </g>`
 
-// The lantern's glass and its glow light up, so the view draws those two between these.
+// The glass and the glow light up, so the view draws them itself: the glass under the cage, the glow over it.
 const buoy = `<g id="float">
     <ellipse cx="54" cy="95" rx="49" ry="9" fill="#0b2245" opacity=".68"/>
     <path d="M8 92Q-7 101 35 104M80 106Q112 103 101 94M36 109H66" stroke="#82dfe8" stroke-width="3" stroke-linecap="round" fill="none"/>

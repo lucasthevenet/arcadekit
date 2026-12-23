@@ -30,7 +30,7 @@ class Clear extends Message.make("Clear") {}
 class Pause extends Message.make("Pause") {}
 class Counted extends Message.make("Counted", { input: { count: Schema.Int, dropped: Schema.Int } }) {}
 
-/** Change the pools once this tick commits, and tell the scene what they hold now. */
+/** Change the pools once this tick commits, then report the spark counts. */
 const change = (edit: () => void) => Effect.sync(() => {
   edit()
   return new Counted({ count: sparks.count, dropped: sparks.dropped })

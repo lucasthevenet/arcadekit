@@ -26,7 +26,7 @@ export class Replay extends Message.make("Replay") {}
 export class Skip extends Message.make("Skip") {}
 export class Seek extends Message.make("Seek", { input: { tick: Schema.Int } }) {}
 
-/** The cutscene is presentation, so its cursor lives in a scene of this machine: where it is, and the last cue. */
+/** The cutscene is presentation, so its cursor lives in a local scene. `cue` is the caption in the header. */
 const viewing = Schema.Struct({ playback: Crossing.schema, cue: Schema.String })
 type Viewing = typeof viewing.Type
 export const Theater = Scene.local({ name: "Moonrise", model: viewing, messages: [Toggle, Replay, Skip, Seek] })

@@ -48,7 +48,6 @@ const Bells = Mount.make("Bells", { args: { turn: Schema.Int, to: direction } },
   }).pipe(Effect.as(Component.noop)))
 
 const program = Effect.gen(function*() {
-  // The page's own root: it holds the language, the preferences and the live region around the garden.
   const page = yield* Accessibility.mount(document.querySelector("main")!)
   let audio: AudioContext | undefined
   yield* Effect.addFinalizer(() => Effect.sync(() => { void audio?.close() }))

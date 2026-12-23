@@ -28,7 +28,7 @@ class Ready extends Message.make("Ready") {}
 class Leave extends Message.make("Leave") {}
 class Drop extends Message.make("Drop") {}
 class Port extends Message.make("Port") {}
-/** What a visit reports, in order: the ticket, the lobby as it changes, then the match or how the visit ended. */
+// What a visit reports: its ticket, the lobby at every poll, and why it ended.
 class Welcomed extends Message.make("Welcomed", { input: { ticket: Welcome } }) {}
 class Seen extends Message.make("Seen", { input: { lobby: Lobby } }) {}
 class Refused extends Message.make("Refused", { input: { error: Schema.String } }) {}
@@ -140,8 +140,9 @@ function kept() {
 const main = Effect.gen(function*() {
   const local = endpoint ? undefined : yield* club
   const run = yield* FiberSet.makeRuntime()
-  /** What the page says at the next poll, and the socket the room put the match on. */
+  /** The command the visit sends at its next poll. */
   let say = "poll"
+  /** The visit's socket and this page's seat, once the match is on. */
   let berth: { readonly connection: Transport.Connection; readonly member: string | null } | undefined
 
   const connect = Effect.gen(function*() {

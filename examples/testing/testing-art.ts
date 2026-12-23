@@ -98,7 +98,7 @@ function airplane(p: Pen, y: number, v: number, echo: boolean, tick: number) {
   p.restore()
 }
 
-/** Prerender the scenery, then paint one frame of the flight on a stage this wide. */
+/** Prerender the scenery once. The painter it returns draws one frame of the flight at a given width. */
 export function course() {
   const mountains = panorama(peaks), trees = panorama(forest)
   const clouds = panorama(p => {

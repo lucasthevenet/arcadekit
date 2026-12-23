@@ -28,7 +28,7 @@ const point = Schema.Struct({ x: Schema.Finite, y: Schema.Finite })
 const rover = Schema.Struct({ at: point, goal: point, center: point, heading: Schema.Finite })
 const trails = Schema.Struct({
   rovers: Schema.Array(rover), active: Schema.Int, zoom: Schema.Finite,
-  /** Ticks since the camera was shaken. */
+  /** Ticks into the current shake. It stops at `shaking`, when the camera is still. */
   shaken: Schema.Int
 })
 type Trails = typeof trails.Type

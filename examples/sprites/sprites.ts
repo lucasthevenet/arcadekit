@@ -25,7 +25,7 @@ const ride = Schema.Struct({
   status: Schema.Literals(["Waiting", "Riding", "Paused", "Arrived"])
 })
 
-/** Tap the sky, or an arrow key, to change rails. */
+/** Tap the sky, or press up or down, to change rails. */
 export const Pad = Input.actions("cart", {
   hop: Input.button([Input.key("ArrowUp"), Input.key("ArrowDown"), Input.press({ surface: true })])
 })
