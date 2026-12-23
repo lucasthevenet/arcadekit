@@ -29,16 +29,16 @@ const SprintLogic = Sprint.logic({
   step: $ => $.evolve({ x: x => x + $.props.course.speed })
 })
 
-class Ready extends Message.make("Ready", { input: { course: Course } }) {}
+class Ready extends Message.make("Ready", { course: Course }) {}
 
 const Garage = Scene.local({
-  name: "Garage", messages: [Ready],
+  name: "Garage", accepts: [Ready],
   model: Schema.Struct({ asked: Schema.Boolean, course: Schema.UndefinedOr(Course) })
 })
 
 const GarageLogic = Garage.logic({
   init: () => ({ asked: false, course: undefined }),
-  update: { Ready: ($, { course }) => $.evolve({ course }) },
+  on: { Ready: ($, { course }) => $.evolve({ course }) },
   step: $ =>
     $.model.asked ? $ : $.evolve({ asked: true }).run(
       Effect.map(Asset.acquire(Art.course), course => new Ready({ course }))

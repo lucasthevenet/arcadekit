@@ -25,7 +25,7 @@ const running = Effect.runFork(Effect.scoped(Browser.run(WebCourt, game, { actio
 | `actions` | The action sets the devices drive. |
 | `clock` | Ticks per second. `Tick.fixed(60)` when you leave it out. |
 | `seats` | Players on this machine. One when you leave it out. |
-| `policies` | [Effects for confirmed events](/guides/messages/) of the sessions in the tree. |
+| `policies` | [Effects for confirmed messages](/guides/messages/#ask-a-service) of the sessions in the tree. |
 | `record` | Keep a [recording](/guides/replay/) of every session. |
 
 A page that shows one game and nothing else needs no root of its own. `Browser.run(Browser.game(BoardView), element, options)` opens the simulation of that view. Use `Browser.attach` when a test or another host owns the clock. It returns a handle with `tick`, `draw` and `shell`.
@@ -36,17 +36,16 @@ A page that shows one game and nothing else needs no root of its own. `Browser.r
 
 ```ts
 import { Schema, Stream } from "effect"
-import { Message, Scene, Session } from "arcadekit"
+import { Input, Message, Scene, Session } from "arcadekit"
 import { ArenaLogic } from "./examples/rally/rally.ts"
 
-class Play extends Message.make("Play") {}
-class Leave extends Message.make("Leave") {}
-class Found extends Message.make("Found", { input: { room: Schema.String } }) {}
+const Desk = Input.actions("Desk", { Play: Input.button(), Leave: Input.button() })
+class Found extends Message.make("Found", { room: Schema.String }) {}
 
 declare const search: Stream.Stream<Found>
 
 const Lobby = Scene.local({
-  name: "Lobby", messages: [Play, Leave, Found],
+  name: "Lobby", input: Desk, accepts: [Found],
   model: Schema.Struct({ room: Schema.NullOr(Schema.String), searching: Schema.Boolean })
 })
 
@@ -57,7 +56,7 @@ const LobbyLogic = Lobby.logic({
     race: model.room !== null &&
       Session.online(ArenaLogic, { props: { map: "circuit" }, room: model.room, seats: 2 })
   }),
-  update: {
+  on: {
     Play: $ => $.evolve({ searching: true }).watch("queue", search),
     Leave: $ => $.evolve({ searching: false, room: null }).unwatch("queue"),
     Found: ($, { room }) => $.model.searching ? $.evolve({ searching: false, room }) : $
@@ -80,8 +79,8 @@ const WebLobby = Browser.scene(LobbyLogic).make({
       h.links.race?.status === "live" ? race?.(ArenaScreen) : practice(ArenaScreen),
       h.output(h.links.race?.status ?? (model.searching ? "searching" : "practice")),
       model.room !== null || model.searching
-        ? h.button.on("click", new Leave()).children("Leave")
-        : h.button.on("click", new Play()).children("Find a match")
+        ? h.button.on("click", Desk.Leave).children("Leave")
+        : h.button.on("click", Desk.Play).children("Find a match")
     )
   }
 })
@@ -136,11 +135,11 @@ A session without a page advances when you say so.
 ```ts
 import { Effect } from "effect"
 import { Session } from "arcadekit"
-import { Boost, Race, RaceLogic } from "./examples/race/race.ts"
+import { Pad, Race, RaceLogic } from "./examples/race/race.ts"
 
 const run = Effect.gen(function*() {
   const race = yield* Session.run(Session.local(RaceLogic, { props: { runId: "practice" } }))
-  race.send("0", Race, new Boost())
+  race.press("0", Pad.Boost)
   yield* race.tick()
   return race.model(Race)?.distance
 })
@@ -150,18 +149,18 @@ console.log(await Effect.runPromise(run)) // 13
 
 | Operation | What it does |
 | --- | --- |
-| `send(player, Scene, message)` | Queue a player message for the next tick. |
+| `press(player, input)` | Press a button or make a choice on the next tick. |
 | `tick(frames)` | Advance one tick. `frames` holds the controls of each player. |
 | `model(Scene, key)`, `world(Scene, key)` | Read the newest commit. |
-| `drain()` | The events confirmed since the last call. Each one is handed out once. |
+| `drain()` | What the scenes emitted and the session confirmed since the last call. Each message is handed out once. |
 | `checkpoint()` | The newest confirmed commit as a string, for [saving](/guides/save/). |
 | `recording()` | The recording so far, when the session was opened with `record: true`. |
 
-A rule that throws fails the tick with `Session.TickFailed`, and the last commit stays readable. Pass `policies` as the second argument of `Session.run` to act on confirmed events. A policy runs beside the ticks, and one that fails fails the next tick. The work it queued is in memory. For results that must survive a crash see [durable results and delivery](/guides/outbox/).
+A rule that throws fails the tick with `Session.TickFailed`, and the last commit stays readable. Pass `policies` as the second argument of `Session.run` to act on confirmed messages. A policy runs beside the ticks, and one that fails fails the next tick. The work it queued is in memory. For results that must survive a crash see [durable results and delivery](/guides/outbox/).
 
 ## Read controls by player ID
 
-A scene with `key: Player.Id` hears one player. `$.input` holds that player's controls, and only that player can send it a `Message.player`. Select one child for each member of the match.
+A scene with `key: Player.Id` hears one player. `$.input` holds that player's controls, and `on` gets nobody else's presses and choices. Select one child for each member of the match.
 
 ```ts
 import { Scene, Session } from "arcadekit"
@@ -177,6 +176,6 @@ const FieldLogic = Field.logic({
 const match = Session.local(FieldLogic, { seats: 2 })
 ```
 
-A member who joins gets a runner, and a member who leaves takes their runner with them. Whoever takes the seat next starts at the line. State that must outlive a member belongs to the scene above, which hears its events through `on`. The [relay](../../../../../../examples/players/arena.ts) keeps its laps that way.
+A member who joins gets a runner, and a member who leaves takes their runner with them. Whoever takes the seat next starts at the line. State that must outlive a member belongs to the scene above, which hears in `on` what the member's scene emits. The [relay](../../../../../../examples/players/arena.ts) keeps its laps that way.
 
-A scene without a player key hears everybody. The strongest axis wins and any player presses a button. Its `press` and message handlers receive the `player` who acted. Store a `Player.Id` in the model when a rule must remember who that was.
+A scene without a player key hears everybody. The strongest axis wins and any player presses a button. A handler of a press or a choice finds the player who acted in `$.player`. Store a `Player.Id` in the model when a rule must remember who that was.

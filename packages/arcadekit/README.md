@@ -21,28 +21,28 @@ import { Effect, Schema } from "effect"
 import { Input, Player, Scene } from "arcadekit"
 import { Story } from "arcadekit/testing"
 
-const Pad = Input.actions("rink", {
-  steer: Input.axis([Input.keys("ArrowLeft", "ArrowRight"), Input.padAxis("LeftX", { deadZone: 0.15 })])
+const Pad = Input.actions("Pad", {
+  Steer: Input.axis([Input.keys("ArrowLeft", "ArrowRight"), Input.padAxis("LeftX", { deadZone: 0.15 })])
 })
 const Rink = Scene.simulation({
   name: "Rink", input: Pad, model: Schema.Struct({ x: Schema.Finite })
 })
 const RinkLogic = Rink.logic({
   init: () => ({ x: 160 }),
-  step: $ => $.evolve({ x: x => x + $.input.steer * 2 })
+  step: $ => $.evolve({ x: x => x + $.input.Steer * 2 })
 })
 
 const player = Player.Id.make("0")
 const glide = Effect.gen(function*() {
   const story = yield* Story.simulate(RinkLogic, { roster: [player] })
-  story.hold(player, Pad.steer, 1)
+  story.hold(player, Pad.Steer, 1)
   story.tick()
   return story.model(Rink)?.x
 })
 console.log(Effect.runSync(glide)) // 162
 ```
 
-The core includes `arcadekit/testing`, `arcadekit/ecs`, `arcadekit/assets`, `arcadekit/audio`, `arcadekit/ui` and `arcadekit/browser`.
+The core includes `arcadekit/testing`, `arcadekit/ecs`, `arcadekit/assets`, `arcadekit/audio` and `arcadekit/browser`.
 
 Define bodies, shapes and joints with `arcadekit/physics/2d` or `arcadekit/physics/3d`, and the physics of a world with `Physics2D.define` or `Physics3D.define`. Your program provides the solver as an Effect layer. For Rapier, install [`@arcadekit/rapier`](https://github.com/lucasthevenet/arcadekit/tree/main/packages/rapier) and the solver for your dimension. Provide `Rapier2D.layer` from `@arcadekit/rapier/2d` with `@dimforge/rapier2d-compat@0.21.0`, or `Rapier3D.layer` from `@arcadekit/rapier/3d` with `@dimforge/rapier3d-compat@0.21.0`.
 
@@ -50,7 +50,7 @@ Import `Vec2`, `Vec3`, `Quat`, `Mat3`, `Mat4`, `Bounds2`, `Bounds3` and `Scalar`
 
 Import `Nav` and `Steering` from `arcadekit/navigation` for weighted grids and convex 2D navigation meshes. Call `Nav.findPath(map, from, to)` for an immediate route, or keep `Nav.start(map, from, to)` in a model with `Nav.searchSchema` and call `Nav.advance(search, budget)` each tick. Once the route is found, `Steering.follow(position, route.path, next, speed * dt)` moves along the waypoints. See [Harbor Pilot](https://github.com/lucasthevenet/arcadekit/blob/main/examples/navigation/navigation.ts) for a boat that replans around obstacles.
 
-Use `Statechart.make` and `Behavior.tree` from `arcadekit/ai` for event-driven modes and agent decisions. Store each definition's `schema` in your scene model or an ECS value component. Share one definition across agents and step their individual states each tick. [Pollen Patrol](https://github.com/lucasthevenet/arcadekit/blob/main/examples/ai/ai.ts) shows how rain interrupts a foraging bee while preserving its cargo.
+Use `Statechart.make` and `Behavior.tree` from `arcadekit/ai` for modes that react to messages and for agent decisions. Store each definition's `schema` in your scene model or an ECS value component. Share one definition across agents and step their individual states each tick. [Pollen Patrol](https://github.com/lucasthevenet/arcadekit/blob/main/examples/ai/ai.ts) shows how rain interrupts a foraging bee while preserving its cargo.
 
 Import `Level`, `Partition` and `Region` from `arcadekit/level` to turn Tiled, LDtk or glTF JSON metadata into typed spawn plans. Query nearby sections with `Partition.interest`, load them in an Effect scope and apply `Region.schedule` and `Region.activate` on simulation ticks. [Alpine Post](https://github.com/lucasthevenet/arcadekit/blob/main/examples/level/level.ts) streams five Tiled maps and preserves collected mail across unloads and replay.
 
@@ -58,7 +58,7 @@ Use `Inventory.define` and `Crafting.define` from `arcadekit/inventory` for stac
 
 Use `Ability.define` from `arcadekit/abilities` for typed targets, resource costs, charges and shared cooldowns. Process casts and interruptions, then step each actor once per tick. The scene applies each pulse. [Skybloom](https://github.com/lucasthevenet/arcadekit/blob/main/examples/abilities/abilities.ts) shows instant rain, a three-pulse channel and a final bloom that spends the sunlight earned by growing trees.
 
-Use `Dialogue.define` from `arcadekit/dialogue` for branching conversations with guarded replies. Use `Quest.define` from `arcadekit/quests` for prerequisites, objective counts and one-time claims. Store each definition’s `schema` in your model or save profile. [The Last Ferry](https://github.com/lucasthevenet/arcadekit/blob/main/examples/dialogue/dialogue.ts) connects the two through typed scene messages and events.
+Use `Dialogue.define` from `arcadekit/dialogue` for branching conversations with guarded replies. Use `Quest.define` from `arcadekit/quests` for prerequisites, objective counts and one-time claims. Store each definition’s `schema` in your model or save profile. [The Last Ferry](https://github.com/lucasthevenet/arcadekit/blob/main/examples/dialogue/dialogue.ts) connects the two through the choices a player makes.
 
 Use `Progression.define` from `arcadekit/progression` for XP thresholds, level rewards and ranked skills. Store the track's `schema` in your model or save profile. [Reef Runner](https://github.com/lucasthevenet/arcadekit/blob/main/examples/progression/progression.ts) lets a diver earn points, buy upgrades and reassign them while exploring a reef.
 
@@ -138,14 +138,15 @@ Open **Profile** to select a slow tick and see its ECS systems, display frames, 
 
 A parent selects its children from its model. Selecting a scene mounts it and leaving it out removes it. The key gives a scene its identity, so a new key is a new game.
 
-```ts
-import { Event, Message } from "arcadekit"
+A logic has two places for rules. `step` runs every tick. `on` runs when something happens, which is a press, a message to this scene or a message another scene emits.
 
-class Finished extends Event.make("Finished", { ticks: Schema.Int }) {}
-class Again extends Message.make("Again") {}
+```ts
+import { Message } from "arcadekit"
+
+class Finished extends Message.make("Finished", { ticks: Schema.Int }) {}
 
 const Race = Scene.simulation({
-  name: "Race", model: Schema.Struct({ ticks: Schema.Int }), events: [Finished]
+  name: "Race", model: Schema.Struct({ ticks: Schema.Int }), emits: [Finished]
 })
 const RaceLogic = Race.logic({
   init: () => ({ ticks: 0 }),
@@ -155,22 +156,27 @@ const RaceLogic = Race.logic({
   }
 })
 
+const Menu = Input.actions("Menu", { Again: Input.button([Input.key("Enter")]) })
 const Cup = Scene.local({
-  name: "Cup", messages: [Again],
+  name: "Cup", input: Menu,
   model: Schema.Struct({ run: Schema.Int, result: Schema.NullOr(Schema.Int) })
 })
 const CupLogic = Cup.logic({
   uses: [Scene.optional(Race)],
   init: () => ({ run: 1, result: null }),
   children: ({ model }) => ({ race: Session.local(RaceLogic, { key: model.run, frozen: model.result !== null }) }),
-  on: { Race: { Finished: ($, { ticks }) => $.evolve({ result: ticks }) } },
-  update: { Again: $ => $.set({ run: $.model.run + 1, result: null }) }
+  on: {
+    Again: $ => $.set({ run: $.model.run + 1, result: null }),
+    Race: { Finished: ($, { ticks }) => $.evolve({ result: ticks }) }
+  }
 })
 ```
 
-- `uses` names the scenes a logic reads. `$.get(Race)` reads what the scene `shares`, `on` hears its events and `$.send(Race, message)` sends it a message.
+- What a player does is input, and a button on the page counts. `h.button.on("click", Menu.Again)` does what Enter does. `Input.choice` is input with data, such as the card to play.
+- What scenes tell each other is a message. A contract lists what a scene `accepts` and what it `emits`.
+- `uses` names the other scenes of a logic. `$.get(Race)` reads what a scene `shares`, `on: { Race: ... }` hears what it emits and `$.send(Other, message)` tells it something.
 - `captures` on a contract makes a dialog modal. The scenes outside it stop hearing the actions it captures.
-- A local scene runs Effects with `$.run` and streams with `$.watch`. A `Policy` runs one for a confirmed event of a simulation, on the authority alone.
+- A local scene runs Effects with `$.run` and streams with `$.watch`. A `Policy` runs one for a confirmed message of a simulation, on the authority alone.
 - Several views can show one scene. Place each with `h.children.<name>(View)`.
 
 See [Wind Relay](https://github.com/lucasthevenet/arcadekit/blob/main/examples/relay/relay.ts) for a lobby, a pausable race and results.

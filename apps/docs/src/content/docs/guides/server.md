@@ -71,15 +71,15 @@ A peer that sends nonsense, floods the host or stops reading loses its own link.
 
 ## Run the services on the authority
 
-Give the host the policies of the match. They run once for each confirmed event, on this machine only. A policy that answers with a message puts it into the authority's frame, so every peer and every replay sees the same answer.
+Give the host the [policies](/guides/messages/#ask-a-service) of the match. They run once for each confirmed message, on this machine only. A policy that answers with a message puts it into the authority's frame, so every peer and every replay sees the same answer.
 
 ```ts
 import { Context, Schema } from "effect"
-import { Event, Policy, Scene } from "arcadekit"
+import { Message, Policy, Scene } from "arcadekit"
 
-class Finished extends Event.make("Finished", { ticks: Schema.Int }) {}
+class Finished extends Message.make("Finished", { ticks: Schema.Int }) {}
 const Sprint = Scene.simulation({
-  name: "Sprint", model: Schema.Struct({ ticks: Schema.Int }), events: [Finished]
+  name: "Sprint", model: Schema.Struct({ ticks: Schema.Int }), emits: [Finished]
 })
 const SprintLogic = Sprint.logic({
   init: () => ({ ticks: 0 }),
@@ -90,9 +90,9 @@ const SprintLogic = Sprint.logic({
 })
 
 class Scores extends Context.Service<Scores, { readonly save: (ticks: number) => Effect.Effect<void> }>()("Scores") {}
-const saving = Policy.onConfirmed(Sprint, Finished).make(({ event }) =>
+const saving = Policy.onConfirmed(Sprint, Finished).make(({ message }) =>
   Effect.gen(function*() {
-    yield* (yield* Scores).save(event.ticks)
+    yield* (yield* Scores).save(message.ticks)
     return []
   }))
 
@@ -101,7 +101,7 @@ const ranked = SessionHost.host(Session.online(SprintLogic, { room: "sprint-1", 
 })
 ```
 
-A policy runs beside the ticks, so a slow service does not hold up the match. When more than 64 events wait for their policies, or when a policy fails, the next `advance` fails and `pace` ends with that error. Use an [outbox](/guides/outbox/) for work that must survive a crash.
+A policy runs beside the ticks, so a slow service does not hold up the match. When more than 64 messages wait for their policies, or when a policy fails, the next `advance` fails and `pace` ends with that error. Use an [outbox](/guides/outbox/) for work that must survive a crash.
 
 ## When a link ends
 

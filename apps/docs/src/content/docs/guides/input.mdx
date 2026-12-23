@@ -6,15 +6,15 @@ sidebar: { attrs: { data-interactive: "true", title: Includes an interactive exa
 
 import Analog from "../../../components/examples/Analog.astro"
 
-Declare a feature's controls beside the feature. An action has a name and default sources. A scene lists the actions it reads.
+Declare a feature's controls beside the feature. An action has a name and default sources. A scene lists the actions it uses in `input`. It reads what is held from `$.input` and handles a press in `on`.
 
 ```ts
 import { Schema } from "effect"
 import { Input, Scene } from "arcadekit"
 
-export const Skate = Input.actions("skate", {
-  steer: Input.axis([Input.keys("KeyA", "KeyD"), Input.padAxis("LeftX", { deadZone: 0.15 })], { steps: 64 }),
-  jump: Input.button([Input.key("Space"), Input.pad("South"), Input.press()])
+export const Skate = Input.actions("Skate", {
+  Steer: Input.axis([Input.keys("KeyA", "KeyD"), Input.padAxis("LeftX", { deadZone: 0.15 })], { steps: 64 }),
+  Jump: Input.button([Input.key("Space"), Input.pad("South"), Input.press()])
 })
 
 export const Skater = Scene.simulation({
@@ -22,19 +22,22 @@ export const Skater = Scene.simulation({
 })
 export const SkaterLogic = Skater.logic({
   init: () => ({ x: 0, height: 0 }),
-  press: { jump: $ => $.model.height > 0 ? $ : $.evolve({ height: 1 }) },
+  on: { Jump: $ => $.model.height > 0 ? $ : $.evolve({ height: 1 }) },
   step: $ => $.evolve({
-    x: x => x + $.input.steer * $.dt,
+    x: x => x + $.input.Steer * $.dt,
     height: height => Math.max(0, height - 2 * $.dt)
   })
 })
 ```
 
 - **An axis** is a number in `[-1, 1]`. The source that is furthest from zero wins. `steps` rounds each side of zero to that many values, which keeps network frames small.
-- **A button** is a boolean. Any of its sources can hold it. Read `$.input.jump` in `step` for a held button. Use `press` for something that happens once. A tap that starts and ends between two ticks still arrives as a press.
+- **A button** is a boolean. Any of its sources can hold it. Read `$.input.Jump` in `step` for a held button. Handle `Jump` in `on` for something that happens once. A tap that starts and ends between two ticks still arrives there.
 - **A repeating button** presses again while it is held. `{ repeat: true }` waits 20 ticks and then presses every 6. Pass `{ delay, interval }` to choose.
+- **A choice** carries data, such as the card a player picked. [A view makes it](#put-a-button-on-the-page), and `on` handles it.
 
-Every renderer uses the same actions. A recording stores the sampled values, so an old recording still plays after you change a binding.
+Write the names in PascalCase, like those of messages. `on` handles both side by side, and `Jump` there is the `Jump` of the contract.
+
+Every renderer uses the same actions. A recording stores the sampled values, so an old recording still plays after you change a binding. It stores them under the action's ID, `Skate.Jump`, and so does a saved binding. Renaming an action breaks both.
 
 Give the host the groups it should sample.
 
@@ -70,6 +73,59 @@ const play = (element: Element) => Effect.scoped(Browser.run(Browser.game(Rink),
 
 The host leaves keys to the browser while Ctrl, Alt, Meta or text composition is active, and while the player types in a field. [Share the keyboard with the page](#share-the-keyboard-with-the-page) covers the rest. It reads gamepads once per tick, so a pad tap that falls entirely between two reads can be missed. Losing the window's focus or hiding the page lets go of everything held.
 
+## Put a button on the page
+
+What a player clicks is input as well. Give `on("click", …)` of an HTML view the action itself, or a choice with its data.
+
+```ts
+import { Schema } from "effect"
+import { Input, Scene } from "arcadekit"
+import { Browser } from "arcadekit/browser"
+
+const Draw = Input.actions("Draw", {
+  Play: Input.choice({ card: Schema.String }),
+  Shuffle: Input.button([Input.key("KeyS")]),
+  Undo: Input.button()
+})
+
+const Hand = Scene.simulation({
+  name: "Hand", input: Draw,
+  model: Schema.Struct({ cards: Schema.Array(Schema.String), played: Schema.Array(Schema.String) })
+})
+const HandLogic = Hand.logic({
+  init: () => ({ cards: ["Fox", "Hare", "Owl"], played: [] }),
+  on: {
+    Play: ($, { card }) => !$.model.cards.includes(card) ? $
+      : $.evolve({ cards: all => all.filter(it => it !== card), played: all => [...all, card] }),
+    Shuffle: $ => {
+      const at = Math.floor($.random() * $.model.cards.length)
+      return $.evolve({ cards: all => [...all.slice(at), ...all.slice(0, at)] })
+    },
+    Undo: $ => {
+      const card = $.model.played.at(-1)
+      return card === undefined ? $ : $.evolve({ cards: all => [...all, card], played: all => all.slice(0, -1) })
+    }
+  }
+})
+
+const HandView = Browser.scene(HandLogic).make({
+  view: (h, { cards, played }) => h.div(
+    ...cards.map(card => h.button.on("click", Draw.Play({ card })).children(card)),
+    h.button.on("click", Draw.Shuffle).children("Shuffle"),
+    h.button.disabled(played.length === 0).on("click", Draw.Undo).children("Undo")
+  )
+})
+```
+
+- `Shuffle` answers to its key and to the click. `Undo` has no source, so only the page presses it.
+- A choice checks its data against the schema where it is made. The handler still decides whether the move is allowed, because a player may ask for a card they no longer have.
+- A handler can also be a function, such as `.on("input", ({ value }) => Menu.Volume({ level: Number(value) }))`. Return `undefined` to do nothing.
+- A click in the view of a player's own scene counts for that player. Anywhere else it counts for the seat that opened the scene, or for the first one. In the view of a rival who plays elsewhere it does nothing.
+- From there it takes the way of a key. Every scene that lists the action receives it, unless another one [captures](#decide-who-receives-input) it. When one scene of several has to act, put into the data which one.
+- A local scene does the same for its player with `$.press(Draw.Undo)`, for example after a dialog has asked whether they are sure.
+
+`Input.press()` hears every pointer that goes down on the mounted element, on the page's own buttons too. If one of them raises the same action, a click acts twice. Use `Input.press({ surface: true })`, which hears the canvas alone.
+
 ## Share the keyboard with the page
 
 A key that drives an action belongs to the game, so an arrow that steers does not also scroll the page. The browser keeps every other key. Tab still moves between buttons unless you bind it. The host follows the current bindings, so a player who moves an action to another key moves this too.
@@ -83,7 +139,7 @@ import { Effect } from "effect"
 import { Input, Scene } from "arcadekit"
 import { Browser, Canvas } from "arcadekit/browser"
 
-const Menu = Input.actions("menu", { close: Input.button([Input.key("Escape")]), go: Input.button([Input.key("Space")]) })
+const Menu = Input.actions("Menu", { Close: Input.button([Input.key("Escape")]), Go: Input.button([Input.key("Space")]) })
 const Yard = Scene.simulation({ name: "Yard", input: Menu })
 const YardView = Canvas.scene(Yard.logic({})).make({ size: [320, 180], view: () => [] })
 
@@ -96,7 +152,7 @@ const play = (element: Element) =>
 
 A worn stick seldom returns to its exact center. Give every stick that steers a dead zone.
 
-Move the stick toward the center. Inside the shaded dead zone, `steer` stays at zero. Outside it, the curve softens small movements. The dashed line shows the raw input.
+Move the stick toward the center. Inside the shaded dead zone, `Steer` stays at zero. Outside it, the curve softens small movements. The dashed line shows the raw input.
 
 <Analog />
 
@@ -111,9 +167,9 @@ import { Input } from "arcadekit"
 
 const half = (seat: number) => ({ x: seat / 2, y: 0, width: 0.5, height: 1 })
 
-export const Pilot = Input.actions("pilot", {
-  move: Input.axis([Input.keys("KeyA", "KeyD")], { seats: { 1: [Input.keys("ArrowLeft", "ArrowRight")] } }),
-  fire: Input.button([Input.press({ zone: half(0) })], { seats: { 1: [Input.press({ zone: half(1) })] } })
+export const Pilot = Input.actions("Pilot", {
+  Move: Input.axis([Input.keys("KeyA", "KeyD")], { seats: { 1: [Input.keys("ArrowLeft", "ArrowRight")] } }),
+  Fire: Input.button([Input.press({ zone: half(0) })], { seats: { 1: [Input.press({ zone: half(1) })] } })
 })
 ```
 
@@ -126,21 +182,20 @@ export const Pilot = Input.actions("pilot", {
 The host mounts one local scene, `Input.Bindings`, that holds the bindings of every seat. Read it and message it like any other scene.
 
 ```ts
-import { Input, Message, Scene } from "arcadekit"
+import { Input, Scene } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Pilot } from "./pilot.ts"
 
-class Change extends Message.make("Change") {}
-class Arrows extends Message.make("Arrows") {}
+const Setup = Input.actions("Setup", { Change: Input.button(), Arrows: Input.button() })
 
-const Keys = Scene.local({ name: "Keys", messages: [Change, Arrows] })
+const Keys = Scene.local({ name: "Keys", input: Setup })
 const KeysLogic = Keys.logic({
   uses: [Input.Bindings],
-  update: {
+  on: {
     // The next key or button that seat 0 presses becomes its fire button.
-    Change: $ => $.send(Input.Bindings, new Input.Listen({ seat: 0, action: Pilot.fire.id })),
+    Change: $ => $.send(Input.Bindings, new Input.Listen({ seat: 0, action: Pilot.Fire.id })),
     Arrows: $ => $.send(Input.Bindings, new Input.Rebind({
-      seat: 0, binding: Input.bind(Pilot.move, Input.keys("ArrowLeft", "ArrowRight"))
+      seat: 0, binding: Input.bind(Pilot.Move, Input.keys("ArrowLeft", "ArrowRight"))
     }))
   }
 })
@@ -149,8 +204,8 @@ export const KeysView = Browser.scene(KeysLogic).make({
   view: h => {
     const { label, listening } = h.get(Input.Bindings)
     return h.div(
-      h.button.on("click", new Change()).children(listening ? "Press a key" : label(0, Pilot.fire)),
-      h.button.on("click", new Arrows()).children("Use the arrow keys")
+      h.button.on("click", Setup.Change).children(listening ? "Press a key" : label(0, Pilot.Fire)),
+      h.button.on("click", Setup.Arrows).children("Use the arrow keys")
     )
   }
 })
@@ -162,7 +217,9 @@ Bindings last as long as the page unless you store them. `Input.layerBindings({ 
 
 ## Decide who receives input
 
-Several scenes can list the same action, and each of them receives it. A scene that lists an action in `captures` keeps it inside its own subtree for as long as it exists. A pause menu needs nothing else to stop the game underneath it from moving. [Compose scenes](/guides/composition/) shows menus, dialogs and more than one captor.
+Several scenes can list the same action, and each of them receives it. A choice reaches a [session](/guides/composition/) only if one of its scenes lists it, so what a player types into a local panel stays on their machine.
+
+A scene that lists an action in `captures` keeps it inside its own subtree for as long as it exists. A pause menu needs nothing else to stop the game underneath it from moving. [Compose scenes](/guides/composition/) shows menus, dialogs and more than one captor.
 
 `global: true` marks a button that nothing can capture, such as a screenshot key.
 
@@ -184,6 +241,6 @@ const run = Effect.gen(function*() {
 })
 ```
 
-`Input.read(frame, Skate.steer)` reads one action from a frame. In a test, [`Story`](/guides/testing/) holds and presses actions directly.
+`Input.read(frame, Skate.Steer)` reads one action from a frame. In a test, [`Story`](/guides/testing/) holds and presses actions directly.
 
 Run `pnpm run test:input` for the Chromium checks, including touch cancellation, simulated gamepads and cleanup.

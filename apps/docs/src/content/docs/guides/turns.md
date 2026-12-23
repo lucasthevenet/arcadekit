@@ -25,6 +25,7 @@ console.log(hare.resolved?.answers, Draft.view(hare.state).pending) // Hare answ
 - `submit` returns an Effect `Result`. A successful change includes the new state. Its `resolved` field stays null until the window closes. Apply the answers in their returned order. The game handles decision legality and scoring. A duplicate, stale, out-of-turn or post-game submission gives a typed failure.
 - Call `step` once per elapsed simulation tick for timed play. The final tick resolves the window with the answers already in and the `missed` players. Apply defaults in the scene. To give every window its full duration, skip the countdown on the tick that opened it.
 - Higher initiative goes first. Ties follow declaration order. `initiative(state, scores)` replaces scores for the next round and later rounds. Unspecified players receive zero.
-- Store `Draft.schema` in your model and use `Draft.submission` and `Draft.failure` for messages. A saved state contains partial answers. Keep secret decisions on the authority and authenticate the player before submission.
+- Store `Draft.schema` in your model. A saved state contains partial answers, so keep secret decisions on the authority.
+- Take a decision as an [`Input.choice`](/guides/input/#put-a-button-on-the-page) and the player from `$.player`, so nobody can answer for somebody else. `Draft.submission` and `Draft.failure` are fields for the messages a scene emits.
 
 Run `pnpm run test:turns` to compare Node and Chromium replays, and `pnpm run bench:turns` to measure 128 concurrent drafts and check restored results.

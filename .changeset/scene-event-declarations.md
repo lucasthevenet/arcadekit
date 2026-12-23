@@ -2,4 +2,4 @@
 "arcadekit": minor
 ---
 
-Declare all emitted facts in the scene events list. Handlers, policies, workers and replay share the scene event registry.
+List every message a scene emits once, in `emits` on its contract. Handlers, policies and replay read that list.

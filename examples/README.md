@@ -13,7 +13,8 @@ Start with [Domino Run](dominoes/dominoes-view.ts) for Three.js or [Orbit Survey
 | Put a renderer and HTML on the same child | [Training and online tracks in Rally](rally/rally-track.ts) |
 | Draw one simulation with two cameras | [Sky and overview in Star Census](quality/quality-view.ts) |
 | Keep a display setting out of the replay | [Camera zoom in Alpine Post](level/level-canvas.ts) |
-| Use the same actions for clicks and keyboard shortcuts | [Spells in Skybloom](abilities/abilities-canvas.ts) |
+| Use the same actions for clicks and keyboard shortcuts | [The boost of Wind Sprint](audio/feedback-canvas.ts) |
+| Send a click with data to a simulation | [Buoys in The Last Ferry](dialogue/dialogue-view.ts) |
 | Rebind controls during a game | [Keyboard picker in Gate Rush](input/input-canvas.ts) |
 | Read a live score from a transport | [Scoreboard in Peg Drop](profiling/profiling-view.ts) |
 | Operate a test server independently of the game | [Server panel in Rally](rally/rally-view.ts) |
@@ -24,7 +25,7 @@ Start with [Domino Run](dominoes/dominoes-view.ts) for Three.js or [Orbit Survey
 
 ## `pnpm run example:relay`
 
-The [root scene](relay/relay.ts) handles Start, PauseRun, Continue and ReturnHome directly. Race emits Finished for the parent and score policy. The [relay example](relay/play-relay.ts) starts in a lobby, pauses the race for 20 match ticks, reaches results at match tick 97 and returns to the lobby. The race itself still takes 76 ticks.
+The [root scene](relay/relay.ts) selects a lobby, a race, a pause menu or the results. The screens emit Confirmed, the race emits Finished, and only the root knows what comes next. The [relay example](relay/play-relay.ts) starts in the lobby, pauses the race for 20 ticks, reaches the results at tick 99 and returns to the lobby. The race itself still takes 76 ticks.
 
 ## `pnpm run example:save`
 
@@ -180,8 +181,8 @@ The [physics example](landing/play-physics.ts) restores a falling ball halfway t
 
 ## `pnpm run example:assets`
 
-The [asset example](assets/play-assets.ts) verifies and loads a course, clears the cache, then finishes the race on tick 204 from a saved checkpoint. All its sources are inline, so it works offline.
+The [asset example](assets/play-assets.ts) verifies and loads a course, finishes the sprint on tick 379 and prints the size of its checkpoint. All its sources are inline, so it works offline.
 
 ## `pnpm run example:audio`
 
-The [audio example](audio/play-audio.ts) runs Wind Sprint on a silent mixer and reports what played, then shows that closing the tree releases every voice and lease. [Its scenes](audio/cues.ts) emit the events and the local scene above them turns each confirmed event into a cue; [its views](audio/feedback-canvas.ts) draw the track on a canvas with the HUD in HTML over the same scene.
+The [audio example](audio/play-audio.ts) runs Wind Sprint on a silent mixer and reports what played, then shows that closing the tree releases every voice and lease. [Its simulation](audio/cues.ts) emits what happened and the local scene above it turns each confirmed message into a cue; [its views](audio/feedback-canvas.ts) draw the track on a canvas with the HUD in HTML over the same scene.

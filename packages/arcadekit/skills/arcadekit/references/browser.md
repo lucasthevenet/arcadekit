@@ -15,7 +15,7 @@
 | `h.seats` | The players of this machine. Place one HUD for each. |
 | `h.viewport(Board)` | Draw this scene with a renderer inside an HTML view |
 
-The root view sets the logical `size`. Children draw in the same coordinates. Use `Browser.scene(logic)` for an HTML view, where `h.div` and the other elements come from Effect UI and `.on("click", new Message())` sends to this scene. `Pixi`, `Three` and `Vgpu` from their own packages work the same way as `Canvas`. Handle `Renderer.Unavailable` when a GPU renderer may not start.
+The root view sets the logical `size`. Children draw in the same coordinates. Use `Browser.scene(logic)` for an HTML view, where `h.div` and the other elements come from Effect UI. A click does what the player could do with a key, so `.on("click", Boat.Lamp)` presses the lamp and `.on("click", Shop.Buy({ item }))` makes a choice. A function such as `({ value }) => Settings.Name({ name: value })` reads the element first. `Pixi`, `Three` and `Vgpu` from their own packages work the same way as `Canvas`. Handle `Renderer.Unavailable` when a GPU renderer may not start.
 
 The lamp prompt uses [the decision's selector](./modeling.md) with the committed position. The next press is decided on `h.tick + 1`, so the prompt goes away one tick before the fog closes the course.
 
@@ -114,6 +114,6 @@ Read [Run a game](https://arcadekit.dev/guides/game/).
 
 Declare reusable `Asset` references from `arcadekit/assets` once. Apply `.withAssets(assets)` before `.make` on the view that uses them and read `h.assets` there. Define each view once at the top of a module so its leases survive redraws. Provide `Asset.layer()` at the entry.
 
-Start a sound from the local scene that hears the event, with `$.run(Audio.cue(clip))` from `arcadekit/audio`. Provide `WebAudio.layer()` from `arcadekit/browser` next to the asset layer and run `yield* WebAudio.unlockOn(document)` in the same scope for the first user gesture. In headless tests, provide `Audio.silent()`. A sound started in a view would play again on every redraw.
+Start a sound from the local scene that hears what happened, with `$.run(Audio.cue(clip))` from `arcadekit/audio`. Provide `WebAudio.layer()` from `arcadekit/browser` next to the asset layer and run `yield* WebAudio.unlockOn(document)` in the same scope for the first user gesture. In headless tests, provide `Audio.silent()`. A sound started in a view would play again on every redraw.
 
 Read [Load assets](https://arcadekit.dev/guides/assets/) and [Play sounds](https://arcadekit.dev/guides/audio/).

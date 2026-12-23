@@ -2,4 +2,4 @@
 "arcadekit": minor
 ---
 
-Declare game messages on ECS systems and send them to scene handlers in order after the system returns. Use events for observable facts.
+List messages in `sends` on an ECS system to send them to the handlers of its scene, in order after the system returns. List what other scenes and policies may hear in `emits`.

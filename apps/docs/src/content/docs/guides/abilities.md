@@ -40,7 +40,7 @@ The cast starts on tick 1. Its two-tick windup puts the first pulse on tick 3. T
 
 ## Decide and apply a cast
 
-Use `Flight.request` as a message field. The ability tag determines the target type. Here `Land` takes a numeric pad in memory and encodes it as a string. `Boost` takes no target. Check range, ownership and other world rules in the scene. Each pulse carries the original request, a zero-based index and the total pulse count. Recheck the target when the pulse arrives if it can move or disappear.
+A cast is something a player does, so use `Flight.request` as a field of an [`Input.choice`](/guides/input/#put-a-button-on-the-page). The ability tag determines the target type. Here `Land` takes a numeric pad in memory and encodes it as a string. `Boost` takes no target. Check range, ownership and other world rules in the scene. Each pulse carries the original request, a zero-based index and the total pulse count. Recheck the target when the pulse arrives if it can move or disappear.
 
 | Operation | Behavior |
 | --- | --- |
@@ -53,6 +53,6 @@ Use `Flight.request` as a message field. The ability tag determines the target t
 
 Each actor state allows one active cast. Set `interruptible: false` to prevent cancellation. Omit `charges` for unlimited uses, or supply only `max` for charges restored by grants. Timed charges recover one at a time. Using another charge preserves progress toward the next one. Durations and amounts use safe integers.
 
-Handle refusals with `Result.isFailure` and use `Flight.failure` in an event. A scene can record `Flight.pulse` in an event and store `Flight.schema` in a model, component or save profile. The state includes the target, elapsed ticks, resource balances and timers. Keep external effects such as audio on confirmed ticks so rollback can safely repeat a pulse. [Skybloom](../../../../../../examples/abilities/abilities.ts) shows how to award sunlight only for new growth when a player cancels and retries a channel.
+Handle refusals with `Result.isFailure`. `Flight.failure` and `Flight.pulse` are fields for the messages a scene emits. Store `Flight.schema` in a model, component or save profile. The state includes the target, elapsed ticks, resource balances and timers. Keep external effects such as audio on confirmed ticks so rollback can safely repeat a pulse. [Skybloom](../../../../../../examples/abilities/abilities.ts) shows how to award sunlight only for new growth when a player cancels and retries a channel.
 
 Run `pnpm run test:abilities` to play through the garden in Chromium and verify a Node replay with two mid-cast seeks. `pnpm run bench:abilities` steps 512 actors for 300 ticks and checks the final state and pulse count after restoring a checkpoint. Timings exclude rendering and serialization.

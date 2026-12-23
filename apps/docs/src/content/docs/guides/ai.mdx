@@ -10,13 +10,13 @@ import sky from "../../../components/examples/sky.ts?raw"
 
 Use a statechart to decide which mode is active and a behavior tree to decide what an agent does next. Either works alone. Build each definition once and give each agent its own immutable state. Both APIs run synchronously and measure time in simulation ticks.
 
-## React to events and timers
+## React to messages and timers
 
 Choose **Heavy rain** and advance 120 ticks at a time. Rain changes to drizzle after 240 ticks. Both states belong to `Wet`, so `Clear` works in either one. Try **Light rain** to enter drizzle directly.
 
 <Weather />
 
-The chart uses the same `Event.make` as scene facts. A shower with strength below 2 targets `Drizzle`. A stronger shower targets `Wet`, which starts in its default child, `Rain`.
+The chart lists the messages it reacts to in `accepts`, as a scene does. A shower with strength below 2 targets `Drizzle`. A stronger shower targets `Wet`, which starts in its default child, `Rain`.
 
 <Code code={sky} lang="ts" title="sky.ts" />
 
@@ -30,9 +30,9 @@ sky.value // "Rain"
 sky.elapsed // 1
 ```
 
-`send` consumes one event without advancing timers. It tries guards in order from the active leaf up through its parents. Guards receive the narrowed event and current state. A string target is unconditional. The first match wins. `step` advances all active timers once. If several expire together the deepest one wins, and an overdue parent still active on the next tick can fire then.
+`send` consumes one message without advancing timers. It tries guards in order from the active leaf up through its parents. Guards receive the narrowed message and current state. A string target is unconditional. The first match wins. `step` advances all active timers once. If several expire together the deepest one wins, and an overdue parent still active on the next tick can fire then.
 
-Both calls return `{ state, exited, entered }`. Exits run from the leaf out and entries from the outside in. Consume these lists in your scene to produce facts. A sibling switch preserves the parent's elapsed time. Explicitly targeting an active state re-enters it and resets its timer. Each chart has one active leaf. Use separate charts for independent modes.
+Both calls return `{ state, exited, entered }`. Exits run from the leaf out and entries from the outside in. Read these lists in your scene to decide what it emits. A sibling switch preserves the parent's elapsed time. Explicitly targeting an active state re-enters it and resets its timer. Each chart has one active leaf. Use separate charts for independent modes.
 
 ## Choose work and handle interruptions
 

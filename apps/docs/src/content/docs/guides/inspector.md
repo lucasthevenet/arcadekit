@@ -27,7 +27,7 @@ A page is a tree: the local scenes of the page itself, and the sessions they sel
 | Tab | What to look for |
 | --- | --- |
 | **Tree** | Select a node to see its path, key, model, props, place in the tree and random state. Changed scalar fields show the preceding value. |
-| **Activity** | Filter messages, events and transitions by kind, name or scene. Transitions show nodes the tree mounted or unmounted. Select a row to read its payload and the seat that submitted it. |
+| **Activity** | Filter by kind, name or scene. **Input** is a press or a choice, with the player or seat that made it. **Sent** and **Emitted** are messages between scenes. A **Transition** is a node the tree mounted or unmounted. Select a row to read its data. |
 | **World** | Enter an entity index or step between live entities. Inspect its generation, components, relations, resources and the systems that ran. |
 | **Profile** | Select a slow tick, inspect its system timings and compare display frames, memory and network samples. |
 

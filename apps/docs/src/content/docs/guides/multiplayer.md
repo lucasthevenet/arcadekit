@@ -12,10 +12,10 @@ import { Effect } from "effect"
 import { Player, Session } from "arcadekit"
 import { SessionHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
-import { Car, CarLogic, Dash, lanes, Pad, TrackLogic } from "./examples/multiplayer/multiplayer.ts"
+import { Car, CarLogic, lanes, Pad, TrackLogic } from "./examples/multiplayer/multiplayer.ts"
 
 const wire = { match: "practice", signature: "race/1" }
-const forward = { actions: { [Pad.move.id]: 1 }, groups: [], messages: [] }
+const forward = { actions: { [Pad.Move.id]: 1 }, groups: [], messages: [] }
 
 const run = Effect.scoped(Effect.gen(function*() {
   const host = yield* SessionHost.host(Session.online(TrackLogic, { room: wire.match, seats: 2 }), wire)
@@ -28,7 +28,7 @@ const run = Effect.scoped(Effect.gen(function*() {
   const coral = yield* enter
   const mint = yield* enter
   const me = Player.Id.make(coral.player!)
-  coral.session.send(me, Car, new Dash(), me)
+  coral.session.press(me, Pad.Dash)
   yield* coral.advance(forward)
   yield* mint.advance()
   yield* host.advance()
@@ -46,15 +46,15 @@ A page writes none of this. Its tree selects the session and a layer supplies th
 
 ```ts
 import { Layer, Schema } from "effect"
-import { Message, Scene } from "arcadekit"
+import { Input, Scene } from "arcadekit"
 
-class Enter extends Message.make("Enter") {}
+const Door = Input.actions("Door", { Enter: Input.button([Input.key("Enter")]) })
 const Lobby = Scene.local({
-  name: "Lobby", model: Schema.Struct({ playing: Schema.Boolean }), messages: [Enter]
+  name: "Lobby", model: Schema.Struct({ playing: Schema.Boolean }), input: Door
 })
 const LobbyLogic = Lobby.logic({
   init: () => ({ playing: false }),
-  update: { Enter: $ => $.evolve({ playing: true }) },
+  on: { Enter: $ => $.evolve({ playing: true }) },
   children: ({ model }) => ({ race: model.playing && Session.online(TrackLogic, { room: "practice", seats: 2 }) })
 })
 
@@ -72,23 +72,23 @@ The room answers between ticks. Until then the simulation is not mounted, `$.get
 ## Define the rules
 
 - `seats` is the number of members the match starts with. `maxPlayers` lets the room admit more. See [membership](#membership-changes).
-- Key a scene by `Player.Id` to give each member a scene of their own. `$.input` then holds that member's actions, and only that member can send it a message.
-- Declare one-shot requests with `Message.player`. A message a scene sends to another scene is `Message.make`, which no client can submit.
+- Key a scene by `Player.Id` to give each member a scene of their own. `$.input` then holds that member's controls, and `on` gets nobody else's presses and choices.
+- Declare what a member can do as [input](/guides/messages/#input-is-what-a-player-does), with an `Input.choice` for what carries data. Messages go from scene to scene, and no client can submit one.
 - `signature` names your rules and content. The start packet also carries the scene name, the tick rate and the prediction window. A peer that disagrees on any of them is refused before its first tick.
 - Only the authority runs [policies](/guides/server/). Their answers travel in its frames as `Message.authority`, so every machine and every replay sees the same answer.
 - Every peer of a rollback session can run the whole simulation, so it holds the whole state. Use [replication](/guides/replication/) when a player must not know something.
 
 ## How input travels
 
-Every tick of every member has one frame. A frame holds the actions that are down, the value of each axis, the buttons pressed since the last tick, and the player messages sent in it.
+Every tick of every member has one frame. A frame holds the buttons that are down, the value of each axis, the buttons pressed since the last tick, and the choices made since then with their data.
 
-The host waits for the frames of all members and then confirms the tick. After `confirmationDelay` ticks it stops waiting and confirms with a prediction. The prediction repeats what the member held. It never repeats a press or a message. The delay is half the prediction window unless you set it. A member with no live link gets a neutral frame at once, so nobody sails on after dropping out.
+The host waits for the frames of all members and then confirms the tick. After `confirmationDelay` ticks it stops waiting and confirms with a prediction. The prediction repeats what the member held. It never repeats a press or a choice. The delay is half the prediction window unless you set it. A member with no live link gets a neutral frame at once, so nobody sails on after dropping out.
 
 A frame that arrives before its tick is confirmed corrects the prediction. Every machine rolls back to that tick and runs forward again.
 
-A frame that arrives after its tick was confirmed cannot change the past. What it held is ignored. Its presses and messages happen in the next open tick, one late frame per tick, so a jump that was late is a late jump and not a lost one. A repeated packet does nothing twice.
+A frame that arrives after its tick was confirmed cannot change the past. What it held is ignored. Its presses and choices happen in the next open tick, one late frame per tick, so a jump that was late is a late jump and not a lost one. A repeated packet does nothing twice.
 
-There is no receipt for a message. A scene shows the outcome through its model or a confirmed event. Give a message a payload that lets the scene reject it when it no longer applies. A `round` number does that for a card played as a round ends.
+There is no receipt for a choice. A scene shows the outcome through its model or a confirmed message. Give a choice data that lets the scene reject it when it no longer applies. A `round` number does that for a card played as a round ends.
 
 ## Drive the two clocks
 
@@ -108,7 +108,7 @@ Each confirmed tick reports the newest tick the host has heard from each member.
 
 The lead is `min(maxPrediction, worst + 2)`. `worst` is the longest round trip sampled in the last two seconds of play. The two extra ticks are margin.
 
-- **At the start** there is no sample, so the lead is two. The first frames can be late. Their presses and messages still happen, a few ticks later.
+- **At the start** there is no sample, so the lead is two. The first frames can be late. Their presses and choices still happen, a few ticks later.
 - **During a stall** the client sends nothing and takes no sample, so the lead keeps its last value. An old sample expires only when a newer one arrives.
 - **When the link improves**, the long round trips leave the window and the lead falls.
 - **In a hidden page** the browser stops the clock. After half a second the client follows the match by itself with nothing held down, so the match is current when the player returns.
@@ -118,14 +118,14 @@ The lead is `min(maxPrediction, worst + 2)`. `worst` is the longest round trip s
 The lead never exceeds `maxPrediction`, 12 ticks by default. When a round trip takes longer than that, the player's frames arrive late.
 
 - The host predicts the player from the last frame it had, and the client's own movement snaps to that prediction.
-- Presses and messages still happen, later than the player made them.
+- Presses and choices still happen, later than the player made them.
 - When confirmations stop arriving, the client predicts to the end of its window and waits there.
 
 Raise `maxPrediction` on the host and on every client to give the player more room. The values must be equal. A larger window also lets one correction re-run more ticks.
 
 ## Transport and recovery
 
-- Authenticate the caller before you call `host.admit`. The host drops a frame that names another member, and a message for a scene that does not accept it from that member.
+- Authenticate the caller before you call `host.admit`. The host drops a frame that names another member. It ignores every message in a client's frame, and a choice that no scene of that member lists or whose data does not fit.
 - Commits from host to client need an ordered, reliable transport. Frames from client to host may arrive out of order or more than once. A frame that never arrives is gone, with the presses in it. A WebSocket satisfies both directions.
 - A frame can take 65,536 characters. A host gives up a peer that sends too many packets between two ticks or whose link falls too far behind. The [limits](/guides/server/#bound-network-work) are listed with the server.
 - The host fingerprints the state every `checkpointInterval` ticks, 60 by default, and the client compares. A difference stops the client, and its link reports `desynced`. Join again to recover. A fingerprint detects drift. It does not authenticate anybody.

@@ -21,29 +21,29 @@ This runner has a title, a race, a pause menu and a result. Start with the contr
 
 ```ts
 import { Effect, Schema } from "effect"
-import { Input, Event, Message, Scene, Session } from "arcadekit"
+import { Input, Message, Scene, Session } from "arcadekit"
 
-const Pad = Input.actions("relay", {
-  boost: Input.button([Input.key("Space")]),
-  pause: Input.button([Input.key("KeyP")]),
-  confirm: Input.button([Input.key("Enter")])
+const Pad = Input.actions("Relay", {
+  Boost: Input.button([Input.key("Space")]),
+  Pause: Input.button([Input.key("KeyP")]),
+  Confirm: Input.button([Input.key("Enter")])
 })
 
-class Finished extends Event.make("Finished", { ticks: Schema.Int }) {}
+class Finished extends Message.make("Finished", { ticks: Schema.Int }) {}
 class Start extends Message.make("Start") {}
 class Home extends Message.make("Home") {}
 
 const Race = Scene.simulation({
   name: "Race",
-  input: { boost: Pad.boost },
+  input: { Boost: Pad.Boost },
   model: Schema.Struct({ distance: Schema.Int, ticks: Schema.Int }),
-  events: [Finished],
+  emits: [Finished],
   shares: ({ model }) => ({ distance: model.distance })
 })
 
 const App = Scene.local({
   name: "App",
-  messages: [Start, Home],
+  accepts: [Start, Home],
   model: Schema.Union([
     Schema.TaggedStruct("Title", {}),
     Schema.TaggedStruct("Racing", { run: Schema.Int }),
@@ -52,12 +52,12 @@ const App = Scene.local({
 })
 ```
 
-The race reports what happened with an event. It does not know who listens.
+The race announces that it is over. It does not know who listens.
 
 ```ts
 const RaceLogic = Race.logic({
   init: () => ({ distance: 0, ticks: 0 }),
-  press: { boost: $ => $.evolve({ distance: n => n + 12 }) },
+  on: { Boost: $ => $.evolve({ distance: n => n + 12 }) },
   step: $ => {
     if ($.model.distance >= 100) return $
     const next = { distance: $.model.distance + 1, ticks: $.model.ticks + 1 }
@@ -68,21 +68,21 @@ const RaceLogic = Race.logic({
 
 ## Select children from the model
 
-`children` runs on every commit and returns the scenes that should exist. Leave one out by returning `false`. `on` handles the events of a scene named in `uses`.
+`children` runs on every commit and returns the scenes that should exist. Leave one out by returning `false`. `on` handles what [reaches the scene](/guides/messages/): its input, the messages it accepts, and what a scene named in `uses` announces.
 
 ```ts
-const Menu = Scene.local({ name: "Menu", input: { confirm: Pad.confirm } })
+const Menu = Scene.local({ name: "Menu", input: { Confirm: Pad.Confirm } })
 const MenuLogic = Menu.logic({
   uses: [App],
-  press: { confirm: $ => $.send(App, new Start()) }
+  on: { Confirm: $ => $.send(App, new Start()) }
 })
 
 const Results = Scene.local({
-  name: "Results", props: Schema.Struct({ ticks: Schema.Int }), input: { confirm: Pad.confirm }
+  name: "Results", props: Schema.Struct({ ticks: Schema.Int }), input: { Confirm: Pad.Confirm }
 })
 const ResultsLogic = Results.logic({
   uses: [App],
-  press: { confirm: $ => $.send(App, new Home()) }
+  on: { Confirm: $ => $.send(App, new Home()) }
 })
 
 const AppLogic = App.logic({
@@ -93,11 +93,9 @@ const AppLogic = App.logic({
     race: model._tag === "Racing" && Session.local(RaceLogic, { key: model.run }),
     results: model._tag === "Results" && Scene.child(ResultsLogic, { props: { ticks: model.ticks } })
   }),
-  update: {
-    Start: $ => $.set({ _tag: "Racing", run: $.tick }),
-    Home: $ => $.set({ _tag: "Title" })
-  },
   on: {
+    Start: $ => $.set({ _tag: "Racing", run: $.tick }),
+    Home: $ => $.set({ _tag: "Title" }),
     Race: { Finished: ($, { ticks }) => $.set({ _tag: "Results", ticks }) }
   }
 })
@@ -110,40 +108,42 @@ const AppLogic = App.logic({
 
 ## Reach another scene
 
-List a scene in `uses` and you can read it, message it and listen to it. It has to be **in scope**, which means it is an ancestor, one of your own children, or a child of an ancestor. No wiring passes through the scenes in between.
+List a scene in `uses` and you can read it, tell it something and listen to it. It has to be **in scope**, which means it is an ancestor, one of your own children, or a child of an ancestor. No wiring passes through the scenes in between.
 
 | To | Write | Notes |
 | --- | --- | --- |
 | Read what it shares | `$.get(Race)` | Only the value `shares` returns, never the whole model |
 | Read a collection | `$.all(Boat)` | A map from key to shared value |
-| Ask it to do something | `$.send(App, new Start())` | Delivered in the same tick, after this round |
-| Hear what happened | `on: { Race: { Finished } }` | A local scene hears only confirmed events, each one once |
+| Tell it something | `$.send(App, new Start())` | One of the messages it accepts. It is handled later in the same tick |
+| Hear what it announces | `on: { Race: { Finished } }` | One of the messages it emits. A local scene hears a session once the message is confirmed, and once only |
 
 TypeScript checks the scope. If `MenuLogic` is used in a tree with no `App`, the host refuses to compile it and names the missing scene. Wrap a scene in `Scene.optional` when it may be absent. Reading it can then give `undefined` and messages to it are dropped. A session is always optional to its parent, because an online room may still be connecting.
 
-A local scene cannot change a simulation directly. It can send it a [player message](/guides/messages/#player-messages), which travels with that player's input.
+A local scene cannot send a message to a simulation. What it may do there is what its player may do, so it presses one of their controls with `$.press(Pad.Boost)`. That travels with the [player's input](/guides/messages/#input-is-what-a-player-does).
 
 ## Pause with a scene that captures
 
 A modal is a scene that captures controls. While it exists, nothing outside it receives them. There is no focus to manage and no paused flag to check in the race.
 
 ```ts
-class Resumed extends Event.make("Resumed") {}
+class Resumed extends Message.make("Resumed") {}
 
 const PauseMenu = Scene.local({
-  name: "PauseMenu", captures: "all", input: { confirm: Pad.confirm }, events: [Resumed]
+  name: "PauseMenu", captures: "all", input: { Confirm: Pad.Confirm }, emits: [Resumed]
 })
-const PauseMenuLogic = PauseMenu.logic({ press: { confirm: $ => $.emit(new Resumed()) } })
+const PauseMenuLogic = PauseMenu.logic({ on: { Confirm: $ => $.emit(new Resumed()) } })
 
-const Pause = Scene.local({
-  name: "Pause", model: Schema.Struct({ open: Schema.Boolean }), input: { pause: Pad.pause }
+const Overlay = Scene.local({
+  name: "Overlay", model: Schema.Struct({ open: Schema.Boolean }), input: { Pause: Pad.Pause }
 })
-const PauseLogic = Pause.logic({
+const OverlayLogic = Overlay.logic({
   uses: [Scene.optional(PauseMenu)],
   init: () => ({ open: false }),
   children: ({ model }) => ({ menu: model.open && Scene.child(PauseMenuLogic) }),
-  press: { pause: $ => $.evolve({ open: open => !open }) },
-  on: { PauseMenu: { Resumed: $ => $.set({ open: false }) } }
+  on: {
+    Pause: $ => $.evolve({ open: open => !open }),
+    PauseMenu: { Resumed: $ => $.set({ open: false }) }
+  }
 })
 ```
 
@@ -166,7 +166,7 @@ const Track = Canvas.scene(RaceLogic).make({
   ]
 })
 
-const PauseView = Browser.scene(PauseLogic).make({
+const OverlayView = Browser.scene(OverlayLogic).make({
   view: h => h.div(h.children.menu(
     Browser.scene(PauseMenuLogic).make({ view: h => h.p("Paused. Press Enter to resume.") })
   ))
@@ -175,7 +175,7 @@ const PauseView = Browser.scene(PauseLogic).make({
 const RaceView = Browser.scene(RaceLogic).make({
   view: h => h.section(
     h.viewport(Track, { label: "The race. Press Space to boost." }),
-    h.place(PauseView)
+    h.place(OverlayView)
   )
 })
 
@@ -192,7 +192,7 @@ const AppView = Browser.scene(AppLogic).make({
 const play = (element: Element) => Effect.scoped(Browser.run(AppView, element, { actions: [Pad] }))
 ```
 
-`h.children.race(RaceView)` draws a child the logic selected and draws nothing while there is none. Not drawing a child leaves it running. For a list, `h.children.boats.each(BoatView)` draws every boat and `h.children.boats(BoatView, { key })` draws one. `h.place(PauseView)` creates a local scene that lives while the view keeps placing it. A view can only place local scenes, so a drawing can never change what a simulation contains.
+`h.children.race(RaceView)` draws a child the logic selected and draws nothing while there is none. Not drawing a child leaves it running. For a list, `h.children.boats.each(BoatView)` draws every boat and `h.children.boats(BoatView, { key })` draws one. `h.place(OverlayView)` creates a local scene that lives while the view keeps placing it. A view can only place local scenes, so a drawing can never change what a simulation contains.
 
 A view reads the scenes its logic lists in `uses`. It can list more of its own with `make({ uses: [Camera], view })`. The view of a simulation may read a local scene this way, for example to draw from the angle this player chose. The simulation still knows nothing about it. `h.get(Camera)` may be `undefined`, because nothing promises that the camera is mounted. [Domino Run](../../../../../../examples/dominoes/dominoes-three.ts) places its camera button beside the board and reads the angle in the Three.js view.
 
@@ -207,14 +207,14 @@ import { Story } from "arcadekit/testing"
 
 const walkthrough = Effect.scoped(Effect.gen(function*() {
   const story = yield* Story.run(AppView, { actions: [Pad] })
-  yield* story.press(0, Pad.confirm)
+  yield* story.press(0, Pad.Confirm)
   yield* story.tick(10)
   const before = yield* story.model(Race)
-  yield* story.press(0, Pad.pause)
-  yield* story.press(0, Pad.boost)
+  yield* story.press(0, Pad.Pause)
+  yield* story.press(0, Pad.Boost)
   const paused = yield* story.model(Race)
-  yield* story.press(0, Pad.confirm)
-  yield* story.press(0, Pad.boost)
+  yield* story.press(0, Pad.Confirm)
+  yield* story.press(0, Pad.Boost)
   const resumed = yield* story.model(Race)
   return { before, paused, resumed }
 }))
@@ -232,7 +232,7 @@ const Banner = Canvas.scene(PauseMenuLogic).make({
     x: 24, y: 48, font: "bold 20px sans-serif", fill: "#fff", value: "Enter to resume"
   })
 })
-const PauseLayer = Canvas.scene(PauseLogic).make({ view: h => h.children.menu(Banner) })
+const PauseLayer = Canvas.scene(OverlayLogic).make({ view: h => h.children.menu(Banner) })
 
 const Framed = Canvas.scene(RaceLogic).make({
   size: [480, 160],

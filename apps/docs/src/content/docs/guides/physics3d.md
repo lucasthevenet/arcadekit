@@ -18,8 +18,8 @@ const DominoRunView = Browser.scene(DominoRunLogic).make({
   view: (h, model) => h.section(
     h.place(Angle),
     h.viewport(Board, { label: "Domino Run" }),
-    h.button.disabled(model.running).on("click", new Push()).children("Push first tile"),
-    h.button.on("click", new Restart()).children("Reset"),
+    h.button.disabled(model.running).on("click", Tabletop.Push).children("Push first tile"),
+    h.button.on("click", Tabletop.Reset).children("Reset"),
     h.output(String(model.fallen))
   )
 })

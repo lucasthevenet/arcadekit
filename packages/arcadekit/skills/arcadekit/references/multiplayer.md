@@ -7,8 +7,8 @@ A session has one member per seat. Pass `seats: 2` to `Session.local` and to `Br
 ```ts
 import { Input } from "arcadekit"
 
-export const Boat = Input.actions("boat", {
-  steer: Input.axis([Input.keys("ArrowLeft", "ArrowRight"), Input.padAxis("LeftX")], {
+export const Boat = Input.actions("Boat", {
+  Steer: Input.axis([Input.keys("ArrowLeft", "ArrowRight"), Input.padAxis("LeftX")], {
     seats: { 1: [Input.keys("KeyA", "KeyD")] }
   })
 })
@@ -16,8 +16,8 @@ export const Boat = Input.actions("boat", {
 
 Decide who a scene listens to.
 
-- **One scene per player.** Declare `key: Player.Id` on the contract and select one child per member with `players.map(key => Scene.child(CarLogic, { key }))`. `$.input` holds that member's controls and only that member can send the scene a `Message.player`.
-- **One scene for everybody.** A scene without a player key hears every member. The strongest axis wins and any member presses a button. A `press` handler and a `Message.player` handler receive the `player` who acted.
+- **One scene per player.** Declare `key: Player.Id` on the contract and select one child per member with `players.map(key => Scene.child(CarLogic, { key }))`. `on` and `$.input` hear only that member.
+- **One scene for everybody.** A scene without a player key hears every member. The strongest axis wins. A button counts once per tick, for the first member who pressed it, and every choice counts. `$.player` is the member who acted.
 
 ## Share the run between two machines
 
@@ -42,7 +42,7 @@ One machine is the authority. It confirms each tick when the frames of all membe
 1. Select the `Session.online` child from a local scene, as the campaign selects its local run. Deselecting it leaves the room.
 2. Provide `Session.Transport` to the page. Its `join(room, { seats })` returns the `connection` and the `member` the server assigned, with `null` for a spectator.
 3. Read `h.links.<name>.status` in the view. It is `connecting`, `live`, `lost` or `desynced`. The simulation is not mounted until it is `live`. Nothing reconnects by itself. Select the child again to join afresh.
-4. Declare a one-shot request as `Message.player` or as a button with a `press` handler. A press or message that reaches the authority late happens in the next open tick, once. There is no receipt, so read the outcome from the model or from a confirmed event.
+4. Handle a one-shot request in `on`, as a button or an `Input.choice`. One that reaches the authority late happens in the next open tick, once. There is no receipt, so read the outcome from the model or from what the session emits.
 
 The room service owns the scope of a match and starts its clock.
 
@@ -77,9 +77,9 @@ import { online, wire } from "../src/crew/Online.ts"
 import { Boat } from "../src/run/controls.ts"
 import { Run, RunLogic } from "../src/run/Run.ts"
 
-const steer: Input.Frame = { actions: { [Boat.steer.id]: 1 }, groups: [], messages: [] }
+const steer: Input.Frame = { actions: { [Boat.Steer.id]: 1 }, groups: [], messages: [] }
 const lamp: Input.Frame = {
-  actions: { [Boat.lamp.id]: { held: false, pressed: true } }, groups: [], messages: []
+  actions: { [Boat.Lamp.id]: { held: false, pressed: true } }, groups: [], messages: []
 }
 
 it.effect("both crew members end on the same run although the pilot's link is slow", () =>
@@ -121,7 +121,7 @@ Read [Prediction and rollback](https://arcadekit.dev/guides/multiplayer/).
 
 ## Choose what to share
 
-- **Private state.** Every machine of a rollback session holds the whole state. For hidden hands or private objectives declare a view with `Replica.define` from `arcadekit/replication`, project it with `.project(logic, { shared, owner })` and pass it to `SessionHost.host` as `replication`. The client shows it with `Session.replica(definition.scene, { room })`. Test the packets each member receives.
+- **Private state.** Every machine of a rollback session holds the whole state. For hidden hands or private objectives declare a view with `Replica.define` from `arcadekit/replication`, list the choices a member may make in its `input`, project it with `.project(logic, { shared, owner })` and pass it to `SessionHost.host` as `replication`. The client shows it with `Session.replica(definition.scene, { room })`. Test the packets each member receives.
 - **Connections and lobbies.** `Transport` from `arcadekit/transport` supplies WebSocket, worker and in-memory links with bounded queues. Use `SessionAuth` from `arcadekit/rooms` to verify a caller. Keep matchmaking, invitations and reconnect policy in the application, as the rooms example does.
 - **Versions.** `signature` names the rules and the content. Peers that disagree on it, on `dt` or on `maxPrediction` are refused before the first tick.
 

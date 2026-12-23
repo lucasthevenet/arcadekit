@@ -3,7 +3,7 @@ title: "Play sounds"
 topics: [audio]
 ---
 
-A simulation emits what happened. The local scene above it hears the event and starts the sound with `$.run`.
+A simulation emits what happened. The local scene above it hears the message in `on` and starts the sound with `$.run`.
 
 ```ts
 import { Scene, Session } from "arcadekit"
@@ -29,7 +29,7 @@ const PracticeLogic = Practice.logic({
 
 `Audio.cue` starts one sound and returns. It logs a load or playback failure, or calls `onError`, and never fails the scene. It releases its voice when the sound ends. A cue outlives the scene that started it, so the last shot of a level that has just ended is still heard.
 
-A cue from `on` sounds each confirmed event once. A tick the session rolls back never confirms, so a prediction that is taken back is never heard. Cue from `press` or `step` when the sound should follow what this machine believes right now, such as the click of a button.
+What a session emits is heard once, when it is confirmed. A tick the session rolls back never confirms, so a prediction that is taken back makes no sound. Cue from the local scene's own input or from `step` when the sound should follow what this machine believes right now, such as the click of a button.
 
 ## Provide a device
 

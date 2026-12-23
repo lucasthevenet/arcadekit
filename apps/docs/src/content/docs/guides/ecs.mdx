@@ -77,7 +77,9 @@ Use `world.relate(child, Parent, owner)` and `world.unrelate(child, Parent, owne
 
 ## How a tick runs
 
-The phases are `input`, `decisions`, `intent`, `motion`, `physics`, `contacts`, `gameplay`, `cleanup` and `commit`. The scene handles due timers and player messages before the decisions systems, and presses and `step` after the gameplay systems. Declare a game message in the system and scene to call `send(message)` from a system. Once the system returns, the scene runs the handlers in order before the next system. A system can also declare `events` and call `emit(event)` to report facts to other scenes and policies. A system reads the scene's `input`, and `players` has one entry per member with that member's input.
+The phases are `input`, `decisions`, `intent`, `motion`, `physics`, `contacts`, `gameplay`, `cleanup` and `commit`. The scene handles due timers, messages and input before the decisions systems, and runs `step` after the gameplay systems.
+
+A system can tell its own scene something. List the message in the system's `sends` and in the scene's `accepts`, and call `send(message)`. Once the system returns, the scene handles what it sent, in order, before the next system runs. A system can also announce something to other scenes and policies. List that message in `emits` of both, and call `emit(message)`. A system that reads controls lists them in `actions`. It finds their values in `input`, and `seats` has one entry per member with that member's own.
 
 - Inspect the compiled order with `Course.plan`. Registration order breaks ties. Order same-phase writers to the same component or resource explicitly with `System.before`, `System.after` or `System.group(A, B, C)`. Missing dependencies, cycles and ambiguous writes fail at definition time. Use `.pipe(System.every(3), System.when(({ tick }) => tick <= 60))` to limit a system's runs.
 - Numeric row writes and value replacements are visible to the next system. Structural commands such as `spawn`, `attach`, `detach`, `despawn` and link edits become visible at the end of the phase. A spawn reserves its handle immediately. Set `commands: true` to enable these operations inside a system.

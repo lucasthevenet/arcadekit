@@ -60,11 +60,11 @@ export const TrafficLogic = Traffic.logic({
 
 ## Order changes within a tick
 
-The phases run in order from `input` through `decisions`, `intent`, `motion`, `physics`, `contacts`, `gameplay`, `cleanup` and `commit`. The scene's [due timers and player messages](./building-blocks.md) run after the `input` systems and before `decisions`. Its presses and `step` run after `gameplay`.
+The phases run in order from `input` through `decisions`, `intent`, `motion`, `physics`, `contacts`, `gameplay`, `cleanup` and `commit`. The scene's [due timers, messages and input](./building-blocks.md) are handled after the `input` systems and before `decisions`. Its `step` runs after `gameplay`.
 
 - Order competing writers in one phase explicitly with `System.before`, `System.after` or `System.group`. Field writes are visible to the next system. Structural commands inside a system require `commands: true` and become visible at phase boundaries.
-- Declare the events a system emits on the system and the scene. For a model change, declare a message on both and call `send` in the system. The scene handles it when the system returns.
-- A system reads the scene's `input`. `players` has one entry per member with that member's input. `random.for(key)` draws a stream that starts again each tick.
+- To change the scene's model from a system, list a message in the system's `sends` and the scene's `accepts`, and call `send(message)`. The scene handles it when the system returns. To announce something to other scenes, list a message in `emits` of both and call `emit(message)`.
+- List the controls a system reads in its `actions`. `input` holds their values and `seats` has one entry per member with that member's own. `random.for(key)` draws a stream that starts again each tick.
 - For modules that contribute related systems and resources, `Plugin.assemble` from `arcadekit/plugins` composes declarations and Layers.
 
 Read [ECS](https://arcadekit.dev/guides/ecs/) and [Plugins](https://arcadekit.dev/guides/plugins/).
@@ -123,6 +123,6 @@ export const preview = Effect.gen(function*() {
 }).pipe(Effect.provide(Rapier2D.layer))
 ```
 
-To route contacts through scene handlers, declare `Physics2D.Contact` or `Physics3D.Contact` in the contract's `messages`. Emit gameplay events explicitly for observers. Keep the solver alive for queries, restored branches and replay. A checkpoint opens only with the same solver version and settings.
+To handle contacts in the scene, list `Physics2D.Contact` or `Physics3D.Contact` in the contract's `accepts` and write a `Contact` handler in `on`. Emit a message of your own for other scenes and policies. Keep the solver alive for queries, restored branches and replay. A checkpoint opens only with the same solver version and settings.
 
 Read [2D physics](https://arcadekit.dev/guides/physics2d/), [3D physics](https://arcadekit.dev/guides/physics3d/) and [Constraints](https://arcadekit.dev/guides/constraints/).

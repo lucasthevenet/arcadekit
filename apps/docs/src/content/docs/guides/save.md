@@ -15,14 +15,14 @@ import { RaceLogic } from "./examples/race/race.ts"
 
 const Run = Save.define("run", { version: 1, schema: Schema.String })
 
-class Stored extends Message.make("Stored", { input: { revision: Schema.Int } }) {}
-class Failed extends Message.make("Failed", { input: { why: Schema.String } }) {}
+class Stored extends Message.make("Stored", { revision: Schema.Int }) {}
+class Failed extends Message.make("Failed", { why: Schema.String }) {}
 
 const Game = Scene.local({
   name: "Game",
   props: Schema.Struct({ checkpoint: Schema.NullOr(Schema.String), revision: Schema.Int }),
   model: Schema.Struct({ revision: Schema.Int, why: Schema.String }),
-  messages: [Stored, Failed]
+  accepts: [Stored, Failed]
 })
 
 const GameLogic = Game.logic({
@@ -33,7 +33,7 @@ const GameLogic = Game.logic({
       ...(props.checkpoint !== null && { resume: props.checkpoint })
     })
   }),
-  update: {
+  on: {
     Stored: ($, { revision }) => $.evolve({ revision }),
     Failed: ($, { why }) => $.evolve({ why })
   },
@@ -56,7 +56,7 @@ A headless session has the same two ends. Open it with `const session = yield* S
 - `resume` is read once, when the session opens. Give the child a new `key` to load another save into a running tree.
 - The seed, the roster and the tick come from the checkpoint. `init` does not run.
 - Props are not in the checkpoint. Pass the ones the session was saved with, because the first scene may select its children from them.
-- Messages sent for the next tick and policies still waiting for an answer are not in a checkpoint. Wait for the ones you need before you save.
+- Input that waits for the next tick and a policy that still waits for its answer are not in a checkpoint. Let them finish before you save if you need them.
 - A checkpoint this logic cannot continue from is refused whole. The session stays closed, and the view reads why from `h.links.race`, whose `status` is `"rejected"`. Headless, `Session.run` fails with `InvalidCheckpoint`.
 - A checkpoint belongs to one build. Changing a model, a scene's name or its children makes older ones unreadable. Store progress that must outlive a release as described below, and only load checkpoints you trust.
 

@@ -14,20 +14,20 @@ A scene advances one tick at a time. Choose **Right** and step once. At 60 ticks
 import { Schema } from "effect"
 import { Input, Scene } from "arcadekit"
 
-const Pad = Input.actions("rink", {
-  steer: Input.axis([Input.keys("ArrowLeft", "ArrowRight")])
+const Pad = Input.actions("Rink", {
+  Steer: Input.axis([Input.keys("ArrowLeft", "ArrowRight")])
 })
 
 const Rink = Scene.simulation({
   name: "Rink",
-  input: { steer: Pad.steer },
+  input: { Steer: Pad.Steer },
   model: Schema.Struct({ x: Schema.Finite })
 })
 
 const RinkLogic = Rink.logic({
   init: () => ({ x: 160 }),
   step: $ => $.evolve({
-    x: x => Math.max(8, Math.min(312, x + $.input.steer * 120 * $.dt))
+    x: x => Math.max(8, Math.min(312, x + $.input.Steer * 120 * $.dt))
   })
 })
 ```
@@ -36,11 +36,11 @@ A scene comes in three parts. Each one can live in its own file.
 
 | Part | Holds | Who imports it |
 | --- | --- | --- |
-| **Contract** (`Rink`) | Name, model, controls, messages and events | Any scene that reads or messages this one |
+| **Contract** (`Rink`) | Name, model, input, and the messages it accepts and emits | Any scene that reads this one, tells it something or listens to it |
 | **Logic** (`RinkLogic`) | The rules, with no drawing | Tests, servers, replays and views |
 | **View** (`RinkView`, below) | How one renderer draws the model | The page |
 
-`$.input` holds the value of each control for this tick. An axis is a number from -1 to 1 and a button is true while it is held. `$.dt` is the length of a tick in seconds.
+`step` runs on every tick. `$.input` holds the value of each control for that tick. An axis is a number from -1 to 1 and a button is true while it is held. `$.dt` is the length of a tick in seconds. The rink needs nothing else. A scene that has to do something once, such as jump when a key goes down, does it in `on`. [Handle input and messages](/guides/messages/) shows both.
 
 Every machine in a match runs the same rules, so a simulation must give the same result everywhere. Use `$.random()` for chance. Keep wall time, I/O and data that changes elsewhere out of the rules. The engine freezes models, so return a new one or use `$.evolve`. Use synchronous schemas with JSON-compatible encodings.
 
@@ -56,7 +56,7 @@ import { Story } from "arcadekit/testing"
 const you = Player.Id.make("0")
 const glide = Effect.gen(function*() {
   const story = yield* Story.simulate(RinkLogic, { roster: [you] })
-  story.hold(you, Pad.steer, 1)
+  story.hold(you, Pad.Steer, 1)
   story.tick()
   return story.model(Rink)?.x
 })
