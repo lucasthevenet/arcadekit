@@ -28,7 +28,7 @@ function helm(state: Commit, player: string, at: number): Input.Frame {
   const off = Math.atan2(Math.sin(wanted - boat.heading), Math.cos(wanted - boat.heading))
   const wobble = Math.sin(at / 3 + player.length) / 8
   return {
-    actions: { [Sail.steer.id]: Math.max(-1, Math.min(1, off * 30 + wobble)), [Sail.throttle.id]: 1 },
+    actions: { [Sail.Steer.id]: Math.max(-1, Math.min(1, off * 30 + wobble)), [Sail.Throttle.id]: 1 },
     groups: [],
     messages: []
   }
@@ -125,9 +125,9 @@ describe("a kernel session over the wire", () => {
     expect(() => wire.receiveInput(match, old)).toThrow()
   })
 
-  it("carries a player message in the frame it belongs to", () => {
+  it("carries a message in the frame it belongs to", () => {
     const frame: Input.Frame = {
-      actions: {}, groups: [], messages: [{ to: "Race/Boat:0", tag: "TapBoost", body: { _tag: "TapBoost" } }]
+      actions: {}, groups: [], messages: [{ to: "Race/Boat:0", tag: "Fined", body: { _tag: "Fined", laps: 1 } }]
     }
     const read = wire.receiveInput(match, wire.input(match, "0", 4, frame))
     expect(read.frame.messages).toEqual(frame.messages)
@@ -155,12 +155,12 @@ describe("a kernel session over the wire", () => {
 describe("press groups", () => {
   it("carries a press group across the wire", () => {
     const frame: Input.Frame = {
-      actions: { "ui.confirm": { held: true, pressed: true }, "sail.boost": { held: true, pressed: true } },
-      groups: [["ui.confirm", "sail.boost"]],
+      actions: { "Ui.Confirm": { held: true, pressed: true }, "Sail.Boost": { held: true, pressed: true } },
+      groups: [["Ui.Confirm", "Sail.Boost"]],
       messages: []
     }
     const read = wire.receiveInput(match, wire.input(match, "0", 2, frame))
-    expect(read.frame.groups).toEqual([["ui.confirm", "sail.boost"]])
+    expect(read.frame.groups).toEqual([["Ui.Confirm", "Sail.Boost"]])
     expect(read.frame.actions).toEqual(frame.actions)
   })
 })

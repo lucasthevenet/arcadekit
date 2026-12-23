@@ -9,7 +9,7 @@ import { KeyValueStore } from "effect/persistence"
 import { Input, Scene, Session, Tick } from "arcadekit"
 import { Canvas, Browser } from "arcadekit/browser"
 import { Transport } from "arcadekit/transport"
-import { Current, CurrentLogic, Dive, draw, Pad, Pause, project, room, signature, Turn } from "./worker.ts"
+import { Current, CurrentLogic, draw, Pad, project, room, signature } from "./worker.ts"
 
 declare const WORKER_SOURCE: string
 
@@ -22,14 +22,14 @@ export const CurrentScreen = Browser.scene(CurrentLogic).make({
   view: (h, model) => h.div.children(
     h.viewport(Shoal, { label: "Shoal of fish" }),
     h.nav.attr("aria-label", "Shoal controls").children(
-      h.button.attr("id", "turn").on("click", new Turn()).children("Turn"),
+      h.button.attr("id", "turn").on("click", Pad.Turn).children("Turn"),
       h.button.attr("id", "up")
-        .on("pointerdown", new Dive({ by: -1 })).on("pointerup", new Dive({ by: 0 }))
-        .on("pointerleave", new Dive({ by: 0 })).children("Rise \u2191"),
+        .on("pointerdown", Pad.Steer({ by: -1 })).on("pointerup", Pad.Steer({ by: 0 }))
+        .on("pointerleave", Pad.Steer({ by: 0 })).children("Rise \u2191"),
       h.button.attr("id", "down")
-        .on("pointerdown", new Dive({ by: 1 })).on("pointerup", new Dive({ by: 0 }))
-        .on("pointerleave", new Dive({ by: 0 })).children("Dive \u2193"),
-      h.button.attr("id", "pause").on("click", new Pause()).children(model.running ? "Pause" : "Resume")
+        .on("pointerdown", Pad.Steer({ by: 1 })).on("pointerup", Pad.Steer({ by: 0 }))
+        .on("pointerleave", Pad.Steer({ by: 0 })).children("Dive \u2193"),
+      h.button.attr("id", "pause").on("click", Pad.Pause).children(model.running ? "Pause" : "Resume")
     ),
     h.output(`Tick ${model.steps} \u00b7 ${model.turns} ${model.turns === 1 ? "turn" : "turns"}`)
   )

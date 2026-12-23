@@ -24,7 +24,7 @@ matrix({
     assert.equal(saved, 1)
     await page.reload()
     const stack = await page.evaluate(() => checks.saves.restore())
-    assert.deepEqual(stack, { scenes: ["WindRelay", "Race", "Pause"], held: true })
+    assert.deepEqual(stack, { scenes: ["WindRelay", "Race", "PauseMenu"], held: true })
     const conflict = await page.evaluate(() => checks.saves.compete())
     assert.deepEqual(conflict, ["2", "Conflict"])
     await page.reload()

@@ -7,7 +7,7 @@ import { Component, Entity, Prefab, Query, World } from "arcadekit/ecs"
 import { Save } from "arcadekit/save"
 import { Story } from "arcadekit/testing"
 import {
-  Cancel, Cast, type Model, Skybloom, SkybloomLogic
+  Keeper, type Model, Skybloom, SkybloomLogic
 } from "../examples/abilities/abilities.ts"
 
 const Kit = Ability.define({
@@ -250,15 +250,15 @@ const read = (game: { readonly state: { readonly nodes: readonly { readonly path
   game.state.nodes.find(node => node.path === "Skybloom")!.model as Model
 
 it.effect("restarting a partly completed channel awards light only for new growth", () => Effect.gen(function*() {
-  const rain = new Cast({ request: { _tag: "Rain", target: 1 } })
-  const beam = new Cast({ request: { _tag: "Sunbeam", target: 1 } })
+  const rain = Keeper.Cast({ request: { _tag: "Rain", target: 1 } })
+  const beam = Keeper.Cast({ request: { _tag: "Sunbeam", target: 1 } })
   const story = yield* Story.simulate(SkybloomLogic, { roster: [keeper] })
   let seen = 0
-  const step = (...messages: Array<Cast | Cancel>) => {
-    for (const message of messages) story.submit(keeper, Skybloom, message)
+  const step = (...input: readonly Input.Pressable[]) => {
+    for (const one of input) story.raise(keeper, one)
     story.tick()
-    const fresh = story.events.slice(seen)
-    seen = story.events.length
+    const fresh = story.emitted.slice(seen)
+    seen = story.emitted.length
     return fresh.map(fact =>
       fact.tag === "Blocked" ? (fact.body as { readonly reason: { readonly _tag: string } }).reason._tag : fact.tag)
   }
@@ -268,7 +268,7 @@ it.effect("restarting a partly completed channel awards light only for new growt
   step(beam)
   while (story.state.tick < 72) step()
   assert.equal(garden().trees[1].growth, 1)
-  assert.deepEqual(step(new Cancel(), beam), ["Interrupted", "Started"])
+  assert.deepEqual(step(beam, Keeper.Cancel), ["Interrupted", "Started"])
   // At tick 130 the second pulse finishes the tree. The third pulse at 157 has no work left.
   while (story.state.tick < 130) step()
   assert.equal(garden().spells.resources.light, 3)
@@ -287,15 +287,15 @@ it.effect("a late cancellation rolls back predicted growth and light, and every 
   const open = () =>
     Session.run(Session.online(SkybloomLogic, { room: "garden", seats: 2 }), { role: "client", authority: keeper })
 
-  /** One member's frame carrying one message, as it looks once it has crossed a network. */
-  const framed = (player: Player.Id, message: Cast | Cancel) => Effect.gen(function*() {
+  /** One member's frame of one press, as it looks once it has crossed a network. */
+  const framed = (player: Player.Id, input: Input.Pressable) => Effect.gen(function*() {
     const source = yield* open()
-    source.send(player, "Skybloom", message)
+    source.press(player, input)
     return JSON.parse(JSON.stringify(source.outgoing(player, empty))) as Input.Frame
   })
-  const rain = yield* framed(keeper, new Cast({ request: { _tag: "Rain", target: 0 } }))
-  const beam = yield* framed(keeper, new Cast({ request: { _tag: "Sunbeam", target: 0 } }))
-  const cancel = yield* framed(wind, new Cancel())
+  const rain = yield* framed(keeper, Keeper.Cast({ request: { _tag: "Rain", target: 0 } }))
+  const beam = yield* framed(keeper, Keeper.Cast({ request: { _tag: "Sunbeam", target: 0 } }))
+  const cancel = yield* framed(wind, Keeper.Cancel)
 
   const mine = (tick: number) => tick === 1 ? rain : tick === 37 ? beam : empty
   /** Every tick up to `through`, with both members' frames in on time. */

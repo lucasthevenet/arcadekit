@@ -13,11 +13,11 @@ export const entityRef = Schema.Struct({
 })
 
 /** Stable, portable references. Resolve against the scene world for live handles. */
-export class Contact extends Message.make("Contact", { input: {
+export class Contact extends Message.make("Contact", {
   phase: Schema.Literals(["begin", "stay", "end"]),
   a: entityRef, b: entityRef, sensor: Schema.Boolean,
   substep: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
-} }) {
+}) {
   static readonly source = "engine"
 }
 

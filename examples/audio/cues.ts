@@ -1,11 +1,11 @@
 /**
  * Wind Sprint: the audio family on the scene tree.
  *
- * A simulation emits what happened. The local scene above it hears those events once the session confirms them and
+ * A simulation emits what happened. The local scene above it hears those messages once the session confirms them and
  * turns each one into sound, so a boost that was predicted and rolled back is never heard twice.
  */
 import { Schema } from "effect"
-import { Event, Message, Scene, Session } from "arcadekit"
+import { Input, Message, Scene, Session } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Audio } from "arcadekit/audio"
 
@@ -39,27 +39,27 @@ function tone(hz: number) {
 export const Cues = Asset.bundle("sprint", { boost: tone(523.25), finish: tone(783.99) })
 
 /** The runner spent a charge. */
-export class Boosted extends Event.make("Boosted", { distance: Schema.Finite }) {}
+export class Boosted extends Message.make("Boosted", { distance: Schema.Finite }) {}
 
 /** The runner reached the line. */
-export class Finished extends Event.make("Finished", { distance: Schema.Finite }) {}
+export class Finished extends Message.make("Finished", { distance: Schema.Finite }) {}
 
-/** A player asks for a boost, with the button or the key. */
-export class Boost extends Message.player("Boost") {}
-
-/** Start the sprint again, which mounts a new session beside the old one's sound. */
-export class Restart extends Message.make("Restart") {}
+/** The keys the page offers, and a tap on the track. Its two buttons raise the same input. */
+export const Pad = Input.actions("Sprint", {
+  Boost: Input.button([Input.key("Space"), Input.press({ surface: true })]),
+  Restart: Input.button([Input.key("KeyR")])
+})
 
 export const Sprint = Scene.simulation({
   name: "Sprint",
   model: Schema.Struct({ distance: Schema.Finite, charges: Schema.Int, finished: Schema.Boolean }),
-  messages: [Boost],
-  events: [Boosted, Finished]
+  input: { Boost: Pad.Boost },
+  emits: [Boosted, Finished]
 })
 
 export const SprintLogic = Sprint.logic({
   init: () => ({ distance: 0, charges: 3, finished: false }),
-  update: {
+  on: {
     Boost: $ =>
       $.model.finished || $.model.charges === 0
         ? $.model
@@ -76,18 +76,19 @@ export const SprintLogic = Sprint.logic({
 })
 
 /**
- * The local scene around the sprint. It owns the session, hears its confirmed events and cues the sound.
+ * The local scene around the sprint. It owns the session, hears what the runner did once it is confirmed and cues the
+ * sound. Starting again mounts a new session beside the old one's sound.
  *
  * `$.run` starts a cue outside the tick, so a slow or locked device never stalls the simulation, and `Audio.cue`
  * ends by itself without failing the scene.
  */
-export const Practice = Scene.local({ name: "Practice", model: Schema.Int, messages: [Restart] })
+export const Practice = Scene.local({ name: "Practice", model: Schema.Int, input: { Restart: Pad.Restart } })
 
 export const PracticeLogic = Practice.logic({
   uses: [Scene.optional(Sprint)],
   init: () => 0,
-  update: { Restart: $ => $.set($.model + 1) },
   on: {
+    Restart: $ => $.set($.model + 1),
     Sprint: {
       Boosted: $ => $.run(Audio.cue(Cues.boost, { bus: "effects" })),
       Finished: $ => $.run(Audio.cue(Cues.finish, { bus: "effects", priority: 5 }))

@@ -1,10 +1,10 @@
 import assert from "node:assert/strict"
 import { it } from "@effect/vitest"
 import { Effect } from "effect"
-import { Input, Session } from "arcadekit"
+import { Input, Player, Session } from "arcadekit"
 import { SessionHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
-import { RaceLogic, TapBoost } from "../examples/harbor/index.ts"
+import { Boat, RaceLogic, Sail } from "../examples/harbor/index.ts"
 
 /** One tick on each side: the client submits, the host confirms it, and the client reads the commit back. */
 const race = <E, R>(client: SessionHost.Client<E, R>, server: SessionHost.Host<E, R>, ticks: number) =>
@@ -45,11 +45,14 @@ it.live("serves a kernel session and joins a client that converges on the author
     assert.equal(server.peers.length, 1)
     assert.ok(server.peers[0]!.received >= 20)
 
-    // A message queued on the client's session leaves with its next frame.
-    client.session.send("0", "Boat", new TapBoost(), "0")
+    // A press made on the client's session leaves with its next frame. The countdown holds back every control of
+    // `Sail`, so the race has to be on for the boat to hear it.
+    yield* race(client, server, 160)
+    client.session.press("0", Sail.Boost)
     yield* race(client, server, 5)
-    const sent = server.session.line.confirmedInputs.flatMap(input => input.frames["0"]?.messages ?? [])
+    const sent = server.session.line.confirmedInputs.filter(input => input.frames["0"]?.actions[Sail.Boost.id])
     assert.equal(sent.length, 1)
+    assert.equal(Session.at(client.session.confirmed).model(Boat, Player.Id.make("0"))?.boost, 40)
     assert.deepEqual(client.session.confirmed, server.session.confirmed)
   }))
 

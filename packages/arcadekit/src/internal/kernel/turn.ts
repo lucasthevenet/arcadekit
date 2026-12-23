@@ -4,6 +4,7 @@
  * Handlers run on every scene on every tick, and most use one or two of the things `$` offers. So the links of a
  * transition are instances of one class, and a run allocates only what its handler touched.
  */
+import type { Pressable } from "../../input/actions.js"
 import {
   byText, draw, dueIn, type Fact, type Live, type Model, type Record_, type Timer, type Transition, type Turn as Turn_
 } from "./records.js"
@@ -16,22 +17,17 @@ export interface Mail {
   readonly body: unknown
 }
 
-interface Posted {
-  readonly to: Live
-  readonly tag: string
-  readonly body: unknown
-}
-
 export interface Draft {
   readonly model: unknown
   readonly timers: readonly Timer[]
   readonly mail: readonly Mail[]
   readonly facts: readonly Fact[]
-  /** Local tier only: Effects and command tickets to start, and messages for a simulation behind a session. */
+  /** Local tier only: Effects and command tickets to start. */
   readonly effects: readonly unknown[]
   /** Local tier only: feeds to open, or to cancel when the stream is null. */
   readonly feeds: readonly { readonly key: string; readonly stream: unknown | null }[]
-  readonly posted: readonly Posted[]
+  /** Local tier only: input raised in place of a device. */
+  readonly presses: readonly Pressable[]
   /** Simulation tier only: edits of this scene's ECS world, applied once the transition is accepted. */
   readonly writes: readonly ((world: never) => undefined)[]
   /** How many transitions this one was built from. The handler keeps one chain, so the last link counts them all. */
@@ -45,7 +41,7 @@ const none: readonly never[] = Object.freeze([])
 
 /** The transition a handler starts from: this node as it stands, with nothing sent yet. */
 export const blank = (model: unknown, timers: readonly Timer[]): Draft => ({
-  model, timers, mail: none, facts: none, effects: none, feeds: none, posted: none, writes: none, depth: 0
+  model, timers, mail: none, facts: none, effects: none, feeds: none, presses: none, writes: none, depth: 0
 })
 
 /** The children of a node. A session node stands for the simulation inside it, so its own children answer in its place. */
@@ -68,7 +64,7 @@ export interface Call {
   readonly tick: number
   readonly dt: number
   readonly roster: readonly string[]
-  /** This tier's own nodes, which are the ones an event can reach. */
+  /** This tier's own nodes, which are the ones that can hear what a scene emits. */
   readonly here: readonly Live[]
   readonly body: unknown
   readonly from: string | null
@@ -131,9 +127,11 @@ class Step implements Transition {
     return this.next({ facts: [...facts, { scene: name, key: live.node.key, tag, body }], mail: [...mail, ...heard] })
   }
   send(scene: string, tag: string, body: unknown = null, key?: string) {
-    const { mail, posted } = this.draft
+    const { mail } = this.draft
     const to = lookup(this.call.live, scene).find(it => key === undefined || it.node.key === key)
-    if (to?.remote !== undefined) return this.next({ posted: [...posted, { to, tag, body }] })
+    if (to?.remote !== undefined) {
+      throw new TypeError(`${this.call.live.scene.name} cannot send ${tag} to ${scene}, which is in a simulation. Press its input with $.press`)
+    }
     const run = to?.scene.update?.[tag]
     return this.next(to && run ? { mail: [...mail, { to, label: tag, run, from: null, body }] } : {})
   }
@@ -152,6 +150,9 @@ class Step implements Transition {
   }
   watch(key: string, stream: unknown) {
     return this.next({ feeds: [...this.draft.feeds, { key, stream }] })
+  }
+  press(input: Pressable) {
+    return this.next({ presses: [...this.draft.presses, input] })
   }
   unwatch(key: string) {
     return this.next({ feeds: [...this.draft.feeds, { key, stream: null }] })

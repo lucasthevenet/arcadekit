@@ -2,7 +2,7 @@ import { Effect, Queue } from "effect"
 import { SessionHost } from "arcadekit/server"
 import { Replay } from "arcadekit/replay"
 import type { Transport } from "arcadekit/transport"
-import { Car, Dash, Pad, TrackLogic } from "../examples/multiplayer/multiplayer.ts"
+import { Pad, TrackLogic } from "../examples/multiplayer/multiplayer.ts"
 
 export const wire = { match: "browser", signature: "race/1", maxPlayers: 2 }
 
@@ -21,9 +21,9 @@ export function play(player: string) {
 
     for (let round = 0; round < 15; round++) {
       packets = []
-      client.session.send(player, Car, new Dash(), player)
+      client.session.press(player, Pad.Dash)
       for (let i = 0; i < 4; i++) {
-        yield* client.tick({ actions: { [Pad.move.id]: (round + i) % 2 === 0 ? 1 : -1 }, groups: [], messages: [] })
+        yield* client.tick({ actions: { [Pad.Move.id]: (round + i) % 2 === 0 ? 1 : -1 }, groups: [], messages: [] })
       }
       const commits = yield* Effect.promise(async () => {
         const response = await fetch("/" + player, {

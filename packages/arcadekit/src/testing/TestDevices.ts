@@ -162,9 +162,9 @@ export interface Seats extends Hardware {
  * import { Input } from "arcadekit"
  * import { TestDevices } from "arcadekit/testing"
  *
- * const Sail = Input.actions("sail", { boost: Input.button([Input.key("Space")]) })
+ * const Sail = Input.actions("Sail", { Boost: Input.button([Input.key("Space")]) })
  * const seats = TestDevices.seats({ actions: [Sail] })
- * seats.tap("Space").sample()[0]!.actions // { "sail.boost": { held: false, pressed: true } }
+ * seats.tap("Space").sample()[0]!.actions // { "Sail.Boost": { held: false, pressed: true } }
  * ```
  *
  * @category Constructors

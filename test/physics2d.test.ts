@@ -34,8 +34,8 @@ it.effect("a sensor admits the ball, a solid stops it and mid-contact restore pr
   Effect.gen(function*() {
     // Only the solver may produce a contact, so a scene that declares another engine's message has no producer.
     assert.throws(() => Scene.simulation({
-      name: "Physics", world: World.define(landing), messages: [Physics3D.Contact]
-    }).logic({ update: { Contact: $ => $.model } }), /missing engine producer/)
+      name: "Physics", world: World.define(landing), accepts: [Physics3D.Contact]
+    }).logic({ on: { Contact: $ => $.model } }), /missing engine producer/)
 
     const live = yield* Story.simulate(LandingLogic)
     const report: [number, boolean, string][] = []
@@ -51,15 +51,15 @@ it.effect("a sensor admits the ball, a solid stops it and mid-contact restore pr
     const clone = yield* Story.simulate(LandingLogic)
     clone.restore(checkpoint)
     assert.equal(clone.checkpoint(), checkpoint)
-    let seen = live.events.length
-    let copied = clone.events.length
+    let seen = live.emitted.length
+    let copied = clone.emitted.length
     for (let i = 43; i <= 90; i++) {
       live.tick()
       clone.tick()
-      const facts = live.events.slice(seen)
-      seen = live.events.length
-      const mirrored = clone.events.slice(copied)
-      copied = clone.events.length
+      const facts = live.emitted.slice(seen)
+      seen = live.emitted.length
+      const mirrored = clone.emitted.slice(copied)
+      copied = clone.emitted.length
       assert.deepEqual(mirrored, facts)
       assert.equal(clone.checkpoint(), live.checkpoint())
       assert.deepEqual(clone.world(Landing)!.resource(landing.frame).contacts, read().contacts)
@@ -85,7 +85,7 @@ it.effect("a sensor admits the ball, a solid stops it and mid-contact restore pr
     restored.restore(live.checkpoint())
     assert.deepEqual(restored.world(Landing)!.resource(landing.frame).manifolds(a, b), [contact])
     // The fact the solver's contact produced carries the tick the ball landed on.
-    assert.deepEqual(live.events.map(fact => fact.body), [new Landed({ ticks: 60 })])
+    assert.deepEqual(live.emitted.map(fact => fact.body), [new Landed({ ticks: 60 })])
   }).pipe(Effect.provide(Rapier2D.layer)))
 
 it.effect("queries normalize directions, apply filters, expose portable refs and keep older frames readable", () =>
@@ -149,7 +149,7 @@ it.effect("collision masks are mutual and sensor transitions are ordered across 
     )
     const story = yield* Story.simulate(ArenaLogic)
     story.tick()
-    assert.deepEqual(story.events, [])
+    assert.deepEqual(story.emitted, [])
     const contacts = story.world(Arena)!.resource(physics.frame).contacts
     assert.deepEqual(contacts.map(c => [c.a.index, c.b.index, c.phase]), [[0, 1, "begin"], [0, 1, "end"]])
     assert.ok(contacts[0]!.substep < contacts[1]!.substep)
@@ -247,20 +247,20 @@ it.effect("despawn, slot reuse and shape changes retire contacts without transfe
 it.effect("a failed solver input or later system cannot advance the last published state", () =>
   Effect.gen(function*() {
     const physics = Physics2D.define(zero)
-    const Keys = Input.actions("physics2d", {
-      bad: Input.button([Input.key("KeyB")]),
-      fail: Input.button([Input.key("KeyF")])
+    const Keys = Input.actions("Physics2d", {
+      Bad: Input.button([Input.key("KeyB")]),
+      Fail: Input.button([Input.key("KeyF")])
     })
     const edit = System.define("Edit", {
-      phase: Phase.motion, actions: { bad: Keys.bad }, query: Query.make({ write: { impulse: Body.Impulse } })
+      phase: Phase.motion, actions: { Bad: Keys.Bad }, query: Query.make({ write: { impulse: Body.Impulse } })
     }).make(({ rows, seats }) => {
-      if (seats.some(seat => seat.input.bad)) rows.forEach(({ impulse }) => { impulse.y = 1 })
+      if (seats.some(seat => seat.input.Bad)) rows.forEach(({ impulse }) => { impulse.y = 1 })
     })
-    const fail = System.define("Fail", { phase: Phase.cleanup, actions: { fail: Keys.fail } }).make(({ seats }) => {
-      if (seats.some(seat => seat.input.fail)) throw new Error("After physics")
+    const fail = System.define("Fail", { phase: Phase.cleanup, actions: { Fail: Keys.Fail } }).make(({ seats }) => {
+      if (seats.some(seat => seat.input.Fail)) throw new Error("After physics")
     })
     const world = World.define({ ...physics, systems: [edit, ...physics.systems, fail] })
-    const Studio = Scene.simulation({ name: "Physics", world, input: { bad: Keys.bad, fail: Keys.fail } })
+    const Studio = Scene.simulation({ name: "Physics", world, input: { Bad: Keys.Bad, Fail: Keys.Fail } })
     const StudioLogic = Studio.logic({
       init({ world }) {
         world.spawn(Body.prefab, Body.at(Body.dynamic({ shape: Shape.circle(1) }), { x: 0, y: 0, vx: 3 }))
@@ -275,7 +275,7 @@ it.effect("a failed solver input or later system cannot advance the last publish
     ahead.restore(saved)
     ahead.tick()
     const expected = ahead.checkpoint()
-    for (const action of [Keys.bad, Keys.fail]) {
+    for (const action of [Keys.Bad, Keys.Fail]) {
       const story = yield* Story.simulate(StudioLogic)
       story.restore(saved)
       story.hold(Player.Id.make("0"), action, true)
@@ -536,8 +536,8 @@ it.effect("invalid dimensions, collision groups, settings and undeclared contact
     assert.throws(() => Body.dynamic({ shape: Shape.circle(1), restitution: 1.2 }))
     assert.throws(() => Physics2D.define({ substeps: 0 }), RangeError)
     assert.throws(() => Physics2D.define({ gravity: { x: 0, y: NaN } }))
-    assert.throws(() => Scene.simulation({ name: "Physics", messages: [Physics2D.Contact] }).logic({
-      update: { Contact: $ => $.model }
+    assert.throws(() => Scene.simulation({ name: "Physics", accepts: [Physics2D.Contact] }).logic({
+      on: { Contact: $ => $.model }
     }), /missing engine producer/)
   }))
 

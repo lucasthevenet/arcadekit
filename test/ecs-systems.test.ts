@@ -38,16 +38,16 @@ it("compilation orders phases and dependencies and rejects ambiguous schedules",
 })
 
 it("systems must declare compatible scene actions, messages and facts", () => {
-  const event = System.define("Emit", { phase: Phase.commit, events: [Delivered] }).make(() => {})
-  const Pad = Input.actions("systems", { go: Input.button([Input.key("KeyG")]) })
-  const drive = System.define("Drive", { phase: Phase.input, actions: { go: Pad.go } }).make(() => {})
-  const say = System.define("Say", { phase: Phase.commit, messages: [RecordDelivery] }).make(() => {})
+  const tell = System.define("Tell", { phase: Phase.commit, emits: [Delivered] }).make(() => {})
+  const Pad = Input.actions("Systems", { Go: Input.button([Input.key("KeyG")]) })
+  const drive = System.define("Drive", { phase: Phase.input, actions: { Go: Pad.Go } }).make(() => {})
+  const say = System.define("Say", { phase: Phase.commit, sends: [RecordDelivery] }).make(() => {})
   const host = (system: unknown) => () => Scene.simulation({
     name: "Particle", world: World.define({ components: [], systems: [system as never] })
   }).logic({})
-  assert.throws(host(event), /Undeclared event/)
-  assert.throws(host(say), /Undeclared game message/)
-  assert.throws(host(drive), /does not list systems.go/)
+  assert.throws(host(tell), /does not list Delivered in emits, which Tell emits/)
+  assert.throws(host(say), /does not list RecordDelivery in accepts, which Say sends/)
+  assert.throws(host(drive), /does not list Systems\.Go, which Drive reads/)
 })
 
 it.effect("rows, resources, commands, and scene writers expire and no read aliases allow writes", () => Effect.gen(function*() {
@@ -167,7 +167,7 @@ it.effect("packed fields validate on ingestion, and invalid runtime callbacks ca
 it.effect("delivers system output in order after return", () => Effect.gen(function*() {
   let running = false
   const delivery = System.define("Delivery", {
-    phase: Phase.contacts, events: [Delivered], messages: [RecordDelivery]
+    phase: Phase.contacts, emits: [Delivered], sends: [RecordDelivery]
   }).make(({ send, emit, tick }) => {
     running = true
     send(new RecordDelivery({ parcel: "first" }))
@@ -176,9 +176,9 @@ it.effect("delivers system output in order after return", () => Effect.gen(funct
     running = false
   })
   const world = World.define({ components: [], systems: [delivery] })
-  const Test = Scene.simulation({ name: "Particle", world, messages: [RecordDelivery], events: [Delivered] })
+  const Test = Scene.simulation({ name: "Particle", world, accepts: [RecordDelivery], emits: [Delivered] })
   const story = yield* Story.simulate(Test.logic({
-    update: {
+    on: {
       RecordDelivery($, { parcel }) {
         assert.equal(running, false)
         return $.emit(new Delivered({ parcel, tick: $.tick }))
@@ -186,20 +186,20 @@ it.effect("delivers system output in order after return", () => Effect.gen(funct
     }
   }), { roster: [you] })
   story.tick()
-  assert.deepEqual(story.events.map(fact => (fact.body as Delivered).parcel), ["first", "second", "third"])
+  assert.deepEqual(story.emitted.map(fact => (fact.body as Delivered).parcel), ["first", "second", "third"])
 }))
 
 it.effect("late game messages observe a frozen gameplay model", () => Effect.gen(function*() {
-  const late = System.define("Late", { phase: Phase.cleanup, messages: [RecordDelivery] }).make(({ send }) => {
+  const late = System.define("Late", { phase: Phase.cleanup, sends: [RecordDelivery] }).make(({ send }) => {
     send(new RecordDelivery({ parcel: "box" }))
   })
   const Test = Scene.simulation({
-    name: "Particle", messages: [RecordDelivery], model: Schema.Struct({ n: Schema.Int }),
+    name: "Particle", accepts: [RecordDelivery], model: Schema.Struct({ n: Schema.Int }),
     world: World.define({ components: [], systems: [late] })
   })
   const story = yield* Story.simulate(Test.logic({
     init: () => ({ n: 0 }), step: $ => $.evolve({ n: 4 }),
-    update: {
+    on: {
       RecordDelivery: $ => {
         assert.ok(Object.isFrozen($.model))
         return $.evolve({ n: n => n + 1 })

@@ -13,8 +13,8 @@ const run = Effect.gen(function*() {
   // Keep measuring moving tiles after each tabletop run finishes.
   function advance(table: Story.Story) {
     const { fallen, running } = table.model(DominoRun)!
-    if (fallen === count) table.press(player, Tabletop.reset)
-    else if (!running) table.press(player, Tabletop.push)
+    if (fallen === count) table.press(player, Tabletop.Reset)
+    else if (!running) table.press(player, Tabletop.Push)
     table.tick()
   }
   const live = yield* open

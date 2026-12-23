@@ -7,10 +7,10 @@
  */
 import { Effect, Schema } from "effect"
 import { describe, expect, it } from "@effect/vitest"
-import { Message, Scene, Session } from "arcadekit"
+import { Input, Message, Scene, Session } from "arcadekit"
 import { Collisions, Profiler } from "arcadekit/inspector"
 import { track } from "../packages/arcadekit/src/inspector/tracking.js"
-import { Couriers, CouriersLogic } from "../examples/couriers/couriers.ts"
+import { Couriers, CouriersLogic, Orders } from "../examples/couriers/couriers.ts"
 
 const run = <A, E>(effect: Effect.Effect<A, E>) => Effect.runSync(effect as Effect.Effect<A, never>)
 const sail = (session: Session.Running, ticks: number) => {
@@ -21,9 +21,7 @@ const racing = (options: Session.OpenOptions = {}) =>
 
 /** One tick in which a seat dispatches a courier, which is what puts entities in the world. */
 const dispatch = (game: Session.Running, parcel: string, speed: number) =>
-  run(game.tick({
-    "0": { actions: {}, groups: [], messages: [{ to: "Couriers", tag: "Dispatch", body: { _tag: "Dispatch", parcel, speed } }] }
-  }))
+  run(game.tick({ "0": Input.raise(Input.neutral, Orders.Dispatch({ parcel, speed })) }))
 
 describe("the inspector's tracker", () => {
   it.effect("keeps one entry per tick, with the commit of the session in it", () => Effect.gen(function*() {
@@ -212,9 +210,9 @@ describe("Collisions.lines", () => {
   }))
 })
 
-class Ping extends Message.make("Ping", { input: { n: Schema.Int } }) {}
-const Bell = Scene.simulation({ name: "Bell", model: Schema.Struct({ rings: Schema.Int }), messages: [Ping] })
-const BellLogic = Bell.logic({ init: () => ({ rings: 0 }), update: { Ping: $ => $.evolve({ rings: r => r + 1 }) } })
+class Ping extends Message.make("Ping", { n: Schema.Int }) {}
+const Bell = Scene.simulation({ name: "Bell", model: Schema.Struct({ rings: Schema.Int }), accepts: [Ping] })
+const BellLogic = Bell.logic({ init: () => ({ rings: 0 }), on: { Ping: $ => $.evolve({ rings: r => r + 1 }) } })
 const Tower = Scene.simulation({ name: "Tower", model: Schema.Struct({ beat: Schema.Int }) })
 const TowerLogic = Tower.logic({
   uses: [Bell],
@@ -224,21 +222,23 @@ const TowerLogic = Tower.logic({
 })
 
 describe("the activity log", () => {
-  it.effect("stamps each event with the tick it was emitted in", () => Effect.gen(function*() {
+  it.effect("stamps each row with the tick it happened in", () => Effect.gen(function*() {
     const game = yield* racing()
     const log = track(game, { log: true })
     dispatch(game, "a", 12)
     sail(game, 3)
     const rows = log.entries().flatMap(entry => entry.rows)
-    expect(rows.filter(row => row.kind === "Event").map(row => row.name)).toEqual(["Dispatched", "Delivered"])
-    expect(rows[0]).toMatchObject({ tick: 1, kind: "Event", name: "Dispatched", scene: "Couriers", at: "" })
-    expect(rows[0]!.value).toMatchObject({ parcel: "a", speed: 12 })
-    // The courier crosses the line in the same tick it was dispatched, so both events belong to tick 1.
+    expect(rows.filter(row => row.kind === "Emitted").map(row => row.name)).toEqual(["Dispatched", "Delivered"])
+    // What the player asked for comes first, and what the scene said about it after.
+    expect(rows[0]).toMatchObject({ tick: 1, kind: "Input", name: "Orders.Dispatch", scene: "player 0" })
+    expect(rows[1]).toMatchObject({ tick: 1, kind: "Emitted", name: "Dispatched", scene: "Couriers", at: "" })
+    expect(rows[1]!.value).toMatchObject({ parcel: "a", speed: 12 })
+    // The courier crosses the line in the same tick it was dispatched, so both messages belong to tick 1.
     expect(rows.find(row => row.name === "Delivered")!.tick).toBe(1)
     log.close()
   }))
 
-  it.effect("leaves the session's own confirmed events alone while it watches", () => Effect.gen(function*() {
+  it.effect("leaves what the session confirmed for itself alone while it watches", () => Effect.gen(function*() {
     const watched = yield* racing()
     const plain = yield* racing()
     const log = track(watched, { log: true })
@@ -249,7 +249,7 @@ describe("the activity log", () => {
     const facts = watched.drain().map(fact => fact.tag)
     expect(facts.length).toBeGreaterThan(0)
     expect(facts).toEqual(plain.drain().map(fact => fact.tag))
-    expect(log.entries().some(entry => entry.rows.some(row => row.kind === "Event"))).toBe(true)
+    expect(log.entries().some(entry => entry.rows.some(row => row.kind === "Emitted"))).toBe(true)
     log.close()
   }))
 
@@ -257,7 +257,7 @@ describe("the activity log", () => {
     const game = yield* Session.run(Session.local(TowerLogic, { seats: 1, seed: 1 }))
     const log = track(game, { log: true })
     sail(game, 3)
-    const mail = log.entries().flatMap(entry => entry.rows).filter(row => row.kind === "Message")
+    const mail = log.entries().flatMap(entry => entry.rows).filter(row => row.kind === "Sent")
     expect(mail.map(row => row.name)).toEqual(["Ping", "Ping", "Ping"])
     expect(mail[0]).toMatchObject({ tick: 1, scene: "Tower" })
     expect(mail[0]!.value).toMatchObject({ from: "Tower", to: "Tower/Bell", round: 1 })

@@ -10,9 +10,9 @@ import { hash } from "../../replay/values.js"
 import { Desync, WindowExceeded } from "../errors.js"
 import { save } from "./checkpoint.js"
 import type { Program } from "./program.js"
-import type { Fact, Input, Note, Probe, State } from "./records.js"
+import type { Fact, Input, Probe, State } from "./records.js"
 
-/** One tick: what entered it, the commit it produced, and the events that commit emitted. */
+/** One tick: what entered it, the commit it produced, and what its scenes emitted. */
 interface Step {
   readonly input: Input
   readonly state: State
@@ -35,7 +35,7 @@ export interface Confirmed {
   readonly input: Input
   /** The fingerprint of the checkpoint, on the ticks `hashInterval` covers. */
   readonly hash: string | undefined
-  /** Events of this tick, in round then tree order. A local scene hears each of them once. */
+  /** What scenes emitted in this tick, in round then tree order. A local scene hears each of them once. */
   readonly facts: readonly Fact[]
   /** Whether the prediction of this tick did not hold. */
   readonly corrected: boolean
@@ -301,7 +301,3 @@ export function sessionTimeline(program: Program, start: State, options: Options
     }
   }
 }
-
-/** A player message as it travels in a frame. The kernel reads exactly these fields. */
-export const note = (to: string, message: { readonly _tag: string }): Note =>
-  ({ to, tag: message._tag, body: message })

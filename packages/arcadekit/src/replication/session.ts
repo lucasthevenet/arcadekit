@@ -63,8 +63,6 @@ export function projector<L extends Scene.AnyLogic, S, V, O, X>(
     bind(program: Program, signature: string): Plan<State, string> {
       const source: Source<Commit<unknown>> = {
         signature,
-        // Which scenes accept a message is decided node by node, so there is no one list to hold the contract to.
-        messages: contract.messages ?? [],
         knows: player => player.length > 0,
         tick: commit => commit.tick,
         seated(commit, player) {

@@ -6,7 +6,7 @@ import { Progression } from "arcadekit/progression"
 import { Save } from "arcadekit/save"
 import { Story } from "arcadekit/testing"
 import {
-  air, canExtend, LeveledUp, type Model, Move, ReefRunner, ReefRunnerLogic, Respec, Train,
+  air, canExtend, LeveledUp, type Model, ReefRunner, ReefRunnerLogic, Sub,
   won
 } from "../examples/progression/progression.ts"
 
@@ -191,25 +191,27 @@ it.effect("durable saves rebuild the unspent balance, including after a partial 
   }).pipe(Effect.provide(Save.memory)))
 
 
-const move = (to: number) => new Move({ to })
-const tank = new Train({ skill: "Tank" })
-const fins = new Train({ skill: "Fins" })
-const magnet = new Train({ skill: "Magnet" })
+const move = (to: number) => Sub.Move({ to })
+const tank = Sub.Train({ skill: "Tank" })
+const fins = Sub.Train({ skill: "Fins" })
+const magnet = Sub.Train({ skill: "Magnet" })
 const diver = Player.Id.make("diver")
 const rival = Player.Id.make("rival")
 
-/** A dive on its own, with a helper that plays a whole turn's worth of messages in one tick. */
+/** A dive on its own, with a helper that plays a run of input one tick at a time and takes what the reef said. */
 const dive = () => Effect.gen(function*() {
   const story = yield* Story.simulate(ReefRunnerLogic, { roster: [diver] })
   let seen = 0
   return {
     story,
     reef: () => story.model(ReefRunner)!,
-    play(...messages: ReadonlyArray<Move | Train | Respec>) {
-      for (const message of messages) story.submit(diver, ReefRunner, message)
-      story.tick()
-      const fresh = story.events.slice(seen)
-      seen = story.events.length
+    play(...inputs: ReadonlyArray<Input.Pressable>) {
+      for (const input of inputs) {
+        story.raise(diver, input)
+        story.tick()
+      }
+      const fresh = story.emitted.slice(seen)
+      seen = story.emitted.length
       return fresh
     }
   }
@@ -220,7 +222,7 @@ it.effect("one catch can cross two levels, and backtracking or changing upgrades
   const { play, reef, story } = yield* dive()
   assert.deepEqual(tags(play(move(1), tank, fins, move(9))),
     ["Moved", "Collected", "LeveledUp", "Trained", "Blocked", "NeedFins"])
-  play(new Respec(), tank, new Respec(), tank)
+  play(Sub.Respec, tank, Sub.Respec, tank)
   assert.equal(air(reef()), 15)
   const catchUp = play(...[2, 9, 10, 9, 16].map(move))
   assert.deepEqual(
@@ -231,7 +233,7 @@ it.effect("one catch can cross two levels, and backtracking or changing upgrades
 
   // The same ending, once from here and once from a checkpoint of here, agrees commit for commit.
   const saved = story.checkpoint()
-  const finish: ReadonlyArray<Move | Train> = [tank, ...[23, 22, 23, 24, 31, 32, 33, 34, 33].map(move)]
+  const finish = [tank, ...[23, 22, 23, 24, 31, 32, 33, 34, 33].map(move)]
   const arrived = play(...finish)
   assert.ok(won(reef()))
   assert.equal(reef().diver.xp, 80)
@@ -260,19 +262,19 @@ it.effect("a magnet picks up neighbors, and an empty tank stops movement until c
   assert.ok(canExtend(slow.reef()))
   assert.equal(tags(tired).at(-1), "OutOfAir")
   assert.equal(slow.reef().diver.xp, 10)
-  slow.play(tank, move(1), new Respec(), tank)
+  slow.play(tank, move(1), Sub.Respec, tank)
   assert.equal(air(slow.reef()), 3)
   assert.equal(slow.reef().diver.xp, 10)
-  slow.play(move(0), move(1), move(0), new Respec())
+  slow.play(move(0), move(1), move(0), Sub.Respec)
   assert.equal(canExtend(slow.reef()), false)
 }))
 
 it.effect("a competing upgrade rolls back predicted movement and XP before confirmed level rewards run", () =>
   Effect.gen(function*() {
     const paid: number[] = []
-    const rewards = Policy.onConfirmed(ReefRunner, LeveledUp).make(({ event }) =>
+    const rewards = Policy.onConfirmed(ReefRunner, LeveledUp).make(({ message }) =>
       Effect.sync(() => {
-        paid.push(event.level)
+        paid.push(message.level)
         return []
       })
     )
@@ -282,15 +284,15 @@ it.effect("a competing upgrade rolls back predicted movement and XP before confi
       Session.run(Session.online(ReefRunnerLogic, { room: "reef", seats: 2 }), {
         role: "authority", authority: diver, policies: [rewards]
       })
-    /** One member's frame carrying one message, as it looks once it has crossed a network. */
-    const framed = (player: Player.Id, message: Move | Train) => Effect.gen(function*() {
+    /** One member's frame with one input in it, as it looks once it has crossed a network. */
+    const framed = (player: Player.Id, input: Input.Pressable) => Effect.gen(function*() {
       const source = yield* open()
-      source.send(player, "ReefRunner", message)
+      source.press(player, input)
       return JSON.parse(JSON.stringify(source.outgoing(player, empty))) as Input.Frame
     })
     const upgrade = yield* framed(diver, tank)
-    const rush = yield* Effect.forEach([fins, move(9), move(16)], message => framed(rival, message))
-    const route = yield* Effect.forEach([move(2), move(9), move(16)], message => framed(rival, message))
+    const rush = yield* Effect.forEach([fins, move(9), move(16)], input => framed(rival, input))
+    const route = yield* Effect.forEach([move(2), move(9), move(16)], input => framed(rival, input))
     const read = (game: Session.Running) =>
       game.state.nodes.find(node => node.path === "ReefRunner")!.model as Model
 

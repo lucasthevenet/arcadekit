@@ -5,7 +5,7 @@
  * racer is yours comes from `h.seats`, which inside a session is this machine's own station.
  */
 import { Canvas, Browser } from "arcadekit/browser"
-import { ArenaLogic, CancelSearch, type Lane, Leave, Play, Racer, RallyLogic } from "./rally.ts"
+import { ArenaLogic, type Lane, Lounge, Racer, RallyLogic } from "./rally.ts"
 
 const idle: Lane = { distance: 0, speed: 0, boosts: 0 }
 
@@ -58,10 +58,10 @@ export const WebRally = Browser.scene(RallyLogic).make({
         h.links.race?.status === "live" ? h.children.race(ArenaScreen) : h.children.practice(ArenaScreen)
       ),
       model.searching
-        ? h.button.attrs({ id: "cancel" }).on("click", new CancelSearch()).children("Cancel search")
+        ? h.button.attrs({ id: "cancel" }).on("click", Lounge.CancelSearch).children("Cancel search")
         : model.room !== null
-        ? h.button.attrs({ id: "leave" }).on("click", new Leave()).children("Leave match")
-        : h.button.attrs({ id: "play" }).on("click", new Play({ playlist: "race" })).children("Find match")
+        ? h.button.attrs({ id: "leave" }).on("click", Lounge.Leave).children("Leave match")
+        : h.button.attrs({ id: "play" }).on("click", Lounge.Play({ playlist: "race" })).children("Find match")
     )
 })
 

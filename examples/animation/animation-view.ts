@@ -2,7 +2,7 @@ import { Effect, Fiber, Layer } from "effect"
 import { KeyValueStore } from "effect/persistence"
 import { Input } from "arcadekit"
 import { Browser } from "arcadekit/browser"
-import { Act, clock, deliveries, end, flight, LedgeLogic, Pip, Post, PostLogic, sheet, Wings } from "./animation.ts"
+import { clock, deliveries, end, flight, LedgeLogic, Pip, Post, PostLogic, sheet, Wings } from "./animation.ts"
 
 const Stage = Browser.scene(PostLogic).make({
   view(h, { pip, last }) {
@@ -45,10 +45,10 @@ const LedgeView = Browser.scene(LedgeLogic).make({
         h.b.attr("id", "info").children(
           over ? `Delivered ${score} of ${deliveries} letters` : `Mailbag   ${score} / ${deliveries}`)
       ),
-      h.div.on("click", new Act()).children(h.children.post(Stage)),
+      h.div.on("click", Wings.Flap).children(h.children.post(Stage)),
       h.footer(
         h.p("Flap when a letter enters the striped zone.", h.br, h.small("Tap the scene or press Space.")),
-        h.button.attr("id", "go").on("click", new Act()).children(flying ? "Flap" : over ? "Play again" : "Start")
+        h.button.attr("id", "go").on("click", Wings.Flap).children(flying ? "Flap" : over ? "Play again" : "Start")
       )
     )
   }

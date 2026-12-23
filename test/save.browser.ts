@@ -2,7 +2,7 @@
 import { Effect, Option, Schema } from "effect"
 import { Browser } from "arcadekit/browser"
 import { IndexedDB, Save } from "arcadekit/save"
-import { Race } from "../examples/race/race.ts"
+import { Pad, Race } from "../examples/race/race.ts"
 import { RelayScreen } from "../examples/relay/relay-canvas.ts"
 import { Keys, Resume, WindRelay } from "../examples/relay/relay.ts"
 import { services, stage } from "./surfaces.ts"
@@ -15,7 +15,7 @@ const store = IndexedDB.layer(database)
 /** The relay on a page, with the means to press a key for one tick. */
 const relay = Effect.gen(function*() {
   const element = yield* stage
-  const handle = yield* Browser.attach(RelayScreen, element, { actions: [Keys] })
+  const handle = yield* Browser.attach(RelayScreen, element, { actions: [Keys, Pad] })
   const press = (code: string) => Effect.gen(function*() {
     element.dispatchEvent(new KeyboardEvent("keydown", { code, bubbles: true }))
     element.dispatchEvent(new KeyboardEvent("keyup", { code, bubbles: true }))

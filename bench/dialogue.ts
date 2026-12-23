@@ -1,19 +1,19 @@
 import { strict as assert } from "node:assert"
 import { Effect } from "effect"
 import { Session } from "arcadekit"
-import { Answer, Ferry, FerryLogic, Restart, Signal, type Lamp } from "../examples/dialogue/dialogue.ts"
+import { FerryLogic, type Radio, Watch, type Lamp } from "../examples/dialogue/dialogue.ts"
 
-const signal = (lamp: Lamp) => new Signal({ lamp })
-const say = (reply: ConstructorParameters<typeof Answer>[0]["reply"]) => new Answer({ reply })
+const signal = (lamp: Lamp) => Watch.Signal({ lamp })
+const say = (reply: typeof Radio.reply.Type) => Watch.Answer({ reply })
 const begin = [
   say({ node: "welcome", turn: 0, choice: "help" }), signal("B"), signal("C"), signal("A"),
   say({ node: "lights", turn: 1, choice: "bell" })
 ]
 const routes = [
   [...begin, say({ node: "chart", turn: 2, choice: "cove" }), signal("B"), signal("A"), signal("C"),
-    say({ node: "cove", turn: 3, choice: "dock" }), new Restart()],
+    say({ node: "cove", turn: 3, choice: "dock" }), Watch.Restart],
   [...begin, say({ node: "chart", turn: 2, choice: "village" }), signal("C"), signal("B"), signal("A"),
-    say({ node: "village", turn: 3, choice: "dock" }), new Restart()]
+    say({ node: "village", turn: 3, choice: "dock" }), Watch.Restart]
 ]
 const open = (resume?: string) =>
   Effect.runSync(Session.run(Session.local(FerryLogic, resume === undefined ? {} : { resume })))
@@ -24,7 +24,7 @@ function step(games: Ferries, turn: number) {
   let claimed = 0
   for (const [i, game] of games.entries()) {
     const route = routes[i % routes.length]!
-    game.send("0", Ferry.name, route[(turn + i) % route.length]!)
+    game.press("0", route[(turn + i) % route.length]!)
     Effect.runSync(game.tick())
     const facts = game.drain().map(fact => fact.tag)
     if (!facts.some(tag => tag === "Answered" || tag === "Flashed" || tag === "Restarted")) {
@@ -38,8 +38,8 @@ const length = routes[0]!.length
 const games: Ferries = Array.from({ length: 64 }, (_, i) => {
   const route = routes[i % routes.length]!
   const game = open()
-  for (const message of route.slice(0, i % length)) {
-    game.send("0", Ferry.name, message)
+  for (const input of route.slice(0, i % length)) {
+    game.press("0", input)
     Effect.runSync(game.tick())
   }
   return game

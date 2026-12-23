@@ -9,11 +9,11 @@ import { browserTest } from "./example-browser.mjs"
 browserTest("constraints", async open => {
   const result = await Effect.runPromise(Effect.gen(function*() {
     const story = yield* Story.simulate(BellWalkLogic, { roster: ["0"] })
-    story.hold("0", Hike.walk, 1)
+    story.hold("0", Hike.Walk, 1)
     story.tick(135)
     assert.ok(story.model(BellWalk).rings > 0)
     const checkpoint = story.checkpoint()
-    story.hold("0", Hike.walk, -1)
+    story.hold("0", Hike.Walk, -1)
     story.tick(90)
     return { checkpoint, end: story.checkpoint() }
   }).pipe(Effect.provide(Rapier2D.layer)))
@@ -27,7 +27,7 @@ browserTest("constraints", async open => {
         export const resume = checkpoint => Effect.runPromise(Effect.gen(function*() {
           const story = yield* Story.simulate(BellWalkLogic, { roster: ["0"] })
           story.restore(checkpoint)
-          story.hold("0", Hike.walk, -1)
+          story.hold("0", Hike.Walk, -1)
           story.tick(90)
           return story.checkpoint()
         }).pipe(Effect.provide(Rapier2D.layer)))`

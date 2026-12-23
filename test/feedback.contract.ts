@@ -9,7 +9,7 @@ import { PracticeView } from "../examples/audio/feedback-canvas.ts"
 type Check<T extends true> = T
 type Equal<X, Y> = [X, Y] extends [Y, X] ? true : false
 declare const element: HTMLElement
-const Pad = Input.actions("contract", { boost: Input.button([Input.key("Space")]) })
+const Pad = Input.actions("Contract", { Boost: Input.button([Input.key("Space")]) })
 const opening = Browser.run(PracticeView, element, { actions: [Pad] })
 const shot = Audio.play(Cues.boost)
 const streamed = Audio.stream("music.ogg")

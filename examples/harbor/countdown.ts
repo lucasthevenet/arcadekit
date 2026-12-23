@@ -1,14 +1,14 @@
 import { Schema } from "effect"
-import { Event, Scene } from "arcadekit"
+import { Message, Scene } from "arcadekit"
 import { Sail } from "./controls.ts"
 
-export class Go extends Event.make("Go", {}) {}
+export class Go extends Message.make("Go", {}) {}
 
-/** While it exists no player's `sail.*` reaches a boat, wherever Race declares it. */
+/** While it exists no control of `Sail` reaches a boat, wherever Race declares it. */
 export const Countdown = Scene.simulation({
   name: "Countdown",
   model: Schema.Struct({ ticks: Schema.Int }),
-  events: [Go],
+  emits: [Go],
   captures: [Sail],
   shares: ({ model }) => Math.ceil(model.ticks / 60)
 })

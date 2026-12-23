@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { Input, Message, Scene } from "arcadekit"
+import { Input, Scene } from "arcadekit"
 import { Viewport, Camera2D } from "arcadekit/camera"
 import { Bounds2, Vec2 } from "arcadekit/math"
 
@@ -49,28 +49,23 @@ export const shown = (m: Trails) => rovers(m).map((r, i) =>
   i === m.active ? { ...r, camera: Camera2D.shake(r.camera, { amplitude: 14, duration: shaking, elapsed: m.shaken }) } : r)
 
 /** Tap a trail to drive there, or the map to send the selected rover farther away. */
-export const Pad = Input.actions("trails", {
-  tap: Input.button([Input.press({ surface: true })]),
-  x: Input.axis([Input.pointer("x", { surface: true })]),
-  y: Input.axis([Input.pointer("y", { surface: true })])
+export const Pad = Input.actions("Trails", {
+  Tap: Input.button([Input.press({ surface: true })]),
+  X: Input.axis([Input.pointer("x", { surface: true })]),
+  Y: Input.axis([Input.pointer("y", { surface: true })]),
+  Split: Input.button(),
+  Shake: Input.button(),
+  Zoom: Input.choice({ zoom: Schema.Finite })
 })
-export class Split extends Message.make("Split") {}
-export class Shake extends Message.make("Shake") {}
-export class Zoom extends Message.make("Zoom", { input: { zoom: Schema.Finite } }) {}
 
-export const TwinTrails = Scene.local({ name: "TwinTrails", model: trails, messages: [Split, Shake, Zoom], input: Pad })
+export const TwinTrails = Scene.local({ name: "TwinTrails", model: trails, input: Pad })
 
 export const TwinTrailsLogic = TwinTrails.logic({
   init: () => ({ rovers: setup(true, 1).map(data), active: 0, zoom: 1, shaken: shaking }),
-  update: {
-    Split: $ => $.evolve({ rovers: was => setup(was.length === 1, $.model.zoom).map(data), active: 0 }),
-    Shake: $ => $.evolve({ shaken: 0 }),
-    Zoom: ($, { zoom }) => $.evolve({ zoom })
-  },
-  press: {
-    tap($) {
+  on: {
+    Tap($) {
       const { model, input } = $
-      const tapped = Vec2.make((input.x + 1) / 2 * surface.width, (input.y + 1) / 2 * surface.height)
+      const tapped = Vec2.make((input.X + 1) / 2 * surface.width, (input.Y + 1) / 2 * surface.height)
       const drive = (active: number, goal: Vec2.Vec2) => $.evolve({
         active, rovers: was => was.map((r, i) => i === active ? { ...r, goal: { ...goal } } : r)
       })
@@ -78,7 +73,10 @@ export const TwinTrailsLogic = TwinTrails.logic({
       const cameras = shown(model).map(r => r.camera)
       const index = cameras.findIndex(camera => Viewport.contains(camera.viewport, tapped))
       return index < 0 ? $ : drive(index, cameras[index]!.screenToWorld(tapped))
-    }
+    },
+    Split: $ => $.evolve({ rovers: was => setup(was.length === 1, $.model.zoom).map(data), active: 0 }),
+    Shake: $ => $.evolve({ shaken: 0 }),
+    Zoom: ($, { zoom }) => $.evolve({ zoom })
   },
   step: $ => $.evolve({
     rovers: rovers($.model).map(r => {

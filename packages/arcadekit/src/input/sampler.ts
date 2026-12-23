@@ -1,6 +1,7 @@
 import { freeze } from "../internal/data.js"
+import { sampled } from "../internal/input.js"
 import { type Action, type AxisSource, type Binding, type ButtonSource, type Group, sourcesOf, type StickOptions, type Zone } from "./actions.js"
-import type { Frame, Press } from "./frame.js"
+import type { Entry, Frame } from "./frame.js"
 import type { GamepadState, Pointer, Receiver } from "./Devices.js"
 
 type Pads = readonly (GamepadState | null)[]
@@ -52,9 +53,6 @@ const within = (zone: Zone, at: { readonly x: number; readonly y: number }) =>
 /** A notch of a typical wheel, in CSS pixels. One notch is a full step of a wheel axis. */
 const notch = 100
 
-const isAction = (entry: Action | Group): entry is Action =>
-  typeof (entry as Action).id === "string" && typeof (entry as Action).control === "object"
-
 const clamp = (n: number) => Number.isFinite(n) ? Math.min(1, Math.max(-1, n)) : 0
 
 function scalar(n: number, steps: number | undefined) {
@@ -78,16 +76,17 @@ function shaped(n: number, { deadZone = 0, curve = 1 }: StickOptions) {
  * source wins an axis and any source holds a button. On the tick a physical button goes down, the actions it
  * drives for this seat form one press group, so that routing can tell one button from two.
  *
- * Bindings for actions this sampler does not know, and sources of the wrong kind for their action, are ignored.
+ * Bindings for actions this sampler does not know, and sources of the wrong kind for their action, are ignored. A
+ * choice has no source, so a sampler skips it.
  *
  * @example
  * ```ts
  * import { Input } from "arcadekit"
  *
- * const Sail = Input.actions("sail", { boost: Input.button([Input.key("Space")]) })
+ * const Sail = Input.actions("Sail", { Boost: Input.button([Input.key("Space")]) })
  * const seat = Input.sampler({ actions: [Sail] })
  * seat.key("Space", true)
- * seat.sample().actions // { "sail.boost": { held: true, pressed: true } }
+ * seat.sample().actions // { "Sail.Boost": { held: true, pressed: true } }
  * ```
  *
  * @category Sampling
@@ -99,10 +98,10 @@ export function sampler(options: SamplerOptions): Sampler {
   if (options.pad !== undefined && (!Number.isSafeInteger(options.pad) || options.pad < 0)) {
     throw new RangeError("Invalid gamepad index")
   }
-  const declared = options.actions.flatMap(entry => isAction(entry) ? [entry] : Object.values(entry))
+  const own = sampled(options.actions)
   const driven = new Map<string, string[]>()
   const pointerSources: (ButtonSource & { readonly _tag: "PointerDown" })[] = []
-  const track = (bindings: readonly Binding[] | undefined) => declared.map((action): Tracked => {
+  const track = (bindings: readonly Binding[] | undefined) => own.map((action): Tracked => {
     const sources = sourcesOf(action, seat, bindings)
     const axes: AxisSource[] = []
     const buttons: ButtonSource[] = []
@@ -342,7 +341,7 @@ export function sampler(options: SamplerOptions): Sampler {
     },
     sample(list?: Pads) {
       if (list) poll(list)
-      const actions: Record<string, number | Press> = {}
+      const actions: Record<string, Entry> = {}
       for (const action of tracked) {
         if (action.axis) {
           let best = 0

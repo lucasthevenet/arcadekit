@@ -6,10 +6,10 @@ import { Command } from "arcadekit/commands"
 import { Browser } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
 
-class Tune extends Message.make("Tune", { input: { route: Schema.String } }) {}
-class Report extends Message.make("Report", { input: { weather: Schema.String } }) {}
+class Tune extends Message.make("Tune", { route: Schema.String }) {}
+class Report extends Message.make("Report", { weather: Schema.String }) {}
 class Pulse extends Message.make("Pulse") {}
-class Listen extends Message.make("Listen", { input: { on: Schema.Boolean } }) {}
+class Listen extends Message.make("Listen", { on: Schema.Boolean }) {}
 class Toggle extends Message.make("Toggle") {}
 
 describe("a command ticket in a local scene", () => {
@@ -24,11 +24,11 @@ describe("a command ticket in a local scene", () => {
       const Radio = Scene.local({
         name: "Radio",
         model: Schema.Struct({ weather: Schema.String }),
-        messages: [Tune, Report]
+        accepts: [Tune, Report]
       })
       const RadioLogic = Radio.logic({
         init: () => ({ weather: "" }),
-        update: {
+        on: {
           Tune: ($, { route }) => $.evolve({ weather: "Tuning…" }).run(
             Command.make("forecast", Effect.flatMap(gate(route), Deferred.await)).pipe(
               Command.latest("route"),
@@ -56,15 +56,15 @@ describe("a command ticket in a local scene", () => {
     Effect.runPromise(Effect.scoped(Effect.gen(function*() {
       let live = 0
       const held = Effect.acquireRelease(Effect.sync(() => { live++ }), () => Effect.sync(() => { live-- }))
-      const Panel = Scene.local({ name: "Panel", messages: [Tune] })
+      const Panel = Scene.local({ name: "Panel", accepts: [Tune] })
       const PanelLogic = Panel.logic({
-        update: { Tune: $ => $.run(Command.make("hold", Effect.andThen(held, Effect.never))) }
+        on: { Tune: $ => $.run(Command.make("hold", Effect.andThen(held, Effect.never))) }
       })
-      const Frame_ = Scene.local({ name: "Frame", model: Schema.Struct({ open: Schema.Boolean }), messages: [Toggle] })
+      const Frame_ = Scene.local({ name: "Frame", model: Schema.Struct({ open: Schema.Boolean }), accepts: [Toggle] })
       const FrameLogic = Frame_.logic({
         init: () => ({ open: true }),
         children: ({ model }) => ({ panel: model.open && Scene.child(PanelLogic) }),
-        update: { Toggle: $ => $.evolve({ open: open => !open }) }
+        on: { Toggle: $ => $.evolve({ open: open => !open }) }
       })
       const PanelView = Browser.scene(PanelLogic).make({ view: h => h.p.children("panel") })
       const story = yield* Story.run(Browser.scene(FrameLogic).make({
@@ -87,11 +87,11 @@ describe("a feed in a local scene", () => {
       const Radio = Scene.local({
         name: "Pulsar",
         model: Schema.Struct({ pulse: Schema.Int, on: Schema.Boolean }),
-        messages: [Pulse, Listen]
+        accepts: [Pulse, Listen]
       })
       const RadioLogic = Radio.logic({
         init: () => ({ pulse: 0, on: false }),
-        update: {
+        on: {
           Pulse: $ => $.evolve({ pulse: n => n + 1 }),
           Listen: ($, { on }) => on
             ? $.evolve({ on }).watch("station", Stream.map(Stream.fromQueue(beats), () => new Pulse()))
@@ -123,18 +123,18 @@ describe("a feed in a local scene", () => {
         Stream.map(Stream.fromQueue(beats), () => new Pulse()),
         Effect.sync(() => { ended++ })
       )
-      const Beat = Scene.local({ name: "Beat", model: Schema.Struct({ pulse: Schema.Int }), messages: [Pulse] })
+      const Beat = Scene.local({ name: "Beat", model: Schema.Struct({ pulse: Schema.Int }), accepts: [Pulse] })
       const BeatLogic = Beat.logic({
         init: () => ({ pulse: 0 }),
-        update: { Pulse: $ => $.evolve({ pulse: n => n + 1 }) },
+        on: { Pulse: $ => $.evolve({ pulse: n => n + 1 }) },
         // Watching every tick is the plain way to hold a feed for a scene's whole life.
         step: $ => $.watch("beat", ticking)
       })
-      const Shell_ = Scene.local({ name: "Shell", model: Schema.Struct({ open: Schema.Boolean }), messages: [Toggle] })
+      const Shell_ = Scene.local({ name: "Shell", model: Schema.Struct({ open: Schema.Boolean }), accepts: [Toggle] })
       const ShellLogic = Shell_.logic({
         init: () => ({ open: true }),
         children: ({ model }) => ({ beat: model.open && Scene.child(BeatLogic) }),
-        update: { Toggle: $ => $.evolve({ open: open => !open }) }
+        on: { Toggle: $ => $.evolve({ open: open => !open }) }
       })
       const BeatView = Browser.scene(BeatLogic).make({ view: (h, m) => h.p.children(String(m.pulse)) })
       const story = yield* Story.run(Browser.scene(ShellLogic).make({

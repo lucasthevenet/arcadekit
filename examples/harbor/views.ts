@@ -1,4 +1,4 @@
-/** Views for the simulation scenes. They read through `shares` and send nothing but player messages. */
+/** Views for the simulation scenes. They read through `shares`, and could raise nothing but input. */
 import { Browser } from "arcadekit/browser"
 import { BoatLogic } from "./boat.ts"
 import { CountdownLogic } from "./countdown.ts"

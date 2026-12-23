@@ -6,43 +6,62 @@
  */
 import { Cause, Deferred, Effect, Exit, Layer, Schema } from "effect"
 import { describe, expect, it } from "vitest"
-import { Input, Event, Message, Scene, Session } from "arcadekit"
+import { Input, Message, Scene, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { SessionHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
 import { Story } from "arcadekit/testing"
 
 class Toggle extends Message.make("Toggle") {}
-class Wave extends Message.player("Wave") {}
-class Bumped extends Event.make("Bumped", { at: Schema.Int }) {}
+class Bumped extends Message.make("Bumped", { at: Schema.Int }) {}
 
-const Pad = Input.actions("link", { go: Input.button([Input.key("KeyG")]) })
+const Pad = Input.actions("Link", { Go: Input.button([Input.key("KeyG")]), Wave: Input.choice({ by: Schema.Int }) })
+const Note = Input.actions("Note", { Write: Input.choice({ text: Schema.String }) })
 
 const Race = Scene.simulation({
   name: "Race",
-  messages: [Wave],
-  events: [Bumped],
-  input: { go: Pad.go },
+  emits: [Bumped],
+  input: Pad,
   model: Schema.Struct({ ticks: Schema.Int, taps: Schema.Int })
 })
 const RaceLogic = Race.logic({
   init: () => ({ ticks: 0, taps: 0 }),
-  update: { Wave: $ => $.evolve({ taps: n => n + 10 }) },
-  press: { go: $ => $.evolve({ taps: n => n + 1 }).emit(new Bumped({ at: $.tick })) },
+  on: {
+    Wave: ($, { by }) => $.evolve({ taps: n => n + by }),
+    Go: $ => $.evolve({ taps: n => n + 1 }).emit(new Bumped({ at: $.tick }))
+  },
   step: $ => $.evolve({ ticks: n => n + 1 })
+})
+
+/** What only the authority of a match says, as a policy would. */
+class Fined extends Message.authority("Fined", { by: Schema.Int }) {}
+const Court = Scene.simulation({
+  name: "Court", model: Schema.Struct({ fines: Schema.Int, waves: Schema.Int }),
+  input: { Wave: Pad.Wave }, accepts: [Fined]
+})
+const CourtLogic = Court.logic({
+  init: () => ({ fines: 0, waves: 0 }),
+  on: {
+    Wave: ($, { by }) => $.evolve({ waves: n => n + by }),
+    Fined: ($, { by }) => $.evolve({ fines: n => n + by })
+  }
 })
 
 const Lobby = Scene.local({
   name: "Lobby",
-  messages: [Toggle],
-  model: Schema.Struct({ on: Schema.Boolean, heard: Schema.Array(Schema.Int) })
+  accepts: [Toggle],
+  input: Note,
+  model: Schema.Struct({ on: Schema.Boolean, heard: Schema.Array(Schema.Int), note: Schema.String })
 })
 const LobbyLogic = Lobby.logic({
   // The session child comes and goes, so the scene above it depends on the simulation as an optional one.
   uses: [Scene.optional(Race)],
-  init: () => ({ on: true, heard: [] }),
-  update: { Toggle: $ => $.evolve({ on: open => !open }) },
-  on: { Race: { Bumped: ($, { at }) => $.evolve({ heard: heard => [...heard, at] }) } },
+  init: () => ({ on: true, heard: [], note: "" }),
+  on: {
+    Toggle: $ => $.evolve({ on: open => !open }),
+    Write: ($, { text }) => $.evolve({ note: text }),
+    Race: { Bumped: ($, { at }) => $.evolve({ heard: heard => [...heard, at] }) }
+  },
   children: ({ model }) => ({ race: model.on && Session.online(RaceLogic, { room: "harbor", seats: 2 }) })
 })
 const RaceView = Browser.scene(RaceLogic).make({ view: (h, model) => h.p.children(`${model.ticks}/${model.taps}`) })
@@ -54,6 +73,8 @@ interface Room {
   readonly asked: () => number
   readonly left: () => number
   readonly host: () => SessionHost.Host | undefined
+  /** Every packet the tree sent. */
+  readonly packets: readonly string[]
   /** Break the link from the room's side, the way a socket drops. */
   readonly cut: Effect.Effect<void>
 }
@@ -64,6 +85,7 @@ interface Room {
  */
 function room(options: { readonly answer?: Effect.Effect<void>; readonly member?: string | null } = {}): Room {
   const counts = { asked: 0, left: 0 }
+  const packets: string[] = []
   let served: SessionHost.Host | undefined
   let mine: Transport.Connection | undefined
   const member = options.member === undefined ? "0" : options.member
@@ -80,11 +102,16 @@ function room(options: { readonly answer?: Effect.Effect<void>; readonly member?
         yield* host.serve(member, there)
         served = host
         mine = there
-        return { connection: here, member, signature: "link/1" }
+        const send: typeof here.send = packet => {
+          packets.push(packet)
+          return here.send(packet)
+        }
+        return { connection: { ...here, send }, member, signature: "link/1" }
       })
   }))
   return {
     layer,
+    packets,
     asked: () => counts.asked,
     left: () => counts.left,
     host: () => served,
@@ -135,6 +162,21 @@ describe("a tree that holds a link", () => {
     })).pipe(Effect.provide(harbor.layer)))
   })
 
+  it("sends the room the choices its scenes list, and none that only a local scene hears", () => {
+    const harbor = room()
+    return Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+      const story = yield* Story.run(LobbyView, { actions: [Pad], seats: 1 })
+      yield* connected(story, harbor)
+      yield* story.click(Lobby, Note.Write({ text: "a secret" }))
+      yield* story.click(Race, Pad.Wave({ by: 3 }))
+      yield* story.tick(2)
+      expect((yield* story.model(Lobby))?.note).toBe("a secret")
+      expect((yield* story.model(Race))?.taps).toBe(3)
+      expect(harbor.packets.join()).toContain(Pad.Wave.id)
+      expect(harbor.packets.join()).not.toMatch(/Note\.Write|a secret/)
+    })).pipe(Effect.provide(harbor.layer)))
+  })
+
   it("closes the tree's links when the tree itself goes", () => {
     const harbor = room()
     return Effect.runPromise(Effect.gen(function*() {
@@ -152,7 +194,7 @@ describe("a tree that holds a link", () => {
     return Effect.runPromise(Effect.scoped(Effect.gen(function*() {
       const story = yield* Story.run(LobbyView, { actions: [Pad], seats: 1 })
       yield* connected(story, harbor)
-      yield* story.press(0, Pad.go)
+      yield* story.press(0, Pad.Go)
       yield* story.tick()
       // The room confirms the press and says so, and the link breaks before the tree ticks again.
       yield* beat(harbor, 4)
@@ -160,7 +202,7 @@ describe("a tree that holds a link", () => {
       yield* harbor.cut
       for (let at = 0; at < 6; at++) yield* story.tick()
       expect((yield* story.view(Lobby))?.links.get("race")?.status).toBe("lost")
-      // What the room confirmed is a fact of the match, so a broken link does not take the event with it.
+      // What the room confirmed is a fact of the match, so a broken link does not take the message with it.
       expect((yield* story.model(Lobby))?.heard).toHaveLength(1)
     })).pipe(Effect.provide(harbor.layer)))
   })
@@ -194,7 +236,7 @@ describe("a tree paced against its room", () => {
     return Effect.runPromise(Effect.scoped(Effect.gen(function*() {
       const story = yield* Story.run(LobbyView, { actions: [Pad], seats: 1 })
       yield* connected(story, harbor)
-      yield* story.hold(0, Pad.go, true)
+      yield* story.hold(0, Pad.Go, true)
       for (let at = 0; at < 20; at++) {
         yield* story.tick()
         yield* beat(harbor)
@@ -245,13 +287,13 @@ describe("a tree paced against its room", () => {
       yield* connected(story, harbor)
       // Run the tree far ahead of its host, so the pacer is skipping ticks, and tap once in the middle of it.
       yield* story.tick(8)
-      yield* story.press(0, Pad.go)
+      yield* story.press(0, Pad.Go)
       yield* story.tick(8)
       for (let at = 0; at < 40; at++) {
         yield* beat(harbor)
         yield* story.tick()
       }
-      // Exactly one press reached the simulation, and the room confirmed exactly one event for it.
+      // Exactly one press reached the simulation, and the room confirmed exactly one message for it.
       expect((yield* story.model(Race))?.taps).toBe(1)
       expect((yield* story.model(Lobby))?.heard).toHaveLength(1)
 
@@ -260,7 +302,7 @@ describe("a tree paced against its room", () => {
         yield* beat(harbor, 3)
         yield* story.tick()
       }
-      yield* story.press(0, Pad.go)
+      yield* story.press(0, Pad.Go)
       for (let at = 0; at < 40; at++) {
         yield* beat(harbor, 2)
         yield* story.tick()
@@ -274,13 +316,14 @@ describe("a tree paced against its room", () => {
 
 /** One sampled tick of the pad with `go` going down. */
 const tap: Input.Frame = Object.freeze({
-  actions: { [Pad.go.id]: { held: true, pressed: true } }, groups: [], messages: []
+  actions: { [Pad.Go.id]: { held: true, pressed: true } }, groups: [], messages: []
 })
 
 /** How many of the frames the room confirmed for member "0" carry a press. */
 const pressed = (host: SessionHost.Host) =>
   host.session.line.confirmedInputs.filter(input =>
-    Object.values(input.frames["0"]?.actions ?? {}).some(action => typeof action === "object" && action.pressed)
+    Object.values(input.frames["0"]?.actions ?? {}).some(action =>
+      typeof action === "object" && "pressed" in action && action.pressed)
   ).length
 
 describe("the authority and a member it stops hearing", () => {
@@ -415,22 +458,21 @@ describe("the authority and a member it stops hearing", () => {
       expect(host.peers[0]!.heard).toBe(5)
     }))))
 
-  it("lets a tap and a message that came after their tick was confirmed happen in the next open tick, once", () =>
+  it("lets a tap and a choice that came after their tick was confirmed happen in the next open tick, once", () =>
     Effect.runPromise(Effect.scoped(Effect.gen(function*() {
       const { client, host, link } = yield* open
       const run = (times: number) => Effect.repeat(host.advance({ "1": Input.neutral }), { times: times - 1 })
       const taps = () => host.session.model(Race)?.taps
-      const tap: Input.Frame = { actions: { "link.go": { held: true, pressed: true } }, groups: [], messages: [] }
-      const wave = { to: "Race", tag: "Wave", body: { _tag: "Wave" } } as never
+      const tap: Input.Frame = { actions: { "Link.Go": { held: true, pressed: true } }, groups: [], messages: [] }
       const send = (tick: number, frame: Input.Frame) => link.send(host.wire.input("harbor", "0", tick, frame))
       const heard = (count: number) =>
         Effect.gen(function*() { while (host.peers[0]!.received < count) yield* Effect.yieldNow })
       yield* run(20)
       expect(host.session.confirmed.tick).toBeGreaterThan(10)
-      // Two taps and a message, each late, and each delivered twice by the network.
+      // Two taps and a choice, each late, and each delivered twice by the network.
       for (const _ of [1, 2]) {
         yield* send(3, tap)
-        yield* send(4, { ...tap, messages: [wave] })
+        yield* send(4, Input.raise(tap, Pad.Wave({ by: 10 })))
       }
       yield* heard(4)
       yield* run(1)
@@ -443,12 +485,34 @@ describe("the authority and a member it stops hearing", () => {
       expect(taps()).toBe(12)
       // What a late frame held is history: nothing holds the button afterwards.
       expect(host.session.line.confirmedInputs.some(({ frames }) => {
-        const go = frames["0"]?.actions["link.go"]
-        return typeof go === "object" && go.held
+        const go = frames["0"]?.actions["Link.Go"]
+        return typeof go === "object" && "held" in go && go.held
       })).toBe(false)
       yield* Effect.sleep(5)
       yield* client.settle
       expect(client.session.checkpoint()).toBe(host.session.checkpoint())
+    }))))
+
+  it("takes no message from a peer, even one that plays the authority's own member", () =>
+    Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+      const judged = Session.online(CourtLogic, { room: "court", seats: 2 })
+      const host = yield* SessionHost.host(judged, { match: "court", signature: "link/1", authority: "1" })
+      const forged = {
+        ...Input.raise(Input.neutral, Pad.Wave({ by: 1 })),
+        messages: [{ to: "Court", tag: "Fined", body: { _tag: "Fined", by: 5 } }]
+      }
+      for (const member of ["0", "1"]) {
+        const [link, remote] = yield* Transport.pair()
+        yield* host.serve(member, remote)
+        yield* link.send(host.wire.input("court", member, 1, forged))
+      }
+      while (host.peers.some(peer => peer.received < 1)) yield* Effect.yieldNow
+      yield* Effect.repeat(host.advance(), { times: 9 })
+      // What each peer did counts. What it says in the authority's name does not.
+      expect(host.session.model(Court)).toEqual({ fines: 0, waves: 2 })
+      host.session.submit(Court, new Fined({ by: 5 }))
+      yield* Effect.repeat(host.advance({ "1": Input.neutral }), { times: 9 })
+      expect(host.session.model(Court)).toEqual({ fines: 5, waves: 2 })
     }))))
 
   it("takes nothing for a tick before the link was served, and no more late frames than a window holds", () =>
@@ -460,7 +524,7 @@ describe("the authority and a member it stops hearing", () => {
       yield* run(10)
       const [link, remote] = yield* Transport.pair()
       yield* host.serve("0", remote)
-      const tap: Input.Frame = { actions: { "link.go": { held: false, pressed: true } }, groups: [], messages: [] }
+      const tap: Input.Frame = { actions: { "Link.Go": { held: false, pressed: true } }, groups: [], messages: [] }
       const send = (tick: number) => link.send(host.wire.input("harbor", "0", tick, tap))
       yield* send(5)
       while (host.peers[0]!.received < 1) yield* Effect.yieldNow
@@ -547,12 +611,21 @@ describe("a frame folded from two samples", () => {
     }).actions["steer"]).toBe(-1)
   })
 
+  it("carries every choice in the order they were made, and what it holds beside one", () => {
+    const wave = (by: number) => Input.raise(Input.neutral, Pad.Wave({ by }))
+    const id = Pad.Wave.id
+    expect(Input.merge(wave(1), wave(2)).actions[id]).toEqual([{ by: 1 }, { by: 2 }])
+    expect(Input.merge(wave(1), Input.neutral).actions[id]).toEqual([{ by: 1 }])
+    expect(Input.merge(Input.neutral, wave(2)).actions[id]).toEqual([{ by: 2 }])
+    expect(Input.predict(wave(1))).toEqual(Input.neutral)
+  })
+
   it("carries every press group and every message once", () => {
     const folded = Input.merge(
-      { actions: {}, groups: [["ui.confirm", "sail.boost"]], messages: [{ to: "a", tag: "A" }] },
+      { actions: {}, groups: [["Ui.Confirm", "Sail.Boost"]], messages: [{ to: "a", tag: "A" }] },
       { actions: {}, groups: [], messages: [{ to: "b", tag: "B" }] }
     )
-    expect(folded.groups).toEqual([["ui.confirm", "sail.boost"]])
+    expect(folded.groups).toEqual([["Ui.Confirm", "Sail.Boost"]])
     expect(folded.messages).toEqual([{ to: "a", tag: "A" }, { to: "b", tag: "B" }])
     // A doubled tick repeats the hold and nothing else, which is what keeps one tap one press.
     expect(Input.predict(folded)).toEqual(Input.neutral)

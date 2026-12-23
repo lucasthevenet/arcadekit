@@ -1,8 +1,8 @@
 /**
  * Generate play for a simulation tree and check that a rule holds across many runs.
  *
- * A case is plain data: a seed, a roster, and per tick what each member holds and submits. A message names a scene and
- * not a path, because a generated case is written before anyone knows which nodes will exist when it is sent.
+ * A case is plain data: a seed, a roster, and per tick what each member holds and chooses. It is input and nothing
+ * else, so a case never does something a player could not do.
  */
 import * as Arbitrary from "effect/Arbitrary"
 import type * as Context from "effect/Context"
@@ -10,13 +10,12 @@ import * as Data from "effect/Data"
 import * as Effect from "effect/Effect"
 import * as Equal from "effect/Equal"
 import * as Schema from "effect/Schema"
-import type { Action } from "../input/actions.js"
-import type { Press } from "../input/frame.js"
+import type { Axis, Button, Choice, Chosen, Declared } from "../input/actions.js"
+import { type Press, raise } from "../input/frame.js"
 import { load, save } from "../internal/kernel/checkpoint.js"
 import { type Compiled, compiledOf, recordOf } from "../internal/kernel/contract.js"
 import { program } from "../internal/kernel/program.js"
-import type { Fact, Input, Model, Note, State } from "../internal/kernel/records.js"
-import type * as Message from "../Message.js"
+import type { Fact, Input, Model, State } from "../internal/kernel/records.js"
 import * as Snapshot from "../replay/Snapshot.js"
 import type * as Scene from "../Scene.js"
 
@@ -24,22 +23,11 @@ type Root = Scene.Shape & { readonly tier: "simulation" }
 type ShapeIn<C> = C extends Scene.Contract<infer S> ? S : never
 type Address<C> = ShapeIn<C>["key"] extends undefined ? [] : [key: ShapeIn<C>["key"]]
 
-/** A player message on its way to a scene, before the node that takes it is known. */
-export interface Post {
-  /** The scene's name. */
-  readonly scene: string
-  readonly message: { readonly _tag: string }
-  /**
-   * Which node of a collection takes it, counted in tree order over the ones this member may address, and wrapped at
-   * their number. A scene that is not there at that tick gets nothing.
-   */
-  readonly nth?: number
-}
-
 /** What one member does in one tick. `held` lists the controls in hand by action id: `true`, or where an axis is. */
 export interface Turn {
   readonly held?: Readonly<Record<string, number | true>>
-  readonly messages?: readonly Post[]
+  /** The choices made in this tick, in order. */
+  readonly chosen?: readonly Chosen[]
 }
 
 export interface Scenario {
@@ -51,12 +39,12 @@ export interface Scenario {
 }
 
 export interface TurnOptions {
-  /** The scenes whose controls and player messages are generated. The root alone by default. */
+  /** The scenes whose `input` is generated. The root alone by default. */
   readonly scenes?: readonly Scene.AnyContract[]
-  /** Replace the generated messages. */
-  readonly post?: Arbitrary.Arbitrary<Post>
-  /** The most messages one member submits in a tick. Two by default. */
-  readonly maxMessages?: number
+  /** Replace the generated choices, such as when only some data is worth trying. */
+  readonly choice?: Arbitrary.Arbitrary<Chosen>
+  /** The most choices one member makes in a tick. Two by default. */
+  readonly maxChoices?: number
 }
 
 export interface Generation extends TurnOptions {
@@ -66,7 +54,7 @@ export interface Generation extends TurnOptions {
   readonly roster?: readonly string[]
   readonly minTicks?: number
   readonly maxTicks?: number
-  /** Replace what one member does in a tick, such as when controls and messages depend on each other. */
+  /** Replace what one member does in a tick, such as when controls and choices depend on each other. */
   readonly turn?: Arbitrary.Arbitrary<Turn>
 }
 
@@ -77,9 +65,13 @@ const upTo = (maximum: number, minimum = 0) =>
 /** An axis on its own grid, so a generated value is one a device can produce. */
 const axis = (steps = 100) => Arbitrary.map(upTo(steps, -steps), n => n / steps)
 
-const holding = (action: Action) => action.control._tag === "Axis"
-  ? axis(action.control.steps)
+const holding = ({ _tag, ...control }: Axis | Button) => _tag === "Axis"
+  ? axis((control as Axis).steps)
   : Arbitrary.map(Arbitrary.schema(Schema.Boolean), down => down ? true as const : 0)
+
+/** Every choice the data of one action allows. */
+const choosing = (action: Declared<string, Choice<unknown, unknown>>) =>
+  Arbitrary.map(Arbitrary.schema(action.control.schema), data => action(data))
 
 const declared = (scene: Scene.AnyContract): Compiled => {
   const compiled = compiledOf(scene)
@@ -95,33 +87,27 @@ function rootOf(logic: Scene.AnyLogic) {
 }
 
 /**
- * Generate what one member does in a tick: any control of the scenes held at any value it can take, and any of their
- * player messages. A message that only the authority or a timer may send is never generated.
+ * Generate what one member does in a tick: any axis or button of the scenes at any value it can take, and any of their
+ * choices. A message is never generated, because no player sends one.
  *
  * @category Property tests
  * @since 1.0.0-alpha.3
  */
 export function turns(logic: Scene.AnyLogic, options: TurnOptions = {}): Arbitrary.Arbitrary<Turn> {
-  const { maxMessages = 2 } = options
-  if (!Number.isSafeInteger(maxMessages) || maxMessages < 0) throw new RangeError("Expected a nonnegative message limit")
+  const { maxChoices = 2 } = options
+  if (!Number.isSafeInteger(maxChoices) || maxChoices < 0) throw new RangeError("Expected a nonnegative number of choices")
   const scenes = (options.scenes ?? [rootOf(logic).contract]).map(declared)
-  const actions = new Map(scenes.flatMap(scene => Object.values(scene.ids).map(action => [action.id, action] as const)))
+  const actions = [...new Map(scenes.flatMap(({ ids }) => Object.values(ids)).map(action => [action.id, action])).values()]
   const held = Arbitrary.map(
-    Arbitrary.all(Object.fromEntries([...actions].map(([id, action]) => [id, holding(action)]))),
+    Arbitrary.all(Object.fromEntries(actions.flatMap(({ id, control }) =>
+      control._tag === "Choice" ? [] : [[id, holding(control)] as const]))),
     values => Object.fromEntries(Object.entries(values).filter(([, value]) => value !== 0)) as Record<string, number | true>
   )
-  const posts = options.post ? [options.post] : scenes.flatMap(scene =>
-    Object.values(scene.messages)
-      .filter((message: Message.Any & { readonly source?: string }) => message.source === "player")
-      .map(message => Arbitrary.map(
-        Arbitrary.all({ message: Arbitrary.schema(message), nth: scene.options.key ? upTo(15) : Arbitrary.Constant(0) }),
-        ({ message, nth }): Post => ({
-          scene: scene.options.name, message: message as Post["message"], ...(nth > 0 && { nth })
-        })
-      )))
-  if (maxMessages === 0 || posts.length === 0) return Arbitrary.map(held, held => ({ held }))
-  const messages = Arbitrary.flatMap(upTo(posts.length - 1), which => posts[which]!)
-  return Arbitrary.all({ held, messages: Arbitrary.array(messages, { maxLength: maxMessages }) })
+  const choices = options.choice ? [options.choice] : actions.flatMap(action =>
+    action.control._tag === "Choice" ? [choosing(action as Declared<string, Choice<unknown, unknown>>)] : [])
+  if (maxChoices === 0 || choices.length === 0) return Arbitrary.map(held, held => ({ held }))
+  const chosen = Arbitrary.flatMap(upTo(choices.length - 1), which => choices[which]!)
+  return Arbitrary.all({ held, chosen: Arbitrary.array(chosen, { maxLength: maxChoices }) })
 }
 
 /**
@@ -151,7 +137,7 @@ export interface Look {
   readonly state: State
   readonly tick: number
   /** What the scenes emitted in this tick, in order. */
-  readonly events: readonly Fact[]
+  readonly emitted: readonly Fact[]
   /** The model of a node, or `undefined` when it does not exist. */
   readonly model: <C extends Scene.AnyContract>(scene: C, ...key: Address<C>) => ShapeIn<C>["model"] | undefined
   /** The ECS world of a node, or `undefined` when it does not exist or declared none. */
@@ -194,11 +180,11 @@ export class Failure extends Data.TaggedError("PropertyFailure")<{
 /** The last segment of a node's path without its key, which is the scene's name. */
 const nameOf = (path: string) => path.slice(path.lastIndexOf("/") + 1).split(":", 1)[0]!
 
-function look(state: State, events: readonly Fact[]): Look {
+function look(state: State, emitted: readonly Fact[]): Look {
   const node = (scene: Scene.AnyContract, key: unknown) =>
     state.nodes.find(node => nameOf(node.path) === scene.name && (key === undefined || node.key === String(key)))
   return {
-    state, events, tick: state.tick,
+    state, emitted, tick: state.tick,
     model: (scene, ...[key]) => node(scene, key)?.model as never,
     world: (scene, ...[key]) => node(scene, key)?.world as never
   }
@@ -214,29 +200,19 @@ function evaluate<L extends Scene.AnyLogic>(logic: L, options: Assertion & { rea
     const game = program(record, { services, props: (options.props ?? {}) as Model })
     let tick = 0, phase: Violation["phase"] = "initial"
 
-    /** Everything one tick receives: a press on the tick a control goes down, and each message at a node of its scene. */
-    const inputOf = (state: State, now: Scenario["ticks"][number], last: Scenario["ticks"][number]): Input => {
-      const nodes = game.nodes(state)
-      const send = (player: string, { scene, message, nth = 0 }: Post): Note[] => {
-        const open = nodes.filter(({ node, owner }) => nameOf(node.path) === scene && (owner === null || owner === player))
-        const at = open[nth % open.length]
-        return at === undefined ? [] : [{ to: at.node.path, tag: message._tag, body: message }]
-      }
-      return {
-        roster: scenario.roster,
-        frames: Object.fromEntries(scenario.roster.map(player => {
-          const { held = {}, messages = [] } = now[player] ?? {}
-          const actions = Object.fromEntries(Object.entries(held).map(([action, value]): [string, number | Press] =>
-            [action, value === true ? { held: true, pressed: last[player]?.held?.[action] !== true } : value]))
-          return [player, {
-            actions, groups: [], messages: messages.flatMap(post => send(player, post)) as unknown as Input["frames"][string]["messages"]
-          }]
-        }))
-      }
-    }
+    /** Everything one tick receives: a press on the tick a control goes down, and the choices. */
+    const inputOf = (now: Scenario["ticks"][number], last: Scenario["ticks"][number]): Input => ({
+      roster: scenario.roster,
+      frames: Object.fromEntries(scenario.roster.map(player => {
+        const { held = {}, chosen = [] } = now[player] ?? {}
+        const actions = Object.fromEntries(Object.entries(held).map(([action, value]): [string, number | Press] =>
+          [action, value === true ? { held: true, pressed: last[player]?.held?.[action] !== true } : value]))
+        return [player, raise({ actions, groups: [], messages: [] }, ...chosen)]
+      }))
+    })
     const step = (state: State, input: Input) => {
-      const events: Fact[] = []
-      return look(game.tick(state, input, { emitted: fact => events.push(fact) }), events)
+      const emitted: Fact[] = []
+      return look(game.tick(state, input, { emitted: fact => emitted.push(fact) }), emitted)
     }
 
     return Effect.try({
@@ -247,7 +223,7 @@ function evaluate<L extends Scene.AnyLogic>(logic: L, options: Assertion & { rea
         for (const turn of scenario.ticks) {
           tick++
           phase = "step"
-          const before = now, input = inputOf(before.state, turn, last)
+          const before = now, input = inputOf(turn, last)
           last = turn
           now = step(before.state, input)
           phase = "invariant"
@@ -261,7 +237,7 @@ function evaluate<L extends Scene.AnyLogic>(logic: L, options: Assertion & { rea
             copy = branch.state
             const diff = Snapshot.diff(save(game, now.state), save(game, copy))
             if (diff) throw new Error(`Restored state diverged at ${JSON.stringify(diff.path)}`)
-            if (!Equal.equals(now.events, branch.events)) throw new Error("Restored events diverged")
+            if (!Equal.equals(now.emitted, branch.emitted)) throw new Error("Restored state emitted other messages")
           }
           if (tick % interval === 0) {
             const saved = save(game, now.state)

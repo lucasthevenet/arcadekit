@@ -19,11 +19,12 @@ import * as Fiber from "effect/Fiber"
 import * as Queue from "effect/Queue"
 import type * as Scope from "effect/Scope"
 import * as Semaphore from "effect/Semaphore"
-import { type Frame, merge, neutral, predict } from "../input/frame.js"
+import { type Entry, type Frame, merge, neutral, predict } from "../input/frame.js"
 import { drive } from "../internal/drive.js"
+import { isChosen, isPress } from "../internal/input.js"
 import { lead } from "./lead.js"
 import * as Tick from "../Tick.js"
-import type { Note, State } from "../internal/kernel/records.js"
+import type { State } from "../internal/kernel/records.js"
 import type { Child, OpenOptions, Running } from "../internal/kernel/session.js"
 import { declare, defaultWindow, open } from "../internal/kernel/session.js"
 import { sessionProtocol, type Wire } from "../internal/kernel/wire.js"
@@ -151,18 +152,14 @@ interface Attached {
   live: boolean
 }
 
-/**
- * What a frame does once: its presses, their groups and its player messages, without anything it holds. `undefined`
- * when it does nothing of the kind.
- */
-function once(frame: Frame): Frame | undefined {
-  const actions = Object.entries(frame.actions).flatMap(([action, value]) =>
-    typeof value === "object" && value.pressed ? [[action, { held: false, pressed: true }] as const] : [])
-  if (actions.length === 0 && frame.messages.length === 0) return undefined
-  return { actions: Object.fromEntries(actions), groups: frame.groups, messages: frame.messages }
+/** What a frame does once: its presses, their groups and its choices, without anything it holds. */
+function once({ actions, groups }: Frame): Frame | undefined {
+  const done = Object.entries(actions).flatMap(([action, value]): readonly (readonly [string, Entry])[] =>
+    isPress(value) && value.pressed ? [[action, { held: false, pressed: true }]] : isChosen(value) ? [[action, value]] : [])
+  return done.length === 0 ? undefined : { actions: Object.fromEntries(done), groups, messages: [] }
 }
 
-/** How many ticks late a player's press or message may arrive and still count. */
+/** How many ticks late a player's press or choice may arrive and still count. */
 const lateness = 600
 
 /**
@@ -267,21 +264,6 @@ export function host<E = never, R = never, L extends AnyLogic = AnyLogic>(
       })
 
     /**
-     * Address the messages of a projected peer. It was never shown the tree, so it cannot name a node of it: each
-     * message goes to the scene this player owns that accepts it, or else to the first shared one that does.
-     */
-    const addressed = (player: string, frame: Frame): Frame => {
-      if (frame.messages.length === 0) return frame
-      const nodes = session.program.nodes(session.state)
-      const messages = (frame.messages as unknown as readonly Note[]).flatMap(note => {
-        const takes = nodes.filter(live => live.scene.submits?.includes(note.tag) === true)
-        const to = takes.find(live => live.owner === player) ?? takes.find(live => live.owner === null)
-        return to === undefined ? [] : [{ ...note, to: to.node.path }]
-      })
-      return { ...frame, messages: messages as unknown as Frame["messages"] }
-    }
-
-    /**
      * Take one frame from a peer. A frame submitted for somebody else is dropped: the authority checks last. So is one
      * for a tick no honest peer has reached, because its prediction stays within a window of a tick confirmed here,
      * and a frame that was kept would hold memory until the match got there.
@@ -291,18 +273,19 @@ export function host<E = never, R = never, L extends AnyLogic = AnyLogic>(
       if (++peer.burst > budget) throw pressure("inbound")
       // An acknowledgement or a refresh request of a projected peer is not a frame. The encoder says which it is.
       if (peer.publisher?.control(packet) === true) return
-      const { tick, player: from, frame } = wire.receiveInput(match, packet)
+      const { tick, player: from, frame: sent } = wire.receiveInput(match, packet)
+      // The authority alone sends messages, and it is this machine, so a frame that brings some is trying to forge one.
+      const frame = { ...sent, messages: [] }
       if (peer.player === null || from !== peer.player || tick > session.confirmed.tick + window) return
       const { confirmed } = session
       if (tick <= peer.since || tick <= confirmed.tick - lateness) return
       peer.heard = Math.max(peer.heard, tick)
       const again = peer.ticks.has(tick)
       peer.ticks.add(tick)
-      const given = peer.publisher === undefined ? frame : addressed(from, frame)
-      if (tick > confirmed.tick) return session.line.submit(tick, from, given)
+      if (tick > confirmed.tick) return session.line.submit(tick, from, frame)
       // Its tick is settled, so what it held is history. What the player did once still happens, in the next open tick,
       // and only once, however often the link repeats the packet.
-      const did = again ? undefined : once(given)
+      const did = again ? undefined : once(frame)
       if (did !== undefined && peer.late.length < window) peer.late.push(did)
     }
 

@@ -218,8 +218,8 @@ export function views(doc: Document, render: () => void, select: (tick: number) 
     }
     if (!shown) {
       content.append(any
-        ? empty("No matching activity", "Change the filter to see other messages, events or transitions.")
-        : empty("No activity yet", "Messages, events and transitions will appear here."))
+        ? empty("No matching activity", "Change the filter to see other input, messages or transitions.")
+        : empty("No activity yet", "Input, messages and transitions will appear here."))
     }
   }
 

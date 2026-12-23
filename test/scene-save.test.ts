@@ -8,8 +8,8 @@ import { Story } from "arcadekit/testing"
 
 const Slot = Save.define("harbor-session", { version: 1, schema: Schema.String })
 
-class Stored extends Message.make("Stored", { input: { revision: Schema.Int } }) {}
-class Refused extends Message.make("Refused", { input: { why: Schema.String } }) {}
+class Stored extends Message.make("Stored", { revision: Schema.Int }) {}
+class Refused extends Message.make("Refused", { why: Schema.String }) {}
 
 const Sea = Scene.simulation({ name: "Sea", model: Schema.Struct({ ticks: Schema.Int }) })
 const SeaLogic = Sea.logic({ init: () => ({ ticks: 0 }), step: $ => $.evolve({ ticks: n => n + 1 }) })
@@ -21,7 +21,7 @@ const SkyLogic = Sky.logic({ init: () => ({ ticks: 0 }), step: $ => $.evolve({ t
 const Dock = Scene.local({
   name: "Dock",
   model: Schema.Struct({ revision: Schema.Int, why: Schema.String }),
-  messages: [Stored, Refused]
+  accepts: [Stored, Refused]
 })
 
 /** `resume` is closed over, because the root of a tree takes no props from its host. */
@@ -29,7 +29,7 @@ const dock = (resume: string | undefined, every = 3) =>
   Dock.logic({
     init: () => ({ revision: 0, why: "" }),
     children: () => ({ sea: Session.local(SeaLogic, ...(resume === undefined ? [] : [{ resume }])) }),
-    update: {
+    on: {
       Stored: ($, { revision }) => $.evolve({ revision }),
       Refused: ($, { why }) => $.evolve({ why })
     },

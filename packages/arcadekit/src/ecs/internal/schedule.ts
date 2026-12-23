@@ -53,8 +53,8 @@ export function schedule(
     produces: (type: Message.Any) => plan.some(system => producer(system)?.type === type),
     scene(declared: {
       readonly actions: readonly string[]
-      readonly events: readonly string[]
-      readonly messages: readonly string[]
+      readonly accepts: readonly string[]
+      readonly emits: readonly string[]
     }): readonly string[] {
       const needed = new Set<string>()
       for (const { name, spec } of plan) {
@@ -64,20 +64,23 @@ export function schedule(
           }
           needed.add(action.id)
         }
-        for (const message of spec.messages ?? []) {
-          if (message.source !== undefined || !declared.messages.includes(message.tag)) {
-            throw new TypeError(`Undeclared game message ${message.tag} in ${name}`)
+        for (const { source, tag } of spec.sends ?? []) {
+          if (source !== undefined) throw new TypeError(`${name} cannot send ${tag}, which only the ${source} sends`)
+          if (!declared.accepts.includes(tag)) {
+            throw new TypeError(`The scene does not list ${tag} in accepts, which ${name} sends`)
           }
         }
-        for (const event of spec.events ?? []) {
-          if (!declared.events.includes(event.tag)) throw new TypeError(`Undeclared event ${event.tag} in ${name}`)
+        for (const { tag } of spec.emits ?? []) {
+          if (!declared.emits.includes(tag)) {
+            throw new TypeError(`The scene does not list ${tag} in emits, which ${name} emits`)
+          }
         }
       }
       return Object.freeze([...needed])
     },
-    execute(draft: Draft, frame: Frame, update: () => void, gameplay: () => void) {
+    execute(draft: Draft, frame: Frame, handlers: () => void, step: () => void) {
       for (const group of phases) {
-        if (group.phase === Phase.decisions) update()
+        if (group.phase === Phase.decisions) handlers()
         for (const system of group.systems) {
           if (frame.tick % (system.spec.every ?? 1)) continue
           if (system.spec.when) {
@@ -91,7 +94,7 @@ export function schedule(
             frame.timer.system(system.name, group.phase, start, frame.timer.now())
           } else run(system, draft, frame)
         }
-        if (group.phase === Phase.gameplay) gameplay()
+        if (group.phase === Phase.gameplay) step()
         draft.flush()
       }
     }
@@ -123,13 +126,17 @@ function run(system: System.System, draft: Draft, frame: Frame) {
   const outputs: { deliver: (value: Value) => unknown; value: Value }[] = []
   function send(message: Value) {
     guard()
-    if (!spec.messages?.some(type => type.tag === message._tag)) throw new TypeError(`Undeclared message in ${system.name}`)
+    if (!spec.sends?.some(({ tag }) => tag === message._tag)) {
+      throw new TypeError(`${system.name} does not list ${message._tag} in sends`)
+    }
     outputs.push({ deliver: frame.send, value: message })
   }
-  function emit(event: { readonly _tag: string }) {
+  function emit(message: Value) {
     guard()
-    if (!spec.events?.some(type => type.tag === event._tag)) throw new TypeError(`Undeclared event in ${system.name}`)
-    outputs.push({ deliver: frame.record, value: event })
+    if (!spec.emits?.some(({ tag }) => tag === message._tag)) {
+      throw new TypeError(`${system.name} does not list ${message._tag} in emits`)
+    }
+    outputs.push({ deliver: frame.record, value: message })
   }
   const read = (values: Readonly<Record<string, number>>) =>
     Object.freeze(Object.fromEntries(Object.entries(spec.actions ?? {}).map(([name, action]) =>
@@ -154,8 +161,8 @@ function run(system: System.System, draft: Draft, frame: Frame) {
     resources: Object.freeze(resources),
     ...(spec.query && { rows: rows(draft, spec.query, guard) }),
     ...(spec.commands && draft.commands(guard, spec.relations ?? [])),
-    ...(spec.messages && { send }),
-    ...(spec.events && { emit }),
+    ...(spec.sends && { send }),
+    ...(spec.emits && { emit }),
     [PhysicsServices]: frame.services
   })
   try {

@@ -1,6 +1,6 @@
 /**
  * The rules of the local tier: the local pass, the captor descent, ownership of a view's children, inert views, the
- * confirmed events a session hands its local scenes, and what a page samples and draws.
+ * confirmed messages a session hands its local scenes, and what a page samples and draws.
  *
  * node --experimental-strip-types scripts/sabotage-local.ts [--only <text>] [--from <text>] [--check]
  */
@@ -10,7 +10,13 @@ const rules: readonly Sabotage[] = [
   // The local pass: what a session is left of a raw frame
   { rule: "routing runs after framing instead of before", breaks: "blocks boats while the countdown",
     file: "internal/kernel/local.ts",
-    edits: [["[seat, game.pass(state, input, path, seat)]", "[seat, input.frames[seat] ?? neutral]"]] },
+    edits: [["[seat, passed(input, path, seat)]", "[seat, input.frames[seat] ?? neutral]"]] },
+  { rule: "a session is sent the choices only a local scene hears", breaks: "sends the room the choices its scenes list",
+    file: "internal/kernel/local.ts", edits: [["!isChosen(entry) || listed.has(action)", "!isChosen(entry) || listed.has(action) || true"]] },
+  { rule: "a click reaches a session past the captures of the scenes around it",
+    breaks: "holds back a click while a scene captures what it raises", file: "internal/kernel/program.ts",
+    edits: [["Object.entries(actions).filter(([action]) => open(action))",
+      "Object.entries(actions).filter(([action, entry]) => isChosen(entry) || open(action))"]] },
   { rule: "a local captor does not reach into a session", breaks: "blocks boats while the countdown",
     file: "internal/kernel/program.ts",
     edits: [["session !== undefined && hears(session, player, action)",
@@ -43,8 +49,7 @@ const rules: readonly Sabotage[] = [
       "      const given = yield* transport.join(room, { seats: count })"]] },
   { rule: "a replicated node holds no station, so this machine's controls reach nothing",
     breaks: "shows the chart its member was sent", file: "internal/kernel/local.ts",
-    edits: [["          seats: shown.peer.player === null ? [] : [{ seat: talking.get(path) ?? 0, player: shown.peer.player }]",
-      "          seats: []"]] },
+    edits: [["seats: shown.peer.player === null ? [] : [{ seat: talking.get(path) ?? 0, player: shown.peer.player }]", "seats: []"]] },
 
   // Views
   { rule: "inertness is decided by place instead of by having a view", breaks: "rebinds one seat",
@@ -74,12 +79,12 @@ const rules: readonly Sabotage[] = [
     file: "internal/kernel/program.ts",
     edits: [["changed, shown, routed)", "changed, shown, () => 0 * routed(\"\", \"\"))"]] },
 
-  // Confirmed events
-  { rule: "confirmed events are delivered twice", breaks: "hears each lap of its own player once",
+  // What a session confirmed
+  { rule: "what a session confirmed is delivered twice", breaks: "hears each lap of its own player once",
     file: "internal/kernel/local.ts",
     edits: [["        }\n        confirmed.push(...running.drain())",
       "        }\n        confirmed.push(...running.heard, ...running.drain())"]] },
-  { rule: "confirmed events are never delivered", breaks: "hears each lap of its own player once",
+  { rule: "what a session confirmed is never delivered", breaks: "hears each lap of its own player once",
     file: "internal/kernel/local.ts",
     edits: [["        }\n        confirmed.push(...running.drain())", "        }\n        running.drain()"]] },
 
@@ -107,7 +112,7 @@ const rules: readonly Sabotage[] = [
 
   // Policies, command tickets and feeds
   { rule: "the policies of a tree never reach the sessions it opens",
-    breaks: "runs on the confirmed event and submits its result into the simulation",
+    breaks: "runs on a confirmed message and submits its result into the simulation",
     file: "internal/kernel/local.ts",
     edits: [["record: keep, ...(dt !== undefined && { dt }), ...(policies.length > 0 && { policies })",
       "record: keep, ...(dt !== undefined && { dt })"]] },
@@ -185,13 +190,13 @@ const rules: readonly Sabotage[] = [
   { rule: "a view inside an online session takes the whole roster for its own stations",
     breaks: "shows a view inside the match the one station this machine plays",
     file: "internal/kernel/local.ts",
-    edits: [["        : client.player === null ? [] : [{ seat: talking.get(path) ?? 0, player: client.player }]",
-      "        : running.state.roster.map((player, seat) => ({ seat, player }))"]] },
+    edits: [["      : client.player === null ? [] : [{ seat: talking.get(path) ?? 0, player: client.player }]",
+      "      : at.roster.map((player, seat) => ({ seat, player }))"]] },
   { rule: "a view inside an online session speaks for the member of another machine",
     breaks: "shows a view inside the match the one station this machine plays",
     file: "internal/kernel/local.ts",
-    edits: [["        : client.player === null ? [] : [{ seat: talking.get(path) ?? 0, player: client.player }]",
-      "        : client.player === null ? [] : [{ seat: talking.get(path) ?? 0, player: running.state.roster[0]! }]"]] },
+    edits: [["      : client.player === null ? [] : [{ seat: talking.get(path) ?? 0, player: client.player }]",
+      "      : client.player === null ? [] : [{ seat: talking.get(path) ?? 0, player: at.roster[0]! }]"]] },
   // One scene may be drawn by several views
   { rule: "only the last view of a child is asked", breaks: "asks every view of a child",
     file: "internal/kernel/sights.ts",
@@ -208,7 +213,7 @@ const rules: readonly Sabotage[] = [
     breaks: "delivers an effect's result to the life of the scene that started it",
     file: "internal/kernel/local.ts",
     edits: [["          ...seen,\n          ran: (path, effect, seat) => started.push({ node: nodes.get(path)!, effect, seat }),",
-      "          ran: () => {},"]] },
+      "          ran: () => {},\n          ...seen,"]] },
 
   // What a page samples and draws
   { rule: "the button that opened a rebind answers it", breaks: "the button that opened a rebind is not its answer",

@@ -5,7 +5,7 @@ import { Player } from "arcadekit"
 import { Story } from "arcadekit/testing"
 import { Turns } from "arcadekit/turns"
 import {
-  Choose, Draft as Market, fruit, Keys, Next, Orchard, OrchardLogic, Pick, Restart, Table, TableView
+  Draft as Market, Draw, fruit, Keys, Orchard, OrchardLogic, Table, TableView
 } from "../examples/turns/turns.ts"
 
 const Draft = Turns.define({
@@ -114,10 +114,9 @@ it.effect("every Orchard Draft path settles in three rounds, and each one resume
     for (const decision of fruit) {
       story.restore(save)
       assert.equal(story.checkpoint(), save)
-      story.submit(fox, Orchard, new Choose({ decision }))
-      story.tick()
+      story.press(fox, Draw.Choose({ decision }))
       if (view.phase === "Pick" && m.picks.Hare === decision) {
-        assert.equal(story.events.at(-1)?.tag, "Unavailable")
+        assert.equal(story.emitted.at(-1)?.tag, "Unavailable")
         assert.deepEqual(story.model(Orchard), m)
       } else visit()
     }
@@ -136,31 +135,29 @@ it("the table opens its harvest screen on the confirmed round and deals a new dr
     // The Hare answered the simultaneous phase in the first tick of the session, without waiting for the Fox.
     assert.deepEqual(Market.view((yield* story.model(Orchard))!.turns).pending, ["Fox"])
 
-    // A tap travels as a message to the table, which submits for the player in the next frame: two host ticks.
-    yield* story.send(Table, new Pick({ decision: "Apple" }))
-    yield* story.tick(2)
+    // A tap on a card is input of the draft itself, so the next tick plays it.
+    yield* story.click(Table, Draw.Choose({ decision: "Apple" }))
+    yield* story.tick()
     assert.equal(Market.view((yield* story.model(Orchard))!.turns).phase, "Pick")
     assert.deepEqual(yield* story.model(Table), { dealt: 0, summary: false })
 
-    // The key takes the same road, and the round it closes opens the harvest screen.
-    yield* story.press(0, Keys.pear)
+    // A key makes the same choice, and the round it closes opens the harvest screen.
+    yield* story.press(0, Keys.Pear)
     assert.deepEqual(yield* story.model(Table), { dealt: 0, summary: true })
     const harvest = (yield* story.model(Orchard))!
     assert.ok(harvest.left !== null)
     assert.equal(Market.view(harvest.turns).round, 2)
 
-    // While the harvest screen is up the cards are covered, so neither a key nor a tap reaches the draft.
-    yield* story.press(0, Keys.plum)
-    yield* story.send(Table, new Pick({ decision: "Plum" }))
-    yield* story.tick(2)
+    // While the harvest screen is up its keys are covered, as the view disables the cards.
+    yield* story.press(0, Keys.Plum)
     assert.deepEqual(yield* story.model(Orchard), harvest)
 
-    yield* story.send(Table, new Next())
+    yield* story.click(Table, Keys.Next)
     yield* story.tick()
     assert.deepEqual(yield* story.model(Table), { dealt: 0, summary: false })
 
     // A new deal is a new session: the draft starts over, with no harvest and no points.
-    yield* story.send(Table, new Restart())
+    yield* story.click(Table, Keys.Restart)
     yield* story.tick(2)
     assert.deepEqual(yield* story.model(Table), { dealt: 1, summary: false })
     const dealt = (yield* story.model(Orchard))!

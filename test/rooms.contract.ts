@@ -1,16 +1,16 @@
 import type { Effect, Scope } from "effect"
 import { Schema } from "effect"
 import type { Policy } from "arcadekit"
-import { Event, Scene, Session } from "arcadekit"
+import { Message, Scene, Session } from "arcadekit"
 import { SessionAuth } from "arcadekit/rooms"
 import * as Rooms from "../examples/rooms/directory.ts"
 
-export class Scored extends Event.make("Scored", { points: Schema.Int }) {}
+export class Scored extends Message.make("Scored", { points: Schema.Int }) {}
 const Ranked = Scene.simulation({
   name: "Ranked",
   props: Schema.Struct({ runId: Schema.String }),
   model: Schema.Struct({ points: Schema.Int }),
-  events: [Scored]
+  emits: [Scored]
 })
 const rules = Ranked.logic({ init: () => ({ points: 0 }) })
 

@@ -3,7 +3,7 @@ import { Effect } from "effect"
 import { Player } from "arcadekit"
 import { Replay } from "arcadekit/replay"
 import { Story } from "arcadekit/testing"
-import { fruit, Keys, Next, Orchard, Pick, Table, TableView } from "../examples/turns/turns.ts"
+import { Draw, fruit, Keys, Orchard, TableView } from "../examples/turns/turns.ts"
 import { browserTest, checkSessionReplay } from "./example-browser.mjs"
 
 /** The six choices the page makes, as the keys the page presses and the fruit each one stands for. */
@@ -14,13 +14,9 @@ const record = Effect.gen(function*() {
   const story = yield* Story.run(TableView, { actions: [Keys], roster: [Player.Id.make("0")] })
   yield* story.tick()
   for (const [at, digit] of [...win].entries()) {
-    yield* story.send(Table, new Pick({ decision: fruit[Number(digit) - 1] }))
-    // A tap reaches the draft two host ticks later, and the harvest screen it may open closes on the tick after.
-    yield* story.tick(2)
-    if (at < win.length - 1) {
-      yield* story.send(Table, new Next())
-      yield* story.tick()
-    }
+    yield* story.press(0, Draw.Choose({ decision: fruit[Number(digit) - 1] }))
+    // The harvest screen that choice may have opened closes again.
+    if (at < win.length - 1) yield* story.press(0, Keys.Next)
   }
   const draft = yield* story.model(Orchard)
   assert.deepEqual(draft?.scores, { Fox: 13, Hare: 12 })

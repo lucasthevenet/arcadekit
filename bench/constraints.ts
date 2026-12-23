@@ -9,13 +9,13 @@ const hiker = Player.Id.make("hiker")
 await Effect.runPromise(Effect.gen(function*() {
   const open = Story.simulate(BellWalkLogic, { roster: [hiker] })
   const live = yield* open
-  live.hold(hiker, Hike.walk, 1)
+  live.hold(hiker, Hike.Walk, 1)
   live.tick(120)
   const checkpoint = live.checkpoint()
   const times: number[] = []
   const walk = (i: number) => i % 300 < 150 ? -1 : 1
   for (let i = 0; i < 600; i++) {
-    live.hold(hiker, Hike.walk, walk(i))
+    live.hold(hiker, Hike.Walk, walk(i))
     const start = performance.now()
     live.tick()
     times.push(performance.now() - start)
@@ -23,7 +23,7 @@ await Effect.runPromise(Effect.gen(function*() {
   const replay = yield* open
   replay.restore(checkpoint)
   for (let i = 0; i < times.length; i++) {
-    replay.hold(hiker, Hike.walk, walk(i))
+    replay.hold(hiker, Hike.Walk, walk(i))
     replay.tick()
   }
   assert.equal(replay.checkpoint(), live.checkpoint())

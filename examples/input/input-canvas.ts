@@ -1,8 +1,8 @@
 import { Effect, Layer } from "effect"
 import { KeyValueStore } from "effect/persistence"
-import { Input, Message, Scene, Session } from "arcadekit"
+import { Input, Scene, Session } from "arcadekit"
 import { Canvas, Browser } from "arcadekit/browser"
-import { finish, gates, halfGap, lanes, period, Pilot, Rush, RushLogic, Toggle, Vehicle, VehicleLogic } from "./input.ts"
+import { finish, gates, halfGap, lanes, period, Pilot, Rush, RushLogic, Vehicle, VehicleLogic } from "./input.ts"
 
 const colors = ["#ff937b", "#67e2c4"]
 const ship = ["    w    ", "    x    ", "   xwx   ", "  xxwxx  ", " xx...xx ", "xxx...xxx", "x  xxx  x"]
@@ -88,7 +88,7 @@ export const Hud = Browser.scene(RushLogic).make({
     return h.div.class("hud").children(
       h.header(
         h.h1("Gate ", h.em("Rush")),
-        h.button.attrs({ id: "toggle", type: "button" }).on("click", new Toggle()).children(toggle)
+        h.button.attrs({ id: "toggle", type: "button" }).on("click", Pilot.Toggle).children(toggle)
       ),
       h.section(
         score(0, "Coral"),
@@ -103,34 +103,34 @@ export const Hud = Browser.scene(RushLogic).make({
   }
 })
 
-class Swap extends Message.make("Swap") {}
-class Rebinding extends Message.make("Rebinding") {}
+/** The two buttons under the track. No key presses them. */
+const Setup = Input.actions("Setup", { Swap: Input.button(), Rebind: Input.button() })
 
 const letters = Input.keys("KeyA", "KeyD")
 const arrows = Input.keys("ArrowLeft", "ArrowRight")
 
 /**
  * The machine this game runs on: the two seats' bindings and the run they watch. Rebinding is a scene of its own,
- * so the page sends it messages like any other.
+ * so this one sends it messages as it would any other.
  */
-export const Console_ = Scene.local({ name: "Console", messages: [Swap, Rebinding] })
+export const Console_ = Scene.local({ name: "Console", input: Setup })
 
 export const ConsoleLogic = Console_.logic({
   uses: [Input.Bindings],
   // Seat n plays roster slot n, so two seats on this machine are two lanes in the race.
   children: () => ({ rush: Session.local(RushLogic, { seats: lanes.length }) }),
-  update: {
+  on: {
     // One click hands each seat the other one's keys, which is two bindings and no new API.
     Swap: $ => {
-      const held = $.get(Input.Bindings).sources(0, Pilot.move)
+      const held = $.get(Input.Bindings).sources(0, Pilot.Move)
       const swapped = held.some(source => source._tag === "Keys" && source.positive === "ArrowRight")
       const [first, second] = swapped ? [letters, arrows] : [arrows, letters]
       return $
-        .send(Input.Bindings, new Input.Rebind({ seat: 0, binding: Input.bind(Pilot.move, first!) }))
-        .send(Input.Bindings, new Input.Rebind({ seat: 1, binding: Input.bind(Pilot.move, second!) }))
+        .send(Input.Bindings, new Input.Rebind({ seat: 0, binding: Input.bind(Pilot.Move, first!) }))
+        .send(Input.Bindings, new Input.Rebind({ seat: 1, binding: Input.bind(Pilot.Move, second!) }))
     },
     // Seat 0 goes mute until its player presses something, and that becomes the key that starts the run.
-    Rebinding: $ => $.send(Input.Bindings, new Input.Listen({ seat: 0, action: Pilot.toggle.id }))
+    Rebind: $ => $.send(Input.Bindings, new Input.Listen({ seat: 0, action: Pilot.Toggle.id }))
   }
 })
 
@@ -140,15 +140,15 @@ export const ConsoleView = Browser.scene(ConsoleLogic).make({
     return h.div.class("console").children(
       h.children.rush(Hud),
       h.aside(
-        h.span(h.kbd.attr("id", "left").children(label(0, Pilot.move)), " Coral"),
-        h.button.attrs({ id: "swap", type: "button" }).on("click", new Swap()).children("Swap keys"),
+        h.span(h.kbd.attr("id", "left").children(label(0, Pilot.Move)), " Coral"),
+        h.button.attrs({ id: "swap", type: "button" }).on("click", Setup.Swap).children("Swap keys"),
         h.span(
           h.button.attrs({ id: "start", type: "button", class: "keys", "aria-label": "Change the start key" })
-            .on("click", new Rebinding())
-            .children(listening === null ? label(0, Pilot.toggle) : "Press a key"),
+            .on("click", Setup.Rebind)
+            .children(listening === null ? label(0, Pilot.Toggle) : "Press a key"),
           " Start / pause"
         ),
-        h.span(h.kbd.attr("id", "right").children(label(1, Pilot.move)), " Mint")
+        h.span(h.kbd.attr("id", "right").children(label(1, Pilot.Move)), " Mint")
       )
     )
   }

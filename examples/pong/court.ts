@@ -11,13 +11,13 @@ import { Canvas, Browser } from "arcadekit/browser"
 const serve = { x: 400, y: 180, dx: 5, dy: 3 }
 
 /** One press reverses the paddle, however long it is held. */
-export const Pad = Input.actions("court", {
-  turn: Input.button([Input.key("Space"), Input.press()])
+export const Pad = Input.actions("Court", {
+  Turn: Input.button([Input.key("Space"), Input.press()])
 })
 
 export const Court = Scene.simulation({
   name: "LumenCourt",
-  input: { turn: Pad.turn },
+  input: { Turn: Pad.Turn },
   model: Schema.Struct({
     x: Schema.Finite, y: Schema.Finite, dx: Schema.Finite, dy: Schema.Finite,
     left: Schema.Finite, right: Schema.Finite, direction: Schema.Int, you: Schema.Int, cpu: Schema.Int
@@ -26,7 +26,7 @@ export const Court = Scene.simulation({
 
 export const CourtLogic = Court.logic({
   init: () => ({ ...serve, left: 180, right: 180, direction: 1, you: 0, cpu: 0 }),
-  press: { turn: $ => $.evolve({ direction: direction => -direction }) },
+  on: { Turn: $ => $.evolve({ direction: direction => -direction }) },
   step: $ => {
     const m = $.model
     const clamp = (v: number) => Math.max(52, Math.min(308, v))

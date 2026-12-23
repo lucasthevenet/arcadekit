@@ -11,6 +11,7 @@ import { type Frame, neutral } from "../../input/frame.js"
 import { Rebind } from "../../input/rebinding.js"
 import { type Sampler, sampler } from "../../input/sampler.js"
 import type { GamepadState } from "../../input/Devices.js"
+import { sampled } from "../input.js"
 import type { Shell } from "./local.js"
 
 export interface Options {
@@ -66,13 +67,9 @@ export function padPresses() {
 
 export const keyDown = keyOf
 
-/** The actions a host samples, flattened out of the groups it was given, in declaration order. */
-export const declared = (actions: readonly (Action | Group)[] = []): readonly Action[] =>
-  actions.flatMap(entry => "id" in entry ? [entry as Action] : Object.values(entry as Group))
-
 export function stations(tree: Pick<Shell, "snapshots" | "raise">, options: Options = {}): Stations {
   const count = options.seats ?? 1
-  const own = declared(options.actions)
+  const own = sampled(options.actions)
   const path = [...tree.snapshots().keys()].find(at => at.endsWith("/Bindings"))
   if (path === undefined) throw new TypeError("The host did not mount Bindings above the root")
   const model = () => tree.snapshots().get(path)?.model as Bound | undefined

@@ -7,15 +7,15 @@ import { Browser, Canvas, Renderer } from "arcadekit/browser"
 import { Three } from "@arcadekit/three"
 
 const left = { x: 0, y: 0, width: 0.5, height: 1 }
-const Pad = Input.actions("devices", {
-  steer: Input.axis([Input.keys("KeyA", "KeyD")]),
-  x: Input.axis([Input.pointer("x", { surface: true })]),
-  drag: Input.button([Input.press({ device: "mouse", surface: true })]),
-  zoom: Input.axis([Input.wheel("y")]),
-  near: Input.axis([Input.pointer("x", { zone: left })]),
-  far: Input.axis([Input.pointer("x", { zone: { ...left, x: 0.5 } })]),
-  walk: Input.axis([Input.padAxis("LeftX")]),
-  jump: Input.button([Input.pad("South")])
+const Pad = Input.actions("Devices", {
+  Steer: Input.axis([Input.keys("KeyA", "KeyD")]),
+  X: Input.axis([Input.pointer("x", { surface: true })]),
+  Drag: Input.button([Input.press({ device: "mouse", surface: true })]),
+  Zoom: Input.axis([Input.wheel("y")]),
+  Near: Input.axis([Input.pointer("x", { zone: left })]),
+  Far: Input.axis([Input.pointer("x", { zone: { ...left, x: 0.5 } })]),
+  Walk: Input.axis([Input.padAxis("LeftX")]),
+  Jump: Input.button([Input.pad("South")])
 })
 
 const Read = Schema.Record(Schema.String, Schema.Union([Schema.Finite, Schema.Boolean]))
@@ -25,14 +25,14 @@ const Probe = Scene.local({
 })
 const ProbeLogic = Probe.logic({
   init: () => ({ heard: {}, jumps: 0, turned: 0 }),
-  press: { jump: $ => $.evolve({ jumps: n => n + 1 }) },
-  step: $ => $.evolve({ heard: () => ({ ...$.input }), turned: n => n + $.input.zoom })
+  on: { Jump: $ => $.evolve({ jumps: n => n + 1 }) },
+  step: $ => $.evolve({ heard: () => ({ ...$.input }), turned: n => n + $.input.Zoom })
 })
 const Field = Canvas.scene(ProbeLogic).make({
   size: [400, 200], view: h => h.rect("field", { x: 0, y: 0, width: 400, height: 200, fill: "teal" })
 })
 const ProbeView = Browser.scene(ProbeLogic).make({
-  view: (h, model) => h.div.attrs({ "data-steer": String(model.heard["steer"] ?? 0) }).children(h.viewport(Field))
+  view: (h, model) => h.div.attrs({ "data-steer": String(model.heard["Steer"] ?? 0) }).children(h.viewport(Field))
 })
 
 const mount = Effect.acquireRelease(Effect.sync(() => {
@@ -63,11 +63,11 @@ it.live("a drag that leaves the game still steers, and ends wherever the button 
   const { frame } = yield* opened
   yield* send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 100, y: 150 })
   yield* send("Input.dispatchMouseEvent", { type: "mousePressed", button: "left", buttons: 1, clickCount: 1, x: 100, y: 150 })
-  expect(yield* frame).toMatchObject({ x: -0.5, drag: true })
+  expect(yield* frame).toMatchObject({ X: -0.5, Drag: true })
   yield* send("Input.dispatchMouseEvent", { type: "mouseMoved", button: "left", buttons: 1, x: 500, y: 320 })
-  expect(yield* frame).toMatchObject({ x: 1, drag: true })
+  expect(yield* frame).toMatchObject({ X: 1, Drag: true })
   yield* send("Input.dispatchMouseEvent", { type: "mouseReleased", button: "left", x: 500, y: 320 })
-  expect(yield* frame).toMatchObject({ drag: false })
+  expect(yield* frame).toMatchObject({ Drag: false })
 }))
 
 it.live("a turn of the wheel lasts one tick", () => Effect.gen(function*() {
@@ -77,8 +77,8 @@ it.live("a turn of the wheel lasts one tick", () => Effect.gen(function*() {
     await cdp().send("Input.dispatchMouseEvent", { type: "mouseWheel", x: 300, y: 50, deltaX: 0, deltaY: -75 })
     await scrolled
   })
-  expect((yield* frame)["zoom"]).toBe(-0.75)
-  expect((yield* frame)["zoom"]).toBe(0)
+  expect((yield* frame)["Zoom"]).toBe(-0.75)
+  expect((yield* frame)["Zoom"]).toBe(0)
   expect(model().turned).toBe(-0.75)
 }))
 
@@ -87,12 +87,12 @@ it.live("two thumbs keep their own sticks until they lift", () => Effect.gen(fun
   const touch = (type: "touchStart" | "touchMove" | "touchCancel", ...touchPoints: { x: number; y: number; id: number }[]) =>
     send("Input.dispatchTouchEvent", { type, touchPoints })
   yield* touch("touchStart", { x: 50, y: 40, id: 1 }, { x: 350, y: 80, id: 2 })
-  expect(yield* frame).toMatchObject({ near: -0.5, far: 0.5 })
+  expect(yield* frame).toMatchObject({ Near: -0.5, Far: 0.5 })
   yield* touch("touchMove", { x: 250, y: 80, id: 1 }, { x: 250, y: 150, id: 2 })
-  expect(yield* frame).toMatchObject({ near: 1, far: -0.5 })
+  expect(yield* frame).toMatchObject({ Near: 1, Far: -0.5 })
   yield* touch("touchCancel")
   yield* frame
-  expect(yield* frame).toMatchObject({ near: 0, far: 0 })
+  expect(yield* frame).toMatchObject({ Near: 0, Far: 0 })
 }))
 
 const pad = (x: number, pressed: boolean): Gamepad => ({
@@ -105,25 +105,25 @@ it.live("a gamepad button held through a lost focus does not press again, and un
   const pads = vi.spyOn(navigator, "getGamepads").mockReturnValue([pad(0, false)])
   const { frame, model } = yield* opened
   pads.mockReturnValue([pad(-0.75, true)])
-  expect(yield* frame).toMatchObject({ walk: -0.75, jump: true })
+  expect(yield* frame).toMatchObject({ Walk: -0.75, Jump: true })
   expect(model().jumps).toBe(1)
   window.dispatchEvent(new Event("blur"))
   yield* frame
   yield* frame
   expect(model().jumps).toBe(1)
   pads.mockReturnValue([null])
-  expect(yield* frame).toMatchObject({ walk: 0, jump: false })
+  expect(yield* frame).toMatchObject({ Walk: 0, Jump: false })
 }))
 
 it.live("the button that opened a rebind is not its answer", () => Effect.gen(function*() {
   const element = yield* mount
-  const Setup = Scene.local({ name: "Setup", input: { jump: Pad.jump } })
+  const Setup = Scene.local({ name: "Setup", input: { Jump: Pad.Jump } })
   const SetupLogic = Setup.logic({
     uses: [Input.Bindings],
-    press: { jump: $ => $.send(Input.Bindings, new Input.Listen({ seat: 0, action: Pad.jump.id })) }
+    on: { Jump: $ => $.send(Input.Bindings, new Input.Listen({ seat: 0, action: Pad.Jump.id })) }
   })
   const SetupView = Browser.scene(SetupLogic).make({
-    view: h => h.p(h.get(Input.Bindings).listening ? "listening" : h.get(Input.Bindings).label(0, Pad.jump))
+    view: h => h.p(h.get(Input.Bindings).listening ? "listening" : h.get(Input.Bindings).label(0, Pad.Jump))
   })
   const two = (south: boolean, east: boolean): Gamepad => ({
     ...pad(0, south), buttons: [south, east].map(pressed => ({ pressed, touched: pressed, value: Number(pressed) }))
@@ -144,11 +144,11 @@ it.live("the button that opened a rebind is not its answer", () => Effect.gen(fu
 
 it.live("the first press of a pad the browser had not listed yet answers a rebind", () => Effect.gen(function*() {
   const element = yield* mount
-  const Menu = Input.actions("menu", { ask: Input.button([Input.key("KeyR")]) })
+  const Menu = Input.actions("Menu", { Ask: Input.button([Input.key("KeyR")]) })
   const Setup = Scene.local({ name: "Setup", input: Menu })
   const SetupLogic = Setup.logic({
     uses: [Input.Bindings],
-    press: { ask: $ => $.send(Input.Bindings, new Input.Listen({ seat: 0, action: Pad.jump.id })) }
+    on: { Ask: $ => $.send(Input.Bindings, new Input.Listen({ seat: 0, action: Pad.Jump.id })) }
   })
   const SetupView = Browser.scene(SetupLogic).make({
     view: h => h.p(h.get(Input.Bindings).listening ? "listening" : "idle")
@@ -168,24 +168,24 @@ it.live("the first press of a pad the browser had not listed yet answers a rebin
 const unclaimed = (code: string) => (document.activeElement ?? document.body)
   .dispatchEvent(new KeyboardEvent("keydown", { code, key: code === "Space" ? " " : code, cancelable: true, bubbles: true }))
 
-const Deck = Input.actions("deck", {
-  jump: Input.button([Input.key("Space")]), confirm: Input.button([Input.key("Enter")]),
-  climb: Input.axis([Input.keys("ArrowDown", "ArrowUp")])
+const Deck = Input.actions("Deck", {
+  Jump: Input.button([Input.key("Space")]), Confirm: Input.button([Input.key("Enter")]),
+  Climb: Input.axis([Input.keys("ArrowDown", "ArrowUp")])
 })
 class Pressed extends Message.make("Pressed") {}
 class Ask extends Message.make("Ask") {}
 const Panel = Scene.local({
-  name: "Panel", input: Deck, messages: [Pressed, Ask],
+  name: "Panel", input: Deck, accepts: [Pressed, Ask],
   model: Schema.Struct({ presses: Schema.Int, jumps: Schema.Int, confirms: Schema.Int })
 })
 const PanelLogic = Panel.logic({
   uses: [Input.Bindings],
   init: () => ({ presses: 0, jumps: 0, confirms: 0 }),
-  update: {
+  on: {
     Pressed: $ => $.evolve({ presses: n => n + 1 }),
-    Ask: $ => $.send(Input.Bindings, new Input.Listen({ seat: 0, action: Deck.jump.id }))
-  },
-  press: { jump: $ => $.evolve({ jumps: n => n + 1 }), confirm: $ => $.evolve({ confirms: n => n + 1 }) }
+    Ask: $ => $.send(Input.Bindings, new Input.Listen({ seat: 0, action: Deck.Jump.id })),
+    Jump: $ => $.evolve({ jumps: n => n + 1 }), Confirm: $ => $.evolve({ confirms: n => n + 1 })
+  }
 })
 const PanelView = Browser.scene(PanelLogic).make({
   view: (h, { presses, jumps, confirms }) => {
@@ -193,7 +193,7 @@ const PanelView = Browser.scene(PanelLogic).make({
     return h.div(
       h.button.attr("id", "press").on("click", new Pressed()).children("Press"),
       h.button.attr("id", "ask").on("click", new Ask()).children("Change jump"),
-      h.output(`${presses} presses, ${jumps} jumps, ${confirms} confirms, ${listening ? "listening" : label(0, Deck.jump)}`)
+      h.output(`${presses} presses, ${jumps} jumps, ${confirms} confirms, ${listening ? "listening" : label(0, Deck.Jump)}`)
     )
   }
 })
@@ -321,13 +321,13 @@ it.live("a view that throws ends the run and releases the page", () => Effect.ge
 
 it.live("two placements of one scene hear only their own player", () => Effect.gen(function*() {
   const element = yield* mount
-  const Lane = Input.actions("lanes", {
-    steer: Input.axis([Input.keys("KeyA", "KeyD")], { seats: [[Input.keys("KeyA", "KeyD")], [Input.keys("KeyJ", "KeyL")]] })
+  const Lane = Input.actions("Lanes", {
+    Steer: Input.axis([Input.keys("KeyA", "KeyD")], { seats: [[Input.keys("KeyA", "KeyD")], [Input.keys("KeyJ", "KeyL")]] })
   })
   const Driver = Scene.simulation({
     name: "Driver", key: Player.Id, model: Schema.Struct({ x: Schema.Finite }), input: Lane
   })
-  const DriverLogic = Driver.logic({ init: () => ({ x: 0 }), step: $ => $.evolve({ x: x => x + $.input.steer }) })
+  const DriverLogic = Driver.logic({ init: () => ({ x: 0 }), step: $ => $.evolve({ x: x => x + $.input.Steer }) })
   const Race = Scene.simulation({ name: "Race" })
   const RaceLogic = Race.logic({
     children: ({ players }) => ({ drivers: players.map(key => Scene.child(DriverLogic, { key })) })

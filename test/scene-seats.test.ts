@@ -10,18 +10,18 @@ import { SessionHost } from "arcadekit/server"
 import { Story } from "arcadekit/testing"
 import { Transport } from "arcadekit/transport"
 
-const Pad = Input.actions("seats", { go: Input.button([Input.key("KeyG")]) })
+const Pad = Input.actions("Seats", { Go: Input.button([Input.key("KeyG")]) })
 
 const Runner = Scene.simulation({
   name: "Runner",
   key: Player.Id,
   model: Schema.Struct({ steps: Schema.Int }),
-  input: { go: Pad.go },
+  input: { Go: Pad.Go },
   shares: ({ model }) => model.steps
 })
 const RunnerLogic = Runner.logic({
   init: () => ({ steps: 0 }),
-  step: $ => ($.input.go ? $.evolve({ steps: n => n + 1 }) : $)
+  step: $ => ($.input.Go ? $.evolve({ steps: n => n + 1 }) : $)
 })
 
 const Field = Scene.simulation({ name: "Field", model: Schema.Struct({ ticks: Schema.Int }) })
@@ -134,7 +134,7 @@ describe("seats of a kernel session", () => {
     Effect.runPromise(Effect.scoped(Effect.gen(function*() {
       const host = yield* open(1, 2)
       const holding = {
-        ...Input.neutral, actions: { [Pad.go.id]: { held: true, pressed: false } }
+        ...Input.neutral, actions: { [Pad.Go.id]: { held: true, pressed: false } }
       }
       yield* Effect.scoped(Effect.gen(function*() {
         const seat = yield* host.admit({ player: "1" })

@@ -3,8 +3,9 @@ import * as Effect from "effect/Effect"
 import type * as Scope from "effect/Scope"
 import type * as Scene from "../Scene.js"
 import type * as Player from "../Player.js"
-import type { Action, Button, Value as ActionValue } from "../input/actions.js"
-import type { Frame, Press } from "../input/frame.js"
+import type { Action, Axis, Button, ButtonSource, Pressable, Value, Values } from "../input/actions.js"
+import { type Frame, type Press, raise } from "../input/frame.js"
+import { sampled } from "../internal/input.js"
 import { compiledOf, recordOf } from "../internal/kernel/contract.js"
 import { load, save } from "../internal/kernel/checkpoint.js"
 import { program } from "../internal/kernel/program.js"
@@ -12,15 +13,15 @@ import {
   type Child, type Fact, type Input, type Model, nodeAt, type Note, type Record_, type State
 } from "../internal/kernel/records.js"
 import { Id as PlayerId } from "../Player.js"
-import type { ButtonSource } from "../input/actions.js"
 import type { GamepadState } from "../input/Devices.js"
 import type { TickFailed } from "../internal/errors.js"
 import { BindingsLogic } from "../input/rebinding.js"
 import { type Options as LocalOptions, shell } from "../internal/kernel/local.js"
 import type { InScope } from "../internal/kernel/contract.js"
-import type { AnyScreen, RootLogic, Screen, Snapshot } from "../internal/kernel/screen.js"
+import { type AnyScreen, reading, type RootLogic, type Screen, type Snapshot } from "../internal/kernel/screen.js"
 import { type Address, type Reads, reads, type ShapeIn } from "../internal/kernel/reading.js"
-import { declared, type Options as StationOptions, stations } from "../internal/kernel/station.js"
+import { type Options as StationOptions, stations } from "../internal/kernel/station.js"
+import * as Policy from "../Policy.js"
 import type { Recording } from "../replay/recording.js"
 
 /** A scene in scope whose shared value is fixed: a map of members for a collection. Messages sent to it are recorded. */
@@ -47,23 +48,21 @@ export interface Story extends Reads {
   readonly state: State
   readonly tick: (ticks?: number) => void
   /** Hold a control until it is set again. A button is pressed on the first tick and held after it. */
-  readonly hold: <const A extends Action>(player: Player.Id, action: A, value: ActionValue<A>) => void
-  /** Hold for one tick, release for one tick. */
-  readonly press: (player: Player.Id, action: Action<string, Button>) => void
-  /**
-   * Submit a player message, which travels in that player's frame and is dropped unless the scene accepts it. A
-   * `Message.authority` is accepted only from the member named as the authority.
-   */
-  readonly submit: <C extends Scene.AnyContract>(
-    player: Player.Id, scene: C, message: ShapeIn<C>["submits"] | ShapeIn<C>["authorizes"], ...key: Address<C>
+  readonly hold: <const A extends Action<string, Axis | Button>>(player: Player.Id, action: A, value: Value<A>) => void
+  /** Hold a button for one tick and release it for one, or make a choice and run the tick that hears it. */
+  readonly press: (player: Player.Id, input: Pressable) => void
+  /** Press a button or make a choice in the next tick, without running it, so that several players act at once. */
+  readonly raise: (player: Player.Id, input: Pressable) => void
+  /** Send a `Message.authority` in the next tick, as a policy does. */
+  readonly submit: <S extends Scene.Shape>(
+    scene: Scene.Contract<S>, message: S["authorizes"], ...key: S["key"] extends undefined ? [] : [key: S["key"]]
   ) => void
   /** The members of every later tick, in slot order. */
   readonly roster: (members: readonly Player.Id[]) => void
   /** What the node's `$.input` held on the last tick. */
-  readonly input: <C extends Scene.AnyContract>(scene: C, ...key: Address<C>) =>
-    { readonly [K in keyof ShapeIn<C>["input"]]: ActionValue<ShapeIn<C>["input"][K]> } | undefined
-  /** Every event of every tick so far, in tick order. */
-  readonly events: readonly Fact[]
+  readonly input: <C extends Scene.AnyContract>(scene: C, ...key: Address<C>) => Values<ShapeIn<C>["input"]> | undefined
+  /** What the scenes emitted in every tick so far, in tick order. */
+  readonly emitted: readonly Fact[]
   /** The frames of every tick so far, which is what a replay needs. */
   readonly recording: readonly Input[]
   /** Messages the stubs received, in delivery order. */
@@ -76,8 +75,6 @@ interface Settings {
   readonly seed?: number
   /** Members of the first tick, in slot order. Two players by default. */
   readonly roster?: readonly Player.Id[]
-  /** The member whose frame may carry a `Message.authority`. */
-  readonly authority?: Player.Id
 }
 
 let delivered = 0
@@ -85,7 +82,7 @@ let delivered = 0
 /** A scene with no logic of its own: it answers reads with a fixed value and writes down what it is sent. */
 function stubbed(contract: Scene.AnyContract, shares: () => unknown, log: Received[]): Record_ {
   const compiled = compiledOf(contract)
-  const tags = Object.keys(compiled?.messages ?? {})
+  const tags = Object.keys(compiled?.accepts ?? {})
   const update = Object.fromEntries(tags.map(tag => [
     tag,
     ($: { readonly body: unknown }) => {
@@ -145,21 +142,24 @@ function open(
   let before = state
   let last: Input = { roster: members, frames: {} }
   const actions = new Map<string, Map<string, number | Press>>()
-  const queued = new Map<string, Note[]>()
-  const events: Fact[] = []
+  const pressed = new Map<string, Pressable[]>()
+  let notes: readonly Note[] = []
+  const emitted: Fact[] = []
   const recording: Input[] = []
 
   const own = (player: string) => actions.get(player) ?? actions.set(player, new Map()).get(player)!
-  const frameOf = (player: string): Frame => ({
-    actions: Object.fromEntries(own(player)),
-    groups: [],
-    messages: (queued.get(player) ?? []) as unknown as Frame["messages"]
-  })
+  /** The first member plays the authority, which any member could: a session names one of its own. */
+  const frameOf = (player: string, slot: number): Frame =>
+    raise({
+      actions: Object.fromEntries(own(player)),
+      groups: [],
+      messages: slot === 0 ? notes as unknown as Frame["messages"] : []
+    }, ...pressed.get(player) ?? [])
   const pathOf = (scene: Scene.AnyContract, key: string | undefined) => nodeAt(state, scene.name, key)?.path
 
   return {
     get state() { return state },
-    get events() { return events },
+    get emitted() { return emitted },
     get recording() { return recording },
     get sent() {
       return stubs.flatMap(entry => entry["~arcadekit/Stub"].log)
@@ -171,20 +171,22 @@ function open(
       for (let i = 0; i < ticks; i++) {
         const input: Input = {
           roster: members,
-          frames: Object.fromEntries(members.map(player => [player, frameOf(player)])),
-          ...(settings.authority !== undefined && { authority: settings.authority })
+          frames: Object.fromEntries(members.map((player, slot) => [player, frameOf(player, slot)])),
+          ...(members[0] !== undefined && { authority: members[0] })
         }
         before = state
         last = input
         recording.push(input)
-        state = game.tick(state, input, { emitted: fact => events.push(fact) })
+        // Taken before the tick runs, so one that throws leaves nothing behind for the next, as in a session.
+        pressed.clear()
+        notes = []
+        state = game.tick(state, input, { emitted: fact => emitted.push(fact) })
         for (const values of actions.values()) {
           for (const [action, value] of values) {
             if (typeof value === "object" && value.pressed) values.set(action, { held: value.held, pressed: false })
             if (typeof value === "object" && !value.held) values.delete(action)
           }
         }
-        queued.clear()
       }
     },
     hold(player, action, value) {
@@ -197,18 +199,23 @@ function open(
       if (value === false) values.set(action.id, { held: false, pressed: false })
       else values.set(action.id, { held: true, pressed: true })
     },
-    press(player, action) {
-      this.hold(player, action, true as never)
+    raise(player, input) {
+      pressed.set(player, [...pressed.get(player) ?? [], input])
+    },
+    press(player, input) {
+      if ("data" in input) {
+        this.raise(player, input)
+        return this.tick()
+      }
+      this.hold(player, input, true)
       this.tick()
-      this.hold(player, action, false as never)
+      this.hold(player, input, false)
       this.tick()
     },
-    submit(player, scene, message, ...key) {
-      const to = pathOf(scene, key[0] === undefined ? undefined : String(key[0]))
-      if (to === undefined) return
-      const notes = queued.get(player) ?? []
-      notes.push({ to, tag: (message as { readonly _tag: string })._tag, body: message })
-      queued.set(player, notes)
+    submit(scene, message, ...key) {
+      const { key: at, message: body } = Policy.submit(scene, message, ...key)
+      const to = pathOf(scene, at)
+      if (to !== undefined) notes = [...notes, { to, tag: body._tag, body }]
     },
     roster(next) {
       members = next
@@ -217,10 +224,8 @@ function open(
     input(scene, ...key) {
       const path = pathOf(scene, key[0] === undefined ? undefined : String(key[0]))
       if (path === undefined) return undefined
-      const read = game.reading(before, last, path)
-      const ids = compiledOf(scene)?.ids ?? {}
-      return Object.fromEntries(Object.entries(ids).map(([name, action]) =>
-        [name, action.control._tag === "Axis" ? read[action.id] ?? 0 : (read[action.id] ?? 0) !== 0])) as never
+      const values = game.reading(before, last, path)
+      return { ...reading(compiledOf(scene)?.ids ?? {}, action => values[action]) } as never
     },
     checkpoint: () => save(game, state),
     restore(checkpoint) {
@@ -273,14 +278,19 @@ export interface Local<E = never, R = never> {
   readonly state: State
   readonly tick: (ticks?: number) => Effect.Effect<void, TickFailed | E, Scope.Scope | R>
   /** Hold a control on a seat until it is set again. It goes through the same routing as hardware. */
-  readonly hold: <const A extends Action>(seat: number, action: A, value: ActionValue<A>) => Effect.Effect<void>
-  /** Hold for one tick, release for one tick. */
-  readonly press: (seat: number, action: Action<string, Button>) => Effect.Effect<void, TickFailed | E, Scope.Scope | R>
+  readonly hold: <const A extends Action<string, Axis | Button>>(seat: number, action: A, value: Value<A>) => Effect.Effect<void>
+  /** Hold a button for one tick and release it for one, or make a choice and run the tick that hears it. */
+  readonly press: (seat: number, input: Pressable) => Effect.Effect<void, TickFailed | E, Scope.Scope | R>
+  /**
+   * Press a button or make a choice in the next tick, as a click in this node's view would: for the seat that view
+   * speaks for, and not at all while a scene elsewhere captures everything. It throws when the node does not exist.
+   */
+  readonly click: <C extends Scene.AnyContract>(scene: C, input: Pressable, ...key: Address<C>) => Effect.Effect<void>
   /** Press a physical button through the seat's bindings, for rebinding screens and buttons bound to two actions. */
   readonly tap: (seat: number, source: ButtonSource) => Effect.Effect<void, TickFailed | E, Scope.Scope | R>
-  /** Raise a message as this node's view would. It throws when the node does not exist. */
-  readonly send: <C extends Scene.AnyContract>(
-    scene: C, message: { readonly _tag: string }, ...key: Address<C>
+  /** Raise a message of a local scene as its own view would. It throws when the node does not exist. */
+  readonly send: <C extends Scene.Contract<Scene.Shape & { readonly tier: "local" }>>(
+    scene: C, message: ShapeIn<C>["accepts"], ...key: Address<C>
   ) => Effect.Effect<void>
   /** The model of a node of either tier, or `undefined` when it does not exist. */
   readonly model: <C extends Scene.AnyContract>(
@@ -291,9 +301,8 @@ export interface Local<E = never, R = never> {
     scene: C, ...key: Address<C>
   ) => Effect.Effect<ShapeIn<C>["world"] | undefined>
   /** What the node's `$.input` holds this tick, through the routing of its own tier. */
-  readonly input: <C extends Scene.AnyContract>(scene: C, ...key: Address<C>) => Effect.Effect<
-    { readonly [K in keyof ShapeIn<C>["input"]]: ActionValue<ShapeIn<C>["input"][K]> } | undefined
-  >
+  readonly input: <C extends Scene.AnyContract>(scene: C, ...key: Address<C>) =>
+    Effect.Effect<Values<ShapeIn<C>["input"]> | undefined>
   /** One node as its view sees it, including the children the view places. */
   readonly view: <C extends Scene.AnyContract>(scene: C, ...key: Address<C>) => Effect.Effect<Snapshot | undefined>
   /** The frames of one session so far, which is what a replay needs. */
@@ -320,16 +329,27 @@ export function run<S extends Scene.Shape, U, B, R, R2, E = never, PR = never>(
     const tree = shell<E, PR>(screen as AnyScreen, yield* Effect.context<never>(), {
       ...options,
       record: true,
-      above: [{ scene: recordOf(BindingsLogic)!, props: { actions: declared(options.actions), saved: [] } }]
+      above: [{ scene: recordOf(BindingsLogic)!, props: { actions: sampled(options.actions), saved: [] } }]
     })
     const seats = stations(tree, options)
     const held = new Map<number, Map<string, number | Press>>()
     const own = (seat: number) => held.get(seat) ?? held.set(seat, new Map()).get(seat)!
+    /** What each seat chose, for one tick. */
+    const chosen = new Map<number, Pressable>()
     /** Physical buttons a tap put down for one tick. */
     let down: readonly ButtonSource[] = []
 
     const node = (scene: Scene.AnyContract, key: string | undefined) =>
       [...tree.snapshots().values()].find(at => at.name === scene.name && (key === undefined || at.key === key))
+    /** A test that reaches for a scene that is not there is wrong, and would otherwise pass for nothing. */
+    const raised = (
+      to: "to click in" | "to send to", scene: Scene.AnyContract, key: unknown, message: Pressable | { readonly _tag: string }
+    ) =>
+      Effect.sync(() => {
+        const at = node(scene, key === undefined ? undefined : String(key))
+        if (!at) throw new Error(`No ${scene.name}${key === undefined ? "" : `:${String(key)}`} ${to}`)
+        tree.raise({ path: at.path, message })
+      })
     const sessionAt = (scene: Scene.AnyContract) =>
       [...tree.sessions].find(([, running]) => running.program.name === scene.name)?.[1]
 
@@ -343,6 +363,8 @@ export function run<S extends Scene.Shape, U, B, R, R2, E = never, PR = never>(
         const frame = frames[String(seat)]
         if (frame) frames[String(seat)] = { ...frame, actions: { ...frame.actions, ...Object.fromEntries(actions) } }
       }
+      for (const [seat, input] of chosen) frames[String(seat)] = raise(frames[String(seat)]!, input)
+      chosen.clear()
       yield* tree.tick(frames)
       for (const source of down) {
         if (source._tag === "Key") seats.seats.forEach(seat => seat.key(source.code, false))
@@ -369,26 +391,25 @@ export function run<S extends Scene.Shape, U, B, R, R2, E = never, PR = never>(
               : { held: holding, pressed: holding && !(typeof was === "object" && was.held) }
           )
         }),
-      press: (seat, action) =>
+      press: (seat, input) =>
         Effect.gen(function*() {
-          own(seat).set(action.id, { held: true, pressed: true })
+          if ("data" in input) {
+            chosen.set(seat, input)
+            return yield* step
+          }
+          own(seat).set(input.id, { held: true, pressed: true })
           yield* step
-          own(seat).delete(action.id)
+          own(seat).delete(input.id)
           yield* step
         }),
+      click: (scene, input, ...key) => raised("to click in", scene, key[0], input),
       tap: (seat, source) =>
         Effect.gen(function*() {
           if (!seats.tap(seat, source)) down = [...down, source]
           yield* step
           yield* step
         }),
-      send: (scene, message, ...key) =>
-        Effect.sync(() => {
-          const at = node(scene, key[0] === undefined ? undefined : String(key[0]))
-          // A scene that is not there has no view to click, so the test is wrong and would pass for nothing.
-          if (!at) throw new Error(`No ${scene.name}${key[0] === undefined ? "" : `:${String(key[0])}`} to send from`)
-          tree.raise({ path: at.path, message })
-        }),
+      send: (scene, message, ...key) => raised("to send to", scene, key[0], message as { readonly _tag: string }),
       model: (scene, ...key) =>
         Effect.sync(() => node(scene, key[0] === undefined ? undefined : String(key[0]))?.model as never),
       world: (scene, ...key) =>
@@ -397,11 +418,7 @@ export function run<S extends Scene.Shape, U, B, R, R2, E = never, PR = never>(
         Effect.sync(() => {
           const at = node(scene, key[0] === undefined ? undefined : String(key[0]))
           if (!at) return undefined
-          const compiled = compiledOf(scene)
-          return Object.fromEntries(Object.entries(compiled?.ids ?? {}).map(([name, action]) => {
-            const value = at.input[action.id] ?? 0
-            return [name, action.control._tag === "Axis" ? value : value !== 0]
-          })) as never
+          return { ...reading(compiledOf(scene)?.ids ?? {}, action => at.input[action]) } as never
         }),
       view: (scene, ...key) => Effect.sync(() => node(scene, key[0] === undefined ? undefined : String(key[0]))),
       recording: scene => Effect.sync(() => sessionAt(scene)?.recording()),

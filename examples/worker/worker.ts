@@ -5,21 +5,22 @@
  * of them from the model it already has and nothing but input and confirmed commits crosses the port.
  */
 import { Schema } from "effect"
-import { Input, Event, Message, Scene } from "arcadekit"
+import { Input, Message, Scene } from "arcadekit"
 import { Scalar } from "arcadekit/math"
 
 /** The thread is the room. Both ends name the same match and sign with the same build. */
 export const room = "little-current"
 export const signature = "little-current/1"
 
-export class Turned extends Event.make("Turned") {}
-export class Turn extends Message.player("Turn") {}
-export class Pause extends Message.player("Pause") {}
-export class Dive extends Message.player("Dive", { input: { by: Schema.Int } }) {}
-
-export const Pad = Input.actions("current", {
-  dive: Input.axis([Input.keys("ArrowUp", "ArrowDown"), Input.padAxis("LeftY")], { steps: 127 })
+export const Pad = Input.actions("Current", {
+  Dive: Input.axis([Input.keys("ArrowUp", "ArrowDown"), Input.padAxis("LeftY")], { steps: 127 }),
+  /** The page's dive buttons: which way one of them steers while it is down, and 0 once it is let go. */
+  Steer: Input.choice({ by: Schema.Int }),
+  Turn: Input.button(),
+  Pause: Input.button()
 })
+
+export class Turned extends Message.make("Turned") {}
 
 const shoal = Schema.Struct({
   x: Schema.Finite,
@@ -37,23 +38,22 @@ export type Model = typeof shoal.Type
 export const Current = Scene.simulation({
   name: "LittleCurrent",
   model: shoal,
-  messages: [Turn, Pause, Dive],
-  events: [Turned],
-  input: { dive: Pad.dive },
+  emits: [Turned],
+  input: Pad,
   shares: ({ model }) => model
 })
 
 export const CurrentLogic = Current.logic({
   init: () => ({ x: 330, y: 208, direction: 1, turns: 0, steps: 0, steering: 0, running: true }),
-  update: {
+  on: {
     Turn: $ => $.evolve({ direction: d => -d, turns: n => n + 1 }).emit(new Turned()),
     Pause: $ => $.evolve({ running: on => !on }),
-    Dive: ($, { by }) => $.evolve({ steering: Scalar.clamp(by, -1, 1) })
+    Steer: ($, { by }) => $.evolve({ steering: Scalar.clamp(by, -1, 1) })
   },
   step: $ => $.model.running
     ? $.evolve({
       x: x => Scalar.wrap(x + $.model.direction * 2, 0, 800),
-      y: y => Scalar.clamp(y + ($.input.dive + $.model.steering) * 4, 60, 334),
+      y: y => Scalar.clamp(y + ($.input.Dive + $.model.steering) * 4, 60, 334),
       steps: n => n + 1
     })
     : $

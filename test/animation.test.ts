@@ -4,7 +4,7 @@ import { Effect, Schema } from "effect"
 import { Player } from "arcadekit"
 import { Animation } from "arcadekit/animation"
 import { Story } from "arcadekit/testing"
-import { end, flight, Jump, Post, PostLogic } from "../examples/animation/animation.ts"
+import { end, flight, Post, PostLogic, Wings } from "../examples/animation/animation.ts"
 
 const sheet = Animation.sheet({ width: 32, height: 16, columns: 3, rows: 2, margin: 1, spacing: 2 })
 const pet = Animation.define({
@@ -90,13 +90,13 @@ it.effect("the catch marker awards each on-time letter once and rejects a second
   const ticks: number[] = []
   let seen = 0
   for (let i = 0; i < end; i++) {
-    const jumping = i % flight === 26
-    if (jumping) for (const message of [new Jump(), new Jump()]) story.submit(keeper, Post, message)
+    const jumping = i % flight === 26, again = i % flight === 27
+    if (jumping || again) story.raise(keeper, Wings.Flap)
     story.tick()
-    const facts = story.events.slice(seen)
-    seen = story.events.length
-    // The second jump of a tick lands mid-leap, so it is refused.
-    if (jumping) assert.equal(facts[1]?.tag, "Busy")
+    const facts = story.emitted.slice(seen)
+    seen = story.emitted.length
+    // The second flap comes mid-leap, so it is refused.
+    if (again) assert.equal(facts[0]?.tag, "Busy")
     if (facts.some(fact => fact.tag === "Delivered")) ticks.push(story.state.tick)
   }
   assert.equal(story.model(Post)?.score, 5)

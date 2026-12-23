@@ -2,25 +2,25 @@
 import * as Context from "effect/Context"
 import { Deferred, Effect, Layer, Ref, Schema } from "effect"
 import { describe, expect, it } from "vitest"
-import { Input, Event, Message, Policy, Scene, Session } from "arcadekit"
+import { Input, Message, Policy, Scene, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
 
-class Crossed extends Event.make("Crossed", { lap: Schema.Int }) {}
-class Stamp extends Message.authority("Stamp", { input: { note: Schema.String } }) {}
+class Crossed extends Message.make("Crossed", { lap: Schema.Int }) {}
+class Stamp extends Message.authority("Stamp", { note: Schema.String }) {}
 
 const Harbor = Scene.simulation({
   name: "Harbor",
   model: Schema.Struct({ lap: Schema.Int, stamp: Schema.String }),
-  messages: [Stamp],
-  events: [Crossed],
+  accepts: [Stamp],
+  emits: [Crossed],
   shares: ({ model }) => model
 })
 
 const HarborLogic = Harbor.logic({
   init: () => ({ lap: 0, stamp: "" }),
-  update: { Stamp: ($, { note }) => $.evolve({ stamp: note }) },
-  // One crossing on tick 2, so a policy has exactly one confirmed event to answer.
+  on: { Stamp: ($, { note }) => $.evolve({ stamp: note }) },
+  // One crossing on tick 2, so a policy has exactly one confirmed message to answer.
   step: $ => $.tick === 2 ? $.evolve({ lap: 1 }).emit(new Crossed({ lap: 1 })) : $
 })
 
@@ -40,12 +40,12 @@ const ledgerLayer = Layer.effect(Ledger)(Effect.map(Ref.make<readonly number[]>(
 })))
 
 describe("a policy of a session a local tree opened", () => {
-  it("runs on the confirmed event and submits its result into the simulation", () =>
+  it("runs on a confirmed message and submits its result into the simulation", () =>
     Effect.runPromise(Effect.scoped(Effect.provide(
       Effect.gen(function*() {
         const ledger = yield* Ledger
-        const record = Policy.onConfirmed(Harbor, Crossed).make(({ event }) =>
-          Effect.map(ledger.note(event.lap), note => [Policy.submit(Harbor, new Stamp({ note }))]))
+        const record = Policy.onConfirmed(Harbor, Crossed).make(({ message }) =>
+          Effect.map(ledger.note(message.lap), note => [Policy.submit(Harbor, new Stamp({ note }))]))
         const story = yield* Story.run(DockView, { policies: [record] })
 
         yield* story.tick(4)
@@ -55,12 +55,12 @@ describe("a policy of a session a local tree opened", () => {
       ledgerLayer
     ))))
 
-  it("hears each confirmed event once, however long the tree runs", () =>
+  it("hears each confirmed message once, however long the tree runs", () =>
     Effect.runPromise(Effect.scoped(Effect.provide(
       Effect.gen(function*() {
         const ledger = yield* Ledger
-        const record = Policy.onConfirmed(Harbor, Crossed).make(({ event }) =>
-          Effect.as(ledger.note(event.lap), []))
+        const record = Policy.onConfirmed(Harbor, Crossed).make(({ message }) =>
+          Effect.as(ledger.note(message.lap), []))
         const story = yield* Story.run(DockView, { policies: [record] })
 
         yield* story.tick(12)
@@ -91,8 +91,8 @@ describe("a policy of a session a local tree opened", () => {
       expect(yield* Effect.flip(broken.tick(1))).toBe("no ledger")
       expect(yield* Effect.flip(broken.tick(1))).toBe("no ledger")
 
-      class Beat extends Event.make("Beat") {}
-      const Drum = Scene.simulation({ name: "Drum", events: [Beat] })
+      class Beat extends Message.make("Beat") {}
+      const Drum = Scene.simulation({ name: "Drum", emits: [Beat] })
       const stuck = Policy.onConfirmed(Drum, Beat).make(() => Effect.never)
       const session = yield* Session.run(
         Session.local(Drum.logic({ step: $ => $.emit(new Beat()) })), { policies: [stuck] })

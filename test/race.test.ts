@@ -4,46 +4,47 @@ import { Effect } from "effect"
 import { Player } from "arcadekit"
 import { Story } from "arcadekit/testing"
 import {
-  Boost, Boosted, CoolingDown, Empty, Finished, Race, RaceLogic, RaceOver
+  Boosted, CoolingDown, Empty, Finished, Pad, Race, RaceLogic, RaceOver
 } from "../examples/race/race.ts"
 
 const you = Player.Id.make("0")
+const rival = Player.Id.make("1")
 
 const start = (runId: string) => Effect.gen(function*() {
-  const story = yield* Story.simulate(RaceLogic, { props: { runId }, roster: [you], seed: 9 })
+  const story = yield* Story.simulate(RaceLogic, { props: { runId }, roster: [you, rival], seed: 9 })
   return {
     story,
     get model() { return story.model(Race)! },
-    /** Run some ticks with these boosts in the first one, and hand back what they emitted. */
-    run(ticks = 1, boosts = 0) {
-      const before = story.events.length
-      for (let i = 0; i < boosts; i++) story.submit(you, Race, new Boost())
+    /** Run some ticks with these players boosting in the first one, and hand back what they emitted. */
+    run(ticks = 1, ...boosting: readonly Player.Id[]) {
+      const before = story.emitted.length
+      for (const player of boosting) story.raise(player, Pad.Boost)
       story.tick(ticks)
-      return story.events.slice(before).map(fact => fact.body)
+      return story.emitted.slice(before).map(fact => fact.body)
     }
   }
 })
 
 it.effect("a boost is legal on the exact cooldown boundary", () => Effect.gen(function*() {
   const race = yield* start("r7")
-  assert.deepEqual(race.run(1, 1), [new Boosted({ readyAt: 31 })])
+  assert.deepEqual(race.run(1, you), [new Boosted({ readyAt: 31 })])
   assert.deepEqual([race.model.distance, race.model.charges], [13, 1])
-  assert.deepEqual(race.run(1, 1), [new CoolingDown({ remaining: 29 })])
+  assert.deepEqual(race.run(1, you), [new CoolingDown({ remaining: 29 })])
   assert.deepEqual([race.model.distance, race.model.charges], [14, 1])
   assert.deepEqual(race.run(28), [])
-  assert.deepEqual(race.run(1, 1), [new Boosted({ readyAt: 61 })])
+  assert.deepEqual(race.run(1, you), [new Boosted({ readyAt: 61 })])
   assert.deepEqual([race.model.distance, race.model.charges], [55, 0])
-  assert.deepEqual(race.run(1, 1), [new Empty()])
+  assert.deepEqual(race.run(1, you), [new Empty()])
   assert.deepEqual(race.run(44), [new Finished({ runId: "r7", ticks: 76 })])
   assert.deepEqual([race.model.distance, race.model.finished], [100, true])
-  assert.deepEqual(race.run(1, 1), [new RaceOver()])
+  assert.deepEqual(race.run(1, you), [new RaceOver()])
   assert.equal(race.model.ticks, 76)
 }))
 
-it.effect("two boosts in one tick see each other's changes", () => Effect.gen(function*() {
+it.effect("a tick takes one boost, however many players press it", () => Effect.gen(function*() {
   const race = yield* start("same-tick")
   const before = race.model
-  assert.deepEqual(race.run(1, 2), [new Boosted({ readyAt: 31 }), new CoolingDown({ remaining: 30 })])
+  assert.deepEqual(race.run(1, rival, you), [new Boosted({ readyAt: 31 })])
   assert.equal(race.model.charges, 1)
   assert.equal(before.charges, 2)
 }))
@@ -51,7 +52,7 @@ it.effect("two boosts in one tick see each other's changes", () => Effect.gen(fu
 it.effect("an overshoot emits both facts in order and clamps before checking invariants", () => Effect.gen(function*() {
   const race = yield* start("late")
   assert.deepEqual(race.run(97), [])
-  assert.deepEqual(race.run(1, 1), [new Boosted({ readyAt: 128 }), new Finished({ runId: "late", ticks: 98 })])
+  assert.deepEqual(race.run(1, you), [new Boosted({ readyAt: 128 }), new Finished({ runId: "late", ticks: 98 })])
   assert.equal(race.model.distance, 100)
 }))
 
@@ -70,10 +71,9 @@ it.effect.each([[1, 14], [15, 30], [31, 50], [51, 105]] as const)(
       const finish = second ? Math.max(76, b) : afterFirst
       const saveAt = 1 + (27 * a + 13 * b) % 104
       story.restore(beginning)
-      const before = story.events.length
+      const before = story.emitted.length
       for (let t = 1; t <= 105; t++) {
-        if (t === a) story.submit(you, Race, new Boost())
-        if (t === b) story.submit(you, Race, new Boost())
+        if (t === a || t === b) story.raise(you, Pad.Boost)
         story.tick()
         if (t === saveAt) story.restore(story.checkpoint())
         const model = story.model(Race)!
@@ -84,7 +84,7 @@ it.effect.each([[1, 14], [15, 30], [31, 50], [51, 105]] as const)(
         assert.equal(model.distance, Math.min(100, t + 12 * n))
         assert.equal(model.finished, t >= finish)
       }
-      const finishes = story.events.slice(before).filter(fact => fact.tag === "Finished")
+      const finishes = story.emitted.slice(before).filter(fact => fact.tag === "Finished")
       assert.deepEqual(finishes.map(fact => (fact.body as Finished).ticks), [finish])
     }
   }

@@ -6,9 +6,7 @@ import { RpcTest } from "effect/rpc"
 import { Browser } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
 import { party } from "../examples/social/party.ts"
-import {
-  ChatPanel, JoinParty, LeaveParty, makePanel, Social, SubmitChat
-} from "../examples/social/social.ts"
+import { Chat, ChatPanel, makePanel, Social } from "../examples/social/social.ts"
 
 /** Tick until a counter reaches this many, so no case sleeps a set time and then asserts. */
 const counted = (story: Story.Local, read: () => number, wanted: number) =>
@@ -89,27 +87,27 @@ it.live("runs one party feed at a time, and retires it when the panel joins anot
     yield* story.tick()
     assert.deepEqual(feeds, { open: 0, closed: 0 })
 
-    yield* story.send(ChatPanel, new JoinParty({ party: "alpha" }))
+    yield* story.click(ChatPanel, Chat.Join({ party: "alpha" }))
     assert.equal(yield* counted(story, () => feeds.open, 1), 1)
     member.invite("alpha", "Grace")
     yield* waitFor(story, last, 20)
     assert.deepEqual(yield* last(), { _tag: "PartyInvite", partyId: "alpha", invitedBy: "Grace" })
 
     // Joining the party it is already in is the feed that is already running, and keeps what it has shown.
-    yield* story.send(ChatPanel, new JoinParty({ party: "alpha" }))
+    yield* story.click(ChatPanel, Chat.Join({ party: "alpha" }))
     yield* story.tick(4)
     assert.deepEqual(feeds, { open: 1, closed: 0 })
     assert.deepEqual(yield* last(), { _tag: "PartyInvite", partyId: "alpha", invitedBy: "Grace" })
 
     // Another party is another key: the first feed is retired and a second one starts in its place.
-    yield* story.send(ChatPanel, new JoinParty({ party: "beta" }))
+    yield* story.click(ChatPanel, Chat.Join({ party: "beta" }))
     assert.equal(yield* counted(story, () => feeds.open, 2), 2)
     assert.equal(yield* counted(story, () => feeds.closed, 1), 1)
     assert.equal((yield* story.model(ChatPanel))?.party, "beta")
     assert.equal(yield* last(), null)
 
     // Leaving retires that one too, and what the party says afterwards reaches nobody.
-    yield* story.send(ChatPanel, new LeaveParty())
+    yield* story.click(ChatPanel, Chat.Leave)
     assert.equal(yield* counted(story, () => feeds.closed, 2), 2)
     member.invite("beta", "Grace")
     yield* waitFor(story, last, 20)
@@ -118,7 +116,7 @@ it.live("runs one party feed at a time, and retires it when the panel joins anot
     assert.equal(feeds.open, 2)
 
     // Coming back is a third feed, and it is handed what the party kept for this member.
-    yield* story.send(ChatPanel, new JoinParty({ party: "beta" }))
+    yield* story.click(ChatPanel, Chat.Join({ party: "beta" }))
     assert.equal(yield* counted(story, () => feeds.open, 3), 3)
     yield* waitFor(story, last, 20)
     assert.deepEqual(yield* last(), { _tag: "PartyInvite", partyId: "beta", invitedBy: "Grace" })
@@ -132,10 +130,10 @@ it.live("posts a chat line through its own command lane and keeps a refusal on t
     const client = yield* RpcTest.makeClient(Social).pipe(Effect.provide(member.handlers))
     const story = yield* Story.run(page(client))
     yield* story.tick()
-    yield* story.send(ChatPanel, new JoinParty({ party: "alpha" }))
+    yield* story.click(ChatPanel, Chat.Join({ party: "alpha" }))
     yield* story.tick(4)
 
-    yield* story.send(ChatPanel, new SubmitChat({ text: "first lap" }))
+    yield* story.click(ChatPanel, Chat.Say({ text: "first lap" }))
     yield* waitFor(story, () => Effect.map(story.model(ChatPanel), model => model?.last), 20)
     assert.deepEqual((yield* story.model(ChatPanel))?.last, {
       _tag: "ChatLine", author: "Ada", id: "1", text: "first lap"
@@ -143,7 +141,7 @@ it.live("posts a chat line through its own command lane and keeps a refusal on t
     assert.equal((yield* story.model(ChatPanel))?.failure, null)
 
     muted = true
-    yield* story.send(ChatPanel, new SubmitChat({ text: "second lap" }))
+    yield* story.click(ChatPanel, Chat.Say({ text: "second lap" }))
     yield* waitFor(story, () => Effect.map(story.model(ChatPanel), model => model?.failure), 20)
     assert.equal((yield* story.model(ChatPanel))?.failure, "Muted")
   })), 15000)

@@ -1,5 +1,5 @@
 import * as Schema from "effect/Schema"
-import type * as Event from "../Event.js"
+import type * as Message from "../Message.js"
 
 interface Timer<S extends string> {
   readonly value: S
@@ -20,28 +20,28 @@ export interface Frame<N extends string, S extends string> {
   readonly entered: readonly S[]
 }
 
-type Target<S extends string, E> = S | {
+type Target<S extends string, M> = S | {
   readonly target: S
-  readonly when: (event: E, state: State<string, S>) => boolean
+  readonly when: (message: M, state: State<string, S>) => boolean
 }
 
-type Transitions<S extends string, E extends Event.Any> = {
-  readonly [A in E as A["tag"]]?: Target<S, A["Type"]> | readonly Target<S, A["Type"]>[]
+type Transitions<S extends string, M extends Message.Any> = {
+  readonly [A in M as A["tag"]]?: Target<S, A["Type"]> | readonly Target<S, A["Type"]>[]
 }
 
-export interface Mode<S extends string, E extends Event.Any> {
+export interface Mode<S extends string, M extends Message.Any> {
   readonly parent?: S
   readonly initial?: S
-  readonly on?: [E] extends [never] ? never : Transitions<S, E>
+  readonly on?: [M] extends [never] ? never : Transitions<S, M>
   readonly after?: { readonly ticks: number; readonly target: S }
 }
 
-export interface Chart<N extends string, S extends string, E extends Event.Any> {
+export interface Chart<N extends string, S extends string, M extends Message.Any> {
   readonly name: N
   readonly schema: Schema.Codec<State<N, S>>
   readonly initial: () => State<N, S>
-  /** Deliver one event without advancing time. */
-  readonly send: (state: State<N, S>, event: E["Type"]) => Frame<N, S>
+  /** Deliver one message without advancing time. */
+  readonly send: (state: State<N, S>, message: M["Type"]) => Frame<N, S>
   /** Advance the active timers by one tick. At most one transition fires. */
   readonly step: (state: State<N, S>) => Frame<N, S>
   readonly matches: (state: State<N, S>, value: S) => boolean
@@ -51,16 +51,17 @@ const ticks = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 const empty = Object.freeze([])
 
 /** Compile a hierarchy with one active leaf. No clocks or mutable agent state live in the definition. */
-export function make<const N extends string, const S extends string, const Events extends readonly Event.Any[] = readonly []>(
+export function make<const N extends string, const S extends string, const Accepts extends readonly Message.Any[] = readonly []>(
   spec: {
     readonly name: N
     readonly initial: NoInfer<S>
-    readonly events?: Events
-    readonly states: { readonly [K in S]: Mode<NoInfer<S>, NoInfer<Events>[number]> }
+    /** What the chart can be told. `on` in a state says where each one leads. */
+    readonly accepts?: Accepts
+    readonly states: { readonly [K in S]: Mode<NoInfer<S>, NoInfer<Accepts>[number]> }
   }
-): Chart<N, S, Events[number]> {
+): Chart<N, S, Accepts[number]> {
   type Current = State<N, S>
-  type Message = Events[number]["Type"]
+  type Accepted = Accepts[number]["Type"]
   const { name, initial, states } = spec
   const names = Object.keys(states) as S[]
   if (!name.trim() || !names.length || names.some(k => !k.trim())) throw new TypeError("Expected a named chart and states")
@@ -70,16 +71,16 @@ export function make<const N extends string, const S extends string, const Event
     return key
   }
   check(initial)
-  const events = new Map<string, (value: unknown) => boolean>()
-  for (const e of spec.events ?? []) {
-    if (e.kind !== "Event" || events.has(e.tag)) throw new TypeError(`Invalid or duplicate event ${e.tag}`)
-    events.set(e.tag, Schema.is(e))
+  const accepts = new Map<string, (value: unknown) => boolean>()
+  for (const message of spec.accepts ?? []) {
+    if (accepts.has(message.tag)) throw new TypeError(`${name} declares ${message.tag} twice`)
+    accepts.set(message.tag, Schema.is(message))
   }
 
   const paths = new Map<S, readonly S[]>()
   const defaults = new Map<S, S>()
   const timers = new Map<S, { ticks: number; target: S }>()
-  const handlers = new Map<S, Map<string, readonly Target<S, Message>[]>>()
+  const handlers = new Map<S, Map<string, readonly Target<S, Accepted>[]>>()
   for (const key of names) {
     const mode = states[key]
     const path: S[] = []
@@ -100,11 +101,11 @@ export function make<const N extends string, const S extends string, const Event
       if (!Number.isSafeInteger(ticks) || ticks < 1) throw new RangeError("Expected a positive timer in ticks")
       timers.set(key, { ticks, target: check(target) })
     }
-    const table = new Map<string, readonly Target<S, Message>[]>()
-    // The event registry checks the tag and payload before dispatch to this table.
+    const table = new Map<string, readonly Target<S, Accepted>[]>()
+    // `send` checks the tag and the fields of a message before it looks in this table.
     for (const [tag, raw] of Object.entries(mode.on ?? {})) {
-      if (!events.has(tag)) throw new TypeError(`Unknown event ${tag}`)
-      const choices: readonly Target<S, Message>[] = Array.isArray(raw) ? raw : [raw]
+      if (!accepts.has(tag)) throw new TypeError(`${name} does not list ${tag} in accepts`)
+      const choices: readonly Target<S, Accepted>[] = Array.isArray(raw) ? raw : [raw]
       if (!choices.length) throw new TypeError(`Missing transition for ${key}.${tag}`)
       table.set(tag, choices.map((choice, i) => {
         if (typeof choice === "string") {
@@ -174,16 +175,16 @@ export function make<const N extends string, const S extends string, const Event
       verify(s)
       return paths.get(s.value)!.includes(check(value))
     },
-    send(s: Current, event: Message) {
+    send(s: Current, message: Accepted) {
       verify(s)
-      if (!events.get(event._tag)?.(event)) throw new TypeError(`Invalid event for ${name}`)
+      if (!accepts.get(message._tag)?.(message)) throw new TypeError(`Invalid message for ${name}`)
       const path = paths.get(s.value)!
       for (let i = path.length - 1; i >= 0; i--) {
-        const choices = handlers.get(path[i]!)!.get(event._tag)
+        const choices = handlers.get(path[i]!)!.get(message._tag)
         if (!choices) continue
         for (const choice of choices) {
           if (typeof choice === "string") return transition(s, choice)
-          const allowed = choice.when(event, s)
+          const allowed = choice.when(message, s)
           if (typeof allowed !== "boolean") throw new TypeError("A transition guard must return a boolean")
           if (allowed) return transition(s, choice.target)
         }

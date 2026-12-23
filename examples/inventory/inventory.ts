@@ -3,10 +3,10 @@
  *
  * The simulation owns the items and nothing else. Which order is selected, which stack is held and what the last
  * action was are this machine's business, so they live in the local scene around it, which learns how each attempt
- * ended from the events the shop confirms.
+ * ended from what the shop emits.
  */
 import { Result, Schema } from "effect"
-import { Event, Message, Scene, Session } from "arcadekit"
+import { Input, Message, Scene, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Crafting, Inventory } from "arcadekit/inventory"
 
@@ -43,30 +43,31 @@ export const complete = (m: Model, id: Potion) => Satchel.count(m.delivered, id)
 export const ready = (m: Model, id: Potion) => Satchel.count(m.bag, id) === orders[id].batches
 export const coins = (m: Model) => sequence.reduce((n, id) => n + (complete(m, id) ? orders[id].coins : 0), 0)
 
-class Gathered extends Event.make("Gathered", { item: ingredient }) {}
-class Moved extends Event.make("Moved") {}
-class Returned extends Event.make("Returned") {}
-class Brewed extends Event.make("Brewed", { recipe: Book.recipe }) {}
-class Delivered extends Event.make("Delivered", { recipe: Book.recipe }) {}
-class Blocked extends Event.make("Blocked", { reason: Satchel.failure }) {}
-class AlreadyBrewed extends Event.make("AlreadyBrewed") {}
-class KeepPotion extends Event.make("KeepPotion") {}
+class Gathered extends Message.make("Gathered", { item: ingredient }) {}
+class Moved extends Message.make("Moved") {}
+class Returned extends Message.make("Returned") {}
+class Brewed extends Message.make("Brewed", { recipe: Book.recipe }) {}
+class Delivered extends Message.make("Delivered", { recipe: Book.recipe }) {}
+class Blocked extends Message.make("Blocked", { reason: Satchel.failure }) {}
+class AlreadyBrewed extends Message.make("AlreadyBrewed") {}
+class KeepPotion extends Message.make("KeepPotion") {}
 
-export class Gather extends Message.player("Gather", { input: { item: ingredient } }) {}
-export class Move extends Message.player("Move", {
-  input: { from: Satchel.slot, to: Satchel.slot, one: Schema.Boolean }
-}) {}
-export class ReturnItem extends Message.player("ReturnItem", { input: { slot: Satchel.slot } }) {}
-export class Brew extends Message.player("Brew", { input: { recipe: Book.recipe } }) {}
-export class Deliver extends Message.player("Deliver", { input: { recipe: Book.recipe } }) {}
+/** What the apprentice does in the shop. */
+export const Shop = Input.actions("Shop", {
+  Gather: Input.choice({ item: ingredient }),
+  Move: Input.choice({ from: Satchel.slot, to: Satchel.slot, one: Schema.Boolean }),
+  Return: Input.choice({ slot: Satchel.slot }),
+  Brew: Input.choice({ recipe: Book.recipe }),
+  Deliver: Input.choice({ recipe: Book.recipe })
+})
 
 const blocked = (reason: typeof Satchel.failure.Type) => new Blocked({ reason })
 
 export const Moonbrew = Scene.simulation({
   name: "Moonbrew",
   model,
-  messages: [Gather, Move, ReturnItem, Brew, Deliver],
-  events: [Gathered, Moved, Returned, Brewed, Delivered, Blocked, AlreadyBrewed, KeepPotion],
+  input: Shop,
+  emits: [Gathered, Moved, Returned, Brewed, Delivered, Blocked, AlreadyBrewed, KeepPotion],
   shares: ({ model }) => model,
   invariants: {
     "Each order is paid at most once": ({ model: m }) =>
@@ -75,7 +76,7 @@ export const Moonbrew = Scene.simulation({
 })
 export const MoonbrewLogic = Moonbrew.logic({
   init: start,
-  update: {
+  on: {
     Gather($, { item }) {
       const result = Satchel.add($.model.bag, { [item]: 1 })
       return Result.isFailure(result) ? $.emit(blocked(result.failure))
@@ -86,7 +87,7 @@ export const MoonbrewLogic = Moonbrew.logic({
       return Result.isFailure(result) ? $.emit(blocked(result.failure))
         : $.evolve({ bag: result.success }).emit(new Moved())
     },
-    ReturnItem($, { slot }) {
+    Return($, { slot }) {
       const stack = $.model.bag.slots[slot]
       if (stack && Schema.is(Book.recipe)(stack.item)) return $.emit(new KeepPotion())
       const result = Satchel.discard($.model.bag, slot, 1)
@@ -122,13 +123,15 @@ export function explain(problem: typeof Satchel.failure.Type) {
   }
 }
 
-export class Choose extends Message.make("Choose", { input: { recipe: Book.recipe } }) {}
-export class Touch extends Message.make("Touch", { input: { slot: Satchel.slot } }) {}
-export class Split extends Message.make("Split") {}
-export class Return extends Message.make("Return") {}
-export class Act extends Message.make("Act") {}
-export class Pluck extends Message.make("Pluck", { input: { item: ingredient } }) {}
-export class Again extends Message.make("Again") {}
+/** What the apprentice does at the bench, which the bench turns into what the shop is asked for. */
+export const Hands = Input.actions("Hands", {
+  Choose: Input.choice({ recipe: Book.recipe }),
+  Touch: Input.choice({ slot: Satchel.slot }),
+  Split: Input.button(),
+  Return: Input.button(),
+  Act: Input.button(),
+  Again: Input.button()
+})
 
 const shell = Schema.Struct({
   run: Schema.Int,
@@ -141,15 +144,30 @@ export type Shell = typeof shell.Type
 const fresh: Shell = { run: 0, recipe: sequence[0]!, selected: null, split: false, note: null }
 
 /** The workshop around the shop: what the apprentice has selected, and what the shop last said about it. */
-export const Bench = Scene.local({
-  name: "Bench", model: shell, messages: [Choose, Touch, Split, Return, Act, Pluck, Again]
-})
+export const Bench = Scene.local({ name: "Bench", model: shell, input: Hands })
 export const BenchLogic = Bench.logic({
   uses: [Scene.optional(Moonbrew)],
   children: ({ model }) => ({ shop: Session.local(MoonbrewLogic, { key: String(model.run) }) }),
   init: () => fresh,
   // An attempt holds its selection until the shop says what became of it, so a refusal leaves the stack in hand.
   on: {
+    Choose: ($, { recipe }) => $.evolve({ recipe, note: null }),
+    Touch: ($, { slot }) => {
+      const held = $.model.selected
+      if (held !== null && held !== slot) return $.press(Shop.Move({ from: held, to: slot, one: $.model.split }))
+      const empty = $.get(Moonbrew)?.bag.slots[slot] == null
+      return $.evolve({ selected: held === slot || empty ? null : slot, split: false, note: null })
+    },
+    Split: $ => $.evolve({ split: !$.model.split, note: null }),
+    Return: $ => $.model.selected === null ? $ : $.press(Shop.Return({ slot: $.model.selected })),
+    Act: $ => {
+      const shop = $.get(Moonbrew)
+      const recipe = $.model.recipe
+      if (shop === undefined) return $
+      return $.press(ready(shop, recipe) ? Shop.Deliver({ recipe }) : Shop.Brew({ recipe }))
+    },
+    // Starting over is a new shop, with the same opening stock.
+    Again: $ => $.set({ ...fresh, run: $.model.run + 1 }),
     Moonbrew: {
       Gathered: ($, { item }) => $.evolve({ selected: null, split: false, note: `Added 1 ${item} to your satchel.` }),
       Moved: $ => $.evolve({ selected: null, split: false, note: null }),
@@ -169,26 +187,6 @@ export const BenchLogic = Bench.logic({
       AlreadyBrewed: $ => $.evolve({ note: "You already brewed that order." }),
       KeepPotion: $ => $.evolve({ note: "Deliver potions from the order book." })
     }
-  },
-  update: {
-    Choose: ($, { recipe }) => $.evolve({ recipe, note: null }),
-    Touch: ($, { slot }) => {
-      const held = $.model.selected
-      if (held !== null && held !== slot) return $.send(Moonbrew, new Move({ from: held, to: slot, one: $.model.split }))
-      const empty = $.get(Moonbrew)?.bag.slots[slot] == null
-      return $.evolve({ selected: held === slot || empty ? null : slot, split: false, note: null })
-    },
-    Split: $ => $.evolve({ split: !$.model.split, note: null }),
-    Return: $ => $.model.selected === null ? $ : $.send(Moonbrew, new ReturnItem({ slot: $.model.selected })),
-    Pluck: ($, { item }) => $.send(Moonbrew, new Gather({ item })),
-    Act: $ => {
-      const shop = $.get(Moonbrew)
-      const recipe = $.model.recipe
-      if (shop === undefined) return $
-      return ready(shop, recipe) ? $.send(Moonbrew, new Deliver({ recipe })) : $.send(Moonbrew, new Brew({ recipe }))
-    },
-    // Starting over is a new shop, with the same opening stock.
-    Again: $ => $.set({ ...fresh, run: $.model.run + 1 })
   }
 })
 
@@ -243,7 +241,7 @@ export const BenchView = Browser.scene(BenchLogic).make({
       h.button.key(of)
         .attrs({ id: "gather-" + of, "aria-label": "Gather " + of })
         .disabled(finished || Satchel.space(shop.bag, of) === 0)
-        .on("click", new Pluck({ item: of }))
+        .on("click", Shop.Gather({ item: of }))
         .children(item(of), h.span(of), line("M5 12H19M12 5V19"))
 
     const order = (id: Potion) => {
@@ -259,7 +257,7 @@ export const BenchView = Browser.scene(BenchLogic).make({
       return h.button.key(id)
         .attrs({ class: "order", id: "order-" + id, "aria-pressed": seen.recipe === id && !done ? "true" : "false" })
         .disabled(done)
-        .on("click", new Choose({ recipe: id }))
+        .on("click", Hands.Choose({ recipe: id }))
         .children(
           item(id),
           h.span.attrs({ class: "info" }).children(
@@ -297,7 +295,7 @@ export const BenchView = Browser.scene(BenchLogic).make({
           "aria-pressed": seen.selected === at ? "true" : "false"
         })
         .disabled(finished)
-        .on("click", new Touch({ slot: at }))
+        .on("click", Hands.Touch({ slot: at }))
         .children(
           ...stack ? [item(stack.item), h.span(String(stack.quantity))] : [line(spark)]
         )
@@ -320,7 +318,7 @@ export const BenchView = Browser.scene(BenchLogic).make({
           h.span.attrs({ class: "balance", "aria-label": "Coins" })
             .children(item("coin"), h.span.attrs({ id: "coins" }).children(String(purse))),
           h.button.attrs({ id: "reset", "aria-label": "Restart", title: "Restart" })
-            .on("click", new Again())
+            .on("click", Hands.Again)
             .children(line(reload), h.span("Restart"))
         )
       ),
@@ -337,7 +335,7 @@ export const BenchView = Browser.scene(BenchLogic).make({
                   h.strong.attrs({ id: "total" }).children(String(purse)),
                   h.text(" coins.")
                 ),
-                h.button.attrs({ id: "again" }).on("click", new Again()).children("Play again")
+                h.button.attrs({ id: "again" }).on("click", Hands.Again).children("Play again")
               )
             )
           ),
@@ -354,7 +352,7 @@ export const BenchView = Browser.scene(BenchLogic).make({
           h.div.attrs({ class: "orders" }).children(...sequence.map(order)),
           h.button.attrs({ id: "action", ...(deliver && { class: "deliver" }) })
             .disabled(finished || (!deliver && reason !== undefined))
-            .on("click", new Act())
+            .on("click", Hands.Act)
             .children(line(spark), h.span(action), line(spark))
         ),
         h.section.attrs({ class: "inventory", "aria-label": "Inventory" }).children(
@@ -375,11 +373,11 @@ export const BenchView = Browser.scene(BenchLogic).make({
             h.div.attrs({ class: "tools" }).children(
               h.button.attrs({ id: "split", "aria-pressed": seen.split ? "true" : "false" })
                 .disabled(held === null || held.quantity < 2)
-                .on("click", new Split())
+                .on("click", Hands.Split)
                 .children(line("M12 21V15M12 15L5 8V3M1 7L5 3 9 7M12 15L19 8V3M15 7L19 3 23 7"), h.text("Split one")),
               h.button.attrs({ id: "return" })
                 .disabled(held === null || isPotion(held.item))
-                .on("click", new Return())
+                .on("click", Hands.Return)
                 .children(line("M9 5L3 10 9 15M3 10H15A6 6 0 0 1 15 22H11"), h.text("Return one"))
             )
           )

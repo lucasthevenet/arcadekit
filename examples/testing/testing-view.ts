@@ -5,30 +5,30 @@ import { Browser, Canvas } from "arcadekit/browser"
 import { finish, flightChecks, gates, height, hz, openFlight, Pose, State, type Mode } from "./testing.ts"
 import { course } from "./testing-art.ts"
 
-const Cockpit = Input.actions("cockpit", {
-  climb: Input.button([Input.key("Space"), Input.press({ surface: true })]),
-  restart: Input.button([Input.key("KeyR")])
-})
 const modes = Schema.Literals(["clear", "valley", "storm"])
+const Cockpit = Input.actions("Cockpit", {
+  Climb: Input.button([Input.key("Space"), Input.press({ surface: true })]),
+  /** The page's own button, while a finger is on it. */
+  Hold: Input.choice({ down: Schema.Boolean }),
+  Restart: Input.button([Input.key("KeyR")]),
+  Link: Input.choice({ mode: modes }),
+  Tighten: Input.choice({ on: Schema.Boolean }),
+  Check: Input.button()
+})
 const shapes = Schema.Literals(["wide", "narrow", "phone"])
 const Report = Schema.Struct({
   result: Schema.Literals(["idle", "running", "passed", "found", "error"]),
   text: Schema.String, replay: Schema.NullOr(Schema.String)
 })
 
-class Hold extends Message.make("Hold", { input: { down: Schema.Boolean } }) {}
-class Demo extends Message.make("Demo") {}
-class Link extends Message.make("Link", { input: { mode: modes } }) {}
-class Tighten extends Message.make("Tighten", { input: { on: Schema.Boolean } }) {}
-class Check extends Message.make("Check") {}
-class Checked extends Message.make("Checked", { input: { report: Report } }) {}
-class Shaped extends Message.make("Shaped", { input: { shape: shapes } }) {}
+class Checked extends Message.make("Checked", { report: Report }) {}
+class Shaped extends Message.make("Shaped", { shape: shapes }) {}
 /** What the harness of one run answered to a tick of input. */
-class Flown extends Message.make("Flown", { input: { run: Schema.Int, flight: State, echo: Pose } }) {}
+class Flown extends Message.make("Flown", { run: Schema.Int, flight: State, echo: Pose }) {}
 
 const Model = Schema.Struct({
   run: Schema.Int, auto: Schema.Boolean, mode: modes,
-  /** The page's own button is down. The key and the canvas are the `climb` action. */
+  /** The page's own button is down. The key and the canvas are `Climb`. */
   hold: Schema.Boolean,
   flight: State, echo: Pose, hoops: Schema.Array(Schema.Boolean),
   tight: Schema.Boolean, report: Report, shape: shapes
@@ -36,7 +36,7 @@ const Model = Schema.Struct({
 type Model = typeof Model.Type
 const Airfield = Scene.local({
   name: "Airfield", model: Model, input: Cockpit,
-  messages: [Hold, Demo, Link, Tighten, Check, Checked, Shaped, Flown]
+  accepts: [Checked, Shaped, Flown]
 })
 const finished = (m: Model) => m.flight.tick === finish
 
@@ -67,12 +67,14 @@ const program = Effect.gen(function*() {
       run: 0, auto: true, mode: "valley", hold: false, flight: state, echo, hoops: [], tight: false, shape: shape(),
       report: { result: "idle", text: "Test 64 input sequences, checkpoint restores and cleanup.", replay: null }
     }),
-    update: {
+    on: {
+      Climb: $ => $.model.auto || finished($.model)
+        ? $.set(fresh($.model, false)).run(launch($.model.mode)) : $,
       Hold: ($, { down }) => {
         const m = { ...$.model, hold: down }
         return down && (m.auto || finished(m)) ? $.set(fresh(m, false)).run(launch(m.mode)) : $.set(m)
       },
-      Demo: $ => $.set(fresh($.model, true)).run(launch($.model.mode)),
+      Restart: $ => $.set(fresh($.model, true)).run(launch($.model.mode)),
       Link: ($, { mode }) => $.set({ ...fresh($.model, true), mode }).run(launch(mode)),
       Tighten: ($, { on }) => $.evolve({ tight: on }),
       Check: $ =>
@@ -95,15 +97,10 @@ const program = Effect.gen(function*() {
         return $.evolve({ flight, echo, hoops: hoops => passed > before.passed ? [...hoops, score > before.score] : hoops })
       }
     },
-    press: {
-      climb: $ => $.model.auto || finished($.model)
-        ? $.set(fresh($.model, false)).run(launch($.model.mode)) : $,
-      restart: $ => $.set(fresh($.model, true)).run(launch($.model.mode))
-    },
     step($) {
       const m = $.model
       const next = $.watch("shape", reshaped)
-      if (!finished(m)) return next.run(fly(m.run, m.auto ? "auto" : m.hold || $.input.climb))
+      if (!finished(m)) return next.run(fly(m.run, m.auto ? "auto" : m.hold || $.input.Climb))
       return m.auto ? next.set(fresh(m, true)).run(launch(m.mode)) : next
     }
   })
@@ -124,11 +121,11 @@ const program = Effect.gen(function*() {
       const icon = (d: string) =>
         h.svg.attrs({ viewBox: "0 0 24 24", "aria-hidden": "true" }).children(h.path.attr("d", d))
       // The page keeps Space for the plane, so these buttons answer it themselves.
-      const space = <M>(message: () => M) => ({ code, repeat }: { readonly code: string; readonly repeat: boolean }) =>
-        code === "Space" && !repeat ? message() : undefined
+      const space = (input: () => Input.Pressable) => ({ code, repeat }: { readonly code: string; readonly repeat: boolean }) =>
+        code === "Space" && !repeat ? input() : undefined
       const demo = () => {
         focus()
-        return new Demo()
+        return Cockpit.Restart
       }
       return h.main(
         h.header(
@@ -160,9 +157,9 @@ const program = Effect.gen(function*() {
               h.h2.attr("id", "result").children(`${flight.model.score} of ${gates.length} hoops`), "Hold to fly again")
           ),
           h.div.class("controls").children(
-            h.button.attrs({ id: "fly", "aria-pressed": m.hold || h.actions.climb ? "true" : "false" })
-              .on("pointerdown", new Hold({ down: true }), { capturePointer: true })
-              .on("pointerup", new Hold({ down: false })).on("pointercancel", new Hold({ down: false }))
+            h.button.attrs({ id: "fly", "aria-pressed": m.hold || h.actions.Climb ? "true" : "false" })
+              .on("pointerdown", Cockpit.Hold({ down: true }), { capturePointer: true })
+              .on("pointerup", Cockpit.Hold({ down: false })).on("pointercancel", Cockpit.Hold({ down: false }))
               .children(icon("M4 13l8-8 8 8M4 20l8-8 8 8"), "Hold to climb"),
             h.p("Hold Space or tap to fly.", h.br, "Release to dive."),
             h.div.class("signal").children(
@@ -172,7 +169,7 @@ const program = Effect.gen(function*() {
               h.select.attrs({ id: "link", "aria-label": "Simulated connection" }).disabled(running)
                 .on("change", ({ value }) => {
                   focus()
-                  return new Link({ mode: value as Mode })
+                  return Cockpit.Link({ mode: value as Mode })
                 }).children(
                   h.option.attr("value", "clear").children("Clear"),
                   h.option.attrs({ value: "valley", selected: "" }).children("Valley"),
@@ -192,11 +189,11 @@ const program = Effect.gen(function*() {
           h.div.class("checks").children(
             h.label(
               h.input.attrs({ id: "tight", type: "checkbox" }).disabled(running)
-                .on("change", ({ checked }) => new Tighten({ on: checked })),
+                .on("change", ({ checked }) => Cockpit.Tighten({ on: checked })),
               " Lower speed limit"
             ),
-            h.button.attr("id", "check").disabled(running).on("click", new Check())
-              .on("keydown", space(() => new Check()), { preventDefault: true }).children("Run checks")
+            h.button.attr("id", "check").disabled(running).on("click", Cockpit.Check)
+              .on("keydown", space(() => Cockpit.Check), { preventDefault: true }).children("Run checks")
           )
         )
       )

@@ -6,36 +6,34 @@
  * runner, so a lap stays counted after the runner who finished it has gone.
  */
 import { Schema } from "effect"
-import { Input, Event, Message, Player, Scene } from "arcadekit"
+import { Input, Message, Player, Scene } from "arcadekit"
 
-/** A burst of speed, on a cooldown. Only the member who owns a runner may ask that runner for one. */
-export class Sprint extends Message.player("Sprint") {}
+export const Pad = Input.actions("Relay", {
+  Move: Input.axis([Input.keys("ArrowLeft", "ArrowRight"), Input.padAxis("LeftX")], { steps: 127 }),
+  /** A burst of speed, on a cooldown. A member's runner is the only one that hears it. */
+  Sprint: Input.button([Input.key("Space"), Input.pad("South")])
+})
 
 /** A runner crossed the line. The fact names the member, because the runner that emitted it is keyed by one. */
-export class Lap extends Event.make("Lap") {}
-
-export const Pad = Input.actions("relay", {
-  move: Input.axis([Input.keys("ArrowLeft", "ArrowRight"), Input.padAxis("LeftX")], { steps: 127 })
-})
+export class Lap extends Message.make("Lap") {}
 
 export const Runner = Scene.simulation({
   name: "Runner",
   key: Player.Id,
   props: Schema.Struct({ length: Schema.Int }),
   model: Schema.Struct({ distance: Schema.Finite, cooldown: Schema.Int }),
-  messages: [Sprint],
-  events: [Lap],
-  input: { move: Pad.move },
+  emits: [Lap],
+  input: Pad,
   shares: ({ model }) => model
 })
 
 export const RunnerLogic = Runner.logic({
   init: () => ({ distance: 0, cooldown: 0 }),
-  update: {
+  on: {
     Sprint: $ => $.model.cooldown > 0 ? $ : $.evolve({ distance: d => d + 5, cooldown: 12 })
   },
   step: $ => {
-    const distance = Math.max(0, $.model.distance + $.input.move)
+    const distance = Math.max(0, $.model.distance + $.input.Move)
     const crossed = distance >= $.props.length
     const next = $.set({ distance: crossed ? 0 : distance, cooldown: Math.max(0, $.model.cooldown - 1) })
     return crossed ? next.emit(new Lap()) : next

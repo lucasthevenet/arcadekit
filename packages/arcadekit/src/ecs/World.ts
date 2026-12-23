@@ -118,9 +118,9 @@ export function define<const C extends Component.Any, const R extends Resource.A
 
     return {
       reader, writer,
-      execute(frame, update, gameplay) {
+      execute(frame, handlers, step) {
         guard()
-        scheduler.execute(draft, frame, update, gameplay)
+        scheduler.execute(draft, frame, handlers, step)
       },
       finish() {
         guard()

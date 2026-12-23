@@ -1,55 +1,39 @@
-import { declaration, type Fields, type Named } from "./internal/protocol.js"
+import { declaration, type Declaration, type Fields, type Named } from "./internal/protocol.js"
 
-export interface Any extends Named<"Message"> {
-  readonly source?: "player" | "engine" | "authority"
+export interface Any extends Named {
+  readonly source?: "engine" | "authority"
 }
 
 /**
- * Describe an intent. The resulting class validates the message payload.
+ * Declare something one scene tells another, or itself. A scene that handles the message lists it in `accepts`, and a
+ * scene that announces it lists it in `emits`. The class checks its fields when a message is made.
+ *
+ * What a player does is not a message. Declare it with `Input.button` or `Input.choice`.
  *
  * @example
  * ```ts
  * import { Schema } from "effect"
  * import { Message } from "arcadekit"
  *
- * class Collect extends Message.make("Collect", {
- *   input: { slot: Schema.Int }
- * }) {}
+ * class Scored extends Message.make("Scored", { points: Schema.Int }) {}
  *
- * export const message = new Collect({ slot: 2 })
+ * export const goal = new Scored({ points: 3 })
  * ```
  *
  * @category Constructors
  * @since 1.0.0-alpha.0
  */
-export function make<
-  const T extends string,
-  const F extends Fields = {}
->(tag: T, spec: { readonly input?: F } = {}) {
-  for (const key of Object.keys(spec)) {
-    if (key !== "input") throw new TypeError("Unknown message option " + key)
-  }
-  return declaration("Message", tag, spec.input ?? {} as F)
-}
-
-/** Declare a request that a player may submit. The runtime supplies the authenticated sender to the update handler. */
-export function player<
-  const T extends string,
-  const F extends Fields = {}
->(tag: T, spec: { readonly input?: F } = {}) {
-  return Object.assign(make<T, F>(tag, spec), { source: "player" as const })
+export function make<const T extends string, const F extends Fields = {}>(tag: T, fields: F = {} as F): Declaration<T, F> {
+  return declaration(tag, fields)
 }
 
 /**
- * Declare a request only the session authority may submit, such as the result of a policy. It travels in the
- * authority's frame beside the player messages, so it is recorded and replayed and a replay never runs the policy.
+ * Declare a message only the session authority may send, such as the result of a policy. It travels in the authority's
+ * frame, so it is recorded and replayed and a replay never runs the policy.
  *
  * @category Constructors
  * @since 1.0.0-alpha.3
  */
-export function authority<
-  const T extends string,
-  const F extends Fields = {}
->(tag: T, spec: { readonly input?: F } = {}) {
-  return Object.assign(make<T, F>(tag, spec), { source: "authority" as const })
+export function authority<const T extends string, const F extends Fields = {}>(tag: T, fields: F = {} as F) {
+  return Object.assign(make<T, F>(tag, fields), { source: "authority" as const })
 }

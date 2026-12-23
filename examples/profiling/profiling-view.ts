@@ -7,11 +7,11 @@
  */
 import { Cause, Effect, Layer, Schema } from "effect"
 import { KeyValueStore } from "effect/persistence"
-import { Input, Message, Scene, Session } from "arcadekit"
+import { Input, Scene, Session } from "arcadekit"
 import { Canvas, Browser } from "arcadekit/browser"
 import { Inspector } from "arcadekit/inspector"
 import { Rapier2D } from "@arcadekit/rapier/2d"
-import { Drop, marbles, PegDrop, PegDropLogic, pegs, scale, scores } from "./profiling.ts"
+import { Feed, marbles, PegDrop, PegDropLogic, pegs, scale, scores } from "./profiling.ts"
 
 const panel = document.getElementById("ui")!
 const size = [560, 420] as const
@@ -65,21 +65,17 @@ scores.forEach((value, i) => {
   }
 })
 
-/** The page's own button and the space key ask for the same thing. */
-export class Burst extends Message.make("Burst") {}
-
 /** A tap on the board drops one marble where it landed; space, or the button, drops twenty. */
-export const Pad = Input.actions("pegdrop", {
-  aim: Input.axis([Input.pointer("x", { surface: true })]),
-  drop: Input.button([Input.press({ surface: true })]),
-  burst: Input.button([Input.key("Space")])
+export const Pad = Input.actions("Pegdrop", {
+  Aim: Input.axis([Input.pointer("x", { surface: true })]),
+  Drop: Input.button([Input.press({ surface: true })]),
+  Burst: Input.button([Input.key("Space")])
 })
 
 const Arcade = Scene.local({
   name: "Arcade",
   model: Schema.Struct({ score: Schema.Int, landed: Schema.Int }),
   input: Pad,
-  messages: [Burst],
   shares: ({ model }) => model
 })
 
@@ -112,12 +108,9 @@ const ArcadeLogic = Arcade.logic({
   uses: [Scene.optional(PegDrop)],
   children: () => ({ board: Session.local(PegDropLogic, { seats: 1 }) }),
   init: () => ({ score: 0, landed: 0 }),
-  update: { Burst: $ => $.send(PegDrop, new Drop({ x: 5.6, burst: true })) },
-  press: {
-    drop: $ => $.send(PegDrop, new Drop({ x: aimed($.input.aim), burst: false })),
-    burst: $ => $.send(PegDrop, new Drop({ x: 5.6, burst: true }))
-  },
   on: {
+    Drop: $ => $.press(Feed.Drop({ x: aimed($.input.Aim), burst: false })),
+    Burst: $ => $.press(Feed.Drop({ x: 5.6, burst: true })),
     PegDrop: {
       Scored: ($, { points }) => $.evolve({ score: score => score + points, landed: landed => landed + 1 })
     }
@@ -143,7 +136,7 @@ const ArcadeView = Browser.scene(ArcadeLogic).make({
           h.strong("Tap the board to drop a marble."),
           h.p.attrs({ id: "hint" }).children("Aim for the gold slot. Press ", h.kbd("Space"), " for a burst.")
         ),
-        h.button.attrs({ id: "burst", type: "button" }).on("click", new Burst()).children(
+        h.button.attrs({ id: "burst", type: "button" }).on("click", Pad.Burst).children(
           h.svg.attrs({ viewBox: "0 0 24 24", width: "22", height: "22", fill: "currentColor", "aria-hidden": "true" })
             .children(
               h.circle.attrs({ cx: "6", cy: "8", r: "4" }),

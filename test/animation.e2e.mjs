@@ -1,10 +1,10 @@
 import { strict as assert } from "node:assert"
-import { clock, end, flight, Jump, PostLogic } from "../examples/animation/animation.ts"
+import { clock, end, flight, PostLogic, Wings } from "../examples/animation/animation.ts"
 import { browserTest, checkSessionReplay, played } from "./example-browser.mjs"
 
 browserTest("animation", async open => {
   const page = await open(380, true)
-  const batches = Array.from({ length: end }, (_, i) => i % flight === 26 ? [new Jump()] : [])
+  const batches = Array.from({ length: end }, (_, i) => i % flight === 26 ? [Wings.Flap] : [])
   await checkSessionReplay(page, "animation", "PostLogic", played(PostLogic, batches, { dt: clock.dt }), 29)
   await page.tap("#go")
   // A flap is only right while the letter is in the zone, and a busy machine can deliver the press after it has left.

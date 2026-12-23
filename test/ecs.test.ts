@@ -1,29 +1,29 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Effect, Option, Schema } from "effect"
-import { Input, Message, Player, Scene } from "arcadekit"
+import { Input, Player, Scene } from "arcadekit"
 import { Entity, Phase, Query, Resource, System, World } from "arcadekit/ecs"
 import { Story } from "arcadekit/testing"
 import {
-  Cargo, Courier, Couriers, CouriersLogic, Course, Delivered, Dispatch, Dispatched, Drift, FinishLine,
-  Frozen, InvalidSpeed, Movers, Packages, Position, Velocity
+  Cargo, Courier, Couriers, CouriersLogic, Course, Delivered, Dispatched, Drift, FinishLine,
+  Frozen, InvalidSpeed, Movers, Orders, Packages, Position, Velocity
 } from "../examples/couriers/couriers.ts"
 
 const you = Player.Id.make("0")
 const payload = (x = 0) => ({ position: { x, y: 8 }, velocity: { x: 1, y: -1 }, cargo: { parcel: "box" } })
-const send = () => new Dispatch({ parcel: "a", speed: 3 })
+const order = Orders.Dispatch({ parcel: "a", speed: 3 })
 
 it.effect("decision facts spawn before motion, and system facts drive the model", () => Effect.gen(function*() {
   const story = yield* Story.simulate(CouriersLogic, { props: { distance: 12 }, roster: [you] })
   const run = (ticks = 1) => {
-    const before = story.events.length
+    const before = story.emitted.length
     story.tick(ticks)
-    return story.events.slice(before).map(fact => fact.body)
+    return story.emitted.slice(before).map(fact => fact.body)
   }
-  story.submit(you, Couriers, new Dispatch({ parcel: "a", speed: 0 }))
+  story.raise(you, Orders.Dispatch({ parcel: "a", speed: 0 }))
   assert.deepEqual(run(), [new InvalidSpeed()])
   assert.equal(story.world(Couriers)!.size, 0)
-  story.submit(you, Couriers, send())
+  story.raise(you, order)
   assert.deepEqual(run(), [new Dispatched({ parcel: "a", speed: 3 })])
   const [parcel] = story.world(Couriers)!.rows(Packages)
   assert.equal(parcel!.at.x, 3)
@@ -35,11 +35,11 @@ it.effect("decision facts spawn before motion, and system facts drive the model"
 }))
 
 it.effect("a system fact can route a game, and a replacement owns a fresh world", () => Effect.gen(function*() {
-  class Again extends Message.player("Again") {}
+  const Pad = Input.actions("Delivery", { Again: Input.button() })
   const Done = Scene.simulation({ name: "Done", props: Schema.Struct({ parcel: Schema.String }) })
   const DoneLogic = Done.logic({})
   const Delivery = Scene.simulation({
-    name: "Delivery", messages: [Again], model: Schema.Struct({ parcel: Schema.NullOr(Schema.String) })
+    name: "Delivery", input: Pad, model: Schema.Struct({ parcel: Schema.NullOr(Schema.String) })
   })
   const story = yield* Story.simulate(Delivery.logic({
     uses: [Scene.optional(Couriers)],
@@ -48,21 +48,17 @@ it.effect("a system fact can route a game, and a replacement owns a fresh world"
       done: model.parcel !== null && Scene.child(DoneLogic, { props: { parcel: model.parcel } })
     }),
     init: () => ({ parcel: null }),
-    update: { Again: $ => $.set({ parcel: null }) },
-    on: { Couriers: { Delivered: ($, { parcel }) => $.set({ parcel }) } }
+    on: { Again: $ => $.set({ parcel: null }), Couriers: { Delivered: ($, { parcel }) => $.set({ parcel }) } }
   }), { roster: [you] })
-  story.submit(you, Couriers, send())
-  story.tick()
+  story.press(you, order)
   const id = story.world(Couriers)!.rows(Movers)[0]!.entity
   story.tick(3)
   assert.deepEqual(story.model(Delivery), { parcel: "a" })
   assert.equal(story.world(Couriers), undefined)
   assert.ok(story.model(Done))
-  story.submit(you, Delivery, new Again())
-  story.tick()
+  story.press(you, Pad.Again)
   assert.equal(story.world(Couriers)!.size, 0)
-  story.submit(you, Couriers, send())
-  story.tick()
+  story.press(you, order)
   assert.equal(story.world(Couriers)!.size, 1)
   assert.equal(story.world(Couriers)!.has(id), false)
 }))
@@ -130,7 +126,7 @@ it.effect("same-phase structural changes wait for the barrier and later phases s
 
 it.effect("resource access, sparse values, actions, frequency and system order are explicit", () => Effect.gen(function*() {
   const Total = Resource.make("Total", Schema.Int, () => 0)
-  const Pad = Input.actions("ecs", { boost: Input.button([Input.key("Space")]) })
+  const Pad = Input.actions("Ecs", { Boost: Input.button([Input.key("Space")]) })
   const Multiply = System.define("Multiply", {
     phase: Phase.motion, write: { total: Total }, query: Query.make({ write: { package: Cargo } })
   }).make(({ resources, rows }) => {
@@ -138,23 +134,23 @@ it.effect("resource access, sparse values, actions, frequency and system order a
     rows.forEach(row => { row.package = { parcel: row.package.parcel + "!" } })
   }).pipe(System.after("Count"), System.every(2), System.when(({ tick }) => tick <= 2))
   const Count = System.define("Count", {
-    phase: Phase.motion, actions: { boost: Pad.boost }, write: { total: Total }, read: { line: FinishLine }
+    phase: Phase.motion, actions: { Boost: Pad.Boost }, write: { total: Total }, read: { line: FinishLine }
   }).make(({ resources, seats }) => {
-    resources.total += seats.some(seat => seat.input.boost) ? resources.line : 1
+    resources.total += seats.some(seat => seat.input.Boost) ? resources.line : 1
   })
   const world = World.define({
     components: [Position, Velocity, Cargo], resources: [Total, FinishLine], systems: [Multiply, Count]
   })
   assert.deepEqual(world.plan.map(s => s.name), ["Count", "Multiply"])
-  const Test = Scene.simulation({ name: "Test", world, input: { boost: Pad.boost } })
+  const Test = Scene.simulation({ name: "Test", world, input: { Boost: Pad.Boost } })
   const story = yield* Story.simulate(Test.logic({
     init({ world }) { world.spawn(Courier, payload()); return {} }
   }), { roster: [you] })
-  story.hold(you, Pad.boost, true)
+  story.hold(you, Pad.Boost, true)
   story.tick()
   const first = story.world(Test)!
   assert.equal(first.resource(Total), 12)
-  story.hold(you, Pad.boost, false)
+  story.hold(you, Pad.Boost, false)
   story.tick()
   assert.equal(story.world(Test)!.resource(Total), 26)
   story.tick(2)

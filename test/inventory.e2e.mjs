@@ -3,40 +3,37 @@ import { Effect } from "effect"
 import { Player } from "arcadekit"
 import { Replay } from "arcadekit/replay"
 import { Story } from "arcadekit/testing"
-import {
-  Bench, BenchView, Brew, Deliver, Moonbrew, Pluck, Return, Split, Touch
-} from "../examples/inventory/inventory.ts"
+import { Bench, BenchView, Hands, Moonbrew, Shop } from "../examples/inventory/inventory.ts"
 import { browserTest, checkSessionReplay } from "./example-browser.mjs"
 
 /** A whole shift at the bench in Node, as the frames the shop recorded. */
 const record = Effect.gen(function*() {
   const story = yield* Story.run(BenchView, { roster: [Player.Id.make("first")] })
-  const bench = message => Effect.andThen(story.send(Bench, message), story.tick(3))
-  const shop = (...messages) =>
-    Effect.andThen(Effect.forEach(messages, message => story.send(Moonbrew, message)), story.tick(3))
+  /** Each argument is one control of the page, clicked while the last click is still on its way. */
+  const act = (...inputs) => Effect.andThen(Effect.forEach(inputs, input => story.press(0, input)), story.tick(3))
   const bag = Effect.map(story.model(Moonbrew), game => game.bag)
   const note = Effect.map(story.model(Bench), seen => seen.note)
 
-  yield* bench(new Touch({ slot: 0 }))
-  yield* bench(new Split())
-  yield* bench(new Touch({ slot: 7 }))
+  yield* act(Hands.Touch({ slot: 0 }))
+  yield* act(Hands.Split)
+  yield* act(Hands.Touch({ slot: 7 }))
   assert.equal((yield* bag).slots[7]?.quantity, 1, "one Moonleaf was split into the last slot")
-  yield* bench(new Touch({ slot: 7 }))
-  yield* bench(new Return())
+  yield* act(Hands.Touch({ slot: 7 }))
+  yield* act(Hands.Return)
   assert.equal((yield* bag).slots[7], null)
 
-  // Asking twice in one tick: the second ask is refused, and the bench says so.
-  yield* shop(new Brew({ recipe: "Rose" }), new Brew({ recipe: "Rose" }))
+  // Asking twice: the second ask is refused, and the bench says so.
+  yield* act(Shop.Brew({ recipe: "Rose" }), Shop.Brew({ recipe: "Rose" }))
   assert.equal(yield* note, "You already brewed that order.")
-  yield* shop(new Deliver({ recipe: "Rose" }), new Deliver({ recipe: "Rose" }))
+  yield* act(Shop.Deliver({ recipe: "Rose" }), Shop.Deliver({ recipe: "Rose" }))
   assert.equal(yield* note, "Gather 1 more Rose")
 
-  yield* shop(new Brew({ recipe: "Dew" }))
+  yield* act(Shop.Brew({ recipe: "Dew" }))
   assert.equal(yield* note, "Gather 2 more Moonleaf")
-  for (let i = 0; i < 2; i++) yield* bench(new Pluck({ item: "Moonleaf" }))
-  yield* shop(new Brew({ recipe: "Dew" }), new Deliver({ recipe: "Dew" }))
-  for (const item of ["Starcap", "Sunberry", "Starcap", "Sunberry"]) yield* bench(new Pluck({ item }))
-  yield* shop(new Brew({ recipe: "Dusk" }), new Deliver({ recipe: "Dusk" }))
+  for (let i = 0; i < 2; i++) yield* act(Shop.Gather({ item: "Moonleaf" }))
+  yield* act(Shop.Brew({ recipe: "Dew" }), Shop.Deliver({ recipe: "Dew" }))
+  for (const item of ["Starcap", "Sunberry", "Starcap", "Sunberry"]) yield* act(Shop.Gather({ item }))
+  yield* act(Shop.Brew({ recipe: "Dusk" }), Shop.Deliver({ recipe: "Dusk" }))
 
   const end = yield* story.model(Moonbrew)
   assert.equal(end.delivered.slots.filter(Boolean).length, 3, "every order was delivered")

@@ -25,7 +25,7 @@ await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
   const frames = 1000, samples: number[] = []
   for (let tick = 1; tick <= frames; tick++) {
     const start = performance.now()
-    yield* client.tick({ actions: { [Pad.dive.id]: Math.sin(tick / 30) }, groups: [], messages: [] })
+    yield* client.tick({ actions: { [Pad.Dive.id]: Math.sin(tick / 30) }, groups: [], messages: [] })
     while (host.peers.some(peer => peer.received < tick)) yield* Effect.yieldNow
     yield* host.advance()
     yield* client.settle

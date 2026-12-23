@@ -2,8 +2,9 @@
  * The local tier: the scenes of one machine, the sessions they select, and the host tick that joins the two.
  *
  * A host tick samples the devices, routes the raw frames over the local tree, advances every session with what is
- * left, runs the local scenes on the events those sessions confirmed, and commits. Local scenes read the simulation
- * through the session node their tree grafts it onto, and reach it only with a player message in the next frame.
+ * left, runs the local scenes on what the scenes of those sessions emitted, and commits. Local scenes read the
+ * simulation through the session node their tree grafts it onto, and reach it only by pressing its input, which enters
+ * the raw frame of their seat before that frame is routed.
  */
 import * as Cause from "effect/Cause"
 import type * as Context from "effect/Context"
@@ -12,9 +13,11 @@ import * as Exit from "effect/Exit"
 import * as Scope from "effect/Scope"
 import * as Stream from "effect/Stream"
 import * as Command from "../../commands/Command.js"
-import { type Frame, neutral } from "../../input/frame.js"
+import type { Pressable } from "../../input/actions.js"
+import { type Frame, neutral, raise } from "../../input/frame.js"
 import type * as Policy from "../../Policy.js"
 import { TickFailed } from "../errors.js"
+import { isChosen, pressable } from "../input.js"
 import { Id as PlayerId } from "../../Player.js"
 import { recordOf } from "./contract.js"
 import { program } from "./program.js"
@@ -35,10 +38,10 @@ interface Reply {
   readonly seat: string
 }
 
-/** A message a view raised, on its way to the node whose view raised it. */
+/** What a view raised: input for every scene that listens to it, or a message for the view's own local scene. */
 export interface Raised {
   readonly path: string
-  readonly message: { readonly _tag: string }
+  readonly message: { readonly _tag: string } | Pressable
   readonly seat?: number
 }
 
@@ -53,8 +56,8 @@ export interface Options<E = never, R = never> {
   /** Action ids no scene may capture. */
   readonly globals?: readonly string[]
   /**
-   * Policies of every session this tree opens. A policy runs on the session's authority for confirmed events and
-   * answers with `Message.authority`, which enters the next frame as an ordinary recorded input.
+   * Policies of every session this tree opens. A policy runs on the session's authority for what a scene emitted in a
+   * confirmed tick, and answers with `Message.authority`, which enters the next frame and is recorded with it.
    */
   readonly policies?: readonly Policy.Authority<E, R>[]
   /** Mounted above the root, which is how `Input.Bindings` is in scope without being wired. */
@@ -109,6 +112,8 @@ export function shell<E = never, R = never>(
   if (record === undefined) throw new TypeError("Expected the logic of a Scene.local")
   const { seats: count = 1, seed = 1, dt, record: keep = false, globals = [], policies = [], above = [] } = options
   const seats = seatIds(count)
+  /** Every station of this machine, for a node that no session narrows to its own. */
+  const stations: readonly Seat[] = seats.map((player, seat) => Object.freeze({ seat, player }))
   const sessions = new Map<string, Running<E, R>>()
   /** The online sessions, which are driven through their link instead of ticked alone. */
   const clients = new Map<string, Client<E, R>>()
@@ -125,8 +130,6 @@ export function shell<E = never, R = never>(
      */
     view: ReturnType<Peer<unknown, unknown, unknown>["latest"]>
     before: ReturnType<Peer<unknown, unknown, unknown>["latest"]>
-    /** Messages a view of the projection raised, which travel in this peer's next frame. */
-    readonly notes: Note[]
   }>()
   const links = new Map<string, Link>()
   /**
@@ -206,6 +209,20 @@ export function shell<E = never, R = never>(
   let last: Input = { roster: seats, frames: {} }
   let watching: (() => Probe | undefined) | undefined
   reconcile()
+
+  /** What views and handlers pressed since the last tick, by seat. */
+  const pressed = new Map<string, Pressable[]>()
+  const press = (seat: string, input: Pressable) => void pressed.set(seat, [...pressed.get(seat) ?? [], input])
+
+  /**
+   * The seat a view speaks for: the one that plays the owner of its scene, else the one that opened it, else the first
+   * one in the session around it. Nobody at this machine speaks for a rival's scene.
+   */
+  function speaker({ owner, seats: here = stations, node: { opener } }: Live): string | undefined {
+    if (owner === null) return opener ?? seats[here[0]?.seat ?? 0]
+    const station = here.find(({ player }) => player === owner)
+    return station && seats[station.seat]
+  }
 
   const queue = (seat: string) => {
     const found = pending.get(seat)
@@ -316,7 +333,7 @@ export function shell<E = never, R = never>(
       })
       // The node may have been deselected while the room answered. That join belongs to a life that is over.
       if (life.get(path) !== mounted) return
-      replicas.set(path, { scene, peer, view: peer.latest(), before: peer.latest(), notes: [] })
+      replicas.set(path, { scene, peer, view: peer.latest(), before: peer.latest() })
       talking.set(path, given.seat ?? 0)
       links.set(path, { room, status: "live", member: given.member })
       yield* peer.run
@@ -357,27 +374,44 @@ export function shell<E = never, R = never>(
     }))
   }
 
-  function tick(raw: Readonly<Record<string, Frame>>) {
+  /**
+   * What one session gets of one seat's raw frame: the local pass, without the choices no scene behind that session
+   * lists. A choice holds what a player picked or typed, so one only a local scene hears never leaves this machine.
+   */
+  function passed(input: Input, path: string, seat: string): Frame {
+    const frame = game.pass(state, input, path, seat)
+    const actions = Object.entries(frame.actions)
+    if (!actions.some(([, entry]) => isChosen(entry))) return frame
+    const listed = new Set(game.nodes(state).flatMap(live => live.remote?.at === path ? live.scene.input ?? [] : []))
+    return {
+      ...frame, actions: Object.fromEntries(actions.filter(([action, entry]) => !isChosen(entry) || listed.has(action)))
+    }
+  }
+
+  function tick(sampled: Readonly<Record<string, Frame>>) {
     return Effect.gen(function*() {
+      // A click joins the raw frame before it is routed, so a capture holds for it as it does for a key.
+      const raw = pressed.size === 0 ? sampled : Object.fromEntries(seats.map(seat =>
+        [seat, raise(sampled[seat] ?? neutral, ...pressed.get(seat) ?? [])]))
+      pressed.clear()
       const input: Input = { roster: seats, frames: raw }
-      // The local pass: what each session is left of each seat's raw frame, plus what local scenes sent it last tick.
-      const passed = new Map<string, Readonly<Record<string, Frame>>>()
+      const parts = new Map<string, Readonly<Record<string, Frame>>>()
       for (const path of sessions.keys()) {
-        passed.set(path, Object.fromEntries(seats.map(seat => [seat, game.pass(state, input, path, seat)])))
+        parts.set(path, Object.fromEntries(seats.map(seat => [seat, passed(input, path, seat)])))
       }
       const confirmed: Fact[] = []
       for (const [path, running] of sessions) {
-        given.set(path, { roster: running.state.roster, frames: passed.get(path) ?? {} })
+        given.set(path, { roster: running.state.roster, frames: parts.get(path) ?? {} })
         previous.set(path, running.state)
         const client = clients.get(path)
-        if (client === undefined) yield* running.tick(passed.get(path) ?? {}, yield* Effect.scope)
+        if (client === undefined) yield* running.tick(parts.get(path) ?? {}, yield* Effect.scope)
         else {
           // An online session speaks for one station of this machine, the one the room gave a roster member.
           const seat = seats[talking.get(path) ?? 0] ?? seats[0]!
-          const outcome = yield* Effect.exit(client.advance(passed.get(path)?.[seat] ?? neutral))
+          const outcome = yield* Effect.exit(client.advance(parts.get(path)?.[seat] ?? neutral))
           if (Exit.isFailure(outcome)) {
             const error = Cause.squash(outcome.cause) as { readonly _tag?: string }
-            // What the session confirmed before it broke is still a fact, so the tree hears it before it goes.
+            // What the session confirmed before it broke has happened, so the tree hears it before it goes.
             confirmed.push(...running.drain())
             ended(path, error?._tag === "Desync" ? "desynced" : "lost", String(error))
             continue
@@ -388,8 +422,6 @@ export function shell<E = never, R = never>(
       for (const [path, shown] of replicas) {
         // The station the room gave a member is the one that speaks, as it is for an online session.
         const seat = seats[talking.get(path) ?? 0] ?? seats[0]!
-        const passed = game.pass(state, input, path, seat)
-        const notes = shown.notes.splice(0)
         shown.before = shown.view
         shown.view = shown.peer.latest()
         // The view this tree drew last, in the shape a renderer reads it: one node, under the session's path.
@@ -397,9 +429,7 @@ export function shell<E = never, R = never>(
           tick: shown.before.tick, seed: 0, roster: [], spent: {},
           nodes: [shownNode(path, shown.scene, shown.before).node]
         })
-        const outcome = yield* Effect.exit(shown.peer.send(
-          notes.length === 0 ? passed : { ...passed, messages: [...passed.messages, ...notes] as Frame["messages"] }
-        ))
+        const outcome = yield* Effect.exit(shown.peer.send(passed(input, path, seat)))
         if (Exit.isFailure(outcome)) {
           ended(path, "lost", String(Cause.squash(outcome.cause)))
         }
@@ -423,13 +453,8 @@ export function shell<E = never, R = never>(
         state = game.tick(state, last, {
           ...seen,
           ran: (path, effect, seat) => started.push({ node: nodes.get(path)!, effect, seat }),
-          watched: (path, key, stream, seat) => feeds.push({ node: nodes.get(path)!, key, stream, seat }),
-          submitted: (at, note, seat) => {
-            seen?.submitted?.(at, note, seat)
-            const shown = replicas.get(at)
-            if (shown) shown.notes.push(note)
-            else sessions.get(at)?.post(seat, note)
-          }
+          pressed: (input, seat) => press(seat, input),
+          watched: (path, key, stream, seat) => feeds.push({ node: nodes.get(path)!, key, stream, seat })
         })
       } catch (cause) {
         return yield* Effect.fail(
@@ -566,7 +591,7 @@ export function shell<E = never, R = never>(
         ...(was(live) && { previous: was(live)!.model }),
         ...(live.node.world !== undefined && { world: live.node.world }),
         props: live.props,
-        seats: (live.seats ?? seats.map((player, seat) => ({ seat, player }))) as Taken["seats"],
+        seats: (live.seats ?? stations) as Taken["seats"],
         inert: modal !== undefined && !inside(live, modal),
         // A simulation routes its own pass, so a node inside a session reads what that session gave it.
         input: live.remote === undefined
@@ -592,7 +617,7 @@ export function shell<E = never, R = never>(
     get state() { return state },
     get sessions() { return sessions },
     get links() { return links },
-    seats: seats.map((player, seat) => Object.freeze({ seat, player })),
+    seats: stations,
     watch(open) {
       if (open !== undefined && watching !== undefined) throw new Error("A tool already watches this tree")
       watching = open
@@ -612,18 +637,15 @@ export function shell<E = never, R = never>(
       const { modal } = route(here, state.spent, last, globals)
       // A capture of everything makes the views outside it inert. A node with no view is the host's, not a view's.
       if (live.view !== undefined && modal !== undefined && !inside(live, modal)) return
-      // A view speaks for the player who owns its scene, else for the seat that opened it, else for the first seat.
-      const speaker = live.owner ?? live.node.opener
-      const who = seat !== undefined ? seats[seat] ?? seats[0]!
-        : speaker !== null && seats.includes(speaker) ? speaker : seats[0]!
-      if (live.remote !== undefined) {
-        const note = { to: live.remote.within, tag: message._tag, body: message }
-        const shown = replicas.get(live.remote.at)
-        if (shown) shown.notes.push(note)
-        else sessions.get(live.remote.at)?.post(who, note)
-        return
+      const input = pressable(message)
+      if (input === undefined && live.remote !== undefined) {
+        throw new TypeError(`A view of ${live.scene.name} raises input, not messages: the scene is in a simulation`)
       }
-      queue(who).push({ to: path, tag: message._tag, body: message })
+      const who = seat === undefined ? speaker(live) : seats[seat]
+      if (who === undefined) return
+      if (input !== undefined) return press(who, input)
+      const { _tag: tag } = message as { readonly _tag: string }
+      queue(who).push({ to: path, tag, body: message })
     }
   }
 }

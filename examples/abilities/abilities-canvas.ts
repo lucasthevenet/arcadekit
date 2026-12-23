@@ -9,8 +9,8 @@ import { KeyValueStore } from "effect/persistence"
 import { Input } from "arcadekit"
 import { Canvas, Browser } from "arcadekit/browser"
 import {
-  Again, Aim, asked, type Island, islands, Keys, nothing, Skybloom, Spells, spells, Stop, Throw, validTarget,
-  type Model, type Spell, GardenLogic
+  asked, Controls, type Island, islands, nothing, Skybloom, Spells, spells, validTarget, type Model, type Spell,
+  GardenLogic
 } from "./abilities.ts"
 import { garden, height, width } from "./skybloom-art.ts"
 
@@ -97,7 +97,7 @@ export const GardenView = Browser.scene(GardenLogic).make({
             h.span(h.span.attr("id", "light").children(String(resources.light)), " / 9")
           ),
           h.button.attrs({ id: "reset", title: "Restart (R)", "aria-label": "Restart" })
-            .on("click", new Again()).children(icon("Reset", 24))
+            .on("click", Controls.Restart).children(icon("Reset", 24))
         )
       ),
       h.div.class("islands").children(islands.map(i => {
@@ -110,20 +110,20 @@ export const GardenView = Browser.scene(GardenLogic).make({
           id: "island" + i,
           "aria-label": label,
           "aria-pressed": !done && !blooming && selected === i ? "true" : "false"
-        }).disabled(done || blooming).on("click", new Aim({ at: i }))
+        }).disabled(done || blooming).on("click", Controls.Aim({ at: i }))
       })),
       h.div.class("message").children(
         h.span.attrs({ id: "hint", role: "status" }).children(hint),
         h.button.attrs({ id: "cancel", hidden: cast?._tag === "Sunbeam" ? undefined : "" })
-          .on("click", new Stop()).children("Cancel"),
+          .on("click", Controls.Stop).children("Cancel"),
         h.button.attrs({ id: "again", hidden: done ? undefined : "" })
-          .on("click", new Again()).children("Play again")
+          .on("click", Controls.Restart).children("Play again")
       ),
       h.div.class("spells").children(spells.map((id, i) => {
         const { disabled, label, progress, running } = spell(m, selected, id)
         return h.button.class("spell", running && "casting").attr("id", id).disabled(disabled)
           .style({ "--progress": progress.toFixed(3) })
-          .on("click", new Throw({ id }))
+          .on("click", Controls[id])
           .children(
             icon(id),
             h.span(h.strong(id), h.small.attr("id", id + "State").children(label)),
@@ -138,7 +138,7 @@ const bindings = Layer.provide(Input.layerBindings({ key: "abilities" }), KeyVal
 
 /** Mount the page and run it until the tab goes away. */
 export const start = () => {
-  const screen = Browser.run(GardenView, document.getElementById("ui")!, { actions: [Keys] })
+  const screen = Browser.run(GardenView, document.getElementById("ui")!, { actions: [Controls] })
   const fiber = Effect.runFork(Effect.scoped(Effect.provide(screen, bindings)))
   window.addEventListener("pagehide", () => Effect.runFork(Fiber.interrupt(fiber)), { once: true })
 }

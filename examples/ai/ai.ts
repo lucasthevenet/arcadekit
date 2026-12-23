@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { Input, Event, Message, Scene, Session, Tick } from "arcadekit"
+import { Input, Message, Scene, Session, Tick } from "arcadekit"
 import { Behavior, Statechart } from "arcadekit/ai"
 import { Vec2 } from "arcadekit/math"
 import { Steering } from "arcadekit/navigation"
@@ -15,12 +15,11 @@ export const hz = 60
 export const gatherTicks = 60, storeTicks = 30
 const clock = Tick.fixed(hz)
 
-class Shower extends Event.make("Shower") {}
-class Sunshine extends Event.make("Sunshine") {}
-export class Weather extends Message.player("Weather") {}
+class Shower extends Message.make("Shower") {}
+class Sunshine extends Message.make("Sunshine") {}
 
 export const Sky = Statechart.make({
-  name: "Sky", initial: "Sunny", events: [Shower, Sunshine],
+  name: "Sky", initial: "Sunny", accepts: [Shower, Sunshine],
   states: {
     Sunny: { on: { Shower: "Wet" } },
     Wet: { initial: "Rain", on: { Sunshine: "Sunny" } },
@@ -62,29 +61,27 @@ export const Bee = Behavior.tree({
   )
 ))
 
-class Selected extends Event.make("Selected", { flower }) {}
-class Paused extends Event.make("Paused") {}
-class Advanced extends Event.make("Advanced") {}
-class Restarted extends Event.make("Restarted") {}
-export class Select extends Message.player("Select", { input: { flower } }) {}
-export class Pause extends Message.player("Pause") {}
-export class Advance extends Message.player("Advance") {}
-export class Reset extends Message.player("Reset") {}
+class Selected extends Message.make("Selected", { flower }) {}
+class Paused extends Message.make("Paused") {}
+class Advanced extends Message.make("Advanced") {}
+class Restarted extends Message.make("Restarted") {}
 
 /**
  * The keeper's controls. The meadow is a canvas inside the page, so the pointer reads that surface: a click on a
  * flower is a click on the painting, and one on the buttons around it is not.
  */
-export const Controls = Input.actions("meadow", {
-  x: Input.axis([Input.pointer("x", { surface: true })]),
-  y: Input.axis([Input.pointer("y", { surface: true })]),
-  tap: Input.button([Input.press({ surface: true })]),
-  pause: Input.button([Input.key("Space")]),
-  weather: Input.button([Input.key("KeyR")]),
-  advance: Input.button([Input.key("KeyN")]),
-  first: Input.button([Input.key("Digit1")]),
-  second: Input.button([Input.key("Digit2")]),
-  third: Input.button([Input.key("Digit3")])
+export const Controls = Input.actions("Meadow", {
+  Select: Input.choice({ flower }),
+  X: Input.axis([Input.pointer("x", { surface: true })]),
+  Y: Input.axis([Input.pointer("y", { surface: true })]),
+  Tap: Input.button([Input.press({ surface: true })]),
+  Pause: Input.button([Input.key("Space")]),
+  Weather: Input.button([Input.key("KeyR")]),
+  Advance: Input.button([Input.key("KeyN")]),
+  Reset: Input.button(),
+  First: Input.button([Input.key("Digit1")]),
+  Second: Input.button([Input.key("Digit2")]),
+  Third: Input.button([Input.key("Digit3")])
 })
 
 const model = Schema.Struct({
@@ -104,8 +101,8 @@ const picked = (x: number, y: number) => {
 }
 
 export const Meadow = Scene.simulation({
-  name: "PollenPatrol", model, input: Controls, messages: [Select, Weather, Pause, Advance, Reset],
-  events: [Selected, Shower, Sunshine, Paused, Advanced, Restarted]
+  name: "PollenPatrol", model, input: Controls,
+  emits: [Selected, Shower, Sunshine, Paused, Advanced, Restarted]
 })
 
 /** Choosing a flower cancels gathering without dropping a load. */
@@ -114,31 +111,23 @@ const chosen = (m: Model, flower: Flower) =>
 
 export const MeadowLogic = Meadow.logic({
   init: initial,
-  update: {
-    Weather($) {
-      const event = Sky.matches($.model.sky, "Wet") ? new Sunshine() : new Shower()
-      return $.evolve({ sky: sky => Sky.send(sky, event).state }).emit(event)
-    },
+  on: {
     Select: ($, { flower }) => $.evolve({ bee: chosen($.model, flower), flower }).emit(new Selected({ flower })),
-    Pause: $ => $.evolve({ paused: b => !b }).emit(new Paused()),
-    Advance: $ => $.model.paused ? $.evolve({ advance: true }).emit(new Advanced()) : $.model,
-    Reset: $ => $.set(initial()).emit(new Restarted())
-  },
-  press: {
-    tap($) {
-      const flower = picked($.input.x, $.input.y)
+    Tap($) {
+      const flower = picked($.input.X, $.input.Y)
       return flower === undefined ? $
         : $.evolve({ bee: chosen($.model, flower), flower }).emit(new Selected({ flower }))
     },
-    pause: $ => $.evolve({ paused: b => !b }).emit(new Paused()),
-    weather($) {
-      const event = Sky.matches($.model.sky, "Wet") ? new Sunshine() : new Shower()
-      return $.evolve({ sky: sky => Sky.send(sky, event).state }).emit(event)
+    Pause: $ => $.evolve({ paused: b => !b }).emit(new Paused()),
+    Weather($) {
+      const change = Sky.matches($.model.sky, "Wet") ? new Sunshine() : new Shower()
+      return $.evolve({ sky: sky => Sky.send(sky, change).state }).emit(change)
     },
-    advance: $ => $.model.paused ? $.evolve({ advance: true }).emit(new Advanced()) : $,
-    first: $ => $.evolve({ bee: chosen($.model, 0), flower: 0 }).emit(new Selected({ flower: 0 })),
-    second: $ => $.evolve({ bee: chosen($.model, 1), flower: 1 }).emit(new Selected({ flower: 1 })),
-    third: $ => $.evolve({ bee: chosen($.model, 2), flower: 2 }).emit(new Selected({ flower: 2 }))
+    Advance: $ => $.model.paused ? $.evolve({ advance: true }).emit(new Advanced()) : $,
+    Reset: $ => $.set(initial()).emit(new Restarted()),
+    First: $ => $.evolve({ bee: chosen($.model, 0), flower: 0 }).emit(new Selected({ flower: 0 })),
+    Second: $ => $.evolve({ bee: chosen($.model, 1), flower: 1 }).emit(new Selected({ flower: 1 })),
+    Third: $ => $.evolve({ bee: chosen($.model, 2), flower: 2 }).emit(new Selected({ flower: 2 }))
   },
   step({ model: m }) {
     if (m.paused && !m.advance) return m

@@ -14,13 +14,13 @@ import { Seat } from "../Player.js"
 import { type Action, type Binding, Binding as BindingSchema, type Source, sourcesOf } from "./actions.js"
 
 /** The next physical source this seat activates becomes the action's binding. The seat is mute until then. */
-export class Listen extends Message.make("Listen", { input: { seat: Seat, action: Schema.String } }) {}
+export class Listen extends Message.make("Listen", { seat: Seat, action: Schema.String }) {}
 
 /** Pair a seat's action with the sources it drives it with. */
-export class Rebind extends Message.make("Rebind", { input: { seat: Seat, binding: BindingSchema } }) {}
+export class Rebind extends Message.make("Rebind", { seat: Seat, binding: BindingSchema }) {}
 
 /** Drop a seat's bindings, so its actions go back to their declared defaults. */
-export class ResetBindings extends Message.make("ResetBindings", { input: { seat: Seat } }) {}
+export class ResetBindings extends Message.make("ResetBindings", { seat: Seat }) {}
 
 const ListeningTo = Schema.Struct({ seat: Seat, action: Schema.String })
 
@@ -82,7 +82,7 @@ export const Bindings = local({
     sources: Schema.Array(BindingSchema)
   }),
   props: Schema.Struct({ actions: Known, saved: Schema.Array(BindingSchema) }),
-  messages: [Listen, Rebind, ResetBindings],
+  accepts: [Listen, Rebind, ResetBindings],
   shares: ({ model, props }): Bound => {
     const sources = (seat: number, action: Action) => sourcesOf(action, seat, model.sources)
     return {
@@ -135,7 +135,7 @@ export const layerBindings = (
 /** The logic of the built-in scene. A host mounts this; a story stubs the contract instead. */
 export const BindingsLogic = Bindings.logic({
   init: ({ props }) => ({ listening: null, sources: props.saved }),
-  update: {
+  on: {
     Listen: ($, { seat, action }) => $.evolve({ listening: { seat, action } }),
     Rebind: ($, { seat, binding }) => {
       const kept = $.model.sources.filter(entry => !(entry.action === binding.action && entry.seat === seat))

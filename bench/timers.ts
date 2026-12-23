@@ -10,12 +10,12 @@
  */
 import { strict as assert } from "node:assert"
 import { Effect, Schema } from "effect"
-import { Event, Message, Scene, Session } from "arcadekit"
+import { Message, Scene, Session } from "arcadekit"
 
-class Drew extends Event.make("Drew", { stream: Schema.String }) {}
-class Draw extends Message.make("Draw", { input: { key: Schema.String, stream: Schema.String, period: Schema.Int } }) {}
+class Drew extends Message.make("Drew", { stream: Schema.String }) {}
+class Draw extends Message.make("Draw", { key: Schema.String, stream: Schema.String, period: Schema.Int }) {}
 
-const Timers = Scene.simulation({ name: "Timers", model: Schema.Finite, messages: [Draw], events: [Drew] })
+const Timers = Scene.simulation({ name: "Timers", model: Schema.Finite, accepts: [Draw], emits: [Drew] })
 const TimersLogic = Timers.logic({
   init($) {
     for (let i = 0; i < 512; i++) {
@@ -24,7 +24,7 @@ const TimersLogic = Timers.logic({
     }
     return 0
   },
-  update: {
+  on: {
     Draw: ($, message) =>
       $.set($.model + $.random()).emit(new Drew({ stream: message.stream }))
         .after(message.key, message.period, message)

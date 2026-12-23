@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert"
 import { Effect } from "effect"
 import { Player, Session } from "arcadekit"
 import { Replay } from "arcadekit/replay"
-import { Cancel, Cast, SkybloomLogic } from "../examples/abilities/abilities.ts"
+import { Keeper, SkybloomLogic } from "../examples/abilities/abilities.ts"
 import { browserTest, checkSessionReplay } from "./example-browser.mjs"
 
 const keeper = Player.Id.make("0")
@@ -11,17 +11,17 @@ const read = game => game.state.nodes.find(node => node.path === "Skybloom").mod
 /** A whole garden in Node: two trees grown, one beam cancelled, and Bloom refusing to be interrupted. */
 const record = Effect.gen(function*() {
   const game = yield* Session.run(Session.local(SkybloomLogic, { seats: 1 }), { record: true })
-  const rain = target => new Cast({ request: { _tag: "Rain", target } })
-  const beam = target => new Cast({ request: { _tag: "Sunbeam", target } })
+  const rain = target => Keeper.Cast({ request: { _tag: "Rain", target } })
+  const beam = target => Keeper.Cast({ request: { _tag: "Sunbeam", target } })
   const timeline = {
-    1: rain(0), 2: rain(1), 37: beam(0), 81: new Cancel(), 84: beam(0),
+    1: rain(0), 2: rain(1), 37: beam(0), 81: Keeper.Cancel, 84: beam(0),
     178: rain(1), 214: beam(1), 307: rain(2), 343: beam(2),
-    436: new Cast({ request: { _tag: "Bloom" } }), 450: new Cancel()
+    436: Keeper.Cast({ request: { _tag: "Bloom" } }), 450: Keeper.Cancel
   }
   const rejected = []
   let seen = 0
   for (let tick = 1; tick <= 520; tick++) {
-    if (timeline[tick]) game.send(keeper, "Skybloom", timeline[tick])
+    if (timeline[tick]) game.press(keeper, timeline[tick])
     yield* game.tick()
     for (const fact of game.heard.slice(seen)) {
       if (fact.tag === "Blocked") rejected.push([tick, fact.body.reason._tag])

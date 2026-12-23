@@ -17,7 +17,7 @@ const value = sample(stick)
       <polyline points={points} stroke="var(--accent)" stroke-width="2" fill="none" />
       <circle cx={100 + stick * 100} cy={50 - value * 50} r="3.75" fill="var(--teal)" stroke="var(--surface)" />
     </svg>
-    <output>steer <b>{value.toFixed(3)}</b></output>
+    <output>Steer <b>{value.toFixed(3)}</b></output>
   </div>
   <div class="settings">
     <label>Stick <input type="range" value={stick} min="-1" max="1" step="0.01" /><span aria-hidden="true">{stick.toFixed(2)}</span></label>

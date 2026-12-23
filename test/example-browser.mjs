@@ -101,11 +101,11 @@ export async function checkSessionReplay(page, name, logic, drive, seek) {
   assert.deepEqual(await page.evaluate(json => testReplay.verify(json), json), expected)
 }
 
-/** The recording of a session played from its messages, one batch a tick, for `checkSessionReplay`. */
+/** The recording of a session played from what its player pressed, one batch a tick, for `checkSessionReplay`. */
 export const played = (logic, batches, options = {}) => Effect.gen(function*() {
   const game = yield* Session.run(Session.local(logic), { ...options, record: true, checkpointInterval: 4 })
-  for (const messages of batches) {
-    for (const message of messages) game.send("0", logic.contract, message)
+  for (const presses of batches) {
+    for (const input of presses) game.press("0", input)
     yield* game.tick()
   }
   return Replay.encode(game.recording())

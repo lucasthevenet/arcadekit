@@ -1,18 +1,18 @@
 /** Rules a scene declares and every commit keeps: in a tick, at the start, in its world, and in a checkpoint. */
 import { Effect, Schema } from "effect"
 import { describe, expect, it } from "@effect/vitest"
-import { Message, Player, Scene, Session } from "arcadekit"
+import { Input, Message, Player, Scene, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Component, Field, Phase, Prefab, Query, System, World } from "arcadekit/ecs"
 import { Story } from "arcadekit/testing"
 
-class Spend extends Message.player("Spend", { input: { coins: Schema.Finite } }) {}
+const Till = Input.actions("Till", { Spend: Input.choice({ coins: Schema.Finite }) })
 
 const Purse = Scene.simulation({
   name: "Purse",
   props: Schema.Struct({ start: Schema.Int }),
   model: Schema.Struct({ coins: Schema.Int }),
-  messages: [Spend],
+  input: Till,
   invariants: {
     NeverInDebt: ({ model }) => model.coins >= 0,
     NeverRicher: ({ model, props }) => model.coins <= props.start
@@ -20,14 +20,12 @@ const Purse = Scene.simulation({
 })
 const PurseLogic = Purse.logic({
   init: $ => ({ coins: $.props.start }),
-  update: { Spend: ($, { coins }) => $.evolve({ coins: have => have - coins }) }
+  on: { Spend: ($, { coins }) => $.evolve({ coins: have => have - coins }) }
 })
 
 const player = Player.Id.make("0")
 const open = (start = 3) => Session.run(Session.local(PurseLogic, { props: { start } }))
-const spend = (coins: number) => ({
-  "0": { actions: {}, groups: [], messages: [{ to: "Purse", tag: "Spend", body: { _tag: "Spend", coins } }] }
-})
+const spend = (coins: number) => ({ "0": Input.raise(Input.neutral, Till.Spend({ coins })) })
 
 describe("scene invariants", () => {
   it("refuses a model or props its own schema refuses, before anything reads them", () =>
@@ -82,10 +80,7 @@ describe("scene invariants", () => {
 
   it.effect("judges a scene with its props, and from the moment it exists", () => Effect.gen(function*() {
     const story = yield* Story.simulate(PurseLogic, { props: { start: 2 } })
-    expect(() => {
-      story.submit(player, Purse, new Spend({ coins: -1 }))
-      story.tick()
-    }).toThrow(/Purse failed NeverRicher at tick 1/)
+    expect(() => story.press(player, Till.Spend({ coins: -1 }))).toThrow(/Purse failed NeverRicher at tick 1/)
     expect(() => Effect.runSync(open(-1))).toThrow(/Purse failed NeverInDebt at tick 0/)
   }))
 
@@ -127,10 +122,10 @@ describe("scene invariants", () => {
     Effect.runPromise(Effect.scoped(Effect.gen(function*() {
       class Press extends Message.make("Press") {}
       const Menu = Scene.local({
-        name: "Menu", model: Schema.Struct({ row: Schema.Int }), messages: [Press],
+        name: "Menu", model: Schema.Struct({ row: Schema.Int }), accepts: [Press],
         invariants: { InList: ({ model }) => model.row < 2 }
       })
-      const MenuLogic = Menu.logic({ init: () => ({ row: 0 }), update: { Press: $ => $.evolve({ row: n => n + 1 }) } })
+      const MenuLogic = Menu.logic({ init: () => ({ row: 0 }), on: { Press: $ => $.evolve({ row: n => n + 1 }) } })
       const story = yield* Story.run(Browser.scene(MenuLogic).make({ view: (h, model) => h.p.children(String(model.row)) }))
       yield* story.send(Menu, new Press())
       yield* story.tick()

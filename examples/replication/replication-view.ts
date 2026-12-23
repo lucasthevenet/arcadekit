@@ -7,7 +7,7 @@
  */
 import { Effect, Fiber, Layer, Schema } from "effect"
 import { KeyValueStore } from "effect/persistence"
-import { Input, Message, Scene, Session, Tick } from "arcadekit"
+import { Input, Scene, Session, Tick } from "arcadekit"
 import { Canvas, Browser } from "arcadekit/browser"
 import { SessionHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
@@ -81,16 +81,16 @@ export const ChartScreen = Browser.scene(Chart).make({
 })
 
 /** Watch instead of dive, or dive instead of watch. Either one wants a different station, so the room is asked again. */
-export class Switch extends Message.player("Switch") {}
+export const Seat = Input.actions("Seat", { Switch: Input.button() })
 
 export const Deck = Scene.local({
-  name: "Deck", model: Schema.Struct({ watching: Schema.Boolean }), messages: [Switch]
+  name: "Deck", model: Schema.Struct({ watching: Schema.Boolean }), input: Seat
 })
 
 export const DeckLogic = Deck.logic({
   uses: [Scene.optional(charted)],
   init: () => ({ watching: false }),
-  update: { Switch: $ => $.evolve({ watching: watching => !watching }) },
+  on: { Switch: $ => $.evolve({ watching: watching => !watching }) },
   // A different key is a different node, so the link this page holds closes and the room seats it afresh.
   children: ({ model }) => ({
     reef: Session.replica(Chart, {
@@ -125,7 +125,7 @@ export const DeckView = Browser.scene(DeckLogic).make({
           h.span.attrs({ id: "status", role: "status", "data-ready": String(link?.status === "live") })
             .children(state),
           h.button.attrs({ id: "switch", ...(chart === undefined ? { disabled: "" } : {}) })
-            .on("click", new Switch())
+            .on("click", Seat.Switch)
             .children(model.watching ? "Join dive" : "Spectate")
         )
       ),

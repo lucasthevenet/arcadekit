@@ -10,7 +10,8 @@ import type { ButtonSource } from "../input/actions.js"
 import { Devices } from "../input/Devices.js"
 import { BindingStore, BindingsLogic } from "../input/rebinding.js"
 import type { TickFailed, Unavailable } from "../internal/errors.js"
-import { type Commits, type Options as ShellOptions, shell, type Shell } from "../internal/kernel/local.js"
+import { sampled } from "../internal/input.js"
+import { type Commits, type Options as ShellOptions, type Raised, shell, type Shell } from "../internal/kernel/local.js"
 import { host } from "../internal/kernel/screen.js"
 import type { AnyScreen, Drawing, RootLogic, Screen, Sent } from "../internal/kernel/screen.js"
 import { type Child, declare } from "../internal/kernel/session.js"
@@ -19,7 +20,7 @@ import {
 } from "../internal/kernel/contract.js"
 import { type Failure, painting, Painting, type Timing } from "../internal/kernel/paint.js"
 import type { Asset } from "../assets/index.js"
-import { declared, keyDown, padPresses, type Options as SeatOptions, stations } from "../internal/kernel/station.js"
+import { keyDown, padPresses, type Options as SeatOptions, stations } from "../internal/kernel/station.js"
 import * as Tick from "../Tick.js"
 import { live } from "./devices.js"
 import { type Options as SurfaceOptions, surface } from "./surface.js"
@@ -52,10 +53,10 @@ const Page = local({ name: "Page" })
  * import { Input, Scene } from "arcadekit"
  * import { Canvas, Browser } from "arcadekit/browser"
  *
- * const Pad = Input.actions("pad", { go: Input.button([Input.key("Space")]) })
- * const Box = Scene.simulation({ name: "Box", input: { go: Pad.go } })
+ * const Pad = Input.actions("Pad", { Go: Input.button([Input.key("Space")]) })
+ * const Box = Scene.simulation({ name: "Box", input: Pad })
  * const BoxView = Canvas.scene(Box.logic({})).make({
- *   size: [320, 180], view: h => h.rect("box", { x: 0, y: 0, width: 20, height: 20, fill: h.input.go ? "red" : "teal" })
+ *   size: [320, 180], view: h => h.rect("box", { x: 0, y: 0, width: 20, height: 20, fill: h.input.Go ? "red" : "teal" })
  * })
  *
  * export const play = (element: Element) =>
@@ -165,7 +166,7 @@ export function attach<S extends Shape, U, B, R, R2, E = never, PR = never>(
     const store = yield* BindingStore
     const saved = yield* store.load
     const surfaces = painting()
-    const actions = declared(options.actions)
+    const actions = sampled(options.actions)
     const tree = shell<E, PR>(screen as AnyScreen, yield* Effect.context<never>(), {
       ...options,
       dt: (options.clock ?? sixty).dt,
@@ -210,7 +211,7 @@ export function attach<S extends Shape, U, B, R, R2, E = never, PR = never>(
       element,
       {
         onEmit: (event: Sent) =>
-          tree.raise({ path: event.path, message: event.message as { readonly _tag: string } }),
+          tree.raise({ path: event.path, message: event.message as Raised["message"] }),
         head: false
       }
     ), Painting, surfaces.service)

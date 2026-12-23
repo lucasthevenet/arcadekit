@@ -3,8 +3,8 @@ import { KeyValueStore } from "effect/persistence"
 import { Input } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Rapier3D } from "@arcadekit/rapier/3d"
-import { count, DominoRunLogic, Push, Restart, Tabletop } from "./dominoes.ts"
-import { boardView, CameraLogic, Turn } from "./dominoes-three.ts"
+import { count, DominoRunLogic, Tabletop } from "./dominoes.ts"
+import { boardView, CameraLogic, Tripod } from "./dominoes-three.ts"
 
 const panel = document.getElementById("ui")!
 // A click leaves the focus on its button, and the next Space would press that button instead of the first tile.
@@ -13,7 +13,7 @@ const focus = () => panel.querySelector("canvas")?.focus({ preventScroll: true }
 const Angle = Browser.scene(CameraLogic).make({
   view: (h, { overhead }) => h.button.attr("id", "angle").on("click", () => {
     focus()
-    return new Turn()
+    return Tripod.Turn
   }).children(overhead ? "Side view" : "Top view")
 })
 
@@ -27,11 +27,11 @@ const play = Effect.scoped(Effect.gen(function*() {
           h.place(Angle),
           h.button.attr("id", "reset").on("click", () => {
             focus()
-            return new Restart()
+            return Tabletop.Reset
           }).children("Reset"),
           h.button.attr("id", "push").disabled(model.running).on("click", () => {
             focus()
-            return new Push()
+            return Tabletop.Push
           }).children(model.fallen === count ? "Complete" : model.running ? "Running…" : "Push first tile")
         )
       ),

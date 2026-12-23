@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { Input, Message, Event, Scene } from "arcadekit"
+import { Input, Message, Scene } from "arcadekit"
 import { Component, Field, Phase, Prefab, Query, Resource, System, World } from "arcadekit/ecs"
 import { Bounds2, Mat3, Vec2 } from "arcadekit/math"
 import { Spatial2D, Transform2D } from "arcadekit/spatial"
@@ -16,15 +16,16 @@ const point = Bounds2.point(Vec2.zero)
 
 const radius = Schema.Finite.check(Schema.isBetween({ minimum: 25, maximum: 300 }))
 const config = { paused: Schema.Boolean, radius, mode: Schema.Literals(["grid", "bvh"]) }
-class Changed extends Event.make("Changed", config) {}
-export class Configure extends Message.player("Configure", { input: config }) {}
-class Selected extends Event.make("Selected", { point: Vec2.schema }) {}
+class Changed extends Message.make("Changed", config) {}
+class Selected extends Message.make("Selected", { point: Vec2.schema }) {}
 
 /** The pointer over the chart. Holding it down drags the scanner along. */
-export const Scanner = Input.actions("survey", {
-  x: Input.axis([Input.pointer("x", { surface: true })]),
-  y: Input.axis([Input.pointer("y", { surface: true })]),
-  drag: Input.button([Input.press({ surface: true })])
+export const Scanner = Input.actions("Survey", {
+  X: Input.axis([Input.pointer("x", { surface: true })]),
+  Y: Input.axis([Input.pointer("y", { surface: true })]),
+  Drag: Input.button([Input.press({ surface: true })]),
+  /** The page's own controls: the index in use, the radius it searches and whether time runs. */
+  Configure: Input.choice(config)
 })
 
 const screenPoint = (x: number, y: number) => Vec2.make(size[0] * (1 + x) / 2, size[1] * (1 + y) / 2)
@@ -51,7 +52,7 @@ const space = World.define({
 })
 
 export const Survey = Scene.simulation({
-  name: "OrbitSurvey", world: space, input: Scanner, messages: [Configure], events: [Changed, Selected],
+  name: "OrbitSurvey", world: space, input: Scanner, emits: [Changed, Selected],
   model: Schema.Struct({
     ...config, cursor: Vec2.schema, hits: Schema.Array(Schema.Int), closest: Schema.Int, distance: Schema.Finite
   })
@@ -76,17 +77,15 @@ export const SurveyLogic = Survey.logic({
       hits: [], closest: -1, distance: 0
     }
   },
-  update: {
+  on: {
     Configure: ($, { paused, radius, mode }) =>
       $.write(world => { world.setResource(Clock, { ...world.resource(Clock), paused }) })
-        .evolve({ paused, radius, mode }).emit(new Changed({ paused, radius, mode }))
-  },
-  press: {
-    drag: $ => $.emit(new Selected({ point: screenPoint($.input.x, $.input.y) }))
+        .evolve({ paused, radius, mode }).emit(new Changed({ paused, radius, mode })),
+    Drag: $ => $.emit(new Selected({ point: screenPoint($.input.X, $.input.Y) }))
   },
   // The satellites moved in this tick before the step, so the index is built from where they are now.
   step({ input, world, model }) {
-    const cursor = input.drag ? screenPoint(input.x, input.y) : model.cursor
+    const cursor = input.Drag ? screenPoint(input.X, input.Y) : model.cursor
     const tree = Transform2D.hierarchy(world)
     const entries = tree.bounds(entity => world.has(entity, Orbit) ? point : undefined)
     const index = model.mode === "grid" ? Spatial2D.grid(entries, { cellSize: 64 }) : Spatial2D.bvh(entries)

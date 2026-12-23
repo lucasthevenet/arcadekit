@@ -8,12 +8,11 @@ import { Canvas, Browser } from "arcadekit/browser"
 import { Quality } from "arcadekit/quality"
 import { Pad as CourtPad, WebCourt } from "../../examples/pong/court.ts"
 
-const Pad = Input.actions("paint", {
-  step: Input.button([Input.key("KeyS"), Input.press()]),
-  slide: Input.axis([Input.wheel("y")])
+const Pad = Input.actions("Paint", {
+  Step: Input.button([Input.key("KeyS"), Input.press()]),
+  Slide: Input.axis([Input.wheel("y")]),
+  Nudge: Input.button()
 })
-
-class Nudge extends Message.player("Nudge") {}
 
 const mount = Effect.acquireRelease(Effect.sync(() => {
   const element = document.createElement("div")
@@ -26,16 +25,15 @@ const until = (check: () => void) => Effect.promise(() => vi.waitFor(check, { ti
 
 const Dot = Scene.simulation({
   name: "Dot",
-  messages: [Nudge],
-  input: { step: Pad.step, slide: Pad.slide },
+  input: Pad,
   model: Schema.Struct({ x: Schema.Finite, nudges: Schema.Int, slid: Schema.Finite })
 })
 const DotLogic = Dot.logic({
   init: () => ({ x: 0, nudges: 0, slid: 0 }),
-  update: { Nudge: $ => $.evolve({ nudges: n => n + 1 }) },
+  on: { Nudge: $ => $.evolve({ nudges: n => n + 1 }) },
   step: $ => $.evolve({
-    x: x => x + 10 + ($.input.step ? 100 : 0),
-    slid: slid => slid + $.input.slide
+    x: x => x + 10 + ($.input.Step ? 100 : 0),
+    slid: slid => slid + $.input.Slide
   })
 })
 
@@ -67,7 +65,7 @@ const DotPanel = Canvas.scene(DotLogic).make({
 const DotView = Browser.scene(DotLogic).make({
   view: (h, model) => h.div(
     h.viewport(DotPanel, { label: "A dot" }),
-    h.button.attrs({ id: "nudge" }).on("click", () => new Nudge()).children(`Nudge ${model.nudges}`)
+    h.button.attrs({ id: "nudge" }).on("click", Pad.Nudge).children(`Nudge ${model.nudges}`)
   )
 })
 
@@ -109,7 +107,7 @@ it.live("draws a kernel scene on a real canvas, between commits, under a 30 Hz c
     yield* Effect.promise(() => userEvent.keyboard("s"))
     yield* until(() => expect(Number(canvas()!.dataset["x"])).toBeGreaterThan(before + 100))
 
-    // A message from the HTML view beside the canvas reaches the same node.
+    // A button of the HTML view beside the canvas reaches the same node.
     yield* Effect.promise(() => userEvent.click(element.querySelector("#nudge")!))
     yield* until(() => expect(canvas()!.dataset["nudges"]).toBe("1"))
 
@@ -162,7 +160,7 @@ it.live("runs the migrated pong pilot: the canvas moves and a tap reverses the p
     expect(element.querySelector("h1")?.textContent).toBe("Lumen Court")
   }))
 
-const Fader = Input.actions("fader", { flip: Input.button([Input.key("KeyF")]) })
+const Fader = Input.actions("Fader", { Flip: Input.button([Input.key("KeyF")]) })
 
 /** A panel without a surface of its own: it fills whatever surface draws it with one colour. */
 const Tint = Scene.local({ name: "Tint", props: Schema.Struct({ color: Schema.String }) })
@@ -173,11 +171,11 @@ const TintPanel = Canvas.scene(TintLogic).make({
 
 /** One surface showing one of two scenes. Replacing the scene on it is what a crossfade blends. */
 const Fade = Scene.local({
-  name: "Fade", input: { flip: Fader.flip }, model: Schema.Struct({ blue: Schema.Boolean })
+  name: "Fade", input: { Flip: Fader.Flip }, model: Schema.Struct({ blue: Schema.Boolean })
 })
 const FadeLogic = Fade.logic({
   init: () => ({ blue: false }),
-  press: { flip: $ => $.evolve({ blue: shown => !shown }) },
+  on: { Flip: $ => $.evolve({ blue: shown => !shown }) },
   children: ({ model }) => ({
     red: !model.blue && Scene.child(TintLogic, { key: "red", props: { color: "#ff0000" } }),
     blue: model.blue && Scene.child(TintLogic, { key: "blue", props: { color: "#0000ff" } })
@@ -229,18 +227,18 @@ const SpotPanel = Canvas.scene(SpotLogic).make({
   view: h => h.rect("spot", { x: h.props.at, y: h.props.at, width: 8, height: 8, fill: "#ffffff" })
 })
 
-const Layers = Input.actions("layers", {
-  level: Input.button([Input.key("KeyL")]), toast: Input.button([Input.key("KeyT")])
+const Layers = Input.actions("Layers", {
+  Level: Input.button([Input.key("KeyL")]), Toast: Input.button([Input.key("KeyT")])
 })
 
 /** A level under a score that never leaves and a toast that comes and goes, all on one surface. */
 const Layered = Scene.local({
-  name: "Layered", input: { level: Layers.level, toast: Layers.toast },
+  name: "Layered", input: { Level: Layers.Level, Toast: Layers.Toast },
   model: Schema.Struct({ level: Schema.Int, toast: Schema.Boolean })
 })
 const LayeredLogic = Layered.logic({
   init: () => ({ level: 0, toast: false }),
-  press: { level: $ => $.evolve({ level: n => n + 1 }), toast: $ => $.evolve({ toast: shown => !shown }) },
+  on: { Level: $ => $.evolve({ level: n => n + 1 }), Toast: $ => $.evolve({ toast: shown => !shown }) },
   children: ({ model }) => ({
     level: Scene.child(TintLogic, {
       key: String(model.level), props: { color: model.level === 0 ? "#ff0000" : "#0000ff" }
@@ -335,11 +333,11 @@ it.live("a panel drawn with h.children takes an accessible name, as h.viewport d
 
 class Turn extends Message.make("Turn") {}
 const Eye = Scene.local({
-  name: "Eye", messages: [Turn], model: Schema.Struct({ overhead: Schema.Boolean }),
+  name: "Eye", accepts: [Turn], model: Schema.Struct({ overhead: Schema.Boolean }),
   shares: ({ model }) => model.overhead
 })
 const EyeView = Browser.scene(Eye.logic({
-  init: () => ({ overhead: false }), update: { Turn: $ => $.evolve({ overhead: overhead => !overhead }) }
+  init: () => ({ overhead: false }), on: { Turn: $ => $.evolve({ overhead: overhead => !overhead }) }
 })).make({
   view: (h, { overhead }) => h.button.attrs({ id: "turn" }).on("click", () => new Turn())
     .children(overhead ? "above" : "side")
@@ -371,11 +369,11 @@ const lens = (name: string) => Canvas.scene(DotLogic).make({
   size: [40, 20], view: h => h.paint("dot", ctx => { ctx.canvas.dataset["lens"] = name })
 })
 const Near = lens("near"), Far = lens("far")
-const Theatre = Scene.local({ name: "Theatre", model: Schema.Struct({ swapped: Schema.Boolean }), messages: [Swap] })
+const Theatre = Scene.local({ name: "Theatre", model: Schema.Struct({ swapped: Schema.Boolean }), accepts: [Swap] })
 const TheatreLogic = Theatre.logic({
   init: () => ({ swapped: false }),
   children: () => ({ dot: Session.local(DotLogic) }),
-  update: { Swap: $ => $.evolve({ swapped: swapped => !swapped }) }
+  on: { Swap: $ => $.evolve({ swapped: swapped => !swapped }) }
 })
 const TheatreView = Browser.scene(TheatreLogic).make({
   view: (h, model) => h.main(

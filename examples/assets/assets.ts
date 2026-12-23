@@ -26,25 +26,21 @@ export const Art = Asset.bundle("coral", {
 
 export const manifest = Manifest.version("1", Art)
 
-/** Sending the car back to the start line is a press, so the sprint reads it as an action, not a DOM event. */
-export const Pad = Input.actions("sprint", {
-  restart: Input.button([Input.key("Space"), Input.press()])
+/** Space or a tap sends the car back to the start line. */
+export const Pad = Input.actions("Sprint", {
+  Restart: Input.button([Input.key("Space"), Input.press()])
 })
-
-export class Restart extends Message.player("Restart") {}
 
 export const Sprint = Scene.simulation({
   name: "Sprint",
-  messages: [Restart],
-  input: { restart: Pad.restart },
+  input: Pad,
   props: Schema.Struct({ course: Course }),
   model: Schema.Struct({ x: Schema.Int })
 })
 
 export const SprintLogic = Sprint.logic({
   init: $ => ({ x: $.props.course.start }),
-  update: { Restart: $ => $.set({ x: $.props.course.start }) },
-  press: { restart: $ => $.set({ x: $.props.course.start }) },
+  on: { Restart: $ => $.set({ x: $.props.course.start }) },
   step: $ => {
     const { finish, speed } = $.props.course
     return $.evolve({ x: x => Math.min(finish, x + speed) })
@@ -52,12 +48,12 @@ export const SprintLogic = Sprint.logic({
 })
 
 /** The garage sends itself one of these once the course is in hand, or once the store has given up on it. */
-class Ready extends Message.make("Ready", { input: { course: Course } }) {}
-class Failed extends Message.make("Failed", { input: { stage: Schema.String } }) {}
+class Ready extends Message.make("Ready", { course: Course }) {}
+class Failed extends Message.make("Failed", { stage: Schema.String }) {}
 
 export const Garage = Scene.local({
   name: "Garage",
-  messages: [Ready, Failed],
+  accepts: [Ready, Failed],
   model: Schema.Struct({
     asked: Schema.Boolean, course: Schema.UndefinedOr(Course), failure: Schema.UndefinedOr(Schema.String)
   })
@@ -65,7 +61,7 @@ export const Garage = Scene.local({
 
 export const GarageLogic = Garage.logic({
   init: () => ({ asked: false, course: undefined, failure: undefined }),
-  update: {
+  on: {
     Ready: ($, { course }) => $.evolve({ course }),
     Failed: ($, { stage }) => $.evolve({ failure: stage })
   },

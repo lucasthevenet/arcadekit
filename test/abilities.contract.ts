@@ -1,5 +1,5 @@
 import { Result, Schema } from "effect"
-import { Message, Event } from "arcadekit"
+import { Message } from "arcadekit"
 import { Ability } from "arcadekit/abilities"
 import { Component } from "arcadekit/ecs"
 
@@ -34,7 +34,7 @@ if (Result.isFailure(glide) && glide.failure._tag === "InsufficientResource") {
   const pool: "energy" | "focus" = glide.failure.resource
   void pool
 }
-const Cast = Message.make("Cast", { input: { request: Flight.request } })
+const Cast = Message.make("Cast", { request: Flight.request })
 new Cast({ request: { _tag: "Beacon", target: "north" } })
 Component.value("Flight", Flight.schema)
 void [wire, pending]
@@ -67,4 +67,4 @@ Solo.initial({ mana: 1 })
 // @ts-expect-error names are inferred even without resources or targets
 Solo.cast(Solo.initial(), { _tag: "Walk" })
 
-export const outcomes = [Event.make("Fired", { pulse: Flight.pulse }), Event.make("Blocked", { reason: Flight.failure })] as const
+export const outcomes = [Message.make("Fired", { pulse: Flight.pulse }), Message.make("Blocked", { reason: Flight.failure })] as const

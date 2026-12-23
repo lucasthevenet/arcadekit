@@ -5,7 +5,7 @@ import { Replay } from "arcadekit/replay"
 import { Session } from "arcadekit"
 import { SessionHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
-import { ArenaLogic, Pad, Runner, Sprint } from "../examples/players/arena.ts"
+import { ArenaLogic, Pad } from "../examples/players/arena.ts"
 
 // Run the authority, the transport queues and every peer in one process.
 // Packet delays are counted in simulation steps, independent of workstation speed.
@@ -82,11 +82,9 @@ function run(size: number, stress: boolean) {
       const predict = performance.now()
       for (const peer of peers) {
         const slot = Number(peer.player)
-        if ((step + warmup) % 30 === 0) {
-          for (let n = 0; n < 3; n++) peer.client.session.send(peer.player, Runner.name, new Sprint(), peer.player)
-        }
+        if ((step + warmup) % 30 === 0) peer.client.session.press(peer.player, Pad.Sprint)
         yield* peer.client.tick({
-          actions: { [Pad.move.id]: Math.cos((step + warmup + slot) / 10) }, groups: [], messages: []
+          actions: { [Pad.Move.id]: Math.cos((step + warmup + slot) / 10) }, groups: [], messages: []
         })
       }
       const begin = performance.now()

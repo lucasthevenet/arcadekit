@@ -147,7 +147,7 @@ it.effect("bad network settings are rejected before endpoints are exposed", () =
 
 /** One pilot's own chart, which is the part of a snapshot the test follows. */
 const pilots = Session.online(ReefLogic, { room, seats: 1 })
-const pushing = (x: number): Input.Frame => ({ ...Input.neutral, actions: { [Dive.x.id]: x } })
+const pushing = (x: number): Input.Frame => ({ ...Input.neutral, actions: { [Dive.X.id]: x } })
 
 it.effect("a server, a replica and player input use the link through the public transport contract", () =>
   Effect.gen(function*() {

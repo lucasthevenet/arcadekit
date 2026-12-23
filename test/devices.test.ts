@@ -8,11 +8,11 @@ import { TestDevices } from "arcadekit/testing"
 const values = (frame: Input.Frame | undefined) => frame!.actions
 
 test("scheduled events run in order on absolute ticks, including taps between samples and repeats", () => {
-  const Pad = Input.actions("pad", {
-    move: Input.axis([Input.keys("ArrowLeft", "ArrowRight")]),
-    zap: Input.button([Input.key("KeyZ")], { repeat: { delay: 2, interval: 2 } }),
-    jump: Input.button([Input.key("Space")]),
-    go: Input.button([Input.key("Enter")])
+  const Pad = Input.actions("Pad", {
+    Move: Input.axis([Input.keys("ArrowLeft", "ArrowRight")]),
+    Zap: Input.button([Input.key("KeyZ")], { repeat: { delay: 2, interval: 2 } }),
+    Jump: Input.button([Input.key("Space")]),
+    Go: Input.button([Input.key("Enter")])
   })
   const devices = TestDevices.seats({ actions: [Pad] })
   devices.at(3, d => d.tap("Space").key("ArrowLeft", false))
@@ -20,10 +20,10 @@ test("scheduled events run in order on absolute ticks, including taps between sa
     .at(3, d => d.tap("Enter"))
     .at(6, d => d.key("KeyZ", false))
   const frames = devices.advance(6).map(seats => values(seats[0]))
-  assert.deepEqual(frames.map(f => f["pad.move"] ?? 0), [-1, -1, 0, 0, 0, 0])
+  assert.deepEqual(frames.map(f => f["Pad.Move"] ?? 0), [-1, -1, 0, 0, 0, 0])
   const pressed = frames.map(f =>
-    Object.entries(f).flatMap(([id, value]) => typeof value === "object" && value.pressed ? [id] : []).sort())
-  assert.deepEqual(pressed, [["pad.zap"], [], ["pad.go", "pad.jump", "pad.zap"], [], ["pad.zap"], []])
+    Object.entries(f).flatMap(([id, value]) => typeof value === "object" && "pressed" in value && value.pressed ? [id] : []).sort())
+  assert.deepEqual(pressed, [["Pad.Zap"], [], ["Pad.Go", "Pad.Jump", "Pad.Zap"], [], ["Pad.Zap"], []])
   assert.equal(devices.tick, 6)
   assert.throws(() => devices.at(6, () => {}), RangeError)
   assert.throws(() => devices.advance(-1), RangeError)
@@ -32,37 +32,37 @@ test("scheduled events run in order on absolute ticks, including taps between sa
 test("a finger keeps the zone it went down in, a cancel lets go and the wheel nudges one tick", () => {
   const left = { x: 0, y: 0, width: 0.5, height: 1 }
   const right = { ...left, x: 0.5 }
-  const Board = Input.actions("board", {
-    move: Input.axis([Input.pointer("x", { zone: left })]),
-    held: Input.button([Input.press({ zone: right })]),
-    zoom: Input.axis([Input.wheel("y")])
+  const Board = Input.actions("Board", {
+    Move: Input.axis([Input.pointer("x", { zone: left })]),
+    Held: Input.button([Input.press({ zone: right })]),
+    Zoom: Input.axis([Input.wheel("y")])
   })
   const devices = TestDevices.seats({ actions: [Board] })
   const [frame] = devices.touch(1, "down", 0.125, 0.5).touch(2, "down", 0.75, 0.5).wheel(0, -35).sample()
   assert.deepEqual(values(frame), {
-    "board.move": -0.5, "board.held": { held: true, pressed: true }, "board.zoom": values(frame)["board.zoom"]
+    "Board.Move": -0.5, "Board.Held": { held: true, pressed: true }, "Board.Zoom": values(frame)["Board.Zoom"]
   })
-  assert.ok((values(frame)["board.zoom"] as number) < 0)
+  assert.ok((values(frame)["Board.Zoom"] as number) < 0)
   // The first finger leaves its half and still steers. The cancelled one lets go and presses nothing.
   const [next] = devices.touch(1, "move", 0.9, 0.5).touch(2, "cancel", 0.8, 0.5).sample()
-  assert.deepEqual(values(next), { "board.move": 1 })
+  assert.deepEqual(values(next), { "Board.Move": 1 })
   assert.deepEqual(values(devices.blur().sample()[0]), {})
 })
 
 test("pads are copied, a seat owns its slot, and an unplugged or blurred pad lets go", () => {
-  const Ship = Input.actions("ship", { x: Input.axis([Input.padAxis("RightX")]), fire: Input.button([Input.pad("South")]) })
+  const Ship = Input.actions("Ship", { X: Input.axis([Input.padAxis("RightX")]), Fire: Input.button([Input.pad("South")]) })
   const devices = TestDevices.seats({ actions: [Ship], count: 2, pads: { 0: 0, 1: 1 } })
   const axes = [0, 0, -0.8]
   devices.pad(1, { axes, buttons: [] }).button(0, "South", true)
   axes[2] = 0.2
   const [first, second] = devices.sample()
-  assert.deepEqual(values(first), { "ship.fire": { held: true, pressed: true } })
-  assert.ok(Math.abs((values(second)["ship.x"] as number) + 0.8) < 0.1)
+  assert.deepEqual(values(first), { "Ship.Fire": { held: true, pressed: true } })
+  assert.ok(Math.abs((values(second)["Ship.X"] as number) + 0.8) < 0.1)
   // A button held through a lost focus has to be let go before it counts again.
   assert.deepEqual(values(devices.blur().sample()[0]), {})
   assert.deepEqual(values(devices.sample()[0]), {})
   devices.button(0, "South", false).sample()
-  assert.deepEqual(values(devices.button(0, "South", true).sample()[0]), { "ship.fire": { held: true, pressed: true } })
+  assert.deepEqual(values(devices.button(0, "South", true).sample()[0]), { "Ship.Fire": { held: true, pressed: true } })
   assert.deepEqual(values(devices.pad(0, null).sample()[0]), {})
   assert.throws(() => devices.axis(0, 0, 1.1), RangeError)
   assert.throws(() => devices.button(0, 0, -1), RangeError)
@@ -71,10 +71,10 @@ test("pads are copied, a seat owns its slot, and an unplugged or blurred pad let
 })
 
 test("the host service hands a listener the same events as the rig, until it stops listening", async () => {
-  const actions = [Input.actions("host", { fire: Input.button([Input.pad("South"), Input.key("KeyF")]) })]
+  const actions = [Input.actions("Host", { Fire: Input.button([Input.pad("South"), Input.key("KeyF")]) })]
   const rig = TestDevices.seats({ actions })
   const expected = rig.button(0, "South", true).button(0, "South", false).tap("KeyF").sample()[0]!
-  assert.deepEqual(values(expected), { "host.fire": { held: false, pressed: true } })
+  assert.deepEqual(values(expected), { "Host.Fire": { held: false, pressed: true } })
   await Effect.runPromise(Effect.gen(function*() {
     const bus = yield* Input.Devices
     const reader = Input.sampler({ actions })

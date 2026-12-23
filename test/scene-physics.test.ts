@@ -1,13 +1,13 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Input, Message, Player, Scene, Session } from "arcadekit"
+import { Input, Player, Scene, Session } from "arcadekit"
 import { Component, Prefab, Query, World } from "arcadekit/ecs"
 import { Body, Physics2D, Shape } from "arcadekit/physics/2d"
 import { Rapier2D } from "@arcadekit/rapier/2d"
 
 /** A ball on a floor that one player can shove sideways. Small enough to drive a whole match by hand. */
-class Shove extends Message.player("Shove") {}
+const Hands = Input.actions("Hands", { Shove: Input.button() })
 const Ball = Component.tag("Ball")
 const Rolling = Prefab.make("Rolling", { ...Body.parts, ball: Ball })
 const balls = Query.make({ read: { pose: Body.Pose, ball: Ball } })
@@ -20,7 +20,7 @@ const Nudge = Scene.simulation({
   name: "Nudge",
   world: World.define({ ...physics, components: [...physics.components, Ball] }),
   model: Schema.Struct({ shoves: Schema.Int }),
-  messages: [Shove],
+  input: Hands,
   shares: ({ model }) => model
 })
 const NudgeLogic = Nudge.logic({
@@ -29,7 +29,7 @@ const NudgeLogic = Nudge.logic({
     $.world.spawn(Rolling, Body.at(ball, { x: 0, y: 0.25 }))
     return { shoves: 0 }
   },
-  update: {
+  on: {
     Shove: $ => $.write(world => {
       world.set(world.rows(balls)[0]!.entity, Body.Impulse, shove)
     }).evolve({ shoves: $.model.shoves + 1 })
@@ -48,7 +48,7 @@ it.effect("a prediction the solver has to re-simulate lands on the same bytes as
     })
     const framed = Effect.gen(function*() {
       const source = yield* open
-      source.send(pusher, "Nudge", new Shove())
+      source.press(pusher, Hands.Shove)
       return JSON.parse(JSON.stringify(source.outgoing(pusher, empty))) as Input.Frame
     })
     const push = yield* framed
@@ -89,7 +89,7 @@ it.effect("a world restored from a format 5 checkpoint keeps simulating the same
   Effect.gen(function*() {
     const first = yield* Session.run(Session.local(NudgeLogic))
     for (let tick = 1; tick <= 12; tick++) yield* first.tick()
-    first.send(Player.Id.make("0"), "Nudge", new Shove())
+    first.press("0", Hands.Shove)
     for (let tick = 13; tick <= 20; tick++) yield* first.tick()
     const saved = first.checkpoint()
     const second = yield* Session.run(Session.local(NudgeLogic, { resume: saved }))

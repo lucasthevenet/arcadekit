@@ -6,9 +6,9 @@ import { userEvent } from "vitest/browser"
 import { Input, Message, Player, Scene, Session } from "arcadekit"
 import { Canvas, Browser } from "arcadekit/browser"
 
-const Pad = Input.actions("probe", { load: Input.button([Input.key("KeyL")]) })
+const Pad = Input.actions("Probe", { Load: Input.button([Input.key("KeyL")]) })
 
-class Loaded extends Message.make("Loaded", { input: { name: Schema.String } }) {}
+class Loaded extends Message.make("Loaded", { name: Schema.String }) {}
 class Profile extends Context.Service<Profile, { readonly name: Effect.Effect<string> }>()("probe/Profile") {}
 
 const mount = Effect.acquireRelease(Effect.sync(() => {
@@ -26,12 +26,14 @@ const until = (check: () => void) => Effect.promise(() => vi.waitFor(check, { ti
 afterEach(() => { vi.restoreAllMocks() })
 
 const Root = Scene.local({
-  name: "Root", model: Schema.Struct({ name: Schema.String, ticks: Schema.Int }), messages: [Loaded], input: { load: Pad.load }
+  name: "Root", model: Schema.Struct({ name: Schema.String, ticks: Schema.Int }), accepts: [Loaded], input: { Load: Pad.Load }
 })
 const RootLogic = Root.logic({
   init: () => ({ name: "none", ticks: 0 }),
-  press: { load: $ => $.run(Effect.map(Profile.use(profile => profile.name), name => new Loaded({ name }))) },
-  update: { Loaded: ($, { name }) => $.evolve({ name }) },
+  on: {
+    Loaded: ($, { name }) => $.evolve({ name }),
+    Load: $ => $.run(Effect.map(Profile.use(profile => profile.name), name => new Loaded({ name })))
+  },
   step: $ => $.evolve({ ticks: n => n + 1 })
 })
 const RootView = Browser.scene(RootLogic).make({
@@ -73,12 +75,12 @@ it.live("the clock runs at the fixed rate whatever the display does", () => Effe
   expect(Math.abs(ticks() - start - 60)).toBeLessThanOrEqual(2)
 }))
 
-class Clicked extends Message.make("Clicked", {}) {}
+class Clicked extends Message.make("Clicked") {}
 const Board = Scene.simulation({ name: "Board", model: Schema.Struct({ n: Schema.Int }) })
 const BoardLogic = Board.logic({ init: () => ({ n: 0 }) })
-const Mine = Scene.local({ name: "Mine", key: Player.Id, model: Schema.Struct({ clicks: Schema.Int }), messages: [Clicked] })
+const Mine = Scene.local({ name: "Mine", key: Player.Id, model: Schema.Struct({ clicks: Schema.Int }), accepts: [Clicked] })
 const MineLogic = Mine.logic({
-  init: () => ({ clicks: 0 }), update: { Clicked: $ => $.evolve({ clicks: n => n + 1 }) }
+  init: () => ({ clicks: 0 }), on: { Clicked: $ => $.evolve({ clicks: n => n + 1 }) }
 })
 const MineView = Browser.scene(MineLogic).make({
   view: (h, model) => h.button.attrs({ class: `mine-${h.key}` }).on("click", new Clicked()).children(String(model.clicks))
@@ -103,10 +105,10 @@ it.live("a rebind is saved, and the next run starts from it", () => Effect.gen(f
   const element = yield* mount
   const saved: unknown[] = []
   const store = { load: Effect.succeed([]), save: (bindings: unknown) => Effect.sync(() => void saved.push(bindings)) }
-  const Setup = Scene.local({ name: "Setup", input: { load: Pad.load } })
+  const Setup = Scene.local({ name: "Setup", input: { Load: Pad.Load } })
   const SetupLogic = Setup.logic({
     uses: [Input.Bindings],
-    press: { load: $ => $.send(Input.Bindings, new Input.Listen({ seat: 0, action: Pad.load.id })) }
+    on: { Load: $ => $.send(Input.Bindings, new Input.Listen({ seat: 0, action: Pad.Load.id })) }
   })
   const SetupView = Browser.scene(SetupLogic).make({
     view: h => h.p.attrs({ class: "setup" }).children(h.get(Input.Bindings).listening ? "listening" : "idle")
@@ -119,7 +121,7 @@ it.live("a rebind is saved, and the next run starts from it", () => Effect.gen(f
   yield* Effect.promise(() => userEvent.keyboard("l"))
   yield* until(() => expect(shown()).toBe("listening"))
   yield* Effect.promise(() => userEvent.keyboard("q"))
-  yield* until(() => expect(saved).toEqual([[{ action: "probe.load", sources: [Input.key("KeyQ")], seat: 0 }]]))
+  yield* until(() => expect(saved).toEqual([[{ action: "Probe.Load", sources: [Input.key("KeyQ")], seat: 0 }]]))
 }))
 
 it.live("text typed into a field stays in the field", () => Effect.gen(function*() {
@@ -142,14 +144,14 @@ it.live("text typed into a field stays in the field", () => Effect.gen(function*
 }))
 
 const Slider = Scene.local({
-  name: "Slider", input: { load: Pad.load }, model: Schema.Struct({ taps: Schema.Int })
+  name: "Slider", input: { Load: Pad.Load }, model: Schema.Struct({ taps: Schema.Int })
 })
-const SliderLogic = Slider.logic({ init: () => ({ taps: 0 }), press: { load: $ => $.evolve({ taps: n => n + 1 }) } })
+const SliderLogic = Slider.logic({ init: () => ({ taps: 0 }), on: { Load: $ => $.evolve({ taps: n => n + 1 }) } })
 const SliderView = Browser.scene(SliderLogic).make({
   view: (h, model) => h.div(
     // `h.input` is the HTML element; a scene's actions are `h.actions`, so the two never shadow each other.
     h.input.attrs({ type: "range", id: "dial", min: "0", max: "9" }).value(String(model.taps)),
-    h.output.attrs({ id: "held" }).children(h.actions.load ? "down" : "up")
+    h.output.attrs({ id: "held" }).children(h.actions.Load ? "down" : "up")
   )
 })
 
@@ -170,18 +172,18 @@ class Remap extends Message.make("Remap") {}
 
 it.live("a page that provides no store keeps its bindings while it is open", () => Effect.gen(function*() {
   const element = yield* mount
-  const Setup = Scene.local({ name: "Setup", messages: [Remap] })
+  const Setup = Scene.local({ name: "Setup", accepts: [Remap] })
   const SetupLogic = Setup.logic({
     uses: [Input.Bindings],
-    update: {
+    on: {
       Remap: $ => $.send(Input.Bindings, new Input.Rebind({
-        seat: 0, binding: { action: Pad.load.id, sources: [Input.key("KeyQ")] }
+        seat: 0, binding: { action: Pad.Load.id, sources: [Input.key("KeyQ")] }
       }))
     }
   })
   const SetupView = Browser.scene(SetupLogic).make({
     view: h => h.button.attrs({ class: "setup" }).on("click", new Remap())
-      .children(h.get(Input.Bindings).label(0, Pad.load))
+      .children(h.get(Input.Bindings).label(0, Pad.Load))
   })
   yield* Effect.forkScoped(Browser.run(SetupView, element, { actions: [Pad] }))
   const button = () => element.querySelector<HTMLElement>(".setup")!
@@ -194,11 +196,11 @@ it.live("a page that is one game shows a renderer panel or a screen of it, with 
   Effect.gen(function*() {
     const Tug = Scene.simulation({
       name: "Tug", props: Schema.Struct({ rope: Schema.Int }), model: Schema.Struct({ pull: Schema.Int, luck: Schema.Finite }),
-      input: { load: Pad.load }
+      input: { Load: Pad.Load }
     })
     const TugLogic = Tug.logic({
       init: $ => ({ pull: $.props.rope, luck: $.random() }),
-      press: { load: $ => $.evolve({ pull: n => n + 1 }) }
+      on: { Load: $ => $.evolve({ pull: n => n + 1 }) }
     })
     const TugScreen = Browser.scene(TugLogic).make({
       view: (h, model) => h.p.attrs({ class: "tug", "data-luck": String(model.luck) })

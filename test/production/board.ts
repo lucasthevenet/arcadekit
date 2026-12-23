@@ -1,7 +1,7 @@
 import { Schema } from "effect"
 import { Input, Message, Scene, Session } from "arcadekit"
 import { Browser, Canvas } from "arcadekit/browser"
-import { Drop, marbles, PegDrop, PegDropLogic, pegs, scale, scores } from "../../examples/profiling/profiling.ts"
+import { Feed, marbles, PegDrop, PegDropLogic, pegs, scale, scores } from "../../examples/profiling/profiling.ts"
 
 const accents = ["#74aaff", "#a699fc", "#63ddcd", "#ffd669", "#63ddcd", "#a699fc", "#74aaff"]
 const width = 560, height = 420
@@ -62,10 +62,10 @@ export function backdrop() {
 }
 
 /** A tap drops one marble where it lands, and the space key drops one over the middle. */
-export const Pad = Input.actions("trial", {
-  aim: Input.axis([Input.pointer("x", { surface: true })]),
-  tap: Input.button([Input.press({ surface: true })]),
-  middle: Input.button([Input.key("Space")])
+export const Pad = Input.actions("Trial", {
+  Aim: Input.axis([Input.pointer("x", { surface: true })]),
+  Tap: Input.button([Input.press({ surface: true })]),
+  Middle: Input.button([Input.key("Space")])
 })
 
 /** Asked by the trial itself, on its own schedule. */
@@ -75,7 +75,7 @@ const Trial = Scene.local({
   name: "Trial",
   model: Schema.Struct({ inputs: Schema.Int, bursts: Schema.Int }),
   input: Pad,
-  messages: [Burst]
+  accepts: [Burst]
 })
 
 /** A page that carries on with a saved board. The counters say how many drops the board itself reported. */
@@ -102,12 +102,10 @@ export function board(image: HTMLCanvasElement, resume: string) {
     uses: [Scene.optional(PegDrop)],
     children: () => ({ board: Session.local(PegDropLogic, { resume, seats: 1 }) }),
     init: () => ({ inputs: 0, bursts: 0 }),
-    update: { Burst: $ => $.send(PegDrop, new Drop({ x: 5.6, burst: true })) },
-    press: {
-      tap: $ => $.send(PegDrop, new Drop({ x: ($.input.aim + 1) * 5.6, burst: false })),
-      middle: $ => $.send(PegDrop, new Drop({ x: 5.6, burst: false }))
-    },
     on: {
+      Burst: $ => $.press(Feed.Drop({ x: 5.6, burst: true })),
+      Tap: $ => $.press(Feed.Drop({ x: ($.input.Aim + 1) * 5.6, burst: false })),
+      Middle: $ => $.press(Feed.Drop({ x: 5.6, burst: false })),
       PegDrop: {
         Released: ($, { burst }) => burst ? $.evolve({ bursts: n => n + 1 }) : $.evolve({ inputs: n => n + 1 })
       }

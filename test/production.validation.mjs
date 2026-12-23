@@ -4,7 +4,7 @@ import { Effect } from "effect"
 import { Session } from "arcadekit"
 import { Replay, Snapshot } from "arcadekit/replay"
 import { Rapier2D } from "@arcadekit/rapier/2d"
-import { Drop, PegDrop, PegDropLogic } from "../examples/profiling/profiling.ts"
+import { Feed, PegDropLogic } from "../examples/profiling/profiling.ts"
 import { checkReport } from "./production/evidence.ts"
 import { matrix } from "./production/matrix.mjs"
 
@@ -13,7 +13,7 @@ assert.ok([8, 60, 300].includes(seconds), "Set VALIDATION_SECONDS to 8, 60 or 30
 
 const { recording, hash } = await Effect.runPromise(Effect.gen(function*() {
   const session = yield* Session.run(Session.local(PegDropLogic, { seed: 25 }), { record: true, checkpointInterval: 120 })
-  session.send("0", PegDrop, new Drop({ x: 5.6, burst: true }))
+  session.press("0", Feed.Drop({ x: 5.6, burst: true }))
   for (let i = 0; i < 96; i++) yield* session.tick()
   return { recording: Replay.encode(session.recording()), hash: Snapshot.hash(session.checkpoint()) }
 }).pipe(Effect.provide(Rapier2D.layer)))

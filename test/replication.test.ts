@@ -230,7 +230,7 @@ it.live("a link that takes nothing keeps one unsent view, and then hears the new
 it.live("a frame sent for another member, or by a spectator, is never played", () => Effect.gen(function*() {
   const host = yield* open()
   const one = yield* connect(host, "1"), watcher = yield* connect(host, null), zero = yield* connect(host, "0")
-  const forged = { actions: { "pad.x": 1 }, groups: [], messages: [] }
+  const forged = { actions: { "Pad.X": 1 }, groups: [], messages: [] }
   yield* one.send(host.wire.input(match, "0", 1, forged))
   yield* watcher.send(host.wire.input(match, "1", 1, forged))
   yield* zero.send(host.wire.input(match, "0", 1, Input.neutral))

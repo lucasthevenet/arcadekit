@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { Input, Event, Message, Scene, Session } from "arcadekit"
+import { Input, Message, Scene, Session } from "arcadekit"
 import { Vec2 } from "arcadekit/math"
 import { Nav, Steering } from "arcadekit/navigation"
 
@@ -23,7 +23,6 @@ const cell = (v: Vec2.Vec2) => Vec2.make(Math.round(v.x), Math.round(v.y))
 const same = (a: Vec2.Vec2, b: Vec2.Vec2) => a.x === b.x && a.y === b.y
 const budget = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 8 }))
 const tool = Schema.Literals(["buoy", "flag"])
-const edit = { x: Schema.Int, y: Schema.Int, tool }
 const model = Schema.Struct({
   map: Nav.gridSchema, route: Nav.searchSchema, position: Vec2.schema, goal: Vec2.schema,
   next: Schema.Int, sailing: Schema.Boolean, budget, heading: Schema.Finite,
@@ -39,28 +38,25 @@ export type Tool = typeof tool.Type
  * The chart is a canvas inside the page, so the pointer reads that surface instead of the whole mounted element: a
  * click on the buttons around it is not a click on the water.
  */
-export const Controls = Input.actions("pilot", {
-  x: Input.axis([Input.pointer("x", { surface: true })]),
-  y: Input.axis([Input.pointer("y", { surface: true })]),
-  tap: Input.button([Input.press({ surface: true })]),
-  place: Input.button([Input.key("Enter")]),
-  sail: Input.button([Input.key("Space")]),
-  clear: Input.button([Input.key("KeyR")]),
-  left: Input.button([Input.key("ArrowLeft")], { repeat: true }),
-  right: Input.button([Input.key("ArrowRight")], { repeat: true }),
-  up: Input.button([Input.key("ArrowUp")], { repeat: true }),
-  down: Input.button([Input.key("ArrowDown")], { repeat: true })
+export const Controls = Input.actions("Pilot", {
+  X: Input.axis([Input.pointer("x", { surface: true })]),
+  Y: Input.axis([Input.pointer("y", { surface: true })]),
+  Tap: Input.button([Input.press({ surface: true })]),
+  Place: Input.button([Input.key("Enter")]),
+  Pick: Input.choice({ tool }),
+  Sail: Input.button([Input.key("Space")]),
+  Budget: Input.choice({ budget }),
+  Clear: Input.button([Input.key("KeyR")]),
+  Left: Input.button([Input.key("ArrowLeft")], { repeat: true }),
+  Right: Input.button([Input.key("ArrowRight")], { repeat: true }),
+  Up: Input.button([Input.key("ArrowUp")], { repeat: true }),
+  Down: Input.button([Input.key("ArrowDown")], { repeat: true })
 })
 
-class Edited extends Event.make("Edited", edit) {}
-class Toggled extends Event.make("Toggled") {}
-class Cleared extends Event.make("Cleared") {}
-class BudgetChanged extends Event.make("BudgetChanged", { budget }) {}
-export class Edit extends Message.player("Edit", { input: edit }) {}
-export class Toggle extends Message.player("Toggle") {}
-export class Reset extends Message.player("Reset") {}
-export class Budget extends Message.player("Budget", { input: { budget } }) {}
-export class Pick extends Message.player("Pick", { input: { tool } }) {}
+class Edited extends Message.make("Edited", { x: Schema.Int, y: Schema.Int, tool }) {}
+class Toggled extends Message.make("Toggled") {}
+class Cleared extends Message.make("Cleared") {}
+class BudgetChanged extends Message.make("BudgetChanged", { budget }) {}
 
 export const arrived = (m: Model) => same(m.position, m.goal)
 
@@ -101,48 +97,37 @@ const walk = (m: Model, dx: number, dy: number) => Vec2.make(
 )
 
 export const Harbor = Scene.simulation({
-  name: "HarborPilot", model, input: Controls, messages: [Edit, Toggle, Reset, Budget, Pick],
-  events: [Edited, Toggled, Cleared, BudgetChanged]
+  name: "HarborPilot", model, input: Controls,
+  emits: [Edited, Toggled, Cleared, BudgetChanged]
 })
 
 export const HarborLogic = Harbor.logic({
   init: initial,
-  update: {
-    Edit($, { x, y, tool }) {
-      const change = edited($.model, Vec2.make(x, y), tool)
-      return change === undefined ? $ : $.evolve(change).emit(new Edited({ x, y, tool }))
-    },
-    Toggle($) {
-      const next = underway($.model)
-      return next === undefined ? $ : $.set(next).emit(new Toggled())
-    },
-    Reset: $ => $.set(initial()).emit(new Cleared()),
-    Budget: ($, { budget }) => $.evolve({ budget }).emit(new BudgetChanged({ budget })),
-    Pick: ($, { tool }) => $.evolve({ tool })
-  },
-  press: {
+  on: {
     // A tap on the chart edits the cell under the pointer and leaves the cursor there for the keys to carry on from.
-    tap($) {
+    Tap($) {
       const { tool } = $.model
-      const point = under($.input.x, $.input.y)
+      const point = under($.input.X, $.input.Y)
       const change = edited($.model, point, tool)
       return change === undefined ? $.evolve({ cursor: point })
         : $.evolve({ ...change, cursor: point }).emit(new Edited({ x: point.x, y: point.y, tool }))
     },
-    place($) {
+    Place($) {
       const { cursor, tool } = $.model
       const change = edited($.model, cursor, tool)
       return change === undefined ? $ : $.evolve(change).emit(new Edited({ x: cursor.x, y: cursor.y, tool }))
     },
-    sail($) {
+    Pick: ($, { tool }) => $.evolve({ tool }),
+    Sail($) {
       const next = underway($.model)
       return next === undefined ? $ : $.set(next).emit(new Toggled())
     },
-    clear: $ => $.set(initial()).emit(new Cleared()),
-    left: $ => $.evolve({ cursor: walk($.model, -1, 0) }),
-    right: $ => $.evolve({ cursor: walk($.model, 1, 0) }),
-    up: $ => $.evolve({ cursor: walk($.model, 0, -1) }),
-    down: $ => $.evolve({ cursor: walk($.model, 0, 1) })
+    Budget: ($, { budget }) => $.evolve({ budget }).emit(new BudgetChanged({ budget })),
+    Clear: $ => $.set(initial()).emit(new Cleared()),
+    Left: $ => $.evolve({ cursor: walk($.model, -1, 0) }),
+    Right: $ => $.evolve({ cursor: walk($.model, 1, 0) }),
+    Up: $ => $.evolve({ cursor: walk($.model, 0, -1) }),
+    Down: $ => $.evolve({ cursor: walk($.model, 0, 1) })
   },
   step({ model: m, dt }) {
     const route = Nav.advance(m.route, m.budget)

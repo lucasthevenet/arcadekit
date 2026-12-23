@@ -1,15 +1,15 @@
 import { Schema } from "effect"
-import { Input, Event, Scene } from "arcadekit"
+import { Input, Message, Scene } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Ui } from "./controls.ts"
 
-export class Done extends Event.make("Done", {}) {}
+export class Done extends Message.make("Done", {}) {}
 
 /** Rebinding screen, stacked on whatever selected it. It rebinds the seat that opened it. */
 export const Settings = Scene.local({
   name: "Settings",
   model: Schema.Struct({ row: Schema.Int }),
-  events: [Done],
+  emits: [Done],
   input: Ui,
   captures: "all"
 })
@@ -17,14 +17,14 @@ export const Settings = Scene.local({
 export const SettingsLogic = Settings.logic({
   uses: [Input.Bindings],
   init: () => ({ row: 0 }),
-  press: {
-    up: $ => $.evolve({ row: i => Math.max(0, i - 1) }),
-    down: $ => $.evolve({ row: i => Math.min($.get(Input.Bindings).actions.length - 1, i + 1) }),
-    confirm: $ => {
+  on: {
+    Up: $ => $.evolve({ row: i => Math.max(0, i - 1) }),
+    Down: $ => $.evolve({ row: i => Math.min($.get(Input.Bindings).actions.length - 1, i + 1) }),
+    Confirm: $ => {
       const action = $.get(Input.Bindings).actions[$.model.row]
       return action ? $.send(Input.Bindings, new Input.Listen({ seat: $.seat, action: action.id })) : $
     },
-    back: $ => $.emit(new Done())
+    Back: $ => $.emit(new Done())
   }
 })
 

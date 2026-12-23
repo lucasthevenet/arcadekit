@@ -1,4 +1,4 @@
-import { Message, Event } from "arcadekit"
+import { Message } from "arcadekit"
 import { Animation } from "arcadekit/animation"
 
 const pet = Animation.define({
@@ -8,8 +8,8 @@ const pet = Animation.define({
     Purr: { frames: [2], next: "Idle", markers: [{ tick: 1, name: "Heart" }] }
   }
 })
-class Signal extends Message.make("Signal", { input: { key: pet.signal } }) {}
-class Marker extends Event.make("Marker", { name: pet.marker }) {}
+class Signal extends Message.make("Signal", { key: pet.signal }) {}
+class Marker extends Message.make("Marker", { name: pet.marker }) {}
 new Signal({ key: "Pet" })
 new Marker({ name: "Heart" })
 pet.send(pet.initial(), "Pet")

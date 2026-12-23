@@ -2,7 +2,7 @@ import { Effect, Fiber, Layer } from "effect"
 import { KeyValueStore } from "effect/persistence"
 import { Input } from "arcadekit"
 import { Browser, Canvas } from "arcadekit/browser"
-import { map, Pad, Shake, shown, Split, surface, TwinTrailsLogic, Zoom, type Rover } from "./camera.ts"
+import { map, Pad, shown, surface, TwinTrailsLogic, type Rover } from "./camera.ts"
 
 const forest = document.createElement("canvas")
 forest.width = 1920
@@ -97,10 +97,10 @@ export const TwinTrailsView = Browser.scene(TwinTrailsLogic).make({
       ),
       h.viewport(Park, { label: "Park with two rovers and a shared map" }),
       h.nav(
-        h.button.attr("id", "mode").on("click", new Split()).children(rovers.length === 1 ? "Split view" : "Solo view"),
-        h.button.attr("id", "shake").on("click", new Shake()).children("Shake camera"),
+        h.button.attr("id", "mode").on("click", Pad.Split).children(rovers.length === 1 ? "Split view" : "Solo view"),
+        h.button.attr("id", "shake").on("click", Pad.Shake).children("Shake camera"),
         h.label("Zoom ", h.input.attrs({ type: "range", min: "0.6", max: "2", step: "0.1" }).value(String(zoom))
-          .on("input", ({ value }) => new Zoom({ zoom: Number(value) })))
+          .on("input", ({ value }) => Pad.Zoom({ zoom: Number(value) })))
       ),
       h.p("Tap a trail to drive. Tap the map to send the selected rover farther away.")
     )

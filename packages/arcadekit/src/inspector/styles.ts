@@ -141,9 +141,10 @@ nav button[aria-pressed=true] #count { background: var(--tint) }
 .leaf code, del { font: inherit; white-space: pre-wrap; text-align: right }
 .leaf:hover { background: #ffffff07; border-radius: 5px }
 del { color: var(--muted) }
-.number, .Message { color: #8fc2ff }
+.number, .Sent { color: #8fc2ff }
 .boolean, .Transition { color: var(--accent) }
-.string, .Event { color: ${green} }
+.string, .Emitted { color: ${green} }
+.Input { color: var(--ink) }
 .Failed { color: #ff9a94 }
 .log { padding-inline: 5px; border-bottom-color: var(--edge); border-radius: 0; font-size: 12px }
 .log[aria-expanded=true] { background: var(--panel) }

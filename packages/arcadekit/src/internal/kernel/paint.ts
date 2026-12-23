@@ -16,8 +16,7 @@ import * as Stream from "effect/Stream"
 import { Mount, type View } from "effect/ui"
 import { Html } from "effect/ui/html"
 import * as FiberSet from "effect/FiberSet"
-import type { Action, Value } from "../../input/actions.js"
-import type * as Message from "../../Message.js"
+import type { Values as InputValues } from "../../input/actions.js"
 import type { Adapter, Content, Size } from "../../browser/Renderer.js"
 import { Unavailable } from "../errors.js"
 import { Asset, type Manifest } from "../../assets/index.js"
@@ -29,7 +28,7 @@ import type {
 import { hash } from "./records.js"
 import type { Child, Link, Model, Placement, Seen, Sight } from "./records.js"
 import { draw } from "./sights.js"
-import { Sent } from "./screen.js"
+import { raisable, reading, Sent } from "./screen.js"
 import type { AlreadySelected, Seat, Screen, Snapshot } from "./screen.js"
 
 /** Where the display is between the previous commit and the latest one. */
@@ -173,8 +172,8 @@ export type Helper<S extends Shape, U, B, H, N, Also = readonly []> =
     readonly lerp: (read: (model: S["model"]) => number) => number
     /** The stations of this machine and the roster member each one plays. */
     readonly seats: readonly Seat[]
-    /** The value of each action this scene listens to, after routing. */
-    readonly input: { readonly [K in keyof S["input"]]: Value<S["input"][K]> }
+    /** What the axes and buttons of this scene's `input` read, after routing. */
+    readonly input: InputValues<S["input"]>
     /** Children selected by logic, by name. */
     readonly children: { readonly [K in keyof B]-?: Draw<B[K], H, N> }
     /** How each session child stands with its room. A child that is not a session has no link. */
@@ -227,18 +226,6 @@ const nothing: unknown = new Proxy(function sink() { return nothing }, {
   get: (_target, key) => key === Symbol.toPrimitive ? () => "" : nothing,
   apply: () => nothing
 })
-
-/** `$.input` for a view: an axis as its value, a button as whether it was down for any part of the tick. */
-function reading(ids: Readonly<Record<string, Action>>, value: (action: string) => number | undefined) {
-  const read: Record<string, unknown> = {}
-  for (const [name, action] of Object.entries(ids)) {
-    Object.defineProperty(read, name, {
-      enumerable: true,
-      get: () => action.control._tag === "Axis" ? value(action.id) ?? 0 : (value(action.id) ?? 0) !== 0
-    })
-  }
-  return read
-}
 
 /** A view addresses a scene by its contract; the tree knows it by name. */
 const byName = <A>(read: (scene: string, key?: string) => A) =>
@@ -517,12 +504,7 @@ export function painter<H, N, F>(adapter: Adapter<H, N, F>) {
         if (!size) return panel
 
         // A painted root is also a `Screen`: an HTML view can draw it with `h.children`, and a host can mount it.
-        const own = (compiled.options.messages ?? []) as readonly (Message.Any & { readonly source?: string })[]
-        const sendable = compiled.tier === "local" ? own : own.filter(message => message.source === "player")
-        const schema = Schema.Union([
-          ...(sendable as unknown as readonly Schema.Codec<Tagged>[]),
-          Sent as unknown as Schema.Codec<Tagged>
-        ])
+        const schema = Schema.Union([...raisable(compiled), Sent as unknown as Schema.Codec<Tagged>])
         const control = Html.component({
           name: record.name,
           model: Schema.Struct({}),

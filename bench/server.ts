@@ -3,7 +3,7 @@ import { Effect } from "effect"
 import { Session } from "arcadekit"
 import { SessionHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
-import { CourtLogic, Pad, room, Serve } from "../examples/server/server.ts"
+import { CourtLogic, Pad, room } from "../examples/server/server.ts"
 
 const wire = { match: room, signature: "bench", maxPlayers: 2, dt: 1 / 30 }
 
@@ -22,8 +22,8 @@ await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
     const start = performance.now()
     for (const client of clients) {
       const aim = Math.sin(tick / (client.player === "1" ? 20 : 12))
-      if (tick % 60 === 1) client.session.post(client.player!, { to: "RallyBay", tag: "Serve", body: new Serve() })
-      yield* client.tick({ actions: { [Pad.hold.id]: 1, [Pad.aim.id]: aim }, groups: [], messages: [] })
+      if (tick % 60 === 1) client.session.press(client.player!, Pad.Serve)
+      yield* client.tick({ actions: { [Pad.Hold.id]: 1, [Pad.Aim.id]: aim }, groups: [], messages: [] })
     }
     while (host.peers.some(peer => peer.received < tick)) yield* Effect.yieldNow
     yield* host.advance()

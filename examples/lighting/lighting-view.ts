@@ -2,7 +2,7 @@ import { Cause, Effect, Layer } from "effect"
 import { KeyValueStore } from "effect/persistence"
 import { Input } from "arcadekit"
 import { Browser } from "arcadekit/browser"
-import { HillsideLogic, Sunset, Zoom } from "./lighting.ts"
+import { Controls, HillsideLogic } from "./lighting.ts"
 import { detail, island } from "./lighting-three.ts"
 
 const panel = document.getElementById("ui")!
@@ -14,9 +14,9 @@ export const LanternHill = Browser.scene(HillsideLogic).make({
     h.h1("Lantern Hill"),
     h.viewport(Island, { label: "Windmill on a floating island" }),
     h.nav(
-      h.button.attrs({ type: "button" }).on("click", new Sunset()).children(night ? "Sunrise" : "Sunset"),
+      h.button.attrs({ type: "button" }).on("click", Controls.Sunset).children(night ? "Sunrise" : "Sunset"),
       h.label("Distance ", h.input.attrs({ type: "range", min: "7", max: "14", step: ".1", value: String(distance) })
-        .on("input", ({ value }) => new Zoom({ distance: Number(value) }))),
+        .on("input", ({ value }) => Controls.Zoom({ distance: Number(value) }))),
       h.output((night ? "Night" : "Day") + " · " + detail(distance) + " detail")
     )
   )

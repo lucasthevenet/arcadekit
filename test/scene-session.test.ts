@@ -6,25 +6,25 @@
  */
 import { Effect, Schema } from "effect"
 import { describe, expect, it } from "@effect/vitest"
-import { Input, Event, Message, Player, Policy, Scene, Session } from "arcadekit"
+import { Input, Message, Player, Policy, Scene, Session } from "arcadekit"
 import { Replay } from "arcadekit/replay"
 import { Boat, Course, Race, RaceLogic, Scoreboard } from "../examples/harbor/index.ts"
 
 const run = <A, E>(effect: Effect.Effect<A, E>) => Effect.runSync(effect as Effect.Effect<A, never>)
 
-// A message whose body has a schema of its own: it travels as JSON and must arrive as the message it was.
+// A choice whose data has a schema of its own: it travels as JSON and must arrive as the class it was.
 class Crate extends Schema.Class<Crate>("Crate")({ id: Schema.String, weight: Schema.Int }) {
   get heavy() {
     return this.weight > 3
   }
 }
-class Stow extends Message.player("Stow", { input: { crates: Schema.Array(Crate) } }) {}
+const Dock = Input.actions("Dock", { Stow: Input.choice({ crates: Schema.Array(Crate) }) })
 const Hold = Scene.simulation({
-  name: "Hold", model: Schema.Struct({ weight: Schema.Int, heavy: Schema.Int }), messages: [Stow]
+  name: "Hold", model: Schema.Struct({ weight: Schema.Int, heavy: Schema.Int }), input: Dock
 })
 const HoldLogic = Hold.logic({
   init: () => ({ weight: 0, heavy: 0 }),
-  update: {
+  on: {
     Stow: ($, { crates }) =>
       $.evolve({
         weight: weight => weight + crates.reduce((total, crate) => total + crate.weight, 0),
@@ -112,31 +112,29 @@ describe("kernel sessions", () => {
     expect(sought.hash).toEqual(straight.hash)
   }))
 
-  it.effect("carries a message body with a schema of its own through a recording", () => Effect.gen(function*() {
+  it.effect("carries a choice whose data has a schema of its own through a recording", () => Effect.gen(function*() {
     const game = yield* Session.run(Session.local(HoldLogic, { seats: 1 }), { record: true })
     const crates = [new Crate({ id: "a", weight: 3 }), new Crate({ id: "b", weight: 4 })]
-    game.send(Player.Id.make("0"), Hold.name, new Stow({ crates }))
+    game.press("0", Dock.Stow({ crates }))
     sail(game, 2)
     expect(game.model(Hold)).toEqual({ weight: 7, heavy: 1 })
 
-    // The body left as JSON in the tape, so a replay only reaches the same commit if the kernel reads it back.
+    // The data left as JSON in the tape, so a replay only reaches the same commit if the kernel reads it back.
     const tape = yield* Replay.decode(Replay.encode(game.recording()!))
     const again = yield* Replay.run(HoldLogic, tape)
     expect(again.state).toEqual(game.confirmed)
     expect(again.diverged).toEqual([])
   }))
 
-  it.effect("drops a message body that does not fit its schema and goes on with the tick", () => Effect.gen(function*() {
+  it.effect("drops a choice whose data does not fit its schema and goes on with the tick", () => Effect.gen(function*() {
     const peer = Player.Id.make("1")
     const game = yield* Session.run(Session.online(HoldLogic, { room: "hold", seats: 2 }), {
       role: "authority", authority: Player.Id.make("0"), confirmationDelay: 2
     })
     game.line.enroll(1, [Player.Id.make("0"), peer])
-    // A field missing, another message's body, no body at all, and a body that is not even an object.
-    const bodies = [{ _tag: "Stow", crates: [{ id: "a" }] }, { _tag: "Tip" }, undefined, null, 7, "Stow", [[]]]
-    const broken = {
-      actions: {}, groups: [], messages: bodies.map(body => ({ to: Hold.name, tag: "Stow", body }))
-    } as Input.Frame
+    // A field missing, another choice's data, no data at all, and data that is not even an object.
+    const picks = [{ crates: [{ id: "a" }] }, { slot: 1 }, undefined, null, 7, "Stow", [[]]]
+    const broken = { actions: { [Dock.Stow.id]: picks }, groups: [], messages: [] } as unknown as Input.Frame
     const frames = { "0": Input.neutral, "1": broken }
     for (let tick = 1; tick <= 3; tick++) {
       yield* game.tick(frames)
@@ -145,8 +143,8 @@ describe("kernel sessions", () => {
     expect(game.progress()).toMatchObject({ confirmed: 3 })
     expect(game.model(Hold)).toEqual({ weight: 0, heavy: 0 })
 
-    // A body the scene can read is still heard, in the frame right after the one it dropped.
-    game.send(peer, Hold.name, new Stow({ crates: [new Crate({ id: "a", weight: 2 })] }))
+    // Data the scene can read is still heard, in the same frame as the picks it drops.
+    game.press(peer, Dock.Stow({ crates: [new Crate({ id: "a", weight: 2 })] }))
     yield* game.tick(frames)
     expect(game.model(Hold)).toEqual({ weight: 2, heavy: 0 })
   }))
@@ -160,29 +158,29 @@ describe("kernel sessions", () => {
   }))
 })
 
-// A policy that answers a confirmed event with a `Message.authority` -----------------------------------------------
+// A policy that answers a confirmed message with a `Message.authority` ---------------------------------------------
 
-class Scored extends Event.make("Scored", { points: Schema.Int }) {}
-class Awarded extends Message.authority("Awarded", { input: { total: Schema.Int } }) {}
+class Scored extends Message.make("Scored", { points: Schema.Int }) {}
+class Awarded extends Message.authority("Awarded", { total: Schema.Int }) {}
 
 const Score = Scene.simulation({
   name: "Score",
   model: Schema.Struct({ points: Schema.Int, awarded: Schema.Int }),
-  messages: [Awarded],
-  events: [Scored]
+  accepts: [Awarded],
+  emits: [Scored]
 })
 
 const ScoreLogic = Score.logic({
   init: () => ({ points: 0, awarded: 0 }),
-  update: { Awarded: ($, { total }) => $.evolve({ awarded: total }) },
+  on: { Awarded: ($, { total }) => $.evolve({ awarded: total }) },
   step: $ => $.tick === 3 ? $.evolve({ points: 5 }).emit(new Scored({ points: 5 })) : $
 })
 
 describe("the confirm path", () => {
   const award = (log: number[]) =>
-    Policy.onConfirmed(Score, Scored).make(({ event, tick }) => {
+    Policy.onConfirmed(Score, Scored).make(({ message, tick }) => {
       log.push(tick)
-      return Effect.succeed([Policy.submit(Score, new Awarded({ total: event.points * 2 }))])
+      return Effect.succeed([Policy.submit(Score, new Awarded({ total: message.points * 2 }))])
     })
 
   it.effect("submits a policy result as a Message.authority on the next tick", () => Effect.gen(function*() {
@@ -190,7 +188,7 @@ describe("the confirm path", () => {
     const game = yield* Session.run(Session.local(ScoreLogic, { seats: 1 }), { policies: [award(log)], record: true })
     sail(game, 3)
     expect(log).toEqual([3])
-    // The result is an input, so it lands on the tick after the event, never inside it.
+    // The result is an input, so it lands on the tick after the message it answers, never inside it.
     expect(game.state.nodes[0]!.model).toEqual({ points: 5, awarded: 0 })
     yield* game.tick()
     expect(game.state.nodes[0]!.model).toEqual({ points: 5, awarded: 10 })
@@ -217,8 +215,8 @@ describe("the confirm path", () => {
   it.effect("drops an authority message that arrives from an ordinary player", () => Effect.gen(function*() {
     const game = yield* Session.run(Session.local(ScoreLogic, { seats: 2 }))
     sail(game, 1)
-    game.send(Player.Id.make("1"), "Score", new Awarded({ total: 99 }))
-    yield* game.tick()
+    const forged = { to: "Score", tag: "Awarded", body: { _tag: "Awarded", total: 99 } }
+    yield* game.tick({ "1": { ...Input.neutral, messages: [forged] } })
     expect(game.state.nodes[0]!.model).toEqual({ points: 0, awarded: 0 })
   }))
 })
@@ -242,19 +240,19 @@ describe("harbor on a session", () => {
 const Taps = Scene.simulation({
   name: "Taps",
   model: Schema.Struct({ taps: Schema.Int, down: Schema.Int }),
-  input: Input.actions("taps", { go: Input.button([Input.key("Space")]) })
+  input: Input.actions("Taps", { Go: Input.button([Input.key("Space")]) })
 })
 const TapsLogic = Taps.logic({
   init: () => ({ taps: 0, down: 0 }),
-  press: { go: $ => $.evolve({ taps: n => n + 1 }) },
-  step: $ => $.input.go ? $.evolve({ down: n => n + 1 }) : $
+  on: { Go: $ => $.evolve({ taps: n => n + 1 }) },
+  step: $ => $.input.Go ? $.evolve({ down: n => n + 1 }) : $
 })
 
 describe("prediction", () => {
   it.effect("repeats a held button and never its press", () => Effect.gen(function*() {
     const game = yield* Session.run(Session.online(TapsLogic, { room: "taps", seats: 1 }), { role: "client" })
     const held: Input.Frame = {
-      actions: { "taps.go": { held: true, pressed: true } }, groups: [], messages: []
+      actions: { "Taps.Go": { held: true, pressed: true } }, groups: [], messages: []
     }
     game.line.submit(1, "0", held)
     for (let at = 0; at < 6; at++) game.line.advance()
@@ -269,7 +267,7 @@ describe("the timeline", () => {
   it.effect("corrects a tick that arrives after it was predicted", () => Effect.gen(function*() {
     const game = yield* Session.run(Session.online(TapsLogic, { room: "taps", seats: 1 }), { role: "client" })
     const idle: Input.Frame = {
-      actions: { "taps.go": { held: false, pressed: false } }, groups: [], messages: []
+      actions: { "Taps.Go": { held: false, pressed: false } }, groups: [], messages: []
     }
     game.line.submit(1, "0", idle)
     for (let at = 0; at < 3; at++) game.line.advance()
@@ -277,7 +275,7 @@ describe("the timeline", () => {
 
     // The real frame for tick 2 lands after tick 3 was guessed, so the timeline re-runs from tick 2.
     game.line.submit(2, "0", {
-      actions: { "taps.go": { held: true, pressed: true } }, groups: [], messages: []
+      actions: { "Taps.Go": { held: true, pressed: true } }, groups: [], messages: []
     })
     game.line.advance()
     expect(game.state.nodes[0]!.model).toEqual({ taps: 1, down: 3 })
@@ -290,7 +288,7 @@ describe("the timeline", () => {
 
     // The authority confirms tick 1 with a press the guess missed, so ticks 2 and 3 run again on top of it.
     game.line.submit(1, "0", {
-      actions: { "taps.go": { held: true, pressed: true } }, groups: [], messages: []
+      actions: { "Taps.Go": { held: true, pressed: true } }, groups: [], messages: []
     })
     game.line.settle(1)
     expect(game.confirmed.nodes[0]!.model).toEqual({ taps: 1, down: 1 })

@@ -4,29 +4,29 @@ import { buildExample, soon, tabs, test } from "./example-browser.mjs"
 import { Effect } from "effect"
 import { Session } from "arcadekit"
 import { Replay } from "arcadekit/replay"
-import { Answer, Ferry, FerryLogic, Signal } from "../examples/dialogue/dialogue.ts"
+import { Ferry, FerryLogic, Watch } from "../examples/dialogue/dialogue.ts"
 
 const blocked = ["RadioBlocked", "QuestBlocked", "WrongSignal", "WaitForOrders"]
 
 test("The Last Ferry preserves dialogue choices across replay and reload", async ({ browser }) => {
   const run = await Effect.runPromise(Effect.gen(function*() {
     const game = yield* Session.run(Session.local(FerryLogic), { record: true, checkpointInterval: 4 })
-    const say = (node, turn, choice) => new Answer({ reply: { node, turn, choice } })
-    const flash = lamp => new Signal({ lamp })
-    const messages = [
+    const say = (node, turn, choice) => Watch.Answer({ reply: { node, turn, choice } })
+    const flash = lamp => Watch.Signal({ lamp })
+    const inputs = [
       say("welcome", 0, "ask"), say("passengers", 1, null), say("welcome", 0, "help"),
       say("welcome", 2, "help"), flash("A"), say("lights", 3, "bell"), flash("B"), flash("C"),
       say("lights", 3, "bell"), say("chart", 4, "village"), flash("A"), flash("C"), flash("B"), flash("A"),
       say("village", 5, "dock"), say("village", 5, "dock")
     ]
     const checkpoints = [], refusals = []
-    for (const message of messages) {
-      game.send("0", Ferry.name, message)
+    for (const input of inputs) {
+      game.press("0", input)
       yield* game.tick()
       for (const fact of game.drain()) {
         if (blocked.includes(fact.tag)) refusals.push(fact.body.reason?._tag ?? fact.tag)
       }
-      if ([5, 13, messages.length].includes(game.state.tick)) checkpoints.push(game.checkpoint())
+      if ([5, 13, inputs.length].includes(game.state.tick)) checkpoints.push(game.checkpoint())
     }
     assert.deepEqual(refusals, ["Stale", "Unavailable", "WrongSignal", "Stale"])
     assert.equal(game.model(Ferry).badges, 2)

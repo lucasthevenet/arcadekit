@@ -3,9 +3,9 @@ import * as Effect from "effect/Effect"
 import type * as Scope from "effect/Scope"
 import { InvalidCheckpoint } from "./internal/errors.js"
 import * as Kernel from "./internal/kernel/session.js"
-import { reads, type Address, type Reads, type ShapeIn } from "./internal/kernel/reading.js"
+import { reads, type Reads } from "./internal/kernel/reading.js"
 import type { State } from "./internal/kernel/records.js"
-import type { Command, Received, Shown } from "./replication/model.js"
+import type { Received, Shown } from "./replication/model.js"
 import type * as Scene from "./Scene.js"
 import type { Connection, Failure } from "./transport/connection.js"
 
@@ -23,16 +23,7 @@ type Root = Scene.Shape & { readonly tier: "simulation" }
  * @category Sessions
  * @since 1.0.0-alpha.3
  */
-export interface Running<E = never, R = never> extends Omit<Kernel.Running<E, R>, "send"> {
-  /** Queue a player's message for the next tick. It is dropped unless the scene accepts it from this player. */
-  readonly send: {
-    <C extends Scene.AnyContract>(
-      player: string, scene: C, message: ShapeIn<C>["submits"] | ShapeIn<C>["authorizes"], ...key: Address<C>
-    ): void
-    /** The same for a host that relays messages and knows the scene only by name. */
-    (player: string, scene: string, message: { readonly _tag: string }, key?: string): void
-  }
-}
+export interface Running<E = never, R = never> extends Kernel.Running<E, R> {}
 
 /**
  * Read one commit of a session by contract. `session.model` reads the prediction, which is what a game draws. Use this
@@ -188,11 +179,11 @@ export interface ReplicaOptions {
  * @category Sessions
  * @since 1.0.0-alpha.3
  */
-export function replica<S, V, O, M extends readonly Command[] = readonly []>(
-  scene: Received<S, V, O, M>, options: ReplicaOptions
-): Kernel.Child<Scene.Logic<Shown<S, V, O, M>, readonly [], {}, Transport>> {
+export function replica<S, V, O>(
+  scene: Received<S, V, O>, options: ReplicaOptions
+): Kernel.Child<Scene.Logic<Shown<S, V, O>, readonly [], {}, Transport>> {
   return Kernel.declare(scene as Scene.AnyLogic, "replica", options) as
-    Kernel.Child<Scene.Logic<Shown<S, V, O, M>, readonly [], {}, Transport>>
+    Kernel.Child<Scene.Logic<Shown<S, V, O>, readonly [], {}, Transport>>
 }
 
 /**
@@ -210,7 +201,7 @@ export function run<L extends Scene.AnyLogic, E = never, R = never>(
 ): Effect.Effect<Running<E, R>, InvalidCheckpoint, Exclude<Scene.ServicesOf<L>, Transport>> {
   return Effect.contextWith((services: Context.Context<Exclude<Scene.ServicesOf<L>, Transport>>) => {
     try {
-      return Effect.succeed(Kernel.open<E, R>(child as Kernel.Child<Scene.AnyLogic>, services, options) as Running<E, R>)
+      return Effect.succeed(Kernel.open<E, R>(child as Kernel.Child<Scene.AnyLogic>, services, options))
     } catch (cause) {
       return cause instanceof InvalidCheckpoint ? Effect.fail(cause) : Effect.die(cause)
     }

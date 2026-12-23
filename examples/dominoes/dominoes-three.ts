@@ -2,7 +2,7 @@ import { Effect, Schema } from "effect"
 import * as T from "three"
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js"
 import { Three } from "@arcadekit/three"
-import { Message, Scene } from "arcadekit"
+import { Input, Scene } from "arcadekit"
 import { Quat, Vec3 } from "arcadekit/math"
 import { Body } from "arcadekit/physics/3d"
 import { board, count, DominoRunLogic, size, tiles } from "./dominoes.ts"
@@ -40,19 +40,20 @@ function pieces() {
   }
 }
 
-export class Turn extends Message.make("Turn") {}
+/** The page's button turns the table. No key does. */
+export const Tripod = Input.actions("Tripod", { Turn: Input.button() })
 
 /**
  * Where this machine looks from. No tick depends on it, so it is a local scene that the page places beside the board,
  * and turning it never reaches the physics.
  */
 export const Camera = Scene.local({
-  name: "Camera", messages: [Turn], model: Schema.Struct({ overhead: Schema.Boolean }),
+  name: "Camera", input: Tripod, model: Schema.Struct({ overhead: Schema.Boolean }),
   shares: ({ model }) => model.overhead
 })
 export const CameraLogic = Camera.logic({
   init: () => ({ overhead: false }),
-  update: { Turn: $ => $.evolve({ overhead: overhead => !overhead }) }
+  on: { Turn: $ => $.evolve({ overhead: overhead => !overhead }) }
 })
 
 /** The board. The scope that opens it owns the mesh and the materials every tile shares. */

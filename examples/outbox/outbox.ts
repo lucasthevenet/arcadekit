@@ -5,7 +5,7 @@
  * session a tree opens, on confirmed ticks only, so a predicted finish never writes a parcel.
  */
 import { Effect, Schema } from "effect"
-import { Event, Policy, Scene } from "arcadekit"
+import { Message, Policy, Scene } from "arcadekit"
 import { Outbox } from "arcadekit/outbox"
 
 export const crossing = "harbor/first-crossing"
@@ -19,12 +19,12 @@ export const parcel = (runId: string, ticks: number) => ({
 /** The length of the harbor, in ticks of the boat. */
 export const length = 100
 
-export class Finished extends Event.make("Finished", { ticks: Schema.Int }) {}
+export class Finished extends Message.make("Finished", { ticks: Schema.Int }) {}
 
 export const Crossing = Scene.simulation({
   name: "Crossing",
   model: Schema.Struct({ distance: Schema.Int, finished: Schema.Boolean }),
-  events: [Finished],
+  emits: [Finished],
   shares: ({ model }) => model
 })
 export const CrossingLogic = Crossing.logic({
@@ -45,7 +45,7 @@ export function harbor(store: Outbox.Store, clock: Effect.Effect<number> | undef
   // A second namespace stands in for a remote service with a unique key constraint.
   const ledger = Outbox.make(store, { ...contract, name: "stamps" })
   // The queue refuses a second parcel for the same crossing, so a replay of the run writes nothing new.
-  const record = Policy.onConfirmed(Crossing, Finished).make(({ event }) =>
-    Effect.as(Effect.ignore(queue.commit(parcel(crossing, event.ticks))), []))
+  const record = Policy.onConfirmed(Crossing, Finished).make(({ message }) =>
+    Effect.as(Effect.ignore(queue.commit(parcel(crossing, message.ticks))), []))
   return { queue, ledger, record }
 }

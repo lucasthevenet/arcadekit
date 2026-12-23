@@ -1,27 +1,25 @@
-/** A local tree joining a room: connecting, predicting, hearing a confirmed event, and losing the link. */
+/** A local tree joining a room: connecting, predicting, hearing what was confirmed, and losing the link. */
 import { Effect, Layer, Schema } from "effect"
 import { describe, expect, it } from "vitest"
-import { Input, Event, Message, Scene, Session } from "arcadekit"
+import { Input, Message, Scene, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { SessionHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
 import { Story } from "arcadekit/testing"
 
-class Push extends Message.player("Push") {}
-class Pushed extends Event.make("Pushed", { by: Schema.String }) {}
+class Pushed extends Message.make("Pushed", { by: Schema.String }) {}
 
-const Pad = Input.actions("room", { go: Input.button([Input.key("KeyG")]) })
+const Pad = Input.actions("Room", { Push: Input.button([Input.key("KeyG")]) })
 
 const Race = Scene.simulation({
   name: "Race",
-  messages: [Push],
-  events: [Pushed],
-  input: { go: Pad.go },
+  emits: [Pushed],
+  input: Pad,
   model: Schema.Struct({ pushes: Schema.Int, ticks: Schema.Int })
 })
 const RaceLogic = Race.logic({
   init: () => ({ pushes: 0, ticks: 0 }),
-  update: { Push: $ => $.evolve({ pushes: n => n + 1 }).emit(new Pushed({ by: $.player })) },
+  on: { Push: $ => $.evolve({ pushes: n => n + 1 }).emit(new Pushed({ by: $.player })) },
   step: $ => $.evolve({ ticks: n => n + 1 })
 })
 
@@ -70,7 +68,7 @@ function room(member: string | null) {
 }
 
 describe("a local tree on an online session", () => {
-  it("reports connecting, then runs the match and hears its confirmed events once", () => {
+  it("reports connecting, then runs the match and hears what it confirmed once", () => {
     const harbor = room("0")
     return Effect.runPromise(Effect.scoped(Effect.gen(function*() {
       const story = yield* Story.run(LobbyView, { actions: [Pad], seats: 2 })
@@ -85,8 +83,8 @@ describe("a local tree on an online session", () => {
       expect((yield* story.view(Lobby))?.links.get("race")?.member).toBe("0")
       expect(yield* story.model(Race)).toBeDefined()
 
-      // A player message from this machine travels in its frame and comes back as a confirmed event, once.
-      yield* story.send(Race, new Push())
+      // A click on this machine travels in its frame, and what the scene said about it comes back confirmed, once.
+      yield* story.click(Race, Pad.Push)
       for (let i = 0; i < 8; i++) {
         yield* story.tick()
         yield* harbor.advance

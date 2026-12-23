@@ -1,16 +1,16 @@
 /** A session that runs for hours must hold no more than one that just started. */
 import { Effect, Schema, SchemaGetter } from "effect"
 import { describe, expect, it } from "vitest"
-import { Input, Event, Scene, Session } from "arcadekit"
+import { Input, Message, Scene, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
 
-class Tick_ extends Event.make("Tick_", {}) {}
+class Tick_ extends Message.make("Tick_", {}) {}
 
-const Pad = Input.actions("memory", { go: Input.button([Input.key("KeyG")]) })
+const Pad = Input.actions("Memory", { Go: Input.button([Input.key("KeyG")]) })
 
 const Counter = Scene.simulation({
-  name: "Counter", model: Schema.Struct({ n: Schema.Int }), events: [Tick_], input: { go: Pad.go }
+  name: "Counter", model: Schema.Struct({ n: Schema.Int }), emits: [Tick_], input: { Go: Pad.Go }
 })
 const CounterLogic = Counter.logic({
   init: () => ({ n: 0 }),

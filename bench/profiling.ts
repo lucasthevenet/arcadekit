@@ -9,29 +9,28 @@
  */
 import assert from "node:assert/strict"
 import { Effect } from "effect"
-import { Session } from "arcadekit"
+import { type Input, Session } from "arcadekit"
 import { Profiler } from "arcadekit/inspector"
 import { Rapier2D } from "@arcadekit/rapier/2d"
-import { Couriers, CouriersLogic, Dispatch } from "../examples/couriers/couriers.ts"
-import { Drop, PegDrop, PegDropLogic } from "../examples/profiling/profiling.ts"
+import { CouriersLogic, Orders } from "../examples/couriers/couriers.ts"
+import { Feed, PegDropLogic } from "../examples/profiling/profiling.ts"
 
 interface Case<E, R> {
   readonly name: string
   readonly open: Effect.Effect<Session.Running, E, R>
-  readonly contract: { readonly name: string }
-  readonly message: { readonly _tag: string }
+  readonly input: Input.Pressable
   readonly every: number
   readonly ticks: number
 }
 
-const compare = <E, R>({ contract, every, message, name, open, ticks }: Case<E, R>) => Effect.gen(function*() {
+const compare = <E, R>({ every, input, name, open, ticks }: Case<E, R>) => Effect.gen(function*() {
   const once = (watched: boolean) =>
     Effect.scoped(Effect.gen(function*() {
       const game = yield* open
       const profile = watched ? yield* Profiler.attach(game, { maxTicks: 120 }) : undefined
       const start = performance.now()
       for (let i = 0; i < ticks; i++) {
-        if (i % every === 0) game.post("0", { to: contract.name, tag: message._tag, body: message })
+        if (i % every === 0) game.press("0", input)
         yield* game.tick()
       }
       const us = (performance.now() - start) * 1000 / ticks
@@ -70,16 +69,14 @@ await Effect.runPromise(Effect.gen(function*() {
   yield* compare({
     name: "Couriers",
     open: Session.run(Session.local(CouriersLogic, { seats: 1, seed: 123, props: { distance: 12 } })),
-    contract: Couriers,
-    message: new Dispatch({ parcel: "test", speed: 1 }),
+    input: Orders.Dispatch({ parcel: "test", speed: 1 }),
     every: 6,
     ticks: 2000
   })
   yield* compare({
     name: "PegDrop",
     open: Session.run(Session.local(PegDropLogic, { seats: 1, seed: 123 })),
-    contract: PegDrop,
-    message: new Drop({ x: 2, burst: true }),
+    input: Feed.Drop({ x: 2, burst: true }),
     every: 90,
     ticks: 240
   })

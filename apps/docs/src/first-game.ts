@@ -10,13 +10,13 @@ export const gems = [
 export const finish = 304
 const start = { x: 16, height: 0, vy: 0, collected: [] }
 
-export const Pad = Input.actions("pad", {
-  jump: Input.button([Input.key("Space"), Input.press()])
+export const Pad = Input.actions("Pad", {
+  Jump: Input.button([Input.key("Space"), Input.press()])
 })
 
 export const Run = Scene.simulation({
   name: "GemRun",
-  input: { jump: Pad.jump },
+  input: { Jump: Pad.Jump },
   model: Schema.Struct({
     x: Schema.Finite,
     height: Schema.Finite,
@@ -32,7 +32,7 @@ export const RunLogic = Run.logic({
 
     const x = model.x + 120 * dt
     let vy = model.vy - 600 * dt
-    if (model.height === 0) vy = input.jump ? 240 : 0
+    if (model.height === 0) vy = input.Jump ? 240 : 0
     const height = Math.max(0, model.height + vy * dt)
     const hit = gems.find(g => Math.hypot(g.x - x, g.height - height) <= 8)
     const collected = hit && !model.collected.includes(hit.x)
@@ -50,7 +50,7 @@ export function simulate(jumpTick: number) {
   const story = Effect.runSync(Story.simulate(RunLogic, { roster: [you] }))
   const frames = [story.model(Run)!]
   while (frames.at(-1)!.x < finish) {
-    story.hold(you, Pad.jump, frames.length === jumpTick)
+    story.hold(you, Pad.Jump, frames.length === jumpTick)
     story.tick()
     frames.push(story.model(Run)!)
   }

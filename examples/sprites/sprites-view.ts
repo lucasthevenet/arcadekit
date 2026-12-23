@@ -5,7 +5,7 @@ import { Browser, Canvas } from "arcadekit/browser"
 import { Camera2D, Viewport } from "arcadekit/camera"
 import type { Animation } from "arcadekit/animation"
 import { Vec2 } from "arcadekit/math"
-import { CartLogic, Hop, Pad, Play, rails, sheet, stars } from "./sprites.ts"
+import { CartLogic, Pad, rails, sheet, stars } from "./sprites.ts"
 
 function surface(width: number, height: number) {
   const image = document.createElement("canvas")
@@ -88,8 +88,8 @@ export const CartView = Browser.scene(CartLogic).make({
     ),
     h.viewport(Valley, { label: "A cat riding a cart on two tracks at sunset" }),
     h.nav(
-      h.button.attr("id", "play").on("click", new Play()).children(labels[status]),
-      h.button.attr("id", "hop").on("click", new Hop()).children("Switch rail ↑↓")
+      h.button.attr("id", "play").on("click", Pad.Play).children(labels[status]),
+      h.button.attr("id", "hop").on("click", Pad.Hop).children("Switch rail ↑↓")
     ),
     h.p("Catch all 20 stars. Tap the sky or use the arrow keys to change tracks.")
   )

@@ -3,16 +3,15 @@ import { Effect } from "effect"
 import { Player } from "arcadekit"
 import { Replay } from "arcadekit/replay"
 import { Story } from "arcadekit/testing"
-import { Go, Keys, Night, NightView, Paint, period, rounds, Sky, Starfall } from "../examples/timers/timers.ts"
+import { Hand, Keys, NightView, period, rounds, Sky, Starfall } from "../examples/timers/timers.ts"
 import { browserTest, checkSessionReplay } from "./example-browser.mjs"
 
 /** A whole night in Node, repainted now and then, as the frames one session recorded. */
 const record = Effect.gen(function*() {
   const story = yield* Story.run(NightView, { actions: [Keys], roster: [Player.Id.make("P")] })
-  yield* story.send(Night, new Go())
-  yield* story.tick(2)
+  yield* story.press(0, Keys.Go)
   for (let i = 0; i < rounds * period; i++) {
-    if (i % 8 === 0) yield* story.send(Sky, new Paint())
+    if (i % 8 === 0) yield* story.click(Sky, Hand.Paint)
     yield* story.tick(1)
   }
   assert.equal((yield* story.model(Starfall))?.finished, true)
