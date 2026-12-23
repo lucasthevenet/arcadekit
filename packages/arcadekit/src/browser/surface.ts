@@ -10,15 +10,31 @@ import type { Pointer, Receiver } from "../input/Devices.js"
 export interface Options {
   /** Keys arrive wherever the focus is. Pass an element to take them only while it holds the focus. */
   readonly focused?: boolean
-  /** Keys this host swallows, so that a game key does not also scroll the page. */
+  /**
+   * The key codes the browser may not act on, such as an arrow that would scroll the page. Defaults to the keys a
+   * seat drives an action with, whatever the player bound them to. A button reached with the keyboard still keeps
+   * Space and Enter.
+   */
   readonly swallow?: readonly string[]
 }
 
-const scrolls = ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space", "Tab", "Backspace"]
+/** What the seats behind a surface do with the keyboard. */
+export interface Seats {
+  /** Whether a seat drives an action with this key. */
+  readonly drives: (code: string) => boolean
+  /** Whether a seat waits for a binding, which the next key answers whatever holds the focus. */
+  readonly waiting: () => boolean
+}
 
 /** Text typed into a field of the page belongs to the field. A release still arrives, so no key sticks. */
 const typing = (target: EventTarget | null) =>
   target instanceof Element && target.closest("input, textarea, select, [contenteditable]") !== null
+
+const control = (target: EventTarget | null) =>
+  target instanceof Element ? target.closest("button, summary, a[href]") : null
+
+/** Whether the browser presses this control with this key. */
+const presses = (target: Element, key: string) => key === "Enter" || (key === " " && target.tagName !== "A")
 
 /** The targets of a surface. A test replaces them; a browser passes its element. */
 export interface Target {
@@ -30,12 +46,14 @@ export interface Target {
  * Listen on one element and hand every observation to whatever receivers are registered at the time. Closing the
  * returned function detaches every listener.
  */
-export function surface({ element, win }: Target, options: Options = {}) {
+export function surface({ element, win }: Target, seats: Seats, options: Options = {}) {
   const readers = new Set<Receiver>()
   const doc = element.ownerDocument
-  const swallow = new Set(options.swallow ?? scrolls)
-  const control = new AbortController()
-  const signal = control.signal
+  const swallow = options.swallow && new Set(options.swallow)
+  const listeners = new AbortController()
+  const signal = listeners.signal
+  /** The control a pointer pressed last. A click leaves the focus on it, and its player means the game with Space. */
+  let clicked: Element | null = null
   const each = (run: (reader: Receiver) => void) => {
     for (const reader of readers) run(reader)
   }
@@ -48,7 +66,13 @@ export function surface({ element, win }: Target, options: Options = {}) {
   const key = (event: KeyboardEvent, down: boolean) => {
     if (down && (event.isComposing || event.defaultPrevented || typing(event.target))) return
     if (!inside() || event.ctrlKey || event.metaKey || event.altKey) return
-    if (down && swallow.has(event.code)) event.preventDefault()
+    if (down) {
+      if (event.code === "Tab") clicked = null
+      const waiting = seats.waiting()
+      const focused = control(event.target)
+      if (!waiting && focused !== null && focused !== clicked && presses(focused, event.key)) return
+      if (waiting || (swallow ? swallow.has(event.code) : seats.drives(event.code))) event.preventDefault()
+    }
     if (!down || !event.repeat) each(reader => reader.key(event.code, down)) // The kernel owns repeats.
   }
   /** The canvas an event landed on, inside this mounted element. */
@@ -97,6 +121,7 @@ export function surface({ element, win }: Target, options: Options = {}) {
     each(reader => reader.pointer(sample))
   }
 
+  doc.addEventListener("pointerdown", event => { clicked = control(event.target) }, { signal, capture: true })
   doc.addEventListener("keydown", event => key(event, true), { signal })
   doc.addEventListener("keyup", event => key(event, false), { signal })
   for (const name of ["pointerdown", "pointermove", "pointerup", "pointercancel"] as const) {
@@ -120,6 +145,6 @@ export function surface({ element, win }: Target, options: Options = {}) {
       return () => void readers.delete(reader)
     },
     clear,
-    close: () => control.abort()
+    close: () => listeners.abort()
   }
 }

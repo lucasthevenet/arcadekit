@@ -2,7 +2,7 @@
 import { afterEach, expect, it, vi } from "@effect/vitest"
 import { Effect, Schema, Scope } from "effect"
 import { cdp, userEvent } from "vitest/browser"
-import { Input, Player, Scene } from "arcadekit"
+import { Input, Message, Player, Scene } from "arcadekit"
 import { Browser, Canvas, Renderer } from "arcadekit/browser"
 import { Three } from "@arcadekit/three"
 
@@ -164,6 +164,109 @@ it.live("the first press of a pad the browser had not listed yet answers a rebin
   yield* shows("idle")
 }))
 
+/** Press a key on whatever has the focus. Answers whether the browser may still act on it. */
+const unclaimed = (code: string) => (document.activeElement ?? document.body)
+  .dispatchEvent(new KeyboardEvent("keydown", { code, key: code === "Space" ? " " : code, cancelable: true, bubbles: true }))
+
+const Deck = Input.actions("deck", {
+  jump: Input.button([Input.key("Space")]), confirm: Input.button([Input.key("Enter")]),
+  climb: Input.axis([Input.keys("ArrowDown", "ArrowUp")])
+})
+class Pressed extends Message.make("Pressed") {}
+class Ask extends Message.make("Ask") {}
+const Panel = Scene.local({
+  name: "Panel", input: Deck, messages: [Pressed, Ask],
+  model: Schema.Struct({ presses: Schema.Int, jumps: Schema.Int, confirms: Schema.Int })
+})
+const PanelLogic = Panel.logic({
+  uses: [Input.Bindings],
+  init: () => ({ presses: 0, jumps: 0, confirms: 0 }),
+  update: {
+    Pressed: $ => $.evolve({ presses: n => n + 1 }),
+    Ask: $ => $.send(Input.Bindings, new Input.Listen({ seat: 0, action: Deck.jump.id }))
+  },
+  press: { jump: $ => $.evolve({ jumps: n => n + 1 }), confirm: $ => $.evolve({ confirms: n => n + 1 }) }
+})
+const PanelView = Browser.scene(PanelLogic).make({
+  view: (h, { presses, jumps, confirms }) => {
+    const { label, listening } = h.get(Input.Bindings)
+    return h.div(
+      h.button.attr("id", "press").on("click", new Pressed()).children("Press"),
+      h.button.attr("id", "ask").on("click", new Ask()).children("Change jump"),
+      h.output(`${presses} presses, ${jumps} jumps, ${confirms} confirms, ${listening ? "listening" : label(0, Deck.jump)}`)
+    )
+  }
+})
+const panel = (options: Pick<Browser.Options, "swallow"> = {}) => Effect.gen(function*() {
+  const element = yield* mount
+  yield* Effect.forkScoped(Browser.run(PanelView, element, { actions: [Deck], ...options }))
+  const shows = (text: string) =>
+    Effect.promise(() => vi.waitFor(() => expect(element.querySelector("output")?.textContent).toBe(text), 5000))
+  yield* shows("0 presses, 0 jumps, 0 confirms, Space")
+  const type = (keys: string) => Effect.promise(() => userEvent.keyboard(keys))
+  const click = (id: string) => Effect.promise(() => userEvent.click(element.querySelector(id)!))
+  return { shows, type, click, focused: () => document.activeElement?.id }
+})
+
+it.live("the host takes the keys a seat is driven with and leaves the rest to the browser", () => Effect.gen(function*() {
+  const { focused, type } = yield* panel()
+  expect(["Space", "Enter", "ArrowUp", "ArrowDown"].map(unclaimed)).toEqual([false, false, false, false])
+  expect(["Tab", "Backspace", "ArrowLeft", "ArrowRight", "PageDown"].map(unclaimed)).toEqual([true, true, true, true, true])
+  yield* type("{Tab}")
+  expect(focused()).toBe("press")
+  yield* type("{Tab}")
+  expect(focused()).toBe("ask")
+}))
+
+it.live("a button reached with the keyboard keeps the keys that press it", () => Effect.gen(function*() {
+  const { focused, shows, type } = yield* panel()
+  yield* type("{Tab}")
+  expect(focused()).toBe("press")
+  yield* type(" ")
+  yield* shows("1 presses, 0 jumps, 0 confirms, Space")
+  yield* type("{Enter}")
+  yield* shows("2 presses, 0 jumps, 0 confirms, Space")
+  // The button has no use for the other keys, so they still drive the game.
+  expect(unclaimed("ArrowUp")).toBe(false)
+}))
+
+it.live("a button that was clicked leaves the next key to the game", () => Effect.gen(function*() {
+  const { click, focused, shows, type } = yield* panel()
+  yield* click("#press")
+  yield* shows("1 presses, 0 jumps, 0 confirms, Space")
+  expect(focused()).toBe("press")
+  yield* type(" ")
+  yield* shows("1 presses, 1 jumps, 0 confirms, Space")
+  yield* type("{Enter}")
+  yield* shows("1 presses, 1 jumps, 1 confirms, Space")
+  // Walking back to the same button makes it the keyboard's again.
+  yield* type("{Tab}{Shift>}{Tab}{/Shift}")
+  expect(focused()).toBe("press")
+  yield* type(" ")
+  yield* shows("2 presses, 1 jumps, 1 confirms, Space")
+}))
+
+it.live("a seat waiting for a binding takes any key, and the host then keeps the new one", () => Effect.gen(function*() {
+  const { shows, type } = yield* panel()
+  yield* type("{Tab}{Tab} ")
+  yield* shows("0 presses, 0 jumps, 0 confirms, listening")
+  // The button that asked still has the focus, and Space is the answer instead of a second question.
+  yield* type(" ")
+  yield* shows("0 presses, 0 jumps, 0 confirms, Space")
+  yield* type("{Enter}")
+  yield* shows("0 presses, 0 jumps, 0 confirms, listening")
+  expect(unclaimed("PageDown")).toBe(false)
+  yield* shows("0 presses, 0 jumps, 0 confirms, PageDown")
+  document.dispatchEvent(new KeyboardEvent("keyup", { code: "PageDown" }))
+  ;(document.activeElement as HTMLElement).blur()
+  expect([unclaimed("PageDown"), unclaimed("Space")]).toEqual([false, true])
+}))
+
+it.live("a list of keys to swallow replaces the ones the host works out", () => Effect.gen(function*() {
+  yield* panel({ swallow: ["Tab"] })
+  expect([unclaimed("Tab"), unclaimed("Space"), unclaimed("ArrowUp")]).toEqual([false, true, true])
+}))
+
 it.live("unmounting gives the page back its keys, its frames and its elements", () => Effect.gen(function*() {
   const element = yield* mount
   const requested = vi.spyOn(window, "requestAnimationFrame")
@@ -173,11 +276,10 @@ it.live("unmounting gives the page back its keys, its frames and its elements", 
   yield* Effect.promise(() => userEvent.keyboard("{d>}"))
   yield* Effect.promise(() => vi.waitFor(() => expect(element.querySelector<HTMLElement>("[data-steer]")!.dataset["steer"]).toBe("1")))
   yield* Effect.promise(() => userEvent.keyboard("{/d}"))
-  // The host takes the arrow keys while it runs, so the page does not scroll under the game.
-  const arrow = () => document.body.dispatchEvent(new KeyboardEvent("keydown", { code: "ArrowDown", cancelable: true, bubbles: true }))
-  expect(arrow()).toBe(false)
+  // The host takes the keys it is driven with while it runs, so the browser does nothing else with them.
+  expect(unclaimed("KeyA")).toBe(false)
   yield* Scope.close(scope, yield* Effect.exit(Effect.void))
-  expect(arrow()).toBe(true)
+  expect(unclaimed("KeyA")).toBe(true)
   expect(element.childElementCount).toBe(0)
   yield* Effect.sleep("50 millis")
   requested.mockClear()
