@@ -464,6 +464,10 @@ describe("the authority and a member it stops hearing", () => {
       const run = (times: number) => Effect.repeat(host.advance({ "1": Input.neutral }), { times: times - 1 })
       const taps = () => host.session.model(Race)?.taps
       const tap: Input.Frame = { actions: { "Link.Go": { held: true, pressed: true } }, groups: [], messages: [] }
+      const held = () => {
+        const go = host.session.line.confirmedInputs.at(-1)?.frames["0"]?.actions["Link.Go"]
+        return typeof go === "object" && "held" in go && go.held
+      }
       const send = (tick: number, frame: Input.Frame) => link.send(host.wire.input("harbor", "0", tick, frame))
       const heard = (count: number) =>
         Effect.gen(function*() { while (host.peers[0]!.received < count) yield* Effect.yieldNow })
@@ -479,15 +483,14 @@ describe("the authority and a member it stops hearing", () => {
       expect(taps()).toBe(1)
       yield* run(1)
       expect(taps()).toBe(12)
+      // The newest late frame says the button is down, so the host takes it as down.
+      expect(held()).toBe(true)
       yield* send(3, tap)
       yield* heard(5)
       yield* run(20)
       expect(taps()).toBe(12)
-      // What a late frame held is history: nothing holds the button afterwards.
-      expect(host.session.line.confirmedInputs.some(({ frames }) => {
-        const go = frames["0"]?.actions["Link.Go"]
-        return typeof go === "object" && "held" in go && go.held
-      })).toBe(false)
+      // The client has followed the match by itself since, and its newer frames let go of the button.
+      expect(held()).toBe(false)
       yield* Effect.sleep(5)
       yield* client.settle
       expect(client.session.checkpoint()).toBe(host.session.checkpoint())

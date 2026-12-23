@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { it } from "@effect/vitest"
-import { Effect } from "effect"
-import { Input, Player, Session } from "arcadekit"
+import { Cause, Effect, Exit, Fiber, Logger, Schema } from "effect"
+import { Input, Player, Scene, Session } from "arcadekit"
 import { SessionHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
 import { Boat, RaceLogic, Sail } from "../examples/harbor/index.ts"
@@ -75,3 +75,91 @@ it.live("a spectator receives commits and submits nothing", () =>
     assert.deepEqual(watcher.session.confirmed, server.session.confirmed)
     assert.equal(server.peers[0]!.received, 0)
   }))
+
+const Stick = Input.actions("Stick", { Move: Input.axis([Input.keys("KeyA", "KeyD")]) })
+const Car = Scene.simulation({
+  name: "Car", key: Player.Id, input: Stick, model: Schema.Struct({ x: Schema.Finite })
+})
+const CarLogic = Car.logic({ init: () => ({ x: 0 }), step: $ => $.evolve({ x: x => x + $.input.Move }) })
+const Track = Scene.simulation({ name: "Track" })
+const TrackLogic = Track.logic({
+  children: ({ players }) => ({ cars: players.map(key => Scene.child(CarLogic, { key })) })
+})
+const stick = (move: number): Input.Frame => ({ actions: { [Stick.Move.id]: move }, groups: [], messages: [] })
+
+/** One car whose player pushes the stick in tick 1 and then says nothing, twenty ticks into the match. */
+const pushed = Effect.gen(function*() {
+  const server = yield* SessionHost.host(Session.online(TrackLogic, { room: "track", seats: 1 }), {
+    match: "track", signature: "track/1"
+  })
+  const [link, remote] = yield* Transport.pair()
+  yield* server.serve("0", remote)
+  const send = (tick: number, move: number) => link.send(server.wire.input("track", "0", tick, stick(move)))
+  const advance = (ticks: number) => Effect.repeat(server.advance(), { times: ticks - 1 })
+  const x = () => Session.at(server.session.confirmed).model(Car, Player.Id.make("0"))!.x
+  yield* send(1, 1)
+  yield* advance(20)
+  assert.ok(server.session.confirmed.tick >= 10)
+  return { advance, send, server, x }
+})
+
+it.live("a stick let go in a frame that comes too late stops the car", () => Effect.gen(function*() {
+  const { advance, send, server, x } = yield* pushed
+  const open = server.session.confirmed.tick
+  yield* send(10, 0)
+  yield* advance(20)
+  assert.equal(x(), open)
+}))
+
+it.live("late frames that arrive out of order leave the newest one in charge", () => Effect.gen(function*() {
+  const { advance, send, server, x } = yield* pushed
+  const open = server.session.confirmed.tick
+  yield* send(10, 0)
+  yield* send(9, 1)
+  yield* advance(20)
+  assert.equal(x(), open)
+}))
+
+it.live("a frame in time counts from its own tick, whatever a late one held", () => Effect.gen(function*() {
+  const { advance, send, server, x } = yield* pushed
+  const open = server.session.confirmed.tick
+  yield* send(10, 0)
+  yield* send(open + 4, -1)
+  yield* advance(20)
+  assert.equal(x(), open - (server.session.confirmed.tick - open - 3))
+}))
+
+const Broken = Scene.simulation({ name: "Broken" })
+const BrokenLogic = Broken.logic({
+  step: $ => {
+    if ($.tick === 10) throw new Error("the tenth tick is wrong")
+    return $
+  }
+})
+
+it.live("a match whose rule throws says so and lets its players go", () => Effect.gen(function*() {
+  const logged: string[] = []
+  const logger = Logger.make(({ cause, message }) => { logged.push(`${String(message)} ${Cause.pretty(cause)}`) })
+  const server = yield* SessionHost.host(Session.online(BrokenLogic, { room: "broken", seats: 1 }), {
+    match: "broken", signature: "broken/1", dt: 1 / 200
+  })
+  const seat = yield* server.admit()
+  const [link, remote] = yield* Transport.pair()
+  yield* seat.serve(remote)
+  // This is how the guide runs the clock, which leaves the failure in a fiber nobody looks at.
+  const clock = yield* Effect.forkScoped(Effect.orDie(SessionHost.pace(server)).pipe(Effect.provide(Logger.layer([logger]))))
+
+  const told = yield* Effect.exit(Effect.timeout(Effect.forever(link.receive), "3 seconds"))
+  assert.ok(Exit.isFailure(told))
+  assert.equal((Cause.squash(told.cause) as { readonly _tag?: string })._tag, "TransportFailure")
+  assert.equal(server.peers.some(peer => peer.live), false)
+  yield* Fiber.await(clock)
+  assert.equal(logged.length, 1)
+  assert.match(logged[0]!, /broken/)
+  assert.match(logged[0]!, /the tenth tick is wrong/)
+
+  // Whoever comes back finds a closed door instead of a match that stands still.
+  const [late, door] = yield* Transport.pair()
+  assert.ok(Exit.isFailure(yield* Effect.exit(seat.serve(door))))
+  assert.ok(Exit.isFailure(yield* Effect.exit(late.receive)))
+}))
