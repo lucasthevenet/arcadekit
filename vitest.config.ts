@@ -7,8 +7,12 @@ export default defineConfig({
     maxWorkers: 4,
     projects: [
       { test: { name: "unit", include: ["test/*.test.ts", "examples/*/test/*.test.ts"], testTimeout: 10_000 } },
-      // Its GPU tests import shaders, which take the game's own loader.
-      { extends: "./examples/kintsugi/vite.config.ts", root: "./examples/kintsugi", test: { name: "kintsugi-gpu", include: ["test/gpu/*.test.ts"], testTimeout: 30_000 } },
+      {
+        // The shaders of its picture go through the game's own Vite plugin.
+        extends: "./examples/kintsugi/vite.config.ts",
+        root: "./examples/kintsugi",
+        test: { name: "kintsugi-gpu", include: ["test/gpu/*.test.ts"], testTimeout: 30_000, maxWorkers: 4 }
+      },
       {
         optimizeDeps: { include: ["@effect/vitest", "effect/Equal", "effect/SchemaGetter", "effect/ui", "effect/ui/html"] },
         test: {
