@@ -4,12 +4,13 @@ import { Session } from "arcadekit"
 import { SessionHost } from "arcadekit/server"
 import { Bit } from "../src/fight/controls.ts"
 import { Duel, DuelLogic } from "../src/fight/duel.ts"
-import { frame, roomOf, rooms } from "../src/net/room.ts"
+import { roomOf } from "../src/net/match.ts"
+import { frame, rooms } from "../src/net/room.ts"
 
 it.live("two machines fight one duel over a slow link and correct themselves", () =>
   Effect.gen(function* () {
     const room = roomOf(1, [1, 0])
-    const weather = { delay: 45, jitter: 15 }
+    const weather = { delay: 45, jitter: 15, felt: 0 }
     // The far end changes its mind often, so guesses about it are wrong now and then.
     const opponent = () => (duel: { readonly tick: number }) => duel.tick % 24 < 12 ? Bit.Left : Bit.Right
     const program = Effect.gen(function* () {
@@ -27,6 +28,7 @@ it.live("two machines fight one duel over a slow link and correct themselves", (
       return { ...client.session.progress(), duel: Session.at(client.session.confirmed).model(Duel)! }
     })
     const { confirmed, predicted, rollbacks, duel } = yield* Effect.scoped(Effect.provide(program, rooms(weather, opponent)))
+    expect(weather.felt).toBeGreaterThan(44)
     expect(confirmed).toBeGreaterThan(200)
     expect(predicted).toBeGreaterThan(confirmed)
     expect(rollbacks).toBeGreaterThan(0)

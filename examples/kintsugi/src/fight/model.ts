@@ -25,11 +25,12 @@ export const rebuild = { walked: 120, from: 40, to: 140 } as const
 /**
  * A `jump` squats on the water for `prejump` ticks. One that resumes after an air attack starts at frame 30.
  * `block` and `crouchBlock` are the guard going up as well as a blow caught on it, which has `stun`. `mend` lowers its
- * hands while it has `stun`. `parry` is free to act, and so is a `dash` after a few ticks.
+ * hands while it has `stun`. `parry` is free to act, and so is a `dash` after a few ticks. `wake` is getting up from the
+ * ground. No stance may share its name with a move, because `Fighter.action` holds either.
  */
 export const stances = [
   "enter", "idle", "walk", "crouch", "jump", "land", "dash", "backdash", "block", "crouchBlock", "mend", "parry",
-  "hurtHigh", "hurtLow", "stagger", "launched", "down", "rise", "held", "broken", "whole", "victory"
+  "hurtHigh", "hurtLow", "stagger", "launched", "down", "wake", "held", "broken", "whole", "victory"
 ] as const
 export type Stance = (typeof stances)[number]
 /** What a fighter is doing: a stance, or the move being performed. */
@@ -66,8 +67,6 @@ export const Fighter = Schema.Struct({
   action: Action,
   /** Ticks spent in `action`. It stands still during hitstop. */
   frame: Schema.Int,
-  /** Getting up from the ground. That stance and the rising attack are both called `rise`: this tells them apart. */
-  waking: Schema.Boolean,
   /** Counts every change of action, including a move restarting itself. The view uses it to spot them. */
   turn: Schema.Int,
   /** Ticks left of hitstun, blockstun, a knockdown, a landing or the end of a mend. */

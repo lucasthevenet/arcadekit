@@ -40,7 +40,7 @@ export function choose(s: Sight) {
   const heavy = me.look === 1 ? 1 - quiet * 0.55 : 1
   const close = me.look === 1 ? 1 + quiet * 0.6 : 1
 
-  if (foe.action === "launched" || foe.action === "down" || foe.waking) {
+  if (foe.action === "launched" || foe.action === "down" || foe.action === "wake") {
     return pick(roll, [
       wait,
       [need * (gap > 1.4 ? 1.6 : 0.9) * (0.4 + quiet), say("mend", 75)],

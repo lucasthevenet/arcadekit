@@ -40,7 +40,8 @@ export function screens(services: Services, world: World, link?: () => LinkStats
         h.children.duel(duel),
         m.panel === "help" ? helpSheet(h, m, menu, h.get(Input.Bindings)!)
           : m.panel === "settings" ? settingsSheet(h, m, menu)
-          : screen(h, m, menu, h.get(Duel))
+          : screen(h, m, menu, h.get(Duel)),
+        m.screen === "duel" ? trouble(h, h.links.duel?.status) : null
       )
     }
   })
@@ -96,11 +97,19 @@ function titleScreen(h: H, m: GameModel, menu: Drawer) {
   )
 }
 
+/** Why there is no duel to see, when it is played across a network. */
+function trouble(h: H, status: "connecting" | "live" | "lost" | "desynced" | "rejected" | undefined) {
+  if (status === undefined || status === "live") return null
+  return h.p.class("trouble").attr("role", "status").children(
+    status === "connecting" ? "Calling the far end…" : "The far end is gone. Press R to call again, or Escape to leave."
+  )
+}
+
 function pauseSheet(h: H, m: GameModel, menu: Drawer) {
   const boxes = m.boxes ? "Shown" : "Hidden"
   return h.section.class("sheet pause").attrs({ role: "dialog", "aria-label": "Paused" }).children(
     h.h2("Paused"),
-    h.p.class("small").children(modes[m.mode].title),
+    h.p.class("small").children(modes[m.mode].title, m.mode === "link" ? ". The far end does not wait for you." : null),
     h.div.class("list").children(
       menu.button("resume", h.span("Resume")),
       menu.button("rematch", h.span(m.mode === "training" ? "Start over" : "Rematch")),

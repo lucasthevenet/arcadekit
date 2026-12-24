@@ -85,7 +85,7 @@ describe("attacks", () => {
     h.tap(0, "Heavy")
     h.until(() => h.fighter(1).combo === 3)
     h.until(() => h.fighter(1).action === "down")
-    h.until(() => h.fighter(1).waking)
+    h.until(() => h.fighter(1).action === "wake")
     h.until(() => h.fighter(1).action === "idle")
     expect(h.fighter(1)).toMatchObject({ combo: 0, y: 0 })
   })
@@ -325,25 +325,25 @@ describe("getting up", () => {
     h.until(() => h.gap() < 0.75)
     h.move(1, 0)
   }
-  fight("never strikes, although it shares a name with the rising attack", h => {
+  fight("never strikes", h => {
     floor(h)
-    h.until(() => h.fighter(0).waking)
+    h.until(() => h.fighter(0).action === "wake")
     let ticks = 0
     h.until(() => {
-      if (h.fighter(0).waking) ticks++
+      if (h.fighter(0).action === "wake") ticks++
       expect(h.fighter(1).health).toBe(maxHealth)
-      return !h.fighter(0).waking
+      return h.fighter(0).action !== "wake"
     })
     expect(ticks).toBe(wakeTicks)
     expect(h.fighter(0).contact).toBe("none")
   })
   fight("can turn into the rising attack, which runs its full length", h => {
     floor(h)
-    h.until(() => h.fighter(0).waking && h.fighter(0).frame > wakeTicks - 4)
+    h.until(() => h.fighter(0).action === "wake" && h.fighter(0).frame > wakeTicks - 4)
     h.hold(0, "Down")
     h.tap(0, "Special")
     h.hold(0, "Down", false)
-    h.until(() => h.fighter(0).action === "rise" && !h.fighter(0).waking)
+    h.until(() => h.fighter(0).action === "rise")
     const { turn } = h.fighter(0)
     let longest = 0
     h.until(() => {

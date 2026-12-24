@@ -19,7 +19,7 @@ export type { Verdict } from "./phases.ts"
 
 const fresh = (look: Look, seat: Look, quick: boolean): Fighter => ({
   look, x: (seat ? 1 : -1) * (quick ? mark : mark + entrance.distance), y: 0, vx: 0, vy: 0, facing: seat ? -1 : 1,
-  action: quick ? "idle" : "enter", frame: 0, waking: false, turn: 0, stun: 0, health: maxHealth, fracture: 0,
+  action: quick ? "idle" : "enter", frame: 0, turn: 0, stun: 0, health: maxHealth, fracture: 0,
   gold: bar, seams: 0, contact: "none", hits: 0, absorbed: 0, combo: 0, comboDamage: 0, buffer: { bit: 0, ticks: 0, way: 0 },
   tap: { bit: 0, ticks: 0 }, calm: 0, air: 0, wounds: [], wins: 0
 })
@@ -163,7 +163,6 @@ function stand(f: Body) {
   forget(f)
   if (f.action === "idle") return
   f.action = "idle"
-  f.waking = false
   f.frame = 0
   f.turn++
   f.stun = 0

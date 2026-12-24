@@ -14,8 +14,6 @@ import { makeWeather } from "./weather.ts"
 
 /** What sound can do beyond the game's own contract. The page may call these, and everything works without them. */
 export interface Stagecraft {
-  /** Every confirmed tick of a match: steps and swooshes, the weather of the round, the heat of the music. */
-  readonly watch: (duel: DuelState) => Effect.Effect<void>
   /** Weather to play under everything else. `watch` sets it from the round. */
   readonly ambience: (place: Place | null) => Effect.Effect<void>
   /** Lightning was seen, 0 to 1 bright. The thunder follows a moment later. */
@@ -156,7 +154,7 @@ export const makeServices = ({ storage, ready }: Setup) =>
           const shape = { gain: 0.25 + 0.35 * power, rate: 0.82, stray: 0.08, after: 260 + 700 * (1 - power) }
           return play(cue("thunder-near", turn++, 0, { ...shape, bus: "ambience", priority: 4 }))
         })
-    } satisfies Services & Stagecraft
+    } satisfies Omit<Services, "slow"> & Stagecraft
   })
 
 /** The sound and the memory of this page. */

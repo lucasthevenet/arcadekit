@@ -40,7 +40,7 @@ export function act(b: Bout, seat: Look, threat: boolean) {
   if (f.stun > 0) f.stun--
   if (ended && f.action !== "down") recover(f)
   else proceed(b, seat)
-  f.calm = helpless(f) || guarding(f) || f.waking ? 0 : f.calm + 1
+  f.calm = helpless(f) || guarding(f) || f.action === "wake" ? 0 : f.calm + 1
   if (free(f) || f.action === "dash" && f.frame >= dashCancel) stand(b, seat, threat)
   else if (f.contact !== "none") cancel(b, seat)
   else if (f.action === "jump" && airborne(f) && f.air > 0 && take(b, seat)) f.air--
@@ -51,17 +51,13 @@ function proceed(b: Bout, seat: Look) {
   const f = b.f[seat]
   const { action } = f
   const gait = gaits[f.look]
-  if (f.waking) {
-    if (f.frame >= wakeTicks) recover(f)
-    return
-  }
   switch (action) {
     case "down":
       // Holding Up gets back on the feet early.
-      if (f.stun === 0 || f.stun < 14 && held(b.pads[seat], Bit.Up)) {
-        begin(f, "rise")
-        f.waking = true
-      }
+      if (f.stun === 0 || f.stun < 14 && held(b.pads[seat], Bit.Up)) begin(f, "wake")
+      return
+    case "wake":
+      if (f.frame >= wakeTicks) recover(f)
       return
     case "jump":
       if (f.y > 0 || f.frame !== prejump) return

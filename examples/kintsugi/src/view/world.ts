@@ -20,11 +20,22 @@ const tiers = {
   ultra: { scale: 1, sky: [4096, 2048], lines: 1440 }
 } satisfies Record<string, Detail & { readonly lines: number }>
 
+/** Lightning brighter than this is heard. */
+const loud = 0.25
+
+export interface Watchers {
+  /** The pipelines are compiled and the next frame shows the lake. */
+  readonly onReady?: () => void
+  /** The device is there, but it cannot draw this. */
+  readonly onFail?: (cause: unknown) => void
+  /** Lightning was seen over a duel, 0 to 1 bright. */
+  readonly onLightning?: (power: number) => void
+}
+
 /** Created once per page. It owns the ray tracer; Arcade Kit mounts and draws the view. */
-export function createWorld() {
+export function createWorld({ onReady, onFail, onLightning }: Watchers = {}) {
   let picture: Settings["picture"] = "auto"
   const adaptive = Quality.adaptive({ scales: [0.38, 0.46, 0.55, 0.64, 0.72, 0.85], window: 20, budgetMs: 17.5 })
-  const listeners = new Set<() => void>()
   let aspect = 16 / 9
   let camera: Camera | undefined
   let still: Shot | undefined
@@ -39,22 +50,31 @@ export function createWorld() {
       const ratio = Math.min(window.devicePixelRatio || 1, 2, lines / Math.max(1, canvas.clientHeight))
       return [Math.max(1, Math.round(canvas.clientWidth * ratio)), Math.max(1, Math.round(canvas.clientHeight * ratio))]
     },
-    onReady: () => listeners.forEach(tell => tell())
+    ...onReady && { onReady },
+    ...onFail && { onFail }
   })
   let film = createFilm()
   let before: DuelState | undefined
   let now: DuelState | undefined
   let began = 0
   let last = 0
+  let match = ""
+  let changed = false
+  let storm = 0
   const view = screen.builder.scene(TheatreLogic).make({
     size: [1280, 720],
     view(h, lens) {
       // What the player sees, which a rollback may still correct.
       const duel = h.predicted.get(Duel)
       const time = performance.now() / 1000
+      if (h.props.match !== match) {
+        match = h.props.match
+        changed = true
+      }
       if (duel && duel !== now) {
-        // Time that runs backwards by more than a rollback is a new match, and a new film.
-        if (!now || duel.tick < now.tick - 60) {
+        // The old duel may be seen once more after the match has changed, and an online one takes a moment to begin.
+        if (!now || changed && duel.tick < 40 || duel.tick < now.tick - 60) {
+          changed = false
           film = createFilm()
           tape.clear()
           began = time
@@ -76,19 +96,27 @@ export function createWorld() {
         if (h.props.screen === "photo" && still) {
           // A photograph holds the moment: the pose, the water and the light stop, and only the camera moves.
           const target = [(at[0].x + at[1].x) / 2, 1.05, 0] as const
-          camera = { ...still.camera, eye: orbit(target, lens.yaw, lens.pitch, lens.distance), target, roll: 0, fov: 0.62 }
+          camera = {
+            ...still.camera, aperture: 0, bars: 0, eye: orbit(target, lens.yaw, lens.pitch, lens.distance), target, roll: 0, fov: 0.62
+          }
           const cut = !posing
           posing = true
-          screen.show({ ...still, camera, cut, step: 0, drops: [] }, { subject: String(current.tick), focus: lens.distance, aperture: lens.aperture })
+          screen.show({ ...still, camera, cut, step: 0, drops: [] }, {
+            subject: String(current.tick), focus: lens.distance, aperture: lens.aperture
+          })
         } else {
           const step = Math.min(0.1, time - last)
           // The result is written over the last blow, shown again and again.
+          const comfort = { shake: Number(h.props.shake), flashes: Number(h.props.flashes) }
           const showing = replay !== undefined
           if (h.props.screen !== "results") replay = undefined
           else if (current.phase === "over") replay ??= tape.replay()
-          const shot = replay ? replay(step, aspect) : film.shoot({
+          const shot = replay ? replay(step, aspect, comfort) : film.shoot({
             duel: current, alpha: h.alpha, at, step, seconds: time - began, screen: h.props.screen, aspect
-          })
+          }, comfort)
+          const { lightning } = shot.mood
+          if (h.props.screen === "duel" && lightning > loud && storm <= loud) onLightning?.(Math.min(1, lightning))
+          storm = lightning
           still = { ...shot, cut: shot.cut || posing || showing !== (replay !== undefined) }
           posing = false
           camera = still.camera
@@ -123,11 +151,7 @@ export function createWorld() {
       return screen.exposed
     },
     /** Tell the quality controller how long the last frame took. */
-    sample: (ms: number) => adaptive.sample(ms),
-    whenReady(tell: () => void) {
-      if (screen.live) tell()
-      else listeners.add(tell)
-    }
+    sample: (ms: number) => adaptive.sample(ms)
   }
 }
 export type World = ReturnType<typeof createWorld>

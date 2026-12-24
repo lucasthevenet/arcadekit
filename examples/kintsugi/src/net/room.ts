@@ -3,16 +3,12 @@ import { Input, Session, Tick } from "arcadekit"
 import { SessionHost } from "arcadekit/server"
 import { Bit, Duelist, type Pad } from "../fight/controls.ts"
 import { Duel, DuelLogic } from "../fight/duel.ts"
-import type { DuelProps, DuelState, Look } from "../fight/model.ts"
+import type { DuelState } from "../fight/model.ts"
 import { cable, type Weather } from "./link.ts"
+import { linkProps, looksOf } from "./match.ts"
 
 /** What both ends must agree on. Change the signature with the rules. */
 const wire = { signature: "kintsugi/1", dt: 1 / 60 }
-
-/** The match a room name asks for. A transport is told nothing else, so the name carries the fighters. */
-export const roomOf = (attempt: number, looks: readonly [Look, Look]) => `lab-${attempt}-${looks[0]}${looks[1]}`
-export const linkProps = (looks: readonly [Look, Look]): DuelProps => ({ looks, cpu: [null, null], training: false, quick: true })
-const looksOf = (room: string) => [room.at(-2) === "1" ? 1 : 0, room.at(-1) === "0" ? 0 : 1] as const
 
 /** Plays the far end: reads what its own machine predicts and says what its hands hold. */
 export type Opponent = (duel: DuelState) => Pad

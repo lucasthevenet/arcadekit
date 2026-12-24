@@ -1,8 +1,8 @@
 import { expect, it } from "@effect/vitest"
-import { Input } from "arcadekit"
+import { Input, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
-import { Effect } from "effect"
+import { Effect, Layer } from "effect"
 import { Bit, Duelist } from "../src/fight/controls.ts"
 import { sparring } from "../src/fight/cpu.ts"
 import { Duel, DuelLogic } from "../src/fight/duel.ts"
@@ -10,29 +10,32 @@ import { begin, blank } from "../src/fight/rules.ts"
 import { drilled, undrilled } from "../src/game/drill.ts"
 import { defaults, Game, gameLogic, Menu, type Services, type Settings } from "../src/game/game.ts"
 import { focused, longestDelay, loudest } from "../src/game/menu.ts"
+import { rooms } from "../src/net/room.ts"
 import { TheatreLogic } from "../src/view/theatre.ts"
 
 // The local tree and the bindings are the real ones. Only the display, the sounds and the storage are replaced.
-const duel = Browser.scene(DuelLogic).make({ view: h => h.div() })
+const lake = Browser.scene(DuelLogic).make({ view: h => h.div() })
 const theatre = Browser.scene(TheatreLogic).make({ view: h => h.div() })
 
 const open = Effect.fn(function* (settings: Settings = defaults, wins = 0) {
   const heard: string[] = []
+  const watched = { count: 0, delay: -1 }
   const saved: { settings: Settings; wins: number }[] = []
   const note = (what: string) => Effect.sync(() => void heard.push(what))
   const services: Services = {
     settings, wins,
     save: (settings, wins) => Effect.sync(() => void saved.push({ settings, wins })),
     mix: ({ muted }) => note(muted ? "muted" : "mixed"),
-    music: note, call: note, strike: ({ kind }) => note(kind)
+    music: note, call: note, strike: ({ kind }) => note(kind),
+    watch: () => Effect.sync(() => void watched.count++), slow: ticks => Effect.sync(() => void (watched.delay = ticks))
   }
   const view = Browser.scene(gameLogic(services)).make({
-    view: h => h.main(h.children.theatre(theatre), h.children.duel(duel))
+    view: h => h.main(h.children.theatre(theatre), h.children.duel(lake))
   })
   const story = yield* Story.run(view, { actions: [Menu, Duelist], seats: 2 })
   const game = Effect.map(story.model(Game), model => model!)
   return {
-    ...story, game,
+    ...story, game, watched,
     // The effects of a tick run in fibers of their own, right after it.
     heard: Effect.as(Effect.yieldNow, heard),
     saved: Effect.as(Effect.yieldNow, saved),
@@ -43,6 +46,12 @@ const open = Effect.fn(function* (settings: Settings = defaults, wins = 0) {
   }
 })
 type Page = Effect.Success<ReturnType<typeof open>>
+
+/** No room answers, which only the lab would notice. */
+const alone = Layer.succeed(Session.Transport, Session.Transport.of({ join: () => Effect.never }))
+type Needs = Effect.Services<ReturnType<typeof open>>
+const duel = <E>(name: string, body: () => Effect.Effect<void, E, Needs>, patience?: number) =>
+  it.effect(name, () => Effect.provide(body(), alone), patience)
 
 /** From the title into a match of some mode, past the entrance and the call. */
 const enter = Effect.fn(function* (page: Page, mode: "cpu" | "versus" | "training" | "link") {
@@ -57,7 +66,7 @@ const finish = Effect.fn(function* (page: Page) {
   for (let i = 0; i < 400 && (yield* page.game).screen === "duel"; i++) yield* page.tick(100)
 })
 
-it.effect("two presses of Enter start a duel against the machine", () =>
+duel("two presses of Enter start a duel against the machine", () =>
   Effect.gen(function* () {
     const page = yield* open()
     yield* page.tick()
@@ -73,7 +82,7 @@ it.effect("two presses of Enter start a duel against the machine", () =>
     expect(yield* page.heard).toEqual(["confirm", "confirm", "duel"])
   }))
 
-it.effect("the menus can be walked with keys, a pad and a stick", () =>
+duel("the menus can be walked with keys, a pad and a stick", () =>
   Effect.gen(function* () {
     const page = yield* open()
     yield* page.key("KeyS")
@@ -104,7 +113,7 @@ it.effect("the menus can be walked with keys, a pad and a stick", () =>
     expect(yield* page.at).toBe("link")
   }))
 
-it.effect("each player turns their own page of the catalogue", () =>
+duel("each player turns their own page of the catalogue", () =>
   Effect.gen(function* () {
     const page = yield* open()
     yield* page.click(Game, Menu.Open({ mode: "versus" }))
@@ -117,7 +126,7 @@ it.effect("each player turns their own page of the catalogue", () =>
     expect((yield* page.duel).fighters.map(f => f.look)).toEqual([1, 0])
   }))
 
-it.effect("against the machine the arrows of the first seat also choose the rival and its strength", () =>
+duel("against the machine the arrows of the first seat also choose the rival and its strength", () =>
   Effect.gen(function* () {
     const page = yield* open()
     yield* page.key("Enter")
@@ -132,7 +141,7 @@ it.effect("against the machine the arrows of the first seat also choose the riva
     expect((yield* page.game).looks).toEqual([0, 0])
   }))
 
-it.effect("a pause freezes the duel, and coming back goes on from the same tick", () =>
+duel("a pause freezes the duel, and coming back goes on from the same tick", () =>
   Effect.gen(function* () {
     const page = yield* open()
     yield* enter(page, "versus")
@@ -151,7 +160,7 @@ it.effect("a pause freezes the duel, and coming back goes on from the same tick"
     expect((yield* page.heard).filter(cue => cue === "round" || cue === "fight")).toEqual(["round", "fight"])
   }))
 
-it.effect("panels over the pause close back to the item that opened them", () =>
+duel("panels over the pause close back to the item that opened them", () =>
   Effect.gen(function* () {
     const page = yield* open()
     yield* enter(page, "cpu")
@@ -171,7 +180,7 @@ it.effect("panels over the pause close back to the item that opened them", () =>
     expect(yield* page.game).toMatchObject({ screen: "duel" })
   }))
 
-it.effect("leaving a duel returns to the title and its own fight", () =>
+duel("leaving a duel returns to the title and its own fight", () =>
   Effect.gen(function* () {
     const page = yield* open()
     yield* enter(page, "cpu")
@@ -189,7 +198,7 @@ it.effect("leaving a duel returns to the title and its own fight", () =>
     expect(yield* page.game).toMatchObject({ screen: "title", wins: 0 })
   }))
 
-it.effect("settings are applied and saved as they change", () =>
+duel("settings are applied and saved as they change", () =>
   Effect.gen(function* () {
     const page = yield* open({ ...defaults, music: 9 }, 4)
     yield* page.click(Game, Menu.Panel({ panel: "settings" }))
@@ -213,7 +222,7 @@ it.effect("settings are applied and saved as they change", () =>
     expect(yield* again.game).toMatchObject({ settings: { picture: "ultra" }, wins: 4 })
   }))
 
-it.effect("photo mode stops time and leaves for the screen it came from", () =>
+duel("photo mode stops time and leaves for the screen it came from", () =>
   Effect.gen(function* () {
     const page = yield* open()
     yield* page.key("KeyP")
@@ -233,7 +242,7 @@ it.effect("photo mode stops time and leaves for the screen it came from", () =>
     expect(yield* page.game).toMatchObject({ screen: "pause" })
   }))
 
-it.effect("training shows its boxes, remembers the last move and starts over at once", () =>
+duel("training shows its boxes, remembers the last move and starts over at once", () =>
   Effect.gen(function* () {
     const page = yield* open()
     yield* enter(page, "training")
@@ -254,12 +263,12 @@ it.effect("training shows its boxes, remembers the last move and starts over at 
 
 it("getting up from the ground is not remembered as an attack", () => {
   const { fighters: [one, two], ...rest } = begin({ looks: [0, 1], cpu: [null, null], training: true, quick: true })
-  const seen = (action: "rise" | "down", waking: boolean) =>
-    drilled(undrilled, { ...rest, fighters: [{ ...one, action, waking }, two] }).move
-  expect([seen("down", false), seen("rise", true), seen("rise", false)]).toEqual([null, null, { look: 0, id: "rise" }])
+  const seen = (action: "rise" | "down" | "wake") =>
+    drilled(undrilled, { ...rest, fighters: [{ ...one, action }, two] }).move
+  expect([seen("down"), seen("wake"), seen("rise")]).toEqual([null, null, { look: 0, id: "rise" }])
 })
 
-it.effect("boxes and an instant rematch are not for a match that counts", () =>
+duel("boxes and an instant rematch are not for a match that counts", () =>
   Effect.gen(function* () {
     const page = yield* open()
     yield* enter(page, "cpu")
@@ -268,7 +277,7 @@ it.effect("boxes and an instant rematch are not for a match that counts", () =>
     expect(yield* page.game).toMatchObject({ boxes: false, attempt: 1, screen: "duel" })
   }))
 
-it.effect("the delay of the lab stays within what the slider shows", () =>
+duel("the delay of the lab stays within what the slider shows", () =>
   Effect.gen(function* () {
     const page = yield* open()
     yield* page.click(Game, Menu.Open({ mode: "link" }))
@@ -281,9 +290,34 @@ it.effect("the delay of the lab stays within what the slider shows", () =>
     yield* page.click(Game, Menu.Delay({ ticks: 99 }))
     yield* page.tick()
     expect((yield* page.game).delay).toBe(longestDelay)
+    yield* Effect.yieldNow
+    expect(page.watched.delay).toBe(longestDelay)
   }))
 
-it.effect("a lost match shows what happened, ends the streak and offers a rematch", () =>
+it.live("the lab plays across a network, and the menus hear what both ends agree on", () =>
+  Effect.gen(function* () {
+    const page = yield* open()
+    yield* page.click(Game, Menu.Open({ mode: "link" }))
+    yield* page.tick()
+    yield* page.click(Game, Menu.Begin)
+    for (let i = 0; i < 300 && (yield* page.duel)?.phase !== "fight"; i++) {
+      yield* page.tick()
+      yield* Effect.sleep(8)
+    }
+    expect(yield* page.duel).toMatchObject({ phase: "fight" })
+    const { tick } = yield* page.duel
+    // A pause covers the screen, but no player can stop a match that somebody else is in.
+    yield* page.key("Escape")
+    for (let i = 0; i < 30; i++) {
+      yield* page.tick()
+      yield* Effect.sleep(8)
+    }
+    expect((yield* page.game).screen).toBe("pause")
+    expect((yield* page.duel).tick).toBeGreaterThan(tick)
+    expect(page.watched.count).toBeGreaterThan(20)
+  }).pipe(Effect.provide(rooms({ delay: 30, jitter: 5, felt: 0 }, () => () => 0))), 15_000)
+
+duel("a lost match shows what happened, ends the streak and offers a rematch", () =>
   Effect.gen(function* () {
     const page = yield* open(defaults, 2)
     yield* enter(page, "cpu")
@@ -303,7 +337,7 @@ it.effect("a lost match shows what happened, ends the streak and offers a rematc
   }), 60_000)
 
 const buttons = ["Up", "Down", "Light", "Heavy", "Special", "Mend", "Grab", "Art", "Dash"] as const
-it.effect("a win is saved, and the next one makes a streak", () =>
+duel("a win is saved, and the next one makes a streak", () =>
   Effect.gen(function* () {
     const page = yield* open(defaults, 2)
     yield* page.key("Enter")
@@ -329,7 +363,7 @@ it.effect("a win is saved, and the next one makes a streak", () =>
     }
   }), 60_000)
 
-it.effect("the first touch puts the thumbs on the screen without taking the keys away", () =>
+duel("the first touch puts the thumbs on the screen without taking the keys away", () =>
   Effect.gen(function* () {
     const page = yield* open()
     yield* page.click(Game, Menu.Touch)

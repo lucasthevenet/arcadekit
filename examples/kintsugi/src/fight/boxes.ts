@@ -35,9 +35,9 @@ export const armoured = (f: Fighter) =>
 
 /** Nothing can strike or throw this fighter now. */
 export function untouchable(f: Fighter): boolean {
-  if (f.waking) return true
   switch (f.action) {
     case "down":
+    case "wake":
     case "held":
     case "broken":
     case "whole":

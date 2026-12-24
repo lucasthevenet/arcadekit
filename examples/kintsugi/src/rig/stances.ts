@@ -5,8 +5,8 @@ import { stride, type Gait } from "./gait.ts"
 import { clamp, mix, smooth } from "./math.ts"
 import { mixPose, type Pose } from "./skeleton.ts"
 
-/** One act per stance. Getting up is `wake`, because a move is called `rise` too. */
-export type Stances = Readonly<Record<Exclude<Stance, "rise"> | "wake", Act>>
+/** One act per stance. */
+export type Stances = Readonly<Record<Stance, Act>>
 
 export const wave = (t: number, period: number, at = 0) => Math.sin((t / period + at) * 2 * Math.PI)
 

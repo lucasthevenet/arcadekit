@@ -2,11 +2,14 @@ import { Input, Scene, Session } from "arcadekit"
 import type { Effect } from "effect"
 import { Duel, DuelLogic } from "../fight/duel.ts"
 import type { DuelProps, DuelState, Impact, Look } from "../fight/model.ts"
+import { linkProps, roomOf } from "../net/match.ts"
 import { TheatreLogic } from "../view/theatre.ts"
 import { drilled, undrilled } from "./drill.ts"
 import { StickLogic } from "./stick.ts"
 import { thumbBindings } from "./thumbs.ts"
-import { blank, focused, GameModel, longestDelay, Menu, neighbour, type Settings, type Tally } from "./menu.ts"
+import {
+  blank, focused, GameModel, longestDelay, Menu, neighbour, type Settings, type Tally, usualDelay
+} from "./menu.ts"
 
 export { defaults, GameModel, Menu, Mode, Picture, Settings } from "./menu.ts"
 
@@ -26,6 +29,10 @@ export interface Services {
   /** Play what was struck, panned to where it happened. */
   readonly strike: (impact: Impact, looks: readonly [Look, Look]) => Effect.Effect<void>
   readonly call: (cue: "select" | "confirm" | "back" | "round" | "fight" | "broken" | "victory") => Effect.Effect<void>
+  /** Every confirmed tick of a match, for the sounds between the blows and the heat of the music. */
+  readonly watch: (duel: DuelState) => Effect.Effect<void>
+  /** Slow the pretend network down to this many ticks each way. */
+  readonly slow: (ticks: number) => Effect.Effect<void>
 }
 
 const settled = (model: GameModel) => model.screen === "title" || model.screen === "setup"
@@ -37,9 +44,12 @@ export function duelProps(model: GameModel): DuelProps {
     looks,
     cpu: [null, mode === "cpu" ? level : null],
     training: mode === "training",
-    quick: mode === "training" || mode === "link"
+    quick: mode === "training"
   }
 }
+
+/** Names the match on the lake. Another name is another match. */
+const matchOf = (model: GameModel) => settled(model) ? "title" : String(model.attempt)
 
 const unheard: GameModel["heard"] = { tick: -1, impact: 0, phase: "" }
 
@@ -63,18 +73,23 @@ export function gameLogic(services: Services) {
     uses: [Scene.optional(Duel), Input.Bindings],
     init: () => ({
       screen: "title", mode: "cpu", panel: null, page: 0, at: "", looks: [0, 1], level: 1,
-      attempt: 0, settings: services.settings, boxes: false, delay: 4, behind: "duel", winner: -1, heard: unheard,
+      attempt: 0, settings: services.settings, boxes: false, delay: usualDelay, behind: "duel", winner: -1, heard: unheard,
       tally: [blank, blank], drill: undrilled, touch: false, wins: services.wins, streak: 0
     }),
     children: ({ model, players }) => ({
       sticks: players.map(key => Scene.child(StickLogic, { key })),
       theatre: Scene.child(TheatreLogic, {
         props: {
-          screen: model.screen, boxes: model.boxes, shake: model.settings.shake, flashes: model.settings.flashes
+          match: matchOf(model), screen: model.screen, boxes: model.boxes, shake: model.settings.shake,
+          flashes: model.settings.flashes
         }
       }),
-      duel: Session.local(DuelLogic, {
-        key: settled(model) ? "title" : String(model.attempt),
+      // The same rules behind another session: here this machine predicts, and rolls back when it guessed wrong. The
+      // far end has a clock of its own, so nothing here can stop the match.
+      duel: model.mode === "link" && !settled(model) ? Session.online(DuelLogic, {
+        room: roomOf(model.attempt, model.looks), props: linkProps(model.looks), seats: 2
+      }) : Session.local(DuelLogic, {
+        key: matchOf(model),
         props: duelProps(model),
         seats: 2,
         frozen: model.screen === "pause" || model.screen === "photo"
@@ -108,12 +123,16 @@ export function gameLogic(services: Services) {
       Change: ($, { settings }) => keep($, settings).run(services.call("select")),
       Sound: $ => keep($, { ...$.model.settings, muted: !$.model.settings.muted }),
       Boxes: $ => $.model.mode === "training" || $.model.mode === "link" ? $.evolve({ boxes: on => !on }) : $,
-      Delay: ($, { ticks }) => $.evolve({ delay: Math.max(0, Math.min(longestDelay, ticks)) }),
+      Delay($, { ticks }) {
+        const delay = Math.max(0, Math.min(longestDelay, ticks))
+        return $.evolve({ delay }).run(services.slow(delay)).run(services.call("select"))
+      },
       Begin: $ => $.model.screen === "setup" ? begin($) : $,
       Rematch($) {
         const { mode, panel, screen } = $.model
         if (panel) return $
-        return screen === "results" || screen === "pause" || screen === "duel" && mode === "training" ? begin($) : $
+        const free = mode === "training" || mode === "link" && !$.get(Duel)
+        return screen === "results" || screen === "pause" || screen === "duel" && free ? begin($) : $
       },
       Setup: $ => $.evolve({ screen: "setup", at: "" }).run(services.call("confirm")).run(services.music("title")),
       Leave: $ =>
@@ -162,7 +181,7 @@ export function gameLogic(services: Services) {
       })
       if (settled(model)) return next
       const looks = [duel.fighters[0].look, duel.fighters[1].look] as const
-      const struck = fresh.reduce((all, impact) => all.run(services.strike(impact, looks)), next)
+      const struck = fresh.reduce((all, impact) => all.run(services.strike(impact, looks)), next).run(services.watch(duel))
       if (duel.phase === heard.phase || duel.phase !== "ready" && duel.phase !== "fight") return struck
       return struck.run(services.call(duel.phase === "ready" ? "round" : "fight"))
     }

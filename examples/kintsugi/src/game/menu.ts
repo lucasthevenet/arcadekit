@@ -14,7 +14,12 @@ export const Page = Schema.Literals([0, 1, 2])
 export type Page = typeof Page.Type
 
 export const loudest = 10
-export const longestDelay = 15
+/**
+ * Ticks each way that the pretend network can take. A page predicts at most twelve ticks ahead. On a longer way the
+ * hands of the player reach the referee too late to count.
+ */
+export const longestDelay = 5
+export const usualDelay = 3
 
 /** Settings that outlive a visit. */
 export const Settings = Schema.Struct({

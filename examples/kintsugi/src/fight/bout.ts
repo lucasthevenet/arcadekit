@@ -25,7 +25,6 @@ export const seats = [0, 1] as const
 /** Begin an action, even if it is the one already going on. */
 export function begin(f: Body, action: Action) {
   f.action = action
-  f.waking = false
   f.frame = 0
   f.turn++
   f.stun = 0
@@ -38,8 +37,8 @@ export function settle(f: Body, action: Action) {
   if (f.action !== action) begin(f, action)
 }
 
-/** The attack going on. Getting up is none, although it shares a name with one. */
-export const attackOf = (f: Fighter): MoveId | undefined => !f.waking && isMove(f.action) ? f.action : undefined
+/** The attack going on. */
+export const attackOf = (f: Fighter): MoveId | undefined => isMove(f.action) ? f.action : undefined
 export function moveOf(f: Fighter): Move | undefined {
   const id = attackOf(f)
   return id && moves[f.look][id]

@@ -98,13 +98,13 @@ function leap(s: Sight): number {
 /** The first blow of a string: walk into range, and let whoever is falling or getting up come to it. */
 function approach(s: Sight, first: Step, near: number): number {
   const { me, foe, gap } = s
-  if (busy(me)) return me.waking && me.frame > 14 ? tap(s, first.press) : 0
+  if (busy(me)) return me.action === "wake" && me.frame > 14 ? tap(s, first.press) : 0
   if (gap > near) return Ahead
   if (!isMove(first.makes)) return tap(s, first.press)
   const { startup, box } = moves[me.look][first.makes]
   if (foe.action === "down") return 0
   // Nobody can be thrown in the first moments after getting up.
-  if (foe.waking && foe.frame + startup < wakeTicks + (first.makes === "grab" ? mercy : 0)) return 0
+  if (foe.action === "wake" && foe.frame + startup < wakeTicks + (first.makes === "grab" ? mercy : 0)) return 0
   // Nothing on the ground reaches a body that is still too high.
   if (airborne(foe) && foe.y + foe.vy * startup + 0.3 > box.y + box.h / 2) return 0
   return tap(s, first.press)

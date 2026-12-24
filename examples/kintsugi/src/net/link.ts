@@ -7,16 +7,19 @@ export interface Weather {
   delay: number
   /** Up to this many milliseconds more, different for every packet. */
   jitter: number
+  /** How long the last packets took, smoothed. The network writes it. */
+  felt: number
 }
 
 /** Hold back what a connection sends. Packets keep their order, as on a WebSocket. */
 function slow(connection: Transport.Connection, weather: Weather): Effect.Effect<Transport.Connection, never, Scope.Scope> {
   return Effect.gen(function* () {
-    const road = yield* Queue.unbounded<{ readonly packet: string; readonly due: number }>()
+    const road = yield* Queue.unbounded<{ readonly packet: string; readonly sent: number; readonly due: number }>()
     const deliver = Effect.gen(function* () {
-      const { packet, due } = yield* Queue.take(road)
+      const { packet, sent, due } = yield* Queue.take(road)
       const wait = due - (yield* Clock.currentTimeMillis)
       if (wait > 0) yield* Effect.sleep(wait)
+      weather.felt += ((yield* Clock.currentTimeMillis) - sent - weather.felt) * 0.05
       yield* connection.send(packet)
     })
     yield* Effect.forkScoped(Effect.ignore(Effect.forever(deliver)))
@@ -24,8 +27,8 @@ function slow(connection: Transport.Connection, weather: Weather): Effect.Effect
       receive: connection.receive,
       close: connection.close,
       send: packet => Effect.gen(function* () {
-        const now = yield* Clock.currentTimeMillis
-        yield* Queue.offer(road, { packet, due: now + weather.delay + Math.random() * weather.jitter })
+        const sent = yield* Clock.currentTimeMillis
+        yield* Queue.offer(road, { packet, sent, due: sent + weather.delay + Math.random() * weather.jitter })
       })
     }
   })

@@ -29,6 +29,8 @@ const opening = { yaw: 0.35, pitch: -0.03, distance: 3.6, aperture: 0.012, x: 0,
 export const Theatre = Scene.local({
   name: "Theatre",
   props: Schema.Struct({
+    /** Another match begins another film. */
+    match: Schema.String,
     screen: Schema.Literals(["title", "setup", "duel", "pause", "photo", "results"]),
     boxes: Schema.Boolean, shake: Schema.Boolean, flashes: Schema.Boolean
   }),

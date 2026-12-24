@@ -16,7 +16,7 @@ export function duelScreen(world: World, link?: () => LinkStats | undefined) {
     view(h, m) {
       const game = h.get(Game)
       if (!game) return h.div.class("duel")
-      const { boxes, delay, drill, mode, screen, touch } = game
+      const { boxes, drill, mode, screen, touch } = game
       const [a, b] = m.fighters
       const training = mode === "training"
       const shown = (screen === "duel" || screen === "pause") && m.phase !== "over"
@@ -33,7 +33,7 @@ export function duelScreen(world: World, link?: () => LinkStats | undefined) {
         caption(h, m),
         announcement(h, m, training),
         boxes ? framePanel(h, m, drill) : null,
-        mode === "link" ? linkPanel(h, link?.(), delay) : null,
+        mode === "link" ? linkPanel(h, link?.()) : null,
         touch && screen === "duel" ? thumbpad(h, a) : null,
         h.p.key("news").class("unseen").attr("aria-live", "polite").children(spokenNews(m))
       )

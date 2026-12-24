@@ -118,7 +118,7 @@ describe("the CPU", () => {
     let asked = 0
     const ask = (state: DuelState) => {
       const foe = state.fighters[1]
-      if (state.phase !== "fight" || foe.waking || foe.y > 0 || foe.frame >= skills[2].delay) return
+      if (state.phase !== "fight" || foe.action === "wake" || foe.y > 0 || foe.frame >= skills[2].delay) return
       if (!begun.includes(foe.action)) return
       asked++
       const seed = state.tick

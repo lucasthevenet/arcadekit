@@ -1,6 +1,7 @@
 import type { DuelState } from "../fight/model.ts"
 import type { Shot } from "../render/shot.ts"
 import { mix } from "../rig/math.ts"
+import type { Comfort } from "./effects.ts"
 import { createFilm } from "./film.ts"
 import type { Moment } from "./moment.ts"
 
@@ -37,7 +38,7 @@ function createReplay(tape: readonly DuelState[]) {
   let head = 1
   let take = 0
   let seconds = 0
-  return (step: number, aspect: number): Shot => {
+  return (step: number, aspect: number, comfort?: Comfort): Shot => {
     // Real time until just before the blow, then slow enough to see the shards.
     const away = head - blow
     const speed = away < -22 ? 0.9 : away < 30 ? 0.16 : 0.4
@@ -55,6 +56,6 @@ function createReplay(tape: readonly DuelState[]) {
     })
     seconds += step * speed
     const moment: Moment = { duel, alpha, at: [spot(0), spot(1)], step: step * speed, seconds, aspect, screen: "results", take }
-    return film.shoot(moment)
+    return film.shoot(moment, comfort)
   }
 }

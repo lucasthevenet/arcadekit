@@ -40,7 +40,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
       hole = min(hole, select(edge, -edge, inside));
     }
   }
-  let d = max(s.d, min(-hole, -(s.d + 0.012)));
+  let d = max(s.d, min(-hole, s.d + 0.012));
   let at = vec3u(slot % 8u, slot / 8u, 0u) * u32(BRICK) + id;
   textureStore(form, at, vec4f(d, s.d, s.glow, s.ink));
   textureStore(trim, at, vec4f(s.gold, s.accent, 0.0, 0.0));

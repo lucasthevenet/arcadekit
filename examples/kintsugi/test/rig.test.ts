@@ -50,7 +50,7 @@ function play(puppet: Puppet, look: 0 | 1, action: Action, frames: number, rest:
 const lasts = (look: 0 | 1, action: Action) => {
   if (action === "broken" || action === "whole" || action === "enter") return phaseTicks[action]
   const move = moves[look][action as keyof (typeof moves)[0]]
-  return move && action !== "rise" ? moveTicks(move) : 70
+  return move ? moveTicks(move) : 70
 }
 
 /** The first reason why a frame is not a rigid placement, or an empty string. */
@@ -83,7 +83,7 @@ function soles(look: 0 | 1, body: Body): number {
 const farthest = (a: Body, b: Body) => Math.max(...a.frames.map((frame, i) => length(sub(frame.at, b.frames[i]!.at))))
 const cordsFinite = (body: Body) => body.cords.every(({ a, b, radius }) => [...a, ...b, radius].every(Number.isFinite))
 
-const actions: Action[] = [...stances, ...moveIds.filter(id => id !== "rise")]
+const actions: Action[] = [...stances, ...moveIds]
 const loose = new Set<Action>(["broken", "whole"])
 
 describe.each(looks)("the rig of fighter %i", look => {
@@ -100,8 +100,8 @@ describe.each(looks)("the rig of fighter %i", look => {
     }
   })
 
-  it("gets up when the fighter is waking and attacks when it is not", () => {
-    const lying = play(createPuppet(0), look, "rise", 0, { fighter: { waking: true } })[0]!
+  it("gets up from the ground, and rises to attack from its feet", () => {
+    const lying = play(createPuppet(0), look, "wake", 0)[0]!
     const attacking = play(createPuppet(0), look, "rise", 0)[0]!
     expect(joint(lying, "head")[1]).toBeLessThan(0.5)
     expect(joint(attacking, "head")[1]).toBeGreaterThan(1)
@@ -230,8 +230,8 @@ const otherSide = (name: string) => name.replace(/[LR]$/, side => side === "L" ?
 const whip = (a: Body, b: Body, moved: V3, turned: boolean) =>
   Math.max(...chains.map(name => length(sub(sub(joint(b, name), joint(a, turned ? otherSide(name) : name)), moved))))
 /** The ticks in which a blow may be a blur: the last of the wind-up, and each hit of an Art. */
-function strikes({ look, action, frame, waking }: Fighter): boolean {
-  if (!isMove(action) || waking) return false
+function strikes({ look, action, frame }: Fighter): boolean {
+  if (!isMove(action)) return false
   const { startup, active, repeat } = moves[look][action]
   const since = frame - startup
   if (action === "grab") return since >= active + throwing.hold - 1 && since <= active + throwing.hold + 2
@@ -260,7 +260,7 @@ describe("a whole match", () => {
         if (!before) continue
         const then = before.state.fighters[seat]
         const far = whip(before.bodies[seat], body, [now.x - then.x, now.y - then.y, 0], now.facing !== then.facing)
-        const sudden = strikes(now) || now.frame === 0 && now.stun > 0 || now.action === "broken"
+        const sudden = strikes(now) || now.action === "broken" || now.frame === 0 && (now.stun > 0 || now.action === "launched")
         const change = `${names[seat]} from ${then.action}:${then.frame} to ${now.action}:${now.frame}`
         if (far > (sudden ? 1.35 : 0.8)) jumps.push(`${state.tick} ${change} ${far.toFixed(2)}`)
       }

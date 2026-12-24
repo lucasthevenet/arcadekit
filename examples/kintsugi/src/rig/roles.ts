@@ -3,12 +3,8 @@ import { isMove, mending } from "../fight/moves.ts"
 import { joining } from "./gather.ts"
 import { clamp } from "./math.ts"
 
-/** What the body plays. Getting up and the rising attack share a name in the rules. */
-type Role = Action | "wake"
-export const roleOf = ({ action, waking }: Fighter): Role => action === "rise" && waking ? "wake" : action
-
 /** Seconds in which half of the way from the last pose is gone. Attacks and hits have to read at once. */
-export function haste(role: Role): number {
+export function haste(role: Action): number {
   if (role === "art") return 1.8 / 60
   if (isMove(role)) return 1.2 / 60
   switch (role) {
@@ -28,12 +24,12 @@ export function haste(role: Role): number {
 }
 
 /** Shaken by the blow that has just landed. */
-export const struck = (role: Role, { stun, frame }: Fighter) =>
+export const struck = (role: Action, { stun, frame }: Fighter) =>
   role === "hurtHigh" || role === "hurtLow" || role === "stagger" || role === "broken" && frame === 0 ||
   (role === "block" || role === "crouchBlock") && stun > 0 || role === "launched" && frame < 2
 
 /** How much of the gold inside shines through the glaze. Black lacquer shows a tenth as a deep amber. */
-export function glow({ seams, stun }: Fighter, role: Role, t: number): number {
+export function glow({ seams, stun }: Fighter, role: Action, t: number): number {
   const calm = seams * 0.0025
   if (role === "art") return calm + 0.035 * Math.exp(-(((t - 6) / 12) ** 2))
   if (role === "mend" && stun <= 0) return calm + 0.022 * clamp((t - mending.parry) / mending.pour)

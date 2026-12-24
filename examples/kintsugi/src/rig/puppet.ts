@@ -9,7 +9,7 @@ import { createCords } from "./cords.ts"
 import { gather, whole } from "./gather.ts"
 import { add, clamp, mix, place, scale, sub, type Frame, type V3 } from "./math.ts"
 import { partIndex } from "./parts.ts"
-import { glow, haste, roleOf, struck } from "./roles.ts"
+import { glow, haste, struck } from "./roles.ts"
 import { createShatter, settled, type Shatter } from "./shatter.ts"
 import { ground, solve, stand, tips } from "./skeleton.ts"
 import { createSkirt } from "./skirt.ts"
@@ -81,7 +81,7 @@ export function createPuppet(seat: 0 | 1): Puppet {
       const other = duel.fighters[1 - seat]!
       const { x, y } = at[seat]
       const cast = casts[fighter.look]
-      const role = roleOf(fighter)
+      const role = fighter.action
 
       if (duel.tick !== seen.tick) {
         const same = fighter.turn === seen.turn
