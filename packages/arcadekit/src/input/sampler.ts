@@ -73,7 +73,8 @@ function shaped(n: number, { deadZone = 0, curve = 1 }: StickOptions) {
  * A tap shorter than a tick is `{ held: false, pressed: true }`, several taps within one tick are one press, a button
  * let go and pressed again between two ticks is a second press although both ticks see it held,
  * and a `repeat` button is pressed again on its repeat ticks. Axes are quantized to their `steps`, the strongest
- * source wins an axis and any source holds a button. On the tick a physical button goes down, the actions it
+ * source wins an axis and any source holds a button. An axis that a wheel wins is also in `turned`, because only
+ * sampling knows which source moved it. On the tick a physical button goes down, the actions it
  * drives for this seat form one press group, so that routing can tell one button from two.
  *
  * Bindings for actions this sampler does not know, and sources of the wrong kind for their action, are ignored. A
@@ -342,15 +343,27 @@ export function sampler(options: SamplerOptions): Sampler {
     sample(list?: Pads) {
       if (list) poll(list)
       const actions: Record<string, Entry> = {}
+      const turned: Record<string, number> = {}
       for (const action of tracked) {
         if (action.axis) {
           let best = 0
+          let wheel = false
+          /** Where the axis stands without a wheel. */
+          let at = 0
           for (const source of action.axes) {
             const next = value(source)
-            if (Math.abs(next) > Math.abs(best)) best = next
+            const turns = source._tag === "Wheel"
+            if (Math.abs(next) > Math.abs(best)) {
+              best = next
+              wheel = turns
+            }
+            if (!turns && Math.abs(next) > Math.abs(at)) at = next
           }
           const quantized = scalar(best, action.steps)
-          if (quantized !== 0) actions[action.id] = quantized
+          if (quantized !== 0) {
+            actions[action.id] = quantized
+            if (wheel) turned[action.id] = scalar(at, action.steps)
+          }
           continue
         }
         // An action already held keeps that press: a second source going down is not a second press.
@@ -369,7 +382,7 @@ export function sampler(options: SamplerOptions): Sampler {
       edges.clear()
       starts.clear()
       went.length = 0
-      return freeze({ actions, groups, messages: [] })
+      return freeze({ actions, ...(Object.keys(turned).length > 0 && { turned }), groups, messages: [] })
     }
   }
 }

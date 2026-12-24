@@ -1,5 +1,5 @@
 /**
- * Two peers of a kernel session over the in-memory network: wire version 8, prediction and rollback.
+ * Two peers of a kernel session over the in-memory network: wire version 9, prediction and rollback.
  *
  * Peer `0` is the authority and a player; peer `1` is a client. Every frame crosses `TestNetwork`, so the client
  * predicts the authority's input for as many ticks as the link is late and corrects itself when the truth arrives.
@@ -119,9 +119,9 @@ describe("a kernel session over the wire", () => {
 
   it("rejects a packet of the old protocol and of another match", () => {
     const packet = wire.input(match, "0", 1, Input.neutral)
-    expect(JSON.parse(packet).version).toBe(8)
+    expect(JSON.parse(packet).version).toBe(9)
     expect(() => wire.receiveInput("other", packet)).toThrow(/Wrong protocol or match/)
-    const old = JSON.stringify({ ...JSON.parse(packet), version: 7 })
+    const old = JSON.stringify({ ...JSON.parse(packet), version: 8 })
     expect(() => wire.receiveInput(match, old)).toThrow()
   })
 

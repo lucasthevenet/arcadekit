@@ -82,11 +82,13 @@ The room answers between ticks. Until then the simulation is not mounted, `$.get
 
 Every tick of every member has one frame. A frame holds the buttons that are down, the value of each axis, the buttons pressed since the last tick, and the choices made since then with their data.
 
-The host waits for the frames of all members and then confirms the tick. After `confirmationDelay` ticks it stops waiting and confirms with a prediction. The prediction repeats what the member held. It never repeats a press or a choice. The delay is half the prediction window unless you set it. A member with no live link gets a neutral frame at once, so nobody sails on after dropping out.
+A key, a stick or a pointer says where an axis is. A mouse wheel says how far it turned, and that counts once, like a press. So the frame names the axis in `turned` too, with where it stands without the wheel. `Input.sampler` fills this in. Do the same in a frame you build by hand, as in `{ actions: { [Lens.Zoom.id]: 1 }, turned: { [Lens.Zoom.id]: 0 }, groups: [], messages: [] }`.
+
+The host waits for the frames of all members and then confirms the tick. After `confirmationDelay` ticks it stops waiting and confirms with a prediction. The prediction repeats what the member held. It never repeats a press, a choice or a turn of the wheel. The delay is half the prediction window unless you set it. A member with no live link gets a neutral frame at once, so nobody sails on after dropping out.
 
 A frame that arrives before its tick is confirmed corrects the prediction. Every machine rolls back to that tick and runs forward again.
 
-A frame that arrives after its tick was confirmed cannot change the past. The newest late frame still says what the player holds now, so the host uses it from the next open tick on. A stick let go on a slow link comes to rest late instead of never. Its presses and choices happen in the next open tick, one late frame per tick, so a jump that was late is a late jump and not a lost one. A repeated packet does nothing twice.
+A frame that arrives after its tick was confirmed cannot change the past. The newest late frame still says what the player holds now, so the host uses it from the next open tick on. A stick let go on a slow link comes to rest late instead of never. Its presses and choices happen in the next open tick, one late frame per tick, so a jump that was late is a late jump and not a lost one. Late turns of a wheel add up in that tick. An axis moves one step a tick at most, so the ticks after it take the rest. A repeated packet does nothing twice.
 
 There is no receipt for a choice. A scene shows the outcome through its model or a confirmed message. Give a choice data that lets the scene reject it when it no longer applies. A `round` number does that for a card played as a round ends.
 
@@ -95,7 +97,7 @@ There is no receipt for a choice. A scene shows the outcome through its model or
 The browser host and [`SessionHost.pace`](/guides/server/) do this for you. Do it by hand for a shared clock or a test.
 
 1. Call `host.advance(frames)` once per tick. `frames` holds the frames of the members this process plays itself, if any. The call runs one tick, confirms what it can and queues each confirmed tick for every peer.
-2. Call `client.advance(frame)` once per tick with the frame sampled from the device. It applies what the host confirmed. Then it predicts zero, one or two ticks to hold the measured lead. The frame of a skipped tick is folded into the next one, so no press is lost. A doubled tick repeats what is held and no press.
+2. Call `client.advance(frame)` once per tick with the frame sampled from the device. It applies what the host confirmed. Then it predicts zero, one or two ticks to hold the measured lead. The frame of a skipped tick is folded into the next one, so no press and no turn of the wheel is lost. A doubled tick repeats what is held and neither of those.
 3. Draw `client.session.model(Scene)`. It reads the prediction. `Session.at(client.session.confirmed)` reads the commit every machine agrees on.
 
 `client.tick(frame)` always runs one tick and leaves the pace to you. `client.settle` only applies what has arrived. `session.progress()` reports the confirmed and the predicted tick, the rollbacks, the number of ticks a correction changed, and the members whose frames are missing.
@@ -118,7 +120,7 @@ The lead is `min(maxPrediction, worst + 2)`. `worst` is the longest round trip s
 The lead never exceeds `maxPrediction`, 12 ticks by default. When a round trip takes longer than that, the player's frames arrive late.
 
 - The host predicts the player from the newest frame it had, late or not, and the client's own movement snaps to that prediction.
-- Presses and choices still happen, later than the player made them.
+- Presses, choices and turns of the wheel still happen, later than the player made them.
 - When confirmations stop arriving, the client predicts to the end of its window and waits there.
 
 Raise `maxPrediction` on the host and on every client to give the player more room. The values must be equal. A larger window also lets one correction re-run more ticks.

@@ -118,7 +118,11 @@ const rules: readonly Sabotage[] = [
   { rule: "a prediction repeats the press", breaks: "a held button is pressed once", file: "input/frame.ts",
     edits: [["{ held: value.held, pressed: false }", "{ held: value.held, pressed: value.pressed }"]] },
   { rule: "a prediction repeats a choice", breaks: "a held button is pressed once", file: "input/frame.ts",
-    edits: [["if (!isChosen(value)) actions[action] =", "actions[action] ="]] },
+    edits: [["if (!isChosen(value)) actions[action] = isPress(value)", "actions[action] = isChosen(value) ? value : isPress(value)"]] },
+  { rule: "a wheel holds the axis it moves", breaks: "an axis that a wheel moved says so", file: "input/sampler.ts",
+    edits: [["            if (wheel) turned", "            if (wheel && best === 0) turned"]] },
+  { rule: "a turn lets go of what the later sample holds", breaks: "merging two samples adds what a wheel turned",
+    file: "input/frame.ts", edits: [["const at = restOf(second, action)", "const at = 0 * restOf(second, action)"]] },
   { rule: "sampling misses short taps", breaks: "a tap shorter than a tick", file: "input/sampler.ts",
     edits: [[
       "        if (holding || pressed) actions[action.id] = { held: holding, pressed }",

@@ -5,7 +5,7 @@ import type * as Scene from "../Scene.js"
 import type * as Player from "../Player.js"
 import type { Action, Axis, Button, ButtonSource, Pressable, Value, Values } from "../input/actions.js"
 import { type Frame, type Press, raise } from "../input/frame.js"
-import { sampled } from "../internal/input.js"
+import { isWheel, sampled } from "../internal/input.js"
 import { compiledOf, recordOf } from "../internal/kernel/contract.js"
 import { load, save } from "../internal/kernel/checkpoint.js"
 import { program } from "../internal/kernel/program.js"
@@ -280,7 +280,10 @@ export interface Local<E = never, R = never> {
   /** The last local commit. */
   readonly state: State
   readonly tick: (ticks?: number) => Effect.Effect<void, TickFailed | E, Scope.Scope | R>
-  /** Hold a control on a seat until it is set again. It goes through the same routing as hardware. */
+  /**
+   * Hold a control on a seat until it is set again. It goes through the same routing as hardware. An axis that only a
+   * wheel drives is turned this far in every tick.
+   */
   readonly hold: <const A extends Action<string, Axis | Button>>(seat: number, action: A, value: Value<A>) => Effect.Effect<void>
   /** Hold a button for one tick and release it for one, or make a choice and run the tick that hears it. */
   readonly press: (seat: number, input: Pressable) => Effect.Effect<void, TickFailed | E, Scope.Scope | R>
@@ -337,6 +340,8 @@ export function run<S extends Scene.Shape, U, B, R, R2, E = never, PR = never>(
     const seats = stations(tree, options)
     const held = new Map<number, Map<string, number | Press>>()
     const own = (seat: number) => held.get(seat) ?? held.set(seat, new Map()).get(seat)!
+    /** The axes held that only a wheel drives. */
+    const wheels = new Set<string>()
     /** What each seat chose, for one tick. */
     const chosen = new Map<number, Pressable>()
     /** Physical buttons a tap put down for one tick. */
@@ -364,7 +369,12 @@ export function run<S extends Scene.Shape, U, B, R, R2, E = never, PR = never>(
       const frames = seats.frames(down.some(source => source._tag === "Pad") ? [] : undefined)
       for (const [seat, actions] of held) {
         const frame = frames[String(seat)]
-        if (frame) frames[String(seat)] = { ...frame, actions: { ...frame.actions, ...Object.fromEntries(actions) } }
+        if (!frame) continue
+        const turned = Object.fromEntries([...actions.keys()].filter(id => wheels.has(id)).map(id => [id, 0]))
+        frames[String(seat)] = {
+          ...frame, actions: { ...frame.actions, ...Object.fromEntries(actions) },
+          ...(wheels.size > 0 && { turned: { ...frame.turned, ...turned } })
+        }
       }
       for (const [seat, input] of chosen) frames[String(seat)] = raise(frames[String(seat)]!, input)
       chosen.clear()
@@ -387,6 +397,7 @@ export function run<S extends Scene.Shape, U, B, R, R2, E = never, PR = never>(
         Effect.sync(() => {
           const was = own(seat).get(action.id)
           const holding = typeof value === "boolean" ? value : value !== 0
+          if (isWheel(action)) wheels.add(action.id)
           own(seat).set(
             action.id,
             action.control._tag === "Axis"

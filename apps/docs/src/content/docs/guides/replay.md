@@ -79,6 +79,6 @@ await Effect.runPromise(branch)
 - The whole session. Ticks do not expire, so leave recording off in a game that runs for hours.
 - Public member IDs. Account keys, reconnect secrets and connection details stay outside the simulation. Review the props, input and model before you share a recording, and only load recordings you trust.
 
-This is replay format 9, which carries checkpoint format 5. Earlier recordings need the version of ArcadeKit that made them.
+This is replay format 10, which carries checkpoint format 5. Earlier recordings need the version of ArcadeKit that made them.
 
 Run `pnpm run test:replay` to replay a Node Rapier recording in Chromium and a browser keyboard run in Node.

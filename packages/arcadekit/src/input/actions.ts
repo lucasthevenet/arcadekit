@@ -183,6 +183,9 @@ export function press(
  * One axis of the scroll wheel, as the notches turned since the previous tick, clamped to -1..1. One notch of a
  * typical wheel is a full step.
  *
+ * Every other source says where an axis is, and a wheel says how far it went. So a session counts a turn once, like a
+ * press: a tick it skips hands the turn to the next one, and a tick it predicts does not repeat it.
+ *
  * @category Sources
  * @since 1.0.0-alpha.3
  */

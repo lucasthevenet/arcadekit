@@ -8,7 +8,7 @@ import { Effect, Schema } from "effect"
 import { describe, expect, it } from "@effect/vitest"
 import { Input, Message, Player, Policy, Scene, Session } from "arcadekit"
 import { Replay } from "arcadekit/replay"
-import { Boat, Course, Race, RaceLogic, Scoreboard } from "../examples/harbor/index.ts"
+import { Boat, Course, Race, RaceLogic, Sail, Scoreboard } from "../examples/harbor/index.ts"
 
 const run = <A, E>(effect: Effect.Effect<A, E>) => Effect.runSync(effect as Effect.Effect<A, never>)
 
@@ -48,7 +48,7 @@ describe("kernel sessions", () => {
     expect(game.state.roster).toEqual(["0", "1"])
     expect(game.state.nodes.map(node => node.path)).toContain("Race/Boat:0")
     const tape = game.recording()!
-    expect(tape.format).toBe(9)
+    expect(tape.format).toBe(10)
     expect(tape.ticks).toHaveLength(200)
     expect(tape.roster).toEqual([{ at: 1, members: ["0", "1"] }])
   }))
@@ -124,6 +124,15 @@ describe("kernel sessions", () => {
     const again = yield* Replay.run(HoldLogic, tape)
     expect(again.state).toEqual(game.confirmed)
     expect(again.diverged).toEqual([])
+  }))
+
+  it.effect("records which axis a wheel turned beside how far", () => Effect.gen(function*() {
+    const game = yield* Session.run(Session.local(RaceLogic, { props: { laps: 1 } }), { record: true })
+    const turn: Input.Frame = { ...Input.neutral, actions: { [Sail.Steer.id]: 0.5 }, turned: { [Sail.Steer.id]: 0 } }
+    yield* game.tick({ "0": turn })
+    const tape = yield* Replay.decode(Replay.encode(game.recording()!))
+    expect(tape.ticks[0]!.frames["0"]).toEqual(turn)
+    expect((yield* Replay.run(RaceLogic, tape)).state).toEqual(game.confirmed)
   }))
 
   it.effect("drops a choice whose data does not fit its schema and goes on with the tick", () => Effect.gen(function*() {

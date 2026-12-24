@@ -82,9 +82,12 @@ Bindings live on [the action](./building-blocks.md), so the rules and the view n
 | --- | --- |
 | `Input.keys(negative, positive)`, `Input.key(code)` | Physical key codes, such as `KeyW` |
 | `Input.padAxis(name)`, `Input.pad(name)` | A gamepad stick or button |
-| `Input.pointer(axis, { zone })`, `Input.press({ zone })`, `Input.wheel(axis)` | Mouse and touch on the surface |
+| `Input.pointer(axis, { zone })`, `Input.press({ zone })` | Mouse and touch on the surface |
+| `Input.wheel(axis)` | The notches the mouse wheel turned since the last tick, from −1 to 1 |
 
 The strongest source wins, so a keyboard and a pad can both be plugged in. Give a second local player their own keys with `{ seats: { 1: [...] } }`. Add `{ repeat: { delay, interval } }` to a button for menu movement. Pass `{ steps }` to an axis to round it, which keeps network frames small.
+
+A wheel says how far it turned, and every other axis source says where it is. Add up a wheel axis in `step`: `zoom: zoom => zoom + $.input.Zoom`. An online session counts every notch once. In a frame built by hand, name the axis in `turned` as well as in `actions`: `{ actions: { [Lens.Zoom.id]: 1 }, turned: { [Lens.Zoom.id]: 0 }, groups: [], messages: [] }`.
 
 Pass every group to `Browser.run(view, element, { actions })`. Draw controls that show where to touch. Focus the game for keyboard input. Losing focus releases every control. Provide `Input.layerBindings` to let players rebind actions and keep their choices.
 

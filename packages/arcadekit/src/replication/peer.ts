@@ -8,6 +8,7 @@
 import * as Effect from "effect/Effect"
 import type * as Scope from "effect/Scope"
 import { type Frame, merge } from "../input/frame.js"
+import { fit } from "../internal/input.js"
 import { sessionProtocol } from "../internal/kernel/wire.js"
 import type * as Transport from "../transport/Transport.js"
 import { Failure, type Contract, type View } from "./model.js"
@@ -41,7 +42,7 @@ export interface Peer<S, V, O> {
   readonly latest: () => View<S, V, O>
   /**
    * Send this machine's frame for the next tick the authority still has open. A spectator sends nothing, and a peer
-   * that holds folds the frame into the next one it sends, so a press is late but never lost.
+   * that holds folds the frame into the next one it sends, so a press or a turn of the wheel is late but never lost.
    */
   readonly send: (frame: Frame) => Effect.Effect<void, Transport.Failure>
   /** Read projections until the link ends. The caller runs this in the scope that owns the link. */
@@ -65,7 +66,7 @@ export function receive<S, V, O>(
     let view: View<S, V, O> | undefined
     /** The newest tick a frame of this machine was sent for, so two ticks never carry the same number. */
     let sent = 0
-    /** What the ticks this peer held for would have sent. */
+    /** What the ticks this peer held for would have sent, and what a wheel turned beyond the step one frame takes. */
     let carried: Frame | undefined
 
     /** One packet: apply it, then answer the publisher, which is what keeps the deltas flowing. */
@@ -95,9 +96,10 @@ export function receive<S, V, O>(
             carried = next
             return Effect.void
           }
-          carried = undefined
+          const [now, left] = fit(next)
+          carried = left
           sent = Math.max(sent + 1, view!.tick + 1)
-          return connection.send(wire.input(match, player, sent, next))
+          return connection.send(wire.input(match, player, sent, now))
         }),
       run: Effect.forever(read)
     }

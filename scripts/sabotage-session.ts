@@ -28,7 +28,7 @@ const rules: readonly Sabotage[] = [
     edits: [["{ ...done.input.frames, [player]: now }", "{ ...done.input.frames, [player]: ran }"]] },
   { rule: "a late choice hides the same choice made in time", breaks: "counts a late choice beside the same choice",
     file: "internal/kernel/timeline.ts",
-    edits: [["    const now = entering(given, player, frame)", "    const now = [frame, entering(given, player, frame)][0]!"]] },
+    edits: [["    const [now, left] = entering(tick, player, frame)", "    const [now, left] = fit(frame)"]] },
   { rule: "a frame says nothing about its choices", breaks: "counts a late choice beside the same choice",
     file: "internal/input.ts",
     edits: [["isChosen(entry) ? entry.length > 0 : level(entry) !== 0)", "level(entry) !== 0)"]] },
@@ -55,10 +55,41 @@ const rules: readonly Sabotage[] = [
         "        onConfirmed?.(once)\n        onConfirmed?.(once)"
     ]] },
 
+  // A wheel: what it turned counts once, in whatever tick a skipped, doubled, predicted or late frame puts it.
+  { rule: "a skipped tick forgets what a wheel turned", breaks: "counts each notch of a wheel once, on the ticks it skips",
+    file: "input/frame.ts", edits: [["turnOf(first, action) + turnOf(second, action)", "turnOf(second, action)"]] },
+  { rule: "a prediction turns the wheel again", breaks: "repeats no notch of a wheel in the ticks it predicts",
+    file: "input/frame.ts", edits: [["      : restOf(frame, action)", "      : value"]] },
+  { rule: "the local pass takes a turn for a hold", breaks: "counts each notch of a wheel once, on the ticks it skips",
+    file: "internal/kernel/program.ts", edits: [
+      ["const { actions, turned, groups } =", "const { actions, groups } ="],
+      ["        ...(turned && { turned: Object.fromEntries(Object.entries(turned).filter(([action]) => open(action))) }),\n", ""]
+    ] },
+  { rule: "one tick takes every turn there is", breaks: "takes one step a tick of notches that come in together",
+    file: "internal/input.ts", edits: [["Math.abs(by) > 1)", "Math.abs(by) > Infinity)"]] },
+  { rule: "a tick forgets the turns it has no room for", breaks: "takes one step a tick of notches that come in together",
+    file: "internal/kernel/timeline.ts", edits: [["if (left !== undefined) over.set(player, left)", "void left"]] },
+  { rule: "a frame that leaves more for the next tick than was guessed is no news",
+    breaks: "takes one step a tick of notches that come in together", file: "internal/kernel/timeline.ts",
+    edits: [["    if (JSON.stringify(done.over.get(player)) !== JSON.stringify(left)) return mark(tick)\n", "    void left\n"]] },
+  { rule: "a client forgets the turns one frame has no room for", breaks: "counts every notch once whatever the clocks",
+    file: "server/SessionHost.ts", edits: [["          over = left\n", "          void left\n"]] },
+  { rule: "a replicated peer forgets the turns one frame has no room for",
+    breaks: "counts each notch of a wheel once however long a replicated peer holds", file: "replication/peer.ts",
+    edits: [["          carried = left\n", "          carried = left && undefined\n"]] },
+  { rule: "a turn that comes too late is lost", breaks: "counts a notch that came after its tick was confirmed once",
+    file: "server/SessionHost.ts", edits: [["const turned = turnedIn(frame, listed)", "const turned = turnedIn(neutral, listed)"]] },
+  { rule: "late frames may turn an axis that no scene lists",
+    breaks: "counts late turns of the axes its scenes list and of no other", file: "server/SessionHost.ts",
+    edits: [["turnedIn(frame, listed)", "turnedIn(frame, new Set([...listed, ...Object.keys(frame.turned)]))"]] },
+  { rule: "a peer says how far its wheel turned", breaks: "takes one step of a turn from a frame at most",
+    file: "server/SessionHost.ts",
+    edits: [["const [frame] = fit({ ...sent, messages: [] })", "const frame = { ...sent, messages: [] }"]] },
+
   // Hosting
   { rule: "a joined client drops its queued messages", breaks: "serves a kernel session and joins a client",
     file: "server/SessionHost.ts",
-    edits: [["player === null ? frame : session.outgoing(player, frame)", "frame"]] },
+    edits: [["const own = session.outgoing(player, now)", "const own = now"]] },
 
   // Root props
   { rule: "a session starts its root without props", breaks: "gives the root its props in the session",
@@ -140,7 +171,7 @@ const rules: readonly Sabotage[] = [
     edits: [["          if (role === \"authority\") {\n", "          if (role !== undefined) {\n"]] },
   { rule: "what is added to a tick replaces what was added before",
     breaks: "keeps what a member does beside what is said", file: "internal/kernel/timeline.ts",
-    edits: [["given.beside.set(player, entering(given, player, once))", "given.beside.set(player, once)"]] },
+    edits: [["beside.set(player, joined(beside.get(player), once))", "beside.set(player, once)"]] },
   { rule: "a frozen session still ticks", breaks: "a frozen local session does not advance",
     file: "internal/kernel/session.ts",
     edits: [["        if (frozen) return Effect.succeed(line.predicted)\n",
@@ -230,7 +261,7 @@ const rules: readonly Sabotage[] = [
       "      if (tick > confirmed.tick) return session.line.submit(tick, peer.publisher ? roster()[0]! : from, frame)\n"]] },
   { rule: "the host passes on the messages in a peer's frame",
     breaks: "takes no message from a peer, even one that plays", file: "server/SessionHost.ts",
-    edits: [["const frame = { ...sent, messages: [] }", "const frame = sent"]] },
+    edits: [["fit({ ...sent, messages: [] })", "fit(sent)"]] },
   { rule: "the authority drops the frames its peers send",
     breaks: "takes a serve pressed on the first tick after the link opens", file: "server/SessionHost.ts",
     edits: [["      if (tick > confirmed.tick) return session.line.submit(tick, from, frame)", "      if (tick > confirmed.tick) return void frame"]] },
@@ -356,7 +387,8 @@ const rules: readonly Sabotage[] = [
     breaks: "keeps one entry per tick, with the commit of the session in it",
     file: "internal/kernel/timeline.ts",
     edits: [
-      ["  const step = (from: State, input: Input): Step => {", "  let asked = 0\n  const step = (from: State, input: Input): Step => {"],
+      ["  const step = (from: State, { input, over }: Entered): Step => {",
+        "  let asked = 0\n  const step = (from: State, { input, over }: Entered): Step => {"],
       ["    const watching = watch?.()", "    const watching = asked++ === 0 ? watch?.() : undefined"]
     ] },
   { rule: "the timeline keeps collecting its own facts while a tool watches",

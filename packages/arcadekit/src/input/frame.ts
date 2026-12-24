@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema"
 import { freeze } from "../internal/data.js"
-import { isChosen, isPress } from "../internal/input.js"
+import { isChosen, isPress, restOf, turnOf } from "../internal/input.js"
 import type { Action, Axis, Button, Pressable, Value } from "./actions.js"
 
 /** `pressed` is the edge found when the device was sampled. A tap shorter than a tick is pressed and not held. */
@@ -16,11 +16,14 @@ export type Entry = number | Press | readonly Schema.Json[]
  * One seat's input for one tick, by action id. An action that is absent is neutral: `0` for an axis, released for a
  * button and no choice.
  *
+ * `turned` names the axes a wheel moved in this tick, each with where it stands without the wheel. Any other source says
+ * where an axis is. A wheel says how far it went, and that counts once, like a press.
  * `groups` holds the press groups: for each physical button that went down and drives several actions, those actions.
  * `messages` holds what is no input: each `Message.authority` the session's authority sends, with its address.
  */
 export interface Frame {
   readonly actions: Readonly<Record<string, Entry>>
+  readonly turned?: Readonly<Record<string, number>>
   readonly groups: readonly (readonly string[])[]
   readonly messages: readonly Schema.Json[]
 }
@@ -38,13 +41,15 @@ const press = Schema.Struct({ held: Schema.Boolean, pressed: Schema.Boolean })
  */
 export const Frame: Schema.Codec<Frame> = Schema.Struct({
   actions: Schema.Record(Schema.String, Schema.Union([Schema.Finite, press, Schema.Array(Schema.Json)])),
+  turned: Schema.optionalKey(Schema.Record(Schema.String, Schema.Finite)),
   groups: Schema.Array(Schema.Array(Schema.String)),
   messages: Schema.Array(Schema.Json)
 })
 
 /**
  * The best guess for a frame that has not arrived: held values and axes continue, and nothing happens twice.
- * A prediction therefore never repeats a press or a choice, and carries no press group and no message.
+ * A prediction therefore never repeats a press or a choice, and carries no press group and no message. An axis that a
+ * wheel moved goes back to where it stands without the wheel.
  *
  * @category Rollback
  * @since 1.0.0-alpha.3
@@ -52,7 +57,9 @@ export const Frame: Schema.Codec<Frame> = Schema.Struct({
 export function predict(frame: Frame): Frame {
   const actions: Record<string, Entry> = {}
   for (const [action, value] of Object.entries(frame.actions)) {
-    if (!isChosen(value)) actions[action] = isPress(value) ? { held: value.held, pressed: false } : value
+    if (!isChosen(value)) actions[action] = isPress(value)
+      ? { held: value.held, pressed: false }
+      : restOf(frame, action)
   }
   return freeze({ actions, groups: [], messages: [] })
 }
@@ -89,11 +96,16 @@ export function raise(frame: Frame, ...input: readonly Pressable[]): Frame {
  * The later sample says what is held and where an axis stands, and a press of either sample survives, so a tick a
  * pacer skips loses no press. Choices, press groups and messages of both are carried, each exactly once.
  *
+ * What a wheel turned in both adds up, so it may pass the full step an axis moves in one tick. A session takes one step
+ * a tick and carries the rest into the next. An axis that a wheel moved in one sample and something else holds in the
+ * other shows the turn in this tick and the hold from the next one on.
+ *
  * @category Rollback
  * @since 1.0.0-alpha.3
  */
 export function merge(first: Frame, second: Frame): Frame {
   const actions: Record<string, Entry> = {}
+  const turned: Record<string, number> = {}
   for (const action of new Set([...Object.keys(first.actions), ...Object.keys(second.actions)])) {
     const before = first.actions[action]
     const after = second.actions[action]
@@ -104,10 +116,16 @@ export function merge(first: Frame, second: Frame): Frame {
         held: isPress(after) ? after.held : after !== undefined && after !== 0,
         pressed: (isPress(before) && before.pressed) || (isPress(after) && after.pressed)
       }
-    } else actions[action] = after ?? 0
+    } else {
+      const by = turnOf(first, action) + turnOf(second, action)
+      const at = restOf(second, action)
+      actions[action] = by || at
+      if (by !== 0) turned[action] = at
+    }
   }
   return freeze({
     actions,
+    ...(Object.keys(turned).length > 0 && { turned }),
     groups: [...first.groups, ...second.groups],
     messages: [...first.messages, ...second.messages]
   })
