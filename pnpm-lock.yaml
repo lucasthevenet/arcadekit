@@ -141,6 +141,37 @@ importers:
         specifier: 6.0.3
         version: 6.0.3
 
+  examples/afterglow:
+    dependencies:
+      '@arcadekit/three':
+        specifier: workspace:*
+        version: link:../../packages/three
+      arcadekit:
+        specifier: workspace:*
+        version: link:../../packages/arcadekit
+      effect:
+        specifier: 4.2.1
+        version: 4.2.1
+      three:
+        specifier: 0.187.0
+        version: 0.187.0
+    devDependencies:
+      '@effect/vitest':
+        specifier: 4.2.1
+        version: 4.2.1(effect@4.2.1)(vitest@5.1.2)
+      '@types/three':
+        specifier: 0.187.0
+        version: 0.187.0
+      typescript:
+        specifier: 7.0.2
+        version: 7.0.2
+      vite:
+        specifier: 8.4.3
+        version: 8.4.3(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1)
+      vitest:
+        specifier: 5.1.2
+        version: 5.1.2(@types/node@24.19.5)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.3(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1))
+
   packages/arcadekit:
     devDependencies:
       '@fontsource-variable/geist':

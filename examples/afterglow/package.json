@@ -1,0 +1,25 @@
+{
+  "name": "@arcadekit-examples/afterglow",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@arcadekit/three": "workspace:*",
+    "arcadekit": "workspace:*",
+    "effect": "4.2.1",
+    "three": "0.187.0"
+  },
+  "devDependencies": {
+    "@effect/vitest": "4.2.1",
+    "@types/three": "0.187.0",
+    "typescript": "7.0.2",
+    "vite": "8.4.3",
+    "vitest": "5.1.2"
+  }
+}
