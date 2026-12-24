@@ -91,6 +91,36 @@ describe("the local host", () => {
       expect(yield* sail).toEqual({ boosts: 1, trim: 2 })
     }))))
 
+  it("raises one press for a button that is held, as a key does", () =>
+    Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+      const Pad = Input.actions("Pad", { Go: Input.button([Input.key("Space")]) })
+      const Counter = Scene.local({
+        name: "Counter", model: Schema.Struct({ presses: Schema.Int, held: Schema.Int }), input: Pad
+      })
+      const CounterLogic = Counter.logic({
+        init: () => ({ presses: 0, held: 0 }),
+        step: $ => $.input.Go ? $.evolve({ held: n => n + 1 }) : $,
+        on: { Go: $ => $.evolve({ presses: n => n + 1 }) }
+      })
+      const story = yield* Story.run(
+        Browser.scene(CounterLogic).make({ view: h => h.div.children("counter") }), { actions: [Pad], seats: 1 }
+      )
+      yield* story.hold(0, Pad.Go, true)
+      yield* story.tick(5)
+      expect(yield* story.model(Counter)).toEqual({ presses: 1, held: 5 })
+      // Holding what is already held is no second press.
+      yield* story.hold(0, Pad.Go, true)
+      yield* story.tick(2)
+      expect(yield* story.model(Counter)).toEqual({ presses: 1, held: 7 })
+      yield* story.hold(0, Pad.Go, false)
+      yield* story.tick()
+      // Said twice before the tick that hears it, a press is still one press.
+      yield* story.hold(0, Pad.Go, true)
+      yield* story.hold(0, Pad.Go, true)
+      yield* story.tick(3)
+      expect(yield* story.model(Counter)).toEqual({ presses: 2, held: 10 })
+    }))))
+
   it("leaves an online session out of the tree until its room answers", () =>
     Effect.runPromise(Effect.scoped(Effect.gen(function*() {
       const Sim = Scene.simulation({ name: "Sim", model: Schema.Struct({ n: Schema.Int }) })
