@@ -117,6 +117,6 @@ Read [Run a game](https://arcadekit.dev/guides/game/).
 
 Declare reusable `Asset` references from `arcadekit/assets` once. Apply `.withAssets(assets)` before `.make` on the view that uses them and read `h.assets` there. Define each view once at the top of a module so its leases survive redraws. Provide `Asset.layer()` at the entry.
 
-Start a sound from the local scene that hears what happened, with `$.run(Audio.cue(clip))` from `arcadekit/audio`. Provide `WebAudio.layer()` from `arcadekit/browser` next to the asset layer and run `yield* WebAudio.unlockOn(document)` in the same scope for the first user gesture. In headless tests, provide `Audio.silent()`. A sound started in a view would play again on every redraw.
+Start a sound from the local scene that hears what happened, with `$.run(Audio.cue(clip))` from `arcadekit/audio`. Provide `WebAudio.layer()` from `arcadekit/browser` next to the asset layer and run `const ready = yield* WebAudio.unlockOn(document)` in the same scope for the first user gesture. `ready` is an effect that waits until the device is unlocked. To start music then, fork `Effect.andThen(ready, music.transition(url))` in that scope. In headless tests, provide `Audio.silent()`. A sound started in a view would play again on every redraw.
 
 Read [Load assets](https://arcadekit.dev/guides/assets/) and [Play sounds](https://arcadekit.dev/guides/audio/).

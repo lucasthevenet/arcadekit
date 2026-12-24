@@ -48,7 +48,20 @@ export const play = (element: HTMLElement) =>
   })).pipe(Effect.provide(Layer.merge(Asset.layer(), WebAudio.layer({ maxVoices: 32 }))))
 ```
 
-`WebAudio.unlockOn` resumes audio inside the player's first pointer, click or key press. Alternatively run `Audio.unlock` in your own gesture handler. A suspended device rejects playback with `AudioError` and reason `"suspended"`. `WebAudio.pauseWhileHidden` suspends the device while the page is hidden. It only resumes a device it suspended itself, so a page the player never unlocked stays silent.
+`WebAudio.unlockOn` resumes audio inside the player's first pointer, click or key press. If an attempt fails or the browser ignores it, the next gesture tries again. Alternatively run `Audio.unlock` in your own gesture handler. A suspended device rejects playback with `AudioError` and reason `"suspended"`. `WebAudio.pauseWhileHidden` suspends the device while the page is hidden. It only resumes a device it suspended itself, so a page the player never unlocked stays silent.
+
+`WebAudio.unlockOn` yields a second effect that waits until one of these gestures has unlocked the device. Use it to start music that should play as soon as the browser allows it:
+
+```ts
+export const titleMusic = (element: HTMLElement) =>
+  Effect.gen(function*() {
+    const music = yield* Audio.music
+    const ready = yield* WebAudio.unlockOn(element.ownerDocument)
+    yield* Effect.forkScoped(Effect.andThen(ready, music.transition("/title.ogg")))
+  })
+```
+
+If the device already runs, `ready` completes at once. If the scope closes before a gesture unlocks the device, `ready` never completes. Fork what waits for it in the same scope, as above.
 
 `Audio.prepare` fetches and decodes a clip ahead of its first use, also while the device is suspended. Here the game opens once the finish sound is ready. Use `WebAudio.layer({ context })` to share an existing `AudioContext`. The owner of a supplied context closes it.
 
