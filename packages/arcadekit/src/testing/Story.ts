@@ -280,7 +280,10 @@ export interface Local<E = never, R = never> {
   /** The last local commit. */
   readonly state: State
   readonly tick: (ticks?: number) => Effect.Effect<void, TickFailed | E, Scope.Scope | R>
-  /** Hold a control on a seat until it is set again. It goes through the same routing as hardware. */
+  /**
+   * Hold a control on a seat until it is set again. A button is pressed on the first tick and held after it. It goes
+   * through the same routing as hardware.
+   */
   readonly hold: <const A extends Action<string, Axis | Button>>(seat: number, action: A, value: Value<A>) => Effect.Effect<void>
   /** Hold a button for one tick and release it for one, or make a choice and run the tick that hears it. */
   readonly press: (seat: number, input: Pressable) => Effect.Effect<void, TickFailed | E, Scope.Scope | R>
@@ -365,6 +368,10 @@ export function run<S extends Scene.Shape, U, B, R, R2, E = never, PR = never>(
       for (const [seat, actions] of held) {
         const frame = frames[String(seat)]
         if (frame) frames[String(seat)] = { ...frame, actions: { ...frame.actions, ...Object.fromEntries(actions) } }
+        // A press is heard once. The button stays held, as a key does.
+        for (const [action, value] of actions) {
+          if (typeof value === "object" && value.pressed) actions.set(action, { held: value.held, pressed: false })
+        }
       }
       for (const [seat, input] of chosen) frames[String(seat)] = raise(frames[String(seat)]!, input)
       chosen.clear()
@@ -391,7 +398,7 @@ export function run<S extends Scene.Shape, U, B, R, R2, E = never, PR = never>(
             action.id,
             action.control._tag === "Axis"
               ? Number(value)
-              : { held: holding, pressed: holding && !(typeof was === "object" && was.held) }
+              : { held: holding, pressed: holding && !(typeof was === "object" && was.held && !was.pressed) }
           )
         }),
       press: (seat, input) =>
