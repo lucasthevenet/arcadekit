@@ -121,9 +121,28 @@ function art(moment: Moment, seat: 0 | 1): Goal {
   return { ...wide, target: [wide.target[0], 1.08, 0], yaw: facing * mix(0.5, 0.15, k), pitch: -0.07, distance: Math.max(3.3, wide.distance * 0.84), roll: facing * 0.03, pace: 7, take: "strike-" + fighter.turn }
 }
 
+/** Angles for the slow repeats of the last blow. The result is written on the left, so they look past it. */
+const angles = [
+  { yaw: -0.55, pitch: -0.05, distance: 3.1, roll: -0.04 },
+  { yaw: 1.05, pitch: 0.02, distance: 3.0, roll: 0 },
+  { yaw: 0.15, pitch: 0.42, distance: 3.6, roll: 0.05 },
+  { yaw: -1.2, pitch: -0.06, distance: 2.8, roll: 0.03 }
+] as const
+function again({ duel, at: [a, b], seconds, aspect = 16 / 9 }: Moment, take: number): Goal {
+  const angle = angles[take % angles.length]!
+  const fallen = duel.winner === -1 ? undefined : duel.winner === 0 ? b : a
+  const focus = duel.phase === "broken" && fallen ? fallen.x : (a.x + b.x) / 2
+  const aside = Math.min(0.9, aspect * 0.4)
+  return {
+    target: [focus - aside * Math.cos(angle.yaw), 1.0, aside * Math.sin(angle.yaw)], yaw: angle.yaw + seconds * 0.05, pitch: angle.pitch,
+    distance: angle.distance, fov: 0.66, roll: angle.roll, pace: 3, take: "again-" + take
+  }
+}
+
 /** Decide what to film. */
 export function staging(moment: Moment): Goal {
-  const { duel, screen = "duel", at } = moment
+  const { duel, screen = "duel", at, take } = moment
+  if (take !== undefined) return again(moment, take)
   if (screen === "title" || screen === "setup") return backstage(moment)
   switch (duel.phase) {
     case "enter":

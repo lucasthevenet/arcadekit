@@ -9,14 +9,16 @@ import type { Quality as Detail } from "../render/renderer.ts"
 import type { Camera, Shot } from "../render/shot.ts"
 import { orbit } from "./camera.ts"
 import { createFilm } from "./film.ts"
+import { createTape } from "./replay.ts"
 import { TheatreLogic } from "./theatre.ts"
 
+/** `lines` limits the height of the output. The tracer renders fewer pixels than that, by its scale. */
 const tiers = {
-  low: { scale: 0.38, sky: [1024, 512] },
-  medium: { scale: 0.55, sky: [2048, 1024] },
-  high: { scale: 0.72, sky: [4096, 2048] },
-  ultra: { scale: 1, sky: [4096, 2048] }
-} satisfies Record<string, Detail>
+  low: { scale: 0.42, sky: [1024, 512], lines: 720 },
+  medium: { scale: 0.55, sky: [2048, 1024], lines: 900 },
+  high: { scale: 0.75, sky: [4096, 2048], lines: 1080 },
+  ultra: { scale: 1, sky: [4096, 2048], lines: 1440 }
+} satisfies Record<string, Detail & { readonly lines: number }>
 
 /** Created once per page. It owns the ray tracer; Arcade Kit mounts and draws the view. */
 export function createWorld() {
@@ -27,12 +29,14 @@ export function createWorld() {
   let camera: Camera | undefined
   let still: Shot | undefined
   let posing = false
+  const tape = createTape()
+  let replay: ReturnType<typeof tape.replay>
   const screen = createScreen({
     quality: () => picture === "auto" ? { scale: adaptive.resolution(), sky: tiers.high.sky } : tiers[picture],
     size(canvas) {
       aspect = Math.max(0.2, canvas.clientWidth / Math.max(1, canvas.clientHeight))
-      // The output never needs more than 1440 lines; the tracer's own scale handles the rest.
-      const ratio = Math.min(window.devicePixelRatio || 1, 2, 1440 / Math.max(1, canvas.clientHeight))
+      const { lines } = tiers[picture === "auto" ? "high" : picture]
+      const ratio = Math.min(window.devicePixelRatio || 1, 2, lines / Math.max(1, canvas.clientHeight))
       return [Math.max(1, Math.round(canvas.clientWidth * ratio)), Math.max(1, Math.round(canvas.clientHeight * ratio))]
     },
     onReady: () => listeners.forEach(tell => tell())
@@ -52,6 +56,7 @@ export function createWorld() {
         // Time that runs backwards by more than a rollback is a new match, and a new film.
         if (!now || duel.tick < now.tick - 60) {
           film = createFilm()
+          tape.clear()
           began = time
           last = time
           before = duel
@@ -59,6 +64,7 @@ export function createWorld() {
           before = duel.tick > now.tick ? now : duel
         }
         now = duel
+        tape.record(duel)
       }
       if (now && before) {
         const [then, current] = [before, now]
@@ -75,10 +81,15 @@ export function createWorld() {
           posing = true
           screen.show({ ...still, camera, cut, step: 0, drops: [] }, { subject: String(current.tick), focus: lens.distance, aperture: lens.aperture })
         } else {
-          still = film.shoot({
-            duel: current, alpha: h.alpha, at, step: Math.min(0.1, time - last), seconds: time - began, screen: h.props.screen, aspect
+          const step = Math.min(0.1, time - last)
+          // The result is written over the last blow, shown again and again.
+          const showing = replay !== undefined
+          if (h.props.screen !== "results") replay = undefined
+          else if (current.phase === "over") replay ??= tape.replay()
+          const shot = replay ? replay(step, aspect) : film.shoot({
+            duel: current, alpha: h.alpha, at, step, seconds: time - began, screen: h.props.screen, aspect
           })
-          still = { ...still, cut: still.cut || posing }
+          still = { ...shot, cut: shot.cut || posing || showing !== (replay !== undefined) }
           posing = false
           camera = still.camera
           screen.show(still)

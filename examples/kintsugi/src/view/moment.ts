@@ -15,6 +15,8 @@ export interface Moment {
   readonly seconds: number
   /** `duel` when it is left out. */
   readonly screen?: Curtain
+  /** Set while the end of the round is shown again. Each repeat counts one up and is filmed from another side. */
+  readonly take?: number
   /** Width of the picture over its height. 16:9 when it is left out. */
   readonly aspect?: number
 }
