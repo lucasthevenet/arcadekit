@@ -14,8 +14,8 @@ float sunlight(vec2 uv) {
     float distanceZ = lens[3][2] / (2.0 * depth - 1.0 + lens[2][2]);
     openSky += smoothstep(500.0, 800.0, distanceZ);
   }
-  float glow = 0.48 / (1.0 + 260.0 * radius * radius);
-  float streak = 0.38 * exp(-160.0 * abs(offset.y) - 8.0 * abs(offset.x));
+  float glow = 0.70 / (1.0 + 213.0 * radius * radius);
+  float streak = 0.51 * exp(-130.0 * abs(offset.y) - 7.0 * abs(offset.x));
   float edge = max(abs(sun.x - 0.5), abs(sun.y - 0.5));
   return (glow + streak) * (openSky / 12.0) * (1.0 - smoothstep(0.4, 0.52, edge));
 }

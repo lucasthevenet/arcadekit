@@ -1,7 +1,8 @@
 import * as T from "three"
 import { center, length, turn } from "../race/course.ts"
-import { panoramaCenter, panoramaWidth, sunDirection } from "./lighting.ts"
+import { sunDirection } from "./lighting.ts"
 import { frame, texture } from "./track.ts"
+import { arch, tunnelEnd, tunnelShell, tunnelStart } from "./tunnel.ts"
 
 // Wind cuts across the bedding, water runs down it. Warp both directions
 // with the same low-frequency noise to break up the regular sediment layers.
@@ -55,6 +56,7 @@ function mesas() {
   const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647
   const route = Array.from({ length: 350 }, (_, i) => center((i * length) / 350))
   const sun = sunDirection
+  const sand = new T.Color(0xff9754)
   // Relative elevation, radius and exposed rock colour.
   const profile = [
     [0, 1.6, 0x783939],
@@ -108,7 +110,9 @@ function mesas() {
           // Unwrap around the rim so vertical cracks never stretch across a face.
           for (const v of width ? [a, b, c, c, b, d] : [a, b, c]) {
             vertices.push(v.x, v.y, v.z)
-            colors.push(color.r, color.g, color.b)
+            const mist = 0.86 * (1 - T.MathUtils.smoothstep(v.y, -78, 1))
+            const rock = color.clone().lerp(sand, mist)
+            colors.push(rock.r, rock.g, rock.b)
             const edge = v === c || v === d ? k + 1 : k
             if (width) uvs.push((edge * repeats) / sides, v.y / 28)
             else uvs.push(v.x / 28, v.z / 28)
@@ -135,40 +139,6 @@ function mesas() {
   geometry.setAttribute("color", new T.Float32BufferAttribute(colors, 3))
   geometry.setAttribute("uv", new T.Float32BufferAttribute(uvs, 2))
   return { geometry, material: new T.MeshBasicMaterial({ map: sandstone(random), vertexColors: true }) }
-}
-
-export function sky() {
-  const map = new T.TextureLoader().load("./sky.webp")
-  map.colorSpace = T.SRGBColorSpace
-
-  const geometry = new T.CylinderGeometry(1000, 1000, 2100, 128, 1, true)
-  // The painting covers the start straight. Wrap the unoccupied canyon
-  // portion around the back of the cylinder so the sun and moon occur once.
-  const material = new T.ShaderMaterial({
-    side: T.BackSide,
-    uniforms: { panorama: { value: map } },
-    vertexShader: /* glsl */ `
-      varying vec2 skyUV;
-      void main() {
-        skyUV = vec2(${panoramaCenter} + ${panoramaWidth} * (uv.x - 0.5), (uv.y - 0.5) * 2.55 + 0.17);
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-      }`,
-    fragmentShader: /* glsl */ `
-      varying vec2 skyUV;
-      uniform sampler2D panorama;
-      void main() {
-        const float width = ${panoramaWidth};
-        float u = mod(skyUV.x + 0.1, width) - 0.1;
-        float t = (mod(skyUV.x - 0.5, width) - 0.5) / (width - 1.0);
-        float canyon = 0.56 + 0.44 * abs(fract(2.0 * t) * 2.0 - 1.0);
-        float horizon = 0.14 * smoothstep(0.0, 0.22, min(t, 1.0 - t));
-        vec3 front = texture2D(panorama, vec2(u, skyUV.y)).rgb;
-        vec3 rear = texture2D(panorama, vec2(canyon, skyUV.y + horizon)).rgb;
-        float fade = smoothstep(-0.075, 0.045, u) * (1.0 - smoothstep(0.97, 1.0, u));
-        gl_FragColor = vec4(mix(rear, front, fade), 1.0);
-      }`
-  })
-  return { geometry, material, map }
 }
 
 // Repeated architecture is grouped by geometry and material, independent of
@@ -253,57 +223,158 @@ export function scenery() {
     batch.matrices.push(new T.Matrix4().compose(position, rotation, new T.Vector3(...scale)))
   }
 
-  // Rib openings follow the same banking as the road. Keep the lower
-  // seven metres clear across the entire racing surface.
-  const axis = new T.Vector3(0, 0, 1)
+  const shell = tunnelShell()
+  add(shell.material, new T.Vector3(), [1, 1, 1], undefined, shell.geometry)
+  const spine = arch(-0.7, 2.25)
+  const rim = arch(0.4, 0.5)
+  const filament = arch(1.16, 0.45)
+
+  function rib(d: number, portal: boolean, beacon: boolean) {
+    const f = frame(d)
+    const layer = (material: T.Material, geometry: T.BufferGeometry, depth: number, z = 0) =>
+      add(material, f.origin.clone().addScaledVector(f.forward, z), [1, 1, depth], f.rotation, geometry)
+    layer(dark, spine, portal ? 4 : 1.8)
+    layer(pearl, rim, portal ? 4.3 : 2.1)
+    layer(beacon ? ice : dark, filament, portal ? 4.5 : 2.2)
+    if (portal) layer(ice, filament, 0.48, 4.2)
+    for (const side of [-1, 1]) {
+      add(dark, f.at(side * 5.2, 11.6), [3.4, 0.78, 2.7], f.rotation)
+      add(ice, f.at(side * 5.2, 11.2), [2.8, 0.19, 2.2], f.rotation)
+    }
+  }
+  for (let d = tunnelStart; d <= tunnelEnd; d += 12) {
+    const portal = d === tunnelStart || d === tunnelEnd
+    rib(d, portal, (d - tunnelStart) % 36 !== 24)
+  }
+
+  // Mirror the wings with a half turn, keeping every instance right-handed.
+  const wing = (corners: [number, number][]) =>
+    new T.ExtrudeGeometry(new T.Shape(corners.map(([x, y]) => new T.Vector2(x, y))), {
+      depth: 1,
+      bevelSize: 0.09,
+      bevelThickness: 0.07,
+      bevelSegments: 1
+    }).translate(0, 0, -0.5)
+  const support = wing([
+    [12.95, -1],
+    [15.3, -1],
+    [17.1, 12.8],
+    [14.5, 11.8],
+    [6, 10.2],
+    [5.4, 9.15],
+    [10.5, 8.9],
+    [13.6, 6.3]
+  ])
+  const blade = wing([
+    [12.8, -1],
+    [13.7, -1],
+    [14.8, 7],
+    [16.7, 12.5],
+    [15.1, 12],
+    [13.1, 7.2]
+  ])
+  const lip = wing([
+    [5.6, 9.65],
+    [7.3, 10.8],
+    [16.3, 12.1],
+    [14.6, 10.6],
+    [11.4, 9.9]
+  ])
+  const ribbon = wing([
+    [14.4, 1.2],
+    [14.64, 1.2],
+    [15.79, 9.4],
+    [15.21, 8.6]
+  ])
+  const flip = new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 1, 0), Math.PI)
+  const banner = new T.MeshBasicMaterial({
+    side: T.DoubleSide,
+    map: texture(256, 1024, c => {
+      const fabric = c.createLinearGradient(0, 0, 256, 0)
+      fabric.addColorStop(0, "#afd10c")
+      fabric.addColorStop(0.45, "#eaff31")
+      fabric.addColorStop(1, "#bddc0d")
+      c.fillStyle = fabric
+      c.fillRect(0, 0, 256, 1024)
+      c.fillStyle = "#101426"
+      c.fillRect(0, 966, 256, 58)
+      c.fillRect(0, 952, 256, 8)
+      c.fillRect(0, 0, 10, 1024)
+      c.translate(128, 512)
+      c.rotate(-Math.PI / 2)
+      c.font = "900 148px sans-serif"
+      c.transform(1, 0, -0.19, 1, 0, 0)
+      c.fillText("ION RUSH", -398, 51, 700)
+      for (let x = 333; x < 500; x += 52) {
+        c.beginPath()
+        c.moveTo(x, 60)
+        c.lineTo(x + 42, -60)
+        c.lineTo(x + 72, -60)
+        c.lineTo(x + 30, 60)
+        c.fill()
+      }
+    })
+  })
+  const flag = new T.PlaneGeometry(3, 12, 6, 1)
+  const cloth = flag.getAttribute("position")
+  for (let i = 0; i < cloth.count; i++) {
+    const x = cloth.getX(i)
+    cloth.setZ(i, 0.32 * Math.sin(2 * x))
+    cloth.setY(i, cloth.getY(i) + 0.25 * x)
+  }
+  const post = new T.CylinderGeometry(0.62, 1, 1, 8)
+  const pier = new T.LatheGeometry(
+    [
+      new T.Vector2(2.4, -116),
+      new T.Vector2(2.4, -18),
+      new T.Vector2(2.8, -11),
+      new T.Vector2(3.7, -7),
+      new T.Vector2(6, -4),
+      new T.Vector2(6, -3)
+    ],
+    10
+  )
   for (let i = 0; i < 228; i++) {
     const d = (i * length) / 228
     const f = frame(d),
       bend = turn(d)
-    const canopy = (i >= 63 && i <= 76) || (i >= 164 && i <= 175)
-    const gate = i % 19 === 5 || i === 0
+    const canopy = i >= 164 && i <= 175
+    const gate = (i % 19 === 5 && Math.abs(d - tunnelEnd) > 24) || i === 0
     if (i % 5 === 0) {
-      add(dark, f.origin.clone().add(new T.Vector3(0, -56, 0)), [6, 104, 5])
-      add(pearl, f.at(0, -4), [18, 3, 5], f.rotation)
+      add(pearl, f.origin, [1, 1, 1], undefined, pier)
+      add(dark, f.at(0, -3), [18, 3, 8], f.rotation)
+      add(amber, f.at(0, -3), [18.15, 0.19, 8.15], f.rotation)
     }
+    if (d >= tunnelStart && d <= tunnelEnd) continue
+    if (canopy) rib(d, i === 164 || i === 175, true)
     for (const side of [-1, 1]) {
-      const put = (m: T.Material, x: number, y: number, s: T.Vector3Tuple, angle = 0) => {
-        const tilt = new T.Quaternion().setFromAxisAngle(axis, angle * side)
-        add(m, f.at(x * side, y), s, f.rotation.clone().multiply(tilt))
+      const put = (m: T.Material, x: number, y: number, s: T.Vector3Tuple, g: T.BufferGeometry = box) =>
+        add(m, f.at(x * side, y), s, f.rotation, g)
+      if (!canopy && !gate) {
+        put(dark, 12.94, 0.9, [0.54, 2.35, 0.94], post)
+        put(amber, 12.94, 2.1, [0.38, 0.18, 0.65], post)
       }
-      put(dark, 12.94, 1, [0.76, 2.7, 1])
-      put(canopy ? ice : amber, 12.93, 2.36, [0.8, 0.17, 1])
       if (Math.abs(bend) > 0.004 && side * bend < 0 && i % 2 === 0) {
-        // Set signs just in front of any support sharing the same station.
         const sign = canopy || gate ? frame(d - 3.5) : f
         add(arrows[bend > 0 ? 1 : 0]!, sign.at(17 * side, 3.4), [8, 2, 0.24], sign.rotation)
         add(dark, sign.at(16 * side, 0.9), [0.58, 3.1, 0.8], sign.rotation)
       }
-      if (canopy) {
-        put(dark, 14.2, 3.2, [2.2, 9, 5])
-        put(pearl, 14.2, 3.2, [2.6, 9, 3])
-        put(ice, 12.84, 4.8, [0.2, 4.4, 2.1])
-        put(dark, 11.7, 9.5, [8.3, 2, 5], -Math.PI / 4)
-        put(pearl, 11.7, 9.5, [8.5, 2.4, 3], -Math.PI / 4)
-        put(ice, 10.77, 8.57, [6.8, 0.22, 2.1], -Math.PI / 4)
-      } else if (gate) {
-        const height = i === 0 ? 13 : 10
-        put(pearl, 14, height / 2, [2.4, height + 3, 3])
-        put(dark, 14, 5, [2.55, 6.8, 3.3])
-        put(i === 0 ? lime : amber, 13.42, 5, [0.55, 6.6, 3.45])
-        put(pearl, 11.9, height - 1.8, [6.1, 1.5, 2.3], -Math.PI / 4)
-        put(dark, 10, height, [8.2, 1.45, 2.6])
-        put(pearl, 10.8, height + 0.7, [8.6, 0.6, 3])
-        put(lime, 9.3, height - 0.82, [6.8, 0.24, 2.65])
-        put(amber, 14, height + 1.6, [2.4, 0.18, 3])
+      if (gate && !canopy) {
+        const rotation = side === 1 ? f.rotation : f.rotation.clone().multiply(flip)
+        const plate = (g: T.BufferGeometry, m: T.Material, depth: number) =>
+          add(m, f.origin, [1, i === 0 ? 1.26 : 1, depth], rotation, g)
+        plate(support, dark, 2.8)
+        plate(blade, pearl, 3.3)
+        plate(lip, pearl, 3.1)
+        plate(ribbon, lime, 3.5)
+        put(lime, 8.2, i === 0 ? 11.4 : 9.05, [5.3, 0.22, 3.4])
+      }
+      if (!canopy && i % 38 === 3) {
+        put(dark, 18, 6, [0.18, 20, 0.18])
+        put(banner, 18 + side * 1.5, 9, [1, 1, 1], flag)
       }
     }
-    if (canopy) {
-      add(dark, f.at(0, 12), [19.5, 2, 5], f.rotation)
-      add(pearl, f.at(0, 12), [19.5, 2.4, 3], f.rotation)
-      add(ice, f.at(0, 10.68), [16, 0.28, 2.1], f.rotation)
-    }
-    if (i === 0) add(clock, f.at(0, 13).addScaledVector(f.forward, -1.6), [23, 2.85, 0.4], f.rotation)
+    if (i === 0) add(clock, f.at(0, 13).addScaledVector(f.forward, -2), [23, 2.85, 0.4], f.rotation)
   }
 
   // A glass core, three swept fins and an elevated observation deck. Vary

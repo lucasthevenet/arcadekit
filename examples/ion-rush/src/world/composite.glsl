@@ -1,7 +1,9 @@
 vec4 brushedReflection(vec2 uv) {
-  vec2 d = vec2(1.75, 3.25) / resolution;
-  return 0.4 * texture2D(bounce, uv) +
-         0.15 * (texture2D(bounce, uv+d) + texture2D(bounce, uv-d) +
+  vec2 d = vec2(1.9, 4.0) / resolution;
+  vec2 axial = vec2(0.0, 1.9) / resolution;
+  return 0.22 * texture2D(bounce, uv) +
+         0.15 * (texture2D(bounce, uv+axial) + texture2D(bounce, uv-axial)) +
+         0.12 * (texture2D(bounce, uv+d) + texture2D(bounce, uv-d) +
                  texture2D(bounce, uv+vec2(d.x,-d.y)) + texture2D(bounce, uv+vec2(-d.x,d.y)));
 }
 
@@ -48,8 +50,9 @@ vec4 shade(vec2 uv) {
     float road = 1.0 - smoothstep(0.3, 0.75, base.a);
     c /= 1.0 + road * max(0.0, max(c.r, max(c.g, c.b)) - 0.17);
     vec4 reflected = brushedReflection(uv);
-    float wet = 0.27 * road;
-    c = c * (1.0 - wet * reflected.a) + wet * reflected.rgb;
+    c = c * (1.0 - reflected.a) + reflected.rgb;
+  } else {
+    c *= 1.0 - texture2D(bounce, uv).a;
   }
 
   vec2 radial = uv - vec2(0.5, 0.55);

@@ -101,20 +101,71 @@ p { font-size:16px; text-transform:none; color:#edeff4; font-weight:480; line-he
 .collision { box-shadow:inset 0 0 11vw #ff483088 }
 .boost { box-shadow:inset 0 0 7vw #00cdff66 }
 .standings,.clock,.map,.telemetry,.count,.split,.thumbs { position:absolute }
-.standings,.clock { top:5%; font-size:clamp(22px,3vw,54px) }
-.standings { left:4%; display:flex; gap:1em }
-.hud small { margin-bottom:.25em }
-.standings span { font-size:.57em }
-.standings strong { color:var(--lime) }
-.clock,.count,.split,.telemetry { left:50%; transform:translateX(-50%); text-align:center }
-.clock strong { font-size:.7em }
-.map { width:clamp(96px,13vw,210px); left:4%; bottom:6%; overflow:visible }
-.telemetry { left:auto; right:4%; transform:none; bottom:5%; width:clamp(180px,20vw,360px) }
-.telemetry strong { font-size:clamp(38px,4vw,84px); line-height:1 }
-.telemetry small:first-of-type { display:inline }
-.meter { height:10px; background:#090f22a6; margin:8px auto; transform:skewX(-18deg); padding:2px }
-.meter div { height:100%; background:var(--lime); box-shadow:0 0 12px #d6ff44a3 }
-.boost .meter div { background:#00d9ff }
+.standings,.clock { top:5%; font-size:clamp(22px,3vw,54px); line-height:1 }
+.standings {
+  left:4%; display:flex; gap:1em; padding:.24em .85em .18em .55em;
+  isolation:isolate; transform:skewX(-14deg)
+}
+.standings::before {
+  content:""; position:absolute; inset:0; z-index:-1; border-left:.1em solid var(--lime);
+  background:linear-gradient(95deg,#060d1cee,#101c3099);
+  clip-path:polygon(0 0,100% 0,100% 78%,92% 100%,0 100%)
+}
+.standings::after {
+  content:""; position:absolute; width:.09em; left:-.19em; top:0; bottom:0;
+  background:#dcff33aa; box-shadow:-.15em 0 #dcff3359
+}
+.standings > div { transform:skewX(14deg) }
+.standings > div + div::before {
+  content:""; position:absolute; top:4%; bottom:7%; left:-.48em;
+  width:1px; background:#d0def66e; transform:skewX(-14deg)
+}
+.standings span { font-size:.5em; font-weight:740; color:#c3d4ea }
+.standings > div:first-child strong { color:var(--lime) }
+.hud small { line-height:1.2; font-weight:780 }
+.standings small,.clock small { font-size:clamp(9px,.81vw,16px); margin-bottom:.35em }
+.clock,.count,.split { left:50%; transform:translateX(-50%); text-align:center }
+.clock small { display:flex; align-items:center; gap:.8em; min-width:12.8em; margin-bottom:.6em }
+.clock small::before,.clock small::after {
+  content:""; flex:1; height:2px; background:linear-gradient(90deg,transparent,var(--lime))
+}
+.clock small::after { transform:scaleX(-1) }
+.clock strong { font-size:.72em; font-weight:790 }
+.map {
+  width:clamp(96px,12vw,210px); left:4%; bottom:6%; overflow:visible;
+  stroke-linejoin:round; filter:drop-shadow(0 3px 5px #0009)
+}
+.telemetry {
+  --energy:var(--lime); bottom:5%; right:4.4%; width:4.5em; font-size:clamp(38px,4.4vw,84px);
+  text-align:right; filter:drop-shadow(0 2px 4px #0308158c)
+}
+.telemetry.active { --energy:#4af5ff }
+.telemetry.charging { --energy:#e6f4ff }
+.speed { display:flex; align-items:baseline; gap:.16em }
+.speed::before {
+  --stripe:linear-gradient(90deg,transparent,var(--energy));
+  content:""; flex:1; height:.45em; align-self:center; transform:skewX(-19deg);
+  background:var(--stripe) right 10% / 84% 14% no-repeat,
+    var(--stripe) center / 100% 14% no-repeat, var(--stripe) right 90% / 84% 14% no-repeat
+}
+.speed strong { font-size:1em; line-height:.92; font-weight:900; letter-spacing:-.035em; transform:skewX(-13deg) }
+.speed small { font-size:.24em; letter-spacing:.07em; transform:skewX(-10deg) }
+.tach,.meter { margin-right:.08em; background:#111d33cd; transform:skewX(-22deg) }
+.tach { height:.047em; margin-block:.11em .06em; margin-left:.1em }
+.tach div { height:100%; background:#fff }
+.meter {
+  height:.24em; mask:repeating-linear-gradient(90deg,#000 0 4%,transparent 4% 5%);
+  background:#c3d4ea50
+}
+.meter div { height:100%; background:var(--energy) }
+.telemetry > small {
+  display:flex; justify-content:flex-end; align-items:center; gap:.6em;
+  color:var(--energy); font-size:clamp(10px,.85vw,17px); margin:.58em .4em 0 0
+}
+.telemetry > small::before {
+  content:""; background:currentColor; width:1.1em; height:1.25em;
+  clip-path:polygon(48% 0,97% 0,58% 41%,87% 41%,9% 100%,34% 55%,2% 55%)
+}
 .count,.split { top:25%; font-weight:900; font-stretch:125%; color:var(--lime); transform:translateX(-50%) skewX(-12deg) }
 .count { font-size:clamp(70px,14vh,150px) }
 .split { font-size:clamp(16px,2vw,34px) }
@@ -153,7 +204,8 @@ p { font-size:16px; text-transform:none; color:#edeff4; font-weight:480; line-he
   .clock { top:14% }
   .map { top:21%; width:75px }
   .telemetry { left:50%; transform:translateX(-50%); bottom:14% }
-  .standings { gap:.6em }
+  .standings { gap:.72em; padding-right:.5em }
+  .standings > div + div::before { left:-.33em }
   nav { gap:6px }
 }
 @media (max-height: 520px) {
@@ -166,11 +218,13 @@ p { font-size:16px; text-transform:none; color:#edeff4; font-weight:480; line-he
   .menu .action { height:38px; font-size:12px }
   h1 { width:min(100%,64vh); margin-bottom:2vh }
   .map { width:80px }
-  .telemetry { width:105px }
-  .telemetry strong { font-size:24px }
-  .telemetry small { font-size:8px }
-  .meter { margin:4px auto }
+  .standings,.clock { top:3%; font-size:20px }
+  .telemetry { font-size:27px }
+  .telemetry small,.telemetry > small { font-size:8px }
   .count { top:20% }
+}
+@media (max-width:480px) {
+  .clock { top:max(14%,58px) }
 }
 @media (pointer:coarse) and (orientation:landscape) {
   .map,.telemetry { bottom:calc(5% + 46px) }
