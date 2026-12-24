@@ -72,7 +72,7 @@ fn traceParts(ro: vec3f, rd: vec3f, near: f32, far: f32, steps: i32) -> Hit {
   return hit;
 }
 
-/** Ray against a capsule with one radius per end, close enough for a cord. */
+/** Ray against a capsule. */
 fn rayCord(ro: vec3f, rd: vec3f, a: vec3f, b: vec3f, r: f32) -> f32 {
   let ba = b - a; let oa = ro - a;
   let baba = dot(ba, ba); let bard = dot(ba, rd); let baoa = dot(ba, oa);
@@ -91,7 +91,6 @@ fn traceCords(ro: vec3f, rd: vec3f, near: f32, far: f32) -> Hit {
   var hit = Hit(far, -1, vec3f(0.0));
   let count = u32(scene.counts.z);
   if (count == 0u) { return hit; }
-  let inv = reciprocal(rd);
   for (var who = 0u; who < 2u; who++) {
     let box = scene.cordBox[who];
     let oc = ro - box.xyz; let b = dot(oc, rd); let h = b * b - dot(oc, oc) + box.w * box.w;

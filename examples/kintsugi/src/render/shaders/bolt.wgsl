@@ -107,6 +107,6 @@ fn fs_main(v: V, @builtin(front_facing) facingUs: bool) -> @location(0) vec4f {
     c *= hide;
   }
   var o = vec4f(c, hide) * v.share;
-  if (how.view.x > 0.5) { o *= smoothstep(0.2, 0.6, noise2(vec2f(v.world.x * 5.0, v.world.y * 30.0 + scene.clock.x * 2.4))); }
+  if (how.view.x > 0.5) { o *= broken(v.world); }
   return max(o, vec4f(0.0)) * open;
 }

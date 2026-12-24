@@ -31,4 +31,5 @@
 .link dd { font-weight: 700 }
 .held .link { opacity: 0 }
 
+.trouble button { margin-left: .8em; border-bottom: .1em solid var(--gold) }
 .trouble { position: absolute; inset: auto 0 calc(var(--u) * 12); margin: 0; text-align: center; font-size: calc(var(--u) * 2.1); text-shadow: 0 0 calc(var(--u) * .7) var(--ink), 0 0 calc(var(--u) * .3) var(--ink); animation: fade .3s .25s both }

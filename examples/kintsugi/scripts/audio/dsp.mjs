@@ -3,7 +3,6 @@ export const rate = 48000
 export const samples = seconds => Math.max(1, Math.round(seconds * rate))
 export const silence = seconds => new Float32Array(samples(seconds))
 export const clamp = (x, low, high) => Math.min(high, Math.max(low, x))
-export const mix = (a, b, t) => a + (b - a) * t
 export const decibels = db => 10 ** (db / 20)
 /** Smoothly 0 to 1 while x goes from a to b. */
 export const ease = (a, b, x) => {

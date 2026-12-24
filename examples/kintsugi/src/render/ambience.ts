@@ -27,7 +27,7 @@ function weather({ mood }: Shot): readonly Layer[] {
 /** Leaves, fireflies and rain. They are always there, so they are computed from the time instead of simulated. */
 export function createAmbience({ gpu, scene, linear, traced, sky }: Studio, picture: V.Target) {
   // One draw per kind and side, because each keeps the numbers it was last given.
-  const draws = Array.from({ length: 3 }, () =>
+  const draws = Array.from({ length: 2 }, () =>
     V.draw(gpu, {
       label: "ambience", shader, blend: "premultiplied", vertices: 6, set: { scene, traced, skyMap: sky, linear }
     })

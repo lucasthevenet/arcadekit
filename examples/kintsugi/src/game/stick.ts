@@ -8,7 +8,7 @@ const { delay, interval } = Input.repeatDefault
  * Lets a stick press the arrows of a menu, and repeats them like a held button. Every seat has one, so a press still
  * says whose thumb it was.
  */
-export const Stick = Scene.local({
+const Stick = Scene.local({
   name: "Stick", key: Player.Id, input: { Across: Menu.Across, Along: Menu.Along },
   model: Schema.Struct({ across: Schema.Int, along: Schema.Int, ticks: Schema.Int })
 })

@@ -1,5 +1,5 @@
 import {
-  airborne, begin, free, guarding, helpless, impact, moveOf, other, settle, sideOf, type Body, type Bout
+  airborne, begin, free, guarding, helpless, impact, moveOf, opposite, other, settle, sideOf, type Body, type Bout
 } from "./bout.ts"
 import { reachBox } from "./boxes.ts"
 import { command, forget, type Command } from "./commands.ts"
@@ -197,7 +197,7 @@ function perform(b: Bout, seat: Look, wanted: Command) {
   forget(f)
   begin(f, wanted)
   if (wanted === "dash" || wanted === "backdash") {
-    const toward = wanted === "dash" ? f.facing : f.facing === 1 ? -1 : 1
+    const toward = wanted === "dash" ? f.facing : opposite(f.facing)
     return impact(b, { kind: "dash", x: f.x, y: 0, toward, strength: 1, by: seat })
   }
   if (!isMove(wanted)) return

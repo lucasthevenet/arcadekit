@@ -72,6 +72,20 @@ describe("the automatic picture quality", () => {
     expect(await width(200, 30)).toBe(380)
     expect(await width(300, 6)).toBe(850)
   })
+
+  it("does not take the speed of a plain picture for its own", async () => {
+    const card = await darkroom()
+    const { frame, log, world } = page()
+    while (!log.includes("ready")) {
+      await frame(card, { cost: 30 })
+      await new Promise(done => setTimeout(done))
+    }
+    for (const [picture, cost, sky] of [["low", 5, [1024, 512]], ["auto", 30, [2048, 1024]]] as const) {
+      world.picture = picture
+      for (let i = 0; i < 100; i++) await frame(card, { cost })
+      expect(card.size("sky")).toEqual(sky)
+    }
+  })
 })
 
 describe("a graphics card that is lost while the shaders compile", () => {

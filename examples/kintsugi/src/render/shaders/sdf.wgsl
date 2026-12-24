@@ -44,7 +44,6 @@ fn sdPuck(p: vec3f, r: f32, h: f32, round: f32) -> f32 {
 fn sdRing(p: vec3f, r: f32, thick: f32) -> f32 {
   return length(vec2f(length(p.xz) - r, p.y)) - thick;
 }
-fn sdPlane(p: vec3f, n: vec3f, h: f32) -> f32 { return dot(p, n) - h; }
 /** Distance to a quadratic Bezier curve, and the parameter along it. */
 fn sdBezier(pos: vec3f, A: vec3f, B: vec3f, C: vec3f) -> vec2f {
   let a = B - A; let b = A - 2.0 * B + C; let c = a * 2.0; let d = A - pos;
@@ -65,5 +64,3 @@ fn sdBezier(pos: vec3f, A: vec3f, B: vec3f, C: vec3f) -> vec2f {
   let one = d + (c + b * t.x) * t.x; let two = d + (c + b * t.y) * t.y;
   return select(vec2f(length(two), t.y), vec2f(length(one), t.x), dot(one, one) < dot(two, two));
 }
-/** Thicken a shell of width w around the surface. */
-fn onion(d: f32, w: f32) -> f32 { return abs(d) - w; }

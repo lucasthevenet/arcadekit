@@ -3,7 +3,8 @@ import type { DuelState } from "../src/fight/model.ts"
 import type { Body } from "../src/render/shot.ts"
 import { casts } from "../src/rig/casts.ts"
 import { dot, sub, type V3 } from "../src/rig/math.ts"
-import { parts } from "../src/rig/parts.ts"
+import { partIndex, parts } from "../src/rig/parts.ts"
+import { createPuppet } from "../src/rig/puppet.ts"
 import { createTape } from "../src/view/replay.ts"
 import { bout } from "./bout.ts"
 
@@ -62,5 +63,31 @@ describe("the replay of the last blow", () => {
       // There are four sides, and every repeat from one of them begins in the same place.
       for (let i = 4; i < 10; i++) expect(Math.hypot(...sub(starts[i]!, starts[i - 4]!))).toBeLessThan(0.15)
     }
+  })
+})
+
+describe("a fighter who has been rebuilt", () => {
+  it.each([[0, 1, 7], [0, 0, 4]] as const)("%d against %d keeps the skirt where it came to rest", (a, b, seed) => {
+    const match = bout([a, b], seed)
+    const puppets = [createPuppet(0), createPuppet(1)] as const
+    let before: readonly Body[] = []
+    let widest = 0
+    let seen = 0
+    for (const duel of match.slice(0, match.findIndex(({ round, phase }) => round === 2 && phase === "fight") + 1)) {
+      const at = [duel.fighters[0], duel.fighters[1]] as const
+      const bodies = puppets.map(puppet => puppet.update({ duel, alpha: 1, at, step: 1 / 60, seconds: duel.tick / 60 }))
+      duel.fighters.forEach(({ action, frame }, seat) => {
+        if (action !== "whole" || frame < 150) return
+        seen++
+        for (const name of ["skirtF", "skirtB", "skirtSideL", "skirtSideR"]) {
+          const [now, then] = [bodies, before].map(all => all[seat]!.frames[partIndex[name]!]!)
+          widest = Math.max(widest, Math.acos(Math.min(1, dot(now!.y, then!.y))))
+        }
+      })
+      before = bodies
+    }
+    expect(seen).toBeGreaterThan(20)
+    // One frame of a flying plate. A plate that snapped into place turned by a radian and more.
+    expect(widest).toBeLessThan(0.35)
   })
 })

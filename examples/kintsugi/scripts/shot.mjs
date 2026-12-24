@@ -48,7 +48,7 @@ try {
     if (i) await tab.evaluate(q => window.lab.go(q), query)
     let state
     while (!broken && Date.now() - began < patience) {
-      state = await tab.evaluate(() => window.lab && { drawn: window.lab.drawn, error: window.lab.error, live: window.lab.live })
+      state = await tab.evaluate(() => window.lab && { drawn: window.lab.drawn, error: window.lab.error })
       if (state?.error) broken = state.error.slice(0, 3000)
       if (state?.drawn >= frames) break
       await new Promise(done => setTimeout(done, 50))

@@ -45,14 +45,13 @@ fn lamp(p: vec3f, n: vec3f, v: vec3f, m: Material) -> vec3f {
   return direct(m, n, v, to / d, 0.2) * light.color.rgb * sq(sat(1.0 - sq(d2 / (r * r)))) / (d2 + 0.02) * f32(count);
 }
 
-fn radiance(from_: vec3f, towards: vec3f) -> vec4f {
+fn radiance(from_: vec3f, towards: vec3f) -> vec3f {
   var ro = from_; var rd = towards;
-  var through = vec3f(1.0); var light = vec3f(0.0); var depth = 400.0; var near = 0.05;
+  var through = vec3f(1.0); var light = vec3f(0.0); var near = 0.05;
   for (var bounce = 0; bounce < BOUNCES; bounce++) {
     let water = select(FAR, (scene.stage.w - ro.y) / rd.y, rd.y < -1e-5);
     let hit = trace(ro, rd, near, min(water, 400.0), select(40, 72, bounce == 0));
     let t = select(min(water, 400.0), hit.t, hit.part >= 0);
-    if (bounce == 0) { depth = t; }
     // The mist in between takes some light away and adds its own. `air` is linear, so two probes give both.
     let haze = air(vec3f(0.0), rd, ro, t);
     light += through * haze;
@@ -97,7 +96,7 @@ fn radiance(from_: vec3f, towards: vec3f) -> vec4f {
     if (dot(rd, n) <= 0.0) { break; }
     if (max(through.r, max(through.g, through.b)) < 0.004) { break; }
   }
-  return vec4f(light, depth);
+  return light;
 }
 
 @fragment
@@ -113,7 +112,7 @@ fn fs_main(@builtin(position) pixel: vec4f) -> @location(0) vec4f {
   let shift = cam.right.xyz * lens.x + cam.up.xyz * lens.y;
   let now = radiance(cam.eye.xyz + shift, normalize(through * photo.lens.y - shift));
   // One path that found the sun through three mirrors must not leave a white dot for the rest of the exposure.
-  let c = min(max(now.rgb, vec3f(0.0)), vec3f(24.0));
+  let c = min(max(now, vec3f(0.0)), vec3f(24.0));
   let before = textureLoad(sum, vec2i(pixel.xy), 0);
-  return select(before + vec4f(c, now.a), vec4f(c, now.a), count < 0.5);
+  return select(before + vec4f(c, 1.0), vec4f(c, 1.0), count < 0.5);
 }

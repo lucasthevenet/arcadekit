@@ -3,7 +3,7 @@ import { mix, mix3, type V3 } from "../rig/math.ts"
 import { duelClock, type Moment } from "../rig/moment.ts"
 import { staging, type Goal } from "./staging.ts"
 
-export interface Framing {
+interface Framing {
   readonly camera: Camera
   /** The view changed at once, so nothing may be blended with the frame before. */
   readonly cut: boolean

@@ -181,7 +181,7 @@ const launcher = act("launcher", at => {
 })
 
 /** In the air the legs hang free. Heights are still measured from the soles of a standing fighter. */
-export const aloft: Pose = pose(guard, {
+const aloft: Pose = pose(guard, {
   hips: [0, 0.98, 0], hipTurn: [0.1, -0.6, 0], spine: [0.1, -0.1, 0], head: [0.05, -0.3, 0],
   footL: [0.12, 0.42, -0.04], soleL: [0.8, -0.1, 0], kneeL: [1, 0.2, 0],
   footR: [-0.32, 0.3, 0.08], soleR: [1.2, -0.2, 0], kneeR: [1, -0.1, 0.1],

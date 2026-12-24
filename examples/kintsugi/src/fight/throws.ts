@@ -1,4 +1,5 @@
-import { airborne, begin, clamp, helpless, impact, other, seats, within, type Bout } from "./bout.ts"
+import { airborne, begin, clamp, helpless, impact, opposite, other, seats, within, type Bout } from "./bout.ts"
+import { forget } from "./commands.ts"
 import { crack, earn, harm, power } from "./blows.ts"
 import { untouchable } from "./boxes.ts"
 import { Bit, held } from "./controls.ts"
@@ -31,7 +32,7 @@ export function seize(b: Bout, by: Look) {
   // The rest of the throw is timed from the catch.
   a.frame = move.startup + move.active
   begin(v, "held")
-  v.facing = a.facing === 1 ? -1 : 1
+  v.facing = opposite(a.facing)
   v.vx = 0
   v.vy = 0
   v.combo = 0
@@ -47,7 +48,7 @@ export function part(b: Bout) {
     begin(f, "backdash")
     f.y = 0
     f.vy = 0
-    f.buffer = { bit: 0, ticks: 0, way: 0 }
+    forget(f)
   }
   b.freeze = Math.max(b.freeze, 8)
   impact(b, { kind: "clash", x: (b.f[0].x + b.f[1].x) / 2, y: 1.25, toward: 1, strength: 2, by: 0, note: "tech" })
@@ -71,7 +72,7 @@ export function carry(b: Bout) {
     if (v.frame < throwing.hold) continue
     const move = moves[a.look].grab
     const behind = held(b.pads[by], a.facing === 1 ? Bit.Left : Bit.Right)
-    if (behind) a.facing = a.facing === 1 ? -1 : 1
+    if (behind) a.facing = opposite(a.facing)
     const damage = power(a, move.damage, 0)
     v.y = behind ? 1.1 : v.y
     harm(b, v, damage, false)
@@ -80,7 +81,7 @@ export function carry(b: Bout) {
     earn(v, damage / 18)
     begin(v, "launched")
     v.combo = 1
-    v.facing = a.facing === 1 ? -1 : 1
+    v.facing = opposite(a.facing)
     v.vx = a.facing * (behind ? 0.07 : 0.055)
     v.vy = 0.075
     b.freeze = Math.max(b.freeze, 6)

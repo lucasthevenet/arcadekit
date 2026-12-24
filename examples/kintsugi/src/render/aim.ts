@@ -1,14 +1,18 @@
 import { add, cross, dot, normalize, scale, sub, type V3 } from "../rig/math.ts"
 import type { Camera } from "./shot.ts"
 
-/** Where things of the world land in the picture, the same way `overlay.wgsl` does it. */
-export function aim(camera: Camera, aspect: number) {
-  const forward = normalize(sub(camera.target, camera.eye))
+/** Where a camera looks, and what is right and up in its picture. */
+export function basis({ eye, roll, target }: Camera) {
+  const forward = normalize(sub(target, eye))
   const flat = normalize(cross(forward, [0, 1, 0]))
   const above = cross(flat, forward)
-  const [c, s] = [Math.cos(camera.roll), Math.sin(camera.roll)]
-  const right = add(scale(flat, c), scale(above, s))
-  const up = add(scale(above, c), scale(flat, -s))
+  const [c, s] = [Math.cos(roll), Math.sin(roll)]
+  return { forward, right: add(scale(flat, c), scale(above, s)), up: add(scale(above, c), scale(flat, -s)) }
+}
+
+/** Where things of the world land in the picture, the same way `overlay.wgsl` does it. */
+export function aim(camera: Camera, aspect: number) {
+  const { forward, right, up } = basis(camera)
   const tan = Math.tan(camera.fov / 2)
   const along = (d: V3) => {
     const depth = dot(d, forward)
@@ -20,5 +24,5 @@ export function aim(camera: Camera, aspect: number) {
       metre: 0.5 / (z * tan)
     }
   }
-  return { forward, point: (p: V3) => along(sub(p, camera.eye)), direction: along }
+  return { point: (p: V3) => along(sub(p, camera.eye)), direction: along }
 }

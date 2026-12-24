@@ -248,9 +248,6 @@ export function createCords(look: 0 | 1) {
   }
 
   return {
-    reset() {
-      pins = undefined
-    },
     /** Move everything with a body that has been put somewhere else. */
     carry(by: V3) {
       if (!pins) return

@@ -3,7 +3,7 @@ import type { Level, Look } from "../fight/model.ts"
 import type { Mode } from "../game/menu.ts"
 
 /** What the printed page says about each fighter. */
-export interface Entry {
+interface Entry {
   readonly name: string
   readonly kanji: string
   readonly epithet: string

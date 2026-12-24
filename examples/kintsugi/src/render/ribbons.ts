@@ -3,8 +3,8 @@ import type { Studio } from "./renderer.ts"
 import type { Shot } from "./shot.ts"
 import shader from "./shaders/ribbon.wgsl"
 
-/** Two hands of an Art leave about 1500 points on a display of 240 Hz. */
-const limit = 2048
+/** Two hands of an Art leave up to 3300 points on a display of 540 Hz. */
+const limit = 4096
 const floats = 12
 
 /** Brush strokes behind the limbs. Every pair of neighbouring points is one instance. */

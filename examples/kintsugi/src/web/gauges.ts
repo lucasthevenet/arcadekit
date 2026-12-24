@@ -1,5 +1,5 @@
 import {
-  bar, type DuelState, type Fighter, type Look, maxGold, maxHealth, roundsToWin, roundTicks
+  bar, type DuelState, type Fighter, type Look, maxGold, maxHealth, roundsToWin
 } from "../fight/model.ts"
 import type { Mode } from "../game/menu.ts"
 import { entries, numerals, ordinals, ownedName } from "./catalogue.ts"
@@ -74,7 +74,7 @@ export function clock(h: H, m: DuelState, training: boolean) {
   const seconds = Math.ceil(m.clock / 60)
   const late = seconds <= 10 && m.phase === "fight"
   const spoken = training ? "Training" : `Round ${ordinals[m.round - 1] ?? m.round}, ${seconds} seconds`
-  const shown = String(m.clock === roundTicks ? 90 : seconds).padStart(2, "0")
+  const shown = String(seconds).padStart(2, "0")
   return h.div.class("clock", late && "late").attrs({ role: "timer", "aria-label": spoken })
     .children(
       brushed(h, training ? "継" : numerals[m.round - 1] ?? ""),

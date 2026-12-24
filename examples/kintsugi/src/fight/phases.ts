@@ -1,4 +1,4 @@
-import { airborne, begin, free, impact, moveOf, other, seats, settle, type Bout } from "./bout.ts"
+import { airborne, begin, free, impact, moveOf, opposite, other, seats, settle, type Bout } from "./bout.ts"
 import { gild } from "./mend.ts"
 import {
   entrance, freezes, mark, maxGold, maxHealth, rebuild, roundsToWin, victoryAt, type DuelState, type Look, type Phase
@@ -37,7 +37,7 @@ export function decide(b: Bout, timeUp: boolean): Winner {
     begin(f, "broken")
     f.vx = vx
     f.vy = vy
-    impact(b, { kind: "break", x: f.x, y: f.y + 1.1, toward: f.facing === 1 ? -1 : 1, strength: 4, by: other(seat) })
+    impact(b, { kind: "break", x: f.x, y: f.y + 1.1, toward: opposite(f.facing), strength: 4, by: other(seat) })
   }
   for (const seat of seats) {
     if (winner === seat || winner === -1) b.f[seat].wins = Math.min(roundsToWin, b.f[seat].wins + 1)

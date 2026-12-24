@@ -28,7 +28,7 @@ export interface Frame {
 }
 
 /** What to show on it, and how to expose it if it is a photograph. */
-export interface Picture {
+interface Picture {
   readonly shot: Shot
   readonly photo?: Exposure
 }

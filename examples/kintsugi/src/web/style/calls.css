@@ -39,7 +39,8 @@
 @keyframes fade { from { opacity: 0 } }
 .calm .call :is(strong, .brushed) { animation-name: fade }
 
-.caption { position: absolute; bottom: calc(var(--u) * 5); display: grid; animation: fade .3s .1s both; text-shadow: 0 0 calc(var(--u) * 1.2) rgb(23 16 13 / .7) }
+/* The black bar of `lens.wgsl` covers 11.8 % of the height. */
+.caption { position: absolute; bottom: calc(11.8vh + var(--u) * 2); display: grid; animation: fade .3s .1s both; text-shadow: 0 0 calc(var(--u) * 1.2) rgb(23 16 13 / .7) }
 .caption.west { left: var(--edge) }
 .caption.east { right: var(--edge); text-align: right; justify-items: end }
 .caption .brushed { font-size: calc(var(--u) * 19) }

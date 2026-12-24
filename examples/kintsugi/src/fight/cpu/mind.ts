@@ -1,4 +1,4 @@
-import { airborne, free, moveOf } from "../bout.ts"
+import { airborne, free, moveOf, other, sideOf } from "../bout.ts"
 import { Bit, type Pad } from "../controls.ts"
 import type { DuelState, Fighter, Level, Look, Mind, Plan, Route, Shot } from "../model.ts"
 import { gaits, moves } from "../moves.ts"
@@ -28,14 +28,14 @@ export interface Sight {
 
 export function look(state: DuelState, seat: Look, level: Level, roll: () => number): Sight {
   const me = state.fighters[seat]
-  const foe = state.fighters[seat === 0 ? 1 : 0]
+  const foe = state.fighters[other(seat)]
   const skill = skills[level]
   // Whoever has watched the hands wind up knows that the projectile is coming.
   const told = moves[foe.look].wave.startup
   const coming = (shot: Shot) => shot.owner !== seat && shot.age + told >= skill.delay && (me.x - shot.x) * shot.vx > 0
   return {
     me, foe, skill, roll, state, mind: { ...state.minds[seat] }, last: state.held[seat], gap: Math.abs(foe.x - me.x),
-    side: foe.x > me.x ? 1 : foe.x < me.x ? -1 : me.facing, noticed: foe.frame >= skill.delay,
+    side: sideOf(me, foe), noticed: foe.frame >= skill.delay,
     shot: state.shots.find(coming)
   }
 }

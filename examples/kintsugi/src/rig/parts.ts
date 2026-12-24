@@ -7,7 +7,7 @@ export const kinds = [
 ] as const
 export type Kind = (typeof kinds)[number]
 
-export interface PartSpec {
+interface PartSpec {
   readonly name: string
   readonly kind: Kind
   /** -1 for a right-side piece, which is the mirror image of the left one. */

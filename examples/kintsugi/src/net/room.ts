@@ -1,17 +1,17 @@
-import { Clock, Effect, Layer } from "effect"
+import { Effect, Layer } from "effect"
 import { Input, Session, Tick } from "arcadekit"
 import { SessionHost } from "arcadekit/server"
 import { Bit, Duelist, type Pad } from "../fight/controls.ts"
 import { Duel, DuelLogic } from "../fight/duel.ts"
 import type { DuelState } from "../fight/model.ts"
-import { cable, type Weather } from "./link.ts"
+import { cable, instant, type Weather } from "./link.ts"
 import { linkProps, looksOf } from "./match.ts"
 
 /** What both ends must agree on. Change the signature with the rules. */
 const wire = { signature: "kintsugi/1", dt: 1 / 60 }
 
 /** Plays the far end: reads what its own machine predicts and says what its hands hold. */
-export type Opponent = (duel: DuelState) => Pad
+type Opponent = (duel: DuelState) => Pad
 
 const buttons = [
   [Bit.Up, Duelist.Up], [Bit.Down, Duelist.Down], [Bit.Light, Duelist.Light], [Bit.Heavy, Duelist.Heavy],
@@ -33,11 +33,11 @@ export function frame(now: Pad, before: Pad): Input.Frame {
 const beat = <E, R>(tick: Effect.Effect<unknown, E, R>) =>
   Effect.gen(function* () {
     const driver = Tick.driver(Tick.fixed(60))
-    const start = yield* Clock.currentTimeMillis
+    const start = yield* instant
     driver.advance(0)
     while (true) {
       yield* Effect.sleep(4)
-      const { steps } = driver.advance((yield* Clock.currentTimeMillis) - start)
+      const { steps } = driver.advance((yield* instant) - start)
       for (let i = 0; i < steps; i++) yield* tick
     }
   })

@@ -3,7 +3,7 @@ import type { Print, Shock } from "../../render/shot.ts"
 import { clamp, smooth, type V3 } from "../../rig/math.ts"
 
 /** What a blow still does to the light, the lens and the camera, a number of ticks after it. */
-export interface Aftermath {
+interface Aftermath {
   readonly light: V3
   readonly radius: number
   readonly shocks: readonly Shock[]
@@ -89,7 +89,7 @@ function forceOf({ kind, strength }: Impact, author: Look): Force {
   }
 }
 
-/** Blows this old no longer do anything but light the scene. */
+/** Ticks after which a blow no longer does anything. */
 export const longest = 90
 
 export function aftermath(impact: Impact, author: Look, at: V3, age: number): Aftermath {

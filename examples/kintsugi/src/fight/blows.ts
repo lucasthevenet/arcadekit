@@ -1,5 +1,5 @@
 import {
-  airborne, attackOf, begin, free, guarding, helpless, impact, moveOf, other, sideOf, type Body, type Bout
+  airborne, attackOf, begin, free, guarding, helpless, impact, moveOf, opposite, other, sideOf, type Body, type Bout
 } from "./bout.ts"
 import { armoured, hitAt, hurtBoxes, overlap, reachBox, type Box } from "./boxes.ts"
 import { Bit, held } from "./controls.ts"
@@ -37,7 +37,6 @@ export interface Blow {
   readonly shot: Shot | undefined
 }
 
-const opposite = (side: 1 | -1): 1 | -1 => side === 1 ? -1 : 1
 
 /** Would this fighter's guard catch the move? Holding away is enough, but the height has to be right. */
 function guards(f: Body, pad: number, move: Move, toward: 1 | -1): boolean {

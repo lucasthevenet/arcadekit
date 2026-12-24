@@ -1,3 +1,4 @@
+import { other } from "../fight/bout.ts"
 import { freezes, type Impact } from "../fight/model.ts"
 import { stormClock, stormy, strikes } from "../game/storm.ts"
 import type { Bolt, Body, Drop, Finish, Light, Ribbon, Shock, Sparks } from "../render/shot.ts"
@@ -13,7 +14,7 @@ import { createThrown } from "./fx/thrown.ts"
 import { createWading } from "./fx/wading.ts"
 import type { Moment } from "../rig/moment.ts"
 
-export interface Effects {
+interface Effects {
   readonly lights: readonly Light[]
   readonly drops: readonly Drop[]
   readonly finish: Finish
@@ -138,7 +139,7 @@ export function createEffects() {
       const author = duel.fighters[impact.by].look
       const after = aftermath(impact, author, at, age)
       if (!seen) {
-        const victim = duel.fighters[impact.by === 0 ? 1 : 0]
+        const victim = duel.fighters[other(impact.by)]
         const wound = Math.max(0, ...victim.wounds.filter(w => Math.abs(w.at - impact.tick) < 2).map(w => w.size))
         seen = {
           tick: impact.tick, born: seconds - age / 60, flash: free && after.flash > 0.15,

@@ -387,6 +387,26 @@ duel("the delay of the lab stays within what the slider shows", () =>
     expect(page.watched.delay).toBe(longestDelay)
   }))
 
+it.live("a rematch in the lab is another match", () =>
+  Effect.gen(function* () {
+    const page = yield* open()
+    yield* page.click(Game, Menu.Open({ mode: "link" }))
+    yield* page.tick()
+    yield* page.click(Game, Menu.Begin)
+    const until = (tick: number) => Effect.gen(function* () {
+      for (let i = 0; i < 400 && ((yield* page.duel)?.tick ?? 0) < tick; i++) {
+        yield* page.tick()
+        yield* Effect.sleep(8)
+      }
+      return (yield* page.duel).tick
+    })
+    expect(yield* until(60)).toBeGreaterThanOrEqual(60)
+    yield* page.key("Escape")
+    yield* page.key("KeyR")
+    expect((yield* page.duel)?.tick ?? 0).toBeLessThan(30)
+    expect(yield* until(10)).toBeLessThan(60)
+  }).pipe(Effect.provide(rooms({ delay: 10, jitter: 0, felt: 0 }, () => () => 0))), 15_000)
+
 it.live("the lab plays across a network, and the menus hear what both ends agree on", () =>
   Effect.gen(function* () {
     const page = yield* open()
@@ -480,6 +500,24 @@ duel("the first touch puts the thumbs on the screen without taking the keys away
     yield* page.key("KeyJ")
     yield* page.tick(3)
     expect((yield* page.duel).fighters[0].action).toBe("jab")
+    const thumbs = Effect.map(page.model(Input.Bindings), model => JSON.stringify(model).includes("PointerDown"))
+    expect(yield* thumbs).toBe(true)
+    yield* page.click(Game, Menu.Mouse)
+    yield* page.tick(2)
+    expect(yield* page.game).toMatchObject({ touch: false })
+    expect(yield* thumbs).toBe(false)
+  }))
+
+duel("a throw counts as one blow", () =>
+  Effect.gen(function* () {
+    const page = yield* open()
+    yield* enter(page, "versus")
+    yield* page.hold(0, Duelist.Right, true)
+    yield* page.tick(60)
+    yield* page.hold(0, Duelist.Right, false)
+    yield* page.key("KeyU")
+    yield* page.tick(90)
+    expect((yield* page.game).tally[0]).toMatchObject({ hits: 1, throws: 1 })
   }))
 
 /** Photo mode with real devices in front of the camera's controls. */

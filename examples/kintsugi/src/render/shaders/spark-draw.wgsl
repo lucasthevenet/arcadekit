@@ -22,7 +22,6 @@ fn cooling(age: f32, tone: f32) -> vec3f {
   let hot = mix(vec3f(22.0, 7.0, 1.6), vec3f(3.4, 0.25, 0.03), smoothstep(0.05, 0.8, age));
   return select(select(warm, cold, tone > 0.5), hot, tone > 1.5) * (1.0 - smoothstep(0.75, 1.0, age));
 }
-fn about(axis: vec3f, a: f32, v: vec3f) -> vec3f { let c = cos(a); return v * c + cross(axis, v) * sin(a) + axis * dot(axis, v) * (1.0 - c); }
 
 @vertex
 fn vs_main(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32) -> V {

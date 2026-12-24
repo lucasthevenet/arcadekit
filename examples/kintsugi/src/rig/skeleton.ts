@@ -129,7 +129,7 @@ function stepOn(build: Build, sole: V3) {
 }
 
 /** Solve a pose into one frame per piece, still in fighter space. `floor` is the ground, seen from the feet. */
-export function solve(build: Build, pose: Pose, floor = ground): Frame[] {
+export function solve(build: Build, pose: Pose, floor: number): Frame[] {
   const frames: Frame[] = parts.map(() => identity)
   const put = (name: string, frame: Frame) => {
     const i = partIndex[name]!
@@ -193,7 +193,7 @@ export function solve(build: Build, pose: Pose, floor = ground): Frame[] {
     put("shin" + s, limb(leg.joint, leg.end, knee))
     put("foot" + s, { ...frame, at: leg.end })
   }
-  // Where the skirt plates rest. `cloth.ts` swings them.
+  // Where the skirt plates rest. `skirt.ts` swings them.
   put("skirtF", compose(pelvis, euler(-0.12, 0, 0, [0, -0.03, 0.115])))
   put("skirtB", compose(pelvis, euler(-0.12, Math.PI, 0, [0, -0.03, -0.115])))
   put("skirtSideL", compose(pelvis, euler(0, 0, 0.14, [0.145, -0.03, 0])))

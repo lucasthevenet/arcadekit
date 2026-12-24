@@ -294,6 +294,21 @@ it.live(
 )
 
 it.live(
+  "the title ends when a duel begins, even if the calm layer is missing",
+  () =>
+    stage(
+      (services, log) =>
+        Effect.gen(function* () {
+          yield* services.music("duel")
+          assert.ok(!played(log).includes("duel-calm"))
+          assert.ok(!level(log, "title"))
+        }),
+      { missing: url => url.includes("duel-calm") }
+    ),
+  8000
+)
+
+it.live(
   "every round brings its own weather",
   () =>
     stage((services, log) =>

@@ -1,4 +1,5 @@
 import { Browser } from "arcadekit/browser"
+import { other } from "../fight/bout.ts"
 import { DuelLogic } from "../fight/duel.ts"
 import type { Look } from "../fight/model.ts"
 import { Game } from "../game/game.ts"
@@ -21,7 +22,7 @@ export function duelScreen(world: World, link?: () => LinkStats | undefined) {
       const shown = (screen === "duel" || screen === "pause") && m.phase !== "over"
       if (!shown) return h.div.class("duel")
       const words = (seat: Look) => h.div.key("words" + seat).class("words", seat === 0 ? "west" : "east").children(
-        combo(h, m.fighters[seat === 0 ? 1 : 0], seat), callout(h, m, seat)
+        combo(h, m.fighters[other(seat)], seat), callout(h, m, seat)
       )
       return h.div.class("duel", screen === "pause" && "held", touch && "touched").attr("data-phase", m.phase).children(
         boxes ? boxLayer(h, m, world.project) : null,

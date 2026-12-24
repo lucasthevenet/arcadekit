@@ -32,7 +32,7 @@ struct Part {
 // A crack in the glaze. It opens dark, burns with the strike, and turns to gold once mended.
 struct Wound {
   at: vec4f,   // in the piece, radius
-  look: vec4f, // gold 0..1, heat 0..1, seed, hole 0..1
+  look: vec4f, // gold 0..1, heat 0..1, -, -
 }
 
 struct Light {
@@ -42,21 +42,21 @@ struct Light {
 
 struct Cord {
   a: vec4f,    // xyz, radius
-  b: vec4f,    // xyz, radius
-  drift: vec4f, // displacement since the last frame, material
+  b: vec4f,    // xyz
+  drift: vec4f, // displacement since the last frame
 }
 
 struct Scene {
   camera: Camera,
   before: Camera,
   size: vec4f,     // render width, height, then one over each
-  clock: vec4f,    // seconds, step, frame
+  clock: vec4f,    // seconds, -, frame
   sun: vec4f,      // direction towards the light, softness
   sunColor: vec4f, // rgb, disc radius in radians
-  ambient: vec4f,  // rgb multiplier for the sky, exposure
+  ambient: vec4f,  // rgb multiplier for the sky
   fog: vec4f,      // rgb, density
   weather: vec4f,  // rain, wind, lightning, mist
-  stage: vec4f,    // stage index, number of the bolt, arena half width, water level
+  stage: vec4f,    // stage index, number of the bolt, -, water level
   counts: vec4f,   // groups, lights, cords of each fighter
   cordBox: array<vec4f, 2>,
   groups: array<Group, 6>,

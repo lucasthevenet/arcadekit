@@ -62,7 +62,7 @@ export function thunder(random, { away, seconds, width = 1 }) {
 }
 
 /** Filter noise as if it had always been running, so that its end meets its start. */
-export function circular(random, seconds, process) {
+function circular(random, seconds, process) {
   const once = noise(seconds, random)
   const twice = new Float32Array(once.length * 2)
   twice.set(once)
@@ -70,7 +70,7 @@ export function circular(random, seconds, process) {
   return process(twice).slice(once.length)
 }
 /** A slow movement that repeats after `seconds`: a few waves with whole numbers of turns. */
-export function weave(random, seconds, turns) {
+function weave(random, seconds, turns) {
   const waves = turns.map(n => [(2 * Math.PI * n) / seconds, random.range(0, 2 * Math.PI), 1 / Math.sqrt(n)])
   const top = waves.reduce((sum, [, , size]) => sum + size, 0)
   return t => waves.reduce((sum, [w, phase, size]) => sum + size * Math.sin(w * t + phase), 0) / top

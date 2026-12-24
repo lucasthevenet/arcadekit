@@ -31,7 +31,7 @@ const budget = { scales: [0.38, 0.46, 0.55, 0.64, 0.72, 0.85], window: 20, budge
  */
 const proof = 60
 
-export interface Watchers {
+interface Watchers {
   /** The pipelines are compiled and the next frame shows the lake. */
   readonly onReady?: () => void
   /** The device is there, but it cannot draw this. */
@@ -52,7 +52,8 @@ export function createWorld(watchers: Watchers = {}) {
       ? { scale: adaptive.resolution(), sky: tiers[swift >= proof ? "high" : "medium"].sky }
       : tiers[picture],
     onCost(ms) {
-      if (picture === "auto") adaptive.sample(ms)
+      if (picture !== "auto") return
+      adaptive.sample(ms)
       if (swift < proof) swift = ms < budget.budgetMs / 2 ? swift + 1 : 0
     },
     size(canvas) {

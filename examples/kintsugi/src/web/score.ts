@@ -38,7 +38,7 @@ export function score(piece: Piece, heat: Heat, hush: boolean): readonly number[
 
 /** The weather of each round, and what it is made of. */
 export type Place = "dusk" | "night" | "storm"
-export const places: readonly Place[] = ["dusk", "night", "storm"]
+const places: readonly Place[] = ["dusk", "night", "storm"]
 export const placeOf = (round: number) => places[Math.max(1, Math.min(places.length, round)) - 1]!
 export const beds = {
   dusk: { wind: 0.8, night: 0, rain: 0 },

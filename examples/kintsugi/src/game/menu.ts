@@ -6,12 +6,12 @@ import { Drill } from "./drill.ts"
 export const Mode = Schema.Literals(["cpu", "versus", "training", "link"])
 export type Mode = typeof Mode.Type
 export const pictures = ["auto", "low", "medium", "high", "ultra"] as const
-export const Picture = Schema.Literals(pictures)
-export type Picture = typeof Picture.Type
-export const Panel = Schema.NullOr(Schema.Literals(["help", "settings"]))
+const Picture = Schema.Literals(pictures)
+type Picture = typeof Picture.Type
+const Panel = Schema.NullOr(Schema.Literals(["help", "settings"]))
 /** The leaves of "How to play": the idea and the controls, then the moves of each fighter. */
-export const Page = Schema.Literals([0, 1, 2])
-export type Page = typeof Page.Type
+const Page = Schema.Literals([0, 1, 2])
+type Page = typeof Page.Type
 
 export const loudest = 10
 /**
@@ -37,8 +37,8 @@ export const defaults: Settings = { music: 7, sounds: 9, muted: false, picture: 
 
 /** The keyboard belongs to the first seat, except the arrows. A second player has those, or a pad. */
 type PadButton = Parameters<typeof Input.pad>[0]
-const button = (keys: readonly string[], pads: readonly PadButton[], options?: { repeat: true }) =>
-  Input.button([...keys.map(Input.key), ...pads.map(Input.pad)], { ...options, seats: { 1: pads.map(Input.pad) } })
+const button = (keys: readonly string[], pads: readonly PadButton[]) =>
+  Input.button([...keys.map(Input.key), ...pads.map(Input.pad)], { seats: { 1: pads.map(Input.pad) } })
 const arrow = (letter: string, key: string, pad: "Up" | "Down" | "Left" | "Right") =>
   Input.button([Input.key(letter), Input.pad(pad)], { repeat: true, seats: { 1: [Input.key(key), Input.pad(pad)] } })
 
@@ -67,6 +67,8 @@ export const Menu = Input.actions("Menu", {
   Leave: Input.button(),
   /** Somebody has touched the screen, so the thumbs get a pad. */
   Touch: Input.button(),
+  /** Somebody has gone back to the mouse, which must not walk a fighter from where it rests. */
+  Mouse: Input.button(),
   /** The pointer or the Tab key has moved to an item. */
   Point: Input.choice({ id: Schema.String }),
   Open: Input.choice({ mode: Mode }),

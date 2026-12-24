@@ -27,9 +27,11 @@ pnpm --filter @arcadekit/kintsugi dev
 | Art | O | Right trigger |
 | Pause | Escape | Start |
 
-Walk away from a blow to block it. Crouch to block a low one. How to play in the menu lists every key, every move and its frame data, also for two players at one keyboard. On a touchscreen a stick and buttons appear with the first touch.
+In a fight the arrows are yours only against the CPU. In Training they move the rival, with the rest of the second player's keys, and in the Rollback lab they do nothing.
 
-Mend is the heart of the game. The first instant of it parries. Held longer, it spends one of three bars of gold to give back what the cracks took, and whoever finishes carries one more seam. All three bars buy an Art.
+Walk away from a blow to block it. Crouch as well to block a low one. How to play in the menu lists the keys of the fight, for two players at one keyboard too, and every move with its startup and damage. Training shows the full frame data. On a touchscreen a stick and buttons appear with the first touch.
+
+Mend is the heart of the game. The first instant of it parries. Held longer, it spends one of three bars of gold to give back the part of the health that can still be saved, and whoever finishes carries one more seam. All three bars buy an Art.
 
 - **Versus CPU** in three strengths. The machine sees the fight late, like a person, and presses the same buttons.
 - **Two players** on one keyboard or two gamepads.
@@ -50,12 +52,12 @@ Mend is the heart of the game. The first instant of it parries. Held longer, it 
 
 [Renderer](src/render/renderer.ts) runs its own frame graph on the device that `@arcadekit/vgpu` opens.
 
-1. A compute pass bakes every body part into a brick of a 3D texture as a distance field, and bakes it again when it cracks. The pose moves the bricks.
+1. A compute pass bakes every body part into a brick of a 3D texture as a distance field, and bakes it again when a blow breaks a hole in it. The cracks themselves are drawn by the shader. The pose moves the bricks.
 2. One pass traces a ray per pixel through the bricks to the fighters, the scenery and the lake, with soft shadows and with reflections in glaze, gold and water.
-3. The traced picture is smaller than the canvas. Successive frames aim between the pixels, and [resolve.wgsl](src/render/shaders/resolve.wgsl) settles them into a sharp one.
+3. Except on Ultra, the traced picture is smaller than the canvas. Successive frames aim between the pixels, and [resolve.wgsl](src/render/shaders/resolve.wgsl) settles them into a sharp one.
 4. Sparks and shards live in GPU buffers and are moved by compute passes. Ripples are a small wave simulation that everything falling into the lake disturbs.
 5. Depth of field, motion blur, shafts of light, bloom and film grain finish the frame.
-6. [Photo mode](src/render/shaders/path.wgsl) swaps the second step for a path tracer with real bounces and area lights, and adds up a thousand paths per pixel.
+6. [Photo mode](src/render/shaders/path.wgsl) adds a path tracer with real bounces and area lights to these steps, collects a thousand paths per pixel and fades over to the result.
 
 WebGPU gives a page no access to the ray tracing units of a graphics card, so all of this is written as ordinary shaders. An earlier version took about 3.5 ms a frame at 1080p on a GeForce RTX 5090. Slower cards have not been measured. The automatic setting lowers the traced resolution for them, and Settings has fixed steps too.
 
@@ -69,13 +71,13 @@ Arcadekit carried the rules, sessions, rollback, input, menus and sound. These l
 | `beforeRender` is not given the model or the time. | The view runs first in the same frame and leaves a shot for it. |
 | A panel keeps the size and shape it was made with. | `beforeRender` resizes the surface to the element. |
 | The adapter does not pass a surface format or color space on to vgpu. | The picture is standard dynamic range in sRGB. |
-| Nothing measures the time the graphics card needs. `h.cost` is time on the processor. | [screen.ts](src/render/screen.ts) times the queue and feeds `Quality.adaptive`. |
+| Arcadekit does not measure the time the graphics card needs. `h.cost` is time on the processor. vgpu's `timer` can, on a device opened with `timestamp-query`. | [screen.ts](src/render/screen.ts) times the queue and feeds `Quality.adaptive`. |
 | `h.lerp` reads the view's own model, not a session seen through `h.get` or `h.predicted`. | [projector.ts](src/view/projector.ts) keeps the previous tick itself. |
 | `Session.online` always predicts 12 ticks at most. Past about 83 ms each way, a player's own buttons arrive too late. | The lab's delay ends there. |
 | `Transport.join` learns the room and the seats, not the props of the session. | The room name carries the fighters. |
 | Only a local session can be frozen. | In the lab, the pause menu says that the far end does not wait. |
 | There is no WebRTC transport. | Kintsugi has no online matches between two homes, only the lab. |
-| Audio buses set the gain and nothing else. | [scripts/audio](scripts/audio) renders the echo of the lake into every sound. |
+| An audio bus has a gain and a limit of voices, but no effects. | [scripts/audio](scripts/audio) renders the echo into the sounds themselves. |
 | Checking, copying and freezing the model costs about 0.1 ms a tick here. The rules need less than 0.02 ms, and a rollback pays for every tick again. | The state holds only what the rules read, with a cap on every list. |
 
 Two limits belong to WebGPU and vgpu. Hardware ray tracing is out of reach, and a WGSL module may not declare bindings, so [vite.config.ts](vite.config.ts) pastes the shader files together instead.
@@ -88,7 +90,7 @@ After the library build, run these independently from the repository root.
 pnpm --filter @arcadekit/kintsugi test
 pnpm --filter @arcadekit/kintsugi typecheck
 pnpm --filter @arcadekit/kintsugi build
-pnpm --filter @arcadekit/kintsugi preview
+pnpm --filter @arcadekit/kintsugi preview    # serves what build made
 ```
 
 The [rules](test/rules.test.ts), the [machine](test/cpu.test.ts) and the [menus](test/game.test.ts) are tested without a browser. The [rollback test](test/rollback.test.ts) plays a match at two ends of a bad network and compares them. The [browser test](../../test/kintsugi.e2e.mjs) builds the package and draws a duel with software WebGPU.
@@ -97,7 +99,7 @@ Three scripts look at the picture without anybody playing. Set `GPU=1` to use th
 
 ```sh
 cd examples/kintsugi
-node scripts/shot.mjs out.png "a=kick:9" "a=kick:16"    # frozen moments, as one sheet
+node scripts/shot.mjs out.png "a=kick:9" "a=kick:16"    # frozen moments, as one sheet (needs ffmpeg)
 node scripts/play.mjs out Enter Enter wait:2000 shot     # the real page, played by a list of keys
 GPU=1 node scripts/speed.mjs                             # what a frame costs
 ```

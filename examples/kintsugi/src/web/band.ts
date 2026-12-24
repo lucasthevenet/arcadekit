@@ -30,13 +30,16 @@ export const makeBand = ({ files, load, lost }: Tracks) =>
         yield* Effect.forEach(voices.slice(parts.length), voice => fall(voice, fadeMs), { discard: true })
         voices = yield* Effect.forEach(
           parts,
-          (name, i) => {
-            if (lost.has(name)) return Effect.succeed(undefined)
+          (name, i) => Effect.gen(function* () {
+            if (lost.has(name)) {
+              yield* fall(voices[i], fadeMs)
+              return undefined
+            }
             const track = { gain: gains[i] ?? 0, fadeMs, priority: 10 }
-            return Effect.catch(decks[i]!.transition(files[name], track), error =>
+            return yield* Effect.catch(decks[i]!.transition(files[name], track), error =>
               Effect.as(complain(error), undefined)
             )
-          },
+          }),
           { concurrency: "unbounded" }
         )
         playing = voices.some(voice => voice) ? piece : null

@@ -9,7 +9,6 @@ import {
   rate,
   samples,
   saturate,
-  scale,
   shape,
   silence,
   Stereo,

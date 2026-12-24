@@ -28,7 +28,7 @@ for (let p = 0; p <= phases; p++) {
  * cents, which moves the bridge side the way a player presses the string. `buzz` lets the string touch the bridge, so
  * its length changes with its swing. That is the sawari of a shamisen: the overtones bloom after the pluck.
  */
-export function string(random, { hz, seconds, fade, bright = 0.5, pick = 0.13, hard = 0.6, buzz = 0, bend = () => 0 }) {
+function string(random, { hz, seconds, fade, bright = 0.5, pick = 0.13, hard = 0.6, buzz = 0, bend = () => 0 }) {
   const out = silence(seconds)
   for (const [detune, last, part] of [
     [1, fade, 0.62],

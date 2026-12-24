@@ -1,3 +1,4 @@
+import { other } from "../fight/bout.ts"
 import { arena, freezes, type Impact, type Look } from "../fight/model.ts"
 import { moves } from "../fight/moves.ts"
 import type { Services } from "../game/game.ts"
@@ -112,7 +113,7 @@ const hand = (by: Look) => (by === 0 ? 1.03 : 0.94)
 export function react(impact: Impact, looks: readonly [Look, Look]): Reaction {
   const { by, id, kind, note, strength, x, y } = impact
   const attacker = looks[by]
-  const victim = looks[by === 0 ? 1 : 0]
+  const victim = looks[other(by)]
   const play = (sound: Sound, options?: Options) => cue(sound, id, x, options)
   const clay = (size: "light" | "heavy", options?: Options) =>
     play(victim === 0 ? `porcelain-${size}` : `raku-${size}`, {

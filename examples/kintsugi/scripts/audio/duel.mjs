@@ -458,9 +458,6 @@ function danger() {
     0.7
   )
 }
-
-/** The rendered length in seconds, which `sound.ts` needs to know. */
-export const duelSeconds = length / 48000
 export const duel = [
   ["duel-calm", calm],
   ["duel-fight", fight],

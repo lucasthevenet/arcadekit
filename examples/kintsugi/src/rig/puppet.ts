@@ -1,3 +1,4 @@
+import { opposite } from "../fight/bout.ts"
 import { mark } from "../fight/model.ts"
 import type { Limb } from "../fight/moves.ts"
 import type { Body } from "../render/shot.ts"
@@ -6,7 +7,7 @@ import { shift, type Cue } from "./acts.ts"
 import { createBlend } from "./blend.ts"
 import { casts, type Cast } from "./casts.ts"
 import { createCords } from "./cords.ts"
-import { gather, whole } from "./gather.ts"
+import { gather } from "./gather.ts"
 import { add, clamp, mix, place, scale, sub, type Frame, type V3 } from "./math.ts"
 import { partIndex } from "./parts.ts"
 import { glow, haste, struck } from "./roles.ts"
@@ -22,8 +23,6 @@ export interface Puppet {
   update(moment: Moment): Body
   /** Where a part of the body is now, for trails, splashes and lights. */
   limb(limb: Limb): V3
-  /** The limb that leads the attack right now. During an Art it changes with every blow. */
-  readonly striking: Limb | undefined
 }
 
 function reach(frames: readonly Frame[], limb: Limb, open: { readonly L: boolean; readonly R: boolean }): V3 {
@@ -44,7 +43,6 @@ const dress = (look: 0 | 1) => ({ look, skirt: createSkirt(look), cords: createC
 export function createPuppet(seat: 0 | 1): Puppet {
   let frames: Frame[] = []
   let palms = { L: false, R: false }
-  let leading: Limb | undefined
   const blend = createBlend()
   let wear: ReturnType<typeof dress> | undefined
   let seen = { tick: -1, turn: -1, frame: 0, from: 0 }
@@ -63,7 +61,7 @@ export function createPuppet(seat: 0 | 1): Puppet {
     const pose = cast.acts.broken({ ...cue, t: 0 })
     const body = stand(solve(cast.build, pose, ground - y), x, y, 0, fighter.facing)
     const pieces = createShatter(body, cast.boxes, {
-      toward: blow?.toward ?? (fighter.facing === 1 ? -1 : 1), speed: [fighter.vx * 60, fighter.vy * 60, 0],
+      toward: blow?.toward ?? (opposite(fighter.facing)), speed: [fighter.vx * 60, fighter.vy * 60, 0],
       // `whole` is the turn after `broken`.
       seed: (fighter.action === "broken" ? fighter.turn : fighter.turn - 1) * 7 + seat
     })
@@ -71,9 +69,6 @@ export function createPuppet(seat: 0 | 1): Puppet {
   }
 
   return {
-    get striking() {
-      return leading
-    },
     limb: limb => reach(frames, limb, palms),
     update(moment) {
       const { duel, at, alpha, seconds } = moment
@@ -96,7 +91,7 @@ export function createPuppet(seat: 0 | 1): Puppet {
       clock = now
 
       const cue: Cue = {
-        t, left: fighter.stun > 0 ? fighter.frame + fighter.stun - t : 0, fighter, other,
+        t, left: fighter.stun > 0 ? fighter.frame + fighter.stun - t : 0, fighter,
         away: (at[1 - seat]!.x - x) * fighter.facing, above: at[1 - seat]!.y - y, y
       }
       const goal = cast.acts[role](cue)
@@ -107,7 +102,7 @@ export function createPuppet(seat: 0 | 1): Puppet {
         playing = act
         facing = fighter.facing
       }
-      leading = striking(fighter, t)
+      const leading = striking(fighter, t)
       const floor = ground - y
       let pose = blend.settle(goal, step, haste(role))
       if (leading) {
@@ -120,8 +115,12 @@ export function createPuppet(seat: 0 | 1): Puppet {
       }
       palms = { L: pose.openL, R: pose.openR }
 
-      const loose = role === "broken" || role === "whole" && t < whole
       if (role !== "broken" && role !== "whole") fallen = undefined
+      if (wear?.look !== fighter.look) wear = dress(fighter.look)
+      const { skirt, cords } = wear
+      const wind = windAt(duel.round, seconds, x)
+      // While a blow hangs in the air the silk goes on, slowly.
+      const flow = duel.freeze > 0 ? step * 0.35 : step
       // While the last blow hangs in the air the body is still whole, and is thrown into the pose it breaks from.
       if (role === "broken" && t > 0) {
         const wreck = shatter(cast, cue, moment)
@@ -133,12 +132,12 @@ export function createPuppet(seat: 0 | 1): Puppet {
         frames = stand(solve(cast.build, pose, floor), home, y, 0, way)
         if (role === "whole") {
           const { pieces, last } = shatter(cast, cue, moment)
+          // The plates fly to where they will hang.
+          skirt.update(frames, flow, wind)
           frames = gather(pieces.at(last), frames, home, fighter.turn * 7 + seat, t)
         }
       }
 
-      if (wear?.look !== fighter.look) wear = dress(fighter.look)
-      const { skirt, cords } = wear
       const hips = frames[partIndex.pelvis!]!.at
       const moved = root ? sub(hips, root) : ([0, 0, 0] as const)
       if (Math.hypot(...moved) > 0.35 + 24 * step) {
@@ -146,11 +145,8 @@ export function createPuppet(seat: 0 | 1): Puppet {
         cords.carry(moved)
       }
       root = hips
-      const wind = windAt(duel.round, seconds, x)
-      // While the blow hangs in the air the silk goes on, slowly.
-      const flow = duel.freeze > 0 ? step * 0.35 : step
-      if (loose) skirt.reset()
-      else skirt.update(frames, flow, wind)
+      if (role === "broken") skirt.reset()
+      else if (role !== "whole") skirt.update(frames, flow, wind)
       cords.update(frames, flow, wind)
 
       return {

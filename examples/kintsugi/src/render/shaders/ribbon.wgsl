@@ -4,7 +4,7 @@ struct Point {
   look: vec4f, // age in seconds, half the width, ribbon, 1 for gold
   tail: vec4f, // metres of the whole ribbon, seed
 }
-struct How { view: vec4f } // 1 for the mirror image, 1 for the pass that only adds light
+struct How { view: vec4f } // 1 for the mirror image
 @group(0) @binding(4) var<uniform> how: How;
 @group(0) @binding(5) var<storage, read> points: array<Point>;
 
@@ -72,6 +72,6 @@ fn fs_main(v: V) -> @location(0) vec4f {
     light += (vec3f(0.6, 0.75, 1.0) * 1.6 + scene.sunColor.rgb * 0.25) * fresh * ink * smoothstep(0.55, 0.95, edge) * fade;
   }
   var c = vec4f(light, hide) * v.share;
-  if (how.view.x > 0.5) { c *= smoothstep(0.2, 0.6, noise2(vec2f(v.world.x * 5.0, v.world.y * 30.0 + scene.clock.x * 2.4))); }
+  if (how.view.x > 0.5) { c *= broken(v.world); }
   return c * open;
 }

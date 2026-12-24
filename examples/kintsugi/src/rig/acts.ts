@@ -11,7 +11,6 @@ export interface Cue {
   /** Ticks of stun that are left, with the fraction. */
   readonly left: number
   readonly fighter: Fighter
-  readonly other: Fighter
   /** Where the opponent stands: how far ahead, and how much higher. */
   readonly away: number
   readonly above: number

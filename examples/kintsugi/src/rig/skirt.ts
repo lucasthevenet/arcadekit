@@ -69,6 +69,7 @@ export function createSkirt(look: 0 | 1) {
   return {
     reset() {
       states = undefined
+      last = undefined
     },
     /** Move everything with a body that has been put somewhere else. */
     carry(by: V3) {

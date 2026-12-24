@@ -31,7 +31,7 @@ import { createFilm } from "../view/film.ts"
  * scale        traced pixels per output pixel
  */
 type Query = URLSearchParams
-const lab = { drawn: 0, error: "", live: false, go: (next: string) => show(new URLSearchParams(next)) }
+const lab = { drawn: 0, error: "", go: (next: string) => show(new URLSearchParams(next)) }
 Object.assign(window, { lab })
 
 let query: Query
@@ -156,7 +156,6 @@ const Lab = Scene.local({ name: "Lab" })
 const view = screen.builder.scene(Lab.logic({})).make({
   size: [1280, 720],
   view(h) {
-    lab.live = screen.live
     if (screen.live) {
       frozen ??= compose()
       const first = lab.drawn++ === 0

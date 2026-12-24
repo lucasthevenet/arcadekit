@@ -1,9 +1,10 @@
-import { add, cross, normalize, scale, sub, type Frame, type V3 } from "../rig/math.ts"
+import { add, normalize, scale, type Frame, type V3 } from "../rig/math.ts"
 import { sagiBoxes } from "../rig/sagi.ts"
 import { tetsuBoxes } from "../rig/tetsu.ts"
-import { propBoxes } from "./props.ts"
 import { kinds, palmSlot, parts, partCount, slotsPerFighter, type Box } from "../rig/parts.ts"
+import { basis } from "./aim.ts"
 import { limits, offsets, sceneFloats, strides } from "./layout.ts"
+import { propBoxes } from "./props.ts"
 import type { Body, Camera, Shot } from "./shot.ts"
 
 export const boxesOf = (look: 0 | 1) => (look === 0 ? sagiBoxes : tetsuBoxes)
@@ -31,13 +32,13 @@ export class SceneBuffer {
     if (fresh) data.copyWithin(offsets.before, offsets.camera, offsets.camera + strides.camera)
     const m = shot.mood
     data.set([render[0], render[1], 1 / render[0], 1 / render[1]], offsets.size)
-    data.set([shot.seconds, shot.step, this.#frame, 0], offsets.clock)
+    data.set([shot.seconds, 0, this.#frame, 0], offsets.clock)
     data.set([...normalize(m.sun), m.sunSoftness], offsets.sun)
     data.set([...m.sunColor, m.sunDisc], offsets.sunColor)
-    data.set([...m.ambient, shot.finish.exposure], offsets.ambient)
+    data.set([...m.ambient, 0], offsets.ambient)
     data.set([...m.fog, m.fogDensity], offsets.fog)
     data.set([m.rain, m.wind, m.lightning, m.mist], offsets.weather)
-    data.set([m.stage, m.bolt, 5, 0], offsets.stage)
+    data.set([m.stage, m.bolt, 0, 0], offsets.stage)
 
     let part = 0
     let group = 0
@@ -51,7 +52,7 @@ export class SceneBuffer {
         const from = wound
         for (const w of body.wounds) {
           if (w.part !== i || wound >= limits.wounds) continue
-          data.set([...w.at, w.radius, w.gold, w.heat, wound, w.hole], offsets.wounds + wound * strides.wound)
+          data.set([...w.at, w.radius, w.gold, w.heat, 0, 0], offsets.wounds + wound * strides.wound)
           wound++
         }
         const spec = parts[i]!
@@ -85,13 +86,7 @@ export class SceneBuffer {
   }
 
   #camera(at: number, camera: Camera, aspect: number, jitter: readonly [number, number]) {
-    const forward = normalize(sub(camera.target, camera.eye))
-    const flat = normalize(cross(forward, [0, 1, 0]))
-    const above = cross(flat, forward)
-    const c = Math.cos(camera.roll)
-    const s = Math.sin(camera.roll)
-    const right = add(scale(flat, c), scale(above, s))
-    const up = add(scale(above, c), scale(flat, -s))
+    const { forward, right, up } = basis(camera)
     this.data.set(
       [...camera.eye, Math.tan(camera.fov / 2), ...right, aspect, ...up, jitter[0], ...forward, jitter[1]],
       at

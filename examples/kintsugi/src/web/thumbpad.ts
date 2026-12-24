@@ -1,5 +1,4 @@
-import type { Fighter } from "../fight/model.ts"
-import { maxGold } from "../fight/model.ts"
+import { type Fighter, maxGold } from "../fight/model.ts"
 import { stick, thumbs } from "../game/thumbs.ts"
 import { Menu } from "../game/menu.ts"
 import type { H } from "./ink.ts"

@@ -17,7 +17,6 @@ struct V {
   @location(4) @interpolate(flat) normal: vec3f,
 }
 fn pick(i: u32, salt: f32) -> f32 { return hash21(vec2f(f32(i) * 1.37 + 0.5, salt)); }
-fn about(axis: vec3f, a: f32, v: vec3f) -> vec3f { let c = cos(a); return v * c + cross(axis, v) * sin(a) + axis * dot(axis, v) * (1.0 - c); }
 
 @vertex
 fn vs_main(@builtin(vertex_index) vertex: u32, @builtin(instance_index) i: u32) -> V {
@@ -123,6 +122,6 @@ fn fs_main(v: V) -> @location(0) vec4f {
       c = v.tint * (exp(-sq((r - 0.78) * wide)) + 1.4 * exp(-r * r * 30.0) * (1.0 - smoothstep(0.0, 0.25, v.look.w))) * (1.0 - smoothstep(0.93, 1.0, r));
     }
   }
-  if (under > 0.5) { c *= v.look.z * smoothstep(0.2, 0.6, noise2(vec2f(v.world.x * 5.0, v.world.y * 30.0 + scene.clock.x * 2.4))); }
+  if (under > 0.5) { c *= v.look.z * broken(v.world); }
   return max(c, vec4f(0.0)) * open;
 }

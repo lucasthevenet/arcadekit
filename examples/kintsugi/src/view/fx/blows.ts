@@ -3,7 +3,7 @@ import type { V3 } from "../../rig/math.ts"
 import type { Emitter } from "./emitter.ts"
 
 /** What a strike throws into the air, once, at the moment it lands. */
-export interface Blow {
+interface Blow {
   readonly kind: Impact["kind"]
   readonly at: V3
   readonly toward: 1 | -1

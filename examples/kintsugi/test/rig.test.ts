@@ -10,6 +10,7 @@ import { partIndex, parts } from "../src/rig/parts.ts"
 import { createPuppet, type Puppet } from "../src/rig/puppet.ts"
 import { sagiBoxes, sagiBuild } from "../src/rig/sagi.ts"
 import { bed } from "../src/rig/skeleton.ts"
+import { striking } from "../src/rig/strikes.ts"
 import { tetsuBoxes, tetsuBuild } from "../src/rig/tetsu.ts"
 
 const looks = [0, 1] as const
@@ -108,11 +109,11 @@ describe.each(looks)("the rig of fighter %i", look => {
   })
 
   it.each(moveIds.filter(id => !moves[look][id].shot))("%s strikes where its hit box is", id => {
-    const { startup, box, limb } = moves[look][id]
+    const { startup, box } = moves[look][id]
     const y = id.startsWith("air") || id === "dive" ? 0.8 : 0
     const puppet = createPuppet(0)
     play(puppet, look, id, startup, { y })
-    const [x, high] = puppet.limb(limb === "both" ? puppet.striking! : limb)
+    const [x, high] = puppet.limb(striking({ ...begin(props(look)).fighters[0], action: id }, startup)!)
     const beyond = (at: number, centre: number, size: number) => Math.max(0, Math.abs(at - centre) - size / 2)
     expect(Math.hypot(beyond(x, box.x, box.w), beyond(high - y, box.y, box.h))).toBeLessThan(0.25)
   })

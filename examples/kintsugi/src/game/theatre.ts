@@ -1,5 +1,6 @@
 import { Input, Scene } from "arcadekit"
 import { Schema } from "effect"
+import { clamp } from "../fight/bout.ts"
 import { Duel } from "../fight/duel.ts"
 import { Screen } from "./menu.ts"
 
@@ -45,7 +46,6 @@ export const Theatre = Scene.local({
   input: Lens,
   model: Photo
 })
-const within = (low: number, high: number, n: number) => Math.min(high, Math.max(low, n))
 export const TheatreLogic = Theatre.logic({
   uses: [Scene.optional(Duel)],
   init: () => opening,
@@ -57,9 +57,9 @@ export const TheatreLogic = Theatre.logic({
     const drag = input.Drag && model.dragged ? 1 : 0
     return $.set({
       yaw: model.yaw + input.Turn * 0.025 - drag * (input.X - model.x) * 1.8,
-      pitch: within(-0.35, 1.35, model.pitch + input.Tilt * 0.018 + drag * (input.Y - model.y) * 1.2),
-      distance: within(0.9, 9, model.distance * (1 + input.Dolly * 0.03)),
-      aperture: within(0, 0.08, model.aperture + input.Open * 0.0006),
+      pitch: clamp(-0.35, 1.35, model.pitch + input.Tilt * 0.018 + drag * (input.Y - model.y) * 1.2),
+      distance: clamp(0.9, 9, model.distance * (1 + input.Dolly * 0.03)),
+      aperture: clamp(0, 0.08, model.aperture + input.Open * 0.0006),
       dragged: input.Drag, x: input.X, y: input.Y
     })
   }

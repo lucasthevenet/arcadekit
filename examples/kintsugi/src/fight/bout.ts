@@ -20,6 +20,7 @@ export interface Bout {
 }
 
 export const other = (seat: Look): Look => seat === 0 ? 1 : 0
+export const opposite = (side: 1 | -1): 1 | -1 => side === 1 ? -1 : 1
 export const seats = [0, 1] as const
 
 /** Begin an action, even if it is the one already going on. */

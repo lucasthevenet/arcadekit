@@ -178,7 +178,7 @@ const launcher = act("launcher", at => {
 })
 
 /** In the air he hangs like a boulder, knees wide. */
-export const aloft: Pose = pose(guard, {
+const aloft: Pose = pose(guard, {
   hips: [0, 0.96, 0], hipTurn: [0.2, -0.65, 0], spine: [0.25, -0.05, 0], head: [0.1, -0.42, 0],
   footL: [0.32, 0.42, -0.24], soleL: [0.2, -0.1, 0], kneeL: [0.8, 0.8, -0.7],
   footR: [-0.24, 0.36, 0.26], soleR: [0.5, -0.5, 0], kneeR: [0.7, 0.5, 0.9], handL: [0.56, 1.4, -0.58],

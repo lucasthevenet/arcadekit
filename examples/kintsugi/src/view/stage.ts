@@ -6,7 +6,7 @@ import { boltAngle, boltAt, lightningAt, stormClock } from "../game/storm.ts"
 
 const kinds = { slab: 0, crag: 1, lantern: 2, boat: 3 } as const
 
-export interface Setting {
+interface Setting {
   readonly mood: Mood
   readonly props: readonly Prop[]
   readonly lights: readonly Light[]
@@ -110,7 +110,7 @@ export function daylight({ phase, phaseTick }: DuelState) {
 }
 
 /** Light that comes and goes at once, 0..1. */
-export interface Glare {
+interface Glare {
   /** How much of the lightning a player wants to see. */
   readonly lightning: number
   /** How far the blow that breaks a fighter whitens the light right now. */

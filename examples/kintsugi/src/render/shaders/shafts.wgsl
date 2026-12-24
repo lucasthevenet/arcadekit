@@ -1,3 +1,4 @@
+#include "math.wgsl"
 // Light from the disc of the sun that streams past whatever stands in front of it. The first pass gathers the bright sky
 // along the way to the sun, the second closes the gaps between its steps.
 struct Shafts { sun: vec4f, how: vec4f } // uv, share of the way, 1 for the first pass; then the least and the full brightness
@@ -15,7 +16,7 @@ fn light(uv: vec2f) -> vec3f {
 @fragment
 fn fs_main(@builtin(position) pixel: vec4f, @location(0) uv: vec2f) -> @location(0) vec4f {
   let way = (shafts.sun.xy - uv) * shafts.sun.z;
-  let offset = fract(52.9829189 * fract(dot(pixel.xy, vec2f(0.06711056, 0.00583715))));
+  let offset = interleaved(pixel.xy, 0.0);
   var sum = vec3f(0.0); var weight = 0.0;
   for (var i = 0; i < 18; i++) {
     let along = (f32(i) + offset) / 18.0; let w = 1.0 - along * 0.55 * shafts.sun.w;

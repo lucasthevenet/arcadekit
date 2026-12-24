@@ -3,7 +3,7 @@ import { cross, dot, normalize, scale, type Frame, type V3 } from "./math.ts"
 /** Rotations as unit quaternions, for pieces that tumble freely. */
 export type Quat = readonly [x: number, y: number, z: number, w: number]
 
-export const still: Quat = [0, 0, 0, 1]
+const still: Quat = [0, 0, 0, 1]
 
 export const times = (a: Quat, b: Quat): Quat => [
   a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],

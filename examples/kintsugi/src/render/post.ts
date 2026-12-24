@@ -17,7 +17,7 @@ const tile = 24
 const aperture = 0.009
 /** Seconds during which the film is exposed. On a slow machine a share of the frame would smear the picture. */
 const shutter = 0.55 / 60
-/** Metres behind the fighters where the veil, the shafts and the prints count as background. */
+/** Metres behind the fighters where the veil and the prints count as background. */
 const depthOfStage = 1.7
 
 /**

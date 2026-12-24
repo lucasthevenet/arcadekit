@@ -36,7 +36,8 @@ export function screens(services: Services, world: World, link?: () => LinkStats
       const menu = menuOf(h, m)
       return h.main.attrs({ "data-screen": m.screen, "data-panel": m.panel ?? undefined })
         .class(!m.settings.flashes && "calm")
-        .on("pointerdown", event => event.pointerType === "touch" && !m.touch ? Menu.Touch : undefined).children(
+        .on("pointerdown", event => event.pointerType === "touch" && !m.touch ? Menu.Touch : undefined)
+        .on("pointermove", event => event.pointerType === "mouse" && m.touch ? Menu.Mouse : undefined).children(
         h.children.theatre(theatre),
         h.children.duel(duel),
         m.panel === "help" ? helpSheet(h, m, menu, h.get(Input.Bindings)!)
@@ -102,7 +103,9 @@ function titleScreen(h: H, m: GameModel, menu: Drawer) {
 function trouble(h: H, status: "connecting" | "live" | "lost" | "desynced" | "rejected" | undefined) {
   if (status === undefined || status === "live") return null
   return h.p.class("trouble").attr("role", "status").children(
-    status === "connecting" ? "Calling the far end…" : "The far end is gone. Press R to call again, or Escape to leave."
+    status === "connecting" ? "Calling the far end…" : "The far end is gone. Press R to call again.",
+    // The pause button of a thumb belongs to a duel, and there is none.
+    h.button.attr("type", "button").on("click", Menu.Back).children("Menu")
   )
 }
 

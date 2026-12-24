@@ -1,5 +1,6 @@
 import { Input, Scene, Session } from "arcadekit"
 import type { Effect } from "effect"
+import { other } from "../fight/bout.ts"
 import { Duelist } from "../fight/controls.ts"
 import { Duel, DuelLogic } from "../fight/duel.ts"
 import type { DuelProps, DuelState, Impact, Look } from "../fight/model.ts"
@@ -69,9 +70,10 @@ const unheard: GameModel["heard"] = { tick: -1, impact: 0, phase: "" }
 function count(tally: Tally, seat: Look, duel: DuelState, fresh: readonly Impact[]): Tally {
   const mine = fresh.filter(impact => impact.by === seat)
   const of = (...kinds: readonly Impact["kind"][]) => mine.filter(impact => kinds.includes(impact.kind)).length
-  const rival = duel.fighters[seat === 0 ? 1 : 0]
+  const rival = duel.fighters[other(seat)]
   return {
-    hits: tally.hits + of("hit", "heavy", "throw"),
+    // The catch of a throw does nothing yet. What lands is the slam after it, a heavy blow.
+    hits: tally.hits + of("hit", "heavy"),
     parries: tally.parries + of("parry"),
     throws: tally.throws + of("throw"),
     mends: tally.mends + of("mend"),
@@ -104,7 +106,7 @@ export function gameLogic(services: Services) {
       // The same rules behind another session: here this machine predicts, and rolls back when it guessed wrong. The
       // far end has a clock of its own, so nothing here can stop the match.
       duel: model.mode === "link" && !settled(model) ? Session.online(DuelLogic, {
-        room: roomOf(model.attempt, model.looks), props: linkProps(model.looks), seats: 2
+        key: matchOf(model), room: roomOf(model.attempt, model.looks), props: linkProps(model.looks), seats: 2
       }) : Session.local(DuelLogic, {
         key: matchOf(model),
         seed: services.seed + model.attempt,
@@ -159,6 +161,8 @@ export function gameLogic(services: Services) {
       Touch: $ => $.model.touch ? $ : thumbBindings.reduce(
         (all, binding) => all.send(Input.Bindings, new Input.Rebind({ seat: 0, binding })), $.evolve({ touch: true })
       ),
+      Mouse: $ => $.model.touch
+        ? $.evolve({ touch: false }).send(Input.Bindings, new Input.ResetBindings({ seat: 0 })) : $,
       Photo($) {
         const { behind, panel, screen } = $.model
         if (panel || settled($.model)) return $

@@ -211,7 +211,6 @@ export class Renderer {
     // A target's own textures are replaced when it is resized, so bind the current ones.
     resolve.set({ traced: this.#traced.colors[0], motion: this.#traced.colors[1]!, how: { size: [inner[0], inner[1], width, height], jitter: [jitter[0], jitter[1], Number(shot.cut || resized || frame === 0), 0] } })
     const now = this.#history[turn]!
-    const { finish } = shot
     this.#overlay.prepare(shot)
     this.#post.prepare(shot)
 
@@ -231,13 +230,7 @@ export class Renderer {
       })
       this.#post.run(f)
     })
-    Object.assign(this.output, {
-      finish: {
-        bloom: finish.bloom, exposure: finish.exposure, vignette: finish.vignette, grain: finish.grain,
-        seconds: shot.seconds % 10, shift: finish.shift, fade: finish.fade, spare: 0
-      },
-      ...this.#post.output, linear: this.#linear
-    })
+    Object.assign(this.output, this.#post.output)
   }
 
   /** True when the frames before this one no longer fit. They are as large as the output, whatever the traced size is. */

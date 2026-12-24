@@ -1,3 +1,4 @@
+#include "math.wgsl"
 // What is out of focus, at half size. Alpha says how much of it the lens should show.
 struct Optics { lens: vec4f, size: vec4f } // focus, blur of the far sky, most blur; then width, height
 @group(0) @binding(0) var<uniform> optics: Optics;
@@ -12,7 +13,7 @@ fn disc(away: f32) -> f32 { return min(abs(1.0 - optics.lens.x / max(away, 0.05)
 fn fs_main(@builtin(position) pixel: vec4f, @location(0) uv: vec2f) -> @location(0) vec4f {
   let texel = 1.0 / optics.size.xy;
   let depth = textureSampleLevel(traced, linear, uv, 0.0).a; let own = disc(depth);
-  let spin = fract(52.9829189 * fract(dot(pixel.xy, vec2f(0.06711056, 0.00583715)))) * 6.2831853;
+  let spin = interleaved(pixel.xy, 0.0) * 6.2831853;
   var sum = min(textureSampleLevel(picture, linear, uv, 0.0).rgb, vec3f(30.0)); var weight = 1.0; var near = 0.0;
   for (var i = 1; i <= 26; i++) {
     let r = sqrt(f32(i) / 26.0) * optics.lens.z; let a = f32(i) * 2.39996323 + spin;

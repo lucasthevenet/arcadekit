@@ -1,3 +1,4 @@
+#include "squash.wgsl"
 // Film: exposure, tone, the grade of the stage, grain. `lens.wgsl` made the picture.
 struct Finish { bloom: f32, exposure: f32, vignette: f32, grain: f32, seconds: f32, shift: f32, fade: f32, spare: f32 } // spare: stage
 @group(0) @binding(0) var<uniform> finish: Finish;
@@ -33,8 +34,6 @@ fn grade(developed: vec3f) -> vec3f {
   return v * light + shade * (1.0 - smoothstep(0.0, 0.45, luma));
 }
 
-fn squash(c: vec3f) -> vec3f { return c / (1.0 + max(c.r, max(c.g, c.b))); }
-fn expand(c: vec3f) -> vec3f { return c / max(1.0 - max(c.r, max(c.g, c.b)), 1e-3); }
 fn tap(uv: vec2f) -> vec3f { return squash(textureSampleLevel(picture, linear, uv, 0.0).rgb); }
 
 /** A cheap lens bends each colour differently. Seven steps through the spectrum leave no separate red and blue copies. */

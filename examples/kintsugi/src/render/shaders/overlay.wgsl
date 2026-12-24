@@ -31,6 +31,10 @@ fn reflected(p: vec3f) -> vec3f {
   let deep = min(p.y, 2.0);
   return vec3f(p.x + sway.x * (0.02 + deep * 0.13), -p.y * (1.0 + sway.y * 0.22), p.z);
 }
+/** Small waves tear the mirror image of a light into stripes. */
+fn broken(p: vec3f) -> f32 { return smoothstep(0.2, 0.6, noise2(vec2f(p.x * 5.0, p.y * 30.0 + scene.clock.x * 2.4))); }
+/** Turn a vector around an axis. */
+fn about(axis: vec3f, a: f32, v: vec3f) -> vec3f { let c = cos(a); return v * c + cross(axis, v) * sin(a) + axis * dot(axis, v) * (1.0 - c); }
 /** How much of itself the lake shows from here. */
 fn mirrorShare(p: vec3f) -> f32 {
   let eye = scene.camera.eye.xyz;
