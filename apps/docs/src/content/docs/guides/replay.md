@@ -3,13 +3,13 @@ title: "Replay and debug a run"
 topics: [replay]
 ---
 
-A recording holds what went into a session: the seed, the props, who was in the match and what each player did on each tick. The rules are deterministic, so the logic turns the same input back into the same run. The [replay example](../../../../../../examples/race/play-replay.ts) records a race and replays it.
+A recording holds what went into a session: the seed, the props, who was in the match and what each player did on each tick. The rules are deterministic, so the logic turns the same input back into the same run. This snippet records [the race the library tests run](../../../../../../test/fixtures/race/race.ts) and replays it.
 
 ```ts
 import { Effect } from "effect"
 import { Session } from "arcadekit"
 import { Replay } from "arcadekit/replay"
-import { Pad, Race, RaceLogic } from "./examples/race/race.ts"
+import { Pad, Race, RaceLogic } from "./race.ts"
 
 const inspect = Effect.gen(function*() {
   const live = yield* Session.run(

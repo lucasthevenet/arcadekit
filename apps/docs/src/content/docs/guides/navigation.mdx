@@ -62,4 +62,4 @@ The budget counts expanded cells or faces. Equal A* scores favor the higher cost
 
 Use `Nav.gridSchema`, `Nav.meshSchema`, `Nav.searchSchema` and `Nav.resultSchema` in scene models and ECS resources. A checkpoint stores the map, endpoints and expansion count for each pending search. Restoring it rebuilds the search by repeating those expansions once. For many agents sharing a large map, saving completed results alone reduces checkpoint size and restore work.
 
-Run `pnpm run test:navigation` to check a 450-tick replay across Node and Chromium and exercise the Harbor Pilot controls. `pnpm run bench:navigation` compares immediate and budgeted searches on the same 96 × 64 grid, checks that each result matches and reports total and per-tick timings.
+Run `pnpm run test:navigation` to check a 450-tick replay across Node and Chromium and exercise the controls of a boat that plans its route. `pnpm run bench:navigation` compares immediate and budgeted searches on the same 96 × 64 grid, checks that each result matches and reports total and per-tick timings.

@@ -1,6 +1,6 @@
 # @arcadekit/three
 
-Three.js views for [Arcadekit](https://github.com/lucasthevenet/arcadekit). Install with the matching version of `arcadekit`, `effect@^4.2.1` and `three@^0.187.0`. For TypeScript, add `@types/three@^0.187.0`.
+Three.js views for [Arcadekit](https://github.com/lucasthevenet/arcadekit). Install with the matching version of `arcadekit`, `effect@^4.2.1` and `three@^0.187.0`. For TypeScript, add `@types/three@^0.187.0`. [Afterglow](https://github.com/lucasthevenet/arcadekit/tree/main/examples/afterglow) is a complete game drawn with this package.
 
 ```ts
 import { Three } from "@arcadekit/three"
@@ -17,7 +17,7 @@ const RinkView = Three.scene(RinkLogic).make({
 const run = Effect.scoped(Browser.run(Browser.game(RinkView), element, { actions: [Pad] }))
 ```
 
-For a 3D world with HTML controls, put `h.viewport(RinkView)` inside a `Browser.scene(RinkLogic)` view. See [Domino Run](https://github.com/lucasthevenet/arcadekit/blob/main/examples/dominoes/dominoes-view.ts) for a timer over a Three.js board.
+For a 3D world with HTML controls, put `h.viewport(RinkView)` inside a `Browser.scene(RinkLogic)` view. HTML placed over the viewport with CSS can show a timer or a score.
 
 A view receives `(h, model)`. Return drawing nodes and child placements together in paint order, and `null` to skip a node. To draw a tree on one surface, draw each child the logic selected with `h.children.track(Track)`, where `Track` is `Three.scene(TrackLogic).make({ view })`. Children inherit the root's `size` and paint in placement order. `Browser.game` opens one simulation and plays it. A game with menus has a `Scene.local` root of its own. See [Compose scenes](https://arcadekit.dev/guides/composition/). `Three.gltf` creates an asset reference for a self-contained GLB or embedded glTF. Caller-supplied geometries and materials stay caller-owned.
 
@@ -41,4 +41,4 @@ const renderer = Three.configure({ graph })
 
 For a depth-aware effect, create `const world = RenderGraph.panel()` and use `h.camera("eye", { panel: world })`. Bind `world.color` and `world.depth` in `uniforms`. A callback such as `inverseProjection: ({ camera }) => camera.projectionMatrixInverse` reads the camera that drew that panel. Each matching placement runs its own graph before the next panel draws. The renderer owns targets and materials through resize, recovery and disposal.
 
-See [Lantern Hill](https://github.com/lucasthevenet/arcadekit/blob/main/examples/lighting/lighting-three.ts) for an outline followed by a quarter-resolution glow and the [render passes guide](https://arcadekit.dev/guides/lighting/) for composition and migration.
+A pass can run at a fraction of the surface size, for example a quarter-resolution glow after an outline. See the [render passes guide](https://arcadekit.dev/guides/lighting/) for composition and migration.

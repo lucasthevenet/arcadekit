@@ -1,37 +1,12 @@
-// IDs match examples/<id>/play-<id>.mjs. Only the standalone clients are published.
+/**
+ * The playable examples. An ID names the package in examples/<id>, the page at /play/<id>/
+ * and the 1200 by 600 cover in public/covers/<id>.jpg. Each guide is a label and a slug.
+ */
 export const games = [
-  ["sprites", "Cloud Cart", "Switch rails to collect stars on a mountain route.", "sprites"],
-  ["dominoes", "Domino Run", "Tip the first tile and follow the chain in 3D.", "physics3d"],
-  ["ai", "Pollen Patrol", "Send the bee out for nectar and change the weather.", "ai"],
-  ["abilities", "Skybloom", "Combine rain and sunlight to grow a floating garden.", "abilities"],
-  ["spatial", "Orbit Survey", "Drag across the sky to find nearby satellites.", "math"],
-  ["profiling", "Peg Drop", "Drop marbles and inspect contacts, timings and memory.", "profiling"],
-  ["input", "Gate Rush", "Steer two ships with keys, touch or gamepads.", "input"],
-  ["navigation", "Harbor Pilot", "Place buoys and watch the boat plan a detour.", "navigation"],
-  ["level", "Alpine Post", "Deliver letters across five streamed maps.", "level"],
-  ["inventory", "Moonbrew", "Gather ingredients and brew three orders.", "inventory"],
-  ["dialogue", "The Last Ferry", "Talk to Moss and light a path home.", "dialogue"],
-  ["progression", "Reef Runner", "Collect pearls and spend skill points.", "progression"],
-  ["turns", "Orchard Draft", "Predict which fruit will be left after each draft.", "turns"],
-  ["timers", "Starfall", "Catch the stars before they fade.", "time"],
-  ["constraints", "Bell Walk", "Cross a swinging bridge and ring the bells.", "constraints"],
-  ["animation", "Puffin Post", "Time a delivery with the puffin’s flight.", "animation"],
-  ["timeline", "Moonrise Crossing", "Scrub through a cutscene and skip to the harbor.", "timeline"],
-  ["camera", "Twin Trails", "Guide two rovers with split views and a minimap.", "camera"],
-  ["lighting", "Lantern Hill", "Compare lighting and detail levels at sunset.", "lighting"],
-  ["particles", "Night Bloom", "Draw a ribbon of sparks and trigger bursts.", "particles"],
-  ["quality", "Star Census", "Pan through stars and tune the rendering budget.", "quality"],
-  ["accessibility", "Bell Garden", "Play a melody in English or Arabic.", "accessibility"],
-  ["commands", "Trail Radio", "Change routes to cancel a pending forecast.", "commands"],
-  ["plugins", "Kite Festival", "Restore a flight using compatible plugins.", "plugins"],
-  ["worker", "Little Current", "Guide a shoal simulated in a web worker.", "worker"],
-  ["outbox", "Parcel Pier", "Recover a delivery after losing the reply.", "outbox"],
-  ["pong", "Lumen Court", "Reverse your paddle to return the ball.", "game"],
-  ["rally", "Slipstream", "Practice while searching, then race a second client.", "game"],
-  ["server", "Rally Bay", "Play against the computer on a local connection.", "server"],
-  ["rooms", "Windward Cup", "Race solo and reconnect after dropping the link.", "rooms"],
-  ["replication", "Lantern Reef", "Switch between pilot and spectator views.", "replication"],
-  ["testing", "Echo Pass", "Fly through hoops under different network conditions.", "advanced"],
-  ["rollback", "Rollback Lab", "Compare a delayed input with the corrected timeline.", "multiplayer"],
-  ["inspector", "Couriers", "Send a parcel and inspect the recorded ticks.", "inspector"]
+  {
+    id: "afterglow",
+    name: "Afterglow",
+    text: "An anti-gravity racer above a sea of clouds, drawn with Three.js. The race is one deterministic simulation with an ECS world, so the same scene flies the demo behind the title, holds still for a pause and goes back in time when you rewind. Its models, shaders and sounds are all made by code.",
+    guides: [["Entities and systems", "ecs"], ["Three.js views", "renderers"], ["Compose scenes", "composition"]]
+  }
 ] as const

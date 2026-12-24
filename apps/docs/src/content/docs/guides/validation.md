@@ -26,7 +26,7 @@ If setup fails before a report exists, inspect the first failed step in the job 
 
 ### Performance limits
 
-The [load test](../../../../../../test/production/load.browser.ts) renders the Peg Drop simulation to a temporary canvas. It drops bursts of up to 20 marbles roughly every 90 ticks. The runner checks that the host, frame history and profiler agree on committed ticks. Background intervals are excluded from foreground time.
+The [load test](../../../../../../test/production/load.browser.ts) renders a marble drop simulation to a temporary canvas. It drops bursts of up to 20 marbles roughly every 90 ticks. The runner checks that the host, frame history and profiler agree on committed ticks. Background intervals are excluded from foreground time.
 
 | Metric | Limit |
 | --- | --- |

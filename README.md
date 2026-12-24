@@ -29,8 +29,8 @@ pnpm exec vitest run --project unit test/race.test.ts
 | [packages/arcadekit](packages/arcadekit/) | Core library, public entry points and optional integrations |
 | [packages/pixi](packages/pixi/), [packages/three](packages/three/), [packages/vgpu](packages/vgpu/) | Renderer adapters and their peer dependencies |
 | [packages/rapier](packages/rapier/) | The Rapier solver for 2D and 3D physics, as Effect layers |
-| [test](test/) | Type contracts, unit tests, browser tests and end-to-end tests |
-| [examples](examples/README.md) | Runnable fixtures and instructions for checking behavior manually |
+| [test](test/) | Type contracts, unit tests, browser tests and end-to-end tests, with the small games they run in [test/fixtures](test/fixtures/) |
+| [examples](examples/README.md) | Complete games, each in a package of its own |
 | [bench](bench/) | Benchmarks for individual subsystems |
 | [apps/docs](apps/docs/README.md) | Starlight site, guide sources, reference generator and Cloudflare deployment |
 
@@ -46,7 +46,7 @@ pnpm run test:browser
 pnpm run test:e2e
 ```
 
-The browser suite uses Vitest Browser Mode. The end-to-end suite drives complete games with Playwright. Use focused scripts such as `pnpm run test:navigation` or `pnpm run bench:navigation` when working on a single subsystem. See [production validation](apps/docs/src/content/docs/guides/validation.md) for the cross-browser matrix, sustained load tests and CI results.
+The browser suite uses Vitest Browser Mode. The end-to-end suite drives the games in `test/fixtures` with Playwright. Use focused scripts such as `pnpm run test:navigation` or `pnpm run bench:navigation` when working on a single subsystem. See [production validation](apps/docs/src/content/docs/guides/validation.md) for the cross-browser matrix, sustained load tests and CI results.
 
 ## Work on the documentation
 

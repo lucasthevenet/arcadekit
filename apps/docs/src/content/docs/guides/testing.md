@@ -3,14 +3,14 @@ title: "Test a scene"
 topics: [testing]
 ---
 
-`Story.simulate` runs a simulation without a browser. It is an Effect that opens a story, so write the test with `it.effect` from `@effect/vitest`. The story itself is synchronous. Time moves only when the test says so.
+`Story.simulate` runs a simulation without a browser. It is an Effect that opens a story, so write the test with `it.effect` from `@effect/vitest`. The story itself is synchronous. Time moves only when the test says so. `race.ts` is [the race the library tests run](../../../../../../test/fixtures/race/race.ts).
 
 ```ts
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { Player } from "arcadekit"
 import { Story } from "arcadekit/testing"
-import { Pad, Race, RaceLogic } from "./examples/race/race.ts"
+import { Pad, Race, RaceLogic } from "./race.ts"
 
 const you = Player.Id.make("you")
 
@@ -71,12 +71,12 @@ Forget a stub and the test does not compile. A keyed scene takes a `Map` from ke
 
 ## Test the whole application
 
-`Story.run` takes the root view. Menus, bindings, sessions and services all run. Nothing is painted.
+`Story.run` takes the root view. Menus, bindings, sessions and services all run. Nothing is painted. The [scenes](../../../../../../test/fixtures/relay/relay.ts) and [views](../../../../../../test/fixtures/relay/relay-canvas.ts) in this snippet are a relay the library tests run, with a lobby, a pause menu and results.
 
 ```ts
 import { Input } from "arcadekit"
-import { RelayScreen } from "./examples/relay/relay-canvas.ts"
-import { Keys } from "./examples/relay/relay.ts"
+import { RelayScreen } from "./relay-canvas.ts"
+import { Keys } from "./relay.ts"
 
 const paused = Effect.scoped(Effect.gen(function*() {
   const story = yield* Story.run(RelayScreen, { actions: [Keys] })

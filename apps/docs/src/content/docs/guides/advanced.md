@@ -3,16 +3,16 @@ title: "Advanced testing"
 topics: [testing]
 ---
 
-These helpers use the production scene, input and transport code, in Node and in a browser. The [Echo Pass example](../../../../../../examples/testing/testing.ts) combines them in one offline test.
+These helpers use the production scene, input and transport code, in Node and in a browser. The [flight scene in the tests](../../../../../../test/fixtures/testing/testing.ts) combines them in one offline check.
 
 ## Generate and replay play
 
-`Property.check` plays a simulation with generated input. Each member of the roster holds controls at values their devices can produce and makes choices with data that fits. Both come from the contracts, so a case never does something a player could not do. The `invariants` a contract declares hold on every tick. Add an `invariant` to compare a commit with the one before it. Return `false` or throw to report a violation.
+`Property.check` plays a simulation with generated input. Each member of the roster holds controls at values their devices can produce and makes choices with data that fits. Both come from the contracts, so a case never does something a player could not do. The `invariants` a contract declares hold on every tick. Add an `invariant` to compare a commit with the one before it. Return `false` or throw to report a violation. `race.ts` is [the race the library tests run](../../../../../../test/fixtures/race/race.ts).
 
 ```ts
 import { Effect } from "effect"
 import { Property } from "arcadekit/testing"
-import { Race, RaceLogic } from "./examples/race/race.ts"
+import { Race, RaceLogic } from "./race.ts"
 
 const check = Property.check(RaceLogic, {
   props: { runId: "final" },

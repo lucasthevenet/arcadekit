@@ -3,15 +3,15 @@ title: "Save and resume a match"
 topics: [save]
 ---
 
-A checkpoint is one session as a JSON string: its tick, seed and roster, and every scene in it with its model, timers, random state and world. Pass it back as `resume` and the next tick continues from there. The [save example](../../../../../../examples/relay/play-save.ts) stores a paused race and reopens it.
+A checkpoint is one session as a JSON string: its tick, seed and roster, and every scene in it with its model, timers, random state and world. Pass it back as `resume` and the next tick continues from there.
 
-The menus around a session are local scenes and are not in the checkpoint. Keep what they need, such as the run's ID, beside it.
+The menus around a session are local scenes and are not in the checkpoint. Keep what they need, such as the run's ID, beside it. `race.ts` is [the race the library tests run](../../../../../../test/fixtures/race/race.ts).
 
 ```ts
 import { Effect, Schema } from "effect"
 import { Message, Scene, Session } from "arcadekit"
 import { Save } from "arcadekit/save"
-import { RaceLogic } from "./examples/race/race.ts"
+import { RaceLogic } from "./race.ts"
 
 const Run = Save.define("run", { version: 1, schema: Schema.String })
 

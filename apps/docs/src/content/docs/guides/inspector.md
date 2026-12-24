@@ -3,13 +3,13 @@ title: "Inspect a running game"
 topics: [inspector]
 ---
 
-Mount the inspector in the same Effect scope as your page during development. It works with any handle `Browser.attach` returns, whatever the view draws. The panel runs in a local iframe and has no server, network connection or dependency on Effect UI.
+Mount the inspector in the same Effect scope as your page during development. It works with any handle `Browser.attach` returns, whatever the view draws. The panel runs in a local iframe and has no server, network connection or dependency on Effect UI. `inspector.ts` holds [the courier page the library tests inspect](../../../../../../test/fixtures/inspector/inspector.ts).
 
 ```ts
 import { Effect } from "effect"
 import { Browser } from "arcadekit/browser"
 import { Inspector } from "arcadekit/inspector"
-import { Pad, SorterView } from "./examples/inspector/inspector.ts"
+import { Pad, SorterView } from "./inspector.ts"
 
 export function debug(element: HTMLElement) {
   return Effect.scoped(Effect.gen(function*() {

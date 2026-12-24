@@ -7,12 +7,12 @@ A render graph turns a camera image or a whole surface into a new color image. C
 
 ## Outline a world and leave the HUD alone
 
-[Lantern Hill](../../../../../../examples/lighting/lighting-three.ts) outlines the windmill, then adds a soft glow. The same effects work on a child view. Bind a panel to the world camera and put the HUD after the child in paint order.
+The [windmill in the tests](../../../../../../test/fixtures/lighting/lighting-three.ts) has an outline and then a soft glow. This snippet imports both from its source. The same effects work on a child view. Bind a panel to the world camera and put the HUD after the child in paint order.
 
 ```ts
 import { Scene } from "arcadekit"
 import { RenderGraph, Three } from "@arcadekit/three"
-import { outline, bloom } from "./examples/lighting/lighting-three.ts"
+import { outline, bloom } from "./lighting-three.ts"
 
 const WorldLogic = Scene.simulation({ name: "World" }).logic({})
 const GameLogic = Scene.simulation({ name: "Game" }).logic({
@@ -83,7 +83,7 @@ Panel passes start on transparent black. Return premultiplied color and preserve
 
 ## Share intermediate images
 
-A function can branch and recombine images. Lantern Hill sends the same outlined picture to a quarter-resolution blur and the final shader. The graph evaluates the outline once per matching panel. Each graph uses a single source. Keep a reference to its depth if a later shader needs it.
+A function can branch and recombine images. The windmill sends the same outlined picture to a quarter-resolution blur and the final shader. The graph evaluates the outline once per matching panel. Each graph uses a single source. Keep a reference to its depth if a later shader needs it.
 
 Pass `scale` for a fraction of the drawing buffer dimensions or `hdr: true` for half-float color on supporting devices. These options apply to sources and intermediate shaders. The final shader writes at full resolution with output color conversion.
 

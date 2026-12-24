@@ -7,12 +7,12 @@ A page is a tree with a local scene at its root. The root holds the menus and op
 
 ## Play one session
 
-[Play Lumen Court](/play/pong/). The [court module](../../../../../../examples/pong/court.ts) holds the contract, the logic, the canvas view of the court and the HTML page around it. The [entry point](../../../../../../examples/pong/pong-view.ts) runs them.
+`court.ts` is [a paddle game the library tests run](../../../../../../test/fixtures/pong/court.ts). It holds the contract, the logic, the canvas view of the court and the HTML page around it. The [entry point](../../../../../../test/fixtures/pong/pong-view.ts) runs them as below.
 
 ```ts
 import { Effect } from "effect"
 import { Browser } from "arcadekit/browser"
-import { Pad, WebCourt } from "./examples/pong/court.ts"
+import { Pad, WebCourt } from "./court.ts"
 
 const game = document.getElementById("game")!
 const running = Effect.runFork(Effect.scoped(Browser.run(WebCourt, game, { actions: [Pad] })))
@@ -34,12 +34,12 @@ A page that shows one game and nothing else needs no root of its own. `Browser.r
 
 ## Keep practice playable while joining
 
-[Play Slipstream](/play/rally/). Boost while the queue searches, cancel, try a bad snapshot and leave a race. The [scenes](../../../../../../examples/rally/rally.ts) play one simulation in two sessions. Practice is local. The race belongs to a room.
+Play one simulation in two sessions. Practice is local. The race belongs to a room. The [rally scenes in the tests](../../../../../../test/fixtures/rally/rally.ts) are a longer version of the snippets below.
 
 ```ts
 import { Schema, Stream } from "effect"
 import { Input, Message, Scene, Session } from "arcadekit"
-import { ArenaLogic } from "./examples/rally/rally.ts"
+import { ArenaLogic } from "./rally.ts"
 
 const Desk = Input.actions("Desk", { Play: Input.button(), Leave: Input.button() })
 class Found extends Message.make("Found", { room: Schema.String }) {}
@@ -72,7 +72,7 @@ Read the state of the connection from the link. The race is mounted once its sta
 
 ```ts
 import { Browser } from "arcadekit/browser"
-import { ArenaScreen } from "./examples/rally/rally-track.ts"
+import { ArenaScreen } from "./rally-track.ts"
 
 const WebLobby = Browser.scene(LobbyLogic).make({
   view: (h, model) => {
@@ -94,18 +94,18 @@ A lost connection reads `lost` and stays that way. Decide in the scene whether t
 
 `h.viewport(View)` draws **this scene** on a canvas inside its HTML view. `h.children.arena(View)` shows **that child**. Both take an HTML view, or a view made with Canvas, Pixi, Three or VGPU, and both must be made from the logic of the scene they show. Define views outside `view`.
 
-[Domino Run](../../../../../../examples/dominoes/dominoes-view.ts) lays out its [Three.js board](../../../../../../examples/dominoes/dominoes-three.ts), timer and controls in one page. An overlay on the board can use `pointer-events: none` on text, so clicks reach the board.
+The [domino page in the tests](../../../../../../test/fixtures/dominoes/dominoes-view.ts) lays out its [Three.js board](../../../../../../test/fixtures/dominoes/dominoes-three.ts), timer and controls in one page. An overlay on the board can use `pointer-events: none` on text, so clicks reach the board.
 
-Replacing one view with another replaces its canvas and leaves the scene alone. Removing every view of a scene leaves it running. Its place in `children` decides how long it lives. Keep a preference of one player, such as a camera angle, in a local scene, as [Lantern Hill](../../../../../../examples/lighting/lighting-view.ts) does.
+Replacing one view with another replaces its canvas and leaves the scene alone. Removing every view of a scene leaves it running. Its place in `children` decides how long it lives. Keep a preference of one player, such as a camera angle, in a local scene, as the [windmill page in the tests](../../../../../../test/fixtures/lighting/lighting-view.ts) does.
 
 ## Show multiple cameras
 
-[Star Census](../../../../../../examples/quality/quality-view.ts) draws the same sky twice. The overview keeps its resolution when the main camera reduces its rendering cost.
+Give one scene two views to draw it twice. The [star field in the tests](../../../../../../test/fixtures/quality/quality-view.ts) has an overview that keeps its resolution when the main camera reduces its rendering cost. This snippet shows [the race the library tests run](../../../../../../test/fixtures/race/race.ts).
 
 ```ts
 import { Session } from "arcadekit"
 import { Canvas } from "arcadekit/browser"
-import { Race, RaceLogic } from "./examples/race/race.ts"
+import { Race, RaceLogic } from "./race.ts"
 
 const camera = (scale: number) => Canvas.scene(RaceLogic).make({
   size: [320, 80],
@@ -127,7 +127,7 @@ const TvView = Browser.scene(TvLogic).make({
 ```
 
 - Both cameras draw the same commit. A canvas stays mounted while its scene and its view stay the same, also when the two trade places.
-- To know where a click landed on a surface, declare `Input.press({ surface: true })` with `Input.pointer("x", { surface: true })`, as in [picking a flower](../../../../../../examples/ai/ai.ts). Every canvas of the page counts as a surface. Give an overview that should not take clicks `pointer-events: none` in CSS.
+- To know where a click landed on a surface, declare `Input.press({ surface: true })` with `Input.pointer("x", { surface: true })`, as the [bee scene in the tests](../../../../../../test/fixtures/ai/ai.ts) does to pick a flower. Every canvas of the page counts as a surface. Give an overview that should not take clicks `pointer-events: none` in CSS.
 - Provide renderer services such as the asset store to `Browser.run`.
 
 ## Drive a session yourself
@@ -137,7 +137,7 @@ A session without a page advances when you say so.
 ```ts
 import { Effect } from "effect"
 import { Session } from "arcadekit"
-import { Pad, Race, RaceLogic } from "./examples/race/race.ts"
+import { Pad, Race, RaceLogic } from "./race.ts"
 
 const run = Effect.gen(function*() {
   const race = yield* Session.run(Session.local(RaceLogic, { props: { runId: "practice" } }))
@@ -166,7 +166,7 @@ A scene with `key: Player.Id` hears one player. `$.input` holds that player's co
 
 ```ts
 import { Scene, Session } from "arcadekit"
-import { Runner, RunnerLogic } from "./examples/players/arena.ts"
+import { Runner, RunnerLogic } from "./arena.ts"
 
 const Field = Scene.simulation({ name: "Field" })
 const FieldLogic = Field.logic({
@@ -178,6 +178,6 @@ const FieldLogic = Field.logic({
 const match = Session.local(FieldLogic, { seats: 2 })
 ```
 
-A member who joins gets a runner, and a member who leaves takes their runner with them. Whoever takes the seat next starts at the line. State that must outlive a member belongs to the scene above, which hears in `on` what the member's scene emits. The [relay](../../../../../../examples/players/arena.ts) keeps its laps that way.
+A member who joins gets a runner, and a member who leaves takes their runner with them. Whoever takes the seat next starts at the line. State that must outlive a member belongs to the scene above, which hears in `on` what the member's scene emits. The [relay that `Runner` comes from](../../../../../../test/fixtures/players/arena.ts) keeps its laps that way.
 
 A scene without a player key hears everybody. The strongest axis wins and any player presses a button. A handler of a press or a choice finds the player who acted in `$.player`. Store a `Player.Id` in the model when a rule must remember who that was.

@@ -10,7 +10,7 @@
 | 21 | [Advanced testing](apps/docs/src/content/docs/guides/advanced.md) | Property-based testing, simulated networks, virtual devices and resource leak detection |
 | 22 | [Inspector and profiling](apps/docs/src/content/docs/guides/profiling.md) | Performance timelines, system timings, collision overlays, memory and network diagnostics |
 | 25 | [Production validation](apps/docs/src/content/docs/guides/validation.md) | [GitHub Actions](https://github.com/lucasthevenet/arcadekit/actions/workflows/production-validation.yml) checks browser compatibility, mobile emulation, sustained performance and failure recovery. Physical device verification remains open. |
-| 26 | [Documentation and release](apps/docs/README.md) | Starlight guides, generated API reference, playable examples, Cloudflare deployment and [npm releases with Changesets](.changeset/README.md). Starter templates and complete example games remain open. |
+| 26 | [Documentation and release](apps/docs/README.md) | Starlight guides, generated API reference, a playable example, Cloudflare deployment and [npm releases with Changesets](.changeset/README.md). Starter templates remain open. |
 
 ## After 1.0
 

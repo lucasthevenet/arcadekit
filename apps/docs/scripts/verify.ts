@@ -107,7 +107,7 @@ for (const path of headings.keys()) {
   if (!currentPages.has(path)) problems.add("Missing current page in sidebar on " + path)
   if (interactive.has(path) !== marked.has(path)) problems.add("Interactive example and sidebar icon disagree on " + path)
 }
-for (const [id] of games) requireFile(`/play/${id}/`)
+for (const { id } of games) requireFile(`/play/${id}/`)
 for (const pkg of packages) {
   const index = `/${packageSlug(pkg.name)}/`
   requireFile(index)
@@ -135,4 +135,4 @@ for (const [from, { pathname, hash }] of links) {
   }
 }
 if (problems.size) throw new Error([...problems].join("\n"))
-console.log(`Verified ${headings.size} pages, ${interactive.size} interactive pages, ${total} symbols, ${games.length} playable examples and ${links.length} local links.`)
+console.log(`Verified ${headings.size} pages, ${interactive.size} interactive pages, ${total} symbols and ${links.length} local links. Playable examples: ${games.map(game => game.id).join(", ")}.`)
