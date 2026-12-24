@@ -2,6 +2,7 @@
 import type * as Schema from "effect/Schema"
 import type { Action, Button, Chosen, Group, Pressable } from "../input/actions.js"
 import type { Entry, Frame, Press } from "../input/frame.js"
+import { freeze } from "./data.js"
 
 export const isPress = (entry: Entry | undefined): entry is Press => typeof entry === "object" && "held" in entry
 export const isChosen = (entry: Entry | undefined): entry is readonly Schema.Json[] => Array.isArray(entry)
@@ -10,10 +11,59 @@ export const isChosen = (entry: Entry | undefined): entry is readonly Schema.Jso
 export const level = (entry: Entry | undefined): number =>
   typeof entry === "number" ? entry : isPress(entry) ? Number(entry.held || entry.pressed) : 0
 
-/** What a frame says, as text. A neutral entry says the same as none, so it is left out. */
-export const said = ({ actions, groups, messages }: Frame): string =>
+/** How far a wheel moved an axis in this frame. A frame names what it likes, so only a number counts. */
+export function turnOf({ actions, turned }: Frame, action: string): number {
+  const by = actions[action]
+  return typeof turned?.[action] === "number" && typeof by === "number" ? by : 0
+}
+
+/** Where an axis stands once this frame is over: a wheel that moved it then moves it no further. */
+export function restOf({ actions, turned }: Frame, action: string): number {
+  const at = turned?.[action]
+  return typeof at === "number" ? at : level(actions[action])
+}
+
+type Turn = readonly [action: string, by: number]
+
+const turnsIn = (frame: Frame): readonly Turn[] =>
+  Object.keys(frame.turned ?? {}).map(action => [action, turnOf(frame, action)])
+
+/** A frame in which a wheel turned this far and nothing else happened. */
+const turning = (turns: readonly Turn[]): Frame | undefined =>
+  turns.length === 0 ? undefined : freeze({
+    actions: Object.fromEntries(turns),
+    turned: Object.fromEntries(turns.map(([action]) => [action, 0])),
+    groups: [],
+    messages: []
+  })
+
+/** What a wheel turned in a frame, on the axes asked for and without anything else the frame says. */
+export const turnedIn = (frame: Frame, axes: ReadonlySet<string>): Frame | undefined =>
+  turning(turnsIn(frame).filter(([action, by]) => by !== 0 && axes.has(action)))
+
+/**
+ * What one tick takes of a frame, and what it leaves for the next one. An axis moves a full step in a tick at most, so
+ * the turns of a wheel that were folded into one frame are spread over the ticks that follow, and none of them is lost.
+ */
+export function fit(frame: Frame): readonly [now: Frame, left: Frame | undefined] {
+  const far = turnsIn(frame).filter(([, by]) => Math.abs(by) > 1)
+  if (far.length === 0) return [frame, undefined]
+  const step = Object.fromEntries(far.map(([action, by]) => [action, Math.sign(by)]))
+  return [
+    freeze({ ...frame, actions: { ...frame.actions, ...step } }),
+    turning(far.map(([action, by]) => [action, by - Math.sign(by)]))
+  ]
+}
+
+/**
+ * What a frame says, as text. A neutral entry says the same as none, so it is left out. An axis that a wheel moved also
+ * says where it goes from there.
+ */
+export const said = ({ actions, turned, groups, messages }: Frame): string =>
   JSON.stringify([
-    Object.entries(actions).filter(([, entry]) => isChosen(entry) ? entry.length > 0 : level(entry) !== 0), groups, messages
+    Object.entries(actions).filter(([, entry]) => isChosen(entry) ? entry.length > 0 : level(entry) !== 0)
+      .map(([action, entry]) => [action, entry, turned?.[action]]),
+    groups, messages
   ])
 
 /** Read what a view, a handler or a test pressed. Anything that is not input, such as a message, gives nothing. */
@@ -26,6 +76,13 @@ export function pressable(value: unknown): Pressable | undefined {
   const { control } = value as Partial<Action>
   if (control?._tag === "Axis") throw new TypeError(`${value.id} is an axis. Only a button or a choice can be pressed`)
   return control?._tag === "Button" ? value as Action<string, Button> : undefined
+}
+
+/** Whether nothing but a wheel drives an axis, so that a number given for it can only be how far it was turned. */
+export function isWheel({ control }: Action): boolean {
+  if (control._tag !== "Axis") return false
+  const sources = [control.sources, ...Object.values(control.seats)].flat()
+  return sources.length > 0 && sources.every(source => source._tag === "Wheel")
 }
 
 const isAction = (entry: Action | Group): entry is Action =>
