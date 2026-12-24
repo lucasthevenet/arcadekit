@@ -1,5 +1,5 @@
 /** Command tickets and long-lived feeds in a local scene: their schedules, and what unmounting stops. */
-import { Deferred, Effect, Layer, Queue, Schema, Stream } from "effect"
+import { Deferred, Effect, Layer, Queue, References, Schema, Stream } from "effect"
 import { describe, expect, it } from "vitest"
 import { Input, Message, Scene, Session } from "arcadekit"
 import { Command } from "arcadekit/commands"
@@ -11,6 +11,12 @@ class Report extends Message.make("Report", { weather: Schema.String }) {}
 class Pulse extends Message.make("Pulse") {}
 class Listen extends Message.make("Listen", { on: Schema.Boolean }) {}
 class Toggle extends Message.make("Toggle") {}
+
+/** A message that says where it came from, so a case can tell what a scene replaced from what took its place. */
+class Heard extends Message.make("Heard", { from: Schema.String }) {}
+const Log = Schema.Struct({ heard: Schema.Array(Schema.String) })
+const saying = (from: string, beats: Queue.Dequeue<void>) =>
+  Stream.map(Stream.fromQueue(beats), () => new Heard({ from }))
 
 describe("a command ticket in a local scene", () => {
   it("keeps one lane per key, so a newer ticket replaces the answer of an older one", () =>
@@ -50,6 +56,111 @@ describe("a command ticket in a local scene", () => {
       yield* Effect.sleep("10 millis")
       yield* story.tick(2)
       expect(yield* story.model(Radio)).toEqual({ weather: "Clear" })
+    }))))
+
+  /** A request whose answer the scene hears as it was given. */
+  const asking = (answer: Effect.Effect<string>, schedule = Command.latest("route")) =>
+    Command.make("ask", answer).pipe(schedule, Command.map(from => new Heard({ from })))
+
+  /** A radio that notes what it hears. It asks what a case gives for a route, beside a feed under the same key. */
+  const radio = (asks: (route: string) => readonly Command.Request<Heard>[]) => Effect.gen(function*() {
+    const beats = yield* Queue.make<void>()
+    const Radio = Scene.local({ name: "Radio", model: Log, accepts: [Tune, Heard] })
+    const RadioLogic = Radio.logic({
+      init: () => ({ heard: [] }),
+      on: {
+        Tune: ($, { route }) => asks(route).reduce((next, request) => next.run(request), $.set($.model)),
+        Heard: ($, { from }) => $.evolve({ heard: heard => [...heard, from] })
+      },
+      step: $ => $.watch("route", saying("station", beats))
+    })
+    const story = yield* Story.run(Browser.scene(RadioLogic).make({ view: h => h.p.children("radio") }))
+    return {
+      beats,
+      tick: story.tick,
+      tune: (route: string) => story.send(Radio, new Tune({ route })),
+      heard: Effect.map(story.model(Radio), model => model?.heard ?? [])
+    }
+  })
+
+  it("hears no answer to a request it has replaced, though that answer was already waiting", () =>
+    Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+      const marsh = yield* Deferred.make<string>(), tide = yield* Deferred.make<string>()
+      const { beats, heard, tick, tune } = yield* radio(route => route === "Marsh"
+        ? [asking(Deferred.await(marsh)), asking(Deferred.await(tide), Command.latest("tide"))]
+        : [asking(Effect.succeed("clear"))])
+      yield* tune("Marsh")
+      yield* tick()
+
+      // The next tick asks again before it comes to the answers and the word of the feed that wait behind that.
+      yield* tune("Ridge")
+      yield* Deferred.succeed(marsh, "fog")
+      yield* Deferred.succeed(tide, "high tide")
+      yield* Queue.offer(beats, undefined)
+      yield* Effect.sleep("10 millis")
+      yield* tick()
+      expect((yield* heard).toSorted()).toEqual(["high tide", "station"])
+      yield* tick()
+      expect((yield* heard).slice(2)).toEqual(["clear"])
+    }))))
+
+  it("hears the newest of two answers that are there the moment they are asked for", () =>
+    Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+      const { heard, tick, tune } = yield* radio(() => [
+        asking(Effect.succeed("high tide"), Command.latest("tide")),
+        asking(Effect.succeed("fog")),
+        asking(Effect.succeed("clear"))
+      ])
+      yield* tune("Marsh")
+      yield* tick(2)
+      expect(yield* heard).toEqual(["high tide", "clear"])
+    }))))
+
+  it("hears no answer to a request it has replaced, whenever in the tick that answer comes", () =>
+    Effect.runPromise(Effect.gen(function*() {
+      let cancelled = false
+      // The answer comes one step later each time, until its request is cancelled before it could answer.
+      for (let late = 0; !cancelled; late++) {
+        yield* Effect.scoped(Effect.gen(function*() {
+          const begun = yield* Deferred.make<void>()
+          const fog = Effect.gen(function*() {
+            yield* Deferred.await(begun)
+            for (let step = 0; step < late; step++) yield* Effect.yieldNow
+            return "fog"
+          }).pipe(Effect.onInterrupt(() => Effect.sync(() => { cancelled = true })))
+          const { heard, tick, tune } = yield* radio(route =>
+            [asking(route === "Marsh" ? fog : Effect.succeed("clear"))])
+          yield* tune("Marsh")
+          yield* tick()
+          yield* tune("Ridge")
+          yield* Deferred.succeed(begun, undefined)
+          // A tick that gives way at every step lets the answer in between any two of them.
+          yield* Effect.provideService(tick(), References.MaxOpsBeforeYield, 1)
+          while ((yield* heard).length === 0) {
+            yield* Effect.sleep("1 millis")
+            yield* tick()
+          }
+          expect(yield* heard, `${late} steps`).toEqual(["clear"])
+        }))
+      }
+    })))
+
+  it.each([
+    ["serial", Command.serial("route")],
+    ["parallel", Command.parallel("route", { limit: 2 })],
+    ["dropWhileBusy", Command.dropWhileBusy("route")]
+  ])("hears a waiting answer as well as the next one with %s", (_, schedule) =>
+    Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+      const marsh = yield* Deferred.make<string>()
+      const { heard, tick, tune } = yield* radio(route =>
+        [asking(route === "Marsh" ? Deferred.await(marsh) : Effect.succeed("clear"), schedule)])
+      yield* tune("Marsh")
+      yield* tick()
+      yield* tune("Ridge")
+      yield* Deferred.succeed(marsh, "fog")
+      yield* Effect.sleep("10 millis")
+      yield* tick(2)
+      expect(yield* heard).toEqual(["fog", "clear"])
     }))))
 
   it("stops a pending ticket when the scene that started it unmounts", () =>
@@ -159,12 +270,6 @@ describe("a feed in a local scene", () => {
       yield* story.tick(2)
       expect((yield* story.model(Beat))?.pulse).toBe(1)
     }))))
-
-  /** A message that says which stream it came from, so a case can tell an old feed from the one that replaced it. */
-  class Heard extends Message.make("Heard", { from: Schema.String }) {}
-  const Log = Schema.Struct({ heard: Schema.Array(Schema.String) })
-  const saying = (from: string, beats: Queue.Dequeue<void>) =>
-    Stream.map(Stream.fromQueue(beats), () => new Heard({ from }))
 
   it("hears nothing more from a feed it stopped, though more was already waiting", () =>
     Effect.runPromise(Effect.scoped(Effect.gen(function*() {

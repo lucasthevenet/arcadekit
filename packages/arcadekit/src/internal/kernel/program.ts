@@ -13,8 +13,8 @@ import { isChosen, isPress } from "../input.js"
 import { received, route, strongest } from "./routing.js"
 import {
   byText, type Child, draw, dueIn, type Fact, type Foreign, type Frame, hash, type Input, type Inside, type Link, type Live,
-  MaxRounds, type Model, type Node, type Note, type Placement, type Probe, type Record_, type Seat, type Sight,
-  type State, type Timer
+  MaxRounds, type Model, type Node, type Note, type Placement, type Probe, type Record_, sameSource, type Seat,
+  type Sight, type Source, type State, type Timer
 } from "./records.js"
 import { sightOf } from "./sights.js"
 import { blank, type Call, draftOf, lookup, type Mail, Turn } from "./turn.js"
@@ -179,10 +179,13 @@ export interface ProgramOptions {
   readonly checkpointOf?: (path: string) => string | undefined
   /** Local tier only: how the session a node selected stands with its room, so a view can place a child on it. */
   readonly linkAt?: (path: string) => Link | undefined
+  /** Local tier only: what an effect takes the place of when a scene starts it. */
+  readonly replaces?: (effect: unknown) => Source | undefined
 }
 
 export function program(root: Record_, {
-  services, tier = "simulation", globals = [], dt = 1 / 60, props: given = {}, view, inside, checkpointOf, linkAt
+  services, tier = "simulation", globals = [], dt = 1 / 60, props: given = {}, view,
+  inside, checkpointOf, linkAt, replaces
 }: ProgramOptions) {
   const start: Place = { path: root.name, view, surface: view?.size, seats: [] }
   /**
@@ -562,8 +565,9 @@ export function program(root: Record_, {
     let settled = new Map(order.map(live => [live, live.node.model]))
     let outbox: (Mail & { readonly sender: Live; readonly cause: string | null })[] = []
     let facts: (Fact & { readonly sender: Live })[] = []
-    /** The feeds a scene has stopped in this tick. What one of them had already handed over is not heard after that. */
-    const stopped = new Map<Live, Set<string>>()
+    /** The feeds a scene has stopped in this tick, and the requests it has replaced. It hears no more of either. */
+    const stopped = new Map<Live, Source[]>()
+    const stop = (live: Live, source: Source) => void stopped.set(live, [...stopped.get(live) ?? [], source])
     /** Whose frames bring messages: any seat's to a local scene, and to a simulation those of its authority alone. */
     const speakers = tier === "local" ? roster : authority === undefined ? [] : [authority]
     /** By the sender's place in the tree. The sort is stable, so what one sender did stays in call order. */
@@ -619,9 +623,13 @@ export function program(root: Record_, {
       // A local scene speaks for the player who owns it, else for the seat it belongs to, else for the one it ran for.
       const seat = live.owner ?? live.node.opener ?? cause ?? player ?? roster[0]
       if (seat === undefined) return
-      for (const effect of end.effects) probe.ran?.(live.node.path, effect, seat)
+      for (const effect of end.effects) {
+        const older = replaces?.(effect)
+        if (older !== undefined) stop(live, older)
+        probe.ran?.(live.node.path, effect, seat)
+      }
       for (const { key, stream } of end.feeds) {
-        if (stream === null) stopped.set(live, (stopped.get(live) ?? new Set()).add(key))
+        if (stream === null) stop(live, { kind: "feed", key })
         probe.watched?.(live.node.path, key, stream, seat)
       }
       for (const raised of end.presses) probe.pressed?.(raised, seat)
@@ -684,7 +692,8 @@ export function program(root: Record_, {
         for (const message of frames[speaker]?.messages ?? []) {
           const note = noteOf(message)
           if (note === undefined || note.to !== node.path) continue
-          if (note.feed !== undefined && stopped.get(live)?.has(note.feed)) continue
+          const { source } = note
+          if (source !== undefined && stopped.get(live)?.some(one => sameSource(one, source))) continue
           // The authority speaks to a scene whoever owns it. Whatever a player does in a simulation is input.
           const admitted = tier === "local"
             ? scene.update?.[note.tag] !== undefined && listens(live, speaker)

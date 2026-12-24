@@ -15,6 +15,15 @@ export type { WorldPlan }
 /** A model is opaque to the kernel. Only its contract's codec knows what is inside. */
 export type Model = Readonly<Record<string, unknown>>
 
+/** What hands a local scene messages from outside the tick, by its key. A feed and a request may share a key. */
+export interface Source {
+  readonly kind: "feed" | "request"
+  readonly key: string
+}
+
+/** Whether one of the two takes the place of the other: they are of one kind and run under one key. */
+export const sameSource = (a: Source, b: Source) => a.kind === b.kind && a.key === b.key
+
 /**
  * A message from outside the tick, addressed by path: what a view or an Effect tells its own local scene, and what a
  * session's authority tells a scene of the simulation.
@@ -23,8 +32,8 @@ export interface Note {
   readonly to: string
   readonly tag: string
   readonly body?: unknown
-  /** Local tier only: the key of the feed it came from. A scene that has stopped the feed does not hear it. */
-  readonly feed?: string
+  /** Local tier only: what it came from. A scene that has stopped the feed or replaced the request does not hear it. */
+  readonly source?: Source
 }
 
 /** What a scene emitted in a committed tick, as a local scene and a policy hear it. */
