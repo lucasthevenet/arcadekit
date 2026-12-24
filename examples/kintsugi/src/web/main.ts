@@ -5,6 +5,7 @@ import { Asset } from "arcadekit/assets"
 import { Browser, WebAudio } from "arcadekit/browser"
 import { Duelist } from "../fight/controls.ts"
 import { Menu } from "../game/game.ts"
+import { Lens } from "../view/theatre.ts"
 import { createWorld } from "../view/world.ts"
 import { screens } from "./screens.ts"
 import { services } from "./services.ts"
@@ -24,7 +25,7 @@ const play = Effect.gen(function* () {
     app.classList.add("live")
   })
   const handle = yield* Browser.attach(screens(yield* services, world), app, {
-    actions: [Menu, Duelist], seats: 2, pads: { 0: 0, 1: 1 }
+    actions: [Menu, Duelist, Lens], seats: 2, pads: { 0: 0, 1: 1 }
   })
   handle.clock.watch({
     drawn: frame => {

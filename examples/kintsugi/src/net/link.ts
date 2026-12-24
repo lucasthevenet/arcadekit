@@ -1,0 +1,38 @@
+import { Clock, Effect, Queue, type Scope } from "effect"
+import { Transport } from "arcadekit/transport"
+
+/** What the pretend network does to every packet. The page changes it while a match runs. */
+export interface Weather {
+  /** One way, in milliseconds. */
+  delay: number
+  /** Up to this many milliseconds more, different for every packet. */
+  jitter: number
+}
+
+/** Hold back what a connection sends. Packets keep their order, as on a WebSocket. */
+function slow(connection: Transport.Connection, weather: Weather): Effect.Effect<Transport.Connection, never, Scope.Scope> {
+  return Effect.gen(function* () {
+    const road = yield* Queue.unbounded<{ readonly packet: string; readonly due: number }>()
+    const deliver = Effect.gen(function* () {
+      const { packet, due } = yield* Queue.take(road)
+      const wait = due - (yield* Clock.currentTimeMillis)
+      if (wait > 0) yield* Effect.sleep(wait)
+      yield* connection.send(packet)
+    })
+    yield* Effect.forkScoped(Effect.ignore(Effect.forever(deliver)))
+    return {
+      receive: connection.receive,
+      close: connection.close,
+      send: packet => Effect.gen(function* () {
+        const now = yield* Clock.currentTimeMillis
+        yield* Queue.offer(road, { packet, due: now + weather.delay + Math.random() * weather.jitter })
+      })
+    }
+  })
+}
+
+/** Two ends of one cable inside this page, slowed in both directions. */
+export const cable = Effect.fn(function* (weather: Weather) {
+  const [client, server] = yield* Transport.pair({ capacity: 512 })
+  return { client: yield* slow(client, weather), server: yield* slow(server, weather) }
+})

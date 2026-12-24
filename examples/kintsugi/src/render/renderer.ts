@@ -3,6 +3,7 @@ import { kinds, palmSlot, parts, slotsPerFighter, type Box, type Kind } from "..
 import { boxesOf, propBoxOf, propSlot, SceneBuffer } from "./scene-buffer.ts"
 import { sceneFloats } from "./layout.ts"
 import { createOverlay } from "./overlay.ts"
+import { createPhoto, type Exposure } from "./photo.ts"
 import { createPost } from "./post.ts"
 import type { Shot } from "./shot.ts"
 import backdropShader from "./shaders/backdrop.wgsl"
@@ -71,6 +72,7 @@ export class Renderer {
   #compose: V.Effect[]
   #overlay: ReturnType<typeof createOverlay>
   #post: ReturnType<typeof createPost>
+  #photo: ReturnType<typeof createPhoto>
   #bake: V.Compute
   #ripple: V.Compute[]
   #backdrop: V.Effect
@@ -81,6 +83,7 @@ export class Renderer {
   #stage = -1
   #baked = new Map<number, string>()
   #turn = 0
+  #tide = 0
   #quality: Quality
   /** Read by the present effect after `render`. The object keeps its identity; its values change. */
   readonly output: Record<string, unknown> = {}
@@ -129,13 +132,11 @@ export class Renderer {
     this.#blurDiffuse = V.effect(gpu, blurSkyShader, {
       label: "sky-diffuse", set: { skyMap: this.#gloss, linear, blur: { spread: [1, 512, 0, 0] } }
     })
-    this.#main = V.effect(gpu, mainShader, {
-      label: "trace",
-      set: {
-        scene: this.#uniform, form: this.#form, trim: this.#trim, linear, skyMap: this.#sky, skyGloss: this.#gloss,
-        skyDiffuse: this.#diffuse, ripples: this.#ripples[0]
-      }
-    })
+    const inputs = {
+      scene: this.#uniform, form: this.#form, trim: this.#trim, linear, skyMap: this.#sky, skyGloss: this.#gloss,
+      skyDiffuse: this.#diffuse, ripples: this.#ripples[0]
+    }
+    this.#main = V.effect(gpu, mainShader, { label: "trace", set: inputs })
     this.#resolve = [0, 1].map(i => V.effect(gpu, resolveShader, {
       label: "resolve",
       set: { history: this.#history[1 - i]!, linear }
@@ -144,6 +145,7 @@ export class Renderer {
     const studio: Studio = { gpu, scene: this.#uniform, linear, traced: this.#traced, sky: this.#sky }
     this.#overlay = createOverlay(studio, this.#picture)
     this.#post = createPost(studio, this.#picture)
+    this.#photo = createPhoto(studio, inputs, this.#history, this.#picture)
     const began = performance.now()
     const time = (name: string, work: Promise<unknown>) =>
       work.then(() => this.timings.set(name, Math.round(performance.now() - began)))
@@ -166,7 +168,12 @@ export class Renderer {
     this.#quality = quality
   }
 
-  render(shot: Shot, surface: V.Surface) {
+  /** How many paths each pixel of the photograph has, or 0 while the game is played. */
+  get exposed() {
+    return this.#photo.count
+  }
+
+  render(shot: Shot, surface: V.Surface, exposure?: Exposure) {
     if (!this.#live) return
     const { gpu } = this
     const [width, height] = surface.size
@@ -185,9 +192,16 @@ export class Renderer {
       const d = shot.drops[i]
       return d ? [d.x, d.z, d.radius, d.push] : [0, 0, 1, 0]
     })
-    const ripple = this.#ripple[turn]!
+    // The water stands still in a photograph, or no two paths would see the same lake.
+    const flows = !exposure
+    const ripple = this.#ripple[this.#tide]!
+    if (flows) this.#tide = 1 - this.#tide
     ripple.set({ pool: { step: [0.992, 0.42, Math.min(32, shot.drops.length), shot.seconds], drops, pond } })
-    this.#main.set({ ripples: this.#ripples[1 - turn] })
+    // The pass on `tide` 0 reads the first texture and writes the second, so this is the newest one either way.
+    const pool = this.#ripples[this.#tide]
+    this.#main.set({ ripples: pool })
+    if (exposure) this.#photo.warm()
+    else this.#photo.reset()
     const resolve = this.#resolve[turn]!
     // A target's own textures are replaced when it is resized, so bind the current ones.
     resolve.set({ traced: this.#traced.colors[0], motion: this.#traced.colors[1]!, how: { size: [inner[0], inner[1], width, height], jitter: [jitter[0], jitter[1], Number(shot.cut || resized || frame === 0), 0] } })
@@ -198,14 +212,16 @@ export class Renderer {
 
     V.frame(gpu, f => {
       f.computePass({ label: "simulate" }, p => {
-        p.dispatch(ripple, 64, 32)
+        if (flows) p.dispatch(ripple, 64, 32)
         this.#overlay.simulate(p)
       })
       f.pass({ target: this.#traced, clear: false }, this.#main)
       f.pass({ target: now, clear: false }, resolve)
+      if (exposure) this.#photo.expose(f, exposure, shot.camera, [width, height], { ripples: pool })
       // The overlay is drawn after the frames were blended, so sparks never smear into the history.
       f.pass({ target: this.#picture, clear: false }, pass => {
         pass.draw(this.#compose[turn]!)
+        if (exposure && this.#photo.ready) this.#photo.develop(pass, turn)
         this.#overlay.draw(pass)
       })
       this.#post.run(f)

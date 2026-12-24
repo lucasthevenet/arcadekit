@@ -21,6 +21,7 @@ import { createFilm } from "../view/film.ts"
  * focus        name of a piece to look at, such as `head`. It belongs to fighter `solo` or 0.
  * eye, at, fov  a free camera
  * crack, gold, hole, heat   a wound on the chest
+ * photo        `focus,aperture` in metres shows the path traced photograph instead
  * t            seconds on the clock
  * scale        traced pixels per output pixel
  */
@@ -114,6 +115,11 @@ function compose(): Shot {
   return { ...shot!, camera, bodies }
 }
 
+function photograph() {
+  const [focus = 4, aperture = 0.01] = query.get("photo")?.split(",").map(Number) ?? []
+  return query.has("photo") ? { subject: "lab", focus, aperture } : undefined
+}
+
 const Lab = Scene.local({ name: "Lab" })
 const view = screen.builder.scene(Lab.logic({})).make({
   size: [1280, 720],
@@ -122,7 +128,9 @@ const view = screen.builder.scene(Lab.logic({})).make({
     if (screen.live) {
       frozen ??= compose()
       const first = lab.drawn++ === 0
-      screen.show({ ...frozen, cut: first, drops: lab.drawn < 4 ? frozen.drops : [] })
+      screen.show({ ...frozen, cut: first, drops: lab.drawn < 4 ? frozen.drops : [] }, photograph())
+      // A photograph counts its paths, so a script waits for the exposure and not for the frames.
+      if (query.has("photo")) lab.drawn = Math.max(1, screen.exposed)
     }
     return [h.effect("present", screen.present.shader, screen.present.bindings)]
   }

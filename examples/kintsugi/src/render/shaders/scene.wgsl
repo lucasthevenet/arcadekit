@@ -49,7 +49,7 @@ struct Cord {
 struct Scene {
   camera: Camera,
   before: Camera,
-  size: vec4f,     // render width, height, output width, height
+  size: vec4f,     // render width, height, then one over each
   clock: vec4f,    // seconds, step, frame, quality
   sun: vec4f,      // direction towards the light, softness
   sunColor: vec4f, // rgb, disc radius in radians
