@@ -4,7 +4,7 @@
  */
 import { Effect, Schema } from "effect"
 import { describe, expect, it } from "vitest"
-import { Input, Player, Scene, Session } from "arcadekit"
+import { Input, Message, Player, Scene, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Replay } from "arcadekit/replay"
 import { Story } from "arcadekit/testing"
@@ -145,6 +145,35 @@ describe("an online session", () => {
       expect(changes(host.session.model(Runner, me)!.path.map(String))).toEqual(["0,0", "1,0", "0,0", "1,0"])
       expect(links()).toEqual({ joined: 1, left: 0 })
     })))
+
+  it("never gets a press that closed a menu, not even late on a tick it skipped", () => {
+    class Closed extends Message.make("Closed") {}
+    const Menu = Scene.local({ name: "Menu", captures: "all", input: { Jump: Pad.Jump }, emits: [Closed] })
+    const MenuLogic = Menu.logic({ on: { Jump: $ => $.emit(new Closed()) } })
+    const Title = Scene.local({ name: "Title", model: Schema.Struct({ open: Schema.Boolean }) })
+    const TitleLogic = Title.logic({
+      uses: [Scene.optional(Menu)],
+      init: () => ({ open: true }),
+      children: ({ model }) => ({ field: match, menu: model.open && Scene.child(MenuLogic) }),
+      on: { Menu: { Closed: $ => $.set({ open: false }) } }
+    })
+    const View = Browser.scene(TitleLogic).make({ view: h => h.p.children("title") })
+    return inRoom(match, Story.run(View, { actions: [Pad] }), ({ story, host, play }) => Effect.gen(function*() {
+      const tickOf = Effect.map(story.view(Field), at => at!.tick)
+      const jumps = () => host.session.model(Runner, me)!.jumps
+      // The room stands still, so the page gets as far ahead as it wants to be and takes no more ticks.
+      yield* story.tick(6)
+      const before = yield* tickOf
+      yield* story.press(0, Pad.Jump)
+      yield* story.tick()
+      expect([yield* tickOf, (yield* story.model(Title))!.open]).toEqual([before, false])
+      yield* play(20)
+      expect(jumps()).toBe(0)
+      yield* story.press(0, Pad.Jump)
+      yield* play(20)
+      expect(jumps()).toBe(1)
+    }))
+  })
 
   it("may be told where the player looks, on an axis that no device moves", () => {
     // The game aims, so every machine has to know the direction. The simulation turns by it.

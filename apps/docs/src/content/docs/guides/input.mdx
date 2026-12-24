@@ -215,6 +215,7 @@ const PageLogic = Page.logic({
 - The mapping runs once each time the page samples the controls. The session, a replay and the other machines of an [online match](/guides/multiplayer/) get the turned stick, and a rollback never turns it again.
 - The option is live. It may use the model of the scene that selects the session, like `model.yaw` here.
 - Return the axes to change. The others stay as they are. Buttons can be read but not changed. The second argument is the seat.
+- A new value is held to the range of its axis and rounded to its `steps`. Give an axis that you turn many of them, such as 127, or the stick snaps to a few directions.
 - It works on what [captures](#decide-who-receives-input) have left. While a menu holds the stick, the mapping finds it centered.
 
 Turn the stick inside the simulation instead when the rules need to know where a player looks, for example to aim or to see who faces whom. Send the angle on an axis of its own. One without sources moves only through the mapping.
