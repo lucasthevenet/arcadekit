@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert"
-import { clock, end, flight, PostLogic, Wings } from "../examples/animation/animation.ts"
+import { clock, end, flight, PostLogic, Wings } from "./fixtures/animation/animation.ts"
 import { browserTest, checkSessionReplay, played } from "./example-browser.mjs"
 
 browserTest("animation", async open => {

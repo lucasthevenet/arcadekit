@@ -1,6 +1,6 @@
 # Arcadekit documentation
 
-The [Astro Starlight](https://starlight.astro.build/) docs have three sections. [Onboarding](src/content/docs/onboarding.mdx) teaches a first game, [Guides](src/content/docs/guides.mdx) lists topics and [Reference](src/content/docs/api.mdx) indexes the public API. The [gallery](src/games.ts) uses standalone browser builds, including local versions of the multiplayer examples. The site and its search index are static.
+The [Astro Starlight](https://starlight.astro.build/) docs have three sections. [Onboarding](src/content/docs/onboarding.mdx) teaches a first game, [Guides](src/content/docs/guides.mdx) lists topics and [Reference](src/content/docs/api.mdx) indexes the public API. The [gallery](src/games.ts) publishes standalone browser builds from the [example packages](../../examples/README.md). The [regression fixtures](../../test/fixtures/README.md) supply smaller scenarios for the guides and test suite. The site and its search index are static.
 
 ## Run locally
 
@@ -28,7 +28,7 @@ Both development and production first build the library packages and generate th
 - For an interactive guide, copy the `sidebar` attributes from [Clips and animation state](src/content/docs/guides/animation.mdx) to mark the guide with a play icon. That guide also imports the example’s TypeScript file with `?raw` so the displayed code stays in sync with the running example.
 - Wrap the demo in [Example](src/components/examples/Example.astro) for a shared sound preference and feedback on range inputs and Reset. Call [`sound`](src/components/examples/sounds.ts) from a control handler or when playback crosses an event. Keep it out of simulation and drawing code so scrubbing doesn’t replay game events.
 - The filename sets the URL. Add a new guide’s slug to the reading order in [the catalog](src/catalog.ts). Set `title` and optionally `topics` in the guide’s frontmatter. For example, `topics: [core, browser]` links the guide to those API entry points in both directions. Use relative paths to link to repository files. The site resolves them to GitHub at build time.
-- Add a standalone game to [games.ts](src/games.ts). The ID matches `examples/play-<id>.mjs` and its `dist/<id>.html` output. The first six slots have screenshots in `public/covers/`.
+- Add a standalone game to [games.ts](src/games.ts). The ID matches its package folder under `examples/`. The docs build copies the package’s `dist/` including `cover.webp` to `public/play/<id>/`.
 - Keep generated files out of commits. The generators own `src/content/docs/api/`, `src/generated/` and `public/play/`.
 
 ## Document an API

@@ -6,7 +6,7 @@ import { Effect } from "effect"
 import { describe, expect, it } from "@effect/vitest"
 import { Player } from "arcadekit"
 import { Story } from "arcadekit/testing"
-import { Arena, ArenaLogic, Pad, Runner } from "../examples/players/arena.ts"
+import { Arena, ArenaLogic, Pad, Runner } from "./fixtures/players/arena.ts"
 
 const ids = (count: number) => Array.from({ length: count }, (_, slot) => Player.Id.make(String(slot)))
 const relay = (length: number, members = 2) =>

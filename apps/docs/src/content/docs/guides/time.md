@@ -57,4 +57,4 @@ The seed is an option of the session, as in `Session.local(GardenLogic, { seed: 
 
 [Entity systems](/guides/ecs/) draw from the same stream with `random()`. They can also call `random.for("sparks")` for a stream derived from the seed, the scene, the tick and that name. It starts fresh on every tick.
 
-Try [Starfall](../../../../../../examples/timers/timers.ts). Repainting its sky draws random numbers and leaves every star where it was.
+Try [Starfall](../../../../../../test/fixtures/timers/timers.ts). Repainting its sky draws random numbers and leaves every star where it was.

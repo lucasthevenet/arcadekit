@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert"
 import { test } from "vitest"
 import { Schema } from "effect"
 import { Timeline, Tween } from "arcadekit/timeline"
-import { Crossing } from "../examples/timeline/timeline.ts"
+import { Crossing } from "./fixtures/timeline/timeline.ts"
 
 const { parallel, sequence, wait, cue } = Timeline
 const { to } = Tween

@@ -2,7 +2,7 @@ import { Effect, Queue } from "effect"
 import { SessionHost } from "arcadekit/server"
 import { Replay } from "arcadekit/replay"
 import type { Transport } from "arcadekit/transport"
-import { Pad, TrackLogic } from "../examples/multiplayer/multiplayer.ts"
+import { Pad, TrackLogic } from "./fixtures/multiplayer/multiplayer.ts"
 
 export const wire = { match: "browser", signature: "race/1", maxPlayers: 2 }
 

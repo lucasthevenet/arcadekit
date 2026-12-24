@@ -8,7 +8,7 @@ import { Replay } from "arcadekit/replay"
 import { Save } from "arcadekit/save"
 import {
   Claimed, context, Ferry, FerryLogic, lamps, Log, model as ferry, Radio, Watch
-} from "../examples/dialogue/dialogue.ts"
+} from "./fixtures/dialogue/dialogue.ts"
 
 const ok = Result.getOrThrow
 function failed<A, E>(result: Result.Result<A, E>) {

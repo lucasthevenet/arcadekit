@@ -3,7 +3,7 @@ import { once } from "node:events"
 import { createServer } from "node:http"
 import { Effect, Exit, Scope } from "effect"
 import { browserTest, test } from "./example-browser.mjs"
-import { listen, onlinePage } from "../examples/rooms/rooms-node.ts"
+import { listen, onlinePage } from "./fixtures/rooms/rooms-node.ts"
 
 browserTest("rooms", async open => {
   const p = await open(390, true)

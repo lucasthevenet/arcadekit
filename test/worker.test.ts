@@ -6,8 +6,8 @@ import { Player, Session } from "arcadekit"
 import { SessionHost } from "arcadekit/server"
 import { Story } from "arcadekit/testing"
 import { Transport } from "arcadekit/transport"
-import { RaceLogic } from "../examples/harbor/index.ts"
-import { Current, CurrentLogic, Pad, project, room, signature } from "../examples/worker/worker.ts"
+import { RaceLogic } from "./fixtures/harbor/index.ts"
+import { Current, CurrentLogic, Pad, project, room, signature } from "./fixtures/worker/worker.ts"
 
 // Little Current: the page's controls, and what the thread confirms.
 
@@ -90,7 +90,7 @@ it.live("a worker thread hosts the match over its port and the page plays the me
     const host = yield* SessionHost.host(Session.online(CurrentLogic, { room, seats: 1 }), {
       match: room, signature, dt: 1 / 30, authority: "current"
     })
-    // What `examples/worker/worker-thread.ts` does: the thread holds the member and greets the page with its name.
+    // What `test/fixtures/worker/worker-thread.ts` does: the thread holds the member and greets the page with its name.
     const seat = yield* host.admit({ player: "0" })
     yield* inside.send(JSON.stringify({ player: seat.player, signature }))
     yield* seat.serve(inside)

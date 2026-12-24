@@ -8,7 +8,7 @@ import { Effect, Schema } from "effect"
 import { describe, expect, it } from "@effect/vitest"
 import { Input, Message, Player, Policy, Scene, Session } from "arcadekit"
 import { Replay } from "arcadekit/replay"
-import { Boat, Course, Race, RaceLogic, Sail, Scoreboard } from "../examples/harbor/index.ts"
+import { Boat, Course, Race, RaceLogic, Sail, Scoreboard } from "./fixtures/harbor/index.ts"
 
 const run = <A, E>(effect: Effect.Effect<A, E>) => Effect.runSync(effect as Effect.Effect<A, never>)
 

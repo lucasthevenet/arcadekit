@@ -3,7 +3,7 @@ import { Effect } from "effect"
 import { Player } from "arcadekit"
 import { Replay } from "arcadekit/replay"
 import { Story } from "arcadekit/testing"
-import { Bench, BenchView, Hands, Moonbrew, Shop } from "../examples/inventory/inventory.ts"
+import { Bench, BenchView, Hands, Moonbrew, Shop } from "./fixtures/inventory/inventory.ts"
 import { browserTest, checkSessionReplay } from "./example-browser.mjs"
 
 /** A whole shift at the bench in Node, as the frames the shop recorded. */

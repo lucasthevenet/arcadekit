@@ -10,7 +10,7 @@ import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { Player } from "arcadekit"
 import { Story } from "arcadekit/testing"
-import { Pad, Race, RaceLogic } from "./examples/race/race.ts"
+import { Pad, Race, RaceLogic } from "./test/fixtures/race/race.ts"
 
 const you = Player.Id.make("you")
 
@@ -75,8 +75,8 @@ Forget a stub and the test does not compile. A keyed scene takes a `Map` from ke
 
 ```ts
 import { Input } from "arcadekit"
-import { RelayScreen } from "./examples/relay/relay-canvas.ts"
-import { Keys } from "./examples/relay/relay.ts"
+import { RelayScreen } from "./test/fixtures/relay/relay-canvas.ts"
+import { Keys } from "./test/fixtures/relay/relay.ts"
 
 const paused = Effect.scoped(Effect.gen(function*() {
   const story = yield* Story.run(RelayScreen, { actions: [Keys] })

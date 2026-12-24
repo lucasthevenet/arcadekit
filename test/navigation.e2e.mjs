@@ -4,7 +4,7 @@ import { buildExample, test } from "./example-browser.mjs"
 import { Effect } from "effect"
 import { Input, Session } from "arcadekit"
 import { Replay } from "arcadekit/replay"
-import { arrived, chart, Controls, Harbor, HarborLogic } from "../examples/navigation/navigation.ts"
+import { arrived, chart, Controls, Harbor, HarborLogic } from "./fixtures/navigation/navigation.ts"
 
 /** The frame of a tap in the middle of a cell, which drops a buoy there or takes one away. */
 const tap = (x, y) => Input.raise({
@@ -39,7 +39,7 @@ test("route changes during a search survive checkpoint restore and replay", asyn
     stdin: {
       contents: `import { Effect } from "effect"
         import { Replay } from "arcadekit/replay"
-        import { HarborLogic } from "./examples/navigation/navigation.ts"
+        import { HarborLogic } from "./test/fixtures/navigation/navigation.ts"
         export const verify = json => Effect.runPromise(Effect.gen(function*() {
           const tape = yield* Replay.decode(json)
           const midway = yield* Replay.run(HarborLogic, tape, { at: 75, seek: true })

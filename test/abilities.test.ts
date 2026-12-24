@@ -8,7 +8,7 @@ import { Save } from "arcadekit/save"
 import { Story } from "arcadekit/testing"
 import {
   Keeper, type Model, Skybloom, SkybloomLogic
-} from "../examples/abilities/abilities.ts"
+} from "./fixtures/abilities/abilities.ts"
 
 const Kit = Ability.define({
   name: "Flight",

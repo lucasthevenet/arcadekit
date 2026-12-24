@@ -9,7 +9,7 @@ A simulation emits what happened. The local scene above it hears the message in 
 import { Scene, Session } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Audio } from "arcadekit/audio"
-import { Sprint, SprintLogic } from "./examples/audio/cues.ts"
+import { Sprint, SprintLogic } from "./test/fixtures/audio/cues.ts"
 
 const boost = Asset.sound("/boost.ogg")
 const finish = Asset.sound("/finish.ogg")
@@ -80,4 +80,4 @@ If the device already runs, `ready` completes at once. If the scope closes befor
 
 The mixer defaults to 32 voices. `maxPending` separately bounds downloads and decodes awaiting playback and defaults to the voice limit. Configure individual buses with `buses: { effects: { maxVoices: 12, gain: 0.8 } }`. When full, the mixer retires the oldest voice at the lowest eligible priority. A lower-priority request fails with reason `"limit"`. Encoded clips use the asset budget. Each Web Audio device caches decoded buffers by the corresponding asset value, with decoded memory outside that budget.
 
-To hear it, run `Effect.runFork(play(element))` from [feedback-canvas.ts](../../../../../../examples/audio/feedback-canvas.ts) with one empty element. Click Boost or focus the track and press Space. Press R to run again. Interrupt the fiber to remove the view and release the device. For a headless run, provide `Audio.silent({ trace })` in place of the Web Audio layer, as [play-audio.ts](../../../../../../examples/audio/play-audio.ts) does. It simulates short clips with the Effect clock and leaves loops running until stopped.
+To hear it, run `Effect.runFork(play(element))` from [feedback-canvas.ts](../../../../../../test/fixtures/audio/feedback-canvas.ts) with one empty element. Click Boost or focus the track and press Space. Press R to run again. Interrupt the fiber to remove the view and release the device. For a headless run, provide `Audio.silent({ trace })` in place of the Web Audio layer, as [play-audio.ts](../../../../../../test/fixtures/audio/play-audio.ts) does. It simulates short clips with the Effect clock and leaves loops running until stopped.

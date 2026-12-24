@@ -11,10 +11,12 @@ Import the renderer from its scoped package. The former `arcadekit/pixi` and `ar
 | [`@arcadekit/three`](../../../../../../packages/three/README.md) | `three@0.187.0` and `@types/three@0.187.0` for TypeScript |
 | [`@arcadekit/vgpu`](../../../../../../packages/vgpu/README.md) | `vgpu@0.6.0` in a WebGPU-capable browser |
 
+For a complete Three.js game, [play Ion Rush](/play/ion-rush/) and [explore its source](../../../../../../examples/ion-rush/README.md).
+
 The same `Rink` can draw a 2D circle or a lit 3D sphere. Each view uses its own rendering library's coordinates. Pass any of them to `Browser.game` for a page that is one game, or place it in [an HTML view](/guides/scene/#put-html-around-the-canvas).
 
 ```ts
-import { RinkLogic } from "./examples/rink/rink.ts"
+import { RinkLogic } from "./test/fixtures/rink/rink.ts"
 import { Pixi } from "@arcadekit/pixi"
 import { Three } from "@arcadekit/three"
 import { Vgpu } from "@arcadekit/vgpu"
@@ -41,7 +43,7 @@ const front = Three.scene(RinkLogic).make({
 })
 ```
 
-The [PixiJS](../../../../../../examples/circuit/pixi-circuit.ts), [Three.js](../../../../../../examples/circuit/three-circuit.ts) and [vgpu](../../../../../../examples/circuit/vgpu-circuit.ts) versions of Coral Loop share one scene, course and restart action. Import `play` from any example and run `Effect.runFork(Effect.scoped(play(element)))` on localhost or HTTPS, where `element` is an empty `div` the host mounts its page into. Press Space to send the car back to the start. Interrupt the fiber to close the host, which gives every asset lease back.
+The [PixiJS](../../../../../../test/fixtures/circuit/pixi-circuit.ts), [Three.js](../../../../../../test/fixtures/circuit/three-circuit.ts) and [vgpu](../../../../../../test/fixtures/circuit/vgpu-circuit.ts) versions of Coral Loop share one scene, course and restart action. Import `play` from any example and run `Effect.runFork(Effect.scoped(play(element)))` on localhost or HTTPS, where `element` is an empty `div` the host mounts its page into. Press Space to send the car back to the start. Interrupt the fiber to close the host, which gives every asset lease back.
 
 ## Draw several scenes together
 

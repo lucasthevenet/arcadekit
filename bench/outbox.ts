@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { DatabaseSync } from "node:sqlite"
 import { Effect } from "effect"
 import { SQLite } from "arcadekit/outbox"
-import { harbor, parcel } from "../examples/outbox/outbox.ts"
+import { harbor, parcel } from "../test/fixtures/outbox/outbox.ts"
 const db = new DatabaseSync(":memory:")
 try {
   const { queue } = harbor(SQLite.make(db))

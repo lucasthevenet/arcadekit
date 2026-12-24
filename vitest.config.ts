@@ -6,7 +6,7 @@ export default defineConfig({
   test: {
     maxWorkers: 4,
     projects: [
-      { test: { name: "unit", include: ["test/*.test.ts"], testTimeout: 10_000 } },
+      { test: { name: "unit", include: ["test/*.test.ts", "examples/*/test/*.test.ts"], testTimeout: 10_000 } },
       {
         optimizeDeps: { include: ["@effect/vitest", "effect/Equal", "effect/SchemaGetter", "effect/ui", "effect/ui/html"] },
         test: {

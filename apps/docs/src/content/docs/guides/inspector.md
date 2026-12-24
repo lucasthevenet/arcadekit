@@ -9,7 +9,7 @@ Mount the inspector in the same Effect scope as your page during development. It
 import { Effect } from "effect"
 import { Browser } from "arcadekit/browser"
 import { Inspector } from "arcadekit/inspector"
-import { Pad, SorterView } from "./examples/inspector/inspector.ts"
+import { Pad, SorterView } from "./test/fixtures/inspector/inspector.ts"
 
 export function debug(element: HTMLElement) {
   return Effect.scoped(Effect.gen(function*() {

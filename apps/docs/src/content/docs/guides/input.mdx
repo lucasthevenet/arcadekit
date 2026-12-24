@@ -265,7 +265,7 @@ export const Pilot = Input.actions("Pilot", {
 
 `Session.local(logic, { seats: 2 })` puts both seats into the simulation. Each seat becomes one player of its roster. A scene keyed by `Player.Id` reads its own player's controls in `$.input`, so most games never look up another player's input. The option `pads: { 0: 0, 1: 1 }` pairs seats with gamepads. An unpaired seat reads every gamepad.
 
-[Gate Rush](../../../../../../examples/input/input-canvas.ts) runs two lanes this way. In its view, `h.seats` lists the seats with the player each one plays.
+[Gate Rush](../../../../../../test/fixtures/input/input-canvas.ts) runs two lanes this way. In its view, `h.seats` lists the seats with the player each one plays.
 
 ## Rebind controls
 

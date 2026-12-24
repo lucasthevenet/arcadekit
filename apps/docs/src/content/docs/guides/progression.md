@@ -41,7 +41,7 @@ Use nonnegative safe integers for XP and points. `initial(xp)` starts with all a
 
 `train` and `refund` return an Effect `Result`. Handle a failure where the scene decides, and store the new state where it succeeds. Each branch must be affordable at maximum level, counting shared prerequisites once. Branches can compete for the same points. Definitions reject cycles, missing ranks and duplicate unlocks.
 
-Use `Diver.skill` as a field of the choice that trains it, and `Diver.level`, `Diver.unlock` and `Diver.failure` in the messages a scene emits. [Reef Runner](../../../../../../examples/progression/progression.ts) awards XP from collected pearls and emits a message for every level crossed. Run external rewards from a confirmed policy so a rolled-back prediction cannot pay out.
+Use `Diver.skill` as a field of the choice that trains it, and `Diver.level`, `Diver.unlock` and `Diver.failure` in the messages a scene emits. [Reef Runner](../../../../../../test/fixtures/progression/progression.ts) awards XP from collected pearls and emits a message for every level crossed. Run external rewards from a confirmed policy so a rolled-back prediction cannot pay out.
 
 Store `Diver.schema` in your scene, ECS value component or save profile. It records the track name, XP and ranks. Restoring checks rank limits, level gates, prerequisites and the total budget. Level, unlocks and balances follow from the definition. Migrate old saves when changing skill IDs, prices or thresholds.
 

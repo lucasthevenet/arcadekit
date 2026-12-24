@@ -5,14 +5,14 @@ topics: [core, server]
 
 A multiplayer game is a `Scene.simulation` that several machines run at the same time. One machine is the authority. It decides which input belongs to each tick and confirms the tick. The other machines predict ahead of it, so a player sees their own input at once, and they correct the past when a confirmed tick disagrees. The scenes are the same ones you play on one machine. Only the way you place them changes.
 
-The [race](../../../../../../examples/multiplayer/multiplayer.ts) gives every member of the match one car. `Car` is keyed by its player, so `$.input` holds that member's controls and nobody can dash for somebody else.
+The [race](../../../../../../test/fixtures/multiplayer/multiplayer.ts) gives every member of the match one car. `Car` is keyed by its player, so `$.input` holds that member's controls and nobody can dash for somebody else.
 
 ```ts
 import { Effect } from "effect"
 import { Player, Session } from "arcadekit"
 import { SessionHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
-import { Car, CarLogic, lanes, Pad, TrackLogic } from "./examples/multiplayer/multiplayer.ts"
+import { Car, CarLogic, lanes, Pad, TrackLogic } from "./test/fixtures/multiplayer/multiplayer.ts"
 
 const wire = { match: "practice", signature: "race/1" }
 const forward = { actions: { [Pad.Move.id]: 1 }, groups: [], messages: [] }
@@ -215,7 +215,7 @@ Each direction allows 1 MiB of UTF-8 per framed packet, 64 pending packets or 2 
 
 ### Keep private notices outside gameplay
 
-The [social example](../../../../../../examples/social/social.ts) uses one Effect RPC group for a post request and an inbox stream. The [socket adapter](../../../../../../examples/social/socket.ts) uses JSON on both endpoints. The [party service](../../../../../../examples/social/party.ts) takes the author from an authenticated admission and checks membership before delivery. Run the panel in a separate unrecorded local session. Every rollback peer has the gameplay state, and recording even a local panel can capture its model, commands and messages.
+The [social example](../../../../../../test/fixtures/social/social.ts) uses one Effect RPC group for a post request and an inbox stream. The [socket adapter](../../../../../../test/fixtures/social/socket.ts) uses JSON on both endpoints. The [party service](../../../../../../test/fixtures/social/party.ts) takes the author from an authenticated admission and checks membership before delivery. Run the panel in a separate unrecorded local session. Every rollback peer has the gameplay state, and recording even a local panel can capture its model, commands and messages.
 
 ## Membership changes
 
@@ -234,4 +234,4 @@ State that belongs to a member lives in that scene and goes with it. Keep in the
 
 `Player.Id` is a branded string schema. The members a match opens with are the slot numbers as strings. Use `Player.Id.make(value)` for an ID of your own.
 
-The [64-player round](../../../../../../examples/players/round.ts) starts a 30-second timer when 40 members are in the match. More arrivals keep the deadline, and a drop below 40 cancels it. Eligibility lives in each entrant, a scene keyed by `Player.Id`: an entrant is eligible once it has heard `RoundStarted`, so a member admitted after the launch, or handed to somebody else, sits the round out. A scene sees a roster change at the commit that follows it, so the round reads the roster of the tick before.
+The [64-player round](../../../../../../test/fixtures/players/round.ts) starts a 30-second timer when 40 members are in the match. More arrivals keep the deadline, and a drop below 40 cancels it. Eligibility lives in each entrant, a scene keyed by `Player.Id`: an entrant is eligible once it has heard `RoundStarted`, so a member admitted after the launch, or handed to somebody else, sits the round out. A scene sees a roster change at the commit that follows it, so the round reads the roster of the tick before.

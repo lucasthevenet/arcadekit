@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert"
 import { browserTest, soon } from "./example-browser.mjs"
-import { Crossing } from "../examples/timeline/timeline.ts"
+import { Crossing } from "./fixtures/timeline/timeline.ts"
 
 browserTest("timeline", async open => {
   const page = await open(360, true)

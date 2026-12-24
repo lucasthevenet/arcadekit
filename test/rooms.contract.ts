@@ -3,7 +3,7 @@ import { Schema } from "effect"
 import type { Policy } from "arcadekit"
 import { Message, Scene, Session } from "arcadekit"
 import { SessionAuth } from "arcadekit/rooms"
-import * as Rooms from "../examples/rooms/directory.ts"
+import * as Rooms from "./fixtures/rooms/directory.ts"
 
 export class Scored extends Message.make("Scored", { points: Schema.Int }) {}
 const Ranked = Scene.simulation({

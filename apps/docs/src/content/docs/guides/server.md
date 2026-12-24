@@ -3,7 +3,7 @@ title: "Servers, clients and transport"
 topics: [server, transport]
 ---
 
-`SessionHost.host` runs a session as the authority and `SessionHost.join` joins one. The host hands out seats: `admit` holds a member of the match for as long as its scope lives, `Seat.serve` attaches an authenticated link to it, and `SessionHost.pace` advances the match at its own rate. The [Node example](../../../../../../examples/server/server-node.ts) admits a member for each accepted socket, tells the page which member it plays, and serves the link; the [browser](../../../../../../examples/server/server-view.ts) names the same room in `Session.online` and the tree joins it. The example uses `ws` on Node and the browser's native WebSocket. The published package has no dependency on `ws`.
+`SessionHost.host` runs a session as the authority and `SessionHost.join` joins one. The host hands out seats: `admit` holds a member of the match for as long as its scope lives, `Seat.serve` attaches an authenticated link to it, and `SessionHost.pace` advances the match at its own rate. The [Node example](../../../../../../test/fixtures/server/server-node.ts) admits a member for each accepted socket, tells the page which member it plays, and serves the link; the [browser](../../../../../../test/fixtures/server/server-view.ts) names the same room in `Session.online` and the tree joins it. The example uses `ws` on Node and the browser's native WebSocket. The published package has no dependency on `ws`.
 
 A client takes the match id from the room its tree asked for, so both ends must name the room the same way. The `signature` is what tells two builds apart.
 
@@ -14,7 +14,7 @@ import { Effect } from "effect"
 import { Session } from "arcadekit"
 import { SessionHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
-import { CourtLogic, room } from "./examples/server/server.ts"
+import { CourtLogic, room } from "./test/fixtures/server/server.ts"
 
 const wire = { match: room, signature: "rally-bay/1", maxPlayers: 2, dt: 1 / 30 }
 const play = Effect.scoped(Effect.gen(function*() {
@@ -42,7 +42,7 @@ import { Effect } from "effect"
 import { Session } from "arcadekit"
 import { SessionHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
-import { ArenaLogic } from "./examples/players/arena.ts"
+import { ArenaLogic } from "./test/fixtures/players/arena.ts"
 
 const lobby = Effect.scoped(Effect.gen(function*() {
   const host = yield* SessionHost.host(Session.online(ArenaLogic, { room: "heat-1", seats: 2, props: { length: 40 } }), {

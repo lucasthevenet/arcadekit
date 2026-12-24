@@ -11,7 +11,7 @@ Add the 3D solver to your project.
 pnpm add @dimforge/rapier3d-compat@0.21.0
 ```
 
-[Domino Run](../../../../../../examples/dominoes/dominoes.ts) runs headlessly. Its [Three.js board](../../../../../../examples/dominoes/dominoes-three.ts) draws the tiles. Its [HTML view](../../../../../../examples/dominoes/dominoes-view.ts) uses Effect UI for the buttons and counters. Both use the same scene logic.
+[Domino Run](../../../../../../test/fixtures/dominoes/dominoes.ts) runs headlessly. Its [Three.js board](../../../../../../test/fixtures/dominoes/dominoes-three.ts) draws the tiles. Its [HTML view](../../../../../../test/fixtures/dominoes/dominoes-view.ts) uses Effect UI for the buttons and counters. Both use the same scene logic.
 
 ```ts
 const DominoRunView = Browser.scene(DominoRunLogic).make({
@@ -69,7 +69,7 @@ The definition names no solver, so you can declare it, the scenes, the logic and
 
 The same [physics phase, contact ordering, groups and snapshot rules](/guides/physics2d/#connecting-game-systems) apply in 3D. The default gravity is `{ x: 0, y: -9.81, z: 0 }`. A restore requires the same dimension, solver version and settings.
 
-Set `lengthUnit` to the typical size of a dynamic body in metres (default `1`). Rapier uses it to scale contact prediction and solver tolerances. [Domino Run](../../../../../../examples/dominoes/dominoes.ts) uses `lengthUnit: 0.05` for 5 cm tiles, keeping the prediction distance smaller than the gap between neighbours. Gravity and the simulation clock stay the same.
+Set `lengthUnit` to the typical size of a dynamic body in metres (default `1`). Rapier uses it to scale contact prediction and solver tolerances. [Domino Run](../../../../../../test/fixtures/dominoes/dominoes.ts) uses `lengthUnit: 0.05` for 5 cm tiles, keeping the prediction distance smaller than the gap between neighbours. Gravity and the simulation clock stay the same.
 
 ## Poses and motion
 

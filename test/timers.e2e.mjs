@@ -3,7 +3,7 @@ import { Effect } from "effect"
 import { Player } from "arcadekit"
 import { Replay } from "arcadekit/replay"
 import { Story } from "arcadekit/testing"
-import { Hand, Keys, NightView, period, rounds, Sky, Starfall } from "../examples/timers/timers.ts"
+import { Hand, Keys, NightView, period, rounds, Sky, Starfall } from "./fixtures/timers/timers.ts"
 import { browserTest, checkSessionReplay } from "./example-browser.mjs"
 
 /** A whole night in Node, repainted now and then, as the frames one session recorded. */

@@ -11,8 +11,8 @@ import { Body, Groups, Physics2D, Shape } from "arcadekit/physics/2d"
 import { Physics3D } from "arcadekit/physics/3d"
 import { Plugin } from "arcadekit/plugins"
 import { Rapier2D } from "@arcadekit/rapier/2d"
-import { Drop, DropView, Pad } from "../examples/landing/landing-canvas.ts"
-import { Landed, Landing, LandingLogic, physics as landing } from "../examples/landing/landing.ts"
+import { Drop, DropView, Pad } from "./fixtures/landing/landing-canvas.ts"
+import { Landed, Landing, LandingLogic, physics as landing } from "./fixtures/landing/landing.ts"
 
 const inspect = Query.make({ read: Body.parts })
 const zero = { gravity: { x: 0, y: 0 } }

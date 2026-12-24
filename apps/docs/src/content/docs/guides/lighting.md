@@ -7,12 +7,12 @@ A render graph turns a camera image or a whole surface into a new color image. C
 
 ## Outline a world and leave the HUD alone
 
-[Lantern Hill](../../../../../../examples/lighting/lighting-three.ts) outlines the windmill, then adds a soft glow. The same effects work on a child view. Bind a panel to the world camera and put the HUD after the child in paint order.
+[Lantern Hill](../../../../../../test/fixtures/lighting/lighting-three.ts) outlines the windmill, then adds a soft glow. The same effects work on a child view. Bind a panel to the world camera and put the HUD after the child in paint order.
 
 ```ts
 import { Scene } from "arcadekit"
 import { RenderGraph, Three } from "@arcadekit/three"
-import { outline, bloom } from "./examples/lighting/lighting-three.ts"
+import { outline, bloom } from "./test/fixtures/lighting/lighting-three.ts"
 
 const WorldLogic = Scene.simulation({ name: "World" }).logic({})
 const GameLogic = Scene.simulation({ name: "Game" }).logic({

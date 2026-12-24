@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert"
 import { Effect } from "effect"
 import { Player, Session } from "arcadekit"
 import { Replay } from "arcadekit/replay"
-import { ReefRunnerLogic, Sub } from "../examples/progression/progression.ts"
+import { ReefRunnerLogic, Sub } from "./fixtures/progression/progression.ts"
 import { browserTest, checkSessionReplay } from "./example-browser.mjs"
 
 const diver = Player.Id.make("0")

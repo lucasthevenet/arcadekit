@@ -4,39 +4,34 @@ import Pixel from "./Pixel.astro"
 import { games } from "../games.ts"
 import { sourceRoot } from "../catalog.ts"
 const source = sourceRoot + "/examples/"
-const featured = 6
 ---
 <div class="not-content games">
-  {games.map(([id, name, text, guide], i) => (
-    <>
-      {i === featured && <h2>More games</h2>}
-      <article class={i < featured ? "featured" : "row"}>
-        <a class="play" href={`/play/${id}/${import.meta.env.DEV ? "index.html" : ""}`} target="_blank" rel="noopener" aria-label={`Play ${name} in a new tab`}>
-          {i < featured && <img width="600" height="300" src={`/covers/${id}.png`} alt="" loading="lazy"/>}
-          <strong><span><Pixel name="play" size={18} /></span>{name}</strong>
-        </a>
-        <p>{text}</p>
-        <nav aria-label={name}>
-          <a href={`/guides/${guide}/`}>Guide <Pixel name="arrow" size={15} /></a>
-          <a href={source + id + ".ts"}>Source <Icon name="external" size=".9rem" /></a>
-        </nav>
-      </article>
-    </>
+  {games.map(([id, name, text, guide]) => (
+    <article>
+      <a class="play" href={`/play/${id}/${import.meta.env.DEV ? "index.html" : ""}`} target="_blank" rel="noopener" aria-label={`Play ${name} in a new tab`}>
+        <img width="1200" height="675" src={`/play/${id}/cover.webp`} alt="" loading="lazy"/>
+        <strong><span><Pixel name="play" size={18} /></span>{name}</strong>
+      </a>
+      <p>{text}</p>
+      <nav aria-label={name}>
+        <a href={`/guides/${guide}/`}>Guide <Pixel name="arrow" size={15} /></a>
+        <a href={source + id + "/README.md"}>Source <Icon name="external" size=".9rem" /></a>
+      </nav>
+    </article>
   ))}
 </div>
 <style>
   .games { display:grid; gap:1.25rem; grid-template-columns:repeat(auto-fit,minmax(min(17rem,100%),1fr)); }
-  article { position:relative; isolation:isolate; }
-  .featured { display:flex; flex-direction:column; background:var(--rim); clip-path:var(--step-cut); }
-  .featured::before {
+  article { position:relative; isolation:isolate; display:flex; flex-direction:column; background:var(--rim); clip-path:var(--step-cut); }
+  article::before {
     content:""; position:absolute; inset:2px 2px 5px;
     clip-path:var(--step-cut); background:var(--panel); z-index:-1;
   }
-  .featured:has(.play:is(:hover,:focus-visible)) { background:var(--accent); }
-  .featured .play { outline-offset:-5px; }
+  article:has(.play:is(:hover,:focus-visible)) { background:var(--accent); }
+  article .play { outline-offset:-5px; }
   img {
     display:block; width:calc(100% - 4px); margin:2px;
-    aspect-ratio:2; object-fit:cover; height:auto; background:var(--panel);
+    aspect-ratio:16/9; object-fit:cover; height:auto; background:var(--panel);
     clip-path:var(--step-cut);
   }
   .play { text-decoration:none; color:var(--ink); }
@@ -47,25 +42,11 @@ const featured = 6
     background:var(--gold); color:var(--night); border-radius:3px; box-shadow:0 3px #d17a2b;
   }
   .play:hover span { background:#ffeb96; transform:translateY(-2px); }
-  .featured strong { margin:1rem 1.25rem 0; }
+  article strong { margin:1rem 1.25rem 0; }
   p { font-size:.94rem; line-height:1.5; }
-  .featured p { margin:.7rem 1.25rem 1rem; }
+  article p { margin:.7rem 1.25rem 1rem; }
   nav { display:flex; gap:1.3rem; font-size:.89rem; font-weight:580; }
   nav a { display:flex; gap:.36rem; align-items:center; color:var(--accent); text-decoration:none; }
   nav a:hover { text-decoration:underline; text-underline-offset:.2em; }
-  .featured nav { margin:auto 1.25rem 1.4rem; }
-  .games h2, .row { grid-column:1/-1; }
-  .games h2 { font:2.65rem/1.1 var(--display); font-size-adjust:var(--display-adjust); margin-top:1.2rem; }
-  .row {
-    display:grid; grid-template-columns:auto 1fr; gap:.3rem 1rem;
-    border-top:1px solid var(--edge); padding-top:1.15rem;
-  }
-  .row strong { font-size:1.82rem; }
-  .row strong span { width:1.58rem; height:1.48rem; }
-  .row nav { grid-area:1/2; justify-self:end; align-self:center; }
-  .row p { grid-column:1/-1; margin-inline-start:2.33rem; }
-  @media(max-width:49rem) {
-    .row { display:flex; flex-direction:column; align-items:start; gap:.6rem; }
-    .row nav { align-self:start; margin-inline-start:2.33rem; }
-  }
+  article nav { margin:auto 1.25rem 1.4rem; }
 </style>

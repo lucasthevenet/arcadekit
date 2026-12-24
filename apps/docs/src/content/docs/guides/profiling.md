@@ -3,7 +3,7 @@ title: "Inspector and profiling"
 topics: [inspector]
 ---
 
-Run `pnpm run example:profiling` and open `dist/profiling.html`. Click a bar in **Profile** to read that tick in **World**, **Tree** or **Activity**. The same timeline moves every tab. On a narrow screen, open **Inspect** first.
+Run `node test/fixtures/profiling/play-profiling.mjs` after building the packages and open `dist/profiling.html`. Click a bar in **Profile** to read that tick in **World**, **Tree** or **Activity**. The same timeline moves every tab. On a narrow screen, open **Inspect** first.
 
 | View | Measurements |
 | --- | --- |
@@ -18,7 +18,7 @@ For a Rapier game, set `collisions` on the panel. The overlay needs two things f
 import { Effect } from "effect"
 import { Browser } from "arcadekit/browser"
 import { Inspector } from "arcadekit/inspector"
-import { Pad, SorterView } from "./examples/inspector/inspector.ts"
+import { Pad, SorterView } from "./test/fixtures/inspector/inspector.ts"
 
 /** 50 pixels per metre, Y down, over the canvas the page already owns. */
 const collisions: NonNullable<Inspector.Options["collisions"]> = {
@@ -48,7 +48,7 @@ export const debug = (element: HTMLElement) =>
 import { Effect } from "effect"
 import { Session } from "arcadekit"
 import { Profiler } from "arcadekit/inspector"
-import { CouriersLogic, Orders } from "./examples/couriers/couriers.ts"
+import { CouriersLogic, Orders } from "./test/fixtures/couriers/couriers.ts"
 
 const measured = Effect.scoped(Effect.gen(function*() {
   const game = yield* Session.run(Session.local(CouriersLogic, { seats: 1, props: { distance: 12 } }))

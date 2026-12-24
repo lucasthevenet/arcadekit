@@ -6,7 +6,7 @@ import { Component, Prefab, Query, World } from "arcadekit/ecs"
 import { Crafting, Inventory } from "arcadekit/inventory"
 import { Save } from "arcadekit/save"
 import { Story } from "arcadekit/testing"
-import { coins, type Model, Moonbrew, MoonbrewLogic, Satchel, Shop } from "../examples/inventory/inventory.ts"
+import { coins, type Model, Moonbrew, MoonbrewLogic, Satchel, Shop } from "./fixtures/inventory/inventory.ts"
 
 /** The shop's bag as one session predicts it now. */
 const read = (game: { readonly state: { readonly nodes: readonly { readonly path: string; readonly model: unknown }[] } }) =>

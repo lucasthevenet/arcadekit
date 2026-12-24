@@ -9,7 +9,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { Input, Session } from "arcadekit"
 import { SessionHost } from "arcadekit/server"
 import { TestNetwork } from "arcadekit/testing"
-import { Boat, Course, RaceLogic, Sail } from "../examples/harbor/index.ts"
+import { Boat, Course, RaceLogic, Sail } from "./fixtures/harbor/index.ts"
 
 const match = "harbor-1"
 const members = ["0", "1"]

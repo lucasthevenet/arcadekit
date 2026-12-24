@@ -3,7 +3,7 @@ import { Command, Subscription } from "arcadekit/commands"
 import { Message, Scene } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
-import { Forecast, forecast, RadioView, type Route } from "../examples/commands/commands.ts"
+import { Forecast, forecast, RadioView, type Route } from "./fixtures/commands/commands.ts"
 declare const owner: Command.Owner<{ route: Route; weather: string }>
 const job: Effect.Effect<string, Command.Full | Command.Closed, Forecast> = owner.run(forecast("Marsh"))
 void job

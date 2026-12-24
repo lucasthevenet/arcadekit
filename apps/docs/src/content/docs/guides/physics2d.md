@@ -49,7 +49,7 @@ The definition names no solver, so you can declare it, the scenes, the logic and
 
 The layer takes no options. One layer serves every world of the program, and each world keeps its own gravity and substeps.
 
-The [landing example](../../../../../../examples/landing/landing.ts) declares its scene this way. Its sensor detects the ball without stopping it. [The Canvas version](../../../../../../examples/landing/landing-canvas.ts) routes the first solid contact to a results scene. Run `Effect.runFork(play(element))` in a browser, focus the canvas and press Space on the results screen for another drop. Interrupt the fiber to release both host and solver.
+The [landing example](../../../../../../test/fixtures/landing/landing.ts) declares its scene this way. Its sensor detects the ball without stopping it. [The Canvas version](../../../../../../test/fixtures/landing/landing-canvas.ts) routes the first solid contact to a results scene. Run `Effect.runFork(play(element))` in a browser, focus the canvas and press Space on the results screen for another drop. Interrupt the fiber to release both host and solver.
 
 ## Connecting game systems
 

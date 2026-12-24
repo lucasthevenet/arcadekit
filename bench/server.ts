@@ -3,7 +3,7 @@ import { Effect } from "effect"
 import { Session } from "arcadekit"
 import { SessionHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
-import { CourtLogic, Pad, room } from "../examples/server/server.ts"
+import { CourtLogic, Pad, room } from "../test/fixtures/server/server.ts"
 
 const wire = { match: room, signature: "bench", maxPlayers: 2, dt: 1 / 30 }
 

@@ -4,7 +4,7 @@ import { Effect, Option, Schema } from "effect"
 import { Player, Scene, Session } from "arcadekit"
 import { Component, Entity, Field, Phase, Prefab, Query, Resource, System, World } from "arcadekit/ecs"
 import { Story } from "arcadekit/testing"
-import { Couriers, CouriersLogic, Movers, Orders } from "../examples/couriers/couriers.ts"
+import { Couriers, CouriersLogic, Movers, Orders } from "./fixtures/couriers/couriers.ts"
 
 const you = Player.Id.make("0")
 const Point = Component.struct("Point", { x: Field.i32(), y: Field.f64() })

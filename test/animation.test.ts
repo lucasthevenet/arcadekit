@@ -4,7 +4,7 @@ import { Effect, Schema } from "effect"
 import { Player } from "arcadekit"
 import { Animation } from "arcadekit/animation"
 import { Story } from "arcadekit/testing"
-import { end, flight, Post, PostLogic, Wings } from "../examples/animation/animation.ts"
+import { end, flight, Post, PostLogic, Wings } from "./fixtures/animation/animation.ts"
 
 const sheet = Animation.sheet({ width: 32, height: 16, columns: 3, rows: 2, margin: 1, spacing: 2 })
 const pet = Animation.define({

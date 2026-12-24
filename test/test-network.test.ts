@@ -6,7 +6,7 @@ import { Replica } from "arcadekit/replication"
 import { SessionHost } from "arcadekit/server"
 import { TestNetwork } from "arcadekit/testing"
 import { Transport } from "arcadekit/transport"
-import { ChartView, Dive, Pilot, ReefLogic, room, signature, survey } from "../examples/replication/replication.ts"
+import { ChartView, Dive, Pilot, ReefLogic, room, signature, survey } from "./fixtures/replication/replication.ts"
 
 it.effect("link time is independent of wall time, with asymmetric delays and stable ordering", () =>
   Effect.gen(function*() {

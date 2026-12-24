@@ -76,7 +76,7 @@ const play = (element: HTMLElement) =>
 
 **The placement pass has no assets.** The commit asks a view which children it places before anything is loaded, so `h.assets` holds no values there and a view must not decide its children from them. Read the model, the props, the tick or an action instead.
 
-An asset the store could not load is never swallowed: `Browser.run` fails with `Asset.LoadError`, whichever panel declared it. Provide the layer around the whole host so the store outlives its leases. Run the [Canvas example](../../../../../../examples/assets/assets-canvas.ts) on localhost or HTTPS with `Effect.runFork(play(element))` and press Space to send the car back to the start.
+An asset the store could not load is never swallowed: `Browser.run` fails with `Asset.LoadError`, whichever panel declared it. Provide the layer around the whole host so the store outlives its leases. Run the [Canvas example](../../../../../../test/fixtures/assets/assets-canvas.ts) on localhost or HTTPS with `Effect.runFork(play(element))` and press Space to send the car back to the start.
 
 ## Loading and lifetime
 
@@ -96,7 +96,7 @@ The in-memory cache defaults to 256 entries, 64 MiB of CPU data and 128 MiB of G
 
 ## Sources and loaders
 
-- Set `sha256` to the hex digest of the downloaded bytes to pin simulation data. Web Crypto verifies it before decode. Verified references need a hash on each alternative source too. A mismatch stops loading with `Asset.LoadError` at stage `integrity`. The [course definition](../../../../../../examples/assets/assets.ts) includes a working digest.
+- Set `sha256` to the hex digest of the downloaded bytes to pin simulation data. Web Crypto verifies it before decode. Verified references need a hash on each alternative source too. A mismatch stops loading with `Asset.LoadError` at stage `integrity`. The [course definition](../../../../../../test/fixtures/assets/assets.ts) includes a working digest.
 - `Manifest.version` produces serializable source metadata. Set `variants: { mobile: "/small.png" }` on a reference and `variants: ["mobile"]` on the store to select a source. The first matching variant wins, or the default URL if none match. An explicit `fallback` handles a fetch, decode or upload failure.
 - The store runs up to six transfers and decodes concurrently. Higher `priority` values go first among queued requests. Dependencies acquire leases before a dependent takes a slot. Retries default to zero. Network errors, 408, 429 and server errors can retry with exponential backoff starting at `retryDelayMs` (100 ms by default). Override `fetch` for testing or authenticated requests.
 - `Asset.bytes` and `Asset.text` load binary data and UTF-8. `Asset.json` checks a synchronous Effect Schema and rejects excess fields. `Asset.texture` creates a browser `ImageBitmap` and closes it on release. `Asset.sound` supplies encoded bytes to the mixer. `Asset.gltf` exposes encoded `{ kind, url, bytes }` for a renderer. Treat shared buffers as read-only.

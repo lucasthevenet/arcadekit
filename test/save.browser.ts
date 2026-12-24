@@ -2,9 +2,9 @@
 import { Effect, Option, Schema } from "effect"
 import { Browser } from "arcadekit/browser"
 import { IndexedDB, Save } from "arcadekit/save"
-import { Pad, Race } from "../examples/race/race.ts"
-import { RelayScreen } from "../examples/relay/relay-canvas.ts"
-import { Keys, Resume, WindRelay } from "../examples/relay/relay.ts"
+import { Pad, Race } from "./fixtures/race/race.ts"
+import { RelayScreen } from "./fixtures/relay/relay-canvas.ts"
+import { Keys, Resume, WindRelay } from "./fixtures/relay/relay.ts"
 import { services, stage } from "./surfaces.ts"
 
 const database = "arcadekit-save-test"

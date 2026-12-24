@@ -5,7 +5,7 @@ topics: [replication]
 
 A peer of a [rollback session](/guides/multiplayer/) runs the whole simulation, so it holds the whole state. Replicate a view instead when a player must not know something. `Replica.define` declares what a client can receive. The authority projects each confirmed commit for each member, and nothing else leaves it. The checkpoint, the seed, the inputs and the other members' private models stay on the server. The client shows what it receives and never runs the simulation.
 
-The [reef survey](../../../../../../examples/replication/replication.ts) sends each pilot their own order and the specimens their sonar can see.
+The [reef survey](../../../../../../test/fixtures/replication/replication.ts) sends each pilot their own order and the specimens their sonar can see.
 
 ## Declare what a peer may know
 

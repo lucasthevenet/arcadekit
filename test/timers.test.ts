@@ -5,7 +5,7 @@ import { Input, Message, Player, Scene, Session } from "arcadekit"
 import { Story } from "arcadekit/testing"
 import {
   Hand, Keys, letters, Night, NightView, period, rounds, Sky, Starfall, StarfallLogic
-} from "../examples/timers/timers.ts"
+} from "./fixtures/timers/timers.ts"
 
 const empty: Input.Frame = { actions: {}, groups: [], messages: [] }
 const me = Player.Id.make("P")

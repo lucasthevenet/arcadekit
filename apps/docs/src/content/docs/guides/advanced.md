@@ -3,7 +3,7 @@ title: "Advanced testing"
 topics: [testing]
 ---
 
-These helpers use the production scene, input and transport code, in Node and in a browser. The [Echo Pass example](../../../../../../examples/testing/testing.ts) combines them in one offline test.
+These helpers use the production scene, input and transport code, in Node and in a browser. The [Echo Pass example](../../../../../../test/fixtures/testing/testing.ts) combines them in one offline test.
 
 ## Generate and replay play
 
@@ -12,7 +12,7 @@ These helpers use the production scene, input and transport code, in Node and in
 ```ts
 import { Effect } from "effect"
 import { Property } from "arcadekit/testing"
-import { Race, RaceLogic } from "./examples/race/race.ts"
+import { Race, RaceLogic } from "./test/fixtures/race/race.ts"
 
 const check = Property.check(RaceLogic, {
   props: { runId: "final" },

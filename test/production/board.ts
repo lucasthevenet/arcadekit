@@ -1,7 +1,7 @@
 import { Schema } from "effect"
 import { Input, Message, Scene, Session } from "arcadekit"
 import { Browser, Canvas } from "arcadekit/browser"
-import { Feed, marbles, PegDrop, PegDropLogic, pegs, scale, scores } from "../../examples/profiling/profiling.ts"
+import { Feed, marbles, PegDrop, PegDropLogic, pegs, scale, scores } from "../fixtures/profiling/profiling.ts"
 
 const accents = ["#74aaff", "#a699fc", "#63ddcd", "#ffd669", "#63ddcd", "#a699fc", "#74aaff"]
 const width = 560, height = 420

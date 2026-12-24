@@ -1,4 +1,4 @@
-import { words } from "../examples/accessibility/accessibility.ts"
+import { words } from "./fixtures/accessibility/accessibility.ts"
 import { Focus } from "arcadekit/accessibility"
 const en = words("en")
 en.text("caption", { note: "first" })
