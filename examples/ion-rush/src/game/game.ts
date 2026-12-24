@@ -29,7 +29,7 @@ export interface Services {
   readonly best: number | null
   readonly save: (ticks: number) => Effect.Effect<void>
   readonly mute: (muted: boolean) => Effect.Effect<void>
-  readonly engine: (running: boolean) => Effect.Effect<void>
+  readonly raceAudio: (action: "start" | "pause" | "resume" | "stop") => Effect.Effect<void>
   readonly sound: (name: "rush" | "signal" | "impact", rate?: number) => Effect.Effect<void>
 }
 
@@ -60,7 +60,7 @@ export function gameLogic(services: Services) {
         if ($.model.screen === "race") return $
         const resume = $.model.screen === "pause"
         return $.evolve({ screen: "race", attempt: n => (resume ? n : n + 1), record: false }).run(
-          services.engine(true)
+          services.raceAudio(resume ? "resume" : "start")
         )
       },
       Pause: $ => {
@@ -71,16 +71,16 @@ export function gameLogic(services: Services) {
           case "results":
             return $.evolve({ screen: "title" })
           case "pause":
-            return $.evolve({ screen: "race" }).run(services.engine(true))
+            return $.evolve({ screen: "race" }).run(services.raceAudio("resume"))
           case "race":
-            return $.evolve({ screen: "pause" }).run(services.engine(false))
+            return $.evolve({ screen: "pause" }).run(services.raceAudio("pause"))
         }
       },
       Restart: $ =>
         $.model.screen === "title" || $.model.controls
           ? $
-          : $.evolve({ screen: "race", attempt: n => n + 1, record: false }).run(services.engine(true)),
-      Leave: $ => $.evolve({ screen: "title", controls: false }).run(services.engine(false)),
+          : $.evolve({ screen: "race", attempt: n => n + 1, record: false }).run(services.raceAudio("start")),
+      Leave: $ => $.evolve({ screen: "title", controls: false }).run(services.raceAudio("stop")),
       Controls: $ => ($.model.screen === "race" ? $ : $.evolve({ controls: value => !value })),
       Sound: $ => $.evolve({ muted: !$.model.muted }).run(services.mute(!$.model.muted)),
       Fullscreen: $ => $,
@@ -91,7 +91,7 @@ export function gameLogic(services: Services) {
         Finished: ($, { ticks }) => {
           const record = $.model.best === null || ticks < $.model.best
           const end = $.evolve({ screen: "results", record })
-            .run(services.engine(false))
+            .run(services.raceAudio("stop"))
             .run(services.sound("signal", 1.5))
           return record ? end.evolve({ best: ticks }).run(services.save(ticks)) : end
         }

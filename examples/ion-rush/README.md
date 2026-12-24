@@ -48,4 +48,6 @@ pnpm --filter @arcadekit/ion-rush preview
 
 To change the level, start with the waypoints and pad lines in the course module. The road, minimap and AI share them. Check clearances against the tower positions in the scenery module after changing the route. Bump the storage key when times are no longer comparable.
 
-The cover and sky panorama are original generated artwork. The four local sound effects were generated with Sound. The track, vehicle meshes, signage and materials are built in code. Archivo is supplied by Fontsource under the SIL Open Font License.
+The soundtrack and turbine use separate `Audio.music` controllers in [browser services](src/web/services.ts). Each loop starts as soon as it decodes. Pausing fades both buses to silence while the song keeps advancing. Finishing or leaving stops both loops. The speaker button and **M** mute the whole mix, including the countdown, boost and impact cues.
+
+The cover and sky panorama are original generated artwork. The instrumental drum-and-bass soundtrack and four sound effects were generated with Sound. The course, vehicle meshes, signage and materials are built in code. Archivo is supplied by Fontsource under the SIL Open Font License.

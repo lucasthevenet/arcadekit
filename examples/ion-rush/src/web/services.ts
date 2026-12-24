@@ -18,14 +18,31 @@ const clips = Asset.bundle("ion-rush", {
   signal: Asset.sound("./signal.mp3"),
   rush: Asset.sound("./rush.mp3"),
   impact: Asset.sound("./impact.mp3"),
-  turbine: Asset.sound("./turbine.mp3")
+  turbine: Asset.sound("./turbine.mp3"),
+  music: Asset.sound("./music.mp3")
 })
+
+const cueGain = { signal: 3, rush: 0.8, impact: 1.2 }
 
 export const services = Effect.gen(function* () {
   const engine = yield* Audio.music
+  const soundtrack = yield* Audio.music
   const mixer = yield* Audio.Mixer
   const store = yield* Asset.Store
   const provide = Effect.provideService(Asset.Store, store)
+  const mix = (active: boolean) =>
+    Audio.snapshot(active ? { engine: 0.63, music: 0.26 } : { engine: 0, music: 0 }, 150).pipe(
+      Effect.provideService(Audio.Mixer, mixer)
+    )
+  // Each loop can start as soon as its file decodes, even if the other one fails.
+  const loops = Effect.all(
+    [
+      engine.transition(clips.turbine, { bus: "engine", fadeMs: 350 }),
+      soundtrack.transition(clips.music, { bus: "music", fadeMs: 600 })
+    ].map(start => start.pipe(provide, Effect.catch(Effect.logWarning))),
+    { concurrency: "unbounded", discard: true }
+  )
+
   return {
     best: readBest(),
     save: ticks =>
@@ -37,15 +54,19 @@ export const services = Effect.gen(function* () {
         }
       }),
     mute: muted => mixer.mute("master", muted),
-    engine: running =>
-      running
-        ? engine.transition(clips.turbine, { gain: 0.42, fadeMs: 350 }).pipe(
-            provide,
-            Effect.asVoid,
-            Effect.catch(() => Effect.void)
-          )
-        : engine.stop,
+    raceAudio: action => {
+      switch (action) {
+        case "start":
+          return Effect.andThen(mix(true), loops)
+        case "pause":
+        case "resume":
+          // Fade the buses so resuming never replays the intro or overrides master mute.
+          return mix(action === "resume")
+        case "stop":
+          return Effect.andThen(engine.stop, soundtrack.stop)
+      }
+    },
     sound: (name, rate = 1) =>
-      Audio.cue(clips[name], { rate, gain: 0.56 }).pipe(provide, Effect.provideService(Audio.Mixer, mixer))
+      Audio.cue(clips[name], { rate, gain: cueGain[name] }).pipe(provide, Effect.provideService(Audio.Mixer, mixer))
   } satisfies Services
 })

@@ -10,12 +10,15 @@ import { Race, RaceLogic } from "../src/race/race.ts"
 // Keep the real local tree and physical bindings. Only the display and
 // platform services are replaced, so the test needs neither WebGL nor storage.
 const race = Browser.scene(RaceLogic).make({ view: h => h.div() })
-function open() {
+function open(audio: string[]) {
   const logic = gameLogic({
     best: null,
     save: () => Effect.void,
     mute: () => Effect.void,
-    engine: () => Effect.void,
+    raceAudio: action =>
+      Effect.sync(() => {
+        audio.push(action)
+      }),
     sound: () => Effect.void
   })
   const view = Browser.scene(logic).make({ view: h => h.main(h.children.race(race)) })
@@ -24,7 +27,8 @@ function open() {
 
 it.effect("pausing freezes the clock and restarting replaces the session", () =>
   Effect.gen(function* () {
-    const story = yield* open()
+    const audio: string[] = []
+    const story = yield* open(audio)
     yield* story.tap(0, Input.key("Enter"))
     yield* story.tick(190)
     yield* story.tap(0, Input.key("Space"))
@@ -42,12 +46,15 @@ it.effect("pausing freezes the clock and restarting replaces the session", () =>
     yield* story.tick()
     expect(yield* story.model(Game)).toMatchObject({ screen: "title" })
     expect(yield* story.model(Race)).toBeUndefined()
+    yield* Effect.yieldNow
+    expect(audio).toEqual(["start", "pause", "resume", "start", "stop"])
   })
 )
 
 it.effect("the confirmed finish sets a record that survives the next grid", () =>
   Effect.gen(function* () {
-    const story = yield* open()
+    const audio: string[] = []
+    const story = yield* open(audio)
     yield* story.tap(0, Input.key("Enter"))
     yield* story.tick(5500)
     const time = (yield* story.model(Race))!.ticks
@@ -55,5 +62,7 @@ it.effect("the confirmed finish sets a record that survives the next grid", () =
     yield* story.tap(0, Input.key("Enter"))
     expect(yield* story.model(Game)).toMatchObject({ screen: "race", best: time, record: false })
     expect((yield* story.model(Race))!.ticks).toBeLessThan(0)
+    yield* Effect.yieldNow
+    expect(audio).toEqual(["start", "stop", "start"])
   })
 )
