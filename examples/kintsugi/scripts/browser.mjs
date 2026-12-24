@@ -20,3 +20,40 @@ export const launch = ({ uncapped = false } = {}) =>
       ...(uncapped ? ["--disable-frame-rate-limit", "--disable-gpu-vsync"] : [])
     ]
   })
+
+/**
+ * Call it before the page loads. A frame then waits until the graphics queue has drawn the last one, and `still` holds
+ * the page while a picture is taken. A slow renderer would otherwise keep the screenshot waiting behind its frames.
+ */
+export async function steady(tab) {
+  await tab.addInitScript(() => {
+    const adapter = window.GPUAdapter?.prototype
+    const request = adapter?.requestDevice
+    if (request) adapter.requestDevice = async function (...given) {
+      return window.device = await request.apply(this, given)
+    }
+    const frame = window.requestAnimationFrame.bind(window)
+    const settled = () => window.device?.queue.onSubmittedWorkDone()
+    let held
+    const next = callback => frame(async time => {
+      await settled()
+      if (held) held.push(callback)
+      else callback(time)
+    })
+    window.requestAnimationFrame = callback => next(callback)
+    window.hold = async () => {
+      held = []
+      await settled()
+    }
+    window.release = () => {
+      const waiting = held ?? []
+      held = undefined
+      waiting.forEach(next)
+    }
+  })
+  return async path => {
+    await tab.evaluate(() => window.hold())
+    await tab.screenshot({ path, animations: "allow" })
+    await tab.evaluate(() => window.release())
+  }
+}

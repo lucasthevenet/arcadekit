@@ -2,7 +2,7 @@
 // A step is a key to tap (`Enter`), a key to hold for some milliseconds (`KeyD:600`), `wait:500`, `click:Text` or `shot`.
 import { fileURLToPath } from "node:url"
 import { createServer } from "vite"
-import { launch } from "./browser.mjs"
+import { launch, steady } from "./browser.mjs"
 
 const args = process.argv.slice(2)
 const flag = (name, fallback) => {
@@ -23,6 +23,7 @@ let failed = false
 const complain = text => { failed = true; console.log(text.slice(0, 1500)) }
 try {
   const tab = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: density })
+  const still = await steady(tab)
   tab.on("console", m => { if (m.type() === "error" && !m.text().includes("404")) complain(m.text()) })
   tab.on("pageerror", e => complain(e.message))
   await tab.goto(server.resolvedUrls.local[0] + "?" + query)
@@ -36,7 +37,7 @@ try {
   let shots = 0
   for (const step of steps) {
     const [name, value] = step.split(/:(.*)/s)
-    if (name === "shot") await tab.screenshot({ path: `${prefix}-${shots++}.png` })
+    if (name === "shot") await still(`${prefix}-${shots++}.png`)
     else if (name === "wait") await tab.waitForTimeout(Number(value))
     else if (name === "click") await tab.getByText(value, { exact: false }).first().click()
     else await tab.keyboard.press(name, { delay: Number(value ?? 60) })

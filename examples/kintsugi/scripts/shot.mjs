@@ -12,7 +12,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { createServer } from "vite"
-import { launch } from "./browser.mjs"
+import { launch, steady } from "./browser.mjs"
 
 const args = process.argv.slice(2)
 const flag = (name, fallback) => {
@@ -36,6 +36,7 @@ const browser = await launch()
 let failed = false
 try {
   const tab = await browser.newPage({ viewport: { width, height } })
+  const still = await steady(tab)
   let broken = ""
   tab.on("console", m => { if (m.type() === "error" && !m.text().includes("404")) console.log(m.text().slice(0, 1500)) })
   tab.on("pageerror", e => { broken ||= e.message })
@@ -58,7 +59,7 @@ try {
       break
     }
     files.push(join(folder, i + ".png"))
-    await tab.screenshot({ path: files[i] })
+    await still(files[i])
   }
   if (files.length === 1) copyFileSync(files[0], out)
   if (files.length > 1) {
