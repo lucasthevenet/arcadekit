@@ -10,27 +10,29 @@ import { Input, Message, Scene, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { SessionHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
-import { Story } from "arcadekit/testing"
+import { Story, TestNetwork } from "arcadekit/testing"
 
 class Toggle extends Message.make("Toggle") {}
 class Bumped extends Message.make("Bumped", { at: Schema.Int }) {}
 
-const Pad = Input.actions("Link", { Go: Input.button([Input.key("KeyG")]), Wave: Input.choice({ by: Schema.Int }) })
+const Pad = Input.actions("Link", {
+  Go: Input.button([Input.key("KeyG")]), Wave: Input.choice({ by: Schema.Int }), Zoom: Input.axis([Input.wheel("y")])
+})
 const Note = Input.actions("Note", { Write: Input.choice({ text: Schema.String }) })
 
 const Race = Scene.simulation({
   name: "Race",
   emits: [Bumped],
   input: Pad,
-  model: Schema.Struct({ ticks: Schema.Int, taps: Schema.Int })
+  model: Schema.Struct({ ticks: Schema.Int, taps: Schema.Int, zoom: Schema.Finite })
 })
 const RaceLogic = Race.logic({
-  init: () => ({ ticks: 0, taps: 0 }),
+  init: () => ({ ticks: 0, taps: 0, zoom: 0 }),
   on: {
     Wave: ($, { by }) => $.evolve({ taps: n => n + by }),
     Go: $ => $.evolve({ taps: n => n + 1 }).emit(new Bumped({ at: $.tick }))
   },
-  step: $ => $.evolve({ ticks: n => n + 1 })
+  step: $ => $.evolve({ ticks: n => n + 1, zoom: n => n + $.input.Zoom })
 })
 
 /** What only the authority of a match says, as a policy would. */
@@ -312,12 +314,60 @@ describe("a tree paced against its room", () => {
       expect((yield* story.model(Lobby))?.heard).toHaveLength(2)
     })).pipe(Effect.provide(harbor.layer)))
   })
+
+  it("counts each notch of a wheel once, on the ticks it skips and on the ticks it doubles", () => {
+    const harbor = room()
+    return Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+      const story = yield* Story.run(LobbyView, { actions: [Pad], seats: 1 })
+      yield* connected(story, harbor)
+      const ran = Effect.map(story.model(Race), race => race!.ticks)
+      let turned = 0
+      /** Ticks of the tree against ticks of its host. The wheel turns a notch in every third tick of the tree. */
+      const play = (times: number, tree: number, host: number) =>
+        Effect.gen(function*() {
+          for (let at = 0; at < times * tree; at++) {
+            const notch = at % 3 === 0 ? 1 : 0
+            turned += notch
+            yield* story.hold(0, Pad.Zoom, notch)
+            yield* story.tick()
+            if (at % tree === tree - 1) yield* beat(harbor, host)
+          }
+        })
+      const rest = Effect.gen(function*() {
+        yield* story.hold(0, Pad.Zoom, 0)
+        for (let at = 0; at < 40; at++) {
+          yield* beat(harbor)
+          yield* story.tick()
+        }
+      })
+
+      const before = yield* ran
+      yield* play(60, 2, 1)
+      expect((yield* ran) - before).toBeLessThan(120)
+      yield* rest
+      expect(harbor.host()!.session.model(Race)?.zoom).toBe(turned)
+
+      const after = yield* ran
+      yield* play(60, 1, 2)
+      expect((yield* ran) - after).toBeGreaterThan(60)
+      yield* rest
+      expect(harbor.host()!.session.model(Race)?.zoom).toBe(turned)
+      expect((yield* story.model(Race))?.zoom).toBe(turned)
+    })).pipe(Effect.provide(harbor.layer)))
+  })
 })
 
 /** One sampled tick of the pad with `go` going down. */
 const tap: Input.Frame = Object.freeze({
   actions: { [Pad.Go.id]: { held: true, pressed: true } }, groups: [], messages: []
 })
+
+/** One sampled tick of the pad with its wheel turned this many notches. */
+function notch(notches = 1): Input.Frame {
+  const seat = Input.sampler({ actions: [Pad] })
+  seat.wheel(0, 100 * notches)
+  return seat.sample()
+}
 
 /** How many of the frames the room confirmed for member "0" carry a press. */
 const pressed = (host: SessionHost.Host) =>
@@ -498,6 +548,97 @@ describe("the authority and a member it stops hearing", () => {
       expect(client.session.checkpoint()).toBe(host.session.checkpoint())
     }))))
 
+  it("repeats no notch of a wheel in the ticks it predicts for a member that went silent", () =>
+    Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+      const { host, link } = yield* open
+      yield* link.send(host.wire.input("harbor", "0", 1, notch()))
+      while (host.peers[0]!.received < 1) yield* Effect.yieldNow
+      yield* Effect.repeat(host.advance({ "1": Input.neutral }), { times: 19 })
+      expect(host.session.confirmed.tick).toBeGreaterThan(10)
+      expect(host.session.model(Race)?.zoom).toBe(1)
+    }))))
+
+  it("counts a notch that came after its tick was confirmed once, in the next open tick", () =>
+    Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+      const { host, link } = yield* open
+      const run = (times: number) => Effect.repeat(host.advance({ "1": Input.neutral }), { times: times - 1 })
+      yield* run(20)
+      const late = host.wire.input("harbor", "0", 3, notch())
+      // The network delivers it twice.
+      yield* link.send(late)
+      yield* link.send(late)
+      while (host.peers[0]!.received < 2) yield* Effect.yieldNow
+      yield* run(1)
+      expect(host.session.model(Race)?.zoom).toBe(1)
+      yield* run(5)
+      expect(host.session.model(Race)?.zoom).toBe(1)
+    }))))
+
+  it("takes one step a tick of notches that come in together, until it has taken them all", () =>
+    Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+      const { client, host, link } = yield* open
+      const run = (times: number) => Effect.repeat(host.advance({ "1": Input.neutral }), { times: times - 1 })
+      const turn = (...ticks: readonly number[]) =>
+        Effect.gen(function*() {
+          const before = host.peers[0]!.received
+          for (const tick of ticks) yield* link.send(host.wire.input("harbor", "0", tick, notch()))
+          while (host.peers[0]!.received < before + ticks.length) yield* Effect.yieldNow
+        })
+      yield* run(20)
+      // Three notches for ticks that are settled go into the next one, which has a notch of its own.
+      const next = host.session.state.tick + 1
+      yield* turn(3, 4, 5, next)
+      const zooms: (number | undefined)[] = []
+      for (let at = 0; at < 8; at++) {
+        yield* run(1)
+        zooms.push(host.session.model(Race)?.zoom)
+        // The tick after it was guessed to be still. Its frame says that the wheel turned there as well.
+        if (at === 1) yield* turn(next + 1)
+      }
+      expect(zooms).toEqual([1, 2, 3, 4, 5, 5, 5, 5])
+      // The other machines are told what each tick took, so they need no rule of their own for the rest.
+      while (client.session.confirmed.tick < host.session.confirmed.tick) {
+        yield* Effect.yieldNow
+        yield* client.settle
+      }
+      expect(client.session.checkpoint()).toBe(host.session.checkpoint())
+    }))))
+
+  it("takes one step of a turn from a frame at most, however far the frame says it went", () =>
+    Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+      const { host, link } = yield* open
+      const run = (times: number) => Effect.repeat(host.advance({ "1": Input.neutral }), { times: times - 1 })
+      yield* run(20)
+      const forged: Input.Frame = { ...notch(), actions: { [Pad.Zoom.id]: 1_000 } }
+      for (const at of [3, host.session.state.tick + 1]) yield* link.send(host.wire.input("harbor", "0", at, forged))
+      while (host.peers[0]!.received < 2) yield* Effect.yieldNow
+      yield* run(10)
+      expect(host.session.model(Race)?.zoom).toBe(2)
+    }))))
+
+  it("counts late turns of the axes its scenes list and of no other, so that a commit keeps its size", () =>
+    Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+      const host = yield* SessionHost.host(plan, {
+        match: "harbor", signature: "link/1", authority: "1", maxPlayers: 2
+      })
+      const [link, remote] = yield* Transport.pair()
+      yield* host.serve("0", remote)
+      const run = (times: number) => Effect.repeat(host.advance({ "1": Input.neutral }), { times: times - 1 })
+      yield* run(20)
+      // Each frame is as large as a frame may be, and names other axes than the ones before it.
+      for (let at = 1; at <= 12; at++) {
+        const made = Array.from({ length: 1_500 }, (_, i) => `Forged.${at}.${i}`)
+        yield* link.send(host.wire.input("harbor", "0", at, {
+          ...Input.neutral,
+          actions: { ...Object.fromEntries(made.map(id => [id, 1])), [Pad.Zoom.id]: 1 },
+          turned: { ...Object.fromEntries(made.map(id => [id, 0])), [Pad.Zoom.id]: 0 }
+        }))
+      }
+      while (host.peers[0]!.received < 12) yield* Effect.yieldNow
+      yield* run(20)
+      expect(host.session.model(Race)?.zoom).toBe(12)
+    }))))
+
   it("takes no message from a peer, even one that plays the authority's own member", () =>
     Effect.runPromise(Effect.scoped(Effect.gen(function*() {
       const judged = Session.online(CourtLogic, { room: "court", seats: 2 })
@@ -620,6 +761,76 @@ describe("the authority and a member it stops hearing", () => {
       for (let at = 0; at < 8; at++) yield* host.advance({ "1": Input.neutral })
       // The tick it skipped folded its frame into the next one it took, so the press is late but not lost.
       expect(pressed(host)).toBe(1)
+    }))))
+
+  it.each([
+    ["skips", 2, 1],
+    ["doubles", 1, 2]
+  ])("counts what a sampled wheel turned once on the ticks it %s", (_name, mine, theirs) =>
+    Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+      const { client, host } = yield* open
+      const seat = Input.sampler({ actions: [Pad] })
+      let turned = 0
+      for (let at = 0; at < 60 * mine; at++) {
+        if (at % 3 === 0) {
+          seat.wheel(0, 100)
+          turned++
+        }
+        yield* client.advance(seat.sample())
+        if (at % mine === mine - 1) {
+          for (let i = 0; i < theirs; i++) yield* host.advance({ "1": Input.neutral })
+        }
+      }
+      for (let at = 0; at < 40; at++) {
+        yield* client.advance(seat.sample())
+        yield* host.advance({ "1": Input.neutral })
+      }
+      expect(host.session.model(Race)?.zoom).toBe(turned)
+    }))))
+
+  it.each([1, 2, 3, 4])("counts every notch once whatever the clocks and a bad link do, seed %i", seed =>
+    Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+      const network = yield* TestNetwork.pair({
+        seed, capacity: 1_024, latency: 3, jitter: 2, upstream: { latency: 3, jitter: 3, duplicate: 0.2, reorder: true }
+      })
+      const host = yield* SessionHost.host(plan, { match: "harbor", signature: "link/1", authority: "1" })
+      yield* host.serve("0", network.server)
+      network.advance(10)
+      const client = yield* SessionHost.join(RaceLogic, network.client, {
+        match: "harbor", signature: "link/1", player: "0"
+      })
+      const seat = Input.sampler({ actions: [Pad] })
+      let turned = 0
+      /** Ticks of the client against ticks of the host. The wheel turns several notches on end, and some of them back. */
+      const play = (times: number, mine: number, theirs: number, wheel = [1, 1, 1, 0, -1]) =>
+        Effect.gen(function*() {
+          for (let at = 0; at < times; at++) {
+            for (let i = 0; i < mine; i++) {
+              const notches = wheel[(at * mine + i) % wheel.length]!
+              seat.wheel(0, 100 * notches)
+              turned += notches
+              yield* client.advance(seat.sample())
+            }
+            for (let i = 0; i < theirs; i++) {
+              network.advance()
+              yield* host.advance({ "1": Input.neutral })
+            }
+          }
+        })
+      yield* play(30, 1, 1)
+      yield* play(30, 2, 1)
+      yield* play(30, 1, 2)
+      // The room stalls, then the page does, for longer than either may run ahead.
+      yield* play(1, 40, 0)
+      yield* play(20, 1, 1)
+      yield* play(1, 0, 40)
+      yield* play(20, 3, 2)
+      yield* play(80, 1, 1, [0])
+      expect(turned).toBeGreaterThan(50)
+      expect(host.session.model(Race)?.zoom).toBe(turned)
+      expect(client.session.model(Race)?.zoom).toBe(turned)
+      const took = host.session.line.confirmedInputs.map(input => Input.read(input.frames["0"] ?? Input.neutral, Pad.Zoom))
+      expect(Math.max(...took.map(Math.abs))).toBe(1)
     }))))
 
   it("refuses a peer whose clock runs at another rate", () =>

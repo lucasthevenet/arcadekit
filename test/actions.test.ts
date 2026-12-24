@@ -164,6 +164,49 @@ test("a prediction repeats held values and axes and never repeats a press", () =
   assert.deepEqual(Input.predict(Input.neutral), Input.neutral)
 })
 
+const Lens = Input.actions("Lens", {
+  Zoom: Input.axis([Input.keys("Minus", "Equal"), Input.wheel("y")], { steps: 4 })
+})
+/** A frame in which this axis holds `at`, or in which a wheel turned it `by` while it holds `at`. */
+const zoom = (at: number, by?: number): Input.Frame => ({
+  ...Input.neutral, actions: { "Lens.Zoom": by ?? at }, ...(by !== undefined && { turned: { "Lens.Zoom": at } })
+})
+const { neutral } = Input
+
+test("an axis that a wheel moved says so, with where the other sources put it", () => {
+  const seats = TestDevices.seats({ actions: [Lens] })
+  assert.deepEqual(seats.wheel(0, -50).sample()[0], zoom(0, -0.5))
+  assert.deepEqual(seats.sample()[0], neutral)
+  assert.deepEqual(seats.key("Equal", true).sample()[0], zoom(1))
+  // The strongest source wins the axis, so a weaker turn beside a key is no turn.
+  assert.deepEqual(seats.wheel(0, -50).sample()[0], zoom(1))
+  assert.deepEqual(seats.wheel(0, -200).sample()[0], zoom(1, -1))
+  assert.deepEqual(seats.sample()[0], zoom(1))
+})
+
+test("a prediction turns no wheel again, and an axis goes back to where something holds it", () => {
+  assert.deepEqual(Input.predict(zoom(0, 1)), zoom(0))
+  assert.deepEqual(Input.predict(zoom(0.5, -1)), zoom(0.5))
+  // A name every object inherits is no turn.
+  const forged = { ...neutral, actions: { constructor: 1 }, turned: { "Lens.Zoom": 0 } }
+  assert.deepEqual(Input.predict(forged).actions, { constructor: 1 })
+  assert.deepEqual(Input.merge(forged, neutral).actions, { constructor: 0 })
+})
+
+test("merging two samples adds what a wheel turned in each and takes the rest from the later one", () => {
+  assert.deepEqual(Input.merge(zoom(0, 1), neutral), zoom(0, 1))
+  assert.deepEqual(Input.merge(neutral, zoom(0, 1)), zoom(0, 1))
+  assert.deepEqual(Input.merge(zoom(0, 1), zoom(0, 0.5)), zoom(0, 1.5))
+  assert.deepEqual(Input.merge(zoom(0, 1), zoom(0, -1)), zoom(0))
+  // A key or a stick says where the axis is, so only the later sample counts.
+  assert.deepEqual(Input.merge(zoom(1), zoom(-0.5)), zoom(-0.5))
+  assert.deepEqual(Input.merge(zoom(1), neutral), zoom(0))
+  // The turn comes first, and what the later sample holds goes on from there.
+  assert.deepEqual(Input.merge(zoom(0, -1), zoom(1)), zoom(1, -1))
+  assert.deepEqual(Input.merge(zoom(1), zoom(0, -1)), zoom(0, -1))
+  assert.deepEqual(Input.merge(zoom(1, -1), zoom(1, 1)), zoom(1))
+})
+
 test("a frame round-trips through its schema", () => {
   const encode = Schema.encodeSync(Input.Frame)
   const decode = Schema.decodeUnknownSync(Input.Frame, { onExcessProperty: "error" })

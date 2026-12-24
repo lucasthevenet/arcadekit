@@ -246,13 +246,15 @@ describe("a replicated peer", () => {
 
 /** A card table: a hand is private to its player, and only the page can play a card or clear the table. */
 const Cards = Input.actions("Cards", {
-  Play: Input.choice({ card: Schema.Int }), Clear: Input.button(), Whisper: Input.choice({ text: Schema.String })
+  Play: Input.choice({ card: Schema.Int }), Clear: Input.button(), Whisper: Input.choice({ text: Schema.String }),
+  Fan: Input.axis([Input.wheel("y")])
 })
 const Hand = Scene.simulation({
   name: "Hand", key: Player.Id, model: Schema.Struct({ cards: Schema.Array(Schema.Int) }), input: { Play: Cards.Play }
 })
 const Table = Scene.simulation({
-  name: "Table", model: Schema.Struct({ cleared: Schema.Int }), input: { Clear: Cards.Clear }
+  name: "Table", model: Schema.Struct({ cleared: Schema.Int, fanned: Schema.Finite }),
+  input: { Clear: Cards.Clear, Fan: Cards.Fan }
 })
 const HandLogic = Hand.logic({
   init: () => ({ cards: [1, 2, 3] }),
@@ -260,8 +262,9 @@ const HandLogic = Hand.logic({
 })
 const TableLogic = Table.logic({
   children: ({ players }) => ({ hands: players.map(key => Scene.child(HandLogic, { key })) }),
-  init: () => ({ cleared: 0 }),
-  on: { Clear: $ => $.evolve({ cleared: n => n + 1 }) }
+  init: () => ({ cleared: 0, fanned: 0 }),
+  on: { Clear: $ => $.evolve({ cleared: n => n + 1 }) },
+  step: $ => $.evolve({ fanned: n => n + $.input.Fan })
 })
 const Mine = Schema.Array(Schema.Int)
 const TableView = Replica.define({
@@ -343,6 +346,17 @@ describe("a click in the view of a replicated peer", () => {
       expect(Session.at(host.session.confirmed).model(Table)?.cleared).toBe(1)
     }))))
 })
+
+it("counts each notch of a wheel once however long a replicated peer holds", () =>
+  Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+    const { host, story, tick } = yield* seated
+    // The host stands still for most of these ticks, so the peer sends the notches of many of them together.
+    yield* story.hold(0, Cards.Fan, 1)
+    for (let i = 0; i < 9; i++) yield* story.tick()
+    yield* story.hold(0, Cards.Fan, 0)
+    for (let i = 0; i < 16; i++) yield* tick
+    expect(Session.at(host.session.confirmed).model(Table)?.fanned).toBe(9)
+  }))))
 
 it("holds still on a tick that brought no news instead of moving again", () => {
   const reef = reefRoom()

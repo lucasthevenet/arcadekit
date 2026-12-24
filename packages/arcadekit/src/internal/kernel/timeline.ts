@@ -4,18 +4,26 @@
  * A frame that has not arrived is predicted by `predict`, so held values repeat and a press never does. When a real
  * frame contradicts a prediction, the commit before the first wrong tick is restored and every tick from there is run
  * again. Nothing else is kept: the state of a tick is `State`, which is what a checkpoint holds, so restoring is free.
+ *
+ * An axis moves a full step in a tick at most. Of a wheel that turned further a tick takes one step and leaves the rest
+ * to the next. The input of a tick is what it took, so a peer and a replay that are given it need not know of the rest.
  */
 import { type Frame, merge, neutral, predict } from "../../input/frame.js"
 import { hash } from "../../replay/values.js"
 import { Desync, WindowExceeded } from "../errors.js"
-import { said } from "../input.js"
+import { fit, said } from "../input.js"
 import { save } from "./checkpoint.js"
 import type { Program } from "./program.js"
 import type { Fact, Input, Probe, State } from "./records.js"
 
-/** One tick: what entered it, the commit it produced, and what its scenes emitted. */
-interface Step {
+/** What enters a tick, and what a wheel turned beyond the step it takes, by member. The next tick takes that in. */
+interface Entered {
   readonly input: Input
+  readonly over: ReadonlyMap<string, Frame>
+}
+
+/** One tick: what entered it, the commit it produced, and what its scenes emitted. */
+interface Step extends Entered {
   readonly state: State
   /** Collected while the tick runs, so confirming a prediction that still holds needs no second run. */
   readonly facts: readonly Fact[]
@@ -133,9 +141,9 @@ export function sessionTimeline(program: Program, start: State, options: Options
   if (!Number.isSafeInteger(retain) || retain < 1) throw new RangeError("Invalid retention window")
   /** Two runs of one tick are the same when their commits are, worlds included. */
   const same = (a: State, b: State) => program.compare(a) === program.compare(b)
-  let base: Step = { input: { roster: start.roster, frames: {} }, state: start, facts: [] }
+  let base: Step = { input: { roster: start.roster, frames: {} }, over: new Map(), state: start, facts: [] }
   /** Run one tick and keep what it emitted, which is all a later confirmation of that tick needs. */
-  const step = (from: State, input: Input): Step => {
+  const step = (from: State, { input, over }: Entered): Step => {
     const facts: Fact[] = []
     const watching = watch?.()
     const probe: Probe = watching === undefined
@@ -147,7 +155,7 @@ export function sessionTimeline(program: Program, start: State, options: Options
           watching.emitted?.(fact)
         }
       }
-    return { input, state: program.tick(from, input, probe), facts }
+    return { input, over, state: program.tick(from, input, probe), facts }
   }
   const tail: Step[] = []
   const sent = new Map<number, Draft>()
@@ -180,26 +188,30 @@ export function sessionTimeline(program: Program, start: State, options: Options
     return base.input.roster
   }
 
-  /** A member's frame for a tick, with what was added beside it. */
-  const entering = (given: Draft | undefined, player: string, frame: Frame) => {
-    const once = given?.beside.get(player)
-    return once === undefined ? frame : merge(once, frame)
-  }
+  const joined = (once: Frame | undefined, frame: Frame) => once === undefined ? frame : merge(once, frame)
+
+  /** A member's frame for a tick, with what the tick before left over and what was added beside it. */
+  const entering = (tick: number, player: string, frame: Frame) =>
+    fit(joined(stepAt(tick - 1)?.over.get(player), joined(sent.get(tick)?.beside.get(player), frame)))
 
   /** What enters a tick: the frames that arrived, and a prediction of the previous frame for the rest. */
-  function plan(tick: number): Input {
+  function plan(tick: number): Entered {
     const ran = stepAt(tick - 1)?.input.frames ?? {}
     const previous = tick === base.state.tick + 1 ? { ...ran, ...Object.fromEntries(holds) } : ran
     const given = sent.get(tick)
     const roster = rosterAt(tick)
-    const frames = roster.map(player =>
-      [player, entering(given, player, given?.frames.get(player) ?? predict(previous[player] ?? neutral))] as const)
+    const over = new Map<string, Frame>()
+    const frames = roster.map(player => {
+      const [now, left] = entering(tick, player, given?.frames.get(player) ?? predict(previous[player] ?? neutral))
+      if (left !== undefined) over.set(player, left)
+      return [player, now] as const
+    })
     if (authority !== undefined && !roster.includes(authority)) {
       // It plays nobody, so what it holds counts for nothing and what it says is never predicted.
-      const spoken = entering(given, authority, given?.frames.get(authority) ?? neutral)
+      const [spoken] = entering(tick, authority, given?.frames.get(authority) ?? neutral)
       if (spoken.messages.length > 0) frames.push([authority, spoken])
     }
-    return { roster, frames: Object.fromEntries(frames), ...(authority !== undefined && { authority }) }
+    return { input: { roster, frames: Object.fromEntries(frames), ...(authority !== undefined && { authority }) }, over }
   }
 
   /** Re-run every simulated tick from `dirty`, because what entered it has changed. */
@@ -220,15 +232,15 @@ export function sessionTimeline(program: Program, start: State, options: Options
 
   const submit = (tick: number, player: string, frame: Frame) => {
     if (tick <= base.state.tick) return // Its past is settled; a late copy changes nothing.
-    const given = draft(tick)
-    given.frames.set(player, frame)
+    draft(tick).frames.set(player, frame)
     const done = stepAt(tick)
     const ran = done?.input.frames[player]
     if (done === undefined || ran === undefined) return mark(tick)
     // A frame that has not arrived is predicted by repeating the held one, and players hold an input for many
     // ticks at a time, so the tail has usually run this tick with exactly this frame. Then nothing it produced is
     // stale, and confirming the tick needs neither a second run nor a comparison of the two commits.
-    const now = entering(given, player, frame)
+    const [now, left] = entering(tick, player, frame)
+    if (JSON.stringify(done.over.get(player)) !== JSON.stringify(left)) return mark(tick)
     if (JSON.stringify(ran) === JSON.stringify(now)) return
     if (said(ran) !== said(now)) return mark(tick)
     // Only neutral entries differ, as after a click: the next frame no longer names a button that no device drives.
@@ -258,8 +270,8 @@ export function sessionTimeline(program: Program, start: State, options: Options
     submit,
     add(tick, player, once) {
       if (tick <= base.state.tick) return
-      const given = draft(tick)
-      given.beside.set(player, entering(given, player, once))
+      const { beside } = draft(tick)
+      beside.set(player, joined(beside.get(player), once))
       mark(tick)
     },
     hold(player, frame) {
