@@ -58,8 +58,9 @@ const LobbyView = Browser.scene(LobbyLogic).make({
 const until = (check: () => void) => Effect.promise(() => vi.waitFor(check, { timeout: 5000, interval: 10 }))
 
 /**
- * The page as member "0" of a room whose authority, the rival, moves while `beat` is true. The room stands still from
- * the moment the page grabs the coin, so a test can look at the guess before the room answers it.
+ * The page as member "0" of a room whose authority, the rival, moves while `beat` is true. The room runs a tick once the
+ * page has sent two later ones, so the page is ahead of it on a slow machine too. It stands still from the moment the
+ * page grabs the coin, so a test can look at the guess before the room answers it.
  */
 const open = Effect.gen(function*() {
   const element = yield* Effect.acquireRelease(Effect.sync(() => {
@@ -67,8 +68,8 @@ const open = Effect.gen(function*() {
     document.body.append(made)
     return made
   }), made => Effect.sync(() => made.remove()))
-  const room: { host?: SessionHost.Host; beat: boolean; rival: Input.Frame; joined: number; grabbed: number } =
-    { beat: true, rival: Input.neutral, joined: 0, grabbed: 0 }
+  const room: { host?: SessionHost.Host; beat: boolean; rival: Input.Frame; joined: number; sent: number; grabbed: number } =
+    { beat: true, rival: Input.neutral, joined: 0, sent: 0, grabbed: 0 }
   const joining = Layer.succeed(Session.Transport)(Session.Transport.of({
     join: () => Effect.gen(function*() {
       room.joined++
@@ -78,9 +79,10 @@ const open = Effect.gen(function*() {
       yield* host.serve("0", there)
       room.host = host
       const send: typeof here.send = packet => {
+        room.sent = (JSON.parse(packet) as { readonly tick: number }).tick
         if (packet.includes(`"${Pad.Grab.id}":{"held":false,"pressed":true}`)) {
           room.beat = false
-          room.grabbed = (JSON.parse(packet) as { readonly tick: number }).tick
+          room.grabbed = room.sent
         }
         return here.send(packet)
       }
@@ -91,7 +93,7 @@ const open = Effect.gen(function*() {
     Effect.provide(Layer.provide(Input.layerBindings({ key: "confirmed" }), KeyValueStore.layerMemory)), Effect.provide(joining)
   ))
   yield* Effect.forkScoped(Effect.forever(Effect.gen(function*() {
-    if (room.host && room.beat) {
+    if (room.host && room.beat && room.sent > room.host.session.confirmed.tick + 2) {
       yield* Effect.orDie(room.host.advance({ "1": room.rival }))
       room.rival = Input.neutral
     }
