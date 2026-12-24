@@ -39,6 +39,8 @@ export const PaddleScreen = Browser.scene(PaddleLogic).make({
 
 export const CourtScreen = Browser.scene(CourtLogic).make({
   view: (h, model) => {
+    // The ball is where this page predicts it. A point is on the board once the match has confirmed it.
+    const { coral, blue } = h.confirmed.model ?? model
     const paddles = h.all(Paddle)
     const me = h.seats[0]?.player
     const yours = sideOf(paddles, me)
@@ -47,14 +49,14 @@ export const CourtScreen = Browser.scene(CourtLogic).make({
       const by = played(which)
       return by === undefined ? "CPU" : by === me ? "You" : which === "coral" ? "Player 1" : "Player 2"
     }
-    const won = model.coral.score === 5 || model.blue.score === 5
-    const win = yours === null ? "Match over" : model[yours].score === 5 ? "You win!" : "Opponent wins"
+    const won = coral.score === 5 || blue.score === 5
+    const win = yours === null ? "Match over" : { coral, blue }[yours].score === 5 ? "You win!" : "Opponent wins"
     return h.div.children(
       h.section.attr("aria-label", "Score").children(
         h.span.attr("id", "left").children(label("coral")),
-        h.b.attr("id", "coral").children(String(model.coral.score)),
+        h.b.attr("id", "coral").children(String(coral.score)),
         h.i(),
-        h.b.attr("id", "blue").children(String(model.blue.score)),
+        h.b.attr("id", "blue").children(String(blue.score)),
         h.span.attr("id", "right").children(label("blue"))
       ),
       h.div.class("field").children(

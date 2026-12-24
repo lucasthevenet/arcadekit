@@ -104,7 +104,7 @@ export interface Running<E = never, R = never> extends Reads {
   readonly program: Program
   /** The rollback timeline. The wire and the host drive late frames and confirmations through it. */
   readonly line: Timeline
-  /** The predicted commit: what reads and drawing use. */
+  /** The predicted commit, which is what the player is shown. Local scenes read `confirmed` instead. */
   readonly state: State
   /** The newest commit whose whole past is known. */
   readonly confirmed: State

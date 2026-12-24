@@ -108,7 +108,7 @@ List a contract in `uses` to read it with `$.get`, tell it something with `$.sen
 
 - A scene that must be there is a plain entry. TypeScript refuses a tree that lacks it.
 - A scene that may be missing is `Scene.optional(Other)`. Reads return `undefined`, and messages to it are dropped. A session's scenes are always optional to the scene that selects it.
-- `$.get(Other)` returns what `Other` declares in `shares`. A collection takes a key, and `$.all(Other)` returns every member except the reader.
+- `$.get(Other)` returns what `Other` declares in `shares`. A collection takes a key, and `$.all(Other)` returns every member except the reader. From an online session a local scene reads what is confirmed. `$.predicted.get(Other)` reads [what the player sees](./multiplayer.md).
 - A local scene cannot send a simulation messages. It does what its player could do. A view raises input with `.on("click", Boat.Lamp)` and a handler with `$.press(Boat.Lamp)`, and the simulation hears it as that player's.
 - A simulation cannot use a local scene, so a menu never affects a replay.
 - Emit when the scene should not know who listens. Send when it wants something done by a scene it names.

@@ -144,6 +144,9 @@ export class Transport extends Context.Service<Transport, {
 /**
  * The same simulation, predicted here and corrected by rollback when remote frames arrive.
  *
+ * Its own views draw what it predicts. Local scenes read and hear what it has confirmed, which no rollback takes back.
+ * Each finds the other state under a name: `h.confirmed` inside the session, `$.predicted` and `h.predicted` outside.
+ *
  * @category Sessions
  * @since 1.0.0-alpha.3
  */

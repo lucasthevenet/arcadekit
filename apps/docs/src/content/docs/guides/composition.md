@@ -112,7 +112,8 @@ List a scene in `uses` and you can read it, tell it something and listen to it. 
 
 | To | Write | Notes |
 | --- | --- | --- |
-| Read what it shares | `$.get(Race)` | Only the value `shares` returns, never the whole model |
+| Read what it shares | `$.get(Race)` | Only the value `shares` returns, never the whole model. A local scene reads what a session has confirmed |
+| Read what the player sees of it | `$.predicted.get(Race)` | For a local scene. An online session [is drawn a few ticks ahead](/guides/multiplayer/#show-what-is-confirmed-or-predicted) of what it has confirmed |
 | Read a collection | `$.all(Boat)` | A map from key to shared value |
 | Tell it something | `$.send(App, new Start())` | One of the messages it accepts. It is handled later in the same tick |
 | Hear what it announces | `on: { Race: { Finished } }` | One of the messages it emits. A local scene hears a session once the message is confirmed, and once only |
@@ -192,7 +193,7 @@ const AppView = Browser.scene(AppLogic).make({
 const play = (element: Element) => Effect.scoped(Browser.run(AppView, element, { actions: [Pad] }))
 ```
 
-`h.children.race(RaceView)` draws a child the logic selected and draws nothing while there is none. Not drawing a child leaves it running. For a list, `h.children.boats.each(BoatView)` draws every boat and `h.children.boats(BoatView, { key })` draws one. `h.place(OverlayView)` creates a local scene that lives while the view keeps placing it. A view can only place local scenes, so a drawing can never change what a simulation contains.
+`h.children.race(RaceView)` draws a child the logic selected and draws nothing while there is none. Not drawing a child leaves it running. For a list, `h.children.boats.each(BoatView)` draws every boat and `h.children.boats(BoatView, { key })` draws one. `h.place(OverlayView)` creates a local scene that lives while the view keeps placing it. In an online session it starts and stops with what the session has confirmed. A view can only place local scenes, so a drawing can never change what a simulation contains.
 
 A view reads the scenes its logic lists in `uses`. It can list more of its own with `make({ uses: [Camera], view })`. The view of a simulation may read a local scene this way, for example to draw from the angle this player chose. The simulation still knows nothing about it. `h.get(Camera)` may be `undefined`, because nothing promises that the camera is mounted. [Domino Run](../../../../../../examples/dominoes/dominoes-three.ts) places its camera button beside the board and reads the angle in the Three.js view.
 

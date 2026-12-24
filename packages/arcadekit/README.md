@@ -187,6 +187,8 @@ See [Wind Relay](https://github.com/lucasthevenet/arcadekit/blob/main/examples/r
 
 Change `Session.local` to `Session.online(RaceLogic, { room, seats })` and give the page a `Session.Transport` layer. The page predicts its own player and rolls back when the authority disagrees. Key a scene by `Player.Id` to give each member a scene with their own controls.
 
+The views of the race draw what the page predicts. The scenes around it read what the match has confirmed, so a score or a winner is never taken back. `$.predicted.get(Race)` reads what the player sees, for a camera that follows a car. In a view of the race, `h.confirmed.model` is what the match has confirmed.
+
 `SessionHost.host` from `arcadekit/server` runs the authority, `host.admit` hands out members and `SessionHost.pace` is its clock. `Transport` from `arcadekit/transport` has bounded WebSocket, worker and in-memory connections. [Rally Bay](https://github.com/lucasthevenet/arcadekit/blob/main/examples/server/server-node.ts) shows two browsers sharing one Node host. The [relay](https://github.com/lucasthevenet/arcadekit/blob/main/examples/players/arena.ts) supports local play and up to 64 connected players. Run `pnpm run bench:rollback` for [capacity measurements](https://github.com/lucasthevenet/arcadekit/blob/main/bench/rollback.md).
 
 Use `SessionAuth` from `arcadekit/rooms` to verify sessions. Implement matchmaking, invitations and reconnect policy in application code using `SessionHost.host` and `host.admit`, which hold one member of the match per membership. [Windward Cup](https://github.com/lucasthevenet/arcadekit/blob/main/examples/rooms/rooms-service.ts) shows how a lobby starts a dedicated server and recovers a player connection.

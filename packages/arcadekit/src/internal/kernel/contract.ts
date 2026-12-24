@@ -171,11 +171,47 @@ export interface Reader<U> {
 }
 
 /**
- * The scenes a view reads beyond its logic's own `uses`. A view never decides a tick, so the view of a simulation may
- * read a local scene here, such as the camera of the machine that draws it. The logic did not ask for them, so
- * nothing promises they are mounted, and each read may be `undefined`.
+ * The scenes of a session in the state a scene does not read by itself: `predicted` for a local scene, `confirmed` for
+ * a view inside the session. A scene may be in one state and not in the other, so each read may be `undefined`. In a
+ * session of this machine alone nothing is predicted, and both states are the same commit.
  */
-export type Reading<U, Also> = Reader<U | { readonly [I in keyof Also]: Optional<Also[I]> }>
+export interface SessionReader<U> {
+  readonly get: <C extends Extract<Readable<Used<U>>, Visible<"simulation">>>(scene: C, ...key: Address<C>) =>
+    ShapeIn<C>["shares"] | undefined
+  /** Every member of a collection in that state, in tree order. */
+  readonly all: <
+    C extends Extract<Readable<Used<U>>, Visible<"simulation"> & Contract<Shape & { readonly key: {} }>>
+  >(scene: C) => ReadonlyMap<ShapeIn<C>["key"], ShapeIn<C>["shares"]>
+}
+
+/** What a local scene and its view find beside `get` and `all`, which read what a session has confirmed. */
+interface Predicting<U> {
+  /**
+   * What the player sees of a session now, which a rollback may still take back. Read it to draw what moves and to
+   * decide what a press means. `get`, `all` and `on` are told only what the session has confirmed.
+   */
+  readonly predicted: SessionReader<U>
+}
+
+/** What a view inside a session finds beside its model, `get` and `all`, which are what the session predicts. */
+interface Confirming<S extends Shape, U> {
+  /**
+   * What the session has confirmed, which nothing takes back: draw a score or a winner from it. `model` is this scene's
+   * own, and `undefined` until the session confirms that the scene is there.
+   */
+  readonly confirmed: SessionReader<U> & { readonly model: S["model"] | undefined }
+}
+
+/** The state of a session a view of this tier does not read by itself. */
+type OtherState<S extends Shape, U> = S["tier"] extends "local" ? Predicting<U> : Confirming<S, U>
+
+/**
+ * What a view reads: the scenes its logic reads, and those it names in its own `uses`. A view never decides a tick, so
+ * the view of a simulation may read a local scene, such as the camera of the machine that draws it. The logic did not
+ * ask for these, so nothing promises they are mounted, and each read may be `undefined`.
+ */
+export type Reading<S extends Shape, U, Also> = ReadingOf<S, U | { readonly [I in keyof Also]: Optional<Also[I]> }>
+type ReadingOf<S extends Shape, U> = Reader<U> & OtherState<S, U>
 
 /** What one scene may send another. From outside, only a player's input reaches a simulation. */
 type Sendable<From extends Tier, C> = From extends "local"
@@ -277,7 +313,7 @@ export type Context<S extends Shape, U> =
   & Own<S>
   & Reader<U>
   & Step<S, U>
-  & (S["tier"] extends "local" ? Saving : unknown)
+  & (S["tier"] extends "local" ? Saving & Predicting<U> : unknown)
   & ([S["world"]] extends [undefined] ? unknown : Worlded<S>)
 
 /** Who pressed or chose: a roster member inside the simulation, a seat outside it. */
@@ -619,6 +655,13 @@ class Handled extends Facade {
   }
   get all() {
     return (scene: { readonly name: string }) => this.#turn.all(scene.name)
+  }
+  get predicted() {
+    const { get, all } = this.#turn.predicted
+    return {
+      get: (scene: { readonly name: string }, key?: string) => get(scene.name, key),
+      all: (scene: { readonly name: string }) => all(scene.name)
+    }
   }
   get input() {
     if (this.#input) return this.#input

@@ -91,7 +91,7 @@ export interface Progress {
 export interface Timeline {
   /** The newest commit whose whole past is known. */
   readonly confirmed: State
-  /** The tip of the predicted run. Reads and drawing use this one. */
+  /** The tip of the predicted run, which is what the player is shown. */
   readonly predicted: State
   readonly progress: () => Progress
   /** What a member actually sent for a tick. Late, early and repeated submissions are all accepted. */

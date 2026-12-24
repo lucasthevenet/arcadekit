@@ -164,6 +164,16 @@ Panel.logic({ children: () => ({ race: Scene.child(RaceLogic, { key: 1, props: {
 Panel.logic({ uses: [Course], step: $ => $.send(Course, new Finish({ player })) })
 // @ts-expect-error A timer carries a message, not an Effect.
 Panel.logic({ step: $ => $.after("tick", 1, Effect.void) })
+// A local scene reads what a session has confirmed, and what the player sees of it by name.
+Panel.logic({ uses: [Course, Boat], step: $ => ($.predicted.get(Course)?.laps, $.predicted.all(Boat).size, $) })
+// @ts-expect-error A panel reads no boats, whichever state it asks for.
+Panel.logic({ uses: [Scene.optional(Course)], step: $ => ($.predicted.all(Boat), $) })
+// @ts-expect-error A scene may be confirmed and no longer predicted.
+Panel.logic({ uses: [Course], step: $ => ($.predicted.get(Course).laps, $) })
+// @ts-expect-error Nothing of this machine alone is predicted.
+Panel.logic({ uses: [App], step: $ => ($.predicted.get(App), $) })
+// @ts-expect-error Every machine runs a simulation again, so it cannot ask which of its ticks were predicted.
+Probe.logic({ uses: [Course], step: $ => ($.predicted.get(Course), $) })
 // @ts-expect-error A scene keyed by a player belongs to that player, so nothing can share it.
 Scene.local({ name: "Mine", key: Player.Id }).logic({ owner: "shared" })
 
@@ -212,6 +222,15 @@ Canvas.scene(CourseView.logic).make({
   // @ts-expect-error Eye may be absent for a renderer view too.
   view: h => h.rect("sky", { x: h.get(Eye).overhead ? 0 : 1, y: 0, width: 1, height: 1, fill: "teal" })
 })
+// The view of a simulation draws what is predicted, and may draw what is confirmed beside it.
+Browser.scene(CourseView.logic).make({ view: h => h.p(String(h.confirmed.model?.finished.length ?? 0)) })
+Browser.scene(BoatLogic).make({ view: h => h.p(String(h.confirmed.get(Course)?.laps)) })
+// @ts-expect-error The player may see a course that nobody has confirmed yet.
+Browser.scene(CourseView.logic).make({ view: h => h.p(String(h.confirmed.model.finished.length)) })
+// @ts-expect-error What it draws by itself is the prediction, so it has no second name for it.
+Browser.scene(BoatLogic).make({ view: h => h.p(String(h.predicted.get(Course)?.laps)) })
+// @ts-expect-error A local scene is never predicted, so its model is the confirmed one.
+Browser.scene(HudLogic).make({ view: h => h.p(String(h.confirmed.model)) })
 // @ts-expect-error A view of a simulation scene cannot be a tree's root.
 Story.run(CourseView)
 Story.run(AppView)

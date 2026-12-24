@@ -28,7 +28,7 @@ import type {
 import { hash } from "./records.js"
 import type { Child, Link, Model, Placement, Seen, Sight } from "./records.js"
 import { draw } from "./sights.js"
-import { raisable, reading, Sent } from "./screen.js"
+import { otherState, raisable, reading, Sent } from "./screen.js"
 import type { AlreadySelected, Seat, Screen, Snapshot } from "./screen.js"
 
 /** Where the display is between the previous commit and the latest one. */
@@ -151,7 +151,7 @@ type Draw<E, H, N> = [Extract<E, readonly unknown[]>] extends [never]
 /** What a renderer view is given: the adapter's vocabulary, this scene's state, the reads, seats and children. */
 export type Helper<S extends Shape, U, B, H, N, Also = readonly []> =
   & H
-  & Reading<U, Also>
+  & Reading<S, U, Also>
   & {
     readonly key: S["key"]
     readonly props: S["props"]
@@ -415,7 +415,7 @@ export function painter<H, N, F>(adapter: Adapter<H, N, F>) {
           })
           const helper = {
             key: at.key ?? undefined, props: at.props, seats: at.seats,
-            get: byName(at.get), all: byName(at.all),
+            get: byName(at.get), all: byName(at.all), ...otherState(at),
             tick: at.tick, world: at.world, size: size ?? at.surface ?? [0, 0],
             // No display has drawn this commit yet, so it is all of the way to the model the commit settled on.
             alpha: 1, dropped: 0, backlog: 0, cost: 0,
@@ -468,6 +468,7 @@ export function painter<H, N, F>(adapter: Adapter<H, N, F>) {
             input: reading(compiled.ids, action => snapshot.input[action]),
             get: byName(snapshot.get),
             all: byName(snapshot.all),
+            ...otherState(snapshot),
             children,
             links: Object.fromEntries(snapshot.links),
             ...(values !== undefined && { assets: values }),

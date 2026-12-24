@@ -120,6 +120,19 @@ describe("an online session", () => {
       expect(replayed.jumps).toBe(jumps)
     })))
 
+  it("shows the newest prediction after several ticks without a paint", () =>
+    inRoom(match, lobby, ({ story }) => Effect.gen(function*() {
+      const before = (yield* story.view(Field))!.tick
+      yield* story.hold(0, Pad.MoveX, 1)
+      yield* story.tick(3)
+      const { tick, model, confirmed } = (yield* story.view(Runner, me))!
+      const [now, agreed] = [model, confirmed!.model] as { readonly path: readonly (readonly number[])[] }[]
+      expect(tick).toBeGreaterThan(before + 1)
+      expect(now!.path.length).toBe(tick)
+      expect(now!.path.at(-1)).toEqual([1, 0])
+      expect(agreed!.path.at(-1)).toEqual([0, 0])
+    })))
+
   it("keeps its connection and gets a centred stick while another scene stands in its place", () =>
     inRoom(match, lobby, ({ story, host, play, links }) => Effect.gen(function*() {
       yield* story.hold(0, Pad.MoveX, 1)

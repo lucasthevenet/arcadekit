@@ -9,7 +9,8 @@
 | `h.children.run(RunView)` | Draw a child the logic selected. It draws nothing while there is none, so the view needs no condition. |
 | `h.children.boats.each(BoatView)` | Draw every child of a list, in tree order. `h.children.boats(BoatView, { key })` draws one of them. |
 | `h.place(Hud, { key, props })` | Add a local scene that only this view needs, such as a HUD. It lives while the view keeps placing it. |
-| `h.get(Other)`, `h.all(Other)` | Read what a scene in `uses` shares |
+| `h.get(Other)`, `h.all(Other)` | Read what a scene in `uses` shares. In an online match a local scene reads what is confirmed, and a view inside the match reads what is predicted, like its `model`. |
+| `h.predicted.get(Other)`, `h.confirmed.get(Other)`, `h.confirmed.model` | Read the other state: `predicted` in the view of a local scene, `confirmed` in a view inside the match. See [Multiplayer](./multiplayer.md). |
 | `h.props`, `h.key`, `h.tick`, `h.world` | This scene's own data |
 | `h.lerp(m => m.x)` | A value between the last two ticks, for smooth motion |
 | `h.seats` | The players of this machine. Place one HUD for each. |

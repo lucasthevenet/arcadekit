@@ -77,7 +77,7 @@ export const CupCanvas = Canvas.scene(CourseLogic).make({
 export const SkipperScreen = Browser.scene(SkipperLogic).make({
   view: h => {
     const course = h.get(Course)
-    if (course === undefined || course.winner) return h.span()
+    if (course === undefined || h.confirmed.get(Course)?.winner) return h.span()
     const progress = course.tick + 1
     const waiting = progress < countdown
     const cooling = course[h.props.side].next > progress
@@ -97,6 +97,8 @@ export const CupScreen = Browser.scene(CourseLogic).make({
   view: (h, model) => {
     const crew = h.get(Harbor)
     const skippers = h.all(Skipper)
+    // The boats are where this page predicts them. The cup is won once the room has confirmed it.
+    const winner = h.confirmed.model?.winner ?? ""
     const me = h.seats[0]?.player
     const mine = me === undefined ? undefined : skippers.get(me)?.side
     const sailed = (side: Side) => [...skippers].find(([, skipper]) => skipper.side === side)
@@ -116,12 +118,12 @@ export const CupScreen = Browser.scene(CourseLogic).make({
         h.output("Race tick " + model.tick)
       ),
       h.p.attr("role", "status").children(
-        model.winner === "" ? mine === undefined
+        winner === "" ? mine === undefined
           ? "Spectating · Coral sails in the upper lane and Azure in the lower lane."
           : "Tap Trim sail or press Space when the needle enters the green zone."
-          : model.winner === "tie" ? "A dead heat!"
-          : model.winner === mine ? "You won the cup!"
-          : (model.winner === "red" ? "Coral" : "Azure") + " wins the cup!"
+          : winner === "tie" ? "A dead heat!"
+          : winner === mine ? "You won the cup!"
+          : (winner === "red" ? "Coral" : "Azure") + " wins the cup!"
       )
     )
   }

@@ -145,7 +145,7 @@ The [inspector example](inspector/inspector.ts) builds a self-contained `dist/in
 
 ## `pnpm run example:server`
 
-[Rally Bay](server/server.ts) builds `dist/server.html` for offline play against the computer. For live WebSockets, run `pnpm run serve:server` and open `http://127.0.0.1:3000` in one or two tabs. Drag on the court or use the arrow keys to move. Press Space to serve. The first player to five points wins.
+[Rally Bay](server/server.ts) builds `dist/server.html` for offline play against the computer. For live WebSockets, run `pnpm run serve:server` and open `http://127.0.0.1:3000` in one or two tabs. Drag on the court or use the arrow keys to move. Press Space to serve. The first player to five points wins. The [page](server/server-view.ts) draws the ball where it predicts it and counts a point once the match has confirmed it.
 
 ## `pnpm run example:rooms`
 
