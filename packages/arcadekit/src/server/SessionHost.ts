@@ -21,7 +21,7 @@ import type * as Scope from "effect/Scope"
 import * as Semaphore from "effect/Semaphore"
 import { type Entry, type Frame, merge, neutral, predict } from "../input/frame.js"
 import { drive } from "../internal/drive.js"
-import { isChosen, isPress } from "../internal/input.js"
+import { fit, isChosen, isPress, turnedIn } from "../internal/input.js"
 import { lead } from "./lead.js"
 import * as Tick from "../Tick.js"
 import type { State } from "../internal/kernel/records.js"
@@ -281,7 +281,8 @@ export function host<E = never, R = never, L extends AnyLogic = AnyLogic>(
       if (peer.publisher?.control(packet) === true) return
       const { tick, player: from, frame: sent } = wire.receiveInput(match, packet)
       // The authority alone sends messages, and it is this machine, so a frame that brings some is trying to forge one.
-      const frame = { ...sent, messages: [] }
+      // A peer spreads what its wheel turned over its frames, so whatever one frame claims beyond a full step is dropped.
+      const [frame] = fit({ ...sent, messages: [] })
       if (peer.player === null || from !== peer.player || tick > session.confirmed.tick + window) return
       const { confirmed } = session
       if (tick <= peer.since || tick <= confirmed.tick - lateness) return
@@ -296,6 +297,12 @@ export function host<E = never, R = never, L extends AnyLogic = AnyLogic>(
       if (tick === peer.heard) session.line.hold(from, frame)
       const did = once(frame)
       if (did !== undefined && peer.late.length < window) peer.late.push(did)
+      if (frame.turned === undefined) return
+      // A turn of the wheel happened once too. Turns add up, so they need not wait for a tick of their own. A commit has
+      // room for one late frame a tick, so only the axes that a scene lists may add up like this.
+      const listed = new Set(session.program.nodes(session.state).flatMap(({ scene }) => scene.input ?? []))
+      const turned = turnedIn(frame, listed)
+      if (turned !== undefined) session.line.add(session.state.tick + 1, from, turned)
     }
 
     /** Leave one packet for a peer's writer. A link that has fallen a whole queue behind will not catch up. */
@@ -478,7 +485,8 @@ export interface Client<E = never, R = never> {
   readonly settle: Effect.Effect<void, Transport.Failure | TickFailed | E, R>
   /**
    * One tick of the host's clock: take what the room confirmed, then predict zero, one or two ticks to hold the
-   * measured lead. A tick it skips keeps its frame for the next one, and a tick it doubles repeats no press.
+   * measured lead. A tick it skips keeps its frame for the next one, and a tick it doubles repeats no press and no
+   * turn of the wheel.
    */
   readonly advance: (frame?: Frame) => Effect.Effect<void, Transport.Failure | TickFailed | E, R>
   /** The lead this peer holds between its predicted and its confirmed tick, measured from the room's reports. */
@@ -548,12 +556,16 @@ export function join<E = never, R = never, L extends AnyLogic = AnyLogic>(
     let at = session.confirmed.tick
     /** A frame of a tick the pacer did not take, folded into the next one it does. */
     let carried: Frame | undefined
+    /** What a wheel turned beyond the full step an axis moves in one tick. The next tick takes it in. */
+    let over: Frame | undefined
 
     const step = (frame: Frame) =>
       Effect.gen(function*() {
         at++
-        const own = player === null ? frame : session.outgoing(player, frame)
         if (player !== null) {
+          const [now, left] = fit(over === undefined ? frame : merge(over, frame))
+          over = left
+          const own = session.outgoing(player, now)
           yield* connection.send(wire.input(match, player, at, own))
           session.line.submit(at, player, own)
           measure.stepped(at, session.confirmed.tick)
@@ -600,7 +612,7 @@ export function join<E = never, R = never, L extends AnyLogic = AnyLogic>(
         carried = undefined
         for (let i = 0; i < steps; i++) {
           yield* step(sending)
-          // The device was sampled once, so every further tick of this host tick repeats the hold and no press.
+          // The device was sampled once, so every further tick of this host tick repeats the hold and nothing done once.
           sending = predict(sending)
         }
       })

@@ -62,11 +62,11 @@ export type Start =
 
 const maxInput = 65_536
 /**
- * The room one frame of a packet can need in a commit. `receiveInput` measures it as the host writes it, and only a
- * press can still grow: a late or a predicted one is written `false` where it was `true`, which is one character more
- * for an entry of at least 33.
+ * The room one frame of a packet can need in a commit. `receiveInput` measures it as the host writes it, and little can
+ * be added after that. A late or a predicted press is written `false` where it was `true`, which is one character more
+ * for an entry of at least 33. And late turns of a wheel join any frame, but only for the axes that a scene lists.
  */
-const maxFrame = maxInput + maxInput / 32
+const maxFrame = maxInput + maxInput / 16
 
 function bounded(packet: string, limit: number) {
   if (packet.length > limit) throw new RangeError("Packet too large")

@@ -63,7 +63,9 @@ const play = (element: Element) => Effect.scoped(Browser.run(Browser.game(Rink),
 | `pointer("x")` | A mouse or pen over the mounted element. The left or top edge is −1 and the center is 0. |
 | `pointer("x", { zone })` | The same inside one region, given as `{ x, y, width, height }` in fractions from the top left. A finger that is down in the region moves it too. |
 | `pointer("x", { surface: true })` | The position on the canvas under the pointer. It is 0 while the pointer is over the page around it. |
-| `wheel("y")` | The notches turned since the last tick. |
+| `wheel("y")` | The notches turned since the last tick, one at most. |
+
+A wheel says how far it turned. Every other source says where the axis is. Add up a wheel axis in `step`, as in `zoom: zoom => zoom + $.input.Zoom`. An online session counts every notch once, whether it skips a tick or [runs two for one sample](/guides/multiplayer/#drive-the-two-clocks).
 
 | Button source | Reads |
 | --- | --- |

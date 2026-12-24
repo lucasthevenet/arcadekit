@@ -129,7 +129,7 @@ describe("harbor rush, on a session", () => {
     } satisfies Input.Frame
   }
 
-  /** A real race on a local session, recorded in replay format 9. */
+  /** A real race on a local session, recorded in replay format 10. */
   const sailed = (ticks: number) => Effect.gen(function*() {
     const game = yield* Session.run(Session.local(RaceLogic, { seats: 2, seed: 7, props: { laps: 1 } }), {
       record: true, checkpointInterval: 25

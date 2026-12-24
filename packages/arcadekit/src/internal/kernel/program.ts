@@ -809,10 +809,11 @@ export function program(root: Record_, {
       const order = revive(state)
       const { hears } = route(order.filter(live => live.remote === undefined), state.spent, input, globals)
       const session = order.find(live => live.node.path === path)
-      const { actions, groups } = input.frames[player] ?? neutral
+      const { actions, turned, groups } = input.frames[player] ?? neutral
       const open = (action: string) => session !== undefined && hears(session, player, action)
       return {
         actions: Object.fromEntries(Object.entries(actions).filter(([action]) => open(action))),
+        ...(turned && { turned: Object.fromEntries(Object.entries(turned).filter(([action]) => open(action))) }),
         groups: groups.map(group => group.filter(open)).filter(group => group.length > 1),
         messages: []
       }
