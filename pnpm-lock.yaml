@@ -149,6 +149,9 @@ importers:
       '@fontsource-variable/archivo':
         specifier: ^5.3.1
         version: 5.3.1
+      '@fontsource/jersey-10':
+        specifier: 5.3.1
+        version: 5.3.1
       arcadekit:
         specifier: workspace:*
         version: link:../../packages/arcadekit

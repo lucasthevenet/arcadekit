@@ -9,6 +9,7 @@ import { createWorld } from "../world/view.ts"
 import { screen } from "./screen.ts"
 import { services } from "./services.ts"
 import "@fontsource-variable/archivo/standard.css"
+import "@fontsource/jersey-10/latin-400.css"
 import "./style.css"
 
 const app = document.getElementById("app")!

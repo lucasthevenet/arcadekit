@@ -29,7 +29,10 @@ export function screen(services: Services, world: ReturnType<typeof createWorld>
 
       function titleScreen() {
         return h.div.attrs({ class: "title", inert: m.controls ? "" : undefined }).children(
-          h.div.class("brand").children(h.img.attrs({ src: "./mark.svg", alt: "" }), "ArcadeKit"),
+          h.div.class("brand").children(
+            h.img.attrs({ src: "./arcadekit.svg", alt: "" }),
+            h.div(h.small("Made with"), "Arcadekit")
+          ),
           h.div
             .class("menu")
             .children(

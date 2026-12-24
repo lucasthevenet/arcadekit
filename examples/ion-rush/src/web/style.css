@@ -25,13 +25,25 @@ body { overflow:hidden }
     url("/cover.webp") 50% center/cover no-repeat;
 }
 .brand,nav,footer,.course,.best,.action,.row { display:flex; align-items:center }
-.brand,nav { position:absolute; top:5%; height:clamp(36px,3.4vw,56px) }
+.brand,nav { position:absolute; top:5% }
 .brand {
-  left:var(--gutter); gap:.52em; font-size:clamp(16px,1.44vw,30px);
-  font-weight:930; font-stretch:120%; letter-spacing:-.04em; transform:skewX(-9deg)
+  left:var(--gutter); gap:.72em; font-size:clamp(14px,1.18vw,22px); padding:.58em .95em .58em .8em;
+  border:1px solid #c4b5ff68; border-radius:.7em; background:linear-gradient(115deg,#262141e6,#0b0e1ce6);
+  box-shadow:inset 0 1px #ffffff10,0 .25em 1em #05051444; backdrop-filter:blur(10px)
 }
-.brand img { width:2em }
-nav { right:var(--gutter); gap:12px; z-index:2 }
+.brand img { width:2.5em }
+.brand div { font:400 2em/.78 "Jersey 10",Arial,sans-serif; text-transform:none }
+.brand small {
+  display:flex; align-items:center; justify-content:space-between;
+  color:#d0c5ff; font:740 .32em/1 "Archivo Variable",Arial,sans-serif;
+  text-transform:uppercase; letter-spacing:.18em; margin:0 0 .26em .14em
+}
+.brand small::after {
+  content:""; width:.34em; height:.76em; margin-right:.2em; transform:skewX(-24deg);
+  background:#b4a0ff; box-shadow:-.55em 0 #b4a0ffac,-1.1em 0 #b4a0ff63
+}
+nav { right:var(--gutter); gap:12px; z-index:2; height:clamp(36px,3.4vw,56px) }
+.title ~ nav { margin-top:clamp(7px,.5vw,12px) }
 button {
   display:grid; place-items:center; color:inherit; font:inherit; text-transform:inherit;
   cursor:pointer; padding:0; border:1px solid #ffffff69; background:#07102069;
@@ -126,6 +138,7 @@ p { font-size:16px; text-transform:none; color:#edeff4; font-weight:480; line-he
   .course,.best { gap:9px }
 }
 @media (max-aspect-ratio: 4/5) {
+  .brand,.title ~ nav { top:3% }
   .title {
     background:linear-gradient(180deg,#060c16 9%,#060c1644 22%,transparent 31%,transparent 45%,#060c16 75%),
       url("/cover.webp") 77% 28% / auto 69% no-repeat, #060c16;
@@ -144,7 +157,10 @@ p { font-size:16px; text-transform:none; color:#edeff4; font-weight:480; line-he
   nav { gap:6px }
 }
 @media (max-height: 520px) {
-  .brand,nav { top:3%; height:32px }
+  .brand,nav { top:3% }
+  .brand { font-size:12px; padding-block:.4em }
+  .title ~ nav { margin-top:4px }
+  nav { height:32px }
   footer { bottom:3% }
   .menu { width:34vw; gap:9px }
   .menu .action { height:38px; font-size:12px }

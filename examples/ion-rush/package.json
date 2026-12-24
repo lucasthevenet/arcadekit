@@ -12,6 +12,7 @@
   "dependencies": {
     "@arcadekit/three": "workspace:*",
     "@fontsource-variable/archivo": "^5.3.1",
+    "@fontsource/jersey-10": "5.3.1",
     "arcadekit": "workspace:*",
     "effect": "4.2.1",
     "three": "0.187.0"
