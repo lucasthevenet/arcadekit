@@ -81,9 +81,42 @@ The phases are `input`, `decisions`, `intent`, `motion`, `physics`, `contacts`, 
 
 A system can tell its own scene something. List the message in the system's `sends` and in the scene's `accepts`, and call `send(message)`. Once the system returns, the scene handles what it sent, in order, before the next system runs. A system can also announce something to other scenes and policies. List that message in `emits` of both, and call `emit(message)`. A system that reads controls lists them in `actions`. It finds their values in `input`, and `seats` has one entry per member with that member's own.
 
-- Inspect the compiled order with `Course.plan`. Registration order breaks ties. Order same-phase writers to the same component or resource explicitly with `System.before`, `System.after` or `System.group(A, B, C)`. Missing dependencies, cycles and ambiguous writes fail at definition time. Use `.pipe(System.every(3), System.when(({ tick }) => tick <= 60))` to limit a system's runs.
-- Numeric row writes and value replacements are visible to the next system. Structural commands such as `spawn`, `attach`, `detach`, `despawn` and link edits become visible at the end of the phase. A spawn reserves its handle immediately. Set `commands: true` to enable these operations inside a system.
+- Inspect the compiled order with `Course.plan`. Registration order breaks ties. Order same-phase writers to the same component or resource explicitly with `System.before`, `System.after` or `System.group(A, B, C)`. What any query of a system writes counts, whether or not it matches an entity. Missing dependencies, cycles and ambiguous writes fail at definition time. Use `.pipe(System.every(3), System.when(({ tick }) => tick <= 60))` to limit a system's runs.
+- Numeric row writes and value replacements are visible at once, to the rest of the system and to the next one. Structural commands such as `spawn`, `attach`, `detach`, `despawn` and link edits become visible at the end of the phase. A spawn reserves its handle immediately. Set `commands: true` to enable these operations inside a system.
 - `init` receives a world it can write. Every other handler reads `$.world` and edits it with `$.write(world => { ... })`, which is part of the transition the handler returns. If a handler throws or an invariant fails, the previous tick stands.
+
+## Visit several queries in one system
+
+A rule between two kinds of entities needs both at once. Name a query for each in `queries`. In the [snowball example](../../../../../../examples/snowballs/snowballs.ts), a ball wears down the wall it hits and is spent. Two balls that hit the same wall in one tick both count, because the second finds the strength that the first left.
+
+```ts
+const Strength = Component.struct("Strength", { left: Field.u8() })
+const Balls = Query.make({ read: { at: Position }, with: [Velocity] })
+const Walls = Query.make({
+  read: { at: Position }, write: { strength: Strength }
+})
+
+const Splat = System.define("Splat", {
+  phase: Phase.contacts,
+  queries: { balls: Balls, walls: Walls },
+  commands: true
+}).make(({ queries, despawn }) => {
+  queries.balls.forEach(ball => {
+    let spent = false
+    queries.walls.forEach(({ at, strength }) => {
+      if (spent || strength.left === 0 || at.x !== ball.at.x) return
+      strength.left--
+      spent = true
+    })
+    if (spent) despawn(ball.entity)
+  })
+})
+```
+
+- Each query visits its rows in entity index order. Restoring a checkpoint keeps that order.
+- Queries can overlap. When one writes a field that another also reads or writes, the other has the new value at once, even in a row it is visiting. The last write wins.
+- An entity stays in the queries until the phase ends, even after `despawn`, and a spawned one joins them after that. Despawning an entity twice in one phase fails the tick. Mark what is used up in a field, as `strength` does here, and despawn it once.
+- To compare the rows of one query with each other, name it twice, as in `queries: { a: Movers, b: Movers }`. Return early when `b.entity.index <= a.entity.index` to visit each pair once.
 
 ## Reading and replaying a world
 
@@ -104,4 +137,4 @@ rows.chunks(({ p, v, length }) => {
 })
 ```
 
-Keep rows and chunks inside their callbacks. Chunks use temporary typed arrays and copy back only writable columns. Integer assignments follow native typed-array overflow rules. Run `pnpm run bench:ecs` to compare both paths at 10,000 and 100,000 movers. It times whole simulation ticks and verifies the final coordinates. Rendering and checkpoint encoding are excluded.
+Keep rows and chunks inside their callbacks. Chunks use temporary typed arrays and copy back only writable columns, once the callback returns. For that reason a pass over chunks cannot run inside or around another pass if one of them writes a component the other uses. Use `forEach` for both, or let one query exclude, in `without`, a component the other requires. Integer assignments follow native typed-array overflow rules. Run `pnpm run bench:ecs` to compare both paths at 10,000 and 100,000 movers. It times whole simulation ticks and verifies the final coordinates. Rendering and checkpoint encoding are excluded.

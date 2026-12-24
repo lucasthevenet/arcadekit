@@ -15,7 +15,7 @@ Use a world for entities that share data and behavior. Keep match-wide state in 
 
 1. Declare components with `Component.struct` for packed numeric fields, `Component.tag` for membership and `Component.value` for schema-backed values replaced as a whole. Use `Resource.make` for a value shared by systems in one world.
 2. Group the components of a spawnable entity with `Prefab.make`. Declare read and write access with `Query.make`. Include resource access on the system.
-3. Use `System.define(name, { phase, query }).make(handler)`. Write only declared writable fields inside a row or chunk callback. Cursors can be reused. Retain values or entity references.
+3. Use `System.define(name, { phase, query }).make(handler)`. Write only declared writable fields inside a row or chunk callback. Cursors can be reused. Retain values or entity references. For a rule between two kinds of entities, declare `queries: { shots, targets }` and visit `queries.targets` inside `queries.shots`. A second shot then finds the health that the first one left.
 4. Pass a `World.define` plan with the components and systems to the contract's `world` field. Only a simulation has one. Spawn initial entities in `init` with `$.world.spawn(prefab, values)`.
 5. In later handlers read `$.world` and edit it with `$.write(world => { ... })`, which is part of the transition you return. Read committed data with `h.world` in a renderer view and `story.world(Scene)` in a test. To keep a reference across a restore, save `Entity.ref(id)` and call `resolve(ref)` on the restored world. Handle `Option.none` if the entity has despawned. A reused index belongs to a new generation.
 
@@ -62,7 +62,7 @@ export const TrafficLogic = Traffic.logic({
 
 The phases run in order from `input` through `decisions`, `intent`, `motion`, `physics`, `contacts`, `gameplay`, `cleanup` and `commit`. The scene's [due timers, messages and input](./building-blocks.md) are handled after the `input` systems and before `decisions`. Its `step` runs after `gameplay`.
 
-- Order competing writers in one phase explicitly with `System.before`, `System.after` or `System.group`. Field writes are visible to the next system. Structural commands inside a system require `commands: true` and become visible at phase boundaries.
+- Order competing writers in one phase explicitly with `System.before`, `System.after` or `System.group`. Field writes are visible at once, to every query of the system and to the next system. Structural commands inside a system require `commands: true` and become visible at phase boundaries. Until then a despawned entity still matches, so despawn it once.
 - To change the scene's model from a system, list a message in the system's `sends` and the scene's `accepts`, and call `send(message)`. The scene handles it when the system returns. To announce something to other scenes, list a message in `emits` of both and call `emit(message)`.
 - List the controls a system reads in its `actions`. `input` holds their values and `seats` has one entry per member with that member's own. `random.for(key)` draws a stream that starts again each tick.
 - For modules that contribute related systems and resources, `Plugin.assemble` from `arcadekit/plugins` composes declarations and Layers.

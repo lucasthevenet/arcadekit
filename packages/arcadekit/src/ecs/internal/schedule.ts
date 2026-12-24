@@ -4,9 +4,11 @@ import type * as Message from "../../Message.js"
 import { PhysicsContacts, PhysicsServices, type ContactSource, type Frame } from "../../internal/world.js"
 import type * as Component from "../Component.js"
 import * as Phase from "../Phase.js"
+import type * as Query from "../Query.js"
 import type * as Resource from "../Resource.js"
 import * as System from "../System.js"
-import { rows, synchronous } from "./rows.js"
+import { queriesOf } from "./access.js"
+import { lease, rows, synchronous } from "./rows.js"
 import { type Draft, related } from "./storage.js"
 
 function producer(system: System.System) {
@@ -32,8 +34,7 @@ export function schedule(
     for (const relation of spec.relations ?? []) {
       if (!relations.includes(relation)) throw new TypeError(`Unregistered relation ${relation.name} in ${name}`)
     }
-    const q = spec.query
-    if (q) {
+    for (const q of queriesOf(spec)) {
       for (const c of [...Object.values(q.read), ...Object.values(q.write), ...q.with, ...q.without]) {
         if (!components.includes(c)) throw new TypeError(`Unregistered component ${c.name} in ${name}`)
       }
@@ -148,6 +149,8 @@ function run(system: System.System, draft: Draft, frame: Frame) {
     if (!spec.relations?.includes(relation)) throw new Error("Undeclared system relation")
     return related(draft.store, id, relation, direction)
   }
+  const shared = lease(draft, queriesOf(spec))
+  const borrow = (query: Query.Query) => rows(shared, query, guard)
   const context = Object.freeze({
     targets: links("forward"), sources: links("reverse"),
     tick: frame.tick, dt: frame.dt, input: read(frame.input), seats,
@@ -159,7 +162,10 @@ function run(system: System.System, draft: Draft, frame: Frame) {
       }
     }),
     resources: Object.freeze(resources),
-    ...(spec.query && { rows: rows(draft, spec.query, guard) }),
+    ...(spec.query && { rows: borrow(spec.query) }),
+    ...(spec.queries && {
+      queries: Object.freeze(Object.fromEntries(Object.entries(spec.queries).map(([name, q]) => [name, borrow(q)])))
+    }),
     ...(spec.commands && draft.commands(guard, spec.relations ?? [])),
     ...(spec.sends && { send }),
     ...(spec.emits && { emit }),

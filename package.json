@@ -55,6 +55,7 @@
     "example:multiplayer": "pnpm run build:core && node examples/multiplayer/play-multiplayer.ts",
     "example:multiplayer:web": "pnpm run build:core && node examples/rollback/play-rollback.mjs",
     "example:ecs": "pnpm run build:core && node examples/couriers/play-couriers.ts",
+    "example:collisions": "pnpm run build:core && node examples/snowballs/play-snowballs.ts",
     "example:physics": "pnpm run build:physics && node examples/landing/play-physics.ts",
     "example:physics3d": "pnpm run build:physics && pnpm --filter @arcadekit/three run build && node examples/dominoes/play-dominoes.mjs",
     "example:assets": "pnpm run build:core && node examples/assets/play-assets.ts",

@@ -171,6 +171,10 @@ The [multiplayer example](multiplayer/play-multiplayer.ts) delays one player's f
 
 The [courier example](couriers/play-couriers.ts) dispatches two parcels, saves the world at tick 3 and delivers them at ticks 4 and 6 after restoring.
 
+## `pnpm run example:collisions`
+
+The [snowball example](snowballs/play-snowballs.ts) tosses three balls that reach the same wall on tick 4. The first two wear it down and the third flies on, because [one system](snowballs/snowballs.ts) visits the balls and the walls and sees each hit before the next. It also restores a checkpoint on tick 3, before the hits.
+
 ## `pnpm run example:physics`
 
 The [physics example](landing/play-physics.ts) restores a falling ball halfway through a sensor crossing and detects the landing on tick 60.
