@@ -391,12 +391,17 @@ export function host<E = never, R = never, L extends AnyLogic = AnyLogic>(
           // Let every reader take what has already arrived, so a host that runs ticks back to back still hears its peers.
           yield* Effect.yieldNow
           const next = session.progress().predicted + 1
+          /** Members a late frame was added for. A commit has room for one each, over however many links they come. */
+          const added = new Set<string>()
           for (const peer of attached) {
             peer.burst = 0
             for (const tick of peer.ticks) if (tick <= session.confirmed.tick - lateness) peer.ticks.delete(tick)
             // One late frame a tick, so two taps that were both late stay two taps.
+            if (peer.player === null || added.has(peer.player)) continue
             const did = peer.late.shift()
-            if (did !== undefined && peer.player !== null) session.line.add(next, peer.player, did)
+            if (did === undefined) continue
+            added.add(peer.player)
+            session.line.add(next, peer.player, did)
           }
           // A member admitted or released since the last tick joins or leaves the roster from this tick on.
           // One whose seat closed is out for a tick even if it was handed out again meanwhile, so that whoever took it
