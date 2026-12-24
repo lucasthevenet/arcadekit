@@ -21,9 +21,11 @@ import { isChosen, pressable } from "../input.js"
 import { Id as PlayerId } from "../../Player.js"
 import { recordOf } from "./contract.js"
 import { program } from "./program.js"
-import type { Fact, Foreign, Inside, Input, Link, Live, Node, Note, Probe, Record_, Seat, State } from "./records.js"
+import type {
+  Fact, Foreign, Inside, Input, Link, Live, Node, Note, Probe, Record_, Seat, Source, State
+} from "./records.js"
 import { receive, shownBy, type Peer } from "../../replication/peer.js"
-import { inside } from "./records.js"
+import { inside, sameSource } from "./records.js"
 import { route, strongest } from "./routing.js"
 import { type AnyScreen, type Snapshot, snapshots, type Taken } from "./screen.js"
 import { open, type Running } from "./session.js"
@@ -32,12 +34,18 @@ import { join as joinMatch, type Client } from "../../server/SessionHost.js"
 
 const seatIds = (count: number) => Array.from({ length: count }, (_, slot) => PlayerId.make(String(slot)) as string)
 
-/** What a command or a feed hands back: the message, the seat whose frame carries it, and the key of the feed. */
+/** What a command or a feed hands back: the message, the seat whose frame carries it, and what it came from. */
 interface Reply {
   readonly result: unknown
   readonly seat: string
-  readonly feed?: string
+  readonly source: Source
 }
+
+/** The request an effect takes the place of. Of all schedules, only `Command.latest` replaces what ran before. */
+const replaces = (effect: unknown): Source | undefined =>
+  effect instanceof Command.Request && effect.schedule.mode === "latest"
+    ? { kind: "request", key: effect.schedule.key }
+    : undefined
 
 /** What a view raised: input for every scene that listens to it, or a message for the view's own local scene. */
 export interface Raised {
@@ -172,6 +180,7 @@ export function shell<E = never, R = never>(
     ...(above.length === 0 && { view: screen }),
     checkpointOf: path => sessions.get(path)?.checkpoint(),
     linkAt: path => links.get(path),
+    replaces,
     inside: (path, plan) => {
       plans.set(path, plan)
       return shows(path, sessions.get(path)?.state)
@@ -233,9 +242,11 @@ export function shell<E = never, R = never>(
     return made
   }
 
-  /** Drop what a stopped feed has handed over and no tick has taken yet. */
-  function forget(path: string, feed: string) {
-    for (const [seat, notes] of pending) pending.set(seat, notes.filter(note => note.to !== path || note.feed !== feed))
+  /** Drop what waits for a scene from whatever ran under this key before: a stopped feed or a replaced request. */
+  function forget(path: string, now: Source) {
+    const older = ({ to, source }: Note) =>
+      to === path && source !== undefined && source !== now && sameSource(source, now)
+    for (const [seat, notes] of pending) pending.set(seat, notes.filter(note => !older(note)))
   }
 
   /** Forget one life of a session node and queue the scope its link lives in for closing. */
@@ -489,10 +500,13 @@ export function shell<E = never, R = never>(
       for (const { node, effect, seat } of started) {
         if (effect instanceof Command.Request) {
           const owner = yield* owned(node)
+          const source: Source = { kind: "request", key: effect.schedule.key }
           // The ticket's schedule is this scene's own, so `Command.latest` replaces its own earlier run and no other's.
-          yield* owner.run(Command.map((result: unknown) => ({ result, seat }))(
+          yield* owner.run(Command.map((result: unknown) => ({ result, seat, source }))(
             effect as Command.Request<unknown, never, never>
           )).pipe(Effect.catch(error => Effect.logWarning(`A command of ${node.path} did not start`, error)))
+          // The request it replaced ran on until here, so it may have answered while this tick closed a link.
+          if (replaces(effect) !== undefined) forget(node.path, source)
           continue
         }
         const { path, mounted } = node
@@ -517,13 +531,14 @@ export function shell<E = never, R = never>(
         const held = owners.get(node.path)!.feeds
         if (stream === null) held.delete(key)
         else {
+          const source: Source = { kind: "feed", key }
           held.set(key, {
-            key, stream: Stream.map(stream as Stream.Stream<unknown>, result => ({ result, seat, feed: key }))
+            key, stream: Stream.map(stream as Stream.Stream<unknown>, result => ({ result, seat, source }))
           })
         }
         yield* Effect.ignore(owner.subscriptions([...held.values()]))
         // The feed ran on until here, so it may have spoken while this tick closed a link.
-        if (stream === null) forget(node.path, key)
+        if (stream === null) forget(node.path, { kind: "feed", key })
       }
     })
   }
@@ -537,11 +552,11 @@ export function shell<E = never, R = never>(
       const { path, mounted } = node
       // Its own scope, so that a scene that ends leaves nothing behind in the scope of a host that runs for hours.
       const scope = yield* Scope.fork(yield* Effect.scope)
-      const owner = yield* Command.open<Reply>(({ result, seat, feed }) => {
+      const owner = yield* Command.open<Reply>(({ result, seat, source }) => {
         const tag = (result as { readonly _tag?: string } | null)?._tag
         if (typeof tag !== "string") return
         if (state.nodes.some(node => node.path === path && node.mounted === mounted)) {
-          queue(seat).push({ to: path, tag, body: result, ...(feed !== undefined && { feed }) })
+          queue(seat).push({ to: path, tag, body: result, source })
         }
       }, { onDefect: cause => console.error(`A command of ${path} failed`, cause) }).pipe(Scope.provide(scope))
       owners.set(path, { mounted, owner, scope, feeds: new Map() })

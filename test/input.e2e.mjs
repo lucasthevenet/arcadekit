@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert"
-import { browserTest } from "./example-browser.mjs"
+import { browserTest, soon } from "./example-browser.mjs"
 
 browserTest("input", async open => {
   const page = await open(780, true)
@@ -30,9 +30,15 @@ browserTest("input", async open => {
   await page.waitForFunction(() => document.getElementById("start").textContent === "Press a key")
   await page.keyboard.press("KeyP")
   await page.waitForFunction(() => document.getElementById("start").textContent === "P")
-  await page.keyboard.press("Space")
+  // The button still has the focus, and now that no action uses Space the browser would press the button with it. So
+  // these keys go to the track. The bar only fills while the run goes on, which shows that Space did not pause it.
+  const track = page.locator("canvas")
+  const filled = () => page.evaluate(() => parseFloat(document.getElementById("progress").style.width))
+  await track.press("Space")
+  const before = await filled()
+  await soon(async () => assert.ok(await filled() > before + 1, "Space still pauses the run"))
   await page.getByRole("button", { name: "Pause", exact: true }).waitFor()
-  await page.keyboard.press("KeyP")
+  await track.press("KeyP")
   await page.getByRole("button", { name: "Resume" }).waitFor()
 
   await page.setViewportSize({ width: 390, height: 730 })

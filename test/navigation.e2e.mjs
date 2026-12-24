@@ -94,8 +94,11 @@ test("route changes during a search survive checkpoint restore and replay", asyn
   await page.locator("#flag[aria-pressed=true]").waitFor()
   await page.locator("#reset").click()
   await page.locator("#buoy[aria-pressed=true]").waitFor()
-  await page.locator("#flag").click()
+  // Enter needs both the moved cursor and the new tool, and the page only shows the tool. The game never takes a click
+  // before a key that was pressed earlier, so once the tool has changed the cursor has moved too.
   await canvas.press("ArrowRight")
+  await page.locator("#flag").click()
+  await page.locator("#flag[aria-pressed=true]").waitFor()
   await canvas.press("Enter")
   await wait("cost", "1.0")
   await page.locator("#sail").click()

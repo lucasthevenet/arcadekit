@@ -217,7 +217,8 @@ export interface Transition<S extends Shape, U = readonly [], R = never> {
 interface Effectful<S extends Shape, U, R> {
   /**
    * Run an Effect or a command ticket outside the tick. Its result comes back as a message to this scene, in a later
-   * frame of the seat the handler ran for. A ticket's schedule (`Command.latest` and the rest) is kept per scene.
+   * frame of the seat the handler ran for. A ticket's schedule (`Command.latest` and the rest) is kept per scene. The
+   * scene hears nothing from a ticket it has replaced, not even an answer that had already arrived.
    */
   readonly run: <A extends S["accepts"] | void, R2>(
     work: Effect.Effect<A, never, R2> | Command.Request<A, never, R2>
