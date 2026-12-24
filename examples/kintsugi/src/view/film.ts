@@ -2,7 +2,7 @@ import type { Shot } from "../render/shot.ts"
 import { createPuppet } from "../rig/puppet.ts"
 import { createDirector } from "./camera.ts"
 import { createEffects, type Comfort } from "./effects.ts"
-import type { Moment } from "./moment.ts"
+import type { Moment } from "../rig/moment.ts"
 import { fills, lanterns, setting } from "./stage.ts"
 
 /** Turns moments of the duel into shots for the renderer. One film per match: it remembers what it has shown. */
@@ -14,7 +14,7 @@ export function createFilm() {
     puppets,
     shoot(moment: Moment, comfort?: Comfort): Shot {
       const bodies = [puppets[0].update(moment), puppets[1].update(moment)] as const
-      const place = setting(moment.duel, moment.seconds)
+      const place = setting(moment.duel, moment.seconds, moment.alpha, comfort?.flashes)
       const extra = effects(moment, bodies, puppets, comfort)
       const { camera, cut } = direct(moment, extra.shake)
       return {

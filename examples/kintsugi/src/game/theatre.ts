@@ -1,6 +1,7 @@
 import { Input, Scene } from "arcadekit"
 import { Schema } from "effect"
 import { Duel } from "../fight/duel.ts"
+import { Screen } from "./menu.ts"
 
 /** The camera of photo mode: drag, wheel, keys or a stick. */
 export const Lens = Input.actions("Lens", {
@@ -31,8 +32,8 @@ export const Theatre = Scene.local({
   props: Schema.Struct({
     /** Another match begins another film. */
     match: Schema.String,
-    screen: Schema.Literals(["title", "setup", "duel", "pause", "photo", "results"]),
-    boxes: Schema.Boolean, shake: Schema.Boolean, flashes: Schema.Boolean
+    screen: Screen,
+    shake: Schema.Boolean, flashes: Schema.Boolean
   }),
   input: Lens,
   model: Photo

@@ -1,7 +1,7 @@
 import { phaseTicks, type Fighter } from "../fight/model.ts"
 import { isMove, moves } from "../fight/moves.ts"
 import { clamp, mix, smooth, type V3 } from "../rig/math.ts"
-import type { Moment } from "./moment.ts"
+import type { Moment } from "../rig/moment.ts"
 
 /** Where the camera wants to be: around a point, at an angle, some way off. */
 export interface Goal {

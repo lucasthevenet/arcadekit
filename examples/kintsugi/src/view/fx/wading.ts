@@ -1,7 +1,7 @@
 import type { Body, Drop } from "../../render/shot.ts"
 import type { V3 } from "../../rig/math.ts"
 import { parts } from "../../rig/parts.ts"
-import type { Moment } from "../moment.ts"
+import type { Moment } from "../../rig/moment.ts"
 import { splash } from "./blows.ts"
 import type { Emitter } from "./emitter.ts"
 

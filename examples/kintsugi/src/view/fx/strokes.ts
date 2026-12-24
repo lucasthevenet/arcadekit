@@ -2,7 +2,7 @@ import { isMove, moves, type Limb, type MoveId } from "../../fight/moves.ts"
 import type { Ribbon } from "../../render/shot.ts"
 import { length, sub, type V3 } from "../../rig/math.ts"
 import type { Puppet } from "../../rig/puppet.ts"
-import type { Moment } from "../moment.ts"
+import type { Moment } from "../../rig/moment.ts"
 
 interface Stroke {
   readonly key: string

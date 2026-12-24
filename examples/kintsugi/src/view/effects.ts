@@ -10,7 +10,7 @@ import { Emitter } from "./fx/emitter.ts"
 import { createStrokes } from "./fx/strokes.ts"
 import { createThrown } from "./fx/thrown.ts"
 import { createWading } from "./fx/wading.ts"
-import type { Moment } from "./moment.ts"
+import type { Moment } from "../rig/moment.ts"
 
 export interface Effects {
   readonly lights: readonly Light[]

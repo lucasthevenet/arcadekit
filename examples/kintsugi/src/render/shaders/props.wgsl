@@ -1,4 +1,4 @@
-// Stage pieces small enough to bake. `propBoxes` in stage.ts has a box for each.
+// Stage pieces small enough to bake. `propBoxes` in props.ts has a box for each.
 
 /** Rock that split along planes: a lump cut by slopes, then worn, then cracked again. */
 fn rock(start: vec3f, size: vec3f, seed: f32, facets: i32) -> f32 {

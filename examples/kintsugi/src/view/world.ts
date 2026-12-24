@@ -4,13 +4,13 @@ import { Quality } from "arcadekit/quality"
 import { Duel } from "../fight/duel.ts"
 import type { DuelState } from "../fight/model.ts"
 import type { Settings } from "../game/game.ts"
+import { TheatreLogic } from "../game/theatre.ts"
 import { createScreen } from "../render/screen.ts"
 import type { Quality as Detail } from "../render/renderer.ts"
 import type { Camera, Shot } from "../render/shot.ts"
 import { orbit } from "./camera.ts"
 import { createFilm } from "./film.ts"
 import { createTape } from "./replay.ts"
-import { TheatreLogic } from "./theatre.ts"
 
 /** `lines` limits the height of the output. The tracer renders fewer pixels than that, by its scale. */
 const tiers = {
@@ -20,20 +20,15 @@ const tiers = {
   ultra: { scale: 1, sky: [4096, 2048], lines: 1440 }
 } satisfies Record<string, Detail & { readonly lines: number }>
 
-/** Lightning brighter than this is heard. */
-const loud = 0.25
-
 export interface Watchers {
   /** The pipelines are compiled and the next frame shows the lake. */
   readonly onReady?: () => void
   /** The device is there, but it cannot draw this. */
   readonly onFail?: (cause: unknown) => void
-  /** Lightning was seen over a duel, 0 to 1 bright. */
-  readonly onLightning?: (power: number) => void
 }
 
 /** Created once per page. It owns the ray tracer; Arcade Kit mounts and draws the view. */
-export function createWorld({ onReady, onFail, onLightning }: Watchers = {}) {
+export function createWorld({ onReady, onFail }: Watchers = {}) {
   let picture: Settings["picture"] = "auto"
   const adaptive = Quality.adaptive({ scales: [0.38, 0.46, 0.55, 0.64, 0.72, 0.85], window: 20, budgetMs: 17.5 })
   let aspect = 16 / 9
@@ -60,7 +55,6 @@ export function createWorld({ onReady, onFail, onLightning }: Watchers = {}) {
   let last = 0
   let match = ""
   let changed = false
-  let storm = 0
   const view = screen.builder.scene(TheatreLogic).make({
     size: [1280, 720],
     view(h, lens) {
@@ -84,7 +78,6 @@ export function createWorld({ onReady, onFail, onLightning }: Watchers = {}) {
           before = duel.tick > now.tick ? now : duel
         }
         now = duel
-        tape.record(duel)
       }
       if (now && before) {
         const [then, current] = [before, now]
@@ -114,9 +107,6 @@ export function createWorld({ onReady, onFail, onLightning }: Watchers = {}) {
           const shot = replay ? replay(step, aspect, comfort) : film.shoot({
             duel: current, alpha: h.alpha, at, step, seconds: time - began, screen: h.props.screen, aspect
           }, comfort)
-          const { lightning } = shot.mood
-          if (h.props.screen === "duel" && lightning > loud && storm <= loud) onLightning?.(Math.min(1, lightning))
-          storm = lightning
           still = { ...shot, cut: shot.cut || posing || showing !== (replay !== undefined) }
           posing = false
           camera = still.camera
@@ -129,9 +119,6 @@ export function createWorld({ onReady, onFail, onLightning }: Watchers = {}) {
   })
   return {
     view,
-    get live() {
-      return screen.live
-    },
     set picture(next: Settings["picture"]) {
       picture = next
     },
@@ -150,6 +137,8 @@ export function createWorld({ onReady, onFail, onLightning }: Watchers = {}) {
     get exposed() {
       return screen.exposed
     },
+    /** Keep a confirmed tick for the replay of the last blow. */
+    record: (duel: DuelState) => tape.record(duel),
     /** Tell the quality controller how long the last frame took. */
     sample: (ms: number) => adaptive.sample(ms)
   }

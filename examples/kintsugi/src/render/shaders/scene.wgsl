@@ -56,7 +56,7 @@ struct Scene {
   ambient: vec4f,  // rgb multiplier for the sky, exposure
   fog: vec4f,      // rgb, density
   weather: vec4f,  // rain, wind, lightning, mist
-  stage: vec4f,    // stage index, blend, arena half width, water level
+  stage: vec4f,    // stage index, number of the bolt, arena half width, water level
   counts: vec4f,   // groups, lights, cords of each fighter
   cordBox: array<vec4f, 2>,
   groups: array<Group, 6>,

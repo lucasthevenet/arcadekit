@@ -33,14 +33,14 @@ fn wisps(rd: vec3f, ro: vec3f, t: f32) -> f32 {
   return clear;
 }
 
-/** Which way the bolt comes down, always inside the picture of the fight. `stage.ts` finds the same angle for its light. */
+/** Which way the bolt comes down, always inside the picture of the fight. `storm.ts` finds the same angle for its light. */
 fn boltAt(slot: f32) -> f32 {
   let h = hash11(slot + 0.5);
   return select(0.12 + h * 0.52, 0.18 - h * 0.60, h > 0.5);
 }
 /** Lightning in the clouds and the bolt itself, drawn over the painted storm. */
 fn lightning(rd: vec3f) -> vec3f {
-  let slot = floor(scene.clock.x / STRIKE);
+  let slot = scene.stage.y;
   let x = atan2(rd.x, -rd.z) - boltAt(slot); let y = rd.y;
   let mask = textureSampleLevel(skyMap, linear, skyAt(rd), 0.0).a;
   let near = exp(-(x * x * 9.0 + sq(max(y - 0.24, 0.0)) * 7.0));
@@ -96,4 +96,3 @@ fn air(start: vec3f, rd: vec3f, ro: vec3f, t: f32) -> vec3f {
   c = mix(c, tone, amount);
   return c + lampMist(rd, ro, min(t, 60.0)) * scene.weather.w * 0.0024;
 }
-const STRIKE = 6.5; // `strike` in stage.ts: seconds between flashes

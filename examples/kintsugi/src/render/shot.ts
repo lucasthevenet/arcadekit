@@ -90,6 +90,8 @@ export interface Mood {
   readonly rain: number
   readonly wind: number
   readonly lightning: number
+  /** Which bolt is drawn while there is lightning. */
+  readonly bolt: number
   readonly mist: number
 }
 export interface Finish {

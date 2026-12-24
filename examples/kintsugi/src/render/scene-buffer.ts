@@ -1,7 +1,7 @@
 import { add, cross, normalize, scale, sub, type Frame, type V3 } from "../rig/math.ts"
 import { sagiBoxes } from "../rig/sagi.ts"
 import { tetsuBoxes } from "../rig/tetsu.ts"
-import { propBoxes } from "../view/stage.ts"
+import { propBoxes } from "./props.ts"
 import { kinds, palmSlot, parts, partCount, slotsPerFighter, type Box } from "../rig/parts.ts"
 import { limits, offsets, sceneFloats, strides } from "./layout.ts"
 import type { Body, Camera, Shot } from "./shot.ts"
@@ -37,7 +37,7 @@ export class SceneBuffer {
     data.set([...m.ambient, shot.finish.exposure], offsets.ambient)
     data.set([...m.fog, m.fogDensity], offsets.fog)
     data.set([m.rain, m.wind, m.lightning, m.mist], offsets.weather)
-    data.set([m.stage, 0, 5, 0], offsets.stage)
+    data.set([m.stage, m.bolt, 5, 0], offsets.stage)
 
     let part = 0
     let group = 0

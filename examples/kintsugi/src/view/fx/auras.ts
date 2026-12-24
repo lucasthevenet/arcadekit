@@ -1,7 +1,7 @@
 import type { Body, Drop, Light } from "../../render/shot.ts"
 import { smooth, type V3 } from "../../rig/math.ts"
 import { partIndex, parts } from "../../rig/parts.ts"
-import type { Moment } from "../moment.ts"
+import type { Moment } from "../../rig/moment.ts"
 import { meter, type Emitter } from "./emitter.ts"
 
 const chest = partIndex.chest!

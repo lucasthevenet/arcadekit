@@ -11,7 +11,7 @@ import { drilled, undrilled } from "../src/game/drill.ts"
 import { defaults, Game, gameLogic, Menu, type Services, type Settings } from "../src/game/game.ts"
 import { focused, longestDelay, loudest } from "../src/game/menu.ts"
 import { rooms } from "../src/net/room.ts"
-import { TheatreLogic } from "../src/view/theatre.ts"
+import { TheatreLogic } from "../src/game/theatre.ts"
 
 // The local tree and the bindings are the real ones. Only the display, the sounds and the storage are replaced.
 const lake = Browser.scene(DuelLogic).make({ view: h => h.div() })
@@ -27,7 +27,7 @@ const open = Effect.fn(function* (settings: Settings = defaults, wins = 0) {
     save: (settings, wins) => Effect.sync(() => void saved.push({ settings, wins })),
     mix: ({ muted }) => note(muted ? "muted" : "mixed"),
     music: note, call: note, strike: ({ kind }) => note(kind),
-    watch: () => Effect.sync(() => void watched.count++), slow: ticks => Effect.sync(() => void (watched.delay = ticks))
+    watch: () => Effect.sync(() => void watched.count++), thunder: () => note("thunder"), seed: 1, slow: ticks => Effect.sync(() => void (watched.delay = ticks))
   }
   const view = Browser.scene(gameLogic(services)).make({
     view: h => h.main(h.children.theatre(theatre), h.children.duel(lake))

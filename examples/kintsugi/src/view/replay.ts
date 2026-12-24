@@ -3,7 +3,7 @@ import type { Shot } from "../render/shot.ts"
 import { mix } from "../rig/math.ts"
 import type { Comfort } from "./effects.ts"
 import { createFilm } from "./film.ts"
-import type { Moment } from "./moment.ts"
+import type { Moment } from "../rig/moment.ts"
 
 const before = 110
 const after = 90

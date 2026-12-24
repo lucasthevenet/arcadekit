@@ -1,7 +1,7 @@
 import { mark } from "../fight/model.ts"
 import type { Limb } from "../fight/moves.ts"
 import type { Body } from "../render/shot.ts"
-import type { Moment } from "../view/moment.ts"
+import type { Moment } from "./moment.ts"
 import { shift, type Cue } from "./acts.ts"
 import { createBlend } from "./blend.ts"
 import { casts, type Cast } from "./casts.ts"

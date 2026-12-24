@@ -9,7 +9,7 @@ import {
   bar, entrance, mark, maxHealth, phaseTicks, roundTicks, type DuelProps, type DuelState, type Fighter, type Look,
   type Mind
 } from "./model.ts"
-import { separate, travel } from "./movement.ts"
+import { rebound, separate, travel } from "./movement.ts"
 import { moves } from "./moves.ts"
 import { after, celebrate, decide, enter, gather, reassemble, refill, type Verdict } from "./phases.ts"
 import { fly, spend } from "./shots.ts"
@@ -75,8 +75,9 @@ export function advance(state: DuelState, props: DuelProps, hands: readonly [num
         refill(b)
         break
       }
-      clock--
-      if (clock > 0 && b.f[0].health > 0 && b.f[1].health > 0) break
+      clock = Math.max(0, clock - 1)
+      const caught = b.f.some(f => f.action === "held")
+      if ((clock > 0 || caught) && b.f[0].health > 0 && b.f[1].health > 0) break
       winner = decide(b, clock <= 0 && b.f[0].health > 0 && b.f[1].health > 0)
       events.push({ _tag: "RoundWon", winner, round })
       phase = "broken"
@@ -130,7 +131,7 @@ function step(b: Bout) {
   const threats = [threatened(b, 0), threatened(b, 1)] as const
   for (const seat of seats) act(b, seat, threats[seat])
   carry(b)
-  for (const seat of seats) travel(b, seat)
+  rebound(b, [travel(b, 0), travel(b, 1)])
   pin(b)
   separate(b)
   fly(b, owner => moves[b.f[owner].look].wave.shot!.life)

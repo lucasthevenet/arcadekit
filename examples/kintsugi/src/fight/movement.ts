@@ -12,12 +12,11 @@ export const knockdown = 30
 
 const sliding = (f: Body) => f.stun > 0 || helpless(f)
 
-/** Move one fighter by its velocity. Both feet are down when y is 0. */
-export function travel(b: Bout, seat: Look) {
+/** Move one fighter by its velocity and return how far the edge of the lake stopped a sliding body. Both feet are down when y is 0. */
+export function travel(b: Bout, seat: Look): number {
   const f = b.f[seat]
-  if (f.action === "held") return
-  if (f.action === "jump" && f.y === 0 && f.vy === 0) return
-  const { x } = f
+  if (f.action === "held") return 0
+  if (f.action === "jump" && f.y === 0 && f.vy === 0) return 0
   f.x += f.vx
   if (airborne(f) || f.vy > 0) {
     const move = moveOf(f)
@@ -29,12 +28,18 @@ export function travel(b: Bout, seat: Look) {
     f.vx *= friction
   }
   const over = f.x - within(f.x)
-  if (over === 0) return
   f.x -= over
-  const foe = b.f[other(seat)]
-  // A body driven into the edge of the lake cannot give way, so whoever pushed it does.
-  const stopped = sliding(f) && f.x !== x + f.vx
-  if (stopped && !airborne(foe) && foe.action !== "held" && Math.abs(foe.x - f.x) < 1.6) foe.x = within(foe.x - over)
+  return sliding(f) ? over : 0
+}
+
+/** A body driven into the edge of the lake cannot give way, so whoever pushed it does. */
+export function rebound(b: Bout, spill: readonly [number, number]) {
+  const near = Math.abs(b.f[0].x - b.f[1].x) < 1.6
+  if (!near) return
+  for (const seat of seats) {
+    const foe = b.f[other(seat)]
+    if (spill[seat] !== 0 && !airborne(foe) && foe.action !== "held") foe.x = within(foe.x - spill[seat])
+  }
 }
 
 function touchDown(b: Bout, seat: Look) {

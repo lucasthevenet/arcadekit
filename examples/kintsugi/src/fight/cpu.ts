@@ -24,7 +24,9 @@ export function think(state: DuelState, seat: Look, level: Level, roll: () => nu
   const guards = s.noticed && (foe.action === "block" || foe.action === "crouchBlock")
   if (guards) mind.turtle = Math.min(100, mind.turtle + 2)
   else if (state.tick % 6 === 0) mind.turtle = Math.max(0, mind.turtle - 1)
-  if (!feel(s) && !notice(s) && mind.ticks <= 0 && !busy(me)) choose(s)
+  // Nobody lowers a guard that has just gone up against something.
+  const wary = mind.plan === "cover" && (me.action === "block" || me.action === "crouchBlock")
+  if (!feel(s) && !notice(s) && mind.ticks <= 0 && !busy(me) && !wary) choose(s)
   const wish = play(s)
   const ahead = (wish & Ahead) === 0 ? 0 : s.side === 1 ? Bit.Right : Bit.Left
   return { pad: wish & hands | ahead, mind }

@@ -1,6 +1,6 @@
 import type { Camera } from "../render/shot.ts"
 import { mix, mix3, type V3 } from "../rig/math.ts"
-import type { Moment } from "./moment.ts"
+import type { Moment } from "../rig/moment.ts"
 import { staging, type Goal } from "./staging.ts"
 
 export interface Framing {

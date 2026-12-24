@@ -1,9 +1,9 @@
 import { airborne, guarding, helpless, moveOf } from "../bout.ts"
 import { Bit } from "../controls.ts"
 import { bar } from "../model.ts"
-import { moves, moveTicks } from "../moves.ts"
+import { gaits, isMove, moves, moveTicks } from "../moves.ts"
 import { busy, clearing, guardFor, guess, meeting, plan, string, type Sight } from "./mind.ts"
-import type { Route } from "./routes.ts"
+import { reach, routes, type Route } from "./routes.ts"
 
 /** The best string for somebody who cannot defend. */
 export function punishment({ me, foe, skill, roll }: Sight): Route {
@@ -28,6 +28,10 @@ function counter(s: Sight): boolean {
   if (gap > 1.7) return close(s)
   if (!move || move.shot && gap > 1.4) return false
   const open = moveTicks(move) - foe.frame - me.stun
+  if (open > 0 && open < 7 && !move.armour && gap < reach(me, "palmRush") && roll() < skill.punish) {
+    string(s, skill.routes === 0 ? "palm" : "palmRush", me.stun + 12)
+    return true
+  }
   if (open < 7 || roll() > skill.punish) return false
   string(s, open > 16 ? punishment(s) : "jabs", me.stun + open)
   return true
@@ -38,9 +42,10 @@ export function feel(s: Sight): boolean {
   const { me, mind, skill, roll, foe, gap } = s
   if (me.turn === mind.felt) return false
   if (guarding(me)) {
+    if (!s.noticed && me.stun > 1) return true
     mind.felt = me.turn
     if (counter(s)) return true
-    plan(s, "cover", me.stun + 6 + Math.floor(roll() * 16), roll() < skill.height ? guardFor(s, guess(s)) : guess(s))
+    plan(s, "cover", me.stun + 6 + Math.floor(roll() * 16), guess(s))
     return true
   }
   if (!helpless(me)) return false
@@ -70,6 +75,12 @@ function incoming(s: Sight): boolean {
 }
 const guardForShot = ({ foe }: Sight) => moves[foe.look].wave.guard === "crouch" ? Bit.Down : 0
 
+function inTime({ me, gap }: Sight, route: Route, open: number) {
+  const first = routes[route][0]!.makes
+  const startup = isMove(first) ? moves[me.look][first].startup : 0
+  return Math.max(0, gap - reach(me, route)) / gaits[me.look].walk + startup < open
+}
+
 /** React once to each thing the opponent does, if it was seen in time. Returns true if that settles what to do. */
 export function notice(s: Sight): boolean {
   const { me, foe, mind, skill, roll, gap, noticed, shot } = s
@@ -80,8 +91,13 @@ export function notice(s: Sight): boolean {
   if (!noticed || foe.turn === mind.seen) return false
   // A string already under way is not dropped for every twitch.
   if (mind.plan === "string" && mind.step > 0) return false
-  mind.seen = foe.turn
   const { action } = foe
+  const move = moveOf(foe)
+  const left = move ? move.startup - foe.frame : 0
+  const danger = move ? move.box.x + move.box.w / 2 + 0.3 + (move.step?.distance ?? 0) : 0
+  // A blow that will not reach is worth a second look: once it has missed, whoever threw it is open.
+  if (move && !airborne(foe) && foe.frame < move.startup + move.active && (left <= 0 || move.shot || gap >= danger)) return false
+  mind.seen = foe.turn
   if (action === "stagger") {
     if (gap > 2 || roll() > skill.punish + 0.3) return false
     string(s, punishment(s), 30)
@@ -102,10 +118,7 @@ export function notice(s: Sight): boolean {
     else return false
     return true
   }
-  const move = moveOf(foe)
   if (!move) return false
-  const left = move.startup - foe.frame
-  const danger = move.box.x + move.box.w / 2 + 0.3 + (move.step?.distance ?? 0)
   if (left > 0 && !move.shot && gap < danger) {
     const luck = roll()
     if (left > 3 && luck < skill.parry) plan(s, "catch", left + 10)
@@ -114,7 +127,10 @@ export function notice(s: Sight): boolean {
     return true
   }
   const open = moveTicks(move) - foe.frame
-  if (foe.frame < move.startup + move.active || open <= 6 || gap >= 2 || roll() >= skill.punish) return false
-  string(s, open > 14 ? punishment(s) : "jabs", 16)
+  if (foe.frame < move.startup + move.active || open <= 6 || gap >= 2.6 || roll() >= skill.punish) return false
+  const wanted = open > 14 ? punishment(s) : "jabs"
+  const route = inTime(s, wanted, open) ? wanted : skill.routes > 0 && inTime(s, "rush", open - 2) ? "rush" : undefined
+  if (!route) return false
+  string(s, route, 16)
   return true
 }

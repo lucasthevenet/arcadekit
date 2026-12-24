@@ -1,6 +1,6 @@
 import type { Bolt, Drop, Light } from "../../render/shot.ts"
 import type { V3 } from "../../rig/math.ts"
-import type { Moment } from "../moment.ts"
+import type { Moment } from "../../rig/moment.ts"
 import { meter, type Emitter } from "./emitter.ts"
 
 /** Sagi's crescent and Tetsu's wave while they are on their way, with what they tear out of the lake. */

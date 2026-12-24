@@ -3,7 +3,8 @@ import type { Effect } from "effect"
 import { Duel, DuelLogic } from "../fight/duel.ts"
 import type { DuelProps, DuelState, Impact, Look } from "../fight/model.ts"
 import { linkProps, roomOf } from "../net/match.ts"
-import { TheatreLogic } from "../view/theatre.ts"
+import { thunderBetween } from "./storm.ts"
+import { TheatreLogic } from "./theatre.ts"
 import { drilled, undrilled } from "./drill.ts"
 import { StickLogic } from "./stick.ts"
 import { thumbBindings } from "./thumbs.ts"
@@ -22,6 +23,8 @@ export const Game = Scene.local({
 export interface Services {
   readonly settings: Settings
   readonly wins: number
+  /** Another number is another run of luck for the machine. */
+  readonly seed: number
   readonly save: (settings: Settings, wins: number) => Effect.Effect<void>
   /** Set the volume of the buses. */
   readonly mix: (settings: Settings) => Effect.Effect<void>
@@ -31,6 +34,8 @@ export interface Services {
   readonly call: (cue: "select" | "confirm" | "back" | "round" | "fight" | "broken" | "victory") => Effect.Effect<void>
   /** Every confirmed tick of a match, for the sounds between the blows and the heat of the music. */
   readonly watch: (duel: DuelState) => Effect.Effect<void>
+  /** Lightning of this power, 0 to 1, has struck. The thunder follows a moment later. */
+  readonly thunder: (power: number) => Effect.Effect<void>
   /** Slow the pretend network down to this many ticks each way. */
   readonly slow: (ticks: number) => Effect.Effect<void>
 }
@@ -80,7 +85,7 @@ export function gameLogic(services: Services) {
       sticks: players.map(key => Scene.child(StickLogic, { key })),
       theatre: Scene.child(TheatreLogic, {
         props: {
-          match: matchOf(model), screen: model.screen, boxes: model.boxes, shake: model.settings.shake,
+          match: matchOf(model), screen: model.screen, shake: model.settings.shake,
           flashes: model.settings.flashes
         }
       }),
@@ -90,6 +95,7 @@ export function gameLogic(services: Services) {
         room: roomOf(model.attempt, model.looks), props: linkProps(model.looks), seats: 2
       }) : Session.local(DuelLogic, {
         key: matchOf(model),
+        seed: services.seed + model.attempt,
         props: duelProps(model),
         seats: 2,
         frozen: model.screen === "pause" || model.screen === "photo"
@@ -182,8 +188,10 @@ export function gameLogic(services: Services) {
       if (settled(model)) return next
       const looks = [duel.fighters[0].look, duel.fighters[1].look] as const
       const struck = fresh.reduce((all, impact) => all.run(services.strike(impact, looks)), next).run(services.watch(duel))
-      if (duel.phase === heard.phase || duel.phase !== "ready" && duel.phase !== "fight") return struck
-      return struck.run(services.call(duel.phase === "ready" ? "round" : "fight"))
+      const power = again ? 0 : thunderBetween(heard.tick, duel)
+      const rumbled = power > 0 ? struck.run(services.thunder(power)) : struck
+      if (duel.phase === heard.phase || duel.phase !== "ready" && duel.phase !== "fight") return rumbled
+      return rumbled.run(services.call(duel.phase === "ready" ? "round" : "fight"))
     }
   })
 

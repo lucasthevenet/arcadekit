@@ -1,14 +1,15 @@
-import { Cause, Data, Deferred, Effect } from "effect"
+import { Cause, Data, Deferred, Effect, Layer } from "effect"
 import { Asset } from "arcadekit/assets"
+import { Audio } from "arcadekit/audio"
 import { Browser, WebAudio } from "arcadekit/browser"
 import { Duelist } from "../fight/controls.ts"
 import { sparring } from "../fight/cpu.ts"
 import { blank } from "../fight/rules.ts"
-import { Menu } from "../game/game.ts"
+import { Menu, type Services } from "../game/game.ts"
 import { usualDelay } from "../game/menu.ts"
 import type { Weather } from "../net/link.ts"
 import { rooms } from "../net/room.ts"
-import { Lens } from "../view/theatre.ts"
+import { Lens } from "../game/theatre.ts"
 import { createWorld } from "../view/world.ts"
 import type { LinkStats } from "./lab.ts"
 import { screens } from "./screens.ts"
@@ -28,7 +29,6 @@ const ways = (ticks: number) => ticks * 1000 / 60
 const weather: Weather = { delay: ways(usualDelay), jitter: 6, felt: ways(usualDelay) }
 
 const play = Effect.gen(function* () {
-  yield* WebAudio.unlockOn(document)
   yield* WebAudio.pauseWhileHidden(document)
   const sounds = yield* services
   const broken = yield* Deferred.make<never, PictureFailed>()
@@ -37,12 +37,17 @@ const play = Effect.gen(function* () {
       probe.live = true
       app.classList.add("live")
     },
-    onFail: cause => void Effect.runFork(Deferred.fail(broken, new PictureFailed({ cause }))),
-    onLightning: power => void Effect.runFork(sounds.thunder(power))
+    onFail: cause => void Effect.runFork(Deferred.fail(broken, new PictureFailed({ cause })))
   })
   let link: () => LinkStats | undefined = () => undefined
-  const slow = (ticks: number) => Effect.sync(() => void (weather.delay = ways(ticks)))
-  const handle = yield* Browser.attach(screens({ ...sounds, slow }, world, () => link()), app, {
+  const game: Services = {
+    ...sounds,
+    seed: Math.floor(Math.random() * 1e6),
+    slow: ticks => Effect.sync(() => void (weather.delay = ways(ticks))),
+    // The replay is cut from what both ends agree on, like the sounds.
+    watch: duel => Effect.andThen(Effect.sync(() => world.record(duel)), sounds.watch(duel))
+  }
+  const handle = yield* Browser.attach(screens(game, world, () => link()), app, {
     actions: [Menu, Duelist, Lens], seats: 2, pads: { 0: 0, 1: 1 }
   })
   link = () => {
@@ -53,9 +58,8 @@ const play = Effect.gen(function* () {
     return { ping: 2 * weather.felt, ahead: predicted - confirmed, rollbacks, wrong: mispredicted }
   }
   handle.clock.watch({
-    drawn: frame => {
+    drawn: () => {
       if (probe.live) probe.drawn++
-      if (frame.intervalMs !== null) world.sample(frame.intervalMs)
     }
   })
   yield* Effect.raceFirst(Browser.drive(handle, app), Deferred.await(broken))
@@ -63,7 +67,8 @@ const play = Effect.gen(function* () {
   Effect.scoped,
   Effect.provide([
     Asset.layer(),
-    WebAudio.layer(mixer),
+    // A browser without sound still has a game.
+    WebAudio.layer(mixer).pipe(Layer.catch(() => Audio.silent(mixer))),
     rooms(weather, () => sparring(1, 1, Math.random, blank))
   ]),
   Effect.catchCause(cause =>
