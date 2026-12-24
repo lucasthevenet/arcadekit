@@ -375,7 +375,8 @@ export function program(root: Record_, {
           node: { ...foreign.node, path: at.path }, scene: foreign.scene, props: foreign.props, parent,
           owner: foreign.owner, children: [], ...(foreign.slot !== undefined && { slot: foreign.slot }),
           ...(at.view && { view: at.view }), seats: at.seats,
-          remote: { at: parent.node.path, within: foreign.within }
+          // Only the simulation's root has the session node above it. Every deeper node takes the session of its parent.
+          remote: { at: parent.remote?.at ?? parent.node.path, within: foreign.within }
         }
         order.push(live)
         parent.children.push(live)

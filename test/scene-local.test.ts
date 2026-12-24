@@ -1,9 +1,11 @@
 /** The local host: what an effect may outlive, and what a tree refuses to host. */
-import { Deferred, Effect, Layer, Schema } from "effect"
+import { Context, Deferred, Effect, Layer, Schema } from "effect"
 import { describe, expect, it } from "vitest"
 import { Input, Message, Scene, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
+import { shell } from "../packages/arcadekit/src/internal/kernel/local.js"
+import type { AnyScreen } from "../packages/arcadekit/src/internal/kernel/screen.js"
 
 class Load extends Message.make("Load") {}
 class Loaded extends Message.make("Loaded", { name: Schema.String }) {}
@@ -137,5 +139,65 @@ describe("the local host", () => {
       const { points } = (yield* story.model(Score))!
       expect(new Set(seen)).toEqual(new Set([points]))
       expect(story.state.nodes.filter(node => node.path.includes("Row")).map(node => node.key)).toEqual([`at-${points}`])
+    }))))
+
+  it("shows a node deep inside a session at the tick, the last model and the input of that session", () =>
+    Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+      const Pad = Input.actions("Deep", { Hold: Input.button() })
+      const Count = Schema.Struct({ n: Schema.Int })
+      const Leaf = Scene.simulation({ name: "Leaf", model: Count, input: { Hold: Pad.Hold } })
+      const LeafLogic = Leaf.logic({ init: () => ({ n: 0 }), step: $ => $.evolve({ n: n => n + 1 }) })
+      const Mid = Scene.simulation({ name: "Mid", model: Count, input: { Hold: Pad.Hold } })
+      const MidLogic = Mid.logic({
+        init: () => ({ n: 0 }), step: $ => $.evolve({ n: n => n + 1 }), children: () => ({ leaf: Scene.child(LeafLogic) })
+      })
+      const Root = Scene.simulation({ name: "Root", model: Count, input: { Hold: Pad.Hold } })
+      const RootLogic = Root.logic({
+        init: () => ({ n: 0 }), step: $ => $.evolve({ n: n => n + 1 }), children: () => ({ mid: Scene.child(MidLogic) })
+      })
+      // The session opens five ticks after the page, so the two clocks can be told apart.
+      const Page = Scene.local({ name: "Page", model: Count })
+      const PageLogic = Page.logic({
+        init: () => ({ n: 0 }),
+        step: $ => $.evolve({ n: n => n + 1 }),
+        children: ({ model }) => ({ root: model.n >= 5 && Session.local(RootLogic) })
+      })
+      const LeafView = Browser.scene(LeafLogic).make({ view: (h, model) => h.p.children(String(model.n)) })
+      const MidView = Browser.scene(MidLogic).make({ view: h => h.div.children(h.children.leaf(LeafView)) })
+      const RootView = Browser.scene(RootLogic).make({ view: h => h.div.children(h.children.mid(MidView)) })
+      const PageView = Browser.scene(PageLogic).make({ view: h => h.div.children(h.children.root(RootView)) })
+
+      const tree = shell(PageView as unknown as AnyScreen, Context.empty())
+      const held = { "0": { actions: { [Pad.Hold.id]: { held: true, pressed: false } }, groups: [], messages: [] } }
+      for (let at = 0; at < 12; at++) yield* tree.tick(held)
+      const all = tree.snapshots()
+      const seen = (path: string) => {
+        const { tick, model, previous, input, remote } = all.get(path)!
+        return { tick, model, previous, input, at: remote?.at }
+      }
+      expect(all.get("Page")!.tick).toBe(12)
+      const session = { tick: 7, model: { n: 7 }, previous: { n: 6 }, input: { [Pad.Hold.id]: 1 }, at: "Page/Root" }
+      expect(seen("Page/Root")).toEqual(session)
+      expect(seen("Page/Root/Mid")).toEqual(session)
+      expect(seen("Page/Root/Mid/Leaf")).toEqual(session)
+    }))))
+
+  it("hands a session the choices that only a scene deep inside it lists", () =>
+    Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+      const Pad = Input.actions("Deep", { Trim: Input.choice({ by: Schema.Int }) })
+      const Leaf = Scene.simulation({ name: "Leaf", model: Schema.Struct({ trim: Schema.Int }), input: { Trim: Pad.Trim } })
+      const LeafLogic = Leaf.logic({
+        init: () => ({ trim: 0 }), on: { Trim: ($, { by }) => $.evolve({ trim: n => n + by }) }
+      })
+      const Mid = Scene.simulation({ name: "Mid" })
+      const MidLogic = Mid.logic({ children: () => ({ leaf: Scene.child(LeafLogic) }) })
+      const Root = Scene.simulation({ name: "Root" })
+      const RootLogic = Root.logic({ children: () => ({ mid: Scene.child(MidLogic) }) })
+      const Page = Scene.local({ name: "Page" })
+      const PageLogic = Page.logic({ children: () => ({ root: Session.local(RootLogic) }) })
+      const story = yield* Story.run(Browser.scene(PageLogic).make({ view: h => h.div.children("page") }))
+      yield* story.click(Leaf, Pad.Trim({ by: 2 }))
+      yield* story.tick()
+      expect(yield* story.model(Leaf)).toEqual({ trim: 2 })
     }))))
 })
