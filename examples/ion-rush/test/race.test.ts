@@ -94,3 +94,24 @@ it.effect("a pilot can beat all five rivals, finish once and restart on the grid
     expect(place(story.model(Race)!)).toBe(6)
   })
 )
+
+it.effect("a boosted contact deflects both ships and replays from a checkpoint", () =>
+  Effect.gen(function* () {
+    const story = yield* grid
+    story.tick(180)
+    story.raise(pilot, Pilot.Boost)
+    story.tick(60)
+    const checkpoint = story.checkpoint()
+    for (let tick = 0; tick < 30 && !story.model(Race)!.contacts.some(c => c.a === 0); tick++) story.tick()
+    const collision = story.model(Race)!
+    const contact = collision.contacts.find(c => c.a === 0)!
+    expect(contact).toBeDefined()
+    expect(collision.kick * collision.rivals[contact.b - 1]!.kick).toBeLessThan(0)
+    expect(collision.boost).toBeGreaterThan(0)
+    expect(collision.hit).toBe(0)
+    expect(story.emitted.filter(e => e.tag === "Impact")).toHaveLength(1)
+    story.restore(checkpoint)
+    story.tick(collision.ticks - 60)
+    expect(story.model(Race)).toEqual(collision)
+  })
+)

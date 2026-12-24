@@ -2,7 +2,7 @@
 
 ![Ion Rush over Solstice Canyon](public/cover.webp)
 
-A single-player anti-gravity race against five AI pilots. Three laps of Solstice Canyon take about a minute. The craft accelerates automatically. Cut inside a turn to shorten your line, brake to reduce sideways slip, and fly over blue arrows for a burst of speed and a quarter charge. Scraping a rail cancels the burst and costs speed. Opponents try to give you room and can pass through you.
+A single-player anti-gravity race against five AI pilots. Three laps of Solstice Canyon take about a minute. The craft accelerates automatically. Cut inside a turn to shorten your line, brake to reduce sideways slip, and fly over blue arrows for a burst of speed and a quarter charge. Scraping a rail cancels the burst and costs speed. Racers can bump each other sideways. Rear-ending a slower rival gives them some of your speed, so line up a clear pass before boosting.
 
 ## Play
 
@@ -27,8 +27,8 @@ On a touchscreen the four zones across the lower half of the race are left, righ
 
 ## Follow a boost through the game
 
-1. [Controls](src/race/controls.ts) map keys, pad buttons and touch regions to the same action. [RaceLogic](src/race/race.ts) accepts the press once at full charge, spends it and sets a 90-tick timer. The fixed 60 Hz step integrates velocity, slip, rail contact and distance before checking lap crossings.
-2. [Course](src/race/course.ts) samples a closed cubic spline into an arc length table. A pilot needs only cumulative distance and a lateral offset. Curvature determines slip and an opponent's approach to a bend. Only the course lookup wraps distance, so a lapped pilot stays behind in the standings.
+1. [Controls](src/race/controls.ts) map keys, pad buttons and touch regions to the same action. [RaceLogic](src/race/race.ts) accepts the press once at full charge, spends it and sets a 90-tick timer. The fixed 60 Hz step moves all six racers, resolves [hull contacts](src/race/contacts.ts) and then checks pads and lap crossings. Each hull is a capsule in track coordinates. A collision transfers speed along the contact normal and leaves the pilots in control of steering.
+2. [Course](src/race/course.ts) samples a closed cubic spline into an arc length table. A pilot needs only cumulative distance and a lateral offset. Curvature determines slip and an opponent's approach to a bend. The course lookup and collision checks wrap distance. Standings use total progress, so a lapped pilot stays behind.
 3. [Game](src/game/game.ts) opens a keyed local session. It freezes that session on pause and changes its key to restart. Confirmed countdown, boost and impact messages drive audio cues. The finish message triggers a record check. [Browser services](src/web/services.ts) implement sound and persistence outside the race.
 4. [The HUD](src/web/hud.ts) draws the committed charge and position. Its viewport places [the Three.js view](src/world/view.ts) on that same scene. Interpolation smooths movement between commits. [Track frames](src/world/track.ts) translate distance to a banked pose for the camera, [ships](src/world/ship.ts) and [scenery](src/world/canyon.ts).
 5. [The entry](src/web/main.ts) attaches one browser host, samples frame intervals for adaptive resolution and scopes graphics, input and audio resources. The menu and timing displays stay at the browser's native resolution.
@@ -56,7 +56,7 @@ pnpm --filter @arcadekit/ion-rush build
 pnpm --filter @arcadekit/ion-rush preview
 ```
 
-[Race stories](test/race.test.ts) cover the countdown, boost and pad boundaries, checkpoint restoration, impacts and a winning run. [Menu stories](test/game.test.ts) test real key bindings, pause, restart and record tracking. The [browser test](../../test/ion-rush.e2e.mjs) builds the package and exercises the gallery URL with Chromium. Run it from the root with `pnpm exec vitest run --project e2e test/ion-rush.e2e.mjs`.
+[Race stories](test/race.test.ts) cover the countdown, boost and pad boundaries, checkpoint restoration, impacts and a winning run. [Contact tests](test/contacts.test.ts) cover side impacts, overtaking, the lap boundary and contact against a rail. [Menu stories](test/game.test.ts) test real key bindings, pause, restart and record tracking. The [browser test](../../test/ion-rush.e2e.mjs) builds the package and exercises the gallery URL with Chromium. Run it from the root with `pnpm exec vitest run --project e2e test/ion-rush.e2e.mjs`.
 
 To change the level, start with the waypoints and pad lines in the course module. The road, minimap and AI share them. Check clearances against the tower positions in the scenery module after changing the route. Bump the storage key when times are no longer comparable.
 

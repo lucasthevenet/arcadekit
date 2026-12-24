@@ -63,7 +63,12 @@ export function createWorld({ floatTargets }: Quality.Capabilities) {
         speed = h.lerp(s => s.speed)
       const f = frame(d)
       boost = Math.max(0, (speed - cruiseSpeed) / (boostSpeed - cruiseSpeed))
-      const shake = m.hit / impactTicks
+      // Keep a pile-up from stacking several camera kicks. The player is
+      // always the first racer in a contact pair.
+      let shake = m.hit / impactTicks
+      for (const contact of m.contacts) {
+        if (contact.a === 0) shake = Math.max(shake, 0.55 * contact.strength * (contact.ticks / impactTicks) ** 2)
+      }
       const eye = f
         .at(
           (portrait() ? 0.96 : 0.84) * x + shake * 0.16 * Math.sin(time * 121),
@@ -75,6 +80,7 @@ export function createWorld({ floatTargets }: Quality.Capabilities) {
 
       function racer(id: number, progress: number, lane: number, power: number, lean: number) {
         const pose = frame(progress)
+        const height = 1.06 + 0.08 * Math.sin(time * 5 + id)
         const rotation = pose.rotation
           .clone()
           .multiply(
@@ -90,11 +96,14 @@ export function createWorld({ floatTargets }: Quality.Capabilities) {
           h.group(
             "ship" + id,
             {
-              position: pose.at(lane, 1.06 + 0.08 * Math.sin(time * 5 + id)).toArray(),
+              position: pose.at(lane, height).toArray(),
               quaternion: rotation.toArray()
             },
             ...ships[id]!.draw(h, power, time)
-          )
+          ),
+          ...m.contacts
+            .filter(contact => contact.a === id && contact.ticks > 0)
+            .map(contact => particles.contact(h, pose, lane, height, contact))
         ]
       }
       return [
