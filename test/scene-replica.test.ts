@@ -11,7 +11,7 @@ import { Replica } from "arcadekit/replication"
 import { SessionHost } from "arcadekit/server"
 import { Story } from "arcadekit/testing"
 import { Transport } from "arcadekit/transport"
-import { Chart, ChartView, Dive, Pilot, ReefLogic, room, signature, survey } from "../examples/replication/replication.ts"
+import { Chart, ChartView, Dive, Pilot, ReefLogic, room, signature, survey } from "./fixtures/replication/replication.ts"
 
 const steering = (x: number): Input.Frame => ({ actions: { [Dive.X.id]: x }, groups: [], messages: [] })
 

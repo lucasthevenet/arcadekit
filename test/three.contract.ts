@@ -1,5 +1,5 @@
 import { Three } from "@arcadekit/three"
-import { Art, SprintLogic } from "../examples/assets/assets.ts"
+import { Art, SprintLogic } from "./fixtures/assets/assets.ts"
 
 Three.scene(SprintLogic).withAssets({ car: Three.gltf("car.glb"), png: Art.car }).make({
   size: [320, 180],

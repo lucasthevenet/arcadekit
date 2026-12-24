@@ -12,8 +12,8 @@ import { Effect } from "effect"
 import { type Input, Session } from "arcadekit"
 import { Profiler } from "arcadekit/inspector"
 import { Rapier2D } from "@arcadekit/rapier/2d"
-import { CouriersLogic, Orders } from "../examples/couriers/couriers.ts"
-import { Feed, PegDropLogic } from "../examples/profiling/profiling.ts"
+import { CouriersLogic, Orders } from "../test/fixtures/couriers/couriers.ts"
+import { Feed, PegDropLogic } from "../test/fixtures/profiling/profiling.ts"
 
 interface Case<E, R> {
   readonly name: string

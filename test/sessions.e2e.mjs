@@ -4,7 +4,7 @@ import { browserTest, test } from "./example-browser.mjs"
 
 test("a view module pulls in presentation code and a headless simulation module does not", async () => {
   const { metafile } = await build({
-    entryPoints: ["examples/rally/rally.ts", "examples/rally/rally-track.ts", "examples/pong/court.ts"],
+    entryPoints: ["test/fixtures/rally/rally.ts", "test/fixtures/rally/rally-track.ts", "test/fixtures/pong/court.ts"],
     platform: "neutral", format: "esm", bundle: true, metafile: true, outdir: "dist", write: false
   })
   for (const output of Object.values(metafile.outputs)) {

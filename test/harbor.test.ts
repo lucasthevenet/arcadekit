@@ -3,7 +3,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { Input, Player, Session } from "arcadekit"
 import { Replay } from "arcadekit/replay"
 import { Story } from "arcadekit/testing"
-import { Boat, Countdown, Course, Inventory, Race, RaceLogic, Sail, Scoreboard, Ui } from "../examples/harbor/index.ts"
+import { Boat, Countdown, Course, Inventory, Race, RaceLogic, Sail, Scoreboard, Ui } from "./fixtures/harbor/index.ts"
 
 const one = Player.Id.make("one")
 const two = Player.Id.make("two")

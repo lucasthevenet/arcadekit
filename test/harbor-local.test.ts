@@ -5,7 +5,7 @@ import { Replay } from "arcadekit/replay"
 import { Story } from "arcadekit/testing"
 import {
   App, AppView, Boat, Countdown, Course, Desktop, Hud, Inventory, Menu, PauseMenu, Race, RaceLogic, Sail, Settings, System, Title, Ui
-} from "../examples/harbor/index.ts"
+} from "./fixtures/harbor/index.ts"
 
 const one = Player.Id.make("0")
 const two = Player.Id.make("1")

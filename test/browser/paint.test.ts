@@ -6,7 +6,7 @@ import { userEvent } from "vitest/browser"
 import { Input, Message, Scene, Session } from "arcadekit"
 import { Canvas, Browser } from "arcadekit/browser"
 import { Quality } from "arcadekit/quality"
-import { Pad as CourtPad, WebCourt } from "../../examples/pong/court.ts"
+import { Pad as CourtPad, WebCourt } from "../fixtures/pong/court.ts"
 
 const Pad = Input.actions("Paint", {
   Step: Input.button([Input.key("KeyS"), Input.press()]),

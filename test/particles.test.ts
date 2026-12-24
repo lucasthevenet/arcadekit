@@ -2,7 +2,7 @@ import { test } from "vitest"
 import assert from "node:assert/strict"
 import { Particles, Trail } from "arcadekit/particles"
 import { Vec2 } from "arcadekit/math"
-import { bloom } from "../examples/particles/particles.ts"
+import { bloom } from "./fixtures/particles/particles.ts"
 const config = { capacity: 2, speed: [2, 2], lifetime: [2, 2], spread: 0, size: [4, 2] } as const
 function rows(e: Particles.Emitter) {
   return Array.from({ length: e.count }, (_, i) => {

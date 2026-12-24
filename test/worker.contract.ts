@@ -2,7 +2,7 @@ import type { Effect } from "effect"
 import { Session } from "arcadekit"
 import { SessionHost } from "arcadekit/server"
 import type { Transport } from "arcadekit/transport"
-import { CurrentLogic, Pad, room, signature } from "../examples/worker/worker.ts"
+import { CurrentLogic, Pad, room, signature } from "./fixtures/worker/worker.ts"
 
 declare const link: Transport.Connection
 const joining = SessionHost.join(CurrentLogic, link, { match: room, signature, player: "0", dt: 1 / 30 })

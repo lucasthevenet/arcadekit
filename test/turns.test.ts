@@ -6,7 +6,7 @@ import { Story } from "arcadekit/testing"
 import { Turns } from "arcadekit/turns"
 import {
   Draft as Market, Draw, fruit, Keys, Orchard, OrchardLogic, Table, TableView
-} from "../examples/turns/turns.ts"
+} from "./fixtures/turns/turns.ts"
 
 const Draft = Turns.define({
   name: "Draft", players: ["A", "B", "C"], rounds: 2, decision: Schema.NumberFromString,

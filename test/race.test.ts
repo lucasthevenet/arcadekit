@@ -5,7 +5,7 @@ import { Player } from "arcadekit"
 import { Story } from "arcadekit/testing"
 import {
   Boosted, CoolingDown, Empty, Finished, Pad, Race, RaceLogic, RaceOver
-} from "../examples/race/race.ts"
+} from "./fixtures/race/race.ts"
 
 const you = Player.Id.make("0")
 const rival = Player.Id.make("1")

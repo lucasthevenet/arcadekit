@@ -3,7 +3,7 @@ import { Plugin } from "arcadekit/plugins"
 import { Resource } from "arcadekit/ecs"
 import { Context, Effect, Layer } from "effect"
 import { Story } from "arcadekit/testing"
-import { KiteLogic } from "../examples/plugins/plugins.ts"
+import { KiteLogic } from "./fixtures/plugins/plugins.ts"
 
 const Height = Resource.make("Height", Schema.Finite, () => 140)
 const { world } = Plugin.assemble([{ id: "kite", version: 1, resources: [Height] }])

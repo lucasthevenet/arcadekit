@@ -21,7 +21,7 @@ export const test = base.extend({
 })
 
 export async function buildExample(name) {
-  await import(`../examples/${name}/play-${name}.mjs`)
+  await import(`./fixtures/${name}/play-${name}.mjs`)
   return readFile("dist/" + name + ".html", "utf8")
 }
 
@@ -74,7 +74,7 @@ export function browserTest(name, check, { keyboard = false } = {}) {
 export async function checkSessionReplay(page, name, logic, drive, seek) {
   const json = await Effect.runPromise(Effect.scoped(drive))
   const expected = await Effect.runPromise(Effect.gen(function*() {
-    const program = (yield* Effect.promise(() => import("../examples/" + name + "/" + name + ".ts")))[logic]
+    const program = (yield* Effect.promise(() => import("./fixtures/" + name + "/" + name + ".ts")))[logic]
     const read = yield* Replay.decode(json)
     const mid = yield* Replay.run(program, read, { at: seek, seek: true })
     const end = yield* Replay.run(program, read)
@@ -85,7 +85,7 @@ export async function checkSessionReplay(page, name, logic, drive, seek) {
     stdin: {
       contents: `import { Effect } from "effect"
         import { Replay } from "arcadekit/replay"
-        import { ${logic} as program } from "./examples/${name}/${name}.ts"
+        import { ${logic} as program } from "./test/fixtures/${name}/${name}.ts"
         export const verify = json => Effect.runPromise(Effect.gen(function*() {
           const read = yield* Replay.decode(json)
           const mid = yield* Replay.run(program, read, { at: ${seek}, seek: true })

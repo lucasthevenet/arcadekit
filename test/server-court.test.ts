@@ -5,7 +5,7 @@ import { Player, Session } from "arcadekit"
 import { SessionHost } from "arcadekit/server"
 import { Story } from "arcadekit/testing"
 import { Transport } from "arcadekit/transport"
-import { Court, CourtLogic, Pad, Paddle, room } from "../examples/server/server.ts"
+import { Court, CourtLogic, Pad, Paddle, room } from "./fixtures/server/server.ts"
 
 const bay = (members: readonly string[] = ["0", "1"]) =>
   Story.simulate(CourtLogic, { seed: 7, roster: members.map(member => Player.Id.make(member)) })

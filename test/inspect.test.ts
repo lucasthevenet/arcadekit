@@ -10,7 +10,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { Input, Message, Scene, Session } from "arcadekit"
 import { Collisions, Profiler } from "arcadekit/inspector"
 import { track } from "../packages/arcadekit/src/inspector/tracking.js"
-import { Couriers, CouriersLogic, Orders } from "../examples/couriers/couriers.ts"
+import { Couriers, CouriersLogic, Orders } from "./fixtures/couriers/couriers.ts"
 
 const run = <A, E>(effect: Effect.Effect<A, E>) => Effect.runSync(effect as Effect.Effect<A, never>)
 const sail = (session: Session.Running, ticks: number) => {

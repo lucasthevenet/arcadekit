@@ -2,9 +2,9 @@
 import { Effect, type Scope } from "effect"
 import { describe, expect, it } from "vitest"
 import { Story } from "arcadekit/testing"
-import { Pad, Race } from "../examples/race/race.ts"
-import { RelayScreen } from "../examples/relay/relay-canvas.ts"
-import { Keys, Lobby, PauseMenu, Results, Resume, WindRelay } from "../examples/relay/relay.ts"
+import { Pad, Race } from "./fixtures/race/race.ts"
+import { RelayScreen } from "./fixtures/relay/relay-canvas.ts"
+import { Keys, Lobby, PauseMenu, Results, Resume, WindRelay } from "./fixtures/relay/relay.ts"
 
 const open = Story.run(RelayScreen, { actions: [Keys, Pad] })
 const run = <A, E>(body: Effect.Effect<A, E, Scope.Scope>) => Effect.runPromise(Effect.scoped(body))

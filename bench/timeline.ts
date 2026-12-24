@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert"
-import { Crossing } from "../examples/timeline/timeline.ts"
+import { Crossing } from "../test/fixtures/timeline/timeline.ts"
 
 const times: number[] = []
 let total = 0

@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert"
 import { Schema } from "effect"
-import { Pip } from "../examples/animation/animation.ts"
+import { Pip } from "../test/fixtures/animation/animation.ts"
 
 const flock = Schema.Array(Pip.schema)
 function step(actors: typeof flock.Type, tick: number) {

@@ -8,6 +8,6 @@
     "allowImportingTsExtensions": true,
     "noEmit": true
   },
-  "include": ["test", "examples", "bench", "vitest.config.ts"],
-  "exclude": ["test/pixi*", "examples/circuit/pixi*", "test/vgpu*", "examples/circuit/vgpu*", "test/browser/renderers.test.ts", "test/browser/scene-renderers.test.ts"]
+  "include": ["test", "bench", "vitest.config.ts"],
+  "exclude": ["test/pixi*", "test/vgpu*", "test/browser/renderers.test.ts", "test/browser/scene-renderers.test.ts"]
 }

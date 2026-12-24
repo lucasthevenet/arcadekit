@@ -4,7 +4,7 @@ import { Effect, Option, Schema } from "effect"
 import { Input, Player, Scene, Session } from "arcadekit"
 import { Component, Field, Phase, Prefab, Query, Resource, System, World } from "arcadekit/ecs"
 import { Story } from "arcadekit/testing"
-import { RecordDelivery, Delivered, Drift, Frozen, Movers, Position, Velocity } from "../examples/couriers/couriers.ts"
+import { RecordDelivery, Delivered, Drift, Frozen, Movers, Position, Velocity } from "./fixtures/couriers/couriers.ts"
 
 const you = Player.Id.make("0")
 const Particle = Prefab.make("Particle", { p: Position, v: Velocity })

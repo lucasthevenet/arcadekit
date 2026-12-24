@@ -5,7 +5,7 @@ import { Effect } from "effect"
 import { Input, Session } from "arcadekit"
 import * as math from "arcadekit/math"
 import { Replay } from "arcadekit/replay"
-import { Scanner, Survey, SurveyLogic } from "../examples/spatial/spatial.ts"
+import { Scanner, Survey, SurveyLogic } from "./fixtures/spatial/spatial.ts"
 
 test("Orbit Survey matches Node for 100 ticks and 1000 poses", async ({ browser }) => {
   // Playwright evaluates this same function against the browser bundle.
@@ -37,7 +37,7 @@ test("Orbit Survey matches Node for 100 ticks and 1000 poses", async ({ browser 
     stdin: {
       contents: `import { Effect } from "effect"
         import { Replay } from "arcadekit/replay"
-        import { SurveyLogic } from "./examples/spatial/spatial.ts"
+        import { SurveyLogic } from "./test/fixtures/spatial/spatial.ts"
         export { Vec3, Quat, Mat4 } from "arcadekit/math"
         export const verify = json => Effect.runPromise(Effect.gen(function*() {
           const tape = yield* Replay.decode(json)

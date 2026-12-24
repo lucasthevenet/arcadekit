@@ -5,8 +5,8 @@ import { Effect } from "effect"
 import { Session } from "arcadekit"
 import { Replay } from "arcadekit/replay"
 import { Rapier2D } from "@arcadekit/rapier/2d"
-import { LandingLogic } from "../examples/landing/landing.ts"
-import { RinkLogic } from "../examples/rink/rink.ts"
+import { LandingLogic } from "./fixtures/landing/landing.ts"
+import { RinkLogic } from "./fixtures/rink/rink.ts"
 
 test("Node and Chromium exchange Rapier and keyboard recordings", async ({ browser }) => {
   const recorded = await Effect.runPromise(Effect.gen(function*() {

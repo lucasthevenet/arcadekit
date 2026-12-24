@@ -4,7 +4,7 @@ import { Effect, type Scope } from "effect"
 import { createMockAdapter, getMockGPUDeviceInstrumentation, type Gpu, type Surface } from "vgpu/mock"
 import { Renderer } from "arcadekit/browser"
 import { Vgpu } from "@arcadekit/vgpu"
-import { RinkLogic } from "../examples/rink/rink.ts"
+import { RinkLogic } from "./fixtures/rink/rink.ts"
 
 /** The surface half of a painted view, which only a host calls. A mock canvas and adapter stand in for the page here. */
 interface Surfaced {

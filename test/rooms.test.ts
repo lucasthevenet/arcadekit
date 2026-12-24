@@ -4,11 +4,11 @@ import { Effect, Exit, Fiber, Schema, Scope, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import { Message, Policy, Scene, Session } from "arcadekit"
 import { SessionAuth } from "arcadekit/rooms"
-import * as Rooms from "../examples/rooms/directory.ts"
+import * as Rooms from "./fixtures/rooms/directory.ts"
 import { SessionHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
-import { CourseLogic, Pad } from "../examples/rooms/rooms.ts"
-import { RaceLogic } from "../examples/harbor/index.ts"
+import { CourseLogic, Pad } from "./fixtures/rooms/rooms.ts"
+import { RaceLogic } from "./fixtures/harbor/index.ts"
 
 /** Every peer of a room's match is hosted at this rate and signs its packets with this. */
 const wire = { signature: "cup/test", dt: 1 / 30 } as const

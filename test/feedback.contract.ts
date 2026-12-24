@@ -3,8 +3,8 @@ import { Input } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Audio } from "arcadekit/audio"
 import { Browser, type Renderer, WebAudio } from "arcadekit/browser"
-import { Cues } from "../examples/audio/cues.ts"
-import { PracticeView } from "../examples/audio/feedback-canvas.ts"
+import { Cues } from "./fixtures/audio/cues.ts"
+import { PracticeView } from "./fixtures/audio/feedback-canvas.ts"
 
 type Check<T extends true> = T
 type Equal<X, Y> = [X, Y] extends [Y, X] ? true : false

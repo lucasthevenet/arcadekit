@@ -3,8 +3,8 @@ import { Effect } from "effect"
 import { Browser } from "arcadekit/browser"
 import { Replay } from "arcadekit/replay"
 import { Rapier2D } from "@arcadekit/rapier/2d"
-import { LandingLogic } from "../examples/landing/landing.ts"
-import { Pad, RinkView } from "../examples/rink/rink.ts"
+import { LandingLogic } from "./fixtures/landing/landing.ts"
+import { Pad, RinkView } from "./fixtures/rink/rink.ts"
 import { services, stage } from "./surfaces.ts"
 
 export function verify(json: string) {

@@ -4,7 +4,7 @@ import { Cause, Effect, Exit, Fiber, Logger, Schema } from "effect"
 import { Input, Player, Scene, Session } from "arcadekit"
 import { SessionHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
-import { Boat, RaceLogic, Sail } from "../examples/harbor/index.ts"
+import { Boat, RaceLogic, Sail } from "./fixtures/harbor/index.ts"
 
 /** One tick on each side: the client submits, the host confirms it, and the client reads the commit back. */
 const race = <E, R>(client: SessionHost.Client<E, R>, server: SessionHost.Host<E, R>, ticks: number) =>

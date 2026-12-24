@@ -8,10 +8,10 @@ import { Rapier2D } from "@arcadekit/rapier/2d"
 import { Rapier3D } from "@arcadekit/rapier/3d"
 import { Replay } from "arcadekit/replay"
 import { Transport } from "arcadekit/transport"
-import { CouriersLogic, Orders } from "../examples/couriers/couriers.ts"
-import { DominoRun, DominoRunLogic } from "../examples/dominoes/dominoes.ts"
-import { Landing, LandingLogic } from "../examples/landing/landing.ts"
-import { Feed, PegDropLogic } from "../examples/profiling/profiling.ts"
+import { CouriersLogic, Orders } from "./fixtures/couriers/couriers.ts"
+import { DominoRun, DominoRunLogic } from "./fixtures/dominoes/dominoes.ts"
+import { Landing, LandingLogic } from "./fixtures/landing/landing.ts"
+import { Feed, PegDropLogic } from "./fixtures/profiling/profiling.ts"
 
 /** The world of a session with one node. */
 const worldOf = (state: Session.Running["state"]) => state.nodes[0]!.world as never

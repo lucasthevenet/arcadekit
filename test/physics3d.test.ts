@@ -7,7 +7,7 @@ import { Quat, Vec3 } from "arcadekit/math"
 import { Body, Groups, Physics3D, Shape } from "arcadekit/physics/3d"
 import { Rapier3D } from "@arcadekit/rapier/3d"
 import { Story } from "arcadekit/testing"
-import { count, DominoRun, DominoRunLogic, Tabletop, tiles } from "../examples/dominoes/dominoes.ts"
+import { count, DominoRun, DominoRunLogic, Tabletop, tiles } from "./fixtures/dominoes/dominoes.ts"
 
 const zero = { gravity: Vec3.zero }
 const inspect = Query.make({ read: Body.parts })

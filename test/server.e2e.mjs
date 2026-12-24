@@ -4,8 +4,8 @@ import { createServer } from "node:http"
 import { Effect, Exit, Scope } from "effect"
 import { Replay } from "arcadekit/replay"
 import { browserTest, test } from "./example-browser.mjs"
-import { listen, onlinePage } from "../examples/server/server-node.ts"
-import { CourtLogic } from "../examples/server/server.ts"
+import { listen, onlinePage } from "./fixtures/server/server-node.ts"
+import { CourtLogic } from "./fixtures/server/server.ts"
 
 browserTest("server", async open => {
   const page = await open(385, true)

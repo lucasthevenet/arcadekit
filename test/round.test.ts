@@ -8,7 +8,7 @@ import { Effect } from "effect"
 import { describe, expect, it } from "@effect/vitest"
 import { Player } from "arcadekit"
 import { Story } from "arcadekit/testing"
-import { countdown, Entrant, Pad, quorum, Round, RoundLogic } from "../examples/players/round.ts"
+import { countdown, Entrant, Pad, quorum, Round, RoundLogic } from "./fixtures/players/round.ts"
 
 const ids = (count: number) => Array.from({ length: count }, (_, slot) => Player.Id.make(String(slot)))
 

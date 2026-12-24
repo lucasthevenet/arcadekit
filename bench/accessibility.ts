@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { words } from "../examples/accessibility/accessibility.ts"
+import { words } from "../test/fixtures/accessibility/accessibility.ts"
 const lang = words("ar")
 let chars = 0
 const start = performance.now()

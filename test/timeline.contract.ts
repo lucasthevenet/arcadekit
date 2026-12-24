@@ -1,6 +1,6 @@
 import { Message } from "arcadekit"
 import { Timeline, Tween } from "arcadekit/timeline"
-import { Crossing } from "../examples/timeline/timeline.ts"
+import { Crossing } from "./fixtures/timeline/timeline.ts"
 class Cue extends Message.make("Cue", { name: Crossing.cue }) {}
 new Cue({ name: "Harbor reached" })
 const x: number = Crossing.at(2).x

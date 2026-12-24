@@ -2,7 +2,7 @@ import { Effect } from "effect"
 import { expect, it } from "@effect/vitest"
 import { Player } from "arcadekit"
 import { Story } from "arcadekit/testing"
-import { Court, CourtLogic, Pad } from "../examples/pong/court.ts"
+import { Court, CourtLogic, Pad } from "./fixtures/pong/court.ts"
 
 const you = Player.Id.make("0")
 

@@ -4,8 +4,8 @@ import { Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Inspector } from "arcadekit/inspector"
 import { Replay } from "arcadekit/replay"
-import { CouriersLogic, Orders } from "../examples/couriers/couriers.ts"
-import { Pad, RinkLogic, RinkView } from "../examples/rink/rink.ts"
+import { CouriersLogic, Orders } from "./fixtures/couriers/couriers.ts"
+import { Pad, RinkLogic, RinkView } from "./fixtures/rink/rink.ts"
 import { services } from "./surfaces.ts"
 
 /** The page's animation frames, turned by hand. The overlay still receives real DOM input and interval callbacks. */
