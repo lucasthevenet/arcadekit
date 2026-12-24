@@ -5,6 +5,13 @@ import { Duel, DuelLogic } from "../src/fight/duel.ts"
 import type { DuelProps, Fighter, Look } from "../src/fight/model.ts"
 
 export const players = [Player.Id.make("0"), Player.Id.make("1")] as const
+/** Luck that can be repeated without a session around it. */
+export const dice = (seed: number) => () => {
+  seed = seed + 0x6d2b79f5 | 0
+  let t = Math.imul(seed ^ seed >>> 15, 1 | seed)
+  t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t
+  return ((t ^ t >>> 14) >>> 0) / 4294967296
+}
 export const plain: DuelProps = { looks: [0, 0], cpu: [null, null], training: false, quick: true }
 
 type Button = "Up" | "Down" | "Light" | "Heavy" | "Special" | "Mend" | "Grab" | "Art" | "Dash"

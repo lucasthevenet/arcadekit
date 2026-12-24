@@ -2,6 +2,7 @@ import { Cause, Data, Deferred, Effect, Layer } from "effect"
 import { Asset } from "arcadekit/assets"
 import { Audio } from "arcadekit/audio"
 import { Browser, WebAudio } from "arcadekit/browser"
+import { IndexedDB, Save } from "arcadekit/save"
 import { Duelist } from "../fight/controls.ts"
 import { sparring } from "../fight/cpu.ts"
 import { blank } from "../fight/rules.ts"
@@ -69,6 +70,8 @@ const play = Effect.gen(function* () {
     Asset.layer(),
     // A browser without sound still has a game.
     WebAudio.layer(mixer).pipe(Layer.catch(() => Audio.silent(mixer))),
+    // One that keeps nothing forgets the settings and the wins with the page.
+    IndexedDB.layer("kintsugi").pipe(Layer.catch(() => Save.memory)),
     rooms(weather, () => sparring(1, 1, Math.random, blank))
   ]),
   Effect.catchCause(cause =>

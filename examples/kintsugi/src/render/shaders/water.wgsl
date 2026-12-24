@@ -108,7 +108,7 @@ fn pebbles(p: vec2f) -> vec4f {
 
 /** What the lake looks like at p: `seen` is the ray traced mirror image. */
 fn lake(p: vec3f, n: vec3f, rd: vec3f, seen: vec3f, t: f32) -> vec3f {
-  let facing = max(dot(n, -rd), 0.0);
+  let facing = sat(dot(n, -rd));
   let mirror = mix(0.02 + 0.98 * pow(1.0 - facing, 5.0), 1.0, 0.30);
   let foot = footprint(p, t);
   let sun = scene.sun.xyz;

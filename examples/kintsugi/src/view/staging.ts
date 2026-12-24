@@ -1,7 +1,7 @@
 import { phaseTicks, type Fighter } from "../fight/model.ts"
 import { isMove, moves } from "../fight/moves.ts"
 import { clamp, mix, smooth, type V3 } from "../rig/math.ts"
-import type { Moment } from "../rig/moment.ts"
+import { duelClock, type Moment } from "../rig/moment.ts"
 
 /** Where the camera wants to be: around a point, at an angle, some way off. */
 export interface Goal {
@@ -23,12 +23,16 @@ const lens = 0.62
 const tangent = Math.tan(lens / 2)
 type Spot = Moment["at"][number]
 
+/** How far off the camera has to be to see both, with a metre beside each. */
+const roomFor = ({ at: [a, b], aspect = 16 / 9 }: Moment) => (Math.abs(a.x - b.x) / 2 + 1) / (tangent * aspect)
+
 /** The shot the fight is played in: side on, a little below the eyes, wide enough for both. */
-function versus({ at: [a, b], seconds, aspect = 16 / 9 }: Moment): Goal {
+function versus(moment: Moment): Goal {
+  const { at: [a, b] } = moment
+  const seconds = duelClock(moment)
   const middle = (a.x + b.x) / 2
-  const apart = Math.abs(a.x - b.x)
   const lift = Math.max(a.y, b.y)
-  const distance = Math.max(4.2 + lift * 0.55, (apart / 2 + 1.0) / (tangent * aspect))
+  const distance = Math.max(4.2 + lift * 0.55, roomFor(moment))
   return {
     target: [middle * 0.94, 1.1 + lift * 0.22, 0],
     // Walking along the lake lets the torii and the sun slide behind the fighters.
@@ -38,13 +42,19 @@ function versus({ at: [a, b], seconds, aspect = 16 / 9 }: Moment): Goal {
   }
 }
 
-/** The fight behind a menu: further off and lower, pushed aside so the words have the left of the picture. */
+/**
+ * The fight behind a menu. The name of the game fills the upper left and the menu is below it, so the fight is further
+ * off, to the right, and so low that a head stays under the name even in the highest jump.
+ */
 function backstage(moment: Moment): Goal {
-  const wide = versus(moment)
-  const { seconds } = moment
+  const { at: [a, b], aspect = 16 / 9 } = moment
+  const seconds = duelClock(moment)
+  const distance = Math.max(7.4, roomFor(moment) + 0.7)
+  // A narrow picture has no room beside the menu.
+  const aside = Math.max(0, aspect - 0.7) * 0.185 * distance
   return {
-    ...wide, target: [wide.target[0] - wide.distance * 0.13, 1.16, 0], yaw: 0.2 + Math.sin(seconds * 0.09) * 0.16,
-    pitch: -0.055, distance: wide.distance + 0.7, pace: 2.2, take: "backstage"
+    target: [(a.x + b.x) * 0.47 - aside, distance * 0.24 + Math.max(a.y, b.y) * 0.4, 0],
+    yaw: 0.2 + Math.sin(seconds * 0.09) * 0.16, pitch: -0.055, distance, fov: lens, roll: 0, pace: 7, take: "backstage"
   }
 }
 
@@ -126,7 +136,7 @@ const angles = [
   { yaw: -0.55, pitch: -0.05, distance: 3.1, roll: -0.04 },
   { yaw: 1.05, pitch: 0.02, distance: 3.0, roll: 0 },
   { yaw: 0.15, pitch: 0.42, distance: 3.6, roll: 0.05 },
-  { yaw: -1.2, pitch: -0.06, distance: 2.8, roll: 0.03 }
+  { yaw: -0.85, pitch: -0.06, distance: 3.2, roll: 0.03 }
 ] as const
 function again({ duel, at: [a, b], seconds, aspect = 16 / 9 }: Moment, take: number): Goal {
   const angle = angles[take % angles.length]!

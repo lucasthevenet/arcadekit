@@ -75,8 +75,8 @@ fn radiance(from_: vec3f, towards: vec3f) -> vec4f {
       continue;
     }
     let at = resolve(hit, ro, rd, bounce == 0);
-    let v = -rd; let n = at.n; let m = at.m; let nv = max(dot(n, v), 0.02);
-    ro = p + n * 0.0025; near = 0.003;
+    let v = -rd; let n = at.n; let m = at.m; let nv = clamp(dot(n, v), 0.02, 1.0);
+    ro = p + at.face * 0.0025; near = 0.003;
     light += through * min(m.glow, vec3f(40.0));
     light += through * (sunlight(ro, n, v, m) + lamp(ro, n, v, m));
 

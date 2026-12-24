@@ -1,29 +1,27 @@
 import type { Look } from "../fight/model.ts"
-import { type GameModel, longestDelay } from "../game/menu.ts"
-import { entries, levels, modes } from "./catalogue.ts"
+import { type GameModel, longestDelay, Menu } from "../game/menu.ts"
+import { entries, levels, modes, seats } from "./catalogue.ts"
 import { brushed, chevron, type Drawer, type H } from "./ink.ts"
 
 /** Choosing: two pages of a catalogue, open side by side with the lake between them. */
 export function setupScreen(h: H, model: GameModel, menu: Drawer) {
   const { mode, level, delay } = model
-  const seats = [
-    mode === "versus" ? "Player one" : "You",
-    { cpu: "The machine", versus: "Player two", training: "Your partner", link: "The far end" }[mode]
-  ] as const
   return h.div.class("setup").children(
-    page(h, model, menu, 0, seats[0]),
+    page(h, model, menu, 0),
     h.div.class("spine").children(
       h.h2(modes[mode].title),
       mode === "cpu"
         ? menu.dial("level", "Strength", levels[level], { now: level, most: 2 },
           h.span.class("grades").children(
-            ...([0, 1, 2] as const).map(it => h.span.class(it === level && "chosen").children(levels[it]))
+            ...([0, 1, 2] as const).map(it =>
+              h.span.class(it === level && "chosen").on("click", Menu.Grade({ level: it })).children(levels[it])
+            )
           ))
         : mode === "link" ? delayDial(menu, delay, " each way") : null,
       menu.button("begin", "Begin")?.class("begin"),
       menu.button("back", "Back")
     ),
-    page(h, model, menu, 1, seats[1])
+    page(h, model, menu, 1)
   )
 }
 
@@ -34,7 +32,8 @@ export function delayDial(menu: Drawer, delay: number, more = "") {
   return menu.dial("delay", "Delay", text, { now: delay, most: longestDelay }, `${wait} ms${more}`)
 }
 
-function page(h: H, { looks }: GameModel, menu: Drawer, seat: Look, who: string) {
+function page(h: H, { looks, mode }: GameModel, menu: Drawer, seat: Look) {
+  const who = seats[mode][seat]
   const look = looks[seat]
   const entry = entries[look]
   const [speed, strength, reach] = entry.traits

@@ -1,6 +1,6 @@
 import { moveOf } from "./bout.ts"
 import { arena, maxCombo, type Fighter, type Shot, type Zone } from "./model.ts"
-import { gaits, moves, type Move } from "./moves.ts"
+import { gaits, isMove, moves, type Move } from "./moves.ts"
 
 /** A rectangle in the world. x and y are its centre. */
 export interface Box {
@@ -9,7 +9,7 @@ export interface Box {
   readonly w: number
   readonly h: number
 }
-export interface HurtBox extends Box {
+interface HurtBox extends Box {
   readonly zone: Zone
 }
 
@@ -35,7 +35,13 @@ export const armoured = (f: Fighter) =>
 
 /** Nothing can strike or throw this fighter now. */
 export function untouchable(f: Fighter): boolean {
-  switch (f.action) {
+  const { action } = f
+  if (isMove(action)) {
+    // Whoever has caught somebody finishes the throw or the Art in peace.
+    const caught = f.contact === "hit" && (action === "grab" || action === "art")
+    return caught || inside(moves[f.look][action].safe, f.frame)
+  }
+  switch (action) {
     case "down":
     case "wake":
     case "held":
@@ -49,28 +55,30 @@ export function untouchable(f: Fighter): boolean {
     // The hard end of every combo.
     case "launched":
       return f.combo >= maxCombo
+    case "idle":
+    case "walk":
+    case "crouch":
+    case "jump":
+    case "land":
+    case "dash":
+    case "block":
+    case "crouchBlock":
+    case "mend":
+    case "parry":
     case "hurtHigh":
     case "hurtLow":
     case "stagger":
       return false
     default:
-      // Whoever has caught somebody finishes the throw or the Art in peace.
-      return inside(moveOf(f)?.safe, f.frame) || f.contact === "hit" && (f.action === "grab" || f.action === "art")
+      return action satisfies never
   }
 }
 
-const low = (f: Fighter) => {
-  switch (f.action) {
-    case "crouch":
-    case "crouchBlock":
-    case "low":
-      return true
-    // Ducks under whoever jumps in.
-    case "launcher":
-      return f.frame < moves[f.look].launcher.startup + moves[f.look].launcher.active
-    default:
-      return false
-  }
+/** Crouching, or striking from a crouch. The launcher ducks under whoever jumps in, until its blow is spent. */
+const low = ({ action, frame, look }: Fighter) => {
+  const { startup, active } = moves[look].launcher
+  return action === "crouch" || action === "crouchBlock" || action === "low" ||
+    action === "launcher" && frame < startup + active
 }
 
 /** Where a fighter can be struck, from the feet up. Empty while nothing can hit. */

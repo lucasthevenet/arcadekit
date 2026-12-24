@@ -50,7 +50,7 @@
     "sabotage:session": "node --experimental-strip-types --no-warnings scripts/sabotage-session.ts",
     "sabotage:local": "node --experimental-strip-types --no-warnings scripts/sabotage-local.ts",
     "typecheck": "tsc -p tsconfig.test.json && tsc -p tsconfig.adapters.test.json && pnpm --filter './examples/*' run typecheck",
-    "test": "pnpm run build && pnpm run typecheck && vitest run --project unit",
+    "test": "pnpm run build && pnpm run typecheck && vitest run --project unit --project kintsugi-gpu",
     "test:browser": "pnpm run build && vitest run --project browser",
     "test:e2e": "pnpm run build && vitest run --project e2e",
     "test:renderers": "pnpm run build && vitest run --project browser test/browser/renderers.test.ts test/browser/lighting.test.ts",

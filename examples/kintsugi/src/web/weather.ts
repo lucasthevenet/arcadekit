@@ -3,23 +3,23 @@ import { Audio } from "arcadekit/audio"
 import { complain, type Tracks } from "./clips.ts"
 import { beds, type Place } from "./score.ts"
 
-const still = { wind: 0, night: 0, rain: 0 }
+const kinds = ["wind", "night", "rain"] as const
 
 /** Wind, insects and rain. Each keeps one voice once it was heard, and from then on only its gain moves. */
 export const makeWeather = ({ files, load, lost }: Tracks) =>
   Effect.gen(function* () {
     const mixer = yield* Audio.Mixer
     const lock = yield* Semaphore.make(1)
-    const voices: Partial<Record<keyof typeof still, Audio.Voice>> = {}
-    let place: Place | null = "dusk"
+    const voices: Partial<Record<(typeof kinds)[number], Audio.Voice>> = {}
+    let place: Place = "dusk"
     let settled = false
 
     const settle = (fadeMs: number) =>
       lock.withPermit(
         Effect.gen(function* () {
           if ((yield* mixer.stats).state !== "running") return
-          const mix = place ? beds[place] : still
-          for (const name of ["wind", "night", "rain"] as const) {
+          const mix = beds[place]
+          for (const name of kinds) {
             if (!voices[name]) {
               if (mix[name] > 0) yield* load(name)
               if (mix[name] === 0 || lost.has(name)) continue
@@ -39,7 +39,7 @@ export const makeWeather = ({ files, load, lost }: Tracks) =>
     return {
       settle,
       /** `retry` starts what could not start before. */
-      turn: (next: Place | null, retry = true) =>
+      turn: (next: Place, retry = true) =>
         Effect.suspend(() => {
           if (next === place && (settled || !retry)) return Effect.void
           place = next

@@ -1,4 +1,5 @@
 import { type DuelState, type Impact, type Look, phaseTicks } from "../fight/model.ts"
+import type { Mode } from "../game/menu.ts"
 import { entries, nameOf, numerals, ordinals } from "./catalogue.ts"
 import { brushed, type H } from "./ink.ts"
 
@@ -37,12 +38,14 @@ interface Call {
   readonly left: number
 }
 
+const fighterOf = ({ fighters: [a, b] }: DuelState, mode: Mode, seat: Look) => nameOf(mode, [a.look, b.look], seat)
+
 /** What is written across the sky now, if anything. The first tick of a phase starts each stroke. */
-export function callOf(m: DuelState, training: boolean): Call | undefined {
+function callOf(m: DuelState, mode: Mode): Call | undefined {
   const { phase, phaseTick, round, winner } = m
   switch (phase) {
     case "ready":
-      if (training) return undefined
+      if (mode === "training") return undefined
       return {
         key: "round" + round, kanji: numerals[round - 1] ?? "", text: `Round ${ordinals[round - 1] ?? round}`,
         tone: "ink", left: phaseTicks.ready - phaseTick
@@ -52,13 +55,16 @@ export function callOf(m: DuelState, training: boolean): Call | undefined {
         : { key: "fight" + round, kanji: "始め", text: "Fight", tone: "vermilion", left: 46 - phaseTick }
     case "broken": {
       if (phaseTick >= 150) return undefined
-      const line = winner === -1 ? "Neither stands" : `${nameOf(m.fighters[winner].look)} takes the round`
-      return m.clock === 0
+      const late = m.clock === 0
+      const line = winner !== -1 ? `${fighterOf(m, mode, winner)} takes the round`
+        : late ? "Nobody gives way" : "Neither stands"
+      return late
         ? { key: "time" + round, kanji: "", text: "Time", line, tone: "ink", left: 150 - phaseTick }
         : { key: "broken" + round, kanji: "破", text: "Broken", line, tone: "vermilion", left: 150 - phaseTick }
     }
     case "whole":
-      return phaseTick < 50 || phaseTick >= 180 ? undefined
+      // After a draw on the clock nobody is in pieces, so nobody is mended.
+      return phaseTick < 50 || phaseTick >= 180 || !m.fighters.some(f => f.action === "whole") ? undefined
         : {
           key: "whole" + round, kanji: "継ぐ", text: "Mended", line: "Stronger where it broke",
           tone: "gold", left: 180 - phaseTick
@@ -71,8 +77,8 @@ export function callOf(m: DuelState, training: boolean): Call | undefined {
   }
 }
 
-export function announcement(h: H, m: DuelState, training: boolean) {
-  const call = callOf(m, training)
+export function announcement(h: H, m: DuelState, mode: Mode) {
+  const call = callOf(m, mode)
   if (!call) return null
   const { key, kanji, left, line, text, tone } = call
   return h.div.key(key).class("call", tone, left < 10 && "leaving").children(
@@ -92,9 +98,10 @@ export function caption(h: H, m: DuelState) {
 }
 
 /** The same news for people who listen. It changes with the round and not with every blow. */
-export function spokenNews(m: DuelState): string {
-  const call = callOf(m, false)
+export function spokenNews(m: DuelState, mode: Mode): string {
+  const call = callOf(m, mode)
   if (call) return call.line ? `${call.text}. ${call.line}.` : `${call.text}.`
-  const seat = m.fighters.findIndex(f => f.health > 0 && f.health < 250)
-  return m.phase === "fight" && seat >= 0 ? `${nameOf(m.fighters[seat]!.look)} is close to breaking.` : ""
+  if (m.phase !== "fight") return ""
+  const seat = ([0, 1] as const).find(it => m.fighters[it].health > 0 && m.fighters[it].health < 250)
+  return seat === undefined ? "" : `${fighterOf(m, mode, seat)} is close to breaking.`
 }

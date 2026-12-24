@@ -16,7 +16,7 @@ function dice(seed: number) {
 type Point = readonly [number, number]
 const line = (points: readonly Point[]) => points.map(([x, y]) => `${x.toFixed(1)} ${y.toFixed(1)}`).join("L")
 
-export interface Shard {
+interface Shard {
   readonly d: string
   /** The shard is lost when the health falls below this. */
   readonly holds: number

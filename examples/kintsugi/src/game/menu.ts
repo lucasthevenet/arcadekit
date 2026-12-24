@@ -21,10 +21,11 @@ export const loudest = 10
 export const longestDelay = 5
 export const usualDelay = 3
 
+const Volume = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: loudest }))
 /** Settings that outlive a visit. */
 export const Settings = Schema.Struct({
-  music: Schema.Int,
-  sounds: Schema.Int,
+  music: Volume,
+  sounds: Volume,
   muted: Schema.Boolean,
   picture: Picture,
   /** Camera shake and flashes, for people who would rather not. */
@@ -55,7 +56,8 @@ export const Menu = Input.actions("Menu", {
   /** The same button is an attack while a duel is played. */
   Cancel: button(["Backspace"], ["East"]),
   Sound: button(["KeyM"], []),
-  Rematch: button(["KeyR"], ["North"]),
+  /** No pad button, because training listens for it while a duel is played. */
+  Rematch: button(["KeyR"], []),
   Photo: button(["KeyP"], ["Select"]),
   Boxes: button(["KeyB"], []),
   /** Fights with what the setup screen shows. */
@@ -103,7 +105,7 @@ export const GameModel = Schema.Struct({
   at: Schema.String,
   looks: Schema.Tuple([Look, Look]),
   level: Level,
-  /** Counts matches, so a rematch is a new session. */
+  /** Counts matches, those behind the menu included, so a rematch is a new session. */
   attempt: Schema.Int,
   settings: Settings,
   /** Draw hit boxes and frame data. */
@@ -112,6 +114,8 @@ export const GameModel = Schema.Struct({
   /** The screen a photograph was opened from. */
   behind: Screen,
   winner: Schema.Literals([-1, 0, 1]),
+  /** The fighters hear nothing, because a menu is up or the button that closed it is still down. */
+  covered: Schema.Boolean,
   /** How far the running session has been heard: its tick, its newest impact and its phase. */
   heard: Schema.Struct({ tick: Schema.Int, impact: Schema.Int, phase: Schema.String }),
   tally: Schema.Tuple([Tally, Tally]),
@@ -123,7 +127,7 @@ export const GameModel = Schema.Struct({
 export type GameModel = typeof GameModel.Type
 
 /** One thing in a menu. */
-export interface Item {
+interface Item {
   readonly id: string
   /** What a click, Enter and the confirm button do. */
   readonly press: Input.Pressable

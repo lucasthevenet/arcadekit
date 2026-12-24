@@ -1,4 +1,4 @@
-import { arena, type Impact, type Look } from "../fight/model.ts"
+import { arena, freezes, type Impact, type Look } from "../fight/model.ts"
 import { moves } from "../fight/moves.ts"
 import type { Services } from "../game/game.ts"
 
@@ -58,7 +58,7 @@ export interface Duck {
   readonly to: number
   readonly hold: number
 }
-export interface Reaction {
+interface Reaction {
   readonly cues: readonly Cue[]
   readonly duck?: Duck
 }
@@ -105,8 +105,6 @@ export function cue(sound: Sound, id: number, x: number, options: Options = {}):
 }
 
 export const ms = (ticks: number) => (ticks * 1000) / 60
-/** Ticks the fight stands still for the flash of an Art, and for the last blow of a round. */
-export const pauses = { art: 24, broken: 32 } as const
 /** Porcelain rings a little higher under quick hands and lower under fists of iron. */
 const hand = (by: Look) => (by === 0 ? 1.03 : 0.94)
 
@@ -179,7 +177,7 @@ export function react(impact: Impact, looks: readonly [Look, Look]): Reaction {
         cues: [
           play("blow", { gain: 1.1, priority: 8 }),
           clay("heavy", { gain: 1, rate: 0.84, priority: 8 }),
-          play("break", { gain: 1, rate: victim === 0 ? 1.04 : 0.8, after: ms(pauses.broken), priority: 9 })
+          play("break", { gain: 1, rate: victim === 0 ? 1.04 : 0.8, after: ms(freezes.broken), priority: 9 })
         ],
         duck: { to: 0.1, hold: 2600 }
       }
@@ -190,7 +188,7 @@ export function react(impact: Impact, looks: readonly [Look, Look]): Reaction {
         duck: { to: 0.6, hold: 700 }
       }
     case "art": {
-      const after = ms(pauses.art + moves[attacker].art.startup)
+      const after = ms(freezes.art + moves[attacker].art.startup)
       return {
         cues: [
           play("inhale", { gain: 1, stray: 0, priority: 8, pan: 0 }),
@@ -253,7 +251,7 @@ export function answer(call: Call, turn: number): readonly Cue[] {
     case "victory":
       return [play(call), play("brush", { gain: 1.4, after: 120, priority: 2 })]
     case "broken":
-      return [play("ko", { priority: 9, after: ms(pauses.broken) * 0.5 })]
+      return [play("ko", { priority: 9, after: ms(freezes.broken) * 0.5 })]
     default:
       return call satisfies never
   }

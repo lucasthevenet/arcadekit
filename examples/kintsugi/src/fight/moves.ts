@@ -7,7 +7,7 @@ export type MoveId = (typeof moveIds)[number]
 export type Limb = "handL" | "handR" | "footL" | "footR" | "head" | "both"
 
 /** A rectangle in front of the fighter: x and y are its centre, measured from the feet. */
-export interface HitBox {
+interface HitBox {
   readonly x: number
   readonly y: number
   readonly w: number
@@ -73,7 +73,7 @@ const sagi: Readonly<Record<MoveId, Move>> = {
   airLight: { startup: 5, active: 6, recovery: 9, box: { x: 0.52, y: 0.8, w: 0.7, h: 0.5 }, damage: 30, guard: "stand", hitstun: 18, blockstun: 12, push: 0.024, freeze: 6, launch: { vx: 0.018, vy: 0.075 }, cancel: ["airHeavy", "dive"], gold: 7, cost: 0, strength: 1, limb: "footR" },
   airHeavy: { startup: 8, active: 5, recovery: 14, box: { x: 0.56, y: 0.7, w: 0.76, h: 0.7 }, damage: 52, guard: "stand", hitstun: 24, blockstun: 15, push: 0.05, freeze: 11, launch: { vx: 0.05, vy: 0.03 }, cancel: ["dive"], gold: 12, cost: 0, strength: 2, limb: "footL" },
   wave: { startup: 14, active: 2, recovery: 27, box: { x: 0.6, y: 1.15, w: 0.4, h: 0.5 }, damage: 70, guard: "any", hitstun: 22, blockstun: 16, push: 0.045, freeze: 8, shot: { speed: 0.074, y: 1.0, life: 100, strength: 1 }, cancel: ["art"], gold: 9, cost: 0, strength: 1, limb: "both" },
-  rush: { startup: 12, active: 12, recovery: 18, box: { x: 0.66, y: 1.05, w: 0.7, h: 0.6 }, repeat: { every: 4, times: 2 }, damage: 22, guard: "any", hitstun: 24, blockstun: 14, push: 0.045, freeze: 6, step: { from: 8, to: 24, distance: 1.9 }, cancel: ["art"], gold: 6, cost: 0, strength: 2, limb: "footR" },
+  rush: { startup: 12, active: 12, recovery: 18, box: { x: 0.66, y: 1.05, w: 0.7, h: 0.6 }, repeat: { every: 4, times: 2 }, damage: 22, guard: "any", hitstun: 28, blockstun: 14, push: 0.045, freeze: 6, step: { from: 8, to: 24, distance: 1.9 }, cancel: ["art"], gold: 6, cost: 0, strength: 2, limb: "footR" },
   rise: { startup: 5, active: 12, recovery: 30, box: { x: 0.45, y: 1.6, w: 0.66, h: 1.3 }, damage: 80, guard: "any", hitstun: 44, blockstun: 18, push: 0.03, freeze: 12, leap: { at: 5, vx: 0.012, vy: 0.135 }, launch: { vx: 0.02, vy: 0.14 }, safe: { from: 0, to: 9 }, cancel: ["art"], gold: 14, cost: 0, strength: 2, limb: "footR" },
   dive: { startup: 9, active: 16, recovery: 14, box: { x: 0.42, y: 0.4, w: 0.7, h: 0.7 }, damage: 58, guard: "stand", hitstun: 24, blockstun: 14, push: 0.04, freeze: 10, leap: { at: 9, vx: 0.075, vy: -0.09 }, cancel: ["art"], gold: 10, cost: 0, strength: 2, limb: "footL" },
   grab: { startup: 6, active: 3, recovery: 26, box: { x: 0.48, y: 1.2, w: 0.44, h: 0.8 }, damage: 112, guard: "none", hitstun: 60, blockstun: 0, push: 0, freeze: 8, fells: true, cancel: [], gold: 16, cost: 0, strength: 3, limb: "both" },

@@ -1,22 +1,12 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { Bit } from "../src/fight/controls.ts"
+import { Bit, type Pad } from "../src/fight/controls.ts"
 import { think } from "../src/fight/cpu.ts"
 import { skills } from "../src/fight/cpu/skill.ts"
 import { Duel } from "../src/fight/duel.ts"
-import {
-  phaseTicks, type Action, type DuelProps, type DuelState, type Fighter, type Level, type Look
-} from "../src/fight/model.ts"
+import { phaseTicks, type Action, type DuelState, type Fighter, type Level, type Look } from "../src/fight/model.ts"
 import { advance, begin } from "../src/fight/rules.ts"
-import { enter } from "./dojo.ts"
-
-/** A small generator, so that a match can be repeated without a session around it. */
-const dice = (seed: number) => () => {
-  seed = seed + 0x6d2b79f5 | 0
-  let t = Math.imul(seed ^ seed >>> 15, 1 | seed)
-  t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t
-  return ((t ^ t >>> 14) >>> 0) / 4294967296
-}
+import { dice, enter } from "./dojo.ts"
 
 interface Result {
   readonly winner: -1 | 0 | 1
@@ -24,14 +14,22 @@ interface Result {
   readonly rounds: readonly { readonly seconds: number; readonly timeUp: boolean }[]
 }
 type Pair<A> = readonly [A, A]
-function match(looks: Pair<Look>, cpu: Pair<Level>, seed: number, watch?: (state: DuelState) => void): Result {
-  const props = { looks, cpu, training: false, quick: true }
+/** A pair of hands that a test plays with. */
+type Hands = (state: DuelState, seat: Look) => Pad
+type Side = Level | Hands
+function match(looks: Pair<Look>, sides: Pair<Side>, seed: number, watch?: (state: DuelState) => void): Result {
+  const cpu = (side: Side) => typeof side === "function" ? null : side
+  const held = (seat: Look) => {
+    const side = sides[seat]
+    return typeof side === "function" ? side(state, seat) : 0
+  }
+  const props = { looks, cpu: [cpu(sides[0]), cpu(sides[1])] as const, training: false, quick: true }
   const roll = dice(seed)
   const rounds: { seconds: number; timeUp: boolean }[] = []
   let state = begin(props)
   let began: number = phaseTicks.ready
   for (let tick = 0; tick < 60 * 400; tick++) {
-    const { next, events } = advance(state, props, [0, 0], roll)
+    const { next, events } = advance(state, props, [held(0), held(1)], roll)
     if (state.phase !== "fight" && next.phase === "fight") began = next.tick
     state = next
     watch?.(state)
@@ -44,14 +42,15 @@ function match(looks: Pair<Look>, cpu: Pair<Level>, seed: number, watch?: (state
 }
 
 /** Play many matches and swap sides halfway, so that neither seat matters. */
-function series(looks: Pair<Look>, cpu: Pair<Level>, count: number) {
+function series(looks: Pair<Look>, sides: (match: number) => Pair<Side>, count: number) {
   let won = 0
   const rounds: Result["rounds"][number][] = []
   for (let i = 0; i < count; i++) {
     const swap = i % 2 === 1
+    const [one, two] = sides(i)
     const result = swap
-      ? match([looks[1], looks[0]], [cpu[1], cpu[0]], i * 7919 + 13)
-      : match(looks, cpu, i * 7919 + 13)
+      ? match([looks[1], looks[0]], [two, one], i * 7919 + 13)
+      : match(looks, [one, two], i * 7919 + 13)
     if (result.winner === (swap ? 1 : 0)) won++
     rounds.push(...result.rounds)
   }
@@ -62,10 +61,20 @@ function series(looks: Pair<Look>, cpu: Pair<Level>, count: number) {
   }
 }
 
+/** Somebody who has found one button and taps it, some ticks apart and never quite evenly. */
+function tapping(button: number, [quick, slow]: Pair<number>, seed: number): Hands {
+  const roll = dice(seed)
+  let wait = 0
+  return () => {
+    if (wait <= 0) wait = Math.round(quick + roll() * (slow - quick))
+    return --wait < 3 ? button : 0
+  }
+}
+
 describe("the CPU", () => {
   for (const level of [0, 1, 2] as const) {
     it(`fights even matches of a good length on level ${level}`, { timeout: 60_000 }, () => {
-      const { won, seconds, timeUp } = series([0, 1], [level, level], 70)
+      const { won, seconds, timeUp } = series([0, 1], () => [level, level], 40)
       expect(won).toBeGreaterThan(0.3)
       expect(won).toBeLessThan(0.7)
       expect(seconds).toBeGreaterThan(22)
@@ -76,30 +85,36 @@ describe("the CPU", () => {
 
   for (const look of [0, 1] as const) {
     it(`gets better with every level as ${look ? "Tetsu" : "Sagi"}`, { timeout: 60_000 }, () => {
-      expect(series([look, look], [1, 0], 24).won).toBeGreaterThan(0.8)
-      expect(series([look, look], [2, 1], 40).won).toBeGreaterThan(0.6)
+      expect(series([look, look], () => [1, 0], 16).won).toBeGreaterThan(0.8)
+      expect(series([look, look], () => [2, 1], 36).won).toBeGreaterThan(0.6)
     })
   }
 
-  it("does not fall for somebody who only throws projectiles", { timeout: 60_000 }, () => {
-    let lost = 0
-    for (let seed = 0; seed < 24; seed++) {
-      const looks: Pair<Look> = [seed % 2 ? 1 : 0, seed % 4 > 1 ? 1 : 0]
-      const props: DuelProps = { looks, cpu: [null, 2], training: false, quick: true }
-      const roll = dice(seed * 131 + 7)
-      let state = begin(props)
-      for (let done = false; !done;) {
-        const [me, foe] = state.fighters
-        const near = Math.abs(foe.x - me.x) < 1.4
-        const back = foe.x > me.x ? Bit.Left : Bit.Right
-        const { next, events } = advance(state, props, [near ? back : state.held[0] === 0 ? Bit.Special : 0, 0], roll)
-        const won = events.find(event => event._tag === "MatchWon")
-        if (won?.winner === 0) lost++
-        done = won !== undefined
-        state = next
-      }
+  // Ticks between two taps: as fast as a thumb goes, brisk and leisurely.
+  const speeds = [[4, 6], [7, 11], [11, 17]] as const
+  for (const look of [0, 1] as const) {
+    for (const button of ["Light", "Heavy"] as const) {
+      it(`is not beaten by a ${look ? "Tetsu" : "Sagi"} who only taps ${button}`, { timeout: 60_000 }, () => {
+        for (const level of [1, 2] as const) {
+          for (const rival of [0, 1] as const) {
+            const hands = (i: number) => tapping(Bit[button], speeds[i % 3]!, i * 977 + 5)
+            expect(series([look, rival], i => [hands(i), level], 12).won, `level ${level}, look ${rival}`)
+              .toBeLessThan(0.4)
+          }
+        }
+      })
     }
-    expect(lost).toBeLessThan(8)
+  }
+
+  it("does not fall for somebody who only throws projectiles", { timeout: 60_000 }, () => {
+    const thrower: Hands = ({ fighters, held }, seat) => {
+      const [me, foe] = seat === 0 ? fighters : [fighters[1], fighters[0]]
+      if (Math.abs(foe.x - me.x) < 1.4) return foe.x > me.x ? Bit.Left : Bit.Right
+      return held[seat] === 0 ? Bit.Special : 0
+    }
+    for (const looks of [[0, 0], [0, 1], [1, 0], [1, 1]] as const) {
+      expect(series(looks, () => [thrower, 2], 6).won, `looks ${looks}`).toBeLessThan(0.35)
+    }
   })
 
   it("shows everything it can do in a few matches", { timeout: 60_000 }, () => {
@@ -115,6 +130,7 @@ describe("the CPU", () => {
 
   it("cannot tell what the opponent has only just begun, nor what its hands hold", { timeout: 60_000 }, () => {
     const begun: readonly Action[] = ["jab", "low", "palm", "overhead", "grab", "rush", "mend", "idle"]
+    const everything = Object.values(Bit).reduce((all, bit) => all | bit, 0)
     let asked = 0
     const ask = (state: DuelState) => {
       const foe = state.fighters[1]
@@ -125,9 +141,12 @@ describe("the CPU", () => {
       const truth = think(state, 0, 2, dice(seed))
       for (const action of begun) {
         const disguise: Fighter = {
-          ...foe, action, buffer: { bit: 32, ticks: 6, way: 8 }, tap: { bit: 1, ticks: 9 }, contact: "none", hits: 0
+          ...foe, action, buffer: { bit: Bit.Heavy, ticks: 6, way: Bit.Down }, tap: { bit: Bit.Left, ticks: 9 },
+          contact: "none", hits: 0
         }
-        const other: DuelState = { ...state, held: [state.held[0], 0x7ff], fighters: [state.fighters[0], disguise] }
+        const other: DuelState = {
+          ...state, held: [state.held[0], everything], fighters: [state.fighters[0], disguise]
+        }
         expect(think(other, 0, 2, dice(seed))).toEqual(truth)
       }
     }

@@ -10,7 +10,8 @@ const hash = (n: number) => {
   x *= x + 33.33
   return (2 * x * x) % 1
 }
-const began = (slot: number) => slot * strike + 0.4 + hash(slot + 11) * (strike - 1.8)
+/** Strikes are at least 3.5 seconds apart, so the replay of the last blow never repeats two of them in a row. */
+const began = (slot: number) => slot * strike + 0.4 + hash(slot + 11) * (strike - 3.5)
 
 /** The clock of the storm runs on the ticks of the duel, so a pause stops it and everybody hears the thunder of the lightning they saw. */
 export const stormClock = (duel: DuelState, alpha = 0) => (duel.tick + alpha) / 60

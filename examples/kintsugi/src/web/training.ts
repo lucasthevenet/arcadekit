@@ -2,14 +2,14 @@ import { attackOf } from "../fight/bout.ts"
 import { bodyBox, type Box, hitBox, hurtBoxes, shotBox } from "../fight/boxes.ts"
 import { Bit } from "../fight/controls.ts"
 import { bar, type DuelState } from "../fight/model.ts"
-import { moves } from "../fight/moves.ts"
+import { moves, moveTicks } from "../fight/moves.ts"
 import { type Drill, frames } from "../game/drill.ts"
 import { entries } from "./catalogue.ts"
 import type { H } from "./ink.ts"
 import { cap } from "./keys.ts"
 
 /** From the plane of the fight to the picture, in fractions from its top left. */
-export type Project = (x: number, y: number) => readonly [number, number] | undefined
+type Project = (x: number, y: number) => readonly [number, number] | undefined
 
 /** What can be struck, what strikes, and what keeps two bodies apart, drawn over the fighters. */
 export function boxLayer(h: H, m: DuelState, project: Project) {
@@ -33,7 +33,7 @@ export function boxLayer(h: H, m: DuelState, project: Project) {
   )
 }
 
-const signed = (n: number) => n > 0 ? `+${n}` : String(n)
+const signed = (n: number | string) => typeof n === "number" && n > 0 ? `+${n}` : String(n)
 
 /** The last move of the first seat as a ruler of ticks, and what the thumbs did to get it. */
 export function framePanel(h: H, m: DuelState, { inputs, move }: Drill) {
@@ -44,11 +44,10 @@ export function framePanel(h: H, m: DuelState, { inputs, move }: Drill) {
 
 function ruler(h: H, m: DuelState, { id, look }: NonNullable<Drill["move"]>) {
   const move = moves[look][id]
-  const { active, advantage, recovery, startup, total } = frames(move.startup, move.active, move.recovery, move.hitstun)
-  const onBlock = move.blockstun - active - recovery
+  const { active, guard, hit, recovery, startup } = frames(look, id)
+  const total = moveTicks(move)
   const f = m.fighters[0]
   const now = attackOf(f) === id ? Math.min(total, f.frame) : undefined
-  const after = move.launch ? "lifts" : move.fells ? "floors" : move.shot ? "by distance" : signed(advantage)
   const cell = (label: string, value: string, kind = "") => h.div.class(kind).children(h.dt(label), h.dd(value))
   return h.div.class("ruler").children(
     h.h3(entries[look].moves[id], h.small(move.cost > 0 ? `${move.cost / bar} bars` : `${move.damage} damage`)),
@@ -61,8 +60,7 @@ function ruler(h: H, m: DuelState, { id, look }: NonNullable<Drill["move"]>) {
     ),
     h.dl(
       cell("Startup", String(startup), "startup"), cell("Active", String(active), "active"),
-      cell("Recovery", String(recovery), "recovery"), cell("On hit", after),
-      cell("On guard", move.guard === "none" ? "never" : move.shot ? "by distance" : signed(onBlock))
+      cell("Recovery", String(recovery), "recovery"), cell("On hit", signed(hit)), cell("On guard", signed(guard))
     )
   )
 }

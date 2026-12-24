@@ -23,6 +23,9 @@ const hdr = "rgba16float"
 const brick = 48
 const pond = [-8, -5, 16, 8] as const
 
+const same = (target: V.Target, [width, height]: readonly [number, number]) =>
+  target.size[0] === width && target.size[1] === height
+
 /** Low-discrepancy offsets for one sample per frame. */
 function halton(index: number, base: number) {
   let f = 1
@@ -54,8 +57,6 @@ interface Hole {
 export class Renderer {
   readonly gpu: V.Gpu
   readonly ready: Promise<void>
-  /** Milliseconds until each pipeline was compiled. */
-  readonly timings = new Map<string, number>()
   #live = false
   #scene = new SceneBuffer()
   #uniform: GPUBuffer
@@ -146,15 +147,11 @@ export class Renderer {
     this.#overlay = createOverlay(studio, this.#picture)
     this.#post = createPost(studio, this.#picture)
     this.#photo = createPhoto(studio, inputs, this.#history, this.#picture)
-    const began = performance.now()
-    const time = (name: string, work: Promise<unknown>) =>
-      work.then(() => this.timings.set(name, Math.round(performance.now() - began)))
     this.ready = Promise.all([
-      time("bake", this.#bake.compile()), time("ripple", this.#ripple[0]!.compile()),
-      time("backdrop", this.#backdrop.compile(this.#sky)), time("gloss", this.#blurGloss.compile(this.#gloss)),
-      time("main", this.#main.compile(this.#traced)), time("resolve", this.#resolve[0]!.compile(this.#history[0])),
-      time("compose", this.#compose[0]!.compile(this.#picture)), time("overlay", this.#overlay.compile()),
-      time("post", this.#post.compile())
+      this.#bake.compile(), this.#ripple[0]!.compile(), this.#backdrop.compile(this.#sky),
+      this.#blurGloss.compile(this.#gloss), this.#main.compile(this.#traced),
+      this.#resolve[0]!.compile(this.#history[0]), this.#compose[0]!.compile(this.#picture),
+      this.#overlay.compile(), this.#post.compile()
     ]).then(() => {
       this.#live = true
     })
@@ -166,6 +163,10 @@ export class Renderer {
 
   set quality(quality: Quality) {
     this.#quality = quality
+    if (same(this.#sky, quality.sky)) return
+    this.#sky.resize(quality.sky)
+    // The next frame paints it again.
+    this.#stage = -1
   }
 
   /** How many paths each pixel of the photograph has, or 0 while the game is played. */
@@ -177,11 +178,13 @@ export class Renderer {
     if (!this.#live) return
     const { gpu } = this
     const [width, height] = surface.size
+    // A finished photograph stays on the screen as it is, and the graphics card rests.
+    if (exposure && this.#photo.resting(exposure, shot.camera, [width, height])) return
     const inner = [Math.max(16, Math.round(width * this.#quality.scale)), Math.max(16, Math.round(height * this.#quality.scale))] as const
     const resized = this.#resize([width, height], inner)
     const frame = this.#scene.frame
     const jitter = [halton(frame % 32 + 1, 2) - 0.5, halton(frame % 32 + 1, 3) - 0.5] as const
-    this.#scene.write(shot, inner, [width, height], jitter, 1)
+    this.#scene.write(shot, inner, [width, height], jitter)
     gpu.gpu.queue.writeBuffer(this.#uniform, 0, this.#scene.data)
     if (this.#stage !== shot.mood.stage) this.#paintSky(shot.mood.stage)
     this.#sculpt(shot)
@@ -194,9 +197,11 @@ export class Renderer {
     })
     // The water stands still in a photograph, or no two paths would see the same lake.
     const flows = !exposure
+    // One long step keeps the waves in time down to 30 frames a second. A longer one would not be stable.
+    const long = Math.min(2, shot.step * 60)
     const ripple = this.#ripple[this.#tide]!
     if (flows) this.#tide = 1 - this.#tide
-    ripple.set({ pool: { step: [0.992, 0.42, Math.min(32, shot.drops.length), shot.seconds], drops, pond } })
+    ripple.set({ pool: { step: [0.992, 0.42, Math.min(32, shot.drops.length), long], drops, pond } })
     // The pass on `tide` 0 reads the first texture and writes the second, so this is the newest one either way.
     const pool = this.#ripples[this.#tide]
     this.#main.set({ ripples: pool })
@@ -207,7 +212,7 @@ export class Renderer {
     resolve.set({ traced: this.#traced.colors[0], motion: this.#traced.colors[1]!, how: { size: [inner[0], inner[1], width, height], jitter: [jitter[0], jitter[1], Number(shot.cut || resized || frame === 0), 0] } })
     const now = this.#history[turn]!
     const { finish } = shot
-    this.#overlay.prepare(shot, frame)
+    this.#overlay.prepare(shot)
     this.#post.prepare(shot)
 
     V.frame(gpu, f => {
@@ -235,10 +240,10 @@ export class Renderer {
     })
   }
 
+  /** True when the frames before this one no longer fit. They are as large as the output, whatever the traced size is. */
   #resize(output: readonly [number, number], inner: readonly [number, number]) {
-    const same = (t: V.Target, s: readonly [number, number]) => t.size[0] === s[0] && t.size[1] === s[1]
-    if (same(this.#traced, inner) && same(this.#history[0], output)) return false
     this.#traced.resize(inner)
+    if (same(this.#history[0], output)) return false
     for (const target of this.#history) target.resize(output)
     this.#picture.resize(output)
     this.#post.resize(output)

@@ -1,5 +1,6 @@
 import { Input, Scene, Session } from "arcadekit"
 import type { Effect } from "effect"
+import { Duelist } from "../fight/controls.ts"
 import { Duel, DuelLogic } from "../fight/duel.ts"
 import type { DuelProps, DuelState, Impact, Look } from "../fight/model.ts"
 import { linkProps, roomOf } from "../net/match.ts"
@@ -12,23 +13,29 @@ import {
   blank, focused, GameModel, longestDelay, Menu, neighbour, type Settings, type Tally, usualDelay
 } from "./menu.ts"
 
-export { defaults, GameModel, Menu, Mode, Picture, Settings } from "./menu.ts"
+export { defaults, Menu, Settings } from "./menu.ts"
 
 export const Game = Scene.local({
   name: "Kintsugi", model: GameModel, input: Menu,
-  shares: ({ model: { boxes, delay, drill, mode, screen, touch } }) => ({ boxes, delay, drill, mode, screen, touch })
+  shares: ({ model: { boxes, drill, mode, screen, touch } }) => ({ boxes, drill, mode, screen, touch })
 })
+
+/** Keeps the controls from the fighters while it is mounted. The match in the lab goes on behind its menus. */
+const Curtain = Scene.local({ name: "Curtain", captures: [Duelist] })
+const CurtainLogic = Curtain.logic({})
 
 /** What the game needs from the page. Tests pass silent ones. */
 export interface Services {
+  /** What the last visit left, and the two ways to add to it. */
   readonly settings: Settings
   readonly wins: number
+  readonly save: (settings: Settings) => Effect.Effect<void>
+  readonly win: Effect.Effect<void>
   /** Another number is another run of luck for the machine. */
   readonly seed: number
-  readonly save: (settings: Settings, wins: number) => Effect.Effect<void>
   /** Set the volume of the buses. */
   readonly mix: (settings: Settings) => Effect.Effect<void>
-  readonly music: (track: "title" | "duel" | "quiet" | "silence") => Effect.Effect<void>
+  readonly music: (track: "title" | "duel" | "quiet") => Effect.Effect<void>
   /** Play what was struck, panned to where it happened. */
   readonly strike: (impact: Impact, looks: readonly [Look, Look]) => Effect.Effect<void>
   readonly call: (cue: "select" | "confirm" | "back" | "round" | "fight" | "broken" | "victory") => Effect.Effect<void>
@@ -42,7 +49,7 @@ export interface Services {
 
 const settled = (model: GameModel) => model.screen === "title" || model.screen === "setup"
 /** The match a model asks for. The one behind the menu is played by two CPUs. */
-export function duelProps(model: GameModel): DuelProps {
+function duelProps(model: GameModel): DuelProps {
   if (settled(model)) return { looks: [0, 1], cpu: [2, 2], training: false, quick: true }
   const { mode, looks, level } = model
   return {
@@ -54,7 +61,7 @@ export function duelProps(model: GameModel): DuelProps {
 }
 
 /** Names the match on the lake. Another name is another match. */
-const matchOf = (model: GameModel) => settled(model) ? "title" : String(model.attempt)
+const matchOf = (model: GameModel) => (settled(model) ? "title" : "") + model.attempt
 
 const unheard: GameModel["heard"] = { tick: -1, impact: 0, phase: "" }
 
@@ -73,16 +80,21 @@ function count(tally: Tally, seat: Look, duel: DuelState, fresh: readonly Impact
   }
 }
 
+/** What a handler is given, for the steps that several of them share. */
+type Turn = Scene.Context<typeof Game extends Scene.Contract<infer S> ? S : never, readonly []>
+
 export function gameLogic(services: Services) {
   return Game.logic({
     uses: [Scene.optional(Duel), Input.Bindings],
     init: () => ({
       screen: "title", mode: "cpu", panel: null, page: 0, at: "", looks: [0, 1], level: 1,
-      attempt: 0, settings: services.settings, boxes: false, delay: usualDelay, behind: "duel", winner: -1, heard: unheard,
-      tally: [blank, blank], drill: undrilled, touch: false, wins: services.wins, streak: 0
+      attempt: 0, settings: services.settings, boxes: false, delay: usualDelay, behind: "duel", winner: -1,
+      covered: true, heard: unheard, tally: [blank, blank], drill: undrilled, touch: false, wins: services.wins,
+      streak: 0
     }),
     children: ({ model, players }) => ({
       sticks: players.map(key => Scene.child(StickLogic, { key })),
+      curtain: model.covered && Scene.child(CurtainLogic),
       theatre: Scene.child(TheatreLogic, {
         props: {
           match: matchOf(model), screen: model.screen, shake: model.settings.shake,
@@ -158,27 +170,29 @@ export function gameLogic(services: Services) {
         RoundWon: $ => settled($.model) ? $ : $.run(services.call("broken")),
         MatchWon($, { winner }) {
           const { model } = $
-          if (settled(model)) return $
-          const alone = model.mode === "cpu"
-          const won = alone && winner === 0
-          const wins = model.wins + Number(won)
-          const streak = won ? model.streak + 1 : alone ? 0 : model.streak
-          return $.evolve({ screen: "results", panel: null, at: "", winner, wins, streak })
-            .run(services.call("victory")).run(services.save(model.settings, wins))
+          // There is always a fight behind the menu.
+          if (settled(model)) return $.evolve({ attempt: n => n + 1 })
+          const over = $.evolve({ screen: "results", panel: null, at: "", winner }).run(services.call("victory"))
+          if (model.mode !== "cpu") return over
+          if (winner !== 0) return over.evolve({ streak: 0 })
+          return over.evolve({ wins: n => n + 1, streak: n => n + 1 }).run(services.win)
         }
       }
     },
-    // Sounds come from what the session has confirmed, so a rollback never plays a hit that did not happen.
     step($) {
-      const { model } = $
+      const { input, model } = $
+      // On a pad, the button that closes a menu is also an attack. It has to be let go before the fighters listen.
+      const covered = model.screen !== "duel" || model.covered && (input.Confirm || input.Cancel)
+      const seen = covered === model.covered ? $ : $.evolve({ covered })
+      // Sounds come from what the session has confirmed, so a rollback never plays a hit that did not happen.
       const duel = $.get(Duel)
-      if (!duel || duel.tick === model.heard.tick) return $
+      if (!duel || duel.tick === model.heard.tick) return seen
       // Time that runs backwards belongs to another match.
       const again = duel.tick < model.heard.tick
       const heard = again ? unheard : model.heard
       const fresh = duel.impacts.filter(impact => impact.id > heard.impact)
       const [a, b] = again ? [blank, blank] as const : model.tally
-      const next = $.evolve({
+      const next = seen.evolve({
         heard: {
           tick: duel.tick, impact: Math.max(heard.impact, ...fresh.map(impact => impact.id)), phase: duel.phase
         },
@@ -195,16 +209,16 @@ export function gameLogic(services: Services) {
     }
   })
 
-  type Turn = Parameters<NonNullable<Parameters<typeof Game.logic>[0]["on"]>["Confirm"] & {}>[0]
   function begin($: Turn) {
     return $.evolve({ screen: "duel", attempt: n => n + 1, winner: -1, panel: null, at: "" })
       .run(services.call("confirm")).run(services.music("duel"))
   }
   function keep($: Turn, settings: Settings) {
-    return $.evolve({ settings }).run(services.mix(settings)).run(services.save(settings, $.model.wins))
+    return $.evolve({ settings }).run(services.mix(settings)).run(services.save(settings))
   }
   function move($: Turn, at: string) {
-    return at === focused($.model)?.id ? $ : $.evolve({ at }).run(services.call("select"))
+    const item = focused($.model)
+    return !item || at === item.id ? $ : $.evolve({ at }).run(services.call("select"))
   }
   function turn($: Turn, seat: number, by: 1 | -1) {
     const { model } = $

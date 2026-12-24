@@ -109,23 +109,29 @@ export function daylight({ phase, phaseTick }: DuelState) {
   }
 }
 
-/**
- * The weather, the light and the scenery of a round. `flashes` is how much of the lightning and the glare of a knockout
- * a player wants to see, 0 to 1.
- */
-export function setting(duel: DuelState, seconds: number, alpha = 0, flashes = 1): Setting {
+/** Light that comes and goes at once, 0..1. */
+export interface Glare {
+  /** How much of the lightning a player wants to see. */
+  readonly lightning: number
+  /** How far the blow that breaks a fighter whitens the light right now. */
+  readonly struck: number
+}
+
+/** The weather, the light and the scenery of a round. */
+export function setting(
+  duel: DuelState, seconds: number, alpha = 0, { lightning: seen, struck }: Glare = { lightning: 1, struck: 0 }
+): Setting {
   const place = places[clamp(duel.round, 1, places.length) - 1]!
   const { mood } = place
   const strain = tension(duel)
   const day = 0.10 + 0.90 * daylight(duel)
-  // The blow that breaks a fighter whitens the light for a moment, then everything holds its breath.
-  const struck = duel.phase === "broken" ? flashes * Math.exp(-duel.phaseTick / 16) : 0
+  // After the blow that breaks a fighter everything holds its breath.
   const hush = duel.phase === "broken" ? smooth(10, 80, duel.phaseTick) : 0
 
   const gust = 0.5 + 0.5 * Math.sin(seconds * 0.37 + 1.3 * Math.sin(seconds * 0.23)) * Math.cos(seconds * 0.11)
   const drift = Math.sin(seconds * 0.05)
   const bolts = stormClock(duel, alpha)
-  const lightning = mood.stage === 2 ? Math.max(flashes * lightningAt(bolts), struck) : 0
+  const lightning = mood.stage === 2 ? Math.max(seen * lightningAt(bolts), struck) : 0
   const angle = boltAngle(boltAt(bolts))
   const from: V3 = [Math.sin(angle) * 0.9, 0.42, -Math.cos(angle)]
 

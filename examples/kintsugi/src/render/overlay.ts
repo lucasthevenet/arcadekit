@@ -14,7 +14,7 @@ export function createOverlay(studio: Studio, picture: V.Target) {
   return {
     compile: (): Promise<unknown> => Promise.all(layers.map(layer => layer.compile())),
     /** Upload what changed, before the frame opens. */
-    prepare(shot: Shot, _frame: number) {
+    prepare(shot: Shot) {
       for (const layer of layers) layer.prepare(shot)
     },
     simulate(pass: V.FrameComputePass) {

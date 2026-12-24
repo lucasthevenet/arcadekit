@@ -18,7 +18,7 @@ export const makeBand = ({ files, load, lost }: Tracks) =>
     // A deck holds one looping voice and crossfades to the next. The layers of the duel take a deck each.
     const decks = yield* Effect.all([Audio.music, Audio.music, Audio.music])
     const lock = yield* Semaphore.make(1)
-    const wanted: { piece: Piece | null; hush: boolean; heat: Heat } = { piece: "title", hush: false, heat: 1 }
+    const wanted: { piece: Piece; hush: boolean; heat: Heat } = { piece: "title", hush: false, heat: 1 }
     let playing: Piece | null = null
     let voices: readonly (Audio.Voice | undefined)[] = []
 
@@ -46,12 +46,6 @@ export const makeBand = ({ files, load, lost }: Tracks) =>
       lock.withPermit(
         Effect.gen(function* () {
           const { piece, hush, heat } = wanted
-          if (piece === null) {
-            yield* Effect.forEach(voices, voice => fall(voice, fadeMs), { discard: true })
-            voices = []
-            playing = null
-            return
-          }
           const gains = score(piece, heat, hush)
           if (playing === piece) {
             for (const [i, voice] of voices.entries()) if (voice) yield* voice.fade(gains[i] ?? 0, fadeMs)
@@ -72,10 +66,6 @@ export const makeBand = ({ files, load, lost }: Tracks) =>
       quiet: Effect.suspend(() => {
         wanted.hush = true
         return conduct(350)
-      }),
-      silence: Effect.suspend(() => {
-        wanted.piece = null
-        return conduct(900)
       }),
       /** The fight has changed. It heats up fast and cools down slowly. `retry` starts what could not start before. */
       warm: (heat: Heat, retry: boolean) =>

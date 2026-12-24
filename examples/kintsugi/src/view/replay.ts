@@ -1,10 +1,10 @@
 import type { DuelState } from "../fight/model.ts"
 import type { Shot } from "../render/shot.ts"
-import { mix } from "../rig/math.ts"
+import { between } from "../rig/moment.ts"
 import type { Comfort } from "./effects.ts"
 import { createFilm } from "./film.ts"
-import type { Moment } from "../rig/moment.ts"
 
+/** Ticks before and after the last blow. */
 const before = 110
 const after = 90
 
@@ -15,17 +15,26 @@ const after = 90
 export function createTape() {
   let tape: DuelState[] = []
   return {
+    /** Takes the ticks that are confirmed, in order. Over a network some of them may be missing. */
     record(duel: DuelState) {
-      // A rollback replaces the ticks it corrected.
-      while (tape.length > 0 && tape.at(-1)!.tick >= duel.tick) tape.pop()
-      if (duel.phase === "fight") {
-        if (duel.phaseTick <= 1) tape = []
-        tape.push(duel)
-        if (tape.length > before) tape.shift()
-      } else if (duel.phase === "broken" && duel.phaseTick <= after) tape.push(duel)
-    },
-    clear() {
-      tape = []
+      switch (duel.phase) {
+        case "enter":
+        case "ready":
+        case "whole":
+          tape = []
+          return
+        case "fight":
+          tape.push(duel)
+          while (tape[0]!.tick < duel.tick - before) tape.shift()
+          return
+        case "broken":
+          if (duel.phaseTick <= after) tape.push(duel)
+          return
+        case "over":
+          return
+        default:
+          duel.phase satisfies never
+      }
     },
     /** The last blow, over and over, from another side each time. */
     replay: () => tape.length > 30 ? createReplay(tape) : undefined
@@ -33,29 +42,29 @@ export function createTape() {
 }
 
 function createReplay(tape: readonly DuelState[]) {
-  const blow = Math.max(1, tape.findIndex(duel => duel.phase === "broken"))
+  const [first, end] = [tape[0]!.tick, tape.at(-1)!.tick]
+  const blow = tape.find(duel => duel.phase === "broken")?.tick ?? first
   let film = createFilm()
-  let head = 1
+  let now = first
   let take = 0
   let seconds = 0
   return (step: number, aspect: number, comfort?: Comfort): Shot => {
     // Real time until just before the blow, then slow enough to see the shards.
-    const away = head - blow
+    const away = now - blow
     const speed = away < -22 ? 0.9 : away < 30 ? 0.16 : 0.4
-    head += step * 60 * speed
-    if (head >= tape.length - 1) {
-      head = 1
-      take++
-      film = createFilm()
-    }
-    const i = Math.floor(head)
-    const [then, duel] = [tape[i - 1]!, tape[i]!]
-    const alpha = head - i
-    const spot = (seat: 0 | 1) => ({
-      x: mix(then.fighters[seat].x, duel.fighters[seat].x, alpha), y: mix(then.fighters[seat].y, duel.fighters[seat].y, alpha)
-    })
+    now += step * 60 * speed
     seconds += step * speed
-    const moment: Moment = { duel, alpha, at: [spot(0), spot(1)], step: step * speed, seconds, aspect, screen: "results", take }
-    return film.shoot(moment, comfort)
+    if (now >= end) {
+      film = createFilm()
+      now = first
+      take++
+      seconds = 0
+    }
+    const next = tape.findIndex(duel => duel.tick > now)
+    const [then, duel] = [tape[next - 1]!, tape[next]!]
+    const alpha = (now - then.tick) / (duel.tick - then.tick)
+    return film.shoot({
+      duel, alpha, at: between(then, duel, alpha), step: step * speed, seconds, aspect, screen: "results", take
+    }, comfort)
   }
 }

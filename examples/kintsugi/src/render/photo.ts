@@ -25,6 +25,8 @@ export function createPhoto({ gpu, linear }: Studio, inputs: Readonly<Record<str
   const paths = sums.map(() => V.effect(gpu, pathShader, { label: "photo", set: { ...inputs, photo: { lens: [0, 1, 0, 0], size: [1, 1, 0, 0] } } }))
   const develop = settled.map(target => V.effect(gpu, developShader, { label: "develop", set: { settled: target, linear } }))
   let turn = 0
+  const keyOf = ({ subject, focus, aperture }: Exposure, { eye, target, roll, fov }: Camera, size: readonly [number, number]) =>
+    [subject, focus, aperture, ...eye, ...target, roll, fov, ...size].join()
   return {
     get count() {
       return count
@@ -33,6 +35,9 @@ export function createPhoto({ gpu, linear }: Studio, inputs: Readonly<Record<str
     get ready() {
       return live && count > 0
     },
+    /** True when the photograph is finished and nothing moved since, so there is nothing left to draw. */
+    resting: (exposure: Exposure, camera: Camera, size: readonly [number, number]) =>
+      count >= enough && keyOf(exposure, camera, size) === exposed,
     warm() {
       if (asked) return
       asked = true
@@ -44,18 +49,18 @@ export function createPhoto({ gpu, linear }: Studio, inputs: Readonly<Record<str
       )
     },
     /** Add one path to every pixel, or start again when anything moved. */
-    expose(frame: V.Frame, { subject, focus, aperture }: Exposure, camera: Camera, size: readonly [number, number], live_: Readonly<Record<string, unknown>>) {
+    expose(frame: V.Frame, exposure: Exposure, camera: Camera, size: readonly [number, number], live_: Readonly<Record<string, unknown>>) {
       if (!live) return
-      const key = [subject, focus, aperture, ...camera.eye, ...camera.target, camera.roll, camera.fov, ...size].join()
+      const key = keyOf(exposure, camera, size)
       if (key !== exposed) {
         exposed = key
         count = 0
-        for (const target of sums) if (target.size[0] !== size[0] || target.size[1] !== size[1]) target.resize(size)
+        for (const target of sums) target.resize(size)
       }
       if (count >= enough) return
       turn = 1 - turn
       const path = paths[turn]!
-      path.set({ ...live_, sum: sums[1 - turn]!, photo: { lens: [aperture, focus, count, 0], size: [...size, 0, 0] } })
+      path.set({ ...live_, sum: sums[1 - turn]!, photo: { lens: [exposure.aperture, exposure.focus, count, 0], size: [...size, 0, 0] } })
       frame.pass({ target: sums[turn]!, clear: false }, path)
       count++
     },
@@ -67,6 +72,9 @@ export function createPhoto({ gpu, linear }: Studio, inputs: Readonly<Record<str
       pass.draw(effect)
     },
     reset() {
+      if (!exposed) return
+      // The sums take 32 bytes for every pixel, which is too much to keep for a photograph that is over.
+      for (const target of sums) target.resize([8, 8])
       exposed = ""
       count = 0
     }

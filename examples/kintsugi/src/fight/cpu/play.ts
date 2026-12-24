@@ -4,7 +4,7 @@ import { isMove, mending, moves, wakeTicks } from "../moves.ts"
 import { mercy } from "../throws.ts"
 import { away, busy, clearing, guardFor, guess, meeting, plan, string, tap, type Sight } from "./mind.ts"
 import { choose } from "./plans.ts"
-import { Ahead, isRoute, reach, routes, type Step } from "./routes.ts"
+import { Ahead, reach, routes, type Step } from "./routes.ts"
 
 /** Turn the plan into the controls held on this tick. */
 export function play(s: Sight): number {
@@ -63,8 +63,10 @@ export function play(s: Sight): number {
         foe.action !== "down" && foe.action !== "launched"
       ) return 0
       return Bit.Mend
+    case "wait":
+      return mind.hold
     default:
-      return mind.hold & 0x7ff
+      return mind.plan satisfies never
   }
 }
 
@@ -113,8 +115,8 @@ function approach(s: Sight, first: Step, near: number): number {
 /** Carry out a string: get into range, begin, and go on each time a blow lands. */
 function perform(s: Sight): number {
   const { me, foe, mind, gap, skill, roll } = s
-  if (!isRoute(mind.route)) return 0
-  const steps: readonly Step[] = routes[mind.route]
+  if (!mind.route) return 0
+  const steps = routes[mind.route]
   const next = steps[mind.step]
   if (me.turn !== mind.felt && next && me.action === next.makes) {
     mind.felt = me.turn

@@ -1,8 +1,8 @@
 import type { Body, Drop, Light } from "../../render/shot.ts"
 import { smooth, type V3 } from "../../rig/math.ts"
 import { partIndex, parts } from "../../rig/parts.ts"
-import type { Moment } from "../../rig/moment.ts"
-import { meter, type Emitter } from "./emitter.ts"
+import { duelClock, type Moment } from "../../rig/moment.ts"
+import { meter, share, type Emitter } from "./emitter.ts"
 
 const chest = partIndex.chest!
 const hands = [partIndex.fistL!, partIndex.fistR!]
@@ -15,7 +15,8 @@ const glow = (at: V3, radius: number, tint: V3, amount: number): Light => ({
 export function createAuras(out: Emitter) {
   const due = meter()
   const last: [readonly V3[], readonly V3[]] = [[], []]
-  return ({ duel, step, seconds }: Moment, bodies: readonly [Body, Body]) => {
+  return (moment: Moment, bodies: readonly [Body, Body]) => {
+    const { duel, step } = moment
     const lights: Light[] = []
     const drops: Drop[] = []
     let veil = 0
@@ -35,7 +36,7 @@ export function createAuras(out: Emitter) {
         out.add("ember", rate("rise", 34 * calling), 0.0035, 1.4, [heart[0], 0.6, 0.1], {
           spread: [0.28, 0.6, 0.2], velocity: [0, 0.7, 0], scatter: [0.3, 0.4, 0.3]
         })
-        const pulse = 1 + 0.3 * Math.sin(seconds * 9)
+        const pulse = 1 + 0.3 * Math.sin(duelClock(moment) * 9)
         lights.push(glow([heart[0], heart[1], 0.6], 3.4, gold, (look ? 6 : 3.4) * pulse * calling))
       }
       if (action === "art") {
@@ -70,8 +71,8 @@ export function createAuras(out: Emitter) {
           spread: [0.12, 0.05, 0.1], velocity: [way * -1.1, 0.5, 0], scatter: [0.4, 0.3, 0.4]
         })
         drops.push(
-          { x: at[0], z: 0.1, radius: 0.15, push: -0.011 },
-          { x: at[0] - way * 0.1, z: -0.12, radius: 0.12, push: 0.006 }
+          { x: at[0], z: 0.1, radius: 0.15, push: -0.011 * share(step) },
+          { x: at[0] - way * 0.1, z: -0.12, radius: 0.12, push: 0.006 * share(step) }
         )
       }
       // An open wound bleeds a drop of gold now and then.

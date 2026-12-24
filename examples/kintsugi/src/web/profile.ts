@@ -1,42 +1,39 @@
-import { Option, Schema } from "effect"
+import { Effect, Option, Schema, Semaphore } from "effect"
+import { Save } from "arcadekit/save"
 import { defaults, Settings } from "../game/game.ts"
-import type { Bus } from "./sound.ts"
 
-const steps = 10
-/** A step of a slider to a gain. Ears judge ratios, so a straight line would do nothing until its last steps. */
-export const volume = (step: number) => (Math.max(0, Math.min(steps, step)) / steps) ** 1.5
-/** The level of each bus. Blows leave room for each other below full scale, because nothing limits the sum. */
-export function levels({ music, sounds }: Settings): Readonly<Record<Bus | "music", number>> {
-  const loud = volume(sounds)
+/** What outlives a visit. A setting that is added later needs another version and a migration. */
+const Profile = Schema.Struct({ settings: Settings, wins: Schema.Int })
+type Profile = typeof Profile.Type
+export const Profiles = Save.define("profile", { version: 1, schema: Profile })
+
+const slot = "player"
+const blank: Profile = { settings: defaults, wins: 0 }
+const complain = (error: Save.WriteError) => Effect.logWarning("Settings and wins are not kept", error)
+
+/** The profile as this page finds it, and the two ways to change it. A storage that fails costs only the next visit. */
+export const openProfile = Effect.gen(function* () {
+  const store = yield* Save.Store
+  const turn = yield* Semaphore.make(1)
+  const read = Profiles.read(slot).pipe(
+    Effect.map(Option.getOrElse(() => ({ value: blank, revision: 0 }))),
+    // What nobody can read is replaced by the next change.
+    Effect.catchTag("CorruptSave", ({ revision = 0 }) => Effect.succeed({ value: blank, revision }))
+  )
+  // Another tab may have written since, so every change begins with what is stored now.
+  const change = (next: (kept: Profile) => Profile) =>
+    read.pipe(
+      Effect.flatMap(({ revision, value }) => Profiles.write({ slot, expectedRevision: revision, value: next(value) })),
+      Effect.retry({ times: 2, while: error => error._tag === "Conflict" }),
+      turn.withPermit,
+      Effect.catch(complain),
+      Effect.asVoid,
+      Effect.provideService(Save.Store, store)
+    )
+  const { value } = yield* Effect.catch(read, error => Effect.as(complain(error), { value: blank }))
   return {
-    music: 0.7 * volume(music),
-    strikes: 0.6 * loud,
-    foley: 0.62 * loud,
-    calls: 0.6 * loud,
-    ambience: 0.72 * loud
+    ...value,
+    save: (settings: Settings) => change(kept => ({ ...kept, settings })),
+    win: change(kept => ({ ...kept, wins: kept.wins + 1 }))
   }
-}
-
-const Slider = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: steps }))
-const Wins = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
-const fields = { ...Settings.fields, music: Slider, sounds: Slider }
-const Kept = Schema.Struct({ settings: Schema.Record(Schema.String, Schema.Unknown), wins: Schema.Unknown })
-const kept = Schema.decodeUnknownOption(Schema.fromJsonString(Kept))
-export interface Profile {
-  readonly settings: Settings
-  readonly wins: number
-}
-export const write = (profile: Profile) => JSON.stringify(profile)
-/** Read what `write` wrote. A value that is missing or makes no sense falls back alone and costs no other. */
-export function read(text: string | null): Profile {
-  const found = Option.getOrUndefined(kept(text))
-  const settings = Object.fromEntries(
-    Object.entries(fields).map(([name, schema]) => {
-      const value = Schema.decodeUnknownOption(schema as Schema.Schema<unknown> & { DecodingServices: never })(
-        found?.settings[name]
-      )
-      return [name, Option.getOrElse(value, () => defaults[name as keyof Settings])]
-    })
-  ) as unknown as Settings
-  return { settings, wins: Option.getOrElse(Schema.decodeUnknownOption(Wins)(found?.wins), () => 0) }
-}
+})

@@ -8,11 +8,14 @@ import { arena, type Look } from "./model.ts"
 const friction = 0.86
 /** Overlapping bodies slide apart at most this fast. */
 const shove = 0.11
-export const knockdown = 30
+const knockdown = 30
 
 const sliding = (f: Body) => f.stun > 0 || helpless(f)
 
-/** Move one fighter by its velocity and return how far the edge of the lake stopped a sliding body. Both feet are down when y is 0. */
+/**
+ * Move one fighter by its velocity and return how far the edge of the lake stopped a sliding body. Both feet are down
+ * when y is 0.
+ */
 export function travel(b: Bout, seat: Look): number {
   const f = b.f[seat]
   if (f.action === "held") return 0
@@ -44,46 +47,27 @@ export function rebound(b: Bout, spill: readonly [number, number]) {
 
 function touchDown(b: Bout, seat: Look) {
   const f = b.f[seat]
+  const { action } = f
+  const falling = action === "launched" || action === "broken"
+  const toward = f.vx < 0 ? -1 : 1
+  impact(b, {
+    kind: "land", x: within(f.x), y: 0, toward, strength: falling ? 2 : action === "dive" ? 1 : 0, by: seat
+  })
   f.y = 0
   f.vy = 0
-  const thud = (strength: number) =>
-    impact(b, { kind: "land", x: within(f.x), y: 0, toward: f.vx < 0 ? -1 : 1, strength, by: seat })
-  switch (f.action) {
-    case "launched":
-      thud(2)
-      f.vx *= 0.4
-      begin(f, "down")
-      f.stun = knockdown
-      return
-    case "broken":
-      thud(2)
-      f.vx *= 0.4
-      return
-    case "dive": {
-      const move = moveOf(f)!
-      thud(1)
-      f.vx = 0
-      f.frame = Math.max(f.frame, move.startup + move.active)
-      return
-    }
-    case "airLight":
-    case "airHeavy": {
-      const stun = f.contact === "none" ? 6 : 3
-      thud(0)
-      f.vx = 0
-      begin(f, "land")
-      f.stun = stun
-      return
-    }
-    case "jump":
-      thud(0)
-      f.vx = 0
-      begin(f, "land")
-      f.stun = 2
-      return
-    default:
-      thud(0)
-      f.vx = 0
+  // A falling body slides on a little. Whoever lands on their feet stands.
+  f.vx = falling ? f.vx * 0.4 : 0
+  if (action === "launched") {
+    begin(f, "down")
+    f.stun = knockdown
+  } else if (action === "dive") {
+    const { startup, active } = moveOf(f)!
+    f.frame = Math.max(f.frame, startup + active)
+  } else if (action === "jump" || action === "airLight" || action === "airHeavy") {
+    // An air attack that met nothing costs the most time.
+    const stun = action === "jump" ? 2 : f.contact === "none" ? 6 : 3
+    begin(f, "land")
+    f.stun = stun
   }
 }
 

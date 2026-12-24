@@ -1,11 +1,11 @@
 import { airborne, free, moveOf } from "../bout.ts"
 import { Bit, type Pad } from "../controls.ts"
-import type { DuelState, Fighter, Level, Look, Mind, Shot } from "../model.ts"
+import type { DuelState, Fighter, Level, Look, Mind, Plan, Route, Shot } from "../model.ts"
 import { gaits, moves } from "../moves.ts"
-import { Ahead, type Route } from "./routes.ts"
+import { Ahead } from "./routes.ts"
 import { skills, type Skill } from "./skill.ts"
 
-export type Draft = { -readonly [K in keyof Mind]: Mind[K] }
+type Draft = { -readonly [K in keyof Mind]: Mind[K] }
 
 /** What the CPU knows on this tick. It never looks at the opponent's hands, only at what a player could have seen. */
 export interface Sight {
@@ -40,11 +40,11 @@ export function look(state: DuelState, seat: Look, level: Level, roll: () => num
   }
 }
 
-export function plan({ mind }: Sight, name: string, ticks: number, hold = 0) {
+export function plan({ mind }: Sight, name: Plan, ticks: number, hold = 0) {
   mind.plan = name
   mind.ticks = Math.floor(ticks)
   mind.hold = hold
-  mind.route = ""
+  mind.route = null
   mind.step = 0
 }
 /** Play a string of attacks, walking into range first if there is time. */

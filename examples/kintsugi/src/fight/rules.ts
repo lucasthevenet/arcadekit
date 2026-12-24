@@ -15,16 +15,14 @@ import { after, celebrate, decide, enter, gather, reassemble, refill, type Verdi
 import { fly, spend } from "./shots.ts"
 import { carry, catches, part, pin, seize } from "./throws.ts"
 
-export type { Verdict } from "./phases.ts"
-
 const fresh = (look: Look, seat: Look, quick: boolean): Fighter => ({
   look, x: (seat ? 1 : -1) * (quick ? mark : mark + entrance.distance), y: 0, vx: 0, vy: 0, facing: seat ? -1 : 1,
   action: quick ? "idle" : "enter", frame: 0, turn: 0, stun: 0, health: maxHealth, fracture: 0,
-  gold: bar, seams: 0, contact: "none", hits: 0, absorbed: 0, combo: 0, comboDamage: 0, buffer: { bit: 0, ticks: 0, way: 0 },
-  tap: { bit: 0, ticks: 0 }, calm: 0, air: 0, wounds: [], wins: 0
+  gold: bar, seams: 0, contact: "none", hits: 0, absorbed: 0, combo: 0, comboDamage: 0,
+  buffer: { bit: 0, ticks: 0, way: 0 }, tap: { bit: 0, ticks: 0 }, calm: 0, air: 0, wounds: [], wins: 0
 })
 export const blank: Mind = {
-  plan: "wait", ticks: 0, hold: 0, seen: 0, felt: 0, shot: 0, route: "", step: 0, turtle: 0
+  plan: "wait", ticks: 0, hold: 0, seen: 0, felt: 0, shot: 0, route: null, step: 0, turtle: 0
 }
 
 export function begin({ looks, quick }: DuelProps): DuelState {

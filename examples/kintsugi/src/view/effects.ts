@@ -1,4 +1,5 @@
-import type { Impact } from "../fight/model.ts"
+import { freezes, type Impact } from "../fight/model.ts"
+import { stormClock, stormy, strikes } from "../game/storm.ts"
 import type { Bolt, Body, Drop, Finish, Light, Ribbon, Shock, Sparks } from "../render/shot.ts"
 import { clamp, scale, smooth, type V3 } from "../rig/math.ts"
 import { partIndex } from "../rig/parts.ts"
@@ -18,6 +19,8 @@ export interface Effects {
   readonly finish: Finish
   /** 0..1, how hard the camera shakes. */
   readonly shake: number
+  /** 0..1, how far the blow that broke a fighter still whitens the light of the stage. */
+  readonly struck: number
   /** 0..1, the black bars this part of the match asks for. */
   readonly bars: number
   readonly sparks: Sparks
@@ -31,15 +34,20 @@ export interface Comfort {
   readonly flashes?: number
 }
 
-/** Seconds between two flashes of the whole picture, so there are never more than three in one second. */
+/**
+ * Seconds between two flashes of the whole picture, so there are never more than three in one second. Lightning is one
+ * of them, and it comes when it comes: the blows just before and after it do without.
+ */
 const flashGap = 0.4
 const printGap = 2.2
+/** What a blow without a flash may still do: glow as a jab does, and flare no wider than this, in metres. */
+const faint = { glow: 15, flare: 0.75 } as const
 /** The renderer has room for twelve, and the stage uses up to seven at night. */
 const mostLights = 5
 
 interface Seen {
   readonly tick: number
-  /** Seconds on the clock when it landed. */
+  /** Seconds on the clock of the film when it landed. That clock goes on in a pause, or a flash could stay on the screen. */
   readonly born: number
   readonly flash: boolean
   readonly print: boolean
@@ -73,6 +81,9 @@ function fadeOf({ duel, alpha }: Moment) {
   return duel.phase === "whole" || duel.phase === "over" ? smooth(0, 16, tick) : 1
 }
 
+/** A light of the same colour that is no brighter than this. */
+const dimmed = (light: V3, most: number) => scale(light, Math.min(1, most / Math.max(...light, 1e-6)))
+
 /** Everything that flashes, splashes and flies. It reads the impacts in the model and remembers which it has shown. */
 export function createEffects() {
   const out = new Emitter()
@@ -83,30 +94,43 @@ export function createEffects() {
   // A rollback may take an impact back and give its number to another one, so the number alone does not name it.
   const nameOf = ({ id, tick, kind }: Impact) => `${id}:${tick}:${kind}`
   const shown = new Map<string, Seen>()
-  let flashed = -Infinity
+  /** Seconds at the last flash. A film may follow another one that ended on a flash, so its beginning counts as one. */
+  let flashed: number | undefined
   let printed = -Infinity
+  let shaken = 0
 
   return (
     moment: Moment, bodies: readonly [Body, Body], puppets: readonly [Puppet, Puppet], comfort: Comfort = {}
   ): Effects => {
-    const { duel, alpha, seconds } = moment
+    const { duel, alpha, seconds, step } = moment
     const { shake: shaking = 1, flashes = 1 } = comfort
+    flashed ??= seconds
     out.tick(seconds)
+    const storm = stormClock(duel, alpha)
+    const calm = duel.round < stormy || !strikes(storm - flashGap, storm + flashGap)
     const lights: Light[] = []
     const drops: Drop[] = []
     const shocks: Shock[] = []
     let shake = 0
     let split = 0
     let flash = 0
+    let struck = 0
     let print: Finish["print"]
+    /** The last blow and the break come on one tick and are one flash. */
+    let joins = false
     for (const [name, { tick }] of shown) if (tick < duel.tick - 600) shown.delete(name)
 
     for (const impact of duel.impacts) {
       const name = nameOf(impact)
       let seen = shown.get(name)
-      // Ticks stop while the game is paused. The clock goes on, or a pause could hold a flash on the screen.
-      const age = Math.max(0, duel.tick - impact.tick - 1 + alpha, seen ? (seconds - seen.born) * 60 : 0)
+      let age = seen ? (seconds - seen.born) * 60 : Math.max(0, duel.tick - impact.tick - 1 + alpha)
       if (age > longest) continue
+      const free = joins || calm && seconds - flashed > flashGap
+      if (!seen && impact.kind === "break" && age < freezes.broken) {
+        // A knockout waits for its flash. The body hangs in the air that long and is still whole.
+        if (!free || step === 0) continue
+        age = 0
+      }
       // The model does not know how a fighter kneels or leans.
       const heart = bodies[impact.by].frames[partIndex.chest!]!.at
       const within = impact.kind === "mend" || impact.kind === "art"
@@ -116,44 +140,47 @@ export function createEffects() {
       if (!seen) {
         const victim = duel.fighters[impact.by === 0 ? 1 : 0]
         const wound = Math.max(0, ...victim.wounds.filter(w => Math.abs(w.at - impact.tick) < 2).map(w => w.size))
-        out.now = seconds - age / 60
-        strike(out, {
-          kind: impact.kind, at, toward: impact.toward, strength: impact.strength, victim: victim.look,
-          author, wound
-        })
-        out.now = seconds
-        if (age < 4) drops.push(...plunge(impact))
-        // The last blow and the break come on one tick and are one flash.
-        const joins = Math.abs(seconds - flashed) < 0.02
-        const free = joins || seconds - flashed > flashGap
         seen = {
           tick: impact.tick, born: seconds - age / 60, flash: free && after.flash > 0.15,
           print: free && after.print !== undefined && (joins || seconds - printed > printGap)
         }
-        if (seen.flash || seen.print) flashed = seconds
+        if (seen.flash || seen.print) {
+          joins = true
+          flashed = seconds
+        }
         if (seen.print) printed = seconds
         shown.set(name, seen)
+        out.now = seconds - age / 60
+        strike(out, {
+          kind: impact.kind, at, toward: impact.toward, strength: impact.strength, victim: victim.look,
+          author, wound, flare: flashes === 0 ? 0 : seen.flash ? Infinity : faint.flare
+        })
+        out.now = seconds
+        if (age < 4) drops.push(...plunge(impact))
       }
-      if (after.light[0] + after.light[1] + after.light[2] > 0.3) {
-        const color = scale(after.light, 0.45 + 0.55 * flashes)
-        lights.push({ at: [at[0], at[1], 0.42], radius: after.radius, color })
+      const light = scale(dimmed(after.light, seen.flash ? Infinity : faint.glow), flashes)
+      if (light[0] + light[1] + light[2] > 0.3) {
+        lights.push({ at: [at[0], at[1], 0.42], radius: after.radius, color: light })
       }
       shocks.push(...after.shocks)
       shake = Math.max(shake, after.shake)
       split = Math.max(split, after.split)
+      if (seen.flash) struck = Math.max(struck, after.struck * flashes)
       if (seen.print && after.print && flashes > 0.5) print = { ...after.print, at }
       else if (seen.flash && !(seen.print && flashes > 0.5)) flash = Math.max(flash, after.flash * flashes)
     }
 
+    // The camera holds still in a pause, even if it was shaking.
+    if (step > 0) shaken = clamp(shake) * shaking
     const flying = thrown(moment)
     const aura = auras(moment, bodies)
     drops.push(...flying.drops, ...aura.drops, ...wading(moment, bodies))
     const brightest = [...lights, ...flying.lights, ...aura.lights].sort((a, b) => power(b) - power(a))
     return {
-      lights: brightest.slice(0, mostLights), drops, shake: clamp(shake) * shaking, bars: barsOf(moment),
+      lights: brightest.slice(0, mostLights), drops, shake: shaken, struck, bars: barsOf(moment),
       sparks: out, ribbons: strokes(moment, puppets), bolts: flying.bolts,
       finish: {
-        exposure: duel.round > 2 ? 1.14 : 1, bloom: 0.09, vignette: 0.55, grain: 0.02, shift: 0.004 + split * 0.05,
+        exposure: duel.round < stormy ? 1 : 1.14, bloom: 0.09, vignette: 0.55, grain: 0.02, shift: 0.004 + split * 0.05,
         fade: fadeOf(moment),
         flash: [flash * 0.95, flash * 0.62, flash * 0.3], veil: aura.veil * 0.72,
         shocks: shocks.sort((a, b) => b.push - a.push).slice(0, 4), ...(print ? { print } : {})

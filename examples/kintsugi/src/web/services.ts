@@ -7,30 +7,18 @@ import type { Services } from "../game/game.ts"
 import { makeBand } from "./band.ts"
 import { clips, complain, makeTracks } from "./clips.ts"
 import { foley } from "./foley.ts"
-import { levels, read, write } from "./profile.ts"
-import { heat, layers, type Place, placeOf } from "./score.ts"
+import { levels } from "./levels.ts"
+import { openProfile } from "./profile.ts"
+import { heat, layers, placeOf } from "./score.ts"
 import { answer, cue, type Cue, type Duck, react, solo } from "./sound.ts"
 import { makeWeather } from "./weather.ts"
 
-/** What sound can do beyond the game's own contract. The page may call these, and everything works without them. */
-export interface Stagecraft {
-  /** Weather to play under everything else. `watch` sets it from the round. */
-  readonly ambience: (place: Place | null) => Effect.Effect<void>
-}
-
-export interface Setup {
-  /** Where settings and wins are kept, or null if there is no such place. */
-  readonly storage: Pick<Storage, "getItem" | "setItem"> | null
-  /** Completes when the player has done something that lets the page make sound. */
-  readonly ready: Effect.Effect<void>
-}
-
-const key = "kintsugi:profile:v1"
 const together = { concurrency: "unbounded", discard: true } as const
 /** Ticks between two attempts to start music or weather that could not start. */
 const patience = 120
 
-export const makeServices = ({ storage, ready }: Setup) =>
+/** `ready` completes when the player has done something that lets the page make sound. */
+export const makeServices = (ready: Effect.Effect<void>) =>
   Effect.gen(function* () {
     const mixer = yield* Audio.Mixer
     const store = yield* Asset.Store
@@ -43,22 +31,7 @@ export const makeServices = ({ storage, ready }: Setup) =>
         Effect.provideService(Scope.Scope, scope)
       )
 
-    const profile = yield* Effect.sync(() => {
-      try {
-        return read(storage?.getItem(key) ?? null)
-      } catch {
-        return read(null)
-      }
-    })
-    const save: Services["save"] = (settings, wins) =>
-      Effect.sync(() => {
-        try {
-          storage?.setItem(key, write({ settings, wins }))
-        } catch {
-          // A full or forbidden storage only costs the next visit its settings.
-        }
-      })
-
+    const profile = yield* openProfile
     const tracks = makeTracks()
     const band = yield* makeBand(tracks)
     const weather = yield* makeWeather(tracks)
@@ -100,8 +73,6 @@ export const makeServices = ({ storage, ready }: Setup) =>
           return provide(band.play(track))
         case "quiet":
           return provide(band.quiet)
-        case "silence":
-          return provide(band.silence)
         default:
           return track satisfies never
       }
@@ -123,9 +94,7 @@ export const makeServices = ({ storage, ready }: Setup) =>
     )
 
     return {
-      settings: profile.settings,
-      wins: profile.wins,
-      save,
+      ...profile,
       mix,
       music,
       strike: (impact, looks) =>
@@ -146,23 +115,15 @@ export const makeServices = ({ storage, ready }: Setup) =>
             )
           )
         }),
-      ambience: place => provide(weather.turn(place)),
       thunder: power =>
         Effect.suspend(() => {
           const shape = { gain: 0.25 + 0.35 * power, rate: 0.82, stray: 0.08, after: 260 + 700 * (1 - power) }
           return play(cue("thunder-near", turn++, 0, { ...shape, bus: "ambience", priority: 4 }))
         })
-    } satisfies Omit<Services, "seed" | "slow"> & Stagecraft
+    } satisfies Omit<Services, "seed" | "slow">
   })
 
 /** The sound and the memory of this page. */
 export const services = Effect.gen(function* () {
-  const ready = yield* WebAudio.unlockOn(document)
-  let storage: Storage | null = null
-  try {
-    storage = window.localStorage
-  } catch {
-    // Reading the property itself throws where storage is switched off.
-  }
-  return yield* makeServices({ storage, ready })
+  return yield* makeServices(yield* WebAudio.unlockOn(document))
 })

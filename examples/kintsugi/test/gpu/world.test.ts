@@ -1,0 +1,89 @@
+import type { Gpu, Surface } from "vgpu"
+import { afterEach, describe, expect, it, vi } from "vitest"
+import { begin } from "../../src/fight/rules.ts"
+import { createWorld } from "../../src/view/world.ts"
+import { darkroom } from "./darkroom.ts"
+
+/** Arcade Kit's painter needs a canvas. Here the test calls the hook that the painter calls before each frame. */
+interface Painter {
+  readonly beforeRender: (gpu: Gpu, surface: Surface) => void
+}
+const painter = vi.hoisted(() => ({ settings: undefined as Painter | undefined }))
+vi.mock("@arcadekit/vgpu", () => ({
+  Vgpu: {
+    configure(settings: Painter) {
+      painter.settings = settings
+      return { scene: () => ({ make: (view: unknown) => view }) }
+    }
+  }
+}))
+afterEach(() => void vi.restoreAllMocks())
+
+const duel = { ...begin({ looks: [0, 1], cpu: [null, null], training: false, quick: true }), phase: "fight" as const }
+const size = [1000, 500] as const
+
+/** A page on a display of 60 Hz, whose graphics card works for `cost` milliseconds on every frame. */
+function page() {
+  const log: string[] = []
+  let time = 1000
+  let tick = 0
+  vi.spyOn(performance, "now").mockImplementation(() => time)
+  const world = createWorld({ onReady: () => log.push("ready"), onFail: () => log.push("failed") })
+  const scene = world.view as unknown as { readonly view: (h: unknown, lens: unknown) => void }
+  return {
+    log, world,
+    async frame({ gpu }: Awaited<ReturnType<typeof darkroom>>, { cost = 0, screen = "duel" } = {}) {
+      tick++
+      scene.view({
+        props: { match: "1", screen, shake: true, flashes: true }, predicted: { get: () => ({ ...duel, tick }) },
+        tick, alpha: 0, effect: () => undefined
+      }, { yaw: 0, pitch: 0, distance: 3, aperture: 0 })
+      const drawn = time + cost
+      gpu.gpu.queue.onSubmittedWorkDone = async () => {
+        time = drawn
+        return undefined
+      }
+      painter.settings!.beforeRender(gpu, { size } as unknown as Surface)
+      // Let the queue report, then wait for the display.
+      for (let i = 0; i < 6; i++) await Promise.resolve()
+      time = 1000 + tick * 1000 / 60
+    }
+  }
+}
+
+describe("the automatic picture quality", () => {
+  it("goes down on a slow graphics card, and up again on a display of 60 Hz once the card is fast enough", async () => {
+    const card = await darkroom()
+    const { frame, log } = page()
+    while (!log.includes("ready")) {
+      await frame(card)
+      await new Promise(done => setTimeout(done))
+    }
+    const width = async (count: number, cost: number, screen = "duel") => {
+      for (let i = 0; i < count; i++) await frame(card, { cost, screen })
+      return card.size("traced")![0]
+    }
+    // The large sky is for a card that has shown it can take it.
+    expect(card.size("sky")).toEqual([2048, 1024])
+    expect(await width(200, 6)).toBe(850)
+    expect(card.size("sky")).toEqual([4096, 2048])
+    // A photograph takes long, and says nothing about the game.
+    expect(await width(100, 40, "photo")).toBe(850)
+    expect(await width(200, 30)).toBe(380)
+    expect(await width(300, 6)).toBe(850)
+  })
+})
+
+describe("a graphics card that is lost while the shaders compile", () => {
+  it("does not fail the game, because another device takes over", async () => {
+    const [first, second] = [await darkroom(), await darkroom()]
+    const { frame, log } = page()
+    await frame(first)
+    first.gpu.dispose()
+    await vi.waitFor(async () => {
+      await frame(second)
+      expect(log).toContain("ready")
+    })
+    expect(log).toEqual(["ready"])
+  })
+})

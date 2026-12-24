@@ -23,7 +23,7 @@ export class SceneBuffer {
     return this.#frame
   }
 
-  write(shot: Shot, render: readonly [number, number], output: readonly [number, number], jitter: readonly [number, number], quality: number) {
+  write(shot: Shot, render: readonly [number, number], output: readonly [number, number], jitter: readonly [number, number]) {
     const { data } = this
     const fresh = this.#frame === 0 || shot.cut
     if (!fresh) data.copyWithin(offsets.before, offsets.camera, offsets.camera + strides.camera)
@@ -31,7 +31,7 @@ export class SceneBuffer {
     if (fresh) data.copyWithin(offsets.before, offsets.camera, offsets.camera + strides.camera)
     const m = shot.mood
     data.set([render[0], render[1], 1 / render[0], 1 / render[1]], offsets.size)
-    data.set([shot.seconds, shot.step, this.#frame, quality], offsets.clock)
+    data.set([shot.seconds, shot.step, this.#frame, 0], offsets.clock)
     data.set([...normalize(m.sun), m.sunSoftness], offsets.sun)
     data.set([...m.sunColor, m.sunDisc], offsets.sunColor)
     data.set([...m.ambient, shot.finish.exposure], offsets.ambient)

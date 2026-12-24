@@ -19,6 +19,8 @@ export const mark = 1.3
 export const entrance = { from: 20, to: 140, distance: 2.1 } as const
 /** The winner of a round turns to `victory` on this tick of `broken`. */
 export const victoryAt = 150
+/** Ticks both fighters stand still for the flash of an Art, and for the last blow of a round. */
+export const freezes = { art: 24, broken: 32 } as const
 /** During `whole` the winner is back on the mark by the first tick, and full health is back by the last. */
 export const rebuild = { walked: 120, from: 40, to: 140 } as const
 
@@ -122,8 +124,9 @@ export const impactKinds = [
 /** What makes a blow special. A `counter` hits somebody who was attacking or mending, a `punish` one who had missed. */
 export const impactNotes = ["counter", "punish", "tech", "armour"] as const
 /**
- * Something that happened at a place and a tick. The last few stay in the model, so sparks, sounds and camera shake
- * are read from state. A rollback that takes a hit back takes its sparks back with it.
+ * Something that happened at a place and a tick. The last few stay in the model, so a view reads them like everything
+ * else. When a rollback takes a hit back, its flash, its ring and its light go with it. Sparks that have already flown
+ * stay, and the sounds wait until a hit is confirmed.
  */
 export const Impact = Schema.Struct({
   id: Schema.Int,
@@ -147,9 +150,23 @@ export type Phase = typeof Phase.Type
 export const Level = Schema.Literals([0, 1, 2])
 export type Level = typeof Level.Type
 
+/** What the CPU can set its mind on. `cpu/play.ts` turns each into the controls to hold. */
+export const Plan = Schema.Literals([
+  "wait", "string", "cover", "brace", "back", "sway", "dash", "retreat", "leap", "hop", "hurdle", "catch", "tech",
+  "mend"
+])
+export type Plan = typeof Plan.Type
+/** The strings of attacks it has practised. `cpu/routes.ts` spells them out. */
+export const Route = Schema.Literals([
+  "jab", "jabs", "jabsRush", "jabsLaunch", "jabsArt", "low", "lows", "lowsRush", "lowsArt", "palm", "palmWave",
+  "palmRush", "palmArt", "overhead", "launch", "launchRise", "launchAir", "rush", "rise", "wave", "grab", "landed",
+  "art"
+])
+export type Route = typeof Route.Type
+
 /** What the CPU is up to. It lives in the model because it is part of the deterministic fight. */
 export const Mind = Schema.Struct({
-  plan: Schema.String,
+  plan: Plan,
   /** Ticks left before it thinks again. */
   ticks: Schema.Int,
   /** The controls the plan keeps held. */
@@ -159,7 +176,7 @@ export const Mind = Schema.Struct({
   felt: Schema.Int,
   shot: Schema.Int,
   /** The string of attacks it is playing and how far it has come. */
-  route: Schema.String,
+  route: Schema.NullOr(Route),
   step: Schema.Int,
   /** 0..100, how much the opponent has been guarding lately. */
   turtle: Schema.Int

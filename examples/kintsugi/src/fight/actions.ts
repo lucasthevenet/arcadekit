@@ -5,12 +5,10 @@ import { reachBox } from "./boxes.ts"
 import { command, forget, type Command } from "./commands.ts"
 import { Bit, held } from "./controls.ts"
 import { pour } from "./mend.ts"
-import type { Look } from "./model.ts"
+import { freezes, type Look } from "./model.ts"
 import { gaits, isMove, moves, moveTicks, prejump, wakeTicks } from "./moves.ts"
 import { loose } from "./shots.ts"
 
-/** Ticks both fighters stand still while an Art flashes. */
-const flash = 24
 /** A dash may turn into anything else from this frame on. */
 const dashCancel = 7
 const parryPose = 22
@@ -50,6 +48,7 @@ export function act(b: Bout, seat: Look, threat: boolean) {
 function proceed(b: Bout, seat: Look) {
   const f = b.f[seat]
   const { action } = f
+  if (isMove(action)) return strike(b, seat)
   const gait = gaits[f.look]
   switch (action) {
     case "down":
@@ -79,8 +78,25 @@ function proceed(b: Bout, seat: Look) {
       return
     case "mend":
       return pour(b, seat)
+    // Nothing happens in these until the stun, the hands or the phase of the round ends them.
+    case "idle":
+    case "walk":
+    case "crouch":
+    case "land":
+    case "block":
+    case "crouchBlock":
+    case "hurtHigh":
+    case "hurtLow":
+    case "stagger":
+    case "launched":
+    case "held":
+    case "broken":
+    case "enter":
+    case "whole":
+    case "victory":
+      return
     default:
-      if (isMove(action)) strike(b, seat)
+      return action satisfies never
   }
 }
 
@@ -187,6 +203,6 @@ function perform(b: Bout, seat: Look, wanted: Command) {
   if (!isMove(wanted)) return
   f.gold -= moves[f.look][wanted].cost
   if (wanted !== "art") return
-  b.freeze = flash
+  b.freeze = freezes.art
   impact(b, { kind: "art", x: f.x, y: 1.3, toward: f.facing, strength: 4, by: seat })
 }

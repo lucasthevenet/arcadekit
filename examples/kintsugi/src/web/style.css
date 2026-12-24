@@ -74,7 +74,8 @@ kbd svg { width: 1em; height: 1em; fill: none; stroke: currentColor; stroke-widt
   .basics th small { display: inline; margin: 0 0 0 .8em; max-width: none }
   .basics li { grid-template-columns: calc(var(--u) * 13) 1fr }
   .moves { margin: 12px 0 0 }
-  .moves header { display: none }
+  .moves :is(td, th) { padding-block: 1px; line-height: 1.2 }
+  .moves kbd { height: 16px; min-width: 16px }
   .results { padding-block: calc(var(--u) * 2.6) }
   .results h2 { font-size: calc(var(--u) * 4.2); white-space: nowrap }
   .results header .giant { font-size: calc(var(--u) * 9) }

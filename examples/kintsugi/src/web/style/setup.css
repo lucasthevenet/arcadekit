@@ -45,7 +45,7 @@
 .spine .dial .label { display: none }
 .spine .dial .value { min-width: 0; font: inherit }
 .grades { display: inline-flex; gap: 1.1em }
-.grades span { opacity: .55 }
+.grades span { opacity: .55; cursor: pointer }
 .grades .chosen { opacity: 1; border-bottom: .12em solid var(--gold) }
 .spine .dial.on .grades .chosen { border-color: currentColor }
 .spine .begin { font-size: calc(var(--u) * 5.4); margin-top: calc(var(--u) * .6) }

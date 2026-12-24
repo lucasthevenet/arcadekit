@@ -10,7 +10,34 @@ fn goldLeaf(m: Material, amount: f32) -> Material {
   return o;
 }
 
-fn skin(i: u32, local: vec3f, normal: vec3f, fine: bool) -> Material {
+/** How near the camera has to be, in metres, before Tetsu's armour gets its fine normals. 0 turns them off. */
+const FINE = 4.0;
+
+/**
+ * A brick is too soft for rope and lacing up close, so four more looks at the sculpture find which way its real surface
+ * faces. The eye looks along `rd` from `away` metres. One call site in a loop keeps the shader small.
+ */
+fn fineNormal(i: u32, local: vec3f, normal: vec3f, rd: vec3f, away: f32) -> vec3f {
+  let part = scene.parts[i];
+  let corners = array<vec3f, 4>(vec3f(1, -1, -1), vec3f(-1, -1, 1), vec3f(-1, 1, -1), vec3f(1, 1, 1));
+  let px = max(away * scene.camera.eye.w * 2.0 * scene.size.w, 0.0003);
+  let looks = select(0, 4, part.look.w == 1.0 && away < FINE);
+  var slope = vec3f(0.0);
+  for (var k = 0; k < looks; k++) {
+    let p = local + part.look.xyz + corners[k] * max(px * 0.5, 0.0004);
+    slope += corners[k] * tetsuCast(u32(part.state.y), p, px).d;
+  }
+  if (dot(slope, slope) < 1e-12) { return normal; }
+  // The sculptor does not know about holes. Below the original surface the brick stays right.
+  let deep = textureSampleLevel(form, linear, brick(part.size.w, local, part.size.xyz), 0.0).y;
+  let whole = smoothstep(-0.0024, -0.0008, deep);
+  let sharp = normalize(turnWorld(i, slope));
+  let n = normalize(mix(normal, sharp, whole * (1.0 - smoothstep(FINE * 0.75, FINE, away))) + normal * 1e-3);
+  // It must not turn away from the eye, or a reflection would start into the armour.
+  return normalize(n - rd * max(dot(n, rd) + 0.05, 0.0));
+}
+
+fn skin(i: u32, local: vec3f, normal: vec3f) -> Material {
   let part = scene.parts[i];
   let p = local + part.look.xyz;
   let uvw = brick(part.size.w, local, part.size.xyz);

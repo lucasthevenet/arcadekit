@@ -40,7 +40,7 @@ export interface Blow {
 const opposite = (side: 1 | -1): 1 | -1 => side === 1 ? -1 : 1
 
 /** Would this fighter's guard catch the move? Holding away is enough, but the height has to be right. */
-export function guards(f: Body, pad: number, move: Move, toward: 1 | -1): boolean {
+function guards(f: Body, pad: number, move: Move, toward: 1 | -1): boolean {
   if (airborne(f) || !(guarding(f) || free(f)) || move.guard === "none") return false
   if (!guarding(f) && !held(pad, toward === 1 ? Bit.Right : Bit.Left)) return false
   const crouching = held(pad, Bit.Down)

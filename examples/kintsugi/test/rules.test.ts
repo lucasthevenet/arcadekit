@@ -1,8 +1,12 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { arena, bar, maxCombo, maxGold, maxHealth, phaseTicks, roundTicks, type DuelProps } from "../src/fight/model.ts"
+import { Bit } from "../src/fight/controls.ts"
+import {
+  arena, bar, maxCombo, maxGold, maxHealth, phaseTicks, roundTicks, type DuelProps, type Fighter
+} from "../src/fight/model.ts"
 import { moves, moveTicks, throwing, wakeTicks } from "../src/fight/moves.ts"
-import { enter, hall, type Hall } from "./dojo.ts"
+import { advance, begin } from "../src/fight/rules.ts"
+import { dice, enter, hall, type Hall, plain } from "./dojo.ts"
 
 const sagi = moves[0]
 const fight = (name: string, play: (h: Hall) => void, props?: Partial<DuelProps>) =>
@@ -30,6 +34,22 @@ describe("attacks", () => {
     expect(health).toBe(maxHealth - comboDamage)
     expect(comboDamage).toBeGreaterThan(sagi.jab.damage + sagi.cross.damage)
     expect(wounds.map(wound => wound.size)).toEqual([1, 1, 2])
+  })
+
+  fight("land a whole string without falling behind", h => {
+    h.meet()
+    bruise(h)
+    h.move(1, -1)
+    h.tap(1, "Special")
+    h.until(() => h.fighter(0).combo === 6)
+    h.move(1, 0)
+    const { health } = h.fighter(0)
+    // Both go on as quickly as they can, so whoever is free later is the only one to be hit.
+    h.until(() => {
+      for (const seat of [0, 1] as const) h.hold(seat, "Light", h.state().tick % 2 === 0)
+      return h.fighter(1).health < maxHealth || h.fighter(0).health < health
+    })
+    expect(h.fighter(0).health).toBeLessThan(health)
   })
 
   fight("remember a button pressed during hitstop", h => {
@@ -291,6 +311,35 @@ describe("the arena", () => {
     h.story.tick(400)
     expect(h.gap()).toBeCloseTo(arena.apart, 5)
   })
+  it("is as fair to one seat as to the other, also at the edge of the lake", () => {
+    /** Hands that push one way for a while and strike at random. */
+    const wild = (roll: () => number) => {
+      const ways = [Bit.Left, Bit.Right, Bit.Left | Bit.Down, Bit.Right | Bit.Up, 0] as const
+      let way = 0
+      return () => {
+        if (roll() < 0.05) way = ways[Math.floor(roll() * 5)]!
+        return way | (roll() < 0.6 ? Bit.Light << Math.floor(roll() * 7) : 0)
+      }
+    }
+    const swap = (hands: number) =>
+      hands & ~(Bit.Left | Bit.Right) | (hands & Bit.Left ? Bit.Right : 0) | (hands & Bit.Right ? Bit.Left : 0)
+    const seen = ({ action, frame, gold, health, x }: Fighter, side: 1 | -1) =>
+      ({ action, frame, gold, health, x: Number((x * side).toFixed(6)) + 0 })
+    for (let seed = 0; seed < 16; seed++) {
+      const looks = [seed & 1, seed >> 1 & 1] as DuelProps["looks"]
+      const [one, two] = [wild(dice(seed)), wild(dice(seed + 100))]
+      const props: DuelProps = { ...plain, looks }
+      const mirror: DuelProps = { ...plain, looks: [looks[1], looks[0]] }
+      let a = begin(props)
+      let b = begin(mirror)
+      for (let tick = 0; tick < 3000; tick++) {
+        const [p, q] = [one(), two()]
+        a = advance(a, props, [p, q], () => 0.5).next
+        b = advance(b, mirror, [swap(q), swap(p)], () => 0.5).next
+        expect(b.fighters.map(f => seen(f, -1))).toEqual([seen(a.fighters[1], 1), seen(a.fighters[0], 1)])
+      }
+    }
+  })
   fight("two taps of a direction make a dash", h => {
     h.move(0, 1)
     h.story.tick(2)
@@ -407,6 +456,21 @@ describe("rounds", () => {
     const rounds = h.story.emitted.filter(message => message.tag === "RoundWon")
     expect(rounds.map(message => message.body)).toMatchObject([{ winner: 1, round: 1 }])
     expect(h.fighter(1).wins).toBe(1)
+  })
+  fight("wait for a throw that has caught somebody when the time runs out", h => {
+    h.meet()
+    bruise(h)
+    calm(h)
+    h.meet()
+    h.until(() => h.state().clock === throwing.hold, roundTicks)
+    h.tap(0, "Grab")
+    h.until(() => h.state().phase === "broken")
+    // Seat 0 was behind until the slam.
+    expect(h.state()).toMatchObject({ clock: 0, winner: 0 })
+    const { health } = h.fighter(1)
+    expect(health).toBe(maxHealth - sagi.grab.damage)
+    h.story.tick(phaseTicks.broken - 1)
+    expect([h.fighter(0).health > 0, h.fighter(1).health]).toEqual([true, health])
   })
   fight("can end in a draw", h => {
     h.story.tick(roundTicks)

@@ -31,6 +31,9 @@ export class Emitter implements Sparks {
   }
 }
 
+/** What a push on the lake that is repeated in every frame counts in this one. It is tuned for sixty frames a second. */
+export const share = (step: number) => Math.min(2, step * 60)
+
 /** Turns a rate per second into whole particles, whatever the frame rate is. */
 export function meter() {
   const owed = new Map<string, number>()

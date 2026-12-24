@@ -75,7 +75,7 @@ fn fs_main(v: V, @builtin(front_facing) facingUs: bool) -> @location(0) vec4f {
   if (open <= 0.0 || (v.look.y < 0.5 && facingUs == flipped)) { discard; }
   let seen = normalize(v.still - eyeFor(how.view.x));
   var n = normalize(across + vec3f(0.0, 0.0, 1e-9)); n = select(n, -n, dot(n, seen) > 0.0);
-  let facing = abs(dot(n, seen)); let bounce = reflect(seen, n);
+  let facing = min(abs(dot(n, seen)), 1.0); let bounce = reflect(seen, n);
   let sky = skySeen(normalize(vec3f(bounce.x, abs(bounce.y) + 0.03, bounce.z)));
   var c = vec3f(0.0); var hide = 1.0; let t = v.seconds; let seed = v.look.w * 13.0;
   if (v.look.y < 0.5) {

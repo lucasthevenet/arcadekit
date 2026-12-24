@@ -10,6 +10,8 @@ export interface Aftermath {
   /** 0..1 */
   readonly shake: number
   readonly flash: number
+  /** 0..1, how far the light of the whole stage whitens. */
+  readonly struck: number
   readonly print?: Pick<Print, "style" | "amount">
   /** Colours that part at the edge of the lens. */
   readonly split: number
@@ -106,6 +108,7 @@ export function aftermath(impact: Impact, author: Look, at: V3, age: number): Af
     }).filter(shock => shock.push > 0.0015),
     shake: f.shake * Math.exp(-age / (5 + f.shake * 9)),
     flash: f.flash * clamp(1 - age / 2.4),
+    struck: impact.kind === "break" ? Math.exp(-age / 16) : 0,
     ...(print && print.amount > 0 ? { print } : {}),
     split: f.shake * Math.exp(-age / 5)
   }

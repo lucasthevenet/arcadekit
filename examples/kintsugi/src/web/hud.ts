@@ -18,7 +18,6 @@ export function duelScreen(world: World, link?: () => LinkStats | undefined) {
       if (!game) return h.div.class("duel")
       const { boxes, drill, mode, screen, touch } = game
       const [a, b] = m.fighters
-      const training = mode === "training"
       const shown = (screen === "duel" || screen === "pause") && m.phase !== "over"
       if (!shown) return h.div.class("duel")
       const words = (seat: Look) => h.div.key("words" + seat).class("words", seat === 0 ? "west" : "east").children(
@@ -27,15 +26,15 @@ export function duelScreen(world: World, link?: () => LinkStats | undefined) {
       return h.div.class("duel", screen === "pause" && "held", touch && "touched").attr("data-phase", m.phase).children(
         boxes ? boxLayer(h, m, world.project) : null,
         m.phase === "enter" ? null : h.div.key("hud").class("hud").children(
-          side(h, a, 0, training), clock(h, m, training), side(h, b, 1, training),
-          hoard(h, a, 0), hoard(h, b, 1), words(0), words(1)
+          side(h, a, 0, mode), clock(h, m, mode === "training"), side(h, b, 1, mode),
+          hoard(h, a, 0, mode), hoard(h, b, 1, mode), words(0), words(1)
         ),
         caption(h, m),
-        announcement(h, m, training),
+        announcement(h, m, mode),
         boxes ? framePanel(h, m, drill) : null,
         mode === "link" ? linkPanel(h, link?.()) : null,
         touch && screen === "duel" ? thumbpad(h, a) : null,
-        h.p.key("news").class("unseen").attr("aria-live", "polite").children(spokenNews(m))
+        h.p.key("news").class("unseen").attr("aria-live", "polite").children(spokenNews(m, mode))
       )
     }
   })

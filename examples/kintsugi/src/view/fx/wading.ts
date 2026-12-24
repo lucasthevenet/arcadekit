@@ -3,7 +3,7 @@ import type { V3 } from "../../rig/math.ts"
 import { parts } from "../../rig/parts.ts"
 import type { Moment } from "../../rig/moment.ts"
 import { splash } from "./blows.ts"
-import type { Emitter } from "./emitter.ts"
+import { share, type Emitter } from "./emitter.ts"
 
 /** The height of a joint at which its piece touches the lake. */
 const waterline = parts.map(({ kind }) => (kind === "foot" ? 0.125 : 0.07))
@@ -35,12 +35,12 @@ export function createWading(out: Emitter) {
           if (force > 0.12) splash(out, at[0], at[2], force * 0.45)
         } else if (at[1] < line && along > 0.5) {
           // A foot that is dragged through the water makes a bow wave.
-          drops.push({ x: at[0], z: at[2], radius: 0.09, push: -Math.min(0.006, along * 0.0016) })
+          drops.push({ x: at[0], z: at[2], radius: 0.09, push: -Math.min(0.006, along * 0.0016) * share(step) })
         }
       })
     })
     // Even somebody who stands still is not quite still.
-    if (seconds - calm > 1.1) {
+    if (step > 0 && seconds - calm > 1.1) {
       calm = seconds
       const [seat, foot] = [Math.floor(seconds * 3.7) % 2, feet[Math.floor(seconds * 1.9) % 2]!]
       const at = bodies[seat]?.frames[foot]?.at

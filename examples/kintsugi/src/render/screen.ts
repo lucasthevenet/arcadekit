@@ -15,10 +15,13 @@ export function createScreen(options: {
   readonly onError?: V.GpuErrorListener
   readonly onReady?: () => void
   readonly onFail?: (cause: unknown) => void
+  /** Milliseconds from the start of a frame until the graphics card had drawn it. Photographs are not measured. */
+  readonly onCost?: (ms: number) => void
 }) {
   let renderer: Renderer | undefined
   let shot: Shot | undefined
   let exposure: Exposure | undefined
+  let measuring = false
   const bindings: Record<string, unknown> = {}
   const builder = Vgpu.configure({
     init: { powerPreference: "high-performance" },
@@ -26,7 +29,10 @@ export function createScreen(options: {
     beforeRender(gpu, surface) {
       if (renderer?.gpu !== gpu) {
         renderer = new Renderer(gpu, options.quality())
-        renderer.ready.then(() => options.onReady?.(), cause => options.onFail?.(cause))
+        renderer.ready.then(() => options.onReady?.(), cause => {
+          // A device that was lost while it compiled has not failed: the adapter opens another one, and we begin again.
+          if (!gpu.disposed) options.onFail?.(cause)
+        })
       }
       const canvas = gpuCanvas(surface)
       if (canvas && options.size) {
@@ -34,10 +40,23 @@ export function createScreen(options: {
         if (surface.size[0] !== w || surface.size[1] !== h) surface.resize([w, h])
       }
       renderer.quality = options.quality()
-      if (shot) renderer.render(shot, surface, exposure)
+      if (shot) {
+        const began = performance.now()
+        renderer.render(shot, surface, exposure)
+        if (renderer.live && !exposure) measure(gpu, began)
+      }
       Object.assign(bindings, renderer.output)
     }
   })
+  /** One frame at a time, or the time spent waiting behind other frames would count as well. */
+  function measure(gpu: V.Gpu, began: number) {
+    if (measuring || !options.onCost) return
+    measuring = true
+    gpu.gpu.queue.onSubmittedWorkDone().then(() => options.onCost?.(performance.now() - began), () => {})
+      .finally(() => {
+        measuring = false
+      })
+  }
   return {
     builder,
     present: { shader: presentShader, bindings },
@@ -52,11 +71,7 @@ export function createScreen(options: {
     },
     get live() {
       return renderer?.live ?? false
-    },
-    get timings() {
-      return Object.fromEntries(renderer?.timings ?? [])
-    },
-    settled: () => renderer?.gpu.gpu.queue.onSubmittedWorkDone()
+    }
   }
 }
 const gpuCanvas = (surface: V.Surface) => (surface as { readonly canvas?: HTMLCanvasElement }).canvas

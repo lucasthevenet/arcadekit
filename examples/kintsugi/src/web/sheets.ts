@@ -1,18 +1,20 @@
 import { Input } from "arcadekit"
 import { moves } from "../fight/moves.ts"
 import type { Look } from "../fight/model.ts"
-import { type GameModel, loudest, pictures } from "../game/menu.ts"
+import { type GameModel, loudest, Menu, pictures } from "../game/menu.ts"
 import { commands, entries } from "./catalogue.ts"
 import { bowl } from "./drawings.ts"
 import { brushed, type Children, type Drawer, type H } from "./ink.ts"
-import { cap, capsOf, deeds } from "./keys.ts"
+import { cap, deeds, keysOf } from "./keys.ts"
 
 /** The sound, the picture and the comfort of the player, on one sheet. */
 export function settingsSheet(h: H, { settings }: GameModel, menu: Drawer) {
-  const ticks = (n: number) =>
-    h.span.class("ticks").children(...Array.from({ length: loudest }, (_, i) => h.i.class(i < n && "full")))
-  const volume = (id: "music" | "sounds", label: string) =>
-    menu.dial(id, label, `${settings[id]} of ${loudest}`, { now: settings[id], most: loudest }, ticks(settings[id]))
+  const volume = (id: "music" | "sounds", label: string) => {
+    const now = settings[id]
+    const ticks = Array.from({ length: loudest }, (_, i) =>
+      h.i.class(i < now && "full").on("click", Menu.Change({ settings: { ...settings, [id]: i + 1 } })))
+    return menu.dial(id, label, `${now} of ${loudest}`, { now, most: loudest }, h.span.class("ticks").children(...ticks))
+  }
   const toggle = (id: "muted" | "shake" | "flashes", label: string) => {
     const text = settings[id] ? "On" : "Off"
     return menu.dial(id, label, text, { now: Number(settings[id]), most: 1 }, text)
@@ -64,14 +66,14 @@ function basics(h: H, bound: Input.Bound) {
       h.thead(h.tr(
         h.th(), ...["Player one", "Player two", "Gamepad"].map(who => h.th.attr("scope", "col").children(who))
       )),
-      h.tbody(...deeds.map(({ action, name, note }) =>
-        h.tr.key(action.id).children(
-          h.th.attr("scope", "row").children(name, note ? h.small(note) : null),
-          h.td(...capsOf(h, bound, 0, action, "keyboard")),
-          h.td(...capsOf(h, bound, 1, action, "keyboard")),
-          h.td(...capsOf(h, bound, 0, action, "pad"))
+      h.tbody(...deeds.map(deed => {
+        const keys = (seat: number, device: "keyboard" | "pad") =>
+          h.td(...keysOf(deed, bound, seat, device).map(key => cap(h, key)))
+        return h.tr.key(deed.name).children(
+          h.th.attr("scope", "row").children(deed.name, deed.note ? h.small(deed.note) : null),
+          keys(0, "keyboard"), keys(1, "keyboard"), keys(0, "pad")
         )
-      ))
+      }))
     )
   )
 }

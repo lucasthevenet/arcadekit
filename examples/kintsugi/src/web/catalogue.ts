@@ -41,7 +41,22 @@ export const entries: readonly [Entry, Entry] = [
     }
   }
 ]
-export const nameOf = (look: Look) => entries[look].name
+
+/** Who stands on which side. */
+export const seats: Readonly<Record<Mode, readonly [string, string]>> = {
+  cpu: ["You", "The machine"],
+  versus: ["Player one", "Player two"],
+  training: ["You", "Your partner"],
+  link: ["You", "The far end"]
+}
+/** A fighter with whose it is, such as "Your Sagi" or "The machine’s Tetsu". */
+export function ownedName(mode: Mode, seat: Look, look: Look) {
+  const who = seats[mode][seat]
+  return `${who === "You" ? "Your" : `${who}’s`} ${entries[look].name}`
+}
+/** What a fighter is called. The name alone cannot tell two of the same apart. */
+export const nameOf = (mode: Mode, looks: readonly [Look, Look], seat: Look) =>
+  looks[0] === looks[1] ? ownedName(mode, seat, looks[seat]) : entries[looks[seat]].name
 
 export const numerals = ["一", "二", "三"] as const
 export const ordinals = ["one", "two", "three"] as const
@@ -63,6 +78,8 @@ export const commands: readonly { readonly id: MoveId; readonly input: string; r
   { id: "palm", input: "Heavy" },
   { id: "overhead", input: "→ Heavy", note: "Guard high" },
   { id: "launcher", input: "↓ Heavy", note: "Lifts" },
+  { id: "airLight", input: "Light in the air", note: "Guard high" },
+  { id: "airHeavy", input: "Heavy in the air", note: "Guard high" },
   { id: "wave", input: "Special" },
   { id: "rush", input: "→ Special" },
   { id: "rise", input: "↓ Special" },

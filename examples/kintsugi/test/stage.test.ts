@@ -59,7 +59,8 @@ describe("stage", () => {
       starts.push(times.find(t => lightningAt(t) > 0)!)
       expect(strikes(slot * strike, (slot + 1) * strike - 0.01)).toBe(true)
     }
-    for (let i = 1; i < starts.length; i++) expect(starts[i]! - starts[i - 1]!).toBeGreaterThan(1.5)
+    // The replay of a knockout shows a little less than 3.4 seconds over and over, and never two strikes of them.
+    for (let i = 1; i < starts.length; i++) expect(starts[i]! - starts[i - 1]!).toBeGreaterThan(3.4)
     for (const tick of seconds.map(t => Math.round(t * 60))) {
       expect(setting({ ...at(1), tick }, 0).mood.lightning).toBe(0)
       expect(setting({ ...at(2), tick }, 0).mood.lightning).toBe(0)
@@ -74,7 +75,7 @@ describe("stage", () => {
       const power = thunderBetween(tick - 1, duel)
       if (power > 0) heard++
       seen = Math.max(seen, setting(duel, 0).mood.lightning)
-      expect(setting(duel, 0, 0, 0).mood.lightning).toBe(0)
+      expect(setting(duel, 0, 0, { lightning: 0, struck: 0 }).mood.lightning).toBe(0)
       expect(thunderBetween(tick - 1, { ...at(2), tick })).toBe(0)
     }
     expect(heard).toBe(10)

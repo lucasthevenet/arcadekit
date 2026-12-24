@@ -18,9 +18,10 @@
 .pause .dial .value { width: 5em; min-width: 0 }
 .settings .dial .value { width: 9em; min-width: 0 }
 .settings > .item { display: block; margin-top: calc(var(--u) * 3); font-size: max(17px, calc(var(--u) * 2.1)) }
-.ticks { display: inline-flex; gap: .26em; align-items: flex-end; height: 1.3em }
-.ticks i { width: .34em; height: 45%; background: currentColor; opacity: .3 }
-.ticks i.full { height: 100%; opacity: 1 }
+.settings .ticks { display: inline-flex; height: 1.3em }
+/* The space between two ticks belongs to them, so a click never falls through. */
+.settings .ticks i { width: .6em; background: linear-gradient(currentColor 0 0) 50% 100% / .34em 45% no-repeat; opacity: .3; cursor: pointer }
+.settings .ticks i.full { background-size: .34em 100%; opacity: 1 }
 
 .results { width: calc(var(--u) * 43) }
 .results header { display: flex; align-items: center; gap: calc(var(--u) * 1.8) }
@@ -56,9 +57,10 @@
 .moves.tetsu header .giant { color: var(--vermilion) }
 .moves header h2 { margin-bottom: .15em }
 .moves table { margin-top: calc(var(--u) * .6) }
-.moves :is(td, th) { padding-top: .3em; padding-bottom: .3em }
+.moves :is(td, th) { padding-top: .2em; padding-bottom: .2em }
 .moves .n { text-align: right; padding-right: 2.2em }
 .moves td.n { font-weight: 600 }
+@media (max-height: 620px) { .moves header { display: none } }
 
 .bowl { width: 100%; overflow: visible; fill: none; stroke: var(--ink); stroke-width: 2.4; stroke-linejoin: round; stroke-linecap: round }
 .bowl .body, .bowl .rim { fill: #fbf6ec }

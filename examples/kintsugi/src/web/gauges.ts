@@ -1,10 +1,13 @@
-import { bar, type DuelState, type Fighter, type Look, maxGold, roundsToWin, roundTicks } from "../fight/model.ts"
-import { entries, numerals, ordinals } from "./catalogue.ts"
+import {
+  bar, type DuelState, type Fighter, type Look, maxGold, maxHealth, roundsToWin, roundTicks
+} from "../fight/model.ts"
+import type { Mode } from "../game/menu.ts"
+import { entries, numerals, ordinals, ownedName } from "./catalogue.ts"
 import { brushed, type H } from "./ink.ts"
 import { shards, slant, strip, veins } from "./shards.ts"
 
 /** Ticks a finished combo stays readable. */
-export const lingering = 45
+const lingering = 45
 const three = [0, 1, 2] as const
 
 /** The health of one seat. It empties from the outer end, so what is left always meets at the clock. */
@@ -18,7 +21,7 @@ function porcelain(h: H, f: Fighter, seat: Look) {
     preserveAspectRatio: "none", "aria-hidden": "true"
   }).children(
     h.path.attrs({ class: "bed", d: `M${-slant} 0H${width}V${height}H${slant}Z` }),
-    h.g.attrs({ class: "ghost", style: `transform:scaleX(${(ghost / 1000).toFixed(3)})` }).children(
+    h.g.attrs({ class: "ghost", style: `transform:scaleX(${(ghost / maxHealth).toFixed(3)})` }).children(
       h.path.attr("d", `M${-slant} 0H${width}V${height}H${slant}Z`)
     ),
     ...shards[seat].map(({ d, fall, holds }, i) => {
@@ -32,18 +35,18 @@ function porcelain(h: H, f: Fighter, seat: Look) {
   )
 }
 
-export function side(h: H, f: Fighter, seat: Look, training: boolean) {
+export function side(h: H, f: Fighter, seat: Look, mode: Mode) {
   const { kanji, name } = entries[f.look]
   return h.div.class("side", seat === 0 ? "west" : "east").children(
     h.div.class("strip")
       .attrs({
-        role: "meter", "aria-label": `Health of ${name}`,
-        "aria-valuemin": "0", "aria-valuemax": "1000", "aria-valuenow": `${f.health}`
+        role: "meter", "aria-label": `${ownedName(mode, seat, f.look)}, health`,
+        "aria-valuemin": "0", "aria-valuemax": `${maxHealth}`, "aria-valuenow": `${f.health}`
       })
       .children(porcelain(h, f, seat)),
     h.div.class("plate").children(
       brushed(h, kanji), h.strong(name),
-      training ? null : h.span.class("wins").attr("aria-label", `${f.wins} rounds won`).children(
+      mode === "training" ? null : h.span.class("wins").attr("aria-label", `${f.wins} rounds won`).children(
         ...Array.from({ length: roundsToWin }, (_, i) => h.i.key(String(i)).class(i < f.wins && "won"))
       )
     )
@@ -51,11 +54,11 @@ export function side(h: H, f: Fighter, seat: Look, training: boolean) {
 }
 
 /** Three bars of gold leaf in the bottom corner. One pays for a mend, and all of them for the Art. */
-export function hoard(h: H, f: Fighter, seat: Look) {
+export function hoard(h: H, f: Fighter, seat: Look, mode: Mode) {
   const full = Math.floor(f.gold / bar)
   return h.div.class("hoard", seat === 0 ? "west" : "east", f.gold === maxGold && "brim")
     .attrs({
-      role: "meter", "aria-label": "Gold",
+      role: "meter", "aria-label": `${ownedName(mode, seat, f.look)}, gold`,
       "aria-valuemin": "0", "aria-valuemax": `${maxGold}`, "aria-valuenow": `${f.gold}`
     })
     .children(

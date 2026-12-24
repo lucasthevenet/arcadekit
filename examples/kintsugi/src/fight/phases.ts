@@ -1,16 +1,14 @@
 import { airborne, begin, free, impact, moveOf, other, seats, settle, type Bout } from "./bout.ts"
 import { gild } from "./mend.ts"
 import {
-  entrance, mark, maxGold, maxHealth, rebuild, roundsToWin, victoryAt, type DuelState, type Look, type Phase
+  entrance, freezes, mark, maxGold, maxHealth, rebuild, roundsToWin, victoryAt, type DuelState, type Look, type Phase
 } from "./model.ts"
 
 export type Verdict =
   | { readonly _tag: "RoundWon"; readonly winner: -1 | 0 | 1; readonly round: number }
   | { readonly _tag: "MatchWon"; readonly winner: -1 | 0 | 1; readonly ticks: number }
-export type Winner = DuelState["winner"]
+type Winner = DuelState["winner"]
 
-/** Ticks the last blow of a round hangs in the air. */
-const lastBlow = 32
 /** In training the health comes back after this many quiet ticks. */
 const quiet = 70
 
@@ -44,7 +42,7 @@ export function decide(b: Bout, timeUp: boolean): Winner {
   for (const seat of seats) {
     if (winner === seat || winner === -1) b.f[seat].wins = Math.min(roundsToWin, b.f[seat].wins + 1)
   }
-  b.freeze = Math.max(b.freeze, lastBlow)
+  b.freeze = Math.max(b.freeze, freezes.broken)
   return winner
 }
 

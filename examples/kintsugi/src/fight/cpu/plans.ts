@@ -1,9 +1,9 @@
 import { Bit } from "../controls.ts"
-import { arena, bar, maxHealth, maxSeams, type Fighter } from "../model.ts"
+import { arena, bar, maxHealth, maxSeams, type Fighter, type Plan, type Route } from "../model.ts"
 import { gaits } from "../moves.ts"
 import { plan, string, type Sight } from "./mind.ts"
 import { punishment } from "./notice.ts"
-import { reach, type Route } from "./routes.ts"
+import { reach } from "./routes.ts"
 
 type Idea = readonly [weight: number, act: () => void]
 
@@ -25,7 +25,7 @@ export function choose(s: Sight) {
   const { bold, pause, routes } = skill
   const some = (low: number, high: number) => low + Math.floor(roll() * (high - low))
   const go = (route: Route, patience?: number) => () => string(s, route, patience)
-  const say = (name: string, ticks: number, hold = 0) => () => plan(s, name, ticks, hold)
+  const say = (name: Plan, ticks: number, hold = 0) => () => plan(s, name, ticks, hold)
   const ready = me.gold >= 3 * bar
   const finish = ready && foe.health < 430
   const open = me.wounds.reduce((n, wound) => n + Number(wound.mended < 0), 0)

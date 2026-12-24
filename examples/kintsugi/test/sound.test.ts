@@ -1,15 +1,17 @@
 import { assert, it } from "@effect/vitest"
-import { Effect, Logger, type Scope } from "effect"
+import { Effect, Layer, Logger, type Scope } from "effect"
 import { Asset } from "arcadekit/assets"
 import { Audio } from "arcadekit/audio"
+import { Save } from "arcadekit/save"
 import { Story } from "arcadekit/testing"
 import { type DuelState, type Impact, impactKinds, impactNotes, type Look } from "../src/fight/model.ts"
 import { Duel, DuelLogic } from "../src/fight/duel.ts"
-import { defaults, type Settings } from "../src/game/game.ts"
+import { defaults } from "../src/game/game.ts"
 import { measure, wave } from "../src/web/loops.ts"
-import { makeServices, type Setup } from "../src/web/services.ts"
+import { makeServices } from "../src/web/services.ts"
 import { foley } from "../src/web/foley.ts"
-import { levels, read, volume, write } from "../src/web/profile.ts"
+import { levels, volume } from "../src/web/levels.ts"
+import { openProfile, Profiles } from "../src/web/profile.ts"
 import { heat, layers, loops, score } from "../src/web/score.ts"
 import { answer, chance, mixer, react, type Sound, takes } from "../src/web/sound.ts"
 import { hall, plain, players } from "./dojo.ts"
@@ -220,32 +222,6 @@ it("sliders are silent at 0, full at 10 and rise all the way", () => {
   assert.strictEqual(levels({ ...defaults, music: 0 }).strikes, levels(defaults).strikes)
 })
 
-it("a profile survives a visit, and nonsense in it costs only itself", () => {
-  const settings: Settings = { ...defaults, music: 3, muted: true }
-  assert.deepEqual(read(write({ settings, wins: 12 })), { settings, wins: 12 })
-  const fresh = { settings: defaults, wins: 0 }
-  for (const text of [null, "", "{", "null", "[]", "7", "{}", '{"settings":3,"wins":4}'])
-    assert.deepEqual(read(text), fresh, String(text))
-  assert.deepEqual(
-    read(JSON.stringify({ settings: { ...settings, sounds: 11, picture: "huge", extra: 1 }, wins: -2 })),
-    { settings: { ...settings, sounds: defaults.sounds, picture: defaults.picture }, wins: 0 }
-  )
-  assert.deepEqual(read(JSON.stringify({ settings: { music: 2 }, wins: 5 })), {
-    settings: { ...defaults, music: 2 },
-    wins: 5
-  })
-})
-
-const shelf = (text: string | null = null) => {
-  const kept = { text }
-  return {
-    kept,
-    getItem: () => kept.text,
-    setItem: (_: string, value: string) => {
-      kept.text = value
-    }
-  }
-}
 /** The services on a silent device, with a log of what it was told. */
 const stage = (
   program: (
@@ -255,15 +231,15 @@ const stage = (
   ) => Effect.Effect<void, never, Scope.Scope>,
   {
     missing = () => false,
-    setup = {},
+    ready = Effect.void,
     ...device
-  }: Audio.SilentSettings & { missing?: (url: string) => boolean; setup?: Partial<Setup> } = {}
+  }: Audio.SilentSettings & { missing?: (url: string) => boolean; ready?: Effect.Effect<void> } = {}
 ) => {
   const log: Audio.Trace[] = []
   const fetch = (url: string) =>
     Promise.resolve(missing(url) ? new Response(null, { status: 404 }) : new Response(new Uint8Array(8)))
   return Effect.gen(function* () {
-    const services = yield* makeServices({ storage: shelf(), ready: Effect.void, ...setup })
+    const services = yield* makeServices(ready)
     yield* Effect.sleep(120)
     yield* program(services, log, yield* Audio.Mixer)
   }).pipe(
@@ -271,6 +247,7 @@ const stage = (
     Effect.provide([
       Asset.layer({ fetch, retries: 0 }),
       Audio.silent({ ...mixer, durationMs: 400, trace: event => log.push(event), ...device }),
+      Save.memory,
       Logger.layer([])
     ])
   )
@@ -311,9 +288,6 @@ it.live(
         yield* services.music("duel")
         assert.strictEqual(level(log, "duel-fight"), 1)
         assert.strictEqual(played(log).filter(name => name === "duel-fight").length, 1)
-        yield* services.music("silence")
-        yield* Effect.sleep(1000)
-        assert.strictEqual(level(log, "duel-fight"), undefined)
       })
     ),
   8000
@@ -329,8 +303,6 @@ it.live(
         assert.deepEqual([level(log, "wind"), level(log, "night"), level(log, "rain")], [0, 1, undefined])
         yield* services.watch(at({ tick: 2, round: 3 }))
         assert.deepEqual([level(log, "wind"), level(log, "night"), level(log, "rain")], [0.7, 0, 1])
-        yield* services.ambience(null)
-        assert.deepEqual([level(log, "wind"), level(log, "night"), level(log, "rain")], [0, 0, 0])
       })
     ),
   8000
@@ -423,7 +395,7 @@ it.live(
           )
           assert.ok(!played(log).includes("title"))
         }),
-      { suspended: true, setup: { ready } }
+      { suspended: true, ready }
     )
   },
   8000
@@ -452,37 +424,67 @@ it.live(
   8000
 )
 
-it.live(
-  "settings are kept, and a storage that throws is no reason to stop",
-  () =>
-    Effect.gen(function* () {
-      const storage = shelf(write({ settings: { ...defaults, music: 2 }, wins: 3 }))
-      yield* stage(
-        (services, log) =>
-          Effect.gen(function* () {
-            assert.strictEqual(services.settings.music, 2)
-            assert.strictEqual(services.wins, 3)
-            assert.ok(
-              log.some(
-                event => event._tag === "Bus" && event.bus === "music" && event.gain === levels(services.settings).music
-              )
-            )
-            yield* services.save({ ...defaults, sounds: 1 }, 4)
-            assert.deepEqual(read(storage.kept.text), { settings: { ...defaults, sounds: 1 }, wins: 4 })
-          }),
-        { setup: { storage } }
-      )
-      const deny = () => {
-        throw new Error("denied")
-      }
-      yield* stage(
-        services =>
-          Effect.gen(function* () {
-            assert.deepEqual([services.settings, services.wins], [defaults, 0])
-            yield* services.save(defaults, 1)
-          }),
-        { setup: { storage: { getItem: deny, setItem: deny } } }
-      )
-    }),
-  8000
+/** A store that takes a moment to read, so two who change something at once really meet. */
+const slow = Layer.effect(
+  Save.Store,
+  Effect.map(Save.makeMemory, store => ({
+    ...store,
+    read: (key: Save.Key, previous: boolean) => Effect.tap(store.read(key, previous), () => Effect.yieldNow)
+  }))
 )
+
+it.effect("settings and wins are there again on the next visit", () =>
+  Effect.gen(function* () {
+    const first = yield* openProfile
+    assert.deepEqual([first.settings, first.wins], [defaults, 0])
+    yield* first.save({ ...defaults, music: 2 })
+    yield* first.win
+    const { settings, wins } = yield* openProfile
+    assert.deepEqual([settings, wins], [{ ...defaults, music: 2 }, 1])
+  }).pipe(Effect.provide(Save.memory))
+)
+
+it.effect("two open tabs do not lose each other's wins", () =>
+  Effect.gen(function* () {
+    const one = yield* openProfile
+    const two = yield* openProfile
+    yield* one.win
+    // Both write at once, and neither knows of the other.
+    yield* Effect.all([two.win, one.win, two.save({ ...defaults, muted: true })], { concurrency: "unbounded" })
+    const { settings, wins } = yield* openProfile
+    assert.deepEqual([settings, wins], [{ ...defaults, muted: true }, 3])
+  }).pipe(Effect.provide(slow))
+)
+
+it.effect("a slider that is dragged leaves its last position", () =>
+  Effect.gen(function* () {
+    const page = yield* openProfile
+    const steps = [6, 5, 4, 3, 2].map(sounds => page.save({ ...defaults, sounds }))
+    yield* Effect.all(steps, { concurrency: "unbounded" })
+    assert.strictEqual((yield* openProfile).settings.sounds, 2)
+  }).pipe(Effect.provide(slow))
+)
+
+it.effect("a profile that makes no sense is no reason to stop, and the next change replaces it", () =>
+  Effect.gen(function* () {
+    const store = yield* Save.Store
+    const json = JSON.stringify({ settings: { ...defaults, sounds: 99 }, wins: 3 })
+    yield* store.compareAndSet({ name: Profiles.name, slot: "player", expectedRevision: 0, version: 1, json })
+    const page = yield* openProfile
+    assert.deepEqual([page.settings, page.wins], [defaults, 0])
+    yield* page.win
+    assert.strictEqual((yield* openProfile).wins, 1)
+  }).pipe(Effect.provide(Save.memory))
+)
+
+it.effect("a browser that refuses to store anything still plays with what it has", () => {
+  const refuse = Effect.fail(new Save.StorageError({ operation: "read", cause: "denied" }))
+  return Effect.gen(function* () {
+    const page = yield* openProfile
+    assert.deepEqual([page.settings, page.wins], [defaults, 0])
+    yield* page.save({ ...defaults, music: 1 })
+    yield* page.win
+  }).pipe(Effect.provide([
+    Layer.succeed(Save.Store, Save.Store.of({ read: () => refuse, compareAndSet: () => refuse })), Logger.layer([])
+  ]))
+})

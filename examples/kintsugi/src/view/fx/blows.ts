@@ -14,6 +14,8 @@ export interface Blow {
   readonly author: 0 | 1
   /** 0 when the glaze held, otherwise the size of the new wound. */
   readonly wound: number
+  /** Metres that the light at the point of the blow may spread, or 0 for none. */
+  readonly flare: number
 }
 
 const shards = [6, 14, 34, 72, 120]
@@ -67,7 +69,9 @@ export function strike(out: Emitter, blow: Blow) {
   const { kind, at, toward, strength, victim, author } = blow
   const [x, y] = at
   const flare = (size: number, tone: 0 | 1 | 2 = 0, life = 0.13) =>
-    out.add("flare", 1, size, life, at, { spread: [0, 0, 0], tone, velocity: [toward * 0.02, 0.006, 0] })
+    out.add("flare", Number(blow.flare > 0), Math.min(size, blow.flare), life, at, {
+      spread: [0, 0, 0], tone, velocity: [toward * 0.02, 0.006, 0]
+    })
   const halo = (size: number, tone: 0 | 1 | 2 = 0, life = 0.42) =>
     out.add("halo", 1, size, life, at, { spread: [0, 0, 0], tone })
   switch (kind) {

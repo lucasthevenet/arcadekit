@@ -1,5 +1,6 @@
 import { type DuelState, entrance, type Fighter } from "../fight/model.ts"
 import { gaits, isMove, moves } from "../fight/moves.ts"
+import { stormy } from "../game/storm.ts"
 import { chance, cue, type Cue, ms, type Options, type Sound } from "./sound.ts"
 
 /** Metres that two steps cover, and the share of them a foot stands. The rig walks by the same numbers. */
@@ -73,7 +74,7 @@ export function foley(before: DuelState | undefined, now: DuelState): readonly C
   if (now.phase === "whole" && before.phase !== "whole")
     cues.push(cue("gather", now.tick, 0, { bus: "calls", pan: 0, stray: 0, priority: 7 }))
   // Now and then the storm answers from behind the hills.
-  if (now.round > 2 && now.tick % 300 === 0 && chance(now.tick, 90) < 0.7) {
+  if (now.round >= stormy && now.tick % 300 === 0 && chance(now.tick, 90) < 0.7) {
     cues.push(
       cue("thunder-far", now.tick, 0, {
         bus: "ambience",

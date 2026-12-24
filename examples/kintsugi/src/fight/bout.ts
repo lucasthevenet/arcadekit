@@ -1,6 +1,6 @@
 import type { Pad } from "./controls.ts"
 import {
-  arena, maxImpacts, type Action, type DuelProps, type Fighter, type Impact, type Look, type Shot
+  arena, maxImpacts, type Action, type DuelProps, type Fighter, type Impact, type Look, type Shot, type Stance
 } from "./model.ts"
 import { isMove, moves, type Move, type MoveId } from "./moves.ts"
 
@@ -47,39 +47,22 @@ export const airborne = (f: Fighter) => f.y > 0
 /** The side of the opponent. Two fighters at the same spot keep looking the way they did. */
 export const sideOf = (f: Fighter, foe: Fighter): 1 | -1 => foe.x > f.x ? 1 : foe.x < f.x ? -1 : f.facing
 
-export const free = (f: Fighter) => {
-  if (f.stun > 0) return false
-  switch (f.action) {
-    case "idle":
-    case "walk":
-    case "crouch":
-    case "block":
-    case "crouchBlock":
-    case "parry":
-    case "land":
-      return true
-    default:
-      return false
-  }
+/**
+ * A `free` fighter may do anything, a `busy` one has something to finish first. A `helpless` one has been struck,
+ * floored or thrown and can only wait. Whatever strikes it now adds to the combo.
+ */
+const freedom: Readonly<Record<Stance, "free" | "busy" | "helpless">> = {
+  idle: "free", walk: "free", crouch: "free", land: "free", block: "free", crouchBlock: "free", parry: "free",
+  enter: "busy", jump: "busy", dash: "busy", backdash: "busy", mend: "busy", wake: "busy", whole: "busy",
+  victory: "busy",
+  hurtHigh: "helpless", hurtLow: "helpless", stagger: "helpless", launched: "helpless", down: "helpless",
+  held: "helpless", broken: "helpless"
 }
-/** Struck, floored or thrown: a fighter who can only wait, and whose combo is still counted. */
-export const helpless = (f: Fighter) => {
-  switch (f.action) {
-    case "hurtHigh":
-    case "hurtLow":
-    case "stagger":
-    case "launched":
-    case "down":
-    case "held":
-    case "broken":
-      return true
-    default:
-      return false
-  }
-}
+export const free = ({ action, stun }: Fighter) => stun === 0 && !isMove(action) && freedom[action] === "free"
+export const helpless = ({ action }: Fighter) => !isMove(action) && freedom[action] === "helpless"
 export const guarding = (f: Fighter) => f.stun > 0 && (f.action === "block" || f.action === "crouchBlock")
 
-export type Mark = Omit<Impact, "id" | "tick">
+type Mark = Omit<Impact, "id" | "tick">
 /** Note something worth seeing or hearing. The oldest is forgotten when there are too many. */
 export function impact(b: Bout, mark: Mark) {
   const kept = b.impacts.length < maxImpacts ? b.impacts : b.impacts.slice(1)

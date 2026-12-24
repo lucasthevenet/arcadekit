@@ -1,6 +1,6 @@
 import type { Camera } from "../render/shot.ts"
 import { mix, mix3, type V3 } from "../rig/math.ts"
-import type { Moment } from "../rig/moment.ts"
+import { duelClock, type Moment } from "../rig/moment.ts"
 import { staging, type Goal } from "./staging.ts"
 
 export interface Framing {
@@ -20,14 +20,18 @@ export function orbit(target: V3, yaw: number, pitch: number, distance: number):
   return [target[0] + Math.sin(yaw) * level, Math.max(surface, target[1] + Math.sin(pitch) * distance), target[2] + Math.cos(yaw) * level]
 }
 
-/** Films the duel. It glides towards what the staging asks for and cuts when the staging begins another take. */
+/**
+ * Films the duel. It glides towards what the staging asks for and cuts when the staging begins another take. It moves on
+ * the clock of the duel, so it holds as still as the fighters in a pause.
+ */
 export function createDirector() {
   let now: Goal | undefined
   let seen = 0
   /** How far the lens has leaned in after a heavy blow. */
   let punch = 0
   return (moment: Moment, shake: number): Framing => {
-    const { duel, step, seconds } = moment
+    const { duel, step } = moment
+    const seconds = duelClock(moment)
     const goal = staging(moment)
     const cut = now?.take !== goal.take
     if (!now || cut) now = goal

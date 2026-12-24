@@ -1,7 +1,7 @@
 import { Schema } from "effect"
 import { attackOf } from "../fight/bout.ts"
-import type { DuelState } from "../fight/model.ts"
-import { moveIds } from "../fight/moves.ts"
+import type { DuelState, Look } from "../fight/model.ts"
+import { type MoveId, moveIds, moves } from "../fight/moves.ts"
 
 /** What training remembers of the first seat: the newest inputs, and the last move with who made it. */
 export const Drill = Schema.Struct({
@@ -23,7 +23,18 @@ export function drilled(drill: Drill, duel: DuelState): Drill {
   return { inputs, move: id ? { look: duel.fighters[0].look, id } : drill.move }
 }
 
-/** The frame data people train with. Advantage is who can act first after the first hit, and by how many ticks. */
-export function frames(startup: number, active: number, recovery: number, stun: number) {
-  return { startup, active, recovery, total: startup + active + recovery, advantage: stun - active - recovery }
+/**
+ * The frame data people train with. `hit` and `guard` are the ticks by which the attacker can act before a rival who
+ * stands on the water, counted from the last blow of the move. Some moves have no such number, and say why instead.
+ */
+export function frames(look: Look, id: MoveId) {
+  const { active, blockstun, fells, guard, hitstun, launch, recovery, repeat, shot, startup } = moves[look][id]
+  const left = active - (repeat ? repeat.every * repeat.times : 0) + recovery
+  const airborne = id === "airLight" || id === "airHeavy" || id === "dive"
+  const varies = airborne ? "by height" : shot ? "by distance" : undefined
+  return {
+    startup, active, recovery,
+    hit: fells ? "floors" : launch && !airborne ? "lifts" : varies ?? hitstun - left,
+    guard: guard === "none" ? "never" : varies ?? blockstun - left
+  }
 }

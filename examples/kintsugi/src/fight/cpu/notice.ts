@@ -1,9 +1,9 @@
 import { airborne, guarding, helpless, moveOf } from "../bout.ts"
 import { Bit } from "../controls.ts"
-import { bar } from "../model.ts"
+import { bar, type Route } from "../model.ts"
 import { gaits, isMove, moves, moveTicks } from "../moves.ts"
 import { busy, clearing, guardFor, guess, meeting, plan, string, type Sight } from "./mind.ts"
-import { reach, routes, type Route } from "./routes.ts"
+import { reach, routes } from "./routes.ts"
 
 /** The best string for somebody who cannot defend. */
 export function punishment({ me, foe, skill, roll }: Sight): Route {
@@ -28,11 +28,14 @@ function counter(s: Sight): boolean {
   if (gap > 1.7) return close(s)
   if (!move || move.shot && gap > 1.4) return false
   const open = moveTicks(move) - foe.frame - me.stun
-  if (open > 0 && open < 7 && !move.armour && gap < reach(me, "palmRush") && roll() < skill.punish) {
+  if (open < 7) {
+    // Too short for a string. A palm is worth it if it lands before the same blow could come again.
+    const late = open <= 0 || open + move.startup < moves[me.look].palm.startup
+    if (late || move.armour || gap >= reach(me, "palmRush") || roll() >= skill.punish) return false
     string(s, skill.routes === 0 ? "palm" : "palmRush", me.stun + 12)
     return true
   }
-  if (open < 7 || roll() > skill.punish) return false
+  if (roll() > skill.punish) return false
   string(s, open > 16 ? punishment(s) : "jabs", me.stun + open)
   return true
 }
@@ -42,6 +45,7 @@ export function feel(s: Sight): boolean {
   const { me, mind, skill, roll, foe, gap } = s
   if (me.turn === mind.felt) return false
   if (guarding(me)) {
+    // It takes a moment to see what the guard has caught.
     if (!s.noticed && me.stun > 1) return true
     mind.felt = me.turn
     if (counter(s)) return true
@@ -95,8 +99,9 @@ export function notice(s: Sight): boolean {
   const move = moveOf(foe)
   const left = move ? move.startup - foe.frame : 0
   const danger = move ? move.box.x + move.box.w / 2 + 0.3 + (move.step?.distance ?? 0) : 0
+  const spent = !move || foe.frame >= move.startup + move.active
   // A blow that will not reach is worth a second look: once it has missed, whoever threw it is open.
-  if (move && !airborne(foe) && foe.frame < move.startup + move.active && (left <= 0 || move.shot || gap >= danger)) return false
+  if (!spent && !airborne(foe) && (left <= 0 || move.shot || gap >= danger)) return false
   mind.seen = foe.turn
   if (action === "stagger") {
     if (gap > 2 || roll() > skill.punish + 0.3) return false
@@ -127,7 +132,7 @@ export function notice(s: Sight): boolean {
     return true
   }
   const open = moveTicks(move) - foe.frame
-  if (foe.frame < move.startup + move.active || open <= 6 || gap >= 2.6 || roll() >= skill.punish) return false
+  if (!spent || open <= 6 || gap >= 2.6 || roll() >= skill.punish) return false
   const wanted = open > 14 ? punishment(s) : "jabs"
   const route = inTime(s, wanted, open) ? wanted : skill.routes > 0 && inTime(s, "rush", open - 2) ? "rush" : undefined
   if (!route) return false

@@ -5,12 +5,10 @@ import { Duel } from "../fight/duel.ts"
 import type { DuelState } from "../fight/model.ts"
 import type { Settings } from "../game/game.ts"
 import { TheatreLogic } from "../game/theatre.ts"
-import { createScreen } from "../render/screen.ts"
 import type { Quality as Detail } from "../render/renderer.ts"
-import type { Camera, Shot } from "../render/shot.ts"
-import { orbit } from "./camera.ts"
-import { createFilm } from "./film.ts"
-import { createTape } from "./replay.ts"
+import { createScreen } from "../render/screen.ts"
+import type { Camera } from "../render/shot.ts"
+import { createProjector } from "./projector.ts"
 
 /** `lines` limits the height of the output. The tracer renders fewer pixels than that, by its scale. */
 const tiers = {
@@ -20,6 +18,19 @@ const tiers = {
   ultra: { scale: 1, sky: [4096, 2048], lines: 1440 }
 } satisfies Record<string, Detail & { readonly lines: number }>
 
+/**
+ * The scale of the `auto` setting. It is fed with the milliseconds that the graphics card worked on a frame, and not
+ * with the time between two frames: that one is never shorter than the display allows, so it would never go up again.
+ * The budget leaves the browser a part of the sixtieth of a second.
+ */
+const budget = { scales: [0.38, 0.46, 0.55, 0.64, 0.72, 0.85], window: 20, budgetMs: 14 }
+
+/**
+ * A whole sky is painted at once, four times as many points for the large one. A slow graphics card would stand still for
+ * that, so `auto` paints it only after this many quick frames in a row.
+ */
+const proof = 60
+
 export interface Watchers {
   /** The pipelines are compiled and the next frame shows the lake. */
   readonly onReady?: () => void
@@ -28,91 +39,38 @@ export interface Watchers {
 }
 
 /** Created once per page. It owns the ray tracer; Arcade Kit mounts and draws the view. */
-export function createWorld({ onReady, onFail }: Watchers = {}) {
+export function createWorld(watchers: Watchers = {}) {
   let picture: Settings["picture"] = "auto"
-  const adaptive = Quality.adaptive({ scales: [0.38, 0.46, 0.55, 0.64, 0.72, 0.85], window: 20, budgetMs: 17.5 })
+  const adaptive = Quality.adaptive(budget)
+  let swift = 0
   let aspect = 16 / 9
   let camera: Camera | undefined
-  let still: Shot | undefined
-  let posing = false
-  const tape = createTape()
-  let replay: ReturnType<typeof tape.replay>
+  const projector = createProjector()
   const screen = createScreen({
-    quality: () => picture === "auto" ? { scale: adaptive.resolution(), sky: tiers.high.sky } : tiers[picture],
+    ...watchers,
+    quality: () => picture === "auto"
+      ? { scale: adaptive.resolution(), sky: tiers[swift >= proof ? "high" : "medium"].sky }
+      : tiers[picture],
+    onCost(ms) {
+      if (picture === "auto") adaptive.sample(ms)
+      if (swift < proof) swift = ms < budget.budgetMs / 2 ? swift + 1 : 0
+    },
     size(canvas) {
       aspect = Math.max(0.2, canvas.clientWidth / Math.max(1, canvas.clientHeight))
       const { lines } = tiers[picture === "auto" ? "high" : picture]
       const ratio = Math.min(window.devicePixelRatio || 1, 2, lines / Math.max(1, canvas.clientHeight))
       return [Math.max(1, Math.round(canvas.clientWidth * ratio)), Math.max(1, Math.round(canvas.clientHeight * ratio))]
-    },
-    ...onReady && { onReady },
-    ...onFail && { onFail }
+    }
   })
-  let film = createFilm()
-  let before: DuelState | undefined
-  let now: DuelState | undefined
-  let began = 0
-  let last = 0
-  let match = ""
-  let changed = false
   const view = screen.builder.scene(TheatreLogic).make({
     size: [1280, 720],
     view(h, lens) {
-      // What the player sees, which a rollback may still correct.
-      const duel = h.predicted.get(Duel)
-      const time = performance.now() / 1000
-      if (h.props.match !== match) {
-        match = h.props.match
-        changed = true
-      }
-      if (duel && duel !== now) {
-        // The old duel may be seen once more after the match has changed, and an online one takes a moment to begin.
-        if (!now || changed && duel.tick < 40 || duel.tick < now.tick - 60) {
-          changed = false
-          film = createFilm()
-          tape.clear()
-          began = time
-          last = time
-          before = duel
-        } else {
-          before = duel.tick > now.tick ? now : duel
-        }
-        now = duel
-      }
-      if (now && before) {
-        const [then, current] = [before, now]
-        const spot = (seat: 0 | 1) => ({
-          x: then.fighters[seat].x + (current.fighters[seat].x - then.fighters[seat].x) * h.alpha,
-          y: then.fighters[seat].y + (current.fighters[seat].y - then.fighters[seat].y) * h.alpha
-        })
-        const at = [spot(0), spot(1)] as const
-        if (h.props.screen === "photo" && still) {
-          // A photograph holds the moment: the pose, the water and the light stop, and only the camera moves.
-          const target = [(at[0].x + at[1].x) / 2, 1.05, 0] as const
-          camera = {
-            ...still.camera, aperture: 0, bars: 0, eye: orbit(target, lens.yaw, lens.pitch, lens.distance), target, roll: 0, fov: 0.62
-          }
-          const cut = !posing
-          posing = true
-          screen.show({ ...still, camera, cut, step: 0, drops: [] }, {
-            subject: String(current.tick), focus: lens.distance, aperture: lens.aperture
-          })
-        } else {
-          const step = Math.min(0.1, time - last)
-          // The result is written over the last blow, shown again and again.
-          const comfort = { shake: Number(h.props.shake), flashes: Number(h.props.flashes) }
-          const showing = replay !== undefined
-          if (h.props.screen !== "results") replay = undefined
-          else if (current.phase === "over") replay ??= tape.replay()
-          const shot = replay ? replay(step, aspect, comfort) : film.shoot({
-            duel: current, alpha: h.alpha, at, step, seconds: time - began, screen: h.props.screen, aspect
-          }, comfort)
-          still = { ...shot, cut: shot.cut || posing || showing !== (replay !== undefined) }
-          posing = false
-          camera = still.camera
-          screen.show(still)
-        }
-        last = time
+      const next = projector.show({
+        ...h.props, duel: h.predicted.get(Duel), tick: h.tick, alpha: h.alpha, time: performance.now() / 1000, aspect, lens
+      })
+      if (next) {
+        camera = next.shot.camera
+        screen.show(next.shot, next.photo)
       }
       return [h.effect("present", screen.present.shader, screen.present.bindings)]
     }
@@ -138,9 +96,7 @@ export function createWorld({ onReady, onFail }: Watchers = {}) {
       return screen.exposed
     },
     /** Keep a confirmed tick for the replay of the last blow. */
-    record: (duel: DuelState) => tape.record(duel),
-    /** Tell the quality controller how long the last frame took. */
-    sample: (ms: number) => adaptive.sample(ms)
+    record: (duel: DuelState) => projector.record(duel)
   }
 }
 export type World = ReturnType<typeof createWorld>

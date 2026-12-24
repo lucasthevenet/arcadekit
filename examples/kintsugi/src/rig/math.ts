@@ -1,7 +1,9 @@
-/** Small vector maths for the view. The fight itself uses `arcadekit/math`, which is exact on every machine. */
+/**
+ * Small vector maths for what is drawn. Sines and lengths may come out a little different on another machine, so the
+ * fight uses none of this. It has only sums, products, quotients and comparisons, which are the same everywhere.
+ */
 export type V3 = readonly [x: number, y: number, z: number]
 
-export const v3 = (x = 0, y = 0, z = 0): V3 => [x, y, z]
 export const add = (a: V3, b: V3): V3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
 export const sub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 export const scale = (a: V3, s: number): V3 => [a[0] * s, a[1] * s, a[2] * s]
@@ -47,7 +49,6 @@ export const compose = (a: Frame, b: Frame): Frame => ({
 })
 /** Bring a world direction into a frame. */
 export const unturn = (f: Frame, v: V3): V3 => [dot(f.x, v), dot(f.y, v), dot(f.z, v)]
-export const unplace = (f: Frame, p: V3): V3 => unturn(f, sub(p, f.at))
 
 /** Turn around x, then y, then z, in radians. */
 export function euler(rx: number, ry: number, rz: number, at: V3 = [0, 0, 0]): Frame {

@@ -3,12 +3,13 @@ import type { Studio } from "./renderer.ts"
 import type { Shot } from "./shot.ts"
 import shader from "./shaders/ribbon.wgsl"
 
-const limit = 1024
+/** Two hands of an Art leave about 1500 points on a display of 240 Hz. */
+const limit = 2048
 const floats = 12
 
 /** Brush strokes behind the limbs. Every pair of neighbouring points is one instance. */
 export function createRibbons({ gpu, scene, linear, traced, sky }: Studio, picture: V.Target) {
-  const data = new Float32Array(limit * floats)
+  const data = new Float32Array((limit + 1) * floats)
   const points = V.storage(gpu, data.byteLength, "read")
   const draws = [1, 0].map(under =>
     V.draw(gpu, {
@@ -38,7 +39,9 @@ export function createRibbons({ gpu, scene, linear, traced, sky }: Studio, pictu
           ], count++ * floats)
         })
       })
-      if (count) points.write(data.subarray(0, count * floats))
+      // A point that belongs to no stroke ends the last one, or its tip would look on into an older frame.
+      data.fill(0, count * floats, (count + 1) * floats)
+      if (count) points.write(data.subarray(0, (count + 1) * floats))
     },
     draw(pass: V.FramePass) {
       if (count > 1) for (const draw of draws) pass.draw(draw, { instances: count - 1 })

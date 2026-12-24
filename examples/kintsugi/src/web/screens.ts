@@ -6,12 +6,13 @@ import { gameLogic, type Services } from "../game/game.ts"
 import { type GameModel, Menu, type Mode, pictures } from "../game/menu.ts"
 import { TheatreLogic } from "../game/theatre.ts"
 import type { World } from "../view/world.ts"
-import { modes, nameOf } from "./catalogue.ts"
+import { modes } from "./catalogue.ts"
 import { delayDial, setupScreen } from "./folio.ts"
 import { duelScreen } from "./hud.ts"
 import { brushed, type Drawer, type H, menuOf, wordmark } from "./ink.ts"
 import { cap } from "./keys.ts"
 import type { LinkStats } from "./lab.ts"
+import { resultsSheet } from "./results.ts"
 import { helpSheet, settingsSheet } from "./sheets.ts"
 
 /**
@@ -119,44 +120,6 @@ function pauseSheet(h: H, m: GameModel, menu: Drawer) {
       menu.button("help", h.span("How to play")),
       menu.button("settings", h.span("Settings")),
       menu.button("leave", h.span("Leave the lake"))
-    )
-  )
-}
-
-function resultsSheet(h: H, m: GameModel, menu: Drawer, fight: DuelState) {
-  const names = m.looks.map(nameOf)
-  const [a, b] = m.tally
-  const [one, two] = fight.fighters
-  const seconds = Math.round(fight.tick / 60)
-  const row = (label: string, left: number | string, right: number | string) =>
-    h.tr.key(label).children(h.td(String(left)), h.th.attr("scope", "row").children(label), h.td(String(right)))
-  const lost = m.winner === 0 ? names[1] : names[0]
-  const time = `${seconds < 60 ? "" : `${Math.floor(seconds / 60)} min `}${seconds % 60} s`
-  return h.section.class("sheet results").attrs({ role: "dialog", "aria-label": "Result" }).children(
-    h.header(
-      brushed(h, m.winner === -1 ? "破" : "勝", "giant"),
-      h.div(
-        h.h2(m.winner === -1 ? "Both fall." : `${names[m.winner]} stands.`),
-        h.p(m.winner === -1 ? `Nobody was left to pour the gold, after ${time}.`
-          : `${lost} lies in pieces on the lake, after ${time}.`)
-      )
-    ),
-    h.table(
-      h.thead(h.tr(
-        h.th.attr("scope", "col").children(names[0]!), h.th(), h.th.attr("scope", "col").children(names[1]!)
-      )),
-      h.tbody(
-        row("Rounds", one.wins, two.wins), row("Blows landed", a.hits, b.hits), row("Longest combo", a.combo, b.combo),
-        row("Hardest combo", a.damage, b.damage), row("Parries", a.parries, b.parries),
-        row("Throws", a.throws, b.throws), row("Times mended", a.mends, b.mends)
-      )
-    ),
-    m.mode === "cpu" && m.streak > 1 ? h.p.class("small").children(`${m.streak} wins in a row`) : null,
-    h.div.class("list").children(
-      menu.button("rematch", h.span("Rematch")),
-      menu.button("setup", h.span("Choose again")),
-      menu.button("photo", h.span("Photo mode")),
-      menu.button("leave", h.span("Title"))
     )
   )
 }

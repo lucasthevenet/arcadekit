@@ -1,7 +1,7 @@
 import { mark } from "../fight/model.ts"
 import type { Limb } from "../fight/moves.ts"
 import type { Body } from "../render/shot.ts"
-import type { Moment } from "./moment.ts"
+import { duelClock, type Moment } from "./moment.ts"
 import { shift, type Cue } from "./acts.ts"
 import { createBlend } from "./blend.ts"
 import { casts, type Cast } from "./casts.ts"
@@ -89,7 +89,7 @@ export function createPuppet(seat: 0 | 1): Puppet {
         seen = { tick: duel.tick, turn: fighter.turn, frame: fighter.frame, from }
       }
       const t = mix(seen.from, fighter.frame, alpha)
-      const now = (duel.tick + alpha) / 60
+      const now = duelClock(moment)
       const step = clamp(now - (clock ?? now), 0, 0.1)
       // A match that starts again has nothing to do with the last one.
       if (clock !== undefined && now < clock - 1) blend.forget()

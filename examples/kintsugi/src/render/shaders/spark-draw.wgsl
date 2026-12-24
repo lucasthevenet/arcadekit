@@ -124,7 +124,7 @@ fn shard(v: V, fine: f32) -> vec4f {
   let sun = sat(dot(n, scene.sun.xyz)); let bounce = reflect(seen, n);
   let sky = skySeen(vec3f(n.x, abs(n.y) + 0.15, n.z));
   var c = albedo * (sky * 0.75 + scene.sunColor.rgb * (sun * 0.32 + 0.05) + v.tint.rgb);
-  let shine = select(0.05, 0.09 + 0.91 * pow(1.0 - abs(dot(n, seen)), 5.0), outer);
+  let shine = select(0.05, 0.09 + 0.91 * pow(1.0 - min(abs(dot(n, seen)), 1.0), 5.0), outer);
   c += (skySeen(normalize(vec3f(bounce.x, abs(bounce.y), bounce.z))) + scene.sunColor.rgb * 9.0 * pow(sat(dot(bounce, scene.sun.xyz)), 90.0) + v.tint.rgb * 0.7) * shine;
   c += vec3f(9.0, 2.6, 0.3) * smoothstep(-0.11, -0.01, edge) * (1.0 - smoothstep(0.06, 0.45, v.shape.z));
   return vec4f(c, 1.0) * v.tint.a * cut;

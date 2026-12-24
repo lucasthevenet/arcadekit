@@ -1,5 +1,6 @@
 // TETSU: an iron tea kettle that became a temple guardian. The bake calls `tetsuCast` for every voxel. The glaze calls
-// it again for every pixel, because the edges of gold, lacquer and lacing are finer than a brick can hold.
+// it again for every pixel, because the edges of gold, lacquer and lacing are finer than a brick can hold. Up close the
+// normals come from it too, so a jump in the field shows as a line.
 
 const RAKU = 0u;   // black glaze
 const URUSHI = 1u; // red lacquer
@@ -146,7 +147,7 @@ fn tetsuChest(p: vec3f, px: f32) -> Cast {
   let muscle = sdEllipsoid(q - vec3f(0.098, 0.212, 0.088), vec3f(0.112, 0.074, 0.088));
   var body = smin(barrel, yoke, 0.05);
   let nubs = arare(turn / TAU * 34.0, (p.y - 0.098) / 0.036, vec2f(0.0375, 0.036), 0.0185);
-  let band = step(0.080, p.y) * (1.0 - step(0.224, p.y));
+  let band = smoothstep(0.076, 0.084, p.y) * (1.0 - smoothstep(0.220, 0.228, p.y));
   let bare = smoothstep(0.004, 0.022, muscle);
   body = (body - 0.0115 * nubs * band * bare) * mix(1.0, 0.85, band);
   // Carved strokes fan out over the muscle.
@@ -368,7 +369,7 @@ fn tetsuForearm(p: vec3f) -> Cast {
     lay(&c, GILT, hoop(p - vec3f(0, top - 0.087, 0), r + 0.020, 0.0088));
     // Studs on the outer side, one row on every plate.
     let away = pleat(turn - PI * 0.5, 0.52);
-    if (abs(turn - PI * 0.5) < 1.45) {
+    if (abs(turn - PI * 0.5) < 2.5 * 0.52) {
       let s = r + 0.020 * 0.55 + 0.009;
       let at = vec3f(sin(turn - away) * s.x, top - 0.047, cos(turn - away) * s.y);
       lay(&c, BRONZE, sdSphere(p - at, 0.0160));

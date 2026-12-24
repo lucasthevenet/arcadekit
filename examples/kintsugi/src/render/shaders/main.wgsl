@@ -31,8 +31,8 @@ fn pointLights(m: Material, p: vec3f, n: vec3f, v: vec3f) -> vec3f {
 fn shade(hit: Hit, ro: vec3f, rd: vec3f, first: bool) -> vec3f {
   let at = resolve(hit, ro, rd, first);
   let v = -rd; let n = at.n; let m = at.m;
-  let p = at.p + n * 0.002;
-  let nv = max(dot(n, v), 0.02);
+  let p = at.p + at.face * 0.002;
+  let nv = clamp(dot(n, v), 0.02, 1.0);
   var lit = 0.0;
   if (dot(n, scene.sun.xyz) > -0.3) { lit = shadow(p, scene.sun.xyz, 6.0, scene.sun.w, select(10, 22, first)); }
   var ao = 1.0;
