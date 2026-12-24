@@ -13,5 +13,5 @@
 .touched .hoard .bar { width: calc(var(--u) * 6) }
 .touched .words { top: calc(var(--u) * 13) }
 .touched .history { display: none }
-.touched .ruler { right: auto; left: 50%; top: calc(var(--u) * 17); width: calc(var(--u) * 34); transform: translateX(-50%) }
+.touched .ruler { right: auto; left: 50%; top: calc(var(--u) * 17); width: calc(var(--u) * 42); transform: translateX(-50%) }
 .touched .ruler dl { grid-template-columns: repeat(5, auto) }

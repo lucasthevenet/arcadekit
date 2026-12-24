@@ -41,8 +41,8 @@ fn ranges(front: vec4f, rd: vec3f, land: Range) -> vec4f {
     if (cover <= 0.0) { continue; }
     let depth = sat(1.0 - rd.y / max(h, 0.001));
     let body = mix(land.far, land.near, f * f * 0.4 + f * 0.6);
-    let shade = 0.88 + 0.24 * fbm2(vec2f(lon * 40.0, rd.y * 160.0) + f * 9.0, 3);
-    let drift = fbm2(vec2f(lon * (5.0 + f * 6.0) + f * 17.0, rd.y * 60.0 / (1.0 + f)), 3);
+    let shade = 0.88 + 0.24 * mix(fbm2(vec2f(lon * 40.0, rd.y * 160.0) + f * 9.0, 3), 0.44, seam);
+    let drift = mix(fbm2(vec2f(lon * (5.0 + f * 6.0) + f * 17.0, rd.y * 60.0 / (1.0 + f)), 3), 0.44, seam);
     let mist = sat(depth * (0.55 + drift * 0.75) + smoothstep(0.55, 1.0, depth) * 0.6);
     over = behind(over, mix(body * shade, land.mist, mist * (0.97 - f * 0.18)), cover);
   }
@@ -105,19 +105,20 @@ struct Isle { at: f32, wide: f32, tall: f32, seed: f32 }
 fn isle(rd: vec3f, land: Isle, trees: i32) -> f32 {
   let x = (lonOf(rd) - land.at) / land.wide;
   var cover = 0.0;
+  // A loop that runs once at most: a software GPU skips the island entirely wherever it is out of reach.
   for (var near = abs(x) < 1.35 && rd.y < land.tall * 1.6 + 0.02; near; near = false) {
-  let bank = max(1.0 - x * x, 0.0);
-  let h = land.tall * (0.20 * pow(bank, 0.6) + 0.26 * bank * fbm2(vec2f(x * 3.1 + land.seed, land.seed), 4) + 0.03 * noise2(vec2f(x * 70.0, land.seed))) - 0.0006;
-  cover = under(rd.y, h, 0.0005) * step(abs(x), 1.0);
-  for (var i = 0; i < trees; i++) {
-    let r = hash22(vec2f(f32(i) + 1.0, land.seed * 3.7));
-    let tx = ((f32(i) + 0.5) / f32(trees) * 2.0 - 1.0) * 0.86 + (r.x - 0.5) * 0.12;
-    if (abs(x - tx) * land.wide > land.tall) { continue; }
-    let stand = max(1.0 - tx * tx, 0.0);
-    let ground = land.tall * (0.20 * pow(stand, 0.6) + 0.26 * stand * fbm2(vec2f(tx * 3.1 + land.seed, land.seed), 4)) - land.tall * 0.03;
-    let size = land.tall * (0.55 + 0.75 * r.y) * (0.55 + 0.45 * stand);
-    cover = max(cover, pine(vec2f((x - tx) * land.wide, rd.y - ground) / size, f32(i) + land.seed, 0.0006 / size));
-  }
+    let bank = max(1.0 - x * x, 0.0);
+    let h = land.tall * (0.20 * pow(bank, 0.6) + 0.26 * bank * fbm2(vec2f(x * 3.1 + land.seed, land.seed), 4) + 0.03 * noise2(vec2f(x * 70.0, land.seed))) - 0.0006;
+    cover = under(rd.y, h, 0.0005) * step(abs(x), 1.0);
+    for (var i = 0; i < trees; i++) {
+      let r = hash22(vec2f(f32(i) + 1.0, land.seed * 3.7));
+      let tx = ((f32(i) + 0.5) / f32(trees) * 2.0 - 1.0) * 0.86 + (r.x - 0.5) * 0.12;
+      if (abs(x - tx) * land.wide > land.tall) { continue; }
+      let stand = max(1.0 - tx * tx, 0.0);
+      let ground = land.tall * (0.20 * pow(stand, 0.6) + 0.26 * stand * fbm2(vec2f(tx * 3.1 + land.seed, land.seed), 4)) - land.tall * 0.03;
+      let size = land.tall * (0.55 + 0.75 * r.y) * (0.55 + 0.45 * stand);
+      cover = max(cover, pine(vec2f((x - tx) * land.wide, rd.y - ground) / size, f32(i) + land.seed, 0.0006 / size));
+    }
   }
   return cover;
 }

@@ -1,7 +1,9 @@
 import { clamp } from "./math.ts"
 import { channels, type Channel, type Pose } from "./skeleton.ts"
 
-const angles: ReadonlySet<Channel> = new Set<Channel>(["whirl", "hipTurn", "spine", "head", "wristL", "wristR", "soleL", "soleR"])
+const angles: ReadonlySet<Channel> = new Set<Channel>([
+  "whirl", "hipTurn", "spine", "head", "wristL", "wristR", "soleL", "soleR"
+])
 /** The channel of the other side of the body. */
 const twin: Partial<Record<Channel, Channel>> = {
   handL: "handR", handR: "handL", elbowL: "elbowR", elbowR: "elbowL", wristL: "wristR", wristR: "wristL",

@@ -8,9 +8,6 @@
     <link rel="icon" href="./icon.svg" />
     <link rel="preload" as="font" type="font/woff2" crossorigin href="/fonts/kaisei-tokumin-kintsugi.woff2" />
     <link rel="preload" as="image" crossorigin href="/src/web/art/stroke.svg" />
-    <link rel="preload" as="image" crossorigin href="/src/web/art/sweep.svg" />
-    <link rel="preload" as="image" href="/src/web/art/paper.webp" />
-    <link rel="preload" as="image" href="/src/web/art/gold.webp" />
     <title>Kintsugi · Arcadekit</title>
     <style>
       @font-face { font-family: "Kaisei"; src: url("/fonts/kaisei-tokumin-kintsugi.woff2") format("woff2"); font-weight: 800; font-display: block }
@@ -31,7 +28,7 @@
         position: absolute; right: var(--edge); top: calc(var(--u) * 4.2); writing-mode: vertical-rl; letter-spacing: .04em;
         font: 400 calc(var(--u) * 7.2)/1 Yuji, serif
       }
-      #kiln p { position: absolute; left: calc(var(--edge) + var(--u) * .5); top: calc(var(--u) * 16.2); margin: 0; font: 400 max(13px, calc(var(--u) * 1.15))/1.5 Instrument, sans-serif; opacity: .72 }
+      #kiln p { position: absolute; max-width: calc(100vw - var(--edge) * 2 - var(--u) * 10); left: calc(var(--edge) + var(--u) * .5); top: calc(var(--u) * 16.2); margin: 0; font: 400 max(13px, calc(var(--u) * 1.15))/1.5 Instrument, sans-serif; opacity: .72 }
       @keyframes pour { from { stroke-dashoffset: 1 } to { stroke-dashoffset: 0 } }
       #app.live ~ #kiln { opacity: 0; visibility: hidden }
       #app.live ~ #kiln .pour { animation: none }

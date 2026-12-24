@@ -30,7 +30,8 @@ export type Settings = typeof Settings.Type
 export const defaults: Settings = { music: 7, sounds: 9, muted: false, picture: "auto", shake: true, flashes: true }
 
 /** The keyboard belongs to the first seat, except the arrows. A second player has those, or a pad. */
-const button = (keys: readonly string[], pads: readonly Parameters<typeof Input.pad>[0][], options?: { repeat: true }) =>
+type PadButton = Parameters<typeof Input.pad>[0]
+const button = (keys: readonly string[], pads: readonly PadButton[], options?: { repeat: true }) =>
   Input.button([...keys.map(Input.key), ...pads.map(Input.pad)], { ...options, seats: { 1: pads.map(Input.pad) } })
 const arrow = (letter: string, key: string, pad: "Up" | "Down" | "Left" | "Right") =>
   Input.button([Input.key(letter), Input.pad(pad)], { repeat: true, seats: { 1: [Input.key(key), Input.pad(pad)] } })
@@ -139,7 +140,9 @@ const leave: Item = { id: "leave", press: Menu.Leave }
 export function rowsOf(model: GameModel): readonly (readonly Item[])[] {
   if (model.panel === "help") {
     return [
-      ([0, 1, 2] as const).map(page => ({ id: "page" + page, press: Menu.Page({ page }), turn: by => Menu.Page({ page: wrap([0, 1, 2], model.page, by) }) })),
+      ([0, 1, 2] as const).map(page => ({
+        id: "page" + page, press: Menu.Page({ page }), turn: by => Menu.Page({ page: wrap([0, 1, 2], model.page, by) })
+      })),
       [{ id: "close", press: Menu.Panel({ panel: null }) }]
     ]
   }
@@ -147,14 +150,18 @@ export function rowsOf(model: GameModel): readonly (readonly Item[])[] {
     const now = model.settings
     const change = (next: Partial<Settings>) => Menu.Change({ settings: { ...now, ...next } })
     const volume = (id: "music" | "sounds"): Item => ({
-      id, press: change({ [id]: now[id] === loudest ? 0 : now[id] + 1 }), turn: by => change({ [id]: within(now[id] + by, loudest) })
+      id, press: change({ [id]: now[id] === loudest ? 0 : now[id] + 1 }),
+      turn: by => change({ [id]: within(now[id] + by, loudest) })
     })
     const toggle = (id: "muted" | "shake" | "flashes"): Item => ({
       id, press: change({ [id]: !now[id] }), turn: () => change({ [id]: !now[id] })
     })
     return [
       [volume("music")], [volume("sounds")], [toggle("muted")],
-      [{ id: "picture", press: change({ picture: wrap(pictures, now.picture, 1) }), turn: by => change({ picture: wrap(pictures, now.picture, by) }) }],
+      [{
+        id: "picture", press: change({ picture: wrap(pictures, now.picture, 1) }),
+        turn: by => change({ picture: wrap(pictures, now.picture, by) })
+      }],
       [toggle("shake")], [toggle("flashes")],
       [{ id: "close", press: Menu.Panel({ panel: null }) }]
     ]
@@ -180,12 +187,16 @@ export function rowsOf(model: GameModel): readonly (readonly Item[])[] {
     case "pause":
       return [
         [{ id: "resume", press: Menu.Back }], [{ id: "rematch", press: Menu.Rematch }],
-        ...model.mode === "training" || model.mode === "link" ? [[{ id: "boxes", press: Menu.Boxes, turn: () => Menu.Boxes }]] : [],
+        ...model.mode === "training" || model.mode === "link"
+          ? [[{ id: "boxes", press: Menu.Boxes, turn: () => Menu.Boxes }]] : [],
         ...model.mode === "link" ? [[delay(model)]] : [],
         [{ id: "photo", press: Menu.Photo }], [help, settings], [leave]
       ]
     case "results":
-      return [[{ id: "rematch", press: Menu.Rematch }], [{ id: "setup", press: Menu.Setup }], [{ id: "photo", press: Menu.Photo }], [leave]]
+      return [
+        [{ id: "rematch", press: Menu.Rematch }], [{ id: "setup", press: Menu.Setup }],
+        [{ id: "photo", press: Menu.Photo }], [leave]
+      ]
     case "duel":
     case "photo":
       return []

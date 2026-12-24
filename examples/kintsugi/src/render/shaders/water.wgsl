@@ -15,6 +15,8 @@ fn swell(p: vec2f) -> vec3f {
 /** Slope of the wind waves, and in z how much slope was too fine for `foot`, the length of water under one pixel. */
 fn waves(p: vec2f, foot: f32) -> vec3f {
   let wind = scene.weather.y; let t = scene.clock.x;
+  // Fixed for a stage: a pace that followed the gusts would shift the whole pattern, further with every minute played.
+  let pace = select(0.38, 0.64, scene.stage.x > 1.5);
   // Gusts leave dark, ruffled lanes between stretches of glass.
   let lane = fbm2(p * vec2f(0.10, 0.27) + vec2f(t * 0.05, t * 0.021), 2) * 1.33;
   let rough = wind * mix(smoothstep(0.34, 0.68, lane) * 0.9 + 0.12, 1.0, sat(wind * 1.2 - 0.5));
@@ -25,7 +27,7 @@ fn waves(p: vec2f, foot: f32) -> vec3f {
     let f = f32(i);
     // Longer along the crest than across it.
     let q = (turn * p) * vec2f(0.62, 1.0) * size;
-    let run = vec2f(0.17, 1.0) * t * (0.30 + 0.30 * wind) * sqrt(size) * 1.1;
+    let run = vec2f(0.17, 1.0) * t * pace * sqrt(size);
     let keep = 1.0 - smoothstep(0.20, 0.62, foot * size);
     if (keep > 0.0) {
       let h = swell(q - run + f * 17.0);
@@ -35,7 +37,8 @@ fn waves(p: vec2f, foot: f32) -> vec3f {
     turn = mat2x2f(0.62, 0.78, -0.78, 0.62) * turn;
     size *= 2.15; tall *= mix(0.72, 0.95, sat(wind));
   }
-  return vec3f(slope * rough * 1.15, sqrt(lost) * rough * 0.55);
+  let force = rough * (1.15 + 1.5 * sat(wind - 0.45));
+  return vec3f(slope * force, sqrt(lost) * force * 0.40);
 }
 
 /** Rings of falling rain. Every cell of three grids holds one drop at a time. */
@@ -50,9 +53,9 @@ fn rainRings(p: vec2f, foot: f32) -> vec2f {
     let life = fract(clock); let h = hash22(id + floor(clock) * 1.7);
     if (h.x + h.y > 2.0 * scene.weather.x) { continue; }
     let away = q - id - 0.5 - (h - 0.5) * 0.34; let r = length(away);
-    let ring = (r - life * 0.34) * 34.0;
-    let push = -ring * exp(-ring * ring * 0.5) * sq(1.0 - life) * (1.0 - smoothstep(0.30, 0.40, r));
-    slope += rot(-(f * 1.1 + 0.3)) * (away / max(r, 1e-3)) * push * 0.34 * fine;
+    let ring = (r - life * 0.36) * 24.0;
+    let push = -ring * exp(-ring * ring * 0.4) * sq(1.0 - life) * (1.0 - smoothstep(0.32, 0.42, r));
+    slope += rot(-(f * 1.1 + 0.3)) * (away / max(r, 1e-3)) * push * 0.62 * fine;
   }
   return slope;
 }
@@ -80,7 +83,7 @@ fn waterNormal(p: vec3f, t: f32) -> vec3f {
   if (scene.weather.x > 0.0) { g += rainRings(p.xz, foot); }
   // Averaged over frames this tilt blurs the mirror along the line of sight, as fine waves do.
   let away = normalize(p.xz - scene.camera.eye.xz);
-  let dice = interleaved(floor((screenOf(p) - vec2f(0.0)) * scene.size.xy), scene.clock.z) - 0.5;
+  let dice = interleaved(floor(screenOf(p) * scene.size.xy), scene.clock.z) - 0.5;
   g += away * dice * w.z;
   return normalize(vec3f(-g.x, 1.0, -g.y));
 }

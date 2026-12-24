@@ -35,8 +35,9 @@ export const entries: readonly [Entry, Entry] = [
     traits: [2, 5, 3], height: Math.round(gaits[1].height * 100),
     moves: {
       jab: "Hammer count", cross: "Second hammer", kick: "Third hammer", low: "Low stamp", palm: "Anvil palm",
-      overhead: "Falling gate", launcher: "Lifting the lid", airLight: "Elbow drop", airHeavy: "Dropped anvil", wave: "Breaking floor",
-      rush: "Horn charge", rise: "Steam column", dive: "Fallen bell", grab: "Furnace door", art: "Three strokes of the bell"
+      overhead: "Falling gate", launcher: "Lifting the lid", airLight: "Elbow drop", airHeavy: "Dropped anvil",
+      wave: "Breaking floor", rush: "Horn charge", rise: "Steam column", dive: "Fallen bell", grab: "Furnace door",
+      art: "Three strokes of the bell"
     }
   }
 ]
@@ -49,7 +50,9 @@ export const modes: Readonly<Record<Mode, { readonly title: string; readonly lin
   cpu: { title: "Versus CPU", line: "Fight the machine, as gently or as badly as you like." },
   versus: { title: "Two players", line: "Share a keyboard or bring two gamepads." },
   training: { title: "Training", line: "A patient rival, with hit boxes and frame data." },
-  link: { title: "Rollback lab", line: "Play a rival across a slow, pretend network and watch the duel correct itself." }
+  link: {
+    title: "Rollback lab", line: "Play a rival across a slow, pretend network and watch the duel correct itself."
+  }
 }
 export const levels: Readonly<Record<Level, string>> = { 0: "Apprentice", 1: "Artisan", 2: "Master" }
 

@@ -15,7 +15,7 @@ fn propSkin(s: Spot) -> Material {
   let moss = smoothstep(0.35, 0.85, s.n.y + (broad - 0.5) * 1.6) * select(1.0, 0.55, s.kind == 2u);
   m.albedo = mix(m.albedo, mix(vec3f(0.020, 0.034, 0.010), vec3f(0.070, 0.088, 0.022), speck), moss * 0.9);
   let soaked = max(1.0 - smoothstep(0.05, 0.16, s.p.y + (broad - 0.5) * 0.10), scene.weather.x * 0.7);
-  m.albedo *= 1.0 - 0.5 * soaked; m.rough = mix(m.rough, 0.25, soaked * (1.0 - moss * 0.6)); m.coat = soaked * 0.7 * (1.0 - moss * 0.7);
+  m.albedo *= 1.0 - 0.5 * soaked; m.rough = mix(m.rough, 0.25, soaked * (1.0 - moss * 0.6)); m.coat = soaked * 0.4 * (1.0 - moss * 0.7);
   if (!dusky()) {
     let beat = 0.88 + 0.12 * sin(scene.clock.x * 9.0) * sin(scene.clock.x * 5.3 + 1.0);
     m.glow = s.glow * vec3f(7.5, 2.9, 0.65) * beat;

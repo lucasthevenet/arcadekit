@@ -22,6 +22,8 @@ fn storm(rd: vec3f) -> vec4f {
   let up = rd.y; let lon = lonOf(rd);
   let toward = max(dot(rd, gap), 0.0);
   let across = lon - lonOf(gap);
+  // Noise along the horizon fades out behind the camera, where its two ends meet.
+  let whole = 1.0 - smoothstep(2.6, PI, abs(lon));
 
   let haze = mix(vec3f(0.070, 0.074, 0.112), vec3f(0.80, 0.42, 0.12), exp(-sq(across * 2.1)));
   let tower = pagoda(vec2f(lon - 0.385, up - 0.024) / 0.122, 0.006);
@@ -46,7 +48,7 @@ fn storm(rd: vec3f) -> vec4f {
   cloud *= 0.55 + 0.85 * exp(-up * 4.5);
   cloud += vec3f(1.9, 0.86, 0.17) * glow * relief * relief * (1.0 - 0.72 * belly);
   // The ragged lower edge of the deck. It hangs lower away from the gap.
-  let hem = 0.012 + 0.080 * exp(-sq(across * 2.0)) + (fbm2(vec2f(lon * 5.0, up * 9.0 + 2.0), 6) - 0.5) * 0.085;
+  let hem = 0.012 + 0.080 * exp(-sq(across * 2.0)) + (fbm2(vec2f(lon * 5.0, up * 9.0 + 2.0), 6) - 0.5) * 0.085 * whole;
   let deck = smoothstep(hem - 0.010, hem + 0.026, up);
   c = mix(c, cloud, deck);
 
@@ -54,7 +56,7 @@ fn storm(rd: vec3f) -> vec4f {
   let slant = lon + up * 0.55;
   let veil = fbm2(vec2f(slant * 9.0, up * 1.5), 5);
   let streak = 0.75 + 0.5 * noise2(vec2f(slant * 190.0, up * 5.0));
-  let rain = smoothstep(0.42, 0.72, veil) * (1.0 - smoothstep(0.05, 0.24, up)) * streak;
+  let rain = smoothstep(0.42, 0.72, veil) * (1.0 - smoothstep(0.05, 0.24, up)) * streak * whole;
   c = mix(c, mix(vec3f(0.060, 0.062, 0.090), vec3f(0.40, 0.215, 0.075), exp(-sq(across * 2.4))), sat(rain) * 0.60);
   // Alpha says how much of the lightning a cloud catches.
   return vec4f(behind(over, c, 1.0).rgb, deck * (0.25 + 0.75 * relief) * (1.0 - 0.6 * smoothstep(0.45, 0.75, n)) * (1.0 - over.a));

@@ -46,18 +46,25 @@ const dusk: Place = {
     { at: [-3.6, 3.0, 2.6], radius: 12, color: [9, 8.2, 9.6] },
     { at: [2.8, 0.5, 3.2], radius: 9, color: [2.2, 0.9, 0.8] }
   ],
-  props: [put("crag", -5.0, -0.05, -4.9, 0.4), put("slab", -4.1, -0.02, -4.1, 0.2), put("lantern", -3.7, 0.0, -5.1, 0.35), put("boat", 4.4, 0, -6.4, 0.35)]
+  props: [
+    put("crag", -5.0, -0.05, -4.9, 0.4), put("slab", -4.1, -0.02, -4.1, 0.2),
+    put("lantern", -3.7, 0, -5.1, 0.35), put("boat", 4.4, 0, -6.4, 0.35)
+  ]
 }
 const night: Place = {
   mood: {
-    stage: 1, sun: [0.80, 0.55, -0.48], sunSoftness: 0.035, sunColor: [3.6, 4.7, 7.4], sunDisc: 0.150, ambient: [1, 1, 1],
+    stage: 1, sun: [0.80, 0.55, -0.48], sunSoftness: 0.035, sunColor: [3.6, 4.7, 7.4], sunDisc: 0.150,
+    ambient: [1, 1, 1],
     fog: [0.015, 0.026, 0.066], fogDensity: 0.008, rain: 0, wind: 0.16, lightning: 0, mist: 0.9
   },
   fills: [
     { at: [-3.4, 3.0, 2.8], radius: 12, color: [3.4, 4.6, 7.6] },
     { at: [2.6, 0.5, 3.0], radius: 8, color: [3.4, 1.4, 0.45] }
   ],
-  props: [put("lantern", -4.1, -0.02, -3.9, 0.3), put("slab", -4.9, -0.02, -4.6, 0.2), put("lantern", 4.7, -0.02, -5.0, -0.2), put("crag", 5.7, -0.05, -5.8, 1.9)]
+  props: [
+    put("lantern", -4.1, -0.02, -3.9, 0.3), put("slab", -4.9, -0.02, -4.6, 0.2),
+    put("lantern", 4.7, -0.02, -5.0, -0.2), put("crag", 5.7, -0.05, -5.8, 1.9)
+  ]
 }
 const storm: Place = {
   mood: {
@@ -68,12 +75,17 @@ const storm: Place = {
     { at: [3.4, 3.2, 2.8], radius: 12, color: [5.0, 5.8, 8.0] },
     { at: [-2.8, 0.5, 3.2], radius: 8, color: [2.2, 1.2, 0.45] }
   ],
-  props: [put("crag", -4.4, -0.05, -4.6, 1.2), put("crag", 5.3, -0.12, -5.2, 2.6), put("lantern", 4.2, -0.02, -4.2, 0.2), put("boat", -5.8, 0, -7.4, -0.6)]
+  props: [
+    put("crag", -4.4, -0.05, -4.6, 1.2), put("crag", 5.3, -0.12, -5.2, 2.6),
+    put("lantern", 4.2, -0.02, -4.2, 0.2), put("boat", -5.8, 0, -7.4, -0.6)
+  ]
 }
 const places = [dusk, night, storm] as const
 
 /** Where the paper lanterns float, around the arena but never between a fighter and the camera. */
-const moorings: readonly V3[] = [[-2.55, 0.2, -2.5], [2.35, 0.2, -3.1], [-5.9, 0.2, -0.9], [5.8, 0.2, -1.2], [-0.6, 0.2, -8.2]]
+const moorings: readonly V3[] = [
+  [-2.55, 0.2, -2.5], [2.35, 0.2, -3.1], [-5.9, 0.2, -0.9], [5.8, 0.2, -1.2], [-0.6, 0.2, -8.2]
+]
 
 const hash = (n: number) => {
   let x = (n * 0.1031) % 1
@@ -83,7 +95,7 @@ const hash = (n: number) => {
 /** The angle around the horizon at which `air.wgsl` draws the bolt. */
 export function boltAngle(seconds: number) {
   const h = hash(Math.floor(seconds / strike) + 0.5)
-  return h > 0.5 ? -0.12 - h * 0.7 : 0.16 + h * 0.5
+  return h > 0.5 ? 0.18 - h * 0.6 : 0.12 + h * 0.52
 }
 /** 0..1. A stroke, two return strokes along the same path, and a shiver that dies away. */
 export function flash(since: number) {
@@ -144,12 +156,15 @@ export function setting(duel: DuelState, seconds: number): Setting {
   const angle = boltAngle(seconds)
   const bolt: V3 = [Math.sin(angle) * 0.9, 0.42, -Math.cos(angle)]
 
-  const calm = mix3(mood.sunColor, [mood.sunColor[0] * 0.8, mood.sunColor[1], mood.sunColor[2] * 1.25], 0.5 + 0.5 * drift)
+  const [r, g, b] = mood.sunColor
+  const calm = mix3(mood.sunColor, [r * 0.8, g, b * 1.25], 0.5 + 0.5 * drift)
   const key = scale(calm, day * (1 + 0.35 * strain - 0.35 * hush + 0.8 * struck))
   const around = day * (1 - 0.42 * strain - 0.30 * hush + 0.5 * struck)
   const warm: V3 = [1 + 0.10 * strain, 1 - 0.06 * strain, 1 - 0.12 * strain]
   const ambient: V3 = [
-    around * warm[0] * (1 + 1.6 * lightning), around * warm[1] * (1 + 1.8 * lightning), around * warm[2] * (1 + 2.3 * lightning)
+    around * warm[0] * (1 + 0.35 * lightning),
+    around * warm[1] * (1 + 0.45 * lightning),
+    around * warm[2] * (1 + 0.85 * lightning)
   ]
   const lamps: Light[] = place.fills.map((light, i) => ({
     ...light, color: scale(light.color, day * (1 - (i === 0 ? 0.30 : 0.1) * strain - 0.25 * hush))
@@ -159,20 +174,24 @@ export function setting(duel: DuelState, seconds: number): Setting {
       const beat = 0.92 + 0.08 * Math.sin(seconds * 7.3 + i * 4) * Math.sin(seconds * 3.1 + i)
       lamps.push({
         at: [
-          x + 0.10 * Math.sin(seconds * 0.23 + i * 2.1), y + 0.014 * Math.sin(seconds * 1.1 + i * 1.7) + 0.006 * Math.sin(seconds * 2.3 + i),
+          x + 0.10 * Math.sin(seconds * 0.23 + i * 2.1),
+          y + 0.014 * Math.sin(seconds * 1.1 + i * 1.7) + 0.006 * Math.sin(seconds * 2.3 + i),
           z + 0.08 * Math.sin(seconds * 0.19 + i)
         ],
         radius: 5.5, color: scale([9.5, 3.7, 0.95], beat)
       })
     })
   }
-  if (lightning > 0.002) lamps.push({ at: [Math.sin(angle) * 5, 4.4, 1.6], radius: 18, color: scale([52, 60, 84], lightning) })
+  // `air.wgsl` keeps lights with a radius above 15 out of the mist, so this one is felt but never seen.
+  if (lightning > 0.002) {
+    lamps.push({ at: [Math.sin(angle) * 5, 4.4, 1.6], radius: 18, color: scale([52, 60, 84], lightning) })
+  }
 
   return {
     mood: {
       ...mood,
       sun: normalize(mix3(normalize(mood.sun), normalize(bolt), clamp(lightning * 1.6))),
-      sunColor: mix3(key, [11, 13, 19], clamp(lightning * 1.3)),
+      sunColor: mix3(key, [26, 30, 44], clamp(lightning * 1.3)),
       ambient,
       fogDensity: mood.fogDensity * (1 + 0.35 * strain + 0.4 * hush),
       wind: clamp(mood.wind * mix(0.72, 1.12, gust) + 0.18 * strain, 0, 1.2),

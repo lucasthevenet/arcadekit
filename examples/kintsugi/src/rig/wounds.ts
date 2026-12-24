@@ -31,7 +31,8 @@ function place({ id, zone, size }: Cracked, boxes: Boxes) {
   const high = (c - 0.5) * 1.1
   const flat = Math.sqrt(1 - high * high) * 0.92
   const at: V3 = [
-    centre[0] + half[0] * Math.sin(around) * flat, centre[1] + half[1] * high, centre[2] + half[2] * Math.cos(around) * flat
+    centre[0] + half[0] * Math.sin(around) * flat, centre[1] + half[1] * high,
+    centre[2] + half[2] * Math.cos(around) * flat
   ]
   const room = Math.min(half[0], half[1], half[2])
   // The wall breaks where the piece is thick enough to keep its shape.
@@ -48,7 +49,8 @@ export function cracks(fighter: Fighter, boxes: Boxes, tick: number): Wound[] {
     if (spot.hole > 0) holes.set(spot.part, filled + 1)
     const age = tick - wound.at
     const mended = wound.mended < 0 ? 0 : smooth(0, pouring, tick - wound.mended)
-    const heat = (1 - smooth(0, cooling, age)) * (1 - mended) + 0.7 * mended * (1 - smooth(pouring, pouring * 2, tick - wound.mended))
+    const setting = 1 - smooth(pouring, pouring * 2, tick - wound.mended)
+    const heat = (1 - smooth(0, cooling, age)) * (1 - mended) + 0.7 * mended * setting
     return { ...spot, hole: filled < holesPerPiece ? spot.hole : 0, gold: mended, heat }
   })
 }

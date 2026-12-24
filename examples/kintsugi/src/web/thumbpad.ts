@@ -15,7 +15,8 @@ export function thumbpad(h: H, f: Fighter) {
       h.path.attrs({ class: "way", d: "M60 17l10 12H50zM60 103l10-12H50zM17 60l12-10v20zM103 60 91 50v20z" })
     ),
     ...thumbs.map(({ action, name, zone }) =>
-      h.span.key(action.id).class("thumb", name === "Art" && f.gold === maxGold && "ready").style(place(zone)).children(h.span(name))),
+      h.span.key(action.id).class("thumb", name === "Art" && f.gold === maxGold && "ready").style(place(zone))
+        .children(h.span(name))),
     h.button.class("halt").attrs({ type: "button", "aria-label": "Pause" }).on("click", Menu.Back).children(h.i, h.i)
   )
 }

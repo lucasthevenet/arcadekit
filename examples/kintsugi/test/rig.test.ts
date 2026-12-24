@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest"
-import { mark, phaseTicks, stances, type Action, type DuelProps, type DuelState, type Fighter } from "../src/fight/model.ts"
+import {
+  mark, phaseTicks, stances, type Action, type DuelProps, type DuelState, type Fighter
+} from "../src/fight/model.ts"
 import { isMove, moveIds, moves, moveTicks, throwing } from "../src/fight/moves.ts"
 import { advance, begin } from "../src/fight/rules.ts"
 import type { Body } from "../src/render/shot.ts"
@@ -14,7 +16,8 @@ const looks = [0, 1] as const
 const builds = [sagiBuild, tetsuBuild] as const
 const boxes = [sagiBoxes, tetsuBoxes] as const
 const names = ["Sagi", "Tetsu"] as const
-const props = (look: 0 | 1): DuelProps => ({ looks: [look, look === 0 ? 1 : 0], cpu: [null, null], training: false, quick: true })
+const props = (look: 0 | 1): DuelProps =>
+  ({ looks: [look, look === 0 ? 1 : 0], cpu: [null, null], training: false, quick: true })
 
 interface Scene {
   readonly look: 0 | 1
@@ -33,9 +36,11 @@ function scene({ look, action, frame, alpha = 1, x = 0, y = 0, facing = 1, tick,
   const phase = action === "broken" || action === "whole" ? action : action === "enter" ? "enter" : "fight"
   const me: Fighter = { ...base.fighters[0], action, frame, turn: 5, x, y, facing, ...fighter }
   const duel: DuelState = {
-    ...base, tick: tick ?? 1000 + frame, phase, phaseTick: frame, fighters: [me, { ...base.fighters[1], x: x + 30 * facing }]
+    ...base, tick: tick ?? 1000 + frame, phase, phaseTick: frame,
+    fighters: [me, { ...base.fighters[1], x: x + 30 * facing }]
   }
-  return { duel, alpha, at: [{ x, y }, { x: x + 30 * facing, y: 0 }] as const, step: 1 / 60, seconds: (tick ?? frame) / 60 }
+  const at = [{ x, y }, { x: x + 30 * facing, y: 0 }] as const
+  return { duel, alpha, at, step: 1 / 60, seconds: (tick ?? frame) / 60 }
 }
 function play(puppet: Puppet, look: 0 | 1, action: Action, frames: number, rest: Partial<Scene> = {}) {
   const bodies: Body[] = []
@@ -64,13 +69,15 @@ function bones(look: 0 | 1, body: Body): number {
   const { thigh, shin, upperArm, forearm } = builds[look]
   return Math.max(...["L", "R"].flatMap(s => [
     Math.abs(apart(body, "thigh" + s, "shin" + s) - thigh), Math.abs(apart(body, "shin" + s, "foot" + s) - shin),
-    Math.abs(apart(body, "upperArm" + s, "forearm" + s) - upperArm), Math.abs(apart(body, "forearm" + s, "fist" + s) - forearm)
+    Math.abs(apart(body, "upperArm" + s, "forearm" + s) - upperArm),
+    Math.abs(apart(body, "forearm" + s, "fist" + s) - forearm)
   ]))
 }
 /** The lowest point of both soles. */
 function soles(look: 0 | 1, body: Body): number {
   const down = -builds[look].ankle
-  return Math.min(...["footL", "footR"].flatMap(name => ([-0.05, 0.1] as const).map(z => place(body.frames[partIndex[name]!]!, [0, down, z])[1])))
+  return Math.min(...["footL", "footR"].flatMap(name =>
+    [-0.05, 0.1].map(z => place(body.frames[partIndex[name]!]!, [0, down, z])[1])))
 }
 /** How far the furthest piece has gone between two frames. */
 const farthest = (a: Body, b: Body) => Math.max(...a.frames.map((frame, i) => length(sub(frame.at, b.frames[i]!.at))))
@@ -123,7 +130,9 @@ describe.each(looks)("the rig of fighter %i", look => {
 
   it("keeps the feet where they stand while nothing happens", () => {
     const bodies = play(createPuppet(0), look, "idle", 200)
-    for (const name of ["footL", "footR"]) expect(length(sub(joint(bodies[0]!, name), joint(bodies[200]!, name)))).toBeLessThan(0.003)
+    for (const name of ["footL", "footR"]) {
+      expect(length(sub(joint(bodies[0]!, name), joint(bodies[200]!, name)))).toBeLessThan(0.003)
+    }
   })
 
   it("stands still during hitstop, apart from a shiver", () => {
@@ -193,10 +202,12 @@ describe.each(looks)("the rig of fighter %i", look => {
 
   it("puts each wound on a piece, cools it and fills it with gold", () => {
     const wounds = Array.from({ length: 16 }, (_, i) => ({
-      id: i * 3 + 1, zone: (["legs", "body", "head"] as const)[i % 3]!, size: ([1, 2, 3] as const)[i % 3]!, at: 900, mended: i === 0 ? 910 : -1
+      id: i * 3 + 1, zone: (["legs", "body", "head"] as const)[i % 3]!, size: ([1, 2, 3] as const)[i % 3]!,
+      at: 900, mended: i === 0 ? 910 : -1
     }))
     const puppet = createPuppet(0)
-    const at = (tick: number) => puppet.update(scene({ look, action: "idle", frame: 10, tick, fighter: { wounds, seams: 3 } })).wounds
+    const at = (tick: number) =>
+      puppet.update(scene({ look, action: "idle", frame: 10, tick, fighter: { wounds, seams: 3 } })).wounds
     const [fresh, later] = [at(902), at(1060)]
     expect(fresh).toHaveLength(16)
     expect(fresh[1]!.heat).toBeGreaterThan(0.9)
@@ -249,7 +260,9 @@ describe("a whole match", () => {
         if (!before) continue
         const then = before.state.fighters[seat]
         const far = whip(before.bodies[seat], body, [now.x - then.x, now.y - then.y, 0], now.facing !== then.facing)
-        if (far > (strikes(now) || now.frame === 0 && now.stun > 0 || now.action === "broken" ? 1.35 : 0.8)) jumps.push(`${state.tick} ${names[seat]} ${then.action}:${then.frame} ${now.action}:${now.frame} ${far.toFixed(2)}`)
+        const sudden = strikes(now) || now.frame === 0 && now.stun > 0 || now.action === "broken"
+        const change = `${names[seat]} from ${then.action}:${then.frame} to ${now.action}:${now.frame}`
+        if (far > (sudden ? 1.35 : 0.8)) jumps.push(`${state.tick} ${change} ${far.toFixed(2)}`)
       }
       before = { bodies, state }
     }

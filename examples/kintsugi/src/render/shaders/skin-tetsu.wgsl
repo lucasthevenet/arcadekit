@@ -22,7 +22,7 @@ fn goldLine(d: f32, wide: f32, px: f32) -> f32 {
 /** Distance to a curl of cloud or water around the origin, in units of its radius. */
 fn coilLine(p: vec2f) -> f32 {
   let r = length(p); let a = atan2(p.y, p.x) / TAU;
-  let coil = 0.27;
+  let coil = 0.31;
   let ring = clamp(round(r / coil - a - 0.2), 0.0, 3.0);
   return max(abs(r - (ring + a + 0.2) * coil), r - 1.0);
 }
@@ -127,6 +127,8 @@ fn tetsuGlaze(s: Spot) -> Material {
 
   var m = Material(vec3f(0.0), 0.0, 0.0, 0.0, 0.0, vec3f(0.0));
   var sum = 0.0;
+  // From afar the drawings would tint the red and the black, so they fade before they blur.
+  let gold = (0.7 + 0.3 * grain) * (1.0 - 0.85 * smoothstep(0.0020, 0.0055, px));
   let soft = max(px * 0.30, 0.00025);
   for (var i = 0u; i < 7u; i++) {
     let w = exp((c.near[first] - c.near[i]) / soft);
@@ -186,7 +188,7 @@ fn tetsuGlaze(s: Spot) -> Material {
         k.albedo = vec3f(0.50, 0.024, 0.016) * (0.85 + 0.30 * c.weave); k.rough = 0.75; k.thin = 0.3;
       }
     }
-    if (i == RAKU || i == URUSHI) { k = goldLeaf(k, makie(s.kind, s.p, i, px) * (0.7 + 0.3 * grain)); }
+    if (i == RAKU || i == URUSHI) { k = goldLeaf(k, makie(s.kind, s.p, i, px) * gold); }
     m.albedo += k.albedo * w; m.rough += k.rough * w; m.metal += k.metal * w;
     m.coat += k.coat * w; m.thin += k.thin * w; sum += w;
   }

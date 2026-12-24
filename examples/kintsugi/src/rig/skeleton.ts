@@ -30,7 +30,7 @@ export interface Build {
  * away from the camera, negative yaw shows it the chest. Positive roll leans to the right, towards the camera.
  */
 export interface Pose {
-  /** Turns the finished body: `[tumble, spin, 0]`. Tumble falls over backwards, spin is a pirouette away from the camera. */
+  /** Turns the finished body: `[tumble, spin, 0]`. Tumble falls over backwards, spin turns away from the camera. */
   readonly whirl: V3
   /** The point `whirl` turns around. */
   readonly pivot: V3
@@ -77,7 +77,7 @@ const facingForward: Frame = { x: [0, 0, -1], y: [0, 1, 0], z: [1, 0, 0], at: [0
 const turned = (t: V3, at: V3 = [0, 0, 0]) => euler(t[0], t[1], t[2], at)
 
 /** The joint between two bones that reach from `from` towards `to`, bent towards `pole`. */
-export function bend(from: V3, to: V3, a: number, b: number, pole: V3): { readonly joint: V3; readonly end: V3 } {
+function bend(from: V3, to: V3, a: number, b: number, pole: V3): { readonly joint: V3; readonly end: V3 } {
   const line = sub(to, from)
   const full = a + b - 1e-3
   // Coming to full stretch gently keeps the elbow or knee from snapping straight.
@@ -124,10 +124,11 @@ export function roots(build: Build, pose: Pose) {
 function stepOn(build: Build, sole: V3) {
   const frame = compose(facingForward, turned(sole))
   const drop = (y: number, z: number) => -(frame.y[1] * y + frame.z[1] * z)
-  return { frame, height: Math.max(drop(-build.ankle, -0.06), drop(-build.ankle, 0.12), drop(0.02 - build.ankle, 0.17)) }
+  const height = Math.max(drop(-build.ankle, -0.06), drop(-build.ankle, 0.12), drop(0.02 - build.ankle, 0.17))
+  return { frame, height }
 }
 
-/** Solve a pose into one frame per piece, still in fighter space. `floor` is where the ground is, seen from the feet. */
+/** Solve a pose into one frame per piece, still in fighter space. `floor` is the ground, seen from the feet. */
 export function solve(build: Build, pose: Pose, floor = ground): Frame[] {
   const frames: Frame[] = parts.map(() => identity)
   const put = (name: string, frame: Frame) => {
@@ -205,7 +206,8 @@ function whirl(frames: Frame[], { whirl: [tumble, spin], pivot }: Pose): Frame[]
   if (Math.abs(tumble) < 1e-5 && Math.abs(spin) < 1e-5) return frames
   const centre: V3 = [pivot[0], pivot[1] + ground, pivot[2]]
   const all = compose({ ...euler(0, 0, tumble), at: centre }, euler(0, spin, 0))
-  return frames.map(f => ({ x: turn(all, f.x), y: turn(all, f.y), z: turn(all, f.z), at: place(all, sub(f.at, centre)) }))
+  return frames.map(({ x, y, z, at }) =>
+    ({ x: turn(all, x), y: turn(all, y), z: turn(all, z), at: place(all, sub(at, centre)) }))
 }
 
 const bulk = (["pelvis", "chest", "head", "forearmL", "forearmR", "shinL", "shinR"] as const).map(name => ({

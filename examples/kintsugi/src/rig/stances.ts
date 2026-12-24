@@ -11,7 +11,11 @@ export type Stances = Readonly<Record<Exclude<Stance, "rise"> | "wake", Act>>
 export const wave = (t: number, period: number, at = 0) => Math.sin((t / period + at) * 2 * Math.PI)
 
 /** Standing still is never quite still: the chest fills, the hands follow late, the weight wanders. */
-export function breathing(p: Pose, t: number, { period, size }: { readonly period: number; readonly size: number }): Pose {
+interface Breath {
+  readonly period: number
+  readonly size: number
+}
+export function breathing(p: Pose, t: number, { period, size }: Breath): Pose {
   const breath = wave(t, period) * size
   const late = wave(t, period, -0.1) * size
   const drift = wave(t, period * 2.1) * size
@@ -33,11 +37,12 @@ export function walking(look: 0 | 1, ahead: Pose, back: Pose, gait: Gait, retrea
     const g = forward ? gait : retreat
     // A slow walk takes shorter steps.
     const size = clamp(speed / usual, 0.55, 1.1)
-    return stride(forward ? ahead : back, { ...g, cycle: g.cycle * size }, (forward ? 1 : -1) * t * speed + g.cycle * size * 0.34)
+    const cycle = g.cycle * size
+    return stride(forward ? ahead : back, { ...g, cycle }, (forward ? 1 : -1) * t * speed + cycle * 0.34)
   }
 }
 
-export interface Leap {
+interface Leap {
   readonly squat: Pose
   readonly rising: Pose
   readonly top: Pose
@@ -49,7 +54,9 @@ export function jumping(look: 0 | 1, guard: Pose, leap: Leap): Act {
   return ({ t, y, fighter }) => {
     if (t < prejump && y <= 0) return mixPose(guard, leap.squat, smooth(0, prejump, t + 1))
     const up = fighter.vy / jump
-    const air = up > 0 ? mixPose(leap.top, leap.rising, smooth(0.1, 0.8, up)) : mixPose(leap.top, leap.falling, smooth(0.05, 0.6, -up))
+    const air = up > 0
+      ? mixPose(leap.top, leap.rising, smooth(0.1, 0.8, up))
+      : mixPose(leap.top, leap.falling, smooth(0.05, 0.6, -up))
     const p = mixPose(leap.squat, air, smooth(prejump - 1.5, prejump + 5, t))
     return pose(p, { whirl: [clamp(-fighter.vx * fighter.facing / across, -1, 1) * 0.16, 0, 0] })
   }
@@ -74,7 +81,8 @@ export const reeling = (guard: Pose, struck: Pose, settle: Pose): Act => ({ t, l
   const p = u < 0.4 ? mixPose(struck, settle, smooth(0.02, 0.4, u)) : mixPose(settle, guard, smooth(0.4, 1, u))
   const twist = side * 0.22 * (1 - smooth(0, 0.7, u))
   return pose(p, {
-    head: [p.head[0], p.head[1] + twist, p.head[2] - twist * 0.8], spine: [p.spine[0], p.spine[1] + twist * 0.7, p.spine[2]]
+    head: [p.head[0], p.head[1] + twist, p.head[2] - twist * 0.8],
+    spine: [p.spine[0], p.spine[1] + twist * 0.7, p.spine[2]]
   })
 }
 

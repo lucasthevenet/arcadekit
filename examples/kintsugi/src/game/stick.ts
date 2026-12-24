@@ -14,7 +14,8 @@ export const StickLogic = Stick.logic({
   init: () => ({ across: 0, along: 0, ticks: 0 }),
   step($) {
     const { input: { Across: across, Along: along }, model } = $
-    if (across === 0 && along === 0) return model.across === 0 && model.along === 0 ? $ : $.set({ across, along, ticks: 0 })
+    if (across === 0 && along === 0)
+      return model.across === 0 && model.along === 0 ? $ : $.set({ across, along, ticks: 0 })
     const ticks = across === model.across && along === model.along ? model.ticks + 1 : 0
     const next = $.set({ across, along, ticks })
     if (ticks !== 0 && (ticks < 20 || ticks % 6 !== 0)) return next

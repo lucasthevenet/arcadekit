@@ -3,7 +3,7 @@ import { pose, type Cue } from "./acts.ts"
 import { clamp, mix3, smooth, type V3 } from "./math.ts"
 import type { Pose } from "./skeleton.ts"
 
-/** Where the hands hold the body of the opponent: a height over its feet, half a width, and how far in front of its middle. */
+/** Where the hands hold the opponent: a height over its feet, half a width, and how far in front of its middle. */
 export interface Hold {
   readonly height: number
   readonly wide: number

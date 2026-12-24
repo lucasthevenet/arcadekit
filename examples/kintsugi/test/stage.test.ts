@@ -1,10 +1,13 @@
 import { describe, expect, it } from "@effect/vitest"
 import { maxHealth, phaseTicks, type DuelState, type Phase } from "../src/fight/model.ts"
 import { begin } from "../src/fight/rules.ts"
-import { boltAngle, daylight, fills, flash, lanterns, lightningAt, propBoxes, setting, strike, tension } from "../src/view/stage.ts"
+import {
+  boltAngle, daylight, fills, flash, lanterns, lightningAt, propBoxes, setting, strike, tension
+} from "../src/view/stage.ts"
 
 const start = begin({ looks: [0, 1], cpu: [null, null], training: false, quick: true })
-const at = (round: number, phase: Phase = "fight", phaseTick = 600): DuelState => ({ ...start, round, phase, phaseTick })
+const at = (round: number, phase: Phase = "fight", phaseTick = 600): DuelState =>
+  ({ ...start, round, phase, phaseTick })
 const seconds = Array.from({ length: 400 }, (_, i) => i * 0.0731)
 const loudest = (v: readonly number[]) => Math.max(...v)
 
@@ -69,7 +72,8 @@ describe("stage", () => {
   })
 
   it("darkens when a fighter is about to break", () => {
-    const weak: DuelState = { ...at(1), fighters: [{ ...start.fighters[0], health: maxHealth * 0.05 }, start.fighters[1]] }
+    const hurt = { ...start.fighters[0], health: maxHealth * 0.05 }
+    const weak: DuelState = { ...at(1), fighters: [hurt, start.fighters[1]] }
     expect(tension(at(1))).toBe(0)
     expect(tension(weak)).toBeGreaterThan(0.5)
     expect(setting(weak, 4).mood.ambient[1]).toBeLessThan(setting(at(1), 4).mood.ambient[1])

@@ -32,7 +32,7 @@ fn moonFace(d: vec2f) -> vec3f {
   return tint * max(v, 0.05) * (0.52 + 0.48 * pow(z, 0.45));
 }
 
-/** One layer of stars. Cells near the poles are merged, so stars keep their distance from each other. */
+/** One layer of stars: colour, and in alpha how much of the pixel a star covers. */
 fn stars(rd: vec3f, scale: f32, share: f32, seed: f32) -> vec4f {
   let q = rd * scale; let cell = floor(q);
   var sum = vec4f(0.0);
@@ -93,8 +93,8 @@ fn night(rd: vec3f) -> vec4f {
     let foot = 0.10 + f * 0.055 + 0.030 * sin(fold * 6.0 + f * 1.7) + 0.012 * sin(fold * 19.0);
     let rays = 0.45 + 0.75 * noise2(vec2f(fold * 60.0, f)) * noise2(vec2f(fold * 21.0, f + 4.0));
     let rise = smoothstep(foot - 0.008, foot + 0.012, up) * exp(-max(up - foot, 0.0) * (9.0 - f * 2.0));
-    let where_ = smoothstep(-1.7, -0.75, lon) * (1.0 - smoothstep(-0.42, 0.02, lon));
-    c += mix(vec3f(0.05, 0.42, 0.30), vec3f(0.20, 0.10, 0.42), smoothstep(0.0, 0.22, up - foot)) * rays * rise * where_ * (0.17 - f * 0.05);
+    let region = smoothstep(-1.7, -0.75, lon) * (1.0 - smoothstep(-0.42, 0.02, lon));
+    c += mix(vec3f(0.05, 0.42, 0.30), vec3f(0.20, 0.10, 0.42), smoothstep(0.0, 0.22, up - foot)) * rays * rise * region * (0.17 - f * 0.05);
   }
 
   let a = acos(clamp(dot(rd, moon), -1.0, 1.0));

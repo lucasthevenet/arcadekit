@@ -28,15 +28,16 @@ const sagi: readonly Strand[] = [
   { on: "pelvis", at: [-0.03, 0.03, -0.122], links: 17, length: 0.72, radius: 0.0068, knot: 1.45 },
   { on: "head", at: [0.018, 0.09, -0.1], links: 9, length: 0.42, radius: 0.0042 },
   { on: "head", at: [-0.018, 0.09, -0.1], links: 8, length: 0.35, radius: 0.0042 },
-  ...tassel(0, 0.1, 5, 0.0052), ...tassel(1, 0.1, 5, 0.0052), ...tassel(2, 0.05, 2, 0.0042), ...tassel(3, 0.05, 2, 0.0042)
+  ...tassel(0, 0.1, 5, 0.0052), ...tassel(1, 0.1, 5, 0.0052),
+  ...tassel(2, 0.05, 2, 0.0042), ...tassel(3, 0.05, 2, 0.0042)
 ]
 /** Combed back from the dome of the helmet and over the neck plates, like the mane of a dancing lion. */
 const mane = Array.from({ length: 9 }, (_, i): Strand => {
   const across = (i - 4) / 4
   const around = across * 1.25
   return {
-    on: "crest", at: [0.092 * Math.sin(around), 0.24 - 0.03 * across * across, -0.018 - 0.102 * Math.cos(around)], links: 6,
-    length: 0.6 - 0.16 * Math.abs(across) - 0.04 * (i % 2), radius: 0.01,
+    on: "crest", links: 6, length: 0.6 - 0.16 * Math.abs(across) - 0.04 * (i % 2), radius: 0.01,
+    at: [0.092 * Math.sin(around), 0.24 - 0.03 * across * across, -0.018 - 0.102 * Math.cos(around)],
     lie: [0.2 * Math.sin(around), 0.06, -0.018 - 0.21 * Math.cos(around)]
   }
 })
@@ -59,8 +60,9 @@ interface Solid {
 }
 /** Capsules between the joints that silk lies on. */
 const limbs = [
-  ["pelvis", "chest", 0.1, 0.18], ["chest", "neck", 0.095, 0.18], ["neck", "head", 0.055, 0.11], ["upperArmL", "upperArmR", 0.065, 0.12],
-  ["thighL", "shinL", 0.068, 0.1], ["thighR", "shinR", 0.068, 0.1], ["shinL", "footL", 0.05, 0.075], ["shinR", "footR", 0.05, 0.075],
+  ["pelvis", "chest", 0.1, 0.18], ["chest", "neck", 0.095, 0.18], ["neck", "head", 0.055, 0.11],
+  ["upperArmL", "upperArmR", 0.065, 0.12], ["thighL", "shinL", 0.068, 0.1], ["thighR", "shinR", 0.068, 0.1],
+  ["shinL", "footL", 0.05, 0.075], ["shinR", "footR", 0.05, 0.075],
   ["upperArmL", "forearmL", 0.05, 0.075], ["upperArmR", "forearmR", 0.05, 0.075]
 ] as const
 /** The back of the head. TETSU wears a dome with a wide neck guard under it. */
@@ -107,10 +109,12 @@ export function createCords(look: 0 | 1) {
   let pins: V3[] | undefined
   let bodies: Solid[] = []
 
-  const spot = (frames: readonly Frame[], on: string | number, at: V3) => typeof on === "string" ? place(frames[partIndex[on]!]!, at) : at
+  const spot = (frames: readonly Frame[], on: string | number, at: V3) =>
+    typeof on === "string" ? place(frames[partIndex[on]!]!, at) : at
   /** Where every strand begins, and then where every strand likes to lie. */
   const pinsOf = (frames: readonly Frame[]) => [
-    ...strands.map(({ on, at }) => spot(frames, on, at)), ...strands.map(({ on, at, lie }) => spot(frames, on, lie ?? at))
+    ...strands.map(({ on, at }) => spot(frames, on, at)),
+    ...strands.map(({ on, at, lie }) => spot(frames, on, lie ?? at))
   ]
   /** Where a strand begins: on the body, or under the end of the strand it hangs from. */
   const pin = (i: number, from: readonly V3[], to: readonly V3[], u: number): V3 => {
@@ -133,7 +137,11 @@ export function createCords(look: 0 | 1) {
     speed.fill(0)
   }
 
-  function advance(from: readonly V3[], to: readonly V3[], before: readonly Solid[], after: readonly Solid[], u: number, h: number, wind: V3) {
+  /** One small step, at the share `u` of the way from the pins and solids of the last frame to those of this one. */
+  function advance(
+    from: readonly V3[], to: readonly V3[], before: readonly Solid[], after: readonly Solid[],
+    u: number, h: number, wind: V3
+  ) {
     old.set(now)
     const thick = Math.exp(-7 * h)
     const thin = Math.exp(-air * h)

@@ -69,7 +69,9 @@ export function gameLogic(services: Services) {
     children: ({ model, players }) => ({
       sticks: players.map(key => Scene.child(StickLogic, { key })),
       theatre: Scene.child(TheatreLogic, {
-        props: { screen: model.screen, boxes: model.boxes, shake: model.settings.shake, flashes: model.settings.flashes }
+        props: {
+          screen: model.screen, boxes: model.boxes, shake: model.settings.shake, flashes: model.settings.flashes
+        }
       }),
       duel: Session.local(DuelLogic, {
         key: settled(model) ? "title" : String(model.attempt),
@@ -92,13 +94,16 @@ export function gameLogic(services: Services) {
       Back: back,
       Cancel: $ => $.model.screen === "duel" && !$.model.panel ? $ : back($),
       Open: ($, { mode }) =>
-        $.evolve({ mode, screen: "setup", panel: null, at: "", boxes: mode === "training" }).run(services.call("confirm")),
+        $.evolve({ mode, screen: "setup", panel: null, at: "", boxes: mode === "training" })
+          .run(services.call("confirm")),
       Pick: ($, { seat, look }) =>
-        $.evolve({ looks: ([a, b]) => seat === 0 ? [look, b] as const : [a, look] as const }).run(services.call("select")),
+        $.evolve({ looks: ([a, b]) => seat === 0 ? [look, b] as const : [a, look] as const })
+          .run(services.call("select")),
       Grade: ($, { level }) => $.evolve({ level }).run(services.call("select")),
       Panel: ($, { panel }) =>
         // Closing a panel puts the focus back on the item that opened it.
-        $.evolve({ panel, page: 0, at: panel ? "" : $.model.panel ?? "" }).run(services.call(panel ? "confirm" : "back")),
+        $.evolve({ panel, page: 0, at: panel ? "" : $.model.panel ?? "" })
+          .run(services.call(panel ? "confirm" : "back")),
       Page: ($, { page }) => $.evolve({ page, at: "page" + page }).run(services.call("select")),
       Change: ($, { settings }) => keep($, settings).run(services.call("select")),
       Sound: $ => keep($, { ...$.model.settings, muted: !$.model.settings.muted }),
@@ -107,17 +112,21 @@ export function gameLogic(services: Services) {
       Begin: $ => $.model.screen === "setup" ? begin($) : $,
       Rematch($) {
         const { mode, panel, screen } = $.model
-        return !panel && (screen === "results" || screen === "pause" || screen === "duel" && mode === "training") ? begin($) : $
+        if (panel) return $
+        return screen === "results" || screen === "pause" || screen === "duel" && mode === "training" ? begin($) : $
       },
       Setup: $ => $.evolve({ screen: "setup", at: "" }).run(services.call("confirm")).run(services.music("title")),
-      Leave: $ => $.evolve({ screen: "title", panel: null, at: $.model.mode }).run(services.call("back")).run(services.music("title")),
+      Leave: $ =>
+        $.evolve({ screen: "title", panel: null, at: $.model.mode })
+          .run(services.call("back")).run(services.music("title")),
       Touch: $ => $.model.touch ? $ : thumbBindings.reduce(
         (all, binding) => all.send(Input.Bindings, new Input.Rebind({ seat: 0, binding })), $.evolve({ touch: true })
       ),
       Photo($) {
         const { behind, panel, screen } = $.model
         if (panel || settled($.model)) return $
-        if (screen === "photo") return $.evolve({ screen: behind }).run(services.music(behind === "duel" ? "duel" : "quiet"))
+        if (screen === "photo")
+          return $.evolve({ screen: behind }).run(services.music(behind === "duel" ? "duel" : "quiet"))
         return $.evolve({ screen: "photo", behind: screen }).run(services.music("quiet"))
       },
       Duel: {
@@ -128,7 +137,8 @@ export function gameLogic(services: Services) {
           const alone = model.mode === "cpu"
           const won = alone && winner === 0
           const wins = model.wins + Number(won)
-          return $.evolve({ screen: "results", panel: null, at: "", winner, wins, streak: won ? model.streak + 1 : alone ? 0 : model.streak })
+          const streak = won ? model.streak + 1 : alone ? 0 : model.streak
+          return $.evolve({ screen: "results", panel: null, at: "", winner, wins, streak })
             .run(services.call("victory")).run(services.save(model.settings, wins))
         }
       }
@@ -144,7 +154,9 @@ export function gameLogic(services: Services) {
       const fresh = duel.impacts.filter(impact => impact.id > heard.impact)
       const [a, b] = again ? [blank, blank] as const : model.tally
       const next = $.evolve({
-        heard: { tick: duel.tick, impact: Math.max(heard.impact, ...fresh.map(impact => impact.id)), phase: duel.phase },
+        heard: {
+          tick: duel.tick, impact: Math.max(heard.impact, ...fresh.map(impact => impact.id)), phase: duel.phase
+        },
         tally: [count(a, 0, duel, fresh), count(b, 1, duel, fresh)],
         drill: model.boxes ? drilled(again ? undrilled : model.drill, duel) : undrilled
       })

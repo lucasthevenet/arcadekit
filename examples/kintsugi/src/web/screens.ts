@@ -24,14 +24,17 @@ export function screens(services: Services, world: World, link?: () => LinkStats
   const asked = new URLSearchParams(window.location.search).get("picture")
   const forced = pictures.find(picture => picture === asked)
   const theatre = Browser.scene(TheatreLogic).make({
-    view: h => h.div.class("theatre").children(h.viewport(world.view, { label: "Two porcelain fighters on a mirror lake" }))
+    view: h => h.div.class("theatre").children(
+      h.viewport(world.view, { label: "Two porcelain fighters on a mirror lake" })
+    )
   })
   return Browser.scene(gameLogic(services)).make({
     uses: [Input.Bindings],
     view(h, m) {
       world.picture = forced ?? m.settings.picture
       const menu = menuOf(h, m)
-      return h.main.attrs({ "data-screen": m.screen, "data-panel": m.panel ?? undefined }).class(!m.settings.flashes && "calm")
+      return h.main.attrs({ "data-screen": m.screen, "data-panel": m.panel ?? undefined })
+        .class(!m.settings.flashes && "calm")
         .on("pointerdown", event => event.pointerType === "touch" && !m.touch ? Menu.Touch : undefined).children(
         h.children.theatre(theatre),
         h.children.duel(duel),
@@ -73,14 +76,17 @@ export function screens(services: Services, world: World, link?: () => LinkStats
 }
 
 function titleScreen(h: H, m: GameModel, menu: Drawer) {
-  const line = menu.now && menu.now in modes ? modes[menu.now as Mode].line : menu.now === "help" ? "The idea, the controls and every move." : "Sound, picture and comfort."
+  const line = menu.now && menu.now in modes ? modes[menu.now as Mode].line
+    : menu.now === "help" ? "The idea, the controls and every move." : "Sound, picture and comfort."
   return h.div.class("title").children(
     h.h1(wordmark(h)),
     h.p.class("gloss").children(h.em("kintsugi"), ", the art of mending broken pottery with gold"),
     brushed(h, "金継ぎ", "upright"),
     h.nav.attr("aria-label", "Main menu").children(
       ...(Object.keys(modes) as Mode[]).map(mode => menu.button(mode, h.span(modes[mode].title))),
-      h.div.class("minor").children(menu.button("help", h.span("How to play")), menu.button("settings", h.span("Settings"))),
+      h.div.class("minor").children(
+        menu.button("help", h.span("How to play")), menu.button("settings", h.span("Settings"))
+      ),
       h.p.class("line").children(line)
     ),
     h.footer(
@@ -91,13 +97,14 @@ function titleScreen(h: H, m: GameModel, menu: Drawer) {
 }
 
 function pauseSheet(h: H, m: GameModel, menu: Drawer) {
+  const boxes = m.boxes ? "Shown" : "Hidden"
   return h.section.class("sheet pause").attrs({ role: "dialog", "aria-label": "Paused" }).children(
     h.h2("Paused"),
     h.p.class("small").children(modes[m.mode].title),
     h.div.class("list").children(
       menu.button("resume", h.span("Resume")),
       menu.button("rematch", h.span(m.mode === "training" ? "Start over" : "Rematch")),
-      menu.dial("boxes", "Boxes", m.boxes ? "Shown" : "Hidden", { now: Number(m.boxes), most: 1 }, m.boxes ? "Shown" : "Hidden"),
+      menu.dial("boxes", "Boxes", boxes, { now: Number(m.boxes), most: 1 }, boxes),
       delayDial(menu, m.delay),
       menu.button("photo", h.span("Photo mode")),
       menu.button("help", h.span("How to play")),
@@ -121,15 +128,18 @@ function resultsSheet(h: H, m: GameModel, menu: Drawer, fight: DuelState) {
       brushed(h, m.winner === -1 ? "破" : "勝", "giant"),
       h.div(
         h.h2(m.winner === -1 ? "Both fall." : `${names[m.winner]} stands.`),
-        h.p(m.winner === -1 ? `Nobody was left to pour the gold, after ${time}.` : `${lost} lies in pieces on the lake, after ${time}.`)
+        h.p(m.winner === -1 ? `Nobody was left to pour the gold, after ${time}.`
+          : `${lost} lies in pieces on the lake, after ${time}.`)
       )
     ),
     h.table(
-      h.thead(h.tr(h.th.attr("scope", "col").children(names[0]!), h.th(), h.th.attr("scope", "col").children(names[1]!))),
+      h.thead(h.tr(
+        h.th.attr("scope", "col").children(names[0]!), h.th(), h.th.attr("scope", "col").children(names[1]!)
+      )),
       h.tbody(
         row("Rounds", one.wins, two.wins), row("Blows landed", a.hits, b.hits), row("Longest combo", a.combo, b.combo),
-        row("Hardest combo", a.damage, b.damage), row("Parries", a.parries, b.parries), row("Throws", a.throws, b.throws),
-        row("Times mended", a.mends, b.mends)
+        row("Hardest combo", a.damage, b.damage), row("Parries", a.parries, b.parries),
+        row("Throws", a.throws, b.throws), row("Times mended", a.mends, b.mends)
       )
     ),
     m.mode === "cpu" && m.streak > 1 ? h.p.class("small").children(`${m.streak} wins in a row`) : null,

@@ -43,9 +43,13 @@ export function callOf(m: DuelState, training: boolean): Call | undefined {
   switch (phase) {
     case "ready":
       if (training) return undefined
-      return { key: "round" + round, kanji: numerals[round - 1] ?? "", text: `Round ${ordinals[round - 1] ?? round}`, tone: "ink", left: phaseTicks.ready - phaseTick }
+      return {
+        key: "round" + round, kanji: numerals[round - 1] ?? "", text: `Round ${ordinals[round - 1] ?? round}`,
+        tone: "ink", left: phaseTicks.ready - phaseTick
+      }
     case "fight":
-      return phaseTick < 46 ? { key: "fight" + round, kanji: "始め", text: "Fight", tone: "vermilion", left: 46 - phaseTick } : undefined
+      return phaseTick >= 46 ? undefined
+        : { key: "fight" + round, kanji: "始め", text: "Fight", tone: "vermilion", left: 46 - phaseTick }
     case "broken": {
       if (phaseTick >= 150) return undefined
       const line = winner === -1 ? "Neither stands" : `${nameOf(m.fighters[winner].look)} takes the round`
@@ -55,7 +59,10 @@ export function callOf(m: DuelState, training: boolean): Call | undefined {
     }
     case "whole":
       return phaseTick < 50 || phaseTick >= 180 ? undefined
-        : { key: "whole" + round, kanji: "継ぐ", text: "Mended", line: "Stronger where it broke", tone: "gold", left: 180 - phaseTick }
+        : {
+          key: "whole" + round, kanji: "継ぐ", text: "Mended", line: "Stronger where it broke",
+          tone: "gold", left: 180 - phaseTick
+        }
     case "enter":
     case "over":
       return undefined
@@ -79,7 +86,9 @@ export function caption(h: H, m: DuelState) {
   const seat = m.phaseTick < 80 ? 0 : m.phaseTick < 160 ? 1 : undefined
   if (seat === undefined) return null
   const { epithet, kanji, name } = entries[m.fighters[seat].look]
-  return h.div.key("caption" + seat).class("caption", seat === 0 ? "west" : "east").children(brushed(h, kanji), h.strong(name), h.em(epithet))
+  return h.div.key("caption" + seat).class("caption", seat === 0 ? "west" : "east").children(
+    brushed(h, kanji), h.strong(name), h.em(epithet)
+  )
 }
 
 /** The same news for people who listen. It changes with the round and not with every blow. */

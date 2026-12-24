@@ -7,7 +7,8 @@ const words: Readonly<Record<string, string>> = {
 }
 const caps = (code: string) => words[code] ?? code.replace(/^(Key|Digit)/, "").replace(/^Numpad/, "Num ")
 const pads: Readonly<Record<number, string>> = {
-  0: "A", 1: "B", 2: "X", 3: "Y", 4: "LB", 5: "RB", 6: "LT", 7: "RT", 8: "Back", 9: "Start", 12: "↑", 13: "↓", 14: "←", 15: "→"
+  0: "A", 1: "B", 2: "X", 3: "Y", 4: "LB", 5: "RB", 6: "LT", 7: "RT", 8: "Back", 9: "Start",
+  12: "↑", 13: "↓", 14: "←", 15: "→"
 }
 
 /** One key cap. The arrows are drawn, because the text face has only two of the four. */

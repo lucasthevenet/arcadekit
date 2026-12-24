@@ -193,7 +193,10 @@ const airLight = act("airLight", at => {
     hipTurn: [0.45, -0.25, 0], spine: [0.45, 0.3, 0], head: [0.2, -0.38, 0], handR: [0.86, 0.94, 0.12],
     elbowR: [0.1, 0, 1], wristR: [0, 1.4, -0.3], handL: [0.1, 1.5, -0.7], elbowL: [-0.6, 0.1, -0.8]
   })
-  return [[0, aloft], [at.wind(0.55), up, "soft", true], [at.wind(1), hit, "hit", true], [at.hold(1), pose(hit, { handR: [0.66, 0.66, 0.1] }), "snap"], [at.rest(1), aloft]]
+  return [
+    [0, aloft], [at.wind(0.55), up, "soft", true], [at.wind(1), hit, "hit", true],
+    [at.hold(1), pose(hit, { handR: [0.66, 0.66, 0.1] }), "snap"], [at.rest(1), aloft]
+  ]
 })
 const airHeavy = act("airHeavy", at => {
   const up = pose(aloft, hammer(-0.2, 2.2), {

@@ -169,7 +169,10 @@ const hurtLow = reeling(guard, pose(guard, {
   handL: [0.5, 0.62, -0.26], elbowL: [-0.2, -0.2, -1], wristL: [0, 0.4, -0.4], handR: [0.36, 0.56, 0.4],
   elbowR: [-0.4, 0, 1], wristR: [0, 0.4, -0.4],
   footR: [-0.4, 0.02, 0.16]
-}), pose(guard, { hips: [-0.16, 0.7, 0], hipTurn: [0.35, -0.7, 0], spine: [0.42, 0, 0], head: [0.22, -0.42, 0], handL: [0.54, 0.86, -0.3], handR: [0.28, 0.8, 0.46] }))
+}), pose(guard, {
+  hips: [-0.16, 0.7, 0], hipTurn: [0.35, -0.7, 0], spine: [0.42, 0, 0], head: [0.22, -0.42, 0],
+  handL: [0.54, 0.86, -0.3], handR: [0.28, 0.8, 0.46]
+}))
 /** Like a bell that has been rung: he sways on the spot, and one knee nearly goes. */
 const stagger = spread(build, 20, () => [
   [0, pose(struckHigh, {

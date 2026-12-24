@@ -1,6 +1,7 @@
 import { Schema } from "effect"
+import { attackOf } from "../fight/bout.ts"
 import type { DuelState } from "../fight/model.ts"
-import { isMove, moveIds } from "../fight/moves.ts"
+import { moveIds } from "../fight/moves.ts"
 
 /** What training remembers of the first seat: the newest inputs, and the last move with who made it. */
 export const Drill = Schema.Struct({
@@ -18,8 +19,8 @@ export function drilled(drill: Drill, duel: DuelState): Drill {
   const inputs = now?.held === held
     ? [{ held, ticks: Math.min(99, now.ticks + 1) }, ...older]
     : [{ held, ticks: 1 }, ...drill.inputs].slice(0, lines)
-  const { action, look } = duel.fighters[0]
-  return { inputs, move: isMove(action) ? { look, id: action } : drill.move }
+  const id = attackOf(duel.fighters[0])
+  return { inputs, move: id ? { look: duel.fighters[0].look, id } : drill.move }
 }
 
 /** The frame data people train with. Advantage is who can act first after the first hit, and by how many ticks. */

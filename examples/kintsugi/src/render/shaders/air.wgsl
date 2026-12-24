@@ -7,7 +7,8 @@ fn lampMist(rd: vec3f, ro: vec3f, t: f32) -> vec3f {
   for (var i = FILLS; i < count; i++) {
     let lamp = scene.lights[i]; let q = ro - lamp.at.xyz;
     let b = dot(rd, q); let away2 = max(dot(q, q) - b * b, 0.0);
-    if (away2 > lamp.at.w * lamp.at.w) { continue; }
+    // Only the flash of lightning reaches this far, and it comes from no lamp that could be seen.
+    if (lamp.at.w > 15.0 || away2 > lamp.at.w * lamp.at.w) { continue; }
     let s = 1.0 / sqrt(away2 + 0.02);
     let edge = sq(sat(1.0 - away2 / (lamp.at.w * lamp.at.w)));
     sum += lamp.color.rgb * s * (atan((t + b) * s) - atan(b * s)) * edge;
@@ -24,7 +25,7 @@ fn wisps(rd: vec3f, ro: vec3f, t: f32) -> f32 {
     let at = (-13.0 - f * 11.0 - ro.z) / rd.z;
     if (at < 0.5 || at > t) { continue; }
     let p = ro + rd * at;
-    let x = p.x * (0.16 - f * 0.035) + scene.clock.x * (0.035 + 0.02 * f + 0.10 * scene.weather.y) * select(1.0, -1.0, i == 1);
+    let x = p.x * (0.16 - f * 0.035) + scene.clock.x * (0.055 + 0.02 * f + 0.08 * f32(scene.stage.x > 1.5)) * select(1.0, -1.0, i == 1);
     let body = fbm2(vec2f(x + f * 9.0, p.y * 0.7), 2) * 1.33;
     let low = exp(-max(p.y, 0.0) * (1.25 - f * 0.25)) * smoothstep(-0.2, 0.25, p.y + 0.15);
     clear *= 1.0 - scene.weather.w * smoothstep(0.30, 0.85, body) * low * 0.50;
@@ -32,32 +33,35 @@ fn wisps(rd: vec3f, ro: vec3f, t: f32) -> f32 {
   return clear;
 }
 
-/** Which way the bolt comes down. `stage.ts` finds the same angle for its light. */
+/** Which way the bolt comes down, always inside the picture of the fight. `stage.ts` finds the same angle for its light. */
 fn boltAt(slot: f32) -> f32 {
   let h = hash11(slot + 0.5);
-  return select(0.16 + h * 0.5, -0.12 - h * 0.7, h > 0.5);
+  return select(0.12 + h * 0.52, 0.18 - h * 0.60, h > 0.5);
 }
 /** Lightning in the clouds and the bolt itself, drawn over the painted storm. */
 fn lightning(rd: vec3f) -> vec3f {
   let slot = floor(scene.clock.x / STRIKE);
   let x = atan2(rd.x, -rd.z) - boltAt(slot); let y = rd.y;
   let mask = textureSampleLevel(skyMap, linear, skyAt(rd), 0.0).a;
-  let near = exp(-(x * x * 3.0 + sq(max(y - 0.30, 0.0)) * 5.0));
-  var c = vec3f(0.42, 0.46, 0.72) * mask * (0.22 + 2.4 * near);
-  // The trunk wanders at three scales. A second stroke leaves it half way down and dies out over the water.
-  var path = vec2f(0.0); var size = 0.17; var rate = 9.0;
-  for (var i = 0; i < 6; i++) {
-    let twin = f32(i % 2);
-    let v = (noise2(vec2f(y * rate, slot * 3.7 + twin * 5.0 + rate)) - 0.5) * size;
-    path += select(vec2f(v, 0.0), vec2f(0.0, v), i % 2 == 1);
-    if (i % 2 == 1) { rate *= 3.7; size *= 0.30; }
+  let near = exp(-(x * x * 9.0 + sq(max(y - 0.24, 0.0)) * 7.0));
+  var c = vec3f(0.40, 0.43, 0.74) * mask * (0.10 + 2.6 * near);
+  // The trunk and two limbs wander at three scales. The limbs leave it on either side and die out over the water.
+  var best = 9.0;
+  for (var limb = 0; limb < 3; limb++) {
+    let f = f32(limb); let h = hash22(vec2f(slot, f));
+    let down = select(0.17 + 0.14 * h.x - y, 1.0, limb == 0);
+    var path = 0.0; var size = 0.15; var rate = 9.0;
+    for (var i = 0; i < 3; i++) {
+      // Limbs begin on the trunk, so they share its wandering until they part.
+      let own = (noise2(vec2f(y * rate, slot * 3.7 + rate)) - 0.5) + select(0.0, noise2(vec2f(y * rate, f * 9.0)) - 0.5, limb > 0 && i > 0) * sat(down * 12.0);
+      path += own * size; size *= 0.34; rate *= 3.7;
+    }
+    let lean = select(-1.0, 1.0, limb == 1) * (0.55 + 0.7 * h.y) * down * f32(limb > 0);
+    let thin = select(1.0, 1.7 + 14.0 * max(down, 0.0), limb > 0);
+    if (down > 0.0) { best = min(best, abs(x - path - lean) * thin); }
   }
-  let fork = 0.24 + 0.06 * hash11(slot); let down = fork - y;
-  let trunk = abs(x - path.x);
-  let limb = abs(x - path.x * (1.0 - sat(down * 9.0)) - path.y - down * 0.8) + 9.0 * step(down, 0.0) + sat(down * 7.0 - 0.6) * 0.03;
-  let d = min(trunk, limb * 1.8);
-  let fall = (1.0 - smoothstep(0.29, 0.38, y)) * step(0.0, y) * step(abs(x), 0.5);
-  c += (vec3f(15.0, 16.0, 22.0) * exp(-sq(d / 0.0014)) + vec3f(1.1, 1.0, 2.2) * 0.0011 / (d + 0.004)) * fall;
+  let fall = (1.0 - smoothstep(0.31, 0.42, y)) * step(0.0, y);
+  c += (vec3f(26.0, 27.0, 36.0) * exp(-sq(best / 0.0017)) + vec3f(1.5, 1.4, 3.0) * 0.0016 / (best + 0.004)) * fall;
   return c * scene.weather.z;
 }
 
@@ -75,6 +79,10 @@ fn air(start: vec3f, rd: vec3f, ro: vec3f, t: f32) -> vec3f {
   var c = start;
   if (t >= 400.0) {
     c = scud(c, rd);
+    if (nightly()) {
+      let uv = skyAt(rd);
+      c *= 1.0 + textureSampleLevel(skyMap, linear, uv, 0.0).a * (1.5 * noise2(uv * vec2f(700.0, 350.0) + scene.clock.x * vec2f(1.3, 0.9)) - 0.75);
+    }
     if (scene.weather.z > 0.0 && scene.stage.x > 1.5) { c += lightning(rd); }
   }
   let toward = sat(dot(rd, orb(u32(scene.stage.x))));

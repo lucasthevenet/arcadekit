@@ -22,6 +22,10 @@ main {
   position: absolute; inset: 0; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none;
   font: 400 var(--small)/1.45 Instrument, sans-serif; font-feature-settings: "tnum"; -webkit-tap-highlight-color: transparent
 }
+/* Paper, gold and the long stroke are fetched while the first screen is up, so none of them arrives late. */
+main::before {
+  content: ""; position: absolute; width: 1px; height: 1px; opacity: 0; background: var(--washi), var(--leafed); mask: url("./art/sweep.svg")
+}
 .theatre, .theatre > *, .theatre canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block }
 main :is(h1, h2, h3, p, dl, dd, ol, table, figure) { margin: 0; padding: 0; font: inherit }
 main :is(h2, h3, strong, b, em) { font-family: Kaisei, serif; font-weight: 800; font-style: normal }
@@ -60,13 +64,21 @@ kbd svg { width: 1em; height: 1em; fill: none; stroke: currentColor; stroke-widt
   .settings .dial .value { width: 7em }
   .settings p { display: none }
   .settings > .item { margin-top: 0 }
-  .help { width: min(100vw, calc(var(--u) * 112)) }
-  .help > .item { margin-top: 0 }
+  .help { width: 100vw; padding-block: 18px 8px; overflow: hidden }
+  .help::before { right: calc(var(--u) * -2) }
+  .help > .item { position: absolute; right: var(--edge); top: 18px; margin: 0 }
+  .help .tabs { padding-top: 0 }
+  .help :is(th, td) { padding-block: 3px }
+  .help kbd { height: 20px; min-width: 20px; font-size: 11px }
+  .basics { grid-template-columns: 14fr 27fr; margin: 12px 0 0 }
+  .basics th small { display: inline; margin: 0 0 0 .8em; max-width: none }
+  .basics li { grid-template-columns: calc(var(--u) * 13) 1fr }
+  .moves { margin: 12px 0 0 }
+  .moves header { display: none }
   .results { padding-block: calc(var(--u) * 2.6) }
   .results h2 { font-size: calc(var(--u) * 4.2); white-space: nowrap }
   .results header .giant { font-size: calc(var(--u) * 9) }
   .results table { margin: calc(var(--u) * 1.2) 0 0 }
   .results :is(td, th) { padding-block: .14em }
   .results .list { margin-top: calc(var(--u) * 2) }
-  .basics ol { align-content: start }
 }

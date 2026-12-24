@@ -4,7 +4,10 @@ struct Level { texel: vec4f } // xy source texel, z 1 for the first level
 @group(0) @binding(2) var linear: sampler;
 fn tap(uv: vec2f, x: f32, y: f32) -> vec3f {
   let c = min(textureSampleLevel(source, linear, uv + vec2f(x, y) * level.texel.xy, 0.0).rgb, vec3f(40.0));
-  return c / (1.0 + level.texel.z * max(c.r, max(c.g, c.b))); // tame fireflies once
+  if (level.texel.z < 0.5) { return c; }
+  // Only what is bright spreads, or a haze lies over the shadows. What is far too bright is held back.
+  let most = max(c.r, max(c.g, c.b));
+  return c * most / ((most + 1.1) * (1.0 + 0.22 * most));
 }
 @fragment
 fn fs_main(@location(0) uv: vec2f) -> @location(0) vec4f {

@@ -18,7 +18,7 @@ export interface Cue {
   /** Height of the feet over the water. */
   readonly y: number
 }
-/** A pose for every instant of an action. Nothing else decides it, so it is the same on every machine and frame rate. */
+/** A pose for every instant of an action. Nothing else decides it, so it is the same at every frame rate. */
 export type Act = (cue: Cue) => Pose
 
 export const pose = (base: Pose, ...patches: Partial<Pose>[]): Pose => Object.assign({}, base, ...patches) as Pose
@@ -60,7 +60,8 @@ function stepped(p: Pose, { step }: Move, t: number): Pose {
   const lift = (foot: V3, from: number) => foot[1] > 0.03 ? 0 : high * Math.sin(Math.PI * clamp((way - from) / 0.7))
   const [lead, rear] = [lift(p.footL, 0), lift(p.footR, 0.3)]
   return {
-    ...p, footL: by(p.footL, 0, lead), footR: by(p.footR, 0, rear), soleL: by(p.soleL, lead * 4, 0), soleR: by(p.soleR, rear * 4, 0)
+    ...p, footL: by(p.footL, 0, lead), footR: by(p.footR, 0, rear),
+    soleL: by(p.soleL, lead * 4, 0), soleR: by(p.soleR, rear * 4, 0)
   }
 }
 /** A move played from keys. Its clip is made once, when it is first seen. */

@@ -88,7 +88,9 @@ export function createShatter(frames: readonly Frame[], boxes: Boxes, { toward, 
     const high = clamp((at[i * 3 + 1]! - feet) / tall)
     const r = (n: number) => chance(seed, i * 7 + n) * 2 - 1
     push.set([
-      speed[0] + toward * (0.2 + 1.6 * high * high) + 0.4 * r(0), speed[1] * 0.6 + 0.7 * high + 0.3 * r(1), 0.6 * r(2) + 0.15 * high
+      speed[0] + toward * (0.2 + 1.6 * high * high) + 0.4 * r(0),
+      speed[1] * 0.6 + 0.7 * high + 0.3 * r(1),
+      0.6 * r(2) + 0.15 * high
     ], i * 3)
     whirl.set([1.8 * r(3), 1.8 * r(4), -toward * (0.5 + 1.7 * high) + 1.5 * r(5)], i * 3)
   }
@@ -200,7 +202,8 @@ export function createShatter(frames: readonly Frame[], boxes: Boxes, { toward, 
         for (let m = 0; m < balls[b]!; m++) {
           alongBall(b, m, armB)
           const [p, q] = [middle(a), middle(b)]
-          near = Math.min(near, Math.hypot(p[0] + arm[0]! - q[0] - armB[0]!, p[1] + arm[1]! - q[1] - armB[1]!, p[2] + arm[2]! - q[2] - armB[2]!))
+          const gap = [0, 1, 2].map(axis => p[axis]! + arm[axis]! - q[axis]! - armB[axis]!)
+          near = Math.min(near, Math.hypot(...gap))
         }
       }
       const full = ball[a]! + ball[b]!
@@ -273,7 +276,9 @@ export function createShatter(frames: readonly Frame[], boxes: Boxes, { toward, 
     if (at[o + 1]! - bound[i]! > bed) return false
     let touched = false
     for (let c = 0; c < 8; c++) {
-      const [x, y, z] = [c & 1 ? half[o]! : -half[o]!, c & 2 ? half[o + 1]! : -half[o + 1]!, c & 4 ? half[o + 2]! : -half[o + 2]!]
+      const x = c & 1 ? half[o]! : -half[o]!
+      const y = c & 2 ? half[o + 1]! : -half[o + 1]!
+      const z = c & 4 ? half[o + 2]! : -half[o + 2]!
       toWorld(axis, i, x, y, z, arm)
       const deep = bed - at[o + 1]! - arm[1]!
       if (deep <= 0) continue
@@ -339,14 +344,17 @@ export function createShatter(frames: readonly Frame[], boxes: Boxes, { toward, 
       }
       const [a, b] = [film[Math.floor(t)]!, film[last]!]
       const u = t - Math.floor(t)
-      const spinAt = (from: Float32Array, i: number): Quat => [from[i * 4]!, from[i * 4 + 1]!, from[i * 4 + 2]!, from[i * 4 + 3]!]
+      const spinAt = (from: Float32Array, o: number): Quat => [from[o]!, from[o + 1]!, from[o + 2]!, from[o + 3]!]
       return frames.map((frame, i): Frame => {
-        const q = between(spinAt(a.spin, i), spinAt(b.spin, i), u)
+        const q = between(spinAt(a.spin, i * 4), spinAt(b.spin, i * 4), u)
         const o = i * 3
         const root = rotate(q, sub(frame.at, [start[o]!, start[o + 1]!, start[o + 2]!]))
         return {
           x: rotate(q, frame.x), y: rotate(q, frame.y), z: rotate(q, frame.z),
-          at: [mix(a.at[o]!, b.at[o]!, u) + root[0], mix(a.at[o + 1]!, b.at[o + 1]!, u) + root[1], mix(a.at[o + 2]!, b.at[o + 2]!, u) + root[2]]
+          at: [
+            mix(a.at[o]!, b.at[o]!, u) + root[0], mix(a.at[o + 1]!, b.at[o + 1]!, u) + root[1],
+            mix(a.at[o + 2]!, b.at[o + 2]!, u) + root[2]
+          ]
         }
       })
     }

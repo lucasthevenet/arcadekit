@@ -1,4 +1,4 @@
-// TETSU: an iron tea kettle that became a temple guardian. The bake calls `tetsuCast` for every voxel, and the glaze calls
+// TETSU: an iron tea kettle that became a temple guardian. The bake calls `tetsuCast` for every voxel. The glaze calls
 // it again for every pixel, because the edges of gold, lacquer and lacing are finer than a brick can hold.
 
 const RAKU = 0u;   // black glaze
@@ -53,7 +53,7 @@ fn ropeHoop(p: vec3f, r: vec2f, thick: f32, twists: f32) -> f32 {
 fn pleat(x: f32, pitch: f32) -> f32 { return x - pitch * round(x / pitch); }
 
 /**
- * The lacing of one row of lamellae. `u` runs along the row, `v` down from its top edge, `high` is the height of the row.
+ * The lacing of one row of lamellae. `u` runs along the row, `v` down from its top edge, `high` is the row's height.
  * Two silk cords come out from under the row above and dive into each pair of plates. Too fine for a brick, so only the
  * glaze draws it, no thinner than a pixel.
  */
@@ -481,7 +481,8 @@ fn tetsuFoot(p: vec3f) -> Cast {
   // Three plates overlap over the instep.
   for (var i = 0; i < 3; i++) {
     let f = f32(i); let front = 0.056 + 0.042 * f;
-    let plate = sdEllipsoid(p - vec3f(0, -0.086, 0.016 + 0.035 * f), vec3f(0.079 + 0.005 * f, 0.080 - 0.014 * f, 0.082));
+    let size = vec3f(0.079 + 0.005 * f, 0.080 - 0.014 * f, 0.082);
+    let plate = sdEllipsoid(p - vec3f(0, -0.086, 0.016 + 0.035 * f), size);
     lay(&c, RAKU, max(max(plate, p.z - front), sole));
     lay(&c, GILT, max(length(vec2f(plate + 0.002, p.z - front + 0.002)) - 0.0090, sole));
   }

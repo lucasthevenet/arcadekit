@@ -1,9 +1,9 @@
 import type { Shot } from "../render/shot.ts"
 import { createPuppet } from "../rig/puppet.ts"
 import { createDirector } from "./camera.ts"
-import { createEffects } from "./effects.ts"
+import { createEffects, type Comfort } from "./effects.ts"
 import type { Moment } from "./moment.ts"
-import { setting } from "./stage.ts"
+import { fills, lanterns, setting } from "./stage.ts"
 
 /** Turns moments of the duel into shots for the renderer. One film per match: it remembers what it has shown. */
 export function createFilm() {
@@ -12,14 +12,16 @@ export function createFilm() {
   const effects = createEffects()
   return {
     puppets,
-    shoot(moment: Moment): Shot {
+    shoot(moment: Moment, comfort?: Comfort): Shot {
       const bodies = [puppets[0].update(moment), puppets[1].update(moment)] as const
       const place = setting(moment.duel, moment.seconds)
-      const extra = effects(moment, bodies, puppets)
+      const extra = effects(moment, bodies, puppets, comfort)
       const { camera, cut } = direct(moment, extra.shake)
       return {
-        seconds: moment.seconds, step: moment.step, cut, camera, mood: place.mood, bodies, props: place.props,
-        lights: [...place.lights, ...extra.lights], drops: extra.drops, finish: extra.finish
+        seconds: moment.seconds, step: moment.step, cut, camera: { bars: extra.bars, ...camera },
+        mood: place.mood, bodies, props: place.props, lights: [...place.lights, ...extra.lights],
+        drops: extra.drops, finish: extra.finish, sparks: extra.sparks, ribbons: extra.ribbons, bolts: extra.bolts,
+        lamps: place.mood.stage === 1 ? place.lights.slice(fills, fills + lanterns).map(light => light.at) : []
       }
     }
   }

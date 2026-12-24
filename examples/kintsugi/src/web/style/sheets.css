@@ -37,6 +37,7 @@
 
 .help { width: min(100vw, calc(var(--u) * 78)); display: flex; flex-direction: column }
 .help .tabs { display: flex; gap: calc(var(--u) * 3.6); align-items: baseline; font-size: max(17px, calc(var(--u) * 2.1)) }
+.help .tabs .item::before { right: -1.5em }
 .help .tabs .brushed { font-size: 1.25em; margin-right: .3em }
 .help > .item { align-self: flex-start; font-size: max(17px, calc(var(--u) * 2.1)); margin-top: auto }
 .basics { display: grid; grid-template-columns: 21fr 26fr; gap: calc(var(--u) * 5); margin: calc(var(--u) * 3) 0 }

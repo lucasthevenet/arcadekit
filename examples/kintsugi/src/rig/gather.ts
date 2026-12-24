@@ -5,14 +5,15 @@ import { between, frameAt, parity, spinOf, times, turning } from "./spin.ts"
 
 /** The tick on which each piece finds its place, from the feet up. The mask is last. */
 const arrivals: Readonly<Record<string, number>> = {
-  footL: 92, footR: 97, shinL: 102, shinR: 106, thighL: 111, thighR: 115, pelvis: 121, skirtB: 124, skirtSideL: 126, skirtSideR: 128,
-  skirtF: 130, belly: 132, chest: 138, shoulderL: 142, shoulderR: 144, upperArmL: 146, upperArmR: 148, forearmL: 150, forearmR: 152,
-  fistL: 155, fistR: 157, neck: 159, crest: 163, head: 172
+  footL: 92, footR: 97, shinL: 102, shinR: 106, thighL: 111, thighR: 115, pelvis: 121, skirtB: 124, skirtSideL: 126,
+  skirtSideR: 128, skirtF: 130, belly: 132, chest: 138, shoulderL: 142, shoulderR: 144, upperArmL: 146, upperArmR: 148,
+  forearmL: 150, forearmR: 152, fistL: 155, fistR: 157, neck: 159, crest: 163, head: 172
 }
 const flight = 26
 export const whole = 172
 
-const other = parts.map(({ name, side }) => partIndex[name.endsWith("L") ? name.slice(0, -1) + "R" : side === -1 ? name.slice(0, -1) + "L" : name]!)
+/** The same piece on the other side of the body, or the piece itself. */
+const other = parts.map(({ name }) => partIndex[name.replace(/[LR]$/, side => side === "L" ? "R" : "L")]!)
 
 /**
  * The way back: every piece rises out of the water, goes once around the place where the fighter will stand and flies
@@ -21,7 +22,7 @@ const other = parts.map(({ name, side }) => partIndex[name.endsWith("L") ? name.
 export function gather(fallen: readonly Frame[], body: readonly Frame[], x: number, seed: number, t: number): Frame[] {
   return parts.map(({ name }, i) => {
     const home = body[i]!
-    // A fighter who comes back facing the other way is a mirror image, in which the pieces of the two sides trade places.
+    // A fighter who comes back facing the other way is a mirror image, in which left and right pieces trade places.
     const same = parity(fallen[i]!) === parity(home)
     const found = fallen[same ? i : other[i]!]!
     const from = same ? found : { ...found, x: scale(found.x, -1) }

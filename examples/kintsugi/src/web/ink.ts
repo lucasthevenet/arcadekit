@@ -4,6 +4,11 @@ import type { Html } from "effect/ui/html"
 import type { Input } from "arcadekit"
 import { focused, type GameModel, Menu, rowsOf } from "../game/menu.ts"
 
+/** Where a dial stands, and where it ends. It starts at 0. */
+interface Range {
+  readonly now: number
+  readonly most: number
+}
 /** The elements of a view. Every view of this page raises input and nothing else. */
 export type H = Html.H<Input.Pressable>
 export type Children = View.Children<Input.Pressable, never>
@@ -27,11 +32,12 @@ export function menuOf(h: H, model: GameModel) {
     button(id: string, ...children: Children) {
       const item = items.get(id)
       if (!item) return null
-      return h.button.key(id).class("item", now === id && "on").attr("type", "button").onMount(Follow({ on: now === id }))
+      return h.button.key(id).class("item", now === id && "on").attr("type", "button")
+        .onMount(Follow({ on: now === id }))
         .on("click", item.press).on("pointermove", reach(id)).on("focus", reach(id)).children(...children)
     },
     /** Something that left and right turn. `text` is its value as words, and `range` its value as a number. */
-    dial(id: string, label: string, text: string, range: { readonly now: number; readonly most: number }, ...children: Children) {
+    dial(id: string, label: string, text: string, range: Range, ...children: Children) {
       const item = items.get(id)
       if (!item?.turn) return null
       const nudge = (by: 1 | -1) =>
@@ -43,14 +49,18 @@ export function menuOf(h: H, model: GameModel) {
           "aria-valuemin": "0", "aria-valuemax": `${range.most}`, "aria-valuenow": `${range.now}`
         })
         .onMount(Follow({ on: now === id })).on("pointermove", reach(id)).on("focus", reach(id))
-        .children(h.span.class("label").children(label), nudge(-1), h.span.class("value").children(...children), nudge(1))
+        .children(
+          h.span.class("label").children(label), nudge(-1), h.span.class("value").children(...children), nudge(1)
+        )
     }
   }
 }
 export type Drawer = ReturnType<typeof menuOf>
 
 export const chevron = (h: H) =>
-  h.svg.attrs({ class: "chevron", viewBox: "0 0 12 20", "aria-hidden": "true" }).children(h.path.attr("d", "M2.5 2 9.5 10 2.5 18"))
+  h.svg.attrs({ class: "chevron", viewBox: "0 0 12 20", "aria-hidden": "true" }).children(
+    h.path.attr("d", "M2.5 2 9.5 10 2.5 18")
+  )
 
 /** Japanese is always brushed and never read aloud: the English beside it says the same. */
 export const brushed = (h: H, text: string, ...classes: readonly string[]) =>

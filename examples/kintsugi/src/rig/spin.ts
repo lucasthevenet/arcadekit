@@ -11,8 +11,7 @@ export const times = (a: Quat, b: Quat): Quat => [
   a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3],
   a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]
 ]
-export const inverse = (q: Quat): Quat => [-q[0], -q[1], -q[2], q[3]]
-export const unit = (q: Quat): Quat => {
+const unit = (q: Quat): Quat => {
   const l = Math.hypot(...q)
   return l > 1e-9 ? [q[0] / l, q[1] / l, q[2] / l, q[3] / l] : still
 }
@@ -32,7 +31,10 @@ export function rotate(q: Quat, v: V3): V3 {
 export function between(a: Quat, b: Quat, t: number): Quat {
   const s = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3] < 0 ? -1 : 1
   const c = Math.abs(a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3])
-  if (c > 0.9995) return unit([a[0] + (b[0] * s - a[0]) * t, a[1] + (b[1] * s - a[1]) * t, a[2] + (b[2] * s - a[2]) * t, a[3] + (b[3] * s - a[3]) * t])
+  if (c > 0.9995) {
+    const along = (i: 0 | 1 | 2 | 3) => a[i] + (b[i] * s - a[i]) * t
+    return unit([along(0), along(1), along(2), along(3)])
+  }
   const angle = Math.acos(c)
   const [m, n] = [Math.sin((1 - t) * angle) / Math.sin(angle), Math.sin(t * angle) / Math.sin(angle) * s]
   return [a[0] * m + b[0] * n, a[1] * m + b[1] * n, a[2] * m + b[2] * n, a[3] * m + b[3] * n]

@@ -35,7 +35,9 @@ const shape = (ease: Ease, u: number) => {
  * Ticks each part of the body runs ahead of the hands. The hips start a movement and the head and wrists finish it,
  * which bends every straight blend into a whip.
  */
-const lead: Partial<Record<Channel, number>> = { hips: 1, hipTurn: 1.1, spine: 0.5, head: 0.4, elbowL: 0.2, elbowR: 0.2, wristL: -0.5, wristR: -0.5 }
+const lead: Partial<Record<Channel, number>> = {
+  hips: 1, hipTurn: 1.1, spine: 0.5, head: 0.4, elbowL: 0.2, elbowR: 0.2, wristL: -0.5, wristR: -0.5
+}
 
 function find(keys: readonly Key[], t: number) {
   let i = 0

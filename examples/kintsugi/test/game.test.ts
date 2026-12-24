@@ -6,7 +6,8 @@ import { Effect } from "effect"
 import { Bit, Duelist } from "../src/fight/controls.ts"
 import { sparring } from "../src/fight/cpu.ts"
 import { Duel, DuelLogic } from "../src/fight/duel.ts"
-import { blank } from "../src/fight/rules.ts"
+import { begin, blank } from "../src/fight/rules.ts"
+import { drilled, undrilled } from "../src/game/drill.ts"
 import { defaults, Game, gameLogic, Menu, type Services, type Settings } from "../src/game/game.ts"
 import { focused, longestDelay, loudest } from "../src/game/menu.ts"
 import { TheatreLogic } from "../src/view/theatre.ts"
@@ -25,7 +26,9 @@ const open = Effect.fn(function* (settings: Settings = defaults, wins = 0) {
     mix: ({ muted }) => note(muted ? "muted" : "mixed"),
     music: note, call: note, strike: ({ kind }) => note(kind)
   }
-  const view = Browser.scene(gameLogic(services)).make({ view: h => h.main(h.children.theatre(theatre), h.children.duel(duel)) })
+  const view = Browser.scene(gameLogic(services)).make({
+    view: h => h.main(h.children.theatre(theatre), h.children.duel(duel))
+  })
   const story = yield* Story.run(view, { actions: [Menu, Duelist], seats: 2 })
   const game = Effect.map(story.model(Game), model => model!)
   return {
@@ -249,6 +252,13 @@ it.effect("training shows its boxes, remembers the last move and starts over at 
     expect(yield* page.game).toMatchObject({ boxes: false, drill: { inputs: [] } })
   }))
 
+it("getting up from the ground is not remembered as an attack", () => {
+  const { fighters: [one, two], ...rest } = begin({ looks: [0, 1], cpu: [null, null], training: true, quick: true })
+  const seen = (action: "rise" | "down", waking: boolean) =>
+    drilled(undrilled, { ...rest, fighters: [{ ...one, action, waking }, two] }).move
+  expect([seen("down", false), seen("rise", true), seen("rise", false)]).toEqual([null, null, { look: 0, id: "rise" }])
+})
+
 it.effect("boxes and an instant rematch are not for a match that counts", () =>
   Effect.gen(function* () {
     const page = yield* open()
@@ -279,7 +289,8 @@ it.effect("a lost match shows what happened, ends the streak and offers a rematc
     yield* enter(page, "cpu")
     yield* finish(page)
     const { attempt, screen, streak, tally, winner, wins } = yield* page.game
-    expect({ attempt, screen, streak, winner, wins }).toEqual({ attempt: 1, screen: "results", streak: 0, winner: 1, wins: 2 })
+    expect({ attempt, screen, streak, winner, wins })
+      .toEqual({ attempt: 1, screen: "results", streak: 0, winner: 1, wins: 2 })
     expect(tally[1].hits).toBeGreaterThan(0)
     expect(tally[1].damage).toBeGreaterThanOrEqual(28)
     expect(tally[0]).toMatchObject({ hits: 0, combo: 0 })

@@ -24,7 +24,10 @@ export interface Shard {
   readonly fall: string
 }
 
-/** Cut a strip from its outer end, where health is lost first, to its inner end. The breaks are jagged, and some pieces break once more across. */
+/**
+ * Cut a strip from its outer end, where health is lost first, to its inner end. The breaks are jagged, and some pieces
+ * break once more across.
+ */
 function cut(seed: number, columns: number): readonly Shard[] {
   const roll = dice(seed)
   const { width, height } = strip
@@ -33,12 +36,16 @@ function cut(seed: number, columns: number): readonly Shard[] {
     if (i === 0) return [[-slant, 0], [slant, height]]
     if (i === columns) return [[at, 0], [at, height]]
     const lean = roll(-7, 7)
-    return [[at - lean, 0], [at + roll(-4, 4), height * roll(0.25, 0.4)], [at + roll(-4, 4), height * roll(0.55, 0.75)], [at + lean, height]]
+    return [
+      [at - lean, 0], [at + roll(-4, 4), height * roll(0.25, 0.4)], [at + roll(-4, 4), height * roll(0.55, 0.75)],
+      [at + lean, height]
+    ]
   })
   return breaks.slice(1).flatMap((right, i) => {
     const left = breaks[i]!
     const holds = (columns - i - 0.65) / columns * maxHealth
-    const fall = () => `--x:${roll(-26, 10).toFixed(0)}px;--r:${roll(-50, 50).toFixed(0)}deg;--t:${roll(0, 70).toFixed(0)}ms`
+    const fall = () =>
+      `--x:${roll(-26, 10).toFixed(0)}px;--r:${roll(-50, 50).toFixed(0)}deg;--t:${roll(0, 70).toFixed(0)}ms`
     const whole = { d: `M${line([...left, ...right.toReversed()])}Z`, holds, fall: fall() }
     if (left.length < 4 || right.length < 4 || roll(0, 1) > 0.45) return [whole]
     const [a, b, c, d] = left as readonly [Point, Point, Point, Point]
@@ -59,7 +66,9 @@ function vein(seed: number, at: number) {
   const down = (t: number): Point => [at + lean * (1 - 2 * t) + roll(-3, 3), height * t]
   const trunk = [down(-0.03), down(0.2), down(0.42), down(0.68), down(1.03)]
   const [x, y] = trunk[2]!
-  const twig: readonly Point[] = [[x, y], [x + lean * 0.9, y + 5], [x + lean * 1.5, height * 0.86], [x + lean * 2.3, height + 1]]
+  const twig: readonly Point[] = [
+    [x, y], [x + lean * 0.9, y + 5], [x + lean * 1.5, height * 0.86], [x + lean * 2.3, height + 1]
+  ]
   return `M${line(trunk)}M${line(twig)}`
 }
 export const veins = Array.from({ length: maxSeams }, (_, i) => vein(40 + i, strip.width * (0.91 - i * 0.15)))

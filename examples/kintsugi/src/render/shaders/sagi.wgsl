@@ -20,7 +20,8 @@ fn sdTurned(p: vec3f, r: vec2f, slope: f32) -> f32 {
 }
 fn sagiPelvis(p: vec3f) -> Sculpt {
   let q = sagiFlip(p);
-  var hip = smin(sdEllipsoid(p - vec3f(0, 0.0, -0.006), vec3f(0.118, 0.092, 0.086)), sdEllipsoid(q - vec3f(0.046, -0.022, -0.046), vec3f(0.056, 0.056, 0.046)), 0.035);
+  var hip = smin(sdEllipsoid(p - vec3f(0, 0.0, -0.006), vec3f(0.118, 0.092, 0.086)),
+    sdEllipsoid(q - vec3f(0.046, -0.022, -0.046), vec3f(0.056, 0.056, 0.046)), 0.035);
   hip = smin(hip, sdLimb(p, vec3f(0, -0.02, 0.0), vec3f(0, -0.082, -0.004), 0.05, 0.024), 0.03);
   hip = carve(hip, sdCapsule(q, vec3f(0.088, -0.022, 0.0), vec3f(0.175, -0.11, 0.0), 0.063), 0.010);
   hip = smax(hip, p.y - 0.052, 0.01);
@@ -29,7 +30,8 @@ fn sagiPelvis(p: vec3f) -> Sculpt {
   let k = length(sash.xz / round); let g = length(sash.xz / (round * round));
   let wall = k * (k - 1.0) / max(g, 1e-4);
   let obi = smax(wall, abs(sash.y) - 0.026, 0.012);
-  let cords = min(sdRing2(sash - vec3f(0, 0.008, 0), round + 0.002, 0.0065), sdRing2(sash + vec3f(0, 0.008, 0), round + 0.002, 0.0065));
+  let cords = min(sdRing2(sash - vec3f(0, 0.008, 0), round + 0.002, 0.0065),
+    sdRing2(sash + vec3f(0, 0.008, 0), round + 0.002, 0.0065));
   // A flat knot of four loops, a little to one side.
   let c = p - vec3f(0.040, 0.030, 0.098);
   let t = vec3f(c.x * 0.93 + c.z * 0.37, c.y, c.z * 0.93 - c.x * 0.37);
@@ -68,14 +70,17 @@ fn sagiChest(p: vec3f) -> Sculpt {
   rib = smin(rib, sdLimb(q, vec3f(0.018, 0.242, -0.022), vec3f(0.110, 0.226, -0.016), 0.020, 0.018), 0.03);
   rib = smin(rib, sdEllipsoid(q - vec3f(0.050, 0.160, 0.044), vec3f(0.058, 0.044, 0.038)), 0.050);
   let blade = q - vec3f(0.064, 0.158, -0.070);
-  rib = smin(rib, sdEllipsoid(vec3f(blade.x * 0.95 + blade.y * 0.3, blade.y * 0.95 - blade.x * 0.3, blade.z), vec3f(0.036, 0.062, 0.022)), 0.028);
-  rib = smin(rib, sdBezier(q, vec3f(0.014, 0.222, 0.067), vec3f(0.064, 0.224, 0.064), vec3f(0.130, 0.238, 0.012)).x - 0.0075, 0.012);
+  rib = smin(rib, sdEllipsoid(vec3f(blade.x * 0.95 + blade.y * 0.3, blade.y * 0.95 - blade.x * 0.3, blade.z),
+    vec3f(0.036, 0.062, 0.022)), 0.028);
+  rib = smin(rib, sdBezier(q, vec3f(0.014, 0.222, 0.067), vec3f(0.064, 0.224, 0.064), vec3f(0.130, 0.238, 0.012)).x
+    - 0.0075, 0.012);
   rib = carve(rib, sdCapsule(q, vec3f(0.040, 0.249, 0.052), vec3f(0.095, 0.256, 0.022), 0.009), 0.026);
   rib = carve(rib, sdSphere(p - vec3f(0, 0.236, 0.082), 0.016), 0.018);
   rib = carve(rib, sdCapsule(p, vec3f(0, 0.02, -0.104), vec3f(0, 0.20, -0.106), 0.012), 0.035);
   // The lower rim flares over the waist and dips to a point in front.
   let hem = p.y + 0.008 + 0.016 * exp(-p.x * p.x / 0.0018) * smoothstep(-0.02, 0.04, p.z);
-  rib = smin(rib, sdTurned(vec3f(p.x, 0.0, p.z), vec2f(0.074, 0.060) + 0.014 * (1.0 - smoothstep(0.0, 0.05, hem)), 0.4) + 0.4 * max(hem - 0.03, 0.0), 0.012);
+  let flared = vec2f(0.074, 0.060) + 0.014 * (1.0 - smoothstep(0.0, 0.05, hem));
+  rib = smin(rib, sdTurned(vec3f(p.x, 0.0, p.z), flared, 0.4) + 0.4 * max(hem - 0.03, 0.0), 0.012);
   // The yoke lies over the ribs like folded wings.
   let yoke = smax(rib - 0.0085, yokeRim(p), 0.005);
   var shell = min(smax(rib, -hem, 0.008), yoke);
@@ -108,7 +113,8 @@ fn sagiHead(p: vec3f) -> Sculpt {
   face = smin(face, sdCapsule(p, vec3f(0, 0.150, 0.074), vec3f(0, 0.064, 0.109), 0.0022), 0.014);
   let brow = sdBezier(q, vec3f(0.012, 0.126, 0.076), vec3f(0.034, 0.135, 0.078), vec3f(0.060, 0.160, 0.044)).x - 0.0022;
   face = smin(face, brow, 0.028);
-  let hollow = sdBezier(q, vec3f(0.018, 0.103, 0.096), vec3f(0.038, 0.109, 0.088), vec3f(0.062, 0.128, 0.062)).x - 0.0060;
+  let hollow = sdBezier(q, vec3f(0.018, 0.103, 0.096), vec3f(0.038, 0.109, 0.088), vec3f(0.062, 0.128, 0.062)).x
+    - 0.0060;
   face = carve(face, hollow, 0.016);
   let mask = smax(face - 0.003, maskRim(p), 0.006);
   // Behind the mask the head is lacquer, combed back to the knot.
@@ -128,21 +134,25 @@ fn sagiCrest(p: vec3f) -> Sculpt {
   var ear = sdLimb(flat, vec3f(0, -0.004, 0), vec3f(0, 0.108, 0), 0.0330, 0.0052) * 0.64;
   ear = carve(ear, earCup(e), 0.004);
   // The knot and the plumes a heron wears on its nape.
-  let bun = smin(sdEllipsoid(p - vec3f(0, 0.214, -0.052), vec3f(0.025, 0.021, 0.029)), sdEllipsoid(p - vec3f(0, 0.198, -0.040), vec3f(0.032, 0.020, 0.036)), 0.014);
+  let bun = smin(sdEllipsoid(p - vec3f(0, 0.214, -0.052), vec3f(0.025, 0.021, 0.029)),
+    sdEllipsoid(p - vec3f(0, 0.198, -0.040), vec3f(0.032, 0.020, 0.036)), 0.014);
   // Blades taller than they are wide, so they are pressed flat before they are measured.
   let thin = q * vec3f(1.5, 1.0, 1.0);
   let a = sdBezier(thin, vec3f(0, 0.214, -0.066), vec3f(0, 0.330, -0.135), vec3f(0, 0.236, -0.285));
   let b = sdBezier(thin, vec3f(0.018, 0.210, -0.066), vec3f(0.048, 0.274, -0.135), vec3f(0.060, 0.178, -0.215));
-  let long = 0.0060 + 0.0105 * sin(PI * pow(a.y, 0.62)) - 0.0006 * a.y; let short = 0.0060 + 0.0085 * sin(PI * pow(b.y, 0.62));
+  let long = 0.0060 + 0.0105 * sin(PI * pow(a.y, 0.62)) - 0.0006 * a.y;
+  let short = 0.0060 + 0.0085 * sin(PI * pow(b.y, 0.62));
   let plumes = min(a.x - long, b.x - short) / 1.4;
   let tie = sdRing(vec3f(p.x, rot(-0.9) * (p.yz - vec2f(0.222, -0.070))), 0.0150, 0.0062);
-  let pin = min(sdCapsule(p, vec3f(-0.058, 0.219, -0.044), vec3f(0.058, 0.219, -0.044), 0.0045), sdSphere(q - vec3f(0.060, 0.219, -0.044), 0.0075));
+  let pin = min(sdCapsule(p, vec3f(-0.058, 0.219, -0.044), vec3f(0.058, 0.219, -0.044), 0.0045),
+    sdSphere(q - vec3f(0.060, 0.219, -0.044), 0.0075));
   return sagiFired(ear, min(bun, plumes), pin, tie);
 }
 
 fn sagiLotus(p: vec3f, r: f32, flare: f32, rim: vec2f) -> f32 {
   let swell = 0.0055 * (1.0 - rim.y * rim.y);
-  let bell = (length(p.xz) - r - flare * p.y * p.y * (1.0 - smoothstep(-0.03, 0.02, p.y)) - swell * (1.0 - smoothstep(-0.02, 0.04, p.y))) * 0.92;
+  let bell = (length(p.xz) - r - flare * p.y * p.y * (1.0 - smoothstep(-0.03, 0.02, p.y))
+    - swell * (1.0 - smoothstep(-0.02, 0.04, p.y))) * 0.92;
   let dome = length(p) - r;
   return smax(abs(select(bell, dome, p.y > 0.0)) - 0.0040, rim.x, 0.004);
 }
@@ -162,52 +172,61 @@ fn sagiShoulder(p: vec3f) -> Sculpt {
 
 fn sagiUpperArm(p: vec3f) -> Sculpt {
   let t = sat((-p.y - 0.045) / 0.205);
-  let swell = sin(t * PI) ;
+  let swell = sin(t * PI);
   let r = mix(0.0355, 0.0280, t) + 0.0050 * swell * (1.0 - 0.4 * t) + 0.0050 * sagiLip(p.y, -0.252);
   let q = p - vec3f(0, 0, 0.004 * swell);
   var arm = sdTurned(q, vec2f(r * 0.96, r * 1.04), 0.08);
   arm = smax(arm, abs(p.y + 0.146) - 0.103, 0.010);
   arm = carve(arm, sdSphere(p + vec3f(0, 0.280, 0), 0.034), 0.004);
   let hoop = sdRing(p + vec3f(0, 0.052, 0), 0.0335, 0.0056);
-  return sagiFired(arm, min(sdSphere(p, 0.040), sdCapsule(p, vec3f(0, -0.03, 0), vec3f(0, -0.262, 0), 0.020)), hoop, 1.0);
+  let core = min(sdSphere(p, 0.040), sdCapsule(p, vec3f(0, -0.03, 0), vec3f(0, -0.262, 0), 0.020));
+  return sagiFired(arm, core, hoop, 1.0);
 }
 
 fn sagiForearm(p: vec3f) -> Sculpt {
   let t = sat(-p.y / 0.245);
-  let r = mix(0.0335, 0.0195, smoothstep(0.15, 1.0, t)) - 0.006 * (1.0 - smoothstep(0.0, 0.18, t)) + 0.0050 * sagiLip(p.y, -0.242);
+  let r = mix(0.0335, 0.0195, smoothstep(0.15, 1.0, t)) - 0.006 * (1.0 - smoothstep(0.0, 0.18, t))
+    + 0.0050 * sagiLip(p.y, -0.242);
   var arm = smax(sdTurned(p, vec2f(r * 0.94, r * 1.04), 0.1), abs(p.y + 0.134) - 0.104, 0.008);
   // A bracer like a folded wing. It ends in a point behind the elbow and another over the back of the hand.
   let lean = max(p.y + 0.05, 0.0);
-  let wall = sdTurned(p + vec3f(0, 0, lean * 0.30), vec2f(r * 0.94, r * 1.04) + 0.0075 + 0.05 * max(-p.y - 0.10, 0.0), 0.3);
+  let around = vec2f(r * 0.94, r * 1.04) + 0.0075 + 0.05 * max(-p.y - 0.10, 0.0);
+  let wall = sdTurned(p + vec3f(0, 0, lean * 0.30), around, 0.3);
   let bracer = smax(abs(wall) - 0.0045, bracerRim(p), 0.005);
   // The cord hugs the bracer outside and the bare arm inside.
   let hoop = vec2f(r * 0.94, r * 1.04) + mix(0.0110, 0.0025, smoothstep(0.62, 0.90, abs(atan2(p.x, -p.z)) / PI));
   let ties = min(sdRing2(p + vec3f(0, 0.100, 0), hoop, 0.0036), sdRing2(p + vec3f(0, 0.108, 0), hoop, 0.0036));
-  return sagiFired(min(arm, bracer), min(sdSphere(p, 0.0315), sdCapsule(p, vec3f(0), vec3f(0, -0.25, 0), 0.014)), 1.0, ties);
+  let core = min(sdSphere(p, 0.0315), sdCapsule(p, vec3f(0), vec3f(0, -0.25, 0), 0.014));
+  return sagiFired(min(arm, bracer), core, 1.0, ties);
 }
 
 /** One finger: three phalanges with a slight waist at each joint. */
 fn sagiFinger(p: vec3f, a: vec3f, b: vec3f, c: vec3f, d: vec3f, r: f32) -> f32 {
-  return smin(smin(sdLimb(p, a, b, r, r * 0.90), sdLimb(p, b, c, r * 0.94, r * 0.84), 0.002), sdLimb(p, c, d, r * 0.86, r * 0.66), 0.002);
+  return smin(smin(sdLimb(p, a, b, r, r * 0.90), sdLimb(p, b, c, r * 0.94, r * 0.84), 0.002),
+    sdLimb(p, c, d, r * 0.86, r * 0.66), 0.002);
 }
 fn sagiFist(p: vec3f) -> Sculpt {
-  var back = smin(sdBox(p - vec3f(0.004, -0.048, -0.001), vec3f(0.0145, 0.030, 0.033), 0.013), sdLimb(p, vec3f(0, -0.014, 0), vec3f(0.002, -0.04, 0), 0.017, 0.018), 0.018);
+  var back = smin(sdBox(p - vec3f(0.004, -0.048, -0.001), vec3f(0.0145, 0.030, 0.033), 0.013),
+    sdLimb(p, vec3f(0, -0.014, 0), vec3f(0.002, -0.04, 0), 0.017, 0.018), 0.018);
   var fingers = 1.0;
   for (var i = 0; i < 4; i++) {
     let f = f32(i);
     let z = 0.0275 - 0.0178 * f;
     let k = array<f32, 4>(0.0, 0.003, 0.001, -0.004)[i];
-    let g = sagiFinger(p, vec3f(0.010, -0.072 - k, z), vec3f(-0.024, -0.080 - k, z * 0.95), vec3f(-0.036, -0.052, z * 0.92), vec3f(-0.018, -0.042, z * 0.9), 0.0092 - 0.0004 * f);
+    let g = sagiFinger(p, vec3f(0.010, -0.072 - k, z), vec3f(-0.024, -0.080 - k, z * 0.95),
+      vec3f(-0.036, -0.052, z * 0.92), vec3f(-0.018, -0.042, z * 0.9), 0.0092 - 0.0004 * f);
     fingers = min(fingers, g);
   }
-  let thumb = sagiFinger(p, vec3f(-0.002, -0.022, 0.026), vec3f(-0.020, -0.044, 0.041), vec3f(-0.040, -0.060, 0.032), vec3f(-0.046, -0.066, 0.012), 0.0100);
+  let thumb = sagiFinger(p, vec3f(-0.002, -0.022, 0.026), vec3f(-0.020, -0.044, 0.041), vec3f(-0.040, -0.060, 0.032),
+    vec3f(-0.046, -0.066, 0.012), 0.0100);
   let hand = smin(smin(back, fingers, 0.004), thumb, 0.004);
   let ball = sdSphere(p, 0.0205);
   let hoop = sdRing(p + vec3f(0, 0.0170, 0), 0.0185, 0.0046);
   return sagiFired(hand, ball, hoop, 1.0);
 }
 fn sagiPalm(p: vec3f) -> Sculpt {
-  let back = smin(sdBox(p - vec3f(0.001, -0.052, -0.001), vec3f(0.0115, 0.034, 0.033), 0.011), sdLimb(p, vec3f(0, -0.014, 0), vec3f(0, -0.04, 0), 0.016, 0.016), 0.018);
+  let back = smin(sdBox(p - vec3f(0.001, -0.052, -0.001), vec3f(0.0115, 0.034, 0.033), 0.011),
+    sdLimb(p, vec3f(0, -0.014, 0), vec3f(0, -0.04, 0), 0.016, 0.016), 0.018);
   var fingers = 1.0;
   for (var i = 0; i < 4; i++) {
     let f = f32(i);
@@ -216,10 +235,12 @@ fn sagiPalm(p: vec3f) -> Sculpt {
     let y = -0.079 - array<f32, 4>(0.0, 0.003, 0.001, -0.005)[i];
     let fan = (z - 0.002) * 0.10;
     let curl = -0.004 - 0.003 * f;
-    let g = sagiFinger(p, vec3f(0.001, y, z), vec3f(0.002, y - long * 0.42, z + fan * 0.42), vec3f(0.0, y - long * 0.74, z + fan * 0.74), vec3f(curl, y - long, z + fan), 0.0083 - 0.0004 * f);
+    let g = sagiFinger(p, vec3f(0.001, y, z), vec3f(0.002, y - long * 0.42, z + fan * 0.42),
+      vec3f(0.0, y - long * 0.74, z + fan * 0.74), vec3f(curl, y - long, z + fan), 0.0083 - 0.0004 * f);
     fingers = min(fingers, g);
   }
-  let thumb = sagiFinger(p, vec3f(-0.004, -0.022, 0.026), vec3f(-0.012, -0.050, 0.041), vec3f(-0.012, -0.074, 0.044), vec3f(-0.009, -0.094, 0.040), 0.0095);
+  let thumb = sagiFinger(p, vec3f(-0.004, -0.022, 0.026), vec3f(-0.012, -0.050, 0.041), vec3f(-0.012, -0.074, 0.044),
+    vec3f(-0.009, -0.094, 0.040), 0.0095);
   let hand = smin(smin(back, fingers, 0.004), thumb, 0.005);
   let hoop = sdRing(p + vec3f(0, 0.0170, 0), 0.0185, 0.0046);
   return sagiFired(hand, sdSphere(p, 0.0205), hoop, 1.0);
@@ -237,7 +258,8 @@ fn sagiThigh(p: vec3f) -> Sculpt {
   leg = carve(leg, sdSphere(p + vec3f(0, 0.440, 0), 0.047), 0.005);
   // A long petal lies over the outside: a window for the painting.
   let petal = smax(leg - 0.0065, windowRim(p), 0.006);
-  return sagiFired(min(leg, petal), min(sdSphere(p, 0.052), sdCapsule(p, vec3f(0), vec3f(0, -0.41, 0), 0.028)), 1.0, 1.0);
+  let core = min(sdSphere(p, 0.052), sdCapsule(p, vec3f(0), vec3f(0, -0.41, 0), 0.028));
+  return sagiFired(min(leg, petal), core, 1.0, 1.0);
 }
 
 fn sagiShin(p: vec3f) -> Sculpt {
@@ -252,12 +274,14 @@ fn sagiShin(p: vec3f) -> Sculpt {
   // The greave climbs over the knee in a point and runs down the shin in another.
   let knee = sdEllipsoid(p - vec3f(0, 0.0, 0.002), vec3f(0.045, 0.058, 0.050));
   let greave = smax(abs(smin(leg - 0.0045, knee, 0.03)) - 0.0050, greaveRim(p), 0.006);
-  return sagiFired(min(leg, greave), min(sdSphere(p, 0.0415), sdCapsule(p, vec3f(0), vec3f(0, -0.40, 0), 0.018)), 1.0, 1.0);
+  let core = min(sdSphere(p, 0.0415), sdCapsule(p, vec3f(0), vec3f(0, -0.40, 0), 0.018));
+  return sagiFired(min(leg, greave), core, 1.0, 1.0);
 }
 
 fn sagiFoot(p: vec3f) -> Sculpt {
   // A split-toed sock, arched over a small heel. The big toe is on the inside.
-  var foot = smin(sdEllipsoid(p - vec3f(0, -0.028, -0.006), vec3f(0.0285, 0.036, 0.036)), sdLimb(p, vec3f(0.0, -0.024, 0.010), vec3f(0.001, -0.054, 0.090), 0.0280, 0.0165), 0.022);
+  var foot = smin(sdEllipsoid(p - vec3f(0, -0.028, -0.006), vec3f(0.0285, 0.036, 0.036)),
+    sdLimb(p, vec3f(0.0, -0.024, 0.010), vec3f(0.001, -0.054, 0.090), 0.0280, 0.0165), 0.022);
   foot = smin(foot, sdEllipsoid(p - vec3f(0.002, -0.0600, 0.098), vec3f(0.0350, 0.0165, 0.050)), 0.020);
   foot = smin(foot, sdLimb(p, vec3f(-0.012, -0.0610, 0.110), vec3f(-0.0135, -0.0655, 0.152), 0.0155, 0.0095), 0.016);
   foot = smin(foot, sdLimb(p, vec3f(0, -0.040, -0.018), vec3f(0, -0.066, -0.027), 0.0250, 0.0180), 0.012);

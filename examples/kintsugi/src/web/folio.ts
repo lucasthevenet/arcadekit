@@ -16,8 +16,10 @@ export function setupScreen(h: H, model: GameModel, menu: Drawer) {
       h.h2(modes[mode].title),
       mode === "cpu"
         ? menu.dial("level", "Strength", levels[level], { now: level, most: 2 },
-          h.span.class("grades").children(...([0, 1, 2] as const).map(it => h.span.class(it === level && "chosen").children(levels[it]))))
-        : mode === "link" ? delayDial(menu, delay) : null,
+          h.span.class("grades").children(
+            ...([0, 1, 2] as const).map(it => h.span.class(it === level && "chosen").children(levels[it]))
+          ))
+        : mode === "link" ? delayDial(menu, delay, " each way") : null,
       menu.button("begin", "Begin")?.class("begin"),
       menu.button("back", "Back")
     ),
@@ -26,15 +28,20 @@ export function setupScreen(h: H, model: GameModel, menu: Drawer) {
 }
 
 /** The slider that slows the pretend network down. */
-export const delayDial = (menu: Drawer, delay: number) =>
-  menu.dial("delay", "Delay", `${Math.round(delay * 1000 / 60)} milliseconds each way`, { now: delay, most: longestDelay }, `${Math.round(delay * 1000 / 60)} ms`)
+export function delayDial(menu: Drawer, delay: number, more = "") {
+  const wait = Math.round(delay * 1000 / 60)
+  const text = `${wait} milliseconds each way`
+  return menu.dial("delay", "Delay", text, { now: delay, most: longestDelay }, `${wait} ms${more}`)
+}
 
 function page(h: H, { looks }: GameModel, menu: Drawer, seat: Look, who: string) {
   const look = looks[seat]
   const entry = entries[look]
   const [speed, strength, reach] = entry.traits
   const trait = (name: string, n: number) =>
-    h.div(h.dt(name), h.dd.attr("aria-label", `${n} of 5`).children(...Array.from({ length: 5 }, (_, i) => h.i.class(i < n && "full"))))
+    h.div(h.dt(name), h.dd.attr("aria-label", `${n} of 5`).children(
+      ...Array.from({ length: 5 }, (_, i) => h.i.class(i < n && "full"))
+    ))
   return menu.button("seat" + seat,
     h.span.class("leaf").key(entry.name).children(
       h.span.class("who").children(who),

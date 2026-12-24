@@ -17,7 +17,7 @@
 .ruler .recovery { --kind: #7fa3f2 }
 .ruler .ticks i { background: var(--kind) }
 .ruler dl { display: grid; grid-template-columns: repeat(3, 1fr); justify-content: space-between; gap: .5em 1em }
-.ruler dt { font-size: max(11px, calc(var(--u) * 1)); border-top: .22em solid var(--kind, transparent); padding-top: .25em }
+.ruler dt { white-space: nowrap; font-size: max(11px, calc(var(--u) * 1)); border-top: .22em solid var(--kind, transparent); padding-top: .25em }
 .ruler dd { font-weight: 700; font-size: max(14px, calc(var(--u) * 1.5)); line-height: 1.1 }
 .history { position: absolute; left: var(--edge); top: calc(var(--u) * 21); display: grid; gap: calc(var(--u) * .35); font-weight: 600 }
 .history li { display: flex; align-items: center; gap: .3em; height: 1.7em; opacity: .8 }

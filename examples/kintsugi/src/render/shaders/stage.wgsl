@@ -21,11 +21,11 @@ fn ropeAt(x: f32) -> f32 { return 2.72 + 0.115 * x * x; }
 /** Straw rope, tassels and folded paper. x is the distance, y tells straw 3 from paper 4. */
 fn garland(p: vec3f) -> vec2f {
   let y = ropeAt(p.x);
-  let round = vec2f((p.y - y) / sqrt(1.0 + 0.053 * p.x * p.x), p.z);
+  let off = vec2f((p.y - y) / sqrt(1.0 + 0.053 * p.x * p.x), p.z);
   let thick = 0.050 + 0.070 * sqrt(max(1.0 - p.x * p.x * 0.22, 0.0));
-  let twist = 0.012 * sin(p.x * 30.0 + atan2(round.y, round.x) * 3.0);
-  var d = max(length(round) - thick - twist, abs(p.x) - 2.08) * 0.8;
-  let slot = clamp(round_(p.x / 0.72 - 0.5), -3.0, 2.0);
+  let twist = 0.012 * sin(p.x * 30.0 + atan2(off.y, off.x) * 3.0);
+  var d = max(length(off) - thick - twist, abs(p.x) - 2.08) * 0.8;
+  let slot = clamp(round(p.x / 0.72 - 0.5), -3.0, 2.0);
   let at = (slot + 0.5) * 0.72;
   let hang = p.y - ropeAt(at);
   let blow = scene.weather.y * sin(scene.clock.x * 2.1 + at * 3.0) * 0.10 + scene.weather.y * scene.weather.y * 0.16;
@@ -34,12 +34,11 @@ fn garland(p: vec3f) -> vec2f {
   let step = clamp(floor(q.y / 0.125), 0.0, 3.0);
   let side = select(-1.0, 1.0, (i32(step) & 1) == 0);
   let paper = max(max(abs(q.x - side * 0.036) - 0.070, abs(q.y - 0.25) - 0.25), abs(q.z + side * 0.012) - 0.004) * 0.7;
-  let knot = clamp(round_(p.x / 0.72), -2.0, 2.0) * 0.72;
+  let knot = clamp(round(p.x / 0.72), -2.0, 2.0) * 0.72;
   let straw = sdLimb(p - vec3f(knot, ropeAt(knot), 0.0), vec3f(0, -0.06, 0), vec3f(0, -0.36, 0.0), 0.026, 0.055) + 0.004 * sin(p.x * 210.0);
   d = min(d, straw * 0.8);
   return select(vec2f(d, 3.0), vec2f(paper, 4.0), paper < d);
 }
-fn round_(x: f32) -> f32 { return floor(x + 0.5); }
 
 /** x is the distance, y the material: 0 vermilion, 1 the black roof, 2 plain wood, 3 straw, 4 paper, 5 gilt. */
 fn torii(p: vec3f) -> vec2f {
@@ -115,9 +114,9 @@ fn reedBed(i: i32) -> vec4f {
   if (i == 1) { return vec4f(7.4, 0.0, -6.4, 1.7); }
   return vec4f(-9.4, 0.0, -9.0, 2.6);
 }
-/** Distance to the nearest blade, in metres, and how far up it is. */
-fn blade(x: f32, y: f32, seed: f32) -> vec2f {
-  let cell = floor(x / 0.085); var best = vec2f(9.0, 0.0);
+/** Distance to the nearest blade, in metres. */
+fn blade(x: f32, y: f32, seed: f32) -> f32 {
+  let cell = floor(x / 0.085); var best = 9.0;
   let gust = scene.weather.y * (0.10 + 0.07 * sin(scene.clock.x * 1.7 + x * 1.3 + seed));
   for (var i = -3; i <= 3; i++) {
     let id = cell + f32(i); let h = hash22(vec2f(id, seed));
@@ -127,7 +126,7 @@ fn blade(x: f32, y: f32, seed: f32) -> vec2f {
     // Every third stem carries a plume.
     let plume = step(0.66, h.y) * smoothstep(0.72, 0.80, up) * (1.0 - smoothstep(0.93, 1.0, up)) * 0.016;
     let d = abs(x - (id + h.x) * 0.085 - bend * tall) - 0.0085 * (1.0 - up * up) - plume;
-    if (d < best.x) { best = vec2f(d, up); }
+    best = min(best, d);
   }
   return best;
 }
@@ -140,7 +139,9 @@ fn traceReeds(ro: vec3f, rd: vec3f, near: f32, far: f32) -> f32 {
       let t = (z - ro.z) / rd.z; let x = ro.x + rd.x * t - bed.x; let y = ro.y + rd.y * t;
       if (t < near || t > best || abs(x) > bed.w || y > 1.45 || y < -0.02) { continue; }
       let thin = sq(x / bed.w);
-      if (blade(x, y / (1.0 - 0.55 * thin), f32(i) * 7.0 + f32(layer)).x < 0.0) { best = t; thing = Thing(REED, i, 0.0, 1.0); }
+      // Blades are never thinner than a pixel, or they would sparkle.
+      let pixel = 0.6 * scene.camera.eye.w * scene.size.w * t;
+      if (blade(x, y / (1.0 - 0.55 * thin), f32(i) * 7.0 + f32(layer)) < pixel) { best = t; thing = Thing(REED, i, 0.0, 1.0); }
     }
   }
   return best;

@@ -25,7 +25,7 @@ export interface Gait {
 
 const wrap = (x: number) => x - Math.floor(x)
 
-/** A walk at a point of its cycle. The standing foot moves back exactly as fast as the body moves on, so it never slides. */
+/** A walk at a point of its cycle. The standing foot moves back as fast as the body moves on, so it never slides. */
 export function stride(base: Pose, g: Gait, travelled: number): Pose {
   const phase = travelled / g.cycle
   const reach = g.cycle * g.duty / 2
@@ -36,7 +36,10 @@ export function stride(base: Pose, g: Gait, travelled: number): Pose {
       return { x: reach * (1 - 2 * u), y: 0, pitch: g.landing * (1 - smooth(0, 0.22, u)) + g.push * smooth(0.62, 1, u) }
     }
     const u = (p - g.duty) / (1 - g.duty)
-    return { x: mix(-reach, reach, u * u * (3 - 2 * u)), y: g.lift * Math.sin(Math.PI * u) ** 1.2, pitch: mix(g.push * 1.3, g.landing, smooth(0.1, 0.95, u)) }
+    return {
+      x: mix(-reach, reach, u * u * (3 - 2 * u)), y: g.lift * Math.sin(Math.PI * u) ** 1.2,
+      pitch: mix(g.push * 1.3, g.landing, smooth(0.1, 0.95, u))
+    }
   }
   const [l, r] = [step(phase), step(phase + 0.5)]
   const beat = 2 * Math.PI * phase

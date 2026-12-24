@@ -8,7 +8,8 @@ interface Zone {
   readonly width: number
   readonly height: number
 }
-const cell = (column: number, row: number): Zone => ({ x: 0.655 + column * 0.082, y: 0.52 + row * 0.23, width: 0.082, height: 0.23 })
+const cell = (column: number, row: number): Zone =>
+  ({ x: 0.655 + column * 0.082, y: 0.52 + row * 0.23, width: 0.082, height: 0.23 })
 
 /** Where the thumbs go on a phone. The left one walks by sliding, jumps from the top and crouches from the bottom. */
 export const stick: Zone = { x: 0.02, y: 0.44, width: 0.25, height: 0.54 }

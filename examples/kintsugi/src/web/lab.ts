@@ -16,8 +16,9 @@ export function linkPanel(h: H, stats: LinkStats | undefined, delay: number) {
   const row = (label: string, value: string) => h.div(h.dt(label), h.dd(value))
   return h.dl.class("link").children(
     row("Each way", `${Math.round(delay * 1000 / 60)} ms`),
-    ...stats
-      ? [row("Ping", `${Math.round(stats.ping)} ms`), row("Ahead", `${stats.ahead} ticks`), row("Rollbacks", `${stats.rollbacks}`), row("Last one", `${stats.depth} ticks`)]
-      : []
+    ...stats ? [
+      row("Ping", `${Math.round(stats.ping)} ms`), row("Ahead", `${stats.ahead} ticks`),
+      row("Rollbacks", `${stats.rollbacks}`), row("Last one", `${stats.depth} ticks`)
+    ] : []
   )
 }

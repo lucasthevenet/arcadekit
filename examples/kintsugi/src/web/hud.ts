@@ -9,7 +9,7 @@ import { linkPanel, type LinkStats } from "./lab.ts"
 import { thumbpad } from "./thumbpad.ts"
 import { boxLayer, framePanel } from "./training.ts"
 
-/** Everything laid over the picture while a duel is played. All of it is read from the duel, so a rollback undoes it. */
+/** Everything laid over the picture of a duel. All of it is read from the duel, so a rollback undoes it. */
 export function duelScreen(world: World, link?: () => LinkStats | undefined) {
   return Browser.scene(DuelLogic).make({
     uses: [Game],
@@ -27,7 +27,8 @@ export function duelScreen(world: World, link?: () => LinkStats | undefined) {
       return h.div.class("duel", screen === "pause" && "held", touch && "touched").attr("data-phase", m.phase).children(
         boxes ? boxLayer(h, m, world.project) : null,
         m.phase === "enter" ? null : h.div.key("hud").class("hud").children(
-          side(h, a, 0, training), clock(h, m, training), side(h, b, 1, training), hoard(h, a, 0), hoard(h, b, 1), words(0), words(1)
+          side(h, a, 0, training), clock(h, m, training), side(h, b, 1, training),
+          hoard(h, a, 0), hoard(h, b, 1), words(0), words(1)
         ),
         caption(h, m),
         announcement(h, m, training),

@@ -3,7 +3,8 @@ import { Scene } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Browser, WebAudio } from "arcadekit/browser"
 import { begin } from "../fight/rules.ts"
-import type { Action, DuelState, Fighter, Phase } from "../fight/model.ts"
+import type { Action, DuelState, Fighter, Impact, Phase, Shot as Flying, Wound } from "../fight/model.ts"
+import { moves } from "../fight/moves.ts"
 import { createScreen } from "../render/screen.ts"
 import type { Shot } from "../render/shot.ts"
 import { partIndex } from "../rig/parts.ts"
@@ -21,6 +22,10 @@ import { createFilm } from "../view/film.ts"
  * focus        name of a piece to look at, such as `head`. It belongs to fighter `solo` or 0.
  * eye, at, fov  a free camera
  * crack, gold, hole, heat   a wound on the chest
+ * impact       blows as `kind:age:strength:by`, such as `heavy:6:3` or `block:2,land:9`. The age is in ticks.
+ * ix, iy       where they landed
+ * shots        projectiles in flight as `seat:age`, such as `0:9,1:20`. `1` shows one of each.
+ * won          the seat that won the last round
  * photo        `focus,aperture` in metres shows the path traced photograph instead
  * t            seconds on the clock
  * scale        traced pixels per output pixel
@@ -73,9 +78,36 @@ function stateAt(ago: number): DuelState {
     }
   }
   const tick = 1000 - ago
+  const standing = [fighter(0), fighter(1)] as const
+  const list = (key: string) => (query.get(key) ?? "").split(",").filter(Boolean).map(item => item.split(":"))
+  const impacts = list("impact").flatMap(([kind = "hit", age = "0", strength = "2", by = "0"], id): Impact[] => {
+    const seat = Number(by) as 0 | 1
+    return Number(age) < ago ? [] : [{
+      id: 100 + id, tick: 1000 - Number(age), kind: kind as Impact["kind"],
+      x: number("ix", standing[seat].x + standing[seat].facing * 1.05),
+      y: number("iy", 1.25), toward: standing[seat].facing, strength: Number(strength), by: seat
+    }]
+  })
+  // A blow leaves a crack, and pieces of glaze fly by its size.
+  const fighters = [0, 1].map(seat => ({
+    ...standing[seat as 0 | 1],
+    wounds: impacts.filter(({ kind, by }) => by !== seat && ["hit", "heavy", "throw", "break"].includes(kind)).map(
+      ({ id, tick: at, strength }): Wound =>
+        ({ id, zone: "body", size: strength > 2 ? 3 : strength > 1 ? 2 : 1, at, mended: -1 })
+    )
+  })) as unknown as readonly [Fighter, Fighter]
+  const shots = list("shots").flatMap(([seat, age]) => age === undefined ? [["0", "8"], ["1", "13"]] : [[seat!, age]])
+    .flatMap(([seat, age], id): Flying[] => {
+      const owner = Number(seat) as 0 | 1
+      const { facing, x, look } = standing[owner]
+      const { speed, y, strength } = moves[look].wave.shot!
+      const flown = Number(age) - ago
+      const at = x + facing * (0.7 + speed * flown)
+      return flown < 0 ? [] : [{ id: 200 + id, owner, x: at, y, vx: facing * speed, age: flown, strength }]
+    })
   return {
     ...base, tick, phase: (query.get("phase") ?? "fight") as Phase, phaseTick: Math.max(0, number("tick", 600) - ago),
-    round: number("round", 1), fighters: [fighter(0), fighter(1)]
+    round: number("round", 1), fighters, impacts, shots, winner: number("won", -1) as -1 | 0 | 1
   }
 }
 /** Play the last second up to the moment, then hold it still. */

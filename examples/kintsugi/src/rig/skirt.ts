@@ -14,13 +14,14 @@ interface Plate {
   readonly flare: number
   readonly sway: number
 }
-const plates = (deep: number, wide: number): readonly Plate[] => [
-  { name: "skirtF", hinge: [0, -0.03, deep], out: [0, 0, 1], along: [1, 0, 0], legs: ["thighL", "thighR"], flare: 0.12, sway: 0.16 },
-  { name: "skirtB", hinge: [0, -0.03, -deep], out: [0, 0, -1], along: [-1, 0, 0], legs: ["thighL", "thighR"], flare: 0.12, sway: 0.16 },
-  { name: "skirtSideL", hinge: [wide, -0.03, 0], out: [1, 0, 0], along: [0, 0, 1], legs: ["thighL"], flare: 0.14, sway: 0.4 },
-  { name: "skirtSideR", hinge: [-wide, -0.03, 0], out: [-1, 0, 0], along: [0, 0, 1], legs: ["thighR"], flare: 0.14, sway: 0.4 }
+const across = { legs: ["thighL", "thighR"], flare: 0.12, sway: 0.16 } as const
+const beside = { along: [0, 0, 1], flare: 0.14, sway: 0.4 } as const
+const plates: readonly Plate[] = [
+  { name: "skirtF", hinge: [0, -0.03, 0.115], out: [0, 0, 1], along: [1, 0, 0], ...across },
+  { name: "skirtB", hinge: [0, -0.03, -0.115], out: [0, 0, -1], along: [-1, 0, 0], ...across },
+  { name: "skirtSideL", hinge: [0.145, -0.03, 0], out: [1, 0, 0], legs: ["thighL"], ...beside },
+  { name: "skirtSideR", hinge: [-0.145, -0.03, 0], out: [-1, 0, 0], legs: ["thighR"], ...beside }
 ]
-const sets = [plates(0.115, 0.145), plates(0.115, 0.145)] as const
 /** Metres from the hinge to where the weight of a plate is, and the thickness of a thigh under it. */
 const arm = 0.24
 const thigh = [0.07, 0.095] as const
@@ -35,8 +36,10 @@ interface State {
 }
 
 /** The direction a plate hangs in, from how far it leans out and along. */
-const hang = (plate: Plate, lean: number, sway: number): V3 =>
-  add(scale(add(scale(plate.out, Math.sin(lean)), [0, -Math.cos(lean), 0]), Math.cos(sway)), scale(plate.along, Math.sin(sway)))
+function hang(plate: Plate, lean: number, sway: number): V3 {
+  const down = add(scale(plate.out, Math.sin(lean)), [0, -Math.cos(lean), 0])
+  return add(scale(down, Math.cos(sway)), scale(plate.along, Math.sin(sway)))
+}
 
 /** How far the thigh pushes the plate out, and how far it takes it along. */
 function pushed(plate: Plate, look: 0 | 1, pelvis: Frame, frames: readonly Frame[]) {
@@ -56,10 +59,9 @@ function pushed(plate: Plate, look: 0 | 1, pelvis: Frame, frames: readonly Frame
 
 /** The four plates of the skirt: pendulums on hinges that lie on the thighs when a leg comes up. */
 export function createSkirt(look: 0 | 1) {
-  const set = sets[look]
   let states: State[] | undefined
   let last: Frame | undefined
-  const still = (pelvis: Frame, frames: readonly Frame[]) => set.map((plate): State => {
+  const still = (pelvis: Frame, frames: readonly Frame[]) => plates.map((plate): State => {
     const { low, middle } = pushed(plate, look, pelvis, frames)
     const way = turn(pelvis, hang(plate, Math.max(plate.flare, low), middle))
     return { bob: add(place(pelvis, plate.hinge), scale(way, arm)), speed: [0, 0, 0], low, middle }
@@ -81,7 +83,7 @@ export function createSkirt(look: 0 | 1) {
       last = pelvis
       const count = Math.max(1, Math.ceil(seconds / step - 1e-6))
       const h = seconds / count
-      set.forEach((plate, i) => {
+      plates.forEach((plate, i) => {
         const state = states![i]!
         const { low, middle } = pushed(plate, look, pelvis, frames)
         const [lowBefore, middleBefore] = [state.low, state.middle]
