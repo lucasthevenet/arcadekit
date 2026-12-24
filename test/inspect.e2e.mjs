@@ -1,5 +1,5 @@
 /**
- * The inspector on the page of its guide, `examples/inspector`, which is a local scene with one session under it.
+ * The inspector on the page of its guide, `test/fixtures/inspector`, which is a local scene with one session under it.
  * `test/inspector.e2e.mjs` covers the panel over a page whose clock the test turns by hand.
  */
 import { strict as assert } from "node:assert"

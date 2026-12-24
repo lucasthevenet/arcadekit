@@ -30,7 +30,7 @@ pnpm exec vitest run --project unit test/race.test.ts
 | [packages/pixi](packages/pixi/), [packages/three](packages/three/), [packages/vgpu](packages/vgpu/) | Renderer adapters and their peer dependencies |
 | [packages/rapier](packages/rapier/) | The Rapier solver for 2D and 3D physics, as Effect layers |
 | [test](test/) | Type contracts, unit tests, browser tests and end-to-end tests |
-| [examples](examples/README.md) | Runnable fixtures and instructions for checking behavior manually |
+| [examples](examples/README.md) | Standalone games, each a private workspace package. Run Ion Rush with `pnpm example` |
 | [bench](bench/) | Benchmarks for individual subsystems |
 | [apps/docs](apps/docs/README.md) | Starlight site, guide sources, reference generator and Cloudflare deployment |
 

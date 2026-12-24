@@ -11,7 +11,7 @@ import { KeyValueStore } from "effect/persistence"
 import { Input, Scene, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Inspector, Profiler } from "arcadekit/inspector"
-import { Couriers, CouriersLogic, Orders } from "../../examples/couriers/couriers.ts"
+import { Couriers, CouriersLogic, Orders } from "../fixtures/couriers/couriers.ts"
 
 const Pad = Input.actions("Probe", { Send: Input.button([Input.key("KeyS")]) })
 

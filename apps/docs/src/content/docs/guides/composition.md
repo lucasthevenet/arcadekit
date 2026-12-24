@@ -195,7 +195,7 @@ const play = (element: Element) => Effect.scoped(Browser.run(AppView, element, {
 
 `h.children.race(RaceView)` draws a child the logic selected and draws nothing while there is none. Not drawing a child leaves it running. For a list, `h.children.boats.each(BoatView)` draws every boat and `h.children.boats(BoatView, { key })` draws one. `h.place(OverlayView)` creates a local scene that lives while the view keeps placing it. In an online session it starts and stops with what the session has confirmed. A view can only place local scenes, so a drawing can never change what a simulation contains.
 
-A view reads the scenes its logic lists in `uses`. It can list more of its own with `make({ uses: [Camera], view })`. The view of a simulation may read a local scene this way, for example to draw from the angle this player chose. The simulation still knows nothing about it. `h.get(Camera)` may be `undefined`, because nothing promises that the camera is mounted. [Domino Run](../../../../../../examples/dominoes/dominoes-three.ts) places its camera button beside the board and reads the angle in the Three.js view.
+A view reads the scenes its logic lists in `uses`. It can list more of its own with `make({ uses: [Camera], view })`. The view of a simulation may read a local scene this way, for example to draw from the angle this player chose. The simulation still knows nothing about it. `h.get(Camera)` may be `undefined`, because nothing promises that the camera is mounted.
 
 Define views outside `view` when they hold a renderer, so the canvas survives from one commit to the next. Keep `view` pure. A headless run also calls it, to learn which scenes it places.
 
@@ -250,5 +250,3 @@ Set `crossfadeMs: 150` beside `size` to blend the old picture over the new one w
 ## Load before you switch
 
 Rules never wait. A local scene loads what a simulation needs and passes it as props when it selects the session, so every peer starts from the same data. [Assets](/guides/assets/) shows a course loaded that way. [Save and resume](/guides/save/) shows how a session starts from a checkpoint.
-
-[Harbor Rush](../../../../../../examples/harbor/app.ts) puts all of this together with four players, rebinding, a HUD and settings inside a pause menu.

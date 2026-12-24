@@ -6,7 +6,7 @@ import { Phase, Resource, System } from "arcadekit/ecs"
 import { Scalar } from "arcadekit/math"
 import { Plugin } from "arcadekit/plugins"
 import { Story } from "arcadekit/testing"
-import { builds, Kite, Weather, WeatherLogic } from "../examples/plugins/plugins.ts"
+import { builds, Kite, Weather, WeatherLogic } from "./fixtures/plugins/plugins.ts"
 
 // The assembler is not part of the scene kernel, so these fixtures stay here rather than in the example.
 const Wind = Resource.make("Wind", Schema.Finite, () => 0)

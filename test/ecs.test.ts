@@ -7,7 +7,7 @@ import { Story } from "arcadekit/testing"
 import {
   Cargo, Courier, Couriers, CouriersLogic, Course, Delivered, Dispatched, Drift, FinishLine,
   Frozen, InvalidSpeed, Movers, Orders, Packages, Position, Velocity
-} from "../examples/couriers/couriers.ts"
+} from "./fixtures/couriers/couriers.ts"
 
 const you = Player.Id.make("0")
 const payload = (x = 0) => ({ position: { x, y: 8 }, velocity: { x: 1, y: -1 }, cargo: { parcel: "box" } })

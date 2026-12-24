@@ -2,7 +2,7 @@ import { Arbitrary, Effect, Schema, type Scope } from "effect"
 import { Input, Message, Player, Scene } from "arcadekit"
 import { Leaks, Property, Story, TestDevices, TestNetwork } from "arcadekit/testing"
 import type { Transport } from "arcadekit/transport"
-import { Boosted, Race, RaceLogic } from "../examples/race/race.ts"
+import { Boosted, Race, RaceLogic } from "./fixtures/race/race.ts"
 
 const you = Player.Id.make("you")
 const Pad = Input.actions("Pad", {

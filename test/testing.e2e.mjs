@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { Effect } from "effect"
 import { Property } from "arcadekit/testing"
-import { Flight, FlightLogic } from "../examples/testing/testing.ts"
+import { Flight, FlightLogic } from "./fixtures/testing/testing.ts"
 import { browserTest, soon } from "./example-browser.mjs"
 
 browserTest("testing", async open => {

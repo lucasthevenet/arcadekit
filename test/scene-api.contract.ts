@@ -9,8 +9,8 @@ import { Story } from "arcadekit/testing"
 import {
   App, AppView, Boat, BoatLogic, BoatView, Course, CourseView, Finish, HudLogic, HudView, LapCompleted, MenuView, RaceLogic,
   RaceView, Sail, Scoreboard, ScoreboardLogic, SettingsLogic, SettingsView, System, TitleLogic
-} from "../examples/harbor/index.ts"
-import { CourseLogic } from "../examples/harbor/course.ts"
+} from "./fixtures/harbor/index.ts"
+import { CourseLogic } from "./fixtures/harbor/course.ts"
 
 const player = Player.Id.make("0")
 const Probe = Scene.simulation({ name: "Probe" })

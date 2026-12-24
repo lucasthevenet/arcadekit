@@ -7,7 +7,7 @@ import type { Session } from "arcadekit"
 import { Collisions, Inspector, Profiler } from "arcadekit/inspector"
 import type { Browser } from "arcadekit/browser"
 import type { Transport } from "arcadekit/transport"
-import { Couriers } from "../examples/couriers/couriers.ts"
+import { Couriers } from "./fixtures/couriers/couriers.ts"
 
 declare const host: Browser.Handle
 declare const link: Transport.Connection

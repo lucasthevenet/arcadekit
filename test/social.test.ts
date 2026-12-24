@@ -5,8 +5,8 @@ import { Effect, Stream } from "effect"
 import { RpcTest } from "effect/rpc"
 import { Browser } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
-import { party } from "../examples/social/party.ts"
-import { Chat, ChatPanel, makePanel, Social } from "../examples/social/social.ts"
+import { party } from "./fixtures/social/party.ts"
+import { Chat, ChatPanel, makePanel, Social } from "./fixtures/social/social.ts"
 
 /** Tick until a counter reaches this many, so no case sleeps a set time and then asserts. */
 const counted = (story: Story.Local, read: () => number, wanted: number) =>

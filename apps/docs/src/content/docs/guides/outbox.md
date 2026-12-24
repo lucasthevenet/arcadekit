@@ -3,11 +3,12 @@ title: "Durable results and delivery"
 topics: [outbox]
 ---
 
+Use an outbox when a confirmed result must survive a crash or a temporary network failure. In the [race simulation](/guides/testing/), `RaceLogic` emits `Finished` with the run ID and elapsed ticks. Store the time and queue the outgoing message in the same transaction.
+
 ```ts
 import { Effect, Schema } from "effect"
 import { Policy, Session } from "arcadekit"
 import { Outbox, IndexedDB } from "arcadekit/outbox"
-import { Finished, Race, RaceLogic } from "./examples/race/race.ts"
 
 const start = Effect.gen(function*() {
   const store = yield* IndexedDB.make("cup-results")

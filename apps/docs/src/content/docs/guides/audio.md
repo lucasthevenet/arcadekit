@@ -3,33 +3,32 @@ title: "Play sounds"
 topics: [audio]
 ---
 
-A simulation emits what happened. The local scene above it hears the message in `on` and starts the sound with `$.run`.
+A simulation emits what happened. The local scene above it hears the message in `on` and starts the sound with `$.run`. Use `Race`, `RaceLogic` and `Pad` from [Test a scene](/guides/testing/). The race emits `Boosted` when the player spends a charge and `Finished` when they cross the line.
 
 ```ts
 import { Scene, Session } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Audio } from "arcadekit/audio"
-import { Sprint, SprintLogic } from "./examples/audio/cues.ts"
 
 const boost = Asset.sound("/boost.ogg")
 const finish = Asset.sound("/finish.ogg")
 
 const Practice = Scene.local({ name: "Practice" })
 const PracticeLogic = Practice.logic({
-  uses: [Scene.optional(Sprint)],
+  uses: [Scene.optional(Race)],
   on: {
-    Sprint: {
+    Race: {
       Boosted: $ => $.run(Audio.cue(boost, { bus: "effects" })),
       Finished: $ => $.run(Audio.cue(finish, { bus: "effects", priority: 5 }))
     }
   },
-  children: () => ({ sprint: Session.local(SprintLogic) })
+  children: () => ({ race: Session.local(RaceLogic, { props: { runId: "practice" } }) })
 })
 ```
 
 `Audio.cue` starts one sound and returns. It logs a load or playback failure, or calls `onError`, and never fails the scene. It releases its voice when the sound ends. A cue outlives the scene that started it, so the last shot of a level that has just ended is still heard.
 
-What a session emits is heard once, when it is confirmed. A tick the session rolls back never confirms, so a prediction that is taken back makes no sound. Cue from the local scene's own input, or from `step` with `$.predicted.get(Sprint)`, when the sound should follow what this machine believes right now, such as the click of a button.
+What a session emits is heard once, when it is confirmed. A tick the session rolls back never confirms, so a prediction that is taken back makes no sound. Cue from the local scene's own input, or from `step` with `$.predicted.get(Race)`, when the sound should follow what this machine believes right now, such as the click of a button.
 
 ## Provide a device
 
@@ -44,7 +43,7 @@ export const play = (element: HTMLElement) =>
     yield* WebAudio.unlockOn(element.ownerDocument)
     yield* WebAudio.pauseWhileHidden(element.ownerDocument)
     yield* Audio.prepare(finish)
-    return yield* Browser.run(PracticeView, element)
+    return yield* Browser.run(PracticeView, element, { actions: [Pad] })
   })).pipe(Effect.provide(Layer.merge(Asset.layer(), WebAudio.layer({ maxVoices: 32 }))))
 ```
 
@@ -80,4 +79,6 @@ If the device already runs, `ready` completes at once. If the scope closes befor
 
 The mixer defaults to 32 voices. `maxPending` separately bounds downloads and decodes awaiting playback and defaults to the voice limit. Configure individual buses with `buses: { effects: { maxVoices: 12, gain: 0.8 } }`. When full, the mixer retires the oldest voice at the lowest eligible priority. A lower-priority request fails with reason `"limit"`. Encoded clips use the asset budget. Each Web Audio device caches decoded buffers by the corresponding asset value, with decoded memory outside that budget.
 
-To hear it, run `Effect.runFork(play(element))` from [feedback-canvas.ts](../../../../../../examples/audio/feedback-canvas.ts) with one empty element. Click Boost or focus the track and press Space. Press R to run again. Interrupt the fiber to remove the view and release the device. For a headless run, provide `Audio.silent({ trace })` in place of the Web Audio layer, as [play-audio.ts](../../../../../../examples/audio/play-audio.ts) does. It simulates short clips with the Effect clock and leaves loops running until stopped.
+Serve the two audio files at the paths in `Asset.sound`. Start the page with `Effect.runFork(play(element))` and press Space to boost. Interrupt the fiber to remove the view and release the device.
+
+For a headless run, provide `Audio.silent({ trace })` in place of the Web Audio layer. It simulates short clips with the Effect clock and leaves loops running until stopped.

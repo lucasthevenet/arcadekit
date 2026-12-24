@@ -4,8 +4,8 @@ import { createServer } from "node:http"
 import { Effect, Exit, Scope } from "effect"
 import { Replay } from "arcadekit/replay"
 import { browserTest, test } from "./example-browser.mjs"
-import { listen, onlinePage } from "../examples/replication/replication-node.ts"
-import { ReefLogic } from "../examples/replication/replication.ts"
+import { listen, onlinePage } from "./fixtures/replication/replication-node.ts"
+import { ReefLogic } from "./fixtures/replication/replication.ts"
 
 browserTest("replication", async open => {
   const page = await open(385, true)

@@ -1,5 +1,5 @@
 import { RenderGraph, Three } from "@arcadekit/three"
-import { bloom, outline } from "../examples/lighting/lighting-three.ts"
+import { bloom, outline } from "../test/fixtures/lighting/lighting-three.ts"
 
 const ink = outline({ ink: [0.05, 0.05, 0.2], threshold: 0.5 })
 const start = performance.now()

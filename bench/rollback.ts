@@ -5,7 +5,7 @@ import { Replay } from "arcadekit/replay"
 import { Session } from "arcadekit"
 import { SessionHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
-import { ArenaLogic, Pad } from "../examples/players/arena.ts"
+import { ArenaLogic, Pad } from "../test/fixtures/players/arena.ts"
 
 // Run the authority, the transport queues and every peer in one process.
 // Packet delays are counted in simulation steps, independent of workstation speed.

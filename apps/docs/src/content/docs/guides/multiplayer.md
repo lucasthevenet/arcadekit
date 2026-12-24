@@ -5,14 +5,38 @@ topics: [core, server]
 
 A multiplayer game is a `Scene.simulation` that several machines run at the same time. One machine is the authority. It decides which input belongs to each tick and confirms the tick. The other machines predict ahead of it, so a player sees their own input at once, and they correct the past when a confirmed tick disagrees. The scenes are the same ones you play on one machine. Only the way you place them changes.
 
-The [race](../../../../../../examples/multiplayer/multiplayer.ts) gives every member of the match one car. `Car` is keyed by its player, so `$.input` holds that member's controls and nobody can dash for somebody else.
+Give each player a car keyed by `Player.Id`. Each car reads only its owner's controls through `$.input`, so nobody can dash for another player.
 
 ```ts
-import { Effect } from "effect"
-import { Player, Session } from "arcadekit"
+import { Effect, Layer, Schema } from "effect"
+import { Input, Player, Scene, Session } from "arcadekit"
+
+const Pad = Input.actions("Race", {
+  Move: Input.axis([Input.keys("KeyA", "KeyD")]),
+  Dash: Input.button([Input.key("Space")])
+})
+const Car = Scene.simulation({
+  name: "Car", key: Player.Id, input: Pad,
+  model: Schema.Struct({ x: Schema.Finite })
+})
+const CarLogic = Car.logic({
+  init: () => ({ x: 0 }),
+  on: { Dash: $ => $.evolve({ x: x => x + 6 }) },
+  step: $ => $.evolve({ x: x => x + $.input.Move })
+})
+const Track = Scene.simulation({ name: "Track" })
+const TrackLogic = Track.logic({
+  children: ({ players }) => ({
+    cars: players.map(key => Scene.child(CarLogic, { key }))
+  })
+})
+```
+
+Connect two clients to the same host with in-memory links. Press Dash on the first client and read its car from the confirmed state.
+
+```ts
 import { SessionHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
-import { Car, CarLogic, lanes, Pad, TrackLogic } from "./examples/multiplayer/multiplayer.ts"
 
 const wire = { match: "practice", signature: "race/1" }
 const forward = { actions: { [Pad.Move.id]: 1 }, groups: [], messages: [] }
@@ -31,10 +55,9 @@ const run = Effect.scoped(Effect.gen(function*() {
   coral.session.press(me, Pad.Dash)
   yield* coral.advance(forward)
   yield* mint.advance()
+  while (host.peers.some(peer => peer.received < 1)) yield* Effect.yieldNow
   yield* host.advance()
-  yield* Effect.sleep(1) // Both readers take what the host just sent.
-  yield* coral.settle
-  return Session.at(coral.session.confirmed).model(Car, me)?.x
+  return Session.at(host.session.confirmed).model(Car, me)?.x // 7
 }))
 ```
 
@@ -45,9 +68,6 @@ A page writes none of this. Its tree selects the session and a layer supplies th
 `Session.online` places a simulation under a local scene. Menus, settings and the end screen stay in local scenes around it and never reach the network. Selecting the child joins the room. Deselecting it, or changing its key, leaves the room.
 
 ```ts
-import { Layer, Schema } from "effect"
-import { Input, Scene } from "arcadekit"
-
 const Door = Input.actions("Door", { Enter: Input.button([Input.key("Enter")]) })
 const Lobby = Scene.local({
   name: "Lobby", model: Schema.Struct({ playing: Schema.Boolean }), input: Door
@@ -203,8 +223,6 @@ Run `pnpm run test:multiplayer` for a Node host and two Chromium clients exchang
 Use dedicated connections by default. If both protocols use one server, call `Transport.multiplex` on both ends before handing either endpoint to a host.
 
 ```ts
-import { Transport } from "arcadekit/transport"
-
 const socket = yield* Transport.connect(url)
 const { game, social } = yield* Transport.multiplex(socket, ["game", "social"])
 ```
@@ -215,23 +233,14 @@ Each direction allows 1 MiB of UTF-8 per framed packet, 64 pending packets or 2 
 
 ### Keep private notices outside gameplay
 
-The [social example](../../../../../../examples/social/social.ts) uses one Effect RPC group for a post request and an inbox stream. The [socket adapter](../../../../../../examples/social/socket.ts) uses JSON on both endpoints. The [party service](../../../../../../examples/social/party.ts) takes the author from an authenticated admission and checks membership before delivery. Run the panel in a separate unrecorded local session. Every rollback peer has the gameplay state, and recording even a local panel can capture its model, commands and messages.
+For chat, use the `social` route for posts and incoming messages. Derive the author from the authenticated connection and check membership before delivery. Keep the panel in a separate, unrecorded local session. Every rollback peer receives the gameplay state, and recording a local panel can capture its model, commands and messages.
 
 ## Membership changes
 
-`host.admit` hands out the members of a match. The members it was opened with stay in the roster whoever holds them. A member admitted beyond them joins the roster at the next tick and leaves it when the seat closes. Select one child per player and a member gets a scene when they join and loses it when they leave.
-
-```ts
-const Fleet = Scene.simulation({ name: "Fleet" })
-const FleetLogic = Fleet.logic({
-  children: ({ players }) => ({
-    cars: players.map((key, slot) => Scene.child(CarLogic, { key, props: { lane: lanes[slot] ?? "mint" } }))
-  })
-})
-```
+`host.admit` hands out the members of a match. The members it was opened with stay in the roster whoever holds them. A member admitted beyond them joins the roster at the next tick and leaves it when the seat closes. The `children` function in `TrackLogic` above adds a car when a player joins and removes it when they leave.
 
 State that belongs to a member lives in that scene and goes with it. Keep in the parent whatever must outlive a member. A player who drops and reconnects to the same seat finds their scene as it was. When an admitted member's seat closes and somebody else takes the same ID, the member is out of the roster for one tick, so the newcomer starts with a fresh scene. The opening members never leave, so whoever takes one of those plays on with its scene.
 
 `Player.Id` is a branded string schema. The members a match opens with are the slot numbers as strings. Use `Player.Id.make(value)` for an ID of your own.
 
-The [64-player round](../../../../../../examples/players/round.ts) starts a 30-second timer when 40 members are in the match. More arrivals keep the deadline, and a drop below 40 cancels it. Eligibility lives in each entrant, a scene keyed by `Player.Id`: an entrant is eligible once it has heard `RoundStarted`, so a member admitted after the launch, or handed to somebody else, sits the round out. A scene sees a roster change at the commit that follows it, so the round reads the roster of the tick before.
+For a match with a minimum player count, start a countdown when the roster reaches the threshold and cancel it if the count drops below it. Send a `RoundStarted` message to the current entrants when the countdown ends. Later arrivals will have fresh scenes that never received the message, so they can wait for the next round. A scene sees a roster change on the following commit.

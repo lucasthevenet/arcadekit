@@ -1,4 +1,4 @@
-/** Harbor Rush reduced to what crosses scene boundaries. The full game is in `examples/harbor`. */
+/** Harbor Rush reduced to what crosses scene boundaries. The full game is in `test/fixtures/harbor`. */
 import type { KernelDriver } from "./driver.ts"
 import type { Child, Json, Model, Scene } from "./kernel.ts"
 

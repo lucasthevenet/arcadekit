@@ -1,5 +1,5 @@
 import { Pixi } from "@arcadekit/pixi"
-import { Art, SprintLogic } from "../examples/assets/assets.ts"
+import { Art, SprintLogic } from "./fixtures/assets/assets.ts"
 
 Pixi.scene(SprintLogic).make({
   size: [320, 180],

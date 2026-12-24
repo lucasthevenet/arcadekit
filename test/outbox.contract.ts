@@ -1,5 +1,5 @@
 import { Outbox } from "arcadekit/outbox"
-import { harbor, parcel } from "../examples/outbox/outbox.ts"
+import { harbor, parcel } from "./fixtures/outbox/outbox.ts"
 const { queue } = harbor(Outbox.memory())
 queue.commit(parcel("one", 100))
 // @ts-expect-error schema requires a numeric time

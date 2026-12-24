@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { Canvas } from "arcadekit/browser"
 import { Bounds2, Vec2 } from "arcadekit/math"
-import { rails, sheet } from "../examples/sprites/sprites.ts"
+import { rails, sheet } from "../test/fixtures/sprites/sprites.ts"
 const grid = { ...rails, width: 1024, height: 1024, data: new Array<number>(1024 ** 2).fill(1) }
 let draws = 0
 const ctx = { drawImage() { draws++ } } as unknown as CanvasRenderingContext2D

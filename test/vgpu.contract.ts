@@ -1,6 +1,6 @@
 import type { DrawOptions, ShaderSource } from "vgpu"
 import { Vgpu } from "@arcadekit/vgpu"
-import { Art, SprintLogic } from "../examples/assets/assets.ts"
+import { Art, SprintLogic } from "./fixtures/assets/assets.ts"
 
 declare const shader: ShaderSource
 declare const options: DrawOptions

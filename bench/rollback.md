@@ -1,6 +1,6 @@
 # Rollback capacity
 
-Run `pnpm run bench:rollback` from the repository root. The benchmark runs the [relay](../examples/players/arena.ts) at 30 simulation ticks per second, using one Node process with `SessionHost.host`, joined clients and in-memory transports. It advances the clock manually. Both cases include three sprint requests per player every 30 ticks.
+Run `pnpm run bench:rollback` from the repository root. The benchmark runs the [relay](../test/fixtures/players/arena.ts) at 30 simulation ticks per second, using one Node process with `SessionHost.host`, joined clients and in-memory transports. It advances the clock manually. Both cases include three sprint requests per player every 30 ticks.
 
 The two-player baseline uses immediate confirmation. The 64-player case keeps two ticks open, delays selected packets by one or two ticks, and holds one client's incoming confirmations for groups of four.
 

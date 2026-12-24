@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert"
 import { Effect } from "effect"
 import { Player, Session } from "arcadekit"
 import { Replay } from "arcadekit/replay"
-import { Keeper, SkybloomLogic } from "../examples/abilities/abilities.ts"
+import { Keeper, SkybloomLogic } from "./fixtures/abilities/abilities.ts"
 import { browserTest, checkSessionReplay } from "./example-browser.mjs"
 
 const keeper = Player.Id.make("0")

@@ -3,13 +3,14 @@ title: "Replay and debug a run"
 topics: [replay]
 ---
 
-A recording holds what went into a session: the seed, the props, who was in the match and what each player did on each tick. The rules are deterministic, so the logic turns the same input back into the same run. The [replay example](../../../../../../examples/race/play-replay.ts) records a race and replays it.
+A recording captures the seed, props, roster and each player's input on every tick. Replay runs the same rules with that input to reproduce the session.
+
+Use `Pad`, `Race` and `RaceLogic` from [Test a scene](/guides/testing/). The two boosts add 24 units to the 31 travelled by tick 31, so the replay should show a distance of 55.
 
 ```ts
 import { Effect } from "effect"
 import { Session } from "arcadekit"
 import { Replay } from "arcadekit/replay"
-import { Pad, Race, RaceLogic } from "./examples/race/race.ts"
 
 const inspect = Effect.gen(function*() {
   const live = yield* Session.run(
@@ -75,7 +76,7 @@ await Effect.runPromise(branch)
 
 - Only confirmed ticks. A prediction that rollback takes back is never recorded, and neither is a tick that failed.
 - Only the simulation. Menus, the HUD, key bindings and browser timing are outside it. So are the requests a [policy](/guides/messages/#ask-a-service) makes. Its answer enters as a message, and the recording holds that message.
-- A checkpoint every 60 ticks. Change it with `checkpointInterval`, or pass `0` for none. Checkpoints make seeking fast and give `verifySession` something to compare. Large ECS worlds and physics snapshots make them expensive.
+- A checkpoint every 60 ticks. Change it with `checkpointInterval`, or pass `0` for none. Checkpoints make seeking fast and give `Replay.verify` something to compare. Large ECS worlds and physics snapshots make them expensive.
 - The whole session. Ticks do not expire, so leave recording off in a game that runs for hours.
 - Public member IDs. Account keys, reconnect secrets and connection details stay outside the simulation. Review the props, input and model before you share a recording, and only load recordings you trust.
 

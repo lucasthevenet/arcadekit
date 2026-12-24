@@ -8,7 +8,7 @@ import { Story } from "arcadekit/testing"
 import {
   air, canExtend, LeveledUp, type Model, ReefRunner, ReefRunnerLogic, Sub,
   won
-} from "../examples/progression/progression.ts"
+} from "./fixtures/progression/progression.ts"
 
 const Track = Progression.define({
   name: "Pilot",

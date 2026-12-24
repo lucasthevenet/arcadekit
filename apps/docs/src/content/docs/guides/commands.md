@@ -5,7 +5,7 @@ topics: [commands]
 
 A local scene can start work that takes time. `$.run` starts an Effect and `$.watch` keeps a stream open. Whatever message they produce comes back to the scene that asked, on a later tick. A simulation has neither, because every machine must be able to run it again and get the same result.
 
-[Trail Radio](../../../../../../examples/commands/commands.ts) asks for a forecast when the player tunes in and listens to a station while the radio is on.
+The radio below asks for a forecast when the player tunes in and listens to a station while the radio is on.
 
 ```ts
 import { Effect, Schema, Stream } from "effect"

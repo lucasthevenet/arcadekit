@@ -30,26 +30,36 @@ const SprintLogic = Sprint.logic({
 })
 
 class Ready extends Message.make("Ready", { course: Course }) {}
+class Failed extends Message.make("Failed") {}
 
 const Garage = Scene.local({
-  name: "Garage", accepts: [Ready],
-  model: Schema.Struct({ asked: Schema.Boolean, course: Schema.UndefinedOr(Course) })
+  name: "Garage", accepts: [Ready, Failed],
+  model: Schema.Struct({
+    status: Schema.Literals(["idle", "loading", "ready", "failed"]),
+    course: Schema.NullOr(Course)
+  })
 })
 
 const GarageLogic = Garage.logic({
-  init: () => ({ asked: false, course: undefined }),
-  on: { Ready: ($, { course }) => $.evolve({ course }) },
+  init: () => ({ status: "idle", course: null }),
+  on: {
+    Ready: ($, { course }) => $.evolve({ status: "ready", course }),
+    Failed: $ => $.evolve({ status: "failed" })
+  },
   step: $ =>
-    $.model.asked ? $ : $.evolve({ asked: true }).run(
-      Effect.map(Asset.acquire(Art.course), course => new Ready({ course }))
+    $.model.status !== "idle" ? $ : $.evolve({ status: "loading" }).run(
+      Effect.match(Asset.acquire(Art.course), {
+        onSuccess: course => new Ready({ course }),
+        onFailure: () => new Failed()
+      })
     ),
   children: ({ model }) => ({
-    sprint: model.course !== undefined && Session.local(SprintLogic, { props: { course: model.course } })
+    sprint: model.course !== null && Session.local(SprintLogic, { props: { course: model.course } })
   })
 })
 ```
 
-A commit is synchronous, so a simulation scene never waits for a loader. Data it needs before `init` reaches it as `props` from the local scene above it, which is the only tier that may run an Effect: `$.run` waits outside the tick and its result comes back as that scene's own message, so the session is selected on the first commit after the course is in hand. A local scene's effect may not fail, so turn a load failure into a message the view can show.
+`$.run` loads the course outside the tick and sends `Ready` or `Failed` back to the local scene. Once the course is ready, `children` starts the simulation with the course in `props`. That keeps the simulation synchronous and makes loading errors visible to the player.
 
 ## Give each panel its own assets
 
@@ -63,11 +73,13 @@ const track = Canvas.scene(SprintLogic).withAssets({ car: Art.car }).make({
   })
 })
 
-const sprint = Browser.scene(SprintLogic).make({ view: h => h.div(h.viewport(track, { label: "Coral Loop" })) })
-const screen = Browser.scene(GarageLogic).make({ view: h => h.main(h.children.sprint(sprint)) })
+const sprint = Browser.scene(SprintLogic).make({ view: h => h.div(h.viewport(track, { label: "Race track" })) })
+const screen = Browser.scene(GarageLogic).make({
+  view: (h, model) => h.main(model.status === "failed" ? "Course unavailable" : h.children.sprint(sprint))
+})
 
 const play = (element: HTMLElement) =>
-  Browser.run(screen, element, { actions: [Pad] }).pipe(Effect.provide(Asset.layer({ retries: 2 })))
+  Browser.run(screen, element).pipe(Effect.provide(Asset.layer({ retries: 2 })))
 ```
 
 `withAssets` adds `Asset.Store` to the panel's requirements, not to the scene's, and it reaches `Browser.run` through every view that draws the panel. `h.assets` holds each loaded value under its own name.
@@ -76,7 +88,7 @@ const play = (element: HTMLElement) =>
 
 **The placement pass has no assets.** The commit asks a view which children it places before anything is loaded, so `h.assets` holds no values there and a view must not decide its children from them. Read the model, the props, the tick or an action instead.
 
-An asset the store could not load is never swallowed: `Browser.run` fails with `Asset.LoadError`, whichever panel declared it. Provide the layer around the whole host so the store outlives its leases. Run the [Canvas example](../../../../../../examples/assets/assets-canvas.ts) on localhost or HTTPS with `Effect.runFork(play(element))` and press Space to send the car back to the start.
+If a panel asset such as the car texture fails to load, `Browser.run` fails with `Asset.LoadError`. Provide the layer around the whole host so the store outlives its leases.
 
 ## Loading and lifetime
 
@@ -96,7 +108,7 @@ The in-memory cache defaults to 256 entries, 64 MiB of CPU data and 128 MiB of G
 
 ## Sources and loaders
 
-- Set `sha256` to the hex digest of the downloaded bytes to pin simulation data. Web Crypto verifies it before decode. Verified references need a hash on each alternative source too. A mismatch stops loading with `Asset.LoadError` at stage `integrity`. The [course definition](../../../../../../examples/assets/assets.ts) includes a working digest.
+- Set `sha256` to the hex digest of the downloaded bytes to pin simulation data. Web Crypto verifies it before decode. Verified references need a hash on each alternative source too. A mismatch stops loading with `Asset.LoadError` at stage `integrity`.
 - `Manifest.version` produces serializable source metadata. Set `variants: { mobile: "/small.png" }` on a reference and `variants: ["mobile"]` on the store to select a source. The first matching variant wins, or the default URL if none match. An explicit `fallback` handles a fetch, decode or upload failure.
 - The store runs up to six transfers and decodes concurrently. Higher `priority` values go first among queued requests. Dependencies acquire leases before a dependent takes a slot. Retries default to zero. Network errors, 408, 429 and server errors can retry with exponential backoff starting at `retryDelayMs` (100 ms by default). Override `fetch` for testing or authenticated requests.
 - `Asset.bytes` and `Asset.text` load binary data and UTF-8. `Asset.json` checks a synchronous Effect Schema and rejects excess fields. `Asset.texture` creates a browser `ImageBitmap` and closes it on release. `Asset.sound` supplies encoded bytes to the mixer. `Asset.gltf` exposes encoded `{ kind, url, bytes }` for a renderer. Treat shared buffers as read-only.

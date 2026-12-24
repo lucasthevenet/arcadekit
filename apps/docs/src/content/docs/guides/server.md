@@ -3,28 +3,26 @@ title: "Servers, clients and transport"
 topics: [server, transport]
 ---
 
-`SessionHost.host` runs a session as the authority and `SessionHost.join` joins one. The host hands out seats: `admit` holds a member of the match for as long as its scope lives, `Seat.serve` attaches an authenticated link to it, and `SessionHost.pace` advances the match at its own rate. The [Node example](../../../../../../examples/server/server-node.ts) admits a member for each accepted socket, tells the page which member it plays, and serves the link; the [browser](../../../../../../examples/server/server-view.ts) names the same room in `Session.online` and the tree joins it. The example uses `ws` on Node and the browser's native WebSocket. The published package has no dependency on `ws`.
+`SessionHost.host` runs the authoritative session. Call `host.admit` to reserve a member for the lifetime of its scope. Tell the authenticated client which member it plays, then call `seat.serve` to attach the connection. The client joins with `SessionHost.join`.
 
-A client takes the match id from the room its tree asked for, so both ends must name the room the same way. The `signature` is what tells two builds apart.
-
-Here is the same exchange in one scope with an in-memory transport.
+Both ends must agree on the room ID and the `signature` identifying the build. Use the [two-car track](/guides/multiplayer/) for an in-memory exchange.
 
 ```ts
 import { Effect } from "effect"
 import { Session } from "arcadekit"
 import { SessionHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
-import { CourtLogic, room } from "./examples/server/server.ts"
 
-const wire = { match: room, signature: "rally-bay/1", maxPlayers: 2, dt: 1 / 30 }
+const room = "practice"
+const wire = { match: room, signature: "race/1", maxPlayers: 2, dt: 1 / 30 }
 const play = Effect.scoped(Effect.gen(function*() {
-  const host = yield* SessionHost.host(Session.online(CourtLogic, { room, seats: 1 }), {
-    ...wire, authority: "bay", confirmationDelay: 2
+  const host = yield* SessionHost.host(Session.online(TrackLogic, { room, seats: 1 }), {
+    ...wire, authority: "server", confirmationDelay: 2
   })
   const seat = yield* host.admit()
   const [local, remote] = yield* Transport.pair()
   yield* seat.serve(remote)
-  const client = yield* SessionHost.join(CourtLogic, local, { ...wire, player: seat.player })
+  const client = yield* SessionHost.join(TrackLogic, local, { ...wire, player: seat.player })
   yield* client.advance()
   yield* host.advance()
   return yield* client.settle
@@ -38,15 +36,9 @@ A page does none of this by hand. Its tree selects `Session.online` and a `Sessi
 `host.admit` gives a lobby one member of the match for as long as the scope lives. Authenticate the caller before you admit it. Keep the `Seat` on the server: a public member id alone attaches no connection.
 
 ```ts
-import { Effect } from "effect"
-import { Session } from "arcadekit"
-import { SessionHost } from "arcadekit/server"
-import { Transport } from "arcadekit/transport"
-import { ArenaLogic } from "./examples/players/arena.ts"
-
 const lobby = Effect.scoped(Effect.gen(function*() {
-  const host = yield* SessionHost.host(Session.online(ArenaLogic, { room: "heat-1", seats: 2, props: { length: 40 } }), {
-    match: "heat-1", signature: "relay/1", authority: "relay", dt: 1 / 30
+  const host = yield* SessionHost.host(Session.online(TrackLogic, { room, seats: 2 }), {
+    ...wire, authority: "server"
   })
   yield* Effect.forkScoped(Effect.orDie(SessionHost.pace(host)))
   const alice = yield* host.admit({ player: "0" })

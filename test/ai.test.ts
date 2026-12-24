@@ -4,7 +4,7 @@ import { Effect, Schema } from "effect"
 import { Input, Message, Player, Scene, Session } from "arcadekit"
 import { Component, Phase, Prefab, Query, System, World } from "arcadekit/ecs"
 import { Story } from "arcadekit/testing"
-import { Controls, Meadow, MeadowLogic } from "../examples/ai/ai.ts"
+import { Controls, Meadow, MeadowLogic } from "./fixtures/ai/ai.ts"
 import { Behavior, Statechart } from "arcadekit/ai"
 
 class Alert extends Message.make("Alert", { level: Schema.Int }) {}

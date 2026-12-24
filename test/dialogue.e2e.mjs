@@ -4,7 +4,7 @@ import { buildExample, soon, tabs, test } from "./example-browser.mjs"
 import { Effect } from "effect"
 import { Session } from "arcadekit"
 import { Replay } from "arcadekit/replay"
-import { Ferry, FerryLogic, Watch } from "../examples/dialogue/dialogue.ts"
+import { Ferry, FerryLogic, Watch } from "./fixtures/dialogue/dialogue.ts"
 
 const blocked = ["RadioBlocked", "QuestBlocked", "WrongSignal", "WaitForOrders"]
 
@@ -37,7 +37,7 @@ test("The Last Ferry preserves dialogue choices across replay and reload", async
     stdin: {
       contents: `import { Effect } from "effect"
         import { Replay } from "arcadekit/replay"
-        import { FerryLogic } from "./examples/dialogue/dialogue.ts"
+        import { FerryLogic } from "./test/fixtures/dialogue/dialogue.ts"
         export const verify = json => Effect.runPromise(Effect.gen(function*() {
           const tape = yield* Replay.decode(json)
           const lights = yield* Replay.run(FerryLogic, tape, { at: 5, seek: true })

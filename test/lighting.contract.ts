@@ -1,5 +1,5 @@
 import { RenderGraph, Three } from "@arcadekit/three"
-import { bloom, glow, outline } from "../examples/lighting/lighting-three.ts"
+import { bloom, glow, outline } from "./fixtures/lighting/lighting-three.ts"
 
 Three.configure({ shadows: true, graph: glow })
 const panel = RenderGraph.panel()

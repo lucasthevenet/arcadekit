@@ -5,8 +5,8 @@ import { Input, Scene, Session } from "arcadekit"
 import { Replay, Snapshot } from "arcadekit/replay"
 import { Browser } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
-import { Pad as RacePad, Race, RaceLogic } from "../examples/race/race.ts"
-import { Couriers, CouriersLogic, Orders, Packages } from "../examples/couriers/couriers.ts"
+import { Pad as RacePad, Race, RaceLogic } from "./fixtures/race/race.ts"
+import { Couriers, CouriersLogic, Orders, Packages } from "./fixtures/couriers/couriers.ts"
 
 const Pad = Input.actions("ReplayTree", { Step: Input.button([Input.key("Space")]), Bump: Input.button() })
 

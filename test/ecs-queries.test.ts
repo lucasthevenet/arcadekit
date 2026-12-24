@@ -7,7 +7,7 @@ import { Component, Phase, Prefab, Query, Resource, System, World } from "arcade
 import { Story } from "arcadekit/testing"
 import {
   Balls, Collapse, Fly, Position, Snowball, Snowballs, SnowballsLogic, Splat, Strength, Toppled, Velocity, Wall, Walls, Yard
-} from "../examples/snowballs/snowballs.ts"
+} from "./fixtures/snowballs/snowballs.ts"
 
 const [left, right] = [Player.Id.make("0"), Player.Id.make("1")]
 const Label = Component.value("Label", Schema.String)

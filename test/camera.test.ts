@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert"
 import { test } from "vitest"
 import { Camera2D, Camera3D, Viewport } from "arcadekit/camera"
 import { Vec2, Vec3 } from "arcadekit/math"
-import { map, park, setup, surface, travel } from "../examples/camera/camera.ts"
+import { map, park, setup, surface, travel } from "./fixtures/camera/camera.ts"
 
 test("split extents exclude gutters, letterbox bars and the shared far edge", () => {
   const [a, b] = Viewport.split(surface, 2, 1, 8)

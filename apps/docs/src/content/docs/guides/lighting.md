@@ -7,12 +7,11 @@ A render graph turns a camera image or a whole surface into a new color image. C
 
 ## Outline a world and leave the HUD alone
 
-[Lantern Hill](../../../../../../examples/lighting/lighting-three.ts) outlines the windmill, then adds a soft glow. The same effects work on a child view. Bind a panel to the world camera and put the HUD after the child in paint order.
+Bind a panel to the world camera. Draw the HUD after the child view so the outline applies only to the world.
 
 ```ts
 import { Scene } from "arcadekit"
 import { RenderGraph, Three } from "@arcadekit/three"
-import { outline, bloom } from "./examples/lighting/lighting-three.ts"
 
 const WorldLogic = Scene.simulation({ name: "World" }).logic({})
 const GameLogic = Scene.simulation({ name: "Game" }).logic({
@@ -20,10 +19,15 @@ const GameLogic = Scene.simulation({ name: "Game" }).logic({
 })
 
 const world = RenderGraph.panel()
-const graph = world.pipe(
-  outline({ ink: [0.05, 0.05, 0.2], threshold: 0.5 }),
-  bloom
-)
+const graph = RenderGraph.shader({
+  uniforms: { picture: world.color, depthMap: world.depth, ink: [0.05, 0.05, 0.2] },
+  fragment: `vec4 shade(vec2 uv) {
+    vec4 pixel = texture2D(picture, uv);
+    float depth = texture2D(depthMap, uv).r;
+    float edge = step(0.001, fwidth(depth));
+    return vec4(mix(pixel.rgb, ink * pixel.a, edge), pixel.a);
+  }`
+})
 
 const Board = Three.scene(WorldLogic).make({
   view: h => [
@@ -43,7 +47,7 @@ const screen = Three.configure({ graph }).scene(GameLogic).make({
 })
 ```
 
-The plane and box have the same color. The outline compares their distances from the camera. It runs after the world draw, while its depth is available, before the HUD clears depth and draws with its own camera.
+The plane and box have the same color. The shader uses `fwidth` to find sharp changes in depth between nearby pixels. Adjust the threshold to suit the camera’s clip planes. It runs after the world draw, while its depth is available, before the HUD clears depth and draws with its own camera.
 
 A panel is a shared description. If two visible children use `Board`, each gets an independent camera, targets and graph execution. Omitting a child skips its passes. A camera without a matching panel draws normally. See [drawing several scenes together](/guides/renderers/#draw-several-scenes-together) for how placements divide the surface into panels.
 
@@ -83,7 +87,7 @@ Panel passes start on transparent black. Return premultiplied color and preserve
 
 ## Share intermediate images
 
-A function can branch and recombine images. Lantern Hill sends the same outlined picture to a quarter-resolution blur and the final shader. The graph evaluates the outline once per matching panel. Each graph uses a single source. Keep a reference to its depth if a later shader needs it.
+A function can branch and recombine images. For a soft glow, send the outlined picture to both a quarter-resolution blur and the final shader. The graph evaluates the outline once per matching panel. Each graph uses a single source. Keep a reference to its depth if a later shader needs it.
 
 Pass `scale` for a fraction of the drawing buffer dimensions or `hdr: true` for half-float color on supporting devices. These options apply to sources and intermediate shaders. The final shader writes at full resolution with output color conversion.
 
@@ -111,4 +115,4 @@ The host scopes targets, textures and materials to the mounted renderer. A canva
 
 Enable `shadows` when configuring Three.js. Set `castShadow` on lights and meshes, `receiveShadow` on surfaces, and `lit: true` on primitives. `Three.lod(distance, [[0, near], [10, far]])` selects detail at inclusive distances. Environment maps remain caller-owned.
 
-Run `pnpm run test:lighting` for the WebGL example, `pnpm run test:renderers` for renderer lifetimes and graph recovery, and `pnpm run bench:lighting` for graph planning.
+Run `pnpm run test:lighting` to check the WebGL output, `pnpm run test:renderers` for renderer lifetimes and graph recovery, and `pnpm run bench:lighting` for graph planning.

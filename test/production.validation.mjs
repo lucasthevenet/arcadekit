@@ -4,7 +4,7 @@ import { Effect } from "effect"
 import { Session } from "arcadekit"
 import { Replay, Snapshot } from "arcadekit/replay"
 import { Rapier2D } from "@arcadekit/rapier/2d"
-import { Feed, PegDropLogic } from "../examples/profiling/profiling.ts"
+import { Feed, PegDropLogic } from "./fixtures/profiling/profiling.ts"
 import { checkReport } from "./production/evidence.ts"
 import { matrix } from "./production/matrix.mjs"
 

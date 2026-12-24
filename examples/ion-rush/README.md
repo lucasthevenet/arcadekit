@@ -1,0 +1,53 @@
+# Ion Rush
+
+![Ion Rush over Solstice Canyon](public/cover.webp)
+
+A single-player anti-gravity race against five AI pilots. Three laps of Solstice Canyon take about a minute. The craft accelerates automatically. Cut inside a turn to shorten your line, brake to reduce sideways slip, and fly over blue arrows for a burst of speed and a quarter charge. Scraping a rail cancels the burst and costs speed. Opponents try to give you room and can pass through you.
+
+## Play
+
+Run from the repository root with Node 24 and pnpm 11. Use a browser with WebGL 2.
+
+```sh
+pnpm install --frozen-lockfile
+pnpm example
+```
+
+| Action | Keyboard | Standard gamepad |
+| --- | --- | --- |
+| Start or resume | Enter | Bottom face button |
+| Steer | A / D or left / right | Left stick or D-pad |
+| Brake | S or down | Left trigger or right face button |
+| Boost at full charge | Space | Bottom face button |
+| Pause or resume | Escape or P | Start |
+| Restart | R | Top face button |
+| Toggle sound | M | On-screen button |
+
+On a touchscreen the four zones across the lower half of the race are left, right, brake and boost. Hold one to steer and tap another to boost. Use the pause menu to restart or leave. The best full race time stays in this browser when storage is available.
+
+## Follow a boost through the game
+
+1. [Controls](src/race/controls.ts) map keys, pad buttons and touch regions to the same action. [RaceLogic](src/race/race.ts) accepts the press once at full charge, spends it and sets a 90-tick timer. The fixed 60 Hz step integrates velocity, slip, rail contact and distance before checking lap crossings.
+2. [Course](src/race/course.ts) samples a closed cubic spline into an arc length table. A pilot needs only cumulative distance and a lateral offset. Curvature determines slip and an opponent's approach to a bend. Only the course lookup wraps distance, so a lapped pilot stays behind in the standings.
+3. [Game](src/game/game.ts) opens a keyed local session. It freezes that session on pause and changes its key to restart. Confirmed countdown, boost and impact messages drive audio cues. The finish message triggers a record check. [Browser services](src/web/services.ts) implement sound and persistence outside the race.
+4. [The HUD](src/web/hud.ts) draws the committed charge and position. Its viewport places [the Three.js view](src/world/view.ts) on that same scene. Interpolation smooths movement between commits. [Track frames](src/world/track.ts) translate distance to a banked pose for the camera, [ships](src/world/ship.ts) and [scenery](src/world/canyon.ts).
+5. [The entry](src/web/main.ts) attaches one browser host, samples frame intervals for adaptive resolution and scopes graphics, input and audio resources. The menu and timing displays stay at the browser's native resolution.
+
+## Test and customize
+
+After the library build, run these independently from the repository root.
+
+```sh
+pnpm --filter @arcadekit/ion-rush test
+pnpm --filter @arcadekit/ion-rush typecheck
+pnpm --filter @arcadekit/ion-rush build
+pnpm --filter @arcadekit/ion-rush preview
+```
+
+[Race stories](test/race.test.ts) cover the countdown, boost and pad boundaries, checkpoint restoration, impacts and a winning run. [Menu stories](test/game.test.ts) test real key bindings, pause, restart and record tracking. The [browser test](../../test/ion-rush.e2e.mjs) builds the package and exercises the gallery URL with Chromium. Run it from the root with `pnpm exec vitest run --project e2e test/ion-rush.e2e.mjs`.
+
+To change the level, start with the waypoints and pad lines in the course module. The road, minimap and AI share them. Check clearances against the tower positions in the scenery module after changing the route. Bump the storage key when times are no longer comparable.
+
+The soundtrack and turbine use separate `Audio.music` controllers in [browser services](src/web/services.ts). Each loop starts as soon as it decodes. Pausing fades both buses to silence while the song keeps advancing. Finishing or leaving stops both loops. The speaker button and **M** mute the whole mix, including the countdown, boost and impact cues.
+
+The cover and sky panorama are original generated artwork. The instrumental drum-and-bass soundtrack and four sound effects were generated with Sound. The course, vehicle meshes, signage and materials are built in code. The title badge uses the [Arcadekit logo](../../apps/docs/public/mark.svg) and the docs’ Jersey 10 typeface. Fontsource supplies Jersey 10 and Archivo under the SIL Open Font License.

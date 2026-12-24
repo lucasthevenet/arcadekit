@@ -6,8 +6,8 @@ import { Session } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Region } from "arcadekit/level"
 import { Replay } from "arcadekit/replay"
-import { Alpine, AlpineLogic, catalog, Controls, Freight, request, sections } from "../examples/level/level.ts"
-import { sources } from "../examples/level/level-sources.mjs"
+import { Alpine, AlpineLogic, catalog, Controls, Freight, request, sections } from "./fixtures/level/level.ts"
+import { sources } from "./fixtures/level/level-sources.mjs"
 
 test("Alpine Post restores streamed maps and matches 1840 ticks", async ({ browser }) => {
   // Cross every boundary twice. Evict old maps and restore pending changes during replay.
@@ -41,7 +41,7 @@ test("Alpine Post restores streamed maps and matches 1840 ticks", async ({ brows
     stdin: {
       contents: `import { Effect } from "effect"
         import { Replay } from "arcadekit/replay"
-        import { AlpineLogic } from "./examples/level/level.ts"
+        import { AlpineLogic } from "./test/fixtures/level/level.ts"
         export const verify = json => Effect.runPromise(Effect.gen(function*() {
           const tape = yield* Replay.decode(json)
           const seen = []

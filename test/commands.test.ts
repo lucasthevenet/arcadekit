@@ -2,7 +2,7 @@ import { it } from "@effect/vitest"
 import assert from "node:assert/strict"
 import { Effect, Latch, Stream } from "effect"
 import { Command, Subscription } from "arcadekit/commands"
-import { forecast, Forecast, type Route } from "../examples/commands/commands.ts"
+import { forecast, Forecast, type Route } from "./fixtures/commands/commands.ts"
 
 function until(done: () => boolean) {
   return Effect.gen(function*() { while (!done()) yield* Effect.yieldNow })

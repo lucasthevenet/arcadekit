@@ -1,7 +1,7 @@
 import { test } from "vitest"
 import assert from "node:assert/strict"
 import { Captions, Haptics, Locale } from "arcadekit/accessibility"
-import { words, play, melody } from "../examples/accessibility/accessibility.ts"
+import { words, play, melody } from "./fixtures/accessibility/accessibility.ts"
 
 test("regional and missing-key fallbacks, plural forms and number formatting", () => {
   const french = Locale.define("en", { birds: "{n} birds", stop: "Stop" }, { fr: { birds: "{n} oiseaux" } })("fr-CA")

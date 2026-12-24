@@ -10,8 +10,8 @@ import { Story } from "arcadekit/testing"
 import { Transport } from "arcadekit/transport"
 import {
   ArenaLogic, Found, Lounge, Matchmaking, Pad, Parted, Party, Rally
-} from "../examples/rally/rally.ts"
-import { WebRally } from "../examples/rally/rally-track.ts"
+} from "./fixtures/rally/rally.ts"
+import { WebRally } from "./fixtures/rally/rally-track.ts"
 
 const signature = "slipstream/1"
 

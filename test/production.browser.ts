@@ -2,7 +2,7 @@ import { Effect } from "effect"
 import { Session } from "arcadekit"
 import { Rapier3D } from "@arcadekit/rapier/3d"
 import { Snapshot } from "arcadekit/replay"
-import { count, DominoRunLogic, Tabletop } from "../examples/dominoes/dominoes.ts"
+import { count, DominoRunLogic, Tabletop } from "./fixtures/dominoes/dominoes.ts"
 
 export * as saves from "./save.browser.ts"
 export { record } from "./replay.browser.ts"

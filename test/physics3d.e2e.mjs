@@ -5,7 +5,7 @@ import { Effect } from "effect"
 import { Session } from "arcadekit"
 import { Rapier3D } from "@arcadekit/rapier/3d"
 import { Replay } from "arcadekit/replay"
-import { count, DominoRun, DominoRunLogic, Tabletop } from "../examples/dominoes/dominoes.ts"
+import { count, DominoRun, DominoRunLogic, Tabletop } from "./fixtures/dominoes/dominoes.ts"
 
 test("the domino chain matches 300 Rapier ticks and renders in Three", async ({ browser }) => {
   const run = await Effect.runPromise(Effect.gen(function*() {
@@ -24,7 +24,7 @@ test("the domino chain matches 300 Rapier ticks and renders in Three", async ({ 
         import { Session } from "arcadekit"
         import { Rapier3D } from "@arcadekit/rapier/3d"
         import { Replay } from "arcadekit/replay"
-        import { DominoRunLogic } from "./examples/dominoes/dominoes.ts"
+        import { DominoRunLogic } from "./test/fixtures/dominoes/dominoes.ts"
         export const verify = json => Effect.runPromise(Effect.gen(function*() {
           const tape = yield* Replay.decode(json)
           const result = yield* Replay.run(DominoRunLogic, tape)

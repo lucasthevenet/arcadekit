@@ -4,7 +4,7 @@ import { Component, Entity, Field, Phase, Query, Relation, Resource, System, Wor
 import {
   RecordDelivery, Cargo, Courier, Course, Delivered,
   Drift, FinishLine, Frozen, Movers, Packages, Position, Velocity
-} from "../examples/couriers/couriers.ts"
+} from "./fixtures/couriers/couriers.ts"
 
 declare const id: Entity.Entity
 const view = Course.initial(() => {})

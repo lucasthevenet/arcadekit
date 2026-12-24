@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert"
 import { Schema } from "effect"
 import { Statechart } from "arcadekit/ai"
-import { Bee, home } from "../examples/ai/ai.ts"
+import { Bee, home } from "../test/fixtures/ai/ai.ts"
 
 // A shared pair of definitions with an independent schedule and board per agent.
 const schedule = Statechart.make({

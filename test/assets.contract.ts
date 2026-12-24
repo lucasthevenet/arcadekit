@@ -2,7 +2,7 @@ import { Effect, type Scope } from "effect"
 import { Scene, Session } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Browser, Canvas, type Renderer } from "arcadekit/browser"
-import { Art, GarageLogic, SprintLogic } from "../examples/assets/assets.ts"
+import { Art, GarageLogic, SprintLogic } from "./fixtures/assets/assets.ts"
 
 type Check<T extends true> = T
 type Equal<X, Y> = [X, Y] extends [Y, X] ? true : false

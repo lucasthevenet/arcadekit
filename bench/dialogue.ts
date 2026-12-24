@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert"
 import { Effect } from "effect"
 import { Session } from "arcadekit"
-import { FerryLogic, type Radio, Watch, type Lamp } from "../examples/dialogue/dialogue.ts"
+import { FerryLogic, type Radio, Watch, type Lamp } from "../test/fixtures/dialogue/dialogue.ts"
 
 const signal = (lamp: Lamp) => Watch.Signal({ lamp })
 const say = (reply: typeof Radio.reply.Type) => Watch.Answer({ reply })

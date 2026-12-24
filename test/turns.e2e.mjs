@@ -3,7 +3,7 @@ import { Effect } from "effect"
 import { Player } from "arcadekit"
 import { Replay } from "arcadekit/replay"
 import { Story } from "arcadekit/testing"
-import { Draw, fruit, Keys, Orchard, TableView } from "../examples/turns/turns.ts"
+import { Draw, fruit, Keys, Orchard, TableView } from "./fixtures/turns/turns.ts"
 import { browserTest, checkSessionReplay } from "./example-browser.mjs"
 
 /** The six choices the page makes, as the keys the page presses and the fruit each one stands for. */

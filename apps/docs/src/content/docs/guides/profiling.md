@@ -3,7 +3,7 @@ title: "Inspector and profiling"
 topics: [inspector]
 ---
 
-Run `pnpm run example:profiling` and open `dist/profiling.html`. Click a bar in **Profile** to read that tick in **World**, **Tree** or **Activity**. The same timeline moves every tab. On a narrow screen, open **Inspect** first.
+[Mount the inspector](/guides/inspector/) on your game and open the **Profile** tab. Click a bar in **Profile** to read that tick in **World**, **Tree** or **Activity**. The same timeline moves every tab. On a narrow screen, open **Inspect** first.
 
 | View | Measurements |
 | --- | --- |
@@ -12,13 +12,12 @@ Run `pnpm run example:profiling` and open `dist/profiling.html`. Click a bar in 
 | **Memory** | Live entities, allocated entity slots, typed columns and presence maps, Rapier snapshot bytes, bodies and active contacts, summed over the worlds of that tick. JS heap use appears when available. |
 | **Network** | UTF-8 bytes, packets and backpressure, plus the prediction lead and rollback totals the session's own timeline keeps. |
 
-For a Rapier game, set `collisions` on the panel. The overlay needs two things from the page: which canvas it draws over, and where a point in world space lands on it. This example uses 50 pixels per metre with positive Y pointing down.
+For a Rapier game, set `collisions` on the panel. The overlay needs two things from the page: which canvas it draws over, and where a point in world space lands on it. This example uses 50 pixels per metre with positive Y pointing down. Supply your root view as `GameView` and its input group as `Pad`.
 
 ```ts
 import { Effect } from "effect"
 import { Browser } from "arcadekit/browser"
 import { Inspector } from "arcadekit/inspector"
-import { Pad, SorterView } from "./examples/inspector/inspector.ts"
 
 /** 50 pixels per metre, Y down, over the canvas the page already owns. */
 const collisions: NonNullable<Inspector.Options["collisions"]> = {
@@ -31,10 +30,9 @@ const collisions: NonNullable<Inspector.Options["collisions"]> = {
 
 export const debug = (element: HTMLElement) =>
   Effect.scoped(Effect.gen(function*() {
-    const handle = yield* Browser.attach(SorterView, element, { actions: [Pad] })
-    const panel = yield* Inspector.mount(handle, { open: true, tab: "profile", maxTicks: 240, collisions })
-    const report = yield* panel.profile
-    return report.summary
+    const handle = yield* Browser.attach(GameView, element, { actions: [Pad] })
+    yield* Inspector.mount(handle, { open: true, tab: "profile", maxTicks: 240, collisions })
+    yield* Browser.drive(handle, element)
   }))
 ```
 
@@ -42,18 +40,17 @@ export const debug = (element: HTMLElement) =>
 
 ## Profile without a browser
 
-`Profiler.attach` takes either a `Session.Running` you step yourself or a handle from `Browser.attach`. It keeps bounded windows of ticks and display frames, `maxTicks` entries each, 300 by default. The **Report** download and `report` carry names, timings and counters. They hold no game state, input payloads or packet contents.
+`Profiler.attach` takes either a `Session.Running` you step yourself or a handle from `Browser.attach`. It keeps bounded windows of ticks and display frames, `maxTicks` entries each, 300 by default. The **Report** download and `report` carry names, timings and counters. They hold no game state, input payloads or packet contents. To measure the [race simulation](/guides/testing/), trigger a boost and step through the next twelve ticks.
 
 ```ts
 import { Effect } from "effect"
 import { Session } from "arcadekit"
 import { Profiler } from "arcadekit/inspector"
-import { CouriersLogic, Orders } from "./examples/couriers/couriers.ts"
 
 const measured = Effect.scoped(Effect.gen(function*() {
-  const game = yield* Session.run(Session.local(CouriersLogic, { seats: 1, props: { distance: 12 } }))
+  const game = yield* Session.run(Session.local(RaceLogic, { props: { runId: "practice" } }))
   const profile = yield* Profiler.attach(game, { maxTicks: 120 })
-  game.press("0", Orders.Dispatch({ parcel: "local", speed: 1 }))
+  game.press("0", Pad.Boost)
   for (let i = 0; i < 12; i++) yield* game.tick()
   return yield* profile.snapshot
 }))
