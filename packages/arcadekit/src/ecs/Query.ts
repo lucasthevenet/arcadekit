@@ -34,6 +34,7 @@ export type Chunk<Q extends Query> = {
 type Members<Q extends Query> = Q["read"][keyof Q["read"]] | Q["write"][keyof Q["write"]]
 export interface Rows<Q extends Query> {
   readonly count: number
+  /** Visit each row in entity index order. Assign to a writable field to update it. The row is valid for the current callback. */
   readonly forEach: (callback: (row: Row<Q>) => undefined) => undefined
   /** Packed components only. The numeric arrays are valid for the current callback. */
   readonly chunks: [Members<Q>] extends [Component.Struct]

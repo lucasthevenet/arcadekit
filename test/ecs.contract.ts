@@ -3,7 +3,7 @@ import { Input, Message, Scene } from "arcadekit"
 import { Component, Entity, Field, Phase, Query, Relation, Resource, System, World } from "arcadekit/ecs"
 import {
   RecordDelivery, Cargo, Courier, Course, Delivered,
-  Drift, FinishLine, Frozen, Movers, Packages, Position
+  Drift, FinishLine, Frozen, Movers, Packages, Position, Velocity
 } from "../examples/couriers/couriers.ts"
 
 declare const id: Entity.Entity
@@ -56,6 +56,8 @@ System.define("Editor", { ...spec, read: { line: FinishLine }, emits: [Delivered
   })
   // @ts-expect-error no structural capability
   $.despawn(id)
+  // @ts-expect-error only `queries` gives named queries
+  $.queries
   // @ts-expect-error read-only resource
   $.resources.line = 0
   // @ts-expect-error event outside the declared subset
@@ -71,6 +73,30 @@ System.define("Sparse", { phase: Phase.motion, query: Packages }).make(({ rows }
   // @ts-expect-error chunks only expose packed components
   rows.chunks(() => {})
 })
+const Handover = System.define("Handover", {
+  phase: Phase.contacts, queries: { movers: Movers, packages: Packages }
+}).make($ => {
+  $.queries.movers.forEach(mover => {
+    $.queries.packages.forEach(({ at, cargo }) => {
+      mover.p.x = at.x + cargo.parcel.length
+      // @ts-expect-error each query keeps its own read-only columns, though the other one writes this component
+      at.x++
+    })
+    // @ts-expect-error read-only column
+    mover.v.x++
+  })
+  $.queries.movers.chunks(({ p, v }) => { p.x[0] = v.x[0]! })
+  // @ts-expect-error chunks only expose packed components
+  $.queries.packages.chunks(() => {})
+  // @ts-expect-error async rows cannot outlive their borrow
+  $.queries.movers.forEach(async () => {})
+  // @ts-expect-error undeclared query
+  $.queries.walls
+  // @ts-expect-error only `query` gives `rows`
+  $.rows
+})
+// @ts-expect-error a named query needs all its components too
+World.define({ components: [Position, Velocity, Frozen], systems: [Handover] })
 // @ts-expect-error incomplete world registration
 World.define({ components: [Position], systems: [Drift] })
 // @ts-expect-error a group still requires all its components
