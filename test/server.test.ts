@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { it } from "@effect/vitest"
 import { Cause, Effect, Exit, Fiber, Logger, Schema } from "effect"
+import { vi } from "vitest"
 import { Input, Player, Scene, Session } from "arcadekit"
 import { SessionHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
@@ -162,4 +163,22 @@ it.live("a match whose rule throws says so and lets its players go", () => Effec
   const [late, door] = yield* Transport.pair()
   assert.ok(Exit.isFailure(yield* Effect.exit(seat.serve(door))))
   assert.ok(Exit.isFailure(yield* Effect.exit(late.receive)))
+}))
+
+it.live("a match keeps ticking when the system clock is set back", () => Effect.gen(function*() {
+  const server = yield* SessionHost.host(Session.online(TrackLogic, { room: "clock", seats: 1 }), {
+    match: "clock", signature: "clock/1", dt: 1 / 200
+  })
+  const reach = (tick: number) => Effect.gen(function*() {
+    while (server.session.confirmed.tick < tick) yield* Effect.sleep("1 millis")
+  })
+  const setBack = Effect.gen(function*() {
+    yield* reach(10)
+    const real = Date.now
+    const now = vi.spyOn(Date, "now").mockImplementation(() => real() - 5000)
+    yield* Effect.addFinalizer(() => Effect.sync(() => now.mockRestore()))
+    yield* reach(server.session.confirmed.tick + 20)
+  })
+  // `pace` returns only by failing, so a match that ends here fails the test with its cause.
+  yield* Effect.raceFirst(SessionHost.pace(server), Effect.timeout(setBack, "5 seconds"))
 }))
