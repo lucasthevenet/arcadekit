@@ -1,0 +1,267 @@
+import * as V from "vgpu"
+import { kinds, palmSlot, parts, slotsPerFighter, type Box, type Kind } from "../rig/parts.ts"
+import { boxesOf, propBoxOf, propSlot, SceneBuffer } from "./scene-buffer.ts"
+import { sceneFloats } from "./layout.ts"
+import { createOverlay } from "./overlay.ts"
+import { createPost } from "./post.ts"
+import type { Shot } from "./shot.ts"
+import backdropShader from "./shaders/backdrop.wgsl"
+import bakeShader from "./shaders/bake.wgsl"
+import blurSkyShader from "./shaders/blur-sky.wgsl"
+import mainShader from "./shaders/main.wgsl"
+import resolveShader from "./shaders/resolve.wgsl"
+import ripplesShader from "./shaders/ripples.wgsl"
+import composeShader from "./shaders/compose.wgsl"
+
+export interface Quality {
+  /** Traced pixels per output pixel, along one axis. */
+  readonly scale: number
+  readonly sky: readonly [number, number]
+}
+const hdr = "rgba16float"
+const brick = 48
+const pond = [-8, -5, 16, 8] as const
+
+/** Low-discrepancy offsets for one sample per frame. */
+function halton(index: number, base: number) {
+  let f = 1
+  let r = 0
+  for (let i = index; i > 0; i = Math.floor(i / base)) {
+    f /= base
+    r += f * (i % base)
+  }
+  return r
+}
+
+/** What the overlay and the post effects may read. */
+export interface Studio {
+  readonly gpu: V.Gpu
+  /** The uniform buffer that `scene.wgsl` describes. */
+  readonly scene: GPUBuffer
+  readonly linear: GPUSampler
+  /** Colour with the distance in alpha, then motion. Smaller than the picture by the quality scale. */
+  readonly traced: V.Target
+  readonly sky: V.Target
+}
+
+interface Hole {
+  readonly at: readonly [number, number, number]
+  readonly radius: number
+}
+
+/** Owns every GPU resource for one device. After a device loss the view makes a new one. */
+export class Renderer {
+  readonly gpu: V.Gpu
+  readonly ready: Promise<void>
+  /** Milliseconds until each pipeline was compiled. */
+  readonly timings = new Map<string, number>()
+  #live = false
+  #scene = new SceneBuffer()
+  #uniform: GPUBuffer
+  #form: V.Texture
+  #trim: V.Texture
+  #linear: GPUSampler
+  #sky: V.Target
+  #gloss: V.Target
+  #diffuse: V.Target
+  #ripples: [V.Texture, V.Texture]
+  #traced: V.Target
+  #history: [V.Target, V.Target]
+  #picture: V.Target
+  #compose: V.Effect[]
+  #overlay: ReturnType<typeof createOverlay>
+  #post: ReturnType<typeof createPost>
+  #bake: V.Compute
+  #ripple: V.Compute[]
+  #backdrop: V.Effect
+  #blurGloss: V.Effect
+  #blurDiffuse: V.Effect
+  #main: V.Effect
+  #resolve: V.Effect[]
+  #stage = -1
+  #baked = new Map<number, string>()
+  #turn = 0
+  #quality: Quality
+  /** Read by the present effect after `render`. The object keeps its identity; its values change. */
+  readonly output: Record<string, unknown> = {}
+
+  constructor(gpu: V.Gpu, quality: Quality) {
+    this.gpu = gpu
+    this.#quality = quality
+    const device = gpu.gpu
+    this.#uniform = device.createBuffer({
+      label: "scene", size: sceneFloats * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
+    })
+    const atlas = (label: string) => V.texture(gpu, {
+      kind: "3d", size: [8 * brick, 8 * brick, brick], format: hdr, usage: ["storage_binding", "texture_binding"], label
+    })
+    const pool = (label: string) => V.texture(gpu, {
+      kind: "2d", size: [512, 256], format: hdr, usage: ["storage_binding", "texture_binding"], label
+    })
+    const plate = (size: readonly [number, number], label: string) => V.target(gpu, { size, format: hdr, label })
+    this.#form = atlas("form")
+    this.#trim = atlas("trim")
+    this.#linear = V.sampler(gpu, { magFilter: "linear", minFilter: "linear" })
+    this.#sky = plate(quality.sky, "sky")
+    this.#gloss = plate([512, 256], "sky-gloss")
+    this.#diffuse = plate([64, 32], "sky-diffuse")
+    this.#ripples = [pool("ripples-a"), pool("ripples-b")]
+    this.#traced = V.target(gpu, { size: [8, 8], colors: [{ format: hdr }, { format: "rg16float" }], label: "traced" })
+    this.#history = [plate([8, 8], "history-a"), plate([8, 8], "history-b")]
+    this.#picture = plate([8, 8], "picture")
+
+    const linear = this.#linear
+    // Something valid to present until the pipelines are compiled.
+    const blank = plate([1, 1], "blank")
+    V.frame(gpu, f => f.pass({ target: blank, clear: [0, 0, 0, 1] }, () => {}))
+    Object.assign(this.output, {
+      finish: { bloom: 0, exposure: 0, vignette: 0, grain: 0, seconds: 0, shift: 0, fade: 0, spare: 0 },
+      picture: blank, bloom: blank, linear
+    })
+    this.#bake = V.compute(gpu, bakeShader, { label: "bake", set: { form: this.#form, trim: this.#trim } })
+    this.#ripple = [0, 1].map(i => V.compute(gpu, ripplesShader, {
+      label: "ripples", set: { before: this.#ripples[i]!, after: this.#ripples[1 - i]! }
+    }))
+    this.#backdrop = V.effect(gpu, backdropShader, { label: "backdrop", set: { scene: this.#uniform } })
+    this.#blurGloss = V.effect(gpu, blurSkyShader, {
+      label: "sky-gloss", set: { skyMap: this.#sky, linear, blur: { spread: [60, 96, 0, 0] } }
+    })
+    this.#blurDiffuse = V.effect(gpu, blurSkyShader, {
+      label: "sky-diffuse", set: { skyMap: this.#gloss, linear, blur: { spread: [1, 512, 0, 0] } }
+    })
+    this.#main = V.effect(gpu, mainShader, {
+      label: "trace",
+      set: {
+        scene: this.#uniform, form: this.#form, trim: this.#trim, linear, skyMap: this.#sky, skyGloss: this.#gloss,
+        skyDiffuse: this.#diffuse, ripples: this.#ripples[0]
+      }
+    })
+    this.#resolve = [0, 1].map(i => V.effect(gpu, resolveShader, {
+      label: "resolve",
+      set: { history: this.#history[1 - i]!, linear }
+    }))
+    this.#compose = [0, 1].map(i => V.effect(gpu, composeShader, { label: "compose", set: { settled: this.#history[i]!, linear } }))
+    const studio: Studio = { gpu, scene: this.#uniform, linear, traced: this.#traced, sky: this.#sky }
+    this.#overlay = createOverlay(studio, this.#picture)
+    this.#post = createPost(studio, this.#picture)
+    const began = performance.now()
+    const time = (name: string, work: Promise<unknown>) =>
+      work.then(() => this.timings.set(name, Math.round(performance.now() - began)))
+    this.ready = Promise.all([
+      time("bake", this.#bake.compile()), time("ripple", this.#ripple[0]!.compile()),
+      time("backdrop", this.#backdrop.compile(this.#sky)), time("gloss", this.#blurGloss.compile(this.#gloss)),
+      time("main", this.#main.compile(this.#traced)), time("resolve", this.#resolve[0]!.compile(this.#history[0])),
+      time("compose", this.#compose[0]!.compile(this.#picture)), time("overlay", this.#overlay.compile()),
+      time("post", this.#post.compile())
+    ]).then(() => {
+      this.#live = true
+    })
+  }
+
+  get live() {
+    return this.#live
+  }
+
+  set quality(quality: Quality) {
+    this.#quality = quality
+  }
+
+  render(shot: Shot, surface: V.Surface) {
+    if (!this.#live) return
+    const { gpu } = this
+    const [width, height] = surface.size
+    const inner = [Math.max(16, Math.round(width * this.#quality.scale)), Math.max(16, Math.round(height * this.#quality.scale))] as const
+    const resized = this.#resize([width, height], inner)
+    const frame = this.#scene.frame
+    const jitter = [halton(frame % 32 + 1, 2) - 0.5, halton(frame % 32 + 1, 3) - 0.5] as const
+    this.#scene.write(shot, inner, [width, height], jitter, 1)
+    gpu.gpu.queue.writeBuffer(this.#uniform, 0, this.#scene.data)
+    if (this.#stage !== shot.mood.stage) this.#paintSky(shot.mood.stage)
+    this.#sculpt(shot)
+
+    const turn = this.#turn
+    this.#turn = 1 - turn
+    const drops = Array.from({ length: 32 }, (_, i) => {
+      const d = shot.drops[i]
+      return d ? [d.x, d.z, d.radius, d.push] : [0, 0, 1, 0]
+    })
+    const ripple = this.#ripple[turn]!
+    ripple.set({ pool: { step: [0.992, 0.42, Math.min(32, shot.drops.length), shot.seconds], drops, pond } })
+    this.#main.set({ ripples: this.#ripples[1 - turn] })
+    const resolve = this.#resolve[turn]!
+    // A target's own textures are replaced when it is resized, so bind the current ones.
+    resolve.set({ traced: this.#traced.colors[0], motion: this.#traced.colors[1]!, how: { size: [inner[0], inner[1], width, height], jitter: [jitter[0], jitter[1], Number(shot.cut || resized || frame === 0), 0] } })
+    const now = this.#history[turn]!
+    const { finish } = shot
+    this.#overlay.prepare(shot, frame)
+    this.#post.prepare(shot)
+
+    V.frame(gpu, f => {
+      f.computePass({ label: "simulate" }, p => {
+        p.dispatch(ripple, 64, 32)
+        this.#overlay.simulate(p)
+      })
+      f.pass({ target: this.#traced, clear: false }, this.#main)
+      f.pass({ target: now, clear: false }, resolve)
+      // The overlay is drawn after the frames were blended, so sparks never smear into the history.
+      f.pass({ target: this.#picture, clear: false }, pass => {
+        pass.draw(this.#compose[turn]!)
+        this.#overlay.draw(pass)
+      })
+      this.#post.run(f)
+    })
+    Object.assign(this.output, {
+      finish: {
+        bloom: finish.bloom, exposure: finish.exposure, vignette: finish.vignette, grain: finish.grain,
+        seconds: shot.seconds % 10, shift: finish.shift, fade: finish.fade, spare: 0
+      },
+      ...this.#post.output, linear: this.#linear
+    })
+  }
+
+  #resize(output: readonly [number, number], inner: readonly [number, number]) {
+    const same = (t: V.Target, s: readonly [number, number]) => t.size[0] === s[0] && t.size[1] === s[1]
+    if (same(this.#traced, inner) && same(this.#history[0], output)) return false
+    this.#traced.resize(inner)
+    for (const target of this.#history) target.resize(output)
+    this.#picture.resize(output)
+    this.#post.resize(output)
+    return true
+  }
+
+  #paintSky(stage: number) {
+    this.#stage = stage
+    V.frame(this.gpu, f => {
+      f.pass({ target: this.#sky, clear: false }, this.#backdrop)
+      f.pass({ target: this.#gloss, clear: false }, this.#blurGloss)
+      f.pass({ target: this.#diffuse, clear: false }, this.#blurDiffuse)
+    })
+  }
+
+  /** Bake the pieces that are new or were just broken. */
+  #sculpt(shot: Shot) {
+    shot.bodies.forEach((body, who) => {
+      const bake = (slot: number, kind: Kind, part: number) => {
+        const holes = body.wounds.filter(w => w.part === part && w.hole > 0).map(w => ({ at: w.at, radius: w.hole }))
+        this.#brick(who * slotsPerFighter + slot, kinds.indexOf(kind), body.look, boxesOf(body.look)[kind], holes)
+      }
+      parts.forEach((part, i) => bake(i, part.kind, i))
+      const hand = parts.findIndex(part => part.kind === "fist")
+      bake(palmSlot.L, "palm", hand)
+      bake(palmSlot.R, "palm", hand + 1)
+    })
+    for (const prop of shot.props) this.#brick(propSlot + prop.kind, prop.kind, 2, propBoxOf(prop.kind), [])
+  }
+
+  #brick(slot: number, kind: number, who: number, box: Box, holes: readonly Hole[]) {
+    const key = `${who}:${kind}:${holes.map(h => h.at.join() + "/" + h.radius).join(";")}`
+    if (this.#baked.get(slot) === key) return
+    this.#baked.set(slot, key)
+    const wounds = Array.from({ length: 8 }, (_, i) => {
+      const hole = holes[i]
+      return hole ? [...hole.at, hole.radius] : [0, 0, 0, 0]
+    })
+    this.#bake.set({ job: { id: [slot, kind, who, Math.min(8, holes.length)], size: [...box.half, 0], centre: [...box.centre, 0], wounds } })
+    this.#bake.dispatch(brick / 4, brick / 4, brick / 4)
+  }
+}
