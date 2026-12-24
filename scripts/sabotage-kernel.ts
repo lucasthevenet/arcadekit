@@ -14,7 +14,7 @@ const harbor = "./test/scene-kernel-model/harbor.ts"
 const rules: readonly Sabotage[] = [
   // Rounds and reads
   { rule: "reads see live models", breaks: "in round 0 every scene reads", file: "internal/kernel/program.ts",
-    edits: [["      const model = settled.get(target)", "      const model = desk.get(target)!.model ?? settled.get(target)"]] },
+    edits: [["const model = (live: Live) => settled.get(live)", "const model = (live: Live) => desk.get(live)?.model ?? settled.get(live)"]] },
   { rule: "reads stay at the last commit in later rounds", breaks: "a listener that handles LapCompleted",
     file: "internal/kernel/program.ts",
     edits: [["      settled = new Map(order.map(live => [live, desk.get(live)!.model]))\n", ""]] },
@@ -59,7 +59,7 @@ const rules: readonly Sabotage[] = [
   // Scope
   { rule: "a lookup may answer the reader itself", breaks: "scope: a boat sees its rivals",
     file: "internal/kernel/turn.ts",
-    edits: [["live => live !== reader && live.scene.name === name", "live => live.scene.name === name"]] },
+    edits: [["live.scene.name === name && placeOf(live) !== self", "live.scene.name === name && (self !== undefined || placeOf(live) === self)"]] },
   { rule: "a lookup skips the reader's children", breaks: "scope: own children come first",
     file: "internal/kernel/turn.ts",
     edits: [["let at: Live | undefined = reader; at;", "let at: Live | undefined = reader.parent; at;"]] },

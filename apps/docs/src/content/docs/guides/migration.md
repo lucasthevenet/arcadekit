@@ -210,5 +210,7 @@ If you already moved a game to a snapshot of this release, these are the names t
 | `events` on a statechart | `accepts` |
 | `messages` on `Replica.define` | `input`, with the choices a view may make |
 | `post` and `maxMessages` of `Property` | `choice` and `maxChoices` |
+| `$.get(Race)`, `$.all(Boat)`, `h.get(Race)` and `h.all(Boat)` in a local scene, for what an online session predicts | `$.predicted.get(Race)` and so on. Without `predicted` they read what the session has confirmed. |
+| `h.place(Banner)` in a view of an online session, which started a scene for a prediction | The scene starts and stops with what the session has confirmed. Draw what must react at once in the view itself. |
 
 Names of controls and their groups are now written in PascalCase. Nothing enforces it. Stored bindings and recordings hold the old names, so they are lost when you rename a control.

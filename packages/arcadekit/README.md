@@ -122,6 +122,8 @@ const page = Effect.runFork(Effect.scoped(Browser.run(AppView, element, { action
 
 For two players on one machine pass `seats: 2` to the session and to the page and give an action other keys for seat 1. `Input.Bindings` is a built-in scene that lets a player change them. See [Gate Rush](https://github.com/lucasthevenet/arcadekit/blob/main/examples/input/input.ts).
 
+When the camera can turn, `Input.map` turns the stick before the rules, a recording or another machine gets it. Give the result to the session as `input`. See [Turn a stick by the camera](https://arcadekit.dev/guides/input/#turn-a-stick-by-the-camera).
+
 ## Save and resume
 
 A session's checkpoint is a JSON string. A local scene reads it with `$.checkpoint("rink")` and passes it back as `resume` on the next `Session.local`.
@@ -184,6 +186,8 @@ See [Wind Relay](https://github.com/lucasthevenet/arcadekit/blob/main/examples/r
 ## Play online
 
 Change `Session.local` to `Session.online(RaceLogic, { room, seats })` and give the page a `Session.Transport` layer. The page predicts its own player and rolls back when the authority disagrees. Key a scene by `Player.Id` to give each member a scene with their own controls.
+
+The views of the race draw what the page predicts. The scenes around it read what the match has confirmed, so a score or a winner is never taken back. `$.predicted.get(Race)` reads what the player sees, for a camera that follows a car. In a view of the race, `h.confirmed.model` is what the match has confirmed.
 
 `SessionHost.host` from `arcadekit/server` runs the authority, `host.admit` hands out members and `SessionHost.pace` is its clock. `Transport` from `arcadekit/transport` has bounded WebSocket, worker and in-memory connections. [Rally Bay](https://github.com/lucasthevenet/arcadekit/blob/main/examples/server/server-node.ts) shows two browsers sharing one Node host. The [relay](https://github.com/lucasthevenet/arcadekit/blob/main/examples/players/arena.ts) supports local play and up to 64 connected players. Run `pnpm run bench:rollback` for [capacity measurements](https://github.com/lucasthevenet/arcadekit/blob/main/bench/rollback.md).
 

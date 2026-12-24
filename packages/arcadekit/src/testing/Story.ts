@@ -298,7 +298,7 @@ export interface Local<E = never, R = never> {
   readonly send: <C extends Scene.Contract<Scene.Shape & { readonly tier: "local" }>>(
     scene: C, message: ShapeIn<C>["accepts"], ...key: Address<C>
   ) => Effect.Effect<void>
-  /** The model of a node of either tier, or `undefined` when it does not exist. */
+  /** The model of a node of either tier as its view draws it, or `undefined` when it does not exist. */
   readonly model: <C extends Scene.AnyContract>(
     scene: C, ...key: Address<C>
   ) => Effect.Effect<ShapeIn<C>["model"] | undefined>
@@ -309,7 +309,10 @@ export interface Local<E = never, R = never> {
   /** What the node's `$.input` holds this tick, through the routing of its own tier. */
   readonly input: <C extends Scene.AnyContract>(scene: C, ...key: Address<C>) =>
     Effect.Effect<Values<ShapeIn<C>["input"]> | undefined>
-  /** One node as its view sees it, including the children the view places. */
+  /**
+   * One node as its view sees it, including the children the view places. In an online session `confirmed` holds what
+   * the session has confirmed, beside the `model` it predicts.
+   */
   readonly view: <C extends Scene.AnyContract>(scene: C, ...key: Address<C>) => Effect.Effect<Snapshot | undefined>
   /** The frames of one session so far, which is what a replay needs. */
   readonly recording: (session: Scene.AnyContract) => Effect.Effect<Recording | undefined>

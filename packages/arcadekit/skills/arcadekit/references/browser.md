@@ -9,7 +9,8 @@
 | `h.children.run(RunView)` | Draw a child the logic selected. It draws nothing while there is none, so the view needs no condition. |
 | `h.children.boats.each(BoatView)` | Draw every child of a list, in tree order. `h.children.boats(BoatView, { key })` draws one of them. |
 | `h.place(Hud, { key, props })` | Add a local scene that only this view needs, such as a HUD. It lives while the view keeps placing it. |
-| `h.get(Other)`, `h.all(Other)` | Read what a scene in `uses` shares |
+| `h.get(Other)`, `h.all(Other)` | Read what a scene in `uses` shares. In an online match a local scene reads what is confirmed, and a view inside the match reads what is predicted, like its `model`. |
+| `h.predicted.get(Other)`, `h.confirmed.get(Other)`, `h.confirmed.model` | Read the other state: `predicted` in the view of a local scene, `confirmed` in a view inside the match. See [Multiplayer](./multiplayer.md). |
 | `h.props`, `h.key`, `h.tick`, `h.world` | This scene's own data |
 | `h.lerp(m => m.x)` | A value between the last two ticks, for smooth motion |
 | `h.seats` | The players of this machine. Place one HUD for each. |
@@ -88,6 +89,8 @@ Bindings live on [the action](./building-blocks.md), so the rules and the view n
 The strongest source wins, so a keyboard and a pad can both be plugged in. Give a second local player their own keys with `{ seats: { 1: [...] } }`. Add `{ repeat: { delay, interval } }` to a button for menu movement. Pass `{ steps }` to an axis to round it, which keeps network frames small.
 
 A wheel says how far it turned, and every other axis source says where it is. Add up a wheel axis in `step`: `zoom: zoom => zoom + $.input.Zoom`. An online session counts every notch once. In a frame built by hand, name the axis in `turned` as well as in `actions`: `{ actions: { [Lens.Zoom.id]: 1 }, turned: { [Lens.Zoom.id]: 0 }, groups: [], messages: [] }`.
+
+When the camera turns, turn the stick before the session gets it. `Input.map(group, change)` returns new values for the axes of a group, and every session takes it as the live option `input`. Rotate with `Vec2.rotate` from `arcadekit/math`. If the rules need to know where the player looks, map the angle onto an axis without sources, `Look: Input.axis([])`, and rotate in `step`. Keep `Math.sin` and `Math.cos` out of a simulation, because browsers round them differently. Read [Turn a stick by the camera](https://arcadekit.dev/guides/input/#turn-a-stick-by-the-camera).
 
 Pass every group to `Browser.run(view, element, { actions })`. Draw controls that show where to touch. Focus the game for keyboard input. Losing focus releases every control. Provide `Input.layerBindings` to let players rebind actions and keep their choices.
 

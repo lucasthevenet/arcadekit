@@ -5,6 +5,9 @@
  * left, runs the local scenes on what the scenes of those sessions emitted, and commits. Local scenes read the
  * simulation through the session node their tree grafts it onto, and reach it only by pressing its input, which enters
  * the raw frame of their seat before that frame is routed.
+ *
+ * What a session predicts is drawn and never acted on. The local tree holds the newest commit each session has
+ * confirmed, so local scenes read, hear, start and stop on that alone, and `graft.ts` builds the tree a player is shown.
  */
 import * as Cause from "effect/Cause"
 import type * as Context from "effect/Context"
@@ -20,6 +23,7 @@ import { TickFailed } from "../errors.js"
 import { isChosen, pressable } from "../input.js"
 import { Id as PlayerId } from "../../Player.js"
 import { recordOf } from "./contract.js"
+import { foresee } from "./graft.js"
 import { program } from "./program.js"
 import type {
   Fact, Foreign, Inside, Input, Link, Live, Node, Note, Probe, Record_, Seat, Source, State
@@ -29,8 +33,12 @@ import { inside, sameSource } from "./records.js"
 import { route, strongest } from "./routing.js"
 import { type AnyScreen, type Snapshot, snapshots, type Taken } from "./screen.js"
 import { open, type Running } from "./session.js"
+import { readsOf, sharing } from "./turn.js"
 import { Transport } from "../../Session.js"
 import { join as joinMatch, type Client } from "../../server/SessionHost.js"
+
+/** A session some scene of the tree selected as its child. */
+type Selected = Parameters<typeof open>[0]
 
 const seatIds = (count: number) => Array.from({ length: count }, (_, slot) => PlayerId.make(String(slot)) as string)
 
@@ -81,8 +89,8 @@ export interface Shell<E = never, R = never> {
   readonly state: State
   /**
    * Every node of the tree, local and simulated, as its view sees it. Pass the commits of an earlier tick, the local
-   * tree at the empty path and each session at the path of its node, to see that tick instead. Nobody keeps the input
-   * of an earlier tick, so its controls read as released.
+   * tree at the empty path and each session at the path of its node, to see that tick instead. One commit of a session
+   * is kept per tick, so its two states are one there. Nobody keeps the input, so the controls read as released.
    */
   readonly snapshots: (past?: Commits) => ReadonlyMap<string, Snapshot>
   /**
@@ -150,8 +158,9 @@ export function shell<E = never, R = never>(
   const scopes = new Map<string, Scope.Closeable>()
   /** Scopes whose node is gone. The next tick closes them, outside the fibers that run in them. */
   const closing: Scope.Closeable[] = []
-  const joining: { readonly path: string; readonly mounted: number; readonly child: Parameters<typeof open>[0] }[] = []
-  const plans = new Map<string, unknown>()
+  const joining: { readonly path: string; readonly mounted: number; readonly child: Selected }[] = []
+  /** What each session node of the newest commit asks for. A running session follows the parts that stay live. */
+  const plans = new Map<string, Selected["session"]>()
   const given = new Map<string, Input>()
   /** Which station of this machine speaks for the roster member an online session was given. */
   const talking = new Map<string, number>()
@@ -181,14 +190,26 @@ export function shell<E = never, R = never>(
     checkpointOf: path => sessions.get(path)?.checkpoint(),
     linkAt: path => links.get(path),
     replaces,
-    inside: (path, plan) => {
-      plans.set(path, plan)
-      return shows(path, sessions.get(path)?.state)
-    }
+    inside: newest
   })
 
-  /** What a session node shows of its session, at one commit of it. */
-  function shows(path: string, at: State | undefined): Inside | undefined {
+  /** The nodes of one commit of a session. A host tick asks for each commit several times. */
+  const grafts = new WeakMap<State, readonly Foreign[]>()
+  function nodesOf(running: Running<E, R>, at: State): readonly Foreign[] {
+    const known = grafts.get(at)
+    if (known) return known
+    const made = running.program.nodes(at).map(live => foreign(live, at.tick))
+    grafts.set(at, made)
+    return made
+  }
+
+  /** What a session node shows of its session now. */
+  function newest(path: string): Inside | undefined {
+    return shows(path, sessions.get(path))
+  }
+
+  /** What a session node shows of its session, at the two commits given for it. */
+  function shows(path: string, at: Pick<Running, "confirmed" | "state"> | undefined): Inside | undefined {
     const shown = replicas.get(path)
     // A projection is one node: the scene the view declared, with the newest view received as its model.
     if (shown) {
@@ -206,8 +227,9 @@ export function shell<E = never, R = never>(
     const seats = client === undefined ? undefined
       : client.player === null ? [] : [{ seat: talking.get(path) ?? 0, player: client.player }]
     return {
-      nodes: running.program.nodes(at).map(foreign),
-      roster: at.roster,
+      nodes: nodesOf(running, at.confirmed),
+      ...(at.state !== at.confirmed && { predicted: nodesOf(running, at.state) }),
+      roster: at.confirmed.roster,
       ...(seats !== undefined && { seats })
     } satisfies Inside
   }
@@ -265,15 +287,17 @@ export function shell<E = never, R = never>(
 
   /** Open a session for every session node the commit selected, and close the ones it dropped. */
   function reconcile() {
+    plans.clear()
     const wanted = new Map<string, number>()
     for (const live of game.nodes(state)) {
       if (live.session === undefined) continue
       const { path, mounted } = live.node
       wanted.set(path, mounted)
-      const child = live.session as Parameters<typeof open>[0]
+      const child = live.session as Selected
+      plans.set(path, child.session)
       // Another life of the same path is another session: the old one goes before the new one opens.
       if (life.get(path) === mounted) {
-        // `frozen` is the one part of a plan that stays live, so a tree can stop the clock of its own game.
+        // `frozen` is a live part of a plan, so a tree can stop the clock of its own game.
         const running = sessions.get(path)
         if (running?.plan.mode === "local") running.freeze(child.session.frozen)
         continue
@@ -319,20 +343,21 @@ export function shell<E = never, R = never>(
   }
 
   /** One node of a projection: the scene a view declared, filled by the link instead of by a tick. */
-  function shownNode(path: string, scene: Record_, model: unknown): Foreign {
+  function shownNode(path: string, scene: Record_, model: { readonly tick: number }): Foreign {
     return {
       // The session node's own life, so a projection that arrives every tick does not remount the node every tick.
       node: { path: scene.name, key: null, mounted: life.get(path) ?? 1, opener: null, model, timers: [], random: 0 },
       scene,
       props: {},
       owner: null,
+      tick: model.tick,
       within: scene.name,
       under: undefined
     }
   }
 
   /** Ask the room for a link, then show the projection it sends. A replicated peer never runs the simulation. */
-  function joinReplica(path: string, mounted: number, child: Parameters<typeof open>[0]) {
+  function joinReplica(path: string, mounted: number, child: Selected) {
     return Effect.gen(function*() {
       const scene = recordOf(child.logic)
       const contract = shownBy(child.logic)
@@ -358,7 +383,7 @@ export function shell<E = never, R = never>(
   }
 
   /** Ask the room for a link, then run the match on it. One life asks once; losing the link does not retry. */
-  function joinRoom(path: string, mounted: number, child: Parameters<typeof open>[0]) {
+  function joinRoom(path: string, mounted: number, child: Selected) {
     return Effect.gen(function*() {
       if (child.session.mode === "replica") return yield* joinReplica(path, mounted, child)
       const transport = yield* Transport
@@ -391,19 +416,31 @@ export function shell<E = never, R = never>(
     }))
   }
 
-  /**
-   * What one session gets of one seat's raw frame: the local pass, without the choices no scene behind that session
-   * lists. A choice holds what a player picked or typed, so one only a local scene hears never leaves this machine.
-   */
+  /** What one session is sent of one seat's raw frame: the local pass, then what the plan of the session makes of it. */
   function passed(input: Input, path: string, seat: string): Frame {
-    const frame = game.pass(state, input, path, seat)
+    const frame = withoutPrivate(game.pass(state, input, path, seat), path)
+    const mapping = plans.get(path)?.input
+    return mapping ? mapping["~arcadekit/Mapping"](frame, seats.indexOf(seat)) : frame
+  }
+
+  /**
+   * A frame without the choices no scene behind this session lists. A choice holds what a player picked or typed, so
+   * one only a local scene hears never leaves this machine.
+   */
+  function withoutPrivate(frame: Frame, path: string): Frame {
     const actions = Object.entries(frame.actions)
     if (!actions.some(([, entry]) => isChosen(entry))) return frame
-    const listed = new Set(game.nodes(state).flatMap(live => live.remote?.at === path ? live.scene.input ?? [] : []))
+    // The frame is for the ticks the session predicts, so the scenes it predicts say who is there to hear a choice.
+    const { nodes = [], predicted = nodes } = newest(path) ?? {}
+    const listed = new Set(predicted.flatMap(({ scene }) => scene.input ?? []))
     return {
       ...frame, actions: Object.fromEntries(actions.filter(([action, entry]) => !isChosen(entry) || listed.has(action)))
     }
   }
+
+  /** What a tick fails with when something of the game threw in it. */
+  const failed = (cause: unknown) =>
+    cause instanceof TickFailed ? cause : new TickFailed({ tick: state.tick + 1, cause })
 
   function tick(sampled: Readonly<Record<string, Frame>>) {
     return Effect.gen(function*() {
@@ -413,8 +450,12 @@ export function shell<E = never, R = never>(
       pressed.clear()
       const input: Input = { roster: seats, frames: raw }
       const parts = new Map<string, Readonly<Record<string, Frame>>>()
-      for (const path of sessions.keys()) {
-        parts.set(path, Object.fromEntries(seats.map(seat => [seat, passed(input, path, seat)])))
+      try {
+        for (const path of [...sessions.keys(), ...replicas.keys()]) {
+          parts.set(path, Object.fromEntries(seats.map(seat => [seat, passed(input, path, seat)])))
+        }
+      } catch (cause) {
+        return yield* Effect.fail(failed(cause))
       }
       const confirmed: Fact[] = []
       for (const [path, running] of sessions) {
@@ -446,7 +487,7 @@ export function shell<E = never, R = never>(
           tick: shown.before.tick, seed: 0, roster: [], spent: {},
           nodes: [shownNode(path, shown.scene, shown.before).node]
         })
-        const outcome = yield* Effect.exit(shown.peer.send(passed(input, path, seat)))
+        const outcome = yield* Effect.exit(shown.peer.send(parts.get(path)?.[seat] ?? neutral))
         if (Exit.isFailure(outcome)) {
           ended(path, "lost", String(Cause.squash(outcome.cause)))
         }
@@ -474,9 +515,7 @@ export function shell<E = never, R = never>(
           watched: (path, key, stream, seat) => feeds.push({ node: nodes.get(path)!, key, stream, seat })
         })
       } catch (cause) {
-        return yield* Effect.fail(
-          cause instanceof TickFailed ? cause : new TickFailed({ tick: state.tick + 1, cause })
-        )
+        return yield* Effect.fail(failed(cause))
       }
       reconcile()
       // A node that is gone takes its link with it, which is what leaves the room.
@@ -585,11 +624,15 @@ export function shell<E = never, R = never>(
   function taken(past?: Commits): readonly Taken[] {
     const shown = past?.get("") ?? state
     const input = past === undefined ? last : { roster: seats, frames: {} }
-    const order = game.nodes(shown, undefined, past && (path => shows(path, past.get(path))))
+    // One commit of a session is kept per tick, so in an earlier tick what is confirmed and what is predicted are one.
+    const show = past === undefined ? newest : (path: string) => {
+      const kept = past.get(path)
+      return shows(path, kept && { confirmed: kept, state: kept })
+    }
+    const { order, confirmed: behind } = foresee(game.nodes(shown, undefined, past && show), show)
     const here = order.filter(live => live.remote === undefined)
     const { hears, modal } = route(here, shown.spent, input, globals)
-    const read = (target: Live) =>
-      target.scene.shares ? target.scene.shares({ model: target.node.model, props: target.props }) : target.node.model
+    const read = (target: Live) => sharing(target, target.node.model)
     const paths = new Map(order.map(live => [live, live.node.path]))
     const earlier = new Map(before.nodes.map(node => [node.path, node]))
     /** The model of a node at the commit before this one. A node mounted at this commit has none. */
@@ -606,14 +649,13 @@ export function shell<E = never, R = never>(
       const stands = live.parent?.session !== undefined ? live.parent : undefined
       const up = stands ? stands.parent : live.parent
       const slot = stands ? stands.slot : live.slot
+      const predicted = readsOf(() => live, read), confirmed = readsOf(() => behind.from(live), read)
       return [{
         path: live.node.path,
         name: live.scene.name,
         key: live.node.key,
         mounted: live.node.mounted,
-        tick: live.remote === undefined ? shown.tick
-          : (past === undefined ? sessions.get(live.remote.at)?.state : past.get(live.remote.at))?.tick
-            ?? replicas.get(live.remote.at)?.view.tick ?? shown.tick,
+        tick: live.remote?.tick ?? shown.tick,
         model: live.node.model,
         ...(was(live) && { previous: was(live)!.model }),
         ...(live.node.world !== undefined && { world: live.node.world }),
@@ -628,11 +670,9 @@ export function shell<E = never, R = never>(
           child.session !== undefined && child.slot !== undefined && links.has(child.node.path)
             ? [[child.slot, links.get(child.node.path)!] as const]
             : [])),
-        get: (scene, key) => {
-          const target = look(live, scene).find(it => key === undefined || it.node.key === key)
-          return target && read(target)
-        },
-        all: scene => new Map(look(live, scene).map(it => [it.node.key, read(it)])),
+        ...(live.remote === undefined
+          ? { ...confirmed, predicted }
+          : { ...predicted, confirmed: { ...confirmed, model: behind.find(live)?.node.model } }),
         ...(slot !== undefined && { slot }),
         ...(up && paths.get(up) !== undefined && { parent: paths.get(up)! }),
         ...(live.remote && { remote: live.remote })
@@ -657,13 +697,14 @@ export function shell<E = never, R = never>(
     },
     tick,
     raise({ path, message, seat }) {
-      const order = game.nodes(state)
+      const { order } = foresee(game.nodes(state), newest)
       const live = order.find(it => it.node.path === path && it.session === undefined)
       if (!live) return
       const here = order.filter(it => it.remote === undefined)
       const { modal } = route(here, state.spent, last, globals)
-      // A capture of everything makes the views outside it inert. A node with no view is the host's, not a view's.
-      if (live.view !== undefined && modal !== undefined && !inside(live, modal)) return
+      // A capture of everything makes the views outside it inert. A local node with no view is the host's, not a view's.
+      const viewed = live.view !== undefined || live.remote !== undefined
+      if (viewed && modal !== undefined && !inside(live, modal)) return
       const input = pressable(message)
       if (input === undefined && live.remote !== undefined) {
         throw new TypeError(`A view of ${live.scene.name} raises input, not messages: the scene is in a simulation`)
@@ -677,24 +718,13 @@ export function shell<E = never, R = never>(
   }
 }
 
-/** The reader's children, then each ancestor's children, nearest first, then the root. A session is transparent. */
-function look(reader: Live, name: string): readonly Live[] {
-  const under = (live: Live): readonly Live[] =>
-    live.children.flatMap(child => child.session === undefined ? [child] : child.children)
-  for (let at: Live | undefined = reader; at; at = at.parent) {
-    const found = under(at).filter(live => live !== reader && live.scene.name === name)
-    if (found.length > 0) return found
-    if (!at.parent && at !== reader && at.scene.name === name) return [at]
-  }
-  return []
-}
-
 /** One simulation node as the local tree sees it. */
-const foreign = (live: Live & { readonly node: Node }): Foreign => ({
+const foreign = (live: Live & { readonly node: Node }, tick: number): Foreign => ({
   node: live.node,
   scene: live.scene,
   props: live.props,
   owner: live.owner,
+  tick,
   within: live.node.path,
   under: live.parent?.node.path,
   ...(live.slot !== undefined && { slot: live.slot })

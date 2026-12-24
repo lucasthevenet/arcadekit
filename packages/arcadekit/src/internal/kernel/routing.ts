@@ -41,6 +41,8 @@ export function route(
 ) {
   const listens = ({ owner, node: { opener } }: Live, player: string) =>
     (owner === null || owner === player) && (opener === null || opener === player)
+  /** A scene nobody sees is still told what it asked for, but no press reaches it and it holds none back. */
+  const takes = (live: Live, player: string) => !live.hidden && listens(live, player)
   const withholds = ({ owner, scene: { captures } }: Live, player: string, action: string) =>
     (owner === null || owner === player) && !globals.includes(action) &&
     (captures === "all" || captures?.includes(action) === true)
@@ -61,7 +63,7 @@ export function route(
     return nested.length > 0 ? front(nested) : winner
   }
   // Most ticks have no captor at all, and every read of every scene asks.
-  const captors = order.filter(live => live.scene.captures !== undefined)
+  const captors = order.filter(live => live.scene.captures !== undefined && !live.hidden)
   const captor = (player: string, action: string) =>
     captors.length === 0 ? undefined : front(captors.filter(live => withholds(live, player, action)))
 
@@ -78,7 +80,7 @@ export function route(
       const winner = front(order.filter(live =>
         group.some(action =>
           captor(player, action) === live &&
-          order.some(to => to.scene.input?.includes(action) && inside(to, live) && listens(to, player)))))
+          order.some(to => to.scene.input?.includes(action) && inside(to, live) && takes(to, player)))))
       if (winner) {
         for (const action of group) {
           if (!globals.includes(action) && captor(player, action) !== winner) now.add(action)
@@ -94,7 +96,7 @@ export function route(
     /** The scene that captures everything, if one does. Views outside it are inert. */
     modal: front(captors.filter(live => live.scene.captures === "all")),
     hears(live: Live, player: string, action: string) {
-      if (!listens(live, player) || blocked.get(player)?.now.has(action)) return false
+      if (!takes(live, player) || blocked.get(player)?.now.has(action)) return false
       const winner = captor(player, action)
       return winner === undefined || inside(live, winner)
     },

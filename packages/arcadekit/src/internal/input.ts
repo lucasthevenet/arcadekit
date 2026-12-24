@@ -7,6 +7,14 @@ import { freeze } from "./data.js"
 export const isPress = (entry: Entry | undefined): entry is Press => typeof entry === "object" && "held" in entry
 export const isChosen = (entry: Entry | undefined): entry is readonly Schema.Json[] => Array.isArray(entry)
 
+export const clamp = (n: number) => Number.isFinite(n) ? Math.min(1, Math.max(-1, n)) : 0
+
+/** Where an axis stands, held to its range and to the steps it was declared with. */
+export function scalar(n: number, steps: number | undefined) {
+  const value = clamp(n)
+  return (steps ? Math.round(value * steps) / steps : value) || 0
+}
+
 /** An entry as a number: where an axis stands, or 1 for a button that was down for any part of the tick. */
 export const level = (entry: Entry | undefined): number =>
   typeof entry === "number" ? entry : isPress(entry) ? Number(entry.held || entry.pressed) : 0

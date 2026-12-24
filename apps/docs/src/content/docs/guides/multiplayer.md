@@ -69,6 +69,67 @@ The room answers with the connection and the member this machine plays. It decid
 
 The room answers between ticks. Until then the simulation is not mounted, `$.get(Track)` is `undefined`, and `h.links.race.status` is `"connecting"` in a view. The status becomes `"live"` when the match runs. It becomes `"lost"` when the link ends and `"desynced"` when this machine disagrees with the authority about a confirmed tick. `reason` says why. Nothing retries by itself. Deselect the child and select it again to join afresh.
 
+## Show what is confirmed or predicted
+
+A page in a match knows two states of it. The **confirmed** state is what every machine agrees on, and nothing takes it back. The **predicted** state is a few ticks ahead and is what the player sees. A correction can change it.
+
+| Who reads | `get` and `all` | The other state |
+| --- | --- | --- |
+| A local scene and its view, such as the page or a HUD | Confirmed | `$.predicted.get(Flag)`, `h.predicted.get(Flag)` |
+| The view of a scene in the match | Predicted, like the `model` it draws | `h.confirmed.get(Flag)`, `h.confirmed.model` |
+
+```ts
+import { Browser } from "arcadekit/browser"
+
+const Flag = Scene.simulation({
+  name: "Flag",
+  input: { Dash: Pad.Dash },
+  model: Schema.Struct({ taken: Schema.NullOr(Player.Id) }),
+  shares: ({ model }) => ({ taken: model.taken })
+})
+const FlagLogic = Flag.logic({
+  init: () => ({ taken: null }),
+  on: {
+    Dash: $ => $.model.taken === null ? $.evolve({ taken: $.player }) : $
+  }
+})
+
+// The flag leaves its pole at once. The winner gets a name when the match
+// has agreed on who came first.
+const FlagView = Browser.scene(FlagLogic).make({
+  view: (h, { taken }) => h.div(
+    h.img.attrs({ src: taken ? "/pole.png" : "/flag.png", alt: "" }),
+    h.p.attr("role", "status").children(
+      h.confirmed.model?.taken ?? "Nobody has it"
+    )
+  )
+})
+
+const Yard = Scene.local({ name: "Yard" })
+const YardLogic = Yard.logic({
+  uses: [Scene.optional(Flag)],
+  children: () => ({
+    flag: Session.online(FlagLogic, { room: "practice", seats: 2 })
+  })
+})
+// The hint goes with the flag. The result waits until it cannot change.
+const YardView = Browser.scene(YardLogic).make({
+  view: h => h.main(
+    h.children.flag(FlagView),
+    h.predicted.get(Flag)?.taken === null && h.p("Press Space to grab it"),
+    h.get(Flag)?.taken && h.p("The round is over")
+  )
+})
+```
+
+- **Confirmed** is for what must not be taken back, such as a score, a winner, a result you save or a menu that opens at the end. It comes one trip to the authority and back after the prediction, plus the ticks the authority waits for late frames.
+- **Predicted** is for what has to keep up with the picture, such as a camera that follows a car, a name above it, or a rule of a local scene that decides what a press means.
+- What a local scene does with a prediction stays done when the prediction was wrong. Start sounds, saves and scenes from the confirmed state.
+- A local scene that a view in the match adds with `h.place` starts and stops with the confirmed state, and its props come from there too. Draw what must react at once in the view itself.
+- A scene can be in one state and not yet in the other, so a read of the other state may be `undefined`.
+
+`Session.local` predicts nothing. Both states are the same there, so one set of scenes and views plays offline and online.
+
 ## Define the rules
 
 - `seats` is the number of members the match starts with. `maxPlayers` lets the room admit more. See [membership](#membership-changes).
@@ -90,6 +151,8 @@ A frame that arrives before its tick is confirmed corrects the prediction. Every
 
 A frame that arrives after its tick was confirmed cannot change the past. The newest late frame still says what the player holds now, so the host uses it from the next open tick on. A stick let go on a slow link comes to rest late instead of never. Its presses and choices happen in the next open tick, one late frame per tick, so a jump that was late is a late jump and not a lost one. Late turns of a wheel add up in that tick. An axis moves one step a tick at most, so the ticks after it take the rest. A repeated packet does nothing twice.
 
+What leaves this machine is the sampled frame, unless the tree changes it first. A game with a turning camera [turns the stick](/guides/input/#turn-a-stick-by-the-camera) that way, so no other machine has to know where the camera points.
+
 There is no receipt for a choice. A scene shows the outcome through its model or a confirmed message. Give a choice data that lets the scene reject it when it no longer applies. A `round` number does that for a card played as a round ends.
 
 ## Drive the two clocks
@@ -98,7 +161,7 @@ The browser host and [`SessionHost.pace`](/guides/server/) do this for you. Do i
 
 1. Call `host.advance(frames)` once per tick. `frames` holds the frames of the members this process plays itself, if any. The call runs one tick, confirms what it can and queues each confirmed tick for every peer.
 2. Call `client.advance(frame)` once per tick with the frame sampled from the device. It applies what the host confirmed. Then it predicts zero, one or two ticks to hold the measured lead. The frame of a skipped tick is folded into the next one, so no press and no turn of the wheel is lost. A doubled tick repeats what is held and neither of those.
-3. Draw `client.session.model(Scene)`. It reads the prediction. `Session.at(client.session.confirmed)` reads the commit every machine agrees on.
+3. Draw `client.session.model(Scene)`. It reads the prediction. `Session.at(client.session.confirmed)` reads the commit every machine agrees on, for the score and the result.
 
 `client.tick(frame)` always runs one tick and leaves the pace to you. `client.settle` only applies what has arrived. `session.progress()` reports the confirmed and the predicted tick, the rollbacks, the number of ticks a correction changed, and the members whose frames are missing.
 

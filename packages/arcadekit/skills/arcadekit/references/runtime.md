@@ -15,7 +15,7 @@
 `children` returns the scenes the current state needs, by name. It runs after every commit. A child that is still returned keeps its state. One that is no longer returned is closed, with its timers and running Effects. There is no push or pop.
 
 - `Scene.child(logic, { props, key })` selects a child of the same tier.
-- `Session.local(logic, { props, seats, seed, frozen, resume, key })` selects a simulation from a local scene. `frozen` stops its clock.
+- `Session.local(logic, { props, seats, seed, frozen, resume, input, key })` selects a simulation from a local scene. `frozen` stops its clock, and `input` [turns a stick by the camera](./browser.md).
 - An array selects a collection. Give each a `key`.
 - Write `condition && Scene.child(...)`. `false` means no child.
 - Change the `key` to start a child again from `init`.
@@ -108,7 +108,7 @@ List a contract in `uses` to read it with `$.get`, tell it something with `$.sen
 
 - A scene that must be there is a plain entry. TypeScript refuses a tree that lacks it.
 - A scene that may be missing is `Scene.optional(Other)`. Reads return `undefined`, and messages to it are dropped. A session's scenes are always optional to the scene that selects it.
-- `$.get(Other)` returns what `Other` declares in `shares`. A collection takes a key, and `$.all(Other)` returns every member except the reader.
+- `$.get(Other)` returns what `Other` declares in `shares`. A collection takes a key, and `$.all(Other)` returns every member except the reader. From an online session a local scene reads what is confirmed. `$.predicted.get(Other)` reads [what the player sees](./multiplayer.md).
 - A local scene cannot send a simulation messages. It does what its player could do. A view raises input with `.on("click", Boat.Lamp)` and a handler with `$.press(Boat.Lamp)`, and the simulation hears it as that player's.
 - A simulation cannot use a local scene, so a menu never affects a replay.
 - Emit when the scene should not know who listens. Send when it wants something done by a scene it names.

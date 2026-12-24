@@ -57,6 +57,24 @@ export interface Input {
   readonly authority?: string
 }
 
+/** How one node reads the others in its scope, each through its `shares` when it has one. */
+export interface Reads {
+  readonly get: (scene: string, key?: string) => unknown
+  readonly all: (scene: string) => ReadonlyMap<string | null, unknown>
+}
+
+/**
+ * The state of a session a view does not read by itself. A session has two: the newest commit it has confirmed, which
+ * nothing takes back, and the one it predicts, which is what the player is shown. A local scene reads the first and a
+ * view inside the session draws the second, so each finds the other one here.
+ */
+export interface OtherState {
+  /** For the view of a local scene. */
+  readonly predicted?: Reads
+  /** For a view inside a session, with this node's own model, which is `undefined` where no such node is confirmed. */
+  readonly confirmed?: Reads & { readonly model: unknown }
+}
+
 /** An immutable transition. Every method returns a new one, and a handler returns the last one it made. */
 export interface Transition {
   readonly model: unknown
@@ -94,6 +112,8 @@ export interface Turn extends Transition {
   /** Other scenes as they were when this round began, through their `shares` when they have one. */
   readonly get: (scene: string, key?: string) => unknown
   readonly all: (scene: string) => ReadonlyMap<string | null, unknown>
+  /** Local tier only: the same reads of what the player is shown. The two above read what a session has confirmed. */
+  readonly predicted: Reads
   readonly random: () => number
   /** This scene's ECS world as it stands, or `undefined` when the scene declared none. */
   readonly world: unknown
@@ -174,6 +194,11 @@ export interface Child {
   readonly view?: Sight
   /** Local tier only: this child is a simulation behind a session of its own. */
   readonly session?: unknown
+  /**
+   * Local tier only: a view inside a session places this child on what is confirmed and no longer on what the player is
+   * shown. It lives on, because only a confirmed commit ends it, but nobody sees it, so it takes no input.
+   */
+  readonly hidden?: true
 }
 
 /** What the commit asks a view: which view draws each slot, and which local children the view adds. */
@@ -196,11 +221,11 @@ export interface Sight {
  * What a view reads while the commit asks it for its children. It is everything the commit itself knows, so a view
  * that places a child on an action, a link, a world or the tick places it on the same value the host will draw.
  */
-export interface Seen {
+export interface Seen extends OtherState {
   readonly model: unknown
   readonly props: Model
   readonly key: string | null
-  /** The commit being decided. */
+  /** The commit the view is asked on: the one being decided, or inside a session the session's own. */
   readonly tick: number
   /**
    * The surface this node is drawn on, which is the nearest renderer panel with a size of its own, at or above it.
@@ -230,6 +255,8 @@ export interface Foreign {
   readonly scene: Record_
   readonly props: Model
   readonly owner: string | null
+  /** The tick of the commit this node is part of. A session counts its own. */
+  readonly tick: number
   /** The node's path inside the simulation. */
   readonly within: string
   /** The entry of the parent's `children` this node came from. */
@@ -240,7 +267,10 @@ export interface Foreign {
 
 /** What a local tree sees of one session. */
 export interface Inside {
+  /** The newest commit the session has confirmed. Local scenes read it, and hang on it where a view places them. */
   readonly nodes: readonly Foreign[]
+  /** The commit the session predicts, which is what the player is shown. Absent while the two are one commit. */
+  readonly predicted?: readonly Foreign[]
   /** Members of the session's roster in slot order. Seat n plays slot n. */
   readonly roster: readonly string[]
   /**
@@ -337,11 +367,19 @@ export interface Live {
   readonly view?: Sight
   /** The stations this node answers to. A session replaces them with its roster. */
   readonly seats?: readonly Seat[]
-  /** Set on a node of a session's simulation: the session's path and the node's path inside it. */
-  readonly remote?: { readonly at: string; readonly within: string }
+  /** Set on a node of a session's simulation: the session's path, the node's path inside it and its commit's tick. */
+  readonly remote?: { readonly at: string; readonly within: string; readonly tick: number }
   /** Set on the node of a session: what it is a session of. */
   readonly session?: unknown
+  /** Local tier only: nobody sees this node, because it is, or is below, a child its view no longer places. */
+  readonly hidden?: true
 }
+
+/**
+ * What tells a node in every tree that holds it. One machine keeps a tree of what is confirmed and one of what is
+ * predicted: a local node is the same node in both, and a node of a session's simulation stands at the same path.
+ */
+export const placeOf = ({ node, remote }: Live) => remote ? node.path : node
 
 export const MaxRounds = 64
 

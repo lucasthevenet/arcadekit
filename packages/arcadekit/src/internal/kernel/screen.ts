@@ -13,7 +13,7 @@ import { type Compiled, compiledOf, recordOf } from "./contract.js"
 import type {
   AnyContract, Contract, Logic, LogicIn, Placement as Put, Provides, Reading, SelectedNames, Shape, ShapeOfLogic
 } from "./contract.js"
-import type { Child, Link, Model, Placement, Seat as Station, Seen, Sight } from "./records.js"
+import type { Child, Link, Model, OtherState, Placement, Seat as Station, Seen, Sight } from "./records.js"
 import { draw, merge, shared } from "./sights.js"
 import type { Id as PlayerId } from "../../Player.js"
 
@@ -35,8 +35,11 @@ type Tagged = { readonly _tag: string }
 export const Sent = Schema.TaggedStruct("@arcadekit/scene", { path: Schema.String, message: Schema.Unknown })
 export type Sent = typeof Sent.Type
 
-/** One committed node as its view sees it. Snapshots never enter a checkpoint. */
-export interface Snapshot {
+/**
+ * One node as its view sees it. A local scene is drawn as it was committed, and a node of a session as the session
+ * predicts it, with what the session has confirmed beside it. Snapshots never enter a checkpoint.
+ */
+export interface Snapshot extends OtherState {
   readonly path: string
   readonly name: string
   readonly key: string | null
@@ -116,7 +119,7 @@ export interface AlreadySelected<Name> {
 /** What a view is given: the host's elements, this scene's state, reads, the seats, and the two ways to add children. */
 export type Helper<S extends Shape, U, B, V extends View.Elements, Also = readonly []> =
   & View.WithTags<Raises<S>, S["props"], V>
-  & Reading<U, Also>
+  & Reading<S, U, Also>
   & {
     readonly key: S["key"]
     /** The commit this view draws. A local scene reads its host's tick; a simulation's view reads its session's. */
@@ -211,7 +214,7 @@ export function host<V extends View.Elements>(define: Component.Define<V>) {
           })
           const helper = {
             key: at.key ?? undefined, tick: at.tick, props: at.props, seats: at.seats,
-            get: byName(at.get), all: byName(at.all),
+            get: byName(at.get), all: byName(at.all), ...otherState(at),
             actions: reading(compiled.ids, at.input), children, links: Object.fromEntries(at.links),
             viewport: (panel: Sight) => {
               // The panel draws the same node, so its own slots and placements belong to this one.
@@ -250,6 +253,7 @@ export function host<V extends View.Elements>(define: Component.Define<V>) {
               })
             }
           })
+          const { predicted, confirmed } = otherState(snapshot)
           const helper = Object.create(h, {
             key: { value: snapshot.key ?? undefined },
             tick: { value: snapshot.tick },
@@ -258,6 +262,8 @@ export function host<V extends View.Elements>(define: Component.Define<V>) {
             actions: { value: reading(compiled.ids, action => snapshot.input[action]) },
             get: { value: byName(snapshot.get) },
             all: { value: byName(snapshot.all) },
+            predicted: { value: predicted },
+            confirmed: { value: confirmed },
             children: { value: children },
             links: { value: Object.fromEntries(snapshot.links) },
             viewport: {
@@ -322,6 +328,14 @@ const drawn = <V extends View.Elements>(
 const byName = <A>(read: (scene: string, key?: string) => A) =>
   (scene: AnyContract | Contract<Shape>, key?: unknown) =>
     read(scene.name, key === undefined ? undefined : String(key))
+
+/** `h.predicted` for the view of a local scene and `h.confirmed` for one inside a session, each by contract. */
+export const otherState = ({ predicted, confirmed }: OtherState) => ({
+  ...(predicted && { predicted: { get: byName(predicted.get), all: byName(predicted.all) } }),
+  ...(confirmed && {
+    confirmed: { model: confirmed.model, get: byName(confirmed.get), all: byName(confirmed.all) }
+  })
+})
 
 /** `$.input` for a view: an axis as its value, a button as whether it was down for any part of the tick. */
 export function reading(ids: Readonly<Record<string, Action>>, value: (action: string) => number | undefined) {

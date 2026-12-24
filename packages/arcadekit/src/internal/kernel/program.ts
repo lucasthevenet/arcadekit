@@ -11,22 +11,18 @@ import { InvalidCheckpoint, InvalidState, InvariantViolation } from "../errors.j
 import { neutral } from "../../input/frame.js"
 import { isChosen, isPress } from "../input.js"
 import { received, route, strongest } from "./routing.js"
+import { foresee, type Foreseen, graft, seatsIn, shownAt } from "./graft.js"
 import {
   byText, type Child, draw, dueIn, type Fact, type Foreign, type Frame, hash, type Input, type Inside, type Link, type Live,
-  MaxRounds, type Model, type Node, type Note, type Placement, type Probe, type Record_, sameSource, type Seat,
-  type Sight, type Source, type State, type Timer
+  MaxRounds, type Model, type Node, type Note, type OtherState, type Placement, type Probe, type Reads, type Record_,
+  sameSource, type Seat, type Sight, type Source, type State, type Timer
 } from "./records.js"
 import { sightOf } from "./sights.js"
-import { blank, type Call, draftOf, lookup, type Mail, Turn } from "./turn.js"
+import { blank, type Call, draftOf, type Mail, readsOf, sharing, Turn } from "./turn.js"
 import { type Ground, grounds, initial, saveWorld, streams, type WorldFrame } from "./world.js"
 
 /** What a view reads when the commit asks it for its children. */
-interface Reads {
-  readonly get: (scene: string, key?: string) => unknown
-  readonly all: (scene: string) => ReadonlyMap<string | null, unknown>
-}
-
-const unread: Reads = { get: () => undefined, all: () => new Map() }
+type Reading = Reads & OtherState
 
 /** Where a node sits, as the walkers pass it down. */
 interface Place {
@@ -45,9 +41,6 @@ const alike = (a: Model, b: Model) => {
 
 /** A renderer panel with a size of its own starts a surface; everything below it is drawn on that one. */
 const surfaceOf = (view: Sight | undefined, above: readonly [number, number] | undefined) => view?.size ?? above
-
-const seatsOf = (roster: readonly string[]): readonly Seat[] =>
-  roster.map((player, seat) => Object.freeze({ seat, player }))
 
 /** Read one addressed message out of a frame. A frame can come from another machine, so anything may stand there. */
 const noteOf = (message: unknown): Note | undefined => {
@@ -91,18 +84,19 @@ function once(children: readonly Picked[]) {
   return children
 }
 
-/** What a node is, as far as asking its logic and its view for children goes. */
-interface Asked {
-  readonly scene: Record_
-  readonly model: unknown
-  readonly props: Model
-  readonly key: string | null
-  readonly world?: unknown
+/** What a node is in one commit, as far as asking its logic and its view for children goes. */
+interface Asked extends Pick<Live, "node" | "scene" | "props"> {
+  /** The tick of that commit. A session counts its own. */
+  readonly tick: number
 }
 
 /** How one walk reaches the views: what each node's view placed, and how each session stands with its room. */
 interface Views {
-  readonly ask: (node: Asked, at: Place, reads: Reads, links: ReadonlyMap<string, Link>) => Placement | undefined
+  readonly ask: (
+    node: Asked, at: Place, reads: () => Reading, links: ReadonlyMap<string, Link>
+  ) => Placement | undefined
+  /** Commit only: mark what a view inside a session no longer places where the session predicts. */
+  readonly again?: (made: Placement, at: Place) => Placement
   readonly link: (path: string) => Link | undefined
 }
 
@@ -111,10 +105,10 @@ interface Views {
  * each slot, which is how the tree below the root finds its views without a registry.
  */
 function select(
-  node: Asked, at: Place, roster: readonly string[], reads: (path: string) => Reads, views: Views,
+  asked: Asked, at: Place, roster: readonly string[], reads: (path: string) => Reading, views: Views,
   ahead?: (named: readonly Picked[]) => void
 ): readonly Picked[] {
-  const { scene, model, props, key } = node
+  const { scene, props, node: { model, key } } = asked
   const named = (scene.children?.({ model, props, key, roster }) ?? []).filter((child): child is Child => child !== false)
   // A logic's own children never depend on the view, so they can be there before the view is asked and reads them.
   if (at.view) ahead?.(named.map(child => ({ ...child, path: pathOf(at.path, child) })))
@@ -125,7 +119,7 @@ function select(
     const link = views.link(pathOf(at.path, child))
     if (link) links.set(child.name, link)
   }
-  const drawn = views.ask(node, at, reads(at.path), links)
+  const drawn = views.ask(asked, at, () => reads(at.path), links)
   // A view that opened a surface with `h.viewport` draws its children on that one, not on the surface above it.
   const on = drawn?.surface ?? at.surface
   return once([...named, ...drawn?.placed ?? []].map(child => {
@@ -135,31 +129,15 @@ function select(
   }))
 }
 
-/** Where a node of a session's simulation sits in the local tree. Its root takes the path of the session node. */
-const shownAt = (session: string, { under, within }: Foreign) =>
-  under === undefined ? session : session + within.slice(within.indexOf("/"))
-
 /**
- * The whole simulation behind one session node, by path, for a view inside it to read. It stands apart from the walk,
- * which reaches a node only after the views above it have been asked.
+ * What one node reads in the predicted tree. A session's nodes hold what it predicts there. A local node has one state
+ * and is only copied into it, so `model` answers for the original.
  */
-function arrival(session: Live, seen: Inside): ReadonlyMap<string, Live> {
-  const door: Live = { ...session, children: [] }
-  const byName = new Map<string, Live>(), byPath = new Map<string, Live>()
-  for (const foreign of seen.nodes) {
-    const parent = foreign.under === undefined ? door : byName.get(foreign.under)
-    if (!parent) continue
-    const path = shownAt(session.node.path, foreign)
-    const live: Live = {
-      node: { ...foreign.node, path }, scene: foreign.scene, props: foreign.props, parent, owner: foreign.owner,
-      children: [], remote: { at: session.node.path, within: foreign.within }
-    }
-    parent.children.push(live)
-    byName.set(foreign.within, live)
-    byPath.set(path, live)
-  }
-  return byPath
-}
+const predicting = (trees: () => Foreseen, reader: () => Live | undefined, model: (live: Live) => unknown): Reads =>
+  readsOf(() => {
+    const live = reader()
+    return live && trees().predicted.from(live)
+  }, target => sharing(target, target.remote ? target.node.model : model(trees().confirmed.from(target))))
 
 export interface ProgramOptions {
   /** What the program that opens this one was given. A world finds the solver of its physics here. */
@@ -174,7 +152,7 @@ export interface ProgramOptions {
   /** Local tier only: the view of the root. Every other view is learned from the view above it. */
   readonly view?: Sight
   /** Local tier only: what a session node shows of the simulation inside it, as it stands when asked. */
-  readonly inside?: (path: string, plan: unknown) => Inside | undefined
+  readonly inside?: (path: string) => Inside | undefined
   /** Local tier only: the checkpoint of the session a node selected, by that node's path. */
   readonly checkpointOf?: (path: string) => string | undefined
   /** Local tier only: how the session a node selected stands with its room, so a view can place a child on it. */
@@ -198,50 +176,51 @@ export function program(root: Record_, {
     of: undefined, at: new Map()
   }
 
-  /** What a view may read when the commit asks it for children. `find` names the node that reads for a path. */
-  function sight(find: (path: string) => Live | undefined, model: (live: Live) => unknown) {
-    const read = (target: Live) => {
-      const value = model(target)
-      return target.scene.shares ? target.scene.shares({ model: value, props: target.props }) : value
-    }
-    return (path: string): Reads => {
-      const reader = find(path)
-      if (!reader) return unread
-      return {
-        get: (scene, key) => {
-          const target = lookup(reader, scene).find(it => key === undefined || it.node.key === key)
-          return target && read(target)
-        },
-        all: scene => new Map(lookup(reader, scene).map(it => [it.node.key, read(it)]))
-      }
+  /**
+   * What a view may read when the commit asks it for children. `find` names the node that reads for a path, and
+   * `trees` answers with what the player is shown beside it. A view inside a session is asked on the commit the session
+   * has confirmed, `inside`, so whatever it reads there is confirmed as well.
+   */
+  function sight(
+    find: (path: string) => Live | undefined, model: (live: Live) => unknown, trees?: () => Foreseen
+  ) {
+    return (path: string, inside?: Pick<Live, "node">): Reading => {
+      const reads = readsOf(() => find(path), target => sharing(target, model(target)))
+      if (inside) return { ...reads, confirmed: { ...reads, model: inside.node.model } }
+      return { ...reads, predicted: trees ? predicting(trees, () => find(path), model) : reads }
     }
   }
 
   const noLinks: ReadonlyMap<string, Link> = new Map()
 
+  /** What one view draws and places. `alpha` is 1 there, so `h.lerp` reads the model of the commit it is given. */
+  const placement = (
+    { node, props, tick }: Asked, { path, view, surface, seats }: Place, reads: Reading,
+    links: ReadonlyMap<string, Link>, routed: (path: string, action: string) => number
+  ) => view?.place({
+    model: node.model, props, key: node.key, tick, seats, world: node.world, links, ...(surface && { surface }),
+    input: action => routed(path, action), ...reads
+  })
+
   /**
    * Ask every view afresh and remember what it placed. A commit does this, because only a commit holds this tick's
-   * routed input, worlds and links; `alpha` is 1 there, so `h.lerp` reads the model the commit settled on.
+   * routed input, worlds and links.
    */
   const asking = (
-    record: Map<string, Placement | undefined>, tick: number, routed: (path: string, action: string) => number
+    record: Map<string, Placement | undefined>, routed: (path: string, action: string) => number
   ): Views => ({
     link: path => linkAt?.(path),
     ask: (node, at, reads, links) => {
       if (!at.view) return undefined
-      const made = at.view.place({
-        model: node.model, props: node.props, key: node.key, tick, seats: at.seats, world: node.world, links,
-        ...(at.surface && { surface: at.surface }),
-        input: action => routed(at.path, action), get: reads.get, all: reads.all
-      })
+      const made = placement(node, at, reads(), links, routed)
       record.set(at.path, made)
       return made
     }
   })
 
   /** Reuse the placements of one commit. A node that commit never asked is asked now, with nothing routed. */
-  const reusing = (known: ReadonlyMap<string, Placement | undefined>, tick: number): Views => {
-    const fresh = asking(new Map(), tick, () => 0)
+  const reusing = (known: ReadonlyMap<string, Placement | undefined>): Views => {
+    const fresh = asking(new Map(), () => 0)
     return {
       link: fresh.link,
       ask: (node, at, reads, links) => known.has(at.path) ? known.get(at.path) : fresh.ask(node, at, reads, links)
@@ -254,8 +233,8 @@ export function program(root: Record_, {
     readonly remote: (foreign: Foreign, at: Place, parent: P) => P
     /** Before a node's view is asked: the children its logic selected. */
     readonly ahead?: (named: readonly Picked[], parent: P) => void
-    /** Before the views inside a session are asked: everything the session shows. */
-    readonly arrive: (seen: Inside, parent: P) => void
+    /** Before the views inside a session are asked: everything the session shows, under its session node. */
+    readonly arrive?: (seen: Inside, session: P) => void
   }
 
   /**
@@ -263,25 +242,24 @@ export function program(root: Record_, {
    * children their views place, so one tree holds both tiers while only this tier's nodes are this tier's own.
    */
   function walk<P>(
-    roster: readonly string[], reads: (path: string) => Reads, views: Views, visitor: Visitor<P>, show = inside
+    { tick, roster }: Pick<State, "tick" | "roster">, reads: ReturnType<typeof sight>, views: Views, visitor: Visitor<P>,
+    show = inside
   ) {
     const step = (child: Picked, at: Place, parent: P | undefined) => {
       const entered = visitor.own(child, at, parent)
       if (!entered) return
       const { node, next } = entered
       if (child.session === undefined) {
-        const self = {
-          scene: child.scene, model: node.model, props: child.props ?? {}, key: node.key, world: node.world
-        }
+        const self = { node, scene: child.scene, props: child.props ?? {}, tick }
         for (const picked of select(self, at, roster, reads, views, named => visitor.ahead?.(named, next))) {
           step(picked, { path: picked.path, view: picked.view, surface: picked.surface, seats: at.seats }, next)
         }
         return
       }
-      const seen = show?.(at.path, child.session)
+      const seen = show?.(at.path)
       if (!seen) return
-      visitor.arrive(seen, next)
-      const seats = seen.seats ?? seatsOf(seen.roster)
+      visitor.arrive?.(seen, next)
+      const seats = seatsIn(seen)
       const above = new Map<string, { readonly at: Place; readonly held: P; readonly drawn: Placement | undefined }>()
       for (const foreign of seen.nodes) {
         const up = foreign.under === undefined ? undefined : above.get(foreign.under)
@@ -296,13 +274,8 @@ export function program(root: Record_, {
           seats
         }
         const held = visitor.remote(foreign, here, up?.held ?? next)
-        const drawn = views.ask(
-          {
-            scene: foreign.scene, model: foreign.node.model, props: foreign.props, key: foreign.node.key,
-            world: foreign.node.world
-          },
-          here, reads(here.path), noLinks
-        )
+        const made = views.ask(foreign, here, () => reads(here.path, foreign), noLinks)
+        const drawn = made && seen.predicted && views.again ? views.again(made, here) : made
         above.set(foreign.within, { at: here, held, drawn })
         const below = drawn?.surface ?? here.surface
         for (const picked of (drawn?.placed ?? []).map(one => ({ ...one, path: pathOf(here.path, one) }))) {
@@ -327,7 +300,8 @@ export function program(root: Record_, {
       node, scene, props, parent, owner: scene.owned ? node.key : parent?.owner ?? null, children: [],
       ...(child.name !== undefined && { slot: child.name }), ...(at.view && { view: at.view }),
       ...(at.seats.length > 0 && { seats: at.seats }),
-      ...(child.session !== undefined && { session: child.session })
+      ...(child.session !== undefined && { session: child.session }),
+      ...((child.hidden || parent?.hidden) && { hidden: true })
     }
     parent?.children.push(live)
     return live
@@ -347,13 +321,14 @@ export function program(root: Record_, {
     const order: Live[] = []
     const saved = new Map(state.nodes.map(node => [node.path, node]))
     let taken = 0
-    const views = placements.of === state
-      ? reusing(placements.at, state.tick)
-      : asking(new Map(), state.tick, () => 0)
+    const views = placements.of === state ? reusing(placements.at) : asking(new Map(), () => 0)
+    /** Every simulation node by path. A view may read one that this walk has not reached. */
     const arrived = new Map<string, Live>()
     const find = (path: string) => arrived.get(path) ?? order.find(live => live.node.path === path)
-    walk<Live>(state.roster, sight(find, live => live.node.model), views, {
-      arrive: (seen, parent) => arrival(parent, seen).forEach((live, path) => arrived.set(path, live)),
+    walk<Live>(state, sight(find, live => live.node.model), views, {
+      arrive: ({ nodes }, session) => {
+        for (const live of graft({ ...session, children: [] }, nodes)) arrived.set(live.node.path, live)
+      },
       own(child, at, parent) {
         const { scene, path } = child
         let own = state.nodes[taken]
@@ -376,7 +351,8 @@ export function program(root: Record_, {
           owner: foreign.owner, children: [], ...(foreign.slot !== undefined && { slot: foreign.slot }),
           ...(at.view && { view: at.view }), seats: at.seats,
           // Only the simulation's root has the session node above it. Every deeper node takes the session of its parent.
-          remote: { at: parent.remote?.at ?? parent.node.path, within: foreign.within }
+          remote: { at: parent.remote?.at ?? parent.node.path, within: foreign.within, tick: foreign.tick },
+          ...(parent.hidden && { hidden: true })
         }
         order.push(live)
         parent.children.push(live)
@@ -435,16 +411,14 @@ export function program(root: Record_, {
     desk: ReadonlyMap<Live, Pick<Node, "model" | "timers" | "random" | "world">>,
     changed: ReadonlyMap<Live, string>,
     shown: ReadonlyMap<string, Live> = new Map(),
-    routed: (path: string, action: string) => number = () => 0
+    routed: (path: string, action: string) => number = () => 0,
+    trees: () => Foreseen = () => foresee([], () => undefined)
   ): State {
     const nodes: Node[] = []
     const order: Live[] = []
     const record = new Map<string, Placement | undefined>()
-    const views = asking(record, state.tick, routed)
     /** Nodes this commit mounts, made once whether a view above them asks first or the walk reaches them first. */
     const born = new Map<string, { readonly node: Node; readonly next: Above }>()
-    /** The simulation behind each session as it stands now, by path. */
-    const arrived = new Map<string, Live>()
     const make = (child: Picked, parent: Above | undefined) => {
       const known = born.get(child.path)
       if (known) return known
@@ -507,8 +481,27 @@ export function program(root: Record_, {
         ahead(below.filter((one): one is Child => one !== false).map(one => ({ ...one, path: pathOf(child.path, one) })), next)
       }
     }
-    const find = (path: string) => arrived.get(path) ?? born.get(path)?.next.at ?? shown.get(path)
-    walk<Above>(state.roster, sight(find, live => desk.get(live)?.model ?? live.node.model), views, {
+    const find = (path: string) => born.get(path)?.next.at ?? shown.get(path)
+    const model = (live: Live) => desk.get(live)?.model ?? live.node.model
+    const reads = sight(find, model, trees)
+    const views: Views = {
+      ...asking(record, routed),
+      again(made, at) {
+        if (made.placed.length === 0) return made
+        const live = shown.get(at.path)!, now = trees().predicted.find(live)
+        const drawn = now && placement(
+          { ...now, tick: now.remote!.tick }, at, { ...reads(at.path, live), ...predicting(trees, () => live, model) },
+          noLinks, routed
+        )
+        const still = (child: Child) => drawn?.placed.some(one => one.scene === child.scene && one.key === child.key)
+        const marked: Placement = {
+          ...made, placed: made.placed.map(child => still(child) ? child : { ...child, hidden: true })
+        }
+        record.set(at.path, marked)
+        return marked
+      }
+    }
+    walk<Above>(state, reads, views, {
       own(child, at, parent) {
         const made = make(child, parent)
         judge(child.scene, made.node, child.props ?? {}, state.tick, made.next.live)
@@ -519,13 +512,11 @@ export function program(root: Record_, {
         return { node: made.node, next: { ...made.next, now } }
       },
       ahead,
-      arrive: (seen, parent) => {
-        if (parent.at) arrival(parent.at, seen).forEach((live, path) => arrived.set(path, live))
-      },
       // A simulation node is the session's own; the local tier only hangs the children of its view on it.
-      remote: (foreign, at) => ({
-        live: before.get(at.path), at: arrived.get(at.path), opener: null, owner: foreign.owner
-      })
+      remote({ owner }, at) {
+        const live = shown.get(at.path)
+        return { live, at: live, opener: null, owner }
+      }
     })
     const next = { ...state, nodes }
     placements = { of: next, at: record }
@@ -574,11 +565,12 @@ export function program(root: Record_, {
     /** By the sender's place in the tree. The sort is stable, so what one sender did stays in call order. */
     const ordered = <A extends { readonly sender: Live }>(sent: readonly A[]) =>
       sent.toSorted((a, b) => order.indexOf(a.sender) - order.indexOf(b.sender))
-    /** A read goes through the target's `shares`, which is the only public projection of its model and props. */
-    const read = (target: Live) => {
-      const model = settled.get(target)
-      return target.scene.shares ? target.scene.shares({ model, props: target.props }) : model
-    }
+    const model = (live: Live) => settled.get(live)
+    const read = (target: Live) => sharing(target, model(target))
+    let foreseen: Foreseen | undefined
+    /** What the player is shown, beside the tree this tick runs. It is built when something asks for it. */
+    const trees = () => foreseen ??= foresee(order, path => inside?.(path))
+    const predicted = (live: Live) => predicting(trees, () => live, model)
 
     const value = (live: Live, action: string) => strongest(hears, input, live, action)
     const valueOf = (live: Live, player: string, action: string) => received(hears, input, live, player, action)
@@ -597,7 +589,7 @@ export function program(root: Record_, {
       const soil = ground(live)
       const start = blank(own.model, own.timers)
       const call: Call = {
-        live, tick: now, dt, roster, here, body, from, player, own, world: () => soil?.view(), read,
+        live, tick: now, dt, roster, here, body, from, player, own, world: () => soil?.view(), read, predicted,
         value, valueOf, checkpointOf, built: 0
       }
       const returned = handler(new Turn(start, call))
@@ -762,7 +754,7 @@ export function program(root: Record_, {
       const live = shown.get(path)
       return live === undefined ? 0 : strongest(hears, input, live, action)
     }
-    const next = commit({ tick: now, seed: state.seed, roster, spent }, before, desk, changed, shown, routed)
+    const next = commit({ tick: now, seed: state.seed, roster, spent }, before, desk, changed, shown, routed, trees)
     for (const fact of emitted) probe.emitted?.(fact)
     return next
   }

@@ -56,6 +56,7 @@ const RaceScreen = Browser.scene(RaceLogic).make({
 `h.place` adds the HUD to the view that needs it. The race does not know the HUD exists, so a server runs the same rules without it. `uses: [Race]` makes the reads typed, and the HUD compiles only in a tree that has a race.
 
 - **Only shared values are visible.** `shares` picks what other scenes may read. The rest of the model can change without touching the HUD.
+- **A HUD reads what is confirmed.** In an online match a score is never taken back. `h.predicted.get(Race)` reads [what the player sees](/guides/multiplayer/#show-what-is-confirmed-or-predicted), for a value that has to keep up with the picture.
 - **A click is input, like a key.** Both buttons press a control. `Pad.Boost` belongs to the race, so the race handles it and the HUD has no part in it. `Keys.Help` belongs to the HUD. See [put a button on the page](/guides/input/#put-a-button-on-the-page).
 - **A HUD needs a scene only for state of its own.** A view of the race itself can hold a button that presses `Pad.Boost`.
 - **Announce changes, not ticks.** The status text above changes with the boost count, so a screen reader stays quiet while the distance grows.

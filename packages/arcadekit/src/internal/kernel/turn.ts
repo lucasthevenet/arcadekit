@@ -6,7 +6,8 @@
  */
 import type { Pressable } from "../../input/actions.js"
 import {
-  byText, draw, dueIn, type Fact, type Live, type Model, type Record_, type Timer, type Transition, type Turn as Turn_
+  byText, draw, dueIn, type Fact, type Live, type Model, placeOf, type Reads, type Record_, type Timer, type Transition,
+  type Turn as Turn_
 } from "./records.js"
 
 export interface Mail {
@@ -49,14 +50,32 @@ const under = (live: Live): readonly Live[] =>
   live.children.flatMap(child => child.session === undefined ? [child] : child.children)
 
 /** The reader's children, then each ancestor's children, nearest first, then the root. The reader is never an answer. */
-export function lookup(reader: Live, name: string): readonly Live[] {
+function lookup(reader: Live, name: string): readonly Live[] {
+  const self = placeOf(reader)
+  const answers = (live: Live) => live.scene.name === name && placeOf(live) !== self
   for (let at: Live | undefined = reader; at; at = at.parent) {
-    const found = under(at).filter(live => live !== reader && live.scene.name === name)
+    const found = under(at).filter(answers)
     if (found.length > 0) return found
-    if (!at.parent && at !== reader && at.scene.name === name) return [at]
+    if (!at.parent && answers(at)) return [at]
   }
   return []
 }
+
+/** What a scene shows the others: its `shares`, the only public projection of its model and props, or its model. */
+export const sharing = ({ scene, props }: Live, model: unknown) => scene.shares ? scene.shares({ model, props }) : model
+
+/** The reads of one node. It is looked for at each read, because most views and handlers read nothing. */
+export const readsOf = (reader: () => Live | undefined, read: (target: Live) => unknown): Reads => ({
+  get: (scene, key) => {
+    const from = reader()
+    const target = from && lookup(from, scene).find(it => key === undefined || it.node.key === key)
+    return target && read(target)
+  },
+  all: scene => {
+    const from = reader()
+    return new Map(from && lookup(from, scene).map(it => [it.node.key, read(it)]))
+  }
+})
 
 /** One handler call: everything the links it builds have in common. */
 export interface Call {
@@ -72,8 +91,10 @@ export interface Call {
   /** The node's stream, which a draw advances. */
   readonly own: { random: number }
   readonly world: () => unknown
-  /** A read goes through the target's `shares`, as of the start of this round. */
+  /** What a read of one scene answers, as of the start of this round. */
   readonly read: (target: Live) => unknown
+  /** The reads of one node in the tree the player is shown. */
+  readonly predicted: (live: Live) => Reads
   readonly value: (live: Live, action: string) => number
   readonly valueOf: (live: Live, player: string, action: string) => number
   readonly checkpointOf: ((path: string) => string | undefined) | undefined
@@ -163,6 +184,9 @@ class Step implements Transition {
 }
 
 export class Turn extends Step implements Turn_ {
+  get #reads() {
+    return readsOf(() => this.call.live, this.call.read)
+  }
   get key() {
     return this.call.live.node.key
   }
@@ -198,11 +222,13 @@ export class Turn extends Step implements Turn_ {
     return this.call.valueOf(this.call.live, player, action)
   }
   get(scene: string, key?: string) {
-    const target = lookup(this.call.live, scene).find(it => key === undefined || it.node.key === key)
-    return target && this.call.read(target)
+    return this.#reads.get(scene, key)
   }
   all(scene: string) {
-    return new Map(lookup(this.call.live, scene).map(it => [it.node.key, this.call.read(it)]))
+    return this.#reads.all(scene)
+  }
+  get predicted() {
+    return this.call.predicted(this.call.live)
   }
   random() {
     const [value, next] = draw(this.call.own.random)

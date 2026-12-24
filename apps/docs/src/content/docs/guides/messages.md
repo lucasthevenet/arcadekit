@@ -148,7 +148,7 @@ The engine then checks the model against its schema and the scene's `invariants`
 
 ## Listen from a local scene
 
-A simulation hears another simulation in the same tick. A local scene hears a session once the message is **confirmed**, each one exactly once, so a sound never plays for a prediction that was wrong.
+A simulation hears another simulation in the same tick. A local scene hears a session once the message is **confirmed**, each one exactly once, so a sound never plays for a prediction that was wrong. What it reads with `$.get` is confirmed as well.
 
 ```ts
 const Cues = Scene.local({ name: "Cues", model: Schema.Struct({ laps: Schema.Int }) })

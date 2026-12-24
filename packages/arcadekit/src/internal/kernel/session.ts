@@ -2,8 +2,8 @@
  * A simulation behind a session: the clock, the seed, the roster, the player frames and the checkpoint of one subtree.
  *
  * `Session.local` and `Session.online` are the values a local scene selects as a child. Both compile to the same
- * `Plan`, which is plain data, and `open` turns a plan into a running session. The
- * local tier's commit calls it for a selected child and `Session.run` for a headless one.
+ * `Plan`, and `open` turns a plan into a running session. The local tier's commit calls it for a selected child and
+ * `Session.run` for a headless one.
  */
 import * as Cause from "effect/Cause"
 import type * as Context from "effect/Context"
@@ -11,6 +11,7 @@ import * as Effect from "effect/Effect"
 import type * as Scope from "effect/Scope"
 import type { Pressable } from "../../input/actions.js"
 import { type Frame, neutral, raise } from "../../input/frame.js"
+import type { Mapping } from "../../input/map.js"
 import * as Policy from "../../Policy.js"
 import { recorder, type Recording } from "../../replay/recording.js"
 import { freeze } from "../data.js"
@@ -40,6 +41,8 @@ export interface Plan {
   readonly lead: number | undefined
   /** A checkpoint to start from instead of `init`, which is how a tree resumes a saved game. */
   readonly resume: string | undefined
+  /** What the tree that selects the session makes of its frames before it submits them. Live. */
+  readonly input: Mapping | undefined
   readonly props: Model
   readonly key: string | undefined
 }
@@ -101,7 +104,7 @@ export interface Running<E = never, R = never> extends Reads {
   readonly program: Program
   /** The rollback timeline. The wire and the host drive late frames and confirmations through it. */
   readonly line: Timeline
-  /** The predicted commit: what reads and drawing use. */
+  /** The predicted commit, which is what the player is shown. Local scenes read `confirmed` instead. */
   readonly state: State
   /** The newest commit whose whole past is known. */
   readonly confirmed: State
@@ -361,6 +364,7 @@ export function declare(
     readonly room?: string
     readonly lead?: number
     readonly resume?: string
+    readonly input?: Mapping
     readonly props?: Model
     readonly key?: string | number
   }
@@ -384,6 +388,7 @@ export function declare(
       room: options.room,
       lead: options.lead,
       resume: options.resume,
+      input: options.input,
       props: options.props ?? {},
       key: options.key === undefined ? undefined : String(options.key)
     }

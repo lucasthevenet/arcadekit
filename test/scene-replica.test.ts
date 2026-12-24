@@ -203,6 +203,35 @@ describe("a replicated peer", () => {
     })).pipe(Effect.provide(reef.layer)))
   }, 20_000)
 
+  it("sends its steering as the tree maps it", () => {
+    const reef = reefRoom()
+    const MirroredLogic = Deck.logic({
+      init: () => ({}),
+      children: () => ({
+        reef: Session.replica(Chart, { room, seats: 1, lead: 2, input: Input.map(Dive, ({ X }) => ({ X: -X })) })
+      })
+    })
+    const Mirrored = Browser.scene(MirroredLogic).make({ view: h => h.div(h.children.reef(ChartScreen)) })
+    return Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+      const story = yield* Story.run(Mirrored, { actions: [Dive], seats: 1 })
+      yield* story.tick()
+      yield* Effect.sleep("30 millis")
+      for (let i = 0; i < 4; i++) yield* reef.advance
+      yield* Effect.sleep("20 millis")
+      yield* story.tick()
+      const sub = Effect.map(story.model(Chart.contract), chart =>
+        chart!.entities.find(row => row.value._tag === "Sub")!.value.x)
+      const started = yield* sub
+      yield* story.hold(0, Dive.X, 1)
+      for (let i = 0; i < 24; i++) {
+        yield* story.tick()
+        yield* reef.advance
+      }
+      yield* story.tick()
+      expect(yield* sub).toBeLessThan(started)
+    })).pipe(Effect.provide(reef.layer)))
+  }, 20_000)
+
   it("sends a frame for every tick after its first view, because the authority waits for each of them", () => {
     const reef = reefRoom()
     return Effect.runPromise(Effect.scoped(Effect.gen(function*() {

@@ -217,3 +217,65 @@ it.effect("asks a view only about the members it draws", () =>
     yield* story.tick(2)
     expect(signs(story)).toEqual(["Car:mint/Sign:mine", "Car:coral/Sign:theirs"])
   }))
+
+it.effect("a view deep in a session finds a scene that a view above it placed, for as long as that scene stands", () =>
+  Effect.gen(function*() {
+    const Lamp = Scene.local({ name: "Lamp", model: Schema.Struct({ lit: Schema.Boolean }), shares: ({ model }) => model })
+    const LampView = Browser.scene(Lamp.logic({ init: () => ({ lit: true }) })).make({ view: h => h.p.children("lamp") })
+    const Deep = Browser.scene(DialLogic).make({
+      uses: [Lamp], view: h => h.section(h.get(Lamp)?.lit && h.place(SignView, { key: "lit" }))
+    })
+    const Lit = Browser.scene(RigLogic).make({ view: h => h.div(h.place(LampView), h.children.dial(Deep)) })
+    const story = yield* Story.run(Browser.scene(DeskLogic).make({ view: h => h.main(h.children.rig(Lit)) }))
+    yield* story.tick(4)
+    const sign = story.state.nodes.find(node => node.path.endsWith("/Dial/Sign:lit"))
+    expect(sign?.mounted).toBeLessThan(story.state.tick)
+  }))
+
+const Watch = Scene.simulation({ name: "Watch", model: Schema.Struct({ at: Schema.Int }), shares: ({ model }) => model.at })
+const WatchLogic = Watch.logic({ init: () => ({ at: 0 }), step: $ => $.evolve({ at: n => n + 1 }) })
+
+it.effect("a view inside a session is told the tick of that session, when it is asked and when it draws", () =>
+  Effect.gen(function*() {
+    const asked: number[] = []
+    const WatchView = Browser.scene(WatchLogic).make({
+      view: (h, { at }) => {
+        // The watch counts its own ticks.
+        expect(h.tick).toBe(at)
+        asked.push(at)
+        return h.p.children(String(at))
+      }
+    })
+    // The session opens three ticks after the page, so the two clocks differ.
+    const Page = Scene.local({ name: "Page", model: Schema.Struct({ at: Schema.Int }) })
+    const PageLogic = Page.logic({
+      init: () => ({ at: 0 }),
+      children: ({ model }) => ({ watch: model.at >= 3 && Session.local(WatchLogic) }),
+      step: $ => $.evolve({ at: n => n + 1 })
+    })
+    const story = yield* Story.run(Browser.scene(PageLogic).make({ view: h => h.main(h.children.watch(WatchView)) }))
+    yield* story.tick(6)
+    expect(asked.at(-1)).toBe(3)
+    expect((yield* story.view(Watch))?.tick).toBe(3)
+    expect(story.state.tick).toBe(6)
+  }))
+
+it.effect("a view of the only scene of its kind finds none of that kind, when it is asked and when it draws", () =>
+  Effect.gen(function*() {
+    const found: unknown[] = []
+    const Alone = Browser.scene(WatchLogic).make({
+      uses: [Watch],
+      view: h => {
+        found.push(h.get(Watch), h.confirmed.get(Watch))
+        return h.p.children("alone")
+      }
+    })
+    const Page = Scene.local({ name: "Page" })
+    const PageLogic = Page.logic({ children: () => ({ watch: Session.local(WatchLogic) }) })
+    const story = yield* Story.run(Browser.scene(PageLogic).make({ view: h => h.main(h.children.watch(Alone)) }))
+    yield* story.tick(3)
+    const drawn = (yield* story.view(Watch))!
+    found.push(drawn.get("Watch"), drawn.confirmed!.get("Watch"))
+    expect(found.length).toBeGreaterThan(4)
+    expect(new Set(found)).toEqual(new Set([undefined]))
+  }))
