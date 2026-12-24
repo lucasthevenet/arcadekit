@@ -11,22 +11,7 @@ Add the 3D solver to your project.
 pnpm add @dimforge/rapier3d-compat@0.21.0
 ```
 
-[Domino Run](../../../../../../test/fixtures/dominoes/dominoes.ts) runs headlessly. Its [Three.js board](../../../../../../test/fixtures/dominoes/dominoes-three.ts) draws the tiles. Its [HTML view](../../../../../../test/fixtures/dominoes/dominoes-view.ts) uses Effect UI for the buttons and counters. Both use the same scene logic.
-
-```ts
-const DominoRunView = Browser.scene(DominoRunLogic).make({
-  view: (h, model) => h.section(
-    h.place(Angle),
-    h.viewport(Board, { label: "Domino Run" }),
-    h.button.disabled(model.running).on("click", Tabletop.Push).children("Push first tile"),
-    h.button.on("click", Tabletop.Reset).children("Reset"),
-    h.output(String(model.fallen))
-  )
-})
-yield* Browser.run(Browser.game(DominoRunView), panel, { actions: [Tabletop] })
-```
-
-The host advances the simulation once per fixed tick. The Three.js viewport draws the tiles, and the HTML controls are a second view of the same scene. A timer overlays the canvas with CSS and lets pointer events reach the board. The camera toggle is a local scene that the view places beside the board. The Three.js view reads it through its own `uses`, so turning the camera stays out of physics recordings.
+Use `Story.simulate` to step the world without a renderer. Drop a crate onto a floor and cast a ray to check what it hits.
 
 ```ts
 import { Effect, Option } from "effect"
@@ -69,7 +54,7 @@ The definition names no solver, so you can declare it, the scenes, the logic and
 
 The same [physics phase, contact ordering, groups and snapshot rules](/guides/physics2d/#connecting-game-systems) apply in 3D. The default gravity is `{ x: 0, y: -9.81, z: 0 }`. A restore requires the same dimension, solver version and settings.
 
-Set `lengthUnit` to the typical size of a dynamic body in metres (default `1`). Rapier uses it to scale contact prediction and solver tolerances. [Domino Run](../../../../../../test/fixtures/dominoes/dominoes.ts) uses `lengthUnit: 0.05` for 5 cm tiles, keeping the prediction distance smaller than the gap between neighbours. Gravity and the simulation clock stay the same.
+Set `lengthUnit` to the typical size of a dynamic body in metres (default `1`). Rapier uses it to scale contact prediction and solver tolerances. For 5 cm tiles, set `lengthUnit: 0.05` to keep the prediction distance smaller than the gap between neighbours. Gravity and the simulation clock stay the same.
 
 ## Poses and motion
 

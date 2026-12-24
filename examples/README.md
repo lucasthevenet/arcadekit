@@ -8,5 +8,3 @@ Each directory here is a private pnpm package. Run `pnpm install --frozen-lockfi
 2. Give the package `dev`, `typecheck`, `test` and `build` scripts. Run any of them with `pnpm --filter ./examples/<id> run <script>` after building the library. Root tests discover `test/*.test.ts` in every example.
 3. Keep the game self-contained. Rules and Story tests should run without the browser. Use public APIs so someone can copy the example and switch to published package versions.
 4. To feature it in the [gallery](../apps/docs/src/games.ts), add one entry with the folder ID, name, description and guide slug. Include a README and build a static `dist/` with a 16:9 `cover.webp`, an index page and relative asset URLs. Check the published layout with `pnpm run docs:build`.
-
-Small scenarios that isolate one library feature for tests and benchmarks live in [test/fixtures](../test/fixtures/).

@@ -3,15 +3,14 @@ title: "Save and resume a match"
 topics: [save]
 ---
 
-A checkpoint is one session as a JSON string: its tick, seed and roster, and every scene in it with its model, timers, random state and world. Pass it back as `resume` and the next tick continues from there. The [save example](../../../../../../test/fixtures/relay/play-save.ts) stores a paused race and reopens it.
+A checkpoint stores a session as a JSON string. It contains the tick, seed, roster and each scene's model, timers, random state and world. Pass it back as `resume` to continue from the next tick.
 
-The menus around a session are local scenes and are not in the checkpoint. Keep what they need, such as the run's ID, beside it.
+The menus around a session are local scenes and are not in the checkpoint. Store any data they need alongside it. Here a local scene saves the [race simulation](/guides/testing/) every 600 ticks and passes the saved checkpoint to `RaceLogic` on the next launch.
 
 ```ts
 import { Effect, Schema } from "effect"
 import { Message, Scene, Session } from "arcadekit"
 import { Save } from "arcadekit/save"
-import { RaceLogic } from "./test/fixtures/race/race.ts"
 
 const Run = Save.define("run", { version: 1, schema: Schema.String })
 
@@ -86,7 +85,7 @@ const record = (ticks: number) => Effect.gen(function*() {
   })
 })
 
-const stored = record(76).pipe(Effect.provide(IndexedDB.layer("wind-relay")))
+const stored = record(76).pipe(Effect.provide(IndexedDB.layer("race-profile")))
 ```
 
 `IndexedDB.layer(database)` owns a connection to a dedicated browser database. Use `Save.memory` for a headless store. Provide it around the whole program to share records across scopes. To write another backend, provide `Save.Store` with `read` and an atomic `compareAndSet`.

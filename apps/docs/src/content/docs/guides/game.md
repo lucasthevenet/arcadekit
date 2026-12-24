@@ -5,19 +5,16 @@ topics: [core]
 
 A page is a tree with a local scene at its root. The root holds the menus and opens a simulation as a session. The rules run without a page, so a test, a server and a replay use the same logic.
 
-[Play Ion Rush](/play/ion-rush/) or open its [source guide](../../../../../../examples/ion-rush/README.md) to follow a full race from the menu to the finish line. The shorter fixtures below isolate each step.
-
 ## Play one session
 
-The [court fixture](../../../../../../test/fixtures/pong/court.ts) holds the contract, the logic, the canvas view of the court and the HTML page around it. The [entry point](../../../../../../test/fixtures/pong/pong-view.ts) runs them.
+Start with `RinkView` and `Pad` from [A first scene](/guides/scene/). Wrap the view in `Browser.game` and give it an empty element to mount into.
 
 ```ts
 import { Effect } from "effect"
 import { Browser } from "arcadekit/browser"
-import { Pad, WebCourt } from "./test/fixtures/pong/court.ts"
 
 const game = document.getElementById("game")!
-const running = Effect.runFork(Effect.scoped(Browser.run(WebCourt, game, { actions: [Pad] })))
+const running = Effect.runFork(Effect.scoped(Browser.run(Browser.game(RinkView), game, { actions: [Pad] })))
 ```
 
 `Browser.run` owns the clock, the devices and the surfaces of one tree. It runs until you interrupt it, and fails when a tick, a policy or a drawing fails. Interrupting the fiber ends the session and removes the page. A hidden page stops the clock.
@@ -32,16 +29,21 @@ const running = Effect.runFork(Effect.scoped(Browser.run(WebCourt, game, { actio
 
 A rule or a view that throws ends the run and empties the element. `Browser.run` logs the cause first, so the console says which rule it was.
 
-A page that shows one game and nothing else needs no root of its own. `Browser.run(Browser.game(BoardView), element, options)` opens the simulation of that view. Use `Browser.attach` when a test or another host owns the clock. It returns a handle with `tick`, `draw` and `shell`.
+Use `Browser.attach` when a test or another host owns the clock. It returns a handle with `tick`, `draw` and `shell`.
 
 ## Keep practice playable while joining
 
-The [matchmaking fixture](../../../../../../test/fixtures/rally/rally.ts) runs one simulation in two sessions. Practice is local. The race belongs to a room.
+Run the same simulation in two sessions. Start a local practice session on the training map. When the search finds a room, freeze practice and open the online race.
 
 ```ts
 import { Schema, Stream } from "effect"
 import { Input, Message, Scene, Session } from "arcadekit"
-import { ArenaLogic } from "./test/fixtures/rally/rally.ts"
+
+const Arena = Scene.simulation({
+  name: "Arena",
+  props: Schema.Struct({ map: Schema.Literals(["training", "circuit"]) })
+})
+const ArenaLogic = Arena.logic({})
 
 const Desk = Input.actions("Desk", { Play: Input.button(), Leave: Input.button() })
 class Found extends Message.make("Found", { room: Schema.String }) {}
@@ -74,7 +76,10 @@ Read the state of the connection from the link. The race is mounted once its sta
 
 ```ts
 import { Browser } from "arcadekit/browser"
-import { ArenaScreen } from "./test/fixtures/rally/rally-track.ts"
+
+const ArenaScreen = Browser.scene(ArenaLogic).make({
+  view: h => h.p(h.props.map)
+})
 
 const WebLobby = Browser.scene(LobbyLogic).make({
   view: (h, model) => {
@@ -96,28 +101,26 @@ A lost connection reads `lost` and stays that way. Decide in the scene whether t
 
 `h.viewport(View)` draws **this scene** on a canvas inside its HTML view. `h.children.arena(View)` shows **that child**. Both take an HTML view, or a view made with Canvas, Pixi, Three or VGPU, and both must be made from the logic of the scene they show. Define views outside `view`.
 
-[Domino Run](../../../../../../test/fixtures/dominoes/dominoes-view.ts) lays out its [Three.js board](../../../../../../test/fixtures/dominoes/dominoes-three.ts), timer and controls in one page. An overlay on the board can use `pointer-events: none` on text, so clicks reach the board.
+To overlay a timer on the canvas, give its text `pointer-events: none` so clicks reach the board.
 
-Replacing one view with another replaces its canvas and leaves the scene alone. Removing every view of a scene leaves it running. Its place in `children` decides how long it lives. Keep a preference of one player, such as a camera angle, in a local scene, as [Lantern Hill](../../../../../../test/fixtures/lighting/lighting-view.ts) does.
+Replacing one view with another replaces its canvas and leaves the scene alone. Removing every view of a scene leaves it running. Its place in `children` decides how long it lives. Keep a preference of one player, such as a camera angle, in a local scene.
 
 ## Show multiple cameras
 
-[Star Census](../../../../../../test/fixtures/quality/quality-view.ts) draws the same sky twice. The overview keeps its resolution when the main camera reduces its rendering cost.
+Use the `Race`, `RaceLogic` and `Pad` declarations from [Test a scene](/guides/testing/). Give two views of the same race different scales to show a close-up of the starting line alongside the whole course.
 
 ```ts
-import { Session } from "arcadekit"
-import { Canvas } from "arcadekit/browser"
-import { Race, RaceLogic } from "./test/fixtures/race/race.ts"
+import { Scene, Session } from "arcadekit"
+import { Browser, Canvas } from "arcadekit/browser"
 
 const camera = (scale: number) => Canvas.scene(RaceLogic).make({
   size: [320, 80],
   view: h => h.circle("skater", { x: 20 + h.lerp(model => model.distance) * scale, y: 40, radius: 6, fill: "teal" })
 })
-const near = camera(4), far = camera(1)
+const near = camera(4), far = camera(2)
 
 const Tv = Scene.local({ name: "Tv" })
 const TvLogic = Tv.logic({
-  uses: [Scene.optional(Race)],
   children: () => ({ race: Session.local(RaceLogic, { props: { runId: "tv" } }) })
 })
 const TvView = Browser.scene(TvLogic).make({
@@ -129,17 +132,16 @@ const TvView = Browser.scene(TvLogic).make({
 ```
 
 - Both cameras draw the same commit. A canvas stays mounted while its scene and its view stay the same, also when the two trade places.
-- To know where a click landed on a surface, declare `Input.press({ surface: true })` with `Input.pointer("x", { surface: true })`, as in [picking a flower](../../../../../../test/fixtures/ai/ai.ts). Every canvas of the page counts as a surface. Give an overview that should not take clicks `pointer-events: none` in CSS.
+- To know where a click landed on a surface, declare `Input.press({ surface: true })` with `Input.pointer("x", { surface: true })`. Every canvas of the page counts as a surface. Give an overview that should not take clicks `pointer-events: none` in CSS.
 - Provide renderer services such as the asset store to `Browser.run`.
 
 ## Drive a session yourself
 
-A session without a page advances when you say so.
+You can also run the same race without a page. One boost adds 12 units to the usual one unit of movement per tick.
 
 ```ts
 import { Effect } from "effect"
 import { Session } from "arcadekit"
-import { Pad, Race, RaceLogic } from "./test/fixtures/race/race.ts"
 
 const run = Effect.gen(function*() {
   const race = yield* Session.run(Session.local(RaceLogic, { props: { runId: "practice" } }))
@@ -164,22 +166,32 @@ A rule that throws fails the tick with `Session.TickFailed`, and the last commit
 
 ## Read controls by player ID
 
-A scene with `key: Player.Id` hears one player. `$.input` holds that player's controls, and `on` gets nobody else's presses and choices. Select one child for each member of the match.
+Reuse the `Pad` action group from the [race simulation](/guides/testing/). A scene with `key: Player.Id` hears one player. `$.input` holds that player's controls, and `on` gets nobody else's presses and choices. Select one child for each member of the match.
 
 ```ts
-import { Scene, Session } from "arcadekit"
-import { Runner, RunnerLogic } from "./test/fixtures/players/arena.ts"
+import { Schema } from "effect"
+import { Player, Scene, Session } from "arcadekit"
+
+const Runner = Scene.simulation({
+  name: "Runner",
+  key: Player.Id,
+  input: Pad,
+  model: Schema.Struct({ distance: Schema.Int })
+})
+const RunnerLogic = Runner.logic({
+  init: () => ({ distance: 0 }),
+  on: { Boost: $ => $.evolve({ distance: n => n + 12 }) }
+})
 
 const Field = Scene.simulation({ name: "Field" })
 const FieldLogic = Field.logic({
-  uses: [Runner],
   children: ({ players }) => ({
-    runners: players.map(key => Scene.child(RunnerLogic, { key, props: { length: 40 } }))
+    runners: players.map(key => Scene.child(RunnerLogic, { key }))
   })
 })
 const match = Session.local(FieldLogic, { seats: 2 })
 ```
 
-A member who joins gets a runner, and a member who leaves takes their runner with them. Whoever takes the seat next starts at the line. State that must outlive a member belongs to the scene above, which hears in `on` what the member's scene emits. The [relay](../../../../../../test/fixtures/players/arena.ts) keeps its laps that way.
+When someone leaves, the session removes their runner. The next player in that seat starts at the line. Store a team’s lap count in `Field` so it survives a change of runner. Its `on` handlers can listen for messages from each child.
 
 A scene without a player key hears everybody. The strongest axis wins and any player presses a button. A handler of a press or a choice finds the player who acted in `$.player`. Store a `Player.Id` in the model when a rule must remember who that was.

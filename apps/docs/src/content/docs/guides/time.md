@@ -56,5 +56,3 @@ console.log(Effect.runSync(season) > 0) // true
 The seed is an option of the session, as in `Session.local(GardenLogic, { seed: 7 })`. A checkpoint keeps the position of every stream.
 
 [Entity systems](/guides/ecs/) draw from the same stream with `random()`. They can also call `random.for("sparks")` for a stream derived from the seed, the scene, the tick and that name. It starts fresh on every tick.
-
-Try [Starfall](../../../../../../test/fixtures/timers/timers.ts). Repainting its sky draws random numbers and leaves every star where it was.

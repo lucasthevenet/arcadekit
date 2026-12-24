@@ -3,59 +3,49 @@ title: "Rooms and matchmaking"
 topics: [rooms]
 ---
 
-The [example directory](../../../../../../test/fixtures/rooms/directory.ts) hosts one session per room with `SessionHost.host`, holds every member of the match with `host.admit` for as long as the room lives, then attaches each page to its own member with `Seat.serve`. Open one directory for a scene in the server scope. Each room gets its own authority when the lobby starts. The directory owns the match clock, policy services and reservation deadlines. Each connection owns a scoped membership. [Windward Cup](../../../../../../test/fixtures/rooms/rooms-service.ts) shows the lobby protocol and handoff to `SessionHost`.
-
-```ts
-import { Effect } from "effect"
-import { Session } from "arcadekit"
-import { SessionAuth } from "arcadekit/rooms"
-import * as Rooms from "./test/fixtures/rooms/directory.ts"
-import { CourseLogic } from "./test/fixtures/rooms/rooms.ts"
-
-const fleet = Effect.scoped(Effect.gen(function*() {
-  const guests = yield* SessionAuth.guests()
-  const rooms = yield* Rooms.open(at => Session.online(CourseLogic, at), {
-    authenticate: guests.authenticate,
-    // One entry per member of the match, in seat order. Seat zero sails Coral.
-    teams: ["Coral", "Azure"],
-    graceMs: 30_000, server: { signature: "windward-cup", dt: 1 / 30, confirmationDelay: 2 }
-  })
-  const a = yield* guests.issue("Jade")
-  const b = yield* guests.issue("River")
-  const captain = yield* rooms.create(a.credential, { visibility: "private" })
-  const invitation = yield* captain.invite({ team: "Azure" })
-  const friend = yield* rooms.accept(b.credential, invitation)
-  yield* captain.setReady(true)
-  yield* friend.setReady(true)
-  yield* captain.start
-
-  yield* friend.disconnect
-  const back = yield* rooms.reconnect(b.credential, friend.resumeToken)
-  return yield* back.read
-}))
-```
-
-Pass `Rooms.open` a function that declares the session of one room. Give the scene its props there. The length of `teams` is the size of the match: the directory fills those ordered seats from authenticated members before starting it, and a seat is named to the page by its number, never by the page itself. Reconnecting rotates a seat's secret. To change the layout, pass a different `teams`.
+Your server decides which players share a room, how to balance teams and when to start. Use `SessionAuth` to identify guests and [`SessionHost`](/guides/server/) to run one authoritative session per active room.
 
 ## Admission and team selection
 
-`SessionAuth.guests()` issues in-memory bearer credentials. They expire after one hour by default. `revoke(credential)` blocks future admissions and reconnects. Already admitted members keep their connection. For account-backed play supply `authenticate: (proof) => Effect.Effect<{ id: string, name: string }, E, R>`. Verify the proof on the server and use a stable account ID. The directory captures the required services at startup. Send credentials and reconnect tokens only to their owner over secure connections.
+Create a guest registry in the server's scope. Issue a ticket to each guest and send its credential only to that guest over a secure connection. Authenticate the credential when a player joins or reconnects.
 
-| Operation | Behavior |
-| --- | --- |
-| `rooms.matchmake(proof, { pool, team })` | Select the oldest public lobby in the pool with an eligible seat, or create one. Both filters are optional. |
-| `rooms.list`, `rooms.join(proof, id, team?)` | List public capacity and occupancy and join an open lobby. Only members see names, teams and reservations. A private ID alone grants no access. |
-| `captain.invite({ team })`, `captain.invite({ role: "spectator" })` | Create a single-use invitation valid for 60 seconds by default. `rooms.accept(proof, code)` consumes it on successful admission. The captain can `revoke(code)`. |
-| `member.read`, `member.changes` | Read the current immutable view or subscribe to coalesced updates. Member IDs are room-local. Credentials, invitation codes and account keys stay out of the view. |
-| `member.setTeam(team)`, `member.setReady(true)` | Move to a free slot and clear readiness, or signal readiness. The owner starts once all player slots are occupied, connected and ready. |
-| `rooms.spectate(proof, id)` | Watch a public lobby or running game. Spectators take no player slots and cannot ready up or submit input. |
+```ts
+import { Effect } from "effect"
+import { SessionAuth } from "arcadekit/rooms"
 
-Name a team for every seat of the match. Repeat a team name for multiple players. Without a preference, the directory fills the least occupied team by proportion, using roster order to break ties. Each account holds at most one membership per directory. Defaults are 128 rooms, eight spectators and 32 outstanding invitations per room. Configure these with `maxRooms`, `maxSpectators` and `maxInvites`.
+const admission = Effect.scoped(Effect.gen(function*() {
+  const guests = yield* SessionAuth.guests()
+  const ticket = yield* guests.issue("Jade")
+  const player = yield* guests.authenticate(ticket.credential)
+  return player.id
+}))
+```
+
+Guest credentials live in memory and expire after one hour by default. `guests.revoke(credential)` blocks future authentication. To end an active connection, close it separately. For account-backed play, implement `SessionAuth.Verify` with your own identity provider. Use the stable account ID on the server and share only display names and room-local IDs with clients.
+
+Keep a list of open lobbies for each game mode. Match a player to the oldest lobby with a free seat on their requested team, or create a lobby if none fits. For private rooms, verify an invitation before revealing the roster. Reserve a seat for each player and check that everyone is connected and ready before starting.
 
 ## Match handoff and recovery
 
-1. When `view.phase` is `"playing"`, send the member's assigned role and seat to the client. Run `yield* member.serve(link)` for the lifetime of the connection. The first gameplay packet is the start, which carries the checkpoint this peer resumes from, so a page hands the same socket to `Session.Transport` and the tree joins the match from it. A spectator joins with no member of its own and submits nothing.
-2. Connection failure, scope exit and `member.disconnect` reserve the seat for `graceMs`, defaulting to 30 seconds. Keep the directory scope alive. Reauthenticate with `rooms.reconnect(proof, resumeToken)`. If the prior connection is still active, `RoomFailure` with reason `"busy"` lets you retry the same token after disconnect. On success, save the new token. The prior handle is stale. The new connection starts from the current checkpoint, so nothing of the previous page carries over.
-3. `member.leave` releases a lobby seat immediately. When the owner leaves, leadership passes to another player and outstanding invitations expire. A player leaving an active match or missing the reconnect deadline ends the fixed-roster match. Spectator departures have no effect on play. Use `rooms.close(id)` for server shutdown of a room and `member.awaitEnd` to observe the outcome, including policy failures.
+Open the host in the room's scope. Keep the seats there too, so disconnecting a socket leaves its seat available for the same player. This two-player room uses `TrackLogic` from [Multiplayer prediction and rollback](/guides/multiplayer/).
 
-The directory lives in one process. Route every participant in a room to the same host. A process restart discards its sessions and reservations. Run `pnpm run test:rooms` for the multi-browser flow and `pnpm run bench:rooms` to time matchmaking and seat recovery with 64 unrelated lobbies.
+```ts
+import { Session } from "arcadekit"
+import { SessionHost } from "arcadekit/server"
+
+const startRoom = (room: string) => Effect.gen(function*() {
+  const host = yield* SessionHost.host(Session.online(TrackLogic, { room, seats: 2 }), {
+    match: room, signature: "race/1", dt: 1 / 30, authority: "server"
+  })
+  const first = yield* host.admit({ player: "0" })
+  const second = yield* host.admit({ player: "1" })
+  yield* Effect.forkScoped(Effect.orDie(SessionHost.pace(host)))
+  return { host, first, second }
+})
+```
+
+1. Associate each authenticated account with its seat on the server. Send the client the room ID and its assigned `seat.player`. Keep the seat handle private.
+2. Attach the player's connection with `yield* seat.serve(connection)`. The start packet carries the current checkpoint. For a spectator, use `yield* host.serve(null, connection)` without assigning a seat.
+3. On disconnect, keep the seat for a grace period of your choice. Reauthenticate a returning player and attach the new connection to that same seat. Decide how the match should handle a player who never returns.
+
+Route each room's connections to the process that owns its host. Close the room scope when the match ends to release the clock, seats and connections.

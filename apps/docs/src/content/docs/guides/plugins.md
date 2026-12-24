@@ -25,7 +25,7 @@ Declare exact plugin dependencies in `requires`, exclusive responsibilities in `
 
 ## Use a scene as a plugin
 
-Most games need no plugin API, because the scene tree already is one. A plugin is then a module that exports a scene with its own model, world, actions and systems. `uses` names the scenes it reads, so a missing dependency is a type error where the tree is built. One build of a game is the logic that selects those scenes. [Kite Festival](../../../../../../test/fixtures/plugins/plugins.ts) is a weather scene, a kite scene that uses it, and two builds of a festival that differ by one line.
+Most games need no plugin API, because the scene tree already is one. A plugin is then a module that exports a scene with its own model, world, actions and systems. `uses` names the scenes it reads, so a missing dependency is a type error where the tree is built. One build of a game is the logic that selects those scenes. Here the weather scene always runs, and the `kite` option selects a second scene that reads the weather.
 
 ```ts
 export const festival = (options: { readonly kite: boolean }) => Festival.logic({

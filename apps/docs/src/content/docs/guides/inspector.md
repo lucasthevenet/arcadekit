@@ -3,17 +3,16 @@ title: "Inspect a running game"
 topics: [inspector]
 ---
 
-Mount the inspector in the same Effect scope as your page during development. It works with any handle `Browser.attach` returns, whatever the view draws. The panel runs in a local iframe and has no server, network connection or dependency on Effect UI.
+Mount the inspector in the same Effect scope as your page during development. It works with any handle `Browser.attach` returns, whatever the view draws. The panel runs in a local iframe and has no server, network connection or dependency on Effect UI. Use your root view for `GameView` and your input group for `Pad`.
 
 ```ts
 import { Effect } from "effect"
 import { Browser } from "arcadekit/browser"
 import { Inspector } from "arcadekit/inspector"
-import { Pad, SorterView } from "./test/fixtures/inspector/inspector.ts"
 
 export function debug(element: HTMLElement) {
   return Effect.scoped(Effect.gen(function*() {
-    const handle = yield* Browser.attach(SorterView, element, { actions: [Pad] })
+    const handle = yield* Browser.attach(GameView, element, { actions: [Pad] })
     yield* Inspector.mount(handle, { open: true, maxTicks: 600 })
     yield* Browser.drive(handle, element)
   }))

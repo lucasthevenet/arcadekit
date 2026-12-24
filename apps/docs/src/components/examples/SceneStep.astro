@@ -1,7 +1,7 @@
 ---
 import { Effect } from "effect"
-import { Rink, RinkLogic } from "../../../../../test/fixtures/rink/rink.ts"
 import { Story } from "arcadekit/testing"
+import { Rink, RinkLogic } from "./rink.ts"
 import Example from "./Example.astro"
 import Controls from "./Controls.astro"
 
@@ -36,7 +36,7 @@ const start = Effect.runSync(Story.simulate(RinkLogic)).model(Rink)!
   import { Effect } from "effect"
   import { Player } from "arcadekit"
   import { Story } from "arcadekit/testing"
-  import { Pad, Rink, RinkLogic } from "../../../../../test/fixtures/rink/rink.ts"
+  import { Pad, Rink, RinkLogic } from "./rink.ts"
   import { sound } from "./sounds.ts"
 
   const root = document.querySelector("#scene-step")!

@@ -6,7 +6,7 @@ sidebar: { attrs: { data-interactive: "true", title: Includes an interactive exa
 
 import Movers from "../../../components/examples/Movers.astro"
 
-Keep scene-wide rules such as the score in the model. Give each moving entity its own components. The [courier example](../../../../../../test/fixtures/couriers/couriers.ts) combines both approaches. Accepting a dispatch spawns a parcel, a motion system moves it and the delivery system sends `RecordDelivery` to update the score and emit `Delivered`.
+Keep scene-wide rules such as the score in the model. Give each moving entity its own components.
 
 Every courier here has `Position`. Toggle `Velocity` and `Frozen` to see which couriers the motion system can update. The `Movers` query requires velocity and excludes frozen entities.
 
@@ -87,7 +87,7 @@ A system can tell its own scene something. List the message in the system's `sen
 
 ## Visit several queries in one system
 
-A rule between two kinds of entities needs both at once. Name a query for each in `queries`. In the [snowball example](../../../../../../test/fixtures/snowballs/snowballs.ts), a ball wears down the wall it hits and is spent. Two balls that hit the same wall in one tick both count, because the second finds the strength that the first left.
+A rule between two kinds of entities needs both at once. Name a query for each in `queries`. Here a snowball wears down the first wall it hits, then the system removes it. Two balls that hit the same wall in one tick both count, because the second finds the strength that the first left.
 
 ```ts
 const Strength = Component.struct("Strength", { left: Field.u8() })

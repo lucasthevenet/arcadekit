@@ -4,33 +4,15 @@ topics: [core, browser]
 sidebar: { attrs: { data-interactive: "true", title: Includes an interactive example } }
 ---
 
+import { Code } from "@astrojs/starlight/components"
+import rink from "../../../components/examples/rink.ts?raw"
 import SceneStep from "../../../components/examples/SceneStep.astro"
 
 A scene advances one tick at a time. Choose **Right** and step once. At 60 ticks per second, a speed of 120 pixels per second moves the skater two pixels. Choose **Still** to advance the clock without moving.
 
 <SceneStep />
 
-```ts
-import { Schema } from "effect"
-import { Input, Scene } from "arcadekit"
-
-const Pad = Input.actions("Rink", {
-  Steer: Input.axis([Input.keys("ArrowLeft", "ArrowRight")])
-})
-
-const Rink = Scene.simulation({
-  name: "Rink",
-  input: { Steer: Pad.Steer },
-  model: Schema.Struct({ x: Schema.Finite })
-})
-
-const RinkLogic = Rink.logic({
-  init: () => ({ x: 160 }),
-  step: $ => $.evolve({
-    x: x => Math.max(8, Math.min(312, x + $.input.Steer * 120 * $.dt))
-  })
-})
-```
+<Code code={rink} lang="ts" title="rink.ts" />
 
 A scene comes in three parts. Each one can live in its own file.
 
@@ -84,7 +66,7 @@ export function mount(element: HTMLElement) {
 
 Every renderer calls `view(h, model)`. Read the committed model from the second argument. `h.lerp(m => m.x)` smooths movement between two ticks. The helper also carries `h.props`, `h.tick`, `h.input` and `h.size`, and `h.world` or `h.assets` when the scene or its view declares them.
 
-`Browser.game` makes a page of one game. List the action groups the page uses in `actions` so the host knows what to sample. Interrupting the fiber stops the clock and releases the canvas and its listeners. This is the [complete example](../../../../../../test/fixtures/rink/rink.ts).
+`Browser.game` makes a page of one game. List the action groups the page uses in `actions` so the host knows what to sample. Interrupting the fiber stops the clock and releases the canvas and its listeners.
 
 ## Put HTML around the canvas
 

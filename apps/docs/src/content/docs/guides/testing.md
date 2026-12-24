@@ -5,12 +5,54 @@ topics: [testing]
 
 `Story.simulate` runs a simulation without a browser. It is an Effect that opens a story, so write the test with `it.effect` from `@effect/vitest`. The story itself is synchronous. Time moves only when the test says so.
 
+Consider a race that advances one unit per tick. A boost adds twelve units, costs one charge and starts a thirty-tick cooldown. The race starts with two charges.
+
+```ts
+import { Schema } from "effect"
+import { Input, Message, Scene } from "arcadekit"
+
+const Pad = Input.actions("Race", { Boost: Input.button([Input.key("Space")]) })
+class Boosted extends Message.make("Boosted") {}
+class CoolingDown extends Message.make("CoolingDown") {}
+class Finished extends Message.make("Finished", { runId: Schema.String, ticks: Schema.Int }) {}
+
+const Race = Scene.simulation({
+  name: "Race",
+  props: Schema.Struct({ runId: Schema.String }),
+  model: Schema.Struct({
+    distance: Schema.Int, ticks: Schema.Int, charges: Schema.Int, readyAt: Schema.Int
+  }),
+  input: Pad,
+  emits: [Boosted, CoolingDown, Finished]
+})
+const RaceLogic = Race.logic({
+  init: () => ({ distance: 0, ticks: 0, charges: 2, readyAt: 0 }),
+  on: {
+    Boost: $ => {
+      if ($.model.distance >= 100 || $.model.charges === 0) return $
+      if ($.tick < $.model.readyAt) return $.emit(new CoolingDown())
+      return $.evolve({
+        distance: n => Math.min(99, n + 12), charges: n => n - 1, readyAt: $.tick + 30
+      }).emit(new Boosted())
+    }
+  },
+  step: $ => {
+    if ($.model.distance === 100) return $
+    const distance = $.model.distance + 1
+    const ticks = $.model.ticks + 1
+    const next = $.evolve({ distance, ticks })
+    return distance === 100 ? next.emit(new Finished({ runId: $.props.runId, ticks })) : next
+  }
+})
+```
+
+Press Boost twice in quick succession. The second press should leave the last charge available and explain why the boost failed.
+
 ```ts
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { Player } from "arcadekit"
 import { Story } from "arcadekit/testing"
-import { Pad, Race, RaceLogic } from "./test/fixtures/race/race.ts"
 
 const you = Player.Id.make("you")
 
@@ -35,16 +77,13 @@ it.effect("boosts once, then waits for the cooldown", () => Effect.gen(function*
 | `emitted` | Every message the scenes emitted so far, in order, with its `scene`, `key`, `tag` and `body`. |
 | `checkpoint()`, `restore(json)` | Save the state and go back to it. |
 
-`props`, `roster` and `seed` start the simulation. There are two players, `"0"` and `"1"`, when you leave out `roster`. A scene with [physics](/guides/physics2d/) needs its solver, so end the test with `.pipe(Effect.provide(Rapier2D.layer))`. [The race tests](../../../../../../test/race.test.ts) cover two players who boost on the same tick, the exact cooldown boundary and 5,565 schedules with checkpoint restores.
+`props`, `roster` and `seed` start the simulation. There are two players, `"0"` and `"1"`, when you leave out `roster`. A scene with [physics](/guides/physics2d/) needs its solver, so end the test with `.pipe(Effect.provide(Rapier2D.layer))`.
 
 ## Test one scene of a tree
 
 A scene that reads others needs them in scope. `Story.stub` gives each a fixed value, so the scene runs without its parents and siblings.
 
 ```ts
-import { Schema } from "effect"
-import { Message, Scene } from "arcadekit"
-
 class Ring extends Message.make("Ring") {}
 
 const Tide = Scene.simulation({
@@ -71,15 +110,11 @@ Forget a stub and the test does not compile. A keyed scene takes a `Map` from ke
 
 ## Test the whole application
 
-`Story.run` takes the root view. Menus, bindings, sessions and services all run. Nothing is painted.
+`Story.run` takes the root view. Menus, bindings, sessions and services all run. Nothing is painted. Here, `GameView` is your root view and `Keys` binds Enter to start the race and P to pause it.
 
 ```ts
-import { Input } from "arcadekit"
-import { RelayScreen } from "./test/fixtures/relay/relay-canvas.ts"
-import { Keys } from "./test/fixtures/relay/relay.ts"
-
 const paused = Effect.scoped(Effect.gen(function*() {
-  const story = yield* Story.run(RelayScreen, { actions: [Keys] })
+  const story = yield* Story.run(GameView, { actions: [Keys] })
   yield* story.tap(0, Input.key("Enter"))
   yield* story.tap(0, Input.key("KeyP"))
   const before = (yield* story.model(Race))!.ticks
@@ -88,6 +123,6 @@ const paused = Effect.scoped(Effect.gen(function*() {
 }))
 ```
 
-`tap(seat, source)` presses a physical key or pad button, so it goes through the player's bindings. `press` and `hold` drive an action whatever it is bound to. `click(Scene, input)` presses a button or makes a choice as a click in that scene's view would, on the next tick. `send(Scene, message)` tells a local scene something it accepts, as an effect of its own would. Provide test Layers around the Effect. Work a scene starts with `$.run` runs beside the tree, so give it a turn with `yield* Effect.yieldNow` before checking what it did. [The relay tests](../../../../../../test/relay.test.ts) follow one race from the lobby to its results.
+`tap(seat, source)` presses a physical key or pad button, so it goes through the player's bindings. `press` and `hold` drive an action whatever it is bound to. `click(Scene, input)` presses a button or makes a choice as a click in that scene's view would, on the next tick. `send(Scene, message)` tells a local scene something it accepts, as an effect of its own would. Provide test Layers around the Effect. Work a scene starts with `$.run` runs beside the tree, so give it a turn with `yield* Effect.yieldNow` before checking what it did.
 
-[Advanced testing](/guides/advanced/) covers generated play, devices, networks and leaks. [The type tests](../../../../../../test/scene-api.contract.ts) hold programs that must keep failing compilation.
+[Advanced testing](/guides/advanced/) covers generated play, devices, networks and leaks.
