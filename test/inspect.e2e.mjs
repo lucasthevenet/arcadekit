@@ -19,7 +19,8 @@ browserTest("inspector", async open => {
   assert.equal(options.length, 2)
   assert.equal(options[0], "Local tree")
   assert.match(options[1], /Couriers/)
-  assert.match(await content.innerText(), /Sorter/)
+  // A panel is empty until the first tick it watches.
+  await content.getByText("Sorter").first().waitFor()
 
   // Three dispatches: two the session accepts and one it refuses.
   await page.locator("canvas").focus()
