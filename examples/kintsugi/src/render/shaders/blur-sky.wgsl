@@ -14,7 +14,7 @@ fn fs_main(@location(0) uv: vec2f) -> @location(0) vec4f {
     let c = pow(1.0 - u, 1.0 / (blur.spread.x + 1.0)); let s = sqrt(1.0 - c * c);
     var d = frame * vec3f(cos(a) * s, sin(a) * s, c);
     // Below the horizon is the lake: a darker sky, upside down.
-    let under = select(1.0, 0.35, d.y < 0.0); d.y = abs(d.y);
+    let under = select(1.0, 0.35, d.y < 0.0); d.y = max(abs(d.y), 0.004);
     sum += min(textureSampleLevel(skyMap, linear, skyAt(d), 0.0).rgb, vec3f(12.0)) * under;
   }
   return vec4f(sum / f32(count), 1.0);

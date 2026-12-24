@@ -20,7 +20,7 @@ class Beat extends Message.make("Beat") {}
  * tick. The duel therefore has no `step`. A drum that sits after the hands beats once per tick, and the duel fights
  * the tick when it hears the drum. No input is a tick late.
  */
-const Hands = Scene.simulation({
+export const Hands = Scene.simulation({
   name: "Hands", key: Player.Id, props: Schema.Struct({ seat: Look }), input: Duelist, emits: [Sampled]
 })
 const HandsLogic = Hands.logic({

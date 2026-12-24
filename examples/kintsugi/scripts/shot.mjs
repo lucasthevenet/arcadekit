@@ -7,9 +7,10 @@
 // --columns 3      width of the sheet          --scale 0.6   traced pixels per output pixel, for every query
 // --timeout 55     seconds before giving up
 import { execFileSync } from "node:child_process"
-import { mkdtempSync, rmSync } from "node:fs"
+import { copyFileSync, mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { fileURLToPath } from "node:url"
 import { createServer } from "vite"
 import { launch } from "./browser.mjs"
 
@@ -26,7 +27,7 @@ const columns = Number(flag("columns", 3))
 const [out = "lab.png", ...given] = args
 const queries = (given.length ? given : [""]).map(q => (/(^|&)scale=/.test(q) ? q : `${q}&scale=${scale}`))
 
-const root = new URL("..", import.meta.url).pathname
+const root = fileURLToPath(new URL("..", import.meta.url))
 const folder = mkdtempSync(join(tmpdir(), "kintsugi-"))
 // A cache of its own, so several scripts can run at once.
 const server = await createServer({ root, cacheDir: join(folder, "vite"), logLevel: "error", server: { port: 0, host: "127.0.0.1", hmr: false, watch: null } })
@@ -59,7 +60,7 @@ try {
     files.push(join(folder, i + ".png"))
     await tab.screenshot({ path: files[i] })
   }
-  if (files.length === 1) execFileSync("cp", [files[0], out])
+  if (files.length === 1) copyFileSync(files[0], out)
   if (files.length > 1) {
     const wide = Math.min(columns, files.length)
     const layout = files.map((_, i) => `${(i % wide) * width}_${Math.floor(i / wide) * height}`).join("|")

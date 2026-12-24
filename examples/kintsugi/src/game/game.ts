@@ -1,66 +1,19 @@
 import { Input, Scene, Session } from "arcadekit"
-import { Schema, type Effect } from "effect"
+import type { Effect } from "effect"
 import { Duel, DuelLogic } from "../fight/duel.ts"
+import type { DuelProps, DuelState, Impact, Look } from "../fight/model.ts"
 import { TheatreLogic } from "../view/theatre.ts"
-import { Level, Look, type DuelProps, type Impact } from "../fight/model.ts"
+import { drilled, undrilled } from "./drill.ts"
+import { StickLogic } from "./stick.ts"
+import { thumbBindings } from "./thumbs.ts"
+import { blank, focused, GameModel, longestDelay, Menu, neighbour, type Settings, type Tally } from "./menu.ts"
 
-export const Mode = Schema.Literals(["cpu", "versus", "training", "link"])
-export type Mode = typeof Mode.Type
-export const Picture = Schema.Literals(["auto", "low", "medium", "high", "ultra"])
-export type Picture = typeof Picture.Type
+export { defaults, GameModel, Menu, Mode, Picture, Settings } from "./menu.ts"
 
-/** Settings that outlive a visit. */
-export const Settings = Schema.Struct({
-  music: Schema.Int,
-  sounds: Schema.Int,
-  muted: Schema.Boolean,
-  picture: Picture,
-  /** Camera shake and flashes, for people who would rather not. */
-  shake: Schema.Boolean,
-  flashes: Schema.Boolean
+export const Game = Scene.local({
+  name: "Kintsugi", model: GameModel, input: Menu,
+  shares: ({ model: { boxes, delay, drill, mode, screen, touch } }) => ({ boxes, delay, drill, mode, screen, touch })
 })
-export type Settings = typeof Settings.Type
-export const defaults: Settings = { music: 7, sounds: 9, muted: false, picture: "auto", shake: true, flashes: true }
-
-export const Menu = Input.actions("Menu", {
-  Confirm: Input.button([Input.key("Enter"), Input.pad("South")]),
-  Back: Input.button([Input.key("Escape"), Input.pad("Start")]),
-  Sound: Input.button([Input.key("KeyM")]),
-  Open: Input.choice({ mode: Mode }),
-  Pick: Input.choice({ seat: Look, look: Look }),
-  Grade: Input.choice({ level: Level }),
-  Panel: Input.choice({ panel: Schema.NullOr(Schema.Literals(["help", "settings"])) }),
-  Change: Input.choice({ settings: Settings }),
-  Boxes: Input.button([Input.key("KeyB")]),
-  /** One-way delay of the pretend network, in ticks. */
-  Delay: Input.choice({ ticks: Schema.Int }),
-  Rematch: Input.button([Input.key("KeyR"), Input.pad("North")]),
-  Leave: Input.button(),
-  Photo: Input.button([Input.key("KeyP"), Input.pad("Select")])
-})
-
-export const GameModel = Schema.Struct({
-  /** `title` and `setup` show two CPU fighters behind the menu. */
-  screen: Schema.Literals(["title", "setup", "duel", "pause", "photo", "results"]),
-  mode: Mode,
-  panel: Schema.NullOr(Schema.Literals(["help", "settings"])),
-  looks: Schema.Tuple([Look, Look]),
-  level: Level,
-  /** Counts matches, so a rematch is a new session. */
-  attempt: Schema.Int,
-  settings: Settings,
-  /** Draw hit boxes and frame data. */
-  boxes: Schema.Boolean,
-  delay: Schema.Int,
-  winner: Schema.Literals([-1, 0, 1]),
-  /** The newest impact that has been heard. */
-  heard: Schema.Int,
-  wins: Schema.Int,
-  streak: Schema.Int
-})
-export type GameModel = typeof GameModel.Type
-
-export const Game = Scene.local({ name: "Kintsugi", model: GameModel, input: Menu })
 
 /** What the game needs from the page. Tests pass silent ones. */
 export interface Services {
@@ -71,7 +24,7 @@ export interface Services {
   readonly mix: (settings: Settings) => Effect.Effect<void>
   readonly music: (track: "title" | "duel" | "quiet" | "silence") => Effect.Effect<void>
   /** Play what was struck, panned to where it happened. */
-  readonly strike: (impact: Impact, looks: readonly [0 | 1, 0 | 1]) => Effect.Effect<void>
+  readonly strike: (impact: Impact, looks: readonly [Look, Look]) => Effect.Effect<void>
   readonly call: (cue: "select" | "confirm" | "back" | "round" | "fight" | "broken" | "victory") => Effect.Effect<void>
 }
 
@@ -88,14 +41,33 @@ export function duelProps(model: GameModel): DuelProps {
   }
 }
 
+const unheard: GameModel["heard"] = { tick: -1, impact: 0, phase: "" }
+
+/** Add what the newest impacts and the running combo say about a seat. */
+function count(tally: Tally, seat: Look, duel: DuelState, fresh: readonly Impact[]): Tally {
+  const mine = fresh.filter(impact => impact.by === seat)
+  const of = (...kinds: readonly Impact["kind"][]) => mine.filter(impact => kinds.includes(impact.kind)).length
+  const rival = duel.fighters[seat === 0 ? 1 : 0]
+  return {
+    hits: tally.hits + of("hit", "heavy", "throw"),
+    parries: tally.parries + of("parry"),
+    throws: tally.throws + of("throw"),
+    mends: tally.mends + of("mend"),
+    combo: Math.max(tally.combo, rival.combo),
+    damage: Math.max(tally.damage, rival.comboDamage)
+  }
+}
+
 export function gameLogic(services: Services) {
   return Game.logic({
-    uses: [Scene.optional(Duel)],
+    uses: [Scene.optional(Duel), Input.Bindings],
     init: () => ({
-      screen: "title", mode: "cpu", panel: null, looks: [0, 1], level: 1, attempt: 0, settings: services.settings,
-      boxes: false, delay: 4, winner: -1, heard: 0, wins: services.wins, streak: 0
+      screen: "title", mode: "cpu", panel: null, page: 0, at: "", looks: [0, 1], level: 1,
+      attempt: 0, settings: services.settings, boxes: false, delay: 4, behind: "duel", winner: -1, heard: unheard,
+      tally: [blank, blank], drill: undrilled, touch: false, wins: services.wins, streak: 0
     }),
-    children: ({ model }) => ({
+    children: ({ model, players }) => ({
+      sticks: players.map(key => Scene.child(StickLogic, { key })),
       theatre: Scene.child(TheatreLogic, {
         props: { screen: model.screen, boxes: model.boxes, shake: model.settings.shake, flashes: model.settings.flashes }
       }),
@@ -107,96 +79,122 @@ export function gameLogic(services: Services) {
       })
     }),
     on: {
+      Up: $ => move($, neighbour($.model, -1, 0)),
+      Down: $ => move($, neighbour($.model, 1, 0)),
+      Left: $ => turn($, $.seat, -1),
+      Right: $ => turn($, $.seat, 1),
+      Point: ($, { id }) => $.evolve({ at: id }),
       Confirm($) {
-        const { model } = $
-        if (model.panel) return $.evolve({ panel: null })
-        switch (model.screen) {
-          case "title":
-            return $.evolve({ screen: "setup", mode: "cpu" }).run(services.call("confirm"))
-          case "setup":
-          case "results":
-            return start($)
-          case "pause":
-          case "photo":
-            return $.evolve({ screen: "duel" }).run(services.music("duel"))
-          case "duel":
-            return $
-          default:
-            return model.screen satisfies never
-        }
+        if ($.model.screen === "photo") return back($)
+        const item = focused($.model)
+        return item ? $.press(item.press) : $
       },
-      Back($) {
-        const { model } = $
-        if (model.panel) return $.evolve({ panel: null }).run(services.call("back"))
-        switch (model.screen) {
-          case "title":
-            return $
-          case "duel":
-            return $.evolve({ screen: "pause" }).run(services.music("quiet"))
-          case "pause":
-            return $.evolve({ screen: "duel" }).run(services.music("duel"))
-          case "photo":
-            return $.evolve({ screen: "pause" })
-          case "setup":
-          case "results":
-            return $.evolve({ screen: "title", heard: 0 }).run(services.call("back")).run(services.music("title"))
-          default:
-            return model.screen satisfies never
-        }
-      },
-      Open: ($, { mode }) => $.evolve({ mode, screen: "setup", panel: null }).run(services.call("confirm")),
+      Back: back,
+      Cancel: $ => $.model.screen === "duel" && !$.model.panel ? $ : back($),
+      Open: ($, { mode }) =>
+        $.evolve({ mode, screen: "setup", panel: null, at: "", boxes: mode === "training" }).run(services.call("confirm")),
       Pick: ($, { seat, look }) =>
         $.evolve({ looks: ([a, b]) => seat === 0 ? [look, b] as const : [a, look] as const }).run(services.call("select")),
       Grade: ($, { level }) => $.evolve({ level }).run(services.call("select")),
-      Panel: ($, { panel }) => $.evolve({ panel }).run(services.call(panel ? "confirm" : "back")),
-      Change: ($, { settings }) =>
-        $.evolve({ settings }).run(services.mix(settings)).run(services.save(settings, $.model.wins)),
-      Sound($) {
-        const settings = { ...$.model.settings, muted: !$.model.settings.muted }
-        return $.evolve({ settings }).run(services.mix(settings)).run(services.save(settings, $.model.wins))
+      Panel: ($, { panel }) =>
+        // Closing a panel puts the focus back on the item that opened it.
+        $.evolve({ panel, page: 0, at: panel ? "" : $.model.panel ?? "" }).run(services.call(panel ? "confirm" : "back")),
+      Page: ($, { page }) => $.evolve({ page, at: "page" + page }).run(services.call("select")),
+      Change: ($, { settings }) => keep($, settings).run(services.call("select")),
+      Sound: $ => keep($, { ...$.model.settings, muted: !$.model.settings.muted }),
+      Boxes: $ => $.model.mode === "training" || $.model.mode === "link" ? $.evolve({ boxes: on => !on }) : $,
+      Delay: ($, { ticks }) => $.evolve({ delay: Math.max(0, Math.min(longestDelay, ticks)) }),
+      Begin: $ => $.model.screen === "setup" ? begin($) : $,
+      Rematch($) {
+        const { mode, panel, screen } = $.model
+        return !panel && (screen === "results" || screen === "pause" || screen === "duel" && mode === "training") ? begin($) : $
       },
-      Boxes: $ => $.evolve({ boxes: on => !on }),
-      Delay: ($, { ticks }) => $.evolve({ delay: Math.max(0, Math.min(15, ticks)) }),
-      Rematch: $ => $.model.screen === "results" || $.model.screen === "pause" ? start($) : $,
-      Leave: $ => $.evolve({ screen: "title", panel: null, heard: 0 }).run(services.music("title")),
+      Setup: $ => $.evolve({ screen: "setup", at: "" }).run(services.call("confirm")).run(services.music("title")),
+      Leave: $ => $.evolve({ screen: "title", panel: null, at: $.model.mode }).run(services.call("back")).run(services.music("title")),
+      Touch: $ => $.model.touch ? $ : thumbBindings.reduce(
+        (all, binding) => all.send(Input.Bindings, new Input.Rebind({ seat: 0, binding })), $.evolve({ touch: true })
+      ),
       Photo($) {
-        if ($.model.screen === "duel") return $.evolve({ screen: "photo" }).run(services.music("quiet"))
-        return $.model.screen === "pause" || $.model.screen === "photo"
-          ? $.evolve({ screen: screen => screen === "photo" ? "duel" : "photo" })
-          : $
+        const { behind, panel, screen } = $.model
+        if (panel || settled($.model)) return $
+        if (screen === "photo") return $.evolve({ screen: behind }).run(services.music(behind === "duel" ? "duel" : "quiet"))
+        return $.evolve({ screen: "photo", behind: screen }).run(services.music("quiet"))
       },
       Duel: {
         RoundWon: $ => settled($.model) ? $ : $.run(services.call("broken")),
         MatchWon($, { winner }) {
           const { model } = $
-          if (model.screen !== "duel") return $
-          const won = winner === 0 && (model.mode === "cpu" || model.mode === "link")
+          if (settled(model)) return $
+          const alone = model.mode === "cpu"
+          const won = alone && winner === 0
           const wins = model.wins + Number(won)
-          return $.evolve({ screen: "results", winner, wins, streak: won ? model.streak + 1 : 0 })
+          return $.evolve({ screen: "results", panel: null, at: "", winner, wins, streak: won ? model.streak + 1 : alone ? 0 : model.streak })
             .run(services.call("victory")).run(services.save(model.settings, wins))
         }
       }
     },
     // Sounds come from what the session has confirmed, so a rollback never plays a hit that did not happen.
     step($) {
+      const { model } = $
       const duel = $.get(Duel)
-      if (!duel || settled($.model)) return $
-      let next = $.evolve({})
-      let heard = $.model.heard
-      for (const impact of duel.impacts) {
-        if (impact.id <= $.model.heard) continue
-        heard = Math.max(heard, impact.id)
-        next = next.run(services.strike(impact, [duel.fighters[0].look, duel.fighters[1].look]))
-      }
-      if (duel.phase === "ready" && duel.phaseTick === 1) next = next.run(services.call("round"))
-      if (duel.phase === "fight" && duel.phaseTick === 1) next = next.run(services.call("fight"))
-      return heard === $.model.heard ? next : next.evolve({ heard })
+      if (!duel || duel.tick === model.heard.tick) return $
+      // Time that runs backwards belongs to another match.
+      const again = duel.tick < model.heard.tick
+      const heard = again ? unheard : model.heard
+      const fresh = duel.impacts.filter(impact => impact.id > heard.impact)
+      const [a, b] = again ? [blank, blank] as const : model.tally
+      const next = $.evolve({
+        heard: { tick: duel.tick, impact: Math.max(heard.impact, ...fresh.map(impact => impact.id)), phase: duel.phase },
+        tally: [count(a, 0, duel, fresh), count(b, 1, duel, fresh)],
+        drill: model.boxes ? drilled(again ? undrilled : model.drill, duel) : undrilled
+      })
+      if (settled(model)) return next
+      const looks = [duel.fighters[0].look, duel.fighters[1].look] as const
+      const struck = fresh.reduce((all, impact) => all.run(services.strike(impact, looks)), next)
+      if (duel.phase === heard.phase || duel.phase !== "ready" && duel.phase !== "fight") return struck
+      return struck.run(services.call(duel.phase === "ready" ? "round" : "fight"))
     }
   })
 
   type Turn = Parameters<NonNullable<Parameters<typeof Game.logic>[0]["on"]>["Confirm"] & {}>[0]
-  function start($: Turn) {
-    return $.evolve({ screen: "duel", attempt: n => n + 1, winner: -1, heard: 0, panel: null })
+  function begin($: Turn) {
+    return $.evolve({ screen: "duel", attempt: n => n + 1, winner: -1, panel: null, at: "" })
       .run(services.call("confirm")).run(services.music("duel"))
+  }
+  function keep($: Turn, settings: Settings) {
+    return $.evolve({ settings }).run(services.mix(settings)).run(services.save(settings, $.model.wins))
+  }
+  function move($: Turn, at: string) {
+    return at === focused($.model)?.id ? $ : $.evolve({ at }).run(services.call("select"))
+  }
+  function turn($: Turn, seat: number, by: 1 | -1) {
+    const { model } = $
+    const item = focused(model)
+    if (model.screen === "setup" && !model.panel) {
+      // The second player has eyes for one thing only, and until there is something else to turn, so has the first.
+      const mine = model.mode === "versus" && seat === 1 ? 1 : 0
+      if (mine === 1 || !item?.turn) return $.press(Menu.Pick({ seat: mine, look: model.looks[mine] === 0 ? 1 : 0 }))
+    }
+    return item?.turn ? $.press(item.turn(by)) : move($, neighbour(model, 0, by))
+  }
+  function back($: Turn) {
+    const { model } = $
+    if (model.panel) return $.press(Menu.Panel({ panel: null }))
+    switch (model.screen) {
+      case "title":
+        return $
+      case "duel":
+        return $.evolve({ screen: "pause", at: "" }).run(services.music("quiet"))
+      case "pause":
+        return $.evolve({ screen: "duel" }).run(services.music("duel"))
+      case "photo":
+        return $.press(Menu.Photo)
+      case "setup":
+        return $.evolve({ screen: "title", at: model.mode }).run(services.call("back"))
+      case "results":
+        return $.press(Menu.Leave)
+      default:
+        return model.screen satisfies never
+    }
   }
 }

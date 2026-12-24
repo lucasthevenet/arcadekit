@@ -1,5 +1,6 @@
 // Plays the real page in headless Chromium: node scripts/play.mjs out-prefix [--size 640x360] [--seconds 40] step ...
 // A step is a key to tap (`Enter`), a key to hold for some milliseconds (`KeyD:600`), `wait:500`, `click:Text` or `shot`.
+import { fileURLToPath } from "node:url"
 import { createServer } from "vite"
 import { launch } from "./browser.mjs"
 
@@ -11,15 +12,17 @@ const flag = (name, fallback) => {
 const [width, height] = flag("size", "640x360").split("x").map(Number)
 const patience = Number(flag("seconds", 50)) * 1000
 const query = flag("query", "")
+// Device pixels per CSS pixel. Use 2 for a picture people will look at.
+const density = Number(flag("density", 1))
 const [prefix = "play", ...steps] = args
-const root = new URL("..", import.meta.url).pathname
+const root = fileURLToPath(new URL("..", import.meta.url))
 const server = await createServer({ root, logLevel: "error", server: { port: 0, host: "127.0.0.1", hmr: false, watch: null } })
 await server.listen()
 const browser = await launch()
 let failed = false
 const complain = text => { failed = true; console.log(text.slice(0, 1500)) }
 try {
-  const tab = await browser.newPage({ viewport: { width, height } })
+  const tab = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: density })
   tab.on("console", m => { if (m.type() === "error" && !m.text().includes("404")) complain(m.text()) })
   tab.on("pageerror", e => complain(e.message))
   await tab.goto(server.resolvedUrls.local[0] + "?" + query)

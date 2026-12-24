@@ -1,10 +1,11 @@
 // Checks every shader entry point in a few seconds: includes and binding layouts in Node, then WGSL in Chromium's compiler.
 // Usage: node scripts/shaders.mjs [name ...]
 import { readdirSync, readFileSync } from "node:fs"
+import { fileURLToPath } from "node:url"
 import { createServer } from "vite"
 import { launch } from "./browser.mjs"
 
-const root = new URL("..", import.meta.url).pathname
+const root = fileURLToPath(new URL("..", import.meta.url))
 const folder = root + "src/render/shaders/"
 const only = process.argv.slice(2)
 const server = await createServer({ root, logLevel: "silent", server: { port: 0, host: "127.0.0.1", hmr: false }, optimizeDeps: { noDiscovery: true } })

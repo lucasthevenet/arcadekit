@@ -1,5 +1,72 @@
-html, body, #app { margin: 0; height: 100%; background: #0b070c; color: #f4e9dc; overflow: hidden; font-family: system-ui, sans-serif }
-main, .duel, .theatre, .theatre canvas { position: absolute; inset: 0; width: 100%; height: 100% }
-.hud { position: absolute; inset: 24px 24px auto; display: flex; gap: 16px; justify-content: space-between }
-.health { height: 14px; background: #f4e9dc }
-.title { position: absolute; left: 6vw; bottom: 12vh }
+/* The fonts, the colours and the unit `--u` are in index.html, because the first screen needs them before this file. */
+@import "./style/menu.css";
+@import "./style/title.css";
+@import "./style/setup.css";
+@import "./style/sheets.css";
+@import "./style/hud.css";
+@import "./style/calls.css";
+@import "./style/training.css";
+@import "./style/thumbs.css";
+
+:root {
+  --shade: #2c211b;
+  --cobalt: #27479b;
+  --small: max(12px, calc(var(--u) * 1.12));
+  --swift: cubic-bezier(.16, .9, .24, 1);
+  --leafed: url("./art/gold.webp") 0 0 / calc(var(--u) * 22);
+  --washi: url("./art/paper.webp") 0 0 / calc(var(--u) * 34);
+}
+*, ::before, ::after { box-sizing: border-box }
+#app { position: fixed; inset: 0 }
+main {
+  position: absolute; inset: 0; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none;
+  font: 400 var(--small)/1.45 Instrument, sans-serif; font-feature-settings: "tnum"; -webkit-tap-highlight-color: transparent
+}
+.theatre, .theatre > *, .theatre canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block }
+main :is(h1, h2, h3, p, dl, dd, ol, table, figure) { margin: 0; padding: 0; font: inherit }
+main :is(h2, h3, strong, b, em) { font-family: Kaisei, serif; font-weight: 800; font-style: normal }
+main ol { list-style: none }
+main button { appearance: none; border: 0; margin: 0; padding: 0; background: none; color: inherit; font: inherit; text-align: inherit; cursor: pointer }
+main svg { display: block }
+.small, main small { font: 400 var(--small)/1.45 Instrument, sans-serif }
+.brushed { font-family: Yuji, serif; font-weight: 400; line-height: 1 }
+.unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
+
+kbd {
+  display: inline-flex; align-items: center; justify-content: center; min-width: 1.75em; height: 1.75em; padding: 0 .42em; margin-right: .3em;
+  border: 1px solid currentColor; border-bottom-width: 2.5px; font: 600 .92em/1 Instrument, sans-serif; vertical-align: middle; white-space: nowrap
+}
+kbd svg { width: 1em; height: 1em; fill: none; stroke: currentColor; stroke-width: 2 }
+
+@media (prefers-reduced-motion: reduce) {
+  main *, main ::before, main ::after { animation-duration: .01s !important; animation-delay: 0s !important; transition-duration: .01s !important }
+}
+
+/* A phone held sideways: fewer words, and room for a finger around everything that can be pressed. */
+@media (max-height: 480px) {
+  .leaf { inset-block: calc(var(--u) * 1.6) }
+  .leaf .giant { font-size: calc(var(--u) * 15) }
+  .leaf .small { display: none }
+  .leaf .text { line-height: 1.35 }
+  .leaf dl { margin-top: auto; gap: 0; line-height: 1.35 }
+  .page.item { width: calc(var(--u) * 29) }
+  .item:not(.page, .dial)::after { content: ""; position: absolute; inset: -9px -14px }
+  .dial button { padding: 12px 14px; margin: -12px -6px }
+  .pause .list { gap: 15px; font-size: 18px; margin-top: calc(var(--u) * 3) }
+  .sheet { overflow: auto; touch-action: pan-y; scrollbar-width: none }
+  .sheet .list { gap: 15px }
+  .settings { width: calc(var(--u) * 54) }
+  .settings .list { gap: 18px; margin: calc(var(--u) * 3) 0 }
+  .settings .dial .value { width: 7em }
+  .settings p { display: none }
+  .settings > .item { margin-top: 0 }
+  .help { width: min(100vw, calc(var(--u) * 112)) }
+  .help > .item { margin-top: 0 }
+  .results { padding-block: calc(var(--u) * 2.6) }
+  .results h2 { font-size: calc(var(--u) * 4.2); white-space: nowrap }
+  .results header .giant { font-size: calc(var(--u) * 9) }
+  .results table { margin: calc(var(--u) * 1.2) 0 0 }
+  .results :is(td, th) { padding-block: .14em }
+  .results .list { margin-top: calc(var(--u) * 2) }
+  .basics ol { align-content: start }
+}

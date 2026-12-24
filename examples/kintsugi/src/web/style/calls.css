@@ -1,0 +1,47 @@
+/* What is said beside a fighter. */
+.words.west, .words.east { position: absolute; top: calc(var(--u) * 11); display: flex; flex-direction: column; gap: calc(var(--u) * .8) }
+.words.west { left: 0; align-items: flex-start }
+.words.east { right: 0; align-items: flex-end }
+.combo { display: flex; align-items: flex-end; gap: calc(var(--u) * .7); text-shadow: 0 0 calc(var(--u) * .8) rgb(23 16 13 / .85); transition: opacity .18s }
+.combo.leaving { opacity: 0 }
+.combo.east { flex-direction: row-reverse; text-align: right }
+.combo strong { font-size: calc(var(--u) * 8.4); line-height: .8; animation: struck .16s var(--swift) }
+@keyframes struck { from { transform: scale(1.5) } }
+.combo b { display: block; font-size: calc(var(--u) * 2.1); line-height: 1.05 }
+.combo small { font-weight: 600 }
+.word { position: relative; isolation: isolate; padding: .3em 1.3em .34em .8em; font: 800 calc(var(--u) * 2.5)/1 Kaisei, serif; animation: said .16s var(--swift) }
+.word.east { padding: .3em .8em .34em 1.3em }
+.word::before { content: ""; position: absolute; z-index: -1; inset: -.05em 0; background: var(--vermilion); mask: url("../art/stroke.svg") 0 0 / 100% 100% }
+.word.east::before { transform: scaleX(-1) }
+.word.golden { color: var(--ink) }
+.word.golden::before { background: var(--leafed) }
+@keyframes said { from { clip-path: inset(0 100% 0 0) } to { clip-path: inset(0 -5% 0 0) } }
+.word.east { animation-name: said-east }
+@keyframes said-east { from { clip-path: inset(0 0 0 100%) } to { clip-path: inset(0 0 0 -5%) } }
+
+/* What is written across the sky. */
+.call {
+  position: absolute; inset: calc(var(--u) * 13) 0 auto; width: max-content; min-width: calc(var(--u) * 40); height: calc(var(--u) * 11); margin-inline: auto; isolation: isolate;
+  display: flex; align-items: center; justify-content: center; gap: calc(var(--u) * 1.8); padding: 0 calc(var(--u) * 11) 0 calc(var(--u) * 4); white-space: nowrap;
+  transition: opacity .15s ease-in, transform .15s ease-in
+}
+.call.leaving { opacity: 0; transform: translateX(calc(var(--u) * 3)) }
+.call .stroke { position: absolute; z-index: -1; inset: 0; background: var(--ink); mask: url("../art/sweep.svg") 0 0 / 100% 100%; animation: swept .2s cubic-bezier(.3, .1, .2, 1) both }
+@keyframes swept { from { clip-path: inset(0 100% 0 0) } to { clip-path: inset(0) } }
+.call.vermilion .stroke { background: var(--vermilion) }
+.call.gold .stroke { background: var(--leafed) }
+.call.gold { color: var(--ink) }
+.call strong { font-size: calc(var(--u) * 7.4); line-height: 1; animation: land .2s .07s var(--swift) both }
+.call .brushed { font-size: calc(var(--u) * 11.5); animation: land .2s .02s var(--swift) both }
+.call.ink .brushed { color: var(--vermilion) }
+@keyframes land { from { opacity: 0; transform: scale(1.35) } }
+.call em { position: absolute; top: calc(100% + var(--u) * .2); font-size: calc(var(--u) * 2.1); color: var(--paper); text-shadow: 0 0 calc(var(--u) * .7) var(--ink), 0 0 calc(var(--u) * .3) var(--ink); animation: fade .3s .3s both }
+@keyframes fade { from { opacity: 0 } }
+.calm .call :is(strong, .brushed) { animation-name: fade }
+
+.caption { position: absolute; bottom: calc(var(--u) * 5); display: grid; animation: fade .3s .1s both; text-shadow: 0 0 calc(var(--u) * 1.2) rgb(23 16 13 / .7) }
+.caption.west { left: var(--edge) }
+.caption.east { right: var(--edge); text-align: right; justify-items: end }
+.caption .brushed { font-size: calc(var(--u) * 19) }
+.caption strong { font-size: calc(var(--u) * 7); line-height: 1 }
+.caption em { font-size: calc(var(--u) * 2.1) }

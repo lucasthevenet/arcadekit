@@ -1,0 +1,17 @@
+.thumbs { position: absolute; inset: 0 }
+.stick { position: absolute; fill: rgb(23 16 13 / .32); stroke: rgb(243 235 221 / .7); stroke-width: 1.6 }
+.stick .way { fill: var(--paper); stroke: none }
+.thumb { position: absolute; display: grid; place-items: center }
+.thumb span {
+  display: grid; place-items: center; width: min(7.7vw, 20vh); aspect-ratio: 1; border-radius: 50%; border: 1.6px solid rgb(243 235 221 / .7); background: rgb(23 16 13 / .42);
+  font: 600 12px/1 Instrument, sans-serif
+}
+.thumb.ready span { background: var(--leafed); color: var(--ink); border-color: #ffe9ae }
+.halt { position: absolute; pointer-events: auto; left: 50%; top: calc(var(--u) * 9); width: 48px; height: 44px; margin-left: -24px; display: flex; gap: 6px; align-items: center; justify-content: center }
+.halt i { width: 5px; height: 16px; background: var(--paper) }
+.touched .hoard { bottom: auto; top: calc(var(--u) * 10) }
+.touched .hoard .bar { width: calc(var(--u) * 6) }
+.touched .words { top: calc(var(--u) * 13) }
+.touched .history { display: none }
+.touched .ruler { right: auto; left: 50%; top: calc(var(--u) * 17); width: calc(var(--u) * 34); transform: translateX(-50%) }
+.touched .ruler dl { grid-template-columns: repeat(5, auto) }

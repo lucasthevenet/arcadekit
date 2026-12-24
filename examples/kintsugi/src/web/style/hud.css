@@ -1,0 +1,62 @@
+.duel { position: absolute; inset: 0; pointer-events: none; color: var(--paper); --rim: calc(var(--u) * 2.2) }
+.duel.held * { animation-play-state: paused !important }
+.duel.held .hud, .duel.held .call, .duel.held::before { opacity: 0 }
+.hud {
+  position: absolute; left: 50%; top: 0; bottom: 0; width: min(100vw - 2 * var(--edge) + var(--u) * 3, var(--u) * 122); transform: translateX(-50%);
+  animation: drop .5s var(--swift)
+}
+@keyframes drop { from { transform: translate(-50%, calc(var(--u) * -9)); opacity: 0 } }
+.duel::before { content: ""; position: absolute; inset: 0 0 auto; height: calc(var(--u) * 12); background: linear-gradient(rgb(23 16 13 / .5), rgb(23 16 13 / 0)) }
+
+.side { position: absolute; top: var(--rim); width: calc(50% - var(--u) * 4.1) }
+.side.west { left: 0 }
+.side.east { right: 0 }
+.strip { height: calc(var(--u) * 2.7) }
+.porcelain { width: 100%; height: 100%; overflow: visible }
+.east .porcelain { transform: scaleX(-1) }
+.porcelain .bed { fill: rgb(23 16 13 / .66) }
+.porcelain .ghost { fill: var(--vermilion); transform-origin: 640px 0; transition: transform .34s cubic-bezier(.5, 0, .2, 1) }
+.lacquer .ghost { fill: var(--paper) }
+.porcelain > path[class=""] { stroke: rgb(23 16 13 / .2); stroke-width: .7 }
+.porcelain .open { fill: rgb(48 27 12 / .82); stroke: #f0c25a; stroke-width: 1.8 }
+.porcelain [style*="--x"] { transform-box: fill-box; transform-origin: center; transition: transform .3s var(--swift), opacity .12s }
+.porcelain .gone {
+  transform: translate(var(--x), 64px) rotate(var(--r)); opacity: 0;
+  transition: transform .5s cubic-bezier(.45, 0, .9, .6) var(--t), opacity .2s calc(var(--t) + .28s)
+}
+.porcelain .vein { animation: vein .5s var(--swift) both }
+.porcelain .vein path { fill: none; stroke: #6e3d10; stroke-width: 5.4; stroke-linejoin: round }
+.porcelain .vein path + path { stroke: #eab84e; stroke-width: 3.4 }
+@keyframes vein { from { clip-path: inset(-5% 0 100% 0) } to { clip-path: inset(-5% 0 -5% 0) } }
+
+.plate { display: flex; align-items: center; gap: calc(var(--u) * .8); margin-top: calc(var(--u) * .7); text-shadow: 0 0 calc(var(--u) * .5) rgb(23 16 13 / .9) }
+.east .plate { flex-direction: row-reverse }
+.plate .brushed { font-size: calc(var(--u) * 3.5) }
+.plate strong { font-size: max(15px, calc(var(--u) * 1.9)); line-height: 1 }
+.wins { display: flex; gap: calc(var(--u) * .6); margin-left: auto }
+.east .wins { margin: 0 auto 0 0; flex-direction: row-reverse }
+.wins i { width: calc(var(--u) * 1.5); height: calc(var(--u) * 1.5); border-radius: 50%; border: max(1.5px, calc(var(--u) * .17)) solid var(--paper); background: rgb(23 16 13 / .5) }
+.wins .won { background: var(--leafed); border-color: #ffe9ae }
+
+.clock {
+  position: absolute; left: 50%; top: calc(var(--u) * -1.4); width: calc(var(--u) * 6.6); height: calc(var(--u) * 10.2); transform: translateX(-50%); isolation: isolate;
+  display: flex; flex-direction: column; align-items: center; justify-content: flex-end; padding-bottom: calc(var(--u) * .8); color: var(--ink)
+}
+.clock::before { content: ""; position: absolute; z-index: -1; inset: 0; background: var(--washi); filter: url(#print); will-change: transform }
+.clock .brushed { font-size: calc(var(--u) * 2.9); color: var(--vermilion) }
+.clock strong { font-size: calc(var(--u) * 4.5); line-height: 1 }
+.clock small { font-weight: 600; font-size: max(10px, calc(var(--u) * 1.1)); margin-top: .4em }
+.clock.late strong { color: var(--vermilion); animation: beat .5s var(--swift) }
+@keyframes beat { from { transform: scale(1.35) } }
+
+.hoard { position: absolute; bottom: calc(var(--u) * 2.4); display: flex; align-items: center; gap: calc(var(--u) * .5) }
+.hoard.west { left: 0 }
+.hoard.east { right: 0; flex-direction: row-reverse }
+.hoard .bar { width: calc(var(--u) * 7.6); height: calc(var(--u) * 1.15); background: rgb(23 16 13 / .66); overflow: hidden; clip-path: polygon(0 12%, 1% 0, 99% 6%, 100% 90%, 98% 100%, 1.5% 94%) }
+.hoard .bar i { display: block; height: 100%; background: var(--leafed); transform-origin: left; opacity: .62 }
+.hoard.east .bar i { transform-origin: right }
+.hoard .full i { opacity: 1 }
+.hoard .full { animation: brim .35s var(--swift) }
+@keyframes brim { from { filter: brightness(2.4) } }
+.hoard b { font-size: max(13px, calc(var(--u) * 1.5)); line-height: 1; margin: 0 .3em; text-shadow: 0 0 calc(var(--u) * .5) rgb(23 16 13 / .9) }
+.hoard.brim b { color: #ffd77a }
