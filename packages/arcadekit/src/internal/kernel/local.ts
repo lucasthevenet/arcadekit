@@ -32,6 +32,9 @@ import { open, type Running } from "./session.js"
 import { Transport } from "../../Session.js"
 import { join as joinMatch, type Client } from "../../server/SessionHost.js"
 
+/** A session some scene of the tree selected as its child. */
+type Selected = Parameters<typeof open>[0]
+
 const seatIds = (count: number) => Array.from({ length: count }, (_, slot) => PlayerId.make(String(slot)) as string)
 
 /** What a command or a feed hands back: the message, the seat whose frame carries it, and what it came from. */
@@ -150,8 +153,9 @@ export function shell<E = never, R = never>(
   const scopes = new Map<string, Scope.Closeable>()
   /** Scopes whose node is gone. The next tick closes them, outside the fibers that run in them. */
   const closing: Scope.Closeable[] = []
-  const joining: { readonly path: string; readonly mounted: number; readonly child: Parameters<typeof open>[0] }[] = []
-  const plans = new Map<string, unknown>()
+  const joining: { readonly path: string; readonly mounted: number; readonly child: Selected }[] = []
+  /** What each session node of the newest commit asks for. A running session follows the parts that stay live. */
+  const plans = new Map<string, Selected["session"]>()
   const given = new Map<string, Input>()
   /** Which station of this machine speaks for the roster member an online session was given. */
   const talking = new Map<string, number>()
@@ -181,10 +185,7 @@ export function shell<E = never, R = never>(
     checkpointOf: path => sessions.get(path)?.checkpoint(),
     linkAt: path => links.get(path),
     replaces,
-    inside: (path, plan) => {
-      plans.set(path, plan)
-      return shows(path, sessions.get(path)?.state)
-    }
+    inside: path => shows(path, sessions.get(path)?.state)
   })
 
   /** What a session node shows of its session, at one commit of it. */
@@ -265,15 +266,17 @@ export function shell<E = never, R = never>(
 
   /** Open a session for every session node the commit selected, and close the ones it dropped. */
   function reconcile() {
+    plans.clear()
     const wanted = new Map<string, number>()
     for (const live of game.nodes(state)) {
       if (live.session === undefined) continue
       const { path, mounted } = live.node
       wanted.set(path, mounted)
-      const child = live.session as Parameters<typeof open>[0]
+      const child = live.session as Selected
+      plans.set(path, child.session)
       // Another life of the same path is another session: the old one goes before the new one opens.
       if (life.get(path) === mounted) {
-        // `frozen` is the one part of a plan that stays live, so a tree can stop the clock of its own game.
+        // `frozen` is a live part of a plan, so a tree can stop the clock of its own game.
         const running = sessions.get(path)
         if (running?.plan.mode === "local") running.freeze(child.session.frozen)
         continue
@@ -332,7 +335,7 @@ export function shell<E = never, R = never>(
   }
 
   /** Ask the room for a link, then show the projection it sends. A replicated peer never runs the simulation. */
-  function joinReplica(path: string, mounted: number, child: Parameters<typeof open>[0]) {
+  function joinReplica(path: string, mounted: number, child: Selected) {
     return Effect.gen(function*() {
       const scene = recordOf(child.logic)
       const contract = shownBy(child.logic)
@@ -358,7 +361,7 @@ export function shell<E = never, R = never>(
   }
 
   /** Ask the room for a link, then run the match on it. One life asks once; losing the link does not retry. */
-  function joinRoom(path: string, mounted: number, child: Parameters<typeof open>[0]) {
+  function joinRoom(path: string, mounted: number, child: Selected) {
     return Effect.gen(function*() {
       if (child.session.mode === "replica") return yield* joinReplica(path, mounted, child)
       const transport = yield* Transport
@@ -391,12 +394,18 @@ export function shell<E = never, R = never>(
     }))
   }
 
-  /**
-   * What one session gets of one seat's raw frame: the local pass, without the choices no scene behind that session
-   * lists. A choice holds what a player picked or typed, so one only a local scene hears never leaves this machine.
-   */
+  /** What one session is sent of one seat's raw frame: the local pass, then what the plan of the session makes of it. */
   function passed(input: Input, path: string, seat: string): Frame {
-    const frame = game.pass(state, input, path, seat)
+    const frame = withoutPrivate(game.pass(state, input, path, seat), path)
+    const mapping = plans.get(path)?.input
+    return mapping ? mapping["~arcadekit/Mapping"](frame, seats.indexOf(seat)) : frame
+  }
+
+  /**
+   * A frame without the choices no scene behind this session lists. A choice holds what a player picked or typed, so
+   * one only a local scene hears never leaves this machine.
+   */
+  function withoutPrivate(frame: Frame, path: string): Frame {
     const actions = Object.entries(frame.actions)
     if (!actions.some(([, entry]) => isChosen(entry))) return frame
     const listed = new Set(game.nodes(state).flatMap(live => live.remote?.at === path ? live.scene.input ?? [] : []))
@@ -404,6 +413,10 @@ export function shell<E = never, R = never>(
       ...frame, actions: Object.fromEntries(actions.filter(([action, entry]) => !isChosen(entry) || listed.has(action)))
     }
   }
+
+  /** What a tick fails with when something of the game threw in it. */
+  const failed = (cause: unknown) =>
+    cause instanceof TickFailed ? cause : new TickFailed({ tick: state.tick + 1, cause })
 
   function tick(sampled: Readonly<Record<string, Frame>>) {
     return Effect.gen(function*() {
@@ -413,8 +426,12 @@ export function shell<E = never, R = never>(
       pressed.clear()
       const input: Input = { roster: seats, frames: raw }
       const parts = new Map<string, Readonly<Record<string, Frame>>>()
-      for (const path of sessions.keys()) {
-        parts.set(path, Object.fromEntries(seats.map(seat => [seat, passed(input, path, seat)])))
+      try {
+        for (const path of [...sessions.keys(), ...replicas.keys()]) {
+          parts.set(path, Object.fromEntries(seats.map(seat => [seat, passed(input, path, seat)])))
+        }
+      } catch (cause) {
+        return yield* Effect.fail(failed(cause))
       }
       const confirmed: Fact[] = []
       for (const [path, running] of sessions) {
@@ -446,7 +463,7 @@ export function shell<E = never, R = never>(
           tick: shown.before.tick, seed: 0, roster: [], spent: {},
           nodes: [shownNode(path, shown.scene, shown.before).node]
         })
-        const outcome = yield* Effect.exit(shown.peer.send(passed(input, path, seat)))
+        const outcome = yield* Effect.exit(shown.peer.send(parts.get(path)?.[seat] ?? neutral))
         if (Exit.isFailure(outcome)) {
           ended(path, "lost", String(Cause.squash(outcome.cause)))
         }
@@ -474,9 +491,7 @@ export function shell<E = never, R = never>(
           watched: (path, key, stream, seat) => feeds.push({ node: nodes.get(path)!, key, stream, seat })
         })
       } catch (cause) {
-        return yield* Effect.fail(
-          cause instanceof TickFailed ? cause : new TickFailed({ tick: state.tick + 1, cause })
-        )
+        return yield* Effect.fail(failed(cause))
       }
       reconcile()
       // A node that is gone takes its link with it, which is what leaves the room.

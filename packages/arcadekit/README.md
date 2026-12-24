@@ -122,6 +122,8 @@ const page = Effect.runFork(Effect.scoped(Browser.run(AppView, element, { action
 
 For two players on one machine pass `seats: 2` to the session and to the page and give an action other keys for seat 1. `Input.Bindings` is a built-in scene that lets a player change them. See [Gate Rush](https://github.com/lucasthevenet/arcadekit/blob/main/examples/input/input.ts).
 
+When the camera can turn, `Input.map` turns the stick before the rules, a recording or another machine gets it. Give the result to the session as `input`. See [Turn a stick by the camera](https://arcadekit.dev/guides/input/#turn-a-stick-by-the-camera).
+
 ## Save and resume
 
 A session's checkpoint is a JSON string. A local scene reads it with `$.checkpoint("rink")` and passes it back as `resume` on the next `Session.local`.

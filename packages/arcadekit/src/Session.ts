@@ -1,6 +1,7 @@
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import type * as Scope from "effect/Scope"
+import type { Mapping } from "./input/map.js"
 import { InvalidCheckpoint } from "./internal/errors.js"
 import * as Kernel from "./internal/kernel/session.js"
 import { reads, type Reads } from "./internal/kernel/reading.js"
@@ -49,7 +50,17 @@ export interface Running<E = never, R = never> extends Kernel.Running<E, R> {}
  */
 export const at = (commit: State): Reads => reads(() => commit)
 
-export interface LocalOptions {
+/** How the frames of this machine enter a session. */
+interface Submission {
+  /**
+   * What `Input.map` makes of this machine's frames before the session is sent them. The option is live, so it may
+   * close over the model of the scene that selects the session: the yaw of its camera, or an inverted stick. The tree
+   * applies it. A session a host drives itself takes its frames as they are.
+   */
+  readonly input?: Mapping
+}
+
+export interface LocalOptions extends Submission {
   /** Seat n plays roster slot n. The option is live: raising it admits a player, lowering it lets one leave. */
   readonly seats?: number
   readonly seed?: number
@@ -63,7 +74,7 @@ export interface LocalOptions {
   readonly resume?: string
 }
 
-export interface OnlineOptions {
+export interface OnlineOptions extends Submission {
   readonly room: string
   readonly seats?: number
 }
@@ -144,7 +155,7 @@ export function online<S extends Root, U, B, R>(
     Kernel.Child<Scene.Logic<S, U, B, R | Transport>>
 }
 
-export interface ReplicaOptions {
+export interface ReplicaOptions extends Submission {
   readonly room: string
   /** Stations of this machine, as `Session.online` counts them. Zero asks the room to be shown the match only. */
   readonly seats?: number

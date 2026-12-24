@@ -29,4 +29,6 @@ Viewports use top-left pixel coordinates and exclude the far edges. Convert clie
 
 `Camera3D.make` takes a viewport, eye, target, optional up, positive near and far distances and either a perspective vertical field of view in radians or an orthographic height. It uses right-handed coordinates looking down local −Z. `worldToScreen` includes depth from zero to one inside the frustum. Pass that depth to `screenToWorld` or call `ray(point)` for a normalized picking ray starting at the near plane.
 
+To steer in the direction the camera looks, [turn the stick](/guides/input/#turn-a-stick-by-the-camera) before the simulation gets it.
+
 Run `pnpm run test:camera` for touch picking on scaled surfaces and `pnpm run bench:camera` for follow and projection timings.

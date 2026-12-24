@@ -10,7 +10,8 @@ const rules: readonly Sabotage[] = [
   // The local pass: what a session is left of a raw frame
   { rule: "routing runs after framing instead of before", breaks: "blocks boats while the countdown",
     file: "internal/kernel/local.ts",
-    edits: [["[seat, passed(input, path, seat)]", "[seat, input.frames[seat] ?? neutral]"]] },
+    edits: [["withoutPrivate(game.pass(state, input, path, seat), path)",
+      "withoutPrivate(input.frames[seat] ?? neutral, path)"]] },
   { rule: "a session is sent the choices only a local scene hears", breaks: "sends the room the choices its scenes list",
     file: "internal/kernel/local.ts", edits: [["!isChosen(entry) || listed.has(action)", "!isChosen(entry) || listed.has(action) || true"]] },
   { rule: "a click reaches a session past the captures of the scenes around it",
@@ -82,6 +83,32 @@ const rules: readonly Sabotage[] = [
     breaks: "a view that places a child on a held action",
     file: "internal/kernel/program.ts",
     edits: [["changed, shown, routed)", "changed, shown, () => 0 * routed(\"\", \"\"))"]] },
+
+  // What a tree makes of a frame before a session has it
+  { rule: "a session is sent the frame as it was sampled", breaks: "is sent each seat's frame as the tree maps it",
+    file: "internal/kernel/local.ts",
+    edits: [["    return mapping ? mapping[\"~arcadekit/Mapping\"](frame, seats.indexOf(seat)) : frame", "    void mapping\n    return frame"]] },
+  { rule: "a session keeps the mapping it opened with", breaks: "is sent the stick as the camera turned it",
+    file: "internal/kernel/local.ts",
+    edits: [["    plans.clear()\n", ""],
+      ["      plans.set(path, child.session)\n", "      if (!plans.has(path)) plans.set(path, child.session)\n"]] },
+  { rule: "a replicated peer sends the frame as it was sampled", breaks: "sends its steering as the tree maps it",
+    file: "internal/kernel/local.ts",
+    edits: [["shown.peer.send(parts.get(path)?.[seat] ?? neutral)", "shown.peer.send(game.pass(state, input, path, seat))"]] },
+  { rule: "a mapping that throws takes the page down", breaks: "fails the tick when the mapping throws",
+    file: "internal/kernel/local.ts",
+    edits: [["        return yield* Effect.fail(failed(cause))\n      }\n      const confirmed",
+      "        return yield* Effect.die(cause)\n      }\n      const confirmed"]] },
+  { rule: "a mapping moves an axis past its end", breaks: "is sent each seat's frame as the tree maps it",
+    file: "input/map.ts", edits: [["scalar(value as number, action.control.steps)", "scalar(0, undefined) + (value as number)"]] },
+  { rule: "a mapping drops what is no axis without a word", breaks: "refuses to be sent anything but axes",
+    file: "input/map.ts",
+    edits: [["throw new TypeError(`${action?.id ?? name} is not an axis. Only an axis can be mapped`)", "return []"]] },
+  { rule: "an axis a wheel is mapped to is held", breaks: "counts every notch of a mapped wheel once",
+    file: "input/map.ts", edits: [["        else turned[action] = at", "        else if (action in turned) turned[action] = at"]] },
+  { rule: "a wheel at rest turns once it is mapped", breaks: "counts every notch of a mapped wheel once",
+    file: "input/map.ts",
+    edits: [["        if (level(actions[action]) === at) delete turned[action]\n        else turned[action] = at", "        turned[action] = at"]] },
 
   // What a session confirmed
   { rule: "what a session confirmed is delivered twice", breaks: "hears each lap of its own player once",
@@ -282,6 +309,7 @@ const suites = [
   "test/scene-seats.test.ts",
   "test/scene-policy.test.ts", "test/scene-feeds.test.ts", "test/scene-save.test.ts",
   "test/scene-paint.test.ts", "test/scene-audio.test.ts", "test/scene-replica.test.ts",
+  "test/scene-steering.test.ts",
   "test/timers.test.ts", "test/actions.test.ts"
 ]
 

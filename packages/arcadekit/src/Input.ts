@@ -1,5 +1,6 @@
 export * from "./input/actions.js"
 export * from "./input/Devices.js"
 export * from "./input/frame.js"
+export * from "./input/map.js"
 export * from "./input/rebinding.js"
 export * from "./input/sampler.js"

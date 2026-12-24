@@ -160,6 +160,93 @@ Move the stick toward the center. Inside the shaded dead zone, `Steer` stays at 
 
 The value leaves the dead zone from zero, and full deflection stays full. The host shapes the stick when it samples the device, before the strongest source is chosen. A drifting stick therefore never beats a key.
 
+## Turn a stick by the camera
+
+When the camera can turn, a player who pushes the stick forward means away from the camera. The rules cannot know where it points, because a camera belongs to one machine. Turn the stick before the session gets it. `Input.map` says how, and every session takes it as `input`.
+
+```ts
+import { Schema } from "effect"
+import { Input, Scene, Session } from "arcadekit"
+import { Vec2 } from "arcadekit/math"
+
+const Walk = Input.actions("Walk", {
+  MoveX: Input.axis([Input.keys("KeyA", "KeyD"), Input.padAxis("LeftX")]),
+  MoveY: Input.axis([Input.keys("KeyW", "KeyS"), Input.padAxis("LeftY")])
+})
+const Orbit = Input.actions("Orbit", {
+  Turn: Input.axis([Input.keys("KeyQ", "KeyE"), Input.padAxis("RightX")])
+})
+
+const Meadow = Scene.simulation({
+  name: "Meadow",
+  input: Walk,
+  model: Schema.Struct({ x: Schema.Finite, y: Schema.Finite })
+})
+const MeadowLogic = Meadow.logic({
+  init: () => ({ x: 0, y: 0 }),
+  step: $ => $.evolve({
+    x: x => x + $.input.MoveX * $.dt,
+    y: y => y + $.input.MoveY * $.dt
+  })
+})
+
+/** The page holds the camera of this machine. The yaw is in radians. */
+const Page = Scene.local({
+  name: "Page",
+  input: Orbit,
+  model: Schema.Struct({ yaw: Schema.Finite })
+})
+const PageLogic = Page.logic({
+  init: () => ({ yaw: 0 }),
+  step: $ => $.evolve({ yaw: yaw => yaw + 2 * $.input.Turn * $.dt }),
+  children: ({ model }) => ({
+    meadow: Session.local(MeadowLogic, {
+      input: Input.map(Walk, ({ MoveX, MoveY }) => {
+        const stick = Vec2.rotate(Vec2.make(MoveX, MoveY), model.yaw)
+        // Two keys at once are no faster than one.
+        const length = Math.max(1, Vec2.length(stick))
+        return { MoveX: stick.x / length, MoveY: stick.y / length }
+      })
+    })
+  })
+})
+```
+
+- The mapping runs once each time the page samples the controls. The session, a replay and the other machines of an [online match](/guides/multiplayer/) get the turned stick, and a rollback never turns it again.
+- The option is live. It may use the model of the scene that selects the session, like `model.yaw` here.
+- Return the axes to change. The others stay as they are. Buttons can be read but not changed. The second argument is the seat.
+- It works on what [captures](#decide-who-receives-input) have left. While a menu holds the stick, the mapping finds it centered.
+
+Turn the stick inside the simulation instead when the rules need to know where a player looks, for example to aim or to see who faces whom. Send the angle on an axis of its own. One without sources moves only through the mapping.
+
+```ts
+const Aim = Input.actions("Aim", {
+  Look: Input.axis([], { steps: 2048 })
+})
+const Archer = Scene.simulation({
+  name: "Archer",
+  input: { ...Walk, ...Aim },
+  model: Schema.Struct({ at: Vec2.schema, yaw: Schema.Finite })
+})
+const ArcherLogic = Archer.logic({
+  init: () => ({ at: Vec2.zero, yaw: 0 }),
+  step($) {
+    const { MoveX, MoveY, Look } = $.input
+    const yaw = Look * Math.PI
+    const walk = Vec2.rotate(Vec2.make(MoveX, MoveY), yaw)
+    const at = Vec2.add($.model.at, Vec2.scale(walk, $.dt))
+    return $.set({ at, yaw })
+  }
+})
+
+/** The yaw of the page's camera, from -π to π. */
+const aimed = (yaw: number) => Session.local(ArcherLogic, {
+  input: Input.map(Aim, () => ({ Look: yaw / Math.PI }))
+})
+```
+
+Every machine has to come to the same result there. Use `Vec2.rotate`, or `Scalar.sin` and `Scalar.cos`, from [the math module](/guides/math/). The last digit of `Math.sin` can differ from browser to browser.
+
 ## Several players on one machine
 
 A **seat** is a place to play at this machine. Pass `{ seats: 2 }` to `Browser.run`. Give a seat its own defaults where two players share a device.

@@ -15,7 +15,7 @@
 `children` returns the scenes the current state needs, by name. It runs after every commit. A child that is still returned keeps its state. One that is no longer returned is closed, with its timers and running Effects. There is no push or pop.
 
 - `Scene.child(logic, { props, key })` selects a child of the same tier.
-- `Session.local(logic, { props, seats, seed, frozen, resume, key })` selects a simulation from a local scene. `frozen` stops its clock.
+- `Session.local(logic, { props, seats, seed, frozen, resume, input, key })` selects a simulation from a local scene. `frozen` stops its clock, and `input` [turns a stick by the camera](./browser.md).
 - An array selects a collection. Give each a `key`.
 - Write `condition && Scene.child(...)`. `false` means no child.
 - Change the `key` to start a child again from `init`.

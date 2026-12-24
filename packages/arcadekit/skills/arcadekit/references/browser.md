@@ -89,6 +89,8 @@ The strongest source wins, so a keyboard and a pad can both be plugged in. Give 
 
 A wheel says how far it turned, and every other axis source says where it is. Add up a wheel axis in `step`: `zoom: zoom => zoom + $.input.Zoom`. An online session counts every notch once. In a frame built by hand, name the axis in `turned` as well as in `actions`: `{ actions: { [Lens.Zoom.id]: 1 }, turned: { [Lens.Zoom.id]: 0 }, groups: [], messages: [] }`.
 
+When the camera turns, turn the stick before the session gets it. `Input.map(group, change)` returns new values for the axes of a group, and every session takes it as the live option `input`. Rotate with `Vec2.rotate` from `arcadekit/math`. If the rules need to know where the player looks, map the angle onto an axis without sources, `Look: Input.axis([])`, and rotate in `step`. Keep `Math.sin` and `Math.cos` out of a simulation, because browsers round them differently. Read [Turn a stick by the camera](https://arcadekit.dev/guides/input/#turn-a-stick-by-the-camera).
+
 Pass every group to `Browser.run(view, element, { actions })`. Draw controls that show where to touch. Focus the game for keyboard input. Losing focus releases every control. Provide `Input.layerBindings` to let players rebind actions and keep their choices.
 
 Read [Input and local players](https://arcadekit.dev/guides/input/).

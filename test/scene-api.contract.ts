@@ -110,6 +110,9 @@ Scene.simulation({ name: "Jail", captures: [System.Pause] })
 // @ts-expect-error Nor a group that contains one.
 Scene.simulation({ name: "Jail", captures: [Sail, System] })
 Scene.simulation({ name: "Modal", captures: "all" })
+Input.map(Sail, ({ Steer, Boost }) => ({ Steer: Boost ? 0 : -Steer }))
+// @ts-expect-error A press belongs to the device that made it, so a mapping reads a button and never sets one.
+Input.map(Sail, () => ({ Boost: true }))
 
 // 10. Handlers.
 class Tilt extends Message.make("Tilt", { by: Schema.Int }) {}

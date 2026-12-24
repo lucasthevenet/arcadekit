@@ -1,5 +1,5 @@
 import { freeze } from "../internal/data.js"
-import { sampled } from "../internal/input.js"
+import { clamp, sampled, scalar } from "../internal/input.js"
 import { type Action, type AxisSource, type Binding, type ButtonSource, type Group, sourcesOf, type StickOptions, type Zone } from "./actions.js"
 import type { Entry, Frame } from "./frame.js"
 import type { GamepadState, Pointer, Receiver } from "./Devices.js"
@@ -52,13 +52,6 @@ const within = (zone: Zone, at: { readonly x: number; readonly y: number }) =>
 
 /** A notch of a typical wheel, in CSS pixels. One notch is a full step of a wheel axis. */
 const notch = 100
-
-const clamp = (n: number) => Number.isFinite(n) ? Math.min(1, Math.max(-1, n)) : 0
-
-function scalar(n: number, steps: number | undefined) {
-  const value = clamp(n)
-  return (steps ? Math.round(value * steps) / steps : value) || 0
-}
 
 /** The value of a stick after its dead zone and its curve, so that it leaves the dead zone from 0 without a jump. */
 function shaped(n: number, { deadZone = 0, curve = 1 }: StickOptions) {

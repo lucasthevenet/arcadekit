@@ -174,7 +174,7 @@ export interface ProgramOptions {
   /** Local tier only: the view of the root. Every other view is learned from the view above it. */
   readonly view?: Sight
   /** Local tier only: what a session node shows of the simulation inside it, as it stands when asked. */
-  readonly inside?: (path: string, plan: unknown) => Inside | undefined
+  readonly inside?: (path: string) => Inside | undefined
   /** Local tier only: the checkpoint of the session a node selected, by that node's path. */
   readonly checkpointOf?: (path: string) => string | undefined
   /** Local tier only: how the session a node selected stands with its room, so a view can place a child on it. */
@@ -278,7 +278,7 @@ export function program(root: Record_, {
         }
         return
       }
-      const seen = show?.(at.path, child.session)
+      const seen = show?.(at.path)
       if (!seen) return
       visitor.arrive(seen, next)
       const seats = seen.seats ?? seatsOf(seen.roster)
