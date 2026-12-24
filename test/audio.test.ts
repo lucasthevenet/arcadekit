@@ -18,6 +18,21 @@ const withAudio = <E>(
 const sound = Asset.sound("data:audio/wav,clip")
 const loop = { loop: true }
 
+function gestureDevice(unlock: (attempt: number) => Effect.Effect<void, Audio.AudioError>, state: Audio.State = "suspended") {
+  const log = { attempts: 0, played: [] as string[] }
+  const layer = Layer.effect(Audio.Mixer, Audio.make({
+    state: () => state, suspend: Effect.void, listener() {}, gain() {}, prepare: () => Effect.void,
+    unlock: Effect.suspend(() => Effect.andThen(unlock(++log.attempts), Effect.sync(() => { state = "running" }))),
+    channel: media => Effect.succeed({
+      gain() {}, spatial() {}, pan() {}, start: () => Effect.sync(() => { log.played.push(media.url) })
+    })
+  }))
+  return { log, layer }
+}
+const gesture = (target: EventTarget, name = "pointerdown") => Effect.andThen(
+  Effect.sync(() => target.dispatchEvent(new globalThis.Event(name))), Effect.sleep(5)
+)
+
 it.live("one-shots share a leaseable clip, release on end and finish even without a device", () =>
   withAudio(Effect.gen(function*() {
     yield* Audio.prepare(sound)
@@ -130,6 +145,78 @@ it.live("the gesture helper unlocks on first interaction and removes its listene
     yield* Audio.unlock
     yield* Audio.play(sound)
   }), { suspended: true }), 4000)
+
+it.live("a title screen starts its current track once, on the first gesture that unlocks the device", () => {
+  const { layer, log } = gestureDevice(attempt =>
+    attempt === 1 ? Effect.fail(new Audio.AudioError({ reason: "device" })) : Effect.void)
+  return Effect.gen(function*() {
+    const target = new EventTarget()
+    const errors: string[] = []
+    const music = yield* Audio.music
+    let track = "/a"
+    const ready = yield* WebAudio.unlockOn(target, error => errors.push(error.reason))
+    yield* Effect.forkScoped(Effect.andThen(ready, Effect.suspend(() => music.transition(track))))
+    track = "/b"
+    yield* gesture(target)
+    assert.deepEqual(errors, ["device"])
+    assert.deepEqual(log.played, [])
+    yield* gesture(target)
+    assert.deepEqual(log.played, ["/b"])
+    yield* gesture(target, "keydown")
+    yield* gesture(target, "click")
+    assert.deepEqual(log.played, ["/b"])
+    assert.deepEqual(errors, ["device"])
+  }).pipe(Effect.provide(layer))
+}, 4000)
+
+it.live("an unlock that never settles does not block the next gesture", () => {
+  const { layer } = gestureDevice(attempt => attempt === 1 ? Effect.never : Effect.void)
+  return Effect.gen(function*() {
+    const target = new EventTarget()
+    const ready = yield* WebAudio.unlockOn(target)
+    yield* gesture(target)
+    assert.equal((yield* Audio.stats).state, "suspended")
+    yield* gesture(target, "click")
+    assert.equal((yield* Audio.stats).state, "running")
+    yield* ready
+  }).pipe(Effect.provide(layer))
+}, 4000)
+
+it.live("a running device is ready without a gesture and gestures leave it alone", () => {
+  const { layer, log } = gestureDevice(() => Effect.void, "running")
+  return Effect.gen(function*() {
+    const target = new EventTarget()
+    yield* yield* WebAudio.unlockOn(target)
+    yield* gesture(target)
+    assert.equal(log.attempts, 0)
+  }).pipe(Effect.provide(layer))
+}, 4000)
+
+it.live("closing the scope before the device unlocks never notifies a waiter outside it", () => {
+  const settle = Deferred.makeUnsafe<void>()
+  const { layer, log } = gestureDevice(() => Deferred.await(settle))
+  return Effect.gen(function*() {
+    const target = new EventTarget()
+    let notified = 0
+    const open = Effect.gen(function*() {
+      const scope = yield* Scope.make()
+      const ready = yield* WebAudio.unlockOn(target).pipe(Scope.provide(scope))
+      yield* Effect.forkScoped(Effect.andThen(ready, Effect.sync(() => { notified++ })))
+      return scope
+    })
+    yield* Scope.close(yield* open, Exit.void)
+    yield* gesture(target)
+    assert.equal(log.attempts, 0)
+    const inFlight = yield* open
+    yield* gesture(target)
+    assert.equal(log.attempts, 1)
+    yield* Scope.close(inFlight, Exit.void)
+    yield* Deferred.succeed(settle, undefined)
+    yield* gesture(target)
+    assert.equal(notified, 0)
+    assert.equal((yield* Audio.stats).state, "suspended")
+  }).pipe(Effect.provide(layer))
+}, 4000)
 
 it.live("Web Audio reports a typed initialization failure on a headless host", () => Effect.gen(function*() {
   const error = yield* Effect.flip(Effect.scoped(WebAudio.make()))

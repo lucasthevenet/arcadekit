@@ -1,3 +1,4 @@
+import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import type * as Scope from "effect/Scope"
@@ -195,31 +196,52 @@ export function make(settings: Settings = {}) {
 
 export const layer = (settings?: Settings) => Layer.effect(Audio.Mixer, make(settings))
 
-/** Resume inside the gesture callback, before yielding to the game or awaiting other work. */
-export function unlockOn(target: EventTarget, onError?: (error: Audio.AudioError) => void) {
+/**
+ * Resume the device inside the player's first gesture and learn when that worked.
+ *
+ * A browser keeps a new device suspended until the player acts, and only some gestures count. Every pointer press, key
+ * press and click on `target` therefore tries again, inside the event callback, until one attempt succeeds. A failed
+ * attempt goes to `onError` and the next gesture tries again.
+ *
+ * This installs the listeners and yields a second effect, which waits for the attempt that succeeds. When the device
+ * already runs, that effect is complete from the start and no listeners are installed.
+ *
+ * Closing this scope removes the listeners. If it closes before an attempt succeeds, the second effect never completes,
+ * so fork whatever waits for it in the same scope.
+ *
+ * @category Lifetime
+ * @since 1.0.0-alpha.3
+ */
+export function unlockOn(
+  target: EventTarget,
+  onError?: (error: Audio.AudioError) => void
+): Effect.Effect<Effect.Effect<void>, never, Audio.Mixer | Scope.Scope> {
   return Effect.gen(function*() {
     const mixer = yield* Audio.Mixer
+    if ((yield* mixer.stats).state === "running") return Effect.void
     const scope = yield* Effect.scope
+    const ready = yield* Deferred.make<void>()
     const events = ["pointerdown", "keydown", "click"]
-    let pending = false
+    // An object, because the EventTarget of Node ignores a boolean when it removes a listener.
+    const options = { capture: true }
     const remove = () => {
-      for (const name of events) target.removeEventListener(name, resume, true)
+      for (const name of events) target.removeEventListener(name, resume, options)
     }
+    // An attempt made without user activation can stay pending forever, so it must not hold back the next gesture.
     function resume() {
-      if (pending) return
-      pending = true
-      const task = Effect.match(mixer.unlock, {
-        onSuccess: remove,
-        onFailure: error => { pending = false; onError?.(error) }
+      const task = Effect.matchEffect(mixer.unlock, {
+        onSuccess: () => Effect.andThen(Effect.sync(remove), Deferred.succeed(ready, undefined)),
+        onFailure: error => Effect.sync(() => onError?.(error))
       })
       Effect.runSync(Effect.forkIn(task, scope, { startImmediately: true }))
     }
     yield* Effect.acquireRelease(
       Effect.sync(() => {
-        for (const name of events) target.addEventListener(name, resume, true)
+        for (const name of events) target.addEventListener(name, resume, options)
       }),
       () => Effect.sync(remove)
     )
+    return Deferred.await(ready)
   })
 }
 
