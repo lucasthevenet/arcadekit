@@ -2,7 +2,7 @@
 
 ## Give each scene a view
 
-`Canvas.scene(logic).make({ view })` draws a scene. The view receives `h` and the scene's `model`. It returns nodes and placed children in paint order. Return `null` or `false` for gaps. Keep views pure, because a frame can be skipped or drawn twice.
+`Canvas.scene(logic).make({ view })` draws a scene. The view receives `h` and the scene's `model`. It returns nodes and placed children in paint order. Return `null` or `false` for gaps. Keep views pure. A frame can be skipped or drawn twice, and a view also runs once per tick without drawing, to say which children it places. Put what must happen once per frame, such as moving a film on, in a callback that draws: the one of `h.paint`, or `beforeRender` of a GPU renderer.
 
 | Helper | Use |
 | --- | --- |
@@ -13,6 +13,7 @@
 | `h.predicted.get(Other)`, `h.confirmed.get(Other)`, `h.confirmed.model` | Read the other state: `predicted` in the view of a local scene, `confirmed` in a view inside the match. See [Multiplayer](./multiplayer.md). |
 | `h.props`, `h.key`, `h.tick`, `h.world` | This scene's own data |
 | `h.lerp(m => m.x)` | A value between the last two ticks, for smooth motion |
+| `h.cost` | Milliseconds of processor time the previous draw of this surface took, for `Quality.adaptive`. It is 0 when the view runs without drawing, and the controller skips a 0. Time on the graphics card is not in it. |
 | `h.seats` | The players of this machine. Place one HUD for each. |
 | `h.viewport(Board)` | Draw this scene with a renderer inside an HTML view |
 

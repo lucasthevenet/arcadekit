@@ -40,6 +40,9 @@ export interface Timing {
   readonly cost?: number
 }
 
+/** The least a draw costs. A browser rounds its clock, and zero is what a view reads when nothing was drawn. */
+const leastCost = 0.001
+
 /** A painted view threw while drawing. The host stops rather than failing again on every frame. */
 export class PaintFailed extends Data.TaggedError("PaintFailed")<{
   readonly scene: string
@@ -166,7 +169,11 @@ export type Helper<S extends Shape, U, B, H, N, Also = readonly []> =
     readonly alpha: number
     readonly dropped: number
     readonly backlog: number
-    /** Milliseconds the previous draw of this surface took. Feed it to `Quality.adaptive` to scale the resolution. */
+    /**
+     * Milliseconds of processor time the previous draw of this surface took. Time on the graphics card is not in it.
+     * Feed it to `Quality.adaptive` to scale the resolution. It is zero before the first draw and whenever the view
+     * runs without drawing, and the controller skips a zero.
+     */
     readonly cost: number
     /** Read one number of the model at `alpha` between the previous commit and this one. */
     readonly lerp: (read: (model: S["model"]) => number) => number
@@ -316,7 +323,7 @@ const Paint = Mount.make(
             } catch (cause) {
               registry.fail(new PaintFailed({ scene: name, cause }))
             } finally {
-              cost = performance.now() - started
+              cost = Math.max(performance.now() - started, leastCost)
             }
           }
         })
@@ -353,6 +360,12 @@ export interface Make<S extends Shape, U, B, R, H, N, X, W> {
     readonly size?: Size
     /** Milliseconds to blend the outgoing scene over the incoming one when this surface's scene is replaced. */
     readonly crossfadeMs?: number
+    /**
+     * What this panel shows. It runs once per displayed frame to draw, and once per commit **without drawing**, to
+     * learn which children it places. Then `h.cost` is 0 and `h.alpha` is 1, and what it returns is thrown away. So keep
+     * it free of side effects: whatever has to happen once per frame, such as moving a film on or using up a camera
+     * cut, belongs in a callback that draws, like the one of `h.paint` on a canvas or `beforeRender` of a GPU renderer.
+     */
     readonly view: (h: Helper<S, U, B, H, N, Also> & X, model: S["model"]) => A
   }): Painted<Logic<S, U, B, R>, R | W | Exclude<Services<A>, Provides<S, B>>, H, N>
 }

@@ -22,6 +22,17 @@ it("a bounded controller resists spikes, holds near budget and recovers with hea
   assert.throws(() => Quality.adaptive({ scales: [1, 1] }))
   assert.throws(() => Renderer.pixelRatio({ resolution: () => 0 }))
 })
+it("a controller skips a cost of zero, which says that nothing was drawn", () => {
+  const q = Quality.adaptive({ scales: [.5, 1], budgetMs: 10, window: 30 })
+  // A view runs once for a commit and once for a frame, and only the frame has a cost.
+  for (let i = 0; i < 29; i++) {
+    q.sample(0)
+    q.sample(12)
+  }
+  assert.equal(q.resolution(), 1)
+  assert.equal(q.sample(12), true)
+  assert.equal(q.resolution(), .5)
+})
 it.live("capability selection preserves preference order and reports no supported renderer", () => Effect.gen(function*() {
   const caps = { ...(yield* Quality.probe), webgl2: true }
   const chosen = Effect.runSync(Quality.select(caps, [
