@@ -562,6 +562,10 @@ export function program(root: Record_, {
     let settled = new Map(order.map(live => [live, live.node.model]))
     let outbox: (Mail & { readonly sender: Live; readonly cause: string | null })[] = []
     let facts: (Fact & { readonly sender: Live })[] = []
+    /** The feeds a scene has stopped in this tick. What one of them had already handed over is not heard after that. */
+    const stopped = new Map<Live, Set<string>>()
+    /** Whose frames bring messages: any seat's to a local scene, and to a simulation those of its authority alone. */
+    const speakers = tier === "local" ? roster : authority === undefined ? [] : [authority]
     /** By the sender's place in the tree. The sort is stable, so what one sender did stays in call order. */
     const ordered = <A extends { readonly sender: Live }>(sent: readonly A[]) =>
       sent.toSorted((a, b) => order.indexOf(a.sender) - order.indexOf(b.sender))
@@ -616,7 +620,10 @@ export function program(root: Record_, {
       const seat = live.owner ?? live.node.opener ?? cause ?? player ?? roster[0]
       if (seat === undefined) return
       for (const effect of end.effects) probe.ran?.(live.node.path, effect, seat)
-      for (const { key, stream } of end.feeds) probe.watched?.(live.node.path, key, stream, seat)
+      for (const { key, stream } of end.feeds) {
+        if (stream === null) stopped.set(live, (stopped.get(live) ?? new Set()).add(key))
+        probe.watched?.(live.node.path, key, stream, seat)
+      }
       for (const raised of end.presses) probe.pressed?.(raised, seat)
     }
 
@@ -673,18 +680,18 @@ export function program(root: Record_, {
         own.timers = own.timers.filter(timer => timer !== due)
         run(live, due.tag, scene.update?.[due.tag], { body: due.body ?? null })
       }
-      for (const player of roster) {
-        for (const message of frames[player]?.messages ?? []) {
+      for (const speaker of speakers) {
+        for (const message of frames[speaker]?.messages ?? []) {
           const note = noteOf(message)
           if (note === undefined || note.to !== node.path) continue
-          // A simulation is told things by its authority alone. Whatever a player does there is input.
+          if (note.feed !== undefined && stopped.get(live)?.has(note.feed)) continue
+          // The authority speaks to a scene whoever owns it. Whatever a player does in a simulation is input.
           const admitted = tier === "local"
-            ? scene.update?.[note.tag] !== undefined && listens(live, player)
-            : player === authority && scene.authorized?.includes(note.tag) === true &&
-              (live.owner === null || live.owner === player)
+            ? scene.update?.[note.tag] !== undefined && listens(live, speaker)
+            : scene.authorized?.includes(note.tag) === true
           if (!admitted) continue
           const body = bodyOf(scene, note)
-          if (body !== Dropped) run(live, note.tag, scene.update?.[note.tag], { cause: player, body })
+          if (body !== Dropped) run(live, note.tag, scene.update?.[note.tag], { cause: speaker, body })
         }
       }
       const handled = new Set<string>()

@@ -262,6 +262,16 @@ describe("prediction", () => {
     expect(game.progress()).toMatchObject({ confirmed: 0, predicted: 6 })
     expect(game.state.nodes[0]!.model).toEqual({ taps: 1, down: 6 })
   }))
+
+  it.effect("makes up nothing for a member another machine plays", () => Effect.gen(function*() {
+    const game = yield* Session.run(Session.online(TapsLogic, { room: "taps", seats: 2 }), { role: "client" })
+    // Only the authority may act for somebody else. Here it would still count beside the frame that member sent.
+    game.press("1", Pad.Go)
+    yield* game.tick({ "0": Input.neutral })
+    game.line.submit(1, "1", Input.neutral)
+    yield* game.confirm(1)
+    expect(game.confirmed.nodes[0]!.model).toEqual({ taps: 0, down: 0 })
+  }))
 })
 
 describe("the timeline", () => {

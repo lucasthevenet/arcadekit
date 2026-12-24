@@ -23,6 +23,8 @@ export interface Note {
   readonly to: string
   readonly tag: string
   readonly body?: unknown
+  /** Local tier only: the key of the feed it came from. A scene that has stopped the feed does not hear it. */
+  readonly feed?: string
 }
 
 /** What a scene emitted in a committed tick, as a local scene and a policy hear it. */
@@ -39,7 +41,10 @@ export interface Input {
   readonly frames: Readonly<Record<string, Frame>>
   /** Local tier only: what the scenes of a session emitted in ticks it has just confirmed. */
   readonly confirmed?: readonly Fact[]
-  /** The member whose frame may carry `Message.authority`. Nobody by default. */
+  /**
+   * Whose frame may carry `Message.authority`. Nobody's by default. It may be no member, as a server is none, and then
+   * it has a frame only in a tick it says something in.
+   */
   readonly authority?: string
 }
 

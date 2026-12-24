@@ -49,7 +49,7 @@ const RadioLogic = Radio.logic({
 
 - `$.run` takes a plain Effect or a command. An Effect that succeeds with a message the scene accepts delivers it. Any other result is ignored.
 - A command can carry a rule for work that overlaps. With `Command.latest("route")` a newer request replaces an older one, so a slow answer never overwrites a fast one.
-- `$.watch(key, stream)` opens a stream under a key and does nothing while that key is already open. `$.unwatch(key)` closes it.
+- `$.watch(key, stream)` opens a stream under a key and does nothing while that key is already open. `$.unwatch(key)` closes it, and the scene hears nothing more from it.
 - Removing the scene interrupts its commands and closes its streams. A plain Effect runs to its end, as the last sound of a level should, and its answer is dropped.
 - A replay starts none of this, because a recording holds only the simulation.
 

@@ -287,6 +287,8 @@ it("gives the room and the party back when the page leaves and then goes away", 
       yield* story.click(Rally, Lounge.Leave)
       yield* alone(story, queue)
       yield* until(story, queue, () => queue.released() === 1)
+      // The search also says that the match is over, but the page has left it, and one practice is all it starts.
+      yield* settle(story, queue, 3)
       expect(yield* story.model(Rally)).toEqual({ room: null, searching: false, runs: 1 })
       expect(yield* status(story, "practice")).toBe("live")
       expect(queue.parties()).toBe(1)

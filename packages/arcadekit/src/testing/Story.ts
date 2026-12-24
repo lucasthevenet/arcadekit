@@ -148,7 +148,7 @@ function open(
   const recording: Input[] = []
 
   const own = (player: string) => actions.get(player) ?? actions.set(player, new Map()).get(player)!
-  /** The first member plays the authority, which any member could: a session names one of its own. */
+  /** The first member plays the authority. A story without members has an authority that plays nobody. */
   const frameOf = (player: string, slot: number): Frame =>
     raise({
       actions: Object.fromEntries(own(player)),
@@ -169,10 +169,13 @@ function open(
     tick(ticks = 1) {
       if (!Number.isSafeInteger(ticks) || ticks < 1) throw new RangeError("Expected a positive number of ticks")
       for (let i = 0; i < ticks; i++) {
+        const authority = members[0] ?? "0"
+        // An authority that plays nobody has a frame only in a tick it says something in, as in a session.
+        const speaking = members.length === 0 && notes.length > 0 ? [authority] : members
         const input: Input = {
           roster: members,
-          frames: Object.fromEntries(members.map((player, slot) => [player, frameOf(player, slot)])),
-          ...(members[0] !== undefined && { authority: members[0] })
+          frames: Object.fromEntries(speaking.map((player, slot) => [player, frameOf(player, slot)])),
+          authority
         }
         before = state
         last = input

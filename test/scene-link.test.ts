@@ -464,6 +464,10 @@ describe("the authority and a member it stops hearing", () => {
       const run = (times: number) => Effect.repeat(host.advance({ "1": Input.neutral }), { times: times - 1 })
       const taps = () => host.session.model(Race)?.taps
       const tap: Input.Frame = { actions: { "Link.Go": { held: true, pressed: true } }, groups: [], messages: [] }
+      const held = () => {
+        const go = host.session.line.confirmedInputs.at(-1)?.frames["0"]?.actions["Link.Go"]
+        return typeof go === "object" && "held" in go && go.held
+      }
       const send = (tick: number, frame: Input.Frame) => link.send(host.wire.input("harbor", "0", tick, frame))
       const heard = (count: number) =>
         Effect.gen(function*() { while (host.peers[0]!.received < count) yield* Effect.yieldNow })
@@ -479,17 +483,18 @@ describe("the authority and a member it stops hearing", () => {
       expect(taps()).toBe(1)
       yield* run(1)
       expect(taps()).toBe(12)
+      // The newest late frame says the button is down, so the host takes it as down.
+      expect(held()).toBe(true)
       yield* send(3, tap)
       yield* heard(5)
       yield* run(20)
       expect(taps()).toBe(12)
-      // What a late frame held is history: nothing holds the button afterwards.
-      expect(host.session.line.confirmedInputs.some(({ frames }) => {
-        const go = frames["0"]?.actions["Link.Go"]
-        return typeof go === "object" && "held" in go && go.held
-      })).toBe(false)
-      yield* Effect.sleep(5)
-      yield* client.settle
+      // The client has followed the match by itself since, and its newer frames let go of the button.
+      expect(held()).toBe(false)
+      while (client.session.confirmed.tick < host.session.confirmed.tick) {
+        yield* Effect.yieldNow
+        yield* client.settle
+      }
       expect(client.session.checkpoint()).toBe(host.session.checkpoint())
     }))))
 
@@ -513,6 +518,43 @@ describe("the authority and a member it stops hearing", () => {
       host.session.submit(Court, new Fined({ by: 5 }))
       yield* Effect.repeat(host.advance({ "1": Input.neutral }), { times: 9 })
       expect(host.session.model(Court)).toEqual({ fines: 5, waves: 2 })
+    }))))
+
+  it("keeps what a member does beside what is said and pressed for it on the host", () =>
+    Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+      const judged = Session.online(CourtLogic, { room: "court", seats: 2 })
+      const host = yield* SessionHost.host(judged, { match: "court", signature: "link/1", authority: "1" })
+      const [link, remote] = yield* Transport.pair()
+      yield* host.serve("1", remote)
+      const heard = (count: number) =>
+        Effect.gen(function*() { while (host.peers[0]!.received < count) yield* Effect.yieldNow })
+      const wave = (tick: number, by: number) =>
+        link.send(host.wire.input("court", "1", tick, Input.raise(Input.neutral, Pad.Wave({ by }))))
+      const court = () => host.session.model(Court)
+
+      // The member's frame of tick 1 is here before the host speaks, and its frame of tick 2 comes after the tick ran.
+      yield* wave(1, 1)
+      yield* heard(1)
+      host.session.submit(Court, new Fined({ by: 5 }))
+      host.session.press("1", Pad.Wave({ by: 10 }))
+      yield* host.advance()
+      expect(court()).toEqual({ fines: 5, waves: 11 })
+      host.session.submit(Court, new Fined({ by: 5 }))
+      host.session.press("0", Pad.Wave({ by: 100 }))
+      yield* host.advance()
+      expect(court()).toEqual({ fines: 10, waves: 111 })
+      yield* wave(2, 1)
+      yield* heard(2)
+      yield* host.advance()
+      expect(court()).toEqual({ fines: 10, waves: 112 })
+
+      // A choice that came too late for its own tick joins the same tick as the next answer.
+      yield* Effect.repeat(host.advance(), { times: 19 })
+      yield* wave(3, 1000)
+      yield* heard(3)
+      host.session.submit(Court, new Fined({ by: 5 }))
+      yield* Effect.repeat(host.advance(), { times: 19 })
+      expect(court()).toEqual({ fines: 15, waves: 1112 })
     }))))
 
   it("takes nothing for a tick before the link was served, and no more late frames than a window holds", () =>

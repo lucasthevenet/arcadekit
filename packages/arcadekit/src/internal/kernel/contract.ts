@@ -229,7 +229,7 @@ interface Effectful<S extends Shape, U, R> {
    */
   readonly watch: <A extends S["accepts"], R2>(key: string, stream: Stream.Stream<A, never, R2>) =>
     Step<S, U, R | Exclude<R2, Scope.Scope>>
-  /** Stop the feed under this key. */
+  /** Stop the feed under this key. The scene hears nothing more from it, not even what it had already sent. */
   readonly unwatch: (key: string) => Step<S, U, R>
   /**
    * Press a button, or make a choice, for the seat this handler ran for. It enters that seat's next frame as a device's

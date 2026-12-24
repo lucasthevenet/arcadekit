@@ -53,10 +53,12 @@ describe("Message.authority", () => {
   it.effect("lets no machine but the authority send one", () => Effect.gen(function*() {
     const game = yield* open("client")
     expect(() => game.submit(Judge, new Verdict({ ok: true }))).toThrow(/authority/)
-    // A story plays the authority itself, so a test can hand a scene the answer a policy would give.
-    const story = yield* Story.simulate(JudgeLogic, { roster: [one] })
-    story.submit(Judge, new Verdict({ ok: true }))
-    story.tick()
-    expect(story.model(Judge)).toEqual({ ok: true })
+    // A story plays the authority itself, so a test can hand a scene the answer a policy would give, players or none.
+    for (const roster of [[one], []]) {
+      const story = yield* Story.simulate(JudgeLogic, { roster })
+      story.submit(Judge, new Verdict({ ok: true }))
+      story.tick()
+      expect(story.model(Judge)).toEqual({ ok: true })
+    }
   }))
 })

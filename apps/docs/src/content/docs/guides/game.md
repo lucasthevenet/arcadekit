@@ -28,6 +28,8 @@ const running = Effect.runFork(Effect.scoped(Browser.run(WebCourt, game, { actio
 | `policies` | [Effects for confirmed messages](/guides/messages/#ask-a-service) of the sessions in the tree. |
 | `record` | Keep a [recording](/guides/replay/) of every session. |
 
+A rule or a view that throws ends the run and empties the element. `Browser.run` logs the cause first, so the console says which rule it was.
+
 A page that shows one game and nothing else needs no root of its own. `Browser.run(Browser.game(BoardView), element, options)` opens the simulation of that view. Use `Browser.attach` when a test or another host owns the clock. It returns a handle with `tick`, `draw` and `shell`.
 
 ## Keep practice playable while joining

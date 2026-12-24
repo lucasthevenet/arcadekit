@@ -61,17 +61,19 @@ A link closing leaves the seat intact, and serving a new connection on the same 
 ## Own the clock and the connections
 
 - **Clock.** `SessionHost.pace(host)` advances the match at its own rate until its scope closes. Its options take `maxSteps` and `backlog` to control catch-up. For a shared clock or a test, run `yield* host.advance()` once per tick instead. Set `dt` to the scene's seconds per tick on the host and on every client. A client at another rate is refused.
+- **Failure.** A rule or a policy that fails ends the match. `pace` logs the cause and the host closes every link, so each client learns that the match is over. The host takes no new connection after that. `pace` then fails with the same cause, for a server that restarts the match or reports it elsewhere.
 - **Confirmation.** The host confirms a tick when the frame of every member is in. `confirmationDelay` is the number of ticks it waits for a late one, half of `maxPrediction` by default. A smaller delay confirms sooner and leaves less time for a slow link.
 - **Members.** `host.members` lists the roster with `present` and `held`. `present` means a live link speaks for the member. `held` means a seat is taken, so nobody else can have it. `admit` fails with `SessionHost.SeatRejected` and the reason `full`, `occupied` or `denied`.
+- **Authority.** `authority` is the name this machine goes by in the match, and the room unless you set it. It need not be a member, because a server plays nobody. Name a member only when this machine plays one.
 - **Spectators.** `host.serve(null, connection)` attaches a peer that watches. It holds no member and submits nothing.
 - **Load.** `host.peers` reports each link. `queued` is the number of packets waiting for it, `heard` is the newest tick it sent a frame for, and `live` turns false once the host has given it up.
-- **State.** `host.session` is the running session. `Session.at(host.session.confirmed)` reads the confirmed commit by contract. Pass `record: true` to `SessionHost.host` and call `host.session.recording()` for a tape that `Replay.run` accepts.
+- **State.** `host.session` is the running session. `Session.at(host.session.confirmed)` reads the confirmed commit by contract. `host.session.press(player, input)` acts for a member, and `host.session.submit(Scene, message)` sends a `Message.authority` without a policy. Pass `record: true` to `SessionHost.host` and call `host.session.recording()` for a tape that `Replay.run` accepts.
 
 A peer that sends nonsense, floods the host or stops reading loses its own link. The match goes on without it.
 
 ## Run the services on the authority
 
-Give the host the [policies](/guides/messages/#ask-a-service) of the match. They run once for each confirmed message, on this machine only. A policy that answers with a message puts it into the authority's frame, so every peer and every replay sees the same answer.
+Give the host the [policies](/guides/messages/#ask-a-service) of the match. They run once for each confirmed message, on this machine only. A policy that answers with a message puts it into the authority's frame, so every peer and every replay sees the same answer. The answer reaches the scene it names whichever member owns that scene.
 
 ```ts
 import { Context, Schema } from "effect"

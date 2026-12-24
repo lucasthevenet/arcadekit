@@ -86,7 +86,7 @@ The host waits for the frames of all members and then confirms the tick. After `
 
 A frame that arrives before its tick is confirmed corrects the prediction. Every machine rolls back to that tick and runs forward again.
 
-A frame that arrives after its tick was confirmed cannot change the past. What it held is ignored. Its presses and choices happen in the next open tick, one late frame per tick, so a jump that was late is a late jump and not a lost one. A repeated packet does nothing twice.
+A frame that arrives after its tick was confirmed cannot change the past. The newest late frame still says what the player holds now, so the host uses it from the next open tick on. A stick let go on a slow link comes to rest late instead of never. Its presses and choices happen in the next open tick, one late frame per tick, so a jump that was late is a late jump and not a lost one. A repeated packet does nothing twice.
 
 There is no receipt for a choice. A scene shows the outcome through its model or a confirmed message. Give a choice data that lets the scene reject it when it no longer applies. A `round` number does that for a card played as a round ends.
 
@@ -117,7 +117,7 @@ The lead is `min(maxPrediction, worst + 2)`. `worst` is the longest round trip s
 
 The lead never exceeds `maxPrediction`, 12 ticks by default. When a round trip takes longer than that, the player's frames arrive late.
 
-- The host predicts the player from the last frame it had, and the client's own movement snaps to that prediction.
+- The host predicts the player from the newest frame it had, late or not, and the client's own movement snaps to that prediction.
 - Presses and choices still happen, later than the player made them.
 - When confirmations stop arriving, the client predicts to the end of its window and waits there.
 

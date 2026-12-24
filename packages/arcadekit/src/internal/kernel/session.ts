@@ -63,7 +63,10 @@ const policyLimit = 64
 export interface OpenOptions<E = never, R = never> {
   /** Policies of this session. They run only when this machine is the authority. */
   readonly policies?: readonly Policy.Authority<E, R>[]
-  /** The member this machine plays as the authority. A local session is always its own authority. */
+  /**
+   * The name the authority goes by in the match. It may be a member that machine plays, and it need not be: a server
+   * plays nobody. A host takes its room by default and a local session its first seat.
+   */
   readonly authority?: string
   /**
    * Online only. An authority confirms a tick as soon as every member's frame is in, and runs the policies of that
@@ -311,6 +314,13 @@ export function open<E = never, R = never>(
         try {
           if (local) line.enroll(next, mine)
           for (const player of mine) line.submit(next, player, carried(player, frames[player] ?? neutral))
+          // What was pressed for a member another machine plays, and what an authority that plays nobody says, happens
+          // in this tick too, beside whatever frame arrives for it. A client is told both, so it adds neither.
+          if (role === "authority") {
+            const others = new Set(pressed.keys())
+            if (authority !== undefined && notes.length > 0) others.add(authority)
+            for (const player of others) if (!mine.includes(player)) line.add(next, player, carried(player, neutral))
+          }
           pressed.clear()
           notes = []
           if (local) line.settle(next)

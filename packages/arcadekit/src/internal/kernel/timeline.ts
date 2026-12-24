@@ -25,8 +25,8 @@ interface Step {
 interface Draft {
   readonly frames: Map<string, Frame>
   roster?: readonly string[]
-  /** What a member did in a tick that was already confirmed when its frame arrived. It happens in this one instead. */
-  readonly late: Map<string, Frame>
+  /** What happens once in this tick beside a member's own frame, as `Timeline.add` was given it. */
+  readonly beside: Map<string, Frame>
 }
 
 /** A tick whose whole past is known. The simulation never revisits it. */
@@ -55,7 +55,7 @@ export interface Options {
   readonly retain?: number
   /** How far the prediction may run ahead of the confirmed tick. */
   readonly maxPrediction?: number
-  /** The member whose frame may carry a `Message.authority`. */
+  /** Whose frame may carry a `Message.authority`: a member's, or that of an authority that plays nobody. */
   readonly authority?: string
   /**
    * What opens each simulated tick, asked once before the tick runs, rollbacks included. A development tool sets it
@@ -83,8 +83,16 @@ export interface Timeline {
   readonly progress: () => Progress
   /** What a member actually sent for a tick. Late, early and repeated submissions are all accepted. */
   readonly submit: (tick: number, player: string, frame: Frame) => void
-  /** Add what a late frame did once to an open tick, beside whatever frame the member has or gets for that tick. */
+  /**
+   * Add to an open tick what happens once in it, beside whatever frame the member has or gets for that tick: what a
+   * late frame did, what was pressed for a member another machine plays, and what the authority says.
+   */
   readonly add: (tick: number, player: string, once: Frame) => void
+  /**
+   * Predict a member from this frame instead of the one confirmed last. It came too late for its own tick, but it is
+   * newer than anything the confirmed ticks hold, so it says better what the member does now.
+   */
+  readonly hold: (player: string, frame: Frame) => void
   /**
    * Forget what a player who left sent ahead of the match. A tick already simulated that waits for the player gets a
    * neutral frame, and every later one is open again, so whoever plays that member next inherits nothing.
@@ -147,6 +155,8 @@ export function sessionTimeline(program: Program, start: State, options: Options
   const confirmedInputs: Input[] = []
   /** The tick of `confirmedInputs[0]`, so an index survives the oldest entries being forgotten. */
   let oldest = start.tick + 1
+  /** The newest late frame of a member, until the next confirmed tick has taken it in. */
+  const holds = new Map<string, Frame>()
   let dirty: number | undefined
   let rollbacks = 0
   let mispredicted = 0
@@ -156,7 +166,7 @@ export function sessionTimeline(program: Program, start: State, options: Options
   const draft = (tick: number) => {
     const found = sent.get(tick)
     if (found) return found
-    const made: Draft = { frames: new Map(), late: new Map() }
+    const made: Draft = { frames: new Map(), beside: new Map() }
     sent.set(tick, made)
     return made
   }
@@ -170,23 +180,26 @@ export function sessionTimeline(program: Program, start: State, options: Options
     return base.input.roster
   }
 
-  /** A member's frame for a tick, with what the member did in a frame that came too late for its own tick. */
+  /** A member's frame for a tick, with what was added beside it. */
   const entering = (given: Draft | undefined, player: string, frame: Frame) => {
-    const late = given?.late.get(player)
-    return late === undefined ? frame : merge(late, frame)
+    const once = given?.beside.get(player)
+    return once === undefined ? frame : merge(once, frame)
   }
 
   /** What enters a tick: the frames that arrived, and a prediction of the previous frame for the rest. */
   function plan(tick: number): Input {
-    const previous = stepAt(tick - 1)?.input.frames ?? {}
+    const ran = stepAt(tick - 1)?.input.frames ?? {}
+    const previous = tick === base.state.tick + 1 ? { ...ran, ...Object.fromEntries(holds) } : ran
     const given = sent.get(tick)
     const roster = rosterAt(tick)
-    return {
-      roster,
-      frames: Object.fromEntries(roster.map(player =>
-        [player, entering(given, player, given?.frames.get(player) ?? predict(previous[player] ?? neutral))])),
-      ...(authority !== undefined && { authority })
+    const frames = roster.map(player =>
+      [player, entering(given, player, given?.frames.get(player) ?? predict(previous[player] ?? neutral))] as const)
+    if (authority !== undefined && !roster.includes(authority)) {
+      // It plays nobody, so what it holds counts for nothing and what it says is never predicted.
+      const spoken = entering(given, authority, given?.frames.get(authority) ?? neutral)
+      if (spoken.messages.length > 0) frames.push([authority, spoken])
     }
+    return { roster, frames: Object.fromEntries(frames), ...(authority !== undefined && { authority }) }
   }
 
   /** Re-run every simulated tick from `dirty`, because what entered it has changed. */
@@ -245,10 +258,20 @@ export function sessionTimeline(program: Program, start: State, options: Options
     submit,
     add(tick, player, once) {
       if (tick <= base.state.tick) return
-      draft(tick).late.set(player, once)
+      const given = draft(tick)
+      given.beside.set(player, entering(given, player, once))
       mark(tick)
     },
+    hold(player, frame) {
+      const next = base.state.tick + 1
+      holds.set(player, frame)
+      // The tick has a frame of its own, or it was already predicted with what this one holds.
+      if (sent.get(next)?.frames.has(player)) return
+      const ran = stepAt(next)?.input.frames[player]
+      if (ran === undefined || said(predict(ran)) !== said(predict(frame))) mark(next)
+    },
     withdraw(player) {
+      holds.delete(player)
       const simulated = tip().state.tick
       for (let tick = base.state.tick + 1; tick <= simulated; tick++) {
         if (rosterAt(tick).includes(player) && !sent.get(tick)?.frames.has(player)) submit(tick, player, neutral)
@@ -286,6 +309,7 @@ export function sessionTimeline(program: Program, start: State, options: Options
         const corrected = guess !== undefined && !same(guess, state)
         if (corrected) mispredicted++
         base = ahead
+        holds.clear()
         tail.shift()
         sent.delete(tick)
         confirmedInputs.push(input)
