@@ -4,11 +4,21 @@ import { test } from "./example-browser.mjs"
 
 // WebGL shader and framebuffer errors can leave a working HUD over a blank race.
 async function checkDraw(page) {
-  const error = await page.locator("canvas").evaluate(async canvas => {
+  const frame = await page.locator("canvas").evaluate(async canvas => {
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
-    return canvas.getContext("webgl2").getError()
+    const gl = canvas.getContext("webgl2")
+    return {
+      error: gl.getError(),
+      width: gl.drawingBufferWidth,
+      height: gl.drawingBufferHeight,
+      cssWidth: canvas.clientWidth,
+      cssHeight: canvas.clientHeight
+    }
   })
-  assert.equal(error, 0, "WebGL error after drawing the race")
+  assert.equal(frame.error, 0, "WebGL error after drawing the race")
+  assert.ok(frame.width >= frame.cssWidth && frame.height >= frame.cssHeight, "Undersized race canvas")
+  const aspect = frame.cssWidth / frame.cssHeight
+  assert.ok(Math.abs(frame.width - frame.height * aspect) <= 0.5 * (1 + aspect), "Stretched race canvas")
 }
 
 // Exercise the built package under a nested URL.
@@ -56,6 +66,8 @@ test("Ion Rush loads under /play/, handles a touch start and returns to the menu
     await page.setViewportSize({ width: 390, height: 844 })
     await page.reload()
     await page.getByRole("button", { name: /start race/i }).tap()
+    await checkDraw(page)
+    await page.setViewportSize({ width: 844, height: 390 })
     await checkDraw(page)
     assert.deepEqual(errors, [])
   } finally {

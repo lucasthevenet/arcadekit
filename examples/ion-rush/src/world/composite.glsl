@@ -11,17 +11,37 @@ vec3 shoulder(vec3 c) {
   return min(c, white) + (1.0-white) * (1.0-exp(-max(c-white, 0.0)/(1.0-white)));
 }
 
+float brightness(vec3 c) {
+  return sqrt(dot(c, vec3(0.299, 0.587, 0.114)));
+}
+
+// The panel is an offscreen target. Smooth diagonals along the detected
+// edge in the final pass so the ship markings and road grain stay sharp.
+vec3 antialias(vec2 uv, vec3 center) {
+  vec2 d = 0.5 / resolution;
+  float nw = brightness(texture2D(picture, uv + vec2(-d.x, d.y)).rgb);
+  float ne = brightness(texture2D(picture, uv + d).rgb);
+  float sw = brightness(texture2D(picture, uv - d).rgb);
+  float se = brightness(texture2D(picture, uv + vec2(d.x, -d.y)).rgb);
+  float value = brightness(center);
+  float low = min(value, min(min(nw, ne), min(sw, se)));
+  float high = max(value, max(max(nw, ne), max(sw, se)));
+  if (high - low < max(0.055, high * 0.14)) return center;
+
+  vec2 along = vec2(nw + ne - sw - se, nw + sw - ne - se);
+  float bias = 0.015 + 0.04 * (nw + ne + sw + se);
+  along /= min(abs(along.x), abs(along.y)) + bias;
+  vec2 span = clamp(along, -6.0, 6.0) * d;
+  vec3 inner = 0.5 * (texture2D(picture, uv - span / 3.0).rgb + texture2D(picture, uv + span / 3.0).rgb);
+  vec3 outer = 0.5 * (texture2D(picture, uv - span).rgb + texture2D(picture, uv + span).rgb);
+  vec3 filtered = mix(inner, outer, 0.5);
+  float level = brightness(filtered);
+  return level < low || level > high ? inner : filtered;
+}
+
 vec4 shade(vec2 uv) {
   vec4 base = texture2D(picture, uv);
-  // Resolve steep edges at a subpixel radius. Leave the road grain intact.
-  vec3 c = base.rgb;
-  float edge = length(fwidth(c));
-  if (edge > 0.08) {
-    vec2 d = 0.52 / resolution;
-    vec3 neighbors = texture2D(picture, uv+d).rgb + texture2D(picture, uv-d).rgb +
-                     texture2D(picture, uv+vec2(-d.x,d.y)).rgb + texture2D(picture, uv+vec2(d.x,-d.y)).rgb;
-    c = mix(c, 0.25 * neighbors, 0.64 * smoothstep(0.08, 0.65, edge));
-  }
+  vec3 c = antialias(uv, base.rgb);
   if (base.a < 0.75) {
     // Compress the large specular hotspot on the road independently of the
     // point lights. Scaling all channels together keeps the warm sun colour.

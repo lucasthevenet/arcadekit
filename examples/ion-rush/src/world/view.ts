@@ -4,9 +4,10 @@ import * as T from "three"
 import { boostSpeed, cruiseSpeed, impactTicks, RaceLogic } from "../race/race.ts"
 import { length } from "../race/course.ts"
 import { effects } from "./effects.ts"
-import { createShip } from "./ship.ts"
 import { canyonLight, groundLight, sunlight } from "./lighting.ts"
 import { optics } from "./optics.ts"
+import { drawingSize } from "./resolution.ts"
+import { createShip } from "./ship.ts"
 import { frame, track } from "./track.ts"
 import { scenery, sky } from "./canyon.ts"
 
@@ -25,7 +26,9 @@ export function createWorld({ floatTargets }: Quality.Capabilities) {
   // Three also needs a float framebuffer to prefilter the environment map.
   const environment = floatTargets ? canyonLight() : null
   const haze = new T.FogExp2(0xffc394, 0.0021)
-  const quality = Quality.adaptive({ scales: [0.5, 0.7, 1], window: 18, budgetMs: 24 })
+  const quality = Quality.adaptive({ scales: [0.5, 0.7, 1], window: 24, budgetMs: 24 })
+  const renderSize = (width: number, height: number) =>
+    drawingSize(width, height, window.devicePixelRatio, quality.resolution())
   let boost = 0
   const { panel, graph } = optics(floatTargets, quality.resolution, () => boost)
   const portrait = () => window.innerWidth < window.innerHeight
@@ -35,24 +38,24 @@ export function createWorld({ floatTargets }: Quality.Capabilities) {
     graph,
     antialias: false,
     background: 0x0888a6,
-    resolution() {
-      const longEdge = Math.max(window.innerWidth, window.innerHeight) * window.devicePixelRatio
-      return quality.resolution() * T.MathUtils.clamp(longEdge / 1200, 0.65, 1.35)
-    },
     beforeRender(scene, camera, device) {
       scene.fog = haze
       scene.environmentIntensity = 0.82
       sun.aim(scene)
-      const { clientWidth, clientHeight } = device.domElement
-      if (camera instanceof T.PerspectiveCamera && clientWidth && clientHeight) {
-        camera.aspect = clientWidth / clientHeight
-        camera.updateProjectionMatrix()
-      }
+      // CSS owns the viewport. Size the GPU buffers to its current bounds
+      // before the render graph reads them, including after a rotation.
+      const canvas = device.domElement
+      const { clientWidth, clientHeight } = canvas
+      if (!clientWidth || !clientHeight || !(camera instanceof T.PerspectiveCamera)) return
+      const [width, height] = renderSize(clientWidth, clientHeight)
+      if (canvas.width !== width || canvas.height !== height) device.setSize(width, height, false)
+      camera.aspect = clientWidth / clientHeight
+      camera.updateProjectionMatrix()
     }
   })
 
   const view = renderer.scene(RaceLogic).make({
-    size: portrait() ? [810, 1440] : [1440, 810],
+    size: renderSize(window.innerWidth, window.innerHeight),
     view(h, m) {
       const d = h.lerp(s => s.distance),
         x = h.lerp(s => s.x)
