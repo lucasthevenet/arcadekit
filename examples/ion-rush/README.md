@@ -33,6 +33,16 @@ On a touchscreen the four zones across the lower half of the race are left, righ
 4. [The HUD](src/web/hud.ts) draws the committed charge and position. Its viewport places [the Three.js view](src/world/view.ts) on that same scene. Interpolation smooths movement between commits. [Track frames](src/world/track.ts) translate distance to a banked pose for the camera, [ships](src/world/ship.ts) and [scenery](src/world/canyon.ts).
 5. [The entry](src/web/main.ts) attaches one browser host, samples frame intervals for adaptive resolution and scopes graphics, input and audio resources. The menu and timing displays stay at the browser's native resolution.
 
+## How the track reflects a passing ship
+
+The [chase camera](src/world/view.ts) draws one panel. Its colour and depth feed a [render graph](src/world/optics.ts) with three stages.
+
+1. The [road material](src/world/track.ts) writes depth and colour with blending disabled. Its low alpha marks the road for [screen-space ray tracing](src/world/reflections.glsl). At half resolution, the shader reconstructs the banked surface from depth, reflects the view ray and follows it until it crosses another surface. It refines the crossing to pick up narrow lights. Only visible geometry can reflect this way. Hits fade near the edges of the picture, leaving the material's own shading.
+2. A quarter-resolution pass extracts bright lights. [Scattering](src/world/scattering.glsl) blurs them and samples depth towards the sun so gates and cliffs interrupt the glow.
+3. The [composite](src/world/composite.glsl) softens the road reflections, adds bloom and stretches the edges of the picture during boost. The browser draws the HUD separately, keeping text sharp.
+
+[Lighting](src/world/lighting.ts) keeps a moving shadow map centred ahead of the pilot. As frame times rise, adaptive resolution also reduces the shadow map and the ray step budget. On WebGL 2 devices without floating-point render targets, the graph uses 8-bit colour and a stronger fill light in place of the filtered environment map.
+
 ## Test and customize
 
 After the library build, run these independently from the repository root.

@@ -5,44 +5,44 @@ import { boostSpeed, cruiseSpeed, impactTicks, RaceLogic } from "../race/race.ts
 import { length } from "../race/course.ts"
 import { effects } from "./effects.ts"
 import { createShip } from "./ship.ts"
-import { frame, texture, track } from "./track.ts"
+import { canyonLight, groundLight, sunlight } from "./lighting.ts"
+import { optics } from "./optics.ts"
+import { frame, track } from "./track.ts"
 import { scenery, sky } from "./canyon.ts"
 
 const palette = [0xd6ff12, 0xf83612, 0x09a6fc, 0xffad14, 0x9b57fa, 0xff375a]
 
-function shadow() {
-  const map = texture(128, 128, c => {
-    const fade = c.createRadialGradient(64, 64, 5, 64, 64, 64)
-    fade.addColorStop(0, "#050715ed")
-    fade.addColorStop(0.6, "#070a17a8")
-    fade.addColorStop(1, "#06071900")
-    c.fillStyle = fade
-    c.fillRect(0, 0, 128, 128)
-  })
-  return {
-    material: new T.MeshBasicMaterial({ map, transparent: true, depthWrite: false }),
-    geometry: new T.PlaneGeometry(6, 8).rotateX(-Math.PI / 2)
-  }
-}
-
 // Created once per mount. Arcade Kit owns the renderer and reconciles keyed
 // nodes. The application owns the geometry, textures and materials it supplies.
-export function createWorld() {
+export function createWorld({ floatTargets }: Quality.Capabilities) {
   const particles = effects()
   const ships = palette.map((color, i) => createShip(color, i === 0))
   const { rocks, batches } = scenery()
   const staticParts = [rocks, ...track()]
-  const horizon = sky(),
-    shade = shadow()
-  const haze = new T.FogExp2(0xf6c5a3, 0.0029)
+  const horizon = sky()
+  const shade = groundLight()
+  const sun = sunlight()
+  // Three also needs a float framebuffer to prefilter the environment map.
+  const environment = floatTargets ? canyonLight() : null
+  const haze = new T.FogExp2(0xffc394, 0.0021)
   const quality = Quality.adaptive({ scales: [0.5, 0.7, 1], window: 18, budgetMs: 24 })
+  let boost = 0
+  const { panel, graph } = optics(floatTargets, quality.resolution, () => boost)
+  const portrait = () => window.innerWidth < window.innerHeight
   const renderer = Three.configure({
+    shadows: true,
+    ...(environment && { environment }),
+    graph,
     antialias: false,
     background: 0x0888a6,
-    resolution: () =>
-      quality.resolution() * Math.max(0.65, Math.min(1.35, (window.innerWidth * window.devicePixelRatio) / 1200)),
+    resolution() {
+      const longEdge = Math.max(window.innerWidth, window.innerHeight) * window.devicePixelRatio
+      return quality.resolution() * T.MathUtils.clamp(longEdge / 1200, 0.65, 1.35)
+    },
     beforeRender(scene, camera, device) {
       scene.fog = haze
+      scene.environmentIntensity = 0.82
+      sun.aim(scene)
       const { clientWidth, clientHeight } = device.domElement
       if (camera instanceof T.PerspectiveCamera && clientWidth && clientHeight) {
         camera.aspect = clientWidth / clientHeight
@@ -52,18 +52,21 @@ export function createWorld() {
   })
 
   const view = renderer.scene(RaceLogic).make({
-    size: [1440, 810],
+    size: portrait() ? [810, 1440] : [1440, 810],
     view(h, m) {
       const d = h.lerp(s => s.distance),
         x = h.lerp(s => s.x)
       const time = m.ticks / 60,
         speed = h.lerp(s => s.speed)
       const f = frame(d)
-      const boost = Math.max(0, (speed - cruiseSpeed) / (boostSpeed - cruiseSpeed))
+      boost = Math.max(0, (speed - cruiseSpeed) / (boostSpeed - cruiseSpeed))
       const shake = m.hit / impactTicks
       const eye = f
-        .at(0.84 * x + shake * 0.16 * Math.sin(time * 121), 4.55 + shake * 0.18 * Math.cos(time * 85))
-        .addScaledVector(f.forward, -10.4)
+        .at(
+          (portrait() ? 0.96 : 0.84) * x + shake * 0.16 * Math.sin(time * 121),
+          4.08 + shake * 0.18 * Math.cos(time * 85)
+        )
+        .addScaledVector(f.forward, -9.65)
       const target = frame(d + 21).at(0.75 * x, 0.75)
       const camera = new T.Quaternion().setFromRotationMatrix(new T.Matrix4().lookAt(eye, target, f.up))
 
@@ -93,17 +96,27 @@ export function createWorld() {
       }
       return [
         h.camera("chase", {
+          panel,
+          near: 0.45,
           position: eye.toArray(),
           quaternion: camera.toArray(),
           far: 1750,
-          fov: 57 + speed * 0.045 + boost * 7 + (window.innerWidth < window.innerHeight ? 22 : 0)
+          fov: 57 + speed * 0.045 + boost * 7 + (portrait() ? 22 : 0)
         }),
-        h.ambientLight("fill", { color: 0xd7e6ff, intensity: 1.6 }),
-        h.directionalLight("sun", { position: [-45, 60, 25], color: 0xffedd7, intensity: 2.4 }),
+        h.ambientLight("fill", { color: 0xb0cdff, intensity: floatTargets ? 1.24 : 2.4 }),
+        h.directionalLight("sun", sun.follow(f.origin, f.forward, quality.resolution() < 0.7 ? 1024 : 2048)),
         h.mesh("sky", horizon.geometry, horizon.material, { position: eye.toArray() }),
-        ...staticParts.map((part, i) => h.mesh("part" + i, part.geometry, part.material)),
+        ...staticParts.map((part, i) =>
+          h.mesh("part" + i, part.geometry, part.material, {
+            castShadow: part === rocks,
+            receiveShadow: part !== rocks
+          })
+        ),
         ...batches.map(({ geometry, material, matrices }, i) =>
-          h.instances("batch" + i, geometry, material, matrices.length, (matrix, j) => matrix.copy(matrices[j]!))
+          h.instances("batch" + i, geometry, material, matrices.length, (matrix, j) => matrix.copy(matrices[j]!), {
+            castShadow: true,
+            receiveShadow: true
+          })
         ),
         ...m.rivals.flatMap((r, i) => {
           const delta = (((r.distance - d) % length) + length) % length
@@ -129,9 +142,11 @@ export function createWorld() {
   })
 
   function dispose() {
+    environment?.dispose()
     particles.dispose()
     for (const ship of ships) ship.dispose()
     const resources = new Set<T.BufferGeometry | T.Material | T.Texture>()
+    resources.add(horizon.map)
     for (const { geometry, material } of [...staticParts, ...batches, horizon, shade]) {
       resources.add(geometry)
       resources.add(material)

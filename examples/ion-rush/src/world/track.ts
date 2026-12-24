@@ -31,7 +31,7 @@ function asphalt(c: CanvasRenderingContext2D) {
     c.fillStyle = color
     c.fillRect(x, y, w, h)
   }
-  fill("#49505d", 0, 0, 1024, 1024)
+  fill("#414c5c", 0, 0, 1024, 1024)
   for (let i = 0; i < 14000; i++) {
     fill(
       i % 2 ? "#0000000d" : "#ffffff09",
@@ -133,11 +133,25 @@ function strip(from: Section, to: Section, repeats: number, start = 0, span = le
 }
 
 export function track() {
-  const deck = new T.MeshPhongMaterial({ map: texture(1024, 1024, asphalt), shininess: 15, specular: 0x303038 })
+  // No blending keeps the deck opaque in the colour and depth buffers. Its
+  // unused alpha marks pixels that should launch rays in the camera panel.
+  const surface = texture(1024, 1024, asphalt)
+  const deck = new T.MeshPhysicalMaterial({
+    map: surface,
+    bumpMap: surface,
+    bumpScale: 0.075,
+    roughness: 0.46,
+    metalness: 0.08,
+    specularIntensity: 0.38,
+    envMapIntensity: 0.86,
+    blending: T.NoBlending,
+    opacity: 0.1
+  })
   const wall = new T.MeshBasicMaterial({ map: texture(128, 512, rail), side: T.DoubleSide })
-  const girder = new T.MeshBasicMaterial({ color: 0x323240, side: T.DoubleSide })
-  const rim = new T.MeshBasicMaterial({ color: 0xb8c2cb, side: T.DoubleSide })
+  const girder = new T.MeshLambertMaterial({ color: 0x323240, side: T.DoubleSide })
+  const rim = new T.MeshLambertMaterial({ color: 0xb8c2cb, side: T.DoubleSide })
   const pad = new T.MeshBasicMaterial({ map: texture(256, 512, accelerator) })
+  pad.color.multiplyScalar(2.4)
   const finish = new T.MeshBasicMaterial({
     map: texture(1024, 64, c => {
       c.fillStyle = "#141720"
@@ -147,7 +161,7 @@ export function track() {
     })
   })
   const w = halfWidth
-  const parts = [
+  const parts: { geometry: T.BufferGeometry; material: T.Material }[] = [
     { geometry: strip([-w, 0], [w, 0], 115), material: deck },
     { geometry: strip([-w, 0.04], [w, 0.04], 1, -0.75, 1.5), material: finish },
     ...pads.map(({ x, distance }) => ({
