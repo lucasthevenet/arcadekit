@@ -5,7 +5,7 @@ import { enough } from "../../src/render/photo.ts"
 import { Renderer } from "../../src/render/renderer.ts"
 import type { Shot } from "../../src/render/shot.ts"
 import { createFilm } from "../../src/view/film.ts"
-import { darkroom } from "./darkroom.ts"
+import { cuts, darkroom } from "./darkroom.ts"
 
 const duel = { ...begin({ looks: [0, 1], cpu: [null, null], training: false, quick: true }), phase: "fight" as const }
 const screen = [1280, 720] as const
@@ -38,14 +38,6 @@ async function studio() {
 }
 type Taken = Awaited<ReturnType<Awaited<ReturnType<typeof studio>>["draw"]>>
 
-/** Did the frame begin without the ones before it? `resolve.wgsl` reads that behind the sizes and the jitter. */
-const forgets = ({ writes }: Taken) => {
-  const how = writes.flatMap(sent => sent.flatMap((_, i) =>
-    sent[i + 2] === screen[0] && sent[i + 3] === screen[1] && Math.abs(sent[i + 4]!) <= 0.5 ? [sent[i + 6]!] : []))
-  expect(how.length).toBeGreaterThan(0)
-  return how.includes(1)
-}
-
 /** The length of the step that the lake takes. `ripples.wgsl` reads it behind the damping and the spread. */
 const rippled = ({ writes }: Taken) => writes.flatMap(sent => sent.flatMap((_, i) =>
   Math.abs(sent[i]! - 0.992) < 1e-6 && Math.abs(sent[i + 1]! - 0.42) < 1e-6 ? [sent[i + 3]!] : []))
@@ -53,10 +45,10 @@ const rippled = ({ writes }: Taken) => writes.flatMap(sent => sent.flatMap((_, i
 describe("the renderer", () => {
   it("keeps the settled picture when only the traced size changes", async () => {
     const { draw, shoot, renderer, size } = await studio()
-    expect(forgets(await draw(shoot()))).toBe(true)
-    expect(forgets(await draw(shoot()))).toBe(false)
+    expect(cuts(await draw(shoot()), screen)).toBe(true)
+    expect(cuts(await draw(shoot()), screen)).toBe(false)
     renderer.quality = { ...large, scale: 0.5 }
-    expect(forgets(await draw(shoot()))).toBe(false)
+    expect(cuts(await draw(shoot()), screen)).toBe(false)
     expect(size("traced")).toEqual([640, 360])
   })
 

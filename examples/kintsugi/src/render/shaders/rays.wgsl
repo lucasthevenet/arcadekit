@@ -1,11 +1,16 @@
 // The whole scene behind one ray query, and the material of whatever it hit. Play and photo mode share this.
-fn trace(ro: vec3f, rd: vec3f, near: f32, far: f32, steps: i32) -> Hit {
-  var hit = traceParts(ro, rd, near, far, steps);
+
+/** What the ray meets before `hit` that is not a sculpture. */
+fn beyond(ro: vec3f, rd: vec3f, near: f32, start: Hit) -> Hit {
+  var hit = start;
   let cord = traceCords(ro, rd, near, hit.t);
   if (cord.part >= 0) { hit = cord; }
   let stage = traceStage(ro, rd, near, hit.t);
   if (stage < hit.t) { hit = Hit(stage, STAGE, ro + rd * stage); }
   return hit;
+}
+fn trace(ro: vec3f, rd: vec3f, near: f32, far: f32, steps: i32) -> Hit {
+  return beyond(ro, rd, near, traceParts(ro, rd, near, far, steps));
 }
 
 struct Point {
@@ -31,7 +36,6 @@ fn resolve(hit: Hit, ro: vec3f, rd: vec3f, fine: bool) -> Point {
   }
   let i = u32(hit.part);
   let face = partNormal(i, hit.local);
-  var n = face;
-  if (fine) { n = fineNormal(i, hit.local, face, rd, hit.t); }
-  return Point(p, n, skin(i, hit.local, n), face);
+  let seen = study(i, hit.local, face, rd, hit.t, fine);
+  return Point(p, seen.n, skin(i, hit.local, seen.n, seen.made), face);
 }

@@ -103,14 +103,13 @@ fn makie(kind: u32, p: vec3f, stuff: u32, px: f32) -> f32 {
 }
 
 /** The loop runs once: a software GPU skips it when none of its pixels show TETSU. */
-fn tetsuSkin(s: Spot) -> Material {
+fn tetsuSkin(s: Spot, c: Cast) -> Material {
   var m = INERT;
-  for (var on = true; on; on = false) { m = tetsuGlaze(s); }
+  for (var on = true; on; on = false) { m = tetsuGlaze(s, c); }
   return m;
 }
-fn tetsuGlaze(s: Spot) -> Material {
+fn tetsuGlaze(s: Spot, c: Cast) -> Material {
   let px = tetsuPixel(s.kind);
-  var c = tetsuCast(s.kind, s.p, px);
   let p = s.p + f32(s.kind) * 0.37;
   let far = smoothstep(0.0012, 0.005, px);
   let cloud = noise3(p * 11.0) * 0.68 + noise3(p * 29.0) * 0.32;

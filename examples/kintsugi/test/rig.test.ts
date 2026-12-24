@@ -12,6 +12,7 @@ import { sagiBoxes, sagiBuild } from "../src/rig/sagi.ts"
 import { bed } from "../src/rig/skeleton.ts"
 import { striking } from "../src/rig/strikes.ts"
 import { tetsuBoxes, tetsuBuild } from "../src/rig/tetsu.ts"
+import { windAt } from "../src/rig/wind.ts"
 
 const looks = [0, 1] as const
 const builds = [sagiBuild, tetsuBuild] as const
@@ -238,6 +239,11 @@ function strikes({ look, action, frame }: Fighter): boolean {
   if (action === "grab") return since >= active + throwing.hold - 1 && since <= active + throwing.hold + 2
   return since >= -1 && since <= 1 || repeat !== undefined && since > 0 && since < active && since % repeat.every <= 1
 }
+
+it("has a wind for every round, and the last one stays", () => {
+  for (const round of [0, 1, 2, 3, 4]) expect(windAt(round, 2, 0.5).every(Number.isFinite), `round ${round}`).toBe(true)
+  expect(windAt(4, 2, 0.5)).toEqual(windAt(3, 2, 0.5))
+})
 
 describe("a whole match", () => {
   it("never tears, jumps or sinks a body", { timeout: 60_000 }, () => {

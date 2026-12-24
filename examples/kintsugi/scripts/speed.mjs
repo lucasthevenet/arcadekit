@@ -19,7 +19,7 @@ const flag = (name, fallback) => {
 const sizes = flag("size", "1280x720,1920x1080,2560x1440").split(",").map(size => size.split("x").map(Number))
 const scales = flag("scale", "0.55,1").split(",")
 const span = Number(flag("seconds", 2)) * 1000
-const queries = args.length ? args : ["round=0", "round=1", "round=2"]
+const queries = args.length ? args : ["round=1", "round=2", "round=3"]
 
 const root = fileURLToPath(new URL("..", import.meta.url))
 const server = await createServer({ root, logLevel: "error", server: { port: 0, host: "127.0.0.1", hmr: false, watch: null } })

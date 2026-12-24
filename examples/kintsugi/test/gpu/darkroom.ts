@@ -58,3 +58,11 @@ export async function darkroom() {
     }
   }
 }
+
+/** Did the picture begin without the ones before it? `resolve.wgsl` reads that behind the sizes and the jitter. */
+export function cuts({ writes }: { readonly writes: readonly number[][] }, [width, height]: readonly [number, number]) {
+  const how = writes.flatMap(sent => sent.flatMap((_, i) =>
+    sent[i + 2] === width && sent[i + 3] === height && Math.abs(sent[i + 4]!) <= 0.5 ? [sent[i + 6]!] : []))
+  if (how.length === 0) throw new Error("No picture was drawn")
+  return how.includes(1)
+}

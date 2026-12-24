@@ -66,13 +66,12 @@ export function createWorld(watchers: Watchers = {}) {
   const view = screen.builder.scene(TheatreLogic).make({
     size: [1280, 720],
     view(h, lens) {
-      const next = projector.show({
-        ...h.props, duel: h.predicted.get(Duel), tick: h.tick, alpha: h.alpha, time: performance.now() / 1000, aspect, lens
+      const frame = { ...h.props, duel: h.predicted.get(Duel), tick: h.tick, alpha: h.alpha, lens }
+      screen.show(() => {
+        const next = projector.show({ ...frame, time: performance.now() / 1000, aspect })
+        if (next) camera = next.shot.camera
+        return next
       })
-      if (next) {
-        camera = next.shot.camera
-        screen.show(next.shot, next.photo)
-      }
       return [h.effect("present", screen.present.shader, screen.present.bindings)]
     }
   })

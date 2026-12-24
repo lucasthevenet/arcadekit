@@ -156,13 +156,15 @@ const Lab = Scene.local({ name: "Lab" })
 const view = screen.builder.scene(Lab.logic({})).make({
   size: [1280, 720],
   view(h) {
-    if (screen.live) {
+    screen.show(() => {
       frozen ??= compose()
       const first = lab.drawn++ === 0
-      screen.show({ ...frozen, cut: first, drops: lab.drawn < 4 ? frozen.drops : [] }, photograph())
+      const shot = { ...frozen, cut: first, drops: lab.drawn < 4 ? frozen.drops : [] }
       // A photograph counts its paths, so a script waits for the exposure and not for the frames.
       if (query.has("photo")) lab.drawn = Math.max(1, screen.exposed)
-    }
+      const photo = photograph()
+      return photo ? { shot, photo } : { shot }
+    })
     return [h.effect("present", screen.present.shader, screen.present.bindings)]
   }
 })

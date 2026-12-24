@@ -1,6 +1,6 @@
 import type { DuelState } from "../fight/model.ts"
 import type { Screen } from "../game/menu.ts"
-import type { Exposure } from "../render/photo.ts"
+import type { Picture } from "../render/screen.ts"
 import type { Shot } from "../render/shot.ts"
 import { between } from "../rig/moment.ts"
 import { partIndex } from "../rig/parts.ts"
@@ -25,12 +25,6 @@ export interface Frame {
   readonly flashes: boolean
   /** The camera of photo mode. */
   readonly lens: { readonly yaw: number; readonly pitch: number; readonly distance: number; readonly aperture: number }
-}
-
-/** What to show on it, and how to expose it if it is a photograph. */
-interface Picture {
-  readonly shot: Shot
-  readonly photo?: Exposure
 }
 
 /** Decides what a frame shows: the duel as it goes on, its last blow once more, or a photograph of either. */

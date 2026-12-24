@@ -2,7 +2,7 @@ import type { Gpu, Surface } from "vgpu"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { begin } from "../../src/fight/rules.ts"
 import { createWorld } from "../../src/view/world.ts"
-import { darkroom } from "./darkroom.ts"
+import { cuts, darkroom } from "./darkroom.ts"
 
 /** Arcade Kit's painter needs a canvas. Here the test calls the hook that the painter calls before each frame. */
 interface Painter {
@@ -34,10 +34,13 @@ function page() {
     log, world,
     async frame({ gpu }: Awaited<ReturnType<typeof darkroom>>, { cost = 0, screen = "duel" } = {}) {
       tick++
-      scene.view({
-        props: { match: "1", screen, shake: true, flashes: true }, predicted: { get: () => ({ ...duel, tick }) },
-        tick, alpha: 0, effect: () => undefined
-      }, { yaw: 0, pitch: 0, distance: 3, aperture: 0 })
+      // Arcade Kit asks a view once when a tick is committed, and nothing is drawn then. The frame comes after it.
+      for (const alpha of [1, 0]) {
+        scene.view({
+          props: { match: "1", screen, shake: true, flashes: true }, predicted: { get: () => ({ ...duel, tick }) },
+          tick, alpha, effect: () => undefined
+        }, { yaw: 0, pitch: 0, distance: 3, aperture: 0 })
+      }
       const drawn = time + cost
       gpu.gpu.queue.onSubmittedWorkDone = async () => {
         time = drawn
@@ -99,5 +102,23 @@ describe("a graphics card that is lost while the shaders compile", () => {
       expect(log).toContain("ready")
     })
     expect(log).toEqual(["ready"])
+  })
+})
+
+describe("a cut of the camera", () => {
+  it("reaches the picture, although the view was asked before without a frame", async () => {
+    const card = await darkroom()
+    const { frame, log } = page()
+    while (!log.includes("ready")) {
+      await frame(card)
+      await new Promise(done => setTimeout(done))
+    }
+    const cut = async (screen: string) => {
+      card.take()
+      await frame(card, { screen })
+      return cuts(card.take(), size)
+    }
+    await cut("duel")
+    expect([await cut("duel"), await cut("title"), await cut("title")]).toEqual([false, true, false])
   })
 })

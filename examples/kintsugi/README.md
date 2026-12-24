@@ -63,22 +63,23 @@ WebGPU gives a page no access to the ray tracing units of a graphics card, so al
 
 ## Where the library ended
 
-Arcadekit carried the rules, sessions, rollback, input, menus and sound. These limits shaped the rest.
+Arcadekit carried the rules, sessions, rollback, input, menus and sound. These limits shaped the rest, and each has an issue for its solution.
 
 | Limit | What Kintsugi does |
 | --- | --- |
-| `@arcadekit/vgpu` opens one render pass on the canvas, without depth. It has no nodes for compute or offscreen passes. | [screen.ts](src/render/screen.ts) runs the whole frame graph in `beforeRender` and draws the result as one effect. |
-| `beforeRender` is not given the model or the time. | The view runs first in the same frame and leaves a shot for it. |
-| A panel keeps the size and shape it was made with. | `beforeRender` resizes the surface to the element. |
-| The adapter does not pass a surface format or color space on to vgpu. | The picture is standard dynamic range in sRGB. |
-| Arcadekit does not measure the time the graphics card needs. `h.cost` is time on the processor. vgpu's `timer` can, on a device opened with `timestamp-query`. | [screen.ts](src/render/screen.ts) times the queue and feeds `Quality.adaptive`. |
-| `h.lerp` reads the view's own model, not a session seen through `h.get` or `h.predicted`. | [projector.ts](src/view/projector.ts) keeps the previous tick itself. |
-| `Session.online` always predicts 12 ticks at most. Past about 83 ms each way, a player's own buttons arrive too late. | The lab's delay ends there. |
-| `Transport.join` learns the room and the seats, not the props of the session. | The room name carries the fighters. |
-| Only a local session can be frozen. | In the lab, the pause menu says that the far end does not wait. |
-| There is no WebRTC transport. | Kintsugi has no online matches between two homes, only the lab. |
-| An audio bus has a gain and a limit of voices, but no effects. | [scripts/audio](scripts/audio) renders the echo into the sounds themselves. |
-| Checking, copying and freezing the model costs about 0.1 ms a tick here. The rules need less than 0.02 ms, and a rollback pays for every tick again. | The state holds only what the rules read, with a cap on every list. |
+| `@arcadekit/vgpu` opens one render pass on the canvas, without depth. It has no nodes for compute or offscreen passes. [#898](https://github.com/lucasthevenet/arcadekit/issues/898) | [screen.ts](src/render/screen.ts) runs the whole frame graph in `beforeRender` and draws the result as one effect. |
+| `beforeRender` is not given the model or the time. [#898](https://github.com/lucasthevenet/arcadekit/issues/898) | The view leaves a function that makes the picture, and the hook calls it. |
+| A view also runs once per tick without drawing, and can't tell. A film that moves on in it loses its cuts and splashes. [#902](https://github.com/lucasthevenet/arcadekit/issues/902) | Because of that function, the film moves on only when a frame is drawn. |
+| A panel keeps the size and shape it was made with. [#900](https://github.com/lucasthevenet/arcadekit/issues/900) | `beforeRender` resizes the surface to the element. |
+| The adapter does not pass a surface format or color space on to vgpu. [#899](https://github.com/lucasthevenet/arcadekit/issues/899) | The picture is standard dynamic range in sRGB. |
+| Arcadekit does not measure the time the graphics card needs. `h.cost` is time on the processor. vgpu's `timer` can, on a device opened with `timestamp-query`. [#903](https://github.com/lucasthevenet/arcadekit/issues/903) | [screen.ts](src/render/screen.ts) times the queue and feeds `Quality.adaptive`. |
+| `h.lerp` reads the view's own model, not a session seen through `h.get` or `h.predicted`. [#904](https://github.com/lucasthevenet/arcadekit/issues/904) | [projector.ts](src/view/projector.ts) keeps the previous tick itself. |
+| `Session.online` always predicts 12 ticks at most. Past about 83 ms each way, a player's own buttons arrive too late. [#905](https://github.com/lucasthevenet/arcadekit/issues/905) | The lab's delay ends there. |
+| `Transport.join` learns the room and the seats, not the props of the session. [#907](https://github.com/lucasthevenet/arcadekit/issues/907) | The room name carries the fighters. |
+| Only a local session can be frozen. [#908](https://github.com/lucasthevenet/arcadekit/issues/908) | In the lab, the pause menu says that the far end does not wait. |
+| There is no WebRTC transport. [#909](https://github.com/lucasthevenet/arcadekit/issues/909) | Kintsugi has no online matches between two homes, only the lab. |
+| An audio bus has a gain and a limit of voices, but no effects. [#911](https://github.com/lucasthevenet/arcadekit/issues/911) | [scripts/audio](scripts/audio) renders the echo into the sounds themselves. |
+| Checking, copying and freezing the model costs about 0.1 ms a tick here. The rules need less than 0.02 ms, and a rollback pays for every tick again. [#913](https://github.com/lucasthevenet/arcadekit/issues/913) | The state holds only what the rules read, with a cap on every list. |
 
 Two limits belong to WebGPU and vgpu. Hardware ray tracing is out of reach, and a WGSL module may not declare bindings, so [vite.config.ts](vite.config.ts) pastes the shader files together instead.
 

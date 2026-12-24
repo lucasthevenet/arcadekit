@@ -36,7 +36,7 @@ const browser = await launch()
 let failed = false
 try {
   const tab = await browser.newPage({ viewport: { width, height } })
-  const still = await steady(tab)
+  const still = await steady(tab, frames)
   let broken = ""
   tab.on("console", m => { if (m.type() === "error" && !m.text().includes("404")) console.log(m.text().slice(0, 1500)) })
   tab.on("pageerror", e => { broken ||= e.message })
@@ -45,7 +45,10 @@ try {
   await tab.goto(server.resolvedUrls.local[0] + "lab.html?" + queries[0])
   const files = []
   for (const [i, query] of queries.entries()) {
-    if (i) await tab.evaluate(q => window.lab.go(q), query)
+    if (i) await tab.evaluate(q => {
+      window.lab.go(q)
+      window.release()
+    }, query)
     let state
     while (!broken && Date.now() - began < patience) {
       state = await tab.evaluate(() => window.lab && { drawn: window.lab.drawn, error: window.lab.error })

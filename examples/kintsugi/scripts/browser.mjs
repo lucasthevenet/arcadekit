@@ -24,9 +24,12 @@ export const launch = ({ uncapped = false } = {}) =>
 /**
  * Call it before the page loads. A frame then waits until the graphics queue has drawn the last one, and `still` holds
  * the page while a picture is taken. A slow renderer would otherwise keep the screenshot waiting behind its frames.
+ *
+ * The lab stops by itself after `frames`. Every frame aims elsewhere between the pixels, so only pictures of the same
+ * frame can be compared.
  */
-export async function steady(tab) {
-  await tab.addInitScript(() => {
+export async function steady(tab, frames = Infinity) {
+  await tab.addInitScript(frames => {
     const adapter = window.GPUAdapter?.prototype
     const request = adapter?.requestDevice
     if (request) adapter.requestDevice = async function (...given) {
@@ -37,12 +40,13 @@ export async function steady(tab) {
     let held
     const next = callback => frame(async time => {
       await settled()
+      if (window.lab?.drawn >= frames) held ??= []
       if (held) held.push(callback)
       else callback(time)
     })
     window.requestAnimationFrame = callback => next(callback)
     window.hold = async () => {
-      held = []
+      held ??= []
       await settled()
     }
     window.release = () => {
@@ -50,7 +54,7 @@ export async function steady(tab) {
       held = undefined
       waiting.forEach(next)
     }
-  })
+  }, frames === Infinity ? undefined : frames)
   return async path => {
     await tab.evaluate(() => window.hold())
     await tab.screenshot({ path, animations: "allow" })
