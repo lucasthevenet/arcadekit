@@ -719,6 +719,111 @@ describe("the authority and a member it stops hearing", () => {
       expect(host.session.model(Race)?.taps).toBe(4)
     }))))
 
+  describe("keeps the match going for the others when one member", () => {
+    /** A match of two that a server hosts, with a member that plays by the rules and one that sends what it likes. */
+    const hosted = Effect.gen(function*() {
+      const host = yield* SessionHost.host(plan, { match: "harbor", signature: "link/1", maxPlayers: 2 })
+      const attach = Effect.gen(function*() {
+        const [link, remote] = yield* Transport.pair()
+        yield* host.serve("0", remote)
+        return link
+      })
+      const link = yield* attach
+      const [near, far] = yield* Transport.pair()
+      yield* host.serve("1", far)
+      const other = yield* SessionHost.join(RaceLogic, near, { match: "harbor", signature: "link/1", player: "1" })
+      const run = (times: number) =>
+        Effect.repeat(Effect.andThen(host.advance(), other.advance(Input.neutral)), { times: times - 1 })
+      /** The host reads beside its clock, so wait until it has taken every packet, or has given the link up. */
+      const heard = (at: number, count: number) =>
+        Effect.gen(function*() {
+          const peers = () => host.peers.filter(({ player }) => player === "0")
+          while (peers()[at]!.live && peers()[at]!.received < count) yield* Effect.yieldNow
+        })
+      /** The other member still plays, and still sees the same match as the host. */
+      const goesOn = Effect.gen(function*() {
+        const from = other.session.confirmed.tick
+        yield* run(20)
+        while (other.session.confirmed.tick < host.session.confirmed.tick) {
+          yield* Effect.yieldNow
+          yield* other.settle
+        }
+        expect(other.session.confirmed.tick).toBeGreaterThan(from)
+        expect(other.session.checkpoint()).toBe(host.session.checkpoint())
+        expect(host.peers.find(({ player }) => player === "1")!.live).toBe(true)
+      })
+      return { attach, goesOn, heard, host, link, run }
+    })
+    /** Presses of buttons that no scene lists, under names that no other `mark` shares, in nearly a whole packet. */
+    const presses = (mark: string): Input.Frame => ({
+      actions: Object.fromEntries(Array.from({ length: 60 }, (_, at) =>
+        [`${mark}/${at}/`.padEnd(1_000, "x"), { held: true, pressed: true }])),
+      groups: [], messages: []
+    })
+
+    /** How many actions the frame of member "0" names, in each confirmed tick. */
+    const named = (host: SessionHost.Host) =>
+      host.session.line.confirmedInputs.map(({ frames }) => Object.keys(frames["0"]?.actions ?? {}).length)
+
+    // Four characters of a packet are twenty-one once the host has read the number and written it again.
+    it.each([
+      ["as the data of a choice", (count: number) => `"Forged":[${Array(count).fill("1e20").join()}]`, 12_900],
+      ["as the value of an axis", (count: number) => Array.from(Array(count).keys(), at => `"${at}":1e20`).join(), 5e3]
+    ])("sends numbers that are longer in a commit, %s", (_name, forge, count) =>
+      Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+        const { attach, goesOn, heard, host, link, run } = yield* hosted
+        yield* run(20)
+        const packet = (tick: number) => {
+          const text = host.wire.input("harbor", "0", tick, { ...Input.neutral, actions: { Forged: [] } })
+            .replace(`"Forged":[]`, forge(count))
+          expect(text.length).toBeGreaterThan(55_000)
+          expect(text.length).toBeLessThan(65_536)
+          return text
+        }
+        // One for a tick that is confirmed, which would join the next one, and one for the next one itself.
+        yield* link.send(packet(3))
+        yield* heard(0, 1)
+        expect(host.peers[0]!.live).toBe(false)
+        const again = yield* attach
+        yield* again.send(packet(host.session.state.tick + 1))
+        yield* heard(1, 1)
+        expect(host.peers[2]!.live).toBe(false)
+        yield* goesOn
+      }))))
+
+    it("presses other buttons in every late frame, which a prediction does not repeat", () =>
+      Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+        const { goesOn, heard, host, link, run } = yield* hosted
+        yield* run(20)
+        // The newest frame is in time and neutral, so nothing after it says what the member holds.
+        yield* link.send(host.wire.input("harbor", "0", host.session.state.tick + 1, Input.neutral))
+        for (let tick = 1; tick <= 10; tick++) {
+          yield* link.send(host.wire.input("harbor", "0", tick, presses(String(tick))))
+        }
+        yield* heard(0, 11)
+        yield* goesOn
+        // Every press happened in one tick, and none of them is left in the ticks after it.
+        const names = named(host)
+        expect(names.filter(count => count > 0)).toEqual(Array(10).fill(60))
+        expect(names.at(-1)).toBe(0)
+      }))))
+
+    it("sends a late frame over each of many links", () =>
+      Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+        const { attach, goesOn, heard, host, link, run } = yield* hosted
+        const links = [link]
+        while (links.length < 8) links.push(yield* attach)
+        yield* run(20)
+        for (const [at, one] of links.entries()) {
+          yield* one.send(host.wire.input("harbor", "0", 3, presses(String(at))))
+          yield* heard(at, 1)
+        }
+        yield* goesOn
+        const names = named(host)
+        expect(Math.max(...names)).toBeLessThanOrEqual(120)
+      }))))
+  })
+
   it("refuses to hold a tick open for longer than a prediction may run", () => {
     const long = Session.run(plan, { role: "authority", authority: "1", maxPrediction: 4, confirmationDelay: 5 })
     expect(() => Effect.runSync(long)).toThrow(/grace/)

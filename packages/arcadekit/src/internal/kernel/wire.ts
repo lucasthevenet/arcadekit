@@ -61,6 +61,12 @@ export type Start =
   Omit<typeof start.Type, keyof typeof header | "_tag" | "digest" | "scene" | "maxPrediction" | "rate">
 
 const maxInput = 65_536
+/**
+ * The room one frame of a packet can need in a commit. `receiveInput` measures it as the host writes it, and little can
+ * be added after that. A late or a predicted press is written `false` where it was `true`, which is one character more
+ * for an entry of at least 33. And late turns of a wheel join any frame, but only for the axes that a scene lists.
+ */
+const maxFrame = maxInput + maxInput / 16
 
 function bounded(packet: string, limit: number) {
   if (packet.length > limit) throw new RangeError("Packet too large")
@@ -89,27 +95,31 @@ export function sessionProtocol(options: ProtocolOptions) {
   const { scene, signature, maxPlayers = 16, maxPrediction = 12, dt = 1 / 60 } = options
   /** One frame for every member, and one for an authority that plays nobody and has something to say. */
   const maxFrames = maxPlayers + 1
-  // A member's frame of one tick can carry the choices of one that came too late for its own.
-  const maxCommit = 2 * maxInput * maxFrames + 1024
+  // A member's frame of one tick can carry the presses and choices of one that came too late for its own.
+  const maxCommit = 2 * maxFrame * maxFrames + 1024
 
   const guard = (data: { readonly match: string; readonly signature: string }, match: string) => {
     if (data.signature !== signature || data.match !== match) throw new TypeError("Wrong protocol or match")
   }
 
+  const writeInput = (match: string, player: string, at: number, frame: Frame) =>
+    // A frame is written with `JSON.stringify` and read with the codec, as a recording is: what the authority sends
+    // carries a declared class, which only its contract's codec knows how to encode.
+    bounded(JSON.stringify({
+      _tag: "Input", version: wireFormat, match, signature, tick: at, player, frame
+    }), maxInput)
+
   return {
     version: wireFormat,
     scene,
     maxPrediction,
-    input(match: string, player: string, at: number, frame: Frame) {
-      // A frame is written with `JSON.stringify` and read with the codec, as a recording is: what the authority sends
-      // carries a declared class, which only its contract's codec knows how to encode.
-      return bounded(JSON.stringify({
-        _tag: "Input", version: wireFormat, match, signature, tick: at, player, frame
-      }), maxInput)
-    },
+    input: writeInput,
     receiveInput(match: string, packet: string) {
       const data = readInput(JSON.parse(bounded(packet, maxInput)))
       guard(data, match)
+      // A packet can be shorter than what it says: `1e20` is written again as twenty-one digits. It is the frame as
+      // this end writes it that has to fit in a commit. A peer that wrote its packet with `input` always passes.
+      writeInput(match, data.player, data.tick, data.frame)
       return freeze({ tick: data.tick, player: data.player, frame: data.frame })
     },
     commit(match: string, at: number, commit: Commit) {

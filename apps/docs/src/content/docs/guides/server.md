@@ -119,8 +119,8 @@ To measure the traffic of a link, wrap the connection with `Profiler.traffic()` 
 | --- | --- | --- |
 | `inputBudget` | 32 packets per peer between two ticks, or twice `maxPrediction` when that is more | The sender loses its link. Duplicates and late frames count. |
 | `sendCapacity` | 64 packets waiting per peer | The slow peer loses its link. A replicated peer skips views instead and gets the newest one next. |
-| input packet | 65,536 characters | The sender loses its link. |
-| late frames | one prediction window per peer | The presses and choices in later ones are dropped until the host has caught up. |
+| input packet | 65,536 characters, as sent and as the host writes it again | The sender loses its link. `1e20` counts as the 21 digits it stands for. |
+| late frames | one prediction window per peer | The presses and choices in later ones are dropped until the host has caught up, which takes in one frame per member each tick. |
 | `maxPacketBytes` | 1 MiB | Reject an oversized UTF-8 packet. Size this for the initial snapshot too. |
 | `capacity` and `maxQueuedBytes` | 64 inbound packets and 2 MiB | The connection fails on either limit. |
 | `maxBufferedBytes` and `drainTimeoutMs` | 2 MiB and 2 seconds | The WebSocket writer waits for buffer space, then fails if still full. |

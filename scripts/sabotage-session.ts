@@ -86,6 +86,15 @@ const rules: readonly Sabotage[] = [
     file: "server/SessionHost.ts",
     edits: [["const [frame] = fit({ ...sent, messages: [] })", "const frame = { ...sent, messages: [] }"]] },
 
+  // The room a commit has: whatever one member sends, it stays within what the others are ready to take.
+  { rule: "a frame is measured only as it arrived", breaks: "sends numbers that are longer in a commit",
+    file: "internal/kernel/wire.ts",
+    edits: [["      writeInput(match, data.player, data.tick, data.frame)\n", ""]] },
+  { rule: "a prediction repeats what was added beside a frame", breaks: "presses other buttons in every late frame",
+    file: "internal/kernel/timeline.ts", edits: [["stepAt(tick - 1)?.own ?? {}", "stepAt(tick - 1)?.input.frames ?? {}"]] },
+  { rule: "every link of a member adds a late frame to one tick", breaks: "sends a late frame over each of many links",
+    file: "server/SessionHost.ts", edits: [["            added.add(peer.player)\n", ""]] },
+
   // Hosting
   { rule: "a joined client drops its queued messages", breaks: "serves a kernel session and joins a client",
     file: "server/SessionHost.ts",
@@ -181,14 +190,14 @@ const rules: readonly Sabotage[] = [
   { rule: "the wire drops press groups", breaks: "carries a press group across the wire",
     file: "internal/kernel/wire.ts",
     edits: [[
-      "        _tag: \"Input\", version: wireFormat, match, signature, tick: at, player, frame",
-      "        _tag: \"Input\", version: wireFormat, match, signature, tick: at, player,\n        frame: { ...frame, groups: [] }"
+      "      _tag: \"Input\", version: wireFormat, match, signature, tick: at, player, frame",
+      "      _tag: \"Input\", version: wireFormat, match, signature, tick: at, player,\n      frame: { ...frame, groups: [] }"
     ]] },
   { rule: "the wire drops what the authority sends", breaks: "carries a message in the frame",
     file: "internal/kernel/wire.ts",
     edits: [[
-      "        _tag: \"Input\", version: wireFormat, match, signature, tick: at, player, frame",
-      "        _tag: \"Input\", version: wireFormat, match, signature, tick: at, player,\n        frame: { ...frame, messages: [] }"
+      "      _tag: \"Input\", version: wireFormat, match, signature, tick: at, player, frame",
+      "      _tag: \"Input\", version: wireFormat, match, signature, tick: at, player,\n      frame: { ...frame, messages: [] }"
     ]] },
   { rule: "a full match leaves no room for the frame of an authority that plays nobody",
     breaks: "is answered on every machine and in the recording when the authority is the room",
@@ -387,8 +396,8 @@ const rules: readonly Sabotage[] = [
     breaks: "keeps one entry per tick, with the commit of the session in it",
     file: "internal/kernel/timeline.ts",
     edits: [
-      ["  const step = (from: State, { input, over }: Entered): Step => {",
-        "  let asked = 0\n  const step = (from: State, { input, over }: Entered): Step => {"],
+      ["  const step = (from: State, { input, own, over }: Entered): Step => {",
+        "  let asked = 0\n  const step = (from: State, { input, own, over }: Entered): Step => {"],
       ["    const watching = watch?.()", "    const watching = asked++ === 0 ? watch?.() : undefined"]
     ] },
   { rule: "the timeline keeps collecting its own facts while a tool watches",
