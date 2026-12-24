@@ -1,5 +1,6 @@
 // Plays the real page in headless Chromium: node scripts/play.mjs out-prefix [--size 640x360] [--seconds 40] step ...
-// A step is a key to tap (`Enter`), a key to hold for some milliseconds (`KeyD:600`), `wait:500`, `click:Text` or `shot`.
+// A step is a key to tap (`Enter`), a key to hold for some milliseconds (`KeyD:600`), `wait:500`,
+// `frames:3` (which is the better wait on a slow machine), `click:Text` or `shot`.
 import { fileURLToPath } from "node:url"
 import { createServer } from "vite"
 import { launch, steady } from "./browser.mjs"
@@ -39,7 +40,11 @@ try {
     const [name, value] = step.split(/:(.*)/s)
     if (name === "shot") await still(`${prefix}-${shots++}.png`)
     else if (name === "wait") await tab.waitForTimeout(Number(value))
-    else if (name === "click") await tab.getByText(value, { exact: false }).first().click()
+    else if (name === "frames") {
+      const until = await tab.evaluate(more => window.kintsugi.drawn + more, Number(value))
+      await tab.waitForFunction(n => window.kintsugi.drawn >= n, until, { polling: 100, timeout: patience })
+    }
+    else if (name === "click") await tab.getByText(value, { exact: false }).first().dispatchEvent("click", { bubbles: true })
     else await tab.keyboard.press(name, { delay: Number(value ?? 60) })
   }
   console.log(JSON.stringify(await tab.evaluate(() => window.kintsugi)), "screen:", await tab.evaluate(() => document.querySelector("main")?.dataset.screen))

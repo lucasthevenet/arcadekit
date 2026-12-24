@@ -36,17 +36,18 @@
 .results td { font-weight: 700; font-size: 1.12em }
 .results .list { flex-flow: row wrap; gap: calc(var(--u) * 1.5) calc(var(--u) * 3.4); margin-top: calc(var(--u) * 2.6) }
 
-.help { width: min(100vw, calc(var(--u) * 78)); display: flex; flex-direction: column }
+.help { width: min(100vw, calc(var(--u) * 92)); display: flex; flex-direction: column }
 .help .tabs { display: flex; gap: calc(var(--u) * 3.6); align-items: baseline; font-size: max(17px, calc(var(--u) * 2.1)) }
 .help .tabs .item::before { right: -1.5em }
 .help .tabs .brushed { font-size: 1.25em; margin-right: .3em }
 .help > .item { align-self: flex-start; font-size: max(17px, calc(var(--u) * 2.1)); margin-top: auto }
-.basics { display: grid; grid-template-columns: 21fr 26fr; gap: calc(var(--u) * 5); margin: calc(var(--u) * 3) 0 }
-.basics ol { display: grid; gap: calc(var(--u) * 1.6); align-content: space-between }
-.basics li { display: grid; grid-template-columns: calc(var(--u) * 13) 1fr; gap: calc(var(--u) * 1.8); align-items: center; font-size: max(12px, calc(var(--u) * 1.22)) }
-.basics thead th { white-space: nowrap }
+.basics { display: grid; grid-template-columns: 1fr auto; align-items: start; gap: calc(var(--u) * 4); margin: calc(var(--u) * 3) 0 }
+.basics ol { display: grid; gap: calc(var(--u) * 2) }
+.basics li { display: grid; grid-template-columns: calc(var(--u) * 11) 1fr; gap: calc(var(--u) * 1.8); align-items: center; font-size: max(12px, calc(var(--u) * 1.22)) }
+.basics :is(thead th, td) { white-space: nowrap }
 .basics li strong { display: block; font-size: 1.28em; line-height: 1.2; margin-bottom: .3em }
-.basics table, .moves table { border-collapse: collapse; width: 100% }
+.basics table, .moves table { border-collapse: collapse }
+.moves table { width: 100% }
 .help :is(th, td) { text-align: left; font-weight: 400; padding: .38em 1em .38em 0; border-top: 1px solid rgb(23 16 13 / .2); vertical-align: middle }
 .help thead th { border: 0; font-weight: 600; opacity: .75 }
 .help tbody th { font: 800 max(13px, calc(var(--u) * 1.35))/1.2 Kaisei, serif }

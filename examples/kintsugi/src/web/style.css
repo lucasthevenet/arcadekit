@@ -54,6 +54,8 @@ kbd svg { width: 1em; height: 1em; fill: none; stroke: currentColor; stroke-widt
   .leaf .text { line-height: 1.35 }
   .leaf dl { margin-top: auto; gap: 0; line-height: 1.35 }
   .page.item { width: calc(var(--u) * 29) }
+  .spine .dial { font-size: 13px }
+  .grades { gap: .7em }
   .item:not(.page, .dial)::after { content: ""; position: absolute; inset: -9px -14px }
   .dial button { padding: 12px 14px; margin: -12px -6px }
   .pause .list { gap: 15px; font-size: 18px; margin-top: calc(var(--u) * 3) }
@@ -70,9 +72,9 @@ kbd svg { width: 1em; height: 1em; fill: none; stroke: currentColor; stroke-widt
   .help .tabs { padding-top: 0 }
   .help :is(th, td) { padding-block: 3px }
   .help kbd { height: 20px; min-width: 20px; font-size: 11px }
-  .basics { grid-template-columns: 14fr 27fr; margin: 12px 0 0 }
+  .basics { grid-template-columns: 4fr 7fr; margin: 12px 0 0 }
+  .basics li { grid-template-columns: calc(var(--u) * 8) 1fr }
   .basics th small { display: inline; margin: 0 0 0 .8em; max-width: none }
-  .basics li { grid-template-columns: calc(var(--u) * 13) 1fr }
   .moves { margin: 12px 0 0 }
   .moves :is(td, th) { padding-block: 1px; line-height: 1.2 }
   .moves kbd { height: 16px; min-width: 16px }
@@ -82,4 +84,11 @@ kbd svg { width: 1em; height: 1em; fill: none; stroke: currentColor; stroke-widt
   .results table { margin: calc(var(--u) * 1.2) 0 0 }
   .results :is(td, th) { padding-block: .14em }
   .results .list { margin-top: calc(var(--u) * 2) }
+}
+/* The words say it all, and there is no room for the drawings beside them. */
+@media (max-height: 480px) and (max-width: 740px) {
+  .basics { grid-template-columns: 150px 1fr }
+  .basics .bowl { display: none }
+  .basics li { display: block }
+  .basics :is(th, td) { padding-block: 2px }
 }
