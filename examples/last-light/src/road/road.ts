@@ -30,6 +30,34 @@ export const smooth = (from: number, to: number, x: number) => {
   return t * t * (3 - 2 * t)
 }
 
+/** A bend eases in, holds its radius and eases out again. Positive radii turn right. */
+export const bend = (ease: number, radius: number, hold: number, enter: number, leave: number): readonly Segment[] => [
+  [ease, 1 / radius, enter],
+  [hold, 1 / radius, leave]
+]
+export const straight = (ease: number, length: number, grade: number): readonly Segment[] => [
+  [ease, 0, grade],
+  [length, 0, grade]
+]
+
+/** Read a table of [metre, value] with an eased step between its rows. */
+export function table(rows: readonly (readonly [number, number])[], s: number) {
+  let i = 0
+  while (i < rows.length - 2 && s > rows[i + 1]![0]) i++
+  const [a, from] = rows[i]!
+  const [b, to] = rows[i + 1]!
+  return mix(from, to, smooth(a, b, s))
+}
+
+/** A straight rise that starts softly, within `soft` metres on both sides of 0. */
+export const rise = (x: number, soft: number) => (x <= -soft ? 0 : x >= soft ? x : ((x + soft) * (x + soft)) / (4 * soft))
+
+/** The lower of two heights, rounded where they are less than `soft` metres apart. */
+export function lower(a: number, b: number, soft: number) {
+  const t = Math.max(0, soft - Math.abs(a - b)) / soft
+  return Math.min(a, b) - t * t * soft * 0.25
+}
+
 /** Ease curvature and grade from segment to segment, then integrate them into a table with a row every half metre. */
 export function build(segments: readonly Segment[], top: number): Road {
   const count = segments.reduce((sum, [length]) => sum + Math.round(length / step), 0)

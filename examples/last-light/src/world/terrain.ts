@@ -1,4 +1,3 @@
-import { outcrop } from "../road/capes.ts"
 import type { Course } from "../road/courses.ts"
 import type { Ground } from "../road/ground.ts"
 import { clamp, crown, halfWidth, mix, smooth } from "../road/road.ts"
@@ -39,9 +38,10 @@ export function weave() {
   const indices: number[] = []
   const starts: number[] = []
 
-  const point = (x: number, y: number, z: number, s = 0, u = 1000, damp = 0, bare = 0, sun = 1) => {
+  /** Openness follows from the shape unless `open` gives it, and then `damp` is stored as it is too. */
+  const point = (x: number, y: number, z: number, s = 0, u = 1000, damp = 0, bare = 0, sun = 1, open = -1) => {
     points.push(x, y, z)
-    traits.push(s, u, damp, bare, sun)
+    traits.push(s, u, damp, bare, sun, open)
     return points.length / 3 - 1
   }
   const triangle = (a: number, b: number, c: number) => void indices.push(a, b, c)
@@ -83,8 +83,8 @@ export function weave() {
     for (let i = 0; i < count; i++) {
       const [x, y, z] = [normals[i * 3]!, normals[i * 3 + 1]!, normals[i * 3 + 2]!]
       const long = Math.sqrt(x * x + y * y + z * z) || 1
-      const [s, u, damp] = [traits[i * 5]!, traits[i * 5 + 1]!, traits[i * 5 + 2]!]
-      const [bare, sun] = [traits[i * 5 + 3]!, traits[i * 5 + 4]!]
+      const [s, u, damp] = [traits[i * 6]!, traits[i * 6 + 1]!, traits[i * 6 + 2]!]
+      const [bare, sun, open] = [traits[i * 6 + 3]!, traits[i * 6 + 4]!, traits[i * 6 + 5]!]
       const sunk = hollow[i]! / Math.max(1, links[i]!)
       floats[i * 8] = points[i * 3]!
       floats[i * 8 + 1] = points[i * 3 + 1]!
@@ -95,8 +95,9 @@ export function weave() {
       shorts[i * 16 + 9] = clamp(sun, 0, 1) * 32767
       floats[i * 8 + 5] = s
       floats[i * 8 + 6] = u
-      octets[i * 32 + 28] = byte((0.55 + (0.45 * Math.max(0, y)) / long) * (1 - clamp(sunk * 1.6, -0.1, 0.5)))
-      octets[i * 32 + 29] = byte(damp + sunk * 1.3)
+      const seen = (0.55 + (0.45 * Math.max(0, y)) / long) * (1 - clamp(sunk * 1.6, -0.1, 0.5))
+      octets[i * 32 + 28] = byte(open < 0 ? seen : open)
+      octets[i * 32 + 29] = byte(open < 0 ? damp + sunk * 1.3 : damp)
       octets[i * 32 + 30] = byte(bare)
     }
     const packed = new Uint32Array(indices)
@@ -164,17 +165,27 @@ function strip(length: number, across: readonly number[], at: (s: number, u: num
   return build()
 }
 
-/** The side of the smallest square in metres, how many of them the whole land is wide, and where it begins. */
+/** How far the land goes on. */
+export interface Country {
+  /** Its north-west corner, and its side in metres, a power of two. */
+  readonly corner: readonly [x: number, z: number]
+  readonly side: number
+  /** How much coarser than usual the land may be at a place that a ride never shows well. 1 or more. */
+  readonly coarse?: (x: number, z: number) => number
+}
+
+/** The side of the smallest square in metres. */
 const least = 2
-const span = 8192
-const corner = [-9000, -13600] as const
 
 /**
  * All land beyond the strips: squares that grow with their distance from the road. Each one is a fan around its middle
  * and takes in the corners of smaller neighbours, so no gap opens where two sizes meet.
  */
-export function country(course: Course, ground: Ground): Shape {
+export function country(course: Course, ground: Ground, land: Country): Shape {
   const { road } = course
+  const { corner, coarse = () => 1 } = land
+  /** How many of the smallest squares the land is wide. */
+  const span = land.side / least
   const { point, triangle, cut, build } = weave()
   const marks: number[] = []
   for (let s = 0; s <= road.length; s += 30) marks.push(road.at(s).x, road.at(s).z)
@@ -183,16 +194,13 @@ export function country(course: Course, ground: Ground): Shape {
     for (let i = 0; i < marks.length; i += 2) best = Math.min(best, (x - marks[i]!) ** 2 + (z - marks[i + 1]!) ** 2)
     return Math.sqrt(best)
   }
-  const last = road.at(road.length)
 
   // A square is known by its corner and its side, all three counted in smallest squares.
   const split = new Set<number>()
   const name = (i: number, j: number, step: number) => (i * 2 * span + j) * 16 + Math.log2(step)
   const wanted = (x: number, z: number) => {
     const distance = away(x, z)
-    // Nobody looks back up the road, and the first crest hides most of what lies behind it.
-    const hidden = z > 120 ? 2.4 : x - last.x > 700 && z > last.z - 300 ? 2 : 1
-    return Math.max(least, Math.min((distance - 10) * 0.11, 5.5 + distance * 0.017) * hidden)
+    return Math.max(least, Math.min((distance - 14) * 0.075, 5.5 + distance * 0.017) * coarse(x, z))
   }
   const sea = (x: number, z: number, size: number) => ground.shore(x, z) < -size * 0.75 - 90 - away(x, z) * 0.02
   const leaves: number[] = []
@@ -211,7 +219,7 @@ export function country(course: Course, ground: Ground): Shape {
   }
   part(0, 0, span)
 
-  const sun = shadows(course, ground)
+  const sun = shadows(course, ground, land)
   const known = new Map<number, number>()
   const beside = new Map<number, number>()
   const vertex = (i: number, j: number) => {
@@ -223,14 +231,14 @@ export function country(course: Course, ground: Ground): Shape {
     let y = ground.height(x, z)
     let s = 0
     let u = 1000
-    if (away(x, z) < 60) {
+    if (away(x, z) < 150) {
       const near = ground.near(x, z)
       s = near.s
       u = near.u
       // Under the strips the grid sinks out of sight.
       if (s > 0 && s < road.length) y -= Math.min(2.5, Math.max(0, 13.2 - Math.abs(u)) * 0.6)
     }
-    const id = point(x, y, z, s, u, 0, Math.abs(u) < 24 ? 0 : outcrop(x, z) * 0.22, sun(x, y, z))
+    const id = point(x, y, z, s, u, 0, ground.bare(x, z, u), sun(x, y, z))
     known.set(key, id)
     beside.set(id, s > 0 && s < road.length ? Math.abs(u) : 1000)
     return id
@@ -266,21 +274,20 @@ export function country(course: Course, ground: Ground): Shape {
 }
 
 /** How much of the sun the far hills leave to a point. The sun's own map ends with the land beside the road. */
-function shadows({ evening, road }: Course, ground: Ground) {
+function shadows({ evening, road }: Course, ground: Ground, { corner: [x0, z0], side }: Country) {
   const cell = 60
-  const [nx, nz] = [150, 200]
-  const [x0, z0] = [-5000, -10500]
-  const heights = new Float32Array(nx * nz)
-  for (let j = 0; j < nz; j++) {
-    for (let i = 0; i < nx; i++) heights[j * nx + i] = ground.height(x0 + i * cell, z0 + j * cell)
+  const n = Math.ceil(side / cell) + 1
+  const heights = new Float32Array(n * n)
+  for (let j = 0; j < n; j++) {
+    for (let i = 0; i < n; i++) heights[j * n + i] = ground.height(x0 + i * cell, z0 + j * cell)
   }
   const at = (x: number, z: number) => {
     const fx = (x - x0) / cell
     const fz = (z - z0) / cell
-    if (fx < 0 || fz < 0 || fx >= nx - 1 || fz >= nz - 1) return 0
-    const n = Math.floor(fz) * nx + Math.floor(fx)
+    if (fx < 0 || fz < 0 || fx >= n - 1 || fz >= n - 1) return 0
+    const at = Math.floor(fz) * n + Math.floor(fx)
     const [u, v] = [fx % 1, fz % 1]
-    return mix(mix(heights[n]!, heights[n + 1]!, u), mix(heights[n + nx]!, heights[n + nx + 1]!, u), v)
+    return mix(mix(heights[at]!, heights[at + 1]!, u), mix(heights[at + n]!, heights[at + n + 1]!, u), v)
   }
   const [sx, sy, sz] = evening.sun
   const flat = Math.hypot(sx, sz)

@@ -14,6 +14,8 @@ export type Slot =
 
 const both = 1 | 2 // GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT
 const computing = 4
+/** Who reads a group: the stages that draw, those that compute, or all of them. */
+const stages = { false: both, true: computing, too: both | computing } as const
 
 function entry(slot: Slot, binding: number, visibility: number): GPUBindGroupLayoutEntry {
   if (typeof slot === "object") return { binding, visibility: computing, storageTexture: { format: slot.storage } }
@@ -45,6 +47,12 @@ function entry(slot: Slot, binding: number, visibility: number): GPUBindGroupLay
 
 export type Resource = GPUBuffer | GPUTexture | GPUTextureView | GPUSampler
 
+/** Numbers and colours for the head of a shader, by their names in it. */
+export const constants = (values: Readonly<Record<string, number | readonly number[]>>) =>
+  Object.entries(values)
+    .map(([name, n]) => `const ${name} = ${typeof n === "number" ? `f32(${n})` : `vec${n.length}f(${n.join(", ")})`};\n`)
+    .join("")
+
 /** The few WebGPU calls every part of the picture repeats. All it makes dies with the device. */
 export function toolkit(device: GPUDevice) {
   const { queue } = device
@@ -58,10 +66,10 @@ export function toolkit(device: GPUDevice) {
     return made
   }
 
-  function layout(label: string, slots: readonly Slot[], compute = false): GPUBindGroupLayout {
+  function layout(label: string, slots: readonly Slot[], compute: boolean | "too" = false): GPUBindGroupLayout {
     return device.createBindGroupLayout({
       label,
-      entries: slots.map((slot, i) => entry(slot, i, compute ? computing : both))
+      entries: slots.map((slot, i) => entry(slot, i, stages[`${compute}`]))
     })
   }
 

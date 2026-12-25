@@ -1,8 +1,17 @@
 import { add, builder, cross, dot, Kind, scale, sub, unit, type Mesh, type Vec } from "../mesh.ts"
 import { noise, random } from "../noise.ts"
 
+const points = 160
+
+/** A stone, enough points of its outline to know on which corner it stands, and the ways its flat sides look. */
+export interface Stone {
+  readonly mesh: Mesh
+  readonly corners: readonly Vec[]
+  readonly flats: readonly Vec[]
+}
+
 /** A block that broke out of a slope and lost its corners on the way: a ball of radius 1 with flats split off. */
-export function stone(seed: number): Mesh {
+export function stone(seed: number): Stone {
   const mesh = builder()
   const dice = random(seed * 977 + 5)
   const flats = Array.from({ length: 11 }, () => {
@@ -43,5 +52,11 @@ export function stone(seed: number): Mesh {
       mesh.sheet(rows.map(row => row.map(surface)), { color: [0.37, 0.31, 0.245], rough: 0.9, kind: Kind.rock }, { normal })
     }
   }
-  return mesh.build()
+  const corners = Array.from({ length: points }, (_, i) => {
+    const y = 1 - (2 * i + 1) / points
+    const [out, angle] = [Math.sqrt(1 - y * y), i * 2.39996]
+    return surface([Math.cos(angle) * out, y, Math.sin(angle) * out])
+  })
+  const sides = flats.map(({ n }) => unit([n[0] / stretch[0], n[1] / stretch[1], n[2] / stretch[2]]))
+  return { mesh: mesh.build(), corners, flats: sides }
 }

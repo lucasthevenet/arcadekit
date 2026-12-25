@@ -1,5 +1,4 @@
 import type { Course } from "../road/courses.ts"
-import type { Ground } from "../road/ground.ts"
 import { clamp, crown, place } from "../road/road.ts"
 import type { Model } from "./car/model.ts"
 import { pickup } from "./car/pickup.ts"
@@ -13,7 +12,7 @@ import { noise } from "./noise.ts"
 import type { CarState } from "./scene.ts"
 import code from "./shaders/car.wgsl?raw"
 import haloCode from "./shaders/carhalo.wgsl?raw"
-import { moving, type Copy, type SolidPipelines } from "./solid.ts"
+import { beforeLayout, copyLayout, moving, type Copy, type SolidPipelines } from "./solid.ts"
 
 const most = 4
 const lampFloats = 12
@@ -30,18 +29,12 @@ const garage = [
   { model: "wagon", color: [0.17, 0.09, 0.05] }
 ] as const satisfies readonly { readonly model: string; readonly color: Vec }[]
 
-const instance = (first: number, count: number): GPUVertexBufferLayout => ({
-  arrayStride: 64,
-  stepMode: "instance",
-  attributes: Array.from({ length: count }, (_, i) => ({ shaderLocation: first + i, offset: i * 16, format: "float32x4" }))
-})
-
 /** Cars that come up the road or roll down it. */
-export async function cars(base: Base, course: Course, _ground: Ground, solid: SolidPipelines): Promise<Layer> {
+export async function cars(base: Base, course: Course, solid: SolidPipelines): Promise<Layer> {
   const { kit } = base
   const { road } = course
   const own = kit.layout("car", ["read"])
-  const buffers = [layout, instance(5, 4), instance(9, 3)]
+  const buffers = [layout, copyLayout, beforeLayout]
   const [body, pane, shade, halo] = await Promise.all([
     base.scene({ label: "car", code, own, buffers, cull: "none" }),
     base.scene({

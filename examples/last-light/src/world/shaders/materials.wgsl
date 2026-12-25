@@ -1,5 +1,6 @@
 // Paints every surface once at load. Each layer tiles, so its noise repeats after `period` cells. The first pass paints
-// colour and height, the second looks at the heights around each point and works out slope and shade.
+// colour and height, the second looks at the heights around each point and works out slope and shade. materials.ts adds
+// `own`, which asks a theme for its surfaces before it asks `paint`.
 struct Corner { @builtin(position) at: vec4f, @location(0) uv: vec2f }
 // A constant of the pipeline: each layer compiles its own few lines and none of the others.
 override layer: u32;
@@ -212,7 +213,7 @@ const PI = 3.14159265;
 
 struct Painted { @location(0) color: vec4f, @location(1) bump: vec4f }
 @fragment fn paint_layer(in: Corner) -> Painted {
-  let s = paint(in.uv);
+  let s = own(in.uv);
   return Painted(vec4f(sqrt(max(s.color, vec3f(0.))), s.height), vec4f(s.height, s.rough, s.slope));
 }
 

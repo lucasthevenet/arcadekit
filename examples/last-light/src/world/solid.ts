@@ -2,13 +2,15 @@ import type { Base, Layer, Picture, SunMap } from "./layer.ts"
 import { layout as vertexLayout, upload, type Mesh, type Uploaded, type Vec } from "./mesh.ts"
 import code from "./shaders/solid.wgsl?raw"
 
-const copyFloats = 16
-const copyLayout: GPUVertexBufferLayout = {
+/** How many numbers one copy takes in a buffer. The last is its `lamp`. */
+export const copyFloats = 16
+export const copyLayout: GPUVertexBufferLayout = {
   arrayStride: copyFloats * 4,
   stepMode: "instance",
   attributes: [5, 6, 7, 8].map((shaderLocation, i) => ({ shaderLocation, offset: i * 16, format: "float32x4" as const }))
 }
-const beforeLayout: GPUVertexBufferLayout = {
+/** Where the copy stood in the last picture, for its motion. */
+export const beforeLayout: GPUVertexBufferLayout = {
   arrayStride: copyFloats * 4,
   stepMode: "instance",
   attributes: [9, 10, 11].map((shaderLocation, i) => ({ shaderLocation, offset: i * 16, format: "float32x4" as const }))
@@ -32,7 +34,7 @@ export function upright(at: Vec, heading = 0, size = 1, tint: Vec = [1, 1, 1]): 
   return { at, x: [c, 0, s], y: [0, size, 0], z: [-s, 0, c], tint }
 }
 
-const write = (data: Float32Array, at: number, { at: p, x, y, z, tint = [1, 1, 1], lamp = 0 }: Copy) =>
+export const write = (data: Float32Array, at: number, { at: p, x, y, z, tint = [1, 1, 1], lamp = 0 }: Copy) =>
   data.set([x[0], y[0], z[0], p[0], x[1], y[1], z[1], p[1], x[2], y[2], z[2], p[2], ...tint, lamp], at * copyFloats)
 
 /** One mesh for each distance: use `mesh` while the copy is nearer than `until` metres. */
@@ -62,7 +64,23 @@ export async function leafPipelines(base: Base): Promise<StillPipelines> {
   return { still, shade }
 }
 
-const draw = (pass: GPURenderPassEncoder, mesh: Uploaded, first: number, count: number) => {
+/** WGSL of a theme that follows solid.wgsl, for things the shared kinds cannot show. */
+export interface Skin {
+  readonly code: string
+  readonly fragment: string
+  /** The fragment that opens holes in the shade, for cards of leaves. */
+  readonly cut?: string
+}
+export async function skinPipelines(base: Base, { code: own, fragment, cut }: Skin): Promise<StillPipelines> {
+  const shared = { label: fragment, code: `${code}\n${own}`, buffers: [vertexLayout, copyLayout] }
+  const [still, shade] = await Promise.all([
+    base.scene({ ...shared, fragment, cull: "none" }),
+    base.shade({ ...shared, ...(cut && { vertex: "shade_leaves", fragment: cut }) })
+  ])
+  return { still, shade }
+}
+
+export const draw = (pass: GPURenderPassEncoder, mesh: Uploaded, first: number, count: number) => {
   pass.setVertexBuffer(0, mesh.vertices)
   pass.setIndexBuffer(mesh.indices, "uint32")
   pass.drawIndexed(mesh.count, count, 0, 0, first)
@@ -72,6 +90,18 @@ const draw = (pass: GPURenderPassEncoder, mesh: Uploaded, first: number, count: 
 export interface Reach {
   readonly radius: number
   readonly bin?: number
+}
+
+/** Copies of one mesh that a theme sets up. `leafy` meshes have cards of leaves, which cost more to draw. */
+export interface Crowd {
+  readonly label: string
+  readonly detail: Detail
+  readonly copies: readonly Copy[]
+  readonly reach: Reach
+  readonly leafy?: boolean
+  readonly skin?: Skin
+  /** False for what stands so far back that its shade would only make the road dark. */
+  readonly shades?: boolean
 }
 
 /** Copies that never move. They are binned on the ground, so whole squares of them leave the picture at once. */

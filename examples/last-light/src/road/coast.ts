@@ -1,16 +1,7 @@
-import { waves } from "./relief.ts"
+import { capes } from "./capes.ts"
 import type { Course } from "./courses.ts"
-import { build, halfWidth, mix, smooth, type Segment } from "./road.ts"
-
-/** A bend eases in, holds its radius and eases out again. Positive radii turn right. */
-const bend = (ease: number, radius: number, hold: number, enter: number, leave: number): readonly Segment[] => [
-  [ease, 1 / radius, enter],
-  [hold, 1 / radius, leave]
-]
-const straight = (ease: number, length: number, grade: number): readonly Segment[] => [
-  [ease, 0, grade],
-  [length, 0, grade]
-]
+import { waves } from "./relief.ts"
+import { bend, build, halfWidth, rise, smooth, straight, table, type Segment } from "./road.ts"
 
 // The road leaves the hills towards the sun, winds into two gullies and out again, and ends along the shore. It never
 // turns more than a right angle away from the coast, so it cannot cross itself.
@@ -35,15 +26,6 @@ const segments: readonly Segment[] = [
   ...bend(26, 66, 62, 0.05, 0.035)
 ]
 
-/** Read a table of [metre, value] with an eased step between its rows. */
-export function table(rows: readonly (readonly [number, number])[], s: number) {
-  let i = 0
-  while (i < rows.length - 2 && s > rows[i + 1]![0]) i++
-  const [a, from] = rows[i]!
-  const [b, to] = rows[i + 1]!
-  return mix(from, to, smooth(a, b, s))
-}
-
 // How many metres of the slope on the right were cut away for the road, and how far the ground on the left stays level.
 const cut = [
   [0, 2.6], [90, 1.6], [170, 1], [215, 3.2], [300, 4.4], [345, 1.2], [420, 0.7], [470, 2.8], [560, 1.5], [640, 4.6],
@@ -53,9 +35,6 @@ const ledge = [
   [0, 4], [70, 3], [150, 7], [215, 3.4], [300, 2.2], [350, 6], [400, 9], [455, 3], [560, 5], [640, 2], [700, 4],
   [765, 9], [830, 3], [930, 7], [985, 3.5], [1060, 6], [1150, 9], [1290, 6]
 ] as const
-
-/** A straight rise that starts softly, within `soft` metres on both sides of 0. */
-const rise = (x: number, soft: number) => (x <= -soft ? 0 : x >= soft ? x : ((x + soft) * (x + soft)) / (4 * soft))
 
 function profile(s: number, u: number) {
   const out = Math.abs(u)
@@ -88,25 +67,31 @@ const lift = [[0, 1.08], [230, 1.08], [280, 0.86], [345, 0.86], [400, 1.2], [580
 const height = (6.9 * Math.PI) / 180
 const azimuth = (-32 * Math.PI) / 180
 
+const road = build(segments, 222)
+
 export const coast: Course = {
   id: "coast",
   title: "Cape Road",
-  road: build(segments, 222),
+  road,
   start: 66,
   finish: 1084,
   stop: 1176,
   profile,
+  relief: capes(road),
   view: s => [table(side, s), table(lift, s)],
   evening: {
     sun: [Math.sin(azimuth) * Math.cos(height), Math.sin(height), -Math.cos(azimuth) * Math.cos(height)],
     sunlight: [11.3, 7.5, 4.1],
-    zenith: [0.13, 0.2, 0.34],
-    horizon: [0.5, 0.42, 0.4],
-    glow: [1.42, 0.96, 0.58],
+    zenith: [0.08, 0.24, 0.47],
+    horizon: [0.46, 0.51, 0.55],
+    glow: [1.32, 1.05, 0.77],
     ground: [0.3, 0.21, 0.12],
-    clouds: 0.5,
-    haze: 0.00013,
-    hazeDepth: 420,
-    hazeLevel: 0
+    clouds: { cover: [1.05, 0.12], base: 1300, depth: 2000, size: 5200, ice: 0.6, seed: 0.62 },
+    shelter: 0,
+    haze: 0.00019,
+    hazeDepth: 330,
+    hazeLevel: 0,
+    shafts: 1,
+    wind: [0.8, 0.6, 7.5]
   }
 }

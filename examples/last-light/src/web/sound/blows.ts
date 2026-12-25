@@ -319,19 +319,68 @@ function gull(random: Random) {
   return outdoors(filter(play(3.6, cries), "lowpass", 2500), 1.5, 0.35)
 }
 
+/** One whistled note that glides from one pitch to another. */
+const chirp = (seconds: number, from: number, to: number) =>
+  draw(
+    seconds,
+    t => Math.sin(turn * (from * t + ((to - from) * t * t) / (2 * seconds))) * Math.sin((Math.PI * t) / seconds) ** 1.5
+  )
+
 /** A bunting on a wire: quick equal notes and a long one. */
 function song(random: Random) {
-  const chirp = (seconds: number, from: number, to: number) =>
-    draw(
-      seconds,
-      t =>
-        Math.sin(turn * (from * t + ((to - from) * t * t) / (2 * seconds))) * Math.sin((Math.PI * t) / seconds) ** 1.5
-    )
   const quick = Array.from(
     { length: 7 },
     (_, i) => [i * 0.135, 0.35 + 0.09 * i, chirp(0.075, 4700 + 90 * random(), 3950)] as const
   )
   return outdoors(play(2.4, [...quick, [0.99, 0.7, chirp(0.42, 3480, 3400)]]), 1.1, 0.25)
+}
+
+/** A wren between walls: whistles that tumble down, slower and slower. The place adds the echo. */
+function wren(random: Random) {
+  const score: [number, number, Wave][] = []
+  for (let i = 0, at = 0; i < 15; i++) {
+    const [length, pitch] = [0.075 + 0.009 * i, 5400 * 0.938 ** i * (0.98 + 0.04 * random())]
+    score.push([at, 0.55 + 0.45 * Math.sin((Math.PI * (i + 1)) / 17), chirp(length, pitch * 1.16, pitch * 0.86)])
+    at += length + 0.025 + 0.006 * i
+  }
+  return outdoors(play(3.8, score), 0.9, 0.12)
+}
+
+/** A hawk far up: one hoarse cry that sinks. */
+function hawk(random: Random) {
+  const seconds = 1.5
+  const breath = filter(hiss(seconds, random), "bandpass", 3000, 1.2)
+  let phase = 0
+  const cry = draw(seconds, (t, i) => {
+    const x = t / seconds
+    phase += (2950 * (0.8 + 0.2 * smooth(0, 0.09, x) - 0.3 * smooth(0.3, 1, x))) / sampleRate
+    const voice = Math.sin(turn * phase) + 0.45 * Math.sin(turn * phase * 2 + 0.5) + 1.4 * breath[i]!
+    return voice * smooth(0, 0.05, x) * smooth(0, 0.6, 1 - x) * (0.75 + 0.25 * Math.sin(turn * 63 * t))
+  })
+  return outdoors(filter(play(2.8, [[0, 1, cry]]), "lowpass", 4200), 1.4, 0.3)
+}
+
+/** A thrush: a long clear note, then a handful that whirl around each other, and the same again from another pitch. */
+function thrush(random: Random) {
+  const phrase = (start: number, low: number) => [
+    [start, 0.8, chirp(0.42, low, low * 1.004)] as const,
+    ...[1.5, 1.26, 1.68, 1.34, 1.87, 1.42].map((ratio, i) => {
+      const pitch = low * ratio * (0.99 + 0.02 * random())
+      return [start + 0.4 + 0.085 * i, 0.75 - 0.09 * i, chirp(0.1, pitch, pitch * 0.94)] as const
+    })
+  ]
+  return outdoors(play(4.4, [...phrase(0, 2050), ...phrase(1.9, 2480)]), 1.3, 0.3)
+}
+
+/** A tit says its two notes, the second lower and longer. */
+const tit = () => outdoors(play(1.7, [[0, 0.9, chirp(0.36, 4050, 3960)], [0.44, 0.8, chirp(0.46, 3420, 3380)]]), 0.9, 0.18)
+
+/** A woodpecker drums on a hollow trunk some way off. */
+function woodpecker(random: Random) {
+  const hits = Array.from({ length: 17 }, (_, i): readonly [number, number, Wave] => {
+    return [i * 0.062 - 0.0009 * i * i, Math.sin((Math.PI * (i + 2)) / 20), knock(random, 820)]
+  })
+  return outdoors(filter(play(2.2, hits), "lowpass", 2600), 1.2, 0.35)
 }
 
 /** What the ride plays on its own, at a moment inside a picture. */
@@ -372,6 +421,11 @@ export const blows = {
     ])
   },
   gull: () => finished(gull(own(8))),
-  song: () => finished(song(own(9)))
+  song: () => finished(song(own(9))),
+  wren: () => finished(wren(own(10))),
+  hawk: () => finished(hawk(own(11))),
+  thrush: () => finished(thrush(own(12))),
+  tit: () => finished(tit()),
+  woodpecker: () => finished(woodpecker(own(13)))
 } satisfies Record<string, () => readonly Wave[]>
 export type Blow = keyof typeof blows

@@ -17,12 +17,12 @@ import "./style.css"
 function heard({ player, rival, cars, pace }: RideState): RideSound {
   const from = ({ s, u, v }: { readonly s: number; readonly u: number; readonly v: number }) =>
     ({ gap: s - player.s, side: u - player.u, v })
-  const { v, tuck, slide, strain, fallen } = player
+  const { s, u, v, tuck, slide, strain, fallen } = player
   return {
-    v, tuck, slide, strain, pace,
+    s, u, v, tuck, slide, strain, pace,
     fallen: fallen && fallen.ticks / 60,
-    rival: rival.fallen ? null : from(rival),
-    cars: cars.map(car => ({ ...from(car), direction: car.direction }))
+    rival: rival.fallen ? null : { ...from(rival), slide: rival.slide },
+    cars: cars.map(car => ({ ...from(car), id: car.id, direction: car.direction }))
   }
 }
 
@@ -36,12 +36,14 @@ const play = Effect.gen(function* () {
   handle.clock.watch({
     drawn: ({ intervalMs }) => {
       if (intervalMs !== null) world.quality.sample(intervalMs)
-      // Behind the start screen only the evening is heard.
-      const riding = Session.at(handle.shell.state).model(Game)?.ride?.demo === false
-      const ride = riding ? [...handle.shell.sessions.values()][0]?.model(Ride) : undefined
-      sound.ride(ride ? heard(ride) : null)
+      const game = Session.at(handle.shell.state).model(Game)
+      if (!game) return
+      // Behind the start screen only the place is heard.
+      const ride = game.ride?.demo === false ? [...handle.shell.sessions.values()][0]?.model(Ride) : undefined
+      sound.ride(game.ride?.road ?? game.road, ride ? heard(ride) : null)
     }
   })
+  yield* Effect.forkScoped(sound.prepare)
   if (import.meta.env.DEV) Object.assign(window, { handle })
   yield* Browser.drive(handle, app)
 }).pipe(

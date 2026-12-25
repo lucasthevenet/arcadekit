@@ -4,7 +4,7 @@ import { builder, Kind, type Mesh, type Surface, type Vec } from "./mesh.ts"
 // What stands beside a road, each around its own foot. The rider comes from +Z and looks along -Z.
 
 const wood: Surface = { color: [0.62, 0.55, 0.47], rough: 0.9, kind: Kind.bark }
-const tarred: Surface = { color: [0.34, 0.27, 0.21], rough: 0.9, kind: Kind.bark }
+const tarred: Surface = { color: [0.19, 0.155, 0.125], rough: 0.9, kind: Kind.bark }
 const zinc: Surface = { color: [0.42, 0.43, 0.44], rough: 0.5, kind: Kind.metal }
 const iron: Surface = { color: [0.09, 0.085, 0.08], rough: 0.6, kind: Kind.metal }
 const yellow: Surface = { color: [0.86, 0.46, 0.02], rough: 0.4, kind: Kind.paint }
@@ -139,7 +139,7 @@ export function fencePost(stout: boolean): Mesh {
   const mesh = builder()
   const r = stout ? 0.075 : 0.045
   mesh.tube([[0, -0.3, 0], [0.01, 0.6, 0], [0, 1.26, 0.01]], i => r * (1 - 0.06 * i), 6, wood)
-  mesh.lathe([0, 1.26, 0.01], [[r * 0.88, 0], [0, 0.02]], 6, wood)
+  mesh.lathe([0, 1.26, 0.01], [[r * 0.88, 0], [r * 0.6, 0.012], [0, 0.014]], 6, { color: [0.3, 0.255, 0.2], rough: 0.95 })
   return mesh.build()
 }
 

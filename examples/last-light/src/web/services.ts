@@ -1,11 +1,11 @@
 import { Effect, Option, Schema, Stream } from "effect"
-import { Away, Failed, Loading, Ready, Records, roads, type Services } from "../game/game.ts"
-import { courses } from "../road/courses.ts"
+import { Away, Failed, Loading, Ready, Records, type Services, type Trouble } from "../game/game.ts"
+import { courseIds, courses } from "../road/courses.ts"
 import type { World } from "../world/world.ts"
 import type { Sound } from "./sound.ts"
 
 const key = "last-light:v1"
-const Saved = Schema.fromJsonString(Schema.Struct({ road: Schema.Literals(roads), records: Records }))
+const Saved = Schema.fromJsonString(Schema.Struct({ road: Schema.Literals(courseIds), records: Records }))
 const encode = Schema.encodeSync(Saved)
 
 /** What was saved the last time. Nothing is, in a private window or after the rules of the game changed. */
@@ -17,8 +17,11 @@ function saved() {
   }
 }
 
+/** What to tell somebody who gets no picture. Browsers hide WebGPU from a page whose address is not secure. */
+const trouble = (): Trouble => (navigator.gpu ? "device" : isSecureContext ? "browser" : "address")
+
 export function services(world: World, sound: Sound): Services {
-  const { road, records } = saved() ?? { road: roads[0]!, records: {} }
+  const { road, records } = saved() ?? { road: courseIds[0], records: {} }
   return {
     road,
     records,
@@ -34,7 +37,7 @@ export function services(world: World, sound: Sound): Services {
       const progress = Stream.tick("100 millis").pipe(Stream.map(() => new Loading({ share: world.progress() })))
       const end = world.load(courses[road]).pipe(
         Effect.as(new Ready()),
-        Effect.catch(error => Effect.logError(error).pipe(Effect.as(new Failed())))
+        Effect.catch(error => Effect.logError(error).pipe(Effect.as(new Failed({ trouble: trouble() }))))
       )
       return Stream.merge(progress, Stream.fromEffect(end), { haltStrategy: "right" })
     },

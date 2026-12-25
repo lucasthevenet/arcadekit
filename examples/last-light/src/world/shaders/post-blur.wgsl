@@ -73,15 +73,16 @@ fn outline(uv: vec2f, here: vec3f, blurred: vec3f, me: Trail) -> vec3f {
   return mix(blurred, thing, clamp(dot(here - ground, apart) / max(dot(apart, apart), 1e-4), 0., 1.));
 }
 
-const TAPS = 11.;
+// A short streak needs only a few reads.
+fn reads(long: f32) -> f32 { return clamp(ceil(long * .7), 4., 11.); }
 @fragment fn gather(in: Corner) -> @location(0) vec4f {
   let here = textureLoad(picture, vec2i(in.at.xy), 0).rgb; let me = trail(in); let long = length(me.way);
   if (long < 1.) { return vec4f(here, 0.); }
-  let start = still_grain(in.at.xy);
+  let start = still_grain(in.at.xy); let taps = reads(long);
   // Two sums: what sweeps past in front of this point, and the point's own surface with what lies behind it.
   var front = vec4f(0.); var body = vec4f(here, 1.);
-  for (var i = 0.; i < TAPS; i += 1.) {
-    let t = (i + start) / TAPS - .5; let off = me.way * t; let far = abs(t) * long * 2.;
+  for (var i = 0.; i < taps; i += 1.) {
+    let t = (i + start) / taps - .5; let off = me.way * t; let far = abs(t) * long * 2.;
     let there = textureLoad(flow, within(vec2i(me.at + off)), 0); let z = there.z; let theirs = length(there.xy);
     let c = textureSampleLevel(picture, clamped, in.uv + off * frame.size.zw, 0.).rgb;
     let nearer = ramp(.02, .08, (me.z - z) / me.z); let beyond = ramp(.02, .08, (z - me.z) / z);
@@ -90,7 +91,7 @@ const TAPS = 11.;
     let joins = max(beyond, ramp(.1, .4, theirs / max(me.own, .5)));
     body += vec4f(c, 1.) * (1. - nearer) * joins * (1. - ramp(.9, 1.1, far / max(me.own, .5)));
   }
-  let covered = clamp(front.a / TAPS, 0., 1.);
+  let covered = clamp(front.a / taps, 0., 1.);
   let result = mix(body.rgb / body.a, front.rgb / max(front.a, 1e-3), covered);
   return vec4f(outline(in.uv, here, result, me), max(me.own, long * covered));
 }
@@ -98,7 +99,7 @@ const TAPS = 11.;
 @fragment fn mend(in: Corner) -> @location(0) vec4f {
   let here = textureLoad(picture, vec2i(in.at.xy), 0);
   if (here.a < 2.) { return here; }
-  let me = trail(in); let gap = me.way / TAPS;
+  let me = trail(in); let gap = me.way / reads(length(me.way));
   var sum = vec4f(here.rgb, 1.);
   for (var i = -3; i <= 3; i++) {
     if (i == 0) { continue; }

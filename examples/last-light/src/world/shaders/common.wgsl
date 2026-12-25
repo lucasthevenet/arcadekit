@@ -14,8 +14,8 @@ struct Frame {
   forward: vec4f,    // w: how much of that time the shutter is open
   size: vec4f,       // drawn width and height in pixels, and one over each
   sun: vec4f,        // towards the sun. w: picture number modulo 64
-  sun_light: vec4f,  // irradiance on a surface that faces it
-  zenith: vec4f,     // sky radiance straight up. w: cloud cover
+  sun_light: vec4f,  // irradiance on a surface that faces it, how bright the air shines in it
+  zenith: vec4f,     // sky radiance straight up. w: how much of the sky trees and walls hide from what lies below
   horizon: vec4f,    // away from the sun. w: haze per metre
   glow: vec4f,       // at the horizon under the sun. w: metres over which haze thins out with height
   ground: vec4f,     // light that comes back from the land below. w: height at which haze is given
@@ -88,48 +88,22 @@ fn luma(c: vec3f) -> f32 { return dot(c, vec3f(.2126, .7152, .0722)); }
 fn ramp(a: f32, b: f32, x: f32) -> f32 { let t = clamp((x - a) / (b - a), 0., 1.); return t * t * (3. - 2. * t); }
 
 // ---- the sky
-// Radiance from a direction, without the disc of the sun. The bake, the haze and the background all ask this.
+// Radiance from a direction, without clouds and the disc of the sun. The bake, the haze and the background all ask this.
 fn heaven(way: vec3f) -> vec3f {
   let height = max(way.y, 0.);
   let level = normalize(way.xz + vec2f(1e-5, 0.));
   let facing = dot(level, normalize(frame.sun.xz)) * .5 + .5; let sunward = facing * facing;
   // Three layers of air that melt into each other: a warm band on the horizon, a pale middle, and the blue above.
-  let band = mix(frame.horizon.rgb * vec3f(1.2, .92, .76), pale(frame.glow.rgb, 1.4) * .95, sunward * sunward);
-  let middle = mix(frame.zenith.rgb * 1.8, band, .36);
+  let band = mix(frame.horizon.rgb * vec3f(1.12, .98, .86), pale(frame.glow.rgb, 1.25) * .95, sunward * sunward);
+  let middle = mix(frame.zenith.rgb * 1.9, band, .34);
   let above = frame.zenith.rgb * mix(1.35, .7, height);
-  let sky = above + (middle - above) * exp(-height * 4.4) + (band - middle) * exp(-height * 11.);
-  // Light that dust throws forward: a wide golden veil, and a tight one that is almost white.
-  let off = 1. - dot(way, frame.sun.xyz); let near = 1. / (1. + 170. * off);
-  return sky + pale(frame.glow.rgb, 1.1) * .45 * exp(-off * 8.) + pale(frame.glow.rgb, .6) * 2.8 * near * sqrt(near);
+  let sky = above + (middle - above) * exp(-height * 5.) + (band - middle) * exp(-height * 14.);
+  // Light that dust throws forward: a wide veil that is paler than the sun, and a tight one that is almost white.
+  let off = 1. - dot(way, frame.sun.xyz); let near = 1. / (1. + 150. * off);
+  return sky + pale(frame.glow.rgb, .6) * .5 * exp(-off * 9.) + pale(frame.glow.rgb, .35) * 3.2 * near * sqrt(near);
 }
 // The same brightness with less of its colour, or more.
 fn pale(c: vec3f, keep: f32) -> vec3f { return mix(vec3f(luma(c)), c, keep); }
-// Two sheets of cloud. The sun stands lower than both, so they burn where they are thin or face it, and stay grey and
-// violet where they are thick.
-fn clouds(way: vec3f, sky: vec3f) -> vec3f {
-  if (way.y < .004) { return sky; }
-  let cover = frame.zenith.w; let sun = normalize(frame.sun.xz);
-  let off = 1. - dot(way, frame.sun.xyz); let toward = 1. / (1. + 9. * off);
-  let gold = pale(frame.glow.rgb, mix(1.6, .75, toward)) * (.52 + 1.1 * toward + 3. / (1. + 300. * off));
-  let shade = mix(frame.zenith.rgb * 1.15, frame.horizon.rgb * vec3f(.62, .58, .56), .5) + pale(frame.glow.rgb, .6) * .22 * toward;
-
-  // High ice, combed into threads by the wind.
-  let high = way.xz / (way.y + .09);
-  let along = vec2f(dot(high, vec2f(.83, .56)) * .42, dot(high, vec2f(-.56, .83)) * 1.5);
-  let comb = along + (fbm2(along * .7 + 5.1, 3) - .5) * vec2f(.7, 1.3);
-  let threads = fbm2(comb * vec2f(1.3, 3.1), 5) * .6 + fbm2(comb * .55 + 21., 3) * .55;
-  let ice = ramp(.6 - .2 * cover, .98 - .2 * cover, threads) * ramp(.03, .2, way.y);
-  let veiled = mix(sky, sky * .55 + gold * .8, ice * .8);
-
-  // Lower banks that lie flat along the horizon. A second look towards the sun finds the edges that it reaches.
-  let low = way.xz / (way.y + .06) * .42;
-  let bank = low + (fbm2(low * .8 + 40., 3) - .5) * vec2f(.7, -.6);
-  let here = fbm2(bank, 5); let beyond = fbm2(bank + sun * .16, 4);
-  let edge = .62 - .22 * cover;
-  let body = ramp(edge, edge + .1, here) * ramp(.012, .06, way.y); let thick = ramp(edge + .02, edge + .24, here);
-  let rim = clamp((here - beyond) * 6. + .45, 0., 1.) * (1. - thick * .7);
-  return mix(veiled, shade + gold * rim * rim, body * mix(.5, .95, thick));
-}
 fn sky_uv(way: vec3f) -> vec2f {
   // Rows crowd at the horizon, where the picture changes most.
   let height = asin(clamp(way.y, -1., 1.)) / (.5 * PI);
@@ -164,6 +138,8 @@ struct Lit { color: vec3f, soft: vec3f } // soft is the part of the colour that 
 
 fn surface(albedo: vec3f, normal: vec3f, rough: f32) -> Surface { return Surface(albedo, normal, rough, .04, 1., vec3f(0.)); }
 
+// Seen flat along it, every solid surface becomes a mirror. What reflects less than two percent is full of holes.
+fn glancing(f0: f32) -> f32 { return min(f0 * 50., 1.); }
 fn gloss(n: vec3f, v: vec3f, l: vec3f, rough: f32, f0: f32) -> f32 {
   let h = normalize(v + l);
   let nl = clamp(dot(n, l), 0., 1.); let nv = clamp(dot(n, v), 1e-3, 1.);
@@ -172,13 +148,13 @@ fn gloss(n: vec3f, v: vec3f, l: vec3f, rough: f32, f0: f32) -> f32 {
   let d = nh * nh * (a2 - 1.) + 1.;
   let spread = min(a2 / (PI * d * d), 4000.);
   let hidden = .5 / max(nl * sqrt(nv * nv * (1. - a2) + a2) + nv * sqrt(nl * nl * (1. - a2) + a2), 1e-4);
-  return spread * hidden * (f0 + (1. - f0) * pow(1. - vh, 5.)) * nl;
+  return spread * hidden * (f0 + (glancing(f0) - f0) * pow(1. - vh, 5.)) * nl;
 }
 // How much of the surroundings a rough mirror returns (Karis' fit of the split sum).
 fn mirror(rough: f32, f0: f32, nv: f32) -> f32 {
   let r = rough * vec4f(-1., -.0275, -.572, .022) + vec4f(1., .0425, 1.04, -.04);
   let a = min(r.x * r.x, exp2(-9.28 * nv)) * r.x + r.y;
-  return f0 * (-1.04 * a + r.z) + (1.04 * a + r.w);
+  return f0 * (-1.04 * a + r.z) + glancing(f0) * (1.04 * a + r.w);
 }
 // `seen` is how much of the sun reaches the point, `eye` is the unit vector to the camera.
 fn light(s: Surface, seen: f32, eye: vec3f) -> Lit {
@@ -202,7 +178,9 @@ fn haze(color: vec3f, p: vec3f) -> vec3f {
   let climb = way.y * distance * fall;
   let depth = frame.horizon.w * start * distance * select((1. - exp(-climb)) / climb, 1., abs(climb) < 1e-3);
   let keep = exp(-depth * vec3f(.72, .96, 1.32));
-  return color * keep + heaven(normalize(vec3f(way.x, max(way.y, .015), way.z))) * (1. - keep);
+  // Air that lies in the shade of trees and walls has little light of its own to give.
+  let own = heaven(normalize(vec3f(way.x, max(way.y, .015), way.z))) * (1. - .82 * frame.zenith.w);
+  return color * keep + own * (1. - keep);
 }
 
 // ---- what every shader returns

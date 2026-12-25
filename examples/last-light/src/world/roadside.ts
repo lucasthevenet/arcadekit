@@ -1,5 +1,3 @@
-import type { Course } from "../road/courses.ts"
-import type { Ground } from "../road/ground.ts"
 import { crown, halfWidth, mix, place, smooth } from "../road/road.ts"
 import {
   chevron,
@@ -20,7 +18,9 @@ import { add, builder, Kind, scale, sub, unit, type Mesh, type Surface, type Vec
 import { random } from "./noise.ts"
 import { standing, upright, type Copy, type SolidPipelines } from "./solid.ts"
 import { stack } from "./stack.ts"
-import { verge, type Sign } from "./verge.ts"
+import type { Site } from "./themes.ts"
+import type { Sign } from "./verge.ts"
+import { downwind } from "./wild.ts"
 import { wires, type Wire } from "./wires.ts"
 
 /** The section of a guard rail: how far it stands towards the road, and how high above its middle. */
@@ -52,9 +52,9 @@ const meshOf = (sign: Sign): Mesh => {
 }
 
 /** What people put beside the road: poles and their wires, rails, signs, posts and fences. */
-export async function roadside(base: Base, course: Course, ground: Ground, solid: SolidPipelines): Promise<Layer> {
+export async function roadside(base: Base, { course, ground, verge }: Site, solid: SolidPipelines): Promise<Layer> {
   const { road, start, finish } = course
-  const { rails, signs, poles, reflectors, fences } = verge(course)
+  const { rails, signs, poles, reflectors, fences } = verge
   const hung: Wire[] = []
 
   /** Where a thing stands whose foot is `u` metres from the middle of the road. */
@@ -77,10 +77,10 @@ export async function roadside(base: Base, course: Course, ground: Ground, solid
     into.mesh.place(mesh, sub(at, into.at), road.at(s).heading + turn)
   }
 
-  const railAt = -halfWidth - 1.05
+  const railAt = halfWidth + 1.05
   const steel: Surface = { color: [0.44, 0.45, 0.46], rough: 0.42, kind: Kind.metal }
   const postOfRail = railPost()
-  for (const [a, b] of rails) {
+  for (const { stretch: [a, b], side } of rails) {
     for (let from = a; from < b; ) {
       const to = Math.min(b, (Math.floor(from / block) + 1) * block)
       const into = blockAt(from)
@@ -88,12 +88,16 @@ export async function roadside(base: Base, course: Course, ground: Ground, solid
         const s = Math.min(to, from + i)
         // Both ends turn away from the road and go down into the ground.
         const end = 1 - smooth(0, 5, Math.min(s - a, b - s))
-        return wave.map(([out, y]) => sub(place(road, s, railAt + out - 0.7 * end, 0.6 + y - 0.62 * end) as Vec, into.at))
+        return wave.map(([towards, y]) =>
+          sub(place(road, s, side * (railAt - towards + 0.7 * end), 0.6 + y - 0.62 * end) as Vec, into.at)
+        )
       })
-      into.mesh.sheet(rows, steel)
+      into.mesh.sheet(rows, steel, { flip: side > 0 })
       from = to
     }
-    for (let s = a + 3; s < b - 2; s += 2) put(postOfRail, s, place(road, s, railAt, 0) as Vec)
+    for (let s = a + 3; s < b - 2; s += 2) {
+      put(postOfRail, s, place(road, s, side * railAt, 0) as Vec, side > 0 ? Math.PI : 0)
+    }
   }
 
   for (const sign of signs) put(meshOf(sign), sign.s, foot(sign.s, sign.u), sign.turn)
@@ -108,7 +112,7 @@ export async function roadside(base: Base, course: Course, ground: Ground, solid
       put(i % 6 ? thin : stout, s, at)
       if (last) {
         for (const y of fenceWires) {
-          hung.push({ start: add(last, [0, y, 0]), end: add(at, [0, y, 0]), radius: 0.0016, sag: 0.03 })
+          hung.push({ start: add(last, [0, y, 0]), end: add(at, [0, y, 0]), radius: 0.0024, sag: 0.03 })
         }
       }
       last = at
@@ -135,9 +139,9 @@ export async function roadside(base: Base, course: Course, ground: Ground, solid
     for (let i = row % 2; i < checks; i += 2) stripe(finish + row * wide, wide, -edge + i * wide, -edge + (i + 1) * wide)
   }
   const streamer = pennant()
-  const downwind = Math.atan2(0.6, 0.8)
+  const lee = downwind(course)
   for (const [s, u] of [[start, 4.6], [finish - 9, 5], [finish - 18, 5]] as const) {
-    for (const side of [-u, u]) put(streamer, s, foot(s, side), downwind - road.at(s).heading)
+    for (const side of [-u, u]) put(streamer, s, foot(s, side), lee - road.at(s).heading)
   }
   put(gate(halfWidth + 1.5), finish + wide, place(road, finish + wide, 0) as Vec)
 

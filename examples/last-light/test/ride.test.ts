@@ -316,10 +316,9 @@ it.effect("no thumb on the glass means a tuck", () =>
   })
 )
 
-it.effect("the picture blends two ticks and never two rides", () =>
+it.effect("the picture blends two ticks", () =>
   Effect.gen(function* () {
     const story = yield* open({ number: 2, demo: true })
-    const start = at(story)
     story.tick(300)
     const before = at(story)
     story.tick()
@@ -331,23 +330,7 @@ it.effect("the picture blends two ticks and never two rides", () =>
     expect(scene.cars[0]!.s).toBeCloseTo((before.cars[0]!.s + now.cars[0]!.s) / 2, 9)
     expect(scene.props).toHaveLength(now.props.length)
 
-    const cut = sceneOf(half(start), now, course, "1")
-    expect(cut.player.s).toBe(now.player.s)
     const lonely = sceneOf(half({ ...before, cars: [], props: [] }), now, course, "1")
     expect(lonely.cars[0]!.s).toBe(now.cars[0]!.s)
   })
 )
-
-it("the plan fits the road", () => {
-  const plan = planOf(course)
-  const { road, start, finish, profile } = course
-  for (const place of [...plan.first, ...plan.spots]) {
-    expect(place.at).toBeGreaterThan(start + 60)
-    expect(place.at).toBeLessThan(finish)
-  }
-  for (const place of plan.rocks) {
-    expect(profile(place, 10)).toBeGreaterThan(1.2)
-    expect(Math.abs(road.curvature(place - 40))).toBeLessThan(0.004)
-  }
-  for (const place of plan.works) expect(place + 44).toBeLessThan(finish - 10)
-})

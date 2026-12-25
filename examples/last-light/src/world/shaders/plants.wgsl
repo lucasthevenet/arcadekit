@@ -1,5 +1,6 @@
-// Dry grass. Each copy is a tuft of curved blades that leave one root, worked out from the number of the vertex.
-struct Tuft { root: vec3f, tall: f32, turn: f32, thick: f32, tint: f32, slope: u32 }
+// Grass in the colours of the theme. Each copy is a tuft of curved blades that leave one root, worked out from the number
+// of the vertex.
+struct Tuft { root: vec3f, tall: f32, turn: f32, thick: f32, look: u32, slope: u32 }
 @group(1) @binding(0) var<storage, read> tufts: array<Tuft>;
 
 struct Blade { p: vec3f, was: vec3f, n: vec3f, height: f32, luck: f32, stalk: f32 }
@@ -40,13 +41,20 @@ fn lean_of(root: vec2f, seconds: f32, late: f32, away: f32) -> vec2f {
   }
   return push;
 }
+// After a fall the camera lies in the grass. What stands right before it, or between it and the rider, bows out of the way.
+fn cleared(root: vec3f, away: f32) -> f32 {
+  let line = frame.player.xz - frame.eye.xz; let long = length(line); let q = root.xz - frame.eye.xz;
+  let along = dot(q, line) / max(long, .1); let aside = length(q - line * (along / max(long, .1)));
+  let hides = ramp(.9, .35, aside) * step(0., along) * ramp(.2, .9, long - along) * ramp(7., 5., long);
+  return mix(.22, 1., ramp(.6, 2.4, away)) * (1. - .75 * hides);
+}
 fn blade(tuft: Tuft, vertex: u32, segments: u32, least: f32, full: f32, fewest: f32, start: f32, end: f32) -> Blade {
   let each = segments * 2u + 1u; let number = vertex / each; let corner = vertex % each;
   let luck = hash22(vec2f(f32(number) + 1.7, tuft.turn * 91.7)); let more = hash22(luck * 517.3 + 3.1);
   let away = distance(tuft.root, frame.eye.xyz);
   // Blades that the next level leaves out sink away before it takes over.
   let left = mix(full, fewest, clamp((away - start) / (end - start), 0., 1.));
-  let grown = clamp(left - f32(number) + 1., 0., 1.);
+  let grown = clamp(left - f32(number) + 1., 0., 1.) * cleared(tuft.root, away);
   let turn = tuft.turn + f32(number) * 2.39996; let way = vec2f(cos(turn), sin(turn));
   // One blade in five is a stalk that carries seeds above all the others.
   let stalk = step(.8, more.y);
@@ -55,7 +63,9 @@ fn blade(tuft: Tuft, vertex: u32, segments: u32, least: f32, full: f32, fewest: 
   let height = select(1. - (1. - t) * (1. - t) * .8 - .2 * (1. - t), 1., corner == each - 1u);
 
   let up = unpack2x16snorm(tuft.slope) * 2.; let root = tuft.root + vec3f(way.x, 0., way.y) * (.02 + .13 * luck.y) - vec3f(0., .04, 0.);
-  let reach = way * (.1 + .55 * more.x * more.x) * mix(1., .6, stalk) + up * .15;
+  // Those at the rim of a bunch lean out of it.
+  let off = unpack4x8unorm(tuft.look).zw * 2. - 1.;
+  let reach = way * (.12 + .7 * more.x * more.x) * mix(1., .55, stalk) + up * .15 + off * .34;
   let soft = .75 + .5 * more.y; let beat = 7. + 4. * luck.x;
   let seconds = frame.eye.w; let gone = max(frame.up.w, 0.);
   let now = reach + lean_of(tuft.root.xz, seconds, 0., away) * soft + way * sin(seconds * beat + turn * 3.) * .035;
@@ -91,16 +101,18 @@ fn glimpse(p: vec3f, luck: f32) -> f32 {
 }
 fn point(tuft: Tuft, b: Blade) -> Point {
   let away = distance(b.p, frame.eye.xyz);
-  let spot = tuft.root.xz;
-  let patches = noise2(spot * .23) * .55 + noise2(spot * 1.1 + 20.) * .45;
-  let straw = mix(vec3f(.2, .13, .076), vec3f(.38, .287, .185), ramp(.25, .75, patches + (b.luck - .5) * .6));
-  let pale = mix(straw, mix(vec3f(.45, .37, .265), vec3f(.31, .215, .14), b.stalk), ramp(.55, 1., b.height) * .8);
-  let base = mix(vec3f(.075, .05, .029), vec3f(.1, .11, .045), tuft.tint);
-  let sap = mix(vec3f(1.), vec3f(.75, .95, .6), tuft.tint * .5 * (1. - b.height));
-  let color = mix(base, pale, ramp(-.05, .62, b.height)) * sap;
-  // The meadow hides the feet of its blades from the sun and from the sky.
-  let deep = mix(.3, 1., ramp(.0, .65, b.height));
-  let seen = glimpse(b.p + frame.sun.xyz * .06 + b.n * .01, b.luck) * mix(deep, 1., .25);
+  let look = unpack4x8unorm(tuft.look); let green = look.x; let bunch = look.y; let off = look.zw * 2. - 1.;
+  let pick = noise2(tuft.root.xz * .23) * .4 + bunch * .6 + (b.luck - .5) * .45;
+  let straw = mix(mix(STRAW_DARK, STRAW_LIGHT, ramp(.2, .8, pick)), HUSK, ramp(.27, .15, bunch) * .85);
+  let pale = mix(straw, mix(TIP, SEEDS, b.stalk), ramp(.55, 1., b.height) * .8 * ramp(.1, .3, bunch));
+  let base = mix(FOOT, FOOT_GREEN, green);
+  let sap = mix(vec3f(1.), SAP, green * .6 * (1. - b.height));
+  let color = mix(base, pale, ramp(-.05, .7, b.height)) * sap * mix(.78, 1.12, fract(bunch * 7.3));
+  // The meadow hides the feet of its blades from the sun and from the sky, and each bunch its far side from the sun.
+  let deep = mix(.14, 1., ramp(.0, .8, b.height));
+  let sunward = dot(off, normalize(frame.sun.xz)); let path = sqrt(max(0., 1. - dot(off, off) + sunward * sunward)) - sunward;
+  let own = exp(-1.7 * path * (1. - .85 * ramp(.3, 1., b.height)));
+  let seen = glimpse(b.p + frame.sun.xyz * .06 + b.n * .01, b.luck) * mix(deep, 1., .25) * own;
   let w = vec4f(b.p, 1.);
   return Point(frame.clip * w, b.p, b.n, color, vec2f(seen, deep), frame.steady * w, frame.before * vec4f(b.was, 1.));
 }
@@ -124,12 +136,12 @@ fn pixels(tuft: Tuft) -> f32 { return .5 * frame.right.w * distance(tuft.root, f
   var n = normalize(in.n);
   // Blades too thin to tell apart face every way at once.
   let blend = ramp(8., 45., away); let nl = dot(n, sun);
-  let front = mix(max(nl, 0.), .32, blend); let back = mix(max(-nl, 0.), .32, blend);
+  let front = mix(max(nl * .8 + .2, 0.), .36, blend); let back = mix(max(-nl, 0.), .32, blend);
   let toward = max(dot(-eye, sun), 0.);
-  let through = in.color * vec3f(1.25, .9, .5) * (back * 1.15 + .55 * pow(toward, 5.));
+  let through = in.color * THROUGH * (back + .5 * pow(toward, 5.));
   let direct = frame.sun_light.rgb / PI * in.light.x * (in.color * front + through);
   n = normalize(n + vec3f(0., .8, 0.));
   // Light that has bounced from straw to straw has taken on its colour.
-  let soft = in.color * mix(vec3f(1.12, .92, .66), vec3f(1.), in.light.y) * ambient(n) * in.light.y;
+  let soft = in.color * mix(BOUNCED, vec3f(1.), in.light.y * .6) * ambient(n) * in.light.y;
   return pixel(Lit(direct + soft, soft), in.p, in.now, in.was, 1.);
 }

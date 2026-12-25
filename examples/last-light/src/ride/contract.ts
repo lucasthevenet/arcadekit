@@ -1,5 +1,6 @@
 import { Message, Scene } from "arcadekit"
 import { Schema } from "effect"
+import { courseIds } from "../road/courses.ts"
 import { Skater } from "./controls.ts"
 
 export const Cause = Schema.Literals(["edge", "car", "rock", "rider"])
@@ -158,7 +159,7 @@ export class Finished extends Message.make("Finished", {
 export const Ride = Scene.simulation({
   name: "Ride",
   props: Schema.Struct({
-    course: Schema.Literals(["coast"]),
+    course: Schema.Literals(courseIds),
     /** Which ride on this road it is. It decides the traffic, so a lost ride comes back unchanged. */
     number: Schema.Int,
     /** The time in seconds the rival means to finish in. */

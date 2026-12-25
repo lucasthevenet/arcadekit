@@ -1,5 +1,6 @@
-// Sows grass around the camera. A tuft follows from its number alone, so it stands in the same place in every picture
-// without being stored. Each has a rank, and fewer ranks grow the farther away they stand.
+// Sows grass around the camera, by the constants TALL, BUNCH, PULL and GAPS of the theme, up to WIDTH metres beside the
+// road. A tuft follows from its number alone, so it stands in the same place in every picture without being stored. Each
+// has a rank, and fewer ranks grow the farther away they stand.
 struct View {
   eye: vec4f,     // w: first metre of road
   right: vec4f,   // w: half the width of the picture one metre away
@@ -8,7 +9,8 @@ struct View {
   player: vec4f,  // w: metres of road
   table: vec4f    // rows, columns, metres between rows, half the width of the asphalt
 }
-struct Tuft { root: vec3f, tall: f32, turn: f32, thick: f32, tint: f32, slope: u32 }
+// `look` holds how green the tuft is, the luck of its bunch, and where it stands in the bunch as a share of its radius.
+struct Tuft { root: vec3f, tall: f32, turn: f32, thick: f32, look: u32, slope: u32 }
 struct Order { indices: u32, copies: atomic<u32>, first: u32, base: u32, instance: u32, most: u32, spare: vec2u }
 
 @group(0) @binding(0) var<uniform> view: View;
@@ -22,8 +24,6 @@ struct Order { indices: u32, copies: atomic<u32>, first: u32, base: u32, instanc
 
 const FULL = 11.; // metres to which every tuft grows
 const REACH = 130.;
-const WIDTH = 42.; // metres of grass beside the road
-const BUNCH = 1.1;
 
 fn mixed(n: u32) -> u32 {
   var x = n; x = (x ^ (x >> 16u)) * 0x45d9f3bu; x = (x ^ (x >> 16u)) * 0x45d9f3bu;
@@ -51,7 +51,7 @@ fn row(r: i32, side: i32, column: f32) -> vec4f {
   // Dry grass grows in bunches, with bare earth between them, and more so up the hill than beside the road.
   let cell = floor(first / BUNCH); let pick = mixed(u32(cell.x) * 7919u + u32(cell.y) * 104729u + u32(side) * 31u);
   let middle_of = (cell + .2 + .6 * vec2f(share(pick), share(mixed(pick)))) * BUNCH;
-  let pull = select(.5, .68, side == 1) * smoothstep(.2, 2.6, first.y);
+  let pull = select(PULL.x, PULL.y, side == 1) * smoothstep(.2, 2.6, first.y);
   let bunch = mix(first, middle_of, pull); let s = bunch.x; let out = bunch.y;
   let order = share(own) * keep(out);
 
@@ -66,7 +66,7 @@ fn row(r: i32, side: i32, column: f32) -> vec4f {
   let column = min((sqrt(.0676 + .08 * out) - .26) * 25., view.table.y - 1.001);
   let a = row(r0, side, column); let b = row(r0 + 1, side, column); let here = mix(a, b, fract(r));
   let luck = share(mixed(own));
-  if (luck >= here.y) { return; }
+  if (mix(luck, share(mixed(pick + 11u)), GAPS) >= here.y) { return; }
   let root = vec3f(flat.x, here.x, flat.y);
   let away = distance(root, view.eye.xyz);
   let room = keep(away) * (1. - smoothstep(REACH * .6, REACH, away));
@@ -76,13 +76,16 @@ fn row(r: i32, side: i32, column: f32) -> vec4f {
   let chance = fract(luck * 57.31);
   // Most bunches are low, and a few stand far above the rest.
   let height = share(mixed(pick + 3u)); let bunch_size = mix(1., .5 + 1.15 * height * height, min(pull * 1.5, 1.));
-  let tall = .66 * here.z * (.62 + .62 * chance) * bunch_size * grown * (1. - .3 * smoothstep(40., REACH, away));
+  let tall = TALL * here.z * (.62 + .62 * chance) * bunch_size * grown * (1. - .3 * smoothstep(40., REACH, away));
   let along = (b.x - a.x) / view.table.z;
   let farther = row(r0, side, min(column + 1., view.table.y - 1.001)).x;
   let across = (farther - a.x) / (.28 + .04 * column) * select(-1., 1., side == 1);
   let slope = along * vec2f(line.w, -line.z) + across * line.zw;
   let turn = share(mixed(own + 5u)) * 6.2831853; let thick = grown * (1. + 1.3 * smoothstep(9., 55., away));
-  let tuft = Tuft(root, tall, turn, thick, here.w, pack2x16snorm(clamp(-slope * .5, vec2f(-1.), vec2f(1.))));
+  let off = (first - middle_of) * (1. - pull) / (.12 + .6 * BUNCH * (1. - pull));
+  let aside_of = off.x * vec2f(line.w, -line.z) + off.y * select(-1., 1., side == 1) * line.zw;
+  let look = pack4x8unorm(vec4f(here.w, share(mixed(pick + 23u)), clamp(aside_of, vec2f(-1.), vec2f(1.)) * .5 + .5));
+  let tuft = Tuft(root, tall, turn, thick, look, pack2x16snorm(clamp(-slope * .5, vec2f(-1.), vec2f(1.))));
 
   // The sun's map holds the ranks that stand for all the others.
   if (order < .24 * room && distance(root.xz, view.player.xz + view.forward.xz * 9.) < 30.) {

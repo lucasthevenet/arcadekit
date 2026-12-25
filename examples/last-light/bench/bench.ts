@@ -1,5 +1,5 @@
 import { courses, type CourseId } from "../src/road/courses.ts"
-import { engine } from "../src/world/engine.ts"
+import { engine, type Engine } from "../src/world/engine.ts"
 import { connect } from "../src/world/gpu.ts"
 import type { Stand } from "../src/world/camera.ts"
 import type { CarState, PropState, RiderState, SceneState } from "../src/world/scene.ts"
@@ -11,7 +11,6 @@ const number = (name: string, otherwise: number) => Number(options.get(name) ?? 
 const list = <T>(name: string): readonly T[] => JSON.parse(options.get(name) ?? "[]") as T[]
 
 const canvas = document.querySelector("canvas")!
-const course = courses[(options.get("course") ?? "coast") as CourseId]
 const read = options.has("time") ? stopwatch("picture") : undefined
 const kit = await connect()
 const errors: string[] = []
@@ -21,8 +20,16 @@ const context = canvas.getContext("webgpu")!
 context.configure({ device: kit.device, format, alphaMode: "opaque" })
 canvas.width = innerWidth * devicePixelRatio
 canvas.height = innerHeight * devicePixelRatio
-const hidden = (options.get("hide") ?? "").split(",")
-const world = await engine(kit, course, format, share => { document.title = String(share) }, hidden)
+
+/** The engine for the course that the options name. It is built anew when they name another, or hide other parts. */
+let world: Engine
+let built: string | undefined
+async function build() {
+  const [id, hide] = [(options.get("course") ?? "coast") as CourseId, options.get("hide") ?? ""]
+  if (built === `${id} ${hide}`) return
+  world = await engine(kit, courses[id], format, share => { document.title = String(share) }, hide.split(","))
+  built = `${id} ${hide}`
+}
 
 function rider(prefix: string, s: number, time: number): RiderState {
   const get = (name: string, otherwise: number) => number(prefix + name, otherwise)
@@ -37,7 +44,7 @@ function rider(prefix: string, s: number, time: number): RiderState {
     tuck: get("tuck", 1),
     slide: get("slide", 0),
     side: get("side", 1),
-    carve: get("carve", speed * speed * course.road.curvature(s + speed * time)),
+    carve: get("carve", speed * speed * world.course.road.curvature(s + speed * time)),
     strain: get("strain", 0),
     sway: get("sway", 0),
     fallen: fallen !== null && fallen >= 0 ? fallen : null,
@@ -53,7 +60,7 @@ function moment(time: number): SceneState & { readonly stand?: Stand } {
   const end = number("s", 100)
   return {
     ...(options.has("eye") && { stand: { eye: spot("eye"), target: spot("target"), fov: number("fov", 0.7) } }),
-    course,
+    course: world.course,
     ride: options.toString(),
     player: rider("", end, time),
     rival: options.has("gap") ? rider("rival.", end + number("gap", 10), time) : null,
@@ -73,6 +80,7 @@ async function draw(time: number) {
 /** Ride up to the moment that `query` describes. */
 async function show(query: string) {
   options = new URLSearchParams(query)
+  await build()
   clock += 100
   for (let i = -number("warm", 24); i <= 0; i++) await draw(i / number("fps", 60))
 }

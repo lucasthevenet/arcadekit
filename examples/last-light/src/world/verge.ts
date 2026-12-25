@@ -2,6 +2,19 @@ import type { Course } from "../road/courses.ts"
 import { clamp, halfWidth, mix, smooth, type Road } from "../road/road.ts"
 import { random } from "./noise.ts"
 
+export type Side = -1 | 1
+
+/** What people have put beside a road. Signs, the start and the finish follow from the course alone. */
+export interface Roadside {
+  /** Whether a guard rail is needed at a place. */
+  readonly rail: (course: Course, s: number, side: Side) => boolean
+  /** The side on which the poles with their wires stand. */
+  readonly poles: Side | null
+  /** Whether a wire fence may run there, five metres from the asphalt. */
+  readonly fence: (course: Course, s: number, side: Side) => boolean
+  readonly reflectors: boolean
+}
+
 export type Stretch = readonly [start: number, end: number]
 
 /** The stretches of road where `holds` is true, and that go on for at least `least` metres. */
@@ -76,12 +89,12 @@ function signsOf({ road, start, finish }: Course): readonly Sign[] {
   return [...signs, ...longest.map(([from]): Sign => ({ kind: "limit", s: from + 12, u, turn: -0.05 }))]
 }
 
-/** Poles stand on the side of the hill, closer together in bends so that their wires follow the road. */
-function polesOf({ road }: Course) {
+/** Poles stand closer together in bends, so that their wires follow the road. */
+function polesOf({ road }: Course, side: Side) {
   const luck = random(71)
   const poles: { readonly s: number; readonly u: number }[] = []
   for (let s = 14; s < road.length - 4; ) {
-    poles.push({ s, u: halfWidth + 3.1 + 0.8 * luck() })
+    poles.push({ s, u: side * (halfWidth + 3.1 + 0.8 * luck()) })
     let sharpest = 0
     for (let ahead = 0; ahead < 60; ahead += 5) {
       sharpest = Math.max(sharpest, Math.abs(road.curvature(clamp(s + ahead, 0, road.length))))
@@ -91,34 +104,30 @@ function polesOf({ road }: Course) {
   return poles
 }
 
-/** Where people have put things beside the road. All of it follows from how the road bends and how the land falls. */
-export function verge(course: Course) {
-  const { road, profile } = course
-  // Rails stand where a slip on a bend would end in the sea.
-  const rails = stretches(road.length, 20, s =>
-    [-10, 0, 10].some(
-      ahead => road.curvature(clamp(s + ahead, 0, road.length)) > 1 / 75 && profile(s, -halfWidth - 10) < -3.6
-    )
+const sides = [-1, 1] as const
+
+/** Where people have put things beside the road. All of it follows from the course and the rules of its theme. */
+export function verge(course: Course, rules: Roadside) {
+  const { road } = course
+  const rails = sides.flatMap(side =>
+    stretches(road.length, 20, s => rules.rail(course, s, side)).map(stretch => ({ stretch, side }))
   )
   const signs = signsOf(course)
-  const poles = polesOf(course)
+  const poles = rules.poles ? polesOf(course, rules.poles) : []
 
   // Reflectors stand closer together where the road bends.
   const reflectors: { readonly s: number; readonly u: number }[] = []
-  for (const side of [-1, 1]) {
+  for (const side of rules.reflectors ? sides : []) {
     for (let s = 6; s < road.length - 6; s += mix(26, 13, smooth(1 / 200, 1 / 60, Math.abs(road.curvature(s))))) {
-      const railed = side < 0 && rails.some(([a, b]) => s > a - 3 && s < b + 3)
+      const railed = rails.some(({ stretch: [a, b], side: own }) => own === side && s > a - 3 && s < b + 3)
       const taken = signs.some(sign => Math.sign(sign.u) === side && Math.abs(sign.s - s) < 3)
       if (!railed && !taken) reflectors.push({ s, u: side * (halfWidth + 0.78) })
     }
   }
 
-  // Wire fences run where the land beside the road is level enough to keep cattle on.
-  const fences = [-1, 1].flatMap(side => {
-    const u = side * (halfWidth + 5)
-    const level = (s: number) => Math.abs(profile(s, u)) < 0.7 && Math.abs(profile(s, u + side * 4)) < 1.3
-    return stretches(road.length, 36, level).map(stretch => ({ stretch, u }))
-  })
+  const fences = sides.flatMap(side =>
+    stretches(road.length, 36, s => rules.fence(course, s, side)).map(stretch => ({ stretch, u: side * (halfWidth + 5) }))
+  )
 
   return {
     rails,

@@ -1,18 +1,55 @@
 import type { Course } from "../road/courses.ts"
 import type { Ground } from "../road/ground.ts"
-import { halfWidth, mix, smooth } from "../road/road.ts"
+import { halfWidth } from "../road/road.ts"
+import { constants } from "./gpu.ts"
 import type { Base, Layer, Picture } from "./layer.ts"
-import { fbm, noise } from "./noise.ts"
+import type { Vec } from "./mesh.ts"
 import drawing from "./shaders/plants.wgsl?raw"
 import sowing from "./shaders/tufts.wgsl?raw"
 
+/** A place where grass may grow. */
+export interface Turf {
+  readonly x: number
+  readonly z: number
+  /** Metres from the edge of the asphalt, and the side of the road: -1 left, 1 right. */
+  readonly out: number
+  readonly side: -1 | 1
+  /** How steeply the land falls or climbs across the road. */
+  readonly fall: number
+}
+/** The grass of a land. It grows within 90 metres of the road. */
+export interface Grass {
+  /** Tufts in one metre of road on each side. Every one costs a little, whether it grows or not. */
+  readonly perMetre: number
+  /** Metres to the tips of a tuft whose length is 1. */
+  readonly tall: number
+  /** Metres between two bunches, and how strongly tufts gather in them on the left and on the right, 0 to 1. */
+  readonly bunch: number
+  readonly pull: readonly [left: number, right: number]
+  /** How far thin grass means that whole bunches are missing, and bare ground lies between those that are left. */
+  readonly gaps?: number
+  /** How dense the grass is, how long, and how green its feet are, each about 0 to 1. */
+  readonly grows: (place: Turf) => readonly [dense: number, long: number, green: number]
+  /** Albedo of the blades: the darkest and the lightest straw, their tips and the seeds that stand above them. */
+  readonly straw: readonly [dark: Vec, light: Vec]
+  readonly tip: Vec
+  readonly seeds: Vec
+  /** Albedo of the bunches that died a year ago, one in five. They look like the others where a theme gives none. */
+  readonly husk?: Vec
+  /** Albedo at the ground where the grass is dry, and where it is green. `sap` tints what grows from green feet. */
+  readonly foot: readonly [dry: Vec, green: Vec]
+  readonly sap: Vec
+  /** The tint of light that falls through a blade, and of light that bounced from blade to blade. */
+  readonly through: Vec
+  readonly bounced: Vec
+}
+
 /** Rows of the table lie this far apart along the road. Its columns are narrow at the asphalt and widen outwards. */
 const rowStep = 2
-const columns = 40
+const columns = 62
 const columnAt = (k: number) => 0.26 * k + 0.02 * k * k
 
-/** Tufts in one metre of road on one side, and the stretch of road around the rider that is asked for them. */
-const perMetre = 780
+/** The stretch of road around the rider that is asked for tufts. */
 const [behind, ahead] = [22, 134]
 
 /** What a tuft is drawn with, by how far away it stands. Blades and segments repeat numbers in plants.wgsl. */
@@ -42,7 +79,7 @@ function bladeIndices(blades: number, segments: number) {
  * Where grass may grow, as a table over the road: the height of the land, how dense and how long the grass is, and how
  * green. A dense meadow follows from it on the device, so not one tuft is stored.
  */
-function meadow({ road, profile }: Course, ground: Ground) {
+function meadow({ road }: Course, ground: Ground, grows: Grass["grows"]) {
   const rows = Math.floor(road.length / rowStep) + 1
   const spine = new Float32Array(rows * 4)
   const land = new Float32Array(rows * columns * 2 * 4)
@@ -53,30 +90,30 @@ function meadow({ road, profile }: Course, ground: Ground) {
     spine.set([p.x, p.z, c, d], r * 4)
     for (const side of [0, 1]) {
       const sign = side ? 1 : -1
+      let last = p.y
       for (let k = 0; k < columns; k++) {
         const out = columnAt(k)
         const u = sign * (halfWidth + out)
         const [x, z] = [p.x + c * u, p.z + d * u]
-        const fall = Math.abs(profile(s, u + 0.4) - profile(s, u - 0.4)) / 0.8
+        const height = ground.height(x, z)
+        const fall = k ? Math.abs(height - last) / (out - columnAt(k - 1)) : 0
+        last = height
         // Past the centre of a bend the rows cross, and there another stretch of road may lie.
         const folded = 1 - p.curvature * u < 0.3 || (out > 16 && Math.abs(ground.near(x, z).u) < halfWidth + 0.6)
-        const patch = noise(x * 0.17 + 7, z * 0.17)
-        const lush = smooth(-0.3, 0.28, fbm(x * 0.24, z * 0.24 + 60, 3) + (side ? 0 : 0.16))
-        const dense = smooth(0.2, 1.05, out) * (1 - smooth(0.8, 1.3, fall)) * mix(side ? 0.24 : 0.3, 1, lush)
-        const short = mix(0.35, 1, smooth(0.35, 1.7, out + 0.4 * patch)) * mix(0.5, 1, lush)
-        const long = short * (1 + 0.32 * patch) * (side ? 1.05 : 1.3)
-        const green = smooth(0.1, 0.75, noise(x * 0.06, z * 0.06 + 30) + 0.35 * noise(x * 0.7, z * 0.7))
-        land.set([ground.height(x, z), folded ? 0 : dense, long, green], ((r * 2 + side) * columns + k) * 4)
+        const [dense, long, green] = grows({ x, z, out, side: sign, fall })
+        const bare = folded || ground.shore(x, z) < 8
+        land.set([height, bare ? 0 : dense, long, green], ((r * 2 + side) * columns + k) * 4)
       }
     }
   }
   return { rows, spine, land }
 }
 
-/** Dry grass, sown anew on the device for every picture around the place where the camera is. */
-export async function grass(base: Base, course: Course, ground: Ground): Promise<Layer> {
+/** Grass, sown anew on the device for every picture around the place where the camera is. */
+export async function grass(base: Base, course: Course, ground: Ground, look: Grass): Promise<Layer> {
   const { kit } = base
-  const { rows, spine, land } = meadow(course, ground)
+  const { perMetre, straw, foot } = look
+  const { rows, spine, land } = meadow(course, ground, look.grows)
   const lists = levels.map(({ vertex, most }) => kit.storage(`grass ${vertex}`, most * 32))
   const orders = kit.buffer("grass orders", 128 | 256, levels.length * 32)
   const fresh = new Uint32Array(levels.length * 8)
@@ -86,10 +123,20 @@ export async function grass(base: Base, course: Course, ground: Ground): Promise
   const view = new Float32Array(9 * 4)
   const viewBuffer = kit.uniform("grass view", view)
   const sowLayout = kit.layout("sow", ["uniform", "read", "read", "write", "write", "write", "write", "write"], true)
+  const shape = {
+    TALL: look.tall,
+    BUNCH: look.bunch,
+    PULL: look.pull,
+    GAPS: look.gaps ?? 0,
+    WIDTH: columnAt(columns - 1)
+  }
   const sow = await kit.device.createComputePipelineAsync({
     label: "sow",
     layout: kit.pipelineLayout(sowLayout),
-    compute: { module: kit.shader("sow", sowing), entryPoint: "sow" }
+    compute: {
+      module: kit.shader("sow", constants(shape), sowing),
+      entryPoint: "sow"
+    }
   })
   const sowGroup = kit.group("sow", sowLayout, [
     viewBuffer,
@@ -100,7 +147,19 @@ export async function grass(base: Base, course: Course, ground: Ground): Promise
   ])
   const own = kit.layout("grass", ["read"])
   const groups = lists.map((list, i) => kit.group(`grass ${levels[i]!.vertex}`, own, [list]))
-  const options = { label: "grass", code: drawing, own, cull: "none" } as const
+  const colors = constants({
+    STRAW_DARK: straw[0],
+    STRAW_LIGHT: straw[1],
+    TIP: look.tip,
+    SEEDS: look.seeds,
+    HUSK: look.husk ?? straw[0],
+    FOOT: foot[0],
+    FOOT_GREEN: foot[1],
+    SAP: look.sap,
+    THROUGH: look.through,
+    BOUNCED: look.bounced
+  })
+  const options = { label: "grass", code: `${colors}${drawing}`, own, cull: "none" } as const
   const [shade, ...scenes] = await Promise.all([
     base.shade(options),
     ...levels.slice(0, 3).map(({ vertex }) => base.scene({ ...options, vertex }))

@@ -1,14 +1,20 @@
 import { Effect } from "effect"
 import { Renderer } from "arcadekit/browser"
-import { Quality } from "arcadekit/quality"
 import type { Course } from "../road/courses.ts"
 import { engine, type Engine } from "./engine.ts"
 import { connect, type Toolkit } from "./gpu.ts"
+import { pixels } from "./pixels.ts"
 import type { SceneState } from "./scene.ts"
 
 interface Node {
   readonly key: string
   readonly state: SceneState
+}
+
+/** A course that is ready to be drawn, on the device that holds it. */
+interface Stage {
+  readonly kit: Toolkit
+  readonly engine: Engine
 }
 
 /** The whole vocabulary of this renderer: a view describes one moment of a ride, and the engine draws it. */
@@ -26,21 +32,24 @@ const budget = 1920 * 1080
  *
  * A course is a few hundred megabytes of land, shade and pictures, so it is loaded ahead of the ride by the game and
  * not by the view that shows it. Each course gets a fresh device. Letting go of the old device frees all it held.
+ * The old course stays in the picture until the first ride on the new one is drawn.
  */
 export const makeWorld = Effect.gen(function* () {
-  let current: { readonly kit: Toolkit; readonly engine: Engine } | undefined
+  let current: Stage | undefined
+  let waiting: Stage | undefined
   let failure: Renderer.Unavailable | undefined
   let share = 0
   const contexts = new Map<HTMLCanvasElement, GPUCanvasContext>()
-  const quality = Quality.adaptive({ scales: [0.6, 0.7, 0.8, 0.9, 1], window: 24, budgetMs: 21 })
+  const quality = pixels({ scales: [0.6, 0.7, 0.8, 0.9, 1], slow: 22.5, smooth: 18 })
   const scope = yield* Effect.scope
 
-  const drop = Effect.sync(() => {
-    const last = current
-    current = undefined
-    last?.kit.device.destroy()
-  })
-  yield* Effect.addFinalizer(() => drop)
+  yield* Effect.addFinalizer(() =>
+    Effect.sync(() => {
+      const held = [current, waiting]
+      current = waiting = undefined
+      for (const stage of held) stage?.kit.device.destroy()
+    })
+  )
 
   const claim = (canvas: HTMLCanvasElement, device: GPUDevice) => {
     const context = canvas.getContext("webgpu")
@@ -51,26 +60,45 @@ export const makeWorld = Effect.gen(function* () {
 
   function load(course: Course): Effect.Effect<void, Renderer.Unavailable> {
     return Effect.gen(function* () {
-      if (current?.engine.course === course) return
+      if ((waiting ?? current)?.engine.course === course) return
       share = 0
+      waiting?.kit.device.destroy()
+      waiting = undefined
+      if (current?.engine.course === course) return
       const kit = yield* Effect.tryPromise({ try: connect, catch: unavailable })
       const made = yield* Effect.tryPromise({
-        try: () => engine(kit, course, navigator.gpu.getPreferredCanvasFormat(), done => { share = done }),
+        try: signal =>
+          engine(kit, course, navigator.gpu.getPreferredCanvasFormat(), done => {
+            // Nobody waits for this course any more, so its next step need not be made.
+            signal.throwIfAborted()
+            share = done
+          }),
         catch: unavailable
       }).pipe(Effect.onError(() => Effect.sync(() => kit.device.destroy())))
-      yield* drop
-      current = { kit, engine: made }
-      for (const canvas of contexts.keys()) claim(canvas, kit.device)
+      waiting = { kit, engine: made }
       yield* Effect.forkIn(watch(kit, course), scope)
     })
+  }
+
+  /** What draws this course. The first picture of a new course takes the canvases over from the old one. */
+  function stage(course: Course) {
+    if (waiting?.engine.course === course) {
+      const old = current
+      current = waiting
+      waiting = undefined
+      for (const canvas of contexts.keys()) claim(canvas, current.kit.device)
+      old?.kit.device.destroy()
+    }
+    return current?.engine.course === course ? current : undefined
   }
 
   /** The browser may take a device away at any time. Build the same course again, and let the ride go on. */
   const watch = (kit: Toolkit, course: Course): Effect.Effect<void> =>
     Effect.gen(function* () {
       yield* Effect.promise(() => kit.device.lost)
-      if (current?.kit !== kit) return
-      current = undefined
+      if (current?.kit !== kit && waiting?.kit !== kit) return
+      if (current?.kit === kit) current = undefined
+      else waiting = undefined
       yield* load(course)
     }).pipe(Effect.catch(error => Effect.sync(() => { failure = error })))
 
@@ -83,18 +111,23 @@ export const makeWorld = Effect.gen(function* () {
             // Before the first course is there, the canvas still belongs to this renderer.
             if (current) claim(canvas, current.kit.device)
             else contexts.set(canvas, canvas.getContext("webgpu")!)
+            let [width, height] = [canvas.width, canvas.height]
             return {
+              resize([across, down], ratio) {
+                const dense = Math.min(ratio, 2)
+                width = Math.max(2, Math.round(across * dense))
+                height = Math.max(2, Math.round(down * dense))
+              },
               present(batches, _foreground, time) {
                 if (failure) throw failure
                 const state = batches[0]?.nodes[0]?.state
+                const shown = state && stage(state.course)
                 const context = contexts.get(canvas)
-                if (!current || !context || !state || current.engine.course !== state.course) return
-                const ratio = Math.min(devicePixelRatio, 2)
-                const width = Math.max(2, Math.round(canvas.clientWidth * ratio))
-                const height = Math.max(2, Math.round(canvas.clientHeight * ratio))
+                if (!shown || !context) return
+                // A new size empties the canvas, so it waits for the picture that fills it.
                 if (canvas.width !== width || canvas.height !== height) Object.assign(canvas, { width, height })
                 const full = Math.min(1, Math.sqrt(budget / (width * height)))
-                current.engine.draw(context, state, time / 1000, width, height, full * quality.resolution())
+                shown.engine.draw(context, state, time / 1000, width, height, full * quality.resolution())
               }
             }
           },

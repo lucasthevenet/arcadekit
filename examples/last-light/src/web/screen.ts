@@ -1,36 +1,46 @@
 import { Browser } from "arcadekit/browser"
-import { fade, Game, gameLogic, Menu, roads, type GameState, type Services } from "../game/game.ts"
+import { fade, gameLogic, Menu, type GameState, type Services, type Trouble } from "../game/game.ts"
 import { goal } from "../game/rival.ts"
 import { Ride, type RideState } from "../ride/contract.ts"
 import { sceneOf } from "../ride/moment.ts"
-import { RideLogic } from "../ride/ride.ts"
-import { courses } from "../road/courses.ts"
+import { courseIds, courses, type CourseId } from "../road/courses.ts"
 import { smooth } from "../road/road.ts"
 import type { World } from "../world/world.ts"
 import { clock, count, feet, hud, span, words } from "./hud.ts"
 import { chart } from "./map.ts"
 
-const charts = new Map(roads.map(road => [road, chart(courses[road])]))
+const charts = new Map(courseIds.map(road => [road, chart(courses[road])]))
 type Choice = (typeof Menu)["Go" | "Again" | "Onward" | "Pause" | "Leave"]
 
 /** Ticks a new ride takes to come out of the white. */
 const dawn = 28
 
 /** It fills before a ride opens, and clears over the first moments of the new one. */
-function white({ next, screen }: GameState, ride: RideState | undefined) {
+function white({ next, ride }: GameState, now: RideState | undefined) {
   if (next > 0 && next <= fade) return 1 - (next - 1) / fade
-  if (ride) return 1 - smooth(0, dawn, ride.ticks)
-  return screen === "start" ? 1 : 0
+  if (now) return 1 - smooth(0, dawn, now.ticks)
+  return ride === null ? 0 : 1
+}
+
+const troubles: Readonly<Record<Trouble, string>> = {
+  browser: "This browser has no WebGPU, and the picture is drawn with it. Try a current Chrome, Edge or Safari.",
+  address: "Browsers offer WebGPU only at a secure address. Open this page with https, or from localhost.",
+  device:
+    "This browser has WebGPU but could not start the graphics card. Close other tabs that draw in 3D, and see that " +
+    "hardware acceleration is on in its settings."
 }
 
 export function screen(services: Services, world: World) {
   const logic = gameLogic(services)
-  const ride = world.renderer.scene(RideLogic).make({
-    uses: [Game],
-    view: (h, m) => h.ride("ride", sceneOf(h.lerp, m, courses[h.props.course], String(h.get(Game)?.ride?.id)))
+  // The canvas belongs to the game and not to a ride, so it stays when one ride gives way to the next.
+  const picture = world.renderer.scene(logic).make({
+    size: "fill",
+    view(h, m) {
+      const ride = h.get(Ride)
+      if (!ride || !m.ride) return null
+      return h.ride("ride", sceneOf(read => h.lerp(Ride, read)!, ride, courses[m.ride.road], String(m.ride.id)))
+    }
   })
-  // The canvas belongs to the game and not to the ride, so it stays when a ride gives way to the next.
-  const picture = world.renderer.scene(logic).make({ size: [1920, 1080], view: h => h.children.ride(ride) })
 
   return Browser.scene(logic).make({
     view(h, m) {
@@ -42,11 +52,11 @@ export function screen(services: Services, world: World) {
         h.svg
           .attrs({ class: "icon", viewBox: "0 0 24 24", "aria-hidden": "true" })
           .children(h.use.attr("href", "#" + name))
-      const item = (action: Choice, label: string, key: string, first = false) =>
+      const item = (action: Choice, label: string, key: string, first = false, note = "") =>
         h.button
           .class(first ? "item first" : "item")
           .on("click", action)
-          .children(h.span(label), key ? h.kbd(key) : null)
+          .children(h.span(label), note ? h.small(note) : key ? h.kbd(key) : null)
       const fact = (name: string, value: string, note = "", record = false) =>
         h.div.class(record ? "fact record" : "fact").children(h.dt(name), h.dd(value, note ? h.small(note) : null))
 
@@ -93,65 +103,68 @@ export function screen(services: Services, world: World) {
           )
       }
 
-      function loading() {
-        return h.section.class("loading").children(
-          h.div
-            .class("sky")
-            .attr("aria-hidden", "true")
-            .children(h.i.style({ transform: `translateY(${100 * m.share}%)` })),
-          h.h1("Last Light"),
-          h.p
-            .attrs({ role: "status" })
-            .children(
-              m.screen === "failed"
-                ? "The picture could not start. This game needs WebGPU, so try it in a current Chrome, Edge or Safari."
-                : `${course.title} ${Math.round(100 * m.share)}%`
-            )
-        )
+      /** The sun goes down over a road that is still being made, until there is a picture of it. */
+      function dusk() {
+        return h.div
+          .class("dusk")
+          .attr("aria-hidden", "true")
+          .children(h.div.children(h.i.style({ transform: `translateY(${100 * m.share}%)` })))
+      }
+
+      function road(id: CourseId) {
+        const { title, start, finish, road } = courses[id]
+        const { box: [width, height], road: path, spot } = charts.get(id)!
+        const time = m.records[id]?.time ?? null
+        const picked = id === m.road
+        const done = !picked ? 0 : id === m.ready ? 1 : m.share
+        const at = id === m.ride?.road && now ? spot(now.player.s, now.player.u) : null
+        const line = (name: string, value: string) => h.span.children(h.small(name), value)
+        return h.button
+          .key(id)
+          .attr("aria-pressed", picked ? "true" : "false")
+          .on("click", Menu.Choose({ road: id }))
+          .children(
+            h.svg
+              .attrs({ class: "chart", viewBox: `-7 -7 ${width + 14} ${height + 14}`, "aria-hidden": "true" })
+              .children(
+                h.path.attrs({ class: "whole", d: path }),
+                picked
+                  ? h.path.attrs({ class: "done", d: path, pathLength: "1", "stroke-dashoffset": (1 - done).toFixed(3) })
+                  : null,
+                at && h.circle.attrs({ cx: at[0].toFixed(1), cy: at[1].toFixed(1), r: "4.4" })
+              ),
+            h.strong(title),
+            h.span.class("size").children(
+              `${feet(finish - start)}, ${feet(road.at(start).y - road.at(finish).y)} down`
+            ),
+            h.span
+              .class("best")
+              .children(line("You", time === null ? "no time yet" : clock(time, 2)), line("Remy", clock(goal(id, time), 2)))
+          )
       }
 
       function start() {
-        const drawn = charts.get(m.road)!
-        const [width, height] = drawn.box
-        const at = now && drawn.spot(now.player.s, now.player.u)
+        const share = m.road === m.ready || m.trouble ? "" : Math.round(100 * m.share) + "%"
+        const hopeless = m.trouble === "browser" || m.trouble === "address"
         return h.section.class("start").children(
           h.header(h.h1("Last Light"), h.p("Race Remy to the bottom of the hill while the sun is still up.")),
-          h.div
-            .class("road")
-            .children(
-              h.svg
-                .attrs({ class: "chart", viewBox: `-6 -6 ${width + 12} ${height + 12}`, "aria-hidden": "true" })
-                .children(
-                  h.path.attrs({ d: drawn.road }),
-                  at && h.circle.attrs({ cx: at[0].toFixed(1), cy: at[1].toFixed(1), r: "3.4" })
-                ),
-              roads.length > 1
-                ? h.div.class("roads").attrs({ role: "group", "aria-label": "Road" }).children(
-                    ...roads.map(road =>
-                      h.button
-                        .key(road)
-                        .attr("aria-pressed", road === m.road ? "true" : "false")
-                        .on("click", Menu.Choose({ road }))
-                        .children(courses[road].title)
-                    )
-                  )
-                : h.h2(course.title),
-              h.dl(
-                fact("Down", feet(course.road.at(course.start).y - course.road.at(course.finish).y)),
-                best ? fact("Your best", clock(best.time, 2)) : null,
-                fact("Remy", clock(goal(m.road, best?.time ?? null), 2))
-              )
-            ),
+          h.div.class("roads").attrs({ role: "group", "aria-label": "Road" }).children(...courseIds.map(road)),
           h.footer(
-            h.p
-              .class("keys")
-              .children(
-                h.span(h.kbd("A D"), " steer"),
-                h.span(h.kbd("Space"), " slide"),
-                h.span(h.kbd("W"), " tuck")
-              ),
-            h.p.class("touch").children("Thumbs left and right steer. The middle slides. Let go to tuck."),
-            item(Menu.Go, "Start", "Enter", true)
+            m.trouble
+              ? h.p.class("trouble").attr("role", "alert").children(troubles[m.trouble])
+              : [
+                  h.p
+                    .class("keys")
+                    .children(
+                      h.span(h.kbd("A D"), " steer"),
+                      h.span(h.kbd("Space"), " slide"),
+                      h.span(h.kbd("W"), " tuck")
+                    ),
+                  h.p.class("touch").children("Thumbs left and right steer. The middle slides. Let go to tuck.")
+                ],
+            hopeless
+              ? null
+              : item(Menu.Go, m.trouble ? "Try again" : m.eager ? "Get ready" : "Start", "Enter", true, share)
           )
         )
       }
@@ -164,7 +177,7 @@ export function screen(services: Services, world: World) {
             h.h2("Paused"),
             item(Menu.Pause, "Ride on", "Esc", true),
             item(Menu.Again, "Same ride again", "R"),
-            item(Menu.Leave, roads.length > 1 ? "Roads" : "Leave", "")
+            item(Menu.Leave, "Roads", "")
           )
       }
 
@@ -177,7 +190,7 @@ export function screen(services: Services, world: World) {
           .attrs({ role: "dialog", "aria-label": "The ride is over" })
           .children(
             h.h2(won ? "You were first" : "Remy was first"),
-            h.p.class("margin").children(`by ${Math.max(0.01, margin).toFixed(2)} seconds`),
+            h.p.class("margin").children(`by ${Math.max(0.01, margin).toFixed(2)} seconds on ${course.title}`),
             h.dl(
               fact("Time", clock(time, 2), record ? "new best" : best ? "best " + clock(best.time, 2) : "", record),
               fact("Points", count(points), best && best.points > points ? "most " + count(best.points) : ""),
@@ -195,21 +208,21 @@ export function screen(services: Services, world: World) {
             ...(won
               ? [item(Menu.Onward, "Next ride", "Enter", true), item(Menu.Again, "Same ride again", "R")]
               : [item(Menu.Again, "Same ride again", "Enter", true), item(Menu.Onward, "Another ride", "N")]),
-            item(Menu.Pause, roads.length > 1 ? "Roads" : "Leave", "Esc")
+            item(Menu.Pause, "Roads", "Esc")
           )
       }
 
       return h.main.attr("data-screen", m.screen).children(
         h.viewport(picture, { label: course.title + ". Steer with A and D, slide with Space, tuck with W." }),
+        m.ride === null ? dusk() : null,
         h.div.class("shade"),
         riding && !m.ride?.demo && now?.player.finished === null ? h.children.ride(hud) : null,
         notice(),
-        m.ride === null ? loading() : null,
         h.div.class("white").style({ opacity: white(m, now).toFixed(3) }),
-        m.screen === "start" && m.ride !== null ? start() : null,
+        m.screen === "start" ? start() : null,
         m.screen === "pause" ? pause() : null,
         m.screen === "end" ? end() : null,
-        m.screen === "loading" || m.screen === "failed" ? null : tools()
+        tools()
       )
     }
   })

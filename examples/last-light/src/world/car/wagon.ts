@@ -180,10 +180,11 @@ function cabin(mesh: ReturnType<typeof builder>) {
     card(0.34, -0.62, 0.87)
     card(0.69, 0.87, 1.98)
   }
-  bench(mesh, [0, 0.45, 0.32], 0.66, seat)
+  bench(mesh, [0, 0.45, 0.18], 0.66, seat)
   bench(mesh, [0, 0.52, 1.13], 0.64, seat, 0.42)
-  const hands: Vec = [-0.36, 0.89, -0.27]
+  const hands: Vec = [-0.36, 0.89, -0.34]
   steering(mesh, hands, 0.55, add(hands, scale([0, 0.55, 0.85], -0.42)))
-  driver(mesh, [-0.36, 0.48, 0.18], hands, [0.1, 0.16, 0.2], null)
+  // In front of the pillar between the doors, or nobody sees her from the side.
+  driver(mesh, [-0.36, 0.48, 0.03], hands, [0.42, 0.37, 0.29], null)
   lay(mesh, { low: [-0.13, 1.285, -0.3], high: [0.13, 1.34, -0.275], radius: 0.01 }, rubber)
 }

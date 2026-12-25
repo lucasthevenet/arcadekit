@@ -1,8 +1,9 @@
-import type { Ground } from "../road/ground.ts"
-import { crests, wave, waves } from "../road/relief.ts"
-import { smooth } from "../road/road.ts"
-import type { Vec } from "./mesh.ts"
-import { weave, type Shape } from "./terrain.ts"
+import type { Ground } from "../../../road/ground.ts"
+import { crests, wave, waves } from "../../../road/relief.ts"
+import { smooth } from "../../../road/road.ts"
+import type { Vec } from "../../mesh.ts"
+import type { Footprint } from "../../sea.ts"
+import { weave, type Shape } from "../../terrain.ts"
 
 /** Rocks the sea has cut off from the land: how far out from the shore, at which latitude, and how large. */
 const towers = [
@@ -19,12 +20,6 @@ const gates = [
   { z: -760, out: 150, turn: 0.5, span: 21, height: 25, thick: 8.5 },
   { z: -1890, out: 210, turn: -0.3, span: 34, height: 40, thick: 13 }
 ] as const
-
-export interface Footprint {
-  readonly x: number
-  readonly z: number
-  readonly radius: number
-}
 
 /** Where the rocks stand, for the foam around them. */
 export function footprints(ground: Ground): readonly Footprint[] {

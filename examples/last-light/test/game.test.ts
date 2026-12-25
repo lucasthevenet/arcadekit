@@ -1,9 +1,11 @@
 import { expect, it } from "@effect/vitest"
-import { Effect, Stream } from "effect"
+import { Deferred, Effect, Stream } from "effect"
 import { Input } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
-import { fade, Game, gameLogic, Loading, Menu, Ready, type Records } from "../src/game/game.ts"
+import {
+  fade, Failed, Game, gameLogic, Loading, Menu, patience, Ready, type Records, type Trouble
+} from "../src/game/game.ts"
 import { goal, paces } from "../src/game/rival.ts"
 import { Ride, type RideState } from "../src/ride/contract.ts"
 import { Skater } from "../src/ride/controls.ts"
@@ -11,15 +13,33 @@ import { pilot } from "../src/ride/pilot.ts"
 import { RideLogic } from "../src/ride/ride.ts"
 import { courses } from "../src/road/courses.ts"
 
+interface Setup {
+  readonly records?: Records
+  /** Every road but the first is on its way until this is done. */
+  readonly slow?: Deferred.Deferred<void>
+  /** What goes wrong with the first road that is asked for. */
+  readonly trouble?: Trouble
+}
+
 // The real tree and the real keys. Only the picture, the sound and the storage are replaced, so no test needs a GPU.
-function open(records: Records = {}) {
-  const log = { heard: [] as string[], saved: [] as Records[] }
+function open({ records = {}, slow, trouble }: Setup = {}) {
+  const log = { heard: [] as string[], saved: [] as Records[], roads: [] as string[], asked: [] as string[] }
   const write = (line: string) => Effect.sync(() => void log.heard.push(line))
   const logic = gameLogic({
     road: "coast",
     records,
-    save: (_road, records) => Effect.sync(() => void log.saved.push(records)),
-    load: () => Stream.make(new Loading({ share: 0.5 }), new Ready()),
+    save: (road, records) =>
+      Effect.sync(() => {
+        log.roads.push(road)
+        log.saved.push(records)
+      }),
+    load: road =>
+      Stream.suspend((): Stream.Stream<Loading | Ready | Failed> => {
+        const first = log.asked.push(road) === 1
+        if (first && trouble) return Stream.make(new Failed({ trouble }))
+        const end = first || !slow ? Effect.void : Deferred.await(slow)
+        return Stream.concat(Stream.make(new Loading({ share: 0.5 })), Stream.fromEffect(Effect.as(end, new Ready())))
+      }),
     away: Stream.empty,
     mute: muted => write(muted ? "mute" : "unmute"),
     rest: resting => write(resting ? "rest" : "go on"),
@@ -39,16 +59,20 @@ function open(records: Records = {}) {
       })
     const game = Effect.map(story.model(Game), model => model!)
     const ride = Effect.map(story.model(Ride), model => model!)
-    /** From the loading screen to the first tick of a ride of one's own. */
+    /** Let time pass for the browser too, so that what was asked of it can answer. */
+    const pass = (ticks: number) =>
+      Effect.replicateEffect(Effect.andThen(story.tick(), Effect.yieldNow), ticks, { discard: true })
+    const demo = until(Effect.map(game, m => m.ride !== null), 60)
+    /** From the first screen to the first tick of a ride of one's own. */
     const start = Effect.gen(function* () {
-      yield* until(Effect.map(game, m => m.ride !== null), 60)
+      yield* demo
       yield* story.tap(0, Input.key("Enter"))
       yield* until(Effect.map(game, m => m.ride?.demo === false), fade + 2)
       yield* story.tick()
     })
     /** A sound is an effect, so it comes a moment after the tick that asked for it. */
     const heard = Effect.andThen(Effect.yieldNow, Effect.sync(() => log.heard))
-    return { ...story, saved: log.saved, heard, until, game, ride, start }
+    return { ...story, log, heard, until, pass, game, ride, demo, start }
   })
 }
 type Opened = Effect.Success<ReturnType<typeof open>>
@@ -73,9 +97,9 @@ const press = (story: Opened, { player, rival, cars, props }: RideState) =>
 it.effect("a demo plays behind the start screen until a key starts a ride", () =>
   Effect.gen(function* () {
     const story = yield* open()
-    expect(yield* story.game).toMatchObject({ screen: "loading", ride: null })
-    yield* story.until(Effect.map(story.game, m => m.ride !== null), 60)
-    expect(yield* story.game).toMatchObject({ screen: "start", share: 1, ride: { demo: true } })
+    expect(yield* story.game).toMatchObject({ screen: "start", ready: null, ride: null })
+    yield* story.demo
+    expect(yield* story.game).toMatchObject({ screen: "start", ready: "coast", share: 1, ride: { demo: true } })
     yield* story.start
     expect(yield* story.game).toMatchObject({
       screen: "ride",
@@ -111,7 +135,7 @@ it.effect("a pause freezes the ride, and R starts it again with the same traffic
 
 it.effect("after a crash the same ride comes back by itself", () =>
   Effect.gen(function* () {
-    const story = yield* open({ coast: { time: 60, points: 100, number: 4 } })
+    const story = yield* open({ records: { coast: { time: 60, points: 100, number: 4 } } })
     yield* story.start
     const { id } = (yield* story.game).ride!
     yield* story.hold(0, Skater.Steer, 1)
@@ -129,7 +153,7 @@ it.effect("after a crash the same ride comes back by itself", () =>
 
 it.effect("a press during the fall brings the next try sooner", () =>
   Effect.gen(function* () {
-    const story = yield* open({ coast: { time: 60, points: 100, number: 4 } })
+    const story = yield* open({ records: { coast: { time: 60, points: 100, number: 4 } } })
     yield* story.start
     yield* story.hold(0, Skater.Steer, 1)
     yield* story.until(Effect.map(story.ride, m => m.player.fallen !== null), 900)
@@ -161,13 +185,124 @@ it.effect("the line saves the best time, and the rival wants to beat it", () =>
     expect(result!.record).toBe(true)
     expect(records.coast).toEqual({ time: result!.time, points: result!.points, number: 1 })
     yield* Effect.yieldNow
-    expect(story.saved.at(-1)).toEqual(records)
+    expect(story.log.saved.at(-1)).toEqual(records)
 
     yield* story.click(Game, Menu.Onward)
     yield* story.tick(fade + 2)
     const next = goal("coast", result!.time)
     expect(next).not.toBe(paces.coast.first)
     expect(yield* story.game).toMatchObject({ screen: "ride", ride: { number: 2, goal: next, beginner: false } })
+  }), 30_000
+)
+
+it.effect("a road is picked with the arrows, and loads while the old one stays in the picture", () =>
+  Effect.gen(function* () {
+    const slow = yield* Deferred.make<void>()
+    const story = yield* open({ slow })
+    yield* story.demo
+    // Past the canyon to the forest, too fast for the canyon to be asked for. The list goes round.
+    yield* story.tap(0, Input.key("ArrowRight"))
+    yield* story.tap(0, Input.key("ArrowRight"))
+    yield* story.pass(patience + 4)
+    expect(story.log.asked).toEqual(["coast", "forest"])
+    expect(story.log.roads.at(-1)).toBe("forest")
+    expect(yield* story.game).toMatchObject({
+      screen: "start", road: "forest", ready: "coast", share: 0.5, ride: { road: "coast", demo: true }
+    })
+
+    // Start does not wait to be pressed again.
+    yield* story.tap(0, Input.key("Enter"))
+    yield* story.pass(30)
+    expect(yield* story.game).toMatchObject({ screen: "start", eager: true })
+    yield* Deferred.succeed(slow, undefined)
+    yield* story.until(Effect.map(story.game, m => m.ride?.demo === false), fade + 8)
+    expect(yield* story.game).toMatchObject({ screen: "ride", ready: "forest", ride: { road: "forest", number: 1 } })
+    yield* story.tick(3)
+    expect((yield* story.ride).player.s).toBeGreaterThan(courses.forest.start)
+
+    // Leave it, and come back.
+    yield* story.click(Game, Menu.Leave)
+    yield* story.tick(fade + 2)
+    expect(yield* story.game).toMatchObject({ screen: "start", ride: { road: "forest", demo: true } })
+    yield* story.tap(0, Input.key("ArrowRight"))
+    yield* story.until(Effect.map(story.game, m => m.ride?.road === "coast"), patience + fade + 8)
+    yield* story.start
+    expect(yield* story.game).toMatchObject({ screen: "ride", road: "coast", ride: { road: "coast" } })
+  })
+)
+
+it.effect("the stick picks one road each time it is pushed", () =>
+  Effect.gen(function* () {
+    const story = yield* open()
+    yield* story.demo
+    yield* story.hold(0, Menu.Browse, 1)
+    yield* story.pass(9)
+    expect((yield* story.game).road).toBe("canyon")
+    yield* story.hold(0, Menu.Browse, 0)
+    yield* story.pass(2)
+    yield* story.hold(0, Menu.Browse, -1)
+    yield* story.pass(9)
+    expect((yield* story.game).road).toBe("coast")
+  })
+)
+
+it.effect("a road that was asked for and is given up for the old one costs nothing", () =>
+  Effect.gen(function* () {
+    const story = yield* open({ slow: yield* Deferred.make<void>() })
+    yield* story.demo
+    yield* story.tap(0, Input.key("ArrowRight"))
+    yield* story.pass(patience + 4)
+    yield* story.tap(0, Input.key("ArrowLeft"))
+    yield* story.pass(patience + 4)
+    expect(story.log.asked).toEqual(["coast", "canyon"])
+    yield* story.start
+    expect(yield* story.game).toMatchObject({ screen: "ride", ride: { road: "coast" } })
+  })
+)
+
+it.effect("without a graphics card the player is told, and may try again", () =>
+  Effect.gen(function* () {
+    const story = yield* open({ trouble: "device" })
+    yield* story.pass(5)
+    expect(yield* story.game).toMatchObject({ screen: "start", trouble: "device", ride: null })
+    expect(story.log.asked).toHaveLength(1)
+    yield* story.tap(0, Input.key("Enter"))
+    yield* story.until(Effect.map(story.game, m => m.ride?.demo === false), 60)
+    expect(yield* story.game).toMatchObject({ screen: "ride", trouble: null })
+    expect(story.log.asked).toHaveLength(2)
+  })
+)
+
+it.effect("a browser without WebGPU is not asked twice", () =>
+  Effect.gen(function* () {
+    const story = yield* open({ trouble: "browser" })
+    yield* story.pass(5)
+    yield* story.tap(0, Input.key("Enter"))
+    yield* story.pass(60)
+    expect(yield* story.game).toMatchObject({ screen: "start", trouble: "browser", ride: null })
+    expect(story.log.asked).toHaveLength(1)
+  })
+)
+
+it.effect("a ride that a finger has started tucks from its first moment", () =>
+  Effect.gen(function* () {
+    const story = yield* open()
+    yield* story.demo
+    yield* story.press(0, Menu.Touch)
+    yield* story.click(Game, Menu.Go)
+    yield* story.until(Effect.map(story.game, m => m.ride?.demo === false), fade + 2)
+    yield* story.tick(2)
+    expect((yield* story.ride).glass).toBe(true)
+    yield* story.tick(40)
+    expect((yield* story.ride).player.tuck).toBeGreaterThan(0.9)
+
+    // Keys take over, and the next ride does not fold by itself.
+    yield* story.hold(0, Skater.Steer, -0.4)
+    yield* story.tick(2)
+    yield* story.hold(0, Skater.Steer, 0)
+    yield* story.tap(0, Input.key("KeyR"))
+    yield* story.tick(fade + 30)
+    expect((yield* story.ride).player.tuck).toBe(0)
   })
 )
 

@@ -1,13 +1,14 @@
 import { mix } from "../road/road.ts"
 import { add, builder, cross, Kind, scale, sub, unit, type Mesh, type Surface, type Vec } from "./mesh.ts"
 import { noise, random } from "./noise.ts"
+import type { Detail } from "./solid.ts"
 
 /** A cushion of leaves: the shape crowns and bushes are put together from. */
-interface Pad {
+export interface Pad {
   readonly at: Vec
   readonly size: Vec
 }
-interface Limb {
+export interface Limb {
   readonly path: readonly Vec[]
   readonly thick: number
 }
@@ -29,13 +30,15 @@ export interface Foliage {
   readonly rim: Vec
   /** 1 lays cards along the cushion, 0 lets them stand off it. */
   readonly lie: number
+  readonly bark?: Vec
 }
 
 type Random = () => number
-const around = (r: Random, spread: number) => (r() - 0.5) * 2 * spread
+/** A number between -spread and spread. */
+export const around = (r: Random, spread: number) => (r() - 0.5) * 2 * spread
 
 /** A path that sets out one way, turns another way, and is not quite straight. */
-function crooked(r: Random, start: Vec, way: Vec, end: Vec, length: number, bow: number): Vec[] {
+export function crooked(r: Random, start: Vec, way: Vec, end: Vec, length: number, bow: number): Vec[] {
   const steps = 6
   const path = [start]
   let p = start
@@ -46,37 +49,6 @@ function crooked(r: Random, start: Vec, way: Vec, end: Vec, length: number, bow:
     path.push(p)
   }
   return path
-}
-
-/**
- * A cypress that has stood in the wind from the sea all its life: a leaning trunk and flat layers of green. The wind
- * blows along +X.
- */
-export function cypress(seed: number): Frame {
-  const r = random(seed)
-  const height = 5.6 + 2.2 * r()
-  const trunk = crooked(r, [0, -0.3, 0], [0.12, 1, 0], [0.75, 1, around(r, 0.15)], height * 0.95, 0.16)
-  const limbs: Limb[] = [{ path: trunk, thick: 0.24 + 0.05 * r() }]
-  const pads: Pad[] = []
-  const pad = (at: Vec, size: number, thick = 0.42) =>
-    pads.push({ at, size: [size * (1.15 + 0.35 * r()), size * (thick + 0.12 * r()), size * (0.85 + 0.3 * r())] })
-  const count = 11
-  for (let i = 0; i < count; i++) {
-    const t = 0.32 + (0.66 * i) / (count - 1)
-    const at = Math.min(trunk.length - 2, Math.floor(t * (trunk.length - 1)))
-    const start = add(trunk[at]!, scale(sub(trunk[at + 1]!, trunk[at]!), t * (trunk.length - 1) - at))
-    const angle = i * 2.4 + around(r, 0.4)
-    const out: Vec = [Math.cos(angle) + 0.5, 0.5, Math.sin(angle)]
-    const length = mix(2.3, 0.9, i / count) * (0.75 + 0.5 * r())
-    const path = crooked(r, start, out, [out[0] + 0.5, 0.2, out[2] * 0.8], length, 0.2)
-    limbs.push({ path, thick: mix(0.1, 0.05, i / count) })
-    pad(add(path.at(-1)!, [0, 0.15, 0]), mix(1.2, 0.95, i / count))
-    pad(add(path[3]!, [0, 0.25, around(r, 0.4)]), 0.85, 0.55)
-  }
-  pad(add(trunk.at(-1)!, [0.2, 0.15, 0]), 1.35)
-  pad(add(trunk.at(-1)!, [1.1, -0.1, around(r, 0.5)]), 1.05)
-  pad(add(trunk[4]!, [0.1, 0.2, 0]), 1.2, 0.7)
-  return { limbs, pads, heart: { at: [trunk[4]![0] + 0.3, height * 0.62, 0], size: [3, height * 0.45, 2.6] } }
 }
 
 /** A broad, gnarled tree with a round crown that lets the sky through. */
@@ -131,12 +103,12 @@ const lie = ({ at, size }: Pad, p: Vec) => sub(p, at).map((n, i) => n / size[i]!
 
 /**
  * Grow leaves on a skeleton. `share` is how many of its cards to draw. The others are left out one by one and the rest
- * grow, so a crown keeps its outline and its density from level to level.
+ * grow and carry more twigs, so a crown keeps its outline, its density and the size of its leaves from level to level.
  */
 export function foliage({ limbs, pads, heart }: Frame, kind: Foliage, seed: number, share: number): Mesh {
   const r = random(seed)
   const mesh = builder()
-  const wood: Surface = { color: [0.38, 0.335, 0.3], rough: 0.95, kind: Kind.bark, sway: 0.1 }
+  const wood: Surface = { color: kind.bark ?? [0.21, 0.185, 0.165], rough: 0.95, kind: Kind.bark, sway: 0.1 }
   const sides = share > 0.5 ? 8 : share > 0.1 ? 5 : 3
   for (const { path, thick } of limbs) {
     if (thick < 0.06 && share < 0.1) continue
@@ -145,20 +117,21 @@ export function foliage({ limbs, pads, heart }: Frame, kind: Foliage, seed: numb
   }
 
   // Far away the cards are few. A dark lump inside each cushion hides that one can see through it.
-  for (const pad of share > 0.3 ? [] : pads) {
-    const rings = [-0.8, -0.35, 0.2, 0.7].map(y =>
-      Array.from({ length: 6 }, (_, k): Vec => {
-        const [angle, wide] = [(k / 6) * 2 * Math.PI, Math.sqrt(1 - y * y) * 0.45]
-        const [across, up, deep] = pad.size
-        return add(pad.at, [Math.cos(angle) * wide * across, y * 0.45 * up, -Math.sin(angle) * wide * deep])
+  // Farther still a single lump fills the crown.
+  for (const { at, size: [across, up, deep] } of share > 0.3 ? [] : share > 0.11 ? pads : [heart]) {
+    const rings = [-0.75, 0, 0.75].map(y =>
+      Array.from({ length: 5 }, (_, k): Vec => {
+        const [angle, wide] = [(k / 5) * 2 * Math.PI, Math.sqrt(1 - y * y) * 0.4]
+        return add(at, [Math.cos(angle) * wide * across, y * 0.4 * up, -Math.sin(angle) * wide * deep])
       })
     )
-    mesh.sheet(rings, { color: scale(kind.deep, 1.3), rough: 1, sway: 0.12, open: 0.35 }, { closed: true })
+    mesh.sheet(rings, { color: scale(kind.deep, 1.2), rough: 1, sway: 0.12, open: 0.3 }, { closed: true })
   }
 
   const area = pads.map(({ size: [x, y, z] }) => x * z + y * (x + z))
   const total = area.reduce((sum, n) => sum + n, 0)
   const grow = Math.sqrt(1 / share)
+  const twigs = Math.round(grow)
   let left = 0
   pads.forEach((pad, i) => {
     const count = Math.round((kind.cards * area[i]!) / total)
@@ -180,10 +153,12 @@ export function foliage({ limbs, pads, heart }: Frame, kind: Foliage, seed: numb
       const crown = lie(heart, at)
       const normal = unit(add(add(scale(face, 0.8), scale(unit(crown), 0.7)), scale(cross(across, long), 0.35)))
       // The rim of a crown is thin and sees the sky, the middle and the underside do not.
-      const open = Math.min(1, 0.22 + 0.5 * Math.min(1, Math.hypot(...crown)) ** 2 + 0.24 * (face[1] + 0.4) + 0.16 * deep)
+      const rim = Math.min(1, Math.hypot(...crown))
+      const open = Math.min(1, 0.1 + 0.6 * rim ** 3 + 0.24 * (face[1] + 0.4) + 0.16 * deep)
       const tone = Math.min(1, open * (0.55 + 0.7 * own))
       const color = kind.deep.map((n, c) => mix(n, kind.rim[c]!, tone)) as unknown as Vec
-      const surface: Surface = { color, rough: kind.slender, kind: Kind.leaf, sway: 0.13 + 0.03 * own, open }
+      const leaf: Surface = { color, rough: kind.slender, kind: Kind.leaf, sway: 0.13 + 0.03 * own, open }
+      const surface: Surface = { ...leaf, out: rim * (0.8 + 0.2 * deep), twigs }
       const half = scale(long, kind.card[0] * 0.5 * grow * (0.75 + 0.5 * own))
       const side = scale(across, kind.card[1] * 0.5 * grow * (0.75 + 0.5 * own))
       // No corner reads exactly 0, which stands for a surface without leaves on it.
@@ -197,14 +172,27 @@ export function foliage({ limbs, pads, heart }: Frame, kind: Foliage, seed: numb
   return mesh.build()
 }
 
-/** A boulder: a ball cut by a dozen planes, worn at its edges. `detail` is how often its faces are divided. */
+/** The same plant for four distances in metres. Beyond `far` a tenth of its cards is enough, and at `gone` it goes. */
+export const levels = (frame: Frame, leaves: Foliage, seed: number, near: number, far: number, gone = 420): Detail => [
+  { mesh: foliage(frame, leaves, seed, 1), until: near },
+  { mesh: foliage(frame, leaves, seed, 0.36), until: far },
+  { mesh: foliage(frame, leaves, seed, 0.13), until: Math.min(gone, far * 2.2) },
+  { mesh: foliage(frame, leaves, seed, 0.05), until: gone }
+]
+
+/**
+ * A boulder: a ball cut by many planes, split along its beds, and a little worn at its edges. `detail` is how often its
+ * faces are divided.
+ */
 export function boulder(seed: number, detail: number): Mesh {
   const r = random(seed)
-  const cuts = Array.from({ length: 13 }, () => {
+  const cuts = Array.from({ length: 17 }, () => {
     const [turn, y] = [r() * 2 * Math.PI, r() * 1.7 - 0.7]
     const wide = Math.sqrt(1 - Math.min(1, y * y))
-    return { way: [Math.cos(turn) * wide, y, Math.sin(turn) * wide] as Vec, far: 0.55 + 0.4 * r() }
+    return { way: [Math.cos(turn) * wide, y, Math.sin(turn) * wide] as Vec, far: 0.5 + 0.45 * r() }
   })
+  const bed = unit([0.5 * (r() - 0.5), 1, 0.5 * (r() - 0.5)])
+  const beds = 2.4 + 1.6 * r()
   const stretch: Vec = [0.8 + 0.5 * r(), 0.55 + 0.25 * r(), 0.75 + 0.35 * r()]
   const shape = (way: Vec): Vec => {
     let [far, second] = [1, 1]
@@ -214,9 +202,13 @@ export function boulder(seed: number, detail: number): Mesh {
       if (at < far) [far, second] = [at, far]
       else if (at < second) second = at
     }
-    const worn = far - 0.05 * Math.max(0, 1 - (second - far) / 0.09)
+    const worn = far - 0.03 * Math.max(0, 1 - (second - far) / 0.06)
     const rough = (scale: number) => noise(way[0] * scale + seed, way[1] * scale, way[2] * scale)
-    const out = worn * (1 + 0.07 * rough(3) + 0.03 * rough(9))
+    // Beds stick out by turns, and between them runs a crack.
+    const height = (way[0] * bed[0] + way[1] * bed[1] + way[2] * bed[2]) * far * beds + 0.25 * rough(1.7) + seed
+    const [layer, within] = [Math.floor(height), height - Math.floor(height)]
+    const crack = 0.09 * Math.max(0, 1 - Math.min(within, 1 - within) / 0.1)
+    const out = worn * (1 + 0.09 * noise(layer * 5.3, seed) + 0.08 * rough(3) + 0.05 * rough(8)) - crack
     return [way[0] * out * stretch[0], way[1] * out * stretch[1], way[2] * out * stretch[2]]
   }
   const mesh = builder()
@@ -237,7 +229,7 @@ export function boulder(seed: number, detail: number): Mesh {
         Array.from({ length: steps + 1 }, (_, a) => shape(way((a / steps) * 2 - 1, (b / steps) * 2 - 1)))
       )
       const e = 0.6 / steps
-      const stone: Surface = { color: [0.36, 0.32, 0.28], rough: 0.9, kind: Kind.rock }
+      const stone: Surface = { color: [0.3, 0.28, 0.255], rough: 0.9, kind: Kind.rock }
       mesh.sheet(rows, row => ({ ...stone, open: axis === 1 ? 1 : 0.45 + (0.5 * row) / steps }), {
         normal: (row, column) => {
           const [a, b] = [(column / steps) * 2 - 1, (row / steps) * 2 - 1]
@@ -248,3 +240,9 @@ export function boulder(seed: number, detail: number): Mesh {
   }
   return mesh.build()
 }
+
+export const rock = (seed: number, near: number): Detail => [
+  { mesh: boulder(seed, 4), until: near },
+  { mesh: boulder(seed, 3), until: near * 3 },
+  { mesh: boulder(seed, 2), until: near * 16 }
+]

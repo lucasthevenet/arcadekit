@@ -39,7 +39,7 @@ export const words: Readonly<Record<Kind, Words>> = {
   slide: { title: "Slide", help: "Hold Space in a bend to slow down", touch: "Hold the middle in a bend to slow down" },
   wide: { title: "Carried wide", help: "Slide sooner, before the road turns" },
   cut: { title: "Cut too deep", help: "Leave some road on the inside" },
-  edge: { title: "Off the road", help: "Keep the wheels off the grass" },
+  edge: { title: "Off the road", help: "Keep the wheels on the asphalt" },
   car: { title: "Met a car" },
   rock: { title: "Hit a rock" },
   rider: { title: "Tangled with Remy" }

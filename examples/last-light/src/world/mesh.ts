@@ -31,6 +31,10 @@ export interface Surface {
   readonly sway?: number
   /** How open this point is to the sky. */
   readonly open?: number
+  /** Where a leaf grows in its crown, 0 in the heart to 1 at the rim. The crown shades itself where this is given. */
+  readonly out?: number
+  /** How many twigs lie along a card of leaves. */
+  readonly twigs?: number
 }
 
 export const cross = (a: Vec, b: Vec): Vec => [
@@ -70,13 +74,14 @@ export function builder() {
       words = new Uint16Array(bytes)
       octets = new Uint8Array(bytes)
     }
-    const { color, rough = 0.8, kind = Kind.plain, sway = 0, open = 1 } = surface
+    const { color, rough = 0.8, kind = Kind.plain, sway = 0, open = 1, out, twigs = 1 } = surface
     const at = count * stride
     floats.set(p, at / 4)
     const [x, y, z] = unit(n)
-    shorts.set([x * 32767, y * 32767, z * 32767, 0], at / 2 + 6)
+    shorts.set([x * 32767, y * 32767, z * 32767, twigs - 1], at / 2 + 6)
     // Colours are stored with a square root so the dark ones keep their steps.
-    octets.set([...color.map(c => byte(Math.sqrt(c))), 255], at + 20)
+    // A full alpha stands for a leaf that no crown surrounds.
+    octets.set([...color.map(c => byte(Math.sqrt(c))), out === undefined ? 255 : byte(out * 0.99)], at + 20)
     octets.set([byte(rough), byte(sway), byte(open), kind], at + 24)
     words.set(uv.map(c => Math.round(Math.min(1, Math.max(0, c)) * 65535)), at / 2 + 14)
     return count++
@@ -175,7 +180,7 @@ export function builder() {
       const n = read(0, i => source.getInt16(at0 + 12 + i * 2, true))
       const turn = ([x, y, z]: Vec): Vec => [x * cos - z * sin, y, x * sin + z * cos]
       const id = vertex(add(at, scale(turn(p), size)), turn(n), { color: [0, 0, 0] })
-      octets.set(mesh.vertices.subarray(at0 + 20, at0 + stride), id * stride + 20)
+      octets.set(mesh.vertices.subarray(at0 + 18, at0 + stride), id * stride + 18)
     }
     for (const i of mesh.indices) indices.push(first + i)
   }

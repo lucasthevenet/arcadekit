@@ -2,14 +2,14 @@ import { Input, Message, Scene, Session } from "arcadekit"
 import { Effect, Schema, type Stream } from "effect"
 import { force } from "../ride/contact.ts"
 import { Ride, type Cause, type Crashed, type RideState } from "../ride/contract.ts"
+import { Skater } from "../ride/controls.ts"
 import { planOf } from "../ride/plans.ts"
 import { RideLogic } from "../ride/ride.ts"
 import { bonus, early } from "../ride/score.ts"
-import { courses, type CourseId } from "../road/courses.ts"
+import { courseIds, courses, type CourseId } from "../road/courses.ts"
 import { goal } from "./rival.ts"
 
-export const roads = Object.keys(courses) as readonly CourseId[]
-const Road = Schema.Literals(roads)
+const Road = Schema.Literals(courseIds)
 
 export const Menu = Input.actions("Menu", {
   Go: Input.button([Input.key("Enter"), Input.key("Space"), Input.pad("South")]),
@@ -19,7 +19,9 @@ export const Menu = Input.actions("Menu", {
   Leave: Input.button([Input.pad("Select")]),
   Previous: Input.button([Input.key("ArrowLeft"), Input.key("KeyA"), Input.pad("Left")]),
   Next: Input.button([Input.key("ArrowRight"), Input.key("KeyD"), Input.pad("Right")]),
+  Browse: Input.axis([Input.padAxis("LeftX", { deadZone: 0.5 })]),
   Choose: Input.choice({ road: Road }),
+  Touch: Input.button([Input.press({ device: "touch" })]),
   Sound: Input.button([Input.key("KeyM")]),
   Fullscreen: Input.button()
 })
@@ -38,17 +40,33 @@ const Kind = Schema.Literals([
 ])
 export type Kind = typeof Kind.Type
 
+/** Why there is no picture: the browser has no WebGPU, it hides it from this address, or it found no graphics card. */
+const Trouble = Schema.Literals(["browser", "address", "device"])
+export type Trouble = typeof Trouble.Type
+
 const state = Schema.Struct({
-  screen: Schema.Literals(["loading", "start", "ride", "pause", "end", "failed"]),
+  screen: Schema.Literals(["start", "ride", "pause", "end"]),
+  /** The road that is picked, and the one that can be ridden now. They differ while a road is on its way. */
   road: Road,
-  /** How much of the road is ready, 0 to 1. */
+  ready: Schema.NullOr(Road),
+  /** How much of the picked road is ready, 0 to 1. */
   share: Schema.Finite,
+  /** Ticks until the picked road is asked for. */
+  wait: Schema.Int,
+  /** Start was pressed before the road was ready, so the ride begins as soon as it is. */
+  eager: Schema.Boolean,
+  trouble: Schema.NullOr(Trouble),
   muted: Schema.Boolean,
+  /** The last ride was steered by thumbs, or a finger has touched the menus since. */
+  glass: Schema.Boolean,
+  /** The side the stick of a gamepad leans to. */
+  lean: Schema.Int,
   records: Records,
   /** The ride in the picture. What it was opened with holds until the next one, whatever the records do. */
   ride: Schema.NullOr(
     Schema.Struct({
       id: Schema.Int,
+      road: Road,
       number: Schema.Int,
       goal: Schema.Finite,
       demo: Schema.Boolean,
@@ -81,7 +99,7 @@ export type GameState = typeof state.Type
 
 export class Loading extends Message.make("Loading", { share: Schema.Finite }) {}
 export class Ready extends Message.make("Ready") {}
-export class Failed extends Message.make("Failed") {}
+export class Failed extends Message.make("Failed", { trouble: Trouble }) {}
 /** The page went out of sight. */
 export class Away extends Message.make("Away") {}
 
@@ -115,6 +133,8 @@ export interface Services {
 
 /** Ticks it takes to fade to white, and ticks a fall and a finished demo stay in the picture before that. */
 export const fade = 10
+/** Somebody who leafs through the roads should not set off a load with every step, so a road is asked for this late. */
+export const patience = 20
 const watched = { fall: 160, demo: 240 }
 /** A press this soon after a fall or the line was still meant for the ride. */
 const reflex = 24
@@ -135,6 +155,10 @@ function read(ride: RideState) {
 /** The progress of one road. A feed keeps its key after its end, so stop it, or the road could not load again. */
 const feed = (road: CourseId) => "road:" + road
 
+/** The road `step` places further in the list, which starts again after its end. */
+const beside = (road: CourseId, step: number) =>
+  courseIds[(courseIds.indexOf(road) + step + courseIds.length) % courseIds.length]!
+
 /** Fade to white, then open the next ride of this screen. */
 const turn = (model: GameState, screen: "start" | "ride"): GameState => ({ ...model, screen, next: fade })
 
@@ -146,8 +170,8 @@ function onward(model: GameState): GameState {
 }
 
 /** Put the next ride in the picture. */
-function open(model: GameState): GameState {
-  const best = model.records[model.road]
+function open(model: GameState, road: CourseId): GameState {
+  const best = model.records[road]
   const demo = model.screen === "start"
   return {
     ...model,
@@ -157,8 +181,9 @@ function open(model: GameState): GameState {
     dial: still,
     ride: {
       id: (model.ride?.id ?? 0) + 1,
+      road,
       number: demo ? (model.ride?.number ?? 0) + 1 : (best?.number ?? 1),
-      goal: goal(model.road, best?.time ?? null),
+      goal: goal(road, best?.time ?? null),
       demo,
       beginner: best === undefined
     }
@@ -185,10 +210,16 @@ export function gameLogic(services: Services) {
   return Game.logic({
     uses: [Scene.optional(Ride)],
     init: () => ({
-      screen: "loading",
+      screen: "start",
       road: services.road,
+      ready: null,
       share: 0,
+      wait: 0,
+      eager: false,
+      trouble: null,
       muted: false,
+      glass: false,
+      lean: 0,
       records: services.records,
       ride: null,
       next: 0,
@@ -196,29 +227,30 @@ export function gameLogic(services: Services) {
       dial: still,
       result: null
     }),
-    children: ({ model: { ride, road, screen } }) => ({
+    children: ({ model: { ride, screen } }) => ({
       ride:
         ride !== null &&
         Session.local(RideLogic, {
           key: String(ride.id),
-          props: { course: road, number: ride.number, goal: ride.goal, demo: ride.demo, beginner: ride.beginner },
+          props: { course: ride.road, number: ride.number, goal: ride.goal, demo: ride.demo, beginner: ride.beginner },
           frozen: screen === "pause"
         })
     }),
     on: {
       Loading: ($, { share }) => $.evolve({ share }),
-      Ready: $ =>
-        $.set(turn({ ...$.model, share: 1 }, "start"))
-          .unwatch(feed($.model.road))
-          .watch("away", services.away),
-      Failed: $ => $.evolve({ screen: "failed" }).unwatch(feed($.model.road)),
+      Ready: $ => {
+        const { model } = $
+        return $.set(turn({ ...model, ready: model.road, share: 1, eager: false }, model.eager ? "ride" : "start"))
+          .unwatch(feed(model.road))
+          .watch("away", services.away)
+      },
+      Failed: ($, { trouble }) => $.evolve({ trouble, eager: false }).unwatch(feed($.model.road)),
       Go: $ => {
-        const { screen, next, result } = $.model
+        const { screen, road, ready, trouble, next, result } = $.model
         switch (screen) {
-          case "loading":
-          case "failed":
-            return $
           case "start":
+            if (trouble === "browser" || trouble === "address") return $
+            if (road !== ready) return $.evolve({ eager: true, trouble: null }).run(services.play("choose"))
             return $.set(turn($.model, "ride")).run(services.play("choose"))
           case "ride":
             return next > fade && next < fade + watched.fall - reflex ? $.set(turn($.model, "ride")) : $
@@ -258,20 +290,17 @@ export function gameLogic(services: Services) {
         const left = $.set(turn($.model, "start")).run(services.play("back"))
         return screen === "pause" ? left.run(services.rest(false)) : left
       },
-      Previous: $ => {
-        const road = roads[roads.indexOf($.model.road) - 1]
-        return road ? $.press(Menu.Choose({ road })) : $
-      },
-      Next: $ => {
-        const road = roads[roads.indexOf($.model.road) + 1]
-        return road ? $.press(Menu.Choose({ road })) : $
-      },
+      Previous: $ => $.press(Menu.Choose({ road: beside($.model.road, -1) })),
+      Next: $ => $.press(Menu.Choose({ road: beside($.model.road, 1) })),
       Choose: ($, { road }) => {
-        if ($.model.screen !== "start" || road === $.model.road) return $
-        return $.evolve({ screen: "loading", road, share: 0, ride: null, next: 0 })
-          .run(services.save(road, $.model.records))
+        const { model } = $
+        if (model.screen !== "start" || road === model.road) return $
+        return $.evolve({ road, share: 0, wait: patience, eager: false, trouble: null })
+          .unwatch(feed(model.road))
+          .run(services.save(road, model.records))
           .run(services.play("move"))
       },
+      Touch: $ => $.evolve({ glass: true }),
       Sound: $ => $.evolve({ muted: !$.model.muted }).run(services.mute(!$.model.muted)),
       Fullscreen: $ => $,
       Ride: {
@@ -324,17 +353,28 @@ export function gameLogic(services: Services) {
       }
     },
     step: $ => {
-      const { screen, road, next } = $.model
-      if (screen === "loading") return $.watch(feed(road), services.load(road))
-      if (screen === "pause" || screen === "failed") return $
-      if (next === 1) return screen === "ride" ? $.set(open($.model)).run(services.play("start")) : $.set(open($.model))
+      const { screen, road, ready, trouble, next } = $.model
+      if (screen === "pause") return $
       const ride = $.get(Ride)
-      return $.evolve({
+      if (next === 1 && ready !== null) {
+        const opened = $.set(open($.model, ready)).run(screen === "ride" ? services.play("start") : Effect.void)
+        // Nobody holds a thumb on the glass while the first straight opens, and that is what a tuck is.
+        return $.model.glass ? opened.press(Skater.Touch) : opened
+      }
+      const lean = Math.sign($.input.Browse)
+      const moved = $.evolve({
         next: Math.max(0, next - 1),
+        wait: wait => Math.max(0, wait - 1),
+        lean,
+        glass: glass => (ride && $.model.ride?.demo === false && ride.ticks > 1 ? ride.glass : glass),
         notice: notice => (notice && notice.left > 1 ? { ...notice, left: notice.left - 1 } : null),
         result: result => result && { ...result, age: result.age + 1 },
         ...(ride && ride.ticks % 6 === 0 && { dial: read(ride) })
       })
+      const leafs = screen === "start" && lean !== 0 && lean !== $.model.lean
+      const leant = leafs ? moved.press(Menu.Choose({ road: beside(road, lean) })) : moved
+      const missing = road !== ready && trouble === null && $.model.wait === 0
+      return missing ? leant.watch(feed(road), services.load(road)) : leant
     }
   })
 }

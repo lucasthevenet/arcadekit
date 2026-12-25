@@ -1,14 +1,14 @@
 // Copies of plain meshes. The kind stored in each vertex picks how its surface answers light.
 struct Vertex {
   @location(0) p: vec3f,
-  @location(1) n: vec4f,
-  @location(2) color: vec4f,  // square root of the albedo
+  @location(1) n: vec4f,      // w: twigs along a card of leaves, less one
+  @location(2) color: vec4f,  // square root of the albedo. a: how far out in its crown a leaf grows, 1 without a crown
   @location(3) traits: vec4f, // rough, sway, open, kind / 255
   @location(4) uv: vec2f,
   @location(5) x: vec4f,      // rows of the copy's matrix
   @location(6) y: vec4f,
   @location(7) z: vec4f,
-  @location(8) tint: vec4f    // multiplies the albedo. a: light the lamps give
+  @location(8) tint: vec4f    // multiplies the albedo. a: light the lamps give, or how far leaves have come or gone
 }
 struct Before { @location(9) x: vec4f, @location(10) y: vec4f, @location(11) z: vec4f }
 struct Point {
@@ -22,7 +22,15 @@ struct Point {
   @location(6) now: vec4f,
   @location(7) was: vec4f,
   @location(8) @interpolate(flat) lamp: f32,
-  @location(9) own: vec3f     // the place on the mesh itself, so that a pattern turns with it
+  @location(9) own: vec3f,    // the place on the mesh itself, so that a pattern turns with it
+  @location(10) @interpolate(flat) leaf: vec2f // the sun that its own crown leaves to a leaf, and twigs along a card
+}
+
+// A crown is a ball that thins out the sun on its way to a leaf. `out` runs from 0 in its heart to 1 at its rim.
+fn crowned(n: vec3f, out: f32) -> f32 {
+  if (out > .995) { return 1.; }
+  let c = dot(n, frame.sun.xyz); let path = sqrt(max(0., 1. - out * out * (1. - c * c))) - out * c;
+  return exp(-2.3 * path);
 }
 
 fn put(p: vec3f, x: vec4f, y: vec4f, z: vec4f) -> vec3f { let q = vec4f(p, 1.); return vec3f(dot(x, q), dot(y, q), dot(z, q)); }
@@ -41,7 +49,8 @@ fn point(v: Vertex, was: vec3f) -> Point {
   let old = sway(was, root, v.traits.y, frame.eye.w - max(frame.up.w, 0.));
   let n = normalize(vec3f(dot(v.x.xyz, v.n.xyz), dot(v.y.xyz, v.n.xyz), dot(v.z.xyz, v.n.xyz)));
   return Point(frame.clip * vec4f(p, 1.), p, n, v.color.rgb * v.color.rgb * v.tint.rgb, v.traits.xyz,
-    u32(v.traits.w * 255. + .5), v.uv, frame.steady * vec4f(p, 1.), frame.before * vec4f(old, 1.), v.tint.a, v.p);
+    u32(v.traits.w * 255. + .5), v.uv, frame.steady * vec4f(p, 1.), frame.before * vec4f(old, 1.), v.tint.a, v.p,
+    vec2f(crowned(n, v.color.a), v.n.w * 32767. + 1.));
 }
 @vertex fn vs(v: Vertex) -> Point { return point(v, put(v.p, v.x, v.y, v.z)); }
 @vertex fn moving(v: Vertex, b: Before) -> Point { return point(v, put(v.p, b.x, b.y, b.z)); }
@@ -78,6 +87,13 @@ fn twig(uv: vec2f, soft: f32, slender: f32, seed: f32) -> Leaf {
   let wide = mix(.33, .26, slender) / pairs * sqrt(clamp(t, 0., 1.)) * (1. - t) * 2.6;
   return Leaf(max(select(0., ramp(-soft, soft, wide - abs(away)), t < 1.), stem), sign(away), luck);
 }
+// The same with `count` twigs along the card and across it, so that leaves stay small on the few large cards of far plants.
+fn twigs(uv: vec2f, soft: f32, slender: f32, seed: f32, count: f32) -> Leaf {
+  if (count < 1.5) { return twig(uv, soft, slender, seed); }
+  let q = uv * count; let id = min(floor(q), vec2f(count - 1.)); let luck = hash22(id + seed * 255.);
+  var at = q - id; if (luck.x > .5) { at = at.yx; } if (luck.y > .5) { at.y = 1. - at.y; }
+  return twig(at, soft * count, slender, fract(seed + luck.x));
+}
 fn finish(in: Point, front: bool, slope: Slopes, leaf: Leaf) -> Pixel {
   let eye = normalize(frame.eye.xyz - in.p);
   var n = normalize(in.n); if (!front && in.kind != 4u) { n = -n; }
@@ -89,12 +105,16 @@ fn finish(in: Point, front: bool, slope: Slopes, leaf: Leaf) -> Pixel {
     case 2u: { s.albedo *= .3; s.f0 = .06; s.rough = .03; }
     case 3u: { s.rough = .15; glow = in.color * in.lamp; }
     case 4u: {
-      s.albedo *= mix(.7, 1.35, leaf.luck); s.rough = .7; s.f0 = .02;
-      s.through = s.albedo * vec3f(1.05, 1.15, .42) * (.3 + .9 * in.traits.z);
-      s.normal = normalize(n + side * leaf.side * .4 + up * (leaf.luck - .5) * .7);
+      // Far leaves are too small to tell apart, so what sets one off from the next fades.
+      let apart = 1. - .6 * ramp(30., 150., distance(frame.eye.xyz, in.p));
+      s.albedo *= mix(1., mix(.7, 1.35, leaf.luck), apart); s.rough = .7; s.f0 = .02;
+      // Light that falls through a leaf takes on its colour once more.
+      let hue = s.albedo / max(max(s.albedo.r, s.albedo.g), max(s.albedo.b, 1e-4));
+      s.through = s.albedo * sqrt(hue) * vec3f(1.15, 1.15, .85) * (.3 + .9 * in.traits.z);
+      s.normal = normalize(n + (side * leaf.side * .4 + up * (leaf.luck - .5) * .7) * apart);
       // A crown lets some sun through, most of it at its rim, where one looks past few leaves.
       // So the shade is asked for nearer to the sun.
-      let rim = 1. - abs(dot(n, eye)); lit_at += frame.sun.xyz * (.06 + .4 * in.traits.z + 1.8 * rim * rim);
+      let rim = 1. - abs(dot(n, eye)); lit_at += frame.sun.xyz * (.06 + .4 * in.traits.z + select(.6, 1.8, in.leaf.x == 1.) * rim * rim);
     }
     case 5u: { s.f0 = clamp(luma(in.color), .2, .9); s.albedo *= .25; }
     case 6u: {
@@ -109,23 +129,37 @@ fn finish(in: Point, front: bool, slope: Slopes, leaf: Leaf) -> Pixel {
     }
     default: {}
   }
-  var lit = light(s, sunshine(lit_at, n, in.at.xy), eye); lit.color += glow;
+  var lit = light(s, sunshine(lit_at, n, in.at.xy) * in.leaf.x, eye); lit.color += glow;
   return pixel(lit, in.p, in.now, in.was, 1.);
 }
 fn slopes(in: Point) -> Slopes { return Slopes(dpdx(in.own), dpdy(in.own), dpdx(in.uv), dpdy(in.uv)); }
 
 @fragment fn fs(in: Point, @builtin(front_facing) front: bool) -> Pixel { return finish(in, front, slopes(in), Leaf(1., 0., .5)); }
 @fragment fn leaves(in: Point, @builtin(front_facing) front: bool) -> Pixel {
-  let slope = slopes(in); var leaf = Leaf(1., 0., .5);
+  let slope = slopes(in); var leaf = Leaf(1., 0., .5); let ray = frame.eye.xyz - in.p; let away = length(ray);
+  let edge = abs(dot(normalize(cross(dpdx(in.p), dpdy(in.p))), ray)) / away;
+  var shown = !faded(in.lamp, in.at.xy) && away > .35 + .8 * blue(in.at.xy, vec2f(31., 13.));
   if (in.kind == 4u && in.uv.x > 0.) {
-    leaf = twig(in.uv, .5 * (length(slope.uv_x) + length(slope.uv_y)), in.traits.x, in.traits.z);
-    if (leaf.cover <= blue(in.at.xy, vec2f(3., 47.))) { discard; return Pixel(vec4f(0.), vec4f(0.)); }
+    leaf = twigs(in.uv, .5 * (length(slope.uv_x) + length(slope.uv_y)), in.traits.x, in.traits.z, in.leaf.y);
+    // A card seen from its edge is a sliver that no leaf looks like.
+    shown = shown && leaf.cover * ramp(.05, .28, edge) > blue(in.at.xy, vec2f(3., 47.));
   }
+  if (!shown) { discard; return Pixel(vec4f(0.), vec4f(0.)); }
   return finish(in, front, slope, leaf);
 }
+// Two levels of detail share the pixels while one takes over from the other: the one that goes keeps those below its
+// share, and the one that comes, whose share is given below zero, keeps the rest.
+fn faded(share: f32, pixel: vec2f) -> bool {
+  let mark = blue(pixel, vec2f(21., 9.)); return select((mark < -share), (mark >= share), share > 0.);
+}
 
-struct Card { @builtin(position) at: vec4f, @location(0) uv: vec2f, @location(1) @interpolate(flat) traits: vec4f }
-@vertex fn shade_leaves(v: Vertex) -> Card { return Card(shaded(v), v.uv, v.traits); }
+struct Card {
+  @builtin(position) at: vec4f,
+  @location(0) uv: vec2f,
+  @location(1) @interpolate(flat) traits: vec4f,
+  @location(2) @interpolate(flat) twigs: f32
+}
+@vertex fn shade_leaves(v: Vertex) -> Card { return Card(shaded(v), v.uv, v.traits, v.n.w * 32767. + 1.); }
 @fragment fn cut(in: Card) {
-  if (u32(in.traits.w * 255. + .5) == 4u && in.uv.x > 0. && twig(in.uv, .01, in.traits.x, in.traits.z).cover < .5) { discard; }
+  if (u32(in.traits.w * 255. + .5) == 4u && in.uv.x > 0. && twigs(in.uv, .01, in.traits.x, in.traits.z, in.twigs).cover < .5) { discard; }
 }

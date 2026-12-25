@@ -1,11 +1,11 @@
-import type { Course } from "../road/courses.ts"
-import type { Ground } from "../road/ground.ts"
+import { constants } from "./gpu.ts"
 import type { Base, Layer, Picture } from "./layer.ts"
+import { layers, own } from "./materials.ts"
 import landCode from "./shaders/land.wgsl?raw"
 import roadCode from "./shaders/road.wgsl?raw"
 import soilCode from "./shaders/soil.wgsl?raw"
-import { stacks } from "./seastacks.ts"
 import { country, layout, roadStrip, verge, type Block, type Shape } from "./terrain.ts"
+import type { Site, Theme } from "./themes.ts"
 
 interface Part {
   readonly pipeline: GPURenderPipeline
@@ -14,12 +14,18 @@ interface Part {
   readonly indices: GPUBuffer
 }
 
-/** The road, the land around it as far as one can see, and the rocks that stand in the sea. */
-export async function land(base: Base, course: Course, ground: Ground): Promise<Layer> {
+/** The road, the land around it as far as one can see, and what the theme has built out of the same soil. */
+export async function land(base: Base, site: Site, theme: Theme): Promise<Layer> {
   const { kit } = base
+  const { course, ground } = site
   const buffers = [layout]
-  const roads = `const FINISH = ${course.finish.toFixed(2)};\n${soilCode}\n${roadCode}`
-  const lands = `${soilCode}\n${landCode}`
+  // The shared layers have their names already, also where a theme paints them anew.
+  const names = own(theme.paints)
+    .filter(({ layer }) => layer >= layers.length)
+    .map(({ name, layer }) => `const ${name.toUpperCase()} = ${layer};\n`)
+  const soils = `${constants({ FINISH: course.finish, DUST: theme.dust })}${names.join("")}${soilCode}\n${theme.soil}`
+  const roads = `${soils}\n${roadCode}`
+  const lands = `${soils}\n${landCode}`
   const [asphalt, soil, shade] = await Promise.all([
     base.scene({ label: "road", code: roads, buffers }),
     base.scene({ label: "land", code: lands, buffers }),
@@ -35,8 +41,8 @@ export async function land(base: Base, course: Course, ground: Ground): Promise<
     part("road", asphalt, roadStrip(course)),
     part("left verge", soil, verge(course, ground, -1)),
     part("right verge", soil, verge(course, ground, 1)),
-    part("country", soil, country(course, ground)),
-    part("stacks", soil, stacks(ground))
+    part("country", soil, country(course, ground, theme.country)),
+    ...(theme.rocks?.(site) ?? []).map((shape, i) => part(`rocks ${i}`, soil, shape))
   ]
   let picture: Picture | undefined
 

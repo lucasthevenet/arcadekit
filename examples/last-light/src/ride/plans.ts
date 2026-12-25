@@ -66,6 +66,50 @@ const plans: Readonly<Record<CourseId, Plan<Spot>>> = {
     ],
     rocks: [[3, 0.75], [5, 0.72]],
     works: [[3, 0.22], [7, 0.05]]
+  },
+  canyon: {
+    start: { speed: 18, player: 1.7, rival: 0.7, gap: 8 },
+    guided: [[1, 0], [1, 0.5]],
+    hints: { tuck: [1, 0.1], slide: [2, 0.4] },
+    par: 64,
+    first: [
+      { at: [1, 0.55], way: "up", cruise: 14 },
+      { at: [3, 0.5], way: "up", cruise: 14 },
+      { at: [5, 0.12], way: "down", cruise: 12.5 }
+    ],
+    spots: [
+      { at: [0, 1], ways: ["up"] },
+      { at: [1, 0.25], ways: ["up", "down"] },
+      { at: [1, 0.85], ways: ["up"] },
+      { at: [2, 0.45], ways: ["up", "down"] },
+      { at: [3, 0.5], ways: ["up", "down"] },
+      { at: [4, 0.5], ways: ["up"] },
+      { at: [5, 0.15], ways: ["up", "down"] }
+    ],
+    rocks: [[1, 0.6], [3, 0.6]],
+    works: [[1, 0.2], [5, 0]]
+  },
+  forest: {
+    start: { speed: 18, player: 1.7, rival: 0.7, gap: 8 },
+    guided: [[1, 0], [1, 0.8]],
+    hints: { tuck: [1, 0.1], slide: [3, 0.4] },
+    par: 64,
+    first: [
+      { at: [1, 0.5], way: "up", cruise: 13 },
+      { at: [2, 0.5], way: "up", cruise: 14 },
+      { at: [4, 0.5], way: "up", cruise: 14 },
+      { at: [5, 0.6], way: "down", cruise: 12 }
+    ],
+    spots: [
+      { at: [1, 0.5], ways: ["up", "down"] },
+      { at: [2, 0.5], ways: ["up", "down"] },
+      { at: [3, 0.5], ways: ["up"] },
+      { at: [4, 0.6], ways: ["up", "down"] },
+      { at: [5, 0.5], ways: ["up", "down"] },
+      { at: [6, 0], ways: ["up", "down"] }
+    ],
+    rocks: [[2, 0.7], [4, 0.6]],
+    works: [[2, 0.1], [3, 0.05]]
   }
 }
 

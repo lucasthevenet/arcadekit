@@ -1,5 +1,5 @@
 // Old asphalt. The rider crosses a third of a metre while the shutter is open, so everything here is worked out for the
-// whole way a point travels under a pixel. Follows soil.wgsl and a line that says where the finish is.
+// whole way a point travels under a pixel. Follows the soil, and a line that says where the finish is.
 
 // How much of a slit around x is covered by a stripe.
 fn stripe(x: f32, middle: f32, half: f32, slit: f32) -> f32 {
@@ -36,6 +36,9 @@ fn stripe(x: f32, middle: f32, half: f32, slit: f32) -> f32 {
   let lane = u - sign(u) * 1.88; let stretch = 57.; let shift = select(0., 23., u > 0.);
   let piece = floor((s + shift) / stretch); let age = hash21(vec2f(piece, sign(u) + 3.));
   albedo *= (.78 + .44 * age) * (.74 + .5 * clouds.b) * (.8 + .4 * spots.a);
+  // No two lengths came out of the same quarry, and the sun bleaches them in clouds.
+  let bleached = clamp(.5 + (age - .5) * .8 + (clouds.a - .5) * 1.4 + (spots.g - .5) * .5, 0., 1.);
+  albedo *= mix(vec3f(.88, .97, 1.1), vec3f(1.16, 1., .82), bleached);
   let wheel = (abs(lane) - .76) / .31; let track = exp(-wheel * wheel) * (.55 + .7 * spots.b);
   let oil = exp(-lane * lane / .07) * (.3 + spots.a);
   albedo *= (1. - .26 * track) * (1. - .16 * oil); rough -= .1 * track + .05 * oil;
@@ -58,32 +61,39 @@ fn stripe(x: f32, middle: f32, half: f32, slit: f32) -> f32 {
   let reach = step(.42, throws.y) * stripe(u, (throws.x - .5) * 4., 1.4 + 3. * throws.y, slit.y + .1);
   let across = stripe(s, (joint + .3 + .4 * throws.x) * 8.7 + bow, .02, slit.x) * reach;
   let sealed = clamp(max(max(along, across), around), 0., 1.);
-  albedo = mix(albedo, vec3f(.028, .027, .027), sealed * .92); rough = mix(rough, .4, sealed);
+  albedo = mix(albedo, vec3f(.024, .023, .023), sealed * .94); rough = mix(rough, .85, sealed); var tarred = sealed;
 
   // Fine cracks where the surface is tired: under the wheels and near the edge.
   let tired = ramp(.56, .8, clouds.a * .6 + spots.b * .25 + .22 * track + .2 * ramp(2.4, 3.6, side));
   if (tired > 0.) { let web = marks(at / 3.3, dx / 3.3, dy / 3.3).r; albedo *= 1. - .62 * tired * (1. - web); }
 
   // ---- paint, worn off where the stone stands highest
-  let chips = marks(at / vec2f(1.7, 2.6), dx / vec2f(1.7, 2.6), dy / vec2f(1.7, 2.6)).g;
   let yellow = stripe(side, .125, .052, slit.y); let white = stripe(side, 3.4, .054, slit.y);
   let checks = step(.5, fract((floor((s - FINISH) / .46) + floor(u / .46)) * .5)) * stripe(s, FINISH, .92, slit.x)
     * step(side, 3.3);
-  let kept = (1. - .8 * ramp(.6, .86, chips + (.5 - grit) * .25 * (1. - fast) + .1 * clouds.b)) * (1. - .55 * inside);
-  let cover = (yellow + white + checks) * kept;
-  let pigment = mix(vec3f(.60, .575, .52), vec3f(.60, .335, .045), step(side, 1.) * (1. - step(.01, checks)))
-    * (.74 + .4 * spots.b) * (.8 + .4 * grit);
-  albedo = mix(albedo, pigment, min(cover, 1.) * .94); rough = mix(rough, .56, cover);
+  if (yellow + white + checks > 0.) {
+    let chips = marks(at / vec2f(1.7, 2.6), dx / vec2f(1.7, 2.6), dy / vec2f(1.7, 2.6)).g;
+    let kept = (1. - .8 * ramp(.6, .86, chips + (.5 - grit) * .25 * (1. - fast) + .1 * clouds.b)) * (1. - .55 * inside);
+    let cover = min((yellow + white + checks) * kept, 1.);
+    let pigment = mix(vec3f(.60, .575, .52), vec3f(.60, .335, .045), step(side, 1.) * (1. - step(.01, checks)))
+      * (.74 + .4 * spots.b) * (.8 + .4 * grit);
+    albedo = mix(albedo, pigment, cover * .94); rough = mix(rough, .56, cover); tarred *= 1. - cover;
+  }
 
   // ---- the edge: dust drifts over it, and it breaks off into gravel
-  let rag = marks(at / 2.3, dx / 2.3, dy / 2.3); let brink = 3.7 + (rag.g - .5) * .26 + (spots.b - .5) * .22;
-  let drift = ramp(1.25, .0, brink - side + (rag.b - .5) * 1.1) * (.35 + .5 * clouds.a);
-  albedo = mix(albedo, vec3f(.30, .235, .16) * (.7 + .6 * rag.b), drift * .8); rough = mix(rough, .9, drift);
+  var brink = 9.;
+  if (side > 1.5) {
+    let rag = marks(at / 2.3, dx / 2.3, dy / 2.3); brink = 3.7 + (rag.g - .5) * .26 + (spots.b - .5) * .22;
+    let drift = ramp(1.25, .0, brink - side + (rag.b - .5) * 1.1) * (.35 + .5 * clouds.a);
+    albedo = mix(albedo, DUST * (.7 + .6 * rag.b), drift * .8); rough = mix(rough, .9, drift); tarred *= 1. - drift;
+  }
   var made = surface(albedo, normalize(n - (right * slope.x + ahead * slope.y) * .42), rough);
+  // Tar has drunk up its shine: against the sun it stays darker than the stone around it.
+  made.f0 = mix(.04, .002, ramp(0., .6, tarred));
   made.open = mix(mix(tar.relief.a, 1., fast), 1., ramp(4., 20., far)) * (1. - .3 * sealed);
   let off = ramp(-.035, .035, side - brink - (grit - .5) * .07);
   if (off > 0.) {
-    let ground = soil(Spot(in.p, n, px, py, u, in.traits.y, 0.));
+    let ground = soil(Spot(in.p, n, px, py, s, u, in.traits.y, 0.));
     made.albedo = mix(made.albedo, ground.albedo, off);
     made.normal = normalize(mix(made.normal, stalks(ground.normal, ground.grass), off));
     made.rough = mix(made.rough, ground.rough, off); made.open = mix(made.open, ground.open, off);

@@ -20,6 +20,8 @@ export interface Picture {
   readonly lens: Lens
   /** Where the player's board meets the road. */
   readonly player: Vec
+  /** The middle of the player's body from the moment it falls. */
+  readonly fallen: Vec | null
   /** Whether a ball touches the camera's picture, or the box a sun map covers. */
   readonly sees: (x: number, y: number, z: number, radius: number) => boolean
   readonly casts: (map: SunMap, x: number, y: number, z: number, radius: number) => boolean
@@ -29,6 +31,7 @@ export interface Picture {
 export interface Layer {
   /** Upload what changed. Runs before any pass is recorded. */
   readonly prepare?: (picture: Picture) => void
+  /** Group 0 is bound here too, for a pipeline whose layout begins with `base.frame`. */
   readonly compute?: (pass: GPUComputePassEncoder) => void
   /** Draw depth as the sun sees it. Group 0 is already bound. */
   readonly cast?: (pass: GPURenderPassEncoder, map: SunMap) => void
@@ -57,7 +60,11 @@ export interface PipelineOptions {
 /** What every layer builds on. */
 export function base(kit: Toolkit) {
   const { device } = kit
-  const frame = kit.layout("frame", ["uniform", "read", "sampler", "sampler", "texture", "array", "array", "unfiltered"])
+  const frame = kit.layout(
+    "frame",
+    ["uniform", "read", "sampler", "sampler", "texture", "array", "array", "unfiltered"],
+    "too"
+  )
   const maps = kit.layout("sun", ["comparison", "depth", "depth-array", "depth"])
   const none = kit.layout("none", [])
   const modules = new Map<string, GPUShaderModule>()

@@ -1,5 +1,6 @@
 import { clamp, mix, smooth } from "../../road/road.ts"
 import { drawnAt } from "./loops.ts"
+import type { Place } from "./places.ts"
 
 /** Somebody else on the road, as the player hears it. */
 export interface Neighbour {
@@ -10,12 +11,22 @@ export interface Neighbour {
   readonly v: number
 }
 
+export interface Rival extends Neighbour {
+  /** How far his board is across the road, 0 to 1. */
+  readonly slide: number
+}
+
 export interface PassingCar extends Neighbour {
+  /** No other car of the same ride has it. */
+  readonly id: number
   /** 1 drives down the road, -1 comes up. */
   readonly direction: number
 }
 
 export interface RideSound {
+  /** Metres along the road and to the right of its middle. */
+  readonly s: number
+  readonly u: number
   /** Metres per second. After a fall it is how fast the rider slides over the road. */
   readonly v: number
   /** 0 upright to 1 folded behind the knees. */
@@ -28,7 +39,7 @@ export interface RideSound {
   readonly fallen: number | null
   /** 1 is real time. Everything sinks in pitch and strength when the world slows down. */
   readonly pace: number
-  readonly rival: Neighbour | null
+  readonly rival: Rival | null
   readonly cars: readonly PassingCar[]
 }
 
@@ -51,7 +62,7 @@ export interface Moment {
 /** Slow motion lowers every pitch, but not all the way, or nobody would know the ride again. */
 export const slowed = (pace: number) => 0.45 + 0.55 * Math.sqrt(pace)
 
-export function riding(state: RideSound, { bite, time }: Moment) {
+export function riding(state: RideSound, { bite, time }: Moment, wind: Place["wind"]) {
   const { tuck, slide, strain } = state
   const v = state.v * Math.sqrt(state.pace)
   const pitch = slowed(state.pace)
@@ -68,12 +79,16 @@ export function riding(state: RideSound, { bite, time }: Moment) {
     hum: { gain: loose * 0.16 * k ** 0.8, rate: pitch * Math.max(0.12, v / drawnAt), tone: 500 + 1500 * k },
     hiss: { gain: loose * 0.4 * k ** 1.8, rate: pitch, tone: 3400 + 2400 * k },
     wind: {
-      gain: 0.38 * k ** 2 * mix(0.42, 1, upright),
+      gain: wind.gain * 0.38 * k ** 2 * mix(0.42, 1, upright),
       rate: pitch * (0.78 + 0.3 * k),
-      tone: 380 + 2300 * k * mix(0.75, 1, upright)
+      tone: wind.tone * (380 + 2300 * k * mix(0.75, 1, upright))
     },
     // Folded, the air runs past the helmet in a thinner and higher stream.
-    rush: { gain: 0.38 * k ** 3 * mix(0.6, 1, upright), rate: pitch, tone: (520 + 520 * k) * (1 + 0.4 * tuck) },
+    rush: {
+      gain: wind.gain * 0.38 * k ** 3 * mix(0.6, 1, upright),
+      rate: pitch,
+      tone: wind.tone * (520 + 520 * k) * (1 + 0.4 * tuck)
+    },
     cloth: { gain: 0.33 * k ** 3 * mix(0.6, 1, upright), rate: pitch * (0.5 + 0.5 * k), tone: 3200 },
     scrub: {
       gain: 0.48 * across * (1 + 0.6 * bite) + 0.3 * skipping,
@@ -89,16 +104,20 @@ export function riding(state: RideSound, { bite, time }: Moment) {
   } satisfies Record<string, Setting>
 }
 
-/** The sea breathes in long waves of uneven height. It steps back as soon as the ride itself is loud. */
-export function evening(time: number, v: number) {
-  const swell = (t: number) => 0.6 + 0.25 * Math.sin(t * 0.61) + 0.15 * Math.sin(t * 0.273 + 1.7)
-  const calm = 1 - 0.7 * smooth(4, 20, v)
+/** How much of the land is heard. It steps back as soon as the ride itself is loud. */
+export const calm = (v: number) => 1 - 0.7 * smooth(4, 20, v)
+
+/** What lies at the edge of the asphalt is heard before the wheels leave it, from the side it is on. */
+export function verge(state: RideSound): Placed {
+  const v = state.v * Math.sqrt(state.pace)
+  const hard = clamp(v / 24, 0, 1.15)
+  const near = smooth(2.3, 3.7, Math.abs(state.u))
   return {
-    sea: { gain: 0.15 * calm * swell(time), rate: 0.6, tone: 300 + 140 * swell(time) },
-    // Foam is heard a moment after the wave has broken.
-    wash: { gain: 0.11 * calm * swell(time - 1.6) ** 2, rate: 0.8, tone: 1500 },
-    breeze: { gain: 0.07 * calm * (0.6 + 0.4 * Math.sin(time * 0.37 + 0.6)), rate: 0.5, tone: 620 }
-  } satisfies Record<string, Setting>
+    pan: 0.5 * Math.sign(state.u),
+    gain: 0.42 * near * hard * (1 + 0.5 * state.slide),
+    rate: slowed(state.pace) * (0.62 + 0.42 * hard),
+    tone: 1500 + 5200 * hard
+  }
 }
 
 const sound = 343
@@ -114,19 +133,28 @@ function heard({ gap, side }: Neighbour, rate: number) {
   }
 }
 
-export function rivalry(state: RideSound): Placed | null {
+/** The rival's wheels, and his slides, which carry further. */
+export function rivalry(state: RideSound) {
   const { rival } = state
-  if (!rival || Math.abs(rival.gap) > 60) return null
+  if (!rival || Math.abs(rival.gap) > 90) return null
   const v = rival.v * Math.sqrt(state.pace)
   const { bend, pan } = heard(rival, rival.v - state.v)
+  const pitch = slowed(state.pace) * bend
   const near = 1 / (1 + (rival.gap / 7) ** 2)
+  const within = smooth(90, 60, Math.abs(rival.gap))
   // Wheels ahead throw their noise back over the rider, wheels behind are lost in the wind.
   const shade = rival.gap < 0 ? 0.7 : 1
+  const hard = clamp(v / 24, 0, 1.15)
+  const across = (shade * within * rival.slide ** 1.3 * hard ** 1.5) / (1 + (rival.gap / 18) ** 2)
   return {
     pan,
-    gain: 0.36 * near * shade * clamp(v / 28, 0, 1.25) ** 1.1 * smooth(60, 40, Math.abs(rival.gap)),
-    rate: slowed(state.pace) * bend * (0.33 + (0.57 * v) / drawnAt),
-    tone: 500 + 2900 * near * shade
+    wheels: {
+      gain: 0.36 * near * shade * within * clamp(v / 28, 0, 1.25) ** 1.1 * (1 - 0.5 * rival.slide),
+      rate: pitch * (0.33 + (0.57 * v) / drawnAt),
+      tone: 500 + 2900 * near * shade
+    },
+    scrub: { gain: 0.4 * across, rate: pitch * (0.66 + 0.36 * hard), tone: 1400 + 5200 * near * hard },
+    squeal: { gain: 0.32 * across, rate: pitch * (0.56 + 0.4 * hard), tone: 1100 + 2200 * near * hard }
   }
 }
 
@@ -151,17 +179,24 @@ export function passing(state: RideSound, car: PassingCar) {
   }
 }
 
-/**
- * Which car each voice plays now. A voice stays with its car, or its pitch would jump to that of another one. The rules
- * do not number the cars they tell about, so a car is known by where it must be `seconds` later.
- */
-export function follow(voices: readonly (PassingCar | null)[], { v, cars }: RideSound, seconds: number) {
-  const left = [...cars].sort((a, b) => Math.abs(a.gap) - Math.abs(b.gap)).slice(0, voices.length)
+/** Which car each voice plays now. A voice stays with its car, or its pitch would jump to that of another one. */
+export function follow(voices: readonly (PassingCar | null)[], cars: readonly PassingCar[]) {
+  const near = [...cars].sort((a, b) => Math.abs(a.gap) - Math.abs(b.gap)).slice(0, voices.length)
   const kept = voices.map(last => {
-    if (!last) return null
-    const gap = last.gap + (last.v * last.direction - v) * seconds
-    const at = left.findIndex(car => car.direction === last.direction && Math.abs(car.gap - gap) < 4)
-    return at < 0 ? null : left.splice(at, 1)[0]!
+    const at = near.findIndex(car => car.id === last?.id)
+    return at < 0 ? null : near.splice(at, 1)[0]!
   })
-  return kept.map(car => car ?? left.shift() ?? null)
+  return kept.map(car => car ?? near.shift() ?? null)
+}
+
+/** Metres from the middle of the road where a wall may stand. */
+const outside = Array.from({ length: 9 }, (_, i) => 4.6 + 1.3 * i)
+
+/** How high the ground stands beside the road, and how far from the rider, to his left and to his right. */
+export function walls(profile: (s: number, u: number) => number, { s, u }: Pick<RideSound, "s" | "u">) {
+  return [-1, 1].map(side => {
+    const tops = outside.map(out => profile(s, side * out))
+    const foot = outside.find((_, i) => tops[i]! > 1.6) ?? 25
+    return { distance: foot - side * u, height: Math.max(0, ...tops) }
+  })
 }

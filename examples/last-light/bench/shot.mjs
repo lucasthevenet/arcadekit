@@ -1,5 +1,6 @@
 // Usage: node bench/shot.mjs out.png "s=300&v=24&tuck=1&gap=12" [width] [height] [film frames]
-// Several moments with | between them come out of one load, as out.png, out.2.png, out.3.png and so on.
+// Several moments with | between them come out of one load, as out.png, out.2.png, out.3.png and so on. Moments of
+// another course may follow, and each change of course takes as long as a load.
 // Options: course s u v vu steer tuck slide side carve strain sway fallen finished, the same with `rival.` in front
 // (the rival shows with gap=metres), props=[...],
 // cars=[{"id":1,"s":330,"u":-1.88,"v":14,"direction":-1,"paint":0,"brake":0}],

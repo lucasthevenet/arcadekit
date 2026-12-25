@@ -1,6 +1,4 @@
-import { cliff, coves, farShore, hills, outcrop } from "./capes.ts"
-import type { Course } from "./courses.ts"
-import { crests, wave, waves } from "./relief.ts"
+import type { Beside, Course } from "./courses.ts"
 import { clamp, crown, halfWidth, mix, smooth } from "./road.ts"
 
 /** Where a point lies as seen from the road: metres along it, metres to the right of it. */
@@ -13,27 +11,25 @@ export interface Near {
 export interface Ground {
   readonly near: (x: number, z: number) => Near
   readonly height: (x: number, z: number) => number
-  /** Metres inland from the waterline, negative over the sea. */
+  /** Metres inland from the waterline, negative over the sea. Infinite on a road without a sea. */
   readonly shore: (x: number, z: number) => number
+  /** How far bare rock stands out of the ground, 0 to 1, `u` metres right of the road. */
+  readonly bare: (x: number, z: number, u: number) => number
 }
 
-/** The lower of two heights, rounded where they are less than `soft` metres apart. */
-function lower(a: number, b: number, soft: number) {
-  const t = Math.max(0, soft - Math.abs(a - b)) / soft
-  return Math.min(a, b) - t * t * soft * 0.25
-}
-
-// The road decides the land within this many metres. Beyond it the hills take over.
+// The road counts within this many metres. Beyond it the land stands by itself.
 const cell = 8
 const around = 440
 const spacing = 4
+// Where the profile hands over to the land, and where its outer edge is read.
+const inner = 11
+const outer = 27
+const edge = 24
 
-/**
- * Three things decide the height of a point. Beside the road it is the course's own profile. Further out it is a slope
- * whose level follows the road, the more loosely the further away. Far out hills and headlands stand by themselves, and
- * the sea cuts all of them off.
- */
-export function ground({ road, profile }: Course): Ground {
+const far: Beside = { u: Infinity, level: 0, rim: 0, wild: 1 }
+
+/** Beside the road the course's own profile decides the height of a point. Further out it fades into the course's land. */
+export function ground({ road, profile, relief }: Course): Ground {
   // ---- the road as rows of numbers, one for each metre
   const rows = Math.floor(road.length) + 1
   const px = new Float64Array(rows)
@@ -57,7 +53,7 @@ export function ground({ road, profile }: Course): Ground {
     south = Math.max(south, p.z)
   }
 
-  // ---- a coarse map around the road: which metre is nearest, how far it is, and how high the road runs about there
+  // ---- a coarse map around the road: which metre is nearest, how far it is, and how high the road and its rim run there
   const x0 = west - around
   const z0 = north - around
   const nx = Math.ceil((east - west + 2 * around) / cell) + 1
@@ -65,6 +61,7 @@ export function ground({ road, profile }: Course): Ground {
   const nearest = new Int16Array(nx * nz)
   const aside = new Float32Array(nx * nz)
   const level = new Float32Array(nx * nz)
+  const rim = new Float32Array(nx * nz)
   const wild = new Float32Array(nx * nz)
   survey()
 
@@ -78,7 +75,9 @@ export function ground({ road, profile }: Course): Ground {
       const past = s - row
       const fall = past < 0 ? 0.12 * past : 0
       const beyond = past === 0 ? 0 : 1
-      points.push(px[row]! + ahead[row]! * past, py[row]! - fall, pz[row]! - right[row]! * past, row, beyond)
+      const y = py[row]! - fall
+      const rims = [y + profile(row, -edge), y + profile(row, edge)] as const
+      points.push(px[row]! + ahead[row]! * past, y, pz[row]! - right[row]! * past, row, beyond, ...rims)
     }
     for (let j = 0; j < nz; j++) {
       for (let i = 0; i < nx; i++) {
@@ -88,8 +87,9 @@ export function ground({ road, profile }: Course): Ground {
         let real = Infinity
         let at = 0
         let sum = 0
+        let rims = 0
         let weight = 0
-        for (let k = 0; k < points.length; k += 5) {
+        for (let k = 0; k < points.length; k += 7) {
           const dx = x - points[k]!
           const dz = z - points[k + 2]!
           const d2 = dx * dx + dz * dz
@@ -100,6 +100,7 @@ export function ground({ road, profile }: Course): Ground {
           if (d2 < real && points[k + 4] === 0) real = d2
           const w = 1 / ((d2 + 30) * (d2 + 30))
           sum += w * points[k + 1]!
+          rims += w * points[k + (dx * right[points[k + 3]!]! + dz * ahead[points[k + 3]!]! < 0 ? 5 : 6)]!
           weight += w
         }
         const row = points[at + 3]!
@@ -111,6 +112,7 @@ export function ground({ road, profile }: Course): Ground {
         nearest[n] = row
         aside[n] = distance < 10 ? signed : Math.sign(signed) * mix(distance, pushed, smooth(10, 40, distance))
         level[n] = sum / weight
+        rim[n] = rims / weight
         wild[n] = smooth(110, around - 30, Math.sqrt(real))
       }
     }
@@ -160,104 +162,22 @@ export function ground({ road, profile }: Course): Ground {
     return { s, u: Math.sign(u || 1) * Math.hypot(x - p.x, z - p.z) }
   }
 
-  // ---- the shore: as far from the road as a slope needs to come down from it
-  const shoreStep = 10
-  const coastline = new Float32Array(Math.ceil((south - north + 1200) / shoreStep) + 1)
-  const coastStart = north - 600
-  {
-    const raw = Array.from(coastline, (_, i) => {
-      const z = coastStart + i * shoreStep
-      // The road runs north all the way, so it crosses each line of latitude once.
-      let row = 0
-      while (row < rows - 1 && pz[row]! > z) row++
-      const y = py[row]!
-      const foot = 10 + y * 0.19
-      return px[row]! - Math.max(60, (y - foot) / 0.66 + foot * 0.6 + 6)
-    })
-    const reach = 9
-    raw.forEach((_, i) => {
-      let sum = 0
-      let weight = 0
-      for (let k = -reach; k <= reach; k++) {
-        const w = 1 + Math.cos((k / (reach + 1)) * Math.PI)
-        sum += w * raw[Math.max(0, Math.min(raw.length - 1, i + k))]!
-        weight += w
-      }
-      const z = coastStart + i * shoreStep
-      const wild = Math.max(smooth(south + 60, south + 560, z), smooth(north - 90, north - 560, z))
-      coastline[i] = mix(sum / weight, farShore(z), wild)
-    })
-  }
-  const coastEnd = coastStart + (coastline.length - 1) * shoreStep
-  function shoreAt(z: number) {
-    if (z <= coastStart || z >= coastEnd) return farShore(z)
-    const f = (z - coastStart) / shoreStep
-    const i = Math.min(coastline.length - 2, Math.floor(f))
-    return mix(coastline[i]!, coastline[i + 1]!, f - i)
-  }
-  function shore(x: number, z: number) {
-    const slant = (shoreAt(z + 25) - shoreAt(z - 25)) / 50
-    const away = Math.max(0, north - z, z - south)
-    return (x - shoreAt(z)) / Math.sqrt(1 + slant * slant) + coves(x, z, away)
-  }
-
-  /** The slope the road was cut into, `u` metres right of it, measured from the level of the road. */
-  function slope(x: number, z: number, u: number) {
-    const uneven = wave(x * 0.006 + 2, z * 0.006 + 7)
-    if (u > 0) {
-      const r = Math.max(0, u - 5)
-      const top = 74 + 38 * uneven
-      const climb = top * (1 - Math.exp((-r * (0.36 + 0.1 * uneven)) / top))
-      const gully = (1 - crests(x * 0.0085 + 0.4 * uneven, z * 0.0085 + 3, 4)) * Math.min(17, r * 0.16)
-      const face = outcrop(x, z) * smooth(9, 26, r) * (2.4 + 2.6 * waves(x * 0.13, z * 0.13, 4))
-      return 1.4 + climb - gully + face + waves(x * 0.07, z * 0.07, 4) * Math.min(1.9, r * 0.09)
-    }
-    const l = Math.max(0, -u - 9)
-    const gully = (1 - crests(x * 0.011 + 0.5 * uneven, z * 0.011 + 9, 4)) * Math.min(13, l * 0.16)
-    const lumps = waves(x * 0.06 + 4, z * 0.06, 4) * Math.min(2.6, l * 0.12)
-    return -0.4 - l * (0.64 + 0.1 * uneven) - gully + lumps
-  }
-
   function height(x: number, z: number) {
     const inside = x > x0 && z > z0 && x < x0 + (nx - 1) * cell && z < z0 + (nz - 1) * cell
-    let from = 1
-    let beside = 0
-    if (inside) {
-      const u = read(aside, x, z)
-      if (Math.abs(u) < 34) {
-        const at = near(x, z)
-        const out = Math.abs(at.u)
-        // The land closes over both ends of the road.
-        const share = smooth(0, 12, Math.min(at.s, rows - 1 - at.s)) * (1 - smooth(11, 27, out))
-        if (share > 0) {
-          const y = mix(py[Math.floor(at.s)]!, py[Math.min(rows - 1, Math.floor(at.s) + 1)]!, at.s % 1)
-          const own = y + (out < halfWidth ? crown(at.u) : profile(at.s, at.u))
-          if (share === 1) return own
-          from = 1 - share
-          beside = own
-        }
-      }
-      return from === 1 ? open(x, z, u) : mix(beside, open(x, z, u), from)
-    }
-    return open(x, z, null)
+    if (!inside) return relief.land(x, z, far)
+    const u = read(aside, x, z)
+    const land = () =>
+      relief.land(x, z, { u, level: read(level, x, z), rim: read(rim, x, z), wild: read(wild, x, z) })
+    if (Math.abs(u) >= outer + 7) return land()
+    const at = near(x, z)
+    const out = Math.abs(at.u)
+    // The land closes over both ends of the road.
+    const share = smooth(0, 12, Math.min(at.s, rows - 1 - at.s)) * (1 - smooth(inner, outer, out))
+    if (share === 0) return land()
+    const y = mix(py[Math.floor(at.s)]!, py[Math.min(rows - 1, Math.floor(at.s) + 1)]!, at.s % 1)
+    const own = y + (out < halfWidth ? crown(at.u) : profile(at.s, at.u))
+    return share === 1 ? own : mix(own, land(), 1 - share)
   }
 
-  function open(x: number, z: number, u: number | null) {
-    const inland = shore(x, z)
-    const far = u === null ? 1 : read(wild, x, z)
-    let land = 0
-    if (u !== null && far < 1) {
-      // The slope stays dry as far as the shore. Beside the road that takes a low shelf, so the sea stays in view, and
-      // further off a hill.
-      const rising = inland * mix(0.06, 0.42, smooth(25, 110, Math.abs(u)))
-      const lumps = waves(x * 0.02 + 5, z * 0.02, 4) * Math.min(9, rising * 0.3)
-      const shelf = 1.2 + 80 * (1 - Math.exp(-rising / 80)) + lumps
-      land += (1 - far) * -lower(-read(level, x, z) - slope(x, z, u), -shelf, 6)
-    }
-    if (far > 0) land += far * hills(x, z, inland)
-    // The rock face at the shore cuts all of it off.
-    return lower(land, cliff(x, z, inland), 5)
-  }
-
-  return { near, height, shore }
+  return { near, height, shore: relief.shore ?? (() => Infinity), bare: relief.bare ?? (() => 0) }
 }

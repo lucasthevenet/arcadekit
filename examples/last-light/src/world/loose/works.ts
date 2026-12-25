@@ -1,5 +1,6 @@
 import { lay, spin, type Builder, type Flat } from "../car/block.ts"
 import { add, builder, cross, Kind, scale, unit, type Mesh, type Surface, type Vec } from "../mesh.ts"
+import type { PropState } from "../scene.ts"
 
 const orange: Surface = { color: [0.62, 0.11, 0.012], rough: 0.55 }
 const pale: Surface = { color: [0.74, 0.72, 0.67], rough: 0.38 }
@@ -7,6 +8,14 @@ const black: Surface = { color: [0.02, 0.02, 0.022], rough: 0.6 }
 const tin: Surface = { color: [0.3, 0.3, 0.29], rough: 0.45, kind: Kind.metal }
 
 const coneHeight = 0.72
+
+/** Where the boards stand, in metres from the first cone and to the right of the middle of the road. */
+export const boards = { sign: { s: -16, u: 4.75, half: 0.64 }, barrier: { s: 2.2, u: 4.4, half: 0.78 } } as const
+/** Metres along the road to the first cone. */
+export function worksAt(props: readonly PropState[]): number | undefined {
+  const cones = props.flatMap(({ kind, s }) => (kind === "cone" ? [s] : []))
+  return cones.length ? Math.min(...cones) : undefined
+}
 
 /** A road cone around its own middle, a little bleached by its summers outside. */
 export function cone(): Mesh {

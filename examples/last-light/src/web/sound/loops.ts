@@ -147,6 +147,27 @@ function scrape(random: Random) {
   return leveled(out)
 }
 
+/** Dust and small stones at the edge of the asphalt, which jump up under the wheels. */
+function gravel(random: Random) {
+  const seconds = 3.1
+  const patches = wander(seconds, 13, random)
+  const stones = around(around(grit(seconds, 420, random), "bandpass", 1700, 0.6), "lowpass", 5200)
+  const dust = around(around(hiss(seconds, random), "bandpass", 2600, 0.5), "highpass", 700)
+  const mixed = blend([1, leveled(stones)], [0.6, leveled(dust)])
+  return leveled(shaped(mixed, (_, i) => 0.4 + 0.8 * patches[i]!))
+}
+
+/** Dry needles break one by one, light and high, on a carpet that brushes past. */
+function needles(random: Random) {
+  const seconds = 3.5
+  const heaps = wander(seconds, 17, random)
+  const cracks = around(grit(seconds, 1100, random), "highpass", 2600)
+  const snaps = around(grit(seconds, 130, random), "bandpass", 1500, 1.4)
+  const carpet = around(around(hiss(seconds, random), "bandpass", 3600, 0.5), "highpass", 1200)
+  const mixed = blend([1, leveled(cracks)], [0.7, leveled(snaps)], [0.6, leveled(carpet)])
+  return leveled(shaped(mixed, (_, i) => 0.3 + heaps[i]!))
+}
+
 /** Four cylinders, each a little different, through an exhaust. */
 function engine(random: Random) {
   const seconds = 2
@@ -191,6 +212,8 @@ export const loops = {
   squeal: () => [squeal(own(10))],
   scrape: () => [scrape(own(11))],
   engine: () => [engine(own(12))],
-  tyres: () => [tyres(own(13))]
+  tyres: () => [tyres(own(13))],
+  gravel: () => [gravel(own(14))],
+  needles: () => [needles(own(15))]
 } satisfies Record<string, () => readonly Wave[]>
 export type Loop = keyof typeof loops

@@ -1,14 +1,17 @@
-// What a ride leaves behind. Follows air.wgsl. Every sprite is born once and works out for itself where it is by now.
+// What a ride leaves behind. Follows air.wgsl and the colour of the dust. Every sprite is born once and works out for
+// itself where it is by now.
 @group(3) @binding(0) var behind: texture_depth_2d;
 
 fn corner_of(i: u32) -> vec2f { return vec2f(f32(i & 1u), f32((i >> 1u) & 1u)) * 2. - 1.; }
 const NOWHERE = vec4f(0., 0., -1., 1.);
+const CLOUDS = 10; // the layer of `materials` that holds clouds of numbers
 fn breeze() -> vec3f { return vec3f(frame.wind.x, 0., frame.wind.y) * frame.wind.z; }
 // How much of a sprite stands in front of what is drawn there, softly.
 fn clearance(at: vec2f, z: f32, depth: f32) -> f32 {
   return clamp((metres(textureLoad(behind, vec2i(at), 0)) - z) / depth, 0., 1.);
 }
-// The first colour is laid over the picture. Alpha also tells the memory of earlier pictures how little it fits here.
+// Both are laid over the picture as far as alpha says. The colour's alpha also tells the memory of earlier pictures how
+// little it fits here, and the motion keeps the blur from dragging smoke along with the road behind it.
 struct Paint { @location(0) color: vec4f, @location(1) motion: vec4f }
 
 // ---- smoke and dust
@@ -19,13 +22,14 @@ struct Puff {
   @location(2) @interpolate(flat) sun: vec4f,  // where the sun stands in the sprite's plane, how much of it arrives, size
   @location(3) z: f32,
   @location(4) @interpolate(flat) light: vec3f,
+  @location(5) @interpolate(flat) hop: vec2f,
 }
 @vertex fn puff(@builtin(vertex_index) i: u32, @location(0) born: vec4f, @location(1) speed: vec4f, @location(2) kind: vec4f) -> Puff {
   var out: Puff; out.at = NOWHERE;
   let age = frame.eye.w - born.w; let t = age / max(speed.w, 1e-3);
   if (t < 0. || t >= 1.) { return out; }
   // Air stops a puff within half a second and then carries it off.
-  let slow = (1. - exp(-3.2 * age)) / 3.2;
+  let still = exp(-3.2 * age); let slow = (1. - still) / 3.2;
   let p = born.xyz + speed.xyz * slow + breeze() * .22 * (age - slow) + vec3f(0., .22 * age, 0.);
   let size = mix(kind.x, kind.y, 1. - (1. - t) * (1. - t) * (1. - t));
   let right = normalize(frame.right.xyz); let up = normalize(frame.up.xyz);
@@ -33,6 +37,9 @@ struct Puff {
   let q = corner_of(i); let spun = vec2f(q.x * cos(turn) - q.y * sin(turn), q.x * sin(turn) + q.y * cos(turn));
   let w = p + (right * spun.x + up * spun.y) * size;
   out.at = frame.clip * vec4f(w, 1.); out.q = q; out.z = out.at.w;
+  let drift = speed.xyz * still + breeze() * .22 * (1. - still) + vec3f(0., .22, 0.);
+  let was = frame.before * vec4f(p - drift * max(frame.up.w, 0.), 1.);
+  if (was.w > .1) { out.hop = moved(frame.steady * vec4f(p, 1.), was); }
   out.look = vec4f(t, seed, kind.w, step(1., kind.z));
   let sun = frame.sun.xyz; let flat_sun = vec2f(dot(sun, right), dot(sun, up));
   var seen = 0.;
@@ -44,18 +51,22 @@ struct Puff {
   return out;
 }
 @fragment fn smoke(in: Puff) -> Paint {
-  let r = length(in.q); let t = in.look.x; let seed = in.look.y * 71.;
-  let warp = vec2f(noise2(in.q * 1.6 + seed), noise2(in.q * 1.6 + seed + 31.)) - .5;
-  let wisps = fbm2(in.q * 1.9 + warp * 1.6 + seed * 1.7, 4);
+  let r = length(in.q); let t = in.look.x; let seed = in.look.y * 7.1;
+  let warp = textureSampleLevel(materials, tiled, in.q * .3 + seed, CLOUDS, 3.).ba - .5;
+  let place = in.q * .42 + warp * .35 + seed * 1.7;
+  let wisps = textureSampleLevel(materials, tiled, place, CLOUDS, 2.).b;
+  let sunward = textureSampleLevel(materials, tiled, place + in.sun.xy * .07, CLOUDS, 3.).b;
   // It starts as a ball and is torn into wisps from the rim inwards.
   let ball = ramp(1., .15, r); let torn = ramp(.12 + .5 * t, .62 + .32 * t, wisps + ball * .42);
   let fade = ramp(0., .05, t) * (1. - t) * (1. - t * .4);
-  let near = ramp(.5, 2.5, in.z) * clearance(in.at.xy, in.z, .06 + in.sun.w * .45);
+  // What drifts through the lens itself must not cover the picture.
+  let near = ramp(.5, 1.5 + 3.5 * in.sun.w, in.z) * clearance(in.at.xy, in.z, .06 + in.sun.w * .45);
   let a = clamp(ball * torn * fade * in.look.z * near, 0., 1.);
-  let side = .72 + .6 * dot(in.q, in.sun.xy) * ramp(0., .6, r) + (.5 - wisps) * .5;
-  let own = mix(vec3f(.86, .84, .82), vec3f(.62, .47, .33), in.look.w);
+  let side = .7 + .6 * dot(in.q, in.sun.xy) * ramp(0., .6, r) + (wisps - sunward) * 2.2;
+  // Earth in the air is paler than on the ground, or nobody would see it there.
+  let own = mix(vec3f(.86, .84, .82), mix(DUST * 2.4, vec3f(.8, .74, .66), .3), in.look.w);
   let color = own * (in.light * max(side, .15) + ambient(vec3f(0., 1., 0.)) * .8);
-  return Paint(vec4f(color * a, a), vec4f(0.));
+  return Paint(vec4f(color * a, a), vec4f(in.hop * a, a, a));
 }
 
 // ---- specks: grit thrown up by a glove, and what drifts in the evening air
@@ -111,7 +122,8 @@ const ROOM = vec3f(16., 5., 16.);
 @fragment fn glint(in: Speck) -> Paint {
   let d = max(1. - in.q.x * in.q.x, 0.) * exp(-2.5 * in.q.y * in.q.y);
   let seen = d * clearance(in.at.xy, in.z, .08);
-  return Paint(vec4f(in.light.rgb * seen, in.light.a * seen), vec4f(0.));
+  // A speck is drawn as a dash already.
+  return Paint(vec4f(in.light.rgb * seen, in.light.a * seen), vec4f(0., 0., 0., in.light.a * seen));
 }
 
 // ---- rubber on the road
@@ -128,7 +140,7 @@ struct Mark { @builtin(position) at: vec4f, @location(0) p: vec3f, @location(1) 
   let threads = noise2(vec2f(in.q.x * .9, in.q.y * 3.1 + 7.)) * .6 + noise2(vec2f(in.q.x * 5., in.q.y * 6.)) * .4;
   let worn = noise2(vec2f(in.q.x * 26., in.q.y * 9. + 3.));
   let edge = ramp(1., .55, abs(in.q.y) + (threads - .5) * .35);
-  let a = clamp(in.dark * edge * mix(.35, 1., ramp(.2, .65, threads)) * mix(.75, 1., worn), 0., 1.) * .88;
+  let a = clamp(in.dark * edge * mix(.62, 1., ramp(.2, .65, threads)) * mix(.8, 1., worn), 0., 1.) * .94;
   let eye = normalize(frame.eye.xyz - in.p); let up = vec3f(0., 1., 0.);
   // Seen this flat, every surface mirrors the sky. Leave that out, or the rubber would be as bright as the road.
   let sun = frame.sun_light.rgb * beam(in.p + up * .1);

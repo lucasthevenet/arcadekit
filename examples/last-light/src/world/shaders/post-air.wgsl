@@ -38,17 +38,22 @@ fn flatter(a: vec3f, b: vec3f) -> vec3f { return select(b, a, abs(a.z) < abs(b.z
   let far = metres(textureLoad(depths, within(vec2i(in.uv * frame.size.xy)), 0));
   let ray = ray_at(in.uv); let stretch = length(ray); let way = ray / stretch;
   let stop = min(far * stretch, 170.); let start = blue(in.at.xy, vec2f(53., 7.));
+  // Under trees the shafts are what one sees first. In open air a few reads are enough.
+  let count = i32(mix(8., 20., frame.zenith.w)); let fall = mix(.035, .012, frame.zenith.w);
+  let aside = normalize(vec3f(frame.sun.z, 0., -frame.sun.x)); let over = cross(frame.sun.xyz, aside);
   var light = 0.;
-  for (var i = 0; i < 12; i++) {
+  for (var i = 0; i < count; i++) {
     // Steps grow with distance, since near shafts are narrow in the picture.
-    let t = (f32(i) + start) / 12.; let p = frame.eye.xyz + way * stop * t * t;
-    let thin = exp(-.035 * max(p.y - frame.player.y - 4., 0.));
-    light += 2. * t * thin * exp(-.005 * stop * t * t) * beam(p);
+    let t = (f32(i) + start) / f32(count); let p = frame.eye.xyz + way * stop * t * t;
+    let thin = exp(-fall * max(p.y - frame.player.y - 4., 0.));
+    // The gaps in a crown that make a beam are finer than the sun map. Let some openings carry more light than others.
+    let gaps = noise2(vec2f(dot(p, aside), dot(p, over)) * .38);
+    light += 2. * t * thin * exp(-.005 * stop * t * t) * beam(p) * mix(1., 5. * gaps * gaps * gaps, frame.zenith.w);
   }
   let toward = dot(way, frame.sun.xyz);
   let glow = scatter(toward, .8) + .25 * scatter(toward, .3);
-  let tint = mix(vec3f(luma(frame.sun_light.rgb)), frame.sun_light.rgb, .7);
-  return vec4f(tint * light / 12. * stop * .00017 * glow, far);
+  let tint = mix(vec3f(luma(frame.sun_light.rgb)), frame.sun_light.rgb, .9);
+  return vec4f(tint * light / f32(count) * stop * .00017 * frame.sun_light.w * glow, far);
 }
 
 // ---- both over the picture: what comes out is added, and alpha is how much of the drawn colour stays

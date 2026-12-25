@@ -57,7 +57,7 @@ nav { position:absolute; top:calc(var(--edge)*.72); right:var(--edge); display:f
 nav button { opacity:.82; transition:opacity .15s }
 nav button:hover { opacity:1 }
 
-.item { position:relative; display:flex; align-items:baseline; gap:.6em; width:max-content; font-size:calc(var(--unit)*2.3); font-weight:560; line-height:1.55; opacity:.86; transition:opacity .15s,transform .15s }
+.item { position:relative; flex:none; display:flex; align-items:baseline; gap:.6em; width:max-content; white-space:nowrap; font-size:calc(var(--unit)*2.3); font-weight:560; line-height:1.55; opacity:.86; transition:opacity .15s,transform .15s }
 .item:hover,.item:focus-visible { opacity:1; transform:translateX(.18em) }
 .item kbd { font-size:.55em; font-weight:560; opacity:.72 }
 .item.first { opacity:1; font-weight:680 }
@@ -100,23 +100,30 @@ nav button:hover { opacity:1 }
 .hud { animation:arrive .5s .25s both }
 @keyframes arrive { from { opacity:0 } }
 
-.start { display:grid; grid:auto 1fr auto/1fr; padding:calc(var(--edge)*.8) var(--edge); animation:arrive .6s }
+.start { display:grid; grid:auto 1fr auto/1fr; padding:calc(var(--edge)*.8) var(--edge); animation:arrive .4s }
 .start header p { margin-top:1.1em; font-size:calc(var(--unit)*1.7) }
-.start .road { align-self:end; display:grid; grid:auto auto/auto 1fr; column-gap:calc(var(--unit)*2.4); align-items:end }
-.start h2,.roads { font-size:calc(var(--unit)*3.7) }
-.roads { display:flex; gap:.9em; font-weight:640; font-stretch:118%; letter-spacing:-.03em; line-height:1.1 }
-.roads button { opacity:.55; transition:opacity .15s }
+.roads { align-self:end; display:grid; grid-template-columns:repeat(3,auto); justify-content:start; gap:calc(var(--unit)*1.4) calc(var(--unit)*4.6) }
+.roads button { display:grid; grid:1fr auto auto/auto 1fr; column-gap:calc(var(--unit)*1.5); align-items:end; opacity:.6; transition:opacity .15s }
 .roads button:hover,.roads button[aria-pressed="true"] { opacity:1 }
-.chart { grid-row:1/3; height:calc(var(--unit)*12); overflow:visible }
-.chart path { fill:none; stroke:white; stroke-width:4.6; stroke-linecap:round; stroke-linejoin:round }
-.chart circle { fill:var(--sun); stroke:#1c120c; stroke-width:1.6 }
+.roads strong { font-size:calc(var(--unit)*2.9); font-weight:640; font-stretch:118%; letter-spacing:-.03em; line-height:1.1; white-space:nowrap }
+.size { opacity:.9 }
+.best { display:flex; gap:1.3em; margin-top:.35em; font-size:calc(var(--unit)*1.7); font-weight:600; white-space:nowrap }
+.best span { display:grid }
+.best small { font-size:.75em; font-weight:500 }
+.chart { grid-row:1/4; height:calc(var(--unit)*11.5); overflow:visible }
+.chart path { fill:none; stroke-width:5; stroke-linecap:round; stroke-linejoin:round }
+.whole { stroke:white }
+[aria-pressed="true"] .whole { stroke:rgb(255 255 255/.45) }
+.done { stroke:var(--sun); stroke-dasharray:1; transition:stroke-dashoffset .3s linear }
+.chart circle { fill:white; stroke:#1c120c; stroke-width:2 }
 dl { display:flex; flex-wrap:wrap; align-items:start; gap:.3em 2.2em }
 .fact { display:grid }
 dt { font-size:.9em; opacity:.8 }
 dd { font-size:calc(var(--unit)*1.9); font-weight:600 }
-.start footer { display:flex; justify-content:space-between; align-items:baseline; margin-top:calc(var(--unit)*2.4) }
+.start footer { display:flex; justify-content:space-between; align-items:baseline; gap:calc(var(--unit)*3); margin-top:calc(var(--unit)*2.4) }
+.trouble { max-width:44em; font-size:calc(var(--unit)*1.6); text-wrap:pretty }
 .start .item { font-size:calc(var(--unit)*4.4); font-stretch:118%; letter-spacing:-.03em; line-height:1 }
-.start .item kbd { font-size:.36em; letter-spacing:0 }
+.start .item :is(kbd,small) { font-size:.36em; font-weight:560; letter-spacing:0 }
 
 .pause,.end { display:flex; flex-direction:column; justify-content:center; padding:var(--edge) }
 .pause h2 { margin-bottom:.42em }
@@ -130,14 +137,11 @@ dd { font-size:calc(var(--unit)*1.9); font-weight:600 }
 .pause { animation:arrive .16s }
 .end { animation:arrive .5s .45s both }
 
-.loading { background:linear-gradient(#26314c,#6e5264 42%,#dd8b55 66%,#ffc77d 74%) }
-.loading .sky { position:absolute; inset:0 0 24%; overflow:hidden }
-.loading i { position:absolute; inset:0; transition:transform .4s linear }
-.loading i::after { content:""; position:absolute; left:74%; top:46%; width:26vmin; aspect-ratio:1; border-radius:50%; translate:-50% 0; background:#ffe3a6; box-shadow:0 0 9vmin #ffd48a }
-.loading::after { content:""; position:absolute; inset:76% 0 0; background:#1d1620 }
-.loading h1,.loading p { position:absolute; z-index:1; left:var(--edge) }
-.loading h1 { bottom:calc(24% - .1em) }
-.loading p { bottom:calc(var(--edge)*.8); max-width:min(34em,calc(100% - 2*var(--edge))); font-size:calc(var(--unit)*1.7) }
+.dusk { --horizon:63%; position:absolute; inset:0; background:linear-gradient(#26314c,#6e5264 calc(var(--horizon)*.55),#dd8b55 calc(var(--horizon)*.88),#ffc77d var(--horizon)) }
+.dusk div { position:absolute; inset:0 0 calc(100% - var(--horizon)); overflow:hidden }
+.dusk i { position:absolute; inset:0; transition:transform .4s linear }
+.dusk i::after { content:""; position:absolute; left:74%; top:46%; width:26vmin; aspect-ratio:1; border-radius:50%; translate:-50% 0; background:#ffe3a6; box-shadow:0 0 9vmin #ffd48a }
+.dusk::after { content:""; position:absolute; inset:var(--horizon) 0 0; background:#1d1620 }
 
 @media (pointer:coarse) {
   .keys,.notice .keys { display:none }
@@ -146,10 +150,12 @@ dd { font-size:calc(var(--unit)*1.9); font-weight:600 }
   .thumbs { display:flex }
 }
 @media (max-aspect-ratio:4/5) {
-  .start .road { margin-bottom:calc(var(--unit)*1.4) }
+  .roads { grid-template-columns:auto; margin-bottom:calc(var(--unit)*1.4) }
+  .roads button { grid-template-columns:calc(var(--unit)*6) 1fr }
+  .chart { height:calc(var(--unit)*8); justify-self:center }
+  .dusk { --horizon:44% }
   .start footer { flex-direction:column; gap:calc(var(--unit)*2.4) }
-  .start h1,.loading h1 { font-size:16.6vw; white-space:nowrap }
-  .loading h1 { bottom:auto; top:calc(var(--edge)*.8 + 9vw) }
+  .start h1 { font-size:16.6vw; white-space:nowrap }
   .start header { margin-top:9vw }
   .map { height:min(28vh,calc(var(--unit)*27)) }
   .thumbs { bottom:38% }
@@ -161,6 +167,7 @@ dd { font-size:calc(var(--unit)*1.9); font-weight:600 }
   .end .margin { margin-bottom:.6em }
   .end .parts { margin:.6em 0 .8em }
   .item { line-height:1.4 }
+  .dusk { --horizon:36% }
 }
 @media (prefers-reduced-motion:reduce) {
   .notice { animation:none }

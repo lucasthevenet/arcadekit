@@ -1,6 +1,6 @@
 # Last Light
 
-A downhill longboard race at the end of the day, against one rival, drawn with WebGPU. The hill pulls you along. You steer, you tuck to go faster, and you throw the board sideways to get slow enough for the next bend. A ride down Cape Road takes about fifty seconds.
+A downhill longboard race at the end of the day, against one rival, drawn with WebGPU. The hill pulls you along. You steer, you tuck to go faster, and you throw the board sideways to get slow enough for the next bend. There are three roads, and a ride down one takes about fifty seconds: Cape Road above the sea, Red Cut through walls of red rock, and Old Grove between giant trees.
 
 ## Play
 
@@ -14,6 +14,7 @@ pnpm --filter @arcadekit/last-light dev
 
 | Action | Keyboard | Standard gamepad | Touch |
 | --- | --- | --- | --- |
+| Pick a road | A / D or left / right | Left stick or D-pad | Tap it |
 | Start, ride on, next ride | Enter or Space | Bottom face button | Buttons |
 | Steer | A / D or left / right | Left stick or D-pad | Hold the left or right side |
 | Slide | Space, S, down or Shift | Bottom face button or right trigger | Hold the middle |
@@ -23,12 +24,13 @@ pnpm --filter @arcadekit/last-light dev
 | Next ride after the finish | N | Right face button | Button |
 | Toggle sound | M | On-screen button | Button |
 
+- **The start screen** draws each road from above, with its length, your best time and Remy's. The line of the road you picked fills while it is being made. Start may be pressed before that, and the ride opens when the road is ready.
 - **The strip on the left** shows the next 210 metres of road. A bend turns orange when you are too fast to roll through it, and red when even a slide will not hold you.
 - **Points** come from long slides, from passing close to cars, from rocks and cones you clear, from the clock, and from Remy. Things done soon after each other build a multiplier.
 - **Remy** aims for a set time. Until you have a time of your own it is one that a new rider can beat. After that he wants to be a little faster than your best, down to the limit of what the road allows.
 - **After a fall** the same ride, with the same traffic, starts again by itself. Press Enter during the fall to go sooner.
 
-Best times stay in this browser when storage is available.
+Best times and the last road stay in this browser when storage is available. Without WebGPU, or when the graphics card cannot be started, the start screen says so and what to try.
 
 ## How it is built
 
@@ -38,9 +40,9 @@ The rules know nothing of the picture, and the picture decides nothing.
 2. **Ride.** [ride.ts](src/ride/ride.ts) is one ride as a `Scene.simulation` at 60 ticks a second: [skating](src/ride/skate.ts), [traffic](src/ride/traffic.ts), [rocks and cones](src/ride/works.ts), [contacts](src/ride/contact.ts), [points](src/ride/score.ts) and [Remy](src/ride/rival.ts). It is started with a number, and the same number and the same keys give the same ride. [contract.ts](src/ride/contract.ts) is all the other parts may know of it: its state and the messages it sends.
 3. **Game.** [game.ts](src/game/game.ts) holds everything around a ride: the screens, the records, the countdown between two rides and the words over the picture. It runs the ride as a child session, so a pause simply does not advance it, and a new key starts it again. The demo behind the start screen is the same ride with a [pilot](src/ride/pilot.ts) at the keys. [rival.ts](src/game/rival.ts) sets the time Remy aims for.
 4. **Screens.** [screen.ts](src/web/screen.ts) and [hud.ts](src/web/hud.ts) are pure functions from the state to HTML and SVG. They only run after a tick. [map.ts](src/web/map.ts) draws the road from above.
-5. **World.** [src/world](src/world) is a small WebGPU engine written for this game, with its own shaders and models. Nothing is downloaded but code and one font: the land, the plants, the riders and the textures are made while the game loads.
-6. **Sound.** [sound.ts](src/web/sound.ts) makes the wheels, the wind and the cars from noise and oscillators.
-7. **Entry.** [main.ts](src/web/main.ts) opens the world and the sound in one scope, attaches the screen and drives the clock. Closing the page closes the scope, and with it the device, the sound and every listener.
+5. **World.** [src/world](src/world) is a small WebGPU engine written for this game, with its own shaders and models. Nothing is downloaded but code and one font: the land, the plants, the riders and the textures are made while the game loads. What a road looks like is its [theme](src/world/themes.ts): the shader of its soil, its plants, its grass, what stands beside it and whether it has a sea. A theme gives data and functions, and the engine draws them.
+6. **Sound.** Every sound is made from noise and oscillators while the start screen is already there. [graph.ts](src/web/sound/graph.ts) keeps the wheels, the wind, Remy and three cars playing and moves them with the ride. [places.ts](src/web/sound/places.ts) says what each road adds: sea and gulls at the cape, a singing wind and the echo of both walls in the cut, birds and muffled air in the grove, and gravel or needles under wheels at the edge. [seams.ts](src/web/sound/seams.ts) finds the cracks that the shader paints, so a tick is heard where one is passed. [sound.ts](src/web/sound.ts) plays the short cues on Arcadekit's mixer.
+7. **Entry.** [main.ts](src/web/main.ts) opens the world and the audio device in one scope, attaches the screen, and only then makes the sounds and drives the clock. Closing the page closes the scope, and with it the device, the sound and every listener.
 
 ## How the renderer plugs into Arcadekit
 
@@ -54,12 +56,19 @@ const renderer = Renderer.define({
   draw,
   open: canvas => Effect.acquireRelease(
     Effect.try({
-      try: () => ({
-        present(batches, _foreground, time) {
-          const state = batches[0]?.nodes[0]?.state
-          if (state) engine.draw(context, state, time / 1000)
+      try: () => {
+        let [width, height] = [canvas.width, canvas.height]
+        return {
+          resize([across, down], ratio) {
+            width = Math.round(across * ratio)
+            height = Math.round(down * ratio)
+          },
+          present(batches, _foreground, time) {
+            const state = batches[0]?.nodes[0]?.state
+            if (state) engine.draw(context, state, time / 1000, width, height)
+          }
         }
-      }),
+      },
       catch: unavailable
     }),
     () => release(canvas)
@@ -67,20 +76,25 @@ const renderer = Renderer.define({
 })
 ```
 
-A view then describes the picture with that word. It runs for every frame, between two ticks, and `h.lerp` reads a number at that moment:
+A view then describes the picture with that word. It runs for every frame, between two ticks. `h.get` reads another scene, and `h.lerp` reads one of its numbers at that moment:
 
 ```ts
-const ride = renderer.scene(RideLogic).make({
-  uses: [Game],
-  view: (h, m) => h.ride("ride", sceneOf(h.lerp, m, course, rideId))
+const picture = renderer.scene(gameLogic).make({
+  size: "fill",
+  view(h, m) {
+    const ride = h.get(Ride)
+    if (!ride) return null
+    return h.ride("ride", sceneOf(read => h.lerp(Ride, read)!, ride, course, rideId))
+  }
 })
 ```
 
 - **Placing it.** `h.viewport(picture)` puts the canvas into the HTML view, and Arcadekit opens and closes the renderer with it.
-- **One canvas for every ride.** A canvas lives as long as the session its view belongs to. `picture` is therefore a view of the game, which stays, and shows the ride as a child. A restart changes the ride and keeps the canvas.
-- **Loading.** A course is far too much to make in the first frame. [world.ts](src/world/world.ts) gives the game a `load` effect besides the renderer, and the game waits for it on the loading screen.
+- **Its size.** `size: "fill"` gives the canvas the size CSS gives it. Arcadekit calls `resize` when that changes, and the renderer decides how many pixels to draw.
+- **One canvas for every ride.** A canvas lives as long as the session its view belongs to. `picture` is therefore a view of the game, which stays, and reads the ride that runs now. A restart changes the ride and keeps the canvas.
+- **Loading.** A course is far too much to make in the first frame. [world.ts](src/world/world.ts) gives the game a `load` effect besides the renderer. Another road is made on a device of its own while the old one stays in the picture, and its first ride takes the canvas over.
 - **A lost device.** The browser may take the device away at any time. The world then builds the course again behind the canvas, and the ride goes on.
-- **Slow machines.** The entry hands every frame interval to `Quality.adaptive`, which lowers the resolution of the picture. Text and strip stay sharp, because they are HTML and SVG.
+- **Slow machines.** The entry hands every frame interval to [pixels.ts](src/world/pixels.ts), which draws fewer pixels when pictures come late, and tries more again after a long smooth stretch. Text and strip stay sharp, because they are HTML and SVG.
 
 ## Test and customize
 
@@ -92,9 +106,9 @@ pnpm --filter @arcadekit/last-light typecheck
 pnpm --filter @arcadekit/last-light build
 ```
 
-[Ride stories](test/ride.test.ts) test the rules. [Game stories](test/game.test.ts) press real keys and test start, pause, falls, restarts, the finish and the records, without a GPU. `node bench/shot.mjs out.png "s=300&v=24"` draws one moment of a ride to a file, which is the quickest way to work on the picture.
+[Ride stories](test/ride.test.ts) test the rules. [Road tests](test/road.test.ts) measure every road and send the autopilot and Remy down each of them twenty times. [Game stories](test/game.test.ts) press real keys and test the choice of a road, start, pause, falls, restarts, the finish and the records, without a GPU. [Sound tests](test/sound.test.ts) check levels, loops and seams as numbers. `pnpm exec vitest run --project e2e test/last-light.e2e.mjs` builds the game, rides it in Chromium with a software renderer, and checks what a browser without WebGPU is told. `node bench/shot.mjs out.png "s=300&v=24"` draws one moment of a ride to a file, which is the quickest way to work on the picture. `course=canyon` or `course=forest` picks another road.
 
-To add a road, write its plan next to [coast.ts](src/road/coast.ts) and add it to `courses.ts`. The compiler then asks for the rest: its traffic in [plans.ts](src/ride/plans.ts) and Remy's times in [rival.ts](src/game/rival.ts). As soon as there are two roads, the start screen offers a choice. Change the storage key in [services.ts](src/web/services.ts) when old times are no longer comparable.
+To add a road, write its course next to [coast.ts](src/road/coast.ts) and add its name to `courses.ts`. The compiler then asks for the rest: its traffic in [plans.ts](src/ride/plans.ts), Remy's times in [rival.ts](src/game/rival.ts), its look in [themes.ts](src/world/themes.ts) and its sound in [places.ts](src/web/sound/places.ts). The start screen offers it by itself. Change the storage key in [services.ts](src/web/services.ts) when old times are no longer comparable.
 
 Fontsource supplies Archivo under the SIL Open Font License.
 

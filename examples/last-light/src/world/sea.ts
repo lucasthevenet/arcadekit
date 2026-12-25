@@ -1,19 +1,28 @@
-import type { Course } from "../road/courses.ts"
 import type { Ground } from "../road/ground.ts"
 import type { Base, Layer } from "./layer.ts"
-import { footprints } from "./seastacks.ts"
 import code from "./shaders/sea.wgsl?raw"
 
-// The map of the shore: how many metres each of its points covers, where it begins, and how far out it counts.
+/** A rock in the water: the middle of its foot and its radius. */
+export interface Footprint {
+  readonly x: number
+  readonly z: number
+  readonly radius: number
+}
+export interface Sea {
+  /** The part of the shore that is near enough to show its surf, from its north-west corner, in squares of 4 metres. */
+  readonly window: { readonly west: number; readonly north: number; readonly columns: number; readonly rows: number }
+  /** What stands in the water, for the foam around it. */
+  readonly rocks: (ground: Ground) => readonly Footprint[]
+}
+
+// The map of the shore: how many metres each of its points covers, and how far out it counts.
 const cell = 4
-const [columns, rows] = [360, 660]
-const [west, north] = [-1000, -2350]
 const most = 160
 // These two repeat in sea.wgsl as the shape of the disc.
 const [rings, spokes] = [27, 72]
 
 /** How many metres lie between each point of the map and the nearest rock or beach. */
-function distances(ground: Ground) {
+function distances(ground: Ground, { window: { west, north, columns, rows }, rocks }: Sea) {
   const x = (i: number) => west + (i + 0.5) * cell
   const z = (j: number) => north + (j + 0.5) * cell
   const depth = new Float32Array(columns * rows)
@@ -45,7 +54,7 @@ function distances(ground: Ground) {
       }
     }
   }
-  for (const stone of footprints(ground)) {
+  for (const stone of rocks(ground)) {
     const span = Math.ceil(stone.radius / cell) + 2
     const [column, row] = [Math.floor((stone.x - west) / cell), Math.floor((stone.z - north) / cell)]
     for (let j = row - span; j <= row + span; j++) {
@@ -73,8 +82,9 @@ function distances(ground: Ground) {
 }
 
 /** Water from the cliffs to the horizon. */
-export async function sea(base: Base, _course: Course, ground: Ground): Promise<Layer> {
+export async function sea(base: Base, ground: Ground, look: Sea): Promise<Layer> {
   const { kit } = base
+  const { west, north, columns, rows } = look.window
   const map = kit.device.createTexture({
     label: "shore",
     size: [columns, rows],
@@ -82,7 +92,7 @@ export async function sea(base: Base, _course: Course, ground: Ground): Promise<
     usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST
   })
   // The root keeps most of the 256 steps for the water next to the rocks.
-  const texels = Uint8Array.from(distances(ground), out => Math.round(Math.sqrt(Math.min(1, out / most)) * 255))
+  const texels = Uint8Array.from(distances(ground, look), out => Math.round(Math.sqrt(Math.min(1, out / most)) * 255))
   kit.queue.writeTexture({ texture: map }, texels, { bytesPerRow: columns }, [columns, rows])
 
   const own = kit.layout("sea", ["texture", "uniform"])
