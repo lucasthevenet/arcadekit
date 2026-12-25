@@ -65,6 +65,8 @@ const play = (element: Element) => Effect.scoped(Browser.run(Browser.game(Rink),
 | `pointer("x", { surface: true })` | The position on the canvas under the pointer. It is 0 while the pointer is over the page around it. |
 | `wheel("y")` | The notches turned since the last tick, one at most. |
 
+A view turns a position on the canvas into its own units with `h.size`, as in `(h.input.X + 1) / 2 * h.size[0]`. That also holds for a panel that [fills its element](/guides/renderers/#fill-the-window).
+
 A wheel says how far it turned. Every other source says where the axis is. Add up a wheel axis in `step`, as in `zoom: zoom => zoom + $.input.Zoom`. An online session counts every notch once, whether it skips a tick or [runs two for one sample](/guides/multiplayer/#drive-the-two-clocks).
 
 | Button source | Reads |

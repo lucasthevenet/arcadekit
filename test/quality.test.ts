@@ -16,6 +16,8 @@ it("a bounded controller resists spikes, holds near budget and recovers with hea
   assert.equal(q.resolution(), .5)
   sample(9)
   assert.equal(Renderer.pixelRatio({ pixelRatio: 2, resolution: q.resolution }), 1)
+  assert.equal(Renderer.pixelRatio({ resolution: q.resolution }, 3), 1.5)
+  assert.equal(Renderer.pixelRatio({ pixelRatio: 2, resolution: q.resolution }, 3), 1)
   sample(7)
   assert.equal(q.resolution(), 1)
   assert.throws(() => q.sample(NaN))

@@ -107,31 +107,35 @@ export function configure(options: Renderer.Resolution = {}) {
       if (!ctx) {
         return yield* new Renderer.Unavailable({ backend: "Canvas", cause: new Error("The canvas has no 2D context") })
       }
-      let fade = crossfade(canvas, duration)
+      const fade = crossfade(canvas, duration)
       let presented: number | undefined
-      let ratio = Renderer.pixelRatio(options)
-      const resize = () => {
-        canvas.width = Math.max(1, Math.round(size[0] * ratio))
-        canvas.height = Math.max(1, Math.round(size[1] * ratio))
-        presented = undefined
-        fade = crossfade(canvas, duration)
+      let [width, height] = size
+      let display: number | undefined
+      const buffer = () => {
+        const ratio = Renderer.pixelRatio(options, display)
+        return [Math.max(1, Math.round(width * ratio)), Math.max(1, Math.round(height * ratio))] as const
       }
-      resize()
+      ;[canvas.width, canvas.height] = buffer()
       const device: Renderer.Device<Node> = {
+        resize(size, ratio) {
+          [width, height] = size
+          display = ratio
+        },
         present(batches, id, time) {
-          if (options.resolution) {
-            const next = Renderer.pixelRatio(options)
-            if (next !== ratio) { ratio = next; resize() }
-          }
+          // Keep the outgoing scene before a new buffer loses it.
           if (presented !== undefined && presented !== id) fade.capture(time)
           presented = id
-          ctx.clearRect(0, 0, canvas.width, canvas.height)
-          if (ratio === 1) {
+          const [across, down] = buffer()
+          // Setting either one clears the canvas and its state, even to the value it has.
+          if (canvas.width !== across) canvas.width = across
+          if (canvas.height !== down) canvas.height = down
+          ctx.clearRect(0, 0, across, down)
+          if (across === width && down === height) {
             for (const batch of batches) drawNodes(ctx, batch.nodes)
           } else {
             ctx.save()
             try {
-              ctx.scale(canvas.width / size[0], canvas.height / size[1])
+              ctx.scale(across / width, down / height)
               for (const batch of batches) drawNodes(ctx, batch.nodes)
             } finally { ctx.restore() }
           }

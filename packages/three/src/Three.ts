@@ -358,6 +358,15 @@ function layer(id: number, plan: ReturnType<typeof Passes.plan> | undefined) {
   }
 }
 
+/**
+ * Three rounds a drawing buffer down and its viewport to the nearest pixel. This is the length whose buffer has the
+ * nearest whole pixel as well, so a size with a fraction neither loses its last row nor draws past it.
+ */
+function whole(length: number, ratio: number) {
+  const pixels = Math.max(1, Math.round(length * ratio))
+  return Math.floor(length * ratio) === pixels ? length : (pixels + 0.001) / ratio
+}
+
 type Builder = Renderer.Builder<Draw, Node>
 
 /**
@@ -381,6 +390,10 @@ export function configure(settings: Settings = {}): Builder {
       const panels = Retained.layers<Node, ReturnType<typeof layer>>(id => layer(id, plan))
       let current = size
       let surface: ReturnType<typeof Passes.open> | undefined
+      function fit(device: T.WebGLRenderer) {
+        device.setPixelRatio(ratio)
+        device.setSize(whole(current[0], ratio), whole(current[1], ratio), false)
+      }
       function create() {
         const device = new T.WebGLRenderer({
           canvas, antialias: settings.antialias ?? false,
@@ -389,8 +402,7 @@ export function configure(settings: Settings = {}): Builder {
         try {
           device.autoClear = false
           device.setClearColor(settings.background ?? 0)
-          device.setPixelRatio(ratio)
-          device.setSize(...current, false)
+          fit(device)
           device.shadowMap.enabled = settings.shadows ?? false
           if (plan?.source.scope === "surface") surface = Passes.open(plan)
           return device
@@ -412,11 +424,11 @@ export function configure(settings: Settings = {}): Builder {
       return {
         setRatio(next) {
           ratio = next
-          device?.setPixelRatio(ratio)
+          if (device) fit(device)
         },
         resize(size) {
           current = size
-          device?.setSize(...size, false)
+          if (device) fit(device)
         },
         present(batches, _focus, time) {
           const renderer = device ??= create()

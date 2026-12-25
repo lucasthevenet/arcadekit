@@ -209,12 +209,21 @@ export interface Placement {
   readonly surface?: readonly [number, number]
 }
 
+/**
+ * The size of the element a panel fills at one node, or `undefined` while no page shows it there. A panel is asked for
+ * by its `place`, because two panels may draw one node at two sizes.
+ */
+export type Measured = (panel: Sight["place"]) => readonly [number, number] | undefined
+
 /** A view, as the commit sees it: the logic it belongs to and what it places. */
 export interface Sight {
   readonly scene: Record_
   readonly place: (at: Seen) => Placement
-  /** A renderer panel with a surface of its own, in logical units. An HTML view and a sizeless panel have none. */
-  readonly size?: readonly [number, number]
+  /**
+   * The surface a renderer panel opens at a node, in logical units. A panel that fills its element has none until it is
+   * on a page. An HTML view and a sizeless panel open no surface.
+   */
+  readonly surface?: (measured: Measured) => readonly [number, number] | undefined
 }
 
 /**
@@ -232,6 +241,7 @@ export interface Seen extends OtherState {
    * A node no surface draws has none.
    */
   readonly surface?: readonly [number, number]
+  readonly measured: Measured
   /** The stations of this machine and the roster member each one plays. */
   readonly seats: readonly Seat[]
   /** The routed value of one action at this node, by action id. Routing uses the last commit, as the tick does. */

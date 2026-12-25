@@ -9,7 +9,10 @@ import { RinkLogic } from "./fixtures/rink/rink.ts"
 /** The surface half of a painted view, which only a host calls. A mock canvas and adapter stand in for the page here. */
 interface Surfaced {
   readonly open: (canvas: HTMLCanvasElement) => Effect.Effect<
-    { readonly present: (nodes: readonly Vgpu.Node[], id: number, behind: number, time: number) => void },
+    {
+      readonly present: (nodes: readonly Vgpu.Node[], id: number, behind: number, time: number) => void
+      readonly resize: (size: Size, ratio: number) => void
+    },
     unknown, Scope.Scope
   >
 }
@@ -83,6 +86,22 @@ it.live("vgpu batches use one stable instance buffer across frames, resolutions 
     device.present([], 1, 0, 40)
   }))
   assert.ok(s.surface.disposed && s.gpu.disposed && !s.configured)
+}))
+
+it.live("vgpu follows an element past the largest texture with fewer pixels", () => Effect.gen(function*() {
+  const s = setup()
+  yield* Effect.scoped(Effect.gen(function*() {
+    const device = yield* paint(s.settings).open(s.canvas)
+    const at = (size: Size, ratio: number) => {
+      device.resize(size, ratio)
+      device.present([], 1, 0, 0)
+      return s.surface.size
+    }
+    assert.deepEqual(at([100.5, 50], 2), [201, 100])
+    assert.deepEqual(at([5000, 2500], 2), [8192, 4096])
+    assert.deepEqual(at([9000, 4500], 1), [8192, 4096])
+    assert.deepEqual(at([100, 50], 2), [200, 100])
+  }))
 }))
 
 it.live("vgpu rejects unsupported surfaces and unavailable adapters as typed startup errors", () => Effect.gen(function*() {
