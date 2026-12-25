@@ -282,27 +282,32 @@ interface Pair {
   readonly previous?: unknown
 }
 
+const numbers = (previous: number, now: number, alpha: number) => previous + alpha * (now - previous)
+
 /**
- * `lerp` over one set of reads. It is given the read alone for the model of the view's own scene, else the scene first
- * and the key of a member between the two.
+ * `between` and `lerp` over one set of reads. Each is given the read alone for the model of the view's own scene, else
+ * the scene first and the key of a member between the two.
  */
-const lerping = (alpha: number, { get, was }: Reads, own?: Pair) => (...given: readonly unknown[]) => {
-  const read = given.at(-1) as (model: unknown) => number
-  const [scene, key] = given.slice(0, -1) as [{ readonly name: string }?, unknown?]
-  const at = key === undefined ? undefined : String(key)
-  const now = scene === undefined ? own?.model : get(scene.name, at)
-  if (now === undefined) return undefined
-  const start = read((scene === undefined ? own?.previous : was?.(scene.name, at)) ?? now)
-  return start + alpha * (read(now) - start)
+function blending(alpha: number, { get, was }: Reads, own?: Pair) {
+  const between = (...given: readonly unknown[]) => {
+    const [read, mix] = given.slice(-2) as [(model: unknown) => unknown, (...of: readonly unknown[]) => unknown]
+    const [scene, key] = given.slice(0, -2) as [{ readonly name: string }?, unknown?]
+    const at = key === undefined ? undefined : String(key)
+    const now = scene === undefined ? own?.model : get(scene.name, at)
+    if (now === undefined) return undefined
+    const previous = (scene === undefined ? own?.previous : was?.(scene.name, at)) ?? now
+    return mix(read(previous), read(now), alpha)
+  }
+  return { between, lerp: (...given: readonly unknown[]) => between(...given, numbers) }
 }
 
 /** What a view reads of its own model and of other scenes, in both states of a session, drawn `alpha` into the tick. */
 function readable(at: Reads & Pair & OtherState, alpha: number) {
   const { predicted, confirmed } = otherState(at)
   return {
-    get: byName(at.get), all: byName(at.all), lerp: lerping(alpha, at, at),
-    ...(at.predicted && { predicted: { ...predicted, lerp: lerping(alpha, at.predicted) } }),
-    ...(at.confirmed && { confirmed: { ...confirmed, lerp: lerping(alpha, at.confirmed, at.confirmed) } })
+    get: byName(at.get), all: byName(at.all), ...blending(alpha, at, at),
+    ...(at.predicted && { predicted: { ...predicted, ...blending(alpha, at.predicted) } }),
+    ...(at.confirmed && { confirmed: { ...confirmed, ...blending(alpha, at.confirmed, at.confirmed) } })
   }
 }
 

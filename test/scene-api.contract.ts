@@ -5,6 +5,7 @@
 import { Effect, Schema, type Scope } from "effect"
 import { Input, Message, Player, Policy, Scene, Session } from "arcadekit"
 import { Canvas, Browser } from "arcadekit/browser"
+import { Quat, Scalar, Vec3 } from "arcadekit/math"
 import { Story } from "arcadekit/testing"
 import {
   App, AppView, Boat, BoatLogic, BoatView, Course, CourseView, Finish, HudLogic, HudView, LapCompleted, MenuView, RaceLogic,
@@ -291,6 +292,46 @@ Canvas.scene(BoothLogic).make({ view: h => (h.lerp(Course, c => c.laps), null) }
 Canvas.scene(BoothLogic).make({ view: h => (h.predicted.lerp(Eye, e => Number(e.overhead)), null) })
 // @ts-expect-error An HTML view is drawn once per commit, so it has nothing to blend.
 Browser.scene(BoothLogic).make({ view: h => h.p(String(h.lerp(m => m.pan))) })
+
+// `between` reads as `lerp` does, and its type is what the function that blends returns.
+Canvas.scene(LaneLogic).make({
+  view: h => {
+    const sure: string[] = [
+      h.between(m => m, (was, now, alpha) => (now.x - was.x + alpha).toFixed()),
+      h.between(Course, c => c.laps, (was, now) => `${was}/${now}`)
+    ]
+    const maybe: (Vec3.Vec3 | undefined)[] = [
+      h.between(Car, player, c => Vec3.make(c.at, 0, 0), Vec3.lerp),
+      h.confirmed.between(m => Vec3.make(m.x, 0, 0), Vec3.lerp),
+      h.confirmed.between(Course, c => Vec3.make(c.laps, 0, 0), Vec3.lerp),
+      h.confirmed.between(Car, player, c => Vec3.make(c.at, 0, 0), Vec3.lerp)
+    ]
+    return void [sure, maybe], null
+  }
+})
+Canvas.scene(BoothLogic).make({
+  view: h => {
+    const own: number = h.between(m => m.pan, Scalar.lerpAngle)
+    const maybe: (number | undefined)[] = [
+      h.between(Lane, l => l.x, Scalar.lerpAngle), h.between(Car, player, c => c.at, Scalar.lerpAngle),
+      h.predicted.between(Lane, l => l.x, Scalar.lerpAngle),
+      h.predicted.between(Car, player, c => c.at, Scalar.lerpAngle)
+    ]
+    return void [own, maybe], null
+  }
+})
+// @ts-expect-error A rotation is blended from rotations, and this reads a number.
+Canvas.scene(BoothLogic).make({ view: h => (h.between(m => m.pan, Quat.slerp), null) })
+// @ts-expect-error The session may not be there, so there may be nothing to blend.
+Canvas.scene(BoothLogic).make({ view: h => (h.between(Lane, l => l.x, Scalar.lerp).toFixed(), null) })
+// @ts-expect-error Nothing may be confirmed yet.
+Canvas.scene(LaneLogic).make({ view: h => (h.confirmed.between(m => m.x, Scalar.lerp).toFixed(), null) })
+// @ts-expect-error Which car?
+Canvas.scene(BoothLogic).make({ view: h => (h.between(Car, c => c.at, Scalar.lerp), null) })
+// @ts-expect-error A local scene is never predicted.
+Canvas.scene(BoothLogic).make({ view: h => (h.predicted.between(Eye, e => e.overhead, was => was), null) })
+// @ts-expect-error An HTML view is drawn once per commit, so it has nothing to blend.
+Browser.scene(BoothLogic).make({ view: h => h.p(String(h.between(m => m.pan, Scalar.lerp))) })
 // @ts-expect-error A view of a simulation scene cannot be a tree's root.
 Story.run(CourseView)
 Story.run(AppView)
