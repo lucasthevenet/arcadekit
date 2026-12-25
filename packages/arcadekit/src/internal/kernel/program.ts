@@ -385,7 +385,7 @@ export function program(root: Record_, {
       const check = scene.checks?.[part]
       if (value === held) return
       try {
-        check?.(value)
+        check?.(value, held)
         // A node that lived through this tick had its model frozen by the handler that returned it.
         if (part === "props" || last === undefined) freeze(value)
       } catch (cause) {
