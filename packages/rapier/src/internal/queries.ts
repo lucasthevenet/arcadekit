@@ -2,7 +2,7 @@ import * as Option from "effect/Option"
 import type { Entity } from "arcadekit/ecs"
 import type { Physics } from "arcadekit/physics"
 import { freeze } from "arcadekit/Utils"
-import type { Binding } from "./bodies.js"
+import type { Binding, Live, Material } from "./bodies.js"
 import { compare } from "./contacts.js"
 
 interface Lookup {
@@ -52,11 +52,13 @@ export function queryTools<V>(
     }))
   }
 
-  function manifolds<W>(
-    read: () => Lookup & { readonly world: W },
-    visit: (world: W, a: number, b: number, f: (m: Contacts<V>, flipped: boolean) => void) => void
+  /** `rebuild` finds the points of a manifold that Rapier has left without solver contacts. `a` is its first shape. */
+  function manifolds<W, B extends Material, M extends Contacts<V>>(
+    read: () => Live<W, B>,
+    visit: (world: W, a: number, b: number, f: (m: M, flipped: boolean) => void) => void,
+    rebuild?: (world: W, a: Binding<B>, b: Binding<B>, m: M) => readonly V[]
   ) {
-    let byIndex: Map<number, Binding> | undefined
+    let byIndex: Map<number, Binding<B>> | undefined
     return (a: Entity.Ref, b: Entity.Ref): readonly Physics.Manifold<V>[] => {
       const { world, colliders } = read()
       byIndex ??= new Map(Array.from(colliders.values(), link => [link.entity.index, link]))
@@ -75,6 +77,9 @@ export function queryTools<V>(
         for (let i = 0; i < m.numSolverContacts(); i++) {
           const point = m.solverContactPoint(i)
           if (point) points.push(vector(point))
+        }
+        if (!m.numSolverContacts() && rebuild) {
+          points.push(...rebuild(world, flipped ? right : left, flipped ? left : right, m))
         }
         result.push({ normal, impulse, points })
       })

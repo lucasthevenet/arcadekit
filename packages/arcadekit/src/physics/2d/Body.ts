@@ -2,6 +2,7 @@ import * as Component from "../../ecs/Component.js"
 import * as Field from "../../ecs/Field.js"
 import * as Prefab from "../../ecs/Prefab.js"
 import { bodySchema, builders } from "../internal/definition.js"
+import { checkMotor, driver } from "../internal/joints.js"
 import * as Shape from "./Shape.js"
 import * as Joint from "./Joint.js"
 
@@ -39,6 +40,24 @@ export const fixed: (options: Options) => Definition = make.fixed
  * @since 1.0.0-alpha.0
  */
 export const kinematic: (options: Options) => Definition = make.kinematic
+
+/**
+ * Give one joint of a body another motor, for example to move the target of a muscle on every tick. `joint` is its place
+ * in `joints`. The body keeps its contacts. It throws when the body has no such joint, or the motor does not fit it.
+ *
+ * @example
+ * ```ts
+ * import { Body } from "arcadekit/physics/2d"
+ *
+ * export const raise = (flipper: Body.Definition) => Body.drive(flipper, { target: 0.5, strength: 40 })
+ * ```
+ *
+ * @category Combinators
+ * @since 1.0.0-alpha.3
+ */
+export const drive: (body: Definition, motor: Joint.Motor, joint?: number) => Definition = driver({
+  revolute: checkMotor, prismatic: checkMotor
+})
 
 export const Config = Component.value("Physics2D.Body", schema)
 export const Pose = Component.struct("Physics2D.Pose", { x: Field.f32(), y: Field.f32(), angle: Field.f32() })

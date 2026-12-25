@@ -61,7 +61,7 @@ const level = World.define({
 
 - Compose prefabs with `Prefab.make("Skater", { ...Body.parts, player: Player })` where `Player` is a tag. The solver tracks entities with all four parts. Each body has one collider. `Shape.box` takes full dimensions. `Shape.capsule` takes the straight section length and radius. Distances are metres, time is seconds and angles are radians.
 - Set `Body.Velocity` for a dynamic or velocity-controlled kinematic body. Add to `Body.Impulse` for a one-shot linear or angular impulse on a dynamic body. A direct edit to `Body.Pose` teleports the body. Keep player control in `Phase.intent` or `Phase.motion` and leave position integration to the solver.
-- The system `Physics2D` in `Phase.physics` synchronizes membership and component changes, consumes impulses once, advances equal substeps, then writes pose and velocity back to the ECS. Replacing `Body.Config` rebuilds the native body. Changes after physics reach the solver on the next tick.
+- The system `Physics2D` in `Phase.physics` synchronizes membership and component changes, consumes impulses once, advances equal substeps, then writes pose and velocity back to the ECS. Replacing `Body.Config` rebuilds the native body, unless only its [`joints`](/guides/constraints/) changed. Changes after physics reach the solver on the next tick.
 - In `Phase.contacts`, declare `read: { physics: physics.frame }` and inspect `$.resources.physics.contacts`. Each record carries `a`, `b`, `phase`, `sensor` and a zero-based `substep`. Resolve a reference with `world.resolve(a)`. A removed body can be absent by the time its `end` arrives. Records are ordered by substep and entity pair. A persisting pair produces one `stay` per tick. A short overlap can produce both `begin` and `end` in one tick.
 - List `Physics2D.Contact` in the scene's `accepts` and handle `Contact` in `on` to act on contacts immediately after the solver returns. Emit a message of your own for parents and policies. Leave `Contact` out to read contacts only from the frame.
 
@@ -96,4 +96,4 @@ A session uses the solver of the program that opened it. When that program ends,
 | `step(settings, previous, rows, dt)` | Advances the bodies by one tick. It writes poses and velocities to `rows` and returns a snapshot. `previous` is `undefined` on the first tick. |
 | `restore(settings, snapshot)` | Loads a snapshot and returns the queries over it. It throws if the snapshot is not valid. |
 
-A snapshot is plain data: the version, the solver's bytes, the link from each entity to its body, and the contacts. Never change a snapshot you returned. A rollback steps from it again.
+A snapshot is plain data: the version, the solver's bytes, the link from each entity to its body and joints, and the contacts. Never change a snapshot you returned. A rollback steps from it again.

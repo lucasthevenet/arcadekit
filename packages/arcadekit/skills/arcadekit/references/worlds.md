@@ -89,6 +89,13 @@ Install `@arcadekit/rapier` at the core version and the solver peer for your dim
 
 Use metres, seconds and radians. `Shape.box` takes full dimensions. Apply controls in intent or motion and let the physics phase integrate bodies. Directly setting `Body.Pose` teleports a body. Read contacts after physics. For one reward per contact use the `begin` phase and account for sensors. A persisting overlap can produce `stay` every tick.
 
+| For | Use |
+| --- | --- |
+| Hilly ground in 3D | `Shape.heightfield` in `Body.fixed`, one field for the whole ground. Compute `height` with `Scalar`, not `Math`, so that every player gets the same. Spawn bodies above it. Give fast things a sphere or a capsule, because other shapes can fall through. Set `substeps: 4` for thin things. |
+| Limbs, doors and sliders | `Joint.spherical` with `limits: { swing, twist }`, `Joint.revolute` or `Joint.prismatic` with `limits: [low, high]`. Changing a joint keeps the body and its contacts. |
+| A joint that holds or moves to a pose | `motor: { target, strength }`, then `Body.drive(body, motor, joint)` for a new target. `strength` is in N m, so set `density` to about 1000 kg/m³ for a person. |
+| A ragdoll | `substeps: 4` and `angularDamping: 0.5` on every limb. `strength: 0` makes a joint limp. To stand, join the pelvis to a kinematic body with a strong `Joint.spherical`, and take that joint away to fall. |
+
 The optional harbor editor previews how far a ferry can approach a pier before contact. The solver loads when the editor runs `preview` and closes with it. The preview uses metres and a top-down view, independent of the race's logical screen coordinates.
 
 ```ts

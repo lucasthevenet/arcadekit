@@ -1,13 +1,15 @@
 import R from "@dimforge/rapier3d-compat"
 import { Entity } from "arcadekit/ecs"
 import { Quat, Vec3 } from "arcadekit/math"
-import { Body, Groups, type Joint, type Physics3D, type Shape } from "arcadekit/physics/3d"
+import { Body, Groups, type Physics3D, type Shape } from "arcadekit/physics/3d"
 import { reconcile, type Binding as Link } from "../../internal/bodies.js"
 import { connect } from "../../internal/joints.js"
+import { aside, heightfield } from "./heightfield.js"
+import { joints } from "./joints.js"
 
 export type Binding = Link<Body.Definition>
 
-export function geometry(shape: Shape.Shape): R.Shape {
+export function geometry(shape: Shape.Shape | Shape.Heightfield): R.Shape {
   switch (shape.kind) {
     case "sphere": return new R.Ball(shape.radius)
     case "box": return new R.Cuboid(shape.width / 2, shape.height / 2, shape.depth / 2)
@@ -19,7 +21,21 @@ export function geometry(shape: Shape.Shape): R.Shape {
       shape.parts.map(p => p.position ?? Vec3.zero),
       shape.parts.map(p => p.rotation ?? Quat.identity)
     )
+    case "heightfield": return heightfield(shape)
+    default: {
+      const never: never = shape
+      throw new TypeError(`Unknown shape ${JSON.stringify(never)}`)
+    }
   }
+}
+
+export const isField = ({ shape }: Body.Definition) => shape.kind === "heightfield"
+export const hasParts = (config: Body.Definition) => config.shape.kind === "compound" || isField(config)
+
+/** Whether a body slips through a height field less often when it looks ahead. A box slips more often then. */
+function slips({ kind, shape }: Body.Definition) {
+  const parts = shape.kind === "compound" ? shape.parts.map(p => p.shape) : [shape]
+  return kind === "dynamic" && parts.some(({ kind }) => kind === "cylinder" || kind === "cone")
 }
 
 const angular = (v: Body.Motion) => ({ x: v.angularX, y: v.angularY, z: v.angularZ })
@@ -36,7 +52,8 @@ function create(world: R.World, { entity, body: config, pose, velocity }: Physic
   }
   if (config.lockRotation) desc.lockRotations()
   const rb = world.createRigidBody(desc)
-  const collider = world.createCollider(new R.ColliderDesc(geometry(config.shape))
+  const { shape } = config, { x, y, z } = shape.kind === "heightfield" ? aside(shape, pose) : Vec3.zero
+  const collider = world.createCollider(new R.ColliderDesc(geometry(shape)).setTranslation(x, y, z)
     .setDensity(config.density ?? 1).setSensor(config.sensor ?? false)
     .setRestitution(config.restitution ?? 0).setFriction(config.friction ?? 0.5)
     .setCollisionGroups(config.groups ?? Groups.all)
@@ -63,23 +80,18 @@ function push(rb: R.RigidBody, { pose, velocity, body }: Physics3D.Row) {
   }
 }
 
-function descriptor(j: Joint.Definition) {
-  const a = j.parentAnchor ?? Vec3.zero, b = j.anchor ?? Vec3.zero
-  switch (j.kind) {
-    case "fixed": return R.JointData.fixed(a, j.rotation ?? Quat.identity, b, Quat.identity)
-    case "revolute": return R.JointData.revolute(a, b, Vec3.normalize(j.axis))
-    case "prismatic": return R.JointData.prismatic(a, b, Vec3.normalize(j.axis))
-    case "spherical": return R.JointData.spherical(a, b)
-    case "spring": return R.JointData.spring(j.length, j.stiffness, j.damping, a, b)
-    case "rope": return R.JointData.rope(j.length, a, b)
-  }
-}
-
 export function synchronize(world: R.World, previous: readonly Binding[], rows: Physics3D.Rows) {
+  // How far a body that slips has to look ahead in a step, which is farther than any moves. It can then bump into an edge
+  // it would just have missed, so only worlds with a height field ask for it.
+  let ahead = 0
+  rows.forEach(({ body }) => {
+    if (isField(body)) ahead = 1000
+  })
   const result = reconcile(previous, rows, link => world.removeRigidBody(world.getRigidBody(link.body)), (row, old) => {
     const link = old ?? create(world, row)
     const rb = world.getRigidBody(link.body)
     if (old) push(rb, row)
+    if (slips(row.body) && rb.softCcdPrediction() !== ahead) rb.setSoftCcdPrediction(ahead)
     const { impulse } = row
     const linear = impulse.x || impulse.y || impulse.z
     const torque = impulse.angularX || impulse.angularY || impulse.angularZ
@@ -92,16 +104,7 @@ export function synchronize(world: R.World, previous: readonly Binding[], rows: 
     }
     return link
   })
-  connect(previous, result.links, (parent, body, j: Joint.Definition) => {
-    const joint = world.createImpulseJoint(descriptor(j), world.getRigidBody(parent), world.getRigidBody(body), true)
-    joint.setContactsEnabled(j.contacts ?? false)
-    if (j.kind === "prismatic" || j.kind === "revolute") {
-      const unit = joint as R.PrismaticImpulseJoint | R.RevoluteImpulseJoint
-      if (j.limits) unit.setLimits(...j.limits)
-      if (j.motor) unit.configureMotorVelocity(j.motor.speed, j.motor.factor)
-    }
-  })
-  return result
+  return { ...result, links: connect(world.impulseJoints, previous, result.links, joints(world)) }
 }
 
 export function publish(world: R.World, links: readonly Binding[], rows: Physics3D.Rows) {

@@ -36,7 +36,7 @@ export const debug = (element: HTMLElement) =>
   }))
 ```
 
-**Collisions** draws Rapier's debug lines over the tick the panel shows. For a 3D camera read `x`, `y` and `z` in `project` and return `undefined` for a point behind the camera. The callback also receives `size`, `scene`, `path`, `dimension` and `tick`. `Collisions.lines(scene, world)` gives the same geometry for a renderer of your own, while the solver's scope is open. Geometry is asked for on demand, and only while the overlay is on.
+**Collisions** draws Rapier's debug lines over the tick the panel shows. A [ground with hills](/guides/physics3d/#ground-with-hills) appears as a grid of at most 32 lines each way. For a 3D camera read `x`, `y` and `z` in `project` and return `undefined` for a point behind the camera. The callback also receives `size`, `scene`, `path`, `dimension` and `tick`. `Collisions.lines(scene, world)` gives the same geometry for a renderer of your own, while the solver's scope is open. Geometry is asked for on demand, and only while the overlay is on.
 
 ## Profile without a browser
 

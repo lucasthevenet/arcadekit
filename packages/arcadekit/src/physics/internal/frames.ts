@@ -81,7 +81,10 @@ export function frames<Settings, B, Rows, V, P, S, const N extends string, Id>({
     throw new TypeError(`The physics was saved by ${snapshot.solver}, and this program runs ${solver.version}`)
   }
 
-  const link = Schema.Struct({ entity: Physics.entityRef, config: body, body: Schema.Finite, collider: Schema.Finite })
+  const link = Schema.Struct({
+    entity: Physics.entityRef, config: body, body: Schema.Finite, collider: Schema.Finite,
+    joints: Schema.optionalKey(Schema.Array(Schema.Array(Schema.Finite)))
+  })
   const metadata = { links: Schema.Array(link), contacts: Schema.Array(Physics.Contact) }
   const encodeMetadata = Schema.encodeSync(Schema.Struct(metadata))
 
