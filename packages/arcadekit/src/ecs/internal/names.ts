@@ -18,8 +18,12 @@ const reserved: ReadonlySet<string> = new Set([
   "attach", "detach", "relate", "unrelate", "has", "get", "targets", "sources", "length"
 ] satisfies readonly Reserved[])
 
-/** The name itself, or what is wrong with it. */
-export type Free<N extends string> = KeyOf<N> extends Reserved ? `${KeyOf<N>} is a name of $. Call this something else` : N
+/**
+ * The name itself, or what is wrong with it. It does not ask with `KeyOf`, because then TypeScript would not let a
+ * generic function pass on a name that it does not know yet.
+ */
+export type Free<N extends string> = Uncapitalize<N> extends Reserved | `${string}.${Reserved | Capitalize<Reserved>}`
+  ? `${KeyOf<N>} is a name of $. Call this something else` : N
 
 /** What `Free` refuses is said to a caller without types too. */
 export function named(name: string, what: string): string {

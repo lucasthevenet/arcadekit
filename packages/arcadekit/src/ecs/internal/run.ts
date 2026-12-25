@@ -164,7 +164,7 @@ export function runner(catalog: Catalog, systems: readonly Ruled[]) {
       for (const { touches } of met) {
         for (const { to, message } of touches) if (at.draft.here(to)) tell(at, to.index, message, touch)
       }
-      if (scene.accepts(contact.tag)) for (const meeting of met) scene.tell(meeting.contact)
+      if (scene.accepts(contact)) for (const meeting of met) scene.tell(meeting.contact)
     }
   }
 

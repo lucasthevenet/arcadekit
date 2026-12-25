@@ -79,8 +79,8 @@ export interface Frame {
   }[]
   /** In the order the scene itself hears them. */
   readonly presses: readonly Press[]
-  /** Whether the scene handles a message itself. */
-  readonly accepts: (tag: string) => boolean
+  /** Whether the scene handles this very message. The contacts of two solvers have one tag. */
+  readonly accepts: (type: Message.Any) => boolean
   /** Hand the scene a message, which it handles or passes on. */
   readonly tell: (message: { readonly _tag: string }) => void
 }

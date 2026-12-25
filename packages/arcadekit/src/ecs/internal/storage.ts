@@ -101,6 +101,13 @@ export const uncell = (field: Field, held: unknown) => field.kind === "bool" ? h
 
 type Cellular = Readonly<Record<string, unknown>>
 
+/** The fields somebody gave. What a rule sees has them on its prototype, and can be given as it is. */
+function fieldsIn(given: object): Cellular {
+  const found: Record<string, unknown> = Object.create(null)
+  for (const name in given) found[name] = (given as Cellular)[name]
+  return found
+}
+
 /** The cells of one row. Values given come first, then the preset of the definition, then the field's own. */
 export function cellsOf(component: Component.Any, given: unknown, preset?: unknown): unknown {
   switch (component.kind) {
@@ -108,7 +115,7 @@ export function cellsOf(component: Component.Any, given: unknown, preset?: unkno
       if (given !== undefined && given !== true && (given === null || typeof given !== "object")) {
         throw new TypeError(`${component.name} takes its fields`)
       }
-      const said = (given === true ? {} : given ?? {}) as Cellular, chosen = (preset ?? {}) as Cellular
+      const said = fieldsIn(given === true ? {} : given ?? {}), chosen = (preset ?? {}) as Cellular
       const row: Record<string, unknown> = Object.create(null)
       for (const group of [said, chosen]) {
         for (const name of Object.keys(group)) {

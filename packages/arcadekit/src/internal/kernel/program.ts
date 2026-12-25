@@ -657,7 +657,6 @@ export function program(root: Record_, {
         Object.fromEntries(actions.map(action => [action, received(hears, input, live, player, action)]))
       const seats = roster.map((player, slot) => Object.freeze({ slot, player: player as PlayerId, input: reading(player) }))
       const stream = streams(state.seed, node.path, now)
-      const accepts = (tag: string) => scene.update?.[tag] !== undefined
       return {
         tick: now,
         dt,
@@ -672,10 +671,12 @@ export function program(root: Record_, {
         input: Object.fromEntries(actions.map(action => [action, strongest(hears, input, live, action)])),
         seats,
         presses: presses(live),
-        accepts,
-        tell: message => accepts(message._tag)
-          ? run(live, message._tag, scene.update![message._tag], { body: message })
-          : run(live, "world", $ => $.emit(message._tag, message))
+        accepts: type => scene.codecs?.messages?.[type.tag] === type,
+        tell: message => {
+          const handler = scene.update?.[message._tag]
+          if (handler) run(live, message._tag, handler, { body: message })
+          else run(live, "world", $ => $.emit(message._tag, message))
+        }
       }
     }
 

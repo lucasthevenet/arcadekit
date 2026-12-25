@@ -287,13 +287,13 @@ export interface Said {
 export interface Doing<S extends readonly unknown[], E extends Messages, T extends Messages> {
   /** Tell an entity a message in `sends`. What it has that accepts the message handles it once this rule is through. */
   readonly send: <const M extends Said>(
-    to: Id | Component.Any, message: (M & MessageOf<T>) | `List ${M["_tag"]} in sends of this rule`
+    to: Id | Component.Any, message: M extends MessageOf<T> ? M : `List ${M["_tag"]} in sends of this rule`
   ) => undefined
   /** Tell the scene a message in `emits`. The scene accepts it to handle it, or emits it to pass it to other scenes. */
-  readonly emit: <const M extends Said>(message: (M & MessageOf<E>) | `List ${M["_tag"]} in emits of this rule`) => undefined
+  readonly emit: <const M extends Said>(message: M extends MessageOf<E> ? M : `List ${M["_tag"]} in emits of this rule`) => undefined
   /** Make an entity of a kind in `spawns`. Its id is good at once. Rules meet it from the next phase on. */
   readonly spawn: <D extends Kind>(
-    kind: (D & S[number]) | `List ${NameOf<D>} in spawns of this rule`, ...props: SpawnArgs<D>
+    kind: D extends S[number] ? D : `List ${NameOf<D>} in spawns of this rule`, ...props: SpawnArgs<D>
   ) => Id
   readonly relate: (source: Id, relation: Relation.Any, target: Id) => undefined
   readonly unrelate: (source: Id, relation: Relation.Any, target: Id) => undefined

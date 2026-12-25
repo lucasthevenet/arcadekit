@@ -182,7 +182,7 @@ export interface Record_ {
   /** What happens when another scene emits, by `"Scene.Message"`. */
   readonly on?: Handlers
   readonly step?: Handler
-  /** What the checkpoint encodes with. The tick never looks at them. */
+  /** What the checkpoint encodes with. A tick asks only which solver a contact in `messages` comes from. */
   readonly codecs?: {
     readonly model?: Schema.ConstraintCodec<unknown, unknown>
     readonly messages?: Readonly<Record<string, Schema.ConstraintCodec<unknown, unknown>>>
