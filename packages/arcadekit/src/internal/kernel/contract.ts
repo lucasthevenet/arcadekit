@@ -243,8 +243,39 @@ interface LerpSession<U> {
 }
 
 /**
- * `lerp` beside every read of a view that is drawn between two ticks, which is a renderer's. An HTML view is drawn once
- * per commit and has nothing to blend.
+ * What to show of a value `alpha` of the way from `previous`, which the last tick showed, to `now`. The two are the same
+ * when nothing was there at the last tick.
+ */
+type Mix<A, B> = (previous: A, now: A, alpha: number) => B
+
+/** Blend any value of a model. Without a scene before it, `read` is given the model of the view's own scene. */
+interface BetweenOwn<S extends Shape, None = never> {
+  <A, B>(read: (model: S["model"]) => A, mix: Mix<A, B>): B | None
+}
+
+/** Blend any value of what a scene shares, read as `get` beside it reads that scene. */
+interface BetweenUsed<U> {
+  <C extends Exclude<Readable<Used<U>>, Collection>, A, B>(
+    scene: C, read: (shared: ShapeIn<C>["shares"]) => A, mix: Mix<A, B>
+  ): C extends Mandatory<U> ? B : B | undefined
+  <C extends Extract<Readable<Used<U>>, Collection>, A, B>(
+    scene: C, key: ShapeIn<C>["key"], read: (shared: ShapeIn<C>["shares"]) => A, mix: Mix<A, B>
+  ): B | undefined
+}
+
+/** The same for the state of a session that this view does not read by itself. */
+interface BetweenSession<U> {
+  <C extends Exclude<Extract<Readable<Used<U>>, Visible<"simulation">>, Collection>, A, B>(
+    scene: C, read: (shared: ShapeIn<C>["shares"]) => A, mix: Mix<A, B>
+  ): B | undefined
+  <C extends Extract<Readable<Used<U>>, Visible<"simulation"> & Collection>, A, B>(
+    scene: C, key: ShapeIn<C>["key"], read: (shared: ShapeIn<C>["shares"]) => A, mix: Mix<A, B>
+  ): B | undefined
+}
+
+/**
+ * `lerp` and `between` beside every read of a view that is drawn between two ticks, which is a renderer's. An HTML view
+ * is drawn once per commit and has nothing to blend.
  */
 export type Blending<S extends Shape, U, Also> =
   BlendingOf<S, U | { readonly [I in keyof Also]: Optional<Also[I]> }>
@@ -260,9 +291,23 @@ type BlendingOf<S extends Shape, U> = {
    * the two are the same and the scene stands still. A scene that was not there is shown where it is.
    */
   readonly lerp: LerpOwn<S, number> & LerpUsed<U>
+  /**
+   * `lerp` for anything that is not one number: a rotation, an angle, a position, a list whose things come and go.
+   *
+   * `h.between(m => m.facing, Quat.slerp)` hands `mix` what `read` gives of the previous model, what it gives of this
+   * one, and `alpha`, and returns what `mix` does. Name another scene in front, as in `lerp`. `mix` sees both values, so
+   * it is also where a thing that was put somewhere else is kept from flying there. A view may run more than once for a
+   * frame, so `read` and `mix` must be pure.
+   */
+  readonly between: BetweenOwn<S> & BetweenUsed<U>
 } & (S["tier"] extends "local"
-  ? { readonly predicted: { readonly lerp: LerpSession<U> } }
-  : { readonly confirmed: { readonly lerp: LerpOwn<S, number | undefined> & LerpSession<U> } })
+  ? { readonly predicted: { readonly lerp: LerpSession<U>; readonly between: BetweenSession<U> } }
+  : {
+    readonly confirmed: {
+      readonly lerp: LerpOwn<S, number | undefined> & LerpSession<U>
+      readonly between: BetweenOwn<S, undefined> & BetweenSession<U>
+    }
+  })
 
 /** What one scene may send another. From outside, only a player's input reaches a simulation. */
 type Sendable<From extends Tier, C> = From extends "local"

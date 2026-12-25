@@ -278,6 +278,45 @@ A blend starts from what the last tick **showed**, not from what a rollback late
 
 A teleport is blended like any other movement. Read `get` instead of `lerp` for a tick in which a thing should jump.
 
+### Blend an angle, a rotation or a list
+
+`lerp` blends one number. `between` blends anything else. It reads a scene the way `lerp` does, and takes one more function at the end. That function gets the value the last tick showed, the value now, and how far the display is between the two, from 0 to 1. What it returns is what `between` returns.
+
+```ts
+import { Scalar } from "arcadekit/math"
+
+const Crate = Schema.Struct({ id: Schema.Int, x: Schema.Finite })
+const Belt = Scene.simulation({
+  name: "Belt",
+  model: Schema.Struct({ heading: Schema.Finite, crates: Schema.Array(Crate) })
+})
+const BeltLogic = Belt.logic({ init: () => ({ heading: 0, crates: [] }) })
+const BeltView = Canvas.scene(BeltLogic).make({
+  size: [320, 180],
+  view: h => {
+    const heading = h.between(m => m.heading, Scalar.lerpAngle)
+    const crates = h.between(m => m.crates, (before, now, alpha) =>
+      now.map(crate => {
+        const last = before.find(({ id }) => id === crate.id) ?? crate
+        return { ...crate, x: Scalar.lerp(last.x, crate.x, alpha) }
+      }))
+    return [
+      h.circle("compass", {
+        x: 160 + 20 * Math.sin(heading), y: 40 - 20 * Math.cos(heading), radius: 4, fill: "#137c72"
+      }),
+      ...crates.map(({ id, x }) =>
+        h.rect(`crate-${id}`, { x, y: 90, width: 16, height: 16, fill: "#137c72" }))
+    ]
+  }
+})
+```
+
+`Scalar.lerpAngle`, `Vec2.lerp`, `Vec3.lerp` and `Quat.slerp` from [`arcadekit/math`](/guides/math/) fit as they are. An angle and a rotation then turn the short way round.
+
+A list has to match its things by their id, because one may come or go between two ticks. Above, a crate that has just come is drawn where it is. The function sees both values, so it can also spot a teleport and return the value now.
+
+`h.predicted.between` and `h.confirmed.between` blend the other state. Keep the function pure, because a view can run more than once for a frame.
+
 ## Resolve every player in one scene
 
 Some rules need the controls of all players at the same moment. In a fighting game, two punches in one tick must both land. Leave out the key, so that all members share one scene, and read `$.seats` in `step`.

@@ -1,12 +1,13 @@
 /**
- * What `h.lerp` blends: the view's own model and the models it reads of a session, between what the last tick showed
- * and this one. A frame at the start of a tick has to show what the frame at the end of the tick before it did,
- * whatever the session did in between, or the picture jumps.
+ * What `h.lerp` and `h.between` blend: the view's own model and the models it reads of a session, between what the last
+ * tick showed and this one. A frame at the start of a tick has to show what the frame at the end of the tick before it
+ * did, whatever the session did in between, or the picture jumps.
  */
 import { Effect, Schema, type Scope } from "effect"
 import { describe, expect, it } from "vitest"
 import { Input, Message, Scene, Session } from "arcadekit"
 import { Canvas } from "arcadekit/browser"
+import { Quat, Scalar, Vec3 } from "arcadekit/math"
 import { Story } from "arcadekit/testing"
 import type { AnyPanel } from "../packages/arcadekit/src/internal/kernel/paint.js"
 import { inRoom, pressing, type Room } from "./scene-room.ts"
@@ -55,11 +56,13 @@ const pageOf = () => {
   })
   return { view, seen }
 }
-const inside = { own: 0, agreed: undefined as number | undefined }
+const inside = { own: 0, agreed: undefined as number | undefined, between: [] as (number | undefined)[] }
+const numbers = (previous: number, now: number, alpha: number) => previous + alpha * (now - previous)
 const DuelPanel = Canvas.scene(DuelLogic).make({
   view: h => {
     inside.own = h.lerp(m => m.theirs)
     inside.agreed = h.confirmed.lerp(m => m.theirs)
+    inside.between = [h.between(m => m.theirs, numbers), h.confirmed.between(m => m.theirs, numbers)]
     return null
   }
 })
@@ -111,6 +114,61 @@ describe("a session of this machine", () => {
       yield* story.tick(2)
       yield* frames
       expect(drawn).toEqual([20, 25, 30, 30, 30, 30, 30, 30, 30, 30, 35, 40])
+    }))))
+})
+
+describe("a value that is not one number", () => {
+  /** A belt that turns while its rocks travel along it. One that falls off its end makes room for a new one. */
+  const Rocks = Schema.Array(Schema.Struct({ id: Schema.Int, x: Schema.Finite }))
+  const Belt = Scene.simulation({
+    name: "Belt",
+    model: Schema.Struct({ facing: Quat.schema, at: Vec3.schema, rocks: Rocks }),
+    shares: ({ model: { rocks } }) => ({ rocks })
+  })
+  const turned = (degrees: number) => Quat.fromAxisAngle(Vec3.unitY, Scalar.radians(degrees))
+  const BeltLogic = Belt.logic({
+    init: () => ({ facing: turned(330), at: Vec3.zero, rocks: [{ id: 1, x: 60 }, { id: 2, x: 20 }] }),
+    step: $ => $.evolve({
+      facing: facing => Quat.multiply(turned(20), facing),
+      at: at => Vec3.add(at, Vec3.make(0, 4, 8)),
+      rocks: rocks => rocks.map(({ id, x }) => x < 80 ? { id, x: x + 20 } : { id: id + 2, x: 0 })
+    })
+  })
+
+  it("is blended by the function the view gives, in every read that has a lerp", () =>
+    Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+      const byId = (previous: typeof Rocks.Type, now: typeof Rocks.Type, alpha: number) =>
+        now.map(({ id, x }) => ({ id, x: Scalar.lerp(previous.find(rock => rock.id === id)?.x ?? x, x, alpha) }))
+      let facing = Quat.identity, at = Vec3.zero, rocks: unknown[] = [], absent: string | undefined
+      const BeltPanel = Canvas.scene(BeltLogic).make({
+        view: h => {
+          facing = h.between(m => m.facing, Quat.slerp)
+          at = h.between(m => m.at, Vec3.lerp)
+          rocks.push(h.between(m => m.rocks, byId), h.confirmed.between(m => m.rocks, byId))
+          return null
+        }
+      })
+      const view = Canvas.scene(Page.logic({
+        uses: [Scene.optional(Belt), Scene.optional(Duel)], children: () => ({ belt: Session.local(BeltLogic) })
+      })).make({
+        size: [10, 10],
+        view: h => {
+          rocks = [h.between(Belt, b => b.rocks, byId), h.predicted.between(Belt, b => b.rocks, byId)]
+          absent = h.between(Duel, d => d.mine, () => "blended")
+          return h.children.belt(BeltPanel)
+        }
+      })
+      const story = yield* Story.run(view, { actions: [Pad] })
+      yield* story.tick(2)
+      yield* paint(story, Page, view, 0.25)
+      // From 350 degrees to 10 the short way round, a quarter of it done.
+      const ahead = (rotation: Quat.Quat) => Quat.rotate(rotation, Vec3.unitZ)
+      expect(Vec3.distance(ahead(facing), ahead(turned(355)))).toBeCloseTo(0, 12)
+      expect(at).toEqual(Vec3.make(0, 5, 10))
+      // The second rock is on its way, and the one that has just come is where it is.
+      const drawn = [{ id: 3, x: 0 }, { id: 2, x: 45 }]
+      expect(rocks).toEqual([drawn, drawn, drawn, drawn])
+      expect(absent).toBeUndefined()
     }))))
 })
 
@@ -200,6 +258,7 @@ describe("a session that predicts", () => {
     readonly agreed: number
     readonly own: number
     readonly ownAgreed: number
+    readonly between: readonly (number | undefined)[]
   }
 
   /** Draw one tick from its first moment to its last. */
@@ -208,7 +267,7 @@ describe("a session that predicts", () => {
       yield* paint(room.story, Page, view, alpha)
       return {
         mine: seen.shown[0]!, theirs: seen.shown[1]!, agreed: seen.agreed[1]!,
-        own: inside.own, ownAgreed: inside.agreed!
+        own: inside.own, ownAgreed: inside.agreed!, between: inside.between
       } satisfies Frame
     }))
 
@@ -243,7 +302,10 @@ describe("a session that predicts", () => {
     expect(rising).toEqual([...rising].sort((a, b) => a - b))
     expect(falling).toEqual([...falling].sort((a, b) => b - a))
     // A view inside the session blends the same prediction, and the confirmed model beside it never goes back.
-    for (const { theirs, agreed, own, ownAgreed } of ticks.flat()) expect([own, ownAgreed]).toEqual([theirs, agreed])
+    for (const { theirs, agreed, own, ownAgreed, between } of ticks.flat()) {
+      expect([own, ownAgreed]).toEqual([theirs, agreed])
+      expect(between).toEqual([theirs, agreed])
+    }
     const agreed = ticks.flat().map(frame => frame.agreed)
     expect(agreed).toEqual([...agreed].sort((a, b) => a - b))
     expect(agreed.at(-1)).toBe(end)
