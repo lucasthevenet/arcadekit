@@ -27,7 +27,7 @@ const Rider = Schema.Struct({
   /** What is left of a knock by the other rider, 0 to 1, and the side it pushes to. */
   sway: Schema.Finite,
   pushed: Schema.Finite,
-  /** Ticks since the fall, or null while riding. */
+  /** Ticks since the fall, or null while riding. The pose stays as it was at the fall, and the speed dies away. */
   fallen: Schema.NullOr(Schema.Struct({ ticks: Schema.Int, cause: Cause })),
   /** Seconds on the clock at the line, worked out between two ticks. */
   finished: Schema.NullOr(Schema.Finite)
@@ -35,12 +35,13 @@ const Rider = Schema.Struct({
 export type Rider = typeof Rider.Type
 
 const Car = Schema.Struct({
+  /** Its place in the ride's plan. No other car of the same ride ever gets it. */
   id: Schema.Int,
   s: Schema.Finite,
   u: Schema.Finite,
   v: Schema.Finite,
   direction: Schema.Literals([-1, 1]),
-  /** Which paint it wears, and the speed it likes. */
+  /** Which paint it wears, and the speed it likes. One that likes 0 is parked. */
   paint: Schema.Int,
   cruise: Schema.Finite,
   /** The metre of road where it should meet the rider, whatever the rider's speed. */
@@ -50,57 +51,100 @@ const Car = Schema.Struct({
 })
 export type Car = typeof Car.Type
 
-/** A stone that fell on the road, or a cone. `y` is the height of its middle above the road. */
+/** A car that has yet to come. It enters the road out of sight, in time for the metre where it meets the rider. */
+const Meeting = Schema.Struct({
+  id: Schema.Int,
+  meet: Schema.Finite,
+  direction: Schema.Literals([-1, 1]),
+  cruise: Schema.Finite,
+  paint: Schema.Int
+})
+export type Meeting = typeof Meeting.Type
+
+/** A stone from the hill, or a cone. `y` is the height of its middle above the road's edge. */
 const Prop = Schema.Struct({
   id: Schema.Int,
   kind: Schema.Literals(["stone", "cone"]),
   s: Schema.Finite,
   u: Schema.Finite,
   y: Schema.Finite,
+  /** While a stone waits on the hill, these are the speeds it will start with. */
   vs: Schema.Finite,
   vu: Schema.Finite,
   vy: Schema.Finite,
+  /** The radius of a stone or the height of a cone, in metres. */
   size: Schema.Finite,
+  /** How far it has turned, in radians. */
   spin: Schema.Finite,
   resting: Schema.Boolean
 })
 export type Prop = typeof Prop.Type
 
+const Event = Schema.Struct({
+  kind: Schema.Literals(["rocks", "works"]),
+  /** The first and the last metre that is blocked. */
+  start: Schema.Finite,
+  end: Schema.Finite,
+  /** The middle of the way through, in metres right of the road's middle. It is free for a metre to either side. */
+  way: Schema.Finite,
+  /** Seconds the stones need until all of them lie still. */
+  lead: Schema.Finite,
+  stage: Schema.Literals(["waiting", "begun", "cleared"])
+})
+export type Event = typeof Event.Type
+
 const state = Schema.Struct({
-  /** Ticks since the picture opened. The clock on the screen is `time`, in seconds. */
+  /** Ticks since the picture opened. */
   ticks: Schema.Int,
+  /** Seconds the world has moved. Unlike `time` they run on after the line, at the pace of the world. */
+  clock: Schema.Finite,
+  /** The clock on the screen, in seconds. It stops at the line and at a fall. */
   time: Schema.Finite,
-  /** 1 is real time. After the line the world slows down and then stands still. */
+  /** 1 is real time. After the line the world slows down to 0.24, and once a fall has been watched it stands still. */
   pace: Schema.Finite,
   player: Rider,
   rival: Rider,
   cars: Schema.Array(Car),
+  /** The cars that have yet to come, nearest first. */
+  ahead: Schema.Array(Meeting),
   props: Schema.Array(Prop),
+  event: Schema.NullOr(Event),
   /** Points for sliding, and for everything else. */
   slides: Schema.Finite,
   points: Schema.Int,
   /** Close passes and cleared events in a row, 1 to 3, and the ticks until the row ends. */
   chain: Schema.Int,
   linked: Schema.Int,
-  /** The slide that is going on, or the last one for a moment after it ended. */
+  /** The slide that is going on or the last one, and the ticks since it ended. No metres before the first. */
   run: Schema.Struct({ metres: Schema.Finite, points: Schema.Finite, since: Schema.Int }),
   topSpeed: Schema.Finite,
   /** The least room left to a car, in metres between the two bodies, or null before the first pass. */
   closest: Schema.NullOr(Schema.Finite),
-  overtook: Schema.Boolean
+  overtook: Schema.Boolean,
+  /** No bend before this metre is warned about again. */
+  warned: Schema.Finite,
+  /** The ride is steered by thumbs on a glass, so no thumb at all means a tuck. */
+  glass: Schema.Boolean
 })
 export type RideState = typeof state.Type
 
 /** A car went by with little room. `between` is true when two were passed at once. */
-export class Passed extends Message.make("Passed", { points: Schema.Int, side: Schema.Finite, between: Schema.Boolean }) {}
+export class Passed extends Message.make("Passed", {
+  points: Schema.Int, side: Schema.Finite, between: Schema.Boolean
+}) {}
 export class Overtook extends Message.make("Overtook", { points: Schema.Int }) {}
-export class Cleared extends Message.make("Cleared", { points: Schema.Int, what: Schema.Literals(["rocks", "works"]) }) {}
+export class Cleared extends Message.make("Cleared", {
+  points: Schema.Int, what: Schema.Literals(["rocks", "works"])
+}) {}
 /** A bend is near that this speed will not hold. */
 export class Warned extends Message.make("Warned") {}
 /** What a beginner should try next. */
 export class Advised extends Message.make("Advised", { what: Schema.Literals(["tuck", "slide"]) }) {}
 export class Bumped extends Message.make("Bumped", { force: Schema.Finite }) {}
-export class Crashed extends Message.make("Crashed", { cause: Cause, advice: Schema.Literals(["fast", "cut", "none"]) }) {}
+/** `advice` says what went wrong at an edge: the bend was taken too fast, or its inside was cut. */
+export class Crashed extends Message.make("Crashed", {
+  cause: Cause, advice: Schema.Literals(["fast", "cut", "none"])
+}) {}
 export class Finished extends Message.make("Finished", {
   time: Schema.Finite,
   points: Schema.Int,
@@ -130,7 +174,9 @@ export const Ride = Scene.simulation({
   emits: [Passed, Overtook, Cleared, Warned, Advised, Bumped, Crashed, Finished],
   invariants: {
     Forward: ({ model }) => model.player.v >= 0 && model.rival.v >= 0,
-    Eased: ({ model }) => [model.player, model.rival].every(r => r.tuck >= 0 && r.tuck <= 1 && r.slide >= 0 && r.slide <= 1),
-    Chain: ({ model }) => model.chain >= 1 && model.chain <= 3
+    Eased: ({ model }) =>
+      [model.player, model.rival].every(r => r.tuck >= 0 && r.tuck <= 1 && r.slide >= 0 && r.slide <= 1),
+    Chain: ({ model }) => model.chain >= 1 && model.chain <= 3,
+    Traffic: ({ model }) => model.cars.length <= 3
   }
 })

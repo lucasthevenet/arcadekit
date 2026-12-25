@@ -1,6 +1,6 @@
-import { fbm } from "../world/noise.ts"
+import { waves } from "./relief.ts"
 import type { Course } from "./courses.ts"
-import { build, clamp, halfWidth, mix, smooth, type Segment } from "./road.ts"
+import { build, halfWidth, mix, smooth, type Segment } from "./road.ts"
 
 /** A bend eases in, holds its radius and eases out again. Positive radii turn right. */
 const bend = (ease: number, radius: number, hold: number, enter: number, leave: number): readonly Segment[] => [
@@ -12,23 +12,27 @@ const straight = (ease: number, length: number, grade: number): readonly Segment
   [length, 0, grade]
 ]
 
+// The road leaves the hills towards the sun, winds into two gullies and out again, and ends along the shore. It never
+// turns more than a right angle away from the coast, so it cannot cross itself.
 const segments: readonly Segment[] = [
-  ...straight(30, 40, 0.17),
-  ...bend(18, 48, 46, 0.16, 0.15),
-  ...straight(22, 52, 0.21),
-  ...bend(26, -76, 44, 0.19, 0.16),
-  ...straight(24, 104, 0.225),
-  ...bend(20, -37, 42, 0.17, 0.13),
-  ...straight(22, 36, 0.21),
-  ...bend(20, 39, 74, 0.16, 0.125),
-  ...straight(24, 46, 0.22),
-  ...bend(22, -60, 42, 0.18, 0.155),
-  ...straight(20, 30, 0.18),
-  ...bend(18, -68, 18, 0.17, 0.165),
-  ...straight(24, 84, 0.21),
-  ...bend(22, 72, 10, 0.19, 0.185),
-  ...straight(24, 130, 0.17),
-  ...straight(24, 140, 0.22)
+  ...straight(30, 38, 0.155),
+  ...bend(26, -92, 24, 0.17, 0.165),
+  ...straight(24, 40, 0.2),
+  ...bend(22, 57, 42, 0.175, 0.155),
+  ...straight(22, 26, 0.19),
+  ...bend(20, -36, 29, 0.165, 0.13),
+  ...straight(22, 98, 0.22),
+  ...bend(26, 86, 56, 0.185, 0.17),
+  ...straight(26, 30, 0.205),
+  ...bend(20, 41, 22, 0.165, 0.14),
+  ...bend(30, -40, 44, 0.135, 0.13),
+  ...straight(22, 90, 0.215),
+  ...bend(22, 65, 24, 0.18, 0.17),
+  ...straight(22, 32, 0.2),
+  ...bend(26, -124, 38, 0.18, 0.175),
+  ...straight(24, 118, 0.165),
+  ...straight(40, 44, 0.07),
+  ...bend(26, 66, 62, 0.05, 0.035)
 ]
 
 /** Read a table of [metre, value] with an eased step between its rows. */
@@ -40,55 +44,68 @@ export function table(rows: readonly (readonly [number, number])[], s: number) {
   return mix(from, to, smooth(a, b, s))
 }
 
-// How high the hill on the right stands, and how far the ground on the left stays level before it drops to the sea.
-const hill = [[0, 1], [160, 1], [230, 0.6], [300, 0.16], [400, 0.08], [470, 0.12], [540, 1], [640, 1], [740, 0.5], [860, 0.55], [980, 0.3], [1100, 0.1], [1240, 0.05]] as const
-const ledge = [[0, 0], [265, 0], [300, 1], [385, 1], [415, 0], [840, 0], [890, 0.8], [1040, 0.7], [1240, 0.45]] as const
+// How many metres of the slope on the right were cut away for the road, and how far the ground on the left stays level.
+const cut = [
+  [0, 2.6], [90, 1.6], [170, 1], [215, 3.2], [300, 4.4], [345, 1.2], [420, 0.7], [470, 2.8], [560, 1.5], [640, 4.6],
+  [690, 1.6], [760, 1], [835, 3.4], [910, 1.4], [980, 1.1], [1060, 2.2], [1130, 0.8], [1290, 2.6]
+] as const
+const ledge = [
+  [0, 4], [70, 3], [150, 7], [215, 3.4], [300, 2.2], [350, 6], [400, 9], [455, 3], [560, 5], [640, 2], [700, 4],
+  [765, 9], [830, 3], [930, 7], [985, 3.5], [1060, 6], [1150, 9], [1290, 6]
+] as const
+
+/** A straight rise that starts softly, within `soft` metres on both sides of 0. */
+const rise = (x: number, soft: number) => (x <= -soft ? 0 : x >= soft ? x : ((x + soft) * (x + soft)) / (4 * soft))
 
 function profile(s: number, u: number) {
+  const out = Math.abs(u)
   const edge = halfWidth + 0.35
-  if (Math.abs(u) <= edge) return -0.02 - 0.05 * smooth(halfWidth - 0.05, edge, Math.abs(u))
-  const d = Math.abs(u) - edge
+  if (out <= edge) return -0.02 - 0.05 * smooth(halfWidth - 0.05, edge, out)
+  const d = out - edge
+  const lumps = waves(s * 0.42 + 9, u * 0.42, 3) * 0.3 * smooth(0.9, 4, d)
+  const broad = waves(s * 0.055 + 31, u * 0.05, 2)
   if (u > 0) {
-    const broad = fbm(s * 0.07 + 3, u * 0.09)
-    const rough = fbm(s * 0.31, u * 0.35 + 40, 4)
-    const height = table(hill, s)
-    const ditch = -0.16 * Math.exp(-(((d - 0.55) / 0.35) ** 2))
-    const bank = (0.8 + 0.5 * broad) * height * Math.max(0, d - 0.9) ** 1.12 * (1 - 0.45 * smooth(6, 24, d))
-    return -0.05 + ditch + bank + rough * 0.55 * smooth(0.8, 3.5, d) * (0.4 + 0.6 * height) + broad * 2.4 * smooth(3, 14, d) * height
+    const height = table(cut, s) * (1 + 0.5 * broad)
+    const ditch = 0.17 * Math.exp(-(((d - 0.8) / 0.4) ** 2))
+    // A fresh cut is steep. Where it is high, rock breaks through and the face steps in and out.
+    const ribs = waves(s * 0.17, 3.7, 3) * 0.9 * smooth(1.5, 4, height)
+    const face = rise(d - 1.6 + ribs, 0.7) * 1.05
+    const bank = height * (1 - Math.exp(-face / Math.max(0.4, height)))
+    return -0.07 - ditch + bank + 0.3 * rise(d - 2.4, 1.5) + lumps * (0.7 + 0.25 * height)
   }
-  const broad = fbm(s * 0.05 + 90, u * 0.07)
-  const rough = fbm(s * 0.35 + 7, u * 0.4, 4)
-  const level = table(ledge, s)
-  const brink = mix(1.3, 24, level)
-  return -0.05 - 0.05 * d * smooth(0, 1.2, d) * (1 - 0.5 * level) - 0.86 * Math.max(0, d - brink) * (1 + 0.25 * broad) +
-    rough * 0.45 * smooth(1.5, 5, d) + broad * 0.8 * level * smooth(2, 8, d)
+  const level = table(ledge, s) * (1 + 0.35 * broad)
+  const hump = 0.22 * smooth(0.6, 2, d) * (1 + broad)
+  return -0.07 - 0.035 * d + hump - 0.68 * rise(d - level, 2) + lumps * (0.7 + 0.5 * smooth(0, 4, d - level))
 }
 
 // Beside the rider the tuck stands out against the sea. Behind, the road ahead shows more.
-const side = [[0, 1.9], [200, 1.9], [250, 1.7], [300, -0.7], [400, -0.7], [450, 1.9], [860, 1.9], [900, -0.7], [950, -0.7], [990, 1.9], [1240, 1.9]] as const
-const lift = [[0, 1.08], [200, 1.08], [250, 0.72], [300, 1.08], [400, 1.08], [450, 1.3], [600, 1.14], [1240, 1.08]] as const
+const side = [
+  [0, 1.5], [230, 1.5], [280, -0.7], [345, -0.7], [400, 1.7], [580, 1.5], [620, -0.7], [700, -0.7], [745, 1.7],
+  [1240, 1.6]
+] as const
+const lift = [[0, 1.08], [230, 1.08], [280, 0.86], [345, 0.86], [400, 1.2], [580, 1.1], [1240, 1.08]] as const
 
-const height = clamp((6.9 * Math.PI) / 180, 0, 1)
+const height = (6.9 * Math.PI) / 180
 const azimuth = (-32 * Math.PI) / 180
 
 export const coast: Course = {
   id: "coast",
   title: "Cape Road",
-  road: build(segments, 258),
+  road: build(segments, 222),
   start: 66,
-  finish: 1090,
-  stop: 1180,
+  finish: 1084,
+  stop: 1176,
   profile,
   view: s => [table(side, s), table(lift, s)],
   evening: {
     sun: [Math.sin(azimuth) * Math.cos(height), Math.sin(height), -Math.cos(azimuth) * Math.cos(height)],
-    sunlight: [12.4, 6.6, 2.45],
+    sunlight: [11.3, 7.5, 4.1],
     zenith: [0.13, 0.2, 0.34],
     horizon: [0.5, 0.42, 0.4],
-    glow: [1.5, 0.82, 0.38],
+    glow: [1.42, 0.96, 0.58],
     ground: [0.3, 0.21, 0.12],
     clouds: 0.5,
-    haze: 0.00016,
+    haze: 0.00013,
     hazeDepth: 420,
     hazeLevel: 0
   }

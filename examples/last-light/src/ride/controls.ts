@@ -25,5 +25,6 @@ export const Skater = Input.actions("Skater", {
     Input.pad("South"),
     Input.pad("RightTrigger"),
     zone(0.33, 0.34)
-  ])
+  ]),
+  Touch: Input.button([Input.press({ device: "touch" })])
 })

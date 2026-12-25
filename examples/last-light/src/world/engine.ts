@@ -301,10 +301,26 @@ export async function engine(
     pass.setBindGroup(1, shared.nothing)
     pass.setPipeline(sky)
     pass.draw(3)
-    for (const layer of layers) layer.clear?.(pass)
     pass.end()
+    finish.air(encoder, groups.picture, maps)
 
-    finish.encode(encoder, groups.picture, maps, picture, context.getCurrentTexture().createView())
+    // Smoke fades out where it meets the world, so this pass can read the depth it is tested against.
+    const clear = encoder.beginRenderPass({
+      label: "clear",
+      colorAttachments: [
+        { view: targets.color, loadOp: "load", storeOp: "store" },
+        { view: targets.motion, loadOp: "load", storeOp: "store" }
+      ],
+      depthStencilAttachment: { view: targets.depth, depthReadOnly: true }
+    })
+    clear.setBindGroup(0, groups.picture)
+    clear.setBindGroup(1, shared.nothing)
+    clear.setBindGroup(2, maps)
+    clear.setBindGroup(3, targets.behind)
+    for (const layer of layers) layer.clear?.(clear)
+    clear.end()
+
+    finish.finish(encoder, groups.picture, maps, context.getCurrentTexture().createView())
     device.queue.submit([encoder.finish()])
     last = { steady, time, ride: state.ride }
     count++

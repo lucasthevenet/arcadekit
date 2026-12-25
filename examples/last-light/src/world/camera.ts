@@ -1,13 +1,21 @@
 import { clamp, mix, place, smooth } from "../road/road.ts"
 import type { Course } from "../road/courses.ts"
 import { ease, lens, pull, spring, type Lens } from "./math.ts"
-import { add, scale, type Vec } from "./mesh.ts"
+import { add, scale, sub, type Vec } from "./mesh.ts"
 import type { SceneState } from "./scene.ts"
 
 /** Where a fallen rider's body is, once the ride is over for it. */
 export interface Fallen {
   readonly at: Vec
   readonly way: Vec
+}
+
+/** A place to look from in place of the chase, in metres to the player's right, up, and ahead. */
+export interface Stand {
+  readonly eye: Vec
+  readonly target: Vec
+  /** The horizontal angle in radians. */
+  readonly fov: number
 }
 
 /** A camera that somebody seems to hold while riding along. It never feeds back into the rules. */
@@ -22,11 +30,23 @@ export function chase() {
   let turn = 0
   const sway = { gap: spring(), side: spring(), yaw: spring(), nod: spring(), lift: spring() }
   let last = { v: 0, knock: 0 }
-  let fall: { eye: Vec; target: Vec } | undefined
+  let fall: { at: Vec; eye: Vec; target: Vec } | undefined
 
-  function follow(course: Course, state: SceneState, fallen: Fallen | null, dt: number, cut: boolean, aspect: number): Lens {
+  function follow(
+    course: Course,
+    state: SceneState & { readonly stand?: Stand },
+    fallen: Fallen | null,
+    dt: number,
+    cut: boolean,
+    aspect: number
+  ): Lens {
     const { road } = course
     const p = state.player
+    if (state.stand) {
+      const { eye, target, fov } = state.stand
+      const at = ([right, up, ahead]: Vec): Vec => place(road, p.s + ahead, p.u + right, up)
+      return lens(at(eye), at(target), fov, aspect)
+    }
     if (cut) {
       fall = undefined
       last = { v: p.v, knock: Math.floor(p.s / 5.5) }
@@ -38,7 +58,7 @@ export function chase() {
     const k = road.curvature(p.s)
     const goal = {
       bend: smooth(1 / 150, 1 / 70, sharpest),
-      back: mix(2.7 + 0.45 + 0.022 * (p.v - 18) + 0.55 * (1 - p.tuck), 3.8, p.slide),
+      back: mix(2.75 + 0.022 * (p.v - 18) + 0.5 * (1 - p.tuck), 3.35, p.slide),
       side: course.view(p.s)[0] * (1 - p.slide) * (1 - 0.62 * bend),
       height: mix(course.view(p.s)[1] + 0.12 * (1 - p.tuck), 0.96, p.slide),
       roll: -2.3 * k - 0.004 * p.carve,
@@ -72,28 +92,29 @@ export function chase() {
     const ahead = road.at(p.s + clamp(p.v * 0.9, 12, 28))
     const here = road.at(p.s)
     const off = Math.atan2(Math.sin(ahead.heading - here.heading), Math.cos(ahead.heading - here.heading))
-    turn = to(turn, clamp(off * 0.62, -0.36, 0.36) * bend, 5)
+    turn = to(turn, clamp(off * 0.28, -0.12, 0.12) * bend, 5)
 
     const away = back + sway.gap.value
     let eye = place(road, p.s - away, u + side + sway.side.value, height + sway.lift.value) as Vec
     const rider = place(road, p.s, p.u, 0.66)
     const far = place(road, p.s + 7, u * 0.6, 0.7)
-    let target: Vec = add(scale(rider, 0.76), scale(far, 0.24))
+    let target: Vec = add(scale(rider, 0.84), scale(far, 0.16))
     const swing = turn + sway.yaw.value * 0.2
     const look = add(target, scale(eye, -1))
     const [c, s] = [Math.cos(swing), Math.sin(swing)]
-    target = add(eye, [look[0] * c - look[2] * s, look[1] + sway.nod.value + 0.6 * here.grade * away, look[0] * s + look[2] * c])
+    const down = look[1] + sway.nod.value + 0.6 * here.grade * away
+    target = add(eye, [look[0] * c - look[2] * s, down, look[0] * s + look[2] * c])
 
     if (fallen) {
-      fall ??= { eye, target }
-      const behind = add(fallen.at, scale(fallen.way, -3))
-      const goalEye: Vec = [behind[0], Math.max(behind[1], fallen.at[1]) + 1.1, behind[2]]
-      fall = {
-        eye: fall.eye.map((n, i) => ease(n, goalEye[i]!, 2.8, dt)) as unknown as Vec,
-        target: fall.target.map((n, i) => ease(n, fallen.at[i]!, 8, dt)) as unknown as Vec
-      }
-      eye = fall.eye
-      target = fall.target
+      // Slide along with the body, a little behind it and to one side, and let its bounces pass.
+      fall ??= { at: fallen.at, eye: sub(eye, fallen.at), target: sub(target, fallen.at) }
+      const { way } = fallen
+      const toward = (now: Vec, goal: Vec, rate: number): Vec => add(goal, scale(sub(now, goal), Math.exp(-rate * dt)))
+      const at = toward(fall.at, fallen.at, 11)
+      const beside: Vec = [-way[0] * 2.7 - way[2] * 0.9, 1.05, -way[2] * 2.7 + way[0] * 0.9]
+      fall = { at, eye: toward(fall.eye, beside, 1.8), target: toward(fall.target, [0, 0, 0], 5) }
+      eye = add(at, fall.eye)
+      target = add(at, fall.target)
     }
     // A tall window sees the same width of road, so it opens further up and down.
     const wide = aspect < 1 ? fov * mix(0.72, 1, aspect) : fov

@@ -49,6 +49,18 @@ export async function solidPipelines(base: Base) {
   return { still, moving, shade }
 }
 export type SolidPipelines = Awaited<ReturnType<typeof solidPipelines>>
+/** What it takes to draw things that never move. */
+export type StillPipelines = Pick<SolidPipelines, "still" | "shade">
+
+/** For meshes with cards of leaves: light falls through the gaps, which costs the early depth test. */
+export async function leafPipelines(base: Base): Promise<StillPipelines> {
+  const buffers = [vertexLayout, copyLayout]
+  const [still, shade] = await Promise.all([
+    base.scene({ label: "leaves", code, buffers, fragment: "leaves", cull: "none" }),
+    base.shade({ label: "leaves", code, buffers, vertex: "shade_leaves", fragment: "cut" })
+  ])
+  return { still, shade }
+}
 
 const draw = (pass: GPURenderPassEncoder, mesh: Uploaded, first: number, count: number) => {
   pass.setVertexBuffer(0, mesh.vertices)
@@ -56,15 +68,20 @@ const draw = (pass: GPURenderPassEncoder, mesh: Uploaded, first: number, count: 
   pass.drawIndexed(mesh.count, count, 0, 0, first)
 }
 
+/** How far a copy reaches from the place it stands on, and the side of the squares that leave the picture at once. */
+export interface Reach {
+  readonly radius: number
+  readonly bin?: number
+}
+
 /** Copies that never move. They are binned on the ground, so whole squares of them leave the picture at once. */
 export function standing(
   { kit }: Base,
-  pipelines: SolidPipelines,
+  pipelines: StillPipelines,
   label: string,
   detail: Detail,
   copies: readonly Copy[],
-  /** How far a copy reaches from the place it stands on, and the side of a bin. */
-  { radius, bin = 24 }: { readonly radius: number; readonly bin?: number }
+  { radius, bin = 24 }: Reach
 ): Layer {
   const bins = new Map<string, Copy[]>()
   for (const copy of copies) {
@@ -113,7 +130,14 @@ export function standing(
 }
 
 /** Copies placed anew for every picture. A copy keeps its `id` from picture to picture, so that its motion is known. */
-export function moving({ kit }: Base, pipelines: SolidPipelines, label: string, mesh: Mesh, most: number, radius: number) {
+export function moving(
+  { kit }: Base,
+  pipelines: Pick<SolidPipelines, "moving" | "shade">,
+  label: string,
+  mesh: Mesh,
+  most: number,
+  radius: number
+) {
   const now = new Float32Array(most * copyFloats)
   const was = new Float32Array(most * copyFloats)
   const nowBuffer = kit.vertices(`${label} now`, now)

@@ -1,10 +1,11 @@
 import { courses, type CourseId } from "../src/road/courses.ts"
 import { engine } from "../src/world/engine.ts"
 import { connect } from "../src/world/gpu.ts"
+import type { Stand } from "../src/world/camera.ts"
 import type { CarState, PropState, RiderState, SceneState } from "../src/world/scene.ts"
 
 // Draws one moment of a ride without its rules. `shot.mjs` drives it and lists the options.
-const options = new URLSearchParams(location.search)
+let options = new URLSearchParams(location.search)
 const number = (name: string, otherwise: number) => Number(options.get(name) ?? otherwise)
 const list = <T>(name: string): readonly T[] => JSON.parse(options.get(name) ?? "[]") as T[]
 
@@ -18,18 +19,15 @@ const context = canvas.getContext("webgpu")!
 context.configure({ device: kit.device, format, alphaMode: "opaque" })
 canvas.width = innerWidth * devicePixelRatio
 canvas.height = innerHeight * devicePixelRatio
-const world = await engine(kit, course, format, share => { document.title = String(share) }, (options.get("hide") ?? "").split(","))
-
-const end = number("s", 100)
-const v = number("v", 22)
-const fps = number("fps", 60)
+const hidden = (options.get("hide") ?? "").split(",")
+const world = await engine(kit, course, format, share => { document.title = String(share) }, hidden)
 
 function rider(prefix: string, s: number, time: number): RiderState {
   const get = (name: string, otherwise: number) => number(prefix + name, otherwise)
-  const speed = get("v", v)
+  const speed = get("v", number("v", 22))
   const fallen = options.has(prefix + "fallen") ? get("fallen", 0) + time : null
   return {
-    s: s + speed * (fallen === null ? time : 0),
+    s: s + speed * (fallen === null ? time : time - Math.max(0, fallen)),
     u: get("u", 1.88) + get("vu", 0) * time,
     v: speed,
     vu: get("vu", 0),
@@ -42,15 +40,19 @@ function rider(prefix: string, s: number, time: number): RiderState {
     sway: get("sway", 0),
     fallen: fallen !== null && fallen >= 0 ? fallen : null,
     cause: fallen !== null && fallen >= 0 ? "edge" : null,
-    finished: null
+    finished: options.has(prefix + "finished") ? get("finished", 0) + time : null
   }
 }
 
+const spot = (name: string) => options.get(name)!.split(",").map(Number) as unknown as Stand["eye"]
+
 /** The moment `time` seconds after the one asked for. */
-function moment(time: number): SceneState {
+function moment(time: number): SceneState & { readonly stand?: Stand } {
+  const end = number("s", 100)
   return {
+    ...(options.has("eye") && { stand: { eye: spot("eye"), target: spot("target"), fov: number("fov", 0.7) } }),
     course,
-    ride: "bench",
+    ride: options.toString(),
     player: rider("", end, time),
     rival: options.has("gap") ? rider("rival.", end + number("gap", 10), time) : null,
     cars: list<CarState>("cars").map(car => ({ ...car, s: car.s + car.v * car.direction * time })),
@@ -59,20 +61,16 @@ function moment(time: number): SceneState {
   }
 }
 
-const draw = (time: number) =>
-  world.draw(context, moment(time), 100 + time, canvas.width, canvas.height, number("share", 1))
-const warm = number("warm", 24)
-for (let i = -warm; i <= 0; i++) {
-  draw(i / fps)
+let clock = 100
+async function draw(time: number) {
+  world.draw(context, moment(time), clock + time, canvas.width, canvas.height, number("share", 1))
   await kit.device.queue.onSubmittedWorkDone()
 }
-Object.assign(window, {
-  bench: {
-    errors,
-    /** Draw one more picture, `time` seconds after the first one shown. */
-    draw: async (time: number) => {
-      draw(time)
-      await kit.device.queue.onSubmittedWorkDone()
-    }
-  }
-})
+/** Ride up to the moment that `query` describes. */
+async function show(query: string) {
+  options = new URLSearchParams(query)
+  clock += 100
+  for (let i = -number("warm", 24); i <= 0; i++) await draw(i / number("fps", 60))
+}
+await show(location.search)
+Object.assign(window, { bench: { errors, draw, show } })

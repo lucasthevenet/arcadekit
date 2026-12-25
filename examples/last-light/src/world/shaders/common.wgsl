@@ -90,33 +90,45 @@ fn ramp(a: f32, b: f32, x: f32) -> f32 { let t = clamp((x - a) / (b - a), 0., 1.
 // ---- the sky
 // Radiance from a direction, without the disc of the sun. The bake, the haze and the background all ask this.
 fn heaven(way: vec3f) -> vec3f {
-  let sun = frame.sun.xyz;
-  let toward = max(dot(way, sun), 0.);
   let height = max(way.y, 0.);
-  let level = normalize(vec2f(way.x, way.z) + vec2f(1e-5, 0.));
-  let azimuth = dot(level, normalize(sun.xz)) * .5 + .5;
-  let low = mix(frame.horizon.rgb, frame.glow.rgb, pow(azimuth, 5.));
-  let mid = mix(frame.zenith.rgb * 1.6, low, .5);
-  var sky = mix(low, mid, ramp(0., .22, height));
-  sky = mix(sky, frame.zenith.rgb, ramp(.08, .85, height));
-  // Light that dust throws forward: a wide veil and a tight one.
-  sky += frame.glow.rgb * (.9 * pow(toward, 12.) + 2.4 * pow(toward, 120.) + 6. * pow(toward, 900.));
-  return sky;
+  let level = normalize(way.xz + vec2f(1e-5, 0.));
+  let facing = dot(level, normalize(frame.sun.xz)) * .5 + .5; let sunward = facing * facing;
+  // Three layers of air that melt into each other: a warm band on the horizon, a pale middle, and the blue above.
+  let band = mix(frame.horizon.rgb * vec3f(1.2, .92, .76), pale(frame.glow.rgb, 1.4) * .95, sunward * sunward);
+  let middle = mix(frame.zenith.rgb * 1.8, band, .36);
+  let above = frame.zenith.rgb * mix(1.35, .7, height);
+  let sky = above + (middle - above) * exp(-height * 4.4) + (band - middle) * exp(-height * 11.);
+  // Light that dust throws forward: a wide golden veil, and a tight one that is almost white.
+  let off = 1. - dot(way, frame.sun.xyz); let near = 1. / (1. + 170. * off);
+  return sky + pale(frame.glow.rgb, 1.1) * .45 * exp(-off * 8.) + pale(frame.glow.rgb, .6) * 2.8 * near * sqrt(near);
 }
+// The same brightness with less of its colour, or more.
+fn pale(c: vec3f, keep: f32) -> vec3f { return mix(vec3f(luma(c)), c, keep); }
+// Two sheets of cloud. The sun stands lower than both, so they burn where they are thin or face it, and stay grey and
+// violet where they are thick.
 fn clouds(way: vec3f, sky: vec3f) -> vec3f {
-  if (way.y < .012) { return sky; }
-  let p = way.xz / (way.y + .11);
-  let sun = normalize(frame.sun.xz);
-  // Ice clouds: long threads that the high wind combs out.
-  let q = vec2f(dot(p, vec2f(.86, .5)) * .55, dot(p, vec2f(-.5, .86)) * 1.9);
-  let warp = fbm2(q * .8 + 3., 3) - .5;
-  let threads = fbm2(vec2f(q.x * 1.1 + warp * 1.6, q.y * 2.3 + warp * 2.2), 6);
-  let sheets = fbm2(q * .42 + 11.7, 4);
-  let cover = frame.zenith.w;
-  let body = ramp(.62 - .34 * cover, .98 - .22 * cover, sheets * .65 + threads * .55) * ramp(.012, .09, way.y);
-  let toward = max(dot(way, frame.sun.xyz), 0.);
-  let lit = frame.sun_light.rgb * (.026 + .10 * pow(toward, 6.) + .5 * pow(toward, 60.)) + frame.horizon.rgb * .55;
-  return mix(sky, lit, body * .62);
+  if (way.y < .004) { return sky; }
+  let cover = frame.zenith.w; let sun = normalize(frame.sun.xz);
+  let off = 1. - dot(way, frame.sun.xyz); let toward = 1. / (1. + 9. * off);
+  let gold = pale(frame.glow.rgb, mix(1.6, .75, toward)) * (.52 + 1.1 * toward + 3. / (1. + 300. * off));
+  let shade = mix(frame.zenith.rgb * 1.15, frame.horizon.rgb * vec3f(.62, .58, .56), .5) + pale(frame.glow.rgb, .6) * .22 * toward;
+
+  // High ice, combed into threads by the wind.
+  let high = way.xz / (way.y + .09);
+  let along = vec2f(dot(high, vec2f(.83, .56)) * .42, dot(high, vec2f(-.56, .83)) * 1.5);
+  let comb = along + (fbm2(along * .7 + 5.1, 3) - .5) * vec2f(.7, 1.3);
+  let threads = fbm2(comb * vec2f(1.3, 3.1), 5) * .6 + fbm2(comb * .55 + 21., 3) * .55;
+  let ice = ramp(.6 - .2 * cover, .98 - .2 * cover, threads) * ramp(.03, .2, way.y);
+  let veiled = mix(sky, sky * .55 + gold * .8, ice * .8);
+
+  // Lower banks that lie flat along the horizon. A second look towards the sun finds the edges that it reaches.
+  let low = way.xz / (way.y + .06) * .42;
+  let bank = low + (fbm2(low * .8 + 40., 3) - .5) * vec2f(.7, -.6);
+  let here = fbm2(bank, 5); let beyond = fbm2(bank + sun * .16, 4);
+  let edge = .62 - .22 * cover;
+  let body = ramp(edge, edge + .1, here) * ramp(.012, .06, way.y); let thick = ramp(edge + .02, edge + .24, here);
+  let rim = clamp((here - beyond) * 6. + .45, 0., 1.) * (1. - thick * .7);
+  return mix(veiled, shade + gold * rim * rim, body * mix(.5, .95, thick));
 }
 fn sky_uv(way: vec3f) -> vec2f {
   // Rows crowd at the horizon, where the picture changes most.

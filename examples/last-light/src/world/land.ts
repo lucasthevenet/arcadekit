@@ -1,60 +1,77 @@
 import type { Course } from "../road/courses.ts"
 import type { Ground } from "../road/ground.ts"
-import { crown, halfWidth, place } from "../road/road.ts"
-import type { Base, Layer } from "./layer.ts"
-import { cross, sub, unit, type Vec } from "./mesh.ts"
-import code from "./shaders/road.wgsl?raw"
+import type { Base, Layer, Picture } from "./layer.ts"
+import landCode from "./shaders/land.wgsl?raw"
+import roadCode from "./shaders/road.wgsl?raw"
+import soilCode from "./shaders/soil.wgsl?raw"
+import { stacks } from "./seastacks.ts"
+import { country, layout, roadStrip, verge, type Block, type Shape } from "./terrain.ts"
 
-/** The road and the land around it. */
-export async function land(base: Base, course: Course, _ground: Ground): Promise<Layer> {
+interface Part {
+  readonly pipeline: GPURenderPipeline
+  readonly blocks: readonly Block[]
+  readonly vertices: GPUBuffer
+  readonly indices: GPUBuffer
+}
+
+/** The road, the land around it as far as one can see, and the rocks that stand in the sea. */
+export async function land(base: Base, course: Course, ground: Ground): Promise<Layer> {
   const { kit } = base
-  const { road, profile } = course
-  const across = [-60, -40, -28, -20, -15, -11, -8, -6, -5, -4.2, -3.75, -3.7, -2.5, -1.2, 0, 1.2, 2.5, 3.7, 3.75, 4.2, 5, 6, 8, 11, 15, 20, 28, 40, 60]
-  const rows = Math.floor(road.length / 2)
-  const points: Vec[][] = Array.from({ length: rows }, (_, r) =>
-    across.map(u => place(road, r * 2, u, Math.abs(u) <= halfWidth ? crown(u) : profile(r * 2, u)))
-  )
-  const data = new Float32Array(rows * across.length * 8)
-  points.forEach((row, r) =>
-    row.forEach((p, c) => {
-      const du = sub(row[Math.min(across.length - 1, c + 1)]!, row[Math.max(0, c - 1)]!)
-      const ds = sub(points[Math.min(rows - 1, r + 1)]![c]!, points[Math.max(0, r - 1)]![c]!)
-      data.set([...p, ...unit(cross(du, ds)), r * 2, across[c]!], (r * across.length + c) * 8)
-    })
-  )
-  const indices: number[] = []
-  for (let r = 0; r < rows - 1; r++) {
-    for (let c = 0; c < across.length - 1; c++) {
-      const a = r * across.length + c
-      indices.push(a, a + 1, a + across.length, a + 1, a + across.length + 1, a + across.length)
-    }
-  }
-  const vertices = kit.vertices("road", data)
-  const index = kit.indices("road", new Uint32Array(indices))
-  const buffers: GPUVertexBufferLayout[] = [
-    {
-      arrayStride: 32,
-      attributes: [
-        { shaderLocation: 0, offset: 0, format: "float32x3" },
-        { shaderLocation: 1, offset: 12, format: "float32x3" },
-        { shaderLocation: 2, offset: 24, format: "float32x2" }
-      ]
-    }
-  ]
-  const [solid, shade] = await Promise.all([
-    base.scene({ label: "road", code, buffers }),
-    base.shade({ label: "road", code, buffers })
+  const buffers = [layout]
+  const roads = `const FINISH = ${course.finish.toFixed(2)};\n${soilCode}\n${roadCode}`
+  const lands = `${soilCode}\n${landCode}`
+  const [asphalt, soil, shade] = await Promise.all([
+    base.scene({ label: "road", code: roads, buffers }),
+    base.scene({ label: "land", code: lands, buffers }),
+    base.shade({ label: "land", code: lands, buffers })
   ])
-  const run = (pass: GPURenderPassEncoder, pipeline: GPURenderPipeline) => {
-    pass.setPipeline(pipeline)
+  const part = (label: string, pipeline: GPURenderPipeline, shape: Shape): Part => ({
+    pipeline,
+    blocks: shape.blocks,
+    vertices: kit.vertices(label, shape.vertices),
+    indices: kit.indices(label, shape.indices)
+  })
+  const parts: readonly Part[] = [
+    part("road", asphalt, roadStrip(course)),
+    part("left verge", soil, verge(course, ground, -1)),
+    part("right verge", soil, verge(course, ground, 1)),
+    part("country", soil, country(course, ground)),
+    part("stacks", soil, stacks(ground))
+  ]
+  let picture: Picture | undefined
+
+  function draw(pass: GPURenderPassEncoder, { blocks, vertices, indices }: Part, shown: (block: Block) => boolean) {
     pass.setVertexBuffer(0, vertices)
-    pass.setIndexBuffer(index, "uint32")
-    pass.drawIndexed(indices.length)
+    pass.setIndexBuffer(indices, "uint32")
+    // Neighbours in the list are neighbours on the ground, so most of what is seen goes out in a few long runs.
+    let first = 0
+    let count = 0
+    for (const block of blocks) {
+      if (!shown(block)) continue
+      if (first + count !== block.first) {
+        if (count) pass.drawIndexed(count, 1, first)
+        first = block.first
+        count = 0
+      }
+      count += block.count
+    }
+    if (count) pass.drawIndexed(count, 1, first)
   }
   return {
-    cast: (pass, map) => {
-      if (map !== "body") run(pass, shade)
+    prepare: next => {
+      picture = next
     },
-    solid: pass => run(pass, solid)
+    cast(pass, map) {
+      if (map === "body") return
+      pass.setPipeline(shade)
+      const shown = ({ middle, radius }: Block) => map === "still" || picture!.casts(map, ...middle, radius)
+      for (const part of parts) draw(pass, part, shown)
+    },
+    solid(pass) {
+      for (const part of parts) {
+        pass.setPipeline(part.pipeline)
+        draw(pass, part, ({ middle, radius }) => picture!.sees(...middle, radius))
+      }
+    }
   }
 }
