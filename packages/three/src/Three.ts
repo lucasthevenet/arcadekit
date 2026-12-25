@@ -3,7 +3,7 @@ import { clone } from "three/addons/utils/SkeletonUtils.js"
 import { Renderer, Retained, WebGL } from "arcadekit/browser"
 import type * as RenderGraph from "./RenderGraph.js"
 import * as Passes from "./passes.js"
-import { label, poser, type Clip } from "./clips.js"
+import { poser, type Clip } from "./clips.js"
 import type { Model } from "./gltf.js"
 
 export type { Clip } from "./clips.js"
@@ -288,8 +288,7 @@ function item(node: Node, view: Viewport): Retained.Item<Node, T.Object3D> {
     case "Model": {
       // Keep the imported root transform. Clones own poses, the asset owns shared geometry and materials.
       const copy = clone(node.model.scene)
-      label(copy, node.model.scene)
-      let pose: ReturnType<typeof poser> | undefined
+      const pose = poser(node.model, copy)
       object = new T.Group().add(copy)
       compatible = next => next._tag === "Model" && next.model === node.model
       const meshes: { mesh: T.Mesh; cast: boolean; receive: boolean; weights: number[] }[] = []
@@ -307,7 +306,7 @@ function item(node: Node, view: Viewport): Retained.Item<Node, T.Object3D> {
           mesh.receiveShadow = next.props.receiveShadow ?? receive
           weights.forEach((weight, i) => { mesh.morphTargetInfluences![i] = weight })
         }
-        if (clips || pose) (pose ??= poser(node.model, copy))(clips ?? [])
+        pose(clips)
         for (const { mesh } of meshes) {
           for (const [name, index] of Object.entries(mesh.morphTargetDictionary ?? {})) {
             const weight = morphs[name]

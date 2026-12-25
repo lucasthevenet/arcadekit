@@ -53,7 +53,9 @@ const animations = [
   clip("Tilt", HIP, "rotation", seconds(0, 1), data("VEC4", [0, 0, 0, 1, Math.SQRT1_2, 0, 0, Math.SQRT1_2])),
   clip("Grin", BODY, "weights", seconds(0, 1), data("SCALAR", [0, 1])),
   // One key, so the clip has no length.
-  clip("Pose", HAND, "translation", seconds(0), data("VEC3", [0, 3, 0]))
+  clip("Pose", HAND, "translation", seconds(0), data("VEC3", [0, 3, 0])),
+  clip("Twin", HAND, "translation", seconds(0), data("VEC3", [1, 0, 0])),
+  clip("Twin", HAND, "translation", seconds(0), data("VEC3", [2, 0, 0]))
 ]
 
 /** The hand rests one unit above the hip. The square is red and has no lighting. */

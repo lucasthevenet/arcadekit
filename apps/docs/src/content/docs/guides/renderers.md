@@ -98,41 +98,69 @@ To combine different renderers or HTML controls, write a [`Browser` view](/guide
 
 WebGL and WebGPU startup failures use `Renderer.Unavailable` from `arcadekit/browser`. During context or device loss the game continues ticking and presentation pauses. WebGL rebuilds the visible tree on restoration. The vgpu adapter requests a new WebGPU device, then rebuilds pipelines and reuploads active images from their asset leases. For another backend, `Renderer.define({ draw, open })` combines a drawing vocabulary with a scoped device. `open` receives the canvas, its logical size, the length of a crossfade and the scope of the running game. The device draws each frame in `present`. What several surfaces share belongs in that last scope, which closes after all of them. Give the device a `resize(size, ratio)` to support `size: "fill"`. Remember the size there and change the drawing buffer in `present`, because a new buffer is blank until something is drawn on it. `Renderer.pixelRatio(settings, ratio)` is the ratio to draw with.
 
-Run `pnpm run test:renderers` with Playwright Chromium, `/usr/bin/chromium` or a binary selected by `CHROMIUM_PATH`. The browser checks movement, cleared pixels, object reuse, a changing resolution, an element that changes its size, five forced losses per renderer and a second mount in the same element. For vgpu it also checks passes with depth, resources that two panels share, and a return to a panel that compiles nothing again.
+Run `pnpm run test:renderers` with Playwright Chromium, `/usr/bin/chromium` or a binary selected by `CHROMIUM_PATH`. The browser checks movement, cleared pixels, object reuse, a changing resolution, an element that changes its size, five forced losses per renderer and a second mount in the same element. For Three.js it also checks the clips of a model. For vgpu it also checks passes with depth, resources that two panels share, and a return to a panel that compiles nothing again.
 
 PixiJS 8.23's bitmap font declarations and vgpu 0.6's optional depth declarations conflict with `exactOptionalPropertyTypes`. The wgpu-matrix declarations also contain extensionless ESM imports. If you encounter these dependency errors, enable `skipLibCheck` in your TypeScript configuration.
 
 ## Animate a model
 
-A model from `Three.gltf` brings its animations as clips. Give `h.model` the clips that make up the pose now, each with a time in seconds and a weight:
+A model from `Three.gltf` brings its animations as clips. Give `h.model` the clips that make up the pose now, each with a time in seconds and a weight. This hiker walks and jumps:
 
 ```ts
+import { Schema } from "effect"
+import { Input, Scene } from "arcadekit"
+import { Scalar } from "arcadekit/math"
 import { Three } from "@arcadekit/three"
-import { HikerLogic } from "../game/Hiker.ts"
 
-/** Meters the feet cover in one second of each clip. */
-const walking = 1.4, running = 4
+const Pad = Input.actions("Hike", {
+  Walk: Input.axis([Input.keys("KeyA", "KeyD")]),
+  Jump: Input.button([Input.key("Space")])
+})
+/** Meters the feet cover in one second of the clip, and the ticks a jump takes. */
+const pace = 1.4, airborne = 42
+
+const Hiker = Scene.simulation({
+  name: "Hiker", input: Pad,
+  model: Schema.Struct({ distance: Schema.Finite, jump: Schema.NullOr(Schema.Int) })
+})
+export const HikerLogic = Hiker.logic({
+  init: () => ({ distance: 0, jump: null }),
+  on: { Jump: $ => $.evolve({ jump: since => since ?? $.tick }) },
+  step: $ => $.evolve({
+    distance: x => x + $.input.Walk * pace / 60,
+    jump: since => since !== null && $.tick - since >= airborne ? null : since
+  })
+})
 
 export const HikerView = Three.scene(HikerLogic).withAssets({ hiker: Three.gltf("/hiker.glb") }).make({
+  size: [320, 180],
   view: (h, model) => {
     const distance = h.lerp(m => m.distance)
-    const run = Math.min(1, model.speed / running)
-    return h.model("hiker", h.assets.hiker, {
-      position: [distance, 0, 0],
-      clips: model.jump === null
-        ? [{ name: "Walk", time: distance / walking, weight: 1 - run }, { name: "Run", time: distance / running, weight: run }]
-        : [{ name: "Jump", time: (h.tick - model.jump) / 60, loop: false }]
-    })
+    const jumped = model.jump === null ? 0 : h.tick + h.alpha - model.jump
+    // Six ticks from the walk into the jump, and six ticks back.
+    const jump = Scalar.clamp(Math.min(jumped, airborne - jumped) / 6, 0, 1)
+    return [
+      h.camera("eye", { position: [0, 1, 5] }),
+      h.model("hiker", h.assets.hiker, {
+        position: [distance, 0, 0],
+        clips: [
+          { name: "Walk", time: distance / pace, weight: 1 - jump },
+          { name: "Jump", time: jumped / 60, weight: jump, loop: false }
+        ]
+      })
+    ]
   }
 })
 ```
 
-- **The game keeps the time.** Nothing plays on its own, so a pause, a replay and a rollback show the right pose without extra code. A time that follows the distance keeps the feet from sliding, and one that counts ticks suits a jump.
+- **The game keeps the time.** Nothing plays on its own, so a pause, a replay and a rollback show the right pose without extra code. A time that follows the distance keeps the feet of a walk from sliding. One that counts ticks suits a jump, and `h.alpha` makes it smooth between two ticks.
 - A clip starts over at its end. `loop: false` holds the last pose.
-- Weights blend. A sum above 1 is scaled down. Below 1 the rest comes from the pose the model has without clips. To fade from one jump into the next, list the clip twice with two times.
-- `h.assets.hiker.animations` has the `name` and the `duration` of every clip. A name the model lacks fails the frame with the names it has.
+- `weight` is 1 by default. It counts for each thing a clip moves, such as the rotation of one bone. Clips that move the same thing are scaled down when they add up to more than 1. Below 1 the rest comes from the model's own pose. To fade from one jump into the next, list the clip twice with two times.
+- To blend a walk into a run, show both at the same point of their stride, or the feet slide. Count the strides in the model and give each clip that count times its `duration`.
+- `h.assets.hiker.animations` has the `name` and the `duration` of every clip. A name the model lacks stops the game with an error that lists the names it has.
 - Clips can move morph targets too. A weight in `morphs` wins over them.
-- A model with a skeleton is drawn also when it is out of the picture once it plays a clip, because its size changes with the pose. Leave out a distant character yourself if there are many.
+- To turn a bone yourself, such as a head that follows something, do it in `beforeRender` for every frame. Once a model has played a clip, each frame starts from its own pose.
+- Once a model with a skeleton has played a clip, Three.js draws it even when the camera cannot see it, because its size changes with the pose. If there are many, leave out the ones out of view yourself with [`Visibility.frustum`](/guides/quality/).
 
 ## Run compute and offscreen passes in vgpu
 

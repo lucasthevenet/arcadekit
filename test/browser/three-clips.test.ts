@@ -103,6 +103,12 @@ it.live("a pose depends on the listed clips alone and not on what the copy showe
     find("old", "Hand").parent!.quaternion.set(1, 0, 0, 0)
     show({ old: { clips }, fresh: { clips } })
     expect(hip("old")).toEqual(hip("fresh"))
+    // Also when no clip of that frame moves the bone, so that nothing puts it back.
+    show({ old: { clips: [{ name: "Reach", time: 0.5 }] } })
+    find("old", "Hand").parent!.quaternion.set(1, 0, 0, 0)
+    const half = [{ name: "Turn", time: 0.5, weight: 0.5 }]
+    show({ old: { clips: half }, newer: { clips: half } })
+    expect(hip("old")).toEqual(hip("newer"))
   })))
 
 it.live("copies of one model play their own clips, also on a bone without a name", () =>
@@ -146,8 +152,11 @@ it.live("a clip that carries a skinned model into the picture shows it there", (
 
 it.live.each([
   [{ name: "Wave", time: 0 }, /Unknown clip "Wave".*Reach, Lift, Turn/],
+  [{ name: "Twin", time: 0 }, /more than one clip "Twin"/],
   [{ name: "Lift", time: NaN }, /Invalid time of clip "Lift"/],
-  [{ name: "Lift", time: 0, weight: -1 }, /Invalid weight of clip "Lift"/]
+  [{ name: "Lift", time: Infinity }, /Invalid time of clip "Lift"/],
+  [{ name: "Lift", time: 0, weight: -1 }, /Invalid weight of clip "Lift"/],
+  [{ name: "Lift", time: 0, weight: NaN }, /Invalid weight of clip "Lift"/]
 ] as const)("a clip like %o fails with the reason", ([clip, reason]) =>
   withPuppets(show => Effect.sync(() => {
     let cause: unknown
