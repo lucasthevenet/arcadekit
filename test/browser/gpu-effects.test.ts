@@ -39,7 +39,7 @@ const tells = (shot: Shot, most: number) => (x: number, y: number) =>
     const [r, g, b] = shot.at((Math.floor(x * wide) + 0.5 + k * wide) / shot.width, (Math.floor(y * high) + 0.5) / shot.height)
     return ((r! * 65536 + g! * 256 + b!) - 8388608) / 8388607 * most
   }) as unknown as Four
-/** The place that the pixel shows in which another one lies. That is its middle, unless the image is shifted. */
+/** What place a pixel shows, for the pixel that `x` and `y` lie in. That is its middle, unless the image is shifted. */
 function middleOf(x: number, y: number, shot?: Shot) {
   const [right, down] = shot ? tells(shot, 1 / 64)(0, 0) : [0, 0]
   return [(Math.floor(x * wide) + 0.5) / wide - right, (Math.floor(y * high) + 0.5) / high - down] as const
@@ -119,7 +119,7 @@ it.live.each(["smooth", "hard", "shifting"] as const)("Gpu tells smoke how far b
 
 // ---- Motion
 
-/** What an eye says of motion, in pixels, and how much its color covers. */
+/** What an eye says of motion, in pixels, and then the alpha and the red of its color. */
 const drift = (camera: Gpu.Eye) => Gpu.wgsl`fn value(uv: vec2f) -> vec4f {
   return vec4f(${camera.moved}(uv) * vec2f(${Gpu.constant(screen)}), ${camera.pixel}(vec2u(uv * vec2f(${Gpu.constant(screen)}))).ar);
 }`
@@ -150,7 +150,7 @@ it.live.each(["smooth", "hard", "shifting"] as const)("Gpu knows how far a camer
     const closer = game.show({ camera: look([x + 0.5, 0.25, z - 3]), walls })
     const [u, v] = middleOf(0.2, 0.3, closer), at = (u - 0.5) * wide, down = (v - 0.5) * high
     near(tells(closer, 64)(0.2, 0.3), [at * (1 - 12 / 15), down * (1 - 12 / 15), 1, 1], off)
-    // Around the upright. A place `at` pixels right of the middle was seen 0.1 further to the left before, near or far.
+    // Around the upright. What is `x` pixels right of the middle was 0.1 further to the right before, near or far.
     const turned = game.show({ camera: look([x + 0.5, 0.25, z - 3], 0.1), walls })
     for (const [u, v, covered] of [[0.15, 0.3, 1], [0.8, 0.7, 0], [0.98, 0.02, 0]] as const) {
       const [a, b] = middleOf(u, v, turned), x = (a - 0.5) * wide, y = (b - 0.5) * high, angle = Math.atan2(x, focal) + 0.1
@@ -191,7 +191,7 @@ it.live.each(["smooth", "hard", "shifting"] as const)("Gpu knows how far each th
   const still = [0, 0, 1, 1]
   let says = show({ camera: plain() })
   for (const x of [-4, -1, 2]) near(at(says, x, 0), still, 1e-4)
-  // One moves, one turns by 0.1 and grows, and one stays.
+  // One moves, one grows, and one stays.
   const b2 = row("b", [-0.75, 0.5, 0]), c2 = row("c", [2, 0, 0], { turn: 0, size: [3, 2, 1] })
   says = show({ boxes: [a, b2, c2] })
   near(at(says, -4, 0), still, 1e-4)
@@ -199,6 +199,11 @@ it.live.each(["smooth", "hard", "shifting"] as const)("Gpu knows how far each th
   // Right of its middle at 2 by `x`, it was two thirds of that.
   const [u] = middleOf(0.5 + 2.9 / 12, 0.5, shot), x = u * 12 - 6 - 2
   near(at(says, 2.9, 0), [x * 8 / 3, 0, 1, 1], 5e-3)
+  // One turns by 0.5, and shows its front half a unit before its middle.
+  says = show({ boxes: [row("a", [-4, 0, 0], { turn: 0.5 }), b2, c2] })
+  const x2 = middleOf(0.5 - 4 / 12, 0.5, shot)[0] * 12 - 6 + 4
+  near(at(says, -4, 0), [(x2 - (x2 - 0.5 * Math.sin(0.5)) / Math.cos(0.5)) * 8, 0, 1, 1], 5e-3)
+  show({ boxes: [a, b2, c2] })
   // When all has stopped, it is painted once more to say so, and then not again.
   says = show({})
   for (const [x, y] of [[-4, 0], [-0.75, 0.5], [2.9, 0]] as const) near(at(says, x, y), still, 1e-4)
@@ -232,13 +237,15 @@ it.live.each(["smooth", "hard", "shifting"] as const)("Gpu knows how far each th
   near(at(show({}), -4, -1.5), still, 1e-4)
   rests()
 
-  // Smoke that covers a quarter: over a box that stands still, and over nothing while the camera moves.
+  // Smoke that covers a quarter. It moves over a box, and then the camera moves past the box and past smoke before nothing.
   show({ puffs: [{ at: [2, 0, 3] }, { at: [-2, 3, 3] }] })
   near(at(show({ puff: 0.25 }), 2.25, 0), [0.25 * 2, 0, 1, 1], 5e-3)
-  near(at(show({ camera: plain([0.5, 0, 10]) }), 1.75, 0), [-4, 0, 1, 1], 5e-3)
+  says = show({ camera: plain([0.5, 0, 10]) })
+  near(at(says, 1.75, 0), [-4, 0, 1, 1], 5e-3)
+  near(at(says, -2.25, 3), [-4, 0, 0.25, 0.25], 5e-3)
   show({ puffs: null, camera: plain() })
   show({})
-  // What only shines does not say how what is behind it moves.
+  // What only shines leaves the motion of what is behind it alone.
   const bright = yield* see(box, smoke("add"))
   yield* bright.ready({ ...data, puffs: [{ at: [2, 0, 3] }] })
   near(at(tells(bright.show({ ...data, puffs: [{ at: [2, 0, 3] }], puff: 0.5, boxes: [b2, c3] }), 64), 2.75, 0), [-2, 0, 1, 1.25], 5e-3)
@@ -315,7 +322,7 @@ it.live("Gpu shifts an image by less than a pixel, each time to another place, a
   shifts.next({ camera: null })
   expect(all.since().submits).toBe(0)
 
-  // What would be at `u` is at `u + shift`, and `point` and `project` know it.
+  // What would be at `u` is at `u + shift`, and `point` knows it.
   const world = yield* seen(Gpu.wgsl`fn value(uv: vec2f) -> vec4f {
     let here = ${room.camera.pixel}(vec2u(uv * ${room.camera.size})).xy;
     return vec4f(${room.camera}(uv + ${room.camera.shift}).xy, ${room.camera.point}(uv).xy - here);
@@ -383,7 +390,7 @@ it.live("Gpu remembers what a paint was before, until its size changes", () => E
     near([n, sum, eased], [++count, count, light], 2e-2)
   }
   near(tells(yield* game.ready({ light: 0 }), 1024)(0.5, 0.5).slice(0, 3), [1, 1, 0], 1e-3)
-  // The browser may show pictures of its own until the element has its size.
+  // A panel that fills its element paints again by itself when that has another size, so more pictures may come in between.
   const sized = (width: number) => Effect.promise(() => vi.waitFor(() => {
     const [n, sum, , size] = look(0)
     near([size, sum], [width, n], 2e-3)
@@ -416,7 +423,7 @@ it.live("Gpu reads every kind of number out of a table, and 0 past its end", () 
   } as const
   const world = Gpu.given({ all: Gpu.table(kinds), row: "u32" })
   const { read, count } = world.all, row = world.row
-  // Each kind is one line of the picture.
+  // Each kind is one line of the picture, and the matrix is two.
   const lines = [
     Gpu.wgsl`vec4f(${read.f}(${row}), f32(${count}), 0., 0.)`, Gpu.wgsl`vec4f(f32(${read.i}(${row})), 0., 0., 0.)`,
     Gpu.wgsl`vec4f(f32(${read.u}(${row})), 0., 0., 0.)`, Gpu.wgsl`vec4f(${read.two}(${row}), 0., 0.)`, Gpu.wgsl`vec4f(${read.three}(${row}), 0.)`,
@@ -509,7 +516,7 @@ it.live("Gpu knows how far a skin has moved that follows a table", () => Effect.
   show({})
   expect(all.since()).toMatchObject({ submits: 0, uploaded: 0 })
   near(show({ bones: bones([1, 0, 0], [2, 1, -0.5]) }), [-4, 0, 1, 1], 5e-3)
-  // The number that says which row has a past too, so it goes from one row to the other.
+  // `which` has a past too, so it goes from one row to the other.
   near(show({ which: 0, bones: bones([2, 0.5, -0.5], [2, 9, 9]) }), [-4, 0, 1, 1], 5e-3)
   // A row that was not there has not moved.
   near(show({ which: 2 }), [0, 0, 0, 0], 1e-4)
@@ -570,7 +577,7 @@ it.live("Gpu paints rows that a shader makes like a list with the same rows, wit
   expect(all.since()).toMatchObject({ dispatches: 0, submits: 0 })
   one.show({ ...data(7), camera: straight([1.5, 1, 12], lens) })
   expect(all.since()).toMatchObject({ dispatches: 2, bundles: 0, maps: 0 })
-  // Both kinds of rows, what the camera sees of both things, and what the sun sees of the boxes. The wall stays in its shadow.
+  // Both kinds of rows, what the camera sees of both things, and what the sun sees of the boxes. The wall stands still, so its part of the map stays.
   one.show(data(8))
   expect(all.since().dispatches).toBe(2 + 2 + 1)
   expect([...one.errors, ...two.errors]).toEqual([])
