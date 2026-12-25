@@ -106,7 +106,7 @@ export interface Seat {
   readonly serve: (connection: Transport.Connection) => Effect.Effect<void, Transport.Failure, Scope.Scope>
 }
 
-export interface AdmitOptions<out S extends Shape = Shape> {
+export interface AdmitOptions<in S extends Shape = Shape> {
   /** Take this member. Without one, the lowest free member of the match, or a new one while the room has space. */
   readonly player?: string
   /** Checked against the confirmed state as the seat is handed out, so a room can close a match to late joiners. */
