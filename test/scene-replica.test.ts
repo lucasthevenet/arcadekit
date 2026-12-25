@@ -6,11 +6,12 @@
 import { Effect, Layer, Schema } from "effect"
 import { describe, expect, it } from "vitest"
 import { Input, Player, Scene, Session } from "arcadekit"
-import { Browser } from "arcadekit/browser"
+import { Browser, Canvas } from "arcadekit/browser"
 import { Replica } from "arcadekit/replication"
 import { SessionHost } from "arcadekit/server"
 import { Story } from "arcadekit/testing"
 import { Transport } from "arcadekit/transport"
+import type { AnyPanel } from "../packages/arcadekit/src/internal/kernel/paint.js"
 import { Chart, ChartView, Dive, Pilot, ReefLogic, room, signature, survey } from "./fixtures/replication/replication.ts"
 
 const steering = (x: number): Input.Frame => ({ actions: { [Dive.X.id]: x }, groups: [], messages: [] })
@@ -407,8 +408,19 @@ it("holds still on a tick that brought no news instead of moving again", () => {
     }
     expect(moved.before).toBeLessThan(moved.now)
     expect(moved.before).toBeGreaterThan(0)
+    // The page around the chart blends the same two views.
+    let drawn: number | undefined
+    const page = Canvas.scene(DeckLogic).make({
+      size: [10, 10], view: h => (drawn = h.lerp(Chart.contract, chart => chart.tick), null)
+    }) as unknown as AnyPanel
+    const halfway = Effect.map(story.view(Deck), seen => {
+      void page.paint(seen!, { alpha: 0.5, dropped: 0, backlog: 0 }, [10, 10], { surface: seen! })
+      return drawn
+    })
+    expect(yield* halfway).toBe((moved.before + moved.now) / 2)
     // Nothing arrives before the next tick, so there is nothing to move between.
     yield* story.tick()
     expect(yield* at).toEqual({ now: moved.now, before: moved.now })
+    expect(yield* halfway).toBe(moved.now)
   })).pipe(Effect.provide(reef.layer)))
 }, 20_000)

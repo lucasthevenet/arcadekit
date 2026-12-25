@@ -30,6 +30,15 @@ export function open<N>(
       ctx => Effect.sync(ctx.destroy)
     )
     let lost = false
+    /** What the host asked for. The context follows right before it draws. */
+    let current = size
+    let display: number | undefined
+    /** The size the context has. */
+    let made = size
+    function fit() {
+      made = current
+      ctx.resize(current)
+    }
     function onLoss(event: Event) {
       event.preventDefault()
       lost = true
@@ -37,7 +46,7 @@ export function open<N>(
     }
     function onRestore() {
       lost = false
-      ctx.resize(size)
+      fit()
     }
     yield* Effect.acquireRelease(Effect.sync(() => {
       canvas.addEventListener("webglcontextlost", onLoss)
@@ -49,12 +58,20 @@ export function open<N>(
     const device: Renderer.Device<N> = {
       present(batches, focus, now) {
         if (lost) return
-        if (options.resolution && ctx.setRatio) {
-          const next = Renderer.pixelRatio(options)
-          if (next !== ratio) { ctx.setRatio(next, size); ratio = next }
+        if (made !== current) fit()
+        if (ctx.setRatio) {
+          const next = Renderer.pixelRatio(options, display)
+          if (next !== ratio) { ctx.setRatio(next, current); ratio = next }
         }
         ctx.present(batches, focus, now)
-      }
+      },
+      // A panel that fills its element has the display's own pixels, which takes a context whose ratio can change.
+      ...(ctx.setRatio && {
+        resize(size: Renderer.Size, ratio: number) {
+          current = size
+          display = ratio
+        }
+      })
     }
     return device
   })

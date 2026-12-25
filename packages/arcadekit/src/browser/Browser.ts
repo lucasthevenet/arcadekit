@@ -80,7 +80,7 @@ export function game<S extends Shape & { readonly tier: "simulation" }, U, B, R,
 }
 
 export interface Options<E = never, PR = never>
-  extends Omit<ShellOptions<E, PR>, "above" | "dt">, SeatOptions, SurfaceOptions
+  extends Omit<ShellOptions<E, PR>, "above" | "dt" | "measured">, SeatOptions, SurfaceOptions
 {
   /** Simulation steps per second, whatever the display does. Defaults to 60. */
   readonly clock?: Tick.Fixed
@@ -173,12 +173,14 @@ export function attach<S extends Shape, U, B, R, R2, E = never, PR = never>(
   return reported(Effect.gen(function*() {
     const store = yield* BindingStore
     const saved = yield* store.load
-    const surfaces = painting()
+    // The browser says nothing to a pointer that rests while the canvas under it changes its size.
+    const surfaces = painting(() => keys.refresh())
     const actions = sampled(options.actions)
     const tree = shell<E, PR>(screen as AnyScreen, yield* Effect.context<never>(), {
       ...options,
       dt: (options.clock ?? sixty).dt,
-      above: [{ scene: recordOf(BindingsLogic)!, props: { actions, saved } }]
+      above: [{ scene: recordOf(BindingsLogic)!, props: { actions, saved } }],
+      measured: surfaces.measured
     })
     const seats = stations(tree, options)
     const win = element.ownerDocument.defaultView!

@@ -11,20 +11,8 @@ export interface Settings extends Audio.Settings {
   readonly latencyHint?: AudioContextLatencyCategory | number
 }
 
-function ramp(ctx: AudioContext, param: AudioParam, value: number, ms: number) {
-  const now = ctx.currentTime
-  if (typeof param.cancelAndHoldAtTime === "function") param.cancelAndHoldAtTime(now)
-  else {
-    const current = param.value
-    param.cancelScheduledValues(now)
-    param.setValueAtTime(current, now)
-  }
-  if (ms === 0) param.setValueAtTime(value, now)
-  else param.linearRampToValueAtTime(value, now + ms / 1000)
-}
-
-/** Fades a filter or a send, each time from where it is at that moment. */
-function fader(ctx: AudioContext, param: AudioParam, curve: "linear" | "exponential") {
+/** Fades one parameter, each time from where it is at that moment. */
+function fader(ctx: AudioContext, param: AudioParam, curve: "linear" | "exponential" = "linear") {
   // Remember the last fade, because `param.value` lags behind changes the device has not rendered yet.
   let from = param.value
   let to = from
@@ -65,14 +53,14 @@ function move(ctx: AudioContext, node: AudioListener | PannerNode, point: Audio.
 const deviceError = (cause: unknown) => new Audio.AudioError({ reason: "device", cause })
 const playbackError = (cause: unknown) => new Audio.AudioError({ reason: "play", cause })
 
-/** input (compressor, reverb) -> gain -> low-pass filter -> master and sends. Without effects all of it is `gain`. */
 interface Faded<T extends AudioNode> {
   readonly node: T
   readonly fade: ReturnType<typeof fader>
 }
 
+/** input (compressor, reverb) -> gain -> low-pass filter -> master and sends. Without effects all of it is `gain`. */
 interface Bus {
-  readonly gain: GainNode
+  readonly gain: Faded<GainNode>
   readonly sends: Map<string, Faded<GainNode>>
   input: AudioNode
   output: AudioNode
@@ -89,9 +77,9 @@ function device(ctx: AudioContext) {
   function bus(name: string): Bus {
     let item = buses.get(name)
     if (!item) {
-      const gain = ctx.createGain()
-      gain.connect(parent(name))
-      item = { gain, sends: new Map(), input: gain, output: gain }
+      const node = ctx.createGain()
+      node.connect(parent(name))
+      item = { gain: { node, fade: fader(ctx, node.gain) }, sends: new Map(), input: node, output: node }
       buses.set(name, item)
     }
     return item
@@ -114,10 +102,16 @@ function device(ctx: AudioContext) {
 
   const driver: Audio.Driver = {
     state: () => ctx.state,
+    nextStart: () => {
+      // The device renders `baseLatency` ahead at once. Stay beyond that, with time left for every call of `start`.
+      const time = ctx.currentTime + ctx.baseLatency + 0.05
+      // A start between two samples would make the browser interpolate the whole sound.
+      return Math.ceil(time * ctx.sampleRate) / ctx.sampleRate
+    },
     unlock: Effect.tryPromise({ try: () => ctx.resume(), catch: deviceError }),
     suspend: Effect.tryPromise({ try: () => ctx.suspend(), catch: deviceError }),
     listener: position => move(ctx, ctx.listener, position),
-    gain: (name, value, ms) => ramp(ctx, bus(name).gain.gain, value, ms),
+    gain: (name, value, ms) => bus(name).gain.fade(value, ms),
     effects: (name, { compressor, reverb }) => {
       const item = bus(name)
       if (reverb) {
@@ -130,8 +124,8 @@ function device(ctx: AudioContext) {
         const dry = ctx.createGain()
         wet.gain.value = reverb.wet
         dry.gain.value = reverb.dry
-        entry.connect(convolver).connect(wet).connect(item.gain)
-        entry.connect(dry).connect(item.gain)
+        entry.connect(convolver).connect(wet).connect(item.gain.node)
+        entry.connect(dry).connect(item.gain.node)
         item.convolver = convolver
         item.input = entry
       }
@@ -157,8 +151,8 @@ function device(ctx: AudioContext) {
         node.frequency.value = highest
         node.connect(parent(name))
         for (const send of item.sends.values()) node.connect(send.node)
-        item.gain.disconnect()
-        item.gain.connect(node)
+        item.gain.node.disconnect()
+        item.gain.node.connect(node)
         item.output = node
         // The ear hears pitch by ratio. A linear ramp would do all of the muffling in its last moments.
         item.filter = filter = { node, fade: fader(ctx, node.frequency, "exponential") }
@@ -173,7 +167,7 @@ function device(ctx: AudioContext) {
         node.gain.value = 0
         node.connect(bus(to).input)
         item.output.connect(node)
-        send = { node, fade: fader(ctx, node.gain, "linear") }
+        send = { node, fade: fader(ctx, node.gain) }
         item.sends.set(to, send)
       }
       send.fade(value, ms)
@@ -232,7 +226,7 @@ function device(ctx: AudioContext) {
           }
           if (options.position) spatial(options.position)
           const controls: Audio.Controls = {
-            gain: (value, ms) => ramp(ctx, gain.gain, value, ms),
+            gain: fader(ctx, gain.gain),
             pan: value => { pan.pan.value = value },
             spatial
           }
@@ -245,10 +239,10 @@ function device(ctx: AudioContext) {
             source.connect(gain)
             return {
               ...controls,
-              start: ended => Effect.try({
+              start: (ended, at) => Effect.try({
                 try: () => {
                   source.onended = ended
-                  source.start()
+                  source.start(at)
                 },
                 catch: playbackError
               })

@@ -61,6 +61,11 @@ export interface Input {
 export interface Reads {
   readonly get: (scene: string, key?: string) => unknown
   readonly all: (scene: string) => ReadonlyMap<string | null, unknown>
+  /**
+   * What `get` answered at the host tick before this one, for a view that is drawn between the two. It is the value as
+   * it was shown then, which no rollback rewrites. Nothing, when the node has been mounted since.
+   */
+  readonly was?: (scene: string, key?: string) => unknown
 }
 
 /**
@@ -72,7 +77,7 @@ export interface OtherState {
   /** For the view of a local scene. */
   readonly predicted?: Reads
   /** For a view inside a session, with this node's own model, which is `undefined` where no such node is confirmed. */
-  readonly confirmed?: Reads & { readonly model: unknown }
+  readonly confirmed?: Reads & { readonly model: unknown; readonly previous?: unknown }
 }
 
 /** An immutable transition. Every method returns a new one, and a handler returns the last one it made. */
@@ -194,6 +199,8 @@ export interface Child {
   readonly view?: Sight
   /** Local tier only: this child is a simulation behind a session of its own. */
   readonly session?: unknown
+  /** Local tier only: the room of that session. It is part of the path, so another room is another child. */
+  readonly room?: string
   /**
    * Local tier only: a view inside a session places this child on what is confirmed and no longer on what the player is
    * shown. It lives on, because only a confirmed commit ends it, but nobody sees it, so it takes no input.
@@ -209,12 +216,21 @@ export interface Placement {
   readonly surface?: readonly [number, number]
 }
 
+/**
+ * The size of the element a panel fills at one node, or `undefined` while no page shows it there. A panel is asked for
+ * by its `place`, because two panels may draw one node at two sizes.
+ */
+export type Measured = (panel: Sight["place"]) => readonly [number, number] | undefined
+
 /** A view, as the commit sees it: the logic it belongs to and what it places. */
 export interface Sight {
   readonly scene: Record_
   readonly place: (at: Seen) => Placement
-  /** A renderer panel with a surface of its own, in logical units. An HTML view and a sizeless panel have none. */
-  readonly size?: readonly [number, number]
+  /**
+   * The surface a renderer panel opens at a node, in logical units. A panel that fills its element has none until it is
+   * on a page. An HTML view and a sizeless panel open no surface.
+   */
+  readonly surface?: (measured: Measured) => readonly [number, number] | undefined
 }
 
 /**
@@ -232,6 +248,7 @@ export interface Seen extends OtherState {
    * A node no surface draws has none.
    */
   readonly surface?: readonly [number, number]
+  readonly measured: Measured
   /** The stations of this machine and the roster member each one plays. */
   readonly seats: readonly Seat[]
   /** The routed value of one action at this node, by action id. Routing uses the last commit, as the tick does. */

@@ -93,7 +93,7 @@ const LoungeView = Browser.scene(LoungeLogic).make({
 })
 ```
 
-The room answers as it does for `Session.online`, through a `Session.Transport` layer. `seats: 0` asks to watch. The scene appears when the first view arrives.
+The room answers as it does for `Session.online`, through a `Session.Transport` layer. `seats: 0` asks to watch. A child that names another `room` leaves the old one and joins the new one. The scene appears when the first view arrives.
 
 - Buttons and axes travel to the authority with each tick, as in a rollback session. The scenes of the simulation handle them as usual.
 - List the choices a view may make in `input`. This machine never sees the scenes of the simulation, so it cannot look up what they listen to. A choice you leave out stays here. Buttons and axes need no entry.
@@ -135,7 +135,7 @@ const nearby = BayView.project(BayLogic, {
 
 `interest` runs once per member and picks the rows that member gets. The second argument says whether they already have the row, so a boat at the edge does not flicker. `Interest.box` and `Interest.regions` are the other ready-made tests.
 
-The scene shows the newest view. `h.lerp(view => …)` blends the last two, as it blends two ticks of any other scene.
+The scene shows the newest view. `h.lerp(view => …)` blends the last two, as it blends two ticks of any other scene. The page around it writes `h.lerp(Scene, view => …)` with the scene it shows.
 
 ## Delivery and limits
 

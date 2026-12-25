@@ -77,6 +77,12 @@ export interface Options {
   readonly watch?: () => Probe | undefined
 }
 
+/** One rollback: the first tick that ran again, and how many did, the newest predicted one included. */
+export interface Correction {
+  readonly tick: number
+  readonly depth: number
+}
+
 export interface Progress {
   readonly confirmed: number
   readonly predicted: number
@@ -84,6 +90,8 @@ export interface Progress {
   readonly rollbacks: number
   /** Confirmed ticks whose prediction did not hold. */
   readonly mispredicted: number
+  /** The latest of the `rollbacks`, or `undefined` before the first. Its depth is what a player feels. */
+  readonly corrected: Correction | undefined
   /** Members of the newest tick whose frame is still a guess. */
   readonly missing: readonly string[]
 }
@@ -173,6 +181,7 @@ export function sessionTimeline(program: Program, start: State, options: Options
   let dirty: number | undefined
   let rollbacks = 0
   let mispredicted = 0
+  let correction: Correction | undefined
 
   const tip = () => tail.at(-1) ?? base
   const stepAt = (tick: number) => tick === base.state.tick ? base : tail[tick - base.state.tick - 1]
@@ -233,7 +242,10 @@ export function sessionTimeline(program: Program, start: State, options: Options
     if (from === undefined || from <= base.state.tick || from > tip().state.tick) return
     const through = tip().state.tick
     tail.length = Math.max(0, from - base.state.tick - 1)
-    if (count) rollbacks++
+    if (count) {
+      rollbacks++
+      correction = Object.freeze({ tick: from, depth: through - from + 1 })
+    }
     for (let tick = from; tick <= through; tick++) tail.push(step(stepAt(tick - 1)!.state, plan(tick)))
   }
 
@@ -277,6 +289,7 @@ export function sessionTimeline(program: Program, start: State, options: Options
         predicted: latest.state.tick,
         rollbacks,
         mispredicted,
+        corrected: correction,
         missing: Object.freeze(latest === base ? [] : latest.input.roster.filter(player => !known?.has(player)))
       })
     },

@@ -17,16 +17,17 @@ import { Mount, type View } from "effect/ui"
 import { Html } from "effect/ui/html"
 import * as FiberSet from "effect/FiberSet"
 import type { Values as InputValues } from "../../input/actions.js"
-import type { Adapter, Content, Size } from "../../browser/Renderer.js"
+import type { Adapter, Content, PanelSize, Size } from "../../browser/Renderer.js"
+import { fill } from "../canvas.js"
 import { Unavailable } from "../errors.js"
 import { Asset, type Manifest } from "../../assets/index.js"
 import { leases, type Leases, type Values } from "./leases.js"
 import { compiledOf, recordOf } from "./contract.js"
 import type {
-  AnyContract, Logic, LogicIn, Placement as Put, Provides, Reading, SelectedNames, Shape, ShapeOfLogic
+  AnyContract, Blending, Logic, LogicIn, Placement as Put, Provides, Reading, SelectedNames, Shape, ShapeOfLogic
 } from "./contract.js"
 import { hash } from "./records.js"
-import type { Child, Link, Model, Placement, Seen, Sight } from "./records.js"
+import type { Child, Link, Measured, Model, OtherState, Placement, Reads, Seen, Sight } from "./records.js"
 import { draw } from "./sights.js"
 import { otherState, raisable, reading, Sent } from "./screen.js"
 import type { AlreadySelected, Seat, Screen, Snapshot } from "./screen.js"
@@ -39,6 +40,9 @@ export interface Timing {
   /** Milliseconds the previous draw of this surface took, which is what adaptive quality measures. Zero at first. */
   readonly cost?: number
 }
+
+/** The least a draw costs. A browser rounds its clock, and zero is what a view reads when nothing was drawn. */
+const leastCost = 0.001
 
 /** A painted view threw while drawing. The host stops rather than failing again on every frame. */
 export class PaintFailed extends Data.TaggedError("PaintFailed")<{
@@ -55,6 +59,7 @@ export type Failure = PaintFailed | Asset.LoadError | Unavailable
 interface Device {
   /** `behind` names the scene that draws the bottom layer; a change in it is what starts a crossfade. */
   readonly present: (nodes: readonly unknown[], id: number, behind: number, time: number) => void
+  readonly resize?: (size: Size, ratio: number) => void
 }
 
 /**
@@ -80,6 +85,7 @@ let panels = 0
 /** One mounted surface of the tree. */
 export interface Surface {
   readonly path: string
+  readonly canvas: HTMLCanvasElement
   /** Paint this node as `latest` has it, which is the commit the host's newest tick made. */
   readonly draw: (at: Timing, time: number, latest: ReadonlyMap<string, Snapshot>) => void
 }
@@ -91,14 +97,40 @@ export interface Surface {
 export class Painting extends Context.Service<Painting, {
   readonly add: (surface: Surface) => Effect.Effect<void, never, Scope.Scope>
   readonly fail: (error: Failure) => void
+  /** Follow the canvas of a panel that fills its element at a node, for as long as the scope lives. */
+  readonly fill: (
+    canvas: HTMLCanvasElement, path: string, panel: Sight["place"]
+  ) => Effect.Effect<Pick<ReturnType<typeof fill>, "size" | "shown">, never, Scope.Scope>
 }>()("arcadekit/kernel/Painting") {}
 
-/** Open a registry for one host. `draw` paints every mounted surface in mount order. */
-export function painting() {
+/**
+ * Open a registry for one host. `draw` paints every mounted surface in mount order. `resized` hears that a panel that
+ * fills its element has another size, before it is drawn at that size.
+ */
+export function painting(resized: () => void) {
   const surfaces = new Set<Surface>()
+  const filled = new Set<ReturnType<typeof fill> & { readonly path: string; readonly panel: Sight["place"] }>()
   let failure: Failure | undefined
+  let newest: Parameters<Surface["draw"]> | undefined
   const service = Painting.of({
     fail: error => { failure ??= error },
+    fill: (canvas, path, panel) =>
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          const follow = fill(canvas, () => {
+            resized()
+            // The page is about to show this canvas at its new size, so draw the newest frame again at that size.
+            for (const surface of surfaces) if (newest && surface.canvas === canvas) surface.draw(...newest)
+          })
+          const one = { ...follow, path, panel }
+          filled.add(one)
+          return one
+        }),
+        one => Effect.sync(() => {
+          filled.delete(one)
+          one.stop()
+        })
+      ),
     add: surface =>
       Effect.acquireRelease(
         Effect.sync(() => void surfaces.add(surface)),
@@ -109,8 +141,12 @@ export function painting() {
     service,
     get failure() { return failure },
     get mounted() { return surfaces.size },
-    draw(at: Timing, time: number, latest: ReadonlyMap<string, Snapshot>) {
-      for (const surface of surfaces) surface.draw(at, time, latest)
+    /** The size of the element a panel fills at a node, for the commit that asks its view what it places. */
+    measured: (path: string, panel: Sight["place"]) =>
+      [...filled].find(it => it.path === path && it.panel === panel)?.size(),
+    draw(...frame: Parameters<Surface["draw"]>) {
+      newest = frame
+      for (const surface of surfaces) surface.draw(...frame)
     }
   }
 }
@@ -152,6 +188,7 @@ type Draw<E, H, N> = [Extract<E, readonly unknown[]>] extends [never]
 export type Helper<S extends Shape, U, B, H, N, Also = readonly []> =
   & H
   & Reading<S, U, Also>
+  & Blending<S, U, Also>
   & {
     readonly key: S["key"]
     readonly props: S["props"]
@@ -159,17 +196,21 @@ export type Helper<S extends Shape, U, B, H, N, Also = readonly []> =
     readonly tick: number
     /**
      * The logical size of the surface this view draws on: this panel's own `size`, or that of the panel it is drawn
-     * inside. It is `[0, 0]` only for a panel with no size that no surface draws.
+     * inside. For a panel that fills its element it is the size of that element now, in CSS pixels, which can have a
+     * fraction. It is `[0, 0]` for a panel with no size that no surface draws, and while the commit asks a panel that
+     * fills its element what it places before a page shows it, as in `Story.run`.
      */
     readonly size: Size
     /** Where the display is between the previous commit and this one. */
     readonly alpha: number
     readonly dropped: number
     readonly backlog: number
-    /** Milliseconds the previous draw of this surface took. Feed it to `Quality.adaptive` to scale the resolution. */
+    /**
+     * Milliseconds of processor time the previous draw of this surface took. Time on the graphics card is not in it.
+     * Feed it to `Quality.adaptive` to scale the resolution. It is zero before the first draw and whenever the view
+     * runs without drawing, and the controller skips a zero.
+     */
     readonly cost: number
-    /** Read one number of the model at `alpha` between the previous commit and this one. */
-    readonly lerp: (read: (model: S["model"]) => number) => number
     /** The stations of this machine and the roster member each one plays. */
     readonly seats: readonly Seat[]
     /** What the axes and buttons of this scene's `input` read, after routing. */
@@ -208,7 +249,7 @@ export type AnyPanel = Panel<unknown, unknown, unknown, unknown>
 
 /** A panel with a surface of its own: an element the host mounts, and a device that presents its nodes. */
 export interface Painted<out L, out R, H, N> extends Panel<L, R, H, N>, Screen<L, R, Html.Elements> {
-  readonly size: Size
+  readonly size: PanelSize
 }
 
 const pathOf = (parent: string, child: Child) =>
@@ -231,6 +272,36 @@ const nothing: unknown = new Proxy(function sink() { return nothing }, {
 const byName = <A>(read: (scene: string, key?: string) => A) =>
   (scene: { readonly name: string }, key?: unknown) =>
     read(scene.name, key === undefined ? undefined : String(key))
+
+/** A model as a tick showed it, and as the tick before did when it was there then. */
+interface Pair {
+  readonly model: unknown
+  readonly previous?: unknown
+}
+
+/**
+ * `lerp` over one set of reads. It is given the read alone for the model of the view's own scene, else the scene first
+ * and the key of a member between the two.
+ */
+const lerping = (alpha: number, { get, was }: Reads, own?: Pair) => (...given: readonly unknown[]) => {
+  const read = given.at(-1) as (model: unknown) => number
+  const [scene, key] = given.slice(0, -1) as [{ readonly name: string }?, unknown?]
+  const at = key === undefined ? undefined : String(key)
+  const now = scene === undefined ? own?.model : get(scene.name, at)
+  if (now === undefined) return undefined
+  const start = read((scene === undefined ? own?.previous : was?.(scene.name, at)) ?? now)
+  return start + alpha * (read(now) - start)
+}
+
+/** What a view reads of its own model and of other scenes, in both states of a session, drawn `alpha` into the tick. */
+function readable(at: Reads & Pair & OtherState, alpha: number) {
+  const { predicted, confirmed } = otherState(at)
+  return {
+    get: byName(at.get), all: byName(at.all), lerp: lerping(alpha, at, at),
+    ...(at.predicted && { predicted: { ...predicted, lerp: lerping(alpha, at.predicted) } }),
+    ...(at.confirmed && { confirmed: { ...confirmed, lerp: lerping(alpha, at.confirmed, at.confirmed) } })
+  }
+}
 
 /**
  * One list of drawn things, with every child's nodes already spliced in. A renderer wants keys that are unique in one
@@ -268,7 +339,7 @@ const Paint = Mount.make(
     Effect.gen(function*() {
       const registry = yield* Painting
       const panel = args.panel as Painted<unknown, unknown, unknown, unknown> & {
-        readonly open: (canvas: HTMLCanvasElement) => Effect.Effect<Device, unknown, Scope.Scope>
+        readonly open: (canvas: HTMLCanvasElement, size: Size) => Effect.Effect<Device, unknown, Scope.Scope>
       }
       const name = panel.scene.name
       let snapshot = args.snapshot as Snapshot
@@ -280,8 +351,31 @@ const Paint = Mount.make(
       yield* Effect.scoped(Effect.gen(function*() {
         // A finger that drags on a game must not scroll the page under it, unless the page says otherwise.
         if (getComputedStyle(canvas).touchAction === "auto") canvas.style.touchAction = "none"
-        const device = yield* Effect.mapError(panel.open(canvas), cause =>
+        const filled = panel.size === "fill" ? yield* registry.fill(canvas, snapshot.path, panel.place) : undefined
+        // A device needs a size to start with, and a panel that nobody can see has nothing to draw.
+        if (filled && !filled.size()) yield* Effect.promise(() => filled.shown)
+        const sized = () => filled ? filled.size()! : panel.size as Size
+        const device = yield* Effect.mapError(panel.open(canvas, sized()), cause =>
           cause instanceof Unavailable ? cause : new Unavailable({ backend: name, cause }))
+        if (filled && !device.resize) {
+          return yield* new Unavailable({
+            backend: name,
+            cause: new Error(
+              "This renderer cannot follow the size of its element. Give the panel a fixed size, such as [1280, 720]"
+            )
+          })
+        }
+        /**
+         * What the drawing buffer was last made for. It changes right before a draw and never between two, because a
+         * buffer is blank until it is drawn on.
+         */
+        let made: { readonly size: Size; readonly display: number } | undefined
+        const fit = (size: Size) => {
+          const display = canvas.ownerDocument.defaultView?.devicePixelRatio || 1
+          if (made?.size === size && made.display === display) return
+          made = { size, display }
+          device.resize?.(size, display)
+        }
         // Every lease this surface holds lives in this scope, so closing the surface releases all of them at once.
         const fork = yield* FiberSet.makeRuntime<Asset.Store>()
         const held = leases({
@@ -298,6 +392,7 @@ const Paint = Mount.make(
         let settled = snapshot.tick
         yield* registry.add({
           path: snapshot.path,
+          canvas,
           draw: (at, time, latest) => {
             const started = performance.now()
             // A frame ticks and draws in one go, so the page has not passed the new commit down yet. A node that was
@@ -311,12 +406,14 @@ const Paint = Mount.make(
                 held.settle()
               }
               const on: Drawing = { surface: snapshot, assets: held }
-              const nodes = panel.paint(snapshot, { ...at, cost }, panel.size, on)
+              const size = sized()
+              const nodes = panel.paint(snapshot, { ...at, cost }, size, on)
+              if (filled) fit(size)
               device.present(nodes, snapshot.mounted, hash(on.behind ?? identity(snapshot)), time)
             } catch (cause) {
               registry.fail(new PaintFailed({ scene: name, cause }))
             } finally {
-              cost = performance.now() - started
+              cost = Math.max(performance.now() - started, leastCost)
             }
           }
         })
@@ -349,10 +446,22 @@ export interface Make<S extends Shape, U, B, R, H, N, X, W> {
   make<A extends Content<N | Drawn<unknown>>, const Also extends readonly AnyContract[] = readonly []>(options: {
     /** Scenes this view reads that its logic does not, such as this machine's camera. Each may be missing. */
     readonly uses?: Also
-    /** A surface of its own, in logical units. Without it this panel is only drawn inside another of this renderer. */
-    readonly size?: Size
+    /**
+     * A surface of its own, in logical units. Without it this panel is only drawn inside another of this renderer.
+     *
+     * `"fill"` follows the element instead: the canvas takes the room around it, or the size the page's CSS gives it,
+     * and `h.size` is that size now, in CSS pixels.
+     */
+    readonly size?: PanelSize
     /** Milliseconds to blend the outgoing scene over the incoming one when this surface's scene is replaced. */
     readonly crossfadeMs?: number
+    /**
+     * What this panel shows. It runs once per displayed frame to draw, and once per commit **without drawing**, to
+     * learn which children it places. Then `h.cost` is 0 and `h.alpha` is 1, and what it returns is thrown away. So keep
+     * it free of side effects: whatever has to happen once per frame, such as moving a film on or using up a camera
+     * cut, belongs in a callback that draws, like the one of `h.paint` on a canvas or `beforeRender` of a GPU renderer.
+     * A panel that fills its element is drawn a second time in a frame that resizes it.
+     */
     readonly view: (h: Helper<S, U, B, H, N, Also> & X, model: S["model"]) => A
   }): Painted<Logic<S, U, B, R>, R | W | Exclude<Services<A>, Provides<S, B>>, H, N>
 }
@@ -388,17 +497,20 @@ export function painter<H, N, F>(adapter: Adapter<H, N, F>) {
     const build = (manifest?: Manifest.Entries, ticket = 0) => ({
       make<A extends Content<N | Drawn<unknown>>, const Also extends readonly AnyContract[] = readonly []>(options: {
         readonly uses?: Also
-        readonly size?: Size
+        readonly size?: PanelSize
         readonly crossfadeMs?: number
         readonly view: (h: Helper<S, U, B, H, N, Also>, model: S["model"]) => A
       }): Painted<Logic<S, U, B, R>, R | Exclude<Services<A>, Provides<S, B>>, H, N> {
         const { size, crossfadeMs = 0 } = options
-        if (size && (size.length !== 2 || !size.every(n => Number.isSafeInteger(n) && n > 0))) {
+        if (size && size !== "fill" && (size.length !== 2 || !size.every(n => Number.isSafeInteger(n) && n > 0))) {
           throw new RangeError("Invalid surface size")
         }
         if (!Number.isFinite(crossfadeMs) || crossfadeMs < 0) {
           throw new RangeError("Expected a nonnegative crossfade duration")
         }
+
+        /** The surface this panel opens at a node, when it opens one. */
+        const surfaceAt = (measured: Measured) => size === "fill" ? measured(place) : size
 
         /** What the commit asks: the view of each slot, and the local children this view adds. */
         const place = (at: Seen): Placement => {
@@ -415,11 +527,10 @@ export function painter<H, N, F>(adapter: Adapter<H, N, F>) {
           })
           const helper = {
             key: at.key ?? undefined, props: at.props, seats: at.seats,
-            get: byName(at.get), all: byName(at.all), ...otherState(at),
-            tick: at.tick, world: at.world, size: size ?? at.surface ?? [0, 0],
+            ...readable(at, 1),
+            tick: at.tick, world: at.world, size: surfaceAt(at.measured) ?? at.surface ?? [0, 0],
             // No display has drawn this commit yet, so it is all of the way to the model the commit settled on.
             alpha: 1, dropped: 0, backlog: 0, cost: 0,
-            lerp: (read: (model: unknown) => number) => read(at.model),
             input: reading(compiled.ids, at.input), children, links: Object.fromEntries(at.links),
             place: (panel: AnyPanel, given?: { readonly key?: unknown; readonly props?: Model }) => {
               placed.push(childOf(panel, given))
@@ -466,16 +577,10 @@ export function painter<H, N, F>(adapter: Adapter<H, N, F>) {
             seats: snapshot.seats,
             world: snapshot.world,
             input: reading(compiled.ids, action => snapshot.input[action]),
-            get: byName(snapshot.get),
-            all: byName(snapshot.all),
-            ...otherState(snapshot),
+            ...readable(snapshot, at.alpha),
             children,
             links: Object.fromEntries(snapshot.links),
             ...(values !== undefined && { assets: values }),
-            lerp: (read: (model: unknown) => number) => {
-              const start = read(snapshot.previous ?? snapshot.model)
-              return start + at.alpha * (read(snapshot.model) - start)
-            },
             place: (panel: AnyPanel, given?: { readonly key?: unknown; readonly props?: Model }) => {
               const one = snapshot.placed.get(pathOf(snapshot.path, childOf(panel, given)))
               return one === undefined ? null : marked(panel, one)
@@ -495,10 +600,13 @@ export function painter<H, N, F>(adapter: Adapter<H, N, F>) {
           ...(manifest !== undefined && { assets: { manifest, ticket } }),
           ...(size && {
             size,
-            open: (canvas: HTMLCanvasElement) => Effect.map(adapter.open(canvas, size, crossfadeMs), device => ({
-              present: (nodes: readonly N[], id: number, behind: number, time: number) =>
-                device.present(nodes.length === 0 ? [] : [{ id, nodes }], behind, time)
-            }))
+            surface: surfaceAt,
+            open: (canvas: HTMLCanvasElement, first = size as Size) =>
+              Effect.map(adapter.open(canvas, first, crossfadeMs), device => ({
+                present: (nodes: readonly N[], id: number, behind: number, time: number) =>
+                  device.present(nodes.length === 0 ? [] : [{ id, nodes }], behind, time),
+                ...(device.resize && { resize: device.resize.bind(device) })
+              }))
           })
         } as unknown as Painted<Logic<S, U, B, R>, R, H, N>
 
