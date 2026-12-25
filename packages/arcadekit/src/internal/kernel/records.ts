@@ -122,6 +122,7 @@ export interface Turn extends Transition {
   readonly random: () => number
   /** This scene's ECS world as it stands, or `undefined` when the scene declared none. */
   readonly world: unknown
+  readonly roster: readonly string[]
   /** The routed value of one action for one member of the roster. */
   readonly inputOf: (player: string, action: string) => number
   /** Local tier only: the checkpoint of the session this node selected under one name of its `children`. */

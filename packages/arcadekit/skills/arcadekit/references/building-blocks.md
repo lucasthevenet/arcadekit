@@ -137,6 +137,7 @@ Every message in `accepts` needs a handler. Input and other scenes are optional.
 Every handler gets `$` and returns a transition.
 
 - `$.model`, `$.props`, `$.input`, `$.tick` and `$.dt` describe the moment. A button in `$.input` tells whether it is held, so use `on` for something that should happen once. A handler of input also gets `$.player`, or `$.seat` in a local scene.
+- `$.seats` has one `{ slot, player, input }` per member in slot order, with that member's own controls. Read it in a scene that all players share, where `$.input` holds the strongest value of any of them.
 - `$.evolve({ field: value })` changes fields. A function receives the previous value. `$.set(model)` replaces the model, which is how a tagged union changes phase.
 - `.emit(message)`, `.after(key, ticks, message)`, `.cancel(key)` and `.send(Other, message)` chain in any order. Return the last link. Dropping one is an error.
 - `$.random()` draws from this scene's own stream. A scene that draws more never changes another scene's numbers. Give cosmetic effects separate randomness in the view.

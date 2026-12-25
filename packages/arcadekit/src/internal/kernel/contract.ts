@@ -9,6 +9,7 @@ import * as Schema from "effect/Schema"
 import type * as Scope from "effect/Scope"
 import type * as Stream from "effect/Stream"
 import type * as Command from "../../commands/Command.js"
+import type { Seated } from "../../ecs/System.js"
 import {
   type Action, type Buttons, type Captures, type Choices, type DataOf, type Group, type Pressable, type Values
 } from "../../input/actions.js"
@@ -356,6 +357,11 @@ interface Own<S extends Shape> extends Common<S> {
   readonly dt: number
   /** The value of each action after routing. Neutral while a scene elsewhere captures it. */
   readonly input: Values<S["input"]>
+  /**
+   * Every member of the roster in slot order, with what `input` holds for that member alone. In a local scene the
+   * members are the seats of this machine.
+   */
+  readonly seats: readonly Seated<Values<S["input"]>>[]
 }
 
 /** `$`: read-only state plus the transitions. Returning `$` itself keeps the model. */
@@ -679,6 +685,7 @@ class Handled extends Facade {
   readonly #turn: Turn
   readonly #ids: Compiled["ids"]
   #input: Readonly<Record<string, unknown>> | undefined
+  #seats: readonly Seated<Readonly<Record<string, unknown>>>[] | undefined
   constructor(turn: Turn, compiled: Compiled) {
     super(turn, compiled)
     this.#turn = turn
@@ -727,16 +734,22 @@ class Handled extends Facade {
       all: (scene: { readonly name: string }) => all(scene.name)
     }
   }
-  get input() {
-    if (this.#input) return this.#input
-    const input: Record<string, unknown> = {}
+  #values(read: (action: string) => number) {
+    const values: Record<string, unknown> = {}
     for (const name of Object.keys(this.#ids)) {
       const { id, control } = this.#ids[name]!
       if (control._tag === "Choice") continue
-      const value = this.#turn.input(id)
-      input[name] = control._tag === "Axis" ? value : value !== 0
+      const value = read(id)
+      values[name] = control._tag === "Axis" ? value : value !== 0
     }
-    return this.#input = input
+    return values
+  }
+  get input() {
+    return this.#input ??= this.#values(id => this.#turn.input(id))
+  }
+  get seats() {
+    return this.#seats ??= this.#turn.roster.map((player, slot) =>
+      ({ slot, player: player as PlayerId, input: this.#values(id => this.#turn.inputOf(player, id)) }))
   }
 }
 

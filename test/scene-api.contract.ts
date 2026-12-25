@@ -105,6 +105,19 @@ Scene.simulation({ name: "Pilot", input: Sail }).logic({
   // @ts-expect-error Horn is not an input of this scene.
   step: $ => ($.input.Horn, $)
 })
+const Bids = Input.actions("Bids", { Raise: Input.choice({ by: Schema.Int }) })
+Scene.simulation({ name: "Pilot", input: { ...Sail, ...Bids } }).logic({
+  step: $ => {
+    for (const { slot, player, input } of $.seats) {
+      void ([slot, player, input.Steer, input.Boost] satisfies [number, Player.Id, number, boolean])
+      // @ts-expect-error Horn is not an input of this scene for one member either.
+      void input.Horn
+      // @ts-expect-error A choice is handled in `on`, not read.
+      void input.Raise
+    }
+    return $
+  }
+})
 // @ts-expect-error Nothing can hold back a global action.
 Scene.simulation({ name: "Jail", captures: [System.Pause] })
 // @ts-expect-error Nor a group that contains one.
