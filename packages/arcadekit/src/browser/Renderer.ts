@@ -37,7 +37,11 @@ export interface Device<N> {
 
 export interface Adapter<H, N, F> {
   readonly draw: H
-  readonly open: (canvas: HTMLCanvasElement, size: Size, crossfadeMs: number) =>
+  /**
+   * Open the device of one surface, for as long as the surface is on the page. `host` is the scope of the running game.
+   * It closes after every surface of that game has closed, so what several surfaces share lives there.
+   */
+  readonly open: (canvas: HTMLCanvasElement, size: Size, crossfadeMs: number, host: Scope.Scope) =>
     Effect.Effect<Device<N>, F, Scope.Scope>
 }
 

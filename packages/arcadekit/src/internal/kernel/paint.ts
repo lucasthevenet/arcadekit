@@ -97,6 +97,8 @@ export interface Surface {
 export class Painting extends Context.Service<Painting, {
   readonly add: (surface: Surface) => Effect.Effect<void, never, Scope.Scope>
   readonly fail: (error: Failure) => void
+  /** Closes after every surface of this host. An adapter keeps what its surfaces share in it. */
+  readonly host: Scope.Scope
   /** Follow the canvas of a panel that fills its element at a node, for as long as the scope lives. */
   readonly fill: (
     canvas: HTMLCanvasElement, path: string, panel: Sight["place"]
@@ -107,13 +109,14 @@ export class Painting extends Context.Service<Painting, {
  * Open a registry for one host. `draw` paints every mounted surface in mount order. `resized` hears that a panel that
  * fills its element has another size, before it is drawn at that size.
  */
-export function painting(resized: () => void) {
+export function painting(resized: () => void, host: Scope.Scope) {
   const surfaces = new Set<Surface>()
   const filled = new Set<ReturnType<typeof fill> & { readonly path: string; readonly panel: Sight["place"] }>()
   let failure: Failure | undefined
   let newest: Parameters<Surface["draw"]> | undefined
   const service = Painting.of({
     fail: error => { failure ??= error },
+    host,
     fill: (canvas, path, panel) =>
       Effect.acquireRelease(
         Effect.sync(() => {
@@ -339,7 +342,9 @@ const Paint = Mount.make(
     Effect.gen(function*() {
       const registry = yield* Painting
       const panel = args.panel as Painted<unknown, unknown, unknown, unknown> & {
-        readonly open: (canvas: HTMLCanvasElement, size: Size) => Effect.Effect<Device, unknown, Scope.Scope>
+        readonly open: (
+          canvas: HTMLCanvasElement, size: Size, host: Scope.Scope
+        ) => Effect.Effect<Device, unknown, Scope.Scope>
       }
       const name = panel.scene.name
       let snapshot = args.snapshot as Snapshot
@@ -355,7 +360,7 @@ const Paint = Mount.make(
         // A device needs a size to start with, and a panel that nobody can see has nothing to draw.
         if (filled && !filled.size()) yield* Effect.promise(() => filled.shown)
         const sized = () => filled ? filled.size()! : panel.size as Size
-        const device = yield* Effect.mapError(panel.open(canvas, sized()), cause =>
+        const device = yield* Effect.mapError(panel.open(canvas, sized(), registry.host), cause =>
           cause instanceof Unavailable ? cause : new Unavailable({ backend: name, cause }))
         if (filled && !device.resize) {
           return yield* new Unavailable({
@@ -459,7 +464,7 @@ export interface Make<S extends Shape, U, B, R, H, N, X, W> {
      * What this panel shows. It runs once per displayed frame to draw, and once per commit **without drawing**, to
      * learn which children it places. Then `h.cost` is 0 and `h.alpha` is 1, and what it returns is thrown away. So keep
      * it free of side effects: whatever has to happen once per frame, such as moving a film on or using up a camera
-     * cut, belongs in a callback that draws, like the one of `h.paint` on a canvas or `beforeRender` of a GPU renderer.
+     * cut, belongs in a callback that draws, like the one of `h.paint` on a canvas, `h.frame` in vgpu or `beforeRender`.
      * A panel that fills its element is drawn a second time in a frame that resizes it.
      */
     readonly view: (h: Helper<S, U, B, H, N, Also> & X, model: S["model"]) => A
@@ -601,8 +606,8 @@ export function painter<H, N, F>(adapter: Adapter<H, N, F>) {
           ...(size && {
             size,
             surface: surfaceAt,
-            open: (canvas: HTMLCanvasElement, first = size as Size) =>
-              Effect.map(adapter.open(canvas, first, crossfadeMs), device => ({
+            open: (canvas: HTMLCanvasElement, first = size as Size, host: Scope.Scope) =>
+              Effect.map(adapter.open(canvas, first, crossfadeMs, host), device => ({
                 present: (nodes: readonly N[], id: number, behind: number, time: number) =>
                   device.present(nodes.length === 0 ? [] : [{ id, nodes }], behind, time),
                 ...(device.resize && { resize: device.resize.bind(device) })
