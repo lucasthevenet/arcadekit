@@ -61,6 +61,11 @@ export interface Input {
 export interface Reads {
   readonly get: (scene: string, key?: string) => unknown
   readonly all: (scene: string) => ReadonlyMap<string | null, unknown>
+  /**
+   * What `get` answered at the host tick before this one, for a view that is drawn between the two. It is the value as
+   * it was shown then, which no rollback rewrites. Nothing, when the node has been mounted since.
+   */
+  readonly was?: (scene: string, key?: string) => unknown
 }
 
 /**
@@ -72,7 +77,7 @@ export interface OtherState {
   /** For the view of a local scene. */
   readonly predicted?: Reads
   /** For a view inside a session, with this node's own model, which is `undefined` where no such node is confirmed. */
-  readonly confirmed?: Reads & { readonly model: unknown }
+  readonly confirmed?: Reads & { readonly model: unknown; readonly previous?: unknown }
 }
 
 /** An immutable transition. Every method returns a new one, and a handler returns the last one it made. */

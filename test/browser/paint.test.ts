@@ -7,6 +7,7 @@ import { Input, Message, Scene, Session } from "arcadekit"
 import { Canvas, Browser } from "arcadekit/browser"
 import { Quality } from "arcadekit/quality"
 import { Pad as CourtPad, WebCourt } from "../fixtures/pong/court.ts"
+import { present, presentUntil, services } from "../surfaces.ts"
 
 const Pad = Input.actions("Paint", {
   Step: Input.button([Input.key("KeyS"), Input.press()]),
@@ -315,6 +316,61 @@ it.live("a panel reads what its previous draw cost, which is what adaptive quali
     // A cost above the budget drops the resolution, so the number a panel reports really drives the controller.
     expect(controller.resolution()).toBe(0.5)
   }), 20_000)
+
+/** Mount a busy panel whose view feeds `h.cost` to a controller, on a clock that only a draw moves on. */
+const measured = (options: Quality.Options, draw: () => number) => Effect.gen(function*() {
+  let now = 1000
+  yield* Effect.acquireRelease(
+    Effect.sync(() => vi.spyOn(performance, "now").mockImplementation(() => now)),
+    clock => Effect.sync(() => clock.mockRestore())
+  )
+  const quality = Quality.adaptive(options)
+  const sampled: number[] = []
+  let drawn = 0
+  const Measured = Canvas.scene(BusyLogic).make({
+    size: [8, 8],
+    view: h => {
+      sampled.push(h.cost)
+      quality.sample(h.cost)
+      return h.paint("load", () => {
+        drawn++
+        now += draw()
+      })
+    }
+  })
+  const Whole = Browser.scene(BusyLogic).make({ view: h => h.div(h.viewport(Measured, { label: "Measured" })) })
+  const handle = yield* Browser.attach(Whole, yield* mount)
+  yield* presentUntil(handle, () => drawn > 0)
+  quality.reset()
+  sampled.length = 0
+  return { handle, quality, sampled }
+})
+
+it.live("a view that feeds h.cost to adaptive quality gives it the cost of a draw, over ticks and frames", () =>
+  Effect.gen(function*() {
+    // A draw takes 20 ms and the budget is 16. Counting a zero for each commit would make that 10, and look like headroom.
+    const { handle, quality, sampled } = yield* measured({ budgetMs: 16, window: 10, scales: [0.5, 1] }, () => 20)
+    for (let frame = 0; frame < 10; frame++) {
+      expect(quality.resolution()).toBe(1)
+      yield* handle.tick
+      present(handle)
+    }
+    // The view ran once for each commit as well, and nothing was drawn then.
+    expect(sampled.filter(ms => ms === 0).length).toBe(10)
+    expect(sampled.filter(ms => ms > 0)).toEqual(Array(10).fill(20))
+    expect(quality.resolution()).toBe(0.5)
+  }).pipe(Effect.provide(services)))
+
+it.live("a draw too short for the clock still counts, so a cheap scene gets its resolution back", () =>
+  Effect.gen(function*() {
+    const { handle, quality } = yield* measured({ window: 10, initial: 0, scales: [0.5, 1] }, () => 0)
+    for (let frame = 0; frame < 10; frame++) {
+      expect(quality.resolution()).toBe(0.5)
+      yield* handle.tick
+      present(handle)
+    }
+    expect(quality.resolution()).toBe(1)
+  }).pipe(Effect.provide(services)))
 
 /** A canvas has no text of its own, so a view that draws a panel as a child must be able to name it. */
 const Named = Scene.local({ name: "Named" })

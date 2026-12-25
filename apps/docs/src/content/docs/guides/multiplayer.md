@@ -150,6 +150,66 @@ const YardView = Browser.scene(YardLogic).make({
 
 `Session.local` predicts nothing. Both states are the same there, so one set of scenes and views plays offline and online.
 
+## Move smoothly between two ticks
+
+A display often draws more frames than the match runs ticks. In a view that a renderer draws, every read has a `lerp` beside it, which gives one number between the last tick and this one. Name the scene the way `get` does. Without a scene it reads the model of the view's own scene.
+
+| Who draws | What it sees by itself | The other state |
+| --- | --- | --- |
+| The view of a local scene | `h.lerp(Sprint, s => s.x)` | `h.predicted.lerp(Sprint, s => s.x)` |
+| The view of a scene in the match | `h.lerp(m => m.x)`, `h.lerp(Other, o => o.x)` | `h.confirmed.lerp(m => m.x)`, `h.confirmed.lerp(Other, o => o.x)` |
+
+One member of a collection takes its key: `h.lerp(Boat, player, b => b.x)`. The result is `undefined` wherever `get` is.
+
+```ts
+import { Canvas } from "arcadekit/browser"
+
+const Sprint = Scene.simulation({
+  name: "Sprint",
+  input: { Dash: Pad.Dash },
+  model: Schema.Struct({ x: Schema.Finite }),
+  shares: ({ model }) => ({ x: model.x })
+})
+const SprintLogic = Sprint.logic({
+  init: () => ({ x: 0 }),
+  on: { Dash: $ => $.evolve({ x: x => x + 6 }) }
+})
+const SprintView = Canvas.scene(SprintLogic).make({
+  view: h => h.circle("runner", {
+    x: h.lerp(m => m.x), y: 90, radius: 8, fill: "#137c72"
+  })
+})
+
+const Stand = Scene.local({ name: "Stand" })
+const StandLogic = Stand.logic({
+  uses: [Scene.optional(Sprint)],
+  children: () => ({
+    sprint: Session.online(SprintLogic, { room: "practice", seats: 2 })
+  })
+})
+// The label belongs to the page and stays above the runner.
+const StandView = Canvas.scene(StandLogic).make({
+  size: [320, 180],
+  view: h => {
+    const x = h.predicted.lerp(Sprint, s => s.x)
+    return [
+      h.children.sprint(SprintView),
+      x === undefined ? null : h.text("name", {
+        x, y: 70, font: "14px sans-serif", value: "Team A", fill: "#137c72"
+      })
+    ]
+  }
+})
+```
+
+A blend starts from what the last tick **showed**, not from what a rollback later made of that tick:
+
+- **After a correction** the picture glides once, over one tick, from where the player saw a thing to where it really is. It does not jump back first.
+- **When the match skips a tick**, because it waits for the room or is `frozen`, it shows the same state twice and stands still.
+- **A scene that has just appeared** is drawn where it is. That is also true of a new match in the place of an old one.
+
+A teleport is blended like any other movement. Read `get` instead of `lerp` for a tick in which a thing should jump.
+
 ## Define the rules
 
 - `seats` is the number of members the match starts with. `maxPlayers` lets the room admit more. See [membership](#membership-changes).
