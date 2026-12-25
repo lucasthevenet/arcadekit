@@ -160,8 +160,8 @@ function pastRowsIn(program: Program, list: ListNode | MadeNode) {
 }
 
 /**
- * `(number of a row) -> row`, for a shader with a past. A row has the same number in both pictures, and one that is new was
- * already there.
+ * `(number of a row) -> row`, for a shader with a past. A row has the same number in both pictures. The past of one that is new
+ * is what it is now, so it has not moved.
  */
 export const rowIn = (program: Program, list: ListNode | MadeNode) => program.help(`${list.id} row`, `${list.id}_row`, name => {
   const [type, rows] = rowsIn(program, list), past = pastRowsIn(program, list)
@@ -307,8 +307,8 @@ function eyeNode({ options }: EyeField, name: string): EyeNode {
 }
 
 /**
- * All tables of a shader would take up most of the buffers that a stage may read, so each is only one: all rows of the first
- * field, then all of the second. Where a field starts follows from how many rows there are.
+ * A stage may read only a few buffers, so a table is one, however many fields it has: all rows of the first field, then all of
+ * the second. Where a field starts follows from how many rows there are.
  */
 function tableNode({ fields }: TableField, name: string, count: NumberNode): TableNode {
   const id = idOf(name), layout = layoutOf(fields)
@@ -419,15 +419,18 @@ export function rows({ name, fields, many, make }: RowsOptions<Fields & Group>):
     throw new TypeError(`${what} need a whole number for \`many\`, or a "u32" out of \`given\``)
   }
   const id = idOf(name), layout = layoutOf({ ...fields, [hidden]: "f32" }), cells = layout.cells.slice(0, -1)
-  const reads = (what: string, write: (program: Program, member: string) => string) => Object.fromEntries(cells.map(({ name, member, kind }) =>
-    [name, emit(program => program.help(`${id} ${what} ${name}`, `${id}_${what}_${member}`, name =>
-      `fn ${name}(i: u32) -> ${kinds[kind].wgsl} { ${write(program, member)} return ${kinds[kind].wgsl}(); }`))]))
+  const reads = (what: string, write: (program: Program, member: string) => string) =>
+    Object.fromEntries(cells.map(({ name, member, kind }) => {
+      const { wgsl } = kinds[kind]
+      return [name, emit(program => program.help(`${id} ${what} ${name}`, `${id}_${what}_${member}`, name =>
+        `fn ${name}(i: u32) -> ${wgsl} { ${write(program, member)} return ${wgsl}(); }`))]
+    }))
   const from = (rows: string, member: string) => `if (i < arrayLength(&${rows})) { return ${rows}[i].${member}; }`
   const node: MadeNode = {
     kind: "rows", id, name, fields, layout, there: cellOf(layout, hidden)!, many: count, make,
     read: reads("read", (program, member) => {
-      const past = program.past && pastRowsIn(program, node)
-      return `${past ? `if (past_ == 1u && ${wasIn(past, node)}) { return ${past}[i].${member}; } ` : ""}${from(rowsIn(program, node)[1], member)}`
+      const past = program.past && pastRowsIn(program, node), now = from(rowsIn(program, node)[1], member)
+      return past ? `if (past_ == 1u && ${wasIn(past, node)}) { return ${past}[i].${member}; } ${now}` : now
     }),
     before: reads("before", (program, member) => from(pastRowsIn(program, node), member))
   }

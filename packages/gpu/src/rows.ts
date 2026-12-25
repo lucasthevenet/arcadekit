@@ -180,8 +180,10 @@ export class Rows implements RowSet {
   private write(at: number, row: Row | undefined, thing: unknown, now: number) {
     const { list: { layout, from }, sheet, was, fresh, freshWords, things } = this
     const gives = cast<Values>(from(cast(thing)))
-    sheet.reach(at)
-    was?.reach(at)
+    if (!row) {
+      sheet.reach(at)
+      was?.reach(at)
+    }
     if (this.albums.size) {
       for (const { name, at, write } of layout.cells) {
         const value = present(gives, name), album = this.albums.get(name)

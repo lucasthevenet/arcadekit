@@ -312,7 +312,9 @@ export function planOf({ given, sees, show }: PictureNode): Plan {
         if (place.list.kind === "list") {
           if (!given.names.has(place.list)) throw foreign(`the list ${JSON.stringify(place.list.name)}`)
         } else if (place.of === "rows" || by.kind !== "rows") make(place.list)
-        else if (by !== place.list) throw new TypeError(`Only the rows ${JSON.stringify(place.list.name)} themselves can read what they were before`)
+        else if (by !== place.list) {
+          throw new TypeError(`Only the rows ${JSON.stringify(place.list.name)} themselves can read what they were before`)
+        }
         break
       case "cells":
       case "images":

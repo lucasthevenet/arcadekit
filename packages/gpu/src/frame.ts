@@ -449,10 +449,12 @@ export class Frame {
 
   /** After each picture. Room that has not been needed for long is given back. */
   rest() {
-    for (const held of [this.rows, this.made, this.cells, this.tables, this.copies, this.stages]) for (const one of held.values()) one.rest?.()
+    const { rows, made, cells, tables, copies, stages } = this
+    for (const held of [rows, made, cells, tables, copies, stages]) for (const one of held.values()) one.rest?.()
   }
   destroy() {
-    for (const held of [this.stages, this.rows, this.made, this.tables, this.posters, this.views, this.copies]) for (const one of held.values()) one.destroy()
+    const { stages, rows, made, tables, posters, views, copies } = this
+    for (const held of [stages, rows, made, tables, posters, views, copies]) for (const one of held.values()) one.destroy()
     for (const { room } of this.cells.values()) room.destroy()
     this.numbers.destroy()
   }
