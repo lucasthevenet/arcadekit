@@ -86,6 +86,43 @@ export const draw = (pass: GPURenderPassEncoder, mesh: Uploaded, first: number, 
   pass.drawIndexed(mesh.count, count, 0, 0, first)
 }
 
+/**
+ * Add copies to what one level of detail draws, a list with a first copy and a count for each draw. Copies that follow
+ * the last ones join them, so one draw shows them all.
+ */
+export function join(run: number[], first: number, count: number) {
+  if (run.length && run.at(-2)! + run.at(-1)! === first) run[run.length - 1]! += count
+  else run.push(first, count)
+}
+export const drawRuns = (pass: GPURenderPassEncoder, meshes: readonly Uploaded[], runs: readonly (readonly number[])[]) =>
+  runs.forEach((run, level) => {
+    for (let i = 0; i < run.length; i += 2) draw(pass, meshes[level]!, run[i]!, run[i + 1]!)
+  })
+
+/** The number of the square of ground a copy stands in, row by row. */
+export const squareOf = ({ at }: Copy, side: number) => Math.floor(at[2] / side) * 65536 + Math.floor(at[0] / side)
+
+/** Put the copies of each square together, and find the ball around them. The squares keep the order they come in. */
+export function patches(copies: readonly Copy[], radius: number, side: number) {
+  const squares = new Map<number, Copy[]>()
+  for (const copy of copies) {
+    const key = squareOf(copy, side)
+    const list = squares.get(key)
+    if (list) list.push(copy)
+    else squares.set(key, [copy])
+  }
+  const data = new Float32Array(Math.max(1, copies.length) * copyFloats)
+  let count = 0
+  const list = [...squares.values()].map(list => {
+    const middle = [0, 1, 2].map(i => list.reduce((sum, copy) => sum + copy.at[i]!, 0) / list.length) as unknown as Vec
+    const reach = Math.max(...list.map(({ at }) => Math.hypot(at[0] - middle[0], at[1] - middle[1], at[2] - middle[2])))
+    const patch = { first: count, count: list.length, middle, reach: reach + radius }
+    for (const copy of list) write(data, count++, copy)
+    return patch
+  })
+  return { data, list }
+}
+
 /** How far a copy reaches from the place it stands on, and the side of the squares that leave the picture at once. */
 export interface Reach {
   readonly radius: number
@@ -113,34 +150,21 @@ export function standing(
   copies: readonly Copy[],
   { radius, bin = 24 }: Reach
 ): Layer {
-  const bins = new Map<string, Copy[]>()
-  for (const copy of copies) {
-    const key = `${Math.floor(copy.at[0] / bin)},${Math.floor(copy.at[2] / bin)}`
-    const list = bins.get(key)
-    if (list) list.push(copy)
-    else bins.set(key, [copy])
-  }
-  const data = new Float32Array(Math.max(1, copies.length) * copyFloats)
-  let count = 0
-  const ranges = [...bins.values()].map(list => {
-    const middle = [0, 1, 2].map(i => list.reduce((sum, copy) => sum + copy.at[i]!, 0) / list.length) as unknown as Vec
-    const reach = Math.max(...list.map(({ at }) => Math.hypot(at[0] - middle[0], at[1] - middle[1], at[2] - middle[2])))
-    const range = { first: count, count: list.length, middle, reach: reach + radius }
-    for (const copy of list) write(data, count++, copy)
-    return range
-  })
+  const { data, list } = patches(copies, radius, bin)
   const instances = kit.vertices(label, data)
   const meshes = detail.map((level, i) => upload(kit, `${label} ${i}`, level.mesh))
   let picture: Picture | undefined
 
   const run = (pass: GPURenderPassEncoder, visible: (middle: Vec, reach: number) => boolean, from: Vec | null) => {
     pass.setVertexBuffer(1, instances)
-    for (const { first, count, middle, reach } of ranges) {
+    const runs = detail.map((): number[] => [])
+    for (const { first, count, middle, reach } of list) {
       if (!visible(middle, reach)) continue
       const away = from ? Math.hypot(...middle.map((n, i) => n - from[i]!)) - reach : 0
       const level = from ? detail.findIndex(({ until }) => away < until) : detail.length - 1
-      if (level >= 0) draw(pass, meshes[level]!, first, count)
+      if (level >= 0) join(runs[level]!, first, count)
     }
+    drawRuns(pass, meshes, runs)
   }
   return {
     prepare: next => {
