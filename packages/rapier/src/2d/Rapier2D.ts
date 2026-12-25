@@ -38,7 +38,7 @@ async function load() {
  * const program = Effect.gen(function*() {
  *   const session = yield* Session.run(Session.local(Node.simulation(Ball)))
  *   yield* session.tick()
- *   return yield* session.read(ball => ball.pose)
+ *   return session.read(ball => ball.pose)
  * })
  * export const run = program.pipe(Effect.provide(Rapier2D.layer))
  * ```
