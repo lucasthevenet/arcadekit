@@ -30,7 +30,7 @@ export const strict = { onExcessProperty: "error" } as const
 const checkSpeed = Schema.decodeUnknownSync(speedMotor, strict), checkMuscle = Schema.decodeUnknownSync(axisMuscle, strict)
 /** Check the motor of one free axis. The union would list the faults of both kinds, so tell first which one is meant. */
 export const checkMotor = (m: unknown): typeof motor.Type =>
-  typeof m === "object" && m && "target" in m ? checkMuscle(m) : checkSpeed(m)
+  typeof m === "object" && m && !("target" in m) && ("speed" in m || "factor" in m) ? checkSpeed(m) : checkMuscle(m)
 
 export function builder<A extends { readonly kind: string }>(schema: Schema.Codec<A>) {
   const decode = Schema.decodeUnknownSync(schema, strict)

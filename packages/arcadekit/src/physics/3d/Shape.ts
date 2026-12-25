@@ -100,9 +100,9 @@ export interface HeightfieldOptions {
  * not several side by side, because bodies bump over the seam.
  *
  * The ground is a surface without an inside. It holds up what comes from above, and a body that starts below it falls.
- * A cone or anything very thin that hits it fast now and then falls through, and a box or a cylinder that hits it very
- * fast. `ccd` does not change that. Spheres and capsules hold best.
- * `point` never finds it, and of the sensors only one with a sphere does.
+ * Anything very thin now and then falls through even after a short drop, a cone when it hits fast, and a box or a
+ * cylinder when it hits very fast. `ccd` does not change that, but more `substeps` make it rare for thin things. Spheres
+ * and capsules hold best. `point` never finds the ground, and of the sensors only one with a sphere does.
  *
  * There can be up to 65,536 cells. Every tick saves them all, and a player who joins an online match receives them. With
  * ten bodies on the ground, 200 by 200 cells fit through a WebSocket and 90 by 90 through WebRTC.

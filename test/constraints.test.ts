@@ -66,6 +66,7 @@ it("an error says what is wrong with a limit or a motor, and nothing about the o
     ["strength", motor => Body.drive(flipper, motor), { target: 1 }],
     ["strength", motor => B3.drive(arm, motor), { target: Quat.identity, strength: -5 }],
     ["target", motor => B3.drive(knee, motor), { target: NaN, strength: 5 }],
+    ["target", motor => B3.drive(knee, motor), { strength: 0 }],
     ["factor", motor => B3.drive(knee, motor), { speed: 1, factor: 0 }],
     ["factor", motor => Joint.revolute({ parent, motor }), { speed: 1 }]
   ]
