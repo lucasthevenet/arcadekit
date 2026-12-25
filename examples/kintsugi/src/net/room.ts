@@ -1,11 +1,10 @@
-import { Effect, Layer } from "effect"
+import { Effect, Layer, Schema } from "effect"
 import { Input, Session, Tick } from "arcadekit"
 import { SessionHost } from "arcadekit/server"
 import { Bit, Duelist, type Pad } from "../fight/controls.ts"
 import { Duel, DuelLogic } from "../fight/duel.ts"
-import type { DuelState } from "../fight/model.ts"
+import { DuelProps, type DuelState } from "../fight/model.ts"
 import { cable, instant, type Weather } from "./link.ts"
-import { linkProps, looksOf } from "./match.ts"
 
 /** What both ends must agree on. Change the signature with the rules. */
 const wire = { signature: "kintsugi/1", dt: 1 / 60 }
@@ -64,10 +63,10 @@ const visitor = Effect.fn(function* (host: SessionHost.Host, room: string, weath
  */
 export const rooms = (weather: Weather, opponent: () => Opponent) =>
   Layer.succeed(Session.Transport, Session.Transport.of({
-    join: room => Effect.gen(function* () {
-      const host = yield* SessionHost.host(
-        Session.online(DuelLogic, { room, seats: 2, props: linkProps(looksOf(room)) }), { ...wire, match: room }
-      )
+    join: (room, asked) => Effect.gen(function* () {
+      // They come from a client, so whoever hosts checks them. From here on the props of the host are everyone's.
+      const props = yield* Schema.decodeUnknownEffect(DuelProps)(asked.props)
+      const host = yield* SessionHost.host(Session.online(DuelLogic, { room, seats: 2, props }), { ...wire, match: room })
       const seat = yield* host.admit()
       const link = yield* cable(weather)
       yield* seat.serve(link.server)

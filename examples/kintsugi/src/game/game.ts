@@ -4,7 +4,7 @@ import { other } from "../fight/bout.ts"
 import { Duelist } from "../fight/controls.ts"
 import { Duel, DuelLogic } from "../fight/duel.ts"
 import type { DuelProps, DuelState, Impact, Look } from "../fight/model.ts"
-import { linkProps, roomOf } from "../net/match.ts"
+import { linkProps } from "../net/match.ts"
 import { thunderBetween } from "./storm.ts"
 import { TheatreLogic } from "./theatre.ts"
 import { drilled, undrilled } from "./drill.ts"
@@ -106,7 +106,7 @@ export function gameLogic(services: Services) {
       // The same rules behind another session: here this machine predicts, and rolls back when it guessed wrong. The
       // far end has a clock of its own, so nothing here can stop the match.
       duel: model.mode === "link" && !settled(model) ? Session.online(DuelLogic, {
-        key: matchOf(model), room: roomOf(model.attempt, model.looks), props: linkProps(model.looks), seats: 2
+        key: matchOf(model), room: `lab-${model.attempt}`, props: linkProps(model.looks), seats: 2
       }) : Session.local(DuelLogic, {
         key: matchOf(model),
         seed: services.seed + model.attempt,

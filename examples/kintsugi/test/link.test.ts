@@ -4,18 +4,18 @@ import { Session } from "arcadekit"
 import { SessionHost } from "arcadekit/server"
 import { Bit } from "../src/fight/controls.ts"
 import { Duel, DuelLogic } from "../src/fight/duel.ts"
-import { roomOf } from "../src/net/match.ts"
+import { linkProps } from "../src/net/match.ts"
 import { frame, rooms } from "../src/net/room.ts"
 
 it.live("two machines fight one duel over a slow link and correct themselves", () =>
   Effect.gen(function* () {
-    const room = roomOf(1, [1, 0])
+    const room = "lab-1"
     const weather = { delay: 45, jitter: 15, felt: 0 }
     // The far end changes its mind often, so guesses about it are wrong now and then.
     const opponent = () => (duel: { readonly tick: number }) => duel.tick % 24 < 12 ? Bit.Left : Bit.Right
     const program = Effect.gen(function* () {
       const transport = yield* Session.Transport
-      const joined = yield* transport.join(room, { seats: 1 })
+      const joined = yield* transport.join(room, { seats: 1, scene: Duel.name, props: linkProps([1, 0]) })
       const client = yield* SessionHost.join(DuelLogic, joined.connection, {
         match: room, signature: joined.signature!, player: joined.member, dt: 1 / 60
       })

@@ -76,7 +76,6 @@ Arcadekit carried the rules, sessions, rollback, input, menus and sound. These l
 | The adapter does not pass a surface format or color space on to vgpu. [#899](https://github.com/lucasthevenet/arcadekit/issues/899) | The picture is standard dynamic range in sRGB. |
 | Arcadekit does not measure the time the graphics card needs. `h.cost` is time on the processor. vgpu's `timer` can, on a device opened with `timestamp-query`. [#903](https://github.com/lucasthevenet/arcadekit/issues/903) | [screen.ts](src/render/screen.ts) times the queue and feeds `Quality.adaptive`. |
 | `Session.online` always predicts 12 ticks at most. Past about 83 ms each way, a player's own buttons arrive too late. [#905](https://github.com/lucasthevenet/arcadekit/issues/905) | The lab's delay ends there. |
-| `Transport.join` learns the room and the seats, not the props of the session. [#907](https://github.com/lucasthevenet/arcadekit/issues/907) | The room name carries the fighters. |
 | Only a local session can be frozen. [#908](https://github.com/lucasthevenet/arcadekit/issues/908) | In the lab, the pause menu says that the far end does not wait. |
 | There is no WebRTC transport. [#909](https://github.com/lucasthevenet/arcadekit/issues/909) | Kintsugi has no online matches between two homes, only the lab. |
 | An audio bus has a gain and a limit of voices, but no effects. [#911](https://github.com/lucasthevenet/arcadekit/issues/911) | [scripts/audio](scripts/audio) renders the echo into the sounds themselves. |
