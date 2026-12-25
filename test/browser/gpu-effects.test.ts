@@ -5,7 +5,8 @@ import { Camera3D, Viewport } from "arcadekit/camera"
 import { Vec3 } from "arcadekit/math"
 import { Gpu } from "@arcadekit/gpu"
 import { services } from "../surfaces.ts"
-import { apart, below, bitmap, census, fault, play, refused, screen, type Shot, white } from "./gpu-pictures.ts"
+import { type data, fountain, picture } from "../gpu-effects.contract.ts"
+import { apart, below, bitmap, census, devices, facing, fault, play, refused, screen, type Shot, white } from "./gpu-pictures.ts"
 import { guard } from "./guard.ts"
 
 guard()
@@ -693,3 +694,101 @@ it.live("Gpu names the rows and the line of a shader that is wrong", () => Effec
   expect(says).toMatch(/gpu-effects\.test\.ts/)
   expect(says).toContain(where)
 }))
+
+// ---- All of it together
+
+type Ride = Parameters<typeof data>[0]
+const at = 14, metres = 20
+/** Eight corners of a box, of which each of twelve triangles names three. */
+const sides = [0, 2, 1, 1, 2, 3, 4, 5, 6, 5, 7, 6, 0, 1, 4, 1, 5, 4, 2, 6, 3, 3, 6, 7, 0, 4, 2, 2, 4, 6, 1, 3, 5, 3, 7, 5]
+const box = Array.from({ length: 8 }, (_, i) => [(i & 1 ? 0.5 : -0.5), i & 2 ? 1.8 : 0, i & 4 ? 0.4 : -0.4] as const)
+/** The other two corners of every triangle that a point is in, one point after the other. */
+const fans = box.map((_, point) => sides.flatMap((corner, i) => {
+  const first = i - i % 3
+  return corner === point ? [[sides[first + (i + 1) % 3]!, sides[first + (i + 2) % 3]!] as const] : []
+}))
+const standing = {
+  sun: { sun: [0.4, 0.7, 0.6], around: [45, 0, at], reach: 16 }, tries: metres * 200, first: 0, wind: [0.3, 0, 0.1],
+  land: {
+    height: Float32Array.from({ length: metres }, (_, z) => Math.sin(z) * 0.1),
+    dense: Float32Array.from({ length: metres }, (_, z) => z > at ? 0.4 : 0.9)
+  },
+  body: {
+    rest: Float32Array.from(box.flat()), owners: Uint32Array.from(box.flatMap(() => [0, 1, 0, 0])),
+    shares: Float32Array.from(box.flatMap(([, y]) => y ? [0.2, 0.8, 0, 0] : [1, 0, 0, 0]))
+  },
+  fans: { from: Uint32Array.from(fans, (_, i) => fans.slice(0, i).flat().length), many: Uint32Array.from(fans, fan => fan.length) },
+  around: { a: Uint32Array.from(fans.flat(), ([a]) => a), b: Uint32Array.from(fans.flat(), ([, b]) => b) },
+  suit: { position: Float32Array.from(box.flat()), point: Uint32Array.from(box.keys()), indices: Uint32Array.from(sides) },
+  puffs: [0, 1, 2].map(id => ({ id, at: [46 + id * 0.6, 0.6, at + 0.6] as const, speed: [0.1, 0.05, 0] as const, born: 0, size: 1.5 }))
+} satisfies Partial<Ride>
+/** A field of grass, somebody in it who leans to the side, and smoke. */
+const ride = (time: number, more: Partial<Ride> = {}): Ride => ({
+  ...standing, time, dt: 1 / 60, cut: 0,
+  camera: Camera3D.make({
+    viewport: Viewport.make(...screen), eye: Vec3.make(45 + time * 0.1, 2.5, at + 6), target: Vec3.make(45, 1, at), near: 0.1, far: 400,
+    projection: { kind: "perspective", fov: 0.9 }
+  }),
+  bones: {
+    turn: Float32Array.from([0, 0, 0, 1, 0, 0, Math.sin(0.1 + time * 0.1), Math.cos(0.1 + time * 0.1)]),
+    move: Float32Array.from([45, 0, at, 45, 0, at])
+  },
+  ...more
+})
+
+it.live("Gpu paints the effects of a game that looks close to a photo", () => Effect.gen(function*() {
+  const opened = devices(), all = census()
+  yield* Effect.scoped(Effect.gen(function*() {
+    const game = yield* play(picture)
+    // It gets used to the light at once, and nothing is left of the picture before.
+    const cut = (more: Partial<Ride> = {}) => ride(1, { cut: 1, dt: 9, ...more })
+    const first = yield* game.ready(cut())
+    const grass = ({ data }: Shot) => Array.from({ length: data.length / 4 }, (_, i) => data[i * 4 + 1]! > data[i * 4 + 2]! + 20).filter(Boolean).length
+    const lit = (more: Partial<Ride>, x: number, y: number) => game.show(cut(more)).at(x, y)[0]!
+    expect(grass(first)).toBeGreaterThan(300)
+    expect(grass(game.show(cut({ tries: 0 })))).toBe(0)
+    expect(grass(game.show(cut({ land: { ...standing.land, dense: new Float32Array(metres) } })))).toBe(0)
+    // Somebody dark in front of the haze, and bright smoke. His bones carry him out of the picture.
+    expect(lit({ suit: null }, 0.45, 0.55)).toBeGreaterThan(lit({}, 0.45, 0.55) + 20)
+    expect(lit({ bones: { turn: ride(1).bones!.turn, move: new Float32Array(6) } }, 0.45, 0.55)).toBeGreaterThan(lit({}, 0.45, 0.55) + 20)
+    expect(lit({}, 0.7, 0.6)).toBeGreaterThan(lit({ puffs: null }, 0.7, 0.6) + 10)
+
+    // While it goes on nothing is made and nothing is laid out again. The grass is sown once, so in each picture there are two
+    // shaders for the skin, and one for each eye that finds out which grass it sees.
+    let time = 1
+    const go = (pictures: number) => { for (let i = 0; i < pictures; i++) game.show(ride(time += 1 / 60)) }
+    go(8)
+    all.since()
+    go(20)
+    expect(all.since()).toMatchObject({ made: 0, late: 0, groups: 0, bundles: 0, submits: 20, dispatches: 80 })
+
+    opened[0]!.destroy()
+    yield* Effect.promise(() => opened[0]!.lost)
+    expect(apart(first, yield* game.ready(cut()), 0)).toBe(0)
+    expect(opened.length).toBe(2)
+    go(8)
+    expect(game.errors).toEqual([])
+  }))
+  expect(all.things).toBe(0)
+}).pipe(Effect.provide(services)))
+
+it.live("Gpu lets sparks fly that go on from where they were", () => Effect.gen(function*() {
+  const game = yield* play(fountain), step = 1 / 30, height = 6
+  const data = ride(0, { camera: facing(height), dt: step })
+  yield* game.ready(data)
+  let y = 0, speed = 5
+  for (let i = 1; i < 20; i++) {
+    const shot = game.show(data)
+    speed -= 9.8 * step
+    y += speed * step
+    // All of them start together. They are just large enough for the pixel in the middle, wherever the image has shifted.
+    expect(shot.hex(0.5, 0.5 - y / height)).toBe("ffffff")
+    expect(shot.hex(0.5, 0.5 - (y + 0.3) / height)).toBe("000000")
+    expect(shot.hex(0.5, 0.5 - (y - 0.3) / height)).toBe("000000")
+  }
+  for (let i = 0; i < 40; i++) game.show(data)
+  // Now they are all along the way.
+  const shot = game.show(data)
+  expect([0, 0.4, 0.8, 1.2].map(y => shot.hex(0.5, 0.5 - y / height))).toEqual(["ffffff", "ffffff", "ffffff", "ffffff"])
+  expect(game.errors).toEqual([])
+}).pipe(Effect.scoped, Effect.provide(services)))

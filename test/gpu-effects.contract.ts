@@ -1,4 +1,4 @@
-/** The effects of a game that looks close to a photo, as far as types can check them. Nothing here runs. */
+/** The effects of a game that looks close to a photo. `test/browser/gpu-effects.test.ts` paints the picture. */
 import { Gpu } from "@arcadekit/gpu"
 
 const world = Gpu.given({
@@ -48,8 +48,8 @@ const points = Gpu.rows({
 const normals = Gpu.rows({
   name: "normals", many: world.fans.count, fields: { n: "vec3f" },
   make: ({ index, row }) => Gpu.wgsl`
-    let p = ${points.read.p}(${index}); let from = ${world.fans.read.from}(${index});
-    for (var i = from; i < from + ${world.fans.read.many}(${index}); i++) {
+    let p = ${points.read.p}(${index}); let start = ${world.fans.read.from}(${index});
+    for (var i = start; i < start + ${world.fans.read.many}(${index}); i++) {
       ${row.n} += cross(${points.read.p}(${world.around.read.a}(i)) - p, ${points.read.p}(${world.around.read.b}(i)) - p);
     }
     return true;`
@@ -143,21 +143,25 @@ export const sparks = Gpu.rows({
     if (${row.left} <= 0.) { ${row.left} = 1. + fract(f32(${index}) * .618); ${row.at} = vec3f(0.); ${row.speed} = vec3f(0., 5., 0.); }
     return true;`
 })
+const spark = Gpu.thing({ each: sparks, shape: Gpu.box([0.2, 0.2, 0.2]), blend: "add", color: () => Gpu.wgsl`vec4f(.3)` })
+export const fountain = Gpu.picture({ given: world, sees: { camera: [spark], sun: [] }, show: world.camera })
 
 // ---- What must not pass
-Gpu.thing({ shape: Gpu.box(),
-  // @ts-expect-error Only what lets light through has something behind it.
-  color: ({ behind }) => Gpu.wgsl`vec3f(${behind})` })
-// @ts-expect-error A lamp grid is made from what the view gives.
-Gpu.sum(sparks, () => Gpu.wgsl`vec3f(1.)`)
-// @ts-expect-error A plain number of the game would be read once.
-Gpu.rows({ name: "a", many: world.dt, fields: { at: "vec3f" }, make: () => Gpu.wgsl`return true;` })
-// @ts-expect-error No such field.
-Gpu.wgsl`${points.read.q}(0u)`
-// @ts-expect-error Rows that a shader makes have no meshes or images.
-Gpu.rows({ name: "b", many: 1, fields: { face: Gpu.image({ size: [4, 4] }) }, make: () => Gpu.wgsl`return true;` })
-// @ts-expect-error `at` is where a row stands.
-Gpu.rows({ name: "c", many: 1, fields: { at: "f32" }, make: () => Gpu.wgsl`return true;` })
+export const refused = () => {
+  Gpu.thing({ shape: Gpu.box(),
+    // @ts-expect-error Only what lets light through has something behind it.
+    color: ({ behind }) => Gpu.wgsl`vec3f(${behind})` })
+  // @ts-expect-error A lamp grid is made from what the view gives.
+  Gpu.sum(sparks, () => Gpu.wgsl`vec3f(1.)`)
+  // @ts-expect-error A plain number of the game would be read once.
+  Gpu.rows({ name: "a", many: world.dt, fields: { at: "vec3f" }, make: () => Gpu.wgsl`return true;` })
+  // @ts-expect-error No such field.
+  Gpu.wgsl`${points.read.q}(0u)`
+  // @ts-expect-error Rows that a shader makes have no meshes or images.
+  Gpu.rows({ name: "b", many: 1, fields: { face: Gpu.image({ size: [4, 4] }) }, make: () => Gpu.wgsl`return true;` })
+  // @ts-expect-error `at` is where a row stands.
+  Gpu.rows({ name: "c", many: 1, fields: { at: "f32" }, make: () => Gpu.wgsl`return true;` })
+}
 export const data = (all: Gpu.Data<typeof world>) => all.bones
 export const missing: Parameters<typeof data>[0]["bones"] = {
   turn: new Float32Array(4),
