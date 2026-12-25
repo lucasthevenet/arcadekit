@@ -7,8 +7,7 @@
 import type * as Schema from "effect/Schema"
 import type { Pressable } from "../../input/actions.js"
 import type { Frame } from "../../input/frame.js"
-import type { Parts, Plan as WorldPlan } from "../world.js"
-import type { Ref } from "../../ecs/Entity.js"
+import type { Plan as WorldPlan } from "../world.js"
 
 export type { Frame }
 export type { WorldPlan }
@@ -78,9 +77,7 @@ export interface OtherState {
   /** For the view of a local scene. */
   readonly predicted?: Reads
   /** For a view inside a session, with this node's own model, which is `undefined` where no such node is confirmed. */
-  readonly confirmed?: Reads & {
-    readonly model: unknown; readonly previous?: unknown; readonly parts?: unknown; readonly previousParts?: unknown
-  }
+  readonly confirmed?: Reads & { readonly model: unknown; readonly previous?: unknown }
 }
 
 /** An immutable transition. Every method returns a new one, and a handler returns the last one it made. */
@@ -102,16 +99,6 @@ export interface Transition {
   readonly press: (input: Pressable) => Transition
   /** Simulation tier only: edit this scene's ECS world once the handler's transition is accepted. */
   readonly write: (change: (world: never) => undefined) => Transition
-  /** A scene that lives in a world only: its parts, with what this chain has already put. */
-  readonly parts: unknown
-  /** A scene that lives in a world only: replace parts of its own entity, by value or from the previous value. */
-  readonly put: (patch: Readonly<Record<string, unknown>>) => Transition
-  /** Send a message to whatever scene lives at an entity, if it accepts it. */
-  readonly tell: (entity: Ref, tag: string, body: unknown) => Transition
-  /** Simulation tier only: add a member to the nearest collection of this scene, at this tick's commit. */
-  readonly spawn: (scene: string, props?: Model) => Transition
-  /** Simulation tier only: end this scene at this tick's commit. Only one that was spawned can end itself. */
-  readonly free: () => Transition
 }
 
 export interface Turn extends Transition {
@@ -133,10 +120,8 @@ export interface Turn extends Transition {
   /** Local tier only: the same reads of what the player is shown. The two above read what a session has confirmed. */
   readonly predicted: Reads
   readonly random: () => number
-  /** This scene's ECS world, or the one it lives in, as it stands. `undefined` when there is neither. */
+  /** This scene's ECS world as it stands, or `undefined` when the scene declared none. */
   readonly world: unknown
-  /** The entity of a scene that lives in a world. */
-  readonly entity: Ref | undefined
   readonly roster: readonly string[]
   /** The routed value of one action for one member of the roster. */
   readonly inputOf: (player: string, action: string) => number
@@ -169,22 +154,14 @@ export interface Record_ {
    */
   readonly decode?: (tag: string, body: unknown) => unknown
   /** The public projection of model and props. Without it a reader sees the model itself. */
-  readonly shares?: (state: { readonly model: unknown; readonly props: Model; readonly parts?: unknown }) => unknown
+  readonly shares?: (state: { readonly model: unknown; readonly props: Model }) => unknown
   /** Throws when a value does not fit the schema the scene declared for it. `last` is a frozen one that did. */
   readonly checks?: { readonly [Part in "model" | "props"]?: (value: unknown, last?: unknown) => void }
   /** Rules by name that every commit of the scene keeps. */
   readonly invariants?: Readonly<Record<string,
-    (state: {
-      readonly model: unknown; readonly props: Model; readonly world?: unknown; readonly parts?: unknown
-    }) => boolean>>
+    (state: { readonly model: unknown; readonly props: Model; readonly world?: unknown }) => boolean>>
   /** The ECS world of this scene. It stays inside the scene: `shares` never sees it. */
   readonly world?: WorldPlan
-  /** The world of a scene above this one, which this scene lives in as one entity. */
-  readonly within?: WorldPlan
-  /** The parts of that entity. */
-  readonly parts?: Parts
-  /** What the parts hold when the scene mounts. It runs after `init`. */
-  readonly place?: (at: Pick<Turn, "key" | "props" | "random"> & { readonly model: unknown }) => unknown
   /** Action ids the world's systems read, beyond the ones the scene itself lists. */
   readonly systemInput?: readonly string[]
   readonly init?: (
@@ -209,17 +186,12 @@ export interface Record_ {
   /** What the checkpoint encodes with. The tick never looks at them. */
   readonly codecs?: {
     readonly model?: Schema.ConstraintCodec<unknown, unknown>
-    readonly props?: Schema.ConstraintCodec<unknown, unknown>
     readonly messages?: Readonly<Record<string, Schema.ConstraintCodec<unknown, unknown>>>
   }
 }
 
 export interface Child {
   readonly scene: Record_
-  /** This entry stands for every member that was spawned into it. The kernel keeps the list, on the parent's node. */
-  readonly many?: true
-  /** The props of the members such an entry has from the moment it opens. */
-  readonly start?: readonly Model[]
   readonly key?: string
   readonly props?: Model
   /** The entry of `children` this child came from. A view draws a slot by that name. */
@@ -284,8 +256,6 @@ export interface Seen extends OtherState {
   readonly input: (action: string) => number
   /** This scene's ECS world at this commit, or `undefined` when it declared none. */
   readonly world: unknown
-  /** What the entity of this scene holds at this commit, or `undefined` when it lives in no world. */
-  readonly parts?: unknown
   /** How each session child of this node stands with its room, by the entry of `children` it came from. */
   readonly links: ReadonlyMap<string, Link>
   readonly get: (scene: string, key?: string) => unknown
@@ -309,8 +279,6 @@ export interface Foreign {
   readonly within: string
   /** The entry of the parent's `children` this node came from. */
   readonly slot?: string
-  /** What its entity holds at this commit, for a scene that lives in a world. */
-  readonly parts?: unknown
   /** The parent's path inside the simulation, absent for the simulation's root. */
   readonly under: string | undefined
 }
@@ -369,23 +337,6 @@ export interface Link {
   readonly paused?: Paused
 }
 
-/** One member that a handler spawned. Its key is a number that its parent never gives out again. */
-export interface Spawned {
-  /** The entry of the parent's `children` it belongs to. */
-  readonly slot: string
-  readonly key: number
-  readonly props: Model
-}
-
-export interface Brood {
-  /** The key of the next member, whichever collection it joins. */
-  readonly next: number
-  /** The collections the logic selects at this commit. One that closes loses its members. */
-  readonly open: readonly string[]
-  /** Oldest first. */
-  readonly live: readonly Spawned[]
-}
-
 export interface Node {
   readonly path: string
   readonly key: string | null
@@ -398,19 +349,7 @@ export interface Node {
   readonly random: number
   /** The scene's ECS world at this commit, when it declared one. It is saved, rolled back and replayed with the node. */
   readonly world?: unknown
-  /** Where this scene lives in the world of the scene above it. */
-  readonly entity?: Ref
-  /** Simulation tier only: the members of this scene's collections, when its logic has selected any. */
-  readonly spawned?: Brood
 }
-
-/**
- * A node with its fields in one order, for the text of a commit. A node gains some of them as it goes, and a restored
- * one has them all at once, so without this the same commit could have two texts.
- */
-export const inOrder = ({ world, entity, spawned, ...node }: Node): Node => ({
-  ...node, ...(world !== undefined && { world }), ...(entity && { entity }), ...(spawned && { spawned })
-})
 
 /** A commit. All of it is plain data, and all of it is a checkpoint. */
 export interface State {
@@ -458,10 +397,6 @@ export interface Live {
   readonly children: Live[]
   /** The entry of the parent's `children` this node came from. A view draws that slot by name. */
   readonly slot?: string
-  /** The scene above whose world this one lives in. */
-  readonly host?: Live
-  /** What its entity holds at this commit. Each part is read when it is asked for. */
-  readonly parts?: unknown
   /** The view that draws this node, when one does. */
   readonly view?: Sight
   /** The stations this node answers to. A session replaces them with its roster. */

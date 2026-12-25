@@ -23,18 +23,13 @@ import { type Address, type Reads, reads, type ShapeIn } from "../internal/kerne
 import { type Options as StationOptions, stations } from "../internal/kernel/station.js"
 import * as Policy from "../Policy.js"
 import type { Recording } from "../replay/recording.js"
-import type { Plan } from "../internal/world.js"
 
-/**
- * What a scene finds above it in a test: another scene whose shared value is fixed, or a world to live in. Messages
- * sent to a scene are recorded.
- */
-export interface Stub<out Name> {
-  readonly "~arcadekit/Name"?: () => Name
+/** A scene in scope whose shared value is fixed: a map of members for a collection. Messages sent to it are recorded. */
+export interface Stub<out Name extends string> {
+  readonly name: Name
   readonly "~arcadekit/Stub": {
     readonly children: readonly Child[]
     readonly log: readonly Received[]
-    readonly world?: Pick<Record_, "world" | "init">
   }
 }
 
@@ -72,9 +67,6 @@ export interface Story extends Reads {
   readonly recording: readonly Input[]
   /** Messages the stubs received, in delivery order. */
   readonly sent: readonly { readonly to: string; readonly tag: string; readonly message: unknown }[]
-  /** What was spawned into the stub of a collection and is still there, oldest first. */
-  readonly spawned: <C extends Scene.Contract<Scene.Shape & { readonly key: number }>>(scene: C) =>
-    readonly ShapeIn<C>["props"][]
   readonly checkpoint: () => string
   readonly restore: (checkpoint: string) => void
 }
@@ -114,36 +106,17 @@ function stubbed(contract: Scene.AnyContract, shares: () => unknown, log: Receiv
  */
 export function stub<S extends Scene.Shape>(
   contract: Scene.Contract<S>,
-  shared: S["key"] extends undefined ? S["shares"]
-    : ReadonlyMap<S["key"], [S["shares"]] extends [never] ? undefined : S["shares"]>
+  shared: S["key"] extends undefined ? S["shares"] : ReadonlyMap<S["key"], S["shares"]>
 ): Stub<S["name"]> {
   const log: Received[] = []
   const children = shared instanceof Map
-    ? [
-      ...[...shared].map(([key, value]): Child => ({ scene: stubbed(contract, () => value, log), key: String(key) })),
-      { scene: stubbed(contract, () => undefined, log), name: contract.name, many: true as const }
-    ]
+    ? [...shared].map(([key, value]): Child => ({ scene: stubbed(contract, () => value, log), key: String(key) }))
     : [{ scene: stubbed(contract, () => shared, log) } satisfies Child]
-  return { "~arcadekit/Stub": { children, log } }
-}
-
-/**
- * Give one scene a world to live in, so that it can be tested without the scene that owns it. `build` adds what the
- * scene should find there, such as a wall.
- *
- * @category Constructors
- * @since 1.0.0-alpha.3
- */
-export function ground<V, W>(world: Plan<V, W>, build?: (world: W) => undefined): Stub<V> {
-  const init = ({ world: writer }: { readonly world: unknown }) => {
-    build?.(writer as W)
-    return {}
-  }
-  return { "~arcadekit/Stub": { children: [], log: [], world: { world, init } } }
+  return { name: contract.name, "~arcadekit/Stub": { children, log } }
 }
 
 function open(
-  logic: unknown, services: Context.Context<never>, settings: Settings, stubs: readonly Stub<unknown>[]
+  logic: unknown, services: Context.Context<never>, settings: Settings, stubs: readonly Stub<string>[]
 ): Story {
   const record = recordOf(logic)
   if (record === undefined) throw new TypeError("Expected the logic of a Scene.simulation")
@@ -151,7 +124,6 @@ function open(
   const under = stubs.flatMap(entry => entry["~arcadekit/Stub"].children)
   const alone: Record_ = {
     name: "Story",
-    ...stubs.map(entry => entry["~arcadekit/Stub"].world).find(world => world !== undefined),
     children: () => [
       ...under,
       {
@@ -258,8 +230,6 @@ function open(
       const values = game.reading(before, last, path)
       return { ...reading(compiledOf(scene)?.ids ?? {}, action => values[action]) } as never
     },
-    spawned: scene =>
-      (state.nodes[0]?.spawned?.live ?? []).filter(({ slot }) => slot === scene.name).map(({ props }) => props as never),
     checkpoint: () => save(game, state),
     restore(checkpoint) {
       state = load(game, checkpoint)
@@ -282,7 +252,7 @@ function open(
  * @category Constructors
  * @since 1.0.0-alpha.3
  */
-export function scene<S extends Scene.Shape, U, B, R, const T extends readonly Stub<unknown>[]>(
+export function scene<S extends Scene.Shape, U, B, R, const T extends readonly Stub<string>[]>(
   logic: Scene.Logic<S, U, B, R>,
   options: Scene.Placement<S> & { readonly stubs: T } & Settings
     & Scene.Closed<Exclude<R, Stubbed<T[number]>>>
@@ -336,10 +306,6 @@ export interface Local<E = never, R = never> {
   readonly world: <C extends Scene.AnyContract>(
     scene: C, ...key: Address<C>
   ) => Effect.Effect<ShapeIn<C>["world"] | undefined>
-  /** What the entity of a node holds, or `undefined` when the node does not exist or lives in no world. */
-  readonly parts: <C extends Scene.AnyContract>(
-    scene: C, ...key: Address<C>
-  ) => Effect.Effect<ShapeIn<C>["parts"] | undefined>
   /** What the node's `$.input` holds this tick, through the routing of its own tier. */
   readonly input: <C extends Scene.AnyContract>(scene: C, ...key: Address<C>) =>
     Effect.Effect<Values<ShapeIn<C>["input"]> | undefined>
@@ -469,8 +435,6 @@ export function run<S extends Scene.Shape, U, B, R, R2, E = never, PR = never>(
         Effect.sync(() => node(scene, key[0] === undefined ? undefined : String(key[0]))?.model as never),
       world: (scene, ...key) =>
         Effect.sync(() => node(scene, key[0] === undefined ? undefined : String(key[0]))?.world as never),
-      parts: (scene, ...key) =>
-        Effect.sync(() => node(scene, key[0] === undefined ? undefined : String(key[0]))?.parts as never),
       input: (scene, ...key) =>
         Effect.sync(() => {
           const at = node(scene, key[0] === undefined ? undefined : String(key[0]))

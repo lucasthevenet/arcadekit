@@ -46,7 +46,6 @@ For more specific requirements, see the following references.
 | An outcome other scenes need to know | A message in `emits`. Chain `.emit(message)` and handle it in the scene that cares, under `on` and the emitter's name. |
 | One scene asking another for something | A message in the other scene's `accepts`. Chain `.send(Other, message)`. |
 | Motion or progress over time | The scene's `step`, or a system in an ECS world. |
-| A player, enemy, vehicle or shot with a body and rules | A scene of its own with `within` and `parts`. Hold those that come and go with `Scene.many`. See [Worlds and physics](./references/worlds.md). |
 | Something that happens later | `$.after(key, ticks, message)`, with the message in the scene's own `accepts`. |
 | A menu that takes over the controls | A local scene with `captures`. The scenes under it receive neutral input while it exists. |
 | A pause | `frozen` on `Session.local`. The clock of that session stops. On `Session.online` it asks the host, which allows a pause with `pause: { seconds }`. |

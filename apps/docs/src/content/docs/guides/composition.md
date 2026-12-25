@@ -103,7 +103,6 @@ const AppLogic = App.logic({
 
 - A child lives while its **name and key** stay the same. A new key starts it over, which is how each run begins fresh. Props can change on any commit without restarting it.
 - Give an array of children with different keys for a list, such as one boat per player.
-- `Scene.many` holds a collection that handlers add to with `$.spawn` and end with `$.free`, such as shots. [Build a game from entities](/guides/entities/) shows both kinds of list.
 - `Scene.child` adds a child to this tree. `Session.local` opens a simulation. `Session.online` opens one that is [shared with other machines](/guides/rooms/).
 - A removed child loses its state, its timers and its running effects.
 
@@ -117,7 +116,6 @@ List a scene in `uses` and you can read it, tell it something and listen to it. 
 | Read what the player sees of it | `$.predicted.get(Race)` | For a local scene. An online session [is drawn a few ticks ahead](/guides/multiplayer/#show-what-is-confirmed-or-predicted) of what it has confirmed |
 | Read a collection | `$.all(Boat)` | A map from key to shared value |
 | Tell it something | `$.send(App, new Start())` | One of the messages it accepts. It is handled later in the same tick |
-| Tell whatever lives at an entity | `$.tell(entity, new Damage({ points: 1 }))` | For a [scene in an ECS world](/guides/entities/#tell-whatever-you-hit), such as the one a shot hit |
 | Hear what it announces | `on: { Race: { Finished } }` | One of the messages it emits. A local scene hears a session once the message is confirmed, and once only |
 
 TypeScript checks the scope. If `MenuLogic` is used in a tree with no `App`, the host refuses to compile it and names the missing scene. Wrap a scene in `Scene.optional` when it may be absent. Reading it can then give `undefined` and messages to it are dropped. A session is always optional to its parent, because an online room may still be connecting.

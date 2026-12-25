@@ -40,7 +40,6 @@
     "bench:rollback": "pnpm run build:core && node --expose-gc bench/rollback.ts",
     "bench:tick": "pnpm run build:core && node bench/tick.ts",
     "bench:scene-world": "pnpm run build:core && node --expose-gc bench/scene-world.ts",
-    "bench:scene-residents": "pnpm run build:core && node bench/scene-residents.ts",
     "bench:server": "pnpm run build:core && node bench/server.ts",
     "bench:rooms": "pnpm run build:core && node bench/rooms.ts",
     "bench:replication": "pnpm run build:core && node bench/replication.ts",

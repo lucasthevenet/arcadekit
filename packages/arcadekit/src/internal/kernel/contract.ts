@@ -6,13 +6,9 @@
  */
 import type * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
-import * as SchemaAST from "effect/SchemaAST"
 import type * as Scope from "effect/Scope"
 import type * as Stream from "effect/Stream"
 import type * as Command from "../../commands/Command.js"
-import type * as Component from "../../ecs/Component.js"
-import type * as Entity from "../../ecs/Entity.js"
-import type * as Prefab from "../../ecs/Prefab.js"
 import type { Seated } from "../../ecs/System.js"
 import {
   type Action, type Buttons, type Captures, type Choices, type DataOf, type Group, type Pressable, type Values
@@ -52,17 +48,10 @@ export interface Options {
   /** The actions nothing outside this scene's subtree receives while it exists. A modal is a scene that captures. */
   readonly captures?: Captures
   /**
-   * An ECS world that this scene owns. It is saved, rolled back, replayed and fingerprinted with the node. A scene
-   * below reads it only when it lives there, with `within`.
+   * An ECS world of this scene alone. It is saved, rolled back, replayed and fingerprinted with the node, and no
+   * other scene can read it: `shares` projects the model and the props only.
    */
   readonly world?: World.Plan
-  /**
-   * The world this scene lives in, which a scene above it owns. The scene is one entity there, with the components in
-   * `parts`: it enters the world when it mounts and leaves with it. Any scene that owns this world can hold it.
-   */
-  readonly within?: World.Plan
-  /** The components of that entity, by the names `$.parts` and `$.put` give them, such as `Body.parts`. */
-  readonly parts?: World.Parts
 }
 
 type Decoded<O, K extends string, Otherwise> =
@@ -90,16 +79,7 @@ export interface Shape {
   readonly world: unknown
   /** The same world to a writer. */
   readonly writer: unknown
-  /** What the world this scene lives in looks like to it, and `undefined` when it lives in none. */
-  readonly within: unknown
-  /** What its entity holds there. */
-  readonly parts: unknown
-  /** What its entity starts with: every part that is no tag. */
-  readonly placing: unknown
 }
-
-type PartsOf<O> = O extends { readonly parts: infer P extends World.Parts } ? P : undefined
-type Held<P> = P extends World.Parts ? { readonly [K in keyof P]: Component.Data<P[K]> } : undefined
 
 export interface ShapeOf<T extends Tier, O extends Options, V> {
   readonly name: O["name"]
@@ -114,15 +94,12 @@ export interface ShapeOf<T extends Tier, O extends Options, V> {
   readonly shares: V
   readonly world: O extends { readonly world: World.Plan<infer R, unknown> } ? R : undefined
   readonly writer: O extends { readonly world: World.Plan<unknown, infer W> } ? W : undefined
-  readonly within: O extends { readonly within: World.Plan<infer R, unknown> } ? R : undefined
-  readonly parts: Held<PartsOf<O>>
-  readonly placing: PartsOf<O> extends infer P extends World.Parts ? Prefab.Props<P> : undefined
 }
 
 type Published<O extends Options> = {
   readonly model: Decoded<O, "model", {}>
   readonly props: Decoded<O, "props", {}>
-} & (O extends { readonly parts: World.Parts } ? { readonly parts: Held<PartsOf<O>> } : unknown)
+}
 
 /** What an invariant judges: the whole of one node, its world included, which no other scene can see. */
 type Judged<O extends Options> = Published<O>
@@ -157,8 +134,7 @@ export interface Declared<S extends Shape> extends Contract<S> {
     } & P & Program<S, NoInfer<U>> & Exact<S, NoInfer<U>, P>
   ) => Logic<
     S, U, B,
-    | Exclude<Requires<U>, Provided<B>> | Exclude<ChildrenRequire<B>, Provides<S, B>> | Services<P>
-    | World.Needs<S["world"]> | Ground<S["within"]>
+    Exclude<Requires<U>, Provided<B>> | Exclude<ChildrenRequire<B>, Provides<S, B>> | Services<P> | World.Needs<S["world"]>
   >
 }
 
@@ -166,13 +142,10 @@ export interface Declared<S extends Shape> extends Contract<S> {
 // Dependencies: resolved by scope, not by wiring.
 // ---------------------------------------------------------------------------------------------------------------------
 
-/** Requirement for a tree that has this scene in scope, or this world. No Layer can satisfy it. */
-export interface InScope<in out Name> {
+/** Requirement for a tree that has this scene in scope. No Layer can satisfy it. */
+export interface InScope<in out Name extends string> {
   readonly "~arcadekit/InScope": (_: Name) => Name
 }
-
-/** What a scene that lives in a world asks of the tree above it, and what the scene that owns the world answers. */
-type Ground<W> = [W] extends [undefined] ? never : InScope<W>
 
 /** A dependency that may be missing: reads give `undefined` and sends are dropped. */
 export interface Optional<out C> {
@@ -227,11 +200,9 @@ interface Predicting<U> {
 interface Confirming<S extends Shape, U> {
   /**
    * What the session has confirmed, which nothing takes back: draw a score or a winner from it. `model` is this scene's
-   * own, and `undefined` until the session confirms that the scene is there. So is `parts`, for a scene in a world.
+   * own, and `undefined` until the session confirms that the scene is there.
    */
-  readonly confirmed: SessionReader<U> & {
-    readonly model: S["model"] | undefined; readonly parts: S["parts"] | undefined
-  }
+  readonly confirmed: SessionReader<U> & { readonly model: S["model"] | undefined }
 }
 
 /** The state of a session a view of this tier does not read by itself. */
@@ -248,9 +219,9 @@ type ReadingOf<S extends Shape, U> = Reader<U> & OtherState<S, U>
 /** A scene with a key, which stands for many. A read of it names one member. */
 type Collection = Contract<Shape & { readonly key: {} }>
 
-/** Blend one number of a model. Without a scene before it, `read` is given the model and the parts of the view's own scene. */
+/** Blend one number of a model. Without a scene before it, `read` is given the model of the view's own scene. */
 interface LerpOwn<S extends Shape, A> {
-  (read: (model: S["model"], parts: S["parts"]) => number): A
+  (read: (model: S["model"]) => number): A
 }
 
 /** Nothing is blended where `get` gives `undefined`: the scene may not be there, or share that. */
@@ -283,7 +254,7 @@ type Mix<A, B> = (previous: A, now: A, alpha: number) => B
 
 /** Blend any value of a model. Without a scene before it, `read` is given the model of the view's own scene. */
 interface BetweenOwn<S extends Shape, None = never> {
-  <A, B>(read: (model: S["model"], parts: S["parts"]) => A, mix: Mix<A, B>): B | None
+  <A, B>(read: (model: S["model"]) => A, mix: Mix<A, B>): B | None
 }
 
 /** Blend any value of what a scene shares, read as `get` beside it reads that scene. */
@@ -318,7 +289,6 @@ type BlendingOf<S extends Shape, U> = {
    *
    * `h.lerp(m => m.x)` reads this scene's model. `h.lerp(Duel, m => m.x)` reads what a scene in `uses` shares, as
    * `h.get(Duel)` does, and `h.lerp(Boat, key, m => m.x)` one member of a collection. It is `undefined` where `get` is.
-   * A scene that lives in a world has its parts beside the model: `h.lerp((_, { pose }) => pose.x)`.
    *
    * The previous model is the one this read gave at the last tick, **as it was shown then**. A rollback does not
    * rewrite it, so a correction is one glide from what the player saw to what is right. When a session runs no tick,
@@ -364,9 +334,7 @@ type Patch<M> = { readonly [K in keyof M]?: M[K] | ((value: M[K]) => M[K]) }
 export type Step<S extends Shape, U = readonly [], R = never> =
   & Transition<S, U, R>
   & (S["tier"] extends "local" ? Effectful<S, U, R> : unknown)
-  & (S["tier"] extends "simulation" ? Spawning<S, U, R> : unknown)
   & ([S["writer"]] extends [undefined] ? unknown : Writing<S, U, R>)
-  & ([S["parts"]] extends [undefined] ? unknown : Moving<S, U, R>)
 
 export interface Transition<S extends Shape, U = readonly [], R = never> {
   readonly "~arcadekit/Services"?: (_: never) => R
@@ -407,49 +375,8 @@ interface Effectful<S extends Shape, U, R> {
   readonly press: (input: Pressable) => Step<S, U, R>
 }
 
-/** A scene of a collection that `Scene.many` holds. Its key is the number it was spawned under. */
-type Spawnable<C> = Extract<C, Contract<Shape & { readonly key: number }>>
-
-/** Only a simulation holds collections that handlers spawn into. */
-interface Spawning<S extends Shape, U, R> {
-  /**
-   * Add a member to a collection that this scene or the nearest one above it holds with `Scene.many`. It mounts at the
-   * commit of this tick, and it belongs to the scene that holds the collection: it outlives the scene that spawned it.
-   * Nothing happens when the dependency is optional and no collection is open.
-   */
-  readonly spawn: <C extends Spawnable<Used<U>>>(
-    scene: C, ...props: {} extends ShapeIn<C>["props"] ? [props?: ShapeIn<C>["props"]] : [props: ShapeIn<C>["props"]]
-  ) => Step<S, U, R>
-  /**
-   * End this scene at the commit of this tick, with everything below it. It hears nothing more until then, so what ends
-   * it happens once. Only a scene that was spawned can. Any other
-   * one is there because `children` of the scene above it says so, and that is where it ends.
-   */
-  readonly free: () => Step<S, U, R>
-}
-
-/** Who can see a world can speak to the scenes that live there. */
-interface Telling<S extends Shape, U, R> {
-  /**
-   * Send a message to the scene that lives at an entity, such as the one a contact or a ray hit. The sender does not
-   * say which scene that is. One that does not accept the message hears nothing, and so does an entity with no scene.
-   */
-  readonly tell: (entity: Entity.Ref, message: { readonly _tag: string }) => Step<S, U, R>
-}
-
-type Patches<P> = { readonly [K in keyof P]?: P[K] | ((value: P[K]) => P[K]) }
-
-/** Only a scene that lives in a world has parts, and it alone writes them beside the systems of that world. */
-interface Moving<S extends Shape, U, R> extends Telling<S, U, R> {
-  /**
-   * Replace parts of this scene's own entity, by value or from the previous value, as `evolve` does for the model. The
-   * systems of the world see it in this tick when it is put in `step` or on input.
-   */
-  readonly put: (patch: Patches<Omit<S["placing"] & {}, never>>) => Step<S, U, R>
-}
-
 /** Only a scene that declares a world can edit one. The edit runs once this transition is the one the handler keeps. */
-interface Writing<S extends Shape, U, R> extends Telling<S, U, R> {
+interface Writing<S extends Shape, U, R> {
   readonly write: (change: (world: S["writer"]) => undefined) => Step<S, U, R>
 }
 
@@ -473,15 +400,6 @@ interface Worlded<S extends Shape> {
   readonly world: S["world"]
 }
 
-interface Living<S extends Shape> {
-  /** The world this scene lives in, for its queries, such as a ray against every body. Only `put` changes it. */
-  readonly world: S["within"]
-  /** This scene's own entity there. A contact it hears has it as `a`. */
-  readonly entity: Entity.Ref
-  /** What that entity holds, with what this scene has put in this tick. */
-  readonly parts: S["parts"]
-}
-
 interface Own<S extends Shape> extends Common<S> {
   readonly model: S["model"]
   readonly tick: number
@@ -502,7 +420,6 @@ export type Context<S extends Shape, U> =
   & Step<S, U>
   & (S["tier"] extends "local" ? Saving & Predicting<U> : unknown)
   & ([S["world"]] extends [undefined] ? unknown : Worlded<S>)
-  & ([S["parts"]] extends [undefined] ? unknown : Living<S>)
 
 /** Who pressed or chose: a roster member inside the simulation, a seat outside it. */
 type Pressed<S extends Shape> = S["tier"] extends "simulation"
@@ -557,7 +474,7 @@ type Misnamed<S extends Shape, U, Name, H> = Name extends string
 
 /** Reject options and handlers that name nothing, which inferring `P` would otherwise let through. */
 type Exact<S extends Shape, U, P> =
-  & Record<Exclude<keyof P, "uses" | "children" | "owner" | "init" | "parts" | "on" | "step">, never>
+  & Record<Exclude<keyof P, "uses" | "children" | "owner" | "init" | "on" | "step">, never>
   & (P extends { readonly on: infer H } ? { readonly on: { readonly [K in keyof H]: Misnamed<S, U, K, H[K]> } } : unknown)
 
 /** What `init` may schedule: a timer due from the moment the node exists, since no handler of its own has run yet. */
@@ -574,13 +491,7 @@ type Init<S extends Shape> = (
     & ([S["writer"]] extends [undefined] ? unknown : { readonly world: S["writer"] })
 ) => S["model"]
 
-/** What the entity of a scene starts with. It runs when the scene mounts, after `init`, and cannot see the world yet. */
-type Placing<S extends Shape> = [S["placing"]] extends [undefined] ? unknown
-  : Record<string, never> extends S["placing"] ? unknown
-  : { readonly parts: ($: Common<S> & { readonly model: S["model"] }) => S["placing"] }
-
 export type Program<S extends Shape, U> = Behavior<S, U>
-  & Placing<S>
   & ({} extends S["model"] ? { readonly init?: Init<S> } : { readonly init: Init<S> })
   /** One handler per thing that can happen: a message, a press, a choice, or a message a scene in `uses` emitted. */
   & ([S["accepts"]] extends [never] ? { readonly on?: On<S, U> } : { readonly on: On<S, U> })
@@ -609,7 +520,7 @@ type Provided_<R> = R extends { readonly "~arcadekit/InScope": unknown } ? never
 /** A tree with nothing left in scope. `Story`, sessions and pages accept only this. Services may still be missing. */
 export type Closed<R> = [NameOf<R>] extends [never] ? unknown
   : { readonly "~arcadekit/OutOfScope": { readonly [K in NameOf<R>]: "is not in scope" } }
-type NameOf<R> = R extends InScope<infer Name> ? Name extends string ? Name : "the world of within" : never
+type NameOf<R> = R extends InScope<infer Name> ? Name : never
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Children
@@ -662,7 +573,7 @@ type Provided<B> = {
 }[keyof B]
 
 /** What a scene puts in scope for its subtree. It never provides itself to itself, since a lookup skips the reader. */
-export type Provides<S extends Shape, B> = InScope<S["name"]> | Ground<S["world"]> | Provided<B>
+export type Provides<S extends Shape, B> = InScope<S["name"]> | Provided<B>
 
 /** Every name a logic may select, certain or not. */
 export type SelectedNames<B> = { readonly [K in keyof B]: NameIn<B[K]> }[keyof B]
@@ -680,8 +591,6 @@ export interface Compiled {
   readonly accepts: Readonly<Record<string, Message.Any>>
   /** Tags of the messages this scene emits. */
   readonly emits: ReadonlySet<string>
-  /** A path holds a key as text. This reads it back as what the contract declared. */
-  readonly keyOf: (key: string | null) => unknown
 }
 
 const Held = Symbol.for("arcadekit/Scene/Contract")
@@ -710,25 +619,6 @@ export function decodeProps(logic: AnyLogic, props: Schema.Json): Model {
   const schema = propsOf(logic)
   return (schema ? jsonOf(schema).decode(props) : props) as Model
 }
-
-const numeric = (ast: SchemaAST.AST): boolean =>
-  SchemaAST.isNumber(ast) || SchemaAST.isLiteral(ast) && typeof ast.literal === "number" ||
-  SchemaAST.isUnion(ast) && ast.types.every(numeric)
-
-const keyReader = (key: Options["key"]): Compiled["keyOf"] =>
-  key !== undefined && numeric(SchemaAST.toType(key.ast))
-    ? text => text === null ? undefined : Number(text)
-    : text => text ?? undefined
-
-/** The members of a collection under the keys its contract declares. */
-export function membersOf(all: (scene: string) => ReadonlyMap<string | null, unknown>) {
-  return (scene: { readonly name: string }) => {
-    const read = compiledOf(scene)?.keyOf
-    return read ? new Map(Array.from(all(scene.name), ([key, value]) => [read(key), value])) : all(scene.name)
-  }
-}
-
-const textOf = (key: unknown) => key === undefined ? undefined : String(key)
 
 const idsOf = (group: Group | undefined) => Object.freeze({ ...group }) as Readonly<Record<string, Action>>
 
@@ -806,8 +696,8 @@ class Facade {
     }
   }
   get send() {
-    return (scene: { readonly name: string }, message: { readonly _tag: string }, key?: unknown) =>
-      new Facade(this.#core.send(scene.name, message._tag, message, textOf(key)), this.#compiled)
+    return (scene: { readonly name: string }, message: { readonly _tag: string }, key?: string) =>
+      new Facade(this.#core.send(scene.name, message._tag, message, key), this.#compiled)
   }
   get after() {
     return (key: string, ticks: number, message: { readonly _tag: string }) => {
@@ -837,26 +727,6 @@ class Facade {
   get write() {
     return (change: (world: never) => undefined) => new Facade(this.#core.write(change), this.#compiled)
   }
-  get parts() {
-    return this.#core.parts
-  }
-  get put() {
-    return (patch: Readonly<Record<string, unknown>>) => new Facade(this.#core.put(patch), this.#compiled)
-  }
-  get tell() {
-    return (entity: Entity.Ref, message: { readonly _tag: string }) => {
-      const { tag, source } = message.constructor as unknown as Partial<Message.Any>
-      if (tag !== message._tag) throw new TypeError("An entity is told a message of a class that Message.make returned")
-      if (source !== undefined) throw new TypeError(`Only the ${source} sends ${tag}`)
-      return new Facade(this.#core.tell(entity, tag, message), this.#compiled)
-    }
-  }
-  get spawn() {
-    return (scene: { readonly name: string }, props?: Model) => new Facade(this.#core.spawn(scene.name, props), this.#compiled)
-  }
-  get free() {
-    return () => new Facade(this.#core.free(), this.#compiled)
-  }
 }
 
 /** What a handler starts from: the facade of its turn, with everything it may read. */
@@ -864,18 +734,14 @@ class Handled extends Facade {
   readonly #turn: Turn
   readonly #ids: Compiled["ids"]
   #input: Readonly<Record<string, unknown>> | undefined
-  readonly #key: Compiled["keyOf"]
-  readonly #from: Compiled["keyOf"]
   #seats: readonly Seated<Readonly<Record<string, unknown>>>[] | undefined
-  constructor(turn: Turn, compiled: Compiled, from: Compiled["keyOf"]) {
+  constructor(turn: Turn, compiled: Compiled) {
     super(turn, compiled)
-    this.#key = compiled.keyOf
-    this.#from = from
     this.#turn = turn
     this.#ids = compiled.ids
   }
   get key() {
-    return this.#key(this.#turn.key)
+    return this.#turn.key ?? undefined
   }
   get props() {
     return this.#turn.props
@@ -887,7 +753,7 @@ class Handled extends Facade {
     return this.#turn.dt
   }
   get from() {
-    return this.#from(this.#turn.from)
+    return this.#turn.from
   }
   get player() {
     return this.#turn.player ?? undefined
@@ -898,9 +764,6 @@ class Handled extends Facade {
   get world() {
     return this.#turn.world
   }
-  get entity() {
-    return this.#turn.entity
-  }
   get random() {
     return () => this.#turn.random()
   }
@@ -908,16 +771,16 @@ class Handled extends Facade {
     return (name: string) => this.#turn.checkpoint(name)
   }
   get get() {
-    return (scene: { readonly name: string }, key?: unknown) => this.#turn.get(scene.name, textOf(key))
+    return (scene: { readonly name: string }, key?: string) => this.#turn.get(scene.name, key)
   }
   get all() {
-    return membersOf(scene => this.#turn.all(scene))
+    return (scene: { readonly name: string }) => this.#turn.all(scene.name)
   }
   get predicted() {
     const { get, all } = this.#turn.predicted
     return {
-      get: (scene: { readonly name: string }, key?: unknown) => get(scene.name, textOf(key)),
-      all: membersOf(all)
+      get: (scene: { readonly name: string }, key?: string) => get(scene.name, key),
+      all: (scene: { readonly name: string }) => all(scene.name)
     }
   }
   #values(read: (action: string) => number) {
@@ -942,9 +805,9 @@ class Handled extends Facade {
 type Loose = (...args: never[]) => unknown
 
 /** Wrap a typed handler so that the kernel can call it with one untyped turn. */
-const wrapped = (handler: Loose, compiled: Compiled, from = compiled.keyOf): NonNullable<Record_["step"]> =>
+const wrapped = (handler: Loose, compiled: Compiled): NonNullable<Record_["step"]> =>
   $ => {
-    const next = (handler as (a: unknown, b: unknown) => unknown)(new Handled($, compiled, from), $.body)
+    const next = (handler as (a: unknown, b: unknown) => unknown)(new Handled($, compiled), $.body)
     sync(next)
     return next
   }
@@ -954,7 +817,6 @@ interface Program_ {
   readonly children?: (state: unknown) => Readonly<Record<string, unknown>>
   readonly owner?: "shared"
   readonly init?: Loose
-  readonly parts?: Loose
   readonly on?: Readonly<Record<string, Loose | Readonly<Record<string, Loose>>>>
   readonly step?: Loose
 }
@@ -966,7 +828,7 @@ const contractOf = (dependency: unknown) =>
 const nameOf = (dependency: unknown) => contractOf(dependency).name
 
 /** Flatten the named children of one commit into the kernel's ordered list. */
-function picked(selected: Readonly<Record<string, unknown>>, tier: Tier): readonly Selection_[] {
+function picked(selected: Readonly<Record<string, unknown>>): readonly Selection_[] {
   const children: Selection_[] = []
   for (const [name, entry] of Object.entries(selected)) {
     for (const one of Array.isArray(entry) ? entry : [entry]) {
@@ -975,19 +837,15 @@ function picked(selected: Readonly<Record<string, unknown>>, tier: Tier): readon
         readonly key?: unknown
         readonly props?: Model
         readonly mount?: string
-        readonly many?: true
-        readonly start?: readonly Model[]
         readonly session?: { readonly room?: string | undefined }
       } | false | null
       if (!child || child.logic === undefined) continue
       const scene = recordOf(child.logic)
       if (scene === undefined) throw new TypeError("Select a child with Scene.child")
-      if (child.many && tier === "local") throw new TypeError("Only a simulation holds a collection with Scene.many")
       children.push({
         // A session is a simulation of its own: the local tree keeps its place and nothing of its logic.
         scene: child.mount === "session" ? held(scene.name) : scene,
         name,
-        ...(child.many && { many: true as const, start: child.start }),
         ...(child.key !== undefined && { key: String(child.key) }),
         ...(child.props !== undefined && { props: child.props }),
         // The whole child, because only a host that opens the session needs its logic and its plan.
@@ -1014,7 +872,6 @@ function held(name: string): Record_ {
 function compile(compiled: Compiled, program: Program_): Record_ {
   const options = compiled.options as Options & Pick<Record_, "shares" | "invariants">
   const uses = program.uses?.map(nameOf)
-  const emitters = new Map(program.uses?.map(one => [nameOf(one), compiledOf(contractOf(one))?.keyOf]))
   const captures = capturedIds(options.captures)
   const authorized = options.accepts?.filter(message => message.source === "authority").map(message => message.tag)
   const decode = decoderOf(options.accepts)
@@ -1033,7 +890,7 @@ function compile(compiled: Compiled, program: Program_): Record_ {
   const on: Record<string, ReturnType<typeof wrapped>> = {}
   for (const [name, handler] of Object.entries(program.on ?? {})) {
     if (typeof handler !== "function") {
-      for (const [tag, one] of Object.entries(handler)) on[`${name}.${tag}`] = wrapped(one, compiled, emitters.get(name))
+      for (const [tag, one] of Object.entries(handler)) on[`${name}.${tag}`] = wrapped(one, compiled)
     } else if (Object.hasOwn(compiled.accepts, name)) update[name] = wrapped(handler, compiled)
     else press[compiled.ids[name]!.id] = wrapped(handler, compiled)
   }
@@ -1051,14 +908,6 @@ function compile(compiled: Compiled, program: Program_): Record_ {
     ...(options.shares && { shares: options.shares }),
     ...(options.invariants && { invariants: options.invariants }),
     ...(options.world && { world: options.world }),
-    ...(options.within && options.parts && { within: options.within, parts: options.parts }),
-    ...(options.parts && {
-      place: ($: { readonly key: string | null }) => {
-        const values = program.parts ? (program.parts as (a: unknown) => unknown)({ ...$, key: compiled.keyOf($.key) }) : {}
-        sync(values)
-        return values
-      }
-    }),
     ...(systemInput && systemInput.length > 0 && { systemInput }),
     ...(program.init && {
       init: ($: Pick<Turn, "key" | "props" | "random" | "world"> & {
@@ -1066,7 +915,7 @@ function compile(compiled: Compiled, program: Program_): Record_ {
       }) => {
         const model = (program.init as (a: unknown) => unknown)({
           ...$,
-          key: compiled.keyOf($.key),
+          key: $.key ?? undefined,
           after(key: string, ticks: number, message: { readonly _tag: string }) {
             scheduled(compiled, message)
             $.after(key, ticks, message._tag, message)
@@ -1078,7 +927,7 @@ function compile(compiled: Compiled, program: Program_): Record_ {
     }),
     ...(program.children && {
       children: (at: { readonly model: unknown; readonly props: Model; readonly key: string | null; readonly roster: readonly string[] }) =>
-        picked(program.children!({ ...at, key: compiled.keyOf(at.key), players: at.roster }), compiled.tier)
+        picked(program.children!({ ...at, key: at.key ?? undefined, players: at.roster }))
     }),
     ...(some(update) && { update: Object.freeze(update) }),
     ...(some(press) && { press: Object.freeze(press) }),
@@ -1090,24 +939,18 @@ function compile(compiled: Compiled, program: Program_): Record_ {
     }),
     codecs: Object.freeze({
       ...(options.model && { model: options.model }),
-      ...(options.props && { props: options.props }),
       ...(some(compiled.accepts) && { messages: compiled.accepts })
     })
   }) as Record_
 }
 
-const behavior = ["uses", "children", "owner", "init", "parts", "on", "step"]
+const behavior = ["uses", "children", "owner", "init", "on", "step"]
 
 /** What the types already refuse, said by name to a caller who has none. */
 function known(compiled: Compiled, program: Program_) {
   const { name } = compiled.options
   for (const option of Object.keys(program)) {
     if (!behavior.includes(option)) throw new TypeError(`${name} has an unknown logic option ${option}`)
-  }
-  const values = Object.values(compiled.options.parts ?? {}).some(({ kind }) => kind !== "Tag")
-  if (values && program.parts === undefined) throw new TypeError(`${name} lives in a world and requires parts`)
-  if (compiled.options.parts === undefined && program.parts !== undefined) {
-    throw new TypeError(`${name} declares no parts, so it has none to place`)
   }
   for (const tag of Object.keys(compiled.accepts)) {
     if (typeof program.on?.[tag] !== "function") throw new TypeError(`${name} accepts ${tag} and does not handle it in on`)
@@ -1141,7 +984,7 @@ const unique = (scene: string, declared: readonly { readonly tag: string }[] | u
   return tags
 }
 
-const allowed = ["name", "key", "props", "model", "accepts", "emits", "input", "captures", "shares", "world", "within", "parts", "invariants"]
+const allowed = ["name", "key", "props", "model", "accepts", "emits", "input", "captures", "shares", "world", "invariants"]
 
 const declare = <T extends Tier>(tier: T) => (options: Options & { readonly shares?: Loose; readonly invariants?: Loose }) => {
   for (const key of Object.keys(options)) {
@@ -1149,18 +992,6 @@ const declare = <T extends Tier>(tier: T) => (options: Options & { readonly shar
   }
   if (tier === "local" && options.world !== undefined) {
     throw new TypeError("Only a simulation scene owns an ECS world")
-  }
-  const { within, parts } = options
-  if (tier === "local" && within !== undefined) throw new TypeError("Only a simulation scene lives in an ECS world")
-  if ((within === undefined) !== (parts === undefined)) {
-    throw new TypeError(`${options.name} needs both within and parts to live in a world`)
-  }
-  if (within !== undefined && options.world !== undefined) {
-    throw new TypeError(`${options.name} owns a world, so it cannot live in another`)
-  }
-  if (within !== undefined && parts !== undefined) {
-    const [unknown] = within["~arcadekit/World"].lacks(parts)
-    if (unknown !== undefined) throw new TypeError(`${options.name}: the world it lives in does not store ${unknown}`)
   }
   if (!options.name.trim() || options.name.includes("/") || options.name.includes(":")) {
     throw new TypeError("A scene needs a name without a slash or a colon")
@@ -1171,10 +1002,10 @@ const declare = <T extends Tier>(tier: T) => (options: Options & { readonly shar
     if (Object.hasOwn(options.input ?? {}, message.tag)) {
       throw new TypeError(`${options.name} has ${message.tag} in both accepts and input. Rename one of them`)
     }
-    // Only an engine in the world this scene owns or lives in raises such a message, so a scene that declares one whose
-    // producer is not in that plan would wait for it forever. The mistake is a typo in a plan, so it is caught at declaration.
+    // Only an engine in this scene's own world raises such a message, so a scene that declares one whose producer is
+    // not in its plan would wait for it forever. The mistake is a typo in a plan, so it is caught at declaration.
     if (message.source !== "engine") continue
-    if (!(options.world ?? within)?.["~arcadekit/World"].produces(message)) {
+    if (!options.world?.["~arcadekit/World"].produces(message)) {
       throw new TypeError(`${options.name}: missing engine producer for ${message.tag}`)
     }
   }
@@ -1184,7 +1015,6 @@ const declare = <T extends Tier>(tier: T) => (options: Options & { readonly shar
     emits: unique(options.name, options.emits),
     owned: options.key === (PlayerId as unknown),
     ids: idsOf(options.input),
-    keyOf: keyReader(options.key),
     accepts: Object.freeze(Object.fromEntries((options.accepts ?? []).map(message => [message.tag, message])))
   })
   return Object.freeze({
@@ -1298,44 +1128,4 @@ export function child<S extends Shape, U, B, R>(
     ...(placement.key !== undefined && { key: placement.key }),
     ...(placement.props !== undefined && { props: placement.props })
   })
-}
-
-/**
- * Hold a collection whose members handlers add with `$.spawn` and end with `$.free`: shots, enemies, anything that comes
- * and goes because something happened. Its scenes are keyed by a number, which the kernel gives out once.
- *
- * `start` lists the props of the members it has from the beginning, such as the crates of a level. It counts once, when
- * the collection is first selected. From then on the list belongs to this scene's node, so it is saved, rolled back and
- * replayed with it. A child that the model decides, such as a boat for each player, is selected with `Scene.child`.
- *
- * @example
- * ```ts
- * import { Schema } from "effect"
- * import { Input, Scene } from "arcadekit"
- *
- * const Pad = Input.actions("Pad", { Fire: Input.button([Input.key("Space")]) })
- * const Shot = Scene.simulation({ name: "Shot", key: Schema.Int, model: Schema.Struct({ left: Schema.Int }) })
- * const ShotLogic = Shot.logic({
- *   init: () => ({ left: 60 }),
- *   step: $ => $.model.left > 0 ? $.evolve({ left: n => n - 1 }) : $.free()
- * })
- *
- * const Range = Scene.simulation({ name: "Range", input: Pad })
- * export const RangeLogic = Range.logic({
- *   uses: [Shot],
- *   children: () => ({ shots: Scene.many(ShotLogic) }),
- *   on: { Fire: $ => $.spawn(Shot) }
- * })
- * ```
- *
- * @category Constructors
- * @since 1.0.0-alpha.3
- */
-export function many<S extends Shape & { readonly tier: "simulation"; readonly key: number }, U, B, R>(
-  logic: Logic<S, U, B, R>, options: { readonly start?: readonly S["props"][] } = {}
-): readonly Pick_<Logic<S, U, B, R>>[] {
-  if (compiledOf(logic.contract)?.options.key === undefined) {
-    throw new TypeError(`${logic.contract.name} needs a number for a key, such as Schema.Int, to be spawned`)
-  }
-  return Object.freeze([Object.freeze({ logic, mount: "tree" as const, many: true as const, start: options.start ?? [] })])
 }

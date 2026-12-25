@@ -15,7 +15,6 @@ import { type Press, raise } from "../input/frame.js"
 import { load, save } from "../internal/kernel/checkpoint.js"
 import { type Compiled, compiledOf, recordOf } from "../internal/kernel/contract.js"
 import { program } from "../internal/kernel/program.js"
-import { partsAt } from "../internal/kernel/reading.js"
 import type { Fact, Input, Model, State } from "../internal/kernel/records.js"
 import * as Snapshot from "../replay/Snapshot.js"
 import type * as Scene from "../Scene.js"
@@ -143,8 +142,6 @@ export interface Look {
   readonly model: <C extends Scene.AnyContract>(scene: C, ...key: Address<C>) => ShapeIn<C>["model"] | undefined
   /** The ECS world of a node, or `undefined` when it does not exist or declared none. */
   readonly world: <C extends Scene.AnyContract>(scene: C, ...key: Address<C>) => ShapeIn<C>["world"] | undefined
-  /** What the entity of a node holds, or `undefined` when the node does not exist or lives in no world. */
-  readonly parts: <C extends Scene.AnyContract>(scene: C, ...key: Address<C>) => ShapeIn<C>["parts"] | undefined
 }
 
 export interface Assertion {
@@ -189,8 +186,7 @@ function look(state: State, emitted: readonly Fact[]): Look {
   return {
     state, emitted, tick: state.tick,
     model: (scene, ...[key]) => node(scene, key)?.model as never,
-    world: (scene, ...[key]) => node(scene, key)?.world as never,
-    parts: (scene, ...[key]) => partsAt(state.nodes, scene, key === undefined ? undefined : String(key)) as never
+    world: (scene, ...[key]) => node(scene, key)?.world as never
   }
 }
 

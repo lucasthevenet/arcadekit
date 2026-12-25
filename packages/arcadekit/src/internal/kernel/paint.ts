@@ -22,7 +22,7 @@ import { fill } from "../canvas.js"
 import { Unavailable } from "../errors.js"
 import { Asset, type Manifest } from "../../assets/index.js"
 import { leases, type Leases, type Values } from "./leases.js"
-import { compiledOf, membersOf, recordOf } from "./contract.js"
+import { compiledOf, recordOf } from "./contract.js"
 import type {
   AnyContract, Blending, Logic, LogicIn, Placement as Put, Provides, Reading, SelectedNames, Shape, ShapeOfLogic
 } from "./contract.js"
@@ -243,8 +243,6 @@ export type Helper<S extends Shape, U, B, H, N, Also = readonly []> =
     ) => Drawn<R2> | null
   }
   & ([S["world"]] extends [undefined] ? unknown : { readonly world: S["world"] })
-  /** What the entity of this scene holds. Read what moves through `h.lerp`, which is given it beside the model. */
-  & ([S["parts"]] extends [undefined] ? unknown : { readonly parts: S["parts"] })
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Panels and painted screens
@@ -294,11 +292,9 @@ const byName = <A>(read: (scene: string, key?: string) => A) =>
 interface Pair {
   readonly model: unknown
   readonly previous?: unknown
-  readonly parts?: unknown
-  readonly previousParts?: unknown
 }
 
-type Read = (model: unknown, parts?: unknown) => unknown
+type Read = (model: unknown) => unknown
 type Mix = (previous: unknown, now: unknown, alpha: number) => unknown
 const numbers = (previous: number, now: number, alpha: number) => previous + alpha * (now - previous)
 
@@ -315,9 +311,7 @@ function blending(alpha: number, { get, was }: Reads, own?: Pair) {
     const now = name === undefined ? own?.model : get(name, at)
     if (now === undefined) return undefined
     const previous = name === undefined ? own?.previous : was?.(name, at)
-    if (name !== undefined) return mix(read(previous === undefined || previous === none ? now : previous), read(now), alpha)
-    const before = previous === undefined || previous === none ? read(now, own?.parts) : read(previous, own?.previousParts)
-    return mix(before, read(now, own?.parts), alpha)
+    return mix(read(previous === undefined || previous === none ? now : previous), read(now), alpha)
   }
   return {
     between: (...given: unknown[]) => {
@@ -335,7 +329,7 @@ function blending(alpha: number, { get, was }: Reads, own?: Pair) {
 function readable(at: Reads & Pair & OtherState, alpha: number) {
   const { predicted, confirmed } = otherState(at)
   return {
-    get: byName(at.get), all: membersOf(at.all), ...blending(alpha, at, at),
+    get: byName(at.get), all: byName(at.all), ...blending(alpha, at, at),
     ...(at.predicted && { predicted: { ...predicted, ...blending(alpha, at.predicted) } }),
     ...(at.confirmed && { confirmed: { ...confirmed, ...blending(alpha, at.confirmed, at.confirmed) } })
   }
@@ -569,9 +563,9 @@ export function painter<H, N, F>(adapter: Adapter<H, N, F>) {
             }
           })
           const helper = {
-            key: compiled.keyOf(at.key), props: at.props, seats: at.seats,
+            key: at.key ?? undefined, props: at.props, seats: at.seats,
             ...readable(at, 1),
-            tick: at.tick, world: at.world, parts: at.parts, size: surfaceAt(at.measured) ?? at.surface ?? [0, 0],
+            tick: at.tick, world: at.world, size: surfaceAt(at.measured) ?? at.surface ?? [0, 0],
             // No display has drawn this commit yet, so it is all of the way to the model the commit settled on.
             alpha: 1, dropped: 0, backlog: 0, cost: 0,
             // Left out, it would read as the `nothing` below, which is neither a number nor undefined.
@@ -611,7 +605,7 @@ export function painter<H, N, F>(adapter: Adapter<H, N, F>) {
             return { [Drew]: { panel, snapshot: one } }
           }
           const helper = Object.assign(Object.create(adapter.draw as object) as Record<string, unknown>, {
-            key: compiled.keyOf(snapshot.key),
+            key: snapshot.key ?? undefined,
             props: snapshot.props,
             tick: snapshot.tick,
             size: surface,
@@ -622,7 +616,6 @@ export function painter<H, N, F>(adapter: Adapter<H, N, F>) {
             gpuCost: at.gpuCost,
             seats: snapshot.seats,
             world: snapshot.world,
-            parts: snapshot.parts,
             input: reading(compiled.ids, action => snapshot.input[action]),
             ...readable(snapshot, at.alpha),
             children,

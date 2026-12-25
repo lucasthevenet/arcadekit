@@ -2,11 +2,10 @@ import type * as Context from "effect/Context"
 import * as Equal from "effect/Equal"
 import * as Option from "effect/Option"
 import { freeze } from "../internal/data.js"
-import { PhysicsDebug, type Geometry, type Needs, type Plan, type Residents, type Transaction } from "../internal/world.js"
+import { PhysicsDebug, type Geometry, type Needs, type Plan, type Transaction } from "../internal/world.js"
 import type { Commands } from "./Commands.js"
 import type * as Component from "./Component.js"
 import type * as Entity from "./Entity.js"
-import * as Prefab from "./Prefab.js"
 import type * as Query from "./Query.js"
 import type * as Relation from "./Relation.js"
 import type * as Resource from "./Resource.js"
@@ -14,7 +13,7 @@ import type * as System from "./System.js"
 import { checkpoints } from "./internal/checkpoint.js"
 import { count, ranges, snapshots, synchronous } from "./internal/rows.js"
 import { schedule } from "./internal/schedule.js"
-import { Draft, type Store, alive, codec, empty, put, read, related, table, validate } from "./internal/storage.js"
+import { Draft, type Store, alive, codec, empty, read, related, table } from "./internal/storage.js"
 
 export interface View<C extends Component.Any, R extends Resource.Any, L extends Relation.Any = never> extends Relation.Reader<L> {
   /** What the resources of this world need from the program that runs it, such as `Physics2D.Engine`. */
@@ -42,12 +41,6 @@ export interface World<C extends Component.Any, R extends Resource.Any, L extend
   readonly commands: (previous: View<C, R, L>, build: (world: Writer<C, R, L>) => undefined) => View<C, R, L>
 }
 
-/** The live handle of a reference, unless its entity is gone. */
-function found(store: Store, ref: Entity.Ref) {
-  const id = store.roster.ids[ref.index]
-  return id && id.generation === ref.generation && id.index === ref.index ? id : undefined
-}
-
 function view<C extends Component.Any, R extends Resource.Any, L extends Relation.Any = never>(store: Store, guard: () => void): View<C, R, L> {
   return Object.freeze({
     get size() { guard(); return store.roster.size },
@@ -55,7 +48,8 @@ function view<C extends Component.Any, R extends Resource.Any, L extends Relatio
     sources(id: Entity.Entity, relation: L) { guard(); return related(store, id, relation, "reverse") },
     resolve(ref: Entity.Ref) {
       guard()
-      return Option.fromUndefinedOr(found(store, ref))
+      const id = store.roster.ids[ref.index]
+      return id && id.generation === ref.generation && id.index === ref.index ? Option.some(id) : Option.none()
     },
     has(entity: Entity.Entity, component?: C) {
       guard()
@@ -122,33 +116,8 @@ export function define<const C extends Component.Any, const R extends Resource.A
       setResource(r: R, value: unknown): undefined { draft.setResource(r, value) }
     })
 
-    /** A scene may only touch what it owns, so an entity that is gone is a mistake here and not an empty answer. */
-    function own(ref: Entity.Ref, component?: Component.Any) {
-      const id = found(draft.store, ref)
-      if (!id) throw new Error("Its entity is no longer in the world")
-      if (component && !table(draft.store, component).present[id.index]) throw new Error(`Its entity lacks ${component.name}`)
-      return id
-    }
-    const commands = draft.commands(guard)
-    const residents: Residents = {
-      enter(name, parts, values) {
-        const { index, generation } = commands.spawn(Prefab.make(name, parts), values as never)
-        return Object.freeze({ index, generation })
-      },
-      leave: ref => commands.despawn(own(ref)),
-      read(ref, component) {
-        guard()
-        return read(table(draft.store, component), component, own(ref, component).index)
-      },
-      fit: validate,
-      put(ref, component, value) {
-        guard()
-        put(draft.write(component), component, own(ref, component).index, value)
-      }
-    }
-
     return {
-      reader, writer, residents,
+      reader, writer,
       execute(frame, handlers, step) {
         guard()
         scheduler.execute(draft, frame, handlers, step)
@@ -179,16 +148,6 @@ export function define<const C extends Component.Any, const R extends Resource.A
     commands: edit,
     "~arcadekit/World": Object.freeze({
       produces: scheduler.produces, scene: scheduler.scene, begin,
-      owns: view => stores.has(view as object),
-      lacks: parts => Object.entries(parts).filter(([, one]) => !components.includes(one as C)).map(([name]) => name),
-      lost(view, ref, parts) {
-        const store = lookup(view), id = found(store, ref)
-        return Object.keys(parts).filter(name => !id || !table(store, parts[name]!).present[id.index])
-      },
-      part(view, ref, component) {
-        const store = lookup(view), id = found(store, ref), data = table(store, component)
-        return id && data.present[id.index] ? read(data, component, id.index) : undefined
-      },
       encode: (state: unknown) => checkpoint.encode(lookup(state)),
       decode: (raw: unknown, services: Context.Context<never>) => publish(checkpoint.decode(raw, services)),
       metrics(view) {

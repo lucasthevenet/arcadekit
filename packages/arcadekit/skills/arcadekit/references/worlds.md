@@ -19,7 +19,7 @@ Use a world for entities that share data and behavior. Keep match-wide state in 
 4. Pass a `World.define` plan with the components and systems to the contract's `world` field. Only a simulation has one. Spawn initial entities in `init` with `$.world.spawn(prefab, values)`.
 5. In later handlers read `$.world` and edit it with `$.write(world => { ... })`, which is part of the transition you return. Read committed data with `h.world` in a renderer view and `story.world(Scene)` in a test. To keep a reference across a restore, save `Entity.ref(id)` and call `resolve(ref)` on the restored world. Handle `Option.none` if the entity has despawned. A reused index belongs to a new generation.
 
-Only the scenes that live in a world can read it. Put what the others need, such as a count, in the model and in `shares`.
+No other scene can read a world. Put what they need, such as a count, in the model and in `shares`.
 
 The [harbor](./runtime.md) has a busy bay behind the course selector. Every ferry follows the same traffic rule. The player's boat in `Run` still uses a single position and a range check. Traffic is a simulation of its own, so its random numbers cannot change a run.
 
@@ -58,23 +58,9 @@ export const TrafficLogic = Traffic.logic({
 })
 ```
 
-## Give an entity its own scene
-
-Use a scene for each entity that has rules of its own, such as a player, an enemy or a shot. Use rows and systems for crowds of alike things. Both can share one world.
-
-1. Define the world in a file that imports no scene. The match declares it as `world`, and each entity as `within`.
-2. List the components of the entity as `parts` in the contract, such as `Body.parts`. Return their first values from `parts` in the logic.
-3. Read `$.parts` and change them with `$.put({ velocity: v => ({ ...v, x: 4 }) })`. What `step` puts moves the entity in the same tick. Keep a value either in a part or in the model.
-4. Select one `Scene.child` per player or model entry. For what comes and goes, hold `Scene.many(ShotLogic)` in `children` of the match, call `$.spawn(Shot, props)` anywhere below it, and end it with `$.free()` in the shot. A member has `key: Schema.Int`. Pass `start` for the members a level begins with.
-5. Accept `Physics2D.Contact` in the entity to hear its own contacts, with itself as `a`. Reach the other side with `$.tell(b, new Damage({ points: 1 }))`. Whatever accepts `Damage` handles it.
-6. Never despawn the entity of a scene from a system or from the match. The scene ends, and its entity goes with it.
-7. Test one entity with `Story.scene(ShotLogic, { key: 1, props, stubs: [Story.ground(world)] })`. Read it with `story.parts(Shot, 1)`.
-
-Read [Build a game from entities](https://arcadekit.dev/guides/entities/).
-
 ## Order changes within a tick
 
-The phases run in order from `input` through `decisions`, `intent`, `motion`, `physics`, `contacts`, `gameplay`, `cleanup` and `commit`. The scene's [due timers, messages and input](./building-blocks.md) are handled after the `input` systems and before `decisions`. Its `step` runs after `gameplay`. The scenes that live in the world handle the same and run their `step` before `decisions`.
+The phases run in order from `input` through `decisions`, `intent`, `motion`, `physics`, `contacts`, `gameplay`, `cleanup` and `commit`. The scene's [due timers, messages and input](./building-blocks.md) are handled after the `input` systems and before `decisions`. Its `step` runs after `gameplay`.
 
 - Order competing writers in one phase explicitly with `System.before`, `System.after` or `System.group`. Field writes are visible at once, to every query of the system and to the next system. Structural commands inside a system require `commands: true` and become visible at phase boundaries. Until then a despawned entity still matches, so despawn it once.
 - To change the scene's model from a system, list a message in the system's `sends` and the scene's `accepts`, and call `send(message)`. The scene handles it when the system returns. To announce something to other scenes, list a message in `emits` of both and call `emit(message)`.
