@@ -120,10 +120,18 @@ const LooseScene = Loose.scene({ body: () => Body.dynamic({ shape: Shape.circle(
 Story.simulate(LooseScene, { at: { x: 0, y: 0 } })
 // @ts-expect-error No World2D above.
 Session.slot(LooseScene, { modes: ["local"] })
+const Lodger = Node.simulation({ name: "Lodger" })
+const LodgerScene = Lodger.scene({ needs: [Arena] })
+// @ts-expect-error A scene that needs an arena above it cannot be the root of a session.
+Session.slot(LodgerScene, { modes: ["local"] })
 // @ts-expect-error A mortal node cannot be a fixed part.
 Node.part(ShellScene, { at: { x: 0, y: 0 } })
 // @ts-expect-error A mortal node cannot follow its parent's state either: it would come straight back.
 Node.each(ShellScene)
+const Spark = Node.simulation({ name: "Spark", mortal: true })
+const SparkScene = Spark.scene({})
+// @ts-expect-error The root of a session cannot free itself.
+Session.slot(SparkScene, { modes: ["local"] })
 Probe.scene({
   // @ts-expect-error Only a kind declared `mortal` can free itself.
   step: self => self.free()
@@ -263,7 +271,7 @@ Replica.define(ArenaScene, { version: 1, nodes: [Replica.show(Car), Replica.show
 // @ts-expect-error A viewer cannot be shown, or hidden from, something by a node's private state.
 Replica.show(Car, { visible: car => car.state.health > 0 })
 
-// 25. A world cannot sit in a world it does not know about.
+// 25. A world that does not say how its physics runs.
 const Field = Node.simulation({ name: "Field", base: World2D })
 // @ts-expect-error A world says how its physics runs.
 Field.scene({})

@@ -323,7 +323,8 @@ const HordeScene = Horde.scene({
 // ---------------------------------------------------------------------------------------------------------------------
 
 const KillsToWin = 5
-const Starts = [{ x: -22, y: -12 }, { x: 22, y: 12, angle: Math.PI }, { x: -22, y: 12 }, { x: 22, y: -12, angle: Math.PI }]
+/** Two pairs that face each other along a row. Neither row crosses the block in the middle. */
+const Starts = [{ x: -22, y: -12 }, { x: 22, y: -12, angle: Math.PI }, { x: -22, y: 12 }, { x: 22, y: 12, angle: Math.PI }]
 
 interface Situation {
   readonly car: Node.Of<typeof Car>
@@ -360,7 +361,7 @@ const driver = (think: (situation: Situation) => Drive) =>
     },
     hears: {
       Car: {
-        /** The car has freed itself. `car` is how it stood when it said so, which is where the wreck belongs. */
+        /** The car has freed itself. `car` is how it stood when it was removed, which is where the wreck belongs. */
         Destroyed(self, { by }, car) {
           self.timers.respawn.start(3 * Hz)
           self.emit(new Lost({ by, x: car.pose.x, y: car.pose.y, angle: car.pose.angle }))

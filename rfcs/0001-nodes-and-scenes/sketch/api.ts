@@ -166,9 +166,14 @@ export interface RigidBody2D extends Solid {
   readonly id: "RigidBody2D"
   readonly Self: {
     readonly pose: Pose2
+    /** What you assign you read back at once. Others read it from the next round, and the solver starts from it. */
     readonly velocity: Draft<Velocity2>
     readonly space: Space2D
-    /** Both act on the physics step of this tick, at the center of mass or at a point of the world. */
+    /**
+     * Both act on the next physics step, at the center of mass or at a point of the world. That is the step of this
+     * tick, or of the next tick when a contact handler asks. Until then they wait in the body's row, which is in the
+     * checkpoint.
+     */
     readonly applyForce: (force: Vector2, at?: Vector2) => void
     readonly applyImpulse: (impulse: Vector2, at?: Vector2) => void
     readonly applyTorque: (torque: number) => void
@@ -257,6 +262,9 @@ export interface Site<K> {
 /**
  * How a package adds a base. The kernel calls these and knows nothing else about space or bodies. `W` is the value of
  * the node above that provides the world, open for the current tick, or `null` for a base that needs none.
+ *
+ * This is the half that concerns one node. The half that concerns a tick is not sketched: applying intents, stepping a
+ * world, reporting contacts, and saving and restoring it.
  */
 export interface BaseRuntime<B extends Base, K, W> {
   readonly id: B["id"]
@@ -471,6 +479,8 @@ type Requires<S extends Shape, P, L, N extends readonly AnyKind[], V extends rea
 /** Refuses a scene that still needs a node above it. */
 type Closed<Sc> = [Extract<RequiresOf<Sc>, Above<string>>] extends [never] ? unknown
   : { readonly "This scene needs a node above it": Extract<RequiresOf<Sc>, Above<string>>["~arcadekit/Above"] }
+type Rooted<Sc> = ShapeOf<Sc>["mortal"] extends false ? unknown
+  : { readonly "The root of a session cannot be `mortal`": ShapeOf<Sc>["name"] }
 
 type Placement<S extends Shape> =
   & (keyof S["props"] extends never ? {} : { readonly props: S["props"] })
@@ -646,8 +656,8 @@ export type SceneOptions<
     & { readonly [K in Input.Buttons<S["input"]>]?: (self: Me, by: Player.Id) => void }
     & { readonly [K in Input.Choices<S["input"]>]?: (self: Me, data: Input.DataOf<S["input"][K]>, by: Player.Id) => void }
   /**
-   * What direct children announce, by kind and message. `from` is the child as it stood when it spoke, so it can
-   * still be read when the child freed itself in the same breath. The root of a session is heard here by the node
+   * What direct children announce, by kind and message. `from` is the child as this round began, as any other
+   * node is read. A child that freed itself in the round it spoke is given as it stood when it was removed. The root of a session is heard here by the node
    * that holds its slot, once the tick is confirmed.
    */
   readonly hears?: {
@@ -683,7 +693,10 @@ export type SceneOptions<
         self: Me, other: Handle<Named<ShapeOf<M[number]>, Name>>, contact: Contact
       ) => void
     }
-    /** The end of a touch, also because the other node was freed, which is why it comes as a reference. */
+    /**
+     * The end of a touch, also because the other node was freed, which is why it comes as a reference. A touch that
+     * ends by a free is reported in the next round of the same tick.
+     */
     readonly leave?: { readonly [Name in ShapeOf<M[number]>["name"]]?: (self: Me, other: Ref<Name>) => void }
   } : {})
   & SetupOf<S>
@@ -744,7 +757,7 @@ export declare namespace Session {
   /** The service of today, unchanged: it turns a room into a connection. */
   type Transport = Current.Transport
   function slot<Sc extends AnyScene, const M extends readonly Mode[]>(
-    scene: Sc & Closed<Sc>,
+    scene: Sc & Closed<Sc> & Rooted<Sc>,
     options: {
       /** `"online"` and `"replica"` add `Session.Transport` to what the program has to provide. */
       readonly modes: M
@@ -764,7 +777,10 @@ export interface Shown<out Name extends string> {
   readonly name: Name
 }
 export declare namespace Replica {
-  /** Send this kind as others may read it: what it shares, by the schema of the kind. Poses and rows are sent packed. */
+  /**
+   * Send this kind as others may read it: its props, what it shares and the signals it emits, each by the schema the
+   * kind declares. Poses and rows are sent packed.
+   */
   function show<S extends Shape>(
     kind: Kind<S>,
     options?: { readonly visible?: (node: Seen<S>, viewer: Player.Id | null, reads: Reads) => boolean }

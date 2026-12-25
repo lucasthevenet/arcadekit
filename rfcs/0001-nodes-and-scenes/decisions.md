@@ -105,8 +105,8 @@ main test spawned a shell by hand instead of firing through input.
 - **Public state (A).** Every holder of a reference could depend on a car's internals.
 - **Index and generation references with placeholders (C).** `spawn` returned a placeholder that the kernel had to
   find and replace in state, messages and props. A path is final the moment it is made.
-- **Contacts at the start of the next tick (C).** A spent shell could touch a second target in between, and today's
-  kernel already delivers them in the tick.
+- **Contacts at the start of the next tick (C).** Pending contacts would be in every commit and every hit would show
+  a tick late. Today's kernel already delivers them in the tick.
 - **Hand-written ECS systems as the main way to make a crowd (A and C).** It keeps the third home this RFC exists to
   remove. It stays as an option on a world.
 - **`$.set(whole state)` (C) and `$.set(patch)` (A).** Assignment reads best and costs a one-level draft.
@@ -119,9 +119,28 @@ main test spawned a shell by hand instead of firing through input.
 
 - `pnpm run rfc:check` type-checks `api.ts`, `game.ts`, `misuse.ts` and `inference.ts` against the built library with
   the repository's strictest compiler options. It reports no errors.
-- Each of the 53 expected errors in `misuse.ts` was read with its directive removed, to confirm that it fails for the
+- Each of the 54 expected errors in `misuse.ts` was read with its directive removed, to confirm that it fails for the
   reason its comment gives and not by accident.
 - `bench/today.ts` and `bench/node-table.mjs` were run on this branch. Their numbers are in `README.md`.
+- A second reviewer, who had seen none of the above, read the finished document against the sketch and the benchmarks.
+  It reproduced the benchmark numbers and confirmed the walk-through of a shot, round for round.
+
+That review also found gaps, and the document and sketch were changed for each:
+
+- **Orders the tick left open.** Several nodes spawned at one boundary, several contacts of one node, timers due on
+  one tick, and the pass of `select` over parents and children. "The tick" now states each.
+- **Intents after the physics step.** A force asked in `touch` had no defined fate. It now waits in the body's row,
+  which is in the checkpoint, and acts in the next tick.
+- **What a node reads of itself.** Its own state, transform and velocity read back at once. Everyone else sees them
+  from the next round.
+- **The child in `hears`.** It is the child as the round began, or as it stood when it was removed.
+- **A spent shell.** After `self.free()` a node runs nothing more, so a shell that overlaps two cars hits one.
+- **Claims the sketch did not back.** `BaseRuntime` covers one node and not the tick, the prototype has fewer of the
+  structures than the cost table implied, and a replica has to send props and signals as well. Each is now said.
+- **The reference test could not pass.** The two cars faced each other across the block in the middle of the arena.
+  The starts moved.
+- **Two holes in the types.** A mortal scene was accepted as the root of a session, and no case covered a scene that
+  needs an ancestor at a session root. Both are refused now, which makes 54 expected errors from 52.
 
 What was not verified: there is no kernel behind the sketch. Every statement about behavior at run time is a design
 decision that has only been read, not executed. The tests in `game.ts` are type-checked and have never run.

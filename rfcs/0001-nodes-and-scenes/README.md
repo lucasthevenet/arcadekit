@@ -8,8 +8,8 @@ whole game written against that sketch, and two benchmarks.
 | `README.md` | The design. |
 | `decisions.md` | How the design was chosen: the three candidates, what was taken from each, what was rejected. |
 | `sketch/api.ts` | The public API as declarations. No bodies. |
-| `sketch/game.ts` | Scrapyard, a complete game written against `api.ts`: cars, turrets, shells, pickups, a horde, menus, HUD, sound, tests. |
-| `sketch/misuse.ts` | 53 mistakes the types refuse, each with the error it must produce. |
+| `sketch/game.ts` | Scrapyard, a complete game written against `api.ts`: cars, turrets, shells, pickups, a horde, menus, HUD, sound, and tests. The tests are type-checked and have never run. |
+| `sketch/misuse.ts` | 54 mistakes the types refuse, each with the error it must produce. |
 | `sketch/inference.ts` | 22 equalities on what the types infer, so the sketch cannot pass by inferring `any`. |
 | `bench/today.ts` | What child scenes cost in the kernel today. |
 | `bench/node-table.mjs` | A prototype of the proposed node table, to put numbers on the cost model. |
@@ -54,6 +54,7 @@ export const CarScene = Car.scene({
   init: () => ({ health: 100, boost: "ready" }),
   share: ({ state, parts }) => ({ health: state.health, boost: state.boost, near: parts.sensor.shared.near }),
   on: {
+    // Shortened here: `Collected`, the boost and the wheels are in sketch/game.ts.
     Drive(self, { throttle, steer, aim, fire }) {
       self.applyForce(/* along the heading */)
       self.velocity.angular = steer * 2.5
@@ -105,7 +106,7 @@ with N keyed child scenes, each moving every tick):
 | 100 | 0.32 ms per tick | 0.69 ms |
 | 1,000 | 5.3 ms | 19.8 ms |
 
-A 60 Hz tick has 16.7 ms, and an online match re-runs up to eight ticks in a frame. The emit column is worse than
+A 60 Hz tick has 16.7 ms, and an online match can re-run up to twelve ticks in one frame. The emit column is worse than
 linear because routing a message scans every node and sorts by position in a list.
 
 ## What Godot gets right, and what cannot be copied
@@ -132,7 +133,7 @@ Three things cannot be copied, because arcadekit promises more than Godot does:
 | `@export var` | `props` |
 | `$Turret`, `@onready` | `self.parts.turret` |
 | `add_child(Shell.instantiate())` | `self.slots.shells.spawn({ props, at, velocity })` |
-| `queue_free()` | `self.free()`, or `self.slots.shells.free(ref)` from the owner |
+| `queue_free()` | `self.free()`, or `self.slots.shells.free(ref)` from the parent |
 | `_ready`, `_physics_process` | `ready`, `step` |
 | `signal fired`, `connect` | `emits: [Fired]`, and `hears: { Turret: { Fired } }` in the parent |
 | Calling a method of a child | `child.send(message)` |
@@ -178,7 +179,7 @@ export const Turret = Node.simulation({ name: "Turret", base: Node2D, accepts: [
 | `emits` | Signals up: messages it announces to its parent. |
 | `input` | The actions it reads from its owner. |
 | `captures` | The actions nothing outside its subtree receives while it lives. As today. |
-| `mortal` | It may free itself, so it can only be spawned. |
+| `mortal` | It may free itself, so it can only be spawned: never a part, a selected child or a session root. |
 
 `Node.local` declares a kind of this machine instead: a menu, a match shell, a settings panel. It has no base and is
 never in a checkpoint. The two tiers are the ones arcadekit has today.
@@ -219,7 +220,9 @@ slots: { walls: Node.each(WallScene), humans: Node.each(HumanDriver), bots: Node
 select: ({ props, roster }) => ({
   walls: Walls,
   humans: roster.map((player, at) => ({ key: player, owner: player, props: { name: player, start: at } })),
-  bots: Array.from({ length: props.bots }, (_, at) => ({ key: `bot-${at}`, props: { name: `Bot ${at + 1}`, start: at } }))
+  bots: Array.from({ length: props.bots }, (_, at) => ({
+    key: `bot-${at}`, props: { name: `Bot ${at + 1}`, start: roster.length + at }
+  }))
 })
 ```
 
@@ -313,8 +316,8 @@ The connection is the parent-child relation itself. There is no `connect`, no li
 way to hear a grandchild. A signal does not bubble: `Health.Depleted` from a reusable part would otherwise reach every
 ancestor that happens to have a health part of its own.
 
-The third argument is the child as it stood when it spoke. It can still be read when the child freed itself in the
-same handler, which is how the driver learns where its car died.
+The third argument is the child that spoke, read as the round began like any other node. A child that freed itself in
+the round it spoke is given as it stood when it was removed, which is how the driver learns where its car died.
 
 **Far up.** A node deep in the tree often needs something only an ancestor can do. A turret fires, and the arena owns
 the shells. Passing that through every level in between is the relay code that makes large Godot projects reach for
@@ -340,7 +343,8 @@ a named ancestor for something. The turret emits `Fired` because a turret should
 arena because a car in this game knows it lives in one.
 
 **Reading.** `self.all(Car)` lists every car in the tree, oldest first. A handle exposes `props`, `shared`, `owner`
-and what the base adds, such as `pose` and `velocity`. All of it is as the round began. Only your own state is live.
+and what the base adds, such as `pose` and `velocity`. All of it is as the round began. The one exception is what a
+node wrote itself: its own state, transform and velocity read back at once.
 
 **References.** `Ref<"Car">` is a string and is plain data. It goes in state, props and messages, and it is the same
 string on every machine and after every restore. `self.get(Car, ref)` answers a handle, or `undefined` once the node
@@ -365,13 +369,20 @@ see, to the scene options and to the options of `spawn`.
 | `World2D` | The one physics world of the bodies below it. |
 | `Swarm2D(columns)` | One node that owns many bodies of one shape, as rows. |
 
-A base is defined through one interface, `BaseRuntime` (`enter`, `exit`, `self`, `seen`, and the schema of what it
-keeps in a record). The kernel calls it and knows nothing else about space or bodies, so the kernel imports neither
-physics nor a renderer, and 3D bases or bases from another package are additions, not kernel changes.
+A base is defined through one interface, `BaseRuntime`, so that the kernel imports neither physics nor a renderer and
+3D bases or bases from another package are additions. The sketch declares the half of it that concerns one node:
+`enter`, `exit`, `self`, `seen`, and the schema of what the base keeps in a record. The half that concerns a tick is
+not sketched: applying intents, stepping a world, reporting contacts, and saving and restoring a world. Today's
+`Physics2D.Engine` service does that work and a world would call it. The hooks are open question 9.
 
 **Bodies.** The body of a node is a row of the ECS world of the nearest `World2D` above it. `Car.scene` says
 `body: () => Body.dynamic(...)`, and `spawn` says where it starts. A body kind without a world above it does not
-compile. Handlers write intents (`applyForce`, an assigned velocity), and the physics step of the tick applies them.
+compile.
+
+Handlers write intents: a force, or an assigned velocity. A node reads its own assigned velocity back at once, others
+see it from the next round, and the next physics step starts from it. An intent written after the step of this tick,
+in `touch` or in a handler it leads to, waits in the body's row and acts in the next tick. The row is in the
+checkpoint.
 
 **Contacts are typed.** A scene lists the kinds it wants to meet and handles each by name:
 
@@ -389,6 +400,7 @@ touch: {
 
 There is no `contact.other` to inspect and no cast. A node never touches its own ancestors or descendants, so a
 sensor does not notice the car it is part of. `leave` is the end of a touch, including when the other node was freed.
+A touch that ends by a free is reported in the next round of the same tick, without a physics step.
 
 **Areas keep their own list.** `touching(Car)` is what the solver says is inside the region. A sensor therefore needs
 no state and no handlers:
@@ -428,41 +440,55 @@ does not cover. That option is not in the sketch.
 
 A tick is still a pure function from a commit and the input of one tick to the next commit.
 
-1. **Open.** Take the last commit. Apply the roster and route input, with captures, as today.
-2. **Round 0.** For every node: timers that are due, presses, then `step`.
-3. **Boundary.** After every round, in this order: writes become visible; nodes freed in the round are removed with
-   everything below them; nodes spawned in the round are made; `select` runs for every node whose state changed, and
-   its children are freed and made. A node made here runs `init`, and its own parts and selected children are made
-   with it.
-4. **Rounds 1 and up.** New nodes run `ready`. Mail sent in the last round is delivered. Then a boundary. This
-   repeats until a round sends nothing and makes nothing. More than 64 rounds fails the tick.
-5. **Physics.** Each world applies the intents of the tick, places areas under their parents, and steps its solver
+1. **Open.** Take the last commit. Apply the roster and route input, with captures, as today. If the roster changed,
+   `select` is asked of every node that has one, as at a boundary.
+2. **Round 0.** For every node, in this order: `ready` if it was made at open, timers that are due in the order the
+   scene declares them, presses, then `step`.
+3. **Boundary.** After every round, in this order:
+   1. Writes become visible.
+   2. Nodes freed in the round are removed with everything below them, and their touches end.
+   3. Nodes spawned in the round are made, oldest parent first, then in the order that parent asked. A spawn whose
+      parent was just removed is dropped.
+   4. `select` is asked of every node whose state or props changed, parents before children. A kept child that is
+      given new props here is asked in the same pass.
+
+   A node made at a boundary runs `init`, and its parts and selected children are made with it.
+4. **Rounds 1 and up.** In a round a node runs `ready` if it is new, then its contacts, then its mail. Then a
+   boundary. This repeats until a round sends nothing and makes nothing. More than 64 rounds fails the tick.
+5. **Physics.** Each world applies the intents written so far, places areas under their parents, and steps its solver
    once.
 6. **Contacts.** `touch` and `leave` run as a round, and rounds continue as in step 4 until quiet. There is no second
-   physics step.
+   physics step. An intent written from here on waits in the body's row for the next tick.
 7. **Check.** State that changed is checked against its schema, and `invariant` is asked of nodes that changed.
 8. **Commit.** If anything failed, the tick is discarded and the last commit stands.
 
-Three rules make the result independent of the order handlers run in, as it is today:
+Four rules make the result independent of the order handlers run in, as it is today:
 
-- A handler reads other nodes as the round began. It writes only its own state, its own transform and its own
-  intents.
-- Structure changes only at a boundary, and only a node's owner changes it.
-- Mail for one node is delivered oldest sender first, then in the order sent.
+- A handler reads other nodes as the round began. It writes only its own state, transform and intents, and reads
+  those back at once.
+- Structure changes only at a boundary. Only the parent that declares a slot changes what is in it, and a mortal node
+  may free itself.
+- What one node receives in a round has one order. Mail comes oldest sender first, then in the order sent. Contacts
+  come by solver substep, then oldest other node first, then by row.
+- After `self.free()` a node runs nothing more. Mail it already sent is delivered.
+
+"Oldest" is by a birth number. It comes from a counter in the commit and is given in the order of step 3. A swarm
+follows the same rules for its rows, and how to do that cheaply is open question 4.
 
 The kernel keeps the reverse-order probe it has today, which runs handlers backwards in tests and compares.
 
 **A shot, round by round.** Round 0: the driver reads the trigger and sends `Drive` to its car. Round 1: the car
 sends `Aim` to its turret. Round 2: the turret emits `Fired`. Round 3: the car hears it and sends `Launch` to the
 arena. Round 4: the arena spawns a shell. Round 5: the shell runs `ready`. Then physics moves it. The shell leaves the
-muzzle in the tick the trigger was read. A round costs only for the nodes that have mail in it.
+muzzle in the tick the trigger was read. The design aims for a round to cost only the nodes that have mail in it.
 
 **Spawned nodes act in the tick they are made.** This is why mail never waits across ticks, and why a commit holds
 no inbox. The alternative, making nodes at the end of the tick, needs held mail in the checkpoint and shows a shell
 one tick late. It remains the fallback if incremental structure changes prove too slow; see "Open questions".
 
 **Contacts are handled in the tick physics found them**, as today's kernel does. Handling them at the start of the
-next tick would let a spent shell touch a second target.
+next tick would put the pending contacts in every commit and show every hit a tick late. A shell that overlaps two
+cars in one step still hits one of them: its first `touch` frees it, and it runs nothing more.
 
 ## Identity, commits and restore
 
@@ -479,18 +505,22 @@ a stale reference cannot come to mean a newer node. Selected children get a seri
 the record, so a key that leaves and returns is a new node.
 
 **A commit holds** the tick, the seed, the roster, the node table, a birth counter, and the snapshot of each world.
-A node's record holds its path, its scene, its parent, its key and owner, its props, its state, what its base keeps
-(a transform), its timers by name, the serials of its slots and its random stream. Records are immutable. A commit
-shares every record and every column chunk the tick did not change, so keeping the last twelve commits costs what
-changed in twelve ticks.
+The snapshot of a world holds its bodies, the intents that wait in their rows, and the pairs that touch. A node's
+record holds its path, its birth number, its scene, its parent, its key and owner, its props, its state, what its base
+keeps (a transform), its timers by name, the children of each slot in order with the next serial, and its random
+stream. Records are immutable. A commit shares every record and every column chunk the tick did not change, so keeping
+the last twelve commits costs what changed in twelve ticks.
+
+A commit never holds a node whose `ready` has not run, because every tick ends quiet. The first commit of a session
+is made the same way: the root is made as at a boundary and rounds run until quiet, before any input or physics.
 
 **Restore is a third lifecycle case**, beside making and running. A restored node runs no `init`, no `ready` and no
 `body`: its record and its body come from the checkpoint. Restore checks that every path resolves through the scene
 definitions, that every state decodes by its schema and that every timer names a handler, and fails with
 `InvalidCheckpoint` otherwise. Part and slot names are therefore part of the save format.
 
-There is no exit hook. Freeing a node removes its record, its subtree, its bodies, its timers and its pending mail,
-and that is all it does. A node that has something to say before it goes says it with `emit`.
+There is no exit hook. Freeing a node removes its record, its subtree, its bodies, its timers and the mail addressed
+to it, and that is all it does. A node that has something to say before it goes says it with `emit`.
 
 ## Looks, cues and stages
 
@@ -557,8 +587,8 @@ select: ({ props: { game }, state }) => ({
 press: { Pause(self) { self.state.paused = true } }
 ```
 
-"Paused" is one boolean. The pause screen exists while it is true and the clock is stopped while it is true, and
-neither can drift from the other.
+"Paused" is one boolean. The pause screen exists while it is true, and in a local game the clock is stopped while it
+is true, so neither can drift from the other. An online match shows the screen and keeps running.
 
 **Only input goes down.** A local node has no way to send a message into a simulation: the handle it gets to a
 session has no `send`, and `self.all(Car)` does not accept a simulation kind. Three things come up:
@@ -586,8 +616,9 @@ const MatchPage = Page.view(MatchScene, ({ main, aside, p, slots, seats }) => {
 - **Story** runs a simulation scene headless with the kernel a session uses: `hold` and `press` input, `join` and
   `leave` members, `run`, `until`, read by kind, `heard` signals, `checkpoint` and `restore`. `Story.alone` runs one
   scene with stubs for the kinds it needs above it, so a turret is tested without a car.
-- **Replica** sends chosen kinds as what they share. Because `shares` is a schema on the kind, a replica needs no
-  second schema, and looks and cues work on it unchanged.
+- **Replica** sends chosen kinds as others may read them: their props, what they share, their pose and the signals
+  they emit. Each already has a schema on the kind, so a replica needs no second schema, and looks and cues are meant
+  to draw it unchanged.
 - **Replay, Save, Inspector, SessionHost, Policy** keep their roles. They read commits, and a commit is still a value.
   The inspector shows the tree by path.
 
@@ -595,13 +626,22 @@ const MatchPage = Page.view(MatchScene, ({ main, aside, p, slots, seats }) => {
 
 Two benchmarks are in `bench/`. Both ran on this branch with Node 22.
 
-`today.ts` is the kernel as it is: 1,000 child scenes cost 5.3 ms per tick to step and 19.8 ms when each also emits
-on every fourth tick.
+`today.ts` is the kernel as it is: 1,000 child scenes cost about 5.3 ms per tick to step and about 19.8 ms when each
+also emits on every fourth tick. Four runs gave 4.8 to 5.6 ms and 19.2 to 20.4 ms. One run under load gave 6.2 and
+27.5 ms.
 
 `node-table.mjs` is a prototype of the proposed data structures, not a kernel. It has structure in typed-array
 columns, one state object per node, a liveness bitset per scene, paths resolved through one map, mail bucketed by
-recipient, spawn and free at round boundaries, commits that share what did not change, and restore. It has no
-schemas, no input and no physics, so read it as a floor.
+recipient, spawn and free at round boundaries, commits, and restore.
+
+Read it as a floor, because it leaves out a lot:
+
+- It has no schemas, input, physics, parts, `ready`, `select` or `share`.
+- It delivers mail and makes nodes in the order asked, not oldest first, and keeps no list per kind.
+- A commit shares the columns until the next change of structure and then copies them whole. There are no chunks.
+- Every round that changed something copies one array of pointers, one per node.
+- Restore rebuilds the path map over all live nodes.
+- The rollback row re-runs eight ticks without committing each of them, which a session would do.
 
 | Workload | Nodes | Per tick | Per node |
 |---|---|---|---|
@@ -612,19 +652,22 @@ schemas, no input and no physics, so read it as a floor.
 | 250 spawns and 250 frees per tick | 6,251 | 0.34 ms | 0.05 µs |
 | The same, rolled back eight ticks every frame | 6,251 | 3.3 ms per frame | |
 
-What the kernel is built from, and what each operation costs:
+A second set of five runs reproduced these numbers on quiet runs and was up to 1.8 times higher under load.
 
-| Operation | Structure | Cost |
-|---|---|---|
-| `step` for every node of a scene | A liveness bitset per scene | The nodes that have a `step` |
-| `send`, `emit` | Mail bucketed by recipient row | The messages sent |
-| `self.parts.x`, `self.above(Kind)` | Offsets fixed when the scene tree is built | Constant |
-| `self.get(Kind, ref)` | One map from path to row | One lookup |
-| `self.all(Kind)` | A list per kind, in birth order | The nodes of that kind |
-| `spawn`, `free` | A free list of rows, linked children | The nodes made or freed |
-| `select` | Run only for nodes whose state changed | The children it lists |
-| Commit | Columns in chunks, copied when written | What the tick changed |
-| Rollback | Swap to an older commit | The ticks re-run |
+What the kernel is to be built from. The last column says whether the prototype has it. Where it does not, the row is
+design and not measurement:
+
+| Operation | Structure | Intended cost | In the prototype |
+|---|---|---|---|
+| `step` for every node of a scene | A liveness bitset per scene | The nodes that have a `step` | Yes |
+| `send`, `emit` | Mail bucketed by recipient row | The messages sent | Yes, in the order sent |
+| `self.parts.x`, `self.above(Kind)` | Offsets fixed when the scene tree is built | Constant | No |
+| `self.get(Kind, ref)` | One map from path to row | One lookup | Yes |
+| `self.all(Kind)` | A list per kind, in birth order | The nodes of that kind | No |
+| `spawn`, `free` | A free list of rows, linked children | The nodes made or freed | Yes |
+| `select` | Asked only of nodes whose state or props changed | The children it lists | No |
+| Commit | Columns in chunks, copied when written | What the tick changed | Whole columns |
+| Rollback | Swap to an older commit, with its path map | The ticks re-run | Rebuilds the map |
 
 Budgets the real kernel has to meet: 1 µs per handler call and 0.5 µs per message in production, which puts 1,000
 stepping nodes under 1 ms against 5.3 ms today. The prototype spends 0.03 to 0.06 µs per step, which leaves a factor
@@ -632,8 +675,8 @@ of more than fifteen for schemas, input and the construction of `self`.
 
 Not measured, and each is a risk:
 
-- **The horde under rollback.** 2,000 dynamic bodies, their contacts, and eight ticks re-run. This is solver cost,
-  not kernel cost, and it decides whether the horde mode can be offered online.
+- **The horde under rollback.** 2,000 dynamic bodies, their contacts, and up to twelve ticks re-run. This is solver
+  cost, not kernel cost, and it decides whether the horde mode can be offered online.
 - **Schema checks at commit.** Today's kernel checks what a tick changed. The same policy applies, and its cost on
   hundreds of changed nodes per tick is not known.
 - **`share` and `select`.** Both are computed on demand and cached for a round. A `share` that is read by many and
@@ -698,10 +741,14 @@ Stage 3 needs one change in the Rapier adapter. It turns collision events on for
 3. **Incremental structure.** Spawning at every round boundary needs the indexes to update in place. The prototype
    does this. If the real kernel cannot hold the budget, nodes are made at the end of the tick and mail to them is
    held in the commit.
-4. **Swarm reads between rounds.** Other nodes must see a swarm's rows as the round began. For velocities that
-   handlers write, that means buffering writes, not copying columns. This needs a design.
+4. **Swarm rows between rounds.** A swarm follows the rules of the tick: others read its rows as the round began,
+   rows are added and removed at the boundary, and removing a row twice in one round removes it once. Doing that for
+   2,000 rows without copying columns every round needs a design. Buffering the owner's writes is the likely answer.
 5. **Schema checks in production.** What a shipped session checks is a policy decision that this RFC does not make.
 6. **Save compatibility.** Part and slot names are in the save format. Whether to offer aliases for renamed ones is
    undecided.
 7. **3D.** The bases here are 2D. Ion Rush needs `Node3D` and the 3D bodies, defined through the same interface.
-8. **Replica.** It is specified only as "kinds, as what they share". Interest management and packing are not designed.
+8. **Replica.** It is specified only as "chosen kinds, as others may read them". Interest management and packing are
+   not designed.
+9. **The tick half of a base.** `BaseRuntime` in the sketch covers one node. The hooks a world needs in a tick are not
+   declared: apply intents, step, report contacts, save and restore.
