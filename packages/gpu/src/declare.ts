@@ -31,6 +31,7 @@ export interface EyeNode extends EyeField, Emit {
   readonly project: Emit
   readonly away: Emit
   readonly point: Emit
+  readonly moved: Emit
   readonly lit: Emit
 }
 export interface PaintNode extends Emit { readonly kind: "paint"; readonly id: string; readonly options: PaintOptions }
@@ -115,44 +116,98 @@ export function rowsIn(program: Program, list: ListNode) {
   return [type, program.bind(`${list.id}_rows`, `var<storage, read> $: array<${type}>`, { of: "rows", list })] as const
 }
 
+/**
+ * `(number of a row) -> row`, for a shader with a past. A row has the same number in both pictures, and one that is new was
+ * already there.
+ */
+export const rowIn = (program: Program, list: ListNode) => program.help(`${list.id} row`, `${list.id}_row`, name => {
+  const [type, rows] = rowsIn(program, list)
+  const past = program.bind(`${list.id}_past`, `var<storage, read> $: array<${type}>`, { of: "past rows", list })
+  return `fn ${name}(i: u32) -> ${type} { if (past_ == 1u) { return ${past}[i]; } return ${rows}[i]; }`
+})
+
+/** What a number or an eye is read as: `now`, or in a shader with a past as it is in the picture that this runs for. */
+type When = "now" | "either"
+const both = (program: Program, name: string, space: string, type: string, place: Place, when: When) =>
+  `${program.bind(name, `var<${space}> $: array<${type}, 2>`, place)}[${when === "now" ? 0 : "past_"}]`
+
+function worldIn(program: Program, given: GivenNode, member: string) {
+  const place = { of: "world", given } as const
+  program.binds.numbers.add(member)
+  program.struct("World_", given.layout.text)
+  if (!program.past) return `${program.bind("world_", "var<storage, read> $: World_", place)}.${member}`
+  program.binds.pastNumbers.add(member)
+  return `${both(program, "world_", "storage, read", "World_", place, "either")}.${member}`
+}
+
 /** `toward` ends in 1 for a sun. `size` is in pixels. */
-export function lookIn(program: Program, eye: EyeNode) {
+export function lookIn(program: Program, eye: EyeNode, when: When = "either") {
+  const place = { of: "look", eye } as const, name = `${eye.id}_look`
   program.struct("Eye_", "clip: mat4x4f, at: vec4f, toward: vec4f, size: vec4f")
-  return program.bind(`${eye.id}_look`, "var<uniform> $: Eye_", { of: "look", eye })
+  if (!program.past) return program.bind(name, "var<uniform> $: Eye_", place)
+  program.binds.pastEyes.add(eye)
+  return both(program, name, "uniform", "Eye_", place, when)
+}
+/** What leads from the image of an eye back to the world, and from its image now to the one before. */
+function backIn(program: Program, eye: EyeNode) {
+  program.struct("Back_", "way: mat4x4f, sky: mat3x3f")
+  return program.bind(`${eye.id}_back`, "var<uniform> $: Back_", { of: "back", eye })
 }
 
 /** Whether an image has four places in each pixel. What it knows of a pixel besides the color is that of the first one. */
 export const isSmooth = ({ options }: EyeField) => (options.edges ?? "smooth") === "smooth"
 
+const textureOf = (program: Program, eye: EyeNode, of: "depth" | "behind" | "motion") => {
+  const kind = isSmooth(eye) ? "multisampled_2d" : "2d"
+  return program.bind(`${eye.id}_${of}`, `var $: ${of === "motion" ? `texture_${kind}<f32>` : `texture_depth_${kind}`}`, { of, eye })
+}
+/** `(uv) -> vec2f`, the middle of the pixel that it lies in. */
+const middleIn = (program: Program, eye: EyeNode) => program.help(`${eye.id} middle`, `${eye.id}_middle`, name => {
+  const look = lookIn(program, eye, "now")
+  return `fn ${name}(uv: vec2f) -> vec2f { return clamp(floor(uv * ${look}.size.xy), vec2f(0.), ${look}.size.xy - 1.) + .5; }`
+})
+/** `(middle of a pixel) -> vec2f`, the place in the lens that it shows. */
+const lensIn = (program: Program, eye: EyeNode) => program.help(`${eye.id} lens`, `${eye.id}_lens`, name =>
+  `fn ${name}(middle: vec2f) -> vec2f { return middle / ${lookIn(program, eye, "now")}.size.xy * vec2f(2., -2.) + vec2f(-1., 1.); }`)
 /**
  * `(middle of a pixel) -> vec3f`, the way from an eye to what it sees there. It is worked out around the eye, because far
  * from the origin a place in the world is too rough for that.
  */
-function seenIn(program: Program, eye: EyeNode, of: "depth" | "behind") {
-  return program.help(`${eye.id} ${of}`, `${eye.id}_seen`, name => {
-    const look = lookIn(program, eye), back = program.bind(`${eye.id}_back`, "var<uniform> $: mat4x4f", { of: "back", eye })
-    const depth = program.bind(`${eye.id}_${of}`, `var $: texture_depth_${isSmooth(eye) ? "multisampled_" : ""}2d`, { of, eye })
-    return `fn ${name}(middle: vec2f) -> vec3f {
-  let lens = middle / ${look}.size.xy * vec2f(2., -2.) + vec2f(-1., 1.); let depth = textureLoad(${depth}, vec2i(middle), 0);
-  if (depth < 1.) { let q = ${back} * vec4f(lens, depth, 1.); return q.xyz / q.w; }
-  let near = ${back} * vec4f(lens, 0., 1.); let far = ${back} * vec4f(lens, 1., 1.);
+const seenIn = (program: Program, eye: EyeNode, of: "depth" | "behind") => program.help(`${eye.id} ${of}`, `${eye.id}_seen`, name => {
+  const way = `${backIn(program, eye)}.way`
+  return `fn ${name}(middle: vec2f) -> vec3f {
+  let lens = ${lensIn(program, eye)}(middle); let depth = textureLoad(${textureOf(program, eye, of)}, vec2i(middle), 0);
+  if (depth < 1.) { let q = ${way} * vec4f(lens, depth, 1.); return q.xyz / q.w; }
+  let near = ${way} * vec4f(lens, 0., 1.); let far = ${way} * vec4f(lens, 1., 1.);
   return near.xyz / near.w + 1e9 * normalize(far.xyz * near.w - near.xyz * far.w);
 }`
-  })
-}
-/** `(uv) -> vec2f`, the middle of the pixel that it lies in. */
-const middleIn = (program: Program, eye: EyeNode) => program.help(`${eye.id} middle`, `${eye.id}_middle`, name =>
-  `fn ${name}(uv: vec2f) -> vec2f { let size = ${lookIn(program, eye)}.size.xy; return clamp(floor(uv * size), vec2f(0.), size - 1.) + .5; }`)
+})
 /** `(uv, point) -> f32`, how far behind a point the eye sees the next thing that lets nothing through. */
 export const behindIn = (program: Program, eye: EyeNode) => program.help(`${eye.id} how far behind`, `${eye.id}_far`, name =>
   `fn ${name}(uv: vec2f, p: vec3f) -> f32 {
-  return distance(${seenIn(program, eye, "behind")}(${middleIn(program, eye)}(uv)), p - ${lookIn(program, eye)}.at.xyz);
+  return distance(${seenIn(program, eye, "behind")}(${middleIn(program, eye)}(uv)), p - ${lookIn(program, eye, "now")}.at.xyz);
 }`)
+
+/** `(place in the lens now, and before) -> vec2f`, how far that is on the image. What was behind the eye has not moved. */
+const wayIn = (program: Program) => program.help("moved", "moved", name => `fn ${name}(now: vec3f, was: vec3f) -> vec2f {
+  return select((now.xy / now.z - was.xy / was.z) * vec2f(.5, -.5), vec2f(0.), was.z <= 0.);
+}`)
+/** `(middle of a pixel) -> vec2f`, how far something very far away has moved there. */
+const skyIn = (program: Program, eye: EyeNode) => program.help(`${eye.id} sky`, `${eye.id}_sky`, name => `fn ${name}(middle: vec2f) -> vec2f {
+  let lens = vec3f(${lensIn(program, eye)}(middle), 1.);
+  return ${wayIn(program)}(lens, ${backIn(program, eye)}.sky * lens);
+}`)
+/**
+ * `(clip now, clip before, middle of the pixel) -> vec2f`, what an image of motion holds: how much further a thing has moved
+ * than what is very far away. So an image of nothing is all 0, and whatever lets light through can blend its own in.
+ */
+export const motionIn = (program: Program, eye: EyeNode) => program.help(`${eye.id} motion`, `${eye.id}_motion`, name =>
+  `fn ${name}(now: vec4f, was: vec4f, middle: vec2f) -> vec2f { return ${wayIn(program)}(now.xyw, was.xyw) - ${skyIn(program, eye)}(middle); }`)
 
 function eyeNode({ options }: EyeField, name: string): EyeNode {
   const id = idOf(name)
-  const helper = (what: string, write: (look: string, program: Program) => string) => emit(program =>
-    program.help(`${id} ${what}`, `${id}_${what}`, name => `fn ${name}${write(lookIn(program, node), program)}`))
+  const helper = (what: string, write: (look: string, program: Program) => string, when?: When) => emit(program =>
+    program.help(`${id} ${what}`, `${id}_${what}`, name => `fn ${name}${write(lookIn(program, node, when), program)}`))
   const node: EyeNode = {
     kind: "eye", options, id, name,
     ...image(id, options.edges === "hard" ? "hard" : "soft", { of: "source", get source() { return node } }),
@@ -164,10 +219,15 @@ function eyeNode({ options }: EyeField, name: string): EyeNode {
   let q = ${look}.clip * vec4f(p, 1.);
   return vec3f(q.xy / q.w * vec2f(.5, -.5) + .5, distance(p, ${look}.at.xyz));
 }`),
+    // Images are those of this picture, also for a corner in the last one.
     away: helper("away", (_, program) =>
-      `(uv: vec2f) -> f32 { return length(${seenIn(program, node, "depth")}(${middleIn(program, node)}(uv))); }`),
+      `(uv: vec2f) -> f32 { return length(${seenIn(program, node, "depth")}(${middleIn(program, node)}(uv))); }`, "now"),
     point: helper("point", (look, program) =>
-      `(uv: vec2f) -> vec3f { return ${look}.at.xyz + ${seenIn(program, node, "depth")}(${middleIn(program, node)}(uv)); }`),
+      `(uv: vec2f) -> vec3f { return ${look}.at.xyz + ${seenIn(program, node, "depth")}(${middleIn(program, node)}(uv)); }`, "now"),
+    moved: helper("moved", (_, program) => `(uv: vec2f) -> vec2f {
+  let middle = ${middleIn(program, node)}(uv);
+  return textureLoad(${textureOf(program, node, "motion")}, vec2i(middle), 0).xy + ${skyIn(program, node)}(middle);
+}`, "now"),
     // What stands still and what moves are in two maps. Gathered before they are smoothed, they look like one.
     lit: helper("lit", (look, program) => {
       const [still, moving] = (["still", "moving"] as const).map(of =>
@@ -185,7 +245,7 @@ function eyeNode({ options }: EyeField, name: string): EyeNode {
   let part = fract(at.xy * ${look}.size.xy - .5);
   return mix(mix(near.w, near.z, part.x), mix(near.x, near.y, part.x), part.y);
 }`
-    }),
+    }, "now"),
     at: emit(program => `${lookIn(program, node)}.at.xyz`)
   }
   return node
@@ -206,12 +266,7 @@ export function given(declared: Declared) {
   const number = (kind: Kind, from: typeof numbers[number]) => {
     const key = `${numbers.push(from) - 1} ${from.of}${from.key === undefined ? "" : `_${from.key}`}`
     kindsOf[key] = kind
-    return emit(program => {
-      const { member } = cellOf(node.layout, key)!
-      program.binds.numbers.add(member)
-      program.struct("World_", node.layout.text)
-      return `${program.bind("world_", "var<storage, read> $: World_", { of: "world", given: node })}.${member}`
-    })
+    return emit(program => worldIn(program, node, cellOf(node.layout, key)!.member))
   }
   const handles = Object.entries(declared).map(([name, value]): [string, unknown] => {
     if (typeof value === "string") return [name, number(value, { of: name })]
@@ -294,6 +349,7 @@ export function sum(list: ListNode, takes: Group, body: (use: never) => Wgsl): E
   const { cells } = layoutOf(takes)
   const at = cellOf(list.layout, "at")!.member, reach = cellOf(list.layout, "reach")!.member
   const key = {}
+  // It adds up the rows of this picture, also for a corner in the last one. For those there would have to be a second grid.
   return emit(program => program.help(key, `sum_${list.id}`, name => {
     const [type, rows] = rowsIn(program, list)
     const grid = program.bind(`${list.id}_cells`, "var<storage, read> $: array<u32>", { of: "cells", list })

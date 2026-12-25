@@ -1,7 +1,7 @@
 import type { Wgsl } from "./types.js"
 import {
-  behindIn, type BlurNode, cast, type EyeNode, type GivenNode, isSmooth, type ListNode, lookIn, type PaintNode, type PictureNode,
-  rowHandles, rowsIn, type SourceNode, type ThingNode
+  behindIn, type BlurNode, cast, type EyeNode, type GivenNode, isSmooth, type ListNode, lookIn, motionIn, type PaintNode,
+  type PictureNode, rowHandles, rowIn, rowsIn, type SourceNode, type ThingNode
 } from "./declare.js"
 import { cellOf, kinds, layoutOf } from "./kinds.js"
 import type { Paper } from "./memory.js"
@@ -53,9 +53,11 @@ fn place_(p: vec3f) -> vec3f { return turn_(p${size ? ` * row_.${size.member}` :
 }
 
 /** The shader of one thing in one eye. Unless it is `colored`, it is for a map of shadows. */
-function drawThing(thing: ThingNode, eye: EyeNode, colored: boolean, what: string): ThingDrawing {
+function drawThing(thing: ThingNode, eye: EyeNode, colored: boolean, motion: boolean, what: string): ThingDrawing {
   const { each, shape: { corners }, blend, sides } = thing
-  const binds = new Binds(), vertex = new Program(binds, "vertex"), fragment = new Program(binds, "fragment")
+  // What only shines or darkens leaves the motion of what is behind it alone.
+  const traced = motion && (!blend || blend === "over")
+  const binds = new Binds(), vertex = new Program(binds, "vertex", traced), fragment = new Program(binds, "fragment")
   const mesh = layoutOf(corners), carry = layoutOf(thing.carry), normal = cellOf(mesh, "normal")
   const placing = turned(each)
   /** What a pixel reads of the mesh, which then has to come along from the corners. */
@@ -91,12 +93,12 @@ function drawThing(thing: ThingNode, eye: EyeNode, colored: boolean, what: strin
   const between = `struct Between_ { @builtin(position) clip: vec4f, ${list([
     "at: vec3f", ...normal || bends ? ["normal: vec3f"] : [], ...each ? ["@interpolate(flat) index: u32"] : [],
     ...comes.map(cell => `${whole(cell)}mesh_${cell.member}: ${wgsl(cell)}`),
-    ...carry.cells.map(cell => `${whole(cell)}carry_${cell.member}: ${wgsl(cell)}`)
+    ...carry.cells.map(cell => `${whole(cell)}carry_${cell.member}: ${wgsl(cell)}`), ...traced ? ["now: vec4f", "was: vec4f"] : []
   ].map((member, i) => `@location(${i}) ${member}`))} }`
   const row = (program: Program, index: string) => {
     if (!each) return ["", ""]
     const [type, rows] = rowsIn(program, each)
-    return [`var<private> row_: ${type};`, `row_ = ${rows}[${index}];`]
+    return [`var<private> row_: ${type};`, `row_ = ${program.past ? `${rowIn(program, each)}(${index})` : `${rows}[${index}]`};`]
   }
   const shared = `struct Mesh_ { ${mesh.text} }
 struct Carry_ { ${carry.text} }
@@ -108,15 +110,27 @@ ${between}`
   const seen = each && vertex.bind("seen_", "var<storage, read> $: array<u32>", { of: "own" })
   const [vertexRow, vertexReads] = row(vertex, `${seen}[copy]`)
   const comesIn = mesh.cells.map((cell, i) => `@location(${i}) in_${i}: ${wgsl(cell)}`)
+  const starts = `${vertexReads}
+  mesh_ = Mesh_(${list(mesh.cells.map((_, i) => `in_${i}`))});
+  ${normal ? `normal_ = ${placing.normal(`mesh_.${normal.member}`)};` : traced ? "normal_ = vec3f();" : ""}`
+  const clip = `${lookIn(vertex, eye)}.clip * vec4f(at, 1.)`
+  // The past comes first, so whatever a corner leaves behind is what it is now. The mesh is the same both times: a new one
+  // has corners of its own, and nobody knows which of the old ones they were.
+  const before = `past_ = 1u;
+  ${starts}
+  var at = corner_();
+  let was = ${clip};
+  past_ = 0u;
+  carry_ = Carry_();
+  `
   const vertexText = vertex.finish(shared, vertexRow!, placing.text, `fn corner_() -> vec3f { ${corner} }
 @vertex fn main_(${list(comesIn)}, @builtin(instance_index) copy: u32) -> Between_ {
-  ${vertexReads}
-  mesh_ = Mesh_(${list(mesh.cells.map((_, i) => `in_${i}`))});
-  ${normal ? `normal_ = ${placing.normal(`mesh_.${normal.member}`)};` : ""}
-  let at = corner_();
+  ${traced ? before : ""}${starts}
+  ${traced ? "" : "let "}at = corner_();${traced ? `\n  let now = ${clip};` : ""}
   return Between_(${list([
-    `${lookIn(vertex, eye)}.clip * vec4f(at, 1.)`, "at", ...normal || bends ? ["normal_"] : [],
-    ...each ? ["seen_[copy]"] : [], ...comes.map(cell => `mesh_.${cell.member}`), ...carry.cells.map(cell => `carry_.${cell.member}`)
+    traced ? "now" : clip, "at", ...normal || bends ? ["normal_"] : [],
+    ...each ? ["seen_[copy]"] : [], ...comes.map(cell => `mesh_.${cell.member}`), ...carry.cells.map(cell => `carry_.${cell.member}`),
+    ...traced ? ["now", "was"] : []
   ])});
 }`)
   if (!paints.length) return { what, thing, binds, vertex: vertexText, fragment: undefined }
@@ -128,13 +142,15 @@ ${between}`
   const smooth = sides === "both" ? "normalize(select(-v.normal, v.normal, front))" : "normalize(v.normal)"
   const result = blend === "multiply" ? "vec4f(mix(vec3f(1.), color.rgb, color.a), 1.)"
     : blend ? "vec4f(color.rgb * color.a, color.a)" : "vec4f(color, 1.)"
+  const results = traced ? ["struct Painted_ { @location(0) color: vec4f, @location(1) motion: vec4f }"] : []
+  const moved = traced && `vec4f(${motionIn(fragment, eye)}(v.now, v.was, v.clip.xy)${blend ? " * color.a, 0., color.a" : ", 0., 1."})`
   return {
     what, thing, binds, vertex: vertexText,
-    fragment: fragment.finish(shared, fragmentRow!, `var<private> at_: vec3f;
+    fragment: fragment.finish(shared, fragmentRow!, ...results, `var<private> at_: vec3f;
 var<private> way_: vec3f;
 var<private> away_: f32;
 var<private> uv_: vec2f;`, ...paints, `
-@fragment fn main_(v: Between_, @builtin(front_facing) front: bool)${colored ? " -> @location(0) vec4f" : ""} {
+@fragment fn main_(v: Between_, @builtin(front_facing) front: bool)${traced ? " -> Painted_" : colored ? " -> @location(0) vec4f" : ""} {
   ${fragmentReads}
   ${comes.map(cell => `mesh_.${cell.member} = v.mesh_${cell.member};`).join(" ")}
   ${carry.cells.map(cell => `carry_.${cell.member} = v.carry_${cell.member};`).join(" ")}
@@ -146,7 +162,7 @@ var<private> uv_: vec2f;`, ...paints, `
   normal_ = ${normal ? smooth : facet};
   ${!normal && bends ? `if (any(v.normal != vec3f(0.))) { normal_ = ${smooth}; }` : ""}
   ${thing.holes ? "if (holes_()) { discard; }" : ""}
-  ${colored ? `let color = color_();\n  return ${result};` : ""}
+  ${colored ? `let color = color_();\n  return ${traced ? `Painted_(${result}, ${moved})` : result};` : ""}
 }`)
   }
 }
@@ -177,26 +193,29 @@ const places = (step: Step): readonly Place[] =>
 export function planOf({ given, sees, show }: PictureNode): Plan {
   const steps = new Map<SourceNode, Step>()
   const begun = new Map<SourceNode, boolean>()
-  /** Eyes of which somebody reads how far away things are. */
-  const deep = new Set<EyeNode>()
+  /** Eyes of which somebody reads how far away things are, and how far they have moved. */
+  const deep = new Set<EyeNode>(), moving = new Set<EyeNode>()
   const nameOf = (source: SourceNode) =>
     JSON.stringify(source.kind === "eye" ? source.name : source.kind === "paint" ? source.options.name : "glow")
 
+  function writeEye(eye: EyeNode, map: boolean, motion: boolean): Step {
+    const things = sees[eye.name] ?? []
+    for (const { shape } of things) {
+      if (shape.from === "view" && !given.names.has(shape.mesh)) throw foreign(`the mesh ${JSON.stringify(shape.name)}`)
+    }
+    const solid = things.filter(thing => !thing.blend)
+    const draws = (map ? solid : [...solid, ...things.filter(thing => thing.blend)]).map(thing => {
+      const each = thing.each ? `for each of ${JSON.stringify(thing.each.name)}` : "of which there is one"
+      return drawThing(thing, eye, !map, motion, `Thing ${things.indexOf(thing) + 1} that ${JSON.stringify(eye.name)} sees, ${each},`)
+    })
+    const behind = draws.some(({ binds }) => Array.from(binds.all.values()).some(({ place }) => place.of === "behind"))
+    const depth = map || deep.has(eye) ? "kept" : "thrown"
+    return { kind: "eye", eye, draws, paper: { colors: !map, samples: !map && isSmooth(eye) ? 4 : 1, depth, behind, motion } }
+  }
   function write(source: SourceNode, map: boolean): Step {
     switch (source.kind) {
-      case "eye": {
-        const things = sees[source.name] ?? []
-        for (const { shape } of things) {
-          if (shape.from === "view" && !given.names.has(shape.mesh)) throw foreign(`the mesh ${JSON.stringify(shape.name)}`)
-        }
-        const solid = things.filter(thing => !thing.blend)
-        const draws = (map ? solid : [...solid, ...things.filter(thing => thing.blend)]).map(thing => {
-          const each = thing.each ? `for each of ${JSON.stringify(thing.each.name)}` : "of which there is one"
-          return drawThing(thing, source, !map, `Thing ${things.indexOf(thing) + 1} that ${JSON.stringify(source.name)} sees, ${each},`)
-        })
-        const behind = draws.some(({ binds }) => Array.from(binds.all.values()).some(({ place }) => place.of === "behind"))
-        return { kind: "eye", eye: source, draws, paper: { colors: !map, samples: !map && isSmooth(source) ? 4 : 1, depth: map ? "kept" : "thrown", behind } }
-      }
+      case "eye":
+        return writeEye(source, map, false)
       case "paint":
         return { kind: "paint", paint: source, draw: drawPaint(source) }
       case "blur":
@@ -218,7 +237,7 @@ export function planOf({ given, sees, show }: PictureNode): Plan {
       const open = [...begun.keys()].filter(one => !steps.has(one))
       const circle = open.slice(open.indexOf(source)).map(nameOf)
       const says = circle.length > 1 ? `${circle.join(" and ")} read each other's image` : `${circle[0]} reads its own image`
-      const hint = of === "depth" ? ". What lets light through can ask with `behind` how far away the rest is" : ""
+      const hint = of === "depth" || of === "motion" ? ". What lets light through can ask with `behind` how far away the rest is" : ""
       throw new TypeError(`${says}. Declare two eyes, one that is read and one that reads${hint}`)
     }
     begun.set(source, map)
@@ -229,6 +248,7 @@ export function planOf({ given, sees, show }: PictureNode): Plan {
           if (place.given !== given) throw foreign("a number")
           break
         case "rows":
+        case "past rows":
         case "cells":
         case "images":
           if (!given.names.has(place.list)) throw foreign(`the list ${JSON.stringify(place.list.name)}`)
@@ -245,8 +265,9 @@ export function planOf({ given, sees, show }: PictureNode): Plan {
           visit(place.eye, true)
           break
         case "depth":
+        case "motion":
           visit(place.eye, false, place.of)
-          deep.add(place.eye)
+          ;(place.of === "depth" ? deep : moving).add(place.eye)
           break
         case "source":
           visit(place.source, false)
@@ -264,9 +285,11 @@ export function planOf({ given, sees, show }: PictureNode): Plan {
     steps.set(source, step)
   }
   visit(show, false)
-  // Who reads an eye is written after it, so only now it is known what of it has to be kept.
-  const whole = Array.from(steps.values(), (step): Step =>
-    step.kind === "eye" && deep.has(step.eye) ? { ...step, paper: { ...step.paper, depth: "kept" } } : step)
+  // Who reads an eye is written before it, but only when all are written is it known what of it has to be kept.
+  const whole = Array.from(steps.values(), (step): Step => {
+    if (step.kind !== "eye" || !(deep.has(step.eye) || moving.has(step.eye))) return step
+    return writeEye(step.eye, !step.paper.colors, moving.has(step.eye))
+  })
   return { given, steps: whole, show }
 }
 const foreign = (what: string) => new TypeError(`A picture uses ${what} of another \`given\` than its own`)

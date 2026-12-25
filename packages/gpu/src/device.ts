@@ -4,7 +4,7 @@ import * as RcRef from "effect/RcRef"
 import * as Scope from "effect/Scope"
 import type { Blend, Corners } from "./types.js"
 import { type Glow, glowOn } from "./glow.js"
-import { painted, type Paper, paperOf, premultiplied, scaled, Store } from "./memory.js"
+import { motions, painted, type Paper, paperOf, premultiplied, scaled, Store } from "./memory.js"
 import { Meshes } from "./meshes.js"
 import type { Drawing, Plan, ThingDrawing } from "./plan.js"
 import { type Cull, cullOn, type Made } from "./sets.js"
@@ -77,13 +77,12 @@ const blends: { readonly [K in Blend]: GPUBlendState } = {
 
 function thing({ store: { device }, meshes }: Card, drawing: ThingDrawing, paper: Paper) {
   const { thing: { shape, sides, blend } } = drawing, { depth, samples } = paperOf(paper)
+  const colors: GPUColorTargetState[] = paper.colors ? [{ format: painted, ...blend && { blend: blends[blend] } }] : []
+  if (paper.motion) colors.push({ format: motions, ...blend && (blend === "over" ? { blend: premultiplied } : { writeMask: 0 }) })
   return make(device, drawing, (vertex, fragment) => ({
     vertex: { module: vertex, entryPoint: "main_", buffers: [meshes(shape.corners).layout] },
     ...fragment && {
-      fragment: {
-        module: fragment, entryPoint: "main_",
-        targets: paper.colors ? [{ format: painted, ...blend && { blend: blends[blend] } }] : []
-      }
+      fragment: { module: fragment, entryPoint: "main_", targets: colors }
     },
     primitive: { cullMode: sides === "both" ? "none" : "back" },
     depthStencil: { format: depth!, depthCompare: blend ? "less-equal" : "less", depthWriteEnabled: !blend },

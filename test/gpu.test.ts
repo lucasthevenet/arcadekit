@@ -250,7 +250,7 @@ it("refuses a picture whose images need each other, and says what helps", () => 
     given: room, sees: { camera: [thing], sun: [] }, show
   })))
   expect(plan(seen(Gpu.wgsl`vec3f(${room.sun.away}(vec2f(.5)))`))).not.toThrow()
-  for (const read of [room.camera.away, room.camera.point]) {
+  for (const read of [room.camera.away, room.camera.point, room.camera.moved]) {
     expect(plan(seen(Gpu.wgsl`vec3f(${read}(vec2f(.5)).x)`))).toThrow(/"camera" reads its own image.*`behind`/)
   }
   const fog = Gpu.paint({ name: "fog", color: ({ uv }) => Gpu.wgsl`vec4f(${room.camera.away}(${uv}))` })

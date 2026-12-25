@@ -52,8 +52,8 @@ export function constant(value: number | readonly number[]) {
 /** What a shader can read, wherever it is on the card. */
 export type Place =
   | { readonly of: "world"; readonly given: GivenNode }
-  | { readonly of: "rows" | "cells"; readonly list: ListNode }
-  | { readonly of: "look" | "back" | "still" | "moving" | "depth"; readonly eye: EyeNode }
+  | { readonly of: "rows" | "past rows" | "cells"; readonly list: ListNode }
+  | { readonly of: "look" | "back" | "still" | "moving" | "depth" | "motion"; readonly eye: EyeNode }
   /** The depth that an eye has of all that lets nothing through, for something that it sees itself. */
   | { readonly of: "behind"; readonly eye: EyeNode }
   | { readonly of: "source"; readonly source: SourceNode }
@@ -75,6 +75,9 @@ export class Binds {
   readonly all = new Map<string, Bind>()
   /** The numbers of `given` that are read, by their cell. */
   readonly numbers = new Set<string>()
+  /** Of these numbers and of the eyes, those that are also read as they were in the last picture. */
+  readonly pastNumbers = new Set<string>()
+  readonly pastEyes = new Set<EyeNode>()
 
   get entries(): GPUBindGroupLayoutEntry[] {
     return Array.from(this.all.values(), ({ entry, visibility }, binding) => ({ binding, visibility, ...entry }))
@@ -108,7 +111,11 @@ export class Program {
   private readonly bound = new Map<string, string>()
   private readonly sites: (Site | undefined)[] = []
 
-  constructor(readonly binds: Binds, readonly stage: Stage) {}
+  /**
+   * With a `past`, it runs for the last picture and then for this one. The variable `past_` is 1 the first time and 0 the
+   * second, and all that is read follows it.
+   */
+  constructor(readonly binds: Binds, readonly stage: Stage, readonly past = false) {}
 
   /** The place in the author's file goes along in the text, between two characters that nobody writes. */
   private mark(site: Site | undefined) {
@@ -172,6 +179,7 @@ export class Program {
       ...Array.from(this.structs, ([name, text]) => `struct ${name} { ${text} }`),
       ...Array.from(this.binds.all.keys(), (name, i) => ({ code: this.bound.get(name), i }))
         .flatMap(({ code, i }) => code ? `@group(0) @binding(${i}) ${code};` : []),
+      ...this.past ? ["var<private> past_: u32;"] : [],
       ...parts,
       ...Array.from(this.helpers.values(), helper => helper.text)
     ].join("\n")

@@ -285,20 +285,26 @@ export interface Paper {
   readonly depth: "none" | "thrown" | "kept"
   /** Whether what lets light through reads the depth of the rest. It is then painted in a second pass, which cannot change it. */
   readonly behind: boolean
+  /** Whether it has a second image, of how far each thing has moved. */
+  readonly motion: boolean
 }
-export const flat: Paper = { colors: true, samples: 1, depth: "none", behind: false }
+export const flat: Paper = { colors: true, samples: 1, depth: "none", behind: false, motion: false }
 
 export interface Target extends Held {
   readonly size: Size
   /** The image, or the depths of a map of shadows. */
   readonly view: GPUTextureView
   readonly depth: GPUTextureView | undefined
+  /** With as many places in each pixel as it was painted with, because the middle between two motions is none. */
+  readonly motion: GPUTextureView | undefined
   /** One pass, or a second one for what lets light through. */
   readonly passes: readonly GPURenderPassDescriptor[]
 }
 /** What every painted image is made of: light without an upper end, already multiplied by how much is covered. */
 export const painted: GPUTextureFormat = "rgba16float"
 const depths: GPUTextureFormat = "depth32float"
+/** How far something has moved, see `motionIn`. */
+export const motions: GPUTextureFormat = "rg16float"
 
 export function target({ device }: Store, label: string, size: Size, paper: Paper): Target {
   const most = device.limits.maxTextureDimension2D
@@ -313,23 +319,28 @@ export function target({ device }: Store, label: string, size: Size, paper: Pape
   const color = paper.colors ? make(painted, images.painted) : undefined
   const many = color && samples > 1 ? make(painted, images.thrown, samples) : undefined
   const depth = paper.depth === "none" ? undefined : make(depths, reads ? images.painted : images.thrown, samples)
+  const motion = paper.motion ? make(motions, images.painted, samples) : undefined
   const pass = (loadOp: GPULoadOp, last: boolean): GPURenderPassDescriptor => ({
     label,
-    colorAttachments: color ? [{
-      view: many ?? color, ...many && last && { resolveTarget: color }, clearValue: [0, 0, 0, 0],
-      loadOp, storeOp: many && last ? "discard" : "store"
-    }] : [],
+    colorAttachments: [
+      ...color ? [{
+        view: many ?? color, ...many && last && { resolveTarget: color }, clearValue: [0, 0, 0, 0],
+        loadOp, storeOp: many && last ? "discard" : "store"
+      } satisfies GPURenderPassColorAttachment] : [],
+      ...motion ? [{ view: motion, clearValue: [0, 0, 0, 0], loadOp, storeOp: "store" } satisfies GPURenderPassColorAttachment] : []
+    ],
     ...depth && {
       depthStencilAttachment: loadOp === "load" ? { view: depth, depthReadOnly: true }
         : { view: depth, depthClearValue: 1, depthLoadOp: "clear", depthStoreOp: reads ? "store" : "discard" }
     }
   })
   return {
-    size, view: color ?? depth!, depth, passes: behind ? [pass("clear", false), pass("load", true)] : [pass("clear", true)],
+    size, view: color ?? depth!, depth, motion,
+    passes: behind ? [pass("clear", false), pass("load", true)] : [pass("clear", true)],
     destroy() { for (const texture of made) texture.destroy() }
   }
 }
 /** How a pipeline and a bundle have to be made for a target like that. */
-export const paperOf = ({ colors, depth, samples }: Paper) => ({
-  colors: colors ? [painted] : [], depth: depth === "none" ? undefined : depths, samples
+export const paperOf = ({ colors, depth, samples, motion }: Paper) => ({
+  colors: colors ? motion ? [painted, motions] : [painted] : [], depth: depth === "none" ? undefined : depths, samples
 })

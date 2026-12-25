@@ -1,5 +1,5 @@
 import * as Option from "effect/Option"
-import { Mat4 } from "arcadekit/math"
+import { Mat4, Vec3 } from "arcadekit/math"
 import type { Look, Size, Sun, Three } from "./types.js"
 import { cast } from "./declare.js"
 import { type Store, usage } from "./memory.js"
@@ -60,43 +60,81 @@ function planesOf(clip: Float32Array) {
   }))
 }
 
+const clipOf = (numbers: Float32Array) => cast<Mat4.Mat4>(Array.from(numbers.subarray(0, 16)))
+const differs = (a: Float32Array, b: Float32Array, count = a.length) => {
+  for (let i = 0; i < count; i++) if (a[i] !== b[i]) return true
+  return false
+}
 /**
- * From a place in the lens to the way there from the eye. The numbers are the rounded ones that the card painted with, so
- * what it finds is where that has put things.
+ * What `backIn` declares. It comes from the rounded numbers that the card paints with, so it finds things where that has put
+ * them. The first part leads from a place in the lens to the way there from the eye.
+ *
+ * The second one leads from a place in the lens to where something endlessly far away that is seen there was in the last
+ * picture. Without a perspective everything moves alike, so there it is what lies at the far end of what the eye can see.
  */
-function backOf(numbers: Float32Array) {
-  const [x, y, z] = numbers.subarray(16, 19), clip = cast<Mat4.Mat4>(Array.from(numbers.subarray(0, 16)))
-  return Option.getOrThrow(Mat4.inverse(Mat4.multiply(clip, Mat4.translation({ x: x!, y: y!, z: z! }))))
+function backOf(now: Float32Array, was: Float32Array) {
+  const [x, y, z] = now.subarray(16, 19), around = Mat4.translation(Vec3.make(x!, y!, z!))
+  const way = Option.getOrThrow(Mat4.inverse(Mat4.multiply(clipOf(now), around))), back = new Float32Array(28)
+  back.set(way)
+  // Whatever stands still has to have moved by exactly 0.
+  const sky = differs(now, was, 16) ? Mat4.multiply(Mat4.multiply(clipOf(was), around), way) : Mat4.identity
+  // All that is equally far away has the same depth, so two columns become one.
+  const flat = !now[3] && !now[7] && !now[11], depth = flat ? 1 : -way[15]! / way[11]!
+  for (const [i, row] of [0, 1, 3].entries()) {
+    back[16 + i] = sky[row]!
+    back[20 + i] = sky[4 + row]!
+    back[24 + i] = sky === Mat4.identity ? Number(row === 3) : sky[8 + row]! * depth + sky[12 + row]!
+  }
+  return back
 }
 
 /** Where an eye looks from and what it can see, as the view last gave it. */
 export class View {
+  /** The picture in which it last changed, and the one in which either it or what it was in the picture before did. */
   changed = 0
-  readonly buffer: GPUBuffer
-  private way: GPUBuffer | undefined
+  either = 0
   numbers = new Float32Array(28)
   planes = new Float32Array(24)
   size: Size = [1, 1]
+  private was = new Float32Array(28)
+  private keeps = false
+  private there = false
+  private held: GPUBuffer | undefined
+  private way: GPUBuffer | undefined
 
-  constructor(private readonly store: Store, name: string) {
-    this.buffer = store.device.createBuffer({ label: `The eye ${JSON.stringify(name)}`, size: 112, usage: usage.settings })
+  constructor(private readonly store: Store, private readonly name: string) {}
+
+  /** Before the first picture: somebody reads what it was in the last one. */
+  keep() { this.keeps = true }
+  get buffer() { return this.held ??= this.make(this.keeps ? 224 : 112) }
+  /** Before the first picture: somebody reads what leads back from its image. */
+  get back() { return this.way ??= this.make(112) }
+  private make(size: number) {
+    return this.store.device.createBuffer({ label: `The eye ${JSON.stringify(this.name)}`, size, usage: usage.settings })
   }
-  /** Whoever asks for this before the first picture has it in every picture. */
-  get back() {
-    return this.way ??= this.store.device.createBuffer({ label: "What an eye has seen", size: 64, usage: usage.settings })
-  }
+
   look(look: Look | null, size: Size, now: number) {
-    const next = numbersOf(look, size)
-    if (next.every((n, i) => n === this.numbers[i])) return
-    this.size = size
-    this.numbers = next
-    this.planes = planesOf(next)
-    this.changed = now
-    this.store.device.queue.writeBuffer(this.buffer, 0, next)
-    if (this.way) this.store.device.queue.writeBuffer(this.way, 0, new Float32Array(backOf(next)))
+    const { queue } = this.store.device, next = numbersOf(look, size), other = differs(next, this.numbers)
+    // It has not moved here from a place where it was not.
+    const was = look && this.there ? this.numbers : next, late = this.keeps && differs(was, this.was)
+    this.there = look !== null
+    if (!other && !late) return
+    this.either = now
+    if (late) {
+      this.was = was
+      queue.writeBuffer(this.buffer, 112, was)
+    }
+    if (other) {
+      this.size = size
+      this.numbers = next
+      this.planes = planesOf(next)
+      this.changed = now
+      queue.writeBuffer(this.buffer, 0, next)
+    }
+    if (this.way) queue.writeBuffer(this.way, 0, backOf(next, this.keeps ? was : next))
   }
   destroy() {
-    this.buffer.destroy()
+    this.held?.destroy()
     this.way?.destroy()
   }
 }

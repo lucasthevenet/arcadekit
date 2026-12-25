@@ -5,7 +5,7 @@ import { Camera3D, Viewport } from "arcadekit/camera"
 import { Vec3 } from "arcadekit/math"
 import { Gpu } from "@arcadekit/gpu"
 import { services } from "../surfaces.ts"
-import { apart, play, screen, type Shot } from "./gpu-pictures.ts"
+import { apart, census, play, screen, type Shot } from "./gpu-pictures.ts"
 import { guard } from "./guard.ts"
 
 guard()
@@ -108,4 +108,128 @@ it.live.each(["smooth", "hard"] as const)("Gpu tells smoke how far behind it a w
   const [one, two] = [yield* see(box, mist), yield* see(box, mist, smoke)], both = { ...data, puffs: null, mist: [{ at: [-2.6, 0.2, -2] }, { at }] } as const
   expect(apart(yield* one.ready(both), yield* two.ready(both), 0)).toBe(0)
   expect(two.errors).toEqual([])
+}).pipe(Effect.scoped, Effect.provide(services)))
+
+// ---- Motion
+
+/** What an eye says of motion, in pixels, and how much its color covers. */
+const drift = (camera: Gpu.Eye) => Gpu.wgsl`fn value(uv: vec2f) -> vec4f {
+  return vec4f(${camera.moved}(uv) * vec2f(${Gpu.constant(screen)}), ${camera.pixel}(vec2u(uv * vec2f(${Gpu.constant(screen)}))).ar);
+}`
+/** Twelve of the world across the image and eight down it, so a unit is 8 pixels. */
+const plain = (at: Three = [0, 0, 10]) => straight(at, { kind: "orthographic", height: 8 })
+
+it.live.each(["smooth", "hard"] as const)("Gpu knows how far a camera has moved, with %s edges", edges => Effect.gen(function*() {
+  const room = Gpu.given({ camera: Gpu.eye({ edges, size: screen }), walls: Gpu.list({ at: "vec3f" }) })
+  const wall = Gpu.thing({ each: room.walls, shape: Gpu.box([100, 200, 1]), color: () => Gpu.wgsl`vec3f(1.)` })
+  const game = yield* play(Gpu.picture({ given: room, sees: { camera: [wall] }, show: told(drift(room.camera), 64) }), { size: four })
+  const look = (at: Three, turn = 0) => Camera3D.make({
+    viewport: Viewport.make(...screen), eye: Vec3.make(...at), target: Vec3.make(at[0] + Math.sin(turn), at[1], at[2] - Math.cos(turn)),
+    near: 0.5, far: 200, projection: lens
+  })
+  const focal = high / 2 / Math.tan(0.5), wallAt = (x: number, z: number) => [{ at: [x - 50, 0, z - 15.5] }] as const
+  yield* game.ready({ camera: null, walls: null })
+  for (const [x, z] of [[0, 0], [5000.25, -5000.5]] as const) {
+    // Motion is kept in 16 bits, and 5,000 away from the origin the numbers of a place are rough.
+    const off = x ? 0.02 : 5e-3, walls = wallAt(x, z)
+    // What the first picture shows has not moved, and neither has what an eye sees that was not there.
+    game.show({ camera: null, walls })
+    near(tells(game.show({ camera: look([x, 0, z]), walls }), 64)(0.2, 0.3), [0, 0, 1, 1], 1e-3)
+    // To the right and up. The wall goes left and down, and what is very far away stays.
+    const says = tells(game.show({ camera: look([x + 0.5, 0.25, z]), walls }), 64)
+    near(says(0.2, 0.3), [-0.5 * focal / 15, 0.25 * focal / 15, 1, 1], off)
+    near(says(0.8, 0.3), [0, 0, 0, 0], off)
+    // Towards it, so all of it goes away from the middle.
+    const [u, v] = middleOf(0.2, 0.3), at = (u - 0.5) * wide, down = (v - 0.5) * high
+    near(tells(game.show({ camera: look([x + 0.5, 0.25, z - 3]), walls }), 64)(0.2, 0.3), [at * (1 - 12 / 15), down * (1 - 12 / 15), 1, 1], off)
+    // Around the upright. A place `at` pixels right of the middle was seen 0.1 further to the left before, near or far.
+    const turned = tells(game.show({ camera: look([x + 0.5, 0.25, z - 3], 0.1), walls }), 64)
+    for (const [u, v, covered] of [[0.15, 0.3, 1], [0.8, 0.7, 0], [0.98, 0.02, 0]] as const) {
+      const [a, b] = middleOf(u, v), x = (a - 0.5) * wide, y = (b - 0.5) * high, angle = Math.atan2(x, focal) + 0.1
+      const before = [Math.tan(angle) * focal, y * Math.cos(angle - 0.1) / Math.cos(angle)]
+      near(turned(u, v), [x - before[0]!, y - before[1]!, covered, covered], off)
+    }
+  }
+  expect(game.errors).toEqual([])
+}).pipe(Effect.scoped, Effect.provide(services)))
+
+it.live.each(["smooth", "hard"] as const)("Gpu knows how far each thing has moved, with %s edges", edges => Effect.gen(function*() {
+  const yard = Gpu.given({
+    camera: Gpu.eye({ edges, size: screen }), sway: "f32", puff: "f32",
+    boxes: Gpu.list({ at: "vec3f", turn: "angle", size: "vec3f" }), flags: Gpu.list({ at: "vec3f" }), puffs: Gpu.list({ at: "vec3f" })
+  })
+  const box = Gpu.thing({ each: yard.boxes, shape: Gpu.box(), color: () => Gpu.wgsl`vec3f(1.)` })
+  const flag = Gpu.thing({
+    each: yard.flags, shape: Gpu.box(), moves: 9, color: () => Gpu.wgsl`vec3f(1.)`,
+    corner: ({ mesh, place }) => Gpu.wgsl`${place}(${mesh.position}) + vec3f(0., ${yard.sway}, 0.)`
+  })
+  const smoke = (blend: "over" | "add") => Gpu.thing({
+    each: yard.puffs, shape: Gpu.square(), blend, moves: 9, color: () => Gpu.wgsl`vec4f(1., 1., 1., .25)`,
+    corner: ({ mesh, place }) => Gpu.wgsl`${place}(${mesh.position}) + vec3f(${yard.puff}, 0., 0.)`
+  })
+  const see = (...things: readonly Gpu.Thing[]) => play(Gpu.picture({
+    given: yard, sees: { camera: things }, show: told(drift(yard.camera), 64)
+  }), { size: four })
+  const used = census(), game = yield* see(box, flag, smoke("over"))
+  type Data = Gpu.Data<typeof yard>
+  const row = (id: string, at: Three, more: { turn?: number; size?: Three } = {}) => ({ id, at, turn: 0, size: [1, 1, 1] as const, ...more })
+  const a = row("a", [-4, 0, 0]), b = row("b", [-1, 0, 0]), c = row("c", [2, 0, 0], { size: [2, 2, 1] })
+  let data: Data = { camera: null, sway: 0, puff: 0, boxes: [a, b, c], flags: [{ at: [-4, -2, 0] }], puffs: null }
+  yield* game.ready(data)
+  const show = (next: Partial<Data>) => tells(game.show(data = { ...data, ...next }), 64)
+  /** What is seen at a place of the world. */
+  const at = (says: ReturnType<typeof tells>, x: number, y: number) => says(0.5 + x / 12, 0.5 - y / 8)
+  const still = [0, 0, 1, 1]
+  let says = show({ camera: plain() })
+  for (const x of [-4, -1, 2]) near(at(says, x, 0), still, 1e-4)
+  // One moves, one turns by 0.1 and grows, and one stays.
+  const b2 = row("b", [-0.75, 0.5, 0]), c2 = row("c", [2, 0, 0], { turn: 0, size: [3, 2, 1] })
+  says = show({ boxes: [a, b2, c2] })
+  near(at(says, -4, 0), still, 1e-4)
+  near(at(says, -0.75, 0.5), [2, -4, 1, 1], 5e-3)
+  // Right of its middle at 2 by `x`, it was two thirds of that.
+  const [u] = middleOf(0.5 + 2.9 / 12, 0.5), x = u * 12 - 6 - 2
+  near(at(says, 2.9, 0), [x * 8 / 3, 0, 1, 1], 5e-3)
+  // When all has stopped, it is painted once more to say so, and then not again.
+  says = show({})
+  for (const [x, y] of [[-4, 0], [-0.75, 0.5], [2.9, 0]] as const) near(at(says, x, y), still, 1e-4)
+  used.since()
+  game.show(data)
+  expect(used.since()).toMatchObject({ submits: 0, uploaded: 0 })
+
+  // The first row goes and the last one takes its place, while it moves. The one between them stays.
+  const c3 = row("c", [2, -0.5, 0], { size: [3, 2, 1] })
+  says = show({ boxes: [b2, c3] })
+  near(at(says, 2, 0), [0, 4, 1, 1], 5e-3)
+  near(at(says, -0.75, 0.5), still, 1e-4)
+  near(at(says, -4, 0), [0, 0, 0, 0], 1e-4)
+  // It moves again right after it has got its new number. One that is new has not moved.
+  const c4 = row("c", [2.25, -0.5, 0], { size: [3, 2, 1] }), d = row("d", [-4, 1, 0])
+  says = show({ boxes: [b2, c4, d] })
+  near(at(says, 2, 0), [2, 0, 1, 1], 5e-3)
+  near(at(says, -4, 1), still, 1e-4)
+  says = show({})
+  for (const [x, y] of [[2, 0], [-4, 1]] as const) near(at(says, x, y), still, 1e-4)
+
+  // A corner that follows a number.
+  says = show({ sway: 0.25 })
+  near(at(says, -4, -2), [0, -2, 1, 1], 5e-3)
+  near(at(says, -0.75, 0.5), still, 1e-4)
+  near(at(show({ sway: 0.75 }), -4, -1.5), [0, -4, 1, 1], 5e-3)
+  near(at(show({}), -4, -1.5), still, 1e-4)
+  used.since()
+  game.show(data)
+  expect(used.since()).toMatchObject({ submits: 0, uploaded: 0 })
+
+  // Smoke that covers a quarter: over a box that stands still, and over nothing while the camera moves.
+  show({ puffs: [{ at: [2, 0, 3] }, { at: [-2, 3, 3] }] })
+  near(at(show({ puff: 0.25 }), 2.25, 0), [0.25 * 2, 0, 1, 1], 5e-3)
+  near(at(show({ camera: plain([0.5, 0, 10]) }), 1.75, 0), [-4, 0, 1, 1], 5e-3)
+  show({ puffs: null, camera: plain() })
+  show({})
+  // What only shines does not say how what is behind it moves.
+  const bright = yield* see(box, smoke("add"))
+  yield* bright.ready({ ...data, puffs: [{ at: [2, 0, 3] }] })
+  near(at(tells(bright.show({ ...data, puffs: [{ at: [2, 0, 3] }], puff: 0.5, boxes: [b2, c3] }), 64), 2.75, 0), [-2, 0, 1, 1.25], 5e-3)
+  expect([...game.errors, ...bright.errors]).toEqual([])
 }).pipe(Effect.scoped, Effect.provide(services)))

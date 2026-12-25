@@ -28,41 +28,62 @@ function memo<K, V>(map: Map<K, V>, key: K, make: () => V) {
 
 /** The numbers of `given`, with the picture in which each last changed. */
 class Numbers {
-  readonly buffer: GPUBuffer
+  private held: GPUBuffer | undefined
   private readonly changes = new Map<string, number>()
+  /** The pictures in which what they were in the picture before last changed. */
+  private readonly catches = new Map<string, number>()
   private readonly words: Uint32Array
+  private readonly was: Uint32Array
   private readonly fresh: Uint32Array
   private readonly freshFloats: Float32Array
+  private keeps = false
+  private begun = false
 
   constructor(private readonly store: Store, private readonly given: GivenNode) {
     const { stride } = given.layout
-    this.buffer = store.device.createBuffer({ label: "The numbers of the view", size: stride, usage: usage.rows })
     this.words = new Uint32Array(stride / 4)
+    this.was = new Uint32Array(stride / 4)
     this.fresh = new Uint32Array(stride / 4)
     this.freshFloats = new Float32Array(this.fresh.buffer)
   }
+  /** Before the first picture: somebody reads what they were in the last one. */
+  keep() { this.keeps = true }
+  get buffer() {
+    const size = this.given.layout.stride * (this.keeps ? 2 : 1)
+    return this.held ??= this.store.device.createBuffer({ label: "The numbers of the view", size, usage: usage.rows })
+  }
   take(data: Values, now: number) {
-    const { fresh, freshFloats, words } = this
-    let changed = false
-    for (const { cell: { at, size, member, write }, of, key, counts } of this.given.numbers) {
+    const { fresh, freshFloats, words, was, given: { numbers, layout: { stride } }, store: { device: { queue } } } = this
+    for (const { cell: { at, write }, of, key, counts } of numbers) {
       const value = present(data, of)
       if (counts) fresh[at] = cast<readonly unknown[] | null>(value)?.length ?? 0
       else write(freshFloats, fresh, at, key === undefined ? value : present(value, key))
+    }
+    // What the first picture shows has not moved.
+    if (this.keeps && this.copy(this.begun ? words : fresh, was, this.catches, now)) queue.writeBuffer(this.buffer, stride, was)
+    this.begun = true
+    if (this.copy(fresh, words, this.changes, now)) queue.writeBuffer(this.buffer, 0, words)
+  }
+  /** Whether there was something else before. */
+  private copy(from: Uint32Array, to: Uint32Array, changes: Map<string, number>, now: number) {
+    let changed = false
+    for (const { cell: { at, size, member } } of this.given.numbers) {
       for (let i = at; i < at + size; i++) {
-        if (fresh[i] === words[i]) continue
-        this.changes.set(member, now)
+        if (from[i] === to[i]) continue
+        to[i] = from[i]!
+        changes.set(member, now)
         changed = true
       }
     }
-    if (!changed) return
-    words.set(fresh)
-    this.store.device.queue.writeBuffer(this.buffer, 0, words)
+    return changed
   }
-  changed(members: Iterable<string>) {
+  changed({ numbers, pastNumbers }: Binds) {
     let most = 0
-    for (const member of members) most = Math.max(most, this.changes.get(member) ?? 0)
+    for (const member of numbers) most = Math.max(most, this.changes.get(member) ?? 0)
+    for (const member of pastNumbers) most = Math.max(most, this.catches.get(member) ?? 0)
     return most
   }
+  destroy() { this.held?.destroy() }
 }
 
 /** Which rows of a list reach where. */
@@ -120,7 +141,7 @@ class Seen implements Stage {
   prepare(now: number) {
     const { look, sights, changed: before, eye, paper, store } = this, { size } = look, map = !paper.colors
     this.culls = []
-    const moved = look.changed > before
+    const moved = (paper.motion ? look.either : look.changed) > before
     const changes = sights.map(sight => sight.changed)
     if (!moved && !changes.some(change => change > before)) return
     this.changed = now
@@ -291,10 +312,15 @@ export class Frame {
   private link(place: Exclude<Place, { readonly of: "own" }>, binds: Binds): Link {
     switch (place.of) {
       case "world":
-        return { resource: () => this.numbers.buffer, changed: () => this.numbers.changed(binds.numbers) }
+        if (binds.pastNumbers.size) this.numbers.keep()
+        return { resource: () => this.numbers.buffer, changed: () => this.numbers.changed(binds) }
       case "rows": {
         const rows = this.rowsOf(place.list)
         return { resource: () => rows.room.buffer, changed: () => rows.changed }
+      }
+      case "past rows": {
+        const rows = this.rowsOf(place.list), { past } = rows
+        return { resource: () => past.buffer, changed: () => rows.caught }
       }
       case "cells": {
         const { list } = place, cells = memo(this.cells, list, () => new Cells(this.card.store, list, this.rowsOf(list)))
@@ -310,12 +336,13 @@ export class Frame {
         return { resource: () => poster.view!, changed: () => poster.changed }
       }
       case "look": {
-        const view = this.views.get(place.eye)!
-        return { resource: () => view.buffer, changed: () => view.changed }
+        const view = this.views.get(place.eye)!, past = binds.pastEyes.has(place.eye)
+        if (past) view.keep()
+        return { resource: () => view.buffer, changed: () => past ? view.either : view.changed }
       }
       case "back": {
         const view = this.views.get(place.eye)!, { back } = view
-        return { resource: () => back, changed: () => view.changed }
+        return { resource: () => back, changed: () => view.either }
       }
       case "still":
       case "moving": {
@@ -325,6 +352,11 @@ export class Frame {
       case "depth": {
         const seen = this.seen(place.eye)
         return { resource: () => seen.parts[0]!.target!.depth!, changed: () => seen.changed }
+      }
+      case "motion": {
+        const seen = this.seen(place.eye)
+        this.views.get(place.eye)!.keep()
+        return { resource: () => seen.parts[0]!.target!.motion!, changed: () => seen.changed }
       }
       case "behind":
         // The eye is not there yet when the first of its things asks, and whatever changes this paints the thing anyway.
@@ -379,6 +411,6 @@ export class Frame {
   destroy() {
     for (const held of [this.stages, this.rows, this.posters, this.views, this.copies]) for (const one of held.values()) one.destroy()
     for (const { room } of this.cells.values()) room.destroy()
-    this.numbers.buffer.destroy()
+    this.numbers.destroy()
   }
 }
