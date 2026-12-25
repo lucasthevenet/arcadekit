@@ -2,11 +2,13 @@ import * as V from "vgpu"
 import type { Asset } from "arcadekit/assets"
 import type { Renderer } from "arcadekit/browser"
 import type { Instance, Node } from "./nodes.js"
+import type { Holder, Store } from "./resources.js"
 import shader from "./shader.js"
 
 type Image = Asset.Texture | null
-type Shape = Exclude<Node, { _tag: "Effect" | "Draw" }>
+type Shape = Exclude<Node, { _tag: "Effect" | "Draw" | "Frame" }>
 interface Sheet {
+  readonly held: Holder
   readonly texture: V.Texture
   draw?: V.Draw
   used: boolean
@@ -40,8 +42,13 @@ function upload(gpu: V.Gpu, image: Image, colorSpace: PredefinedColorSpace) {
   }
 }
 
-/** One growing instance buffer for the entire mount. Adjacent rows with the same image share a draw. */
-export function quads(gpu: V.Gpu, filter: "nearest" | "linear", colorSpace: PredefinedColorSpace) {
+/**
+ * One growing instance buffer for the entire mount. Adjacent rows with the same image share a draw. The textures are in
+ * the store, so panels that draw one image upload it once.
+ */
+export function quads(
+  gpu: V.Gpu, resources: Store, filter: "nearest" | "linear", colorSpace: PredefinedColorSpace
+) {
   const sheets = new Map<Image, Sheet>()
   const row: Instance = { x: 0, y: 0, width: 1, height: 1, tint: 0xffffff, alpha: 1, rotation: 0 }
   let data = new Float32Array(0)
@@ -54,7 +61,7 @@ export function quads(gpu: V.Gpu, filter: "nearest" | "linear", colorSpace: Pred
   function begin(size: Renderer.Size, batches: readonly Renderer.Batch<Node>[]) {
     let required = 0
     for (const batch of batches) for (const node of batch.nodes) {
-      if (node._tag === "Effect" || node._tag === "Draw") continue
+      if (node._tag === "Effect" || node._tag === "Draw" || node._tag === "Frame") continue
       required += node._tag === "Batch" ? node.count : 1
     }
     const max = Math.floor(gpu.device.limits.maxBufferSize / stride)
@@ -98,7 +105,13 @@ export function quads(gpu: V.Gpu, filter: "nearest" | "linear", colorSpace: Pred
     if (count === first) return
     let sheet = sheets.get(image)
     if (!sheet) {
-      sheet = { texture: upload(gpu, image, colorSpace), used: false }
+      const held = resources.holder()
+      const source = image
+      const texture = held.take(source, {
+        make: () => upload(gpu, source, colorSpace),
+        release: texture => texture.destroy()
+      })
+      sheet = { held, texture, used: false }
       sheets.set(image, sheet)
     }
     if (!sheet.draw) {
@@ -152,7 +165,7 @@ export function quads(gpu: V.Gpu, filter: "nearest" | "linear", colorSpace: Pred
   function release(key: Image, sheet: Sheet) {
     sheets.delete(key)
     sheet.draw?.dispose()
-    sheet.texture.destroy()
+    sheet.held.drop()
   }
   return {
     begin, push, flush,

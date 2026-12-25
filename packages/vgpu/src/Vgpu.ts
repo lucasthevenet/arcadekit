@@ -2,8 +2,10 @@ import type * as V from "vgpu"
 import { Renderer } from "arcadekit/browser"
 import { open } from "./device.js"
 import { draw, type Draw, type Node } from "./nodes.js"
+import { sharing } from "./shared.js"
 
-export type { Draw, Node, Rect, Circle, Sprite, Instance, Bindings } from "./nodes.js"
+export type { Draw, Node, Rect, Circle, Sprite, Instance, Bindings, FrameContext } from "./nodes.js"
+export { resource, type Resource, type Use } from "./resources.js"
 
 export interface Settings extends Renderer.Resolution {
   readonly init?: V.InitOptions
@@ -26,7 +28,11 @@ export interface Settings extends Renderer.Resolution {
   readonly antialias?: boolean
   readonly scaleMode?: "nearest" | "linear"
   readonly onError?: V.GpuErrorListener
-  /** Synchronous access to this mount's live WebGPU context. Reacquired on device loss. */
+  /**
+   * Called before each frame of a panel, with its live WebGPU context. `gpu` is the same in every panel of this
+   * builder, and a new one after the device is lost. What you create on it stays when the panel goes, so use `resource`
+   * for what should go with its panel.
+   */
   readonly beforeRender?: (gpu: V.Gpu, surface: V.Surface) => void
 }
 
@@ -34,6 +40,9 @@ type Builder = Renderer.Builder<Draw, Node>
 
 /**
  * Create WebGPU builders with shared settings. Select antialiasing, texture filtering and the background for each new surface.
+ *
+ * All panels made with one builder share a device while a game runs, with its pipelines, resources and uploaded images.
+ * Call this once per game.
  *
  * @example
  * ```ts
@@ -46,9 +55,10 @@ type Builder = Renderer.Builder<Draw, Node>
  * @since 1.0.0-alpha.0
  */
 export function configure(settings: Settings = {}): Builder {
+  const shared = sharing(settings)
   return Renderer.define({
     draw,
-    open: (canvas, size, fade) => open(canvas, size, fade, settings)
+    open: (canvas, size, fade, host) => open(canvas, size, fade, settings, shared(host))
   })
 }
 

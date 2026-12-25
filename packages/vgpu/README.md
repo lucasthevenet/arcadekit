@@ -21,6 +21,7 @@ A view receives `(h, model)`. Return drawing nodes and child placements together
 - `h.batch(key, image, count, write)` writes into a reusable instance buffer. Pass `null` for colored rectangles. Each callback receives a reset scratch row and its index. Set `x`, `y`, `width`, `height`, `tint`, `alpha` and `rotation` directly. Do not hold onto the row.
 - `h.effect(key, shader, bindings, blend)` runs a fullscreen fragment shader. Use a prepared `vgpu.ShaderSource`. Blend defaults to `"alpha"`.
 - `h.draw(key, options, bindings, call)` uses native `vgpu.DrawOptions`. Keep the options object stable, update bindings per frame and supply call parameters such as `instances` in the final argument. The adapter owns the target. Custom GPU buffers and geometry remain caller-owned.
+- `h.frame(key, run)` runs compute and offscreen passes of your own before the canvas is drawn. See [below](#run-passes-of-your-own).
 
 The adapter ships a prepared shader for built-in shapes. For custom shaders use vgpu's WGSL bundler integration or `prepareShader` from `@vgpu/wgsl/prepare`, version `0.6.0`. Prepare each shader once, outside the view.
 
@@ -41,7 +42,42 @@ const RinkView = Vgpu.scene(RinkLogic).make({
 })
 ```
 
-`Vgpu.configure` accepts `init` options for vgpu, `background`, `pixelRatio`, `antialias`, `scaleMode`, `onError` and `beforeRender(gpu, surface)`. The adapter requests a fresh device on loss and rebuilds from the latest frame and leased images. Recreate any caller-owned GPU resources for a new device. Closing the scope disposes the surface, pipelines, textures, buffer and device.
+## Run passes of your own
+
+`Vgpu.resource(make)` describes something on the GPU, such as a buffer, a target or a pipeline. `h.frame` runs passes with it, and the bindings of `h.effect` and `h.draw` take it as a value.
+
+```ts
+import * as V from "vgpu"
+
+const points = Vgpu.resource(gpu => V.storage(gpu, 4096))
+const image = Vgpu.resource(gpu => V.target(gpu, { size: [320, 180], depth: true }))
+const step = Vgpu.resource((gpu, use) => V.compute(gpu, stepShader, { set: { points: use(points) } }))
+const mesh = Vgpu.resource((gpu, use) => V.draw(gpu, { shader: meshShader, vertices: 6, set: { points: use(points) } }))
+
+const FieldView = Vgpu.scene(FieldLogic).make({
+  size: [320, 180],
+  view: (h, model) => [
+    h.frame("field", ({ frame, use }) => {
+      use(step).set({ wind: model.wind })
+      frame.computePass(pass => pass.dispatch(use(step), 64))
+      frame.pass(use(image), use(mesh))
+    }),
+    h.effect("show", showShader, { image })
+  ]
+})
+```
+
+- Create a resource once, outside the view. The adapter makes it on first use, and again after the device is lost.
+- The callback of `h.frame` receives `{ frame, use, gpu, surface }`. It runs each time the panel is drawn. `frame` is the open `vgpu.Frame`.
+- The bindings of `h.effect` and `h.draw` can be a function of `use`, as in `use => ({ image: use(history).newest })`. It runs after all frame nodes, so it can read what they computed.
+- A node keeps the resources it has used until it goes away. The adapter then calls `dispose` or `destroy` on those that no other node keeps, at the end of the next frame. Pass a second function to `Vgpu.resource` to release a value that has neither.
+- All panels of one `Vgpu.configure` share one device while the game runs. They share its resources, its uploaded images and its compiled pipelines, so a return to an earlier panel compiles nothing again. Call `Vgpu.configure` once per game.
+
+The [renderer guide](https://arcadekit.dev/guides/renderers/#run-compute-and-offscreen-passes-in-vgpu) has a complete example with its shaders.
+
+## Settings
+
+`Vgpu.configure` accepts `init` options for vgpu, `background`, `pixelRatio`, `antialias`, `scaleMode`, `onError` and `beforeRender(gpu, surface)`. The adapter requests a fresh device on loss and rebuilds from the latest frame and leased images. `beforeRender` receives the same `gpu` in every panel. Recreate what you made there when `gpu` changes. A panel that goes away disposes its surface and buffer. The device is disposed when the scope of the game closes.
 
 Three more settings describe the canvas itself. Shapes, sprites, effects and custom draws work with any combination of them.
 

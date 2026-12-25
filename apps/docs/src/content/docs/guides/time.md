@@ -46,7 +46,7 @@ console.log(Effect.runSync(season) > 0) // true
 - The key names one pending timer. Scheduling the same key again replaces it, and `$.cancel(key)` removes it.
 - Outside `init`, `after` and `cancel` are part of the transition like `set`, so return the result. To repeat, let the handler schedule the next one.
 - Due timers run at the start of a tick, before input, in the order of their keys.
-- Timers belong to the scene. They end when it unmounts, stop while its session is frozen and are saved in its [checkpoint](/guides/save/).
+- Timers belong to the scene. They end when it unmounts, stop while its session is frozen or [paused](/guides/multiplayer/#pause-a-match-together) and are saved in its [checkpoint](/guides/save/).
 - `$.tick` is the session's tick, not the scene's age. A scene that needs its own time counts `ticks` in its model.
 
 ## Draw random numbers

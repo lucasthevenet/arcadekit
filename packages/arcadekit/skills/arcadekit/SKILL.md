@@ -48,7 +48,7 @@ For more specific requirements, see the following references.
 | Motion or progress over time | The scene's `step`, or a system in an ECS world. |
 | Something that happens later | `$.after(key, ticks, message)`, with the message in the scene's own `accepts`. |
 | A menu that takes over the controls | A local scene with `captures`. The scenes under it receive neutral input while it exists. |
-| A pause | `frozen` on `Session.local`. The clock of that session stops. |
+| A pause | `frozen` on `Session.local`. The clock of that session stops. On `Session.online` it asks the host, which allows a pause with `pause: { seconds }`. |
 | A save, a request or a sound | `$.run(effect)` in a local scene, from the handler of what the session emitted. |
 
 ## Preserve deterministic play

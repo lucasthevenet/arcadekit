@@ -37,7 +37,7 @@ const rules: readonly Sabotage[] = [
   // A replicated peer: what it sends, and what the tree is given of what it hears
   { rule: "a peer skips the ticks between its first view and its lead",
     breaks: "sends a frame for every tick after its first view", file: "replication/peer.ts",
-    edits: [["          sent = Math.max(sent + 1, view!.tick + 1)", "          sent = Math.max(sent + 1, view!.tick + lead)"]] },
+    edits: [["          const tick = Math.max(sent + 1, view!.tick + 1)", "          const tick = Math.max(sent + 1, view!.tick + lead)"]] },
   { rule: "a held peer forgets what the held ticks would have sent",
     breaks: "reaches a shared scene once, and is not lost while the peer holds", file: "replication/peer.ts",
     edits: [["            carried = next\n", "            void next\n"]] },
@@ -320,6 +320,20 @@ const rules: readonly Sabotage[] = [
     file: "internal/kernel/local.ts",
     edits: [["if (running?.plan.mode === \"local\") running.freeze(child.session.frozen)",
       "if (running?.plan.mode === \"local\") running.freeze(running.plan.frozen)"]] },
+  { rule: "a tree cannot pause a match that others share", breaks: "pauses an online one for everybody",
+    file: "internal/kernel/local.ts",
+    edits: [["        else (clients.get(path) ?? replicas.get(path)?.peer)?.freeze(child.session.frozen)\n", ""]] },
+  { rule: "a tree cannot pause a replicated match", breaks: "pauses a replicated one for everybody",
+    file: "internal/kernel/local.ts",
+    edits: [["(clients.get(path) ?? replicas.get(path)?.peer)?.freeze", "clients.get(path)?.freeze"]] },
+  { rule: "the link of an online session says nothing of a pause", breaks: "pauses an online one for everybody",
+    file: "internal/kernel/local.ts", edits: [["          tell(path, client.paused)\n", ""]] },
+  { rule: "the link of a replicated session says nothing of a pause", breaks: "pauses a replicated one for everybody",
+    file: "internal/kernel/local.ts", edits: [["        else tell(path, shown.peer.paused)\n", ""]] },
+  { rule: "a link says that the match is paused after it went on", breaks: "pauses an online one for everybody",
+    file: "internal/kernel/local.ts", edits: [["if (paused !== told) links.set", "if (paused && paused !== told) links.set"]] },
+  { rule: "a replicated peer plays on while the match stands still", breaks: "pauses a replicated one for everybody",
+    file: "replication/peer.ts", edits: [["          if (tick > pause.at) {", "          if (tick > Infinity) {"]] },
   // A machine plays one member of a room, whoever else the roster holds.
   { rule: "a view inside an online session takes the whole roster for its own stations",
     breaks: "shows a view inside the match the one station this machine plays",
@@ -361,13 +375,16 @@ const rules: readonly Sabotage[] = [
     edits: [["if (grabbed.has(event.pointerId) && !event.composedPath()", "if (grabbed.size < 0 && !event.composedPath()"]] },
   { rule: "a missing renderer is a bug of the game", breaks: "a renderer the machine does not have", page: true,
     file: "internal/kernel/paint.ts",
-    edits: [["yield* Effect.mapError(panel.open(canvas, sized()), cause =>\n          cause instanceof Unavailable ? cause : new Unavailable({ backend: name, cause }))",
-      "yield* panel.open(canvas, sized())"]] },
+    edits: [["yield* Effect.mapError(panel.open(canvas, sized(), registry.host), cause =>\n          cause instanceof Unavailable ? cause : new Unavailable({ backend: name, cause }))",
+      "yield* panel.open(canvas, sized(), registry.host)"]] },
   { rule: "each draws the first child only", breaks: "two placements of one scene hear only their own player", page: true,
     file: "internal/kernel/screen.ts", edits: [["found.map(one => show(", "found.slice(0, 1).map(one => show("]] },
   { rule: "a frame draws the commit before its own tick", breaks: "a frame draws the commit its own tick just made",
     page: true, file: "internal/kernel/paint.ts",
-    edits: [["if (now?.mounted === snapshot.mounted) snapshot = now", "if (now?.mounted === -1) snapshot = now"]] }
+    edits: [["if (now?.mounted === snapshot.mounted) snapshot = now", "if (now?.mounted === -1) snapshot = now"]] },
+  { rule: "what the surfaces of a game share goes before them", breaks: "an adapter keeps what its surfaces share until the last one has closed",
+    page: true, file: "browser/Browser.ts",
+    edits: [["const shared = yield* Scope.fork(yield* Effect.scope)", "const shared = yield* Effect.scope"]] }
 ]
 
 const suites = [
@@ -377,7 +394,7 @@ const suites = [
   "test/scene-policy.test.ts", "test/scene-feeds.test.ts", "test/scene-save.test.ts",
   "test/scene-paint.test.ts", "test/scene-audio.test.ts", "test/scene-replica.test.ts",
   "test/scene-confirmed.test.ts", "test/scene-steering.test.ts",
-  "test/timers.test.ts", "test/actions.test.ts"
+  "test/timers.test.ts", "test/actions.test.ts", "test/scene-pause.test.ts"
 ]
 
 const pages = ["test/browser/input.test.ts", "test/browser/scene-renderers.test.ts"]

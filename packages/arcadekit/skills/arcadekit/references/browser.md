@@ -2,7 +2,7 @@
 
 ## Give each scene a view
 
-`Canvas.scene(logic).make({ view })` draws a scene. The view receives `h` and the scene's `model`. It returns nodes and placed children in paint order. Return `null` or `false` for gaps. Keep views pure. A frame can be skipped or drawn twice, and a view also runs once per tick without drawing, to say which children it places. Put what must happen once per frame, such as moving a film on, in a callback that draws: the one of `h.paint`, or `beforeRender` of a GPU renderer.
+`Canvas.scene(logic).make({ view })` draws a scene. The view receives `h` and the scene's `model`. It returns nodes and placed children in paint order. Return `null` or `false` for gaps. Keep views pure. A frame can be skipped or drawn twice, and a view also runs once per tick without drawing, to say which children it places. Put what must happen only when it is drawn, such as moving a film on, in a callback that draws: the one of `h.paint`, `h.frame` in vgpu, or `beforeRender` of another GPU renderer. `h.frame` also runs compute and offscreen passes, with buffers, targets and pipelines from `Vgpu.resource`.
 
 | Helper | Use |
 | --- | --- |
