@@ -26,7 +26,16 @@ export function bus(name: string) {
   return {
     gain: (gain: number) => Effect.flatMap(Mixer, mixer => mixer.fade(name, gain, 0)),
     fade: (gain: number, ms: number) => Effect.flatMap(Mixer, mixer => mixer.fade(name, gain, ms)),
-    mute: (muted: boolean) => Effect.flatMap(Mixer, mixer => mixer.mute(name, muted))
+    mute: (muted: boolean) => Effect.flatMap(Mixer, mixer => mixer.mute(name, muted)),
+    /**
+     * Fade the cutoff of the low-pass filter of this bus, in hertz. 500 muffles music behind a menu and 20000 opens it
+     * again. A bus without `lowpass` in its settings gets its filter on the first call.
+     */
+    lowpass: (frequency: number, ms = 0) => Effect.flatMap(Mixer, mixer => mixer.lowpass(name, frequency, ms)),
+    /** Fade the gain at which this bus also feeds the bus `to`, such as a shared reverb. */
+    send: (to: string, gain: number, ms = 0) => Effect.flatMap(Mixer, mixer => mixer.send(name, to, gain, ms)),
+    /** Load the impulse response of the reverb of this bus, which is silent until then. A locked device allows it. */
+    prepare: Effect.flatMap(Mixer, mixer => mixer.prepareBus(name))
   }
 }
 

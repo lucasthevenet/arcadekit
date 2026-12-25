@@ -4,14 +4,16 @@ import * as Exit from "effect/Exit"
 import * as Scope from "effect/Scope"
 import { Asset } from "../assets/index.js"
 import {
-  AudioError, type Channel, type Driver, type End, type Media, type Options,
-  type Playback, type Position, type Service, type Settings, type Voice
+  AudioError, type Channel, type Compressor, type Driver, type Effects, type End, type Media, type Options,
+  type Playback, type Position, type ResolvedEffects, type Service, type Settings, type Voice
 } from "./driver.js"
 
 interface Bus {
   readonly name: string
   readonly limit: number
   readonly ducks: Set<{ readonly factor: number }>
+  readonly reverb: ResolvedEffects["reverb"]
+  readonly sends: Set<Bus>
   gain: number
   muted: boolean
 }
@@ -33,6 +35,28 @@ function number(value: number, name: string, min = 0, max = Infinity) {
 function point(p: Position) {
   if (![p.x, p.y, p.z ?? 0].every(Number.isFinite)) throw new RangeError("Invalid audio position")
   return Object.freeze({ x: p.x, y: p.y, z: p.z ?? 0 })
+}
+
+function compressor(options: Compressor): Required<Compressor> {
+  return Object.freeze({
+    threshold: number(options.threshold ?? -24, "threshold", -100, 0),
+    knee: number(options.knee ?? 30, "knee", 0, 40),
+    ratio: number(options.ratio ?? 12, "ratio", 1, 20),
+    attackMs: number(options.attackMs ?? 3, "attack", 0, 1000),
+    releaseMs: number(options.releaseMs ?? 250, "release", 0, 1000)
+  })
+}
+
+function resolve(effects: Effects): ResolvedEffects {
+  return Object.freeze({
+    ...(effects.compressor && { compressor: compressor(effects.compressor) }),
+    ...(effects.reverb && {
+      reverb: Object.freeze({
+        impulse: effects.reverb.impulse,
+        wet: number(effects.reverb.wet ?? 1, "gain"), dry: number(effects.reverb.dry ?? 0, "gain")
+      })
+    })
+  })
 }
 
 function effective(bus: Bus) {
@@ -57,16 +81,43 @@ export function make(driver: Driver, settings: Settings = {}): Effect.Effect<Ser
       let item = buses.get(name)
       if (!item) {
         const config = defaults.get(name)
+        const effects = resolve(config ?? {})
         item = {
           name, gain: number(config?.gain ?? 1, "gain"), muted: false,
-          limit: limit(config?.maxVoices ?? capacity), ducks: new Set()
+          limit: limit(config?.maxVoices ?? capacity), ducks: new Set(),
+          reverb: effects.reverb, sends: new Set()
         }
         buses.set(name, item)
-        if (!closed) driver.gain(name, item.gain, 0)
+        if (!closed) {
+          if (effects.compressor || effects.reverb) driver.effects(name, effects)
+          driver.gain(name, item.gain, 0)
+          if (config?.lowpass !== undefined) lowpass(item, config.lowpass, 0)
+        }
       }
       return item
     }
+    function lowpass(item: Bus, frequency: number, ms: number) {
+      number(frequency, "frequency", 10)
+      number(ms, "duration")
+      if (!closed) driver.lowpass(item.name, frequency, ms)
+    }
+    /** Every bus feeds master, so master itself can feed no other bus. */
+    function feeds(from: Bus, to: Bus): boolean {
+      return from === to || (from.name !== "master" && to.name === "master") ||
+        Array.from(from.sends).some(next => feeds(next, to))
+    }
+    function send(from: Bus, to: Bus, gain: number, ms: number) {
+      number(gain, "gain")
+      number(ms, "duration")
+      if (feeds(to, from)) throw new RangeError(`Audio bus ${from.name} cannot send to ${to.name}, which feeds it`)
+      from.sends.add(to)
+      if (!closed) driver.send(from.name, to.name, gain, ms)
+    }
     for (const name of ["master", ...defaults.keys()]) bus(name)
+    // Every bus has its effects by now, so a send enters them.
+    for (const [name, { sends = {} }] of defaults) {
+      for (const [to, gain] of Object.entries(sends)) send(bus(name), bus(to), gain, 0)
+    }
     const apply = (item: Bus, ms: number) => {
       if (!closed) driver.gain(item.name, effective(item), ms)
     }
@@ -199,6 +250,16 @@ export function make(driver: Driver, settings: Settings = {}): Effect.Effect<Ser
           apply(item, ms)
         })
       )),
+      lowpass: (name, frequency, ms) => Effect.sync(() => lowpass(bus(name), frequency, ms)),
+      send: (name, to, gain, ms) => Effect.sync(() => send(bus(name), bus(to), gain, ms)),
+      prepareBus: name => withDevice(Effect.suspend(() => {
+        const { reverb } = bus(name)
+        if (!reverb) return Effect.void
+        // The device keeps what it decoded, so the lease ends with the load.
+        return Effect.scoped(
+          Effect.flatMap(Asset.acquire(reverb.impulse), data => withDevice(driver.impulse(name, data)))
+        )
+      })),
       stats: Effect.sync(() => {
         const counts = new Map<string, number>()
         for (const { options } of active.values()) counts.set(options.bus, (counts.get(options.bus) ?? 0) + 1)

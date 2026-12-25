@@ -1,5 +1,7 @@
 import * as Effect from "effect/Effect"
-import { AudioError, type Driver, type Playback, type Position, type Settings, type State } from "./driver.js"
+import {
+  AudioError, type Driver, type Playback, type Position, type ResolvedEffects, type Settings, type State
+} from "./driver.js"
 import { make } from "./mixer.js"
 
 export type Trace =
@@ -10,6 +12,11 @@ export type Trace =
   | { readonly _tag: "Pan"; readonly id: number; readonly pan: number }
   | { readonly _tag: "Position"; readonly id: number; readonly position: Position }
   | { readonly _tag: "Listener"; readonly position: Position }
+  | { readonly _tag: "Effects"; readonly bus: string; readonly effects: ResolvedEffects }
+  | { readonly _tag: "Lowpass"; readonly bus: string; readonly frequency: number; readonly ms: number }
+  | { readonly _tag: "Send"; readonly bus: string; readonly to: string; readonly gain: number; readonly ms: number }
+  /** The reverb of this bus has its impulse response. */
+  | { readonly _tag: "Impulse"; readonly bus: string; readonly url: string }
 
 export interface SilentSettings extends Settings {
   readonly suspended?: boolean
@@ -33,6 +40,10 @@ export function makeSilent(settings: SilentSettings = {}) {
       state: () => state, unlock: change("running"), suspend: change("suspended"),
       listener: position => trace?.({ _tag: "Listener", position }),
       gain: (bus, gain, ms) => trace?.({ _tag: "Bus", bus, gain, ms }),
+      effects: (bus, effects) => trace?.({ _tag: "Effects", bus, effects }),
+      lowpass: (bus, frequency, ms) => trace?.({ _tag: "Lowpass", bus, frequency, ms }),
+      send: (bus, to, gain, ms) => trace?.({ _tag: "Send", bus, to, gain, ms }),
+      impulse: (bus, { url }) => Effect.sync(() => trace?.({ _tag: "Impulse", bus, url })),
       prepare: () => Effect.void,
       channel: (media, options) => {
         const { id } = options

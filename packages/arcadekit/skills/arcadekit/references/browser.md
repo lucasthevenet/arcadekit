@@ -123,3 +123,5 @@ Declare reusable `Asset` references from `arcadekit/assets` once. Apply `.withAs
 Start a sound from the local scene that hears what happened, with `$.run(Audio.cue(clip))` from `arcadekit/audio`. Provide `WebAudio.layer()` from `arcadekit/browser` next to the asset layer and run `const ready = yield* WebAudio.unlockOn(document)` in the same scope for the first user gesture. `ready` is an effect that waits until the device is unlocked. To start music then, fork `Effect.andThen(ready, music.transition(url))` in that scope. In headless tests, provide `Audio.silent()`. A sound started in a view would play again on every redraw.
 
 Read [Load assets](https://arcadekit.dev/guides/assets/) and [Play sounds](https://arcadekit.dev/guides/audio/).
+
+Describe effects in the settings of a bus, as in `WebAudio.layer({ buses: { effects: { sends: { hall: 0.3 } }, hall: { reverb: { impulse } } } })`. Run `Audio.bus("hall").prepare` once, because the reverb is silent until then. `Audio.bus("music").lowpass(500, 250)` muffles music behind a menu and `lowpass(20_000, 250)` opens it again.

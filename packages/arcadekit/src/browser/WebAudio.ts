@@ -23,6 +23,18 @@ function ramp(ctx: AudioContext, param: AudioParam, value: number, ms: number) {
   else param.linearRampToValueAtTime(value, now + ms / 1000)
 }
 
+/** Moves a filter or a send from where it is right now, also when its last change was long ago. */
+function glide(ctx: AudioContext, param: AudioParam, value: number, ms: number, curve: "linear" | "exponential") {
+  const now = ctx.currentTime
+  const current = param.value
+  param.cancelScheduledValues(now)
+  // `ramp` leaves this out while nothing moves. A new ramp then counts from the last change and starts with a jump.
+  param.setValueAtTime(current, now)
+  if (ms === 0) param.setValueAtTime(value, now)
+  else if (curve === "linear") param.linearRampToValueAtTime(value, now + ms / 1000)
+  else param.exponentialRampToValueAtTime(value, now + ms / 1000)
+}
+
 function move(ctx: AudioContext, node: AudioListener | PannerNode, point: Audio.Position) {
   const { x, y, z = 0 } = point
   if (!node.positionX) return node.setPosition(x, y, z)
@@ -34,19 +46,31 @@ function move(ctx: AudioContext, node: AudioListener | PannerNode, point: Audio.
 const deviceError = (cause: unknown) => new Audio.AudioError({ reason: "device", cause })
 const playbackError = (cause: unknown) => new Audio.AudioError({ reason: "play", cause })
 
+/** input (compressor, reverb) -> gain -> low-pass filter -> master and sends. Without effects all of it is `gain`. */
+interface Bus {
+  readonly gain: GainNode
+  readonly sends: Map<string, GainNode>
+  input: AudioNode
+  output: AudioNode
+  convolver?: ConvolverNode
+  filter?: BiquadFilterNode
+}
+
 function device(ctx: AudioContext) {
-  const buses = new Map<string, GainNode>()
+  const buses = new Map<string, Bus>()
   // Retain decoded samples only while the corresponding cache value is reachable.
   const samples = new WeakMap<Asset.Sound, Promise<AudioBuffer>>()
 
-  function bus(name: string): GainNode {
-    let output = buses.get(name)
-    if (!output) {
-      output = ctx.createGain()
-      output.connect(name === "master" ? ctx.destination : bus("master"))
-      buses.set(name, output)
+  const parent = (name: string) => name === "master" ? ctx.destination : bus("master").input
+  function bus(name: string): Bus {
+    let item = buses.get(name)
+    if (!item) {
+      const gain = ctx.createGain()
+      gain.connect(parent(name))
+      item = { gain, sends: new Map(), input: gain, output: gain }
+      buses.set(name, item)
     }
-    return output
+    return item
   }
   function decode(data: Asset.Sound) {
     return Effect.tryPromise({
@@ -69,7 +93,73 @@ function device(ctx: AudioContext) {
     unlock: Effect.tryPromise({ try: () => ctx.resume(), catch: deviceError }),
     suspend: Effect.tryPromise({ try: () => ctx.suspend(), catch: deviceError }),
     listener: position => move(ctx, ctx.listener, position),
-    gain: (name, value, ms) => ramp(ctx, bus(name).gain, value, ms),
+    gain: (name, value, ms) => ramp(ctx, bus(name).gain.gain, value, ms),
+    effects: (name, { compressor, reverb }) => {
+      const item = bus(name)
+      if (reverb) {
+        const entry = ctx.createGain()
+        const convolver = ctx.createConvolver()
+        // Otherwise the input turns mono when a sound ends, and the echo of whatever is on the right ends with it.
+        convolver.channelCount = 2
+        convolver.channelCountMode = "explicit"
+        const wet = ctx.createGain()
+        const dry = ctx.createGain()
+        wet.gain.value = reverb.wet
+        dry.gain.value = reverb.dry
+        entry.connect(convolver).connect(wet).connect(item.gain)
+        entry.connect(dry).connect(item.gain)
+        item.convolver = convolver
+        item.input = entry
+      }
+      if (compressor) {
+        const node = ctx.createDynamicsCompressor()
+        node.threshold.value = compressor.threshold
+        node.knee.value = compressor.knee
+        node.ratio.value = compressor.ratio
+        node.attack.value = compressor.attackMs / 1000
+        node.release.value = compressor.releaseMs / 1000
+        node.connect(item.input)
+        item.input = node
+      }
+    },
+    lowpass: (name, frequency, ms) => {
+      const item = bus(name)
+      const highest = ctx.sampleRate / 2
+      let { filter } = item
+      if (!filter) {
+        filter = ctx.createBiquadFilter()
+        filter.type = "lowpass"
+        // At half the sample rate it changes nothing, so it can join a bus that is playing.
+        filter.frequency.value = highest
+        filter.connect(parent(name))
+        for (const send of item.sends.values()) filter.connect(send)
+        item.gain.disconnect()
+        item.gain.connect(filter)
+        item.filter = item.output = filter
+      }
+      // The ear hears pitch by ratio. A linear ramp would do all of the muffling in its last moments.
+      glide(ctx, filter.frequency, Math.min(frequency, highest), ms, "exponential")
+    },
+    send: (name, to, value, ms) => {
+      const item = bus(name)
+      let send = item.sends.get(to)
+      if (!send) {
+        send = ctx.createGain()
+        send.gain.value = 0
+        send.connect(bus(to).input)
+        item.output.connect(send)
+        item.sends.set(to, send)
+      }
+      glide(ctx, send.gain, value, ms, "linear")
+    },
+    impulse: (name, data) => Effect.flatMap(decode(data), buffer => Effect.try({
+      try: () => {
+        const { convolver } = bus(name)
+        if (convolver && !convolver.buffer) convolver.buffer = buffer
+      },
+      // A convolver takes one, two or four channels.
+      catch: cause => new Audio.AudioError({ reason: "decode", cause })
+    })),
     prepare: data => Effect.asVoid(decode(data)),
     channel: (media, options) => Effect.gen(function*() {
       const buffer = media.kind === "sound" ? yield* decode(media) : undefined
@@ -101,7 +191,7 @@ function device(ctx: AudioContext) {
           gain.gain.value = options.gain
           pan.pan.value = options.pan
           gain.connect(pan)
-          const output = bus(options.bus)
+          const output = bus(options.bus).input
           pan.connect(output)
           let panner: PannerNode | undefined
           const spatial = (position: Audio.Position) => {
@@ -167,7 +257,7 @@ function device(ctx: AudioContext) {
   return {
     driver,
     disconnect: () => {
-      for (const node of buses.values()) node.disconnect()
+      for (const { output } of buses.values()) output.disconnect()
       buses.clear()
     }
   }

@@ -22,6 +22,7 @@ function gestureDevice(unlock: (attempt: number) => Effect.Effect<void, Audio.Au
   const log = { attempts: 0, played: [] as string[] }
   const layer = Layer.effect(Audio.Mixer, Audio.make({
     state: () => state, suspend: Effect.void, listener() {}, gain() {}, prepare: () => Effect.void,
+    effects() {}, lowpass() {}, send() {}, impulse: () => Effect.void,
     unlock: Effect.suspend(() => Effect.andThen(unlock(++log.attempts), Effect.sync(() => { state = "running" }))),
     channel: media => Effect.succeed({
       gain() {}, spatial() {}, pan() {}, start: () => Effect.sync(() => { log.played.push(media.url) })
@@ -265,6 +266,7 @@ it.live("failed preparation and failed playback release partial work in a live c
     const driver: Audio.Driver = {
       state: () => "running", suspend: Effect.void, unlock: Effect.void,
       listener() {}, gain() {},
+      effects() {}, lowpass() {}, send() {}, impulse: () => Effect.void,
       prepare: () => Effect.fail(new Audio.AudioError({ reason: "decode" })),
       channel: () => Effect.gen(function*() {
         yield* Effect.addFinalizer(() => Effect.sync(() => { released++ }))
