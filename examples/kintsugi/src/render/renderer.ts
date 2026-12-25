@@ -5,6 +5,7 @@ import { sceneFloats } from "./layout.ts"
 import { createOverlay } from "./overlay.ts"
 import { createPhoto, type Exposure } from "./photo.ts"
 import { createPost } from "./post.ts"
+import { createShelf } from "./shelf.ts"
 import type { Shot } from "./shot.ts"
 import backdropShader from "./shaders/backdrop.wgsl"
 import bakeShader from "./shaders/bake.wgsl"
@@ -40,6 +41,8 @@ function halton(index: number, base: number) {
 /** What the overlay and the post effects may read. */
 export interface Studio {
   readonly gpu: V.Gpu
+  /** Hold on to what was made here, until the renderer goes. */
+  readonly keep: ReturnType<typeof createShelf>["keep"]
   /** The uniform buffer that `scene.wgsl` describes. */
   readonly scene: GPUBuffer
   readonly linear: GPUSampler
@@ -53,11 +56,13 @@ interface Hole {
   readonly radius: number
 }
 
-/** Owns every GPU resource for one device. After a device loss the view makes a new one. */
+/** Owns everything the tracer has on one device, from when it is made until `dispose`. */
 export class Renderer {
   readonly gpu: V.Gpu
   readonly ready: Promise<void>
   #live = false
+  #disposed = false
+  #shelf = createShelf()
   #scene = new SceneBuffer()
   #uniform: GPUBuffer
   #form: V.Texture
@@ -92,17 +97,17 @@ export class Renderer {
   constructor(gpu: V.Gpu, quality: Quality) {
     this.gpu = gpu
     this.#quality = quality
-    const device = gpu.gpu
-    this.#uniform = device.createBuffer({
+    const { keep } = this.#shelf
+    this.#uniform = keep(gpu.gpu.createBuffer({
       label: "scene", size: sceneFloats * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
-    })
-    const atlas = (label: string) => V.texture(gpu, {
+    }))
+    const atlas = (label: string) => keep(V.texture(gpu, {
       kind: "3d", size: [8 * brick, 8 * brick, brick], format: hdr, usage: ["storage_binding", "texture_binding"], label
-    })
-    const pool = (label: string) => V.texture(gpu, {
+    }))
+    const pool = (label: string) => keep(V.texture(gpu, {
       kind: "2d", size: [512, 256], format: hdr, usage: ["storage_binding", "texture_binding"], label
-    })
-    const plate = (size: readonly [number, number], label: string) => V.target(gpu, { size, format: hdr, label })
+    }))
+    const plate = (size: readonly [number, number], label: string) => keep(V.target(gpu, { size, format: hdr, label }))
     this.#form = atlas("form")
     this.#trim = atlas("trim")
     this.#linear = V.sampler(gpu, { magFilter: "linear", minFilter: "linear" })
@@ -110,7 +115,9 @@ export class Renderer {
     this.#gloss = plate([512, 256], "sky-gloss")
     this.#diffuse = plate([64, 32], "sky-diffuse")
     this.#ripples = [pool("ripples-a"), pool("ripples-b")]
-    this.#traced = V.target(gpu, { size: [8, 8], colors: [{ format: hdr }, { format: "rg16float" }], label: "traced" })
+    this.#traced = keep(
+      V.target(gpu, { size: [8, 8], colors: [{ format: hdr }, { format: "rg16float" }], label: "traced" })
+    )
     this.#history = [plate([8, 8], "history-a"), plate([8, 8], "history-b")]
     this.#picture = plate([8, 8], "picture")
 
@@ -122,28 +129,29 @@ export class Renderer {
       finish: { bloom: 0, exposure: 0, vignette: 0, grain: 0, seconds: 0, shift: 0, fade: 0, spare: 0 },
       picture: blank, bloom: blank, linear
     })
-    this.#bake = V.compute(gpu, bakeShader, { label: "bake", set: { form: this.#form, trim: this.#trim } })
-    this.#ripple = [0, 1].map(i => V.compute(gpu, ripplesShader, {
+    this.#bake = keep(V.compute(gpu, bakeShader, { label: "bake", set: { form: this.#form, trim: this.#trim } }))
+    this.#ripple = [0, 1].map(i => keep(V.compute(gpu, ripplesShader, {
       label: "ripples", set: { before: this.#ripples[i]!, after: this.#ripples[1 - i]! }
-    }))
-    this.#backdrop = V.effect(gpu, backdropShader, { label: "backdrop", set: { scene: this.#uniform } })
-    this.#blurGloss = V.effect(gpu, blurSkyShader, {
+    })))
+    this.#backdrop = keep(V.effect(gpu, backdropShader, { label: "backdrop", set: { scene: this.#uniform } }))
+    this.#blurGloss = keep(V.effect(gpu, blurSkyShader, {
       label: "sky-gloss", set: { skyMap: this.#sky, linear, blur: { spread: [60, 96, 0, 0] } }
-    })
-    this.#blurDiffuse = V.effect(gpu, blurSkyShader, {
+    }))
+    this.#blurDiffuse = keep(V.effect(gpu, blurSkyShader, {
       label: "sky-diffuse", set: { skyMap: this.#gloss, linear, blur: { spread: [1, 512, 0, 0] } }
-    })
+    }))
     const inputs = {
       scene: this.#uniform, form: this.#form, trim: this.#trim, linear, skyMap: this.#sky, skyGloss: this.#gloss,
       skyDiffuse: this.#diffuse, ripples: this.#ripples[0]
     }
-    this.#main = V.effect(gpu, mainShader, { label: "trace", set: inputs })
-    this.#resolve = [0, 1].map(i => V.effect(gpu, resolveShader, {
-      label: "resolve",
-      set: { history: this.#history[1 - i]!, linear }
-    }))
-    this.#compose = [0, 1].map(i => V.effect(gpu, composeShader, { label: "compose", set: { settled: this.#history[i]!, linear } }))
-    const studio: Studio = { gpu, scene: this.#uniform, linear, traced: this.#traced, sky: this.#sky }
+    this.#main = keep(V.effect(gpu, mainShader, { label: "trace", set: inputs }))
+    this.#resolve = [0, 1].map(i => keep(V.effect(gpu, resolveShader, {
+      label: "resolve", set: { history: this.#history[1 - i]!, linear }
+    })))
+    this.#compose = [0, 1].map(i => keep(V.effect(gpu, composeShader, {
+      label: "compose", set: { settled: this.#history[i]!, linear }
+    })))
+    const studio: Studio = { gpu, keep, scene: this.#uniform, linear, traced: this.#traced, sky: this.#sky }
     this.#overlay = createOverlay(studio, this.#picture)
     this.#post = createPost(studio, this.#picture)
     this.#photo = createPhoto(studio, inputs, this.#history, this.#picture)
@@ -161,6 +169,16 @@ export class Renderer {
     return this.#live
   }
 
+  get disposed() {
+    return this.#disposed
+  }
+
+  dispose() {
+    this.#disposed = true
+    this.#live = false
+    this.#shelf.clear()
+  }
+
   set quality(quality: Quality) {
     this.#quality = quality
     if (same(this.#sky, quality.sky)) return
@@ -174,19 +192,19 @@ export class Renderer {
     return this.#photo.count
   }
 
-  render(shot: Shot, surface: V.Surface, exposure?: Exposure) {
+  /** Add the passes of one picture to an open frame. `output` shows it afterwards. */
+  render(frame: V.Frame, shot: Shot, surface: V.Surface, exposure?: Exposure) {
     if (!this.#live) return
-    const { gpu } = this
     const [width, height] = surface.size
     // A finished photograph stays on the screen as it is, and the graphics card rests.
     if (exposure && this.#photo.resting(exposure, shot.camera, [width, height])) return
     const inner = [Math.max(16, Math.round(width * this.#quality.scale)), Math.max(16, Math.round(height * this.#quality.scale))] as const
     const resized = this.#resize([width, height], inner)
-    const frame = this.#scene.frame
-    const jitter = [halton(frame % 32 + 1, 2) - 0.5, halton(frame % 32 + 1, 3) - 0.5] as const
+    const count = this.#scene.frame
+    const jitter = [halton(count % 32 + 1, 2) - 0.5, halton(count % 32 + 1, 3) - 0.5] as const
     this.#scene.write(shot, inner, [width, height], jitter)
-    gpu.gpu.queue.writeBuffer(this.#uniform, 0, this.#scene.data)
-    if (this.#stage !== shot.mood.stage) this.#paintSky(shot.mood.stage)
+    this.gpu.gpu.queue.writeBuffer(this.#uniform, 0, this.#scene.data)
+    if (this.#stage !== shot.mood.stage) this.#paintSky(frame, shot.mood.stage)
     this.#sculpt(shot)
 
     const turn = this.#turn
@@ -209,27 +227,25 @@ export class Renderer {
     else this.#photo.reset()
     const resolve = this.#resolve[turn]!
     // A target's own textures are replaced when it is resized, so bind the current ones.
-    resolve.set({ traced: this.#traced.colors[0], motion: this.#traced.colors[1]!, how: { size: [inner[0], inner[1], width, height], jitter: [jitter[0], jitter[1], Number(shot.cut || resized || frame === 0), 0] } })
+    resolve.set({ traced: this.#traced.colors[0], motion: this.#traced.colors[1]!, how: { size: [inner[0], inner[1], width, height], jitter: [jitter[0], jitter[1], Number(shot.cut || resized || count === 0), 0] } })
     const now = this.#history[turn]!
     this.#overlay.prepare(shot)
     this.#post.prepare(shot)
 
-    V.frame(gpu, f => {
-      f.computePass({ label: "simulate" }, p => {
-        if (flows) p.dispatch(ripple, 64, 32)
-        this.#overlay.simulate(p)
-      })
-      f.pass({ target: this.#traced, clear: false }, this.#main)
-      f.pass({ target: now, clear: false }, resolve)
-      if (exposure) this.#photo.expose(f, exposure, shot.camera, [width, height], { ripples: pool })
-      // The overlay is drawn after the frames were blended, so sparks never smear into the history.
-      f.pass({ target: this.#picture, clear: false }, pass => {
-        pass.draw(this.#compose[turn]!)
-        if (exposure && this.#photo.ready) this.#photo.develop(pass, turn)
-        this.#overlay.draw(pass)
-      })
-      this.#post.run(f)
+    frame.computePass({ label: "simulate" }, pass => {
+      if (flows) pass.dispatch(ripple, 64, 32)
+      this.#overlay.simulate(pass)
     })
+    frame.pass({ target: this.#traced, clear: false }, this.#main)
+    frame.pass({ target: now, clear: false }, resolve)
+    if (exposure) this.#photo.expose(frame, exposure, shot.camera, [width, height], { ripples: pool })
+    // The overlay is drawn after the frames were blended, so sparks never smear into the history.
+    frame.pass({ target: this.#picture, clear: false }, pass => {
+      pass.draw(this.#compose[turn]!)
+      if (exposure && this.#photo.ready) this.#photo.develop(pass, turn)
+      this.#overlay.draw(pass)
+    })
+    this.#post.run(frame)
     Object.assign(this.output, this.#post.output)
   }
 
@@ -243,13 +259,11 @@ export class Renderer {
     return true
   }
 
-  #paintSky(stage: number) {
+  #paintSky(frame: V.Frame, stage: number) {
     this.#stage = stage
-    V.frame(this.gpu, f => {
-      f.pass({ target: this.#sky, clear: false }, this.#backdrop)
-      f.pass({ target: this.#gloss, clear: false }, this.#blurGloss)
-      f.pass({ target: this.#diffuse, clear: false }, this.#blurDiffuse)
-    })
+    frame.pass({ target: this.#sky, clear: false }, this.#backdrop)
+    frame.pass({ target: this.#gloss, clear: false }, this.#blurGloss)
+    frame.pass({ target: this.#diffuse, clear: false }, this.#blurDiffuse)
   }
 
   /** Bake the pieces that are new or were just broken. */

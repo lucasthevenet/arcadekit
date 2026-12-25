@@ -156,18 +156,15 @@ function photograph() {
 const Lab = Scene.local({ name: "Lab" })
 const view = screen.builder.scene(Lab.logic({})).make({
   size: "fill",
-  view(h) {
-    screen.show(() => {
-      frozen ??= compose()
-      const first = lab.drawn++ === 0
-      const shot = { ...frozen, cut: first, drops: lab.drawn < 4 ? frozen.drops : [] }
-      // A photograph counts its paths, so a script waits for the exposure and not for the frames.
-      if (query.has("photo")) lab.drawn = Math.max(1, screen.exposed)
-      const photo = photograph()
-      return photo ? { shot, photo } : { shot }
-    })
-    return [h.effect("present", screen.present.shader, screen.present.bindings)]
-  }
+  view: h => screen.show(h, () => {
+    frozen ??= compose()
+    const first = lab.drawn++ === 0
+    const shot = { ...frozen, cut: first, drops: lab.drawn < 4 ? frozen.drops : [] }
+    // A photograph counts its paths, so a script waits for the exposure and not for the frames.
+    if (query.has("photo")) lab.drawn = Math.max(1, screen.exposed)
+    const photo = photograph()
+    return photo ? { shot, photo } : { shot }
+  })
 })
 const app = document.getElementById("app")!
 const play = Effect.gen(function* () {

@@ -20,7 +20,7 @@ export const Game = Scene.local({
   shares: ({ model: { boxes, drill, mode, screen, touch } }) => ({ boxes, drill, mode, screen, touch })
 })
 
-/** Keeps the controls from the fighters while it is mounted. The match in the lab goes on behind its menus. */
+/** Keeps the controls from the fighters while it is mounted. A match in the lab goes on behind a menu for a moment. */
 const Curtain = Scene.local({ name: "Curtain", captures: [Duelist] })
 const CurtainLogic = Curtain.logic({})
 
@@ -48,6 +48,7 @@ export interface Services {
 }
 
 const settled = (model: GameModel) => model.screen === "title" || model.screen === "setup"
+const frozen = (model: GameModel) => model.screen === "pause" || model.screen === "photo"
 /** The match a model asks for. The one behind the menu is played by two CPUs. */
 function duelProps(model: GameModel): DuelProps {
   if (settled(model)) return { looks: [0, 1], cpu: [2, 2], training: false, quick: true }
@@ -102,16 +103,17 @@ export function gameLogic(services: Services) {
           flashes: model.settings.flashes
         }
       }),
-      // The same rules behind another session: here this machine predicts, and rolls back when it guessed wrong. The
-      // far end has a clock of its own, so nothing here can stop the match.
+      // The same rules behind another session: here this machine predicts, and rolls back when it guessed wrong. It
+      // cannot stop the match alone, so `frozen` asks the referee to stop it at both ends.
       duel: model.mode === "link" && !settled(model) ? Session.online(DuelLogic, {
-        key: matchOf(model), room: `lab-${model.attempt}`, props: linkProps(model.looks), seats: 2
+        key: matchOf(model), room: `lab-${model.attempt}`, props: linkProps(model.looks), seats: 2,
+        frozen: frozen(model)
       }) : Session.local(DuelLogic, {
         key: matchOf(model),
         seed: services.seed + model.attempt,
         props: duelProps(model),
         seats: 2,
-        frozen: model.screen === "pause" || model.screen === "photo"
+        frozen: frozen(model)
       })
     }),
     on: {

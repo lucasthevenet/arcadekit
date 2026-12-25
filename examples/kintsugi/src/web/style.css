@@ -57,6 +57,7 @@ kbd svg { width: 1em; height: 1em; fill: none; stroke: currentColor; stroke-widt
   .grades { gap: .7em }
   .item:not(.page, .dial)::after { content: ""; position: absolute; inset: -9px -14px }
   .dial button { padding: 12px 14px; margin: -12px -6px }
+  .pause { width: max(calc(var(--u) * 34), 248px) }
   .pause .list { gap: 15px; font-size: 18px; margin-top: calc(var(--u) * 3) }
   .sheet { overflow: auto; touch-action: pan-y; scrollbar-width: none }
   .sheet .list { gap: 15px }

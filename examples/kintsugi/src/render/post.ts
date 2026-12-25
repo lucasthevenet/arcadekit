@@ -37,26 +37,26 @@ const glow = Array.from({ length: levels - 1 }, (_, i) => {
 })
 
 /** Everything between the finished picture and the canvas. `output` is bound to `present.wgsl` by name. */
-export function createPost({ gpu, scene, linear, traced }: Studio, picture: V.Target) {
+export function createPost({ gpu, keep, scene, linear, traced }: Studio, picture: V.Target) {
   const plate = (label: string, format: GPUTextureFormat = "rgba16float") =>
-    V.target(gpu, { size: [8, 8], format, label })
+    keep(V.target(gpu, { size: [8, 8], format, label }))
   const bloom = Array.from({ length: levels }, (_, i) => plate("bloom" + i))
-  const down = bloom.map((_, i) => V.effect(gpu, downShader, { label: "bloom-down" + i, set: { linear } }))
+  const down = bloom.map((_, i) => keep(V.effect(gpu, downShader, { label: "bloom-down" + i, set: { linear } })))
   const up = bloom.slice(1).map((_, i) =>
-    V.effect(gpu, upShader, { label: "bloom-up" + i, blend: "additive", set: { linear } })
+    keep(V.effect(gpu, upShader, { label: "bloom-up" + i, blend: "additive", set: { linear } }))
   )
   const beams = [plate("beams-raw"), plate("beams")] as const
   const shafts = beams.map((_, i) =>
-    V.effect(gpu, shaftsShader, { label: "shafts", set: { linear, source: i ? beams[0] : traced } })
+    keep(V.effect(gpu, shaftsShader, { label: "shafts", set: { linear, source: i ? beams[0] : traced } }))
   )
   const tiles = [plate("smear", "rg16float"), plate("smear-wide", "rg16float")] as const
-  const smear = tiles.map(() => V.effect(gpu, smearShader, { label: "smear", set: { linear } }))
+  const smear = tiles.map(() => keep(V.effect(gpu, smearShader, { label: "smear", set: { linear } })))
   const blurred = plate("defocus")
-  const defocus = V.effect(gpu, defocusShader, { label: "defocus", set: { linear, picture, traced } })
+  const defocus = keep(V.effect(gpu, defocusShader, { label: "defocus", set: { linear, picture, traced } }))
   const film = plate("film")
-  const lens = V.effect(gpu, lensShader, {
+  const lens = keep(V.effect(gpu, lensShader, {
     label: "lens", set: { scene, linear, picture, traced, fastest: tiles[1], blurred, beams: beams[1] }
-  })
+  }))
   let size: readonly [number, number] = [8, 8]
   let lit = false
   let soft = false

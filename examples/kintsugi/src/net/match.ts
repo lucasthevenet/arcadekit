@@ -8,5 +8,8 @@ export const foresight = 22
  */
 export const longestDelay = foresight / 2 - 2
 
+/** Seconds that a player may stop the match for both, all pauses taken together. The referee counts them. */
+export const patience = 60
+
 /** The duel of the lab: two players, no entrance. */
 export const linkProps = (looks: readonly [Look, Look]): DuelProps => ({ looks, cpu: [null, null], training: false, quick: true })

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest"
-import type { Surface } from "vgpu"
+import { frame, type Surface } from "vgpu"
 import { begin } from "../../src/fight/rules.ts"
 import { enough } from "../../src/render/photo.ts"
 import { Renderer } from "../../src/render/renderer.ts"
@@ -29,7 +29,7 @@ async function studio() {
   /** Draw a frame, and tell what it took. */
   const draw = async (shot: Shot, photo?: typeof lens) => {
     room.take()
-    renderer.render(shot, surface, photo)
+    frame(room.gpu, open => renderer.render(open, shot, surface, photo))
     // The uniforms of a pass are sent together, a moment later.
     await Promise.resolve()
     return room.take()
@@ -83,6 +83,18 @@ describe("the renderer", () => {
     const [first, second] = [points.indexOf(1001), points.indexOf(1002)]
     const [floats, name] = [12, 6]
     expect([points[first + name], points[second + name], points[second + floats + name]]).toEqual([1, 2, 0])
+  })
+
+  it("gives back everything it made, also what it made for a photograph", async () => {
+    const { draw, shoot, renderer, held } = await studio()
+    const still = shoot()
+    for (let i = 0; i < 50 && !renderer.exposed; i++) await draw(still, lens)
+    expect(renderer.exposed).toBeGreaterThan(0)
+    expect(held()).toContain("scene")
+    expect(held().length).toBeGreaterThan(20)
+    renderer.dispose()
+    expect(held()).toEqual([])
+    expect(renderer.live).toBe(false)
   })
 
   it("rests once a photograph is finished, and gives its memory back after it", { timeout: 30_000 }, async () => {

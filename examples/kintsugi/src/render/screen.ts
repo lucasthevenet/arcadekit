@@ -12,10 +12,7 @@ export interface Picture {
   readonly photo?: Exposure
 }
 
-/**
- * The bridge between Arcade Kit's painter and the ray tracer. `@arcadekit/vgpu` opens one pass on the canvas, so the
- * whole frame graph runs in `beforeRender` and the finished picture is drawn as a single effect.
- */
+/** The bridge between Arcade Kit's painter and the ray tracer. */
 export function createScreen(options: Panel.Resolution & {
   readonly quality: () => Quality
   readonly onError?: V.GpuErrorListener
@@ -24,57 +21,57 @@ export function createScreen(options: Panel.Resolution & {
   /** Milliseconds from the start of a frame until the graphics card had drawn it. Photographs are not measured. */
   readonly onCost?: (ms: number) => void
 }) {
-  let renderer: Renderer | undefined
-  let develop: () => Picture | undefined = () => undefined
   let picture: Picture | undefined
+  let exposed = 0
   let measuring = false
-  const bindings: Record<string, unknown> = {}
   const builder = Vgpu.configure({
     init: { powerPreference: "high-performance" },
     ...(options.pixelRatio && { pixelRatio: options.pixelRatio }),
     ...(options.resolution && { resolution: options.resolution }),
-    onError: options.onError ?? (error => console.error(error)),
-    beforeRender(gpu, surface) {
-      if (renderer?.gpu !== gpu) {
-        renderer = new Renderer(gpu, options.quality())
-        renderer.ready.then(() => options.onReady?.(), cause => {
-          // A device that was lost while it compiled has not failed: the adapter opens another one, and we begin again.
-          if (!gpu.disposed) options.onFail?.(cause)
-        })
-      }
-      renderer.quality = options.quality()
-      const began = performance.now()
-      if (renderer.live) picture = develop() ?? picture
-      if (renderer.live && picture) {
-        renderer.render(picture.shot, surface, picture.photo)
-        if (!picture.photo) measure(gpu, began)
-      }
-      Object.assign(bindings, renderer.output)
-    }
+    onError: options.onError ?? (error => console.error(error))
+  })
+  const tracer = Vgpu.resource(gpu => {
+    const renderer = new Renderer(gpu, options.quality())
+    renderer.ready.then(() => options.onReady?.(), cause => {
+      // One that went while it compiled has not failed. After a device is lost, another begins again.
+      if (!renderer.disposed) options.onFail?.(cause)
+    })
+    return renderer
   })
   /** One frame at a time, or the time spent waiting behind other frames would count as well. */
   function measure(gpu: V.Gpu, began: number) {
     if (measuring || !options.onCost) return
     measuring = true
-    gpu.gpu.queue.onSubmittedWorkDone().then(() => options.onCost?.(performance.now() - began), () => {})
+    // The painter submits the frame after its last node, so the queue is asked a moment later.
+    Promise.resolve().then(() => gpu.gpu.queue.onSubmittedWorkDone())
+      .then(() => options.onCost?.(performance.now() - began), () => {})
       .finally(() => {
         measuring = false
       })
   }
   return {
     builder,
-    present: { shader: presentShader, bindings },
     /**
-     * The view says how to make its picture. Arcade Kit also asks a view what it holds after every tick, and draws
-     * nothing then. A film that moved on in the view would lose its cuts and splashes there, so it is developed once
-     * per frame that is really drawn.
+     * What a view returns to show a picture. Arcade Kit also runs a view after every tick, and draws nothing then. A
+     * film that moved on there would lose its cuts and splashes, so `develop` is called once per frame that is drawn.
      */
-    show(next: () => Picture | undefined) {
-      develop = next
-    },
+    show: (h: Vgpu.Draw, develop: () => Picture | undefined) => [
+      h.frame("trace", ({ frame, gpu, surface, use }) => {
+        const renderer = use(tracer)
+        renderer.quality = options.quality()
+        if (!renderer.live) return
+        const began = performance.now()
+        picture = develop() ?? picture
+        if (!picture) return
+        renderer.render(frame, picture.shot, surface, picture.photo)
+        exposed = renderer.exposed
+        if (!picture.photo) measure(gpu, began)
+      }),
+      h.effect("present", presentShader, use => use(tracer).output)
+    ],
     /** Paths per pixel in the photograph so far. */
     get exposed() {
-      return renderer?.exposed ?? 0
+      return exposed
     }
   }
 }

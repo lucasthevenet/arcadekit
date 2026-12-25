@@ -78,12 +78,11 @@ export function createWorld(watchers: Watchers = {}) {
       })
       const at = duel && [spot(0, duel.fighters[0]), spot(1, duel.fighters[1])] as const
       const frame = { ...h.props, duel, at, tick: h.tick, alpha: h.alpha, lens }
-      screen.show(() => {
+      return screen.show(h, () => {
         const next = projector.show({ ...frame, time: performance.now() / 1000, aspect: aspect() })
         if (next) camera = next.shot.camera
         return next
       })
-      return [h.effect("present", screen.present.shader, screen.present.bindings)]
     }
   })
   return {

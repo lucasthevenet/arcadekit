@@ -1,19 +1,23 @@
-import type { Gpu, Surface } from "vgpu"
+import * as V from "vgpu"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { DuelState } from "../../src/fight/model.ts"
 import { begin } from "../../src/fight/rules.ts"
 import { createWorld } from "../../src/view/world.ts"
 import { cuts, darkroom } from "./darkroom.ts"
 
-/** Arcade Kit's painter needs a canvas. Here the test calls the hook that the painter calls before each frame. */
-interface Painter {
-  readonly beforeRender: (gpu: Gpu, surface: Surface) => void
+/** Arcade Kit's painter needs a canvas. Here the test makes the resources and runs the nodes, in the same order. */
+interface Settings {
   readonly resolution: () => number
 }
-const painter = vi.hoisted(() => ({ settings: undefined as Painter | undefined }))
+interface Resource {
+  readonly make: (gpu: V.Gpu) => { dispose(): void }
+}
+type Run = (context: { frame: V.Frame; gpu: V.Gpu; surface: V.Surface; use: (resource: Resource) => unknown }) => void
+const painter = vi.hoisted(() => ({ settings: undefined as Settings | undefined }))
 vi.mock("@arcadekit/vgpu", () => ({
   Vgpu: {
-    configure(settings: Painter) {
+    resource: (make: Resource["make"]): Resource => ({ make }),
+    configure(settings: Settings) {
       painter.settings = settings
       return { scene: () => ({ make: (view: unknown) => view }) }
     }
@@ -34,31 +38,50 @@ function page() {
   let tick = 0
   vi.spyOn(performance, "now").mockImplementation(() => time)
   const world = createWorld({ onReady: () => log.push("ready"), onFail: () => log.push("failed") })
-  const scene = world.view as unknown as { readonly view: (h: unknown, lens: unknown) => void }
+  const scene = world.view as unknown as { readonly view: (h: unknown, lens: unknown) => readonly [Run, unknown] }
+  const made = new Map<V.Gpu, ReturnType<Resource["make"]>>()
   return {
     log, world,
+    /** Take a device away, and what was made on it first. */
+    lose({ gpu }: Awaited<ReturnType<typeof darkroom>>) {
+      made.get(gpu)!.dispose()
+      gpu.dispose()
+    },
     /** The last tick took both fighters `from` one place `to` another, in metres from their marks. The frame begins it. */
     async frame({ gpu }: Awaited<ReturnType<typeof darkroom>>, { cost = 0, screen = "duel", from = 0, to = 0, element = size } = {}) {
       tick++
       const [a, b] = duel.fighters
       const at = (x: number): DuelState => ({ ...duel, tick, fighters: [{ ...a, x: a.x + x }, { ...b, x: b.x + x }] })
       const then = at(from), now = at(to)
-      // Arcade Kit asks a view once when a tick is committed, and nothing is drawn then. The frame comes after it.
-      for (const alpha of [1, 0]) {
+      const view = (alpha: number) => {
         const lerp = (_: unknown, read: (duel: DuelState) => number) => read(then) + alpha * (read(now) - read(then))
-        scene.view({
+        return scene.view({
           props: { match: "1", screen, shake: true, flashes: true }, predicted: { get: () => now, lerp },
-          tick, alpha, size: element, effect: () => undefined
+          tick, alpha, size: element, effect: () => undefined, frame: (_: string, run: Run) => run
         }, { yaw: 0, pitch: 0, distance: 3, aperture: 0 })
       }
+      // Arcade Kit asks a view once when a tick is committed, and nothing is drawn then. The frame comes after it.
+      view(1)
+      const [run] = view(0)
       const drawn = time + cost
+      let submitted = false
+      // The queue answers for what it was given so far. Asked before the frame is submitted, it has nothing to wait for.
       gpu.gpu.queue.onSubmittedWorkDone = async () => {
+        if (!submitted) return undefined
+        for (let i = 0; i < 4; i++) await Promise.resolve()
         time = drawn
         return undefined
       }
-      painter.settings!.beforeRender(gpu, { size } as unknown as Surface)
+      const open = V.frame(gpu)
+      const use = (resource: Resource) => {
+        if (!made.has(gpu)) made.set(gpu, resource.make(gpu))
+        return made.get(gpu)
+      }
+      run({ frame: open, gpu, surface: { size } as unknown as V.Surface, use })
+      submitted = true
+      open.submit()
       // Let the queue report, then wait for the display.
-      for (let i = 0; i < 6; i++) await Promise.resolve()
+      for (let i = 0; i < 12; i++) await Promise.resolve()
       time = 1000 + tick * 1000 / 60
     }
   }
@@ -104,9 +127,11 @@ describe("the automatic picture quality", () => {
 describe("a graphics card that is lost while the shaders compile", () => {
   it("does not fail the game, because another device takes over", async () => {
     const [first, second] = [await darkroom(), await darkroom()]
-    const { frame, log } = page()
-    await frame(first)
-    first.gpu.dispose()
+    const { frame, log, lose } = page()
+    // The card goes at once, before a single pipeline is ready.
+    const drawn = frame(first)
+    lose(first)
+    await drawn
     await vi.waitFor(async () => {
       await frame(second)
       expect(log).toContain("ready")

@@ -27,16 +27,16 @@ interface Tick {
  * Particles in a ring buffer on the GPU. The CPU only says what went off, where and when; a compute pass turns that
  * into particles, and another moves them. Slots are given out in order and never searched for, so the oldest make room.
  */
-export function createSparks({ gpu, scene, linear, traced, sky }: Studio, picture: V.Target) {
-  const pool = V.storage(gpu, capacity * floats * 4)
-  const emit = V.compute(gpu, emitShader, { label: "spark-emit", set: { sparks: pool } })
-  const step = V.compute(gpu, stepShader, { label: "spark-step", set: { sparks: pool } })
+export function createSparks({ gpu, keep, scene, linear, traced, sky }: Studio, picture: V.Target) {
+  const pool = keep(V.storage(gpu, capacity * floats * 4))
+  const emit = keep(V.compute(gpu, emitShader, { label: "spark-emit", set: { sparks: pool } }))
+  const step = keep(V.compute(gpu, stepShader, { label: "spark-step", set: { sparks: pool } }))
   const draws = [1, 0].map(under => ({
     under,
-    draw: V.draw(gpu, {
+    draw: keep(V.draw(gpu, {
       label: under ? "sparks-mirrored" : "sparks", shader: drawShader, blend: "premultiplied", vertices: 6,
       set: { scene, traced, skyMap: sky, linear, sparks: pool }
-    })
+    }))
   }))
   let source: Sparks | undefined
   let read = 0

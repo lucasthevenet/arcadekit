@@ -8,12 +8,12 @@ const limit = 4
 const vertices = 40 * 10 * 6
 
 /** What the fighters throw: a crescent of glaze and light, or a breaking wave of stone. */
-export function createBolts({ gpu, scene, linear, traced, sky }: Studio, picture: V.Target) {
+export function createBolts({ gpu, keep, scene, linear, traced, sky }: Studio, picture: V.Target) {
   const draws = [1, 0].map(under => ({
     under,
-    draw: V.draw(gpu, {
+    draw: keep(V.draw(gpu, {
       label: "bolts", shader, blend: "premultiplied", vertices, set: { scene, traced, skyMap: sky, linear }
-    })
+    }))
   }))
   let count = 0
   return {

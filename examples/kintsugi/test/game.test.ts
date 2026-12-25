@@ -419,24 +419,31 @@ it.live("the lab plays across a network, and the menus hear what both ends agree
       yield* Effect.sleep(8)
     }
     expect(yield* page.duel).toMatchObject({ phase: "fight" })
-    const { tick } = yield* page.duel
-    // A pause covers the screen, but no player can stop a match that somebody else is in.
-    yield* page.key("Escape")
-    for (let i = 0; i < 30; i++) {
-      yield* page.tick()
-      yield* Effect.sleep(8)
-    }
-    expect((yield* page.game).screen).toBe("pause")
-    expect((yield* page.duel).tick).toBeGreaterThan(tick)
     expect(page.watched.count).toBeGreaterThan(20)
-    // The keys that walk through the pause menu do not reach the fighter, who is still in danger.
+    const { tick } = yield* page.duel
+    /** Let both ends go on for a while, and tell where the duel is then. */
+    const later = Effect.gen(function* () {
+      for (let i = 0; i < 60; i++) {
+        yield* page.tick()
+        yield* Effect.sleep(8)
+        expect((yield* page.duel).fighters[0].action).toBe("idle")
+      }
+      return (yield* page.duel).tick
+    })
+    // The match goes on until the referee has told both ends where to stop.
+    yield* page.key("Escape")
+    expect((yield* page.game).screen).toBe("pause")
+    expect(yield* page.html).toContain("Rollback lab. The match goes on.")
+    const stopped = yield* later
+    expect(stopped).toBeGreaterThan(tick)
+    expect(yield* page.html).toMatch(/Rollback lab\. The far end waits, \d+ s left\./)
+    // The keys that walk through the pause menu do not reach the fighter.
     yield* page.key("KeyW")
     expect(yield* page.at).toBe("leave")
-    for (let i = 0; i < 20; i++) {
-      yield* page.tick()
-      yield* Effect.sleep(8)
-      expect((yield* page.duel).fighters[0].action).toBe("idle")
-    }
+    expect(yield* later).toBe(stopped)
+    yield* page.key("Escape")
+    expect((yield* page.game).screen).toBe("duel")
+    expect(yield* later).toBeGreaterThan(stopped)
   }).pipe(Effect.provide(rooms({ delay: 30, jitter: 5, felt: 0 }, () => () => 0))), 15_000)
 
 duel("a lost match shows what happened, ends the streak and offers a rematch", () =>

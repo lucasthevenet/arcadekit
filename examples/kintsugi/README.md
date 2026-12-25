@@ -44,13 +44,13 @@ Mend is the heart of the game. The first instant of it parries. Held longer, it 
 1. [Controls](src/fight/controls.ts) turn keys and pad buttons into the bits of one integer per tick. The machine in [cpu.ts](src/fight/cpu.ts) makes the same integer, so the rules can't tell them apart.
 2. [Duel](src/fight/duel.ts) reads the controls of both players from `$.seats` in one step, so two blows on the same tick both land. The [rules](src/fight/rules.ts) are plain functions from one state to the next. Their numbers are data in [moves.ts](src/fight/moves.ts).
 3. A blow that lands adds a wound to the state: a place on the body, a seed and a strength. That is all the simulation says about cracks, and enough for every machine to draw the same ones.
-4. [Game](src/game/game.ts) holds menus, pause and scores, and opens each match as a session. In the lab it opens an online session instead, and nothing else changes. The far end is [a real session host](src/net/room.ts) in the same page, behind [a slow cable](src/net/link.ts).
+4. [Game](src/game/game.ts) holds menus, pause and scores, and opens each match as a session. In the lab it opens an online session instead, and nothing else changes. The far end is [a real session host](src/net/room.ts) in the same page, behind [a slow cable](src/net/link.ts). A pause stops both ends at the same tick, for up to a minute per player and match.
 5. [The rig](src/rig/puppet.ts) poses 24 pieces of a body from the state alone, with springs for cloth and cords. [The film](src/view/film.ts) adds the camera, the weather and the sparks, and hands the renderer one [shot](src/render/shot.ts) per frame.
 6. [The HUD](src/web/hud.ts) and the menus are HTML from the same scenes. Sounds follow the confirmed state, so a rollback never plays one twice.
 
 ## How the picture is made
 
-[Renderer](src/render/renderer.ts) runs its own frame graph on the device that `@arcadekit/vgpu` opens.
+[Screen](src/render/screen.ts) returns one `h.frame` node, in which the [renderer](src/render/renderer.ts) adds its passes to the frame of `@arcadekit/vgpu`, and one effect that shows the result.
 
 1. A compute pass bakes every body part into a brick of a 3D texture as a distance field, and bakes it again when a blow breaks a hole in it. The cracks themselves are drawn by the shader. The pose moves the bricks.
 2. One pass traces a ray per pixel through the bricks to the fighters, the scenery and the lake, with soft shadows and with reflections in glaze, gold and water.
@@ -65,17 +65,15 @@ The browser compiles the shaders on the first visit, which took about 8 seconds 
 
 ## Where the library ended
 
-Arcadekit carried the rules, sessions, rollback, input, menus and sound. These limits shaped the rest. Most link to the issue for a solution.
+Arcadekit carried the rules, sessions, rollback, input, menus, sound and the passes of the picture. These limits shaped the rest. Two link to the issue for a solution.
 
 | Limit | What Kintsugi does |
 | --- | --- |
-| `@arcadekit/vgpu` opens one render pass on the canvas, without depth. It has no nodes for compute or offscreen passes. [#898](https://github.com/lucasthevenet/arcadekit/issues/898) | [screen.ts](src/render/screen.ts) runs the whole frame graph in `beforeRender` and draws the result as one effect. |
-| `beforeRender` is not given the model or the time. [#898](https://github.com/lucasthevenet/arcadekit/issues/898) | The view leaves a function that makes the picture, and the hook calls it. |
-| A view also runs once per tick without drawing, so it must not remember anything. A film that moved on in it would lose its cuts and splashes. | Because of that function, the film moves on only when a frame is drawn. |
+| A view also runs once per tick without drawing, so it must not remember anything. A film that moved on in it would lose its cuts and splashes. | The film moves on in the callback of `h.frame`, which runs only when a frame is drawn. |
 | Arcadekit does not measure the time the graphics card needs. `h.cost` is time on the processor. vgpu's `timer` can, on a device opened with `timestamp-query`. [#903](https://github.com/lucasthevenet/arcadekit/issues/903) | [screen.ts](src/render/screen.ts) times the queue and feeds `Quality.adaptive`. |
-| Only a local session can be frozen. [#908](https://github.com/lucasthevenet/arcadekit/issues/908) | In the lab, the pause menu says that the far end does not wait. |
-| There is no WebRTC transport. [#909](https://github.com/lucasthevenet/arcadekit/issues/909) | Kintsugi has no online matches between two homes, only the lab. |
 | A tick costs about 0.04 ms in Node, and the rules are only a tenth of that. Most of the rest checks, copies and freezes the model, and a rollback pays for every tick again. [#913](https://github.com/lucasthevenet/arcadekit/issues/913) | The state holds only what the rules read, with a cap on every list. |
+
+Kintsugi has no online matches between two homes yet. `Transport.invite` and `Transport.accept` can link two browsers over WebRTC, in place of the pretend network of the lab.
 
 Two limits belong to WebGPU and vgpu. Hardware ray tracing is out of reach, and a WGSL module may not declare bindings, so [vite.config.ts](vite.config.ts) pastes the shader files together instead.
 

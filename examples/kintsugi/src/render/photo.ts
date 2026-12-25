@@ -16,14 +16,18 @@ export interface Exposure {
 export const enough = 1024
 
 /** The progressive path tracer behind photo mode. Its pipeline is large, so it is compiled when it is first wanted. */
-export function createPhoto({ gpu, linear }: Studio, inputs: Readonly<Record<string, unknown>>, settled: readonly V.Target[], picture: V.Target) {
+export function createPhoto({ gpu, keep, linear }: Studio, inputs: Readonly<Record<string, unknown>>, settled: readonly V.Target[], picture: V.Target) {
   let live = false
   let asked = false
   let count = 0
   let exposed = ""
-  const sums = [0, 1].map(i => V.target(gpu, { size: [8, 8], format: "rgba32float", label: "photo" + i }))
-  const paths = sums.map(() => V.effect(gpu, pathShader, { label: "photo", set: { ...inputs, photo: { lens: [0, 1, 0, 0], size: [1, 1, 0, 0] } } }))
-  const develop = settled.map(target => V.effect(gpu, developShader, { label: "develop", set: { settled: target, linear } }))
+  const sums = [0, 1].map(i => keep(V.target(gpu, { size: [8, 8], format: "rgba32float", label: "photo" + i })))
+  const paths = sums.map(() => keep(V.effect(gpu, pathShader, {
+    label: "photo", set: { ...inputs, photo: { lens: [0, 1, 0, 0], size: [1, 1, 0, 0] } }
+  })))
+  const develop = settled.map(target => keep(V.effect(gpu, developShader, {
+    label: "develop", set: { settled: target, linear }
+  })))
   let turn = 0
   const keyOf = ({ subject, focus, aperture }: Exposure, { eye, target, roll, fov }: Camera, size: readonly [number, number]) =>
     [subject, focus, aperture, ...eye, ...target, roll, fov, ...size].join()

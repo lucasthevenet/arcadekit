@@ -18,13 +18,32 @@ export async function darkroom() {
   const device = gpu.gpu
   const newest = new Map<string, readonly [number, number]>()
   const writes: number[][] = []
+  /** Textures and buffers that take memory now, by name. */
+  const held = new Map<GPUTexture | GPUBuffer, string>()
   let passes = 0
 
+  function hold(thing: GPUTexture | GPUBuffer, name: string) {
+    held.set(thing, name)
+    // vgpu does not destroy what it knows as its own mock.
+    Reflect.deleteProperty(thing, "__vgpuMockBytes")
+    thing.destroy = () => {
+      held.delete(thing)
+      return undefined
+    }
+  }
   const createTexture = device.createTexture.bind(device)
   device.createTexture = described => {
     const texture = createTexture(described)
     newest.set(described.label ?? "", [texture.width, texture.height])
+    hold(texture, described.label ?? "a texture")
     return texture
+  }
+  const createBuffer = device.createBuffer.bind(device)
+  device.createBuffer = described => {
+    const buffer = createBuffer(described)
+    // The garbage collector takes the numbers of a program, which vgpu names `program.binding`.
+    if (!described.label?.includes(".")) hold(buffer, described.label ?? "a buffer")
+    return buffer
   }
   const createCommandEncoder = device.createCommandEncoder.bind(device)
   device.createCommandEncoder = described => {
@@ -49,6 +68,8 @@ export async function darkroom() {
     gpu,
     /** Width and height of the newest texture whose name begins like this. A target that is resized makes a new one. */
     size: (name: string) => [...newest].find(([label]) => label.startsWith(name))?.[1],
+    /** The names of everything that takes memory now. */
+    held: () => [...held.values()].sort(),
     /** What was sent to the device and how many pictures were drawn since the last call. */
     take() {
       const taken = { passes, writes: [...writes] }

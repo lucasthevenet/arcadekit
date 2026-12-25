@@ -5,7 +5,7 @@ import { Bit, Duelist, type Pad } from "../fight/controls.ts"
 import { Duel, DuelLogic } from "../fight/duel.ts"
 import { DuelProps, type DuelState } from "../fight/model.ts"
 import { cable, instant, type Weather } from "./link.ts"
-import { foresight } from "./match.ts"
+import { foresight, patience } from "./match.ts"
 
 /** What both ends must agree on. Change the signature with the rules. */
 const wire = { signature: "kintsugi/1", dt: 1 / 60, maxPrediction: foresight }
@@ -67,7 +67,9 @@ export const rooms = (weather: Weather, opponent: () => Opponent) =>
     join: (room, asked) => Effect.gen(function* () {
       // They come from a client, so whoever hosts checks them. From here on the props of the host are everyone's.
       const props = yield* Schema.decodeUnknownEffect(DuelProps)(asked.props)
-      const host = yield* SessionHost.host(Session.online(DuelLogic, { room, seats: 2, props }), { ...wire, match: room })
+      const host = yield* SessionHost.host(Session.online(DuelLogic, { room, seats: 2, props }), {
+        ...wire, match: room, pause: { seconds: patience }
+      })
       const seat = yield* host.admit()
       const link = yield* cable(weather)
       yield* seat.serve(link.server)

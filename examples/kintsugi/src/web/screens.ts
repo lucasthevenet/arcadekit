@@ -42,24 +42,24 @@ export function screens(services: Services, world: World, link?: () => LinkStats
         h.children.duel(duel),
         m.panel === "help" ? helpSheet(h, m, menu, h.get(Input.Bindings)!)
           : m.panel === "settings" ? settingsSheet(h, m, menu)
-          : screen(h, m, menu, h.get(Duel)),
+          : screen(h, m, menu, h.get(Duel), truce(m, h.links.duel?.paused?.left)),
         m.screen === "duel" ? trouble(h, h.links.duel?.status) : null
       )
     }
   })
 
-  function screen(h: H, m: GameModel, menu: Drawer, fight: DuelState | undefined) {
+  function screen(h: H, m: GameModel, menu: Drawer, fight: DuelState | undefined, waits: string | undefined) {
     switch (m.screen) {
       case "title":
         return titleScreen(h, m, menu)
       case "setup":
         return setupScreen(h, m, menu)
       case "pause":
-        return pauseSheet(h, m, menu)
+        return pauseSheet(h, m, menu, waits)
       case "results":
         return fight ? resultsSheet(h, m, menu, fight) : null
       case "photo":
-        return photoBar(h)
+        return photoBar(h, waits)
       case "duel":
         return null
       default:
@@ -67,11 +67,12 @@ export function screens(services: Services, world: World, link?: () => LinkStats
     }
   }
 
-  function photoBar(h: H) {
+  function photoBar(h: H, waits: string | undefined) {
     const hint = (what: string, ...keys: readonly string[]) => h.span(...keys.map(key => cap(h, key)), what)
     return h.div.class("photo").children(
       h.strong("Photo mode"),
       hint("Look around", "Drag"), hint("Closer", "Wheel"), hint("Lens", "Z", "X"),
+      waits ? h.span(waits) : null,
       world.exposed > 0 ? h.small(`${world.exposed} light paths a pixel`) : null,
       h.button.attr("type", "button").on("click", Menu.Photo).children(cap(h, "P"), "Done")
     )
@@ -109,11 +110,17 @@ function trouble(h: H, status: "connecting" | "live" | "lost" | "desynced" | "re
   )
 }
 
-function pauseSheet(h: H, m: GameModel, menu: Drawer) {
+/** Whether a match across a network stands still, and for how many seconds more. Nobody can stop it for good. */
+function truce(m: GameModel, left: number | undefined) {
+  if (m.mode !== "link" || m.screen === "photo" && m.behind === "results") return undefined
+  return left === undefined ? "The match goes on." : `The far end waits, ${left} s left.`
+}
+
+function pauseSheet(h: H, m: GameModel, menu: Drawer, waits: string | undefined) {
   const boxes = m.boxes ? "Shown" : "Hidden"
   return h.section.class("sheet pause").attrs({ role: "dialog", "aria-label": "Paused" }).children(
     h.h2("Paused"),
-    h.p.class("small").children(modes[m.mode].title, m.mode === "link" ? ". The far end does not wait for you." : null),
+    h.p.class("small").children(modes[m.mode].title, waits ? ". " + waits : null),
     h.div.class("list").children(
       menu.button("resume", h.span("Resume")),
       menu.button("rematch", h.span(m.mode === "training" ? "Start over" : "Rematch")),

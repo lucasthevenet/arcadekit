@@ -8,14 +8,14 @@ const limit = 4096
 const floats = 12
 
 /** Brush strokes behind the limbs. Every pair of neighbouring points is one instance. */
-export function createRibbons({ gpu, scene, linear, traced, sky }: Studio, picture: V.Target) {
+export function createRibbons({ gpu, keep, scene, linear, traced, sky }: Studio, picture: V.Target) {
   const data = new Float32Array((limit + 1) * floats)
-  const points = V.storage(gpu, data.byteLength, "read")
+  const points = keep(V.storage(gpu, data.byteLength, "read"))
   const draws = [1, 0].map(under =>
-    V.draw(gpu, {
+    keep(V.draw(gpu, {
       label: "ribbons", shader, blend: "premultiplied", vertices: 6,
       set: { scene, traced, skyMap: sky, linear, points, how: { view: [under, 0, 0, 0] } }
-    })
+    }))
   )
   let count = 0
   return {
