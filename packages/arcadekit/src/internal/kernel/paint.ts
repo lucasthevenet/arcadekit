@@ -39,6 +39,8 @@ export interface Timing {
   readonly backlog: number
   /** Milliseconds the previous draw of this surface took, which is what adaptive quality measures. Zero at first. */
   readonly cost?: number
+  /** Milliseconds the graphics card needed for the newest draw of this surface that it has finished and timed. */
+  readonly gpuCost?: number | undefined
 }
 
 /** The least a draw costs. A browser rounds its clock, and zero is what a view reads when nothing was drawn. */
@@ -60,6 +62,7 @@ interface Device {
   /** `behind` names the scene that draws the bottom layer; a change in it is what starts a crossfade. */
   readonly present: (nodes: readonly unknown[], id: number, behind: number, time: number) => void
   readonly resize?: (size: Size, ratio: number) => void
+  readonly gpuCost?: () => number | undefined
 }
 
 /**
@@ -210,10 +213,19 @@ export type Helper<S extends Shape, U, B, H, N, Also = readonly []> =
     readonly backlog: number
     /**
      * Milliseconds of processor time the previous draw of this surface took. Time on the graphics card is not in it.
-     * Feed it to `Quality.adaptive` to scale the resolution. It is zero before the first draw and whenever the view
-     * runs without drawing, and the controller skips a zero.
+     * Feed the larger of it and `h.gpuCost` to `Quality.adaptive` to scale the resolution. It is zero before the first
+     * draw and whenever the view runs without drawing, and the controller skips a zero.
      */
     readonly cost: number
+    /**
+     * Milliseconds the graphics card needed for a recent draw of this surface. The number arrives some frames after
+     * that draw, and stays until a newer one does. Not every draw is timed.
+     *
+     * It is undefined where the time cannot be measured, as on Canvas 2D, before the first number arrives, and whenever
+     * the view runs without drawing. Feed `Math.max(h.cost, h.gpuCost ?? 0)` to `Quality.adaptive`, and the slower of
+     * the processor and the graphics card sets the resolution.
+     */
+    readonly gpuCost: number | undefined
     /** The stations of this machine and the roster member each one plays. */
     readonly seats: readonly Seat[]
     /** What the axes and buttons of this scene's `input` read, after routing. */
@@ -429,7 +441,9 @@ const Paint = Mount.make(
               }
               const on: Drawing = { surface: snapshot, assets: held }
               const size = sized()
-              const nodes = panel.paint(snapshot, { ...at, cost }, size, on)
+              const spent = device.gpuCost?.()
+              const gpuCost = spent === undefined ? undefined : Math.max(spent, leastCost)
+              const nodes = panel.paint(snapshot, { ...at, cost, gpuCost }, size, on)
               if (filled) fit(size)
               device.present(nodes, snapshot.mounted, hash(on.behind ?? identity(snapshot)), time)
             } catch (cause) {
@@ -479,9 +493,10 @@ export interface Make<S extends Shape, U, B, R, H, N, X, W> {
     readonly crossfadeMs?: number
     /**
      * What this panel shows. It runs once per displayed frame to draw, and once per commit **without drawing**, to
-     * learn which children it places. Then `h.cost` is 0 and `h.alpha` is 1, and what it returns is thrown away. So keep
-     * it free of side effects: whatever has to happen once per frame, such as moving a film on or using up a camera
-     * cut, belongs in a callback that draws, like the one of `h.paint` on a canvas, `h.frame` in vgpu or `beforeRender`.
+     * learn which children it places. Then `h.cost` is 0, `h.gpuCost` is undefined and `h.alpha` is 1, and what it
+     * returns is thrown away. So keep it free of side effects: whatever has to happen once per frame, such as moving a
+     * film on or using up a camera cut, belongs in a callback that draws, like the one of `h.paint` on a canvas,
+     * `h.frame` in vgpu or `beforeRender`.
      * A panel that fills its element is drawn a second time in a frame that resizes it.
      */
     readonly view: (h: Helper<S, U, B, H, N, Also> & X, model: S["model"]) => A
@@ -553,6 +568,8 @@ export function painter<H, N, F>(adapter: Adapter<H, N, F>) {
             tick: at.tick, world: at.world, size: surfaceAt(at.measured) ?? at.surface ?? [0, 0],
             // No display has drawn this commit yet, so it is all of the way to the model the commit settled on.
             alpha: 1, dropped: 0, backlog: 0, cost: 0,
+            // Left out, it would read as the `nothing` below, which is neither a number nor undefined.
+            gpuCost: undefined,
             input: reading(compiled.ids, at.input), children, links: Object.fromEntries(at.links),
             place: (panel: AnyPanel, given?: { readonly key?: unknown; readonly props?: Model }) => {
               placed.push(childOf(panel, given))
@@ -596,6 +613,7 @@ export function painter<H, N, F>(adapter: Adapter<H, N, F>) {
             dropped: at.dropped,
             backlog: at.backlog,
             cost: at.cost ?? 0,
+            gpuCost: at.gpuCost,
             seats: snapshot.seats,
             world: snapshot.world,
             input: reading(compiled.ids, action => snapshot.input[action]),
@@ -627,7 +645,8 @@ export function painter<H, N, F>(adapter: Adapter<H, N, F>) {
               Effect.map(adapter.open(canvas, first, crossfadeMs, host), device => ({
                 present: (nodes: readonly N[], id: number, behind: number, time: number) =>
                   device.present(nodes.length === 0 ? [] : [{ id, nodes }], behind, time),
-                ...(device.resize && { resize: device.resize.bind(device) })
+                ...(device.resize && { resize: device.resize.bind(device) }),
+                ...(device.gpuCost && { gpuCost: device.gpuCost.bind(device) })
               }))
           })
         } as unknown as Painted<Logic<S, U, B, R>, R, H, N>
