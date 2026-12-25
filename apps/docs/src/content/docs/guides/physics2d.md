@@ -63,7 +63,7 @@ const level = World.define({
 - Set `Body.Velocity` for a dynamic or velocity-controlled kinematic body. Add to `Body.Impulse` for a one-shot linear or angular impulse on a dynamic body. A direct edit to `Body.Pose` teleports the body. Keep player control in `Phase.intent` or `Phase.motion` and leave position integration to the solver.
 - The system `Physics2D` in `Phase.physics` synchronizes membership and component changes, consumes impulses once, advances equal substeps, then writes pose and velocity back to the ECS. Replacing `Body.Config` rebuilds the native body. Changes after physics reach the solver on the next tick.
 - In `Phase.contacts`, declare `read: { physics: physics.frame }` and inspect `$.resources.physics.contacts`. Each record carries `a`, `b`, `phase`, `sensor` and a zero-based `substep`. Resolve a reference with `world.resolve(a)`. A removed body can be absent by the time its `end` arrives. Records are ordered by substep and entity pair. A persisting pair produces one `stay` per tick. A short overlap can produce both `begin` and `end` in one tick.
-- List `Physics2D.Contact` in the scene's `accepts` and handle `Contact` in `on` to act on contacts immediately after the solver returns. Emit a message of your own for parents and policies. Leave `Contact` out to read contacts only from the frame.
+- List `Physics2D.Contact` in the scene's `accepts` and handle `Contact` in `on` to act on contacts immediately after the solver returns. Emit a message of your own for parents and policies. A scene that [lives at one of the bodies](/guides/entities/#tell-whatever-you-hit) can accept `Contact` too, and hears its own contacts with itself as `a`. Leave `Contact` out to read contacts only from the frame.
 
 ## Filtering and queries
 

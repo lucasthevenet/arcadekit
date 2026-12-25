@@ -55,7 +55,7 @@ A contract knows no other scene's logic, so any file can import it. Logic import
 | Entry | Startup, service Layers, asset lifetimes and shutdown | The root view and platform implementations |
 | Tests | Stories, invariants, device sequences and replay fixtures | The narrowest boundary that exercises the behavior |
 
-Put a contract and its logic in one file while only the parent uses them. Split them when two scenes need each other, or when a scene is read from a file its logic already imports. Keep a message next to the contract that accepts or emits it. Group by gameplay feature as the code grows.
+Put a contract and its logic in one file while only the parent uses them. Split them when two scenes need each other, or when a scene is read from a file its logic already imports. Give each kind of entity a file with its contract and logic, and the world they share a file of its own. Keep a message next to the contract that accepts or emits it. Group by gameplay feature as the code grows.
 
 A multiplayer client and server share the simulation. Keep credentials, authorization and private data in the server.
 

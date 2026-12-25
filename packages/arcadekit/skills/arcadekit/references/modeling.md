@@ -72,6 +72,7 @@ Read [Tick timers](https://arcadekit.dev/guides/time/) and [the order of a tick]
 
 - **A few objects.** A schema-backed model and pure helpers often cover a whole game. Start here for a board, a runner or a single vehicle.
 - **One of something per player.** Give a scene a `key` and select one child for each member of `players`. Each has its own model and receives its owner's input.
+- **An entity with rules of its own.** Give each kind of player, enemy, vehicle, door or projectile a scene that lives in a shared world. Its body, rules, damage and end are in one file. See [Give an entity its own scene](./worlds.md).
 - **Many objects sharing behaviors.** Keep score and match rules in the model. Give moving objects components and process them in systems. See [Worlds and physics](./worlds.md).
 - **A separate lifetime.** Use a child scene when a menu, level or phase starts and ends on its own. For a score label, read the existing state in a view. See [Compose the game](./runtime.md).
 - **Progress across sessions.** A run's current position belongs in its checkpoint. Preferences and unlocked courses belong in a versioned profile. See [Saves and replay](./persistence.md).

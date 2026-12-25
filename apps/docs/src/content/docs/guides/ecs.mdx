@@ -61,7 +61,7 @@ export const drift = Effect.gen(function*() {
 })
 ```
 
-`World.define` compiles a reusable plan. Each instance of the scene gets a world of its own. Only a simulation has one, and no other scene can read it. Put what a HUD needs, such as a count, in the model and [share](/guides/composition/#reach-another-scene) it. For isolated edits, `Course.initial(build)` and `Course.commands(previous, edit)` produce immutable snapshots without advancing the clock.
+`World.define` compiles a reusable plan. Each instance of the scene gets a world of its own. Only a simulation has one. A scene below it can [live there as an entity](/guides/entities/), with rules of its own. No other scene can read the world. Put what a HUD needs, such as a count, in the model and [share](/guides/composition/#reach-another-scene) it. For isolated edits, `Course.initial(build)` and `Course.commands(previous, edit)` produce immutable snapshots without advancing the clock.
 
 ## Choosing data and access
 
