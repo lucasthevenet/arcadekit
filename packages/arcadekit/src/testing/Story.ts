@@ -277,6 +277,24 @@ export function scene<S extends Scene.Shape, U, B, R, const T extends readonly S
 /**
  * Run a whole simulation tree headless. Nothing may be left in scope.
  *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Component, Entity, Field, Scene } from "arcadekit"
+ * import { Story } from "arcadekit/testing"
+ *
+ * const Position = Component.make("Position", { x: Field.f32(0) })
+ * const Snail = Entity.make("Snail", { has: [Position], step: ({ position }) => { position.x += 2 } })
+ * const Garden = Scene.simulation({ name: "Garden", entities: [Snail] })
+ * const GardenLogic = Garden.logic({ init: ({ world }) => { world.spawn(Snail) } })
+ *
+ * export const test = Effect.gen(function*() {
+ *   const story = yield* Story.simulate(GardenLogic)
+ *   story.tick(60)
+ *   return story.world(Garden)?.rows(Snail)[0]?.position.x === 120
+ * })
+ * ```
+ *
  * @category Constructors
  * @since 1.0.0-alpha.3
  */
@@ -319,13 +337,13 @@ const Told = "Story.Told"
  * const Position = Component.make("Position", { x: Field.f32(0) })
  * const Run = Behavior.make("Run", {
  *   write: [Position],
- *   step: ({ position, dt }) => { position.x += dt }
+ *   step: ({ position }) => { position.x += 2 }
  * })
  *
  * export const test = Effect.gen(function*() {
  *   const runner = yield* Story.entity(Entity.make("Runner", { has: [Position, Run] }))
  *   runner.tick(60)
- *   return runner.now()?.position.x === 1
+ *   return runner.now()?.position.x === 120
  * })
  * ```
  *

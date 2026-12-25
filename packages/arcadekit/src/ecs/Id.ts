@@ -10,4 +10,5 @@ export const Id = Schema.Struct({
 })
 export type Id = typeof Id.Type
 
+/** Whether two ids are one entity. An id is data, so `===` says no to a copy of it. */
 export const same = (a: Id, b: Id) => a.index === b.index && a.generation === b.generation

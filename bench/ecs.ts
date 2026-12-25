@@ -42,7 +42,7 @@ const Sweep = System.make("Sweep", {
   })
 })
 
-const at = (i: number) => ({ p: { x: i % 101, y: i % 113 }, v: { x: i % 11 - 5, y: i % 13 - 6 } })
+const at = (i: number) => ({ position: { x: i % 101, y: i % 113 }, velocity: { x: i % 11 - 5, y: i % 13 - 6 } })
 const seen = Query.make({ read: [Position] })
 
 interface Path {
@@ -53,7 +53,7 @@ interface Path {
   readonly rows: () => readonly { readonly position: { readonly x: number; readonly y: number } }[]
 }
 
-const parts = [Position, Velocity]
+const parts = [Position, Velocity] as const
 const Drifter = Entity.make("Drifter", { has: [...parts, Drift] })
 const Bulky = Entity.make("Bulky", { has: [...parts, Bulk] })
 const Swept = Entity.make("Swept", { has: parts })
@@ -85,25 +85,26 @@ function sweep(count: number): Path {
  * that meets one, and a game is of the first kind.
  */
 const kinds = ["i32", "f32", "f64", "i16"] as const
+type Rule = ($: Readonly<Record<string, any>>) => void
+const add = (a: { x: number; y: number }, b: { readonly x: number; readonly y: number }) => {
+  a.x += b.x
+  a.y += b.y
+}
+const rules: readonly Rule[] = [
+  ({ a0, b0 }) => add(a0, b0), ({ a1, b1 }) => add(a1, b1), ({ a2, b2 }) => add(a2, b2), ({ a3, b3 }) => add(a3, b3),
+  ({ a4, b4 }) => add(a4, b4), ({ a5, b5 }) => add(a5, b5), ({ a6, b6 }) => add(a6, b6), ({ a7, b7 }) => add(a7, b7)
+]
 function crowd(count: number): Path {
   const has: Component.Any[] = [Position]
-  for (let n = 0; n < 8; n++) {
+  rules.forEach((step, n) => {
     const field = Field[kinds[n % 4]!]
-    const to = `a${n}`, from = `b${n}`
     const a = Component.make(`A${n}`, { x: field(0), y: field(0) }), b = Component.make(`B${n}`, { x: field(1), y: field(-1) })
-    has.push(a, b, Behavior.make(`R${n}`, {
-      write: [a], read: [b],
-      step: $ => {
-        const { [to]: a, [from]: b } = $ as unknown as Readonly<Record<string, { x: number; y: number }>>
-        a!.x += b!.x
-        a!.y += b!.y
-      }
-    }))
-  }
+    has.push(a, b, Behavior.make(`R${n}`, { write: [a], read: [b], step }))
+  })
   const Thing = Entity.make("Thing", { has } as unknown as { has: [typeof Position] })
   const Crowded = Scene.simulation({ name: "Crowded", entities: [Thing] })
   const session = Effect.runSync(Session.run(Session.local(Crowded.logic({
-    init: ({ world }) => { for (let i = 0; i < count; i++) world.spawn(Thing, { p: at(i).p }) }
+    init: ({ world }) => { for (let i = 0; i < count; i++) world.spawn(Thing, { position: at(i).position }) }
   }))))
   return { name: "8 behaviors", still: true, tick: () => Effect.runSync(session.tick()), rows: () => session.world(Crowded)!.rows(seen) }
 }
@@ -132,16 +133,18 @@ async function earlier(folder: string) {
     })
   })
   const thing = Prefab.make("Particle", { p, v })
+  const seenBy = (session: any, scene: unknown, query: unknown) => () =>
+    session.world(scene).rows(query).map(({ p }: any) => ({ position: p }))
   const path = (name: string, system: unknown) => (count: number): Path => {
     const world = World.define({ components: [p, v, frozen], systems: [system] })
     const Moving = core.Scene.simulation({ name: "Moving", world })
     const session = Effect.runSync(core.Session.run(core.Session.local(Moving.logic({
       init({ world }: any) {
-        for (let i = 0; i < count; i++) world.spawn(thing, at(i))
+        for (let i = 0; i < count; i++) world.spawn(thing, { p: at(i).position, v: at(i).velocity })
         return {}
       }
     }))) as any) as any
-    return { name, tick: () => Effect.runSync(session.tick()), rows: () => session.world(Moving).rows(query) }
+    return { name, tick: () => Effect.runSync(session.tick()), rows: seenBy(session, Moving, query) }
   }
   function crowd(count: number): Path {
     const components: any[] = [p], systems: any[] = [], layout: any = { p }, values: any = {}
@@ -165,12 +168,12 @@ async function earlier(folder: string) {
     const Crowded = core.Scene.simulation({ name: "Crowded", world: World.define({ components, systems }) })
     const session = Effect.runSync(core.Session.run(core.Session.local(Crowded.logic({
       init({ world }: any) {
-        for (let i = 0; i < count; i++) world.spawn(thing, { ...values, p: at(i).p })
+        for (let i = 0; i < count; i++) world.spawn(thing, { ...values, p: at(i).position })
         return {}
       }
     }))) as any) as any
     const look = Query.make({ read: { p } })
-    return { name: "old 8 systems", still: true, tick: () => Effect.runSync(session.tick()), rows: () => session.world(Crowded).rows(look) }
+    return { name: "old 8 systems", still: true, tick: () => Effect.runSync(session.tick()), rows: seenBy(session, Crowded, look) }
   }
   return [path("old forEach", each), path("old chunks", chunks), crowd]
 }

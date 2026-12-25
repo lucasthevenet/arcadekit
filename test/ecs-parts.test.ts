@@ -250,8 +250,12 @@ it.effect("a kind that the scene does not have cannot be spawned", () => Effect.
 
 it.effect("a scene can have a flat world and a solid one, and a contact of one is not a contact of the other", () => Effect.gen(function*() {
   class Bumped extends Message.make("Bumped", { who: Schema.String }) {}
+  // The two messages have one tag. This one never comes to a flat body.
+  const Never = Behavior.make("Never", {
+    accepts: [Physics3D.Touch], emits: [Bumped], on: { Touch: ({ emit }) => emit(new Bumped({ who: "wrong" })) }
+  })
   const Ball2 = Entity.make("Ball2", {
-    has: Flat.parts(Flat.dynamic({ shape: Shape2.circle(0.5) })), accepts: [Physics2D.Touch], emits: [Bumped],
+    has: [...Flat.parts(Flat.dynamic({ shape: Shape2.circle(0.5) })), Never], accepts: [Physics2D.Touch], emits: [Bumped],
     on: { Touch: ({ emit }, { phase }) => { if (phase === "begin") emit(new Bumped({ who: "flat" })) } }
   })
   const Ball3 = Entity.make("Ball3", {

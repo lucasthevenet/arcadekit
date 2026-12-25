@@ -121,7 +121,23 @@ export function make<
   }) as never
 }
 
-/** What changed between two worlds. An index that is used again counts as one entity gone and another one new. */
+/**
+ * What changed between two worlds. An index that is used again counts as one entity gone and another one new.
+ *
+ * @example
+ * ```ts
+ * import { Entity, World } from "arcadekit"
+ *
+ * const Snail = Entity.make("Snail", {})
+ * const garden = World.make({ entities: [Snail] })
+ * const before = garden.initial()
+ * const after = garden.edit(before, world => { world.spawn(Snail) })
+ * export const arrived = World.diff(before, after, Snail).added.length
+ * ```
+ *
+ * @category Comparisons
+ * @since 1.0.0-alpha.0
+ */
 export function diff<H, const Q extends Kinds<H> | Query.Query<Components<H>>>(before: View<H>, after: View<H>, query: Q) {
   type Row = Query.Snapshot<Q> & { readonly entity: Id }
   const keyOf = ({ entity }: Row) => `${entity.index}:${entity.generation}`
