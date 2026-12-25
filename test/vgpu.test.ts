@@ -2,7 +2,9 @@ import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Cause, Deferred, Effect, Exit, Scope } from "effect"
 import { Device } from "vgpu/core"
-import { createMockAdapter, getMockGPUDeviceInstrumentation, type Gpu, type Surface } from "vgpu/mock"
+import {
+  createMockAdapter, getMockGPUDeviceInstrumentation, type Gpu, type InitOptions, type Surface
+} from "vgpu/mock"
 import { Renderer } from "arcadekit/browser"
 import { Vgpu } from "@arcadekit/vgpu"
 import { RinkLogic } from "./fixtures/rink/rink.ts"
@@ -13,6 +15,7 @@ interface Surfaced {
     {
       readonly present: (nodes: readonly Vgpu.Node[], id: number, behind: number, time: number) => void
       readonly resize: (size: Size, ratio: number) => void
+      readonly gpuCost: () => number | undefined
     },
     unknown, Scope.Scope
   >
@@ -251,6 +254,60 @@ it.live("vgpu reports a device it could not replace with the next frame", () => 
     assert.throws(() => device.present([], 1, 0, 0), Renderer.Unavailable)
   }))
 }))
+
+const adapterWith = (change: (gpu: GPUDevice) => void) => ({
+  async requestDevice(options?: InitOptions) {
+    const device = await createMockAdapter({ features: ["timestamp-query"] }).requestDevice(options)
+    change(device.gpu)
+    return device
+  }
+})
+
+it.live("vgpu skips a timestamp that runs backwards, and asks the queue once the card writes none", () =>
+  Effect.gen(function*() {
+    const s = setup()
+    const nanoseconds = [[2_000_000n, 5_000_000n], [6_000_000n, 1_000_000n], [0n, 7_000_000n]]
+    const adapter = adapterWith(gpu => {
+      const createBuffer = gpu.createBuffer.bind(gpu)
+      gpu.createBuffer = options => Object.assign(createBuffer(options), {
+        getMappedRange: () => new BigUint64Array(nanoseconds.shift()!).buffer
+      })
+    })
+    const init: InitOptions = { adapter, requiredFeatures: ["timestamp-query"] }
+    const device = yield* open(paint({ ...s.settings, init }), s.canvas)
+    const measured = Effect.suspend(() => {
+      device.present([], 1, 0, 0)
+      return Effect.map(Effect.sleep("5 millis"), () => device.gpuCost())
+    })
+    assert.equal(device.gpuCost(), undefined)
+    assert.equal(yield* measured, 3)
+    assert.equal(yield* measured, 3)
+    assert.equal(yield* measured, 3)
+    assert.deepEqual(nanoseconds, [])
+    const cost = yield* measured
+    assert.ok(cost !== undefined && cost >= 0 && cost < 3)
+  }).pipe(Effect.scoped))
+
+it.live("vgpu goes on measuring after a frame it could not submit", () => Effect.gen(function*() {
+  const s = setup()
+  let broken = true
+  let idle: Promise<undefined> = Promise.resolve(undefined)
+  const adapter = adapterWith(({ queue }) => {
+    queue.submit = () => {
+      if (broken) throw new Error("full")
+      idle = idle.then(() => Effect.runPromise(Effect.sleep("20 millis"))).then(() => undefined)
+      return undefined
+    }
+    queue.onSubmittedWorkDone = () => idle
+  })
+  const device = yield* open(paint({ ...s.settings, init: { adapter } }), s.canvas)
+  assert.throws(() => device.present([], 1, 0, 0), /full/)
+  yield* Effect.sleep("5 millis")
+  broken = false
+  device.present([], 1, 0, 0)
+  yield* Effect.sleep("60 millis")
+  assert.ok(device.gpuCost()! > 10)
+}).pipe(Effect.scoped))
 
 it.live("vgpu gives a node what it used until the node changes, and nothing after", () => Effect.gen(function*() {
   const s = setup()
