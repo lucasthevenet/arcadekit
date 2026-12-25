@@ -17,7 +17,7 @@ export const Boat = Input.actions("Boat", {
 Decide who a scene listens to.
 
 - **One scene per player.** Declare `key: Player.Id` on the contract and select one child per member with `players.map(key => Scene.child(CarLogic, { key }))`. `on` and `$.input` hear only that member.
-- **One scene for everybody.** A scene without a player key hears every member. The strongest axis wins. A button counts once per tick, for the first member who pressed it, and every choice counts. `$.player` is the member who acted.
+- **One scene for everybody.** A scene without a player key hears every member. The strongest axis wins. A button counts once per tick, for the first member who pressed it, and every choice counts. `$.player` is the member who acted. When one `step` needs the controls of each member, as in a fighting game, read `$.seats`. It has one `{ slot, player, input }` per member in slot order, with neutral values for a member who sends nothing.
 
 ## Share the run between two machines
 

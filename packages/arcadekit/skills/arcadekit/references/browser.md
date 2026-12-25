@@ -86,6 +86,7 @@ Bindings live on [the action](./building-blocks.md), so the rules and the view n
 | `Input.keys(negative, positive)`, `Input.key(code)` | Physical key codes, such as `KeyW` |
 | `Input.padAxis(name)`, `Input.pad(name)` | A gamepad stick or button |
 | `Input.pointer(axis, { zone })`, `Input.press({ zone })` | Mouse and touch on the surface |
+| `Input.pointer(axis, { zone, hover: false })` | A stick on the screen. It stays at 0 until a press begins in the zone. |
 | `Input.wheel(axis)` | The notches the mouse wheel turned since the last tick, from −1 to 1 |
 
 The strongest source wins, so a keyboard and a pad can both be plugged in. Give a second local player their own keys with `{ seats: { 1: [...] } }`. Add `{ repeat: { delay, interval } }` to a button for menu movement. Pass `{ steps }` to an axis to round it, which keeps network frames small.

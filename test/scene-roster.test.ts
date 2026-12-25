@@ -1,8 +1,10 @@
 /** Who is in a match: the shape of a member and of a roster, wherever one is read back from outside. */
 import { Effect, Schema } from "effect"
 import { describe, expect, it } from "@effect/vitest"
-import { Player, Scene, Session } from "arcadekit"
+import { Input, Player, Scene, Session } from "arcadekit"
+import { Browser } from "arcadekit/browser"
 import { Replay } from "arcadekit/replay"
+import { Story } from "arcadekit/testing"
 
 const Seat = Scene.simulation({ name: "Seat", key: Player.Id, model: Schema.Struct({ since: Schema.Int }) })
 const SeatLogic = Seat.logic({
@@ -73,5 +75,107 @@ describe("a roster read back from outside", () => {
       expect(error, why).toBeInstanceOf(Replay.InvalidReplay)
     }
     expect((yield* Replay.decode(JSON.stringify(tape))).roster).toEqual(tape.roster)
+  }))
+})
+
+describe("the controls of each member in one scene", () => {
+  const Pad = Input.actions("Bout", {
+    Lean: Input.axis([Input.keys("KeyA", "KeyD")]),
+    Guard: Input.button([Input.key("KeyG")]),
+    Taunt: Input.choice({ line: Schema.String })
+  })
+  const Hands = Schema.Struct({
+    seats: Schema.Array(Schema.Struct({
+      slot: Schema.Int, player: Player.Id, input: Schema.Struct({ Lean: Schema.Finite, Guard: Schema.Boolean })
+    }))
+  })
+  const Bout = Scene.simulation({ name: "Bout", input: Pad, model: Hands })
+  const BoutLogic = Bout.logic({ init: () => ({ seats: [] }), step: $ => $.set({ seats: $.seats }) })
+  const [ann, bob, cat] = ["0", "1", "2"].map(id => Player.Id.make(id)) as [Player.Id, Player.Id, Player.Id]
+  const idle = { Lean: 0, Guard: false }
+
+  it.effect("reach one step side by side, each with its own values", () => Effect.gen(function*() {
+    const story = yield* Story.simulate(BoutLogic)
+    story.hold(ann, Pad.Lean, 0.5)
+    story.hold(ann, Pad.Guard, true)
+    story.hold(bob, Pad.Lean, -1)
+    story.tick()
+    expect(story.model(Bout)?.seats).toEqual([
+      { slot: 0, player: ann, input: { Lean: 0.5, Guard: true } },
+      { slot: 1, player: bob, input: { Lean: -1, Guard: false } }
+    ])
+    expect(story.input(Bout)).toEqual({ Lean: -1, Guard: true })
+  }))
+
+  it.effect("follow the roster in slot order, with neutral values for a member who sends nothing", () => Effect.gen(function*() {
+    const story = yield* Story.simulate(BoutLogic)
+    story.hold(ann, Pad.Lean, 1)
+    story.tick()
+    expect(story.model(Bout)?.seats).toEqual([
+      { slot: 0, player: ann, input: { Lean: 1, Guard: false } }, { slot: 1, player: bob, input: idle }
+    ])
+
+    story.roster([ann, bob, cat])
+    story.hold(cat, Pad.Guard, true)
+    story.tick()
+    expect(story.model(Bout)?.seats).toEqual([
+      { slot: 0, player: ann, input: { Lean: 1, Guard: false } }, { slot: 1, player: bob, input: idle },
+      { slot: 2, player: cat, input: { Lean: 0, Guard: true } }
+    ])
+
+    story.roster([bob, cat])
+    story.tick()
+    expect(story.model(Bout)?.seats).toEqual([
+      { slot: 0, player: bob, input: idle }, { slot: 1, player: cat, input: { Lean: 0, Guard: true } }
+    ])
+  }))
+
+  it.effect("are neutral for the member another scene captures them from", () => Effect.gen(function*() {
+    const Menu = Scene.simulation({ name: "Menu", key: Player.Id, captures: [Pad.Guard] })
+    const Ring = Scene.simulation({ name: "Ring" })
+    const RingLogic = Ring.logic({
+      children: () => ({ bout: Scene.child(BoutLogic), menu: Scene.child(Menu.logic({}), { key: bob }) })
+    })
+    const story = yield* Story.simulate(RingLogic)
+    for (const player of [ann, bob]) {
+      story.hold(player, Pad.Lean, 1)
+      story.hold(player, Pad.Guard, true)
+    }
+    story.tick()
+    expect(story.model(Bout)?.seats.map(seat => seat.input)).toEqual([
+      { Lean: 1, Guard: true }, { Lean: 1, Guard: false }
+    ])
+  }))
+
+  it.effect("are read again from the frame that corrects a prediction", () => Effect.gen(function*() {
+    const lean = (value: number): Input.Frame => ({ actions: { [Pad.Lean.id]: value }, groups: [], messages: [] })
+    const session = yield* Session.run(Session.online(BoutLogic, { room: "bout", seats: 2 }), {
+      role: "client", authority: ann
+    })
+    session.line.submit(1, bob, lean(1))
+    session.line.advance()
+    expect(session.model(Bout)?.seats.map(seat => seat.input.Lean)).toEqual([0, 1])
+
+    session.line.enroll(1, [ann, bob])
+    session.line.submit(1, ann, lean(-1))
+    session.line.submit(1, bob, lean(1))
+    yield* session.confirm(1)
+    expect(session.model(Bout)?.seats.map(seat => seat.input.Lean)).toEqual([-1, 1])
+    expect(session.progress()).toMatchObject({ rollbacks: 1, mispredicted: 1 })
+  }))
+
+  it.effect("are those of each seat of the machine in a local scene", () => Effect.gen(function*() {
+    const Select = Scene.local({ name: "Select", input: Pad, model: Hands })
+    const SelectLogic = Select.logic({ init: () => ({ seats: [] }), step: $ => $.set({ seats: $.seats }) })
+    const story = yield* Story.run(Browser.scene(SelectLogic).make({ view: h => h.p.children("select") }), {
+      actions: [Pad], seats: 2
+    })
+    yield* story.hold(0, Pad.Lean, -1)
+    yield* story.hold(1, Pad.Guard, true)
+    yield* story.tick()
+    expect((yield* story.model(Select))?.seats).toEqual([
+      { slot: 0, player: ann, input: { Lean: -1, Guard: false } },
+      { slot: 1, player: bob, input: { Lean: 0, Guard: true } }
+    ])
   }))
 })
