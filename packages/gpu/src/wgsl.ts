@@ -118,7 +118,7 @@ export class Program {
 
   /**
    * With a `past`, it runs for the last picture and then for this one. The variable `past_` is 1 the first time and 0 the
-   * second, and all that is read follows it.
+   * second, and all that is read follows it. For a row that is new that is only the eye, and the rest follows `then_`.
    */
   constructor(readonly binds: Binds, readonly stage: Stage, readonly past = false) {}
 
@@ -184,7 +184,7 @@ export class Program {
       ...Array.from(this.structs, ([name, text]) => `struct ${name} { ${text} }`),
       ...Array.from(this.binds.all.keys(), (name, i) => ({ code: this.bound.get(name), i }))
         .flatMap(({ code, i }) => code ? `@group(0) @binding(${i}) ${code};` : []),
-      ...this.past ? ["var<private> past_: u32;"] : [],
+      ...this.past ? ["var<private> past_: u32;", "var<private> then_: u32;"] : [],
       ...parts,
       ...Array.from(this.helpers.values(), helper => helper.text)
     ].join("\n")

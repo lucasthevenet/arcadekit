@@ -154,27 +154,34 @@ export function rowsIn(program: Program, list: ListNode | MadeNode) {
   return [type, program.bind(`${list.id}_rows`, `var<storage, read> $: array<${type}>`, { of: "rows", list })] as const
 }
 
+/** The rows as they were in the last picture. Behind each row of a list is whether there was one, which made rows know themselves. */
 function pastRowsIn(program: Program, list: ListNode | MadeNode) {
-  const type = program.struct(`Row_${list.id}`, list.layout.text)
+  const row = program.struct(`Row_${list.id}`, list.layout.text)
+  const type = list.kind === "rows" ? row : program.struct(`Past_${list.id}`, `row: ${row}, @size(${besides * 4}) there: u32`)
   return program.bind(`${list.id}_past`, `var<storage, read> $: array<${type}>`, { of: "past rows", list })
 }
+/** How many numbers that takes, so that the next row begins where a row can begin. */
+export const besides = 4
 
 /**
- * `(number of a row) -> row`, for a shader with a past. A row has the same number in both pictures. The past of one that is new
- * is what it is now, so it has not moved.
+ * `(number of a row) -> row`, for a shader with a past. A row has the same number in both pictures. One that is new is what it
+ * is now, and so is all else that it reads: before it was there, its numbers may make no sense, like an age below 0.
  */
 export const rowIn = (program: Program, list: ListNode | MadeNode) => program.help(`${list.id} row`, `${list.id}_row`, name => {
   const [type, rows] = rowsIn(program, list), past = pastRowsIn(program, list)
-  const known = list.kind === "rows" ? ` && ${wasIn(past, list)}` : ""
-  return `fn ${name}(i: u32) -> ${type} { if (past_ == 1u${known}) { return ${past}[i]; } return ${rows}[i]; }`
+  const [known, was] = list.kind === "rows" ? [wasIn(past, list), `${past}[i]`] : [`${past}[i].there == 1u`, `${past}[i].row`]
+  return `fn ${name}(i: u32) -> ${type} {
+  if (past_ == 1u) { if (${known}) { return ${was}; } then_ = 0u; }
+  return ${rows}[i];
+}`
 })
 /** Whether there was a row `i` in the last picture. */
 const wasIn = (past: string, { there }: MadeNode) => `i < arrayLength(&${past}) && ${past}[i].${there.member} > 0.`
 
 /** What a number or an eye is read as in a shader with a past. With `either` that is as in the picture that it runs for. */
 type When = "now" | "past" | "either"
-const both = (program: Program, name: string, space: string, type: string, place: Place, when: When) =>
-  `${program.bind(name, `var<${space}> $: array<${type}, 2>`, place)}[${when === "now" ? 0 : when === "past" ? 1 : "past_"}]`
+const both = (program: Program, name: string, space: string, type: string, place: Place, when: When, either: "past_" | "then_") =>
+  `${program.bind(name, `var<${space}> $: array<${type}, 2>`, place)}[${when === "now" ? 0 : when === "past" ? 1 : either}]`
 
 export function numberIn(program: Program, { given, cell: { member } }: NumberNode, when: When = "either") {
   const place = { of: "world", given } as const
@@ -182,7 +189,7 @@ export function numberIn(program: Program, { given, cell: { member } }: NumberNo
   program.struct("World_", given.layout.text)
   if (!program.past) return `${program.bind("world_", "var<storage, read> $: World_", place)}.${member}`
   program.binds.pastNumbers.add(member)
-  return `${both(program, "world_", "storage, read", "World_", place, when)}.${member}`
+  return `${both(program, "world_", "storage, read", "World_", place, when, "then_")}.${member}`
 }
 
 /** `toward` ends in 1 for a sun. `size` is in pixels, and behind it is the shift, see `shiftIn`. */
@@ -191,7 +198,7 @@ export function lookIn(program: Program, eye: EyeNode, when: When = "either") {
   program.struct("Eye_", "clip: mat4x4f, at: vec4f, toward: vec4f, size: vec4f")
   if (!program.past) return program.bind(name, "var<uniform> $: Eye_", place)
   program.binds.pastEyes.add(eye)
-  return both(program, name, "uniform", "Eye_", place, when)
+  return both(program, name, "uniform", "Eye_", place, when, "past_")
 }
 /** How far the image of an eye is shifted in this picture, as a `uv`. What would be at `u` is at `u` and this. */
 export function shiftIn(program: Program, eye: EyeNode) {
@@ -328,7 +335,7 @@ function tableNode({ fields }: TableField, name: string, count: NumberNode): Tab
         return `if (i < ${many}) { let at = ${many} * ${start}u + i * ${size}u; return ${value}; }`
       }
       // A row that was not there has not moved.
-      const past = program.past ? `if (past_ == 1u) { ${from("past")} }\n  ` : ""
+      const past = program.past ? `if (then_ == 1u) { ${from("past")} }\n  ` : ""
       return `fn ${name}(i: u32) -> ${wgsl} {\n  ${past}${from("now")}\n  return ${wgsl}();\n}`
     }))]
   }))
@@ -430,7 +437,7 @@ export function rows({ name, fields, many, make }: RowsOptions<Fields & Group>):
     kind: "rows", id, name, fields, layout, there: cellOf(layout, hidden)!, many: count, make,
     read: reads("read", (program, member) => {
       const past = program.past && pastRowsIn(program, node), now = from(rowsIn(program, node)[1], member)
-      return past ? `if (past_ == 1u && ${wasIn(past, node)}) { return ${past}[i].${member}; } ${now}` : now
+      return past ? `if (then_ == 1u && ${wasIn(past, node)}) { return ${past}[i].${member}; } ${now}` : now
     }),
     before: reads("before", (program, member) => from(pastRowsIn(program, node), member))
   }

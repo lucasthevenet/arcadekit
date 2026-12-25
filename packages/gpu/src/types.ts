@@ -162,7 +162,8 @@ export interface Eye extends Image {
   readonly point: Hole
   /**
    * `(uv) -> vec2f`, how far what it sees there has moved over the image since the last picture, so that was at
-   * `uv - moved`. The renderer knows it for all that moves: the eye, a row, the numbers that `corner` reads.
+   * `uv - moved`. The renderer knows it for all that moves: the eye, a row, the numbers that `corner` reads. A row that is
+   * new has only the way of the eye behind it.
    */
   readonly moved: Hole
   /** How far `"shifting"` edges have shifted the image in this picture, as a `uv`. */

@@ -245,6 +245,38 @@ it.live.each(["smooth", "hard", "shifting"] as const)("Gpu knows how far each th
   expect([...game.errors, ...bright.errors]).toEqual([])
 }).pipe(Effect.scoped, Effect.provide(services)))
 
+it.live("Gpu does not ask what a row that is new was before", () => Effect.gen(function*() {
+  const room = Gpu.given({
+    camera: Gpu.eye({ edges: "hard", size: screen }), time: "f32", bones: Gpu.table({ off: "vec3f" }),
+    puffs: Gpu.list({ at: "vec3f", born: "f32", bone: "u32" })
+  })
+  const made = Gpu.rows({
+    name: "made", many: 1, fields: { at: "vec3f", born: "f32", bone: "u32" },
+    make: ({ row }) => Gpu.wgsl`${row.at} = vec3f(3., 0., 0.); ${row.born} = 3.; ${row.bone} = 1u; return ${room.time} >= 3.;`
+  })
+  // Before it was born, the root of its age is no number, and its bone belonged to something else.
+  const corner = (position: Gpu.Value<"vec3f">, each: { readonly at: Gpu.Value<"vec3f">; readonly born: Gpu.Value<"f32">; readonly bone: Gpu.Value<"u32"> }) =>
+    Gpu.wgsl`return ${position} * 4. + ${each.at} + vec3f(sqrt(${room.time} - ${each.born}), 0., 0.) + ${room.bones.read.off}(${each.bone});`
+  const shape = Gpu.square(), color = () => Gpu.wgsl`vec3f(1.)`
+  const puffs = Gpu.thing({ each: room.puffs, shape, color, moves: "anywhere", corner: ({ mesh, each }) => corner(mesh.position, each) })
+  const drops = Gpu.thing({ each: made, shape, color, moves: "anywhere", corner: ({ mesh, each }) => corner(mesh.position, each) })
+  const game = yield* play(Gpu.picture({ given: room, sees: { camera: [puffs, drops] }, show: told(drift(room.camera), 64) }), { size: four })
+  const at = (time: number, x: number, there = true): Gpu.Data<typeof room> => ({
+    camera: plain([x, 0, 10]), time, bones: { off: Float32Array.of(0, 0, 0, there ? 0 : 9, 0, 0) },
+    puffs: there ? [{ at: [-3, 0, 0], born: 3, bone: 1 }] : []
+  })
+  yield* game.ready(at(2, 0, false))
+  const both = (data: ReturnType<typeof at>, right: readonly number[]) => {
+    const says = tells(game.show(data), 64)
+    for (const x of [0.25, 0.75]) near(says(x, 0.5), right, 5e-3)
+  }
+  // Only the eye has moved, by half a meter, and then only they have.
+  both(at(3, 0.5), [-4, 0, 1, 1])
+  both(at(3.25, 0.5), [4, 0, 1, 1])
+  both(at(3.25, 0.5), [0, 0, 1, 1])
+  expect(game.errors).toEqual([])
+}).pipe(Effect.scoped, Effect.provide(services)))
+
 // ---- Shifting edges, and what was before
 
 it.live("Gpu shifts an image by less than a pixel, each time to another place, and says how far", () => Effect.gen(function*() {

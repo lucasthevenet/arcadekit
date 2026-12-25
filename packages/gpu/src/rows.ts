@@ -1,5 +1,5 @@
 import type { MeshData } from "./types.js"
-import { cast, type ImageNode, type ListNode } from "./declare.js"
+import { besides, cast, type ImageNode, type ListNode } from "./declare.js"
 import { pack, present, type Values } from "./kinds.js"
 import { Album, Room, type Store, usage } from "./memory.js"
 
@@ -51,12 +51,12 @@ class Sheet {
   }
 
   /** Whether that is something else than what was there. What a row that is gone has left behind does not count. */
-  put(row: number, from: Uint32Array, at = 0, fresh = false) {
+  put(row: number, from: Uint32Array, fresh = false) {
     const { words, wide } = this, start = row * wide
     let other = fresh
     for (let i = 0; i < wide; i++) {
-      if (words[start + i] === from[at + i]) continue
-      words[start + i] = from[at + i]!
+      if (words[start + i] === from[i]) continue
+      words[start + i] = from[i]!
       other = true
     }
     if (other) this.waiting.push(row)
@@ -96,6 +96,8 @@ export class Rows implements RowSet {
   readonly albums: ReadonlyMap<string, Album>
   private readonly sheet: Sheet
   private was: Sheet | undefined
+  /** One of its rows, see `pastRowsIn`. */
+  private readonly before: Uint32Array
   /** Rows whose past is not what they are now. */
   private readonly late: number[] = []
   /** Its fields with something that is not a number. */
@@ -116,6 +118,7 @@ export class Rows implements RowSet {
     this.things = Object.entries(fields).filter(([, field]) => typeof field === "object").map(([name]) => name)
     this.fresh = new Float32Array(this.wide)
     this.freshWords = new Uint32Array(this.fresh.buffer)
+    this.before = new Uint32Array(this.wide + besides)
     this.albums = new Map(Object.entries(cast<Record<string, ImageNode | string>>(fields)).flatMap(([name, field]) =>
       typeof field === "object" && field.kind === "image"
         ? [[name, new Album(store, `The image ${JSON.stringify(name)} of ${JSON.stringify(list.name)}`, field.size!, field.options)]] : []))
@@ -125,14 +128,14 @@ export class Rows implements RowSet {
   get count() { return this.rows.length }
   get buffer() { return this.sheet.room.buffer }
   get past() { return this.was!.room.buffer }
-  keep() { this.was ??= new Sheet(this.store, this.what, this.wide) }
+  keep() { this.was ??= new Sheet(this.store, this.what, this.before.length) }
   /** The numbers of all rows, as they are on the card. */
   get floats() { return this.sheet.floats }
   mesh(row: number, field: string) { return cast<MeshData | null>(this.rows[row]!.gives![field]) }
 
   give(things: readonly unknown[] | null, now: number) {
-    const { was, sheet, late, count, wide } = this
-    for (const at of late) if (at < count && was!.put(at, sheet.words, at * wide)) this.caught = now
+    const { was, sheet, late } = this
+    for (const at of late) if (at < this.count && this.remember(at, true)) this.caught = now
     late.length = 0
     if (things !== this.last || !things) this.sort(things ?? [], now)
     this.last = things
@@ -195,12 +198,19 @@ export class Rows implements RowSet {
         if (row) album.drop(cast(row.gives![name]))
       }
     } else pack(layout.cells, fresh, freshWords, gives)
-    const other = sheet.put(at, freshWords, 0, !row)
-    // A row that is new has not moved.
-    if (!row) was?.put(at, freshWords, 0, true)
-    else if (was && other) this.late.push(at)
+    const other = sheet.put(at, freshWords, !row)
+    if (was && !row) this.remember(at, false)
+    if (was && other) this.late.push(at)
     if (other || things.some(name => row!.gives![name] !== gives[name])) this.changed = now
     return things.length ? gives : undefined
+  }
+
+  /** The next picture finds the row as it is now, or finds that it was not there. */
+  private remember(at: number, there: boolean) {
+    const { before, sheet: { words }, was, wide } = this
+    before.set(words.subarray(at * wide, (at + 1) * wide))
+    before[wide] = there ? 1 : 0
+    return was!.put(at, before, !there)
   }
 
   private remove(at: number, now: number) {

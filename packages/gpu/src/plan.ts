@@ -125,11 +125,11 @@ ${between}`
   const clip = `${lookIn(vertex, eye)}.clip * vec4f(at, 1.)`
   // The past comes first, so whatever a corner leaves behind is what it is now. The mesh is the same both times: a new one
   // has corners of its own, and nobody knows which of the old ones they were.
-  const before = `past_ = 1u;
+  const before = `past_ = 1u; then_ = 1u;
   ${starts}
   var at = corner_();
   let was = ${clip};
-  past_ = 0u;
+  past_ = 0u; then_ = 0u;
   carry_ = Carry_();
   `
   const place = traced ? "now" : clip, shifts = colored && isShifting(eye)
