@@ -282,23 +282,35 @@ interface Pair {
   readonly previous?: unknown
 }
 
+type Read = (model: unknown) => unknown
+type Mix = (previous: unknown, now: unknown, alpha: number) => unknown
 const numbers = (previous: number, now: number, alpha: number) => previous + alpha * (now - previous)
 
 /**
  * `between` and `lerp` over one set of reads. Each is given the read alone for the model of the view's own scene, else
- * the scene first and the key of a member between the two.
+ * the scene first and the key of a member between the two. A view calls them for every number it draws, so they share
+ * a function of fixed arguments.
  */
 function blending(alpha: number, { get, was }: Reads, own?: Pair) {
-  const between = (...given: readonly unknown[]) => {
-    const [read, mix] = given.slice(-2) as [(model: unknown) => unknown, (...of: readonly unknown[]) => unknown]
-    const [scene, key] = given.slice(0, -2) as [{ readonly name: string }?, unknown?]
+  // Nothing is blended from a tick that had no value. For `lerp` that is also `null`, which no number stands for.
+  const blend = (read: Read, mix: Mix, [scene, key]: readonly unknown[], none?: null) => {
+    const name = (scene as { readonly name: string } | undefined)?.name
     const at = key === undefined ? undefined : String(key)
-    const now = scene === undefined ? own?.model : get(scene.name, at)
+    const now = name === undefined ? own?.model : get(name, at)
     if (now === undefined) return undefined
-    const previous = (scene === undefined ? own?.previous : was?.(scene.name, at)) ?? now
-    return mix(read(previous), read(now), alpha)
+    const previous = name === undefined ? own?.previous : was?.(name, at)
+    return mix(read(previous === undefined || previous === none ? now : previous), read(now), alpha)
   }
-  return { between, lerp: (...given: readonly unknown[]) => between(...given, numbers) }
+  return {
+    between: (...given: unknown[]) => {
+      const mix = given.pop() as Mix, read = given.pop() as Read
+      return blend(read, mix, given)
+    },
+    lerp: (...given: unknown[]) => {
+      const read = given.pop() as Read
+      return blend(read, numbers as Mix, given, null)
+    }
+  }
 }
 
 /** What a view reads of its own model and of other scenes, in both states of a session, drawn `alpha` into the tick. */

@@ -12,10 +12,10 @@ view: h => {
   const facing = h.between(m => m.facing, Quat.slerp)
   const at = h.between(m => m.at, Vec3.lerp)
   // Cars come and go, so they are matched by their id.
-  const cars = h.between(m => m.cars, (before, now, alpha) => now.map(car => {
-    const last = before.find(({ id }) => id === car.id) ?? car
-    return { ...car, x: Scalar.lerp(last.x, car.x, alpha) }
-  }))
+  const cars = h.between(m => m.cars, (before, now, alpha) => {
+    const last = new Map(before.map(car => [car.id, car.x]))
+    return now.map(car => ({ ...car, x: Scalar.lerp(last.get(car.id) ?? car.x, car.x, alpha) }))
+  })
   // …
 }
 ```

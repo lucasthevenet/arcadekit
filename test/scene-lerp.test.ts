@@ -42,22 +42,27 @@ const paint = (story: Story.Local, scene: Scene.AnyContract, panel: unknown, alp
 
 const online = Session.online(DuelLogic, { room: "room", seats: 2 })
 
+/** What `h.lerp` does, for `h.between`. */
+const numbers = (previous: number, now: number, alpha: number) => previous + alpha * (now - previous)
+
 /** A page around the room, whose renderer view keeps what each of its reads blended to in the last frame. */
 const Page = Scene.local({ name: "Page" })
 const pageOf = () => {
-  const seen = { agreed: [] as (number | undefined)[], shown: [] as (number | undefined)[] }
+  const seen = {
+    agreed: [] as (number | undefined)[], shown: [] as (number | undefined)[], between: [] as (number | undefined)[]
+  }
   const view = Canvas.scene(Page.logic({ uses: [Scene.optional(Duel)], children: () => ({ duel: online }) })).make({
     size: [10, 10],
     view: h => {
       seen.agreed = [h.lerp(Duel, m => m.mine), h.lerp(Duel, m => m.theirs)]
       seen.shown = [h.predicted.lerp(Duel, m => m.mine), h.predicted.lerp(Duel, m => m.theirs)]
+      seen.between = [h.predicted.between(Duel, m => m.theirs, numbers), h.between(Duel, m => m.theirs, numbers)]
       return h.children.duel(DuelPanel)
     }
   })
   return { view, seen }
 }
 const inside = { own: 0, agreed: undefined as number | undefined, between: [] as (number | undefined)[] }
-const numbers = (previous: number, now: number, alpha: number) => previous + alpha * (now - previous)
 const DuelPanel = Canvas.scene(DuelLogic).make({
   view: h => {
     inside.own = h.lerp(m => m.theirs)
@@ -172,6 +177,37 @@ describe("a value that is not one number", () => {
     }))))
 })
 
+describe("a scene that showed null at the last tick", () => {
+  it("hands that to the function that blends, while a number stands still", () =>
+    Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+      /** A ghost that is there in every other tick. */
+      const Ghost = Scene.simulation({
+        name: "Ghost", model: Schema.Struct({ at: Schema.Int }),
+        shares: ({ model: { at } }) => at % 20 === 0 ? null : { at }
+      })
+      const GhostLogic = Ghost.logic({ init: () => ({ at: 0 }), step: $ => $.evolve({ at: x => x + step }) })
+      let pair: unknown, number: number | undefined
+      const view = Canvas.scene(Page.logic({
+        uses: [Scene.optional(Ghost)], children: () => ({ ghost: Session.local(GhostLogic) })
+      })).make({
+        size: [10, 10],
+        view: h => {
+          pair = h.between(Ghost, ghost => ghost, (previous, now) => [previous, now])
+          number = h.lerp(Ghost, ghost => ghost?.at ?? 0)
+          return null
+        }
+      })
+      const story = yield* Story.run(view, { actions: [Pad] })
+      yield* story.tick(2)
+      yield* paint(story, Page, view, 0.5)
+      expect(pair).toEqual([{ at: 10 }, null])
+      yield* story.tick()
+      yield* paint(story, Page, view, 0.5)
+      expect(pair).toEqual([null, { at: 30 }])
+      expect(number).toBe(30)
+    }))))
+})
+
 describe("a scene that was not there at the last tick", () => {
   /** A list that grows by one balloon for each press. A balloon shows its own size, and the lift its parent gives it. */
   const Balloon = Scene.simulation({
@@ -195,10 +231,15 @@ describe("a scene that was not there at the last tick", () => {
 
   it("is shown where it is, and a scene that does not exist nowhere", () =>
     Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-      let seen: (number | undefined)[] = []
+      let seen: (number | undefined)[] = [], between: (number | undefined)[] = []
+      const drawn = (...values: (number | undefined)[]) => expect([seen, between]).toEqual([values, values])
       const FairPanel = Canvas.scene(FairLogic).make({
         view: h => {
           seen = [h.lerp(Balloon, "0", m => m.size), h.lerp(Balloon, "0", m => m.lift), h.lerp(Balloon, "1", m => m.size)]
+          between = [
+            h.between(Balloon, "0", m => m.size, numbers), h.between(Balloon, "0", m => m.lift, numbers),
+            h.between(Balloon, "1", m => m.size, numbers)
+          ]
           return null
         }
       })
@@ -207,15 +248,15 @@ describe("a scene that was not there at the last tick", () => {
       }), { actions: [Pad] })
       yield* story.tick()
       yield* paint(story, Fair, FairPanel, 0.5)
-      expect(seen).toEqual([undefined, undefined, undefined])
+      drawn(undefined, undefined, undefined)
       yield* story.hold(0, Pad.Do, true)
       yield* story.tick()
       yield* paint(story, Fair, FairPanel, 0.5)
-      expect(seen).toEqual([100, 2, undefined])
+      drawn(100, 2, undefined)
       // What a scene shares may come from its props, so those are the ones of the last tick as well.
       yield* story.tick()
       yield* paint(story, Fair, FairPanel, 0.5)
-      expect(seen).toEqual([105, 2.5, undefined])
+      drawn(105, 2.5, undefined)
     }))))
 
   it("does not go on from the match that was at its place before", () =>
@@ -267,7 +308,7 @@ describe("a session that predicts", () => {
       yield* paint(room.story, Page, view, alpha)
       return {
         mine: seen.shown[0]!, theirs: seen.shown[1]!, agreed: seen.agreed[1]!,
-        own: inside.own, ownAgreed: inside.agreed!, between: inside.between
+        own: inside.own, ownAgreed: inside.agreed!, between: [...inside.between, ...seen.between]
       } satisfies Frame
     }))
 
@@ -304,7 +345,7 @@ describe("a session that predicts", () => {
     // A view inside the session blends the same prediction, and the confirmed model beside it never goes back.
     for (const { theirs, agreed, own, ownAgreed, between } of ticks.flat()) {
       expect([own, ownAgreed]).toEqual([theirs, agreed])
-      expect(between).toEqual([theirs, agreed])
+      expect(between).toEqual([theirs, agreed, theirs, agreed])
     }
     const agreed = ticks.flat().map(frame => frame.agreed)
     expect(agreed).toEqual([...agreed].sort((a, b) => a - b))

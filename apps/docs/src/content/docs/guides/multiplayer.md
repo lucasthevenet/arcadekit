@@ -295,11 +295,10 @@ const BeltView = Canvas.scene(BeltLogic).make({
   size: [320, 180],
   view: h => {
     const heading = h.between(m => m.heading, Scalar.lerpAngle)
-    const crates = h.between(m => m.crates, (before, now, alpha) =>
-      now.map(crate => {
-        const last = before.find(({ id }) => id === crate.id) ?? crate
-        return { ...crate, x: Scalar.lerp(last.x, crate.x, alpha) }
-      }))
+    const crates = h.between(m => m.crates, (before, now, alpha) => {
+      const last = new Map(before.map(({ id, x }) => [id, x]))
+      return now.map(({ id, x }) => ({ id, x: Scalar.lerp(last.get(id) ?? x, x, alpha) }))
+    })
     return [
       h.circle("compass", {
         x: 160 + 20 * Math.sin(heading), y: 40 - 20 * Math.cos(heading), radius: 4, fill: "#137c72"
@@ -313,7 +312,7 @@ const BeltView = Canvas.scene(BeltLogic).make({
 
 `Scalar.lerpAngle`, `Vec2.lerp`, `Vec3.lerp` and `Quat.slerp` from [`arcadekit/math`](/guides/math/) fit as they are. An angle and a rotation then turn the short way round.
 
-A list has to match its things by their id, because one may come or go between two ticks. Above, a crate that has just come is drawn where it is. The function sees both values, so it can also spot a teleport and return the value now.
+A list has to match its things by their id, because one may come or go between two ticks. Above, a crate that has just come is drawn where it is. The function sees both values, so it can also spot a teleport and return the value now. Read the whole model with `h.between(m => m, …)` to blend many fields in one go, or to compare a tick counter and not blend across a restart.
 
 `h.predicted.between` and `h.confirmed.between` blend the other state. Keep the function pure, because a view can run more than once for a frame.
 
