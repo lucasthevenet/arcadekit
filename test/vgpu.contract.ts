@@ -1,4 +1,5 @@
-import type { DrawOptions, ShaderSource } from "vgpu"
+import * as V from "vgpu"
+import type { Compute, Draw, DrawOptions, ShaderSource, StorageBuffer, Target } from "vgpu"
 import { Vgpu } from "@arcadekit/vgpu"
 import { Art, SprintLogic } from "./fixtures/assets/assets.ts"
 
@@ -24,3 +25,63 @@ Vgpu.scene(SprintLogic).withAssets({ car: Art.car }).make({
 })
 // @ts-expect-error manifests contain asset references
 Vgpu.scene(SprintLogic).withAssets({ Race: Art })
+
+type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false
+const same = <A, B>(..._: Equal<A, B> extends true ? [] : [never]) => {}
+
+// vgpu's types do not say that a buffer and a target can be destroyed. They still need no `release`.
+const points = Vgpu.resource(gpu => V.storage(gpu, 4096))
+const image = Vgpu.resource(gpu => V.target(gpu, { size: [256, 256], depth: true }))
+const step = Vgpu.resource((gpu, use) => {
+  const buffer = use(points)
+  same<typeof buffer, StorageBuffer>()
+  return V.compute(gpu, shader, { set: { points: buffer } })
+})
+const mesh = Vgpu.resource((gpu, use) => V.draw(gpu, { ...options, set: { points: use(points) } }))
+const texture = Vgpu.resource(gpu =>
+  V.texture(gpu, { kind: "2d", size: [4, 4], format: "rgba8unorm", usage: ["texture_binding"] }))
+same<typeof texture, Vgpu.Resource<V.Texture>>()
+const history = Vgpu.resource(
+  gpu => ({ newest: V.target(gpu, { size: [4, 4] }), fade: 1 }),
+  value => { same<typeof value, { newest: Target; fade: number }>() }
+)
+
+// @ts-expect-error an object with parts has to say how it is released
+Vgpu.resource(gpu => ({ newest: V.target(gpu, { size: [4, 4] }) }))
+// @ts-expect-error nothing releases a sampler
+Vgpu.resource(gpu => V.sampler(gpu))
+Vgpu.resource(gpu => V.sampler(gpu), () => {})
+
+/** A game can name what the callback receives, and pass its parts on. */
+const passes = ({ frame, use, gpu, surface }: Vgpu.FrameContext, wind: number) => {
+  same<typeof gpu, V.Gpu>()
+  same<typeof surface, V.Surface>()
+  same<ReturnType<typeof use<Compute>>, Compute>()
+  use(step).set({ wind })
+  frame.computePass(pass => pass.dispatch(use(step), 64))
+  frame.pass(use(image), use(mesh))
+}
+const drawing = (use: Vgpu.Use): Draw => use(mesh)
+void drawing
+
+Vgpu.scene(SprintLogic).make({
+  size: [320, 180],
+  view(h, model) {
+    // @ts-expect-error `use` takes a resource, not its value
+    h.frame("value", ({ use }) => use(options))
+    // @ts-expect-error bindings are named
+    h.effect("show", shader, use => use(history).fade)
+    return [
+      h.frame("trail", context => passes(context, model.x)),
+      h.effect("show", shader, { image }),
+      h.effect("newest", shader, use => {
+        const { newest, fade } = use(history)
+        same<typeof newest, Target>()
+        same<typeof fade, number>()
+        return { image: newest, fade, points }
+      }, "premultiplied"),
+      h.draw("mesh", options, use => ({ points: use(points) }), { instances: 3 }),
+      h.draw("again", options, { points })
+    ]
+  }
+})

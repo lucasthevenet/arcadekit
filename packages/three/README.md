@@ -25,7 +25,7 @@ Transforms accept Euler angles in `rotation` or an XYZW unit quaternion in `quat
 
 ## Lighting and post-processing
 
-Enable `Three.configure({ shadows: true, graph })`, set `castShadow` on a directional or point light and the casting meshes, and `receiveShadow` on lit surfaces. Lights accept `shadowSize` and `shadowBias`. Lit primitives support `roughness`, `metalness` and `emissive`. Provide an environment texture through the renderer settings. Model instances accept named `morphs` weights. `Three.lod(distance, [[0, near], [12, far]])` selects detail at inclusive distances.
+Enable `Three.configure({ shadows: true, graph })`, set `castShadow` on a directional or point light and the casting meshes, and `receiveShadow` on lit surfaces. Lights accept `shadowSize` and `shadowBias`. Lit primitives support `roughness`, `metalness` and `emissive`. Provide an environment texture through the renderer settings. Model instances accept named `morphs` weights and `clips`, the animations of a glTF model with a time and a weight each. See [Animate a model](https://arcadekit.dev/guides/renderers/#animate-a-model). `Three.lod(distance, [[0, near], [12, far]])` selects detail at inclusive distances.
 
 Build a graph outside the view. `RenderGraph.surface()` reads the composed image, including overlays. A shader returns a color image that other shaders can reuse.
 

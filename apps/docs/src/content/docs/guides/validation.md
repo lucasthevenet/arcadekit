@@ -8,7 +8,7 @@ The [workflow](../../../../../../.github/workflows/production-validation.yml) ru
 
 ## What runs
 
-- **Workspace and recovery** builds the packages, checks types and runs Vitest in Node. Vitest Browser Mode checks keyboard input, five forced losses per Pixi, Three and vgpu renderer, and storage quota exhaustion in Chromium. The end-to-end suites check room reconnection, a match hosted in a worker, profiler overlays and export.
+- **Workspace and recovery** runs two commands. `pnpm test` builds the packages, checks types and runs the unit tests in Node. `pnpm run test:e2e` runs the browser and end-to-end tests in Chromium. Vitest Browser Mode checks keyboard input, five forced losses per Pixi, Three and vgpu renderer, and storage quota exhaustion. The end-to-end tests drive complete games with Playwright. They check room reconnection, matches hosted in a worker and over WebRTC, profiler overlays and export. A new test file runs in CI without a change to the workflow.
 - **Browser compatibility and sustained load** runs on a separate Linux runner. It installs the Playwright browsers pinned by the lockfile. It runs the targets sequentially to limit timing interference. Firefox runs under Xvfb so it can exercise WebGL. CI requires context loss and successful redraw on every target.
 
 The browser targets are `chromium`, `firefox`, `webkit`, `android-emulated` (Chromium with Pixel 5 settings) and `ios-emulated` (WebKit with iPhone 13 settings). The phone profiles exercise touch input and viewport changes between portrait and landscape. Physical desktop, Android Chrome and iOS Safari testing remains open. Hosted runners use software graphics.
@@ -46,7 +46,6 @@ Use Node 24 and pnpm 11 from the checkout root. The Vitest `validation` project 
 pnpm install --frozen-lockfile
 pnpm exec playwright install --with-deps --no-shell chromium firefox webkit
 pnpm test
-pnpm run test:browser
 pnpm run test:e2e
 pnpm run test:production
 pnpm run test:soak

@@ -47,6 +47,62 @@ describe("scene invariants", () => {
       expect(() => shop.tick()).toThrow(/Shop\/Purse has invalid props at tick 1/)
     })))
 
+  it("refuses in a later tick what it refuses at the start, for the same reason", () => {
+    const Model = Schema.Struct({
+      health: Schema.Int,
+      title: Schema.optionalKey(Schema.String),
+      at: Schema.Struct({ x: Schema.Finite, y: Schema.Finite }),
+      bag: Schema.Array(Schema.Struct({ id: Schema.Int })),
+      pair: Schema.Tuple([Schema.Int, Schema.Int]),
+      span: Schema.Struct({ low: Schema.Int, high: Schema.Int }).check(Schema.makeFilter(span => span.low <= span.high)),
+      goal: Schema.Union([
+        Schema.Struct({ kind: Schema.Literal("go"), to: Schema.Int }), Schema.Struct({ kind: Schema.Literal("wait") })
+      ])
+    })
+    type Model = typeof Model.Type
+    const Kit = Scene.simulation({ name: "Kit", model: Model })
+    const good: Model = {
+      health: 3, title: "one", at: { x: 0, y: 0 }, bag: [{ id: 1 }, { id: 2 }], pair: [1, 2],
+      span: { low: 1, high: 2 }, goal: { kind: "go", to: 1 }
+    }
+    const { title: _title, ...untitled } = good, { health: _health, ...lifeless } = good
+    const open = (first: unknown, next: unknown) => Effect.runSync(Session.run(Session.local(Kit.logic({
+      init: () => first as Model, step: $ => $.set(next as Model)
+    }))))
+    const reason = (run: () => unknown) => {
+      try {
+        run()
+      } catch (error) {
+        for (let at = error; at instanceof Error; at = at.cause) if (at instanceof Session.InvalidState) return String(at.cause)
+        throw error
+      }
+      return undefined
+    }
+
+    for (const next of [
+      { ...good, health: 4 }, untitled, { ...good, at: { x: -0, y: 1.5 } }, { ...good, bag: [...good.bag, { id: 3 }] },
+      { ...good, bag: good.bag.slice(1) }, { ...good, span: { low: 2, high: 2 } }, { ...good, goal: { kind: "wait" } }
+    ]) {
+      const session = open(good, next)
+      Effect.runSync(session.tick())
+      expect(session.state.nodes[0]!.model).toBe(next)
+    }
+    for (const next of [
+      { ...good, health: 0.5 }, { ...good, health: undefined }, lifeless, { ...good, more: 1 }, { ...good, [Symbol("more")]: 1 },
+      { ...good, title: undefined }, Object.defineProperty({ ...untitled }, "title", { value: 1 }),
+      { ...good, at: { ...good.at, y: NaN } }, { ...good, at: { ...good.at, z: 0 } }, { ...good, at: [0, 0] },
+      { ...good, bag: [...good.bag, { id: "3" }] }, { ...good, bag: { 0: good.bag[0] } }, { ...good, pair: [1] },
+      { ...good, pair: [1, 2, 3] }, { ...good, span: { ...good.span, low: 3 } }, { ...good, goal: { kind: "go" } },
+      { ...good, goal: { kind: "wait", to: 1 } }, []
+    ]) {
+      const first = reason(() => open(next, next))
+      expect(first).toBeDefined()
+      const session = open(good, next)
+      expect(reason(() => Effect.runSync(session.tick()))).toBe(first)
+      expect(session.state.nodes[0]!.model).toBe(good)
+    }
+  })
+
   it.effect("freezes a commit, so a handler cannot rewrite a tick that already happened", () => Effect.gen(function*() {
     const Trail = Scene.simulation({ name: "Trail", model: Schema.Struct({ steps: Schema.Array(Schema.Int) }) })
     const story = yield* Story.simulate(Trail.logic({

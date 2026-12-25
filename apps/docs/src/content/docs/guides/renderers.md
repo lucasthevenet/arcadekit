@@ -90,13 +90,162 @@ To combine different renderers or HTML controls, write a [`Browser` view](/guide
 - `Pixi` draws `rect`, `circle`, `text`, `sprite` and `batch` nodes inside containers. Register a bitmap with `Pixi.scene(RinkLogic).withAssets({ car: Asset.texture("/car.png") })` and draw `h.sprite("car", h.assets.car, { frame: [0, 0, 24, 16] })`. The asset store owns the bitmap. Use `Pixi.configure({ scaleMode: "nearest" })` for pixel art. Native Pixi textures retain their own sampling and ownership.
 - `Three` supports one perspective or orthographic camera per panel, defaulting to a perspective camera at `[0, 0, 5]`. For a depth-aware effect, [bind a render graph to the camera](/guides/lighting/#outline-a-world-and-leave-the-hud-alone). Boxes, planes and spheres have unit dimensions and use unlit materials unless `lit: true`. Add ambient, directional or point lights as needed. Supply your own geometry and material to `h.mesh` or `h.instances` and dispose them after their last use.
 - `Three.gltf("/car.glb")` loads a self-contained GLB or embedded glTF with the asset store. Use it in `withAssets` and pass `h.assets.car` to `h.model`. Instances have separate transforms and skeletons. The store releases shared geometry, materials and textures on eviction. External image and buffer URLs fail at decode. The store accounts for the encoded byte length. GPU memory and decoded model sizes are outside that estimate.
-- [`Vgpu`](../../../../../../packages/vgpu/README.md) submits one WebGPU frame with panels in scene order. It batches adjacent rectangles, circles and sprites sharing an image. Use `h.batch(key, image, count, write)` for explicit instance data, with `null` as the image for solid rectangles. Use `h.effect` for a prepared WGSL fragment shader or `h.draw(key, options, bindings, call)` for a custom vgpu draw. Prepare a shader with `prepareShader` from `@vgpu/wgsl/prepare`. The built-in shapes require no shader loader. `Vgpu.configure` takes the `format`, `colorSpace` and `alphaMode` of the canvas, for a float format, Display P3 or a canvas that shows the page behind it.
+- `h.model` plays the clips of a glTF model. [Animate a model](#animate-a-model) shows how.
+- [`Vgpu`](../../../../../../packages/vgpu/README.md) submits one WebGPU frame with panels in scene order. It batches adjacent rectangles, circles and sprites sharing an image. Use `h.batch(key, image, count, write)` for explicit instance data, with `null` as the image for solid rectangles. Use `h.effect` for a prepared WGSL fragment shader, `h.draw(key, options, bindings, call)` for a custom vgpu draw, or `h.frame(key, run)` to [run passes of your own](#run-compute-and-offscreen-passes-in-vgpu) before the canvas is drawn. Prepare a shader with `prepareShader` from `@vgpu/wgsl/prepare`. The built-in shapes require no shader loader. `Vgpu.configure` takes the `format`, `colorSpace` and `alphaMode` of the canvas, for a float format, Display P3 or a canvas that shows the page behind it.
 - For large groups in PixiJS and Three.js, write directly into retained particles with `h.batch(key, image, count, (particle, i) => { ... })` or instance transforms with `h.instances(key, geometry, material, count, (matrix, i) => { ... })`. Write all changing particle fields each frame. The instance callback gets a scratch matrix reset to identity for each index.
 
-**Surface lifetime.** One clock drives every surface of the page. `h.size` is the logical size of the surface a panel draws on. `Pixi.configure`, `Three.configure` and `Vgpu.configure` accept `pixelRatio` (default 1, or the display's own for a panel that [fills its element](#fill-the-window)), `background`, `antialias` and a synchronous `beforeRender` hook. The hook receives `(stage, renderer)` in PixiJS, `(scene, camera, renderer)` per panel in Three.js or `(gpu, surface)` in vgpu. Native references can change on remount or recovery. Keep them out of game state.
+**Surface lifetime.** One clock drives every surface of the page. `h.size` is the logical size of the surface a panel draws on. `Pixi.configure`, `Three.configure` and `Vgpu.configure` accept `pixelRatio` (default 1, or the display's own for a panel that [fills its element](#fill-the-window)), `background`, `antialias` and a synchronous `beforeRender` hook. The hook receives `(stage, renderer)` in PixiJS, `(scene, camera, renderer)` per panel in Three.js or `(gpu, surface)` in vgpu. Native references can change on remount or recovery. Keep them out of game state. The `gpu` of vgpu is the same in every panel of one `Vgpu.configure`, so what a hook creates on it stays until the device is lost or the game leaves the page. Use [a resource](#run-compute-and-offscreen-passes-in-vgpu) for what should go with its panel.
 
-WebGL and WebGPU startup failures use `Renderer.Unavailable` from `arcadekit/browser`. During context or device loss the game continues ticking and presentation pauses. WebGL rebuilds the visible tree on restoration. The vgpu adapter requests a new WebGPU device, then rebuilds pipelines and reuploads active images from their asset leases. For another backend, `Renderer.define({ draw, open })` combines a drawing vocabulary with a scoped device. `open` receives the canvas and its logical size, and the device draws each frame in `present`. Give the device a `resize(size, ratio)` to support `size: "fill"`. Remember the size there and change the drawing buffer in `present`, because a new buffer is blank until something is drawn on it. `Renderer.pixelRatio(settings, ratio)` is the ratio to draw with.
+WebGL and WebGPU startup failures use `Renderer.Unavailable` from `arcadekit/browser`. During context or device loss the game continues ticking and presentation pauses. WebGL rebuilds the visible tree on restoration. The vgpu adapter requests a new WebGPU device, then rebuilds pipelines and reuploads active images from their asset leases. For another backend, `Renderer.define({ draw, open })` combines a drawing vocabulary with a scoped device. `open` receives the canvas, its logical size, the length of a crossfade and the scope of the running game. The device draws each frame in `present`. What several surfaces share belongs in that last scope, which closes after all of them. Give the device a `resize(size, ratio)` to support `size: "fill"`. Remember the size there and change the drawing buffer in `present`, because a new buffer is blank until something is drawn on it. `Renderer.pixelRatio(settings, ratio)` is the ratio to draw with.
 
-Run `pnpm run test:renderers` with Playwright Chromium, `/usr/bin/chromium` or a binary selected by `CHROMIUM_PATH`. The browser checks movement, cleared pixels, object reuse, a changing resolution, an element that changes its size, five forced losses per renderer and a second mount in the same element.
+Run `pnpm run test:renderers` with Playwright Chromium, `/usr/bin/chromium` or a binary selected by `CHROMIUM_PATH`. The browser checks movement, cleared pixels, object reuse, a changing resolution, an element that changes its size, five forced losses per renderer and a second mount in the same element. For Three.js it also checks the clips of a model. For vgpu it also checks passes with depth, resources that two panels share, and a return to a panel that compiles nothing again.
 
 PixiJS 8.23's bitmap font declarations and vgpu 0.6's optional depth declarations conflict with `exactOptionalPropertyTypes`. The wgpu-matrix declarations also contain extensionless ESM imports. If you encounter these dependency errors, enable `skipLibCheck` in your TypeScript configuration.
+
+## Animate a model
+
+A model from `Three.gltf` brings its animations as clips. Give `h.model` the clips that make up the pose now, each with a time in seconds and a weight. This hiker walks and jumps:
+
+```ts
+import { Schema } from "effect"
+import { Input, Scene } from "arcadekit"
+import { Scalar } from "arcadekit/math"
+import { Three } from "@arcadekit/three"
+
+const Pad = Input.actions("Hike", {
+  Walk: Input.axis([Input.keys("KeyA", "KeyD")]),
+  Jump: Input.button([Input.key("Space")])
+})
+/** Meters the feet cover in one second of the clip, and the ticks a jump takes. */
+const pace = 1.4, airborne = 42
+
+const Hiker = Scene.simulation({
+  name: "Hiker", input: Pad,
+  model: Schema.Struct({ distance: Schema.Finite, jump: Schema.NullOr(Schema.Int) })
+})
+export const HikerLogic = Hiker.logic({
+  init: () => ({ distance: 0, jump: null }),
+  on: { Jump: $ => $.evolve({ jump: since => since ?? $.tick }) },
+  step: $ => $.evolve({
+    distance: x => x + $.input.Walk * pace / 60,
+    jump: since => since !== null && $.tick - since >= airborne ? null : since
+  })
+})
+
+export const HikerView = Three.scene(HikerLogic).withAssets({ hiker: Three.gltf("/hiker.glb") }).make({
+  size: [320, 180],
+  view: (h, model) => {
+    const distance = h.lerp(m => m.distance)
+    const jumped = model.jump === null ? 0 : h.tick + h.alpha - model.jump
+    // Six ticks from the walk into the jump, and six ticks back.
+    const jump = Scalar.clamp(Math.min(jumped, airborne - jumped) / 6, 0, 1)
+    return [
+      h.camera("eye", { position: [0, 1, 5] }),
+      h.model("hiker", h.assets.hiker, {
+        position: [distance, 0, 0],
+        clips: [
+          { name: "Walk", time: distance / pace, weight: 1 - jump },
+          { name: "Jump", time: jumped / 60, weight: jump, loop: false }
+        ]
+      })
+    ]
+  }
+})
+```
+
+- **The game keeps the time.** Nothing plays on its own, so a pause, a replay and a rollback show the right pose without extra code. A time that follows the distance keeps the feet of a walk from sliding. One that counts ticks suits a jump, and `h.alpha` makes it smooth between two ticks.
+- A clip starts over at its end. `loop: false` holds the last pose.
+- `weight` is 1 by default. It counts for each thing a clip moves, such as the rotation of one bone. Clips that move the same thing are scaled down when they add up to more than 1. Below 1 the rest comes from the model's own pose. To fade from one jump into the next, list the clip twice with two times.
+- To blend a walk into a run, show both at the same point of their stride, or the feet slide. Count the strides in the model and give each clip that count times its `duration`.
+- `h.assets.hiker.animations` has the `name` and the `duration` of every clip. A name the model lacks stops the game with an error that lists the names it has.
+- Clips can move morph targets too. A weight in `morphs` wins over them.
+- To turn a bone yourself, such as a head that follows something, do it in `beforeRender` for every frame. Once a model has played a clip, each frame starts from its own pose.
+- Once a model with a skeleton has played a clip, Three.js draws it even when the camera cannot see it, because its size changes with the pose. If there are many, leave out the ones out of view yourself with [`Visibility.frustum`](/guides/quality/).
+
+## Run compute and offscreen passes in vgpu
+
+A view of `@arcadekit/vgpu` draws into one pass on the canvas. For anything that has to happen before that pass, such as a simulation on the GPU or a picture with depth, return an `h.frame` node. This view lets snow fall over the rink:
+
+```ts
+import * as V from "vgpu"
+import { prepareShader } from "@vgpu/wgsl/prepare"
+import { Vgpu } from "@arcadekit/vgpu"
+
+const count = 512
+
+const fall = prepareShader(`
+  @group(0) @binding(0) var<storage, read_write> flakes: array<vec4f>;
+  @group(0) @binding(1) var<uniform> time: f32;
+  @compute @workgroup_size(64) fn cs_main(@builtin(global_invocation_id) id: vec3u) {
+    let start = fract(sin(f32(id.x + 1) * vec3f(12.99, 78.23, 37.72)) * 4375.85);
+    flakes[id.x] = vec4f(start.x, fract(start.y + (0.006 - 0.004 * start.z) * time), start.z, 1);
+  }
+`)
+const snow = prepareShader(`
+  @group(0) @binding(0) var<storage, read> flakes: array<vec4f>;
+  struct Corner { @builtin(position) at: vec4f, @location(0) shade: f32 }
+  @vertex fn vs_main(@builtin(vertex_index) i: u32, @builtin(instance_index) which: u32) -> Corner {
+    let corners = array(vec2f(-1, -1), vec2f(1, -1), vec2f(0, 1));
+    let flake = flakes[which];
+    let center = flake.xy * vec2f(2, -2) + vec2f(-1, 1);
+    return Corner(vec4f(center + corners[i] * (0.04 - 0.03 * flake.z), flake.z, 1), 1 - 0.6 * flake.z);
+  }
+  @fragment fn fs_main(corner: Corner) -> @location(0) vec4f { return vec4f(vec3f(corner.shade), 1); }
+`)
+const show = prepareShader(`
+  @group(0) @binding(0) var picture: texture_2d<f32>;
+  @fragment fn fs_main(@builtin(position) at: vec4f) -> @location(0) vec4f {
+    return textureLoad(picture, vec2u(at.xy), 0);
+  }
+`)
+
+const flakes = Vgpu.resource(gpu => V.storage(gpu, 16 * count))
+const picture = Vgpu.resource(gpu => V.target(gpu, { size: [1, 1], depth: true, clearColor: [0, 0, 0, 0] }))
+const falling = Vgpu.resource((gpu, use) => V.compute(gpu, fall, { set: { flakes: use(flakes) } }))
+const drawing = Vgpu.resource((gpu, use) =>
+  V.draw(gpu, { shader: snow, vertices: 3, instances: count, set: { flakes: use(flakes) } }))
+
+const snowy = Vgpu.scene(RinkLogic).make({
+  size: [320, 180],
+  view: h => [
+    h.circle("skater", { x: h.lerp(m => m.x), y: 90, radius: 8, fill: 0x52dfc4 }),
+    h.frame("snow", ({ frame, use, surface }) => {
+      use(picture).resize(surface.size)
+      use(falling).set({ time: h.tick + h.alpha })
+      frame.computePass(pass => pass.dispatch(use(falling), count / 64))
+      frame.pass(use(picture), use(drawing))
+    }),
+    h.effect("show", show, { picture })
+  ]
+})
+```
+
+`Vgpu.resource(make)` describes something that lives on the GPU. Create it once, outside the view. The adapter calls `make` when a view first uses the resource, and hands the same value to every view after that.
+
+- **Use it in a frame.** `use(picture)` in the callback of `h.frame` is the target itself. The callback also gets the open vgpu `frame`, the `gpu` and the `surface` of the canvas. It can read everything the view can, such as the model, `h.tick` and `h.alpha`.
+- **Bind it to a shader.** Pass the resource itself in the bindings of `h.effect` and `h.draw`, as in `{ picture }`. When you need a part of a resource, or a value that a frame node has just computed, pass a function instead, as in `use => ({ picture: use(history).newest })`. It runs after all frame nodes.
+- **Build it from others.** `make` receives `use` as its second argument.
+
+The callbacks run in the order of the view, and all of them run before the canvas is drawn. So a frame node may come before or after the nodes that show its result. A callback runs each time the panel is drawn, and not when [the view runs without drawing](/guides/scene/#a-view-also-runs-without-drawing). Keep what the rules of the game depend on in the model.
+
+**Lifetime.** A node keeps every resource it has used until the node goes away. The adapter then releases the ones that no node of any panel keeps, at the end of the next frame it draws. It calls `dispose` or `destroy` on the value. For a value that has neither, such as an object with several targets, pass a function that releases it:
+
+```ts
+const history = Vgpu.resource(gpu => ({
+  newest: V.target(gpu, { size: [320, 180] }),
+  previous: V.target(gpu, { size: [320, 180] })
+}), ({ newest, previous }) => {
+  newest.color.destroy()
+  previous.color.destroy()
+})
+```
+
+While no panel draws, such as in an HTML menu after a match, the last panel's resources and images stay in GPU memory. The next panel can then take them over.
+
+After the GPU device is lost, the adapter calls `make` again on the new one. Do not keep a value outside the callback, because it belongs to one device.
+
+### Share one device between panels
+
+Every panel of one `Vgpu.configure` draws with the same device, from the first panel until the game leaves the page. A game that goes from its title to a match and back compiles each pipeline once. Two panels on the page at the same time share the resources they both use, and an image that both draw is uploaded once.
+
+Call `Vgpu.configure` once for a game and use what it returns for every panel. Each call has a device of its own. The `clock` of vgpu counts the frames of every panel on a device, so take the time from `h.tick` and `h.alpha`. Panels of `Vgpu.scene` share the device of the default settings.

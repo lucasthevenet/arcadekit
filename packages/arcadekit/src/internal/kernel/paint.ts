@@ -97,6 +97,8 @@ export interface Surface {
 export class Painting extends Context.Service<Painting, {
   readonly add: (surface: Surface) => Effect.Effect<void, never, Scope.Scope>
   readonly fail: (error: Failure) => void
+  /** Closes after every surface of this host. An adapter keeps what its surfaces share in it. */
+  readonly host: Scope.Scope
   /** Follow the canvas of a panel that fills its element at a node, for as long as the scope lives. */
   readonly fill: (
     canvas: HTMLCanvasElement, path: string, panel: Sight["place"]
@@ -107,13 +109,14 @@ export class Painting extends Context.Service<Painting, {
  * Open a registry for one host. `draw` paints every mounted surface in mount order. `resized` hears that a panel that
  * fills its element has another size, before it is drawn at that size.
  */
-export function painting(resized: () => void) {
+export function painting(resized: () => void, host: Scope.Scope) {
   const surfaces = new Set<Surface>()
   const filled = new Set<ReturnType<typeof fill> & { readonly path: string; readonly panel: Sight["place"] }>()
   let failure: Failure | undefined
   let newest: Parameters<Surface["draw"]> | undefined
   const service = Painting.of({
     fail: error => { failure ??= error },
+    host,
     fill: (canvas, path, panel) =>
       Effect.acquireRelease(
         Effect.sync(() => {
@@ -279,27 +282,44 @@ interface Pair {
   readonly previous?: unknown
 }
 
+type Read = (model: unknown) => unknown
+type Mix = (previous: unknown, now: unknown, alpha: number) => unknown
+const numbers = (previous: number, now: number, alpha: number) => previous + alpha * (now - previous)
+
 /**
- * `lerp` over one set of reads. It is given the read alone for the model of the view's own scene, else the scene first
- * and the key of a member between the two.
+ * `between` and `lerp` over one set of reads. Each is given the read alone for the model of the view's own scene, else
+ * the scene first and the key of a member between the two. A view calls them for every number it draws, so they share
+ * a function of fixed arguments.
  */
-const lerping = (alpha: number, { get, was }: Reads, own?: Pair) => (...given: readonly unknown[]) => {
-  const read = given.at(-1) as (model: unknown) => number
-  const [scene, key] = given.slice(0, -1) as [{ readonly name: string }?, unknown?]
-  const at = key === undefined ? undefined : String(key)
-  const now = scene === undefined ? own?.model : get(scene.name, at)
-  if (now === undefined) return undefined
-  const start = read((scene === undefined ? own?.previous : was?.(scene.name, at)) ?? now)
-  return start + alpha * (read(now) - start)
+function blending(alpha: number, { get, was }: Reads, own?: Pair) {
+  // Nothing is blended from a tick that had no value. For `lerp` that is also `null`, which no number stands for.
+  const blend = (read: Read, mix: Mix, [scene, key]: readonly unknown[], none?: null) => {
+    const name = (scene as { readonly name: string } | undefined)?.name
+    const at = key === undefined ? undefined : String(key)
+    const now = name === undefined ? own?.model : get(name, at)
+    if (now === undefined) return undefined
+    const previous = name === undefined ? own?.previous : was?.(name, at)
+    return mix(read(previous === undefined || previous === none ? now : previous), read(now), alpha)
+  }
+  return {
+    between: (...given: unknown[]) => {
+      const mix = given.pop() as Mix, read = given.pop() as Read
+      return blend(read, mix, given)
+    },
+    lerp: (...given: unknown[]) => {
+      const read = given.pop() as Read
+      return blend(read, numbers as Mix, given, null)
+    }
+  }
 }
 
 /** What a view reads of its own model and of other scenes, in both states of a session, drawn `alpha` into the tick. */
 function readable(at: Reads & Pair & OtherState, alpha: number) {
   const { predicted, confirmed } = otherState(at)
   return {
-    get: byName(at.get), all: byName(at.all), lerp: lerping(alpha, at, at),
-    ...(at.predicted && { predicted: { ...predicted, lerp: lerping(alpha, at.predicted) } }),
-    ...(at.confirmed && { confirmed: { ...confirmed, lerp: lerping(alpha, at.confirmed, at.confirmed) } })
+    get: byName(at.get), all: byName(at.all), ...blending(alpha, at, at),
+    ...(at.predicted && { predicted: { ...predicted, ...blending(alpha, at.predicted) } }),
+    ...(at.confirmed && { confirmed: { ...confirmed, ...blending(alpha, at.confirmed, at.confirmed) } })
   }
 }
 
@@ -339,7 +359,9 @@ const Paint = Mount.make(
     Effect.gen(function*() {
       const registry = yield* Painting
       const panel = args.panel as Painted<unknown, unknown, unknown, unknown> & {
-        readonly open: (canvas: HTMLCanvasElement, size: Size) => Effect.Effect<Device, unknown, Scope.Scope>
+        readonly open: (
+          canvas: HTMLCanvasElement, size: Size, host: Scope.Scope
+        ) => Effect.Effect<Device, unknown, Scope.Scope>
       }
       const name = panel.scene.name
       let snapshot = args.snapshot as Snapshot
@@ -355,7 +377,7 @@ const Paint = Mount.make(
         // A device needs a size to start with, and a panel that nobody can see has nothing to draw.
         if (filled && !filled.size()) yield* Effect.promise(() => filled.shown)
         const sized = () => filled ? filled.size()! : panel.size as Size
-        const device = yield* Effect.mapError(panel.open(canvas, sized()), cause =>
+        const device = yield* Effect.mapError(panel.open(canvas, sized(), registry.host), cause =>
           cause instanceof Unavailable ? cause : new Unavailable({ backend: name, cause }))
         if (filled && !device.resize) {
           return yield* new Unavailable({
@@ -459,7 +481,7 @@ export interface Make<S extends Shape, U, B, R, H, N, X, W> {
      * What this panel shows. It runs once per displayed frame to draw, and once per commit **without drawing**, to
      * learn which children it places. Then `h.cost` is 0 and `h.alpha` is 1, and what it returns is thrown away. So keep
      * it free of side effects: whatever has to happen once per frame, such as moving a film on or using up a camera
-     * cut, belongs in a callback that draws, like the one of `h.paint` on a canvas or `beforeRender` of a GPU renderer.
+     * cut, belongs in a callback that draws, like the one of `h.paint` on a canvas, `h.frame` in vgpu or `beforeRender`.
      * A panel that fills its element is drawn a second time in a frame that resizes it.
      */
     readonly view: (h: Helper<S, U, B, H, N, Also> & X, model: S["model"]) => A
@@ -601,8 +623,8 @@ export function painter<H, N, F>(adapter: Adapter<H, N, F>) {
           ...(size && {
             size,
             surface: surfaceAt,
-            open: (canvas: HTMLCanvasElement, first = size as Size) =>
-              Effect.map(adapter.open(canvas, first, crossfadeMs), device => ({
+            open: (canvas: HTMLCanvasElement, first = size as Size, host: Scope.Scope) =>
+              Effect.map(adapter.open(canvas, first, crossfadeMs, host), device => ({
                 present: (nodes: readonly N[], id: number, behind: number, time: number) =>
                   device.present(nodes.length === 0 ? [] : [{ id, nodes }], behind, time),
                 ...(device.resize && { resize: device.resize.bind(device) })

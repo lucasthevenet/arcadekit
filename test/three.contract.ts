@@ -10,6 +10,8 @@ Three.scene(SprintLogic).withAssets({ car: Three.gltf("car.glb"), png: Art.car }
     h.camera("wrong", { position: [0, 1] })
     // @ts-expect-error renderer-specific vocabulary
     h.sprite("wrong", h.assets.png)
+    // @ts-expect-error the game says at which time of the clip it is
+    h.model("wrong", h.assets.car, { clips: [{ name: "Drive" }] })
     return h.group("race", h.camera("eye"), h.model("car", h.assets.car, { position: [0, 0, -model.x] }))
   }
 })

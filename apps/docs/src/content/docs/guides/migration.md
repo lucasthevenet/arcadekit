@@ -99,7 +99,7 @@ A press used to submit a message. Now it is input, like everything a player does
 | `h.local` with `Browser.scene(logic, { model })` | A local scene the view adds with `h.place(View)` |
 | `h.viewport(Track, { input: false })` | `pointer-events: none` in CSS |
 
-Canvas, Pixi, Three and vgpu views keep their drawing commands and `make({ size, view })`. They no longer take `profiles`. A renderer view reads actions from `h.input` and an HTML view reads them from `h.actions`, because `h.input` is an HTML element there.
+Canvas, Pixi, Three and vgpu views keep their drawing commands and `make({ size, view })`. They no longer take `profiles`. A renderer view reads actions from `h.input` and an HTML view reads them from `h.actions`, because `h.input` is an HTML element there. All panels of one `Vgpu.configure` now share a device, so what you create in its `beforeRender` no longer goes with its panel. Use [`Vgpu.resource`](/guides/renderers/#run-compute-and-offscreen-passes-in-vgpu) for that.
 
 A custom renderer no longer implements `resize`. Its `open` receives the size once.
 

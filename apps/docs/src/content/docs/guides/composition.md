@@ -197,7 +197,7 @@ const play = (element: Element) => Effect.scoped(Browser.run(AppView, element, {
 
 A view reads the scenes its logic lists in `uses`. It can list more of its own with `make({ uses: [Camera], view })`. The view of a simulation may read a local scene this way, for example to draw from the angle this player chose. The simulation still knows nothing about it. `h.get(Camera)` may be `undefined`, because nothing promises that the camera is mounted.
 
-A renderer draws between two ticks, so its view can also blend what it reads. `h.lerp(Camera, c => c.angle)` gives the number between the last tick and this one, and `h.lerp(Boat, key, b => b.x)` does it for one member of a collection. An HTML view is drawn once per tick and has no `h.lerp`.
+A renderer draws between two ticks, so its view can also blend what it reads. `h.lerp(Camera, c => c.angle)` gives the number between the last tick and this one, and `h.lerp(Boat, key, b => b.x)` does it for one member of a collection. `h.between` blends [what is not one number](/guides/multiplayer/#blend-an-angle-a-rotation-or-a-list). An HTML view is drawn once per tick and has neither.
 
 Define views outside `view` when they hold a renderer, so the canvas survives from one commit to the next. Keep `view` pure. A headless run also calls it, to learn which scenes it places.
 

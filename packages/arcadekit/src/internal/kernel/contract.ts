@@ -19,6 +19,7 @@ import { sync } from "../data.js"
 import { pressable } from "../input.js"
 import { jsonOf } from "../json.js"
 import { Id as PlayerId } from "../../Player.js"
+import { checkOf } from "./checks.js"
 import type { Child as Selection_, Model, Record_, Transition as Change, Turn } from "./records.js"
 import { DraftOf, draftOf } from "./turn.js"
 
@@ -223,10 +224,13 @@ interface LerpOwn<S extends Shape, A> {
   (read: (model: S["model"]) => number): A
 }
 
+/** Nothing is blended where `get` gives `undefined`: the scene may not be there, or share that. */
+type Blended<U, C, B> = C extends Mandatory<U> ? undefined extends ShapeIn<C>["shares"] ? B | undefined : B : B | undefined
+
 /** Blend one number of what a scene shares, read as `get` beside it reads that scene. */
 interface LerpUsed<U> {
   <C extends Exclude<Readable<Used<U>>, Collection>>(scene: C, read: (shared: ShapeIn<C>["shares"]) => number):
-    C extends Mandatory<U> ? number : number | undefined
+    Blended<U, C, number>
   <C extends Extract<Readable<Used<U>>, Collection>>(
     scene: C, key: ShapeIn<C>["key"], read: (shared: ShapeIn<C>["shares"]) => number
   ): number | undefined
@@ -243,8 +247,39 @@ interface LerpSession<U> {
 }
 
 /**
- * `lerp` beside every read of a view that is drawn between two ticks, which is a renderer's. An HTML view is drawn once
- * per commit and has nothing to blend.
+ * What to show of a value `alpha` of the way from `previous`, which the last tick showed, to `now`. The two are the same
+ * when the scene was not there at the last tick.
+ */
+type Mix<A, B> = (previous: A, now: A, alpha: number) => B
+
+/** Blend any value of a model. Without a scene before it, `read` is given the model of the view's own scene. */
+interface BetweenOwn<S extends Shape, None = never> {
+  <A, B>(read: (model: S["model"]) => A, mix: Mix<A, B>): B | None
+}
+
+/** Blend any value of what a scene shares, read as `get` beside it reads that scene. */
+interface BetweenUsed<U> {
+  <C extends Exclude<Readable<Used<U>>, Collection>, A, B>(
+    scene: C, read: (shared: ShapeIn<C>["shares"]) => A, mix: Mix<A, B>
+  ): Blended<U, C, B>
+  <C extends Extract<Readable<Used<U>>, Collection>, A, B>(
+    scene: C, key: ShapeIn<C>["key"], read: (shared: ShapeIn<C>["shares"]) => A, mix: Mix<A, B>
+  ): B | undefined
+}
+
+/** The same for the state of a session that this view does not read by itself. */
+interface BetweenSession<U> {
+  <C extends Exclude<Extract<Readable<Used<U>>, Visible<"simulation">>, Collection>, A, B>(
+    scene: C, read: (shared: ShapeIn<C>["shares"]) => A, mix: Mix<A, B>
+  ): B | undefined
+  <C extends Extract<Readable<Used<U>>, Visible<"simulation"> & Collection>, A, B>(
+    scene: C, key: ShapeIn<C>["key"], read: (shared: ShapeIn<C>["shares"]) => A, mix: Mix<A, B>
+  ): B | undefined
+}
+
+/**
+ * `lerp` and `between` beside every read of a view that is drawn between two ticks, which is a renderer's. An HTML view
+ * is drawn once per commit and has nothing to blend.
  */
 export type Blending<S extends Shape, U, Also> =
   BlendingOf<S, U | { readonly [I in keyof Also]: Optional<Also[I]> }>
@@ -260,9 +295,23 @@ type BlendingOf<S extends Shape, U> = {
    * the two are the same and the scene stands still. A scene that was not there is shown where it is.
    */
   readonly lerp: LerpOwn<S, number> & LerpUsed<U>
+  /**
+   * `lerp` for anything that is not one number: a rotation, an angle, a position, a list whose things come and go.
+   *
+   * `h.between(m => m.facing, Quat.slerp)` hands `mix` what `read` gives of the previous model, what it gives of this
+   * one, and `alpha`, and returns what `mix` does. Name another scene in front, as in `lerp`. `mix` sees both values, so
+   * it is also where a thing that was put somewhere else is kept from flying there. A view may run more than once for a
+   * frame, so `read` and `mix` must be pure.
+   */
+  readonly between: BetweenOwn<S> & BetweenUsed<U>
 } & (S["tier"] extends "local"
-  ? { readonly predicted: { readonly lerp: LerpSession<U> } }
-  : { readonly confirmed: { readonly lerp: LerpOwn<S, number | undefined> & LerpSession<U> } })
+  ? { readonly predicted: { readonly lerp: LerpSession<U>; readonly between: BetweenSession<U> } }
+  : {
+    readonly confirmed: {
+      readonly lerp: LerpOwn<S, number | undefined> & LerpSession<U>
+      readonly between: BetweenOwn<S, undefined> & BetweenSession<U>
+    }
+  })
 
 /** What one scene may send another. From outside, only a player's input reaches a simulation. */
 type Sendable<From extends Tier, C> = From extends "local"
@@ -820,8 +869,6 @@ function held(name: string): Record_ {
   return made
 }
 
-const strict = { onExcessProperty: "error" } as const
-
 function compile(compiled: Compiled, program: Program_): Record_ {
   const options = compiled.options as Options & Pick<Record_, "shares" | "invariants">
   const uses = program.uses?.map(nameOf)
@@ -887,8 +934,8 @@ function compile(compiled: Compiled, program: Program_): Record_ {
     ...(some(on) && { on: Object.freeze(on) }),
     ...(program.step && { step: wrapped(program.step, compiled) }),
     checks: Object.freeze({
-      ...(options.model && { model: Schema.decodeUnknownSync(Schema.toType(options.model), strict) }),
-      ...(options.props && { props: Schema.decodeUnknownSync(Schema.toType(options.props), strict) })
+      ...(options.model && { model: checkOf(options.model) }),
+      ...(options.props && { props: checkOf(options.props) })
     }),
     codecs: Object.freeze({
       ...(options.model && { model: options.model }),

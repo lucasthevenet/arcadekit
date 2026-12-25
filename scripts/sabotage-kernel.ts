@@ -32,7 +32,15 @@ const rules: readonly Sabotage[] = [
     file: "internal/kernel/program.ts",
     edits: [["        judge(child.scene, made.node, child.props ?? {}, state.tick, made.next.live)\n", ""]] },
   { rule: "a model its own schema refuses is committed", breaks: "refuses a model or props its own schema refuses",
-    file: "internal/kernel/program.ts", edits: [["check?.(value)", "void check"]] },
+    file: "internal/kernel/program.ts", edits: [["check?.(value, held)", "void check"]] },
+  { rule: "a field that a tick adds is not looked up in the schema", breaks: "refuses in a later tick",
+    file: "internal/kernel/checks.ts", edits: [["if (!field?.fits(", "if (field && !field.fits("]] },
+  { rule: "a field that a tick takes away is not missed", breaks: "refuses in a later tick",
+    file: "internal/kernel/checks.ts", edits: [["(!optional || name in now)", "(optional && name in now)"]] },
+  { rule: "a tick that adds to a list is taken at its word", breaks: "refuses in a later tick",
+    file: "internal/kernel/checks.ts", edits: [["i < before.length ? before[i] : nothing", "i < before.length ? before[i] : value[i]"]] },
+  { rule: "a rule over a whole value is not asked again", breaks: "refuses in a later tick",
+    file: "internal/kernel/checks.ts", edits: [["if (ast.checks || ast.encoding)", "if (ast.encoding)"]] },
   { rule: "a handler can write into a commit", breaks: "freezes a commit",
     file: "internal/kernel/program.ts", edits: [
       ["        if (part === \"props\" || last === undefined) freeze(value)\n", ""], ["own.model = freeze(end.model)", "own.model = end.model"]

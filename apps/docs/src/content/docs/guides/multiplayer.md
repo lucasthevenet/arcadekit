@@ -278,6 +278,44 @@ A blend starts from what the last tick **showed**, not from what a rollback late
 
 A teleport is blended like any other movement. Read `get` instead of `lerp` for a tick in which a thing should jump.
 
+### Blend an angle, a rotation or a list
+
+`lerp` blends one number. `between` blends anything else. It reads a scene the way `lerp` does, and takes one more function at the end. That function gets the value the last tick showed, the value now, and how far the display is between the two, from 0 to 1. What it returns is what `between` returns.
+
+```ts
+import { Scalar } from "arcadekit/math"
+
+const Crate = Schema.Struct({ id: Schema.Int, x: Schema.Finite })
+const Belt = Scene.simulation({
+  name: "Belt",
+  model: Schema.Struct({ heading: Schema.Finite, crates: Schema.Array(Crate) })
+})
+const BeltLogic = Belt.logic({ init: () => ({ heading: 0, crates: [] }) })
+const BeltView = Canvas.scene(BeltLogic).make({
+  size: [320, 180],
+  view: h => {
+    const heading = h.between(m => m.heading, Scalar.lerpAngle)
+    const crates = h.between(m => m.crates, (before, now, alpha) => {
+      const last = new Map(before.map(({ id, x }) => [id, x]))
+      return now.map(({ id, x }) => ({ id, x: Scalar.lerp(last.get(id) ?? x, x, alpha) }))
+    })
+    return [
+      h.circle("compass", {
+        x: 160 + 20 * Math.sin(heading), y: 40 - 20 * Math.cos(heading), radius: 4, fill: "#137c72"
+      }),
+      ...crates.map(({ id, x }) =>
+        h.rect(`crate-${id}`, { x, y: 90, width: 16, height: 16, fill: "#137c72" }))
+    ]
+  }
+})
+```
+
+`Scalar.lerpAngle`, `Vec2.lerp`, `Vec3.lerp` and `Quat.slerp` from [`arcadekit/math`](/guides/math/) fit as they are. An angle and a rotation then turn the short way round.
+
+A list has to match its things by their id, because one may come or go between two ticks. Above, a crate that has just come is drawn where it is. The function sees both values, so it can also spot a teleport and return the value now. Read the whole model with `h.between(m => m, …)` to blend many fields in one go, or to compare a tick counter and not blend across a restart.
+
+`h.predicted.between` and `h.confirmed.between` blend the other state. Keep the function pure, because a view can run more than once for a frame.
+
 ## Resolve every player in one scene
 
 Some rules need the controls of all players at the same moment. In a fighting game, two punches in one tick must both land. Leave out the key, so that all members share one scene, and read `$.seats` in `step`.
@@ -452,12 +490,12 @@ Write the pause into the rules instead when the rules decide about it, such as a
 ## Transport and recovery
 
 - Authenticate the caller before you call `host.admit`. The host drops a frame that names another member. It ignores every message in a client's frame, and a choice that no scene of that member lists or whose data does not fit.
-- Commits from host to client need an ordered, reliable transport. Frames from client to host may arrive out of order or more than once. A frame that never arrives is gone, with the presses in it. A WebSocket satisfies both directions.
+- Commits from host to client need an ordered, reliable transport. Frames from client to host may arrive out of order or more than once. A frame that never arrives is gone, with the presses in it. A WebSocket satisfies both directions. So does a [direct link between two browsers](#connect-two-browsers-without-a-server), which has a channel for each.
 - A frame can take 65,536 characters. A host gives up a peer that sends too many packets between two ticks or whose link falls too far behind. The [limits](/guides/server/#bound-network-work) are listed with the server.
 - The host fingerprints the state every `checkpointInterval` ticks, 60 by default, and the client compares. A difference stops the client, and its link reports `desynced`. Join again to recover. A fingerprint detects drift. It does not authenticate anybody.
 - To reconnect, open a new connection and serve it on the same [seat](/guides/server/). The start packet carries the current checkpoint.
 
-Run `pnpm run test:multiplayer` for a Node host and two Chromium clients exchanging delayed, duplicated and reordered frames over HTTP.
+Run `pnpm run test:multiplayer` for a Node host and two Chromium clients exchanging delayed, duplicated and reordered frames over HTTP. It also plays a match between two Chromium pages over WebRTC, without a server.
 
 ### Share an ordered connection
 
@@ -475,6 +513,96 @@ Each direction allows 1 MiB of UTF-8 per framed packet, 64 pending packets or 2 
 ### Keep private notices outside gameplay
 
 For chat, use the `social` route for posts and incoming messages. Derive the author from the authenticated connection and check membership before delivery. Keep the panel in a separate, unrecorded local session. Every rollback peer receives the gameplay state, and recording a local panel can capture its model, commands and messages.
+
+## Connect two browsers without a server
+
+Two players can play over a direct WebRTC link. One of the two pages hosts the match and plays in it. That page opens the link with `Transport.invite`. The other page joins with `Transport.accept`.
+
+### Carry two strings between the pages
+
+Two pages cannot find each other by themselves. The hosting page makes an invite, and the joining page answers with a reply. Each is one line of text. Your game carries both, through its own server, in a chat message, or by copy and paste. Arcadekit contacts no service for this.
+
+In this example, `post` is the part your game supplies:
+
+```ts
+/** Carries text to the other page and back. */
+interface Post {
+  readonly send: (text: string) => Effect.Effect<void>
+  readonly receive: Effect.Effect<string>
+}
+declare const post: Post
+
+const duel = { signature: "race/1" }
+const link = { iceServers: [{ urls: "stun:stun.example.com:3478" }] }
+
+/** For the page that hosts. It plays member "0". */
+const HostRoom = Layer.succeed(Session.Transport)(Session.Transport.of({
+  join: room => Effect.gen(function*() {
+    const host = yield* SessionHost.host(
+      Session.online(TrackLogic, { room, seats: 2 }), { match: room, ...duel }
+    )
+    const [here, there] = yield* Transport.pair()
+    yield* host.serve("0", there)
+    const guest = yield* Transport.invite(
+      invite => Effect.andThen(post.send(invite), post.receive), link
+    )
+    yield* host.serve("1", guest)
+    yield* Effect.forkScoped(SessionHost.pace(host))
+    return { connection: here, member: "0", ...duel }
+  })
+}))
+
+/** For the page that joins. It plays member "1". */
+const GuestRoom = Layer.succeed(Session.Transport)(Session.Transport.of({
+  join: () => Effect.gen(function*() {
+    const invite = yield* post.receive
+    const connection = yield* Transport.accept(invite, post.send, link)
+    return { connection, member: "1", ...duel }
+  })
+}))
+```
+
+Give each page its layer. Both pages select the same `Session.online` child with the same `room`, so the rest of the game does not know which page hosts.
+
+- **Waiting for the reply** has no time limit. The link of the hosting page stays `connecting` until the reply arrives.
+- **After the reply is sent**, the joining page waits `openTimeoutMs`, 10 seconds by default. When a person has to paste the reply, pass a longer time, such as `300_000`.
+- **One invite connects one page.** Call `Transport.invite` again for another guest, or for a guest who comes back.
+- **Whoever answers the invite joins the match.** Send it only to the player it is for.
+- **Each player can learn the other's IP address.** A direct link cannot hide it.
+
+### Give the pages a way through their routers
+
+Without `iceServers`, the pages usually find each other only on the same network. Between two homes, each page needs a STUN server to learn its public address. Arcadekit has no default, so name one you run or may use.
+
+Some networks allow no direct link at all. A TURN server relays the packets there. Arcadekit does not provide one. If you have one, add it to `iceServers` with its `username` and `credential`. If the pages find no way through, the link is `lost`.
+
+### What a hosting player could cheat with
+
+The authority runs in the browser of one of the players, and that player can change the code in it. The guest cannot check what the host does. A hosting player could:
+
+- **Change, delay or drop the guest's input.** The host decides which input belongs to each tick. The guest sees a correction, the same as on a slow link.
+- **Wait for the guest's input** for a tick before choosing their own.
+- **Choose the start.** The host sends the seed and the first state of the match.
+- **Invent the answers of policies.** Every `Message.authority` comes from the host, such as a reward or a card that a service dealt.
+- **Report any result** to your server.
+- **Pause for as long as they like.** If you allow [pauses](#pause-a-match-together), the host counts the seconds each player has left.
+- **End the match** when they are about to lose.
+
+A host also has an advantage without cheating. Their own input takes no trip over the network, so it is confirmed sooner.
+
+The guest's page still applies the rules itself to the input the host confirms. A host whose state no longer follows from that input makes the link `desynced`, unless their changed code hides it.
+
+Every player of a rollback match can read its whole state, whoever hosts. [Replication](/guides/replication/) hides state from the guest, but never from the host.
+
+Use a direct link for matches between friends. Run the host on [your own server](/guides/server/) for rankings, prizes and matches between strangers.
+
+### When a page leaves or is hidden
+
+- **The host leaves.** The match ends, and the guest's link becomes `lost`. If the host leaves the match or closes the page, that happens at once. If their browser crashes or their network fails, it takes longer, about 17 seconds in Chromium.
+- **The guest leaves.** The match goes on, and the guest's member plays neutral.
+- **The host hides the page.** Browsers slow the timers of a hidden page. In Chromium a match at 60 ticks a second falls to about 5, for both players. Ask the hosting player to keep the page in front.
+
+A packet can take 256 KiB. The first one holds the whole state of the match, so a very large world cannot start over a direct link.
 
 ## Membership changes
 
