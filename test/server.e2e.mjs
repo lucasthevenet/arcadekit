@@ -63,8 +63,9 @@ test("two pages share one court over a WebSocket", async ({ browser }) => {
     assert.equal(await left.page.textContent("#right"), "CPU")
     const right = await open()
     await left.page.waitForFunction(() => document.querySelector("#right").textContent === "Player 2")
-    await right.page.waitForFunction(() => document.querySelector("#left").textContent === "Player 1")
-    assert.equal(await right.page.textContent("#right"), "You")
+    // The second page may be live a few ticks before the room admits it, and until then it sees the court play its side.
+    await right.page.waitForFunction(() => document.querySelector("#right").textContent === "You")
+    assert.equal(await right.page.textContent("#left"), "Player 1")
     assert.equal(JSON.parse(left.packets[0]).player, "0")
     assert.equal(JSON.parse(right.packets[0]).player, "1")
 
