@@ -147,6 +147,8 @@ Nothing was removed. The tests and examples from before pass unchanged.
 
 The cost grows in line with the number of entities. A correction in an online match runs several ticks in one frame, so a match with rollback can afford fewer. A few hundred scenes are fine for a local game. Use rows for crowds.
 
+A game that uses none of this pays about 1 µs more per tick, from about 16 to 17 µs in `bench/tick.ts`. A rollback of 12 ticks goes from about 190 to 205 µs.
+
 ## Next to the ECS
 
 Scenes do not replace systems. A rule for one kind of entity goes in its scene. A rule that concerns many kinds alike, such as gravity wells or a flock, is a system, and it moves scenes and rows without knowing which is which.
