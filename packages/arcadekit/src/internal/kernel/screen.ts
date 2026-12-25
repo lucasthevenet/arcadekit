@@ -48,7 +48,10 @@ export interface Snapshot extends OtherState {
   /** The commit this snapshot is of. */
   readonly tick: number
   readonly model: unknown
-  /** The model at the commit before this one, for a view that interpolates. Absent on the node's first commit. */
+  /**
+   * The model as the tick before this one showed it, for a view that interpolates. No rollback rewrites it. Absent on
+   * the node's first commit.
+   */
   readonly previous?: unknown
   /** This scene's ECS world, for a view that draws it. Only a scene that declares one has it. */
   readonly world?: unknown

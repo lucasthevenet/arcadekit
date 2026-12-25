@@ -62,20 +62,30 @@ function lookup(reader: Live, name: string): readonly Live[] {
 }
 
 /** What a scene shows the others: its `shares`, the only public projection of its model and props, or its model. */
-export const sharing = ({ scene, props }: Live, model: unknown) => scene.shares ? scene.shares({ model, props }) : model
+export const sharing = ({ scene, props }: Pick<Live, "scene" | "props">, model: unknown) =>
+  scene.shares ? scene.shares({ model, props }) : model
 
-/** The reads of one node. It is looked for at each read, because most views and handlers read nothing. */
-export const readsOf = (reader: () => Live | undefined, read: (target: Live) => unknown): Reads => ({
-  get: (scene, key) => {
+/**
+ * The reads of one node. It is looked for at each read, because most views and handlers read nothing. `was` reads a
+ * scene as the tick before showed it.
+ */
+export function readsOf(
+  reader: () => Live | undefined, read: (target: Live) => unknown, was?: (target: Live) => unknown
+): Reads {
+  const one = (answer: (target: Live) => unknown): Reads["get"] => (scene, key) => {
     const from = reader()
     const target = from && lookup(from, scene).find(it => key === undefined || it.node.key === key)
-    return target && read(target)
-  },
-  all: scene => {
-    const from = reader()
-    return new Map(from && lookup(from, scene).map(it => [it.node.key, read(it)]))
+    return target && answer(target)
   }
-})
+  return {
+    get: one(read),
+    all: scene => {
+      const from = reader()
+      return new Map(from && lookup(from, scene).map(it => [it.node.key, read(it)]))
+    },
+    ...(was && { was: one(was) })
+  }
+}
 
 /** One handler call: everything the links it builds have in common. */
 export interface Call {

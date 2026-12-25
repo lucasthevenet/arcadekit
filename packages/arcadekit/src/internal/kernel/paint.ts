@@ -23,10 +23,10 @@ import { Asset, type Manifest } from "../../assets/index.js"
 import { leases, type Leases, type Values } from "./leases.js"
 import { compiledOf, recordOf } from "./contract.js"
 import type {
-  AnyContract, Logic, LogicIn, Placement as Put, Provides, Reading, SelectedNames, Shape, ShapeOfLogic
+  AnyContract, Blending, Logic, LogicIn, Placement as Put, Provides, Reading, SelectedNames, Shape, ShapeOfLogic
 } from "./contract.js"
 import { hash } from "./records.js"
-import type { Child, Link, Model, Placement, Seen, Sight } from "./records.js"
+import type { Child, Link, Model, OtherState, Placement, Reads, Seen, Sight } from "./records.js"
 import { draw } from "./sights.js"
 import { otherState, raisable, reading, Sent } from "./screen.js"
 import type { AlreadySelected, Seat, Screen, Snapshot } from "./screen.js"
@@ -155,6 +155,7 @@ type Draw<E, H, N> = [Extract<E, readonly unknown[]>] extends [never]
 export type Helper<S extends Shape, U, B, H, N, Also = readonly []> =
   & H
   & Reading<S, U, Also>
+  & Blending<S, U, Also>
   & {
     readonly key: S["key"]
     readonly props: S["props"]
@@ -175,8 +176,6 @@ export type Helper<S extends Shape, U, B, H, N, Also = readonly []> =
      * runs without drawing, and the controller skips a zero.
      */
     readonly cost: number
-    /** Read one number of the model at `alpha` between the previous commit and this one. */
-    readonly lerp: (read: (model: S["model"]) => number) => number
     /** The stations of this machine and the roster member each one plays. */
     readonly seats: readonly Seat[]
     /** What the axes and buttons of this scene's `input` read, after routing. */
@@ -238,6 +237,36 @@ const nothing: unknown = new Proxy(function sink() { return nothing }, {
 const byName = <A>(read: (scene: string, key?: string) => A) =>
   (scene: { readonly name: string }, key?: unknown) =>
     read(scene.name, key === undefined ? undefined : String(key))
+
+/** A model as a tick showed it, and as the tick before did when it was there then. */
+interface Pair {
+  readonly model: unknown
+  readonly previous?: unknown
+}
+
+/**
+ * `lerp` over one set of reads. It is given the read alone for the model of the view's own scene, else the scene first
+ * and the key of a member between the two.
+ */
+const lerping = (alpha: number, { get, was }: Reads, own?: Pair) => (...given: readonly unknown[]) => {
+  const read = given.at(-1) as (model: unknown) => number
+  const [scene, key] = given.slice(0, -1) as [{ readonly name: string }?, unknown?]
+  const at = key === undefined ? undefined : String(key)
+  const now = scene === undefined ? own?.model : get(scene.name, at)
+  if (now === undefined) return undefined
+  const start = read((scene === undefined ? own?.previous : was?.(scene.name, at)) ?? now)
+  return start + alpha * (read(now) - start)
+}
+
+/** What a view reads of its own model and of other scenes, in both states of a session, drawn `alpha` into the tick. */
+function readable(at: Reads & Pair & OtherState, alpha: number) {
+  const { predicted, confirmed } = otherState(at)
+  return {
+    get: byName(at.get), all: byName(at.all), lerp: lerping(alpha, at, at),
+    ...(at.predicted && { predicted: { ...predicted, lerp: lerping(alpha, at.predicted) } }),
+    ...(at.confirmed && { confirmed: { ...confirmed, lerp: lerping(alpha, at.confirmed, at.confirmed) } })
+  }
+}
 
 /**
  * One list of drawn things, with every child's nodes already spliced in. A renderer wants keys that are unique in one
@@ -428,11 +457,10 @@ export function painter<H, N, F>(adapter: Adapter<H, N, F>) {
           })
           const helper = {
             key: at.key ?? undefined, props: at.props, seats: at.seats,
-            get: byName(at.get), all: byName(at.all), ...otherState(at),
+            ...readable(at, 1),
             tick: at.tick, world: at.world, size: size ?? at.surface ?? [0, 0],
             // No display has drawn this commit yet, so it is all of the way to the model the commit settled on.
             alpha: 1, dropped: 0, backlog: 0, cost: 0,
-            lerp: (read: (model: unknown) => number) => read(at.model),
             input: reading(compiled.ids, at.input), children, links: Object.fromEntries(at.links),
             place: (panel: AnyPanel, given?: { readonly key?: unknown; readonly props?: Model }) => {
               placed.push(childOf(panel, given))
@@ -479,16 +507,10 @@ export function painter<H, N, F>(adapter: Adapter<H, N, F>) {
             seats: snapshot.seats,
             world: snapshot.world,
             input: reading(compiled.ids, action => snapshot.input[action]),
-            get: byName(snapshot.get),
-            all: byName(snapshot.all),
-            ...otherState(snapshot),
+            ...readable(snapshot, at.alpha),
             children,
             links: Object.fromEntries(snapshot.links),
             ...(values !== undefined && { assets: values }),
-            lerp: (read: (model: unknown) => number) => {
-              const start = read(snapshot.previous ?? snapshot.model)
-              return start + at.alpha * (read(snapshot.model) - start)
-            },
             place: (panel: AnyPanel, given?: { readonly key?: unknown; readonly props?: Model }) => {
               const one = snapshot.placed.get(pathOf(snapshot.path, childOf(panel, given)))
               return one === undefined ? null : marked(panel, one)

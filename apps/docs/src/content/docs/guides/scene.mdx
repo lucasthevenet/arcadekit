@@ -64,7 +64,7 @@ export function mount(element: HTMLElement) {
 }
 ```
 
-Every renderer calls `view(h, model)`. Read the committed model from the second argument. `h.lerp(m => m.x)` smooths movement between two ticks. The helper also carries `h.props`, `h.tick`, `h.input` and `h.size`, and `h.world` or `h.assets` when the scene or its view declares them.
+Every renderer calls `view(h, model)`. Read the committed model from the second argument. `h.lerp(m => m.x)` smooths movement between two ticks. `h.lerp(Race, r => r.x)` does that for a scene the view reads, including one [in a match](/guides/multiplayer/#move-smoothly-between-two-ticks). The helper also carries `h.props`, `h.tick`, `h.input` and `h.size`, and `h.world` or `h.assets` when the scene or its view declares them.
 
 `Browser.game` makes a page of one game. List the action groups the page uses in `actions` so the host knows what to sample. Interrupting the fiber stops the clock and releases the canvas and its listeners.
 

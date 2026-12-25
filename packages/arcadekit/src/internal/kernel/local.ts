@@ -49,6 +49,14 @@ interface Reply {
   readonly source: Source
 }
 
+/** What one host tick put on the screen, for the views drawn between it and the next one. */
+interface Shown {
+  /** The local scenes, by path. */
+  readonly local: ReadonlyMap<string, Pick<Live, "node" | "props">>
+  /** Both commits of each session, by the path of its node. */
+  readonly sessions: ReadonlyMap<string, Inside>
+}
+
 /** The request an effect takes the place of. Of all schedules, only `Command.latest` replaces what ran before. */
 const replaces = (effect: unknown): Source | undefined =>
   effect instanceof Command.Request && effect.schedule.mode === "latest"
@@ -142,11 +150,10 @@ export function shell<E = never, R = never>(
     readonly scene: Record_
     readonly peer: Peer<unknown, unknown, unknown>
     /**
-     * The views of this tick and of the one before it. Packets arrive between ticks, so a tick takes the newest once:
-     * a frame then never sees the view change under it, and a tick without news holds still instead of moving again.
+     * The view of this tick. Packets arrive between ticks, so a tick takes the newest once: a frame then never sees
+     * the view change under it, and a tick without news holds still instead of moving again.
      */
     view: ReturnType<Peer<unknown, unknown, unknown>["latest"]>
-    before: ReturnType<Peer<unknown, unknown, unknown>["latest"]>
   }>()
   const links = new Map<string, Link>()
   /**
@@ -203,6 +210,16 @@ export function shell<E = never, R = never>(
     return made
   }
 
+  /** The nodes of one commit of a session by path. A view that is drawn looks one up for each read. */
+  const pathed = new WeakMap<readonly Foreign[], ReadonlyMap<string, Foreign>>()
+  function byPath(nodes: readonly Foreign[]): ReadonlyMap<string, Foreign> {
+    const known = pathed.get(nodes)
+    if (known) return known
+    const made = new Map(nodes.map(node => [node.within, node]))
+    pathed.set(nodes, made)
+    return made
+  }
+
   /** What a session node shows of its session now. */
   function newest(path: string): Inside | undefined {
     return shows(path, sessions.get(path))
@@ -235,9 +252,14 @@ export function shell<E = never, R = never>(
   }
 
   let state = game.start(seats, seed)
-  /** The commit before the last one, which is what a renderer view interpolates from. */
-  let before = state
-  const previous = new Map<string, State>()
+  /** What the last tick showed. */
+  let latest: Shown = { local: new Map(), sessions: new Map() }
+  /**
+   * What the tick before it showed, which is where a renderer view interpolates from. It is kept as it was drawn: a
+   * rollback that replaces those ticks changes nothing here, so a correction starts from what the player saw. A session
+   * that ran no tick shows the same commit twice and stands still.
+   */
+  let earlier = latest
   let last: Input = { roster: seats, frames: {} }
   let watching: (() => Probe | undefined) | undefined
   reconcile()
@@ -289,7 +311,8 @@ export function shell<E = never, R = never>(
   function reconcile() {
     plans.clear()
     const wanted = new Map<string, number>()
-    for (const live of game.nodes(state)) {
+    const nodes = game.nodes(state)
+    for (const live of nodes) {
       if (live.session === undefined) continue
       const { path, mounted } = live.node
       wanted.set(path, mounted)
@@ -324,6 +347,12 @@ export function shell<E = never, R = never>(
     }
     for (const [path, mounted] of [...life]) {
       if (wanted.get(path) !== mounted) release(path)
+    }
+    latest = {
+      // A session node stands for the root of its simulation, which has the same path and is read in its place.
+      local: new Map(nodes.flatMap(live =>
+        live.remote === undefined && live.session === undefined ? [[live.node.path, live] as const] : [])),
+      sessions: new Map([...sessions.keys(), ...replicas.keys()].map(path => [path, newest(path)!]))
     }
   }
 
@@ -375,7 +404,7 @@ export function shell<E = never, R = never>(
       })
       // The node may have been deselected while the room answered. That join belongs to a life that is over.
       if (life.get(path) !== mounted) return
-      replicas.set(path, { scene, peer, view: peer.latest(), before: peer.latest() })
+      replicas.set(path, { scene, peer, view: peer.latest() })
       talking.set(path, given.seat ?? 0)
       links.set(path, { room, status: "live", member: given.member })
       yield* peer.run
@@ -458,9 +487,9 @@ export function shell<E = never, R = never>(
         return yield* Effect.fail(failed(cause))
       }
       const confirmed: Fact[] = []
+      earlier = latest
       for (const [path, running] of sessions) {
         given.set(path, { roster: running.state.roster, frames: parts.get(path) ?? {} })
-        previous.set(path, running.state)
         const client = clients.get(path)
         if (client === undefined) yield* running.tick(parts.get(path) ?? {}, yield* Effect.scope)
         else {
@@ -480,13 +509,7 @@ export function shell<E = never, R = never>(
       for (const [path, shown] of replicas) {
         // The station the room gave a member is the one that speaks, as it is for an online session.
         const seat = seats[talking.get(path) ?? 0] ?? seats[0]!
-        shown.before = shown.view
         shown.view = shown.peer.latest()
-        // The view this tree drew last, in the shape a renderer reads it: one node, under the session's path.
-        previous.set(path, {
-          tick: shown.before.tick, seed: 0, roster: [], spent: {},
-          nodes: [shownNode(path, shown.scene, shown.before).node]
-        })
         const outcome = yield* Effect.exit(shown.peer.send(parts.get(path)?.[seat] ?? neutral))
         if (Exit.isFailure(outcome)) {
           ended(path, "lost", String(Cause.squash(outcome.cause)))
@@ -505,7 +528,6 @@ export function shell<E = never, R = never>(
       pending.clear()
       last = { roster: seats, frames, confirmed }
       const nodes = new Map(state.nodes.map(node => [node.path, node]))
-      before = state
       const seen = watching?.()
       try {
         state = game.tick(state, last, {
@@ -634,14 +656,19 @@ export function shell<E = never, R = never>(
     const { hears, modal } = route(here, shown.spent, input, globals)
     const read = (target: Live) => sharing(target, target.node.model)
     const paths = new Map(order.map(live => [live, live.node.path]))
-    const earlier = new Map(before.nodes.map(node => [node.path, node]))
-    /** The model of a node at the commit before this one. A node mounted at this commit has none. */
-    const was = (live: Live) => {
+    const before = earlier
+    /** A node as the tick before this one showed it, in one of its two states. One mounted since then was not there. */
+    const stood = (predicted: boolean, { node, remote }: Live) => {
       if (past !== undefined) return undefined
-      const saved = live.remote === undefined
-        ? earlier.get(live.node.path)
-        : previous.get(live.remote.at)?.nodes.find(node => node.path === live.remote!.within)
-      return saved?.mounted === live.node.mounted ? saved : undefined
+      const seen = remote && before.sessions.get(remote.at)
+      const found = remote === undefined ? before.local.get(node.path)
+        : seen && byPath(predicted && seen.predicted || seen.nodes).get(remote.within)
+      return found?.node.mounted === node.mounted ? found : undefined
+    }
+    /** What a scene shared then. */
+    const was = (predicted: boolean) => (target: Live) => {
+      const found = stood(predicted, target)
+      return found && sharing({ scene: target.scene, props: found.props }, found.node.model)
     }
     return order.flatMap((live): Taken[] => {
       if (live.session !== undefined) return [] // A session stands for the simulation grafted onto it.
@@ -649,7 +676,10 @@ export function shell<E = never, R = never>(
       const stands = live.parent?.session !== undefined ? live.parent : undefined
       const up = stands ? stands.parent : live.parent
       const slot = stands ? stands.slot : live.slot
-      const predicted = readsOf(() => live, read), confirmed = readsOf(() => behind.from(live), read)
+      const predicted = readsOf(() => live, read, was(true))
+      const confirmed = readsOf(() => behind.from(live), read, was(false))
+      const previous = stood(true, live)
+      const agreed = live.remote && behind.find(live), agreedBefore = agreed && stood(false, agreed)
       return [{
         path: live.node.path,
         name: live.scene.name,
@@ -657,7 +687,7 @@ export function shell<E = never, R = never>(
         mounted: live.node.mounted,
         tick: live.remote?.tick ?? shown.tick,
         model: live.node.model,
-        ...(was(live) && { previous: was(live)!.model }),
+        ...(previous && { previous: previous.node.model }),
         ...(live.node.world !== undefined && { world: live.node.world }),
         props: live.props,
         seats: (live.seats ?? stations) as Taken["seats"],
@@ -672,7 +702,12 @@ export function shell<E = never, R = never>(
             : [])),
         ...(live.remote === undefined
           ? { ...confirmed, predicted }
-          : { ...predicted, confirmed: { ...confirmed, model: behind.find(live)?.node.model } }),
+          : {
+            ...predicted,
+            confirmed: {
+              ...confirmed, model: agreed?.node.model, ...(agreedBefore && { previous: agreedBefore.node.model })
+            }
+          }),
         ...(slot !== undefined && { slot }),
         ...(up && paths.get(up) !== undefined && { parent: paths.get(up)! }),
         ...(live.remote && { remote: live.remote })
