@@ -22,12 +22,14 @@ import { fill } from "../canvas.js"
 import { Unavailable } from "../errors.js"
 import { Asset, type Manifest } from "../../assets/index.js"
 import { leases, type Leases, type Values } from "./leases.js"
-import { compiledOf, recordOf } from "./contract.js"
+import { compiledOf, keyOf, membersOf, recordOf } from "./contract.js"
 import type {
   AnyContract, Blending, Logic, LogicIn, Placement as Put, Provides, Reading, SelectedNames, Shape, ShapeOfLogic
 } from "./contract.js"
 import { hash } from "./records.js"
 import type { Child, Link, Measured, Model, OtherState, Placement, Reads, Seen, Sight } from "./records.js"
+import { drawing, type Nodes } from "../node/draw.js"
+import type { View as NodesView } from "../node/tree.js"
 import { draw } from "./sights.js"
 import { otherState, raisable, reading, Sent } from "./screen.js"
 import type { AlreadySelected, Seat, Screen, Snapshot } from "./screen.js"
@@ -191,7 +193,7 @@ type Draw<E, H, N> = [Extract<E, readonly unknown[]>] extends [never]
   }
 
 /** What a renderer view is given: the adapter's vocabulary, this scene's state, the reads, seats and children. */
-export type Helper<S extends Shape, U, B, H, N, Also = readonly []> =
+export type Helper<S extends Shape, U, B, H, N, Also = readonly [], P = never> =
   & H
   & Reading<S, U, Also>
   & Blending<S, U, Also>
@@ -243,6 +245,7 @@ export type Helper<S extends Shape, U, B, H, N, Also = readonly []> =
     ) => Drawn<R2> | null
   }
   & ([S["world"]] extends [undefined] ? unknown : { readonly world: S["world"] })
+  & ([S["world"]] extends [NodesView<unknown>] ? [S["world"]] extends [undefined] ? unknown : Nodes<N, H, P> : unknown)
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Panels and painted screens
@@ -329,7 +332,7 @@ function blending(alpha: number, { get, was }: Reads, own?: Pair) {
 function readable(at: Reads & Pair & OtherState, alpha: number) {
   const { predicted, confirmed } = otherState(at)
   return {
-    get: byName(at.get), all: byName(at.all), ...blending(alpha, at, at),
+    get: byName(at.get), all: membersOf(at.all), ...blending(alpha, at, at),
     ...(at.predicted && { predicted: { ...predicted, ...blending(alpha, at.predicted) } }),
     ...(at.confirmed && { confirmed: { ...confirmed, ...blending(alpha, at.confirmed, at.confirmed) } })
   }
@@ -478,7 +481,7 @@ type Services<A> = Needs<Item<A>>
  * `X` is what `withAssets` adds to the view's helper, and `W` what it adds to the view's requirements. A view's
  * needs are the panel's, never the logic's: the scene a host selects is the same one with or without a manifest.
  */
-export interface Make<S extends Shape, U, B, R, H, N, X, W> {
+export interface Make<S extends Shape, U, B, R, H, N, X, W, P> {
   make<A extends Content<N | Drawn<unknown>>, const Also extends readonly AnyContract[] = readonly []>(options: {
     /** Scenes this view reads that its logic does not, such as this machine's camera. Each may be missing. */
     readonly uses?: Also
@@ -499,12 +502,12 @@ export interface Make<S extends Shape, U, B, R, H, N, X, W> {
      * `h.frame` in vgpu or `beforeRender`.
      * A panel that fills its element is drawn a second time in a frame that resizes it.
      */
-    readonly view: (h: Helper<S, U, B, H, N, Also> & X, model: S["model"]) => A
+    readonly view: (h: Helper<S, U, B, H, N, Also, P> & X, model: S["model"]) => A
   }): Painted<Logic<S, U, B, R>, R | W | Exclude<Services<A>, Provides<S, B>>, H, N>
 }
 
 /** What `Canvas.scene(logic)` and its kind return. */
-export interface Brush<S extends Shape, U, B, R, H, N> extends Make<S, U, B, R, H, N, unknown, never> {
+export interface Brush<S extends Shape, U, B, R, H, N, P = never> extends Make<S, U, B, R, H, N, unknown, never, P> {
   /**
    * Name the assets every draw of this panel needs. `h.assets` then holds each loaded value under its own name, and
    * the surface that draws this panel holds the lease: a panel with a `size` acquires its manifest in its own
@@ -517,15 +520,15 @@ export interface Brush<S extends Shape, U, B, R, H, N> extends Make<S, U, B, R, 
    */
   withAssets<const M extends Manifest.Entries>(
     manifest: M
-  ): Make<S, U, B, R, H, N, { readonly assets: Asset.Values<M> }, Asset.Store>
+  ): Make<S, U, B, R, H, N, { readonly assets: Asset.Values<M> }, Asset.Store, P>
 }
 
 /**
  * Build a scene constructor for one renderer over the tree. Every adapter shares this code; only the drawing
  * vocabulary and the device differ.
  */
-export function painter<H, N, F>(adapter: Adapter<H, N, F>) {
-  return <S extends Shape, U, B, R>(logic: Logic<S, U, B, R>): Brush<S, U, B, R, H, N> => {
+export function painter<H, N, F, P = never>(adapter: Adapter<H, N, F, P>) {
+  return <S extends Shape, U, B, R>(logic: Logic<S, U, B, R>): Brush<S, U, B, R, H, N, P> => {
     const record = recordOf(logic)
     const compiled = compiledOf(logic.contract)
     if (!record || !compiled) throw new TypeError("Expected the logic of a Scene.simulation or Scene.local")
@@ -536,7 +539,7 @@ export function painter<H, N, F>(adapter: Adapter<H, N, F>) {
         readonly uses?: Also
         readonly size?: PanelSize
         readonly crossfadeMs?: number
-        readonly view: (h: Helper<S, U, B, H, N, Also>, model: S["model"]) => A
+        readonly view: (h: Helper<S, U, B, H, N, Also, P>, model: S["model"]) => A
       }): Painted<Logic<S, U, B, R>, R | Exclude<Services<A>, Provides<S, B>>, H, N> {
         const { size, crossfadeMs = 0 } = options
         if (size && size !== "fill" && (size.length !== 2 || !size.every(n => Number.isSafeInteger(n) && n > 0))) {
@@ -563,7 +566,7 @@ export function painter<H, N, F>(adapter: Adapter<H, N, F>) {
             }
           })
           const helper = {
-            key: at.key ?? undefined, props: at.props, seats: at.seats,
+            key: keyOf(compiled, at.key), props: at.props, seats: at.seats,
             ...readable(at, 1),
             tick: at.tick, world: at.world, size: surfaceAt(at.measured) ?? at.surface ?? [0, 0],
             // No display has drawn this commit yet, so it is all of the way to the model the commit settled on.
@@ -605,7 +608,7 @@ export function painter<H, N, F>(adapter: Adapter<H, N, F>) {
             return { [Drew]: { panel, snapshot: one } }
           }
           const helper = Object.assign(Object.create(adapter.draw as object) as Record<string, unknown>, {
-            key: snapshot.key ?? undefined,
+            key: keyOf(compiled, snapshot.key),
             props: snapshot.props,
             tick: snapshot.tick,
             size: surface,
@@ -621,6 +624,10 @@ export function painter<H, N, F>(adapter: Adapter<H, N, F>) {
             children,
             links: Object.fromEntries(snapshot.links),
             ...(values !== undefined && { assets: values }),
+            ...drawing(adapter, {
+              world: snapshot.world, previous: snapshot.previousWorld, alpha: at.alpha, tick: snapshot.tick,
+              size: surface, seats: snapshot.seats
+            }),
             place: (panel: AnyPanel, given?: { readonly key?: unknown; readonly props?: Model }) => {
               const one = snapshot.placed.get(pathOf(snapshot.path, childOf(panel, given)))
               return one === undefined ? null : marked(panel, one)
@@ -683,6 +690,6 @@ export function painter<H, N, F>(adapter: Adapter<H, N, F>) {
     return {
       ...build(),
       withAssets: (manifest: Manifest.Entries) => build(manifest, ++panels)
-    } as unknown as Brush<S, U, B, R, H, N>
+    } as unknown as Brush<S, U, B, R, H, N, P>
   }
 }

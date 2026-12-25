@@ -15,6 +15,7 @@ import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Random from "effect/Random"
+import * as Scheduler from "effect/Scheduler"
 import * as Schema from "effect/Schema"
 import { freeze } from "../data.js"
 import { NodeFailed } from "../errors.js"
@@ -189,7 +190,8 @@ export const within = <A>(node: Live, effect: () => Run<A>): Run<A | void> => Ef
   if (tree.depth >= MaxDepth) throw new Error(`${pathOf(node)}: signals still answer each other after ${MaxDepth} calls`)
   tree.running = node
   tree.depth++
-  return Effect.provideContext(Effect.suspend(effect), contextOf(node) as Context.Context<any>).pipe(
+  // It has all there is, so it takes the place of what the caller had. Merging the two would cost more than most handlers.
+  return Effect.updateContext(Effect.suspend(effect), () => contextOf(node) as Context.Context<any>).pipe(
     Effect.map(value => {
       tree.running = before
       tree.depth--
@@ -261,7 +263,10 @@ export class Tree {
     this.services = Context.mergeAll(
       given,
       Context.make(Random.Random, this.dice()),
-      Context.make(Clock.Clock, this.clock())
+      Context.make(Clock.Clock, this.clock()),
+      // A tick is one piece of work. It never makes room for others, however long it is.
+      Context.make(Scheduler.Scheduler, new Scheduler.MixedScheduler("sync")),
+      Context.make(Scheduler.PreventSchedulerYield, true)
     )
   }
 

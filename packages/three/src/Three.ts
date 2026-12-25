@@ -1,5 +1,6 @@
 import * as T from "three"
 import { clone } from "three/addons/utils/SkeletonUtils.js"
+import { Node3D } from "arcadekit"
 import { Renderer, Retained, WebGL } from "arcadekit/browser"
 import type * as RenderGraph from "./RenderGraph.js"
 import * as Passes from "./passes.js"
@@ -394,7 +395,7 @@ function whole(length: number, ratio: number) {
   return Math.floor(length * ratio) === pixels ? length : (pixels + 0.001) / ratio
 }
 
-type Builder = Renderer.Builder<Draw, Node>
+type Builder = Renderer.Builder<Draw, Node, Node3D.Pose>
 
 /**
  * Create Three.js builders with shared settings. Enable shadows here before configuring lights and meshes that cast them.
@@ -413,6 +414,11 @@ export function configure(settings: Settings = {}): Builder {
   const plan = settings.graph && Passes.plan(settings.graph)
   return Renderer.define({
     draw,
+    nodes: {
+      space: Node3D.space,
+      place: (key, { x, y, z, rotation: q }, nodes: readonly Node[]) =>
+        draw.group(key, { position: [x, y, z], quaternion: [q.x, q.y, q.z, q.w] }, ...nodes)
+    },
     open: (canvas, size, fade) => WebGL.open<Node>("Three.js", canvas, size, fade, settings, async ratio => {
       const panels = Retained.layers<Node, ReturnType<typeof layer>>(id => layer(id, plan))
       let current = size
@@ -489,3 +495,10 @@ const defaults = configure()
  * @since 1.0.0-alpha.0
  */
 export const scene: Builder["scene"] = defaults.scene
+/**
+ * Say how one class of nodes looks. Give the result to `h.nodes` in the view of the game.
+ *
+ * @category Constructors
+ * @since 1.0.0-alpha.3
+ */
+export const node: Builder["node"] = defaults.node

@@ -712,6 +712,7 @@ export function shell<E = never, R = never>(
         model: live.node.model,
         ...(previous && { previous: previous.node.model }),
         ...(live.node.world !== undefined && { world: live.node.world }),
+        ...(previous?.node.world !== undefined && { previousWorld: previous.node.world }),
         props: live.props,
         seats: (live.seats ?? stations) as Taken["seats"],
         inert: modal !== undefined && !inside(live, modal),

@@ -9,7 +9,7 @@
 import * as Schema from "effect/Schema"
 import { Component, type View } from "effect/ui"
 import type { Action, Pressable, Values } from "../../input/actions.js"
-import { type Compiled, compiledOf, recordOf } from "./contract.js"
+import { type Compiled, compiledOf, keyOf, membersOf, recordOf } from "./contract.js"
 import type {
   AnyContract, Contract, Logic, LogicIn, Placement as Put, Provides, Reading, SelectedNames, Shape, ShapeOfLogic
 } from "./contract.js"
@@ -55,6 +55,8 @@ export interface Snapshot extends OtherState {
   readonly previous?: unknown
   /** This scene's ECS world, for a view that draws it. Only a scene that declares one has it. */
   readonly world?: unknown
+  /** That world as `previous` has the model. */
+  readonly previousWorld?: unknown
   /** What a screen reader calls the surface, when `h.viewport` named one. */
   readonly label?: string
   readonly props: Model
@@ -220,8 +222,8 @@ export function host<V extends View.Elements>(define: Component.Define<V>) {
             }
           })
           const helper = {
-            key: at.key ?? undefined, tick: at.tick, props: at.props, seats: at.seats,
-            get: byName(at.get), all: byName(at.all), ...otherState(at),
+            key: keyOf(compiled, at.key), tick: at.tick, props: at.props, seats: at.seats,
+            get: byName(at.get), all: membersOf(at.all), ...otherState(at),
             actions: reading(compiled.ids, at.input), children, links: Object.fromEntries(at.links),
             viewport: (panel: Sight) => {
               // The panel draws the same node, so its own slots and placements belong to this one.
@@ -263,13 +265,13 @@ export function host<V extends View.Elements>(define: Component.Define<V>) {
           })
           const { predicted, confirmed } = otherState(snapshot)
           const helper = Object.create(h, {
-            key: { value: snapshot.key ?? undefined },
+            key: { value: keyOf(compiled, snapshot.key) },
             tick: { value: snapshot.tick },
             props: { value: snapshot.props },
             seats: { value: snapshot.seats },
             actions: { value: reading(compiled.ids, action => snapshot.input[action]) },
             get: { value: byName(snapshot.get) },
-            all: { value: byName(snapshot.all) },
+            all: { value: membersOf(snapshot.all) },
             predicted: { value: predicted },
             confirmed: { value: confirmed },
             children: { value: children },
@@ -339,9 +341,9 @@ const byName = <A>(read: (scene: string, key?: string) => A) =>
 
 /** `h.predicted` for the view of a local scene and `h.confirmed` for one inside a session, each by contract. */
 export const otherState = ({ predicted, confirmed }: OtherState) => ({
-  ...(predicted && { predicted: { get: byName(predicted.get), all: byName(predicted.all) } }),
+  ...(predicted && { predicted: { get: byName(predicted.get), all: membersOf(predicted.all) } }),
   ...(confirmed && {
-    confirmed: { model: confirmed.model, get: byName(confirmed.get), all: byName(confirmed.all) }
+    confirmed: { model: confirmed.model, get: byName(confirmed.get), all: membersOf(confirmed.all) }
   })
 })
 

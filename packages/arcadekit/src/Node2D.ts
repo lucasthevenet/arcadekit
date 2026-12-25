@@ -58,7 +58,7 @@ export function lerp(from: Pose, to: Pose, t: number): Pose {
   return { x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t, angle: from.angle + short * t }
 }
 
-/** @internal */
+/** How poses combine, for a renderer that places nodes. */
 export const space: Space<Pose> = { identity: Object.freeze({ x: 0, y: 0, angle: 0 }), compose, lerp }
 const own = placed(space)
 

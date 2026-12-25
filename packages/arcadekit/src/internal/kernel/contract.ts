@@ -6,6 +6,7 @@
  */
 import type * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
+import * as SchemaAST from "effect/SchemaAST"
 import type * as Scope from "effect/Scope"
 import type * as Stream from "effect/Stream"
 import type * as Command from "../../commands/Command.js"
@@ -591,6 +592,8 @@ export interface Compiled {
   readonly accepts: Readonly<Record<string, Message.Any>>
   /** Tags of the messages this scene emits. */
   readonly emits: ReadonlySet<string>
+  /** Whether a member's key is a number. */
+  readonly numbered: boolean
 }
 
 const Held = Symbol.for("arcadekit/Scene/Contract")
@@ -619,6 +622,22 @@ export function decodeProps(logic: AnyLogic, props: Schema.Json): Model {
   const schema = propsOf(logic)
   return (schema ? jsonOf(schema).decode(props) : props) as Model
 }
+
+const numeric = (ast: SchemaAST.AST): boolean =>
+  SchemaAST.isNumber(ast) || SchemaAST.isLiteral(ast) && typeof ast.literal === "number" ||
+  SchemaAST.isUnion(ast) && ast.types.every(numeric)
+
+/** A path holds a key as text. This reads it back as what the contract declared. */
+export const keyOf = (scene: Compiled | undefined, key: string | null) =>
+  key === null ? undefined : scene?.numbered ? Number(key) : key
+const textOf = (key: unknown) => key === undefined ? undefined : String(key)
+
+/** The members of a collection, under the keys its contract declares. */
+export const membersOf = (all: (scene: string) => ReadonlyMap<string | null, unknown>) =>
+  (scene: { readonly name: string }): ReadonlyMap<unknown, unknown> => {
+    const compiled = compiledOf(scene), members = all(scene.name)
+    return compiled?.numbered ? new Map(Array.from(members, ([key, value]) => [keyOf(compiled, key), value])) : members
+  }
 
 const idsOf = (group: Group | undefined) => Object.freeze({ ...group }) as Readonly<Record<string, Action>>
 
@@ -696,8 +715,8 @@ class Facade {
     }
   }
   get send() {
-    return (scene: { readonly name: string }, message: { readonly _tag: string }, key?: string) =>
-      new Facade(this.#core.send(scene.name, message._tag, message, key), this.#compiled)
+    return (scene: { readonly name: string }, message: { readonly _tag: string }, key?: unknown) =>
+      new Facade(this.#core.send(scene.name, message._tag, message, textOf(key)), this.#compiled)
   }
   get after() {
     return (key: string, ticks: number, message: { readonly _tag: string }) => {
@@ -735,13 +754,18 @@ class Handled extends Facade {
   readonly #ids: Compiled["ids"]
   #input: Readonly<Record<string, unknown>> | undefined
   #seats: readonly Seated<Readonly<Record<string, unknown>>>[] | undefined
-  constructor(turn: Turn, compiled: Compiled) {
+  readonly #own: Compiled
+  readonly #emitter: Compiled | undefined
+  /** `emitter` is the scene whose message is handled, whose key `from` is. */
+  constructor(turn: Turn, compiled: Compiled, emitter: Compiled | undefined) {
     super(turn, compiled)
+    this.#own = compiled
+    this.#emitter = emitter
     this.#turn = turn
     this.#ids = compiled.ids
   }
   get key() {
-    return this.#turn.key ?? undefined
+    return keyOf(this.#own, this.#turn.key)
   }
   get props() {
     return this.#turn.props
@@ -753,7 +777,7 @@ class Handled extends Facade {
     return this.#turn.dt
   }
   get from() {
-    return this.#turn.from
+    return keyOf(this.#emitter, this.#turn.from)
   }
   get player() {
     return this.#turn.player ?? undefined
@@ -771,16 +795,16 @@ class Handled extends Facade {
     return (name: string) => this.#turn.checkpoint(name)
   }
   get get() {
-    return (scene: { readonly name: string }, key?: string) => this.#turn.get(scene.name, key)
+    return (scene: { readonly name: string }, key?: unknown) => this.#turn.get(scene.name, textOf(key))
   }
   get all() {
-    return (scene: { readonly name: string }) => this.#turn.all(scene.name)
+    return membersOf(scene => this.#turn.all(scene))
   }
   get predicted() {
     const { get, all } = this.#turn.predicted
     return {
-      get: (scene: { readonly name: string }, key?: string) => get(scene.name, key),
-      all: (scene: { readonly name: string }) => all(scene.name)
+      get: (scene: { readonly name: string }, key?: unknown) => get(scene.name, textOf(key)),
+      all: membersOf(all)
     }
   }
   #values(read: (action: string) => number) {
@@ -805,9 +829,9 @@ class Handled extends Facade {
 type Loose = (...args: never[]) => unknown
 
 /** Wrap a typed handler so that the kernel can call it with one untyped turn. */
-const wrapped = (handler: Loose, compiled: Compiled): NonNullable<Record_["step"]> =>
+const wrapped = (handler: Loose, compiled: Compiled, emitter?: Compiled): NonNullable<Record_["step"]> =>
   $ => {
-    const next = (handler as (a: unknown, b: unknown) => unknown)(new Handled($, compiled), $.body)
+    const next = (handler as (a: unknown, b: unknown) => unknown)(new Handled($, compiled, emitter), $.body)
     sync(next)
     return next
   }
@@ -872,6 +896,7 @@ function held(name: string): Record_ {
 function compile(compiled: Compiled, program: Program_): Record_ {
   const options = compiled.options as Options & Pick<Record_, "shares" | "invariants">
   const uses = program.uses?.map(nameOf)
+  const emitters = new Map(program.uses?.map(one => [nameOf(one), compiledOf(contractOf(one))]))
   const captures = capturedIds(options.captures)
   const authorized = options.accepts?.filter(message => message.source === "authority").map(message => message.tag)
   const decode = decoderOf(options.accepts)
@@ -890,7 +915,7 @@ function compile(compiled: Compiled, program: Program_): Record_ {
   const on: Record<string, ReturnType<typeof wrapped>> = {}
   for (const [name, handler] of Object.entries(program.on ?? {})) {
     if (typeof handler !== "function") {
-      for (const [tag, one] of Object.entries(handler)) on[`${name}.${tag}`] = wrapped(one, compiled)
+      for (const [tag, one] of Object.entries(handler)) on[`${name}.${tag}`] = wrapped(one, compiled, emitters.get(name))
     } else if (Object.hasOwn(compiled.accepts, name)) update[name] = wrapped(handler, compiled)
     else press[compiled.ids[name]!.id] = wrapped(handler, compiled)
   }
@@ -915,7 +940,7 @@ function compile(compiled: Compiled, program: Program_): Record_ {
       }) => {
         const model = (program.init as (a: unknown) => unknown)({
           ...$,
-          key: $.key ?? undefined,
+          key: keyOf(compiled, $.key),
           after(key: string, ticks: number, message: { readonly _tag: string }) {
             scheduled(compiled, message)
             $.after(key, ticks, message._tag, message)
@@ -927,7 +952,7 @@ function compile(compiled: Compiled, program: Program_): Record_ {
     }),
     ...(program.children && {
       children: (at: { readonly model: unknown; readonly props: Model; readonly key: string | null; readonly roster: readonly string[] }) =>
-        picked(program.children!({ ...at, key: at.key ?? undefined, players: at.roster }))
+        picked(program.children!({ ...at, key: keyOf(compiled, at.key), players: at.roster }))
     }),
     ...(some(update) && { update: Object.freeze(update) }),
     ...(some(press) && { press: Object.freeze(press) }),
@@ -1013,6 +1038,7 @@ const declare = <T extends Tier>(tier: T) => (options: Options & { readonly shar
     options,
     tier,
     emits: unique(options.name, options.emits),
+    numbered: options.key !== undefined && numeric(SchemaAST.toType(options.key.ast)),
     owned: options.key === (PlayerId as unknown),
     ids: idsOf(options.input),
     accepts: Object.freeze(Object.fromEntries((options.accepts ?? []).map(message => [message.tag, message])))

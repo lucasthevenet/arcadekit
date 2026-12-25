@@ -239,6 +239,24 @@ it("makes a node again just as it was made first", () => Effect.runPromise(Effec
   expect(seen(loaded)).toEqual(all[30])
 })))
 
+it("forgets who listened once they are gone, however often the game goes back", () => {
+  const Guest = Node.Service<{ readonly Guest: true }>()("Guest", {
+    make: Effect.fnUntraced(function*() {
+      yield* Node.connect(Node.left, () => Effect.void)
+      yield* Node.after("50 millis", Node.free)
+    })
+  })
+  const Game = Node.simulation(only("Party", Effect.fnUntraced(function*() {
+    const guests = yield* Node.group("Guests", Guest)
+    yield* Node.process(guests.spawn())
+  })))
+  const game = open(Game, Context.empty()), quiet = { roster: [], frames: {} }
+  const commits = play(game, game.start([]), Array.from({ length: 60 }, () => quiet))
+  for (let i = 0; i < 40; i++) game.tick(commits[i % 2 ? 10 : 50]!, quiet)
+  const { tree } = commits.at(-1)!.nodes[0]!.world as { tree: { channel: (name: string) => { listeners: unknown[] } } }
+  expect(tree.channel("left").listeners.length).toBeLessThan(5)
+})
+
 it("tells listeners in the order in which nodes joined, also after going back", () => {
   const log: number[] = []
   const Ear = Node.Service<{ readonly Ear: true }>()("Ear", {
@@ -267,13 +285,17 @@ it("tells listeners in the order in which nodes joined, also after going back", 
 })
 
 it("ends a node and everything below it at once", () => Effect.runPromise(Effect.gen(function*() {
+  const after: string[] = []
+  const Fuse = only("Fuse", () => Node.process(Effect.sync(() => after.push("fuse"))))
   const Bomb = Node.Service<{ readonly Bomb: true }>()("Bomb", {
     make: Effect.fnUntraced(function*() {
+      yield* Fuse.add("Fuse")
       const health = yield* Health.add("Health", { max: 1 })
       const heard = yield* Node.state(0)
       yield* Node.connect(health.died, () => Node.free)
       yield* Node.connect(health.died, () => heard.set(1))
       yield* Node.process(health.damage(1))
+      yield* Node.process(Effect.sync(() => after.push("bomb")))
       return { me: yield* Node.self, heard: heard.get }
     })
   })
@@ -292,6 +314,7 @@ it("ends a node and everything below it at once", () => Effect.runPromise(Effect
   const story = yield* Story.simulate(Game)
   story.tick(3)
   expect(story.world(Game.contract)!.read(all => all)).toEqual({ found: [true, false, false], left: 0 })
+  expect(after).toEqual([])
 })))
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -339,6 +362,21 @@ it("names the node that fails", async () => {
   expect(await failing(Effect.sleep("1 second"))).toContain("Game/Child: A node cannot wait")
   expect(await failing(Effect.promise(() => Promise.resolve()))).toContain("Game/Child: A node cannot wait")
 })
+
+it("finishes a long tick in one piece", () => Effect.runPromise(Effect.gen(function*() {
+  const Busy = only("Busy", Effect.fnUntraced(function*() {
+    const count = yield* Node.state(0)
+    yield* Node.process(Effect.gen(function*() {
+      for (let i = 0; i < 20_000; i++) yield* count.update(n => n + 1)
+      yield* Effect.yieldNow
+      yield* count.update(n => n + 1)
+    }))
+    return count.get
+  }))
+  const Game = Node.simulation(Busy), story = yield* Story.simulate(Game)
+  story.tick()
+  expect(story.world(Game.contract)!.read(count => count)).toBe(20_001)
+})))
 
 it("refuses what a node could not repeat, and what a view must not do", () => Effect.runPromise(Effect.gen(function*() {
   const Nosy = only("Nosy", () => Effect.asVoid(Node.players as Effect.Effect<unknown, never, never>))

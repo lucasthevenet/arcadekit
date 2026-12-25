@@ -1,4 +1,5 @@
 import * as P from "pixi.js"
+import { Node2D } from "arcadekit"
 import type { Asset } from "arcadekit/assets"
 import { Renderer, Retained, WebGL } from "arcadekit/browser"
 
@@ -223,7 +224,7 @@ function item(node: Node, acquire: ReturnType<typeof textures>): Retained.Item<N
   }
 }
 
-type Builder = Renderer.Builder<Draw, Node>
+type Builder = Renderer.Builder<Draw, Node, Node2D.Pose>
 
 /**
  * Create PixiJS builders with shared settings. Use nearest-neighbour sampling to keep pixel art sharp when scaling bitmaps.
@@ -241,6 +242,10 @@ type Builder = Renderer.Builder<Draw, Node>
 export function configure(settings: Settings = {}): Builder {
   return Renderer.define({
     draw,
+    nodes: {
+      space: Node2D.space,
+      place: (key, { x, y, angle }, nodes: readonly Node[]) => draw.container(key, { x, y, rotation: angle }, ...nodes)
+    },
     open: (canvas, size, fade) => WebGL.open<Node>("PixiJS", canvas, size, fade, settings, async ratio => {
       const renderer = new P.WebGLRenderer()
       function close() {
@@ -297,3 +302,10 @@ const defaults = configure()
  * @since 1.0.0-alpha.0
  */
 export const scene: Builder["scene"] = defaults.scene
+/**
+ * Say how one class of nodes looks. Give the result to `h.nodes` in the view of the game.
+ *
+ * @category Constructors
+ * @since 1.0.0-alpha.3
+ */
+export const node: Builder["node"] = defaults.node

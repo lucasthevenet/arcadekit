@@ -1,6 +1,6 @@
 ---
 name: arcadekit
-description: Build, extend, test and debug TypeScript games with Arcadekit (the arcadekit package) and Effect 4. Use for gameplay modeling, scenes, input, messages, Story tests, browser controls and rendering, ECS, physics, saves, replay and multiplayer in an Arcadekit project.
+description: Build, extend, test and debug TypeScript games with Arcadekit (the arcadekit package) and Effect 4. Use for gameplay modeling, scenes, nodes, input, messages, Story tests, browser controls and rendering, ECS, physics, saves, replay and multiplayer in an Arcadekit project.
 ---
 
 # Build games with Arcadekit
@@ -32,6 +32,7 @@ Read only the references relevant to the change. Their TypeScript snippets come 
 
 For more specific requirements, see the following references.
 
+- [Nodes](./references/nodes.md) covers games in which each thing owns its behavior: a tree of cars, turrets and shells with their own state, signals, timers, bodies and views. Start here for anything larger than a small arcade game.
 - [Worlds and physics](./references/worlds.md) covers entities, systems, maps, pathfinding, collisions and Rapier.
 - [Saves and replay](./references/persistence.md) covers checkpoints, profile migrations, recording, verification and durable results.
 - [Multiplayer](./references/multiplayer.md) covers local seats, prediction, rollback, server and client hosts, and per-player views.

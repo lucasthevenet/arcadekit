@@ -1,7 +1,9 @@
 import * as Effect from "effect/Effect"
 import type * as Camera2D from "../camera/Camera2D.js"
 import * as Sprites from "./sprites.js"
-import type { Mat3 } from "../math/Mat3.js"
+import * as Mat3 from "../math/Mat3.js"
+import * as Vec2 from "../math/Vec2.js"
+import * as Node2D from "../Node2D.js"
 import * as Renderer from "./Renderer.js"
 import { crossfade } from "./crossfade.js"
 
@@ -27,7 +29,7 @@ export interface Path {
 }
 
 export interface Group {
-  readonly transform?: Mat3
+  readonly transform?: Mat3.Mat3
   readonly mask?: Path2D
   readonly opacity?: number
   readonly filter?: string
@@ -102,6 +104,10 @@ export const draw: Draw = {
 export function configure(options: Renderer.Resolution = {}) {
   return Renderer.define({
     draw,
+    nodes: {
+      space: Node2D.space,
+      place: (key, { x, y, angle }, nodes: readonly Node[]) => draw.group(key, { transform: Mat3.compose(Vec2.make(x, y), angle) }, ...nodes)
+    },
     open: (canvas, size, duration) => Effect.gen(function*() {
       const ctx = canvas.getContext("2d")
       if (!ctx) {
@@ -147,7 +153,7 @@ export function configure(options: Renderer.Resolution = {}) {
   })
 }
 
-export const { scene } = configure()
+export const { scene, node } = configure()
 
 /** Clip and map one world view, preserving the enclosing transform. */
 export function withCamera(ctx: CanvasRenderingContext2D, camera: Camera2D.Camera, paint: () => undefined) {

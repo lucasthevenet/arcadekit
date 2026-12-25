@@ -13,6 +13,8 @@ A game is a tree of scenes. There are two kinds, and the difference decides wher
 | Can start effects | No | Yes, with `$.run` and `$.watch` |
 | Can read | Other simulation scenes | Both kinds |
 
+A simulation with many things in it, each with behavior of its own, is easier to write as [a tree of nodes](/guides/nodes/).
+
 The root is a local scene. It opens a simulation as a **session**, which owns the clock, the random seed, the players and the checkpoint of that part of the tree.
 
 ## Build a small game

@@ -46,7 +46,7 @@ export const lerp = (from: Pose, to: Pose, t: number): Pose => ({
   rotation: Quat.slerp(from.rotation, to.rotation, t)
 })
 
-/** @internal */
+/** How poses combine, for a renderer that places nodes. */
 export const space: Space<Pose> = { identity: Object.freeze({ x: 0, y: 0, z: 0, rotation: Quat.identity }), compose, lerp }
 const own = placed(space)
 

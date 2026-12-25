@@ -1,4 +1,5 @@
 import type * as V from "vgpu"
+import { Node2D } from "arcadekit"
 import { Renderer } from "arcadekit/browser"
 import { open } from "./device.js"
 import { draw, type Draw, type Node } from "./nodes.js"
@@ -37,7 +38,7 @@ export interface Settings extends Renderer.Resolution {
   readonly beforeRender?: (gpu: V.Gpu, surface: V.Surface) => void
 }
 
-type Builder = Renderer.Builder<Draw, Node>
+type Builder = Renderer.Builder<Draw, Node, Node2D.Pose>
 
 /**
  * Create WebGPU builders with shared settings. Select antialiasing, texture filtering and the background for each new surface.
@@ -59,6 +60,7 @@ export function configure(settings: Settings = {}): Builder {
   const shared = sharing(settings)
   return Renderer.define({
     draw,
+    nodes: { space: Node2D.space },
     open: (canvas, size, fade, host) => open(canvas, size, fade, settings, shared(host))
   })
 }
@@ -71,3 +73,11 @@ const defaults = configure()
  * @since 1.0.0-alpha.0
  */
 export const scene: Builder["scene"] = defaults.scene
+/**
+ * Say how one class of nodes looks. Give the result to `h.nodes` in the view of the game. This renderer has no groups, so the
+ * view draws at `h.pose`.
+ *
+ * @category Constructors
+ * @since 1.0.0-alpha.3
+ */
+export const node: Builder["node"] = defaults.node
