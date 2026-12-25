@@ -235,10 +235,10 @@ export function sampler(options: SamplerOptions): Sampler {
     }
   }
 
-  /** The pointer a zoned axis follows: one that went down in the region, else a mouse or pen resting in it. */
-  const pointing = (zone: Zone) => {
+  /** The pointer a zoned axis follows: one that went down in it, else a mouse or pen resting there if it `hovers`. */
+  const pointing = (zone: Zone, hovers: boolean) => {
     for (const at of touching.values()) if (within(zone, at.from)) return at
-    if (touching.size === 0 && hover.seen && within(zone, hover)) return hover
+    if (hovers && touching.size === 0 && hover.seen && within(zone, hover)) return hover
     return released && within(zone, released) ? released : undefined
   }
 
@@ -258,7 +258,7 @@ export function sampler(options: SamplerOptions): Sampler {
           return at === undefined ? 0 : clamp(2 * at[source.axis] - 1)
         }
         if (source.zone === undefined) return mouse[source.axis]
-        const at = pointing(source.zone)
+        const at = pointing(source.zone, source.hover !== false)
         if (at === undefined) return 0
         const start = source.zone[source.axis]
         const span = source.axis === "x" ? source.zone.width : source.zone.height

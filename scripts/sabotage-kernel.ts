@@ -274,6 +274,8 @@ const rules: readonly Sabotage[] = [
     breaks: "a zoned axis follows a finger dragged across its own half", file: "input/sampler.ts",
     edits: [["for (const at of touching.values()) if (within(zone, at.from)) return at",
       "for (const at of touching.values()) if (within(zone, at)) return at"]] },
+  { rule: "an axis that ignores hovering follows a resting mouse", breaks: "a zoned axis without hover waits for a press",
+    file: "input/sampler.ts", edits: [["source.hover !== false", "true"]] },
   { rule: "a pad button held through a lost focus presses again", breaks: "a gamepad button held through a lost focus",
     file: "input/sampler.ts", edits: [["      for (const index of down) stale.add(index)\n", ""]] },
   { rule: "a rebind starts a held button's repeat again", breaks: "a rebind keeps what is held", file: "input/sampler.ts",

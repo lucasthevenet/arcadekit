@@ -14,6 +14,7 @@ const Pad = Input.actions("Devices", {
   Zoom: Input.axis([Input.wheel("y")]),
   Near: Input.axis([Input.pointer("x", { zone: left })]),
   Far: Input.axis([Input.pointer("x", { zone: { ...left, x: 0.5 } })]),
+  Stick: Input.axis([Input.pointer("x", { zone: left, hover: false })]),
   Walk: Input.axis([Input.padAxis("LeftX")]),
   Jump: Input.button([Input.pad("South")])
 })
@@ -93,6 +94,22 @@ it.live("two thumbs keep their own sticks until they lift", () => Effect.gen(fun
   yield* touch("touchCancel")
   yield* frame
   expect(yield* frame).toMatchObject({ Near: 0, Far: 0 })
+}))
+
+it.live("an on-screen stick waits for a press while a mouse rests over it", () => Effect.gen(function*() {
+  const { frame } = yield* opened
+  yield* send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 50, y: 40 })
+  expect(yield* frame).toMatchObject({ Stick: 0, Near: -0.5 })
+  yield* send("Input.dispatchMouseEvent", { type: "mousePressed", button: "left", buttons: 1, clickCount: 1, x: 50, y: 40 })
+  expect(yield* frame).toMatchObject({ Stick: -0.5 })
+  yield* send("Input.dispatchMouseEvent", { type: "mouseMoved", button: "left", buttons: 1, x: 150, y: 40 })
+  expect(yield* frame).toMatchObject({ Stick: 0.5 })
+  yield* send("Input.dispatchMouseEvent", { type: "mouseReleased", button: "left", x: 150, y: 40 })
+  expect(yield* frame).toMatchObject({ Stick: 0, Near: 0.5 })
+  yield* send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: 50, y: 40, id: 1 }] })
+  expect(yield* frame).toMatchObject({ Stick: -0.5 })
+  yield* send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
+  expect(yield* frame).toMatchObject({ Stick: 0 })
 }))
 
 const pad = (x: number, pressed: boolean): Gamepad => ({
