@@ -5,6 +5,8 @@ topics: [save]
 
 A checkpoint stores a session as a JSON string. It contains the tick, seed, roster and each scene's model, timers, random state and world. Pass it back as `resume` to continue from the next tick.
 
+Every value is written with its schema, so a model or a world can hold a `bigint`, `Infinity` or a class. Saving throws when the schema has no JSON form for a value, such as `Infinity` in a `Schema.Unknown`.
+
 The menus around a session are local scenes and are not in the checkpoint. Store any data they need alongside it. Here a local scene saves the [race simulation](/guides/testing/) every 600 ticks and passes the saved checkpoint to `RaceLogic` on the next launch.
 
 ```ts

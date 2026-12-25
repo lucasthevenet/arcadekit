@@ -103,8 +103,8 @@ export function sessionProtocol(options: ProtocolOptions) {
   }
 
   const writeInput = (match: string, player: string, at: number, frame: Frame) =>
-    // A frame is written with `JSON.stringify` and read with the codec, as a recording is: what the authority sends
-    // carries a declared class, which only its contract's codec knows how to encode.
+    // A frame holds JSON already, so it needs no codec to be written, as in a recording: `Policy.submit` encodes what
+    // the authority sends, and a choice encodes its data when it is made.
     bounded(JSON.stringify({
       _tag: "Input", version: wireFormat, match, signature, tick: at, player, frame
     }), maxInput)

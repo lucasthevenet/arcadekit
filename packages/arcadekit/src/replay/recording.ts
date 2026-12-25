@@ -11,7 +11,7 @@ import * as Data from "effect/Data"
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import { Frame as FrameCodec } from "../input/frame.js"
-import { type AnyLogic, recordOf, type ServicesOf } from "../internal/kernel/contract.js"
+import { type AnyLogic, decodeProps, recordOf, type ServicesOf } from "../internal/kernel/contract.js"
 import { load, save } from "../internal/kernel/checkpoint.js"
 import { program, type Program } from "../internal/kernel/program.js"
 import { type Reads, reads } from "../internal/kernel/reading.js"
@@ -62,6 +62,7 @@ const format = Schema.Struct({
   /** The root contract's name, which ties a recording to the logic that can run it. */
   scene: text,
   seed: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 0xffff_ffff })),
+  /** The root's props, encoded with the schema of its scene. */
   props: Schema.Json,
   /** The tick the first recorded frame advances from. */
   start: counter,
@@ -86,7 +87,8 @@ export const fingerprint = (program: Program, state: State): string =>
   Values.hash(JSON.parse(save(program, state)) as Values.Json)
 
 export interface RecorderOptions {
-  readonly props?: Readonly<Record<string, unknown>>
+  /** The root's props as JSON. Asked for with each snapshot, so props that have no JSON form stop no session. */
+  readonly props?: () => Schema.Json
   readonly authority?: string
   /** Fingerprint and anchor every nth tick. Zero records neither. */
   readonly checkpointInterval?: number
@@ -105,7 +107,7 @@ export interface Recorder {
  * @since 1.0.0-alpha.3
  */
 export function recorder(program: Program, start: State, options: RecorderOptions = {}): Recorder {
-  const { props = {}, authority, checkpointInterval = 60 } = options
+  const { props = () => ({}), authority, checkpointInterval = 60 } = options
   if (!Number.isSafeInteger(checkpointInterval) || checkpointInterval < 0) {
     throw new RangeError("Expected a nonnegative checkpoint interval")
   }
@@ -131,7 +133,7 @@ export function recorder(program: Program, start: State, options: RecorderOption
         ? [roster[0]!, ...roster.slice(1)]
         : [{ at: start.tick + 1, members: [...start.roster] }]
       return freeze({
-        format: replayFormat, scene: program.name, seed: start.seed, props: props as Schema.Json,
+        format: replayFormat, scene: program.name, seed: start.seed, props: props(),
         start: start.tick, checkpoint: anchor,
         ...(authority !== undefined && { authority }),
         roster: changes,
@@ -194,6 +196,10 @@ const inputAt = (recording: Recording, tick: number): Input => ({
   ...(recording.authority !== undefined && { authority: recording.authority })
 })
 
+/** Why this scene cannot replay the recording, when another one made it. */
+const foreign = (name: string, { scene }: Recording) =>
+  name === scene ? undefined : new InvalidReplay({ cause: new TypeError(`Expected ${scene}, found ${name}`) })
+
 export interface Position extends Reads {
   readonly tick: number
   readonly state: State
@@ -224,9 +230,8 @@ export function over(
   return Effect.suspend<Position, InvalidReplay | SimulationFailed, never>(() => {
     const end = recording.start + recording.ticks.length
     const { at = end, seek = false } = options
-    if (program.name !== recording.scene) {
-      return Effect.fail(new InvalidReplay({ cause: new TypeError(`Expected ${recording.scene}, found ${program.name}`) }))
-    }
+    const other = foreign(program.name, recording)
+    if (other !== undefined) return Effect.fail(other)
     if (!Number.isSafeInteger(at) || at < recording.start || at > end) {
       return Effect.fail(new InvalidReplay({ cause: new RangeError(`No tick ${at} in the recording`) }))
     }
@@ -283,7 +288,16 @@ export function run<L extends AnyLogic>(
     if (record === undefined) {
       return Effect.fail(new InvalidReplay({ cause: new TypeError("Expected the logic of a Scene.simulation") }))
     }
-    return over(program(record, { services, props: recording.props as Model }), recording, options)
+    // The props are read with the schema of this scene, so a recording of another scene is told apart first.
+    const other = foreign(record.name, recording)
+    if (other !== undefined) return Effect.fail(other)
+    let props: Model
+    try {
+      props = decodeProps(logic, recording.props)
+    } catch (cause) {
+      return Effect.fail(new InvalidReplay({ cause }))
+    }
+    return over(program(record, { services, props }), recording, options)
   })
 }
 

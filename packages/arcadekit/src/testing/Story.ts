@@ -216,9 +216,9 @@ function open(
       this.tick()
     },
     submit(scene, message, ...key) {
-      const { key: at, message: body } = Policy.submit(scene, message, ...key)
+      const { key: at, message: { _tag: tag }, body } = Policy.submit(scene, message, ...key)
       const to = pathOf(scene, at)
-      if (to !== undefined) notes = [...notes, { to, tag: body._tag, body }]
+      if (to !== undefined) notes = [...notes, { to, tag, body }]
     },
     roster(next) {
       members = next
