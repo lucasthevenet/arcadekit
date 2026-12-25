@@ -134,7 +134,7 @@ export interface Asked {
  * @since 1.0.0-alpha.3
  */
 export interface Joined {
-  /** A reliable, ordered link to whoever hosts the match. */
+  /** A reliable link to whoever hosts the match. What the host sends has to arrive in order. */
   readonly connection: Connection
   /** The roster member this machine plays, or `null` to watch the match without a station in it. */
   readonly member: string | null
