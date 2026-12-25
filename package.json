@@ -53,7 +53,7 @@
     "typecheck": "tsc -p tsconfig.test.json && tsc -p tsconfig.adapters.test.json && pnpm --filter './examples/*' run typecheck",
     "test": "pnpm run build && pnpm run typecheck && vitest run --project unit && pnpm run sabotage:check",
     "test:browser": "pnpm run build && vitest run --project browser",
-    "test:e2e": "pnpm run build && vitest run --project e2e",
+    "test:e2e": "pnpm run build && vitest run --project browser --project e2e",
     "test:renderers": "pnpm run build && vitest run --project browser test/browser/renderers.test.ts test/browser/vgpu.test.ts test/browser/fill.test.ts test/browser/lighting.test.ts",
     "test:save": "pnpm run build:core && vitest run --project browser test/browser/save.test.ts",
     "test:replay": "pnpm run build:physics && vitest run --project e2e test/replay.e2e.mjs",

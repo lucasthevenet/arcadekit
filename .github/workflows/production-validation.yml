@@ -42,20 +42,7 @@ jobs:
           pnpm exec playwright install --with-deps --no-shell chromium
           node -p '"CHROMIUM_PATH=" + require("playwright").chromium.executablePath()' >> "$GITHUB_ENV"
       - name: Exercise renderer and service recovery
-        run: |
-          echo '### Chromium recovery checks' >> "$GITHUB_STEP_SUMMARY"
-          status=0
-          for suite in browser rooms worker profiling; do
-            echo "::group::$suite"
-            if pnpm run "test:$suite"; then
-              echo "- **Passed** $suite" >> "$GITHUB_STEP_SUMMARY"
-            else
-              echo "- **Failed** $suite" >> "$GITHUB_STEP_SUMMARY"
-              status=1
-            fi
-            echo "::endgroup::"
-          done
-          exit "$status"
+        run: pnpm run test:e2e
 
   browsers:
     name: Browser compatibility and sustained load
