@@ -6,7 +6,7 @@
   "scripts": {
     "build:core": "pnpm --filter arcadekit run build",
     "build:physics": "pnpm --filter @arcadekit/rapier... run build",
-    "build": "pnpm --filter './packages/*' run build",
+    "build": "pnpm --filter \"./packages/*\" --fail-if-no-match run build",
     "version-packages": "changeset version && pnpm install --lockfile-only --no-frozen-lockfile",
     "docs:dev": "pnpm run build && pnpm --filter @arcadekit/docs dev",
     "docs:build": "pnpm run build && pnpm --filter @arcadekit/docs build",
@@ -50,7 +50,7 @@
     "sabotage:session": "node --experimental-strip-types --no-warnings scripts/sabotage-session.ts",
     "sabotage:local": "node --experimental-strip-types --no-warnings scripts/sabotage-local.ts",
     "sabotage:check": "pnpm run sabotage:kernel --check && pnpm run sabotage:session --check && pnpm run sabotage:local --check",
-    "typecheck": "tsc -p tsconfig.test.json && tsc -p tsconfig.adapters.test.json && pnpm --filter './examples/*' run typecheck",
+    "typecheck": "tsc -p tsconfig.test.json && tsc -p tsconfig.adapters.test.json && pnpm --filter \"./examples/*\" --fail-if-no-match run typecheck",
     "test": "pnpm run build && pnpm run typecheck && vitest run --project unit && pnpm run sabotage:check",
     "test:browser": "pnpm run build && vitest run --project browser",
     "test:e2e": "pnpm run build && vitest run --project e2e",
