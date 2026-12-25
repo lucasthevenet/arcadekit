@@ -2,7 +2,7 @@
 
 ## Give each scene a view
 
-`Canvas.scene(logic).make({ view })` draws a scene. The view receives `h` and the scene's `model`. It returns nodes and placed children in paint order. Return `null` or `false` for gaps. Keep views pure, because a frame can be skipped or drawn twice.
+`Canvas.scene(logic).make({ view })` draws a scene. The view receives `h` and the scene's `model`. It returns nodes and placed children in paint order. Return `null` or `false` for gaps. Keep views pure. A frame can be skipped or drawn twice, and a view also runs once per tick without drawing, to say which children it places. Put what must happen once per frame, such as moving a film on, in a callback that draws: the one of `h.paint`, or `beforeRender` of a GPU renderer.
 
 | Helper | Use |
 | --- | --- |
@@ -12,11 +12,13 @@
 | `h.get(Other)`, `h.all(Other)` | Read what a scene in `uses` shares. In an online match a local scene reads what is confirmed, and a view inside the match reads what is predicted, like its `model`. |
 | `h.predicted.get(Other)`, `h.confirmed.get(Other)`, `h.confirmed.model` | Read the other state: `predicted` in the view of a local scene, `confirmed` in a view inside the match. See [Multiplayer](./multiplayer.md). |
 | `h.props`, `h.key`, `h.tick`, `h.world` | This scene's own data |
-| `h.lerp(m => m.x)` | A value between the last two ticks, for smooth motion |
+| `h.lerp(m => m.x)` | A value between the last two ticks, for smooth motion. Renderer views only |
+| `h.lerp(Other, o => o.x)`, `h.lerp(Boat, key, b => b.x)` | The same for a scene in `uses`, over what it shares. `h.predicted.lerp(Other, …)` and `h.confirmed.lerp(…)` blend the other state. It is `undefined` where `get` is. |
+| `h.cost` | Milliseconds of processor time the previous draw of this surface took, for `Quality.adaptive`. It is 0 when the view runs without drawing, and the controller skips a 0. Time on the graphics card is not in it. |
 | `h.seats` | The players of this machine. Place one HUD for each. |
 | `h.viewport(Board)` | Draw this scene with a renderer inside an HTML view |
 
-The root view sets the logical `size`. Children draw in the same coordinates. Use `Browser.scene(logic)` for an HTML view, where `h.div` and the other elements come from Effect UI. A click does what the player could do with a key, so `.on("click", Boat.Lamp)` presses the lamp and `.on("click", Shop.Buy({ item }))` makes a choice. A function such as `({ value }) => Settings.Name({ name: value })` reads the element first. `Pixi`, `Three` and `Vgpu` from their own packages work the same way as `Canvas`. Handle `Renderer.Unavailable` when a GPU renderer may not start.
+The root view sets the logical `size`: a fixed one such as `[320, 180]`, or `"fill"` to follow the element, where `h.size` is its size now in CSS pixels and the buffer has the display's own pixels. The commit reads `[0, 0]` there before the canvas is on the page, and `Story.run` always does. Children draw in the same coordinates. Use `Browser.scene(logic)` for an HTML view, where `h.div` and the other elements come from Effect UI. A click does what the player could do with a key, so `.on("click", Boat.Lamp)` presses the lamp and `.on("click", Shop.Buy({ item }))` makes a choice. A function such as `({ value }) => Settings.Name({ name: value })` reads the element first. `Pixi`, `Three` and `Vgpu` from their own packages work the same way as `Canvas`. Handle `Renderer.Unavailable` when a GPU renderer may not start.
 
 The lamp prompt uses [the decision's selector](./modeling.md) with the committed position. The next press is decided on `h.tick + 1`, so the prompt goes away one tick before the fog closes the course.
 
@@ -99,7 +101,7 @@ Read [Input and local players](https://arcadekit.dev/guides/input/).
 ## Draw a readable frame
 
 - Give every node a stable ID unique among its siblings. For a changing list, use entity identity so that reordering keeps the intended object.
-- Use `model` for decisions and `h.lerp` for display. Snap across teleports. A redraw must leave hits and score untouched.
+- Use `model` for decisions and `h.lerp` for display. Snap across teleports. Do not keep a previous model in a view: a view also runs without drawing, and `h.lerp` already starts from what the last tick showed, also after a rollback. A redraw must leave hits and score untouched.
 - For picking, map the pointer through `Viewport.pointer` and the displayed `Camera2D` or `Camera3D` from `arcadekit/camera`. Use `arcadekit/quality` for resolution scaling and culling.
 - Step gameplay markers from `arcadekit/animation` once per tick and sample poses for display. Use `arcadekit/timeline` for sequences and `arcadekit/particles` for bounded effects with their own randomness.
 - Show the goal, the available controls and the outcome of the last interaction. `arcadekit/accessibility` supports focus, preferences, localized messages and captions. Provide feedback beyond color and sound.

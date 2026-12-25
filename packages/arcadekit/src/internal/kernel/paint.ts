@@ -24,10 +24,10 @@ import { Asset, type Manifest } from "../../assets/index.js"
 import { leases, type Leases, type Values } from "./leases.js"
 import { compiledOf, recordOf } from "./contract.js"
 import type {
-  AnyContract, Logic, LogicIn, Placement as Put, Provides, Reading, SelectedNames, Shape, ShapeOfLogic
+  AnyContract, Blending, Logic, LogicIn, Placement as Put, Provides, Reading, SelectedNames, Shape, ShapeOfLogic
 } from "./contract.js"
 import { hash } from "./records.js"
-import type { Child, Link, Measured, Model, Placement, Seen, Sight } from "./records.js"
+import type { Child, Link, Measured, Model, OtherState, Placement, Reads, Seen, Sight } from "./records.js"
 import { draw } from "./sights.js"
 import { otherState, raisable, reading, Sent } from "./screen.js"
 import type { AlreadySelected, Seat, Screen, Snapshot } from "./screen.js"
@@ -40,6 +40,9 @@ export interface Timing {
   /** Milliseconds the previous draw of this surface took, which is what adaptive quality measures. Zero at first. */
   readonly cost?: number
 }
+
+/** The least a draw costs. A browser rounds its clock, and zero is what a view reads when nothing was drawn. */
+const leastCost = 0.001
 
 /** A painted view threw while drawing. The host stops rather than failing again on every frame. */
 export class PaintFailed extends Data.TaggedError("PaintFailed")<{
@@ -185,6 +188,7 @@ type Draw<E, H, N> = [Extract<E, readonly unknown[]>] extends [never]
 export type Helper<S extends Shape, U, B, H, N, Also = readonly []> =
   & H
   & Reading<S, U, Also>
+  & Blending<S, U, Also>
   & {
     readonly key: S["key"]
     readonly props: S["props"]
@@ -201,10 +205,12 @@ export type Helper<S extends Shape, U, B, H, N, Also = readonly []> =
     readonly alpha: number
     readonly dropped: number
     readonly backlog: number
-    /** Milliseconds the previous draw of this surface took. Feed it to `Quality.adaptive` to scale the resolution. */
+    /**
+     * Milliseconds of processor time the previous draw of this surface took. Time on the graphics card is not in it.
+     * Feed it to `Quality.adaptive` to scale the resolution. It is zero before the first draw and whenever the view
+     * runs without drawing, and the controller skips a zero.
+     */
     readonly cost: number
-    /** Read one number of the model at `alpha` between the previous commit and this one. */
-    readonly lerp: (read: (model: S["model"]) => number) => number
     /** The stations of this machine and the roster member each one plays. */
     readonly seats: readonly Seat[]
     /** What the axes and buttons of this scene's `input` read, after routing. */
@@ -266,6 +272,36 @@ const nothing: unknown = new Proxy(function sink() { return nothing }, {
 const byName = <A>(read: (scene: string, key?: string) => A) =>
   (scene: { readonly name: string }, key?: unknown) =>
     read(scene.name, key === undefined ? undefined : String(key))
+
+/** A model as a tick showed it, and as the tick before did when it was there then. */
+interface Pair {
+  readonly model: unknown
+  readonly previous?: unknown
+}
+
+/**
+ * `lerp` over one set of reads. It is given the read alone for the model of the view's own scene, else the scene first
+ * and the key of a member between the two.
+ */
+const lerping = (alpha: number, { get, was }: Reads, own?: Pair) => (...given: readonly unknown[]) => {
+  const read = given.at(-1) as (model: unknown) => number
+  const [scene, key] = given.slice(0, -1) as [{ readonly name: string }?, unknown?]
+  const at = key === undefined ? undefined : String(key)
+  const now = scene === undefined ? own?.model : get(scene.name, at)
+  if (now === undefined) return undefined
+  const start = read((scene === undefined ? own?.previous : was?.(scene.name, at)) ?? now)
+  return start + alpha * (read(now) - start)
+}
+
+/** What a view reads of its own model and of other scenes, in both states of a session, drawn `alpha` into the tick. */
+function readable(at: Reads & Pair & OtherState, alpha: number) {
+  const { predicted, confirmed } = otherState(at)
+  return {
+    get: byName(at.get), all: byName(at.all), lerp: lerping(alpha, at, at),
+    ...(at.predicted && { predicted: { ...predicted, lerp: lerping(alpha, at.predicted) } }),
+    ...(at.confirmed && { confirmed: { ...confirmed, lerp: lerping(alpha, at.confirmed, at.confirmed) } })
+  }
+}
 
 /**
  * One list of drawn things, with every child's nodes already spliced in. A renderer wants keys that are unique in one
@@ -377,7 +413,7 @@ const Paint = Mount.make(
             } catch (cause) {
               registry.fail(new PaintFailed({ scene: name, cause }))
             } finally {
-              cost = performance.now() - started
+              cost = Math.max(performance.now() - started, leastCost)
             }
           }
         })
@@ -419,6 +455,13 @@ export interface Make<S extends Shape, U, B, R, H, N, X, W> {
     readonly size?: PanelSize
     /** Milliseconds to blend the outgoing scene over the incoming one when this surface's scene is replaced. */
     readonly crossfadeMs?: number
+    /**
+     * What this panel shows. It runs once per displayed frame to draw, and once per commit **without drawing**, to
+     * learn which children it places. Then `h.cost` is 0 and `h.alpha` is 1, and what it returns is thrown away. So keep
+     * it free of side effects: whatever has to happen once per frame, such as moving a film on or using up a camera
+     * cut, belongs in a callback that draws, like the one of `h.paint` on a canvas or `beforeRender` of a GPU renderer.
+     * A panel that fills its element is drawn a second time in a frame that resizes it.
+     */
     readonly view: (h: Helper<S, U, B, H, N, Also> & X, model: S["model"]) => A
   }): Painted<Logic<S, U, B, R>, R | W | Exclude<Services<A>, Provides<S, B>>, H, N>
 }
@@ -484,11 +527,10 @@ export function painter<H, N, F>(adapter: Adapter<H, N, F>) {
           })
           const helper = {
             key: at.key ?? undefined, props: at.props, seats: at.seats,
-            get: byName(at.get), all: byName(at.all), ...otherState(at),
+            ...readable(at, 1),
             tick: at.tick, world: at.world, size: surfaceAt(at.measured) ?? at.surface ?? [0, 0],
             // No display has drawn this commit yet, so it is all of the way to the model the commit settled on.
             alpha: 1, dropped: 0, backlog: 0, cost: 0,
-            lerp: (read: (model: unknown) => number) => read(at.model),
             input: reading(compiled.ids, at.input), children, links: Object.fromEntries(at.links),
             place: (panel: AnyPanel, given?: { readonly key?: unknown; readonly props?: Model }) => {
               placed.push(childOf(panel, given))
@@ -535,16 +577,10 @@ export function painter<H, N, F>(adapter: Adapter<H, N, F>) {
             seats: snapshot.seats,
             world: snapshot.world,
             input: reading(compiled.ids, action => snapshot.input[action]),
-            get: byName(snapshot.get),
-            all: byName(snapshot.all),
-            ...otherState(snapshot),
+            ...readable(snapshot, at.alpha),
             children,
             links: Object.fromEntries(snapshot.links),
             ...(values !== undefined && { assets: values }),
-            lerp: (read: (model: unknown) => number) => {
-              const start = read(snapshot.previous ?? snapshot.model)
-              return start + at.alpha * (read(snapshot.model) - start)
-            },
             place: (panel: AnyPanel, given?: { readonly key?: unknown; readonly props?: Model }) => {
               const one = snapshot.placed.get(pathOf(snapshot.path, childOf(panel, given)))
               return one === undefined ? null : marked(panel, one)

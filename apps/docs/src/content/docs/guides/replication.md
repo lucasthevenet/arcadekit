@@ -135,7 +135,7 @@ const nearby = BayView.project(BayLogic, {
 
 `interest` runs once per member and picks the rows that member gets. The second argument says whether they already have the row, so a boat at the edge does not flicker. `Interest.box` and `Interest.regions` are the other ready-made tests.
 
-The scene shows the newest view. `h.lerp(view => …)` blends the last two, as it blends two ticks of any other scene.
+The scene shows the newest view. `h.lerp(view => …)` blends the last two, as it blends two ticks of any other scene. The page around it writes `h.lerp(Scene, view => …)` with the scene it shows.
 
 ## Delivery and limits
 

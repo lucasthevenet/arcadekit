@@ -48,7 +48,10 @@ export interface Snapshot extends OtherState {
   /** The commit this snapshot is of. */
   readonly tick: number
   readonly model: unknown
-  /** The model at the commit before this one, for a view that interpolates. Absent on the node's first commit. */
+  /**
+   * The model as the tick before this one showed it, for a view that interpolates. No rollback rewrites it. Absent on
+   * the node's first commit.
+   */
   readonly previous?: unknown
   /** This scene's ECS world, for a view that draws it. Only a scene that declares one has it. */
   readonly world?: unknown
@@ -195,6 +198,10 @@ export function host<V extends View.Elements>(define: Component.Define<V>) {
       make<A extends View.Content<Raises<S>, any>, const Also extends readonly AnyContract[] = readonly []>(options: {
         /** Scenes this view reads that its logic does not, such as this machine's camera. Each may be missing. */
         readonly uses?: Also
+        /**
+         * What this scene shows. It also runs once per commit **without drawing**, to learn which children it places,
+         * and what it returns is thrown away then. So keep it free of side effects.
+         */
         readonly view: (h: Helper<S, U, B, V, Also>, model: S["model"]) => A
       }): Screen<Logic<S, U, B, R>, R | Exclude<View.Requirements<A>, Provides<S, B>>, V> {
         /** What the commit asks: the view of each slot, and the local children this view adds. */

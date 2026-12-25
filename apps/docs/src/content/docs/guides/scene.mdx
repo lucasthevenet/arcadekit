@@ -64,9 +64,15 @@ export function mount(element: HTMLElement) {
 }
 ```
 
-Every renderer calls `view(h, model)`. Read the committed model from the second argument. `h.lerp(m => m.x)` smooths movement between two ticks. The helper also carries `h.props`, `h.tick`, `h.input` and `h.size`, and `h.world` or `h.assets` when the scene or its view declares them.
+Every renderer calls `view(h, model)`. Read the committed model from the second argument. `h.lerp(m => m.x)` smooths movement between two ticks. `h.lerp(Race, r => r.x)` does that for a scene the view reads, including one [in a match](/guides/multiplayer/#move-smoothly-between-two-ticks). The helper also carries `h.props`, `h.tick`, `h.input` and `h.size`, and `h.world` or `h.assets` when the scene or its view declares them.
 
 `Browser.game` makes a page of one game. List the action groups the page uses in `actions` so the host knows what to sample. Interrupting the fiber stops the clock and releases the canvas and its listeners.
+
+### A view also runs without drawing
+
+A view runs once per displayed frame to draw, and a second time in a frame that resizes a panel which [fills its element](/guides/renderers/#fill-the-window). It also runs once per tick to say which [children it places](/guides/composition/#place-scenes-that-only-a-view-needs), and what it returns is thrown away then. In that run `h.alpha` is 1 and [`h.cost`](/guides/quality/#where-the-cost-comes-from) is 0.
+
+So a view should only read and return. If it moved an animation on or used up a camera cut, the run that draws nothing could take it, and the player would never see it. Put what must happen once per frame in a callback that draws, such as `h.paint("film", ctx => film.next(ctx))` on a canvas or [`beforeRender`](/guides/renderers/#draw-several-scenes-together) of a GPU renderer.
 
 ## Put HTML around the canvas
 
