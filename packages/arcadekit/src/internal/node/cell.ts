@@ -1,0 +1,46 @@
+/** What a node holds and offers: its state, its signals and a reference to it. */
+import * as Effect from "effect/Effect"
+import { freeze } from "../data.js"
+import { type Channel, type Codec, type Live, pathOf, touch } from "./tree.js"
+
+/** A value a node owns. */
+export interface State<in out A> {
+  readonly get: Effect.Effect<A>
+  readonly set: (value: A) => Effect.Effect<void>
+  readonly update: (change: (value: A) => A) => Effect.Effect<void>
+}
+
+/** Declare a cell of the node that is being made. A cell with a codec of its own is not frozen. */
+export function cellOf<A>(node: Live, initial: A, codec?: Codec): State<A> & { readonly at: number } {
+  if (node.shape) throw new TypeError(`${pathOf(node)} is made, so it cannot declare more state`)
+  const at = node.cells.push(freeze(initial)) - 1
+  node.codecs.push(codec)
+  const put = (value: A) => {
+    if (Object.is(value, node.cells[at])) return
+    touch(node)
+    node.cells[at] = freeze(value)
+  }
+  return {
+    at,
+    get: Effect.sync(() => node.cells[at] as A),
+    set: value => Effect.sync(() => put(value)),
+    update: change => Effect.sync(() => put(change(node.cells[at] as A)))
+  }
+}
+
+/** Something that happens to a node, which others can hear. */
+export interface Signal<in out A> {
+  /** Tell everyone who listens. All of them have run when this is done. */
+  readonly emit: (value: A) => Effect.Effect<void>
+  readonly "~arcadekit/Node/Signal": Channel
+}
+
+export const signalOf = <A>(channel: Channel): Signal<A> => ({
+  emit: value => Effect.suspend(() => channel.tell(value) as Effect.Effect<void>), "~arcadekit/Node/Signal": channel
+})
+
+/** A node, as data. Keep one in `Node.state` to remember a target. A node that is gone is found nowhere. */
+export interface Ref {
+  readonly node: number
+}
+export const refOf = (node: Live): Ref => Object.freeze({ node: node.id })

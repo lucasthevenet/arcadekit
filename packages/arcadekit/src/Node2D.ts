@@ -1,0 +1,79 @@
+/**
+ * Nodes that are somewhere in the plane. A node is placed relative to the one above it, so a turret goes where its tank
+ * goes. A body from `arcadekit/physics/2d` has a place of its own.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Node, Node2D } from "arcadekit"
+ *
+ * class Turret extends Node.Service<Turret>()("Turret", {
+ *   make: Effect.fnUntraced(function*({ at }: { readonly at: Node2D.At }) {
+ *     const aim = yield* Node2D.place(at)
+ *     return { turn: (by: number) => aim.update(pose => ({ ...pose, angle: pose.angle + by })), muzzle: Node2D.pose }
+ *   })
+ * }) {}
+ * ```
+ */
+import type * as Effect from "effect/Effect"
+import type { State } from "./internal/node/cell.js"
+import { placed } from "./internal/node/place.js"
+import type { Current, Making, Space } from "./internal/node/tree.js"
+import * as Scalar from "./math/Scalar.js"
+
+/** A position and a rotation in radians. */
+export interface Pose {
+  readonly x: number
+  readonly y: number
+  readonly angle: number
+}
+/** A pose that need not name its angle. */
+export interface At {
+  readonly x: number
+  readonly y: number
+  readonly angle?: number
+}
+
+/**
+ * A pose given relative to another one, as seen from outside.
+ *
+ * @category Poses
+ * @since 1.0.0-alpha.3
+ */
+export function compose(above: Pose, own: At): Pose {
+  const cos = Scalar.cos(above.angle), sin = Scalar.sin(above.angle)
+  return {
+    x: above.x + own.x * cos - own.y * sin, y: above.y + own.x * sin + own.y * cos, angle: above.angle + (own.angle ?? 0)
+  }
+}
+
+/**
+ * The pose this far from one to another, turning the short way.
+ *
+ * @category Poses
+ * @since 1.0.0-alpha.3
+ */
+export function lerp(from: Pose, to: Pose, t: number): Pose {
+  const turn = to.angle - from.angle, short = turn - 2 * Math.PI * Math.round(turn / (2 * Math.PI))
+  return { x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t, angle: from.angle + short * t }
+}
+
+/** @internal */
+export const space: Space<Pose> = { identity: Object.freeze({ x: 0, y: 0, angle: 0 }), compose, lerp }
+const own = placed(space)
+
+/**
+ * Put this node somewhere, relative to the node above it. The state it returns moves it.
+ *
+ * @category Places
+ * @since 1.0.0-alpha.3
+ */
+export const place = (at: At): Effect.Effect<State<Pose>, never, Making> => own.place({ x: at.x, y: at.y, angle: at.angle ?? 0 })
+
+/**
+ * Where this node is in the game, with everything that carries it.
+ *
+ * @category Places
+ * @since 1.0.0-alpha.3
+ */
+export const pose: Effect.Effect<Pose, never, Current> = own.pose

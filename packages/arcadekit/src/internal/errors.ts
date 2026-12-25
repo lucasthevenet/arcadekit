@@ -72,3 +72,18 @@ export class TickFailed extends Data.TaggedError("TickFailed")<{
   readonly tick: number
   readonly cause: unknown
 }> {}
+
+/** What an error says. A failed schema is no `Error`, and cannot be turned into text either. */
+const whyOf = (cause: unknown) =>
+  typeof cause === "object" && cause !== null && "message" in cause ? String(cause.message) : String(cause)
+
+/** The code of a node failed: its `make`, or something it does on an event. */
+export class NodeFailed extends Data.TaggedError("NodeFailed")<{
+  /** Where the node is in the tree, such as `Match/Red/Turret`. */
+  readonly node: string
+  readonly cause: unknown
+}> {
+  override get message() {
+    return `${this.node}: ${whyOf(this.cause)}`
+  }
+}

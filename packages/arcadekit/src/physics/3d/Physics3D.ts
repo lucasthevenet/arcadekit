@@ -78,6 +78,17 @@ export interface Definition extends Settings {
   readonly systems: readonly System.System<System.Spec<Component, FrameResource, never>>[]
 }
 
+/** @internal */
+export function settingsOf({ gravity = { x: 0, y: -9.81, z: 0 }, lengthUnit = 1, substeps = 1 }: Options = {}): Settings {
+  validate([gravity.x, gravity.y, gravity.z], substeps)
+  if (!Number.isFinite(lengthUnit) || !Number.isFinite(Math.fround(lengthUnit)) || Math.fround(lengthUnit) <= 0) {
+    throw new RangeError("Expected a positive finite length unit")
+  }
+  return Object.freeze({
+    gravity: Object.freeze({ x: gravity.x, y: gravity.y, z: gravity.z }), lengthUnit, substeps
+  })
+}
+
 /**
  * Describe the physics of a world, without choosing a solver.
  *
@@ -106,14 +117,8 @@ export interface Definition extends Settings {
  * @category Constructors
  * @since 1.0.0-alpha.0
  */
-export function define({ gravity = { x: 0, y: -9.81, z: 0 }, lengthUnit = 1, substeps = 1 }: Options = {}): Definition {
-  validate([gravity.x, gravity.y, gravity.z], substeps)
-  if (!Number.isFinite(lengthUnit) || !Number.isFinite(Math.fround(lengthUnit)) || Math.fround(lengthUnit) <= 0) {
-    throw new RangeError("Expected a positive finite length unit")
-  }
-  const settings: Settings = Object.freeze({
-    gravity: Object.freeze({ x: gravity.x, y: gravity.y, z: gravity.z }), lengthUnit, substeps
-  })
+export function define(options: Options = {}): Definition {
+  const settings = settingsOf(options)
   const { frame, step } = frames({
     name: "Physics3D.Frame", dimension: 3, engine: Engine, settings, body: Body.schema
   })

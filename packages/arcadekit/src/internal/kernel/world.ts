@@ -6,7 +6,7 @@
  * tick of one node; the writer a handler gets is revoked when that handler returns, so nothing escapes its turn.
  */
 import type * as Context from "effect/Context"
-import type { Frame as WorldFrame, Plan as WorldPlan, Transaction } from "../world.js"
+import type { Frame as WorldFrame, Opening, Plan as WorldPlan, Transaction } from "../world.js"
 import { draw, hash } from "./records.js"
 
 export type { WorldFrame }
@@ -53,8 +53,8 @@ export const grounds = (plan: WorldPlan, previous: unknown): Ground =>
   around(plannedIn(plan).begin(previous))
 
 /** Build the world of a node that is being mounted. `init` is the only place that may populate it from nothing. */
-export function initial(plan: WorldPlan, build: (writer: never) => void): unknown {
-  const ground = around(plannedIn(plan).begin())
+export function initial(plan: WorldPlan, opening: Opening, build: (writer: never) => void): unknown {
+  const ground = around(plannedIn(plan).begin(undefined, opening))
   try {
     ground.write(writer => void build(writer as never))
     return ground.finish()

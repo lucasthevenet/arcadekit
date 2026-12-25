@@ -78,6 +78,12 @@ export interface Definition extends Settings {
   readonly systems: readonly System.System<System.Spec<Component, FrameResource, never>>[]
 }
 
+/** @internal */
+export function settingsOf({ gravity = { x: 0, y: -9.81 }, substeps = 1 }: Options = {}): Settings {
+  validate([gravity.x, gravity.y], substeps)
+  return Object.freeze({ gravity: Object.freeze({ x: gravity.x, y: gravity.y }), substeps })
+}
+
 /**
  * Describe the physics of a world, without choosing a solver.
  *
@@ -106,9 +112,8 @@ export interface Definition extends Settings {
  * @category Constructors
  * @since 1.0.0-alpha.0
  */
-export function define({ gravity = { x: 0, y: -9.81 }, substeps = 1 }: Options = {}): Definition {
-  validate([gravity.x, gravity.y], substeps)
-  const settings: Settings = Object.freeze({ gravity: Object.freeze({ x: gravity.x, y: gravity.y }), substeps })
+export function define(options: Options = {}): Definition {
+  const settings = settingsOf(options)
   const { frame, step } = frames({
     name: "Physics2D.Frame", dimension: 2, engine: Engine, settings, body: Body.schema
   })

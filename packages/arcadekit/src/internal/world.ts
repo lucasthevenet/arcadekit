@@ -60,9 +60,17 @@ export interface Frame {
     readonly player: Id
     readonly input: Readonly<Record<string, number>>
   }[]
+  /** What members did in this tick: each press and each choice, by member and then in the order they were made. */
+  readonly events: readonly { readonly player: Id; readonly action: string; readonly data?: unknown }[]
   readonly engine: (type: Message.Any, read: () => readonly { readonly _tag: string }[]) => void
   readonly send: (message: { readonly _tag: string }) => void
   readonly record: (fact: { readonly _tag: string }) => unknown
+}
+
+/** What a new world can learn from the program that opens it. */
+export interface Opening {
+  readonly services: Context.Context<never>
+  readonly dt: number
 }
 
 export interface Transaction<V, W> {
@@ -86,7 +94,8 @@ export interface Plan<V = unknown, W = unknown> {
       readonly accepts: readonly string[]
       readonly emits: readonly string[]
     }) => readonly string[]
-    readonly begin: (previous?: unknown) => Transaction<V, W>
+    /** `opening` is for a world that starts from nothing. */
+    readonly begin: (previous?: unknown, opening?: Opening) => Transaction<V, W>
     readonly encode: (view: unknown) => unknown
     readonly decode: (data: unknown, services: Context.Context<never>) => V
     readonly metrics?: (view: unknown) => {

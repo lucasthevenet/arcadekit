@@ -459,7 +459,7 @@ export function program(root: Record_, {
         }
         let world: unknown
         if (scene.world === undefined) fill(undefined)
-        else world = initial(scene.world, writer => void fill(writer))
+        else world = initial(scene.world, { services, dt }, writer => void fill(writer))
         node = {
           path, key, mounted: state.tick, opener, model, timers, random,
           ...(scene.world !== undefined && { world })
@@ -666,6 +666,14 @@ export function program(root: Record_, {
         }, { for: stream }),
         input: Object.fromEntries(actions.map(action => [action, strongest(hears, input, live, action)])),
         seats,
+        events: roster.flatMap(player => (scene.input ?? []).flatMap(action => {
+          const entry = frames[player]?.actions[action], decode = scene.choices?.[action]
+          if (entry === undefined || !hears(live, player, action)) return []
+          const event = { player: player as PlayerId, action }
+          if (decode === undefined) return isPress(entry) && entry.pressed ? [event] : []
+          if (!isChosen(entry)) return []
+          return entry.map(data => decoded(data, decode)).filter(data => data !== Dropped).map(data => ({ ...event, data }))
+        })),
         engine: (type, read) => {
           for (const message of read()) run(live, type.tag, scene.update?.[type.tag], { body: message })
         },
