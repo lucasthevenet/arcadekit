@@ -80,7 +80,7 @@ const cubesView = (loaded: Gpu.Loaded<typeof world>) => Gpu.scene(CubesLogic).ma
     statue: null,
     cubes: Array.from({ length: 200 }, (_, i) => ({ at: [i % 20, 1, i / 20], turn: i, color: 0x3380e6, heat: 0 })),
     chunks: null,
-    lamps: []
+    lamps: [{ id: "moon", at: [0, 9, 0], reach: 20, color: 0x99aaff }]
   })))
 })
 Effect.gen(function*() {
