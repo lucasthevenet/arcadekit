@@ -77,6 +77,48 @@ it.live("a spectator receives commits and submits nothing", () =>
     assert.equal(server.peers[0]!.received, 0)
   }))
 
+/** Host a scene with these props, let one client join it and play a few ticks. Answers with the props of each. */
+const shared = (match: Session.Child<Scene.AnyLogic>) => Effect.gen(function*() {
+  const server = yield* SessionHost.host(match, { match: "vault", signature: "vault/1", checkpointInterval: 1 })
+  const [link, remote] = yield* Transport.pair()
+  yield* server.serve("0", remote)
+  const client = yield* SessionHost.join(match.logic, link, { match: "vault", signature: "vault/1", player: "0" })
+  yield* race(client, server, 5)
+  assert.equal(client.session.confirmed.tick, 5)
+  assert.deepEqual(client.session.confirmed, server.session.confirmed)
+  return { client: client.session.plan.props, host: server.session.plan.props, session: client.session }
+})
+
+it.live("a client has the bigint and the Infinity its host has in its props", () => Effect.gen(function*() {
+  const Vault = Scene.simulation({
+    name: "Vault",
+    model: Schema.Struct({ coins: Schema.String, full: Schema.Boolean }),
+    props: Schema.Struct({ rate: Schema.BigInt, space: Schema.Number })
+  })
+  const VaultLogic = Vault.logic({
+    init: () => ({ coins: "0", full: false }),
+    step: $ => {
+      const coins = BigInt($.model.coins) + $.props.rate
+      return $.set({ coins: String(coins), full: Number(coins) >= $.props.space })
+    }
+  })
+  const props = { rate: 3n, space: Infinity }
+  const { client, host, session } = yield* shared(Session.online(VaultLogic, { room: "vault", seats: 1, props }))
+  assert.deepEqual(host, props)
+  assert.deepEqual(client, props)
+  assert.deepEqual(Session.at(session.confirmed).model(Vault), { coins: "15", full: false })
+}))
+
+it.live("a client has an Infinity in its props where its scene would take the null of plain JSON", () =>
+  Effect.gen(function*() {
+    const Gate = Scene.simulation({ name: "Gate", props: Schema.Struct({ limit: Schema.NullOr(Schema.Number) }) })
+    const GateLogic = Gate.logic({})
+    for (const limit of [Infinity, null, 2]) {
+      const { client } = yield* shared(Session.online(GateLogic, { room: "vault", seats: 1, props: { limit } }))
+      assert.deepEqual(client, { limit })
+    }
+  }))
+
 const Stick = Input.actions("Stick", { Move: Input.axis([Input.keys("KeyA", "KeyD")]) })
 const Car = Scene.simulation({
   name: "Car", key: Player.Id, input: Stick, model: Schema.Struct({ x: Schema.Finite })

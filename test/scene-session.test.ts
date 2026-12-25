@@ -66,6 +66,37 @@ describe("kernel sessions", () => {
     expect(again.state).toEqual(game.confirmed)
   }))
 
+  it.effect("replays a recording with props that JSON cannot hold as they are", () => Effect.gen(function*() {
+    const Vault = Scene.simulation({
+      name: "Vault",
+      model: Schema.Struct({ coins: Schema.String, full: Schema.Boolean }),
+      props: Schema.Struct({ rate: Schema.BigInt, space: Schema.Number })
+    })
+    const VaultLogic = Vault.logic({
+      init: () => ({ coins: "0", full: false }),
+      step: $ => {
+        const coins = BigInt($.model.coins) + $.props.rate
+        return $.set({ coins: String(coins), full: Number(coins) >= $.props.space })
+      }
+    })
+    const game = yield* Session.run(Session.local(VaultLogic, { props: { rate: 3n, space: Infinity } }), { record: true })
+    sail(game, 10)
+    const tape = game.recording()!
+    expect(tape.props).toEqual({ rate: "3", space: "Infinity" })
+    // It replays as the session hands it out, and after a trip through a file.
+    for (const read of [tape, yield* Replay.decode(Replay.encode(tape))]) {
+      const again = yield* Replay.verify(VaultLogic, read)
+      expect(again.state).toEqual(game.confirmed)
+      expect(again.model(Vault)).toEqual({ coins: "30", full: false })
+    }
+
+    // Props that do not fit the scene are a fault of the recording. Those of another scene are not looked at.
+    const damaged = yield* Effect.flip(Replay.run(VaultLogic, { ...tape, props: { rate: "many", space: 1 } }))
+    expect(damaged).toBeInstanceOf(Replay.InvalidReplay)
+    const foreign = yield* Effect.flip(Replay.run(VaultLogic, { ...tape, scene: "Bank", props: {} }))
+    expect(String((foreign as Replay.InvalidReplay).cause)).toContain("Expected Bank, found Vault")
+  }))
+
   it.effect("a frozen local session does not advance", () => Effect.gen(function*() {
     const game = yield* Session.run(Session.local(RaceLogic, { seats: 1, frozen: true, props: { laps: 1 } }))
     sail(game, 5)

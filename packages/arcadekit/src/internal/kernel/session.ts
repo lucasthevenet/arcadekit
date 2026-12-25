@@ -17,7 +17,7 @@ import { recorder, type Recording } from "../../replay/recording.js"
 import { freeze } from "../data.js"
 import { PolicyBusy, TickFailed } from "../errors.js"
 import { Id as PlayerId } from "../../Player.js"
-import { type AnyLogic, compiledOf, type Contract, recordOf, type Shape } from "./contract.js"
+import { type AnyLogic, compiledOf, type Contract, encodeProps, recordOf, type Shape } from "./contract.js"
 import { load, save } from "./checkpoint.js"
 import { program, type Program } from "./program.js"
 import { type Reads, reads } from "./reading.js"
@@ -177,7 +177,9 @@ export function open<E = never, R = never>(
   /** What the authority sends in its next frame. */
   let notes: readonly Note[] = []
   const tape = keep
-    ? recorder(game, start, { props: plan.props, checkpointInterval, ...(authority !== undefined && { authority }) })
+    ? recorder(game, start, {
+      props: () => encodeProps(child.logic, plan.props), checkpointInterval, ...(authority !== undefined && { authority })
+    })
     : undefined
   const confirmations: { readonly tick: number; readonly facts: readonly Fact[] }[] = []
   let watching: (() => Probe | undefined) | undefined

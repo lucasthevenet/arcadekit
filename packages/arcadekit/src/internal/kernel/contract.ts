@@ -550,6 +550,20 @@ interface Implemented {
 export const compiledOf = (contract: unknown): Compiled | undefined => (contract as Partial<Carrier>)[Held]
 export const recordOf = (logic: unknown): Record_ | undefined => (logic as Partial<Implemented>)[Rules]
 
+const propsOf = (logic: AnyLogic) => compiledOf(logic.contract)?.options.props
+
+/** The props of a scene as JSON, which is how they leave this machine. Without a schema they stay as they are. */
+export function encodeProps(logic: AnyLogic, props: Model): Schema.Json {
+  const schema = propsOf(logic)
+  return schema ? Schema.encodeUnknownSync(Schema.toCodecJson(schema), strict)(props) : props as Schema.Json
+}
+
+/** What `encodeProps` wrote, as the scene reads it. */
+export function decodeProps(logic: AnyLogic, props: Schema.Json): Model {
+  const schema = propsOf(logic)
+  return (schema ? Schema.decodeUnknownSync(Schema.toCodecJson(schema), strict)(props) : props) as Model
+}
+
 const idsOf = (group: Group | undefined) => Object.freeze({ ...group }) as Readonly<Record<string, Action>>
 
 const capturedIds = (captures: Captures | undefined): "all" | readonly string[] | undefined => {
