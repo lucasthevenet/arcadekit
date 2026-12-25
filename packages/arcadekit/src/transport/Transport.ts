@@ -44,11 +44,11 @@ function inbox(options: Limits) {
         queued -= item.bytes
         return item.packet
       }),
-      end(error: Failure) {
+      end(error: Failure, unread: "keep" | "drop" = "drop") {
         if (failure) return
         failure = error
         Queue.failCauseUnsafe(queue, Cause.fail(error))
-        Queue.shutdownUnsafe(queue)
+        if (unread === "drop") Queue.shutdownUnsafe(queue)
       }
     }
   })
@@ -90,9 +90,9 @@ function bind(acquire: () => WebSocketLike, options: WebSocketOptions) {
     const drainTimeout = capacity(options.drainTimeoutMs ?? 2_000)
     const ready = Deferred.makeUnsafe<void, Failure>()
     const socket = yield* Effect.try({ try: acquire, catch: cause => new Failure({ reason: "open", cause }) })
-    function end(error: Failure) {
+    function end(error: Failure, unread?: "keep") {
       if (incoming.failure) return
-      incoming.end(error)
+      incoming.end(error, unread)
       Deferred.doneUnsafe(ready, Effect.fail(error))
       socket.removeEventListener("open", onOpen)
       socket.removeEventListener("message", onMessage)
@@ -108,7 +108,7 @@ function bind(acquire: () => WebSocketLike, options: WebSocketOptions) {
       socket.removeEventListener("close", onClose)
     }
     function onOpen() { Deferred.doneUnsafe(ready, Effect.void) }
-    function onClose() { cleanup(); end(closed()) }
+    function onClose() { cleanup(); end(closed(), "keep") }
     function onError(event: Socket.WebSocketEvent) {
       end(new Failure({ reason: socket.readyState === 0 ? "open" : "io", cause: event }))
     }
