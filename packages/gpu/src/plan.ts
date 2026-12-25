@@ -17,7 +17,6 @@ export interface Drawing {
   readonly binds: Binds
 }
 export interface ThingDrawing extends Drawing { readonly thing: ThingNode }
-/** The shader that makes rows. */
 export interface Making {
   readonly what: string
   readonly rows: MadeNode

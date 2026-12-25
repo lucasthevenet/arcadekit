@@ -154,16 +154,20 @@ export interface Eye extends Image {
   readonly at: Value<"vec3f">
   /** `(point) -> vec3f`, the way from a point to it, of length 1. To a sun it is the same from everywhere. */
   readonly toward: Hole
-  /** `(point) -> vec3f`, the place on the image where a point of the world is, and how far away. */
+  /**
+   * `(point) -> vec3f`, the place on the image where a point of the world is, and how far away. With `"shifting"` edges, add
+   * `shift` to it to read the image there.
+   */
   readonly project: Hole
-  /** `(uv) -> f32`, how far away is what it sees there, and very far where there is nothing. */
+  /** `(uv) -> f32`, how far away the first thing is there that has no `blend`, and very far where there is none. */
   readonly away: Hole
-  /** `(uv) -> vec3f`, the place in the world of what it sees there. */
+  /** `(uv) -> vec3f`, the place in the world of what `away` finds there. */
   readonly point: Hole
   /**
    * `(uv) -> vec2f`, how far what it sees there has moved over the image since the last picture, so that was at
-   * `uv - moved`. The renderer knows it for all that moves: the eye, a row, the numbers that `corner` reads. A row that is
-   * new has only the way of the eye behind it.
+   * `uv - moved`. The renderer knows it for the eye, a row, and the numbers, tables and made rows that `corner` reads. It does
+   * not know it for a new mesh, or for an image or a `sum` in `corner`, and it leaves out what `"add"` or `"multiply"` paints.
+   * A row that is new has moved only as the eye has.
    */
   readonly moved: Hole
   /** How far `"shifting"` edges have shifted the image in this picture, as a `uv`. */

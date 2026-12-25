@@ -118,7 +118,8 @@ export class Program {
 
   /**
    * With a `past`, it runs for the last picture and then for this one. The variable `past_` is 1 the first time and 0 the
-   * second, and all that is read follows it. For a row that is new that is only the eye, and the rest follows `then_`.
+   * second, and the eyes follow it. Rows, tables and numbers follow `then_`, which is the same, but 0 both times for a row
+   * that is new. Images and sums are always those of this picture.
    */
   constructor(readonly binds: Binds, readonly stage: Stage, readonly past = false) {}
 

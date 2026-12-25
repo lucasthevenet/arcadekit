@@ -22,7 +22,6 @@ export function countOf({ fields }: TableField, table: string, data: TableData |
   return count
 }
 
-/** The numbers of a field as the card reads them. */
 function forCard(kind: Kind, from: Numbers): Numbers {
   if (kind === "color") {
     const floats = new Float32Array(from.length * 3), words = new Uint32Array(floats.buffer)
@@ -33,7 +32,7 @@ function forCard(kind: Kind, from: Numbers): Numbers {
   return from instanceof Float32Array ? from : Float32Array.from(from)
 }
 
-/** What the view gave for a table, in one buffer: all of the first field, then all of the second. */
+/** What the view gave for a table, in one buffer. `tableNode` says how it lies there. */
 class Sheet {
   readonly room: Room
   private data: TableData | null = null
@@ -67,7 +66,6 @@ class Sheet {
   rest() { if (this.room.rest()) this.write(() => true) }
 }
 
-/** The numbers of a table on the card. */
 export class Table {
   /** The picture in which it last became another, and the one in which what it was in the picture before did. */
   changed = 0

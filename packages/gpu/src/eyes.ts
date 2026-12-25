@@ -71,7 +71,7 @@ const differs = (a: Float32Array, b: Float32Array, count = a.length) => {
  * them. The first part leads from a place in the lens to the way there from the eye.
  *
  * The second one leads from a place in the lens to where something endlessly far away that is seen there was in the last
- * picture. Without a perspective everything moves alike, so there it is what lies at the far end of what the eye can see.
+ * picture. Without a perspective nothing there is endlessly far away, so it is what lies at the far end of what the eye can see.
  */
 function backOf(now: Float32Array, was: Float32Array) {
   const [x, y, z] = now.subarray(16, 19), around = Mat4.translation(Vec3.make(x!, y!, z!))
@@ -129,7 +129,7 @@ export class View {
 
   look(look: Look | null, size: Size, now: number) {
     const { queue } = this.store.device, before = this.numbers, next = numbersOf(look, size), other = differs(next, before, known)
-    // It has not moved here from a place where it was not.
+    // An eye that was not there in the last picture has not moved.
     const was = look && this.there ? before : next, late = this.keeps && differs(was, this.was, known)
     this.there = look !== null
     if (look && this.shifts) next.set([2, 3].map((base, i) => (spread(now % places + 1, base) - 0.5) / size[i]!), known)

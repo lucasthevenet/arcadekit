@@ -25,7 +25,6 @@ export interface ListNode extends ListField {
   readonly layout: Layout
   readonly count: Emit
 }
-/** A number of `given`. */
 export interface NumberNode extends Emit { readonly kind: "number"; readonly cell: Cell; readonly given: GivenNode }
 /** Rows that a shader makes. */
 export interface MadeNode {
@@ -160,12 +159,13 @@ function pastRowsIn(program: Program, list: ListNode | MadeNode) {
   const type = list.kind === "rows" ? row : program.struct(`Past_${list.id}`, `row: ${row}, @size(${besides * 4}) there: u32`)
   return program.bind(`${list.id}_past`, `var<storage, read> $: array<${type}>`, { of: "past rows", list })
 }
-/** How many numbers that takes, so that the next row begins where a row can begin. */
+/** How many numbers `there` takes behind a row, so that the next row begins where a row can begin. */
 export const besides = 4
 
 /**
- * `(number of a row) -> row`, for a shader with a past. A row has the same number in both pictures. One that is new is what it
- * is now, and so is all else that it reads: before it was there, its numbers may make no sense, like an age below 0.
+ * `(number of a row) -> row`, for a shader with a past. The past has each row at the number that it has now. One that is new is
+ * what it is now, and so is all that it reads but the eye: before it was there, its numbers may make no sense, like an age
+ * below 0.
  */
 export const rowIn = (program: Program, list: ListNode | MadeNode) => program.help(`${list.id} row`, `${list.id}_row`, name => {
   const [type, rows] = rowsIn(program, list), past = pastRowsIn(program, list)
@@ -178,7 +178,7 @@ export const rowIn = (program: Program, list: ListNode | MadeNode) => program.he
 /** Whether there was a row `i` in the last picture. */
 const wasIn = (past: string, { there }: MadeNode) => `i < arrayLength(&${past}) && ${past}[i].${there.member} > 0.`
 
-/** What a number or an eye is read as in a shader with a past. With `either` that is as in the picture that it runs for. */
+/** What a number or an eye is read as in a shader with a past. With `either` it follows `then_` or `past_`, see `Program`. */
 type When = "now" | "past" | "either"
 const both = (program: Program, name: string, space: string, type: string, place: Place, when: When, either: "past_" | "then_") =>
   `${program.bind(name, `var<${space}> $: array<${type}, 2>`, place)}[${when === "now" ? 0 : when === "past" ? 1 : either}]`
@@ -200,12 +200,12 @@ export function lookIn(program: Program, eye: EyeNode, when: When = "either") {
   program.binds.pastEyes.add(eye)
   return both(program, name, "uniform", "Eye_", place, when, "past_")
 }
-/** How far the image of an eye is shifted in this picture, as a `uv`. What would be at `u` is at `u` and this. */
+/** How far the image of an eye is shifted in this picture, as a `uv`. What would be at `u` is at `u + shift`. */
 export function shiftIn(program: Program, eye: EyeNode) {
   program.binds.shifts.add(eye)
   return `${lookIn(program, eye, "now")}.size.zw`
 }
-/** What leads from the image of an eye back to the world, and from its image now to the one before. */
+/** What `backOf` works out. */
 function backIn(program: Program, eye: EyeNode) {
   program.struct("Back_", "way: mat4x4f, sky: mat3x3f")
   return program.bind(`${eye.id}_back`, "var<uniform> $: Back_", { of: "back", eye })
@@ -249,7 +249,7 @@ export const behindIn = (program: Program, eye: EyeNode) => program.help(`${eye.
   return distance(${seenIn(program, eye, "behind")}(${middleIn(program, eye)}(uv)), p - ${lookIn(program, eye, "now")}.at.xyz);
 }`)
 
-/** `(place in the lens now, and before) -> vec2f`, how far that is on the image. What was behind the eye has not moved. */
+/** `(x, y and w in the lens now, and before) -> vec2f`, how far that is on the image. What was behind the eye has not moved. */
 const wayIn = (program: Program) => program.help("moved", "moved", name => `fn ${name}(now: vec3f, was: vec3f) -> vec2f {
   return select((now.xy / now.z - was.xy / was.z) * vec2f(.5, -.5), vec2f(0.), was.z <= 0.);
 }`)
@@ -260,7 +260,7 @@ const skyIn = (program: Program, eye: EyeNode) => program.help(`${eye.id} sky`, 
 }`)
 /**
  * `(clip now, clip before, middle of the pixel) -> vec2f`, what an image of motion holds: how much further a thing has moved
- * than what is very far away. So an image of nothing is all 0, and whatever lets light through can blend its own in.
+ * than what is very far away. So an image of nothing is all 0, and a thing with `"over"` can blend its own in.
  */
 export const motionIn = (program: Program, eye: EyeNode) => program.help(`${eye.id} motion`, `${eye.id}_motion`, name =>
   `fn ${name}(now: vec4f, was: vec4f, middle: vec2f) -> vec2f { return ${wayIn(program)}(now.xyw, was.xyw) - ${skyIn(program, eye)}(middle); }`)
@@ -414,7 +414,7 @@ export function given(declared: Declared) {
 
 export const list = (fields: Fields, from: ListField["from"] = thing => thing): ListField => ({ kind: "list", fields, from })
 
-/** What nobody can call a field. */
+/** No field has this name. */
 const hidden = "\0there"
 /**
  * Behind the last row its buffer is all 0, and so is a row that is not there. So whoever reads one only has to look out for
@@ -484,7 +484,7 @@ export function sum(list: ListNode, takes: Group, body: (use: never) => Wgsl): E
   const { cells } = layoutOf(takes)
   const at = cellOf(list.layout, "at")!.member, reach = cellOf(list.layout, "reach")!.member
   const key = {}
-  // It adds up the rows of this picture, also for a corner in the last one. For those there would have to be a second grid.
+  // It adds up the rows of this picture, also for a corner in the last one. The rows of that one would need a second grid.
   return emit(program => program.help(key, `sum_${list.id}`, name => {
     const [type, rows] = rowsIn(program, list)
     const grid = program.bind(`${list.id}_cells`, "var<storage, read> $: array<u32>", { of: "cells", list })

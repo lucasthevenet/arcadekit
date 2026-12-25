@@ -35,7 +35,7 @@ function memo<K, V>(map: Map<K, V>, key: K, make: () => V) {
 class Numbers {
   private held: GPUBuffer | undefined
   private readonly changes = new Map<string, number>()
-  /** The pictures in which what they were in the picture before last changed. */
+  /** The pictures in which their past last changed. */
   private readonly catches = new Map<string, number>()
   private readonly words: Uint32Array
   private readonly was: Uint32Array
@@ -443,7 +443,7 @@ export class Frame {
   }
   /** Rows that the card has to make first, each after what it reads. */
   get makes() { return this.makers.filter(maker => maker.works) }
-  /** Things of which it has to find out then what an eye sees. */
+  /** Things of which it then has to find out what an eye sees. */
   get culls() { return Array.from(this.stages.values()).flatMap(stage => stage.culls) }
   paint() { for (const stage of this.stages.values()) stage.paint() }
 

@@ -50,8 +50,8 @@ export function list(fields: Fields, from?: (thing: never) => Row<Fields>): List
 }
 
 /**
- * Numbers in bulk that a shader reads by their place, such as bones. Past its end everything is 0. Another array is another
- * table, so make a new one to change it. What `color` takes is one number each, as in `0xffd166`.
+ * Numbers in bulk that a shader reads by their place, such as bones. Past its end everything is 0. The renderer knows each
+ * field by its array, so make a new array to change it. What `color` takes is one number each, as in `0xffd166`.
  */
 export function table<const F extends Group>(fields: F): TableField<F> { return cast({ kind: "table", fields }) }
 

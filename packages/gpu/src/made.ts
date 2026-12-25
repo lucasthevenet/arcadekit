@@ -5,16 +5,16 @@ import type { RowSet } from "./rows.js"
 import { Group, type Link, type Made, newest } from "./sets.js"
 import { type Binds, dispatch } from "./wgsl.js"
 
-/** A buffer of rows, and how many of them are not all 0. */
+/** A buffer of rows. Behind the first `filled` of them it is all 0. */
 interface Side { readonly room: Room; filled: number }
 
 /** Rows that a shader makes, on the card. Nobody else knows what is in them. */
 export class MadeRows implements RowSet {
-  /** The picture in which they were last made, and the one in which what they were in the picture before last changed. */
+  /** The picture in which they were last made, and the one in which their past last changed. */
   changed = -1
   caught = -1
   count = 0
-  /** Once somebody reads what they were before there are two, which swap when the rows are made again. */
+  /** Once somebody reads what they were before, there are two, which swap when the rows are made again. */
   private readonly sides: Side[]
   private fresh = false
 
@@ -41,7 +41,6 @@ export class MadeRows implements RowSet {
     this.changed = this.caught = now
     this.fresh = true
   }
-  /** In this picture they stay as they are. */
   stay(now: number) {
     if (this.fresh) this.caught = now
     this.fresh = false

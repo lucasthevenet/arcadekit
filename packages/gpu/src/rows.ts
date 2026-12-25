@@ -38,8 +38,7 @@ class Sheet {
 
   constructor(store: Store, what: string, private readonly wide: number) { this.room = new Room(store, what, usage.rows) }
 
-  /** Make room for this row. */
-  reach(row: number) {
+  fit(row: number) {
     const numbers = (row + 1) * this.wide
     if (this.words.length < numbers) this.resize(Math.max(numbers, this.words.length * 2))
   }
@@ -96,7 +95,7 @@ export class Rows implements RowSet {
   readonly albums: ReadonlyMap<string, Album>
   private readonly sheet: Sheet
   private was: Sheet | undefined
-  /** One of its rows, see `pastRowsIn`. */
+  /** A row on its way into `was`, see `pastRowsIn`. */
   private readonly before: Uint32Array
   /** Rows whose past is not what they are now. */
   private readonly late: number[] = []
@@ -184,8 +183,8 @@ export class Rows implements RowSet {
     const { list: { layout, from }, sheet, was, fresh, freshWords, things } = this
     const gives = cast<Values>(from(cast(thing)))
     if (!row) {
-      sheet.reach(at)
-      was?.reach(at)
+      sheet.fit(at)
+      was?.fit(at)
     }
     if (this.albums.size) {
       for (const { name, at, write } of layout.cells) {
@@ -205,7 +204,7 @@ export class Rows implements RowSet {
     return things.length ? gives : undefined
   }
 
-  /** The next picture finds the row as it is now, or finds that it was not there. */
+  /** What this picture finds as the past of a row: its numbers as they still are, or that it was not there. */
   private remember(at: number, there: boolean) {
     const { before, sheet: { words }, was, wide } = this
     before.set(words.subarray(at * wide, (at + 1) * wide))
