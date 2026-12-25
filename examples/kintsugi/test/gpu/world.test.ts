@@ -1,5 +1,6 @@
 import type { Gpu, Surface } from "vgpu"
 import { afterEach, describe, expect, it, vi } from "vitest"
+import type { DuelState } from "../../src/fight/model.ts"
 import { begin } from "../../src/fight/rules.ts"
 import { createWorld } from "../../src/view/world.ts"
 import { cuts, darkroom } from "./darkroom.ts"
@@ -32,12 +33,17 @@ function page() {
   const scene = world.view as unknown as { readonly view: (h: unknown, lens: unknown) => void }
   return {
     log, world,
-    async frame({ gpu }: Awaited<ReturnType<typeof darkroom>>, { cost = 0, screen = "duel" } = {}) {
+    /** The last tick took both fighters `from` one place `to` another, in metres from their marks. The frame begins it. */
+    async frame({ gpu }: Awaited<ReturnType<typeof darkroom>>, { cost = 0, screen = "duel", from = 0, to = 0 } = {}) {
       tick++
+      const [a, b] = duel.fighters
+      const at = (x: number): DuelState => ({ ...duel, tick, fighters: [{ ...a, x: a.x + x }, { ...b, x: b.x + x }] })
+      const then = at(from), now = at(to)
       // Arcade Kit asks a view once when a tick is committed, and nothing is drawn then. The frame comes after it.
       for (const alpha of [1, 0]) {
+        const lerp = (_: unknown, read: (duel: DuelState) => number) => read(then) + alpha * (read(now) - read(then))
         scene.view({
-          props: { match: "1", screen, shake: true, flashes: true }, predicted: { get: () => ({ ...duel, tick }) },
+          props: { match: "1", screen, shake: true, flashes: true }, predicted: { get: () => now, lerp },
           tick, alpha, effect: () => undefined
         }, { yaw: 0, pitch: 0, distance: 3, aperture: 0 })
       }
@@ -120,5 +126,19 @@ describe("a cut of the camera", () => {
     }
     await cut("duel")
     expect([await cut("duel"), await cut("title"), await cut("title")]).toEqual([false, true, false])
+  })
+})
+
+describe("a frame between two ticks", () => {
+  it("shows the fighters on their way, and not where the last tick put them", async () => {
+    const card = await darkroom()
+    const seen = async (step: { readonly from: number; readonly to: number }) => {
+      const { frame, world } = page()
+      for (let i = 0; i < 60; i++) await frame(card, step)
+      return world.project(0, 1)![0]
+    }
+    const back = await seen({ from: -0.4, to: -0.4 })
+    expect(await seen({ from: -0.4, to: 0 })).toBeCloseTo(back, 6)
+    expect(await seen({ from: 0, to: 0 })).not.toBeCloseTo(back, 2)
   })
 })

@@ -59,21 +59,20 @@ Mend is the heart of the game. The first instant of it parries. Held longer, it 
 5. Depth of field, motion blur, shafts of light, bloom and film grain finish the frame.
 6. [Photo mode](src/render/shaders/path.wgsl) adds a path tracer with real bounces and area lights to these steps, collects a thousand paths per pixel and fades over to the result.
 
-WebGPU gives a page no access to the ray tracing units of a graphics card, so all of this is written as ordinary shaders. An earlier version took about 3.5 ms a frame at 1080p on a GeForce RTX 5090. Slower cards have not been measured. The automatic setting lowers the traced resolution for them, and Settings has fixed steps too.
+WebGPU gives a page no access to the ray tracing units of a graphics card, so all of this is written as ordinary shaders. When last measured, a GeForce RTX 5090 needed about 1.5 ms for a frame at 1080p and 6 to 8 ms at 4K, both on Ultra. Slower cards have not been measured. The browser compiles the shaders on the first visit, which took 11 to 13 seconds there, and keeps them for the next one. The automatic setting lowers the traced resolution for them, and Settings has fixed steps too.
 
 ## Where the library ended
 
-Arcadekit carried the rules, sessions, rollback, input, menus and sound. These limits shaped the rest, and each has an issue for its solution.
+Arcadekit carried the rules, sessions, rollback, input, menus and sound. These limits shaped the rest. Most link to the issue for a solution.
 
 | Limit | What Kintsugi does |
 | --- | --- |
 | `@arcadekit/vgpu` opens one render pass on the canvas, without depth. It has no nodes for compute or offscreen passes. [#898](https://github.com/lucasthevenet/arcadekit/issues/898) | [screen.ts](src/render/screen.ts) runs the whole frame graph in `beforeRender` and draws the result as one effect. |
 | `beforeRender` is not given the model or the time. [#898](https://github.com/lucasthevenet/arcadekit/issues/898) | The view leaves a function that makes the picture, and the hook calls it. |
-| A view also runs once per tick without drawing, and can't tell. A film that moves on in it loses its cuts and splashes. [#902](https://github.com/lucasthevenet/arcadekit/issues/902) | Because of that function, the film moves on only when a frame is drawn. |
+| A view also runs once per tick without drawing, so it must not remember anything. A film that moved on in it would lose its cuts and splashes. | Because of that function, the film moves on only when a frame is drawn. |
 | A panel keeps the size and shape it was made with. [#900](https://github.com/lucasthevenet/arcadekit/issues/900) | `beforeRender` resizes the surface to the element. |
 | The adapter does not pass a surface format or color space on to vgpu. [#899](https://github.com/lucasthevenet/arcadekit/issues/899) | The picture is standard dynamic range in sRGB. |
 | Arcadekit does not measure the time the graphics card needs. `h.cost` is time on the processor. vgpu's `timer` can, on a device opened with `timestamp-query`. [#903](https://github.com/lucasthevenet/arcadekit/issues/903) | [screen.ts](src/render/screen.ts) times the queue and feeds `Quality.adaptive`. |
-| `h.lerp` reads the view's own model, not a session seen through `h.get` or `h.predicted`. [#904](https://github.com/lucasthevenet/arcadekit/issues/904) | [projector.ts](src/view/projector.ts) keeps the previous tick itself. |
 | `Session.online` always predicts 12 ticks at most. Past about 83 ms each way, a player's own buttons arrive too late. [#905](https://github.com/lucasthevenet/arcadekit/issues/905) | The lab's delay ends there. |
 | `Transport.join` learns the room and the seats, not the props of the session. [#907](https://github.com/lucasthevenet/arcadekit/issues/907) | The room name carries the fighters. |
 | Only a local session can be frozen. [#908](https://github.com/lucasthevenet/arcadekit/issues/908) | In the lab, the pause menu says that the far end does not wait. |

@@ -1,7 +1,7 @@
 import type { DuelState } from "../fight/model.ts"
 import type { Screen } from "../game/menu.ts"
 
-interface Spot {
+export interface Spot {
   readonly x: number
   readonly y: number
 }

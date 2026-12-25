@@ -8,6 +8,7 @@ import { TheatreLogic } from "../game/theatre.ts"
 import type { Quality as Detail } from "../render/renderer.ts"
 import { createScreen } from "../render/screen.ts"
 import type { Camera } from "../render/shot.ts"
+import type { Spot } from "../rig/moment.ts"
 import { createProjector } from "./projector.ts"
 
 /** `lines` limits the height of the output. The tracer renders fewer pixels than that, by its scale. */
@@ -66,7 +67,14 @@ export function createWorld(watchers: Watchers = {}) {
   const view = screen.builder.scene(TheatreLogic).make({
     size: [1280, 720],
     view(h, lens) {
-      const frame = { ...h.props, duel: h.predicted.get(Duel), tick: h.tick, alpha: h.alpha, lens }
+      const duel = h.predicted.get(Duel)
+      // After a rollback a fighter glides on from where the player saw it, and in a pause it stands still.
+      const spot = (seat: 0 | 1, last: Spot): Spot => ({
+        x: h.predicted.lerp(Duel, ({ fighters }) => fighters[seat].x) ?? last.x,
+        y: h.predicted.lerp(Duel, ({ fighters }) => fighters[seat].y) ?? last.y
+      })
+      const at = duel && [spot(0, duel.fighters[0]), spot(1, duel.fighters[1])] as const
+      const frame = { ...h.props, duel, at, tick: h.tick, alpha: h.alpha, lens }
       screen.show(() => {
         const next = projector.show({ ...frame, time: performance.now() / 1000, aspect })
         if (next) camera = next.shot.camera

@@ -6,6 +6,7 @@ import { aim } from "../src/render/aim.ts"
 import type { Shot } from "../src/render/shot.ts"
 import { casts } from "../src/rig/casts.ts"
 import { place, type V3 } from "../src/rig/math.ts"
+import { between } from "../src/rig/moment.ts"
 import { partIndex } from "../src/rig/parts.ts"
 import { createFilm } from "../src/view/film.ts"
 import { createProjector, type Frame } from "../src/view/projector.ts"
@@ -22,6 +23,7 @@ function display(duel: () => DuelState, play: () => void) {
   const clock = Tick.driver(Tick.fixed(60))
   let time = 1000
   let tick = 0
+  let before = duel()
   clock.advance(time)
   return {
     projector,
@@ -30,10 +32,11 @@ function display(duel: () => DuelState, play: () => void) {
       const { steps, alpha } = clock.advance(time)
       for (let i = 0; i < steps; i++) {
         tick++
+        before = duel()
         if (!over.paused) play()
       }
       return projector.show({
-        duel: duel(), tick, alpha, time: time / 1000, aspect: 16 / 9, match: "1", screen: "duel", shake: true,
+        duel: duel(), at: between(before, duel(), alpha), tick, alpha, time: time / 1000, aspect: 16 / 9, match: "1", screen: "duel", shake: true,
         flashes: true, lens, ...over
       })!
     }

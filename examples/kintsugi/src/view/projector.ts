@@ -2,7 +2,7 @@ import type { DuelState } from "../fight/model.ts"
 import type { Screen } from "../game/menu.ts"
 import type { Picture } from "../render/screen.ts"
 import type { Shot } from "../render/shot.ts"
-import { between } from "../rig/moment.ts"
+import type { Moment } from "../rig/moment.ts"
 import { partIndex } from "../rig/parts.ts"
 import { orbit } from "./camera.ts"
 import { createFilm } from "./film.ts"
@@ -12,6 +12,8 @@ import { createTape } from "./replay.ts"
 export interface Frame {
   /** What the player sees of the duel, which a rollback may still correct. */
   readonly duel: DuelState | undefined
+  /** Where the fighters stand in this frame, on the way from the last tick to this one. Nothing without a duel. */
+  readonly at: Moment["at"] | undefined
   /** The tick of the page, and how far the frame is on the way to it. They go on while the duel stands still. */
   readonly tick: number
   readonly alpha: number
@@ -32,8 +34,7 @@ export function createProjector() {
   const tape = createTape()
   let replay: ReturnType<typeof tape.replay>
   let film = createFilm()
-  // The states of the last two ticks that were drawn, and the tick of the page that brought the newer one.
-  let before: DuelState | undefined
+  // The duel that was drawn last, also once it is gone, and the tick of the page that brought it.
   let now: DuelState | undefined
   let fresh = 0
   let match = ""
@@ -55,12 +56,8 @@ export function createProjector() {
       film = createFilm()
       began = time
       last = time
-      before = duel
       fresh = tick
-    } else if (duel.tick !== now.tick) {
-      before = duel.tick > now.tick ? now : duel
-      fresh = tick
-    }
+    } else if (duel.tick !== now.tick) fresh = tick
     now = duel
   }
 
@@ -82,7 +79,7 @@ export function createProjector() {
     record: tape.record,
     show(frame: Frame): Picture | undefined {
       follow(frame)
-      if (!now || !before) return undefined
+      if (!now) return undefined
       const { screen, aspect, time } = frame
       const passed = Math.min(0.1, time - last)
       last = time
@@ -99,10 +96,8 @@ export function createProjector() {
       // While the page ticks and the duel does not, it is paused: the last tick is complete, and nothing moves on.
       const held = frame.tick !== fresh
       const alpha = held ? 1 : frame.alpha
-      // A frame may skip a tick or two. The place is always the one that belongs to `alpha` of the last tick.
-      const at = between(before, now, 1 - (1 - alpha) / Math.max(1, now.tick - before.tick))
       const shot = replay ? replay(passed, aspect, comfort) : film.shoot({
-        duel: now, alpha, at, step: held ? 0 : passed, seconds: time - began, screen, aspect
+        duel: now, alpha, at: frame.at ?? now.fighters, step: held ? 0 : passed, seconds: time - began, screen, aspect
       }, comfort)
       still = { ...shot, cut: shot.cut || posing || showing !== (replay !== undefined) }
       posing = false
