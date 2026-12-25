@@ -27,14 +27,21 @@ export interface Measured {
   readonly measure: () => Geometry
 }
 
+/** One value a node remembers. */
+export interface Cell {
+  /** What the node offers it as, `Timer` for one, or else the place it was declared at. */
+  readonly name: string
+  readonly value: unknown
+}
+
 /** One node, as a tool shows it. */
 export interface Inspected {
   readonly id: number
   readonly path: string
   readonly type: string
   readonly props: unknown
-  /** What its `Node.state` cells hold, in the order they were declared. */
-  readonly state: readonly unknown[]
+  /** What its `Node.state` cells and its timers hold, in the order they were declared. */
+  readonly state: readonly Cell[]
   /** Where it is, for a node of `Node2D` or `Node3D`. */
   readonly pose: unknown
   /** The ECS world it holds, for a node of `World.add`. */
@@ -61,9 +68,25 @@ export function metricsOf(tree: Tree): Metrics {
 export const placeOf = (node: Live): string =>
   `${node.parent ? `${placeOf(node.parent)}/` : ""}${node.name === "#" ? node.id : node.name}`
 
+/** `Node.state` takes no name. A node that offers a state has given it one, whether it offers all of it or `get` alone. */
+function cellsOf(node: Live): readonly Cell[] {
+  const names = new Map<unknown, string>()
+  const offered = node.shape?.of
+  if (typeof offered === "object" && offered !== null) {
+    for (const [name, value] of Object.entries(offered)) {
+      names.set(value, name)
+      if (typeof value === "object" && value !== null && "get" in value) names.set(value.get, name)
+    }
+  }
+  const timers = new Set(node.timers.map(it => it.cell))
+  return node.cells.flatMap((value, at) => at === node.place?.cell ? [] : [{
+    name: names.get(node.reads[at]) ?? (timers.has(at) ? "Timer" : `State ${at}`), value
+  }])
+}
+
 export const inspected = (tree: Tree): readonly Inspected[] => tree.nodes().map(node => ({
   id: node.id, path: placeOf(node), type: node.kind.key, props: node.props,
-  state: worldOf(node) ? [] : node.cells.filter((_, at) => at !== node.place?.cell),
+  state: worldOf(node) ? [] : cellsOf(node),
   pose: node.place && node.cells[node.place.cell], world: worldOf(node)
 }))
 

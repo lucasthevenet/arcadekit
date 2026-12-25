@@ -54,7 +54,7 @@ export type Solver = Physics.Solver<Settings, Body.Definition, Rows, Vector, Pos
 
 /**
  * The solver that runs 3D physics. A solver package provides it as a layer, such as `Rapier3D.layer`. One layer serves
- * every scene of the program, whatever its settings.
+ * every game of the program, whatever its settings.
  */
 export class Engine extends Context.Service<Engine, Solver>()("arcadekit/Physics3D/Engine") {}
 
@@ -90,26 +90,31 @@ export function settingsOf({ gravity = { x: 0, y: -9.81, z: 0 }, lengthUnit = 1,
 }
 
 /**
- * Describe the physics of a world, without choosing a solver.
+ * Describe the physics of an ECS world, without choosing a solver. For a few bodies that each have a name, `Body3D.make`
+ * needs no world.
  *
  * Pass the definition to `World.define`, or spread it to add components, resources and systems of your own. The program
- * that runs the scene provides the solver once, as a layer. Without one, the program does not compile.
+ * that runs the game provides the solver once, as a layer. Without one, the program does not compile.
  *
  * @example
  * ```ts
  * import { Effect } from "effect"
- * import { Scene, Session } from "arcadekit"
+ * import { Node, Session } from "arcadekit"
  * import { World } from "arcadekit/ecs"
- * import { Physics3D } from "arcadekit/physics/3d"
+ * import { Body, Physics3D, Shape } from "arcadekit/physics/3d"
  * import { Rapier3D } from "@arcadekit/rapier/3d"
  *
  * const physics = Physics3D.define({ gravity: { x: 0, y: -20, z: 0 }, substeps: 2 })
- * const Drop = Scene.simulation({ name: "Drop", world: World.define(physics) })
- * const DropLogic = Drop.logic({ init: () => ({}) })
+ * const Hail = World.define(physics)
+ * const stone = Body.dynamic({ shape: Shape.sphere(0.1) })
+ *
+ * class Storm extends Node.Service<Storm>()("Storm", {
+ *   make: () => World.add("Hail", Hail, world => { world.spawn(Body.prefab, Body.at(stone, { x: 0, y: 8, z: 0 })) })
+ * }) {}
  *
  * const program = Effect.gen(function*() {
- *   const game = yield* Session.run(Session.local(DropLogic))
- *   yield* game.tick()
+ *   const session = yield* Session.run(Session.local(Node.simulation(Storm)))
+ *   yield* session.tick()
  * })
  * export const run = program.pipe(Effect.provide(Rapier3D.layer))
  * ```

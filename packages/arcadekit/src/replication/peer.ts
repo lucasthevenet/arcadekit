@@ -1,5 +1,5 @@
 /**
- * The peer end of a replicated session: it receives a projection of the committed tree and sends its own frames.
+ * The peer end of a replicated session: it receives a projection of the committed game and sends its own frames.
  *
  * It never simulates. There is no checkpoint to resume from, no seed and no rollback timeline here, because a
  * replicated peer is never given the state those would need. What it has is the newest view its member may know, and
@@ -17,7 +17,7 @@ import { Failure, type Contract, type View } from "./model.js"
 import { receiver } from "./receiver.js"
 
 export interface PeerOptions {
-  /** The match every packet names, which is the room the tree asked for. */
+  /** The match every packet names, which is the room the page asked for. */
   readonly match: string
   /** The member this machine plays, or `null` to watch the match. */
   readonly player: string | null

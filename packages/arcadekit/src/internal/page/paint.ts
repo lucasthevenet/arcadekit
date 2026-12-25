@@ -16,7 +16,7 @@ import * as Stream from "effect/Stream"
 import { Mount, type View as UiView } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Asset, type Manifest } from "../../assets/index.js"
-import type { Adapter, Content, PanelSize, Size } from "../../browser/Renderer.js"
+import type { Adapter, Child, Content, Device, PanelSize, Parent, Size } from "../../browser/Renderer.js"
 import type { View as Shared } from "../../replication/model.js"
 import { fill } from "../canvas.js"
 import { Unavailable } from "../errors.js"
@@ -28,8 +28,8 @@ import { leases, type Leases, type Values } from "./leases.js"
 import type { Match, Watched } from "./match.js"
 import { type HtmlView, Props, Raised, type Showing } from "./screen.js"
 import {
-  type AnyMatch, type Around, type Asked, type Drawable, find, type Frame, nameOf, type Needing, type NeedsOf, type Offered, placed,
-  rootOf, settledOf, type Spot
+  type AnyMatch, type Around, type Asked, type Drawable, draw, drawing, find, type Frame, nameOf, type Needing, type NeedsOf,
+  type Offered, placed, rootOf, settledOf, type Spot
 } from "./views.js"
 
 /** Where the display is between the previous commit and the latest one. */
@@ -57,14 +57,6 @@ export class PaintFailed extends Data.TaggedError("PaintFailed")<{
 
 /** Why a host stops drawing. Only `PaintFailed` is a bug in the game. */
 export type Failure = PaintFailed | Asset.LoadError | Unavailable
-
-/** What an adapter's surface does with what a view drew. */
-interface Device {
-  /** `behind` names what draws the bottom layer; a change in it is what starts a crossfade. */
-  readonly present: (nodes: readonly unknown[], id: number, behind: number, time: number) => void
-  readonly resize?: (size: Size, ratio: number) => void
-  readonly gpuCost?: () => number | undefined
-}
 
 /** One mounted surface of the tree. */
 export interface Surface {
@@ -155,7 +147,7 @@ export type ModelOf<M> = M extends Match<infer S> ? S["model"] : M extends Watch
   : never
 
 /** What the view of one node is given: the renderer's vocabulary, and where this node is. */
-export type NodeHelper<H, P, Shape = unknown> = H & Around<Shape> & Between<Shape> & {
+export type NodeHelper<H, N, P, Shape = unknown> = H & Around<Shape> & Between<Shape> & {
   /**
    * Where the node is in the game, between the last two ticks. A renderer that can place what a view returns has done so
    * already, and then a view draws around its own origin.
@@ -170,17 +162,21 @@ export type NodeHelper<H, P, Shape = unknown> = H & Around<Shape> & Between<Shap
    * which can have a fraction.
    */
   readonly size: Size
+  /**
+   * Draw the game of a session, such as one that this node of the page holds, with a view of the root of that game. It is
+   * placed with this node. Nothing, while there is no match.
+   */
+  readonly session: <V extends NodeView<H, N, unknown>>(match: AnyMatch, view: V) => readonly Parent<N, V>[]
 }
 
 /** What a view with a surface of its own is given beside the rest. */
-export type SurfaceHelper<H, N, P, Shape = unknown> = NodeHelper<H, P, Shape> & {
+export type SurfaceHelper<H, N, P, Shape = unknown> = NodeHelper<H, N, P, Shape> & {
   /**
    * Draw every node below this one that has a view in this list, in tree order. Call it more than once for more than one
-   * layer, such as shadows under everything.
+   * layer, such as shadows under everything. A renderer that keeps objects knows them by the view and the node, so a call
+   * that comes and goes leaves those of the others alone.
    */
-  readonly nodes: <const V extends readonly NodeView<H, N, unknown>[]>(...views: V) => readonly (N & Needing<NeedsOf<V[number]>>)[]
-  /** Draw the game of a session a node of this page holds, with a view of the root of that game. */
-  readonly session: <R>(match: AnyMatch, view: NodeView<H, N, R>) => readonly (N & Needing<R>)[]
+  readonly nodes: <const V extends readonly NodeView<H, N, unknown>[]>(...views: V) => readonly Parent<N, V[number]>[]
   readonly dropped: number
   readonly backlog: number
   /**
@@ -200,8 +196,13 @@ export type SurfaceHelper<H, N, P, Shape = unknown> = NodeHelper<H, P, Shape> & 
 export interface NodeView<in H, out N, out R = never> extends Needing<R> {
   readonly type: string
   readonly view: (h: H & never, node: never) => Content<N> | Effect.Effect<Content<N>, never, any>
-  /** What the view loads before it draws anything. `ticket` tells two views of one node apart. */
-  readonly assets?: { readonly manifest: Manifest.Entries; readonly ticket: number } | undefined
+  /**
+   * Tells two views of one class apart, in the keys of what they draw and in the leases of what they load. A view that is
+   * made while another one draws is a new one every time, so it goes by its class.
+   */
+  readonly id: string
+  /** What the view loads before it draws anything. */
+  readonly assets?: Manifest.Entries | undefined
   /** @internal */
   readonly adapter: Adapter<any, any, any, any>
 }
@@ -263,16 +264,31 @@ interface Drawing {
 
 const numbers = (previous: number, now: number, alpha: number) => previous + alpha * (now - previous)
 
-/** Ask a view what to draw of one node. A view without a surface of its own is put where the node is. */
+/** The first use of a name in one drawing keeps it, so nothing that is drawn beside it changes it. A later one gets a number. */
+function uses() {
+  let seen: Map<string, number> | undefined
+  return (name: string) => {
+    seen ??= new Map()
+    const nth = seen.get(name) ?? 0
+    seen.set(name, nth + 1)
+    return nth === 0 ? name : `${name}+${nth}`
+  }
+}
+
+/**
+ * Ask a view what to draw of one node. A view without a surface of its own is put where the node is. `from` is where the
+ * game it is in stands, for a renderer that has no groups to put that game in.
+ */
 function drawn<H, N, P>(
-  { adapter, view, type, assets: declared, ...rest }: NodeView<H, N, unknown>, spot: Spot, on: Drawing, key: string | undefined
+  { adapter, view, type, id, assets: declared, ...rest }: NodeView<H, N, unknown>, spot: Spot, on: Drawing,
+  key: string | undefined, from?: P
 ): readonly N[] {
   const { frame, at, size, assets } = on, shown = frame.sources.get(spot.source), found = find(shown?.now.game, spot.node)
   if (!shown || !found) return []
   let values: Values | undefined
   if (declared) {
     if (!assets) throw new TypeError(`The view of ${type} declares assets and no surface holds its lease`)
-    values = assets.of(`${declared.ticket}@${nameOf(spot)}`, declared.manifest)
+    values = assets.of(`${id}@${nameOf(spot)}`, declared)
     // Nothing to draw with yet. The rest of the surface is unaffected.
     if (values === undefined) return []
   }
@@ -282,8 +298,10 @@ function drawn<H, N, P>(
     if (!how) throw new TypeError("This renderer cannot place nodes. It has no `nodes` in Renderer.define")
     const here = posesOf(now.game!, how.space).get(id)
     const then = before?.now.game && posesOf(before.now.game, how.space).get(id)
+    if (!here) return undefined
     // After a correction the same number can name another node.
-    return here && (then?.type === here.type ? how.space.lerp(then.pose, here.pose, alpha) : here.pose)
+    const pose = then?.type === here.type ? how.space.lerp(then.pose, here.pose, alpha) : here.pose
+    return from === undefined ? pose : how.space.compose(from, pose)
   }
   const mixed = (what: readonly unknown[], mix: (previous: never, now: never, alpha: number) => unknown): unknown => {
     if (what.length === 1) {
@@ -300,32 +318,35 @@ function drawn<H, N, P>(
     const was = other?.before && read(other.before.now.model)
     return was === undefined || was === null ? value : mix(was as never, value as never, alpha)
   }
-  let layers = 0
+  const use = uses()
+  const same = (one: NodeView<H, N, unknown>) => {
+    if (one.adapter !== adapter) throw new TypeError(`The view of ${one.type} is made for another renderer`)
+  }
   const own = {
     tick: now.tick, seats, alpha, size, confirmed: settledOf(shown, spot.node), poseOf: (node: Ref) => poseAt(node.node),
     lerp: (...what: unknown[]) => mixed(what, numbers as never),
     between: (...what: unknown[]) => mixed(what.slice(0, -1), what.at(-1) as never),
+    session(match: AnyMatch, one: NodeView<H, N, unknown>) {
+      same(one)
+      const source = placeOf(match["~arcadekit/Match"]), root = rootOf(frame, source)
+      const stands = surface || !how || how.place ? from : poseAt(spot.node)
+      return root ? drawn(one, root, on, use(`${one.id}/${source}`), stands) : []
+    },
     ...(values && { assets: values }),
     ...(surface && {
       dropped: at.dropped, backlog: at.backlog, cost: at.cost ?? 0, gpuCost: at.gpuCost,
       nodes(...views: NodeView<H, N, unknown>[]) {
-        const layer = layers++, here = find(now.game, spot.node)!
-        for (const one of views) {
-          if (one.adapter !== adapter) throw new TypeError(`The view of ${one.type} is made for another renderer`)
-        }
-        return placed(here.tree, here.live, views, false).flatMap(({ live, view: one, nth }) =>
-          live === here.live ? [] : drawn(one, { source: spot.source, node: live.id }, on, `${layer}.${nth}/${live.id}`))
-      },
-      session(match: AnyMatch, one: NodeView<H, N, unknown>) {
-        const source = placeOf(match["~arcadekit/Match"]), root = rootOf(frame, source)
-        return root ? drawn(one, root, on, `${layers++}/${source}`) : []
+        views.forEach(same)
+        const here = find(now.game, spot.node)!
+        return placed(here.tree, here.live, views, false).flatMap(({ live, view: one }) =>
+          live === here.live ? [] : drawn(one, { source: spot.source, node: live.id }, on, use(`${one.id}/${live.id}`), from))
       }
     })
   }
   const h = Object.create(adapter.draw as object, Object.getOwnPropertyDescriptors(own)) as object
   // Only a view that asks where its node is needs a renderer that knows.
   Object.defineProperty(h, "pose", { get: () => poseAt(spot.node) })
-  const made = found.tree.read(found.live, shape => view(h as never, shape)) as Content<N>
+  const made = draw(() => found.tree.read(found.live, shape => view(h as never, shape))) as Content<N>
   const content = (Array.isArray(made) ? made : [made]).filter(one => one !== null && one !== undefined) as N[]
   if (content.length > 0) on.behind ??= nameOf(spot)
   if (key === undefined || content.length === 0) return content
@@ -343,7 +364,7 @@ const Paint = Mount.make(
       const view = args.view as SurfaceView<unknown, unknown, unknown> & {
         readonly open: (
           canvas: HTMLCanvasElement, size: Size, host: Scope.Scope
-        ) => Effect.Effect<Device, unknown, Scope.Scope>
+        ) => Effect.Effect<Device<unknown>, unknown, Scope.Scope>
       }
       const name = view.type
       let { frame, spot } = args.shown as Shows
@@ -390,7 +411,7 @@ const Paint = Mount.make(
           )
         })
         // The view that owns the surface acquires before the first draw, so its first frame is never blank.
-        if (view.assets) yield* held.hold(`${view.assets.ticket}@${nameOf(spot)}`, view.assets.manifest)
+        if (view.assets) yield* held.hold(`${view.id}@${nameOf(spot)}`, view.assets)
         // What the previous draw of this surface cost, so that a view can feed `Quality.adaptive` a real number.
         let cost = 0
         let settled = frame
@@ -414,7 +435,7 @@ const Paint = Mount.make(
               const on: Drawing = { frame, at: { ...at, cost, gpuCost }, size, assets: held }
               const nodes = drawn(view, spot, on, undefined)
               if (filled) fit(size)
-              device.present(nodes, spot.node, hash(on.behind ?? nameOf(spot)), time)
+              device.present(nodes, hash(on.behind ?? nameOf(spot)), time)
             } catch (cause) {
               registry.fail(new PaintFailed({ node: name, cause }))
             } finally {
@@ -456,54 +477,55 @@ type Only<O> = { readonly [K in Exclude<keyof O, keyof ViewOptions>]: never }
 type Sized = { readonly size: PanelSize }
 type Loading<M extends Manifest.Entries> = { readonly assets: M }
 /** What a view with these options is given. */
-type HelperOf<H, N, P, Shape, O> = (O extends Sized ? SurfaceHelper<H, N, P, Shape> : NodeHelper<H, P, Shape>)
+type HelperOf<H, N, P, Shape, O> = (O extends Sized ? SurfaceHelper<H, N, P, Shape> : NodeHelper<H, N, P, Shape>)
   & (O extends Loading<infer M> ? { readonly assets: Asset.Values<M> } : unknown)
 type Loads<O> = O extends Loading<infer _> ? Asset.Store : never
 type ItemOf<A> = A extends Effect.Effect<infer B, any, any> ? ItemOf<B> : A extends readonly (infer T)[] ? T : A
-type Drawing_<N, R> = Content<N> | Effect.Effect<Content<N>, never, R>
+type Returned<N> = Content<Child<N>> | Effect.Effect<Content<Child<N>>, never, Asked>
 
 /** Say how one class of nodes looks to this renderer. */
 export interface Painter<H, N, P> {
   /** A view of one node on the surface of another view, which draws it with `h.nodes`. */
-  <const T extends Drawable>(
-    type: T, view: (h: NodeHelper<H, P, Offered<T>>, node: Offered<T>) => Drawing_<N, Asked>
-  ): NodeView<H, N>
+  <const T extends Drawable, const A extends Returned<N>>(
+    type: T, view: (h: NodeHelper<H, N, P, Offered<T>>, node: Offered<T>) => A
+  ): NodeView<H, N, NeedsOf<ItemOf<A>>>
   /** A view with a surface of its own, or with assets. It runs once per displayed frame, and once more when it is resized. */
-  <const T extends Drawable, const O extends ViewOptions, const A extends Drawing_<N, Asked>>(
+  <const T extends Drawable, const O extends ViewOptions, const A extends Returned<N>>(
     type: T, options: O & Only<O>, view: (h: HelperOf<H, N, P, Offered<T>, O>, node: Offered<T>) => A
-  ): O extends Sized ? SurfaceView<H, N, Loads<O> | NeedsOf<ItemOf<A>>> & Showing<T> : NodeView<H, N, Loads<O>>
+  ): O extends Sized ? SurfaceView<H, N, Loads<O> | NeedsOf<ItemOf<A>>> & Showing<T>
+    : NodeView<H, N, Loads<O> | NeedsOf<ItemOf<A>>>
 }
 
-/** Tickets handed to the views that declare assets, so each one's leases are its own. */
-let tickets = 0
+/** How many views there are, which is what each one goes by. */
+let made = 0
 
 /** Build the view constructor of one renderer. Only the drawing vocabulary and the device differ between two of them. */
 export function painter<H, N, F, P = never>(adapter: Adapter<H, N, F, P>): Painter<H, N, P> {
   type View = NodeView<H, N>["view"]
   return ((type: Drawable, ...given: [view: View] | [options: ViewOptions, view: View]) => {
-    const [{ size, crossfadeMs = 0, assets: manifest }, view] = given.length === 1 ? [{} as ViewOptions, given[0]] : given
+    const [{ size, crossfadeMs = 0, assets }, view] = given.length === 1 ? [{} as ViewOptions, given[0]] : given
+    if (assets && drawing()) {
+      throw new TypeError(
+        `The view of ${type.key} was made while another view draws, so it would load its assets again on every draw. `
+        + "Define it outside of that view"
+      )
+    }
     if (size && size !== "fill" && (size.length !== 2 || !size.every(n => Number.isSafeInteger(n) && n > 0))) {
       throw new RangeError("Invalid surface size")
     }
     if (!Number.isFinite(crossfadeMs) || crossfadeMs < 0) throw new RangeError("Expected a nonnegative crossfade duration")
     const plain: NodeView<H, N> = {
-      type: type.key, view, adapter, ...(manifest && { assets: { manifest, ticket: ++tickets } })
+      type: type.key, id: drawing() ? type.key : String(++made), view, adapter, ...(assets && { assets })
     }
     if (!size) return Object.freeze(plain)
     const control = Html.component({
       name: type.key, model: Schema.Struct({}), props: Props, message: Raised, events: Raised
     }).logic({ init: () => ({}), update: ($, message) => $.emit(message) })
-    const made: Omit<SurfaceView<H, N>, "component"> & { readonly open: unknown } = {
+    const sized: Omit<SurfaceView<H, N>, "component"> & { readonly open: unknown } = {
       ...plain, size,
       paint: (frame, spot, at = {}, on = size === "fill" ? [0, 0] : size, assets) =>
-        drawn(made as never, spot, { frame, at: { alpha: 1, dropped: 0, backlog: 0, ...at }, size: on, assets }, undefined),
-      open: (canvas: HTMLCanvasElement, first: Size, host: Scope.Scope) =>
-        Effect.map(adapter.open(canvas, first, crossfadeMs, host), device => ({
-          present: (nodes: readonly N[], id: number, behind: number, time: number) =>
-            device.present(nodes.length === 0 ? [] : [{ id, nodes }], behind, time),
-          ...(device.resize && { resize: device.resize.bind(device) }),
-          ...(device.gpuCost && { gpuCost: device.gpuCost.bind(device) })
-        }))
+        drawn(sized as never, spot, { frame, at: { alpha: 1, dropped: 0, backlog: 0, ...at }, size: on, assets }, undefined),
+      open: (canvas: HTMLCanvasElement, first: Size, host: Scope.Scope) => adapter.open(canvas, first, crossfadeMs, host)
     }
     const component = Html.component(control).make({
       view: (h: UiView.WithTags<Raised, typeof Props.Type, Html.Elements>) => {
@@ -511,9 +533,9 @@ export function painter<H, N, F, P = never>(adapter: Adapter<H, N, F, P>): Paint
         return h.canvas
           .key(`paint/${nameOf(spot)}`)
           .attrs({ "aria-label": label ?? type.key, "data-node": h.props.path, tabindex: "0" })
-          .onMount(Paint({ shown: h.props, view: made })) as unknown as UiView.Content<Raised, never>
+          .onMount(Paint({ shown: h.props, view: sized })) as unknown as UiView.Content<Raised, never>
       }
     })
-    return Object.freeze({ ...made, kind: type, component })
+    return Object.freeze({ ...sized, kind: type, component })
   }) as never
 }

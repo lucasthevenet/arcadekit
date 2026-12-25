@@ -76,7 +76,8 @@ export const CampaignScreen = Browser.node(CampaignPage, h =>
 | Helper | Use |
 | --- | --- |
 | `...h.nodes(BoatView, BeaconView)` | Draw every node below this one that has a view in the list, in tree order. Call it again for another layer. In HTML it shows the nearest ones on each way down. |
-| `h.session(match, RunView, { label })` | Show a game with the view of its root. Nothing, while there is no match. |
+| `h.session(match, RunView, { label })` | Show a game with the view of its root. Nothing, while there is no match. A renderer view gives a list and takes no label: `...h.session(match, RunView)`. |
+| `h.layer("hud", h.camera("flat"), …)` | In Three.js, a HUD or a held weapon with its own camera, lights and depth. Only at the top level of a view with a `size`. |
 | `h.viewport(Board, { label })` | In HTML, draw this same node with a renderer view |
 | `h.lerp(boat => boat.x)` | A number of this node between the last two ticks, for smooth motion. Renderer views only. |
 | `h.between(car => car.facing, Quat.slerp)` | The same for what is not one number. The last function gets the previous value, the value now and the share between them. `Scalar.lerpAngle`, `Vec2.lerp`, `Vec3.lerp` and `Quat.slerp` fit. |

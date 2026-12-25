@@ -13,7 +13,7 @@ export type SessionProjection<G extends Shape, X, S, V, O> = Projection<Commit<G
 
 /**
  * A view bound to the game whose commits it projects. A host running another game refuses it, so a projection can never
- * be pointed at a tree it was not written for.
+ * be pointed at one it was not written for.
  */
 export interface Projector<out G> {
   readonly game: G

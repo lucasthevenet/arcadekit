@@ -2,15 +2,15 @@ import { strict as assert } from "node:assert"
 import { Effect } from "effect"
 import { Player, Session } from "arcadekit"
 import { Replay } from "arcadekit/replay"
-import { Keeper, SkybloomLogic } from "./fixtures/abilities/abilities.ts"
+import { Keeper, SkybloomGame } from "./fixtures/abilities/abilities.ts"
 import { browserTest, checkSessionReplay } from "./example-browser.mjs"
 
 const keeper = Player.Id.make("0")
-const read = game => game.state.nodes.find(node => node.path === "Skybloom").model
+const read = game => game.read(sky => sky.garden)
 
 /** A whole garden in Node: two trees grown, one beam cancelled, and Bloom refusing to be interrupted. */
 const record = Effect.gen(function*() {
-  const game = yield* Session.run(Session.local(SkybloomLogic, { seats: 1 }), { record: true })
+  const game = yield* Session.run(Session.local(SkybloomGame, { seats: 1 }), { record: true })
   const rain = target => Keeper.Cast({ request: { _tag: "Rain", target } })
   const beam = target => Keeper.Cast({ request: { _tag: "Sunbeam", target } })
   const timeline = {
@@ -24,10 +24,14 @@ const record = Effect.gen(function*() {
     if (timeline[tick]) game.press(keeper, timeline[tick])
     yield* game.tick()
     for (const fact of game.heard.slice(seen)) {
-      if (fact.tag === "Blocked") rejected.push([tick, fact.body.reason._tag])
+      if (fact.tag === "Blocked") rejected.push([tick, fact.message.reason._tag])
     }
     seen = game.heard.length
     const model = read(game)
+    // Light tracks growth until Bloom spends it.
+    const spent = model.bloomedAt !== null || model.spells.active?.request._tag === "Bloom"
+    const grown = model.trees.reduce((total, tree) => total + tree.growth, 0)
+    assert.equal(grown, model.spells.resources.light + (spent ? 9 : 0))
     if (tick === 81) {
       assert.equal(model.spells.active, null)
       assert.equal(model.trees[0].growth, 1)
@@ -44,7 +48,7 @@ const record = Effect.gen(function*() {
 browserTest("abilities", async open => {
   const page = await open(1180)
   await page.locator("#Rain:enabled").waitFor()
-  await checkSessionReplay(page, "abilities", "SkybloomLogic", record, 145)
+  await checkSessionReplay(page, "abilities", "SkybloomGame", record, 145)
 
   const light = (at, n) =>
     at.waitForFunction(value => document.getElementById("light").textContent === String(value), n)

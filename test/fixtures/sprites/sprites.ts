@@ -1,5 +1,5 @@
-import { Schema } from "effect"
-import { Input, Scene } from "arcadekit"
+import { Effect } from "effect"
+import { Input, Node } from "arcadekit"
 import type { Level } from "arcadekit/level"
 import { Animation } from "arcadekit/animation"
 import { Vec2 } from "arcadekit/math"
@@ -20,31 +20,30 @@ export function advance(run: ReturnType<typeof start>) {
   return run.distance >= rails.width * 16 - 320
 }
 
-const ride = Schema.Struct({
-  run: Schema.Struct({ distance: Schema.Int, y: Schema.Int, score: Schema.Int }),
-  status: Schema.Literals(["Waiting", "Riding", "Paused", "Arrived"])
-})
-
 /** Tap the sky, or press up or down, to change rails. */
 export const Pad = Input.actions("Cart", {
   Hop: Input.button([Input.key("ArrowUp"), Input.key("ArrowDown"), Input.press({ surface: true })]),
   Play: Input.button()
 })
 
-export const Cart = Scene.local({ name: "CloudCart", model: ride, input: Pad })
-
-export const CartLogic = Cart.logic({
-  init: () => ({ run: start(), status: "Waiting" }),
-  on: {
-    Hop: $ => $.model.status === "Arrived" ? $ : $.evolve({ run: run => ({ ...run, y: 160 - run.y }) }),
-    Play($) {
-      if ($.model.status === "Arrived") return $.set({ run: start(), status: "Riding" })
-      return $.evolve({ status: was => was === "Riding" ? "Paused" : "Riding" })
-    }
-  },
-  step($) {
-    if ($.model.status !== "Riding") return $
-    const run = { ...$.model.run }
-    return $.set({ status: advance(run) ? "Arrived" : "Riding", run })
-  }
-})
+/** The whole page. Nobody else plays along and nothing is kept, so it needs no session. */
+export class Cart extends Node.Service<Cart>()("CloudCart", {
+  make: Effect.fnUntraced(function*() {
+    const run = yield* Node.state(start())
+    const status = yield* Node.state<"Waiting" | "Riding" | "Paused" | "Arrived">("Waiting")
+    yield* Node.connect(Node.pressed(Pad.Hop), Effect.fnUntraced(function*() {
+      if ((yield* status.get) !== "Arrived") yield* run.update(run => ({ ...run, y: 160 - run.y }))
+    }))
+    yield* Node.connect(Node.pressed(Pad.Play), Effect.fnUntraced(function*() {
+      if ((yield* status.get) === "Arrived") yield* run.set(start())
+      yield* status.update(was => was === "Riding" ? "Paused" : "Riding")
+    }))
+    yield* Node.process(Effect.gen(function*() {
+      if ((yield* status.get) !== "Riding") return
+      const next = { ...(yield* run.get) }
+      if (advance(next)) yield* status.set("Arrived")
+      yield* run.set(next)
+    }))
+    return { run: run.get, status: status.get }
+  })
+}) {}

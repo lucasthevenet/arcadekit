@@ -247,21 +247,16 @@ describe("a node that was not there at the last tick", () => {
       make: Effect.fnUntraced(function*() {
         const tables = yield* Node.group("Table", Table)
         yield* Node.connect(Node.joined, () => tables.spawn())
-        return {
-          table: Effect.map(tables.all, all => Option.fromUndefinedOr(all[0])),
-          leave: tables.free(), play: Effect.asVoid(tables.spawn())
-        }
+        return { leave: tables.free(), play: Effect.asVoid(tables.spawn()) }
       })
     }) {}
     let seen: (number | undefined)[] = []
     const Panel = Canvas.node(Duel, h => (seen.push(h.lerp(duel => duel.mine)), null))
-    const view = Canvas.node(Menu, { size }, (h, menu) => Effect.map(menu.table, Option.match({
-      onNone: () => null,
-      onSome: ({ match }) => {
-        seen.push(h.lerp(match, m => m.mine))
-        return h.session(match, Panel)
-      }
-    })))
+    const TableView = Canvas.node(Table, (h, { match }) => {
+      seen.push(h.lerp(match, m => m.mine))
+      return h.session(match, Panel)
+    })
+    const view = Canvas.node(Menu, { size }, h => h.nodes(TableView))
     const story = yield* Story.run(view, { actions: [Pad] })
     const drawn = () => {
       seen = []

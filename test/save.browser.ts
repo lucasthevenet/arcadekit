@@ -1,10 +1,10 @@
-/** IndexedDB saves of a whole tree of sessions, as pages of `test/browser/save.test.ts` and the browser matrix. */
-import { Effect, Option, Schema } from "effect"
+/** IndexedDB saves of a race a page holds, as pages of `test/browser/save.test.ts` and the browser matrix. */
+import { type Context, Effect, Option, Schema } from "effect"
 import { Browser } from "arcadekit/browser"
 import { IndexedDB, Save } from "arcadekit/save"
-import { Pad, Race } from "./fixtures/race/race.ts"
+import { Pad } from "./fixtures/race/race.ts"
 import { RelayScreen } from "./fixtures/relay/relay-canvas.ts"
-import { Keys, Resume, WindRelay } from "./fixtures/relay/relay.ts"
+import { Keys, Lobby, PauseMenu, Racing, Results, type WindRelay } from "./fixtures/relay/relay.ts"
 import { services, stage } from "./surfaces.ts"
 
 const database = "arcadekit-save-test"
@@ -15,24 +15,27 @@ const store = IndexedDB.layer(database)
 /** The relay on a page, with the means to press a key for one tick. */
 const relay = Effect.gen(function*() {
   const element = yield* stage
-  const handle = yield* Browser.attach(RelayScreen, element, { actions: [Keys, Pad] })
+  const handle = yield* Browser.attach(RelayScreen, element, { actions: [Keys, Pad] }), { page } = handle
   const press = (code: string) => Effect.gen(function*() {
     element.dispatchEvent(new KeyboardEvent("keydown", { code, bubbles: true }))
     element.dispatchEvent(new KeyboardEvent("keyup", { code, bubbles: true }))
     yield* handle.tick
   })
-  /** The relay and the screens it opened, with the race under them. */
+  /** The screens that are on, and the race under them. */
   const seen = () => {
-    const race = [...handle.shell.sessions.values()].find(({ program }) => program.name === Race.name)
+    const on = new Set(page.tree.nodes().map(({ kind }) => kind.key))
     return {
-      scenes: handle.shell.state.nodes.flatMap(({ path }) => {
-        const [, relay, screen, ...inner] = path.split("/")
-        return relay === WindRelay.name && inner.length === 0 ? [screen ?? relay] : []
-      }),
-      checkpoint: race?.checkpoint()
+      screens: [Lobby, Racing, PauseMenu, Results].map(({ key }) => key).filter(key => on.has(key)),
+      checkpoint: [...page.sessions.values()][0]?.running?.checkpoint()
     }
   }
-  return { handle, press, seen }
+  /** Do what a click in the view of the relay would. */
+  const click = (what: (relay: Context.Service.Shape<typeof WindRelay>) => Effect.Effect<void>) => {
+    // `read` would run the Effect itself, and this one is for the page to run.
+    const { doing } = handle.read(relay => ({ doing: what(relay) }))
+    page.raise({ _tag: "@arcadekit/raised", source: "", node: page.root.id, doing })
+  }
+  return { handle, press, seen, click }
 })
 
 export function create() {
@@ -49,12 +52,12 @@ export function restore() {
   return Effect.runPromise(Effect.gen(function*() {
     const saved = Option.getOrThrow(yield* resume.read(slot))
     const page = yield* relay
-    page.handle.shell.raise({ path: `Host/${WindRelay.name}`, message: new Resume({ runId: "browser", checkpoint: saved.value }) })
-    // One tick hears the message and opens the race, the next one shows that the pause holds it at the saved tick.
+    page.click(relay => relay.resume({ runId: "browser", checkpoint: saved.value }))
+    // Two ticks show that the pause holds the race at the saved one.
     yield* page.handle.tick
     yield* page.handle.tick
-    const { scenes, checkpoint } = page.seen()
-    return { scenes, held: checkpoint === saved.value }
+    const { screens, checkpoint } = page.seen()
+    return { screens, held: checkpoint === saved.value }
   }).pipe(Effect.scoped, Effect.provide(services), Effect.provide(store)))
 }
 

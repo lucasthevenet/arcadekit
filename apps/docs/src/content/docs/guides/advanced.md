@@ -3,31 +3,32 @@ title: "Advanced testing"
 topics: [testing]
 ---
 
-Run generated scenarios against your scene, simulate devices and network conditions, and check that your game releases its resources. These helpers work in Node and in a browser.
+Run generated play against your game, simulate devices and network conditions, and check that your game releases its resources. These helpers work in Node and in a browser.
 
 ## Generate and replay play
 
-`Property.check` plays a simulation with generated input. Each member of the roster holds controls at values their devices can produce and makes choices with data that fits. Both come from the contracts, so a case never does something a player could not do. The `invariants` a contract declares hold on every tick. Add an `invariant` to compare a commit with the one before it. Return `false` or throw to report a violation. For the [race simulation](/guides/testing/), check that distance never decreases.
+`Property.check` plays a game with generated input. Each player holds controls at values their devices can produce and makes choices with data that fits. Both come from the groups the game lists in `input`, so a case never does something a player could not do. Pass an `invariant` to compare every tick with the one before it. Return `false` or throw to report a violation. For the [race](/guides/testing/), check that the distance never gets smaller.
 
 ```ts
 import { Effect } from "effect"
 import { Property } from "arcadekit/testing"
 
-const check = Property.check(RaceLogic, {
+const check = Property.check(RaceGame, {
   props: { runId: "final" },
   seed: "race-21", runs: 100, minTicks: 1, maxTicks: 110,
   checkpointEvery: 20,
-  invariant: (now, before) => now.model(Race)!.distance >= before.model(Race)!.distance
+  invariant: (now, before) => now.read(race => race.distance) >= before.read(race => race.distance)
 })
 await Effect.runPromise(check)
 ```
 
-The default is 1 to 60 ticks, two members, and up to two choices from each member per tick. Set equal bounds for a fixed duration. `seed` controls generation and shrinking. `simulationSeed` fixes the game's own seed. Otherwise each case has one of its own. `checkpointEvery` saves and restores along the way and compares what follows with uninterrupted play.
+`now.read` asks the root node, `now.emitted` lists what the game announced in that tick, and `now.tick` is its number.
 
-- Input is generated for the root scene. Pass `scenes: [Race, Boat]` to include the input of its descendants. Input of a scene that is not there at that tick does nothing.
+The default is 1 to 60 ticks, two players, and up to two choices from each player per tick. Set equal bounds for a fixed duration. `seed` controls generation and shrinking. `simulationSeed` fixes the game's own seed. Otherwise each case has one of its own. `checkpointEvery` saves and restores along the way and compares what follows with uninterrupted play. It finds a node that keeps something outside of `Node.state`.
+
 - Pass `choice` to generate choices of your own, or `turn` when controls and choices depend on each other. A message is never generated, because no player sends one.
-- A failed check returns `Property.Failure` through the Effect error channel. When `error.result._tag` is `"Falsified"`, inspect `initialInput`, `shrunkInput`, `shrinks` and `replay`. The error message names the failing tick. Pass the token as `replay` with the same options to repeat the search. To keep a regression test after fixing the bug, run the concrete `shrunkInput` with `Property.run(logic, scenario, options)`. Shrinking is bounded and may find a local minimum.
-- For a property that needs services, pass `Property.scenarios(logic, options)` to `Arbitrary.checkEffect` from `effect`. Create fresh mutable state for each evaluation so that shrinking a failure starts from the same conditions.
+- A failed check returns `Property.Failure` through the Effect error channel. When `error.result._tag` is `"Falsified"`, inspect `initialInput`, `shrunkInput`, `shrinks` and `replay`. The error message names the failing tick. Pass the token as `replay` with the same options to repeat the search. To keep a regression test after fixing the bug, run the concrete `shrunkInput` with `Property.run(game, scenario, options)`. Shrinking is bounded and may find a local minimum.
+- For a property that needs services, pass `Property.scenarios(game, options)` to `Arbitrary.checkEffect` from `effect`. Create fresh mutable state for each evaluation so that shrinking a failure starts from the same conditions.
 
 ## Drive virtual devices
 
@@ -49,7 +50,7 @@ const moves = seats.advance(3).map(([frame]) => Input.read(frame!, Runner.Move))
 
 `sample()` advances one tick and returns one frame per seat. Pass `count: 2` for two seats and `bindings` to replace the defaults of a seat. `pointer`, `touch` and `wheel` use the production coordinates. Set one gamepad axis or button by name or index, replace a whole pad with `pad(slot, state)`, or unplug it with `pad(slot, null)`. `blur()` releases everything.
 
-To press the keys of a game mounted in a page, provide `TestDevices.layer` around `Browser.run` or `Browser.attach` and use `yield* TestDevices.tap("Space")`. Without a page, `Story.run` has [its own `tap`](/guides/testing/#test-the-whole-application).
+To press the keys of a game mounted in a page, provide `TestDevices.layer` around `Browser.run` or `Browser.attach` and use `yield* TestDevices.tap("Space")`. Without a page, `Story.run` has [its own `tap`](/guides/testing/#test-a-whole-page).
 
 ## Simulate a connection
 

@@ -3,15 +3,15 @@ import { KeyValueStore } from "effect/persistence"
 import { Input, Tick } from "arcadekit"
 import { Canvas, Browser } from "arcadekit/browser"
 import { Quality } from "arcadekit/quality"
-import { Controls, DisplayLogic, stars, Survey, survey } from "./quality.ts"
+import { Controls, Display, stars, survey } from "./quality.ts"
 
 const panel = document.getElementById("ui")!
 const planets = [640, 1400, 1920, 2560, 3120]
 const colors = ["#ffa778", "#66e1cd", "#c492f2"]
 
 /**
- * The adaptive scale and the chosen one. A renderer asks for its resolution outside the tree, so the mode the
- * display holds is mirrored here by the view that draws with it.
+ * The adaptive scale and the chosen one. A renderer asks for its resolution outside the tree, so the view that draws
+ * with it mirrors the mode of the display here.
  */
 // A one millisecond budget: drawing the stars of one region stays under it, drawing all 2400 crosses it.
 const auto = Quality.adaptive({ window: 8, budgetMs: 1 })
@@ -30,91 +30,86 @@ const region = (position: number) => {
 }
 let centred = 640
 
-export const SkyView = Canvas.configure({ resolution: scale }).scene(DisplayLogic).make({
-  size: [800, 400],
-  view(h, m) {
-    chosen = m.mode
-    // What the previous draw of this surface cost is what the adaptive resolution answers to.
-    spent = h.cost
-    if (m.mode === "auto") auto.sample(h.cost)
-    const phase = h.get(Survey) ?? 0
-    const { camera, visible } = region(m.position)
-    const drawn = m.heavy ? stars : visible
-    return [h.rect("space", { x: 0, y: 0, width: 800, height: 400, fill: "#13183b" }),
-      h.camera("sky", camera,
-        ...drawn.map(({ x, y, radius }, i) => h.circle("s" + i, {
-          x, y, radius: radius * (.85 + .15 * Math.sin(i + phase * 2)), fill: ["#eaebff", "#e6b7ff", "#6cbdf2"][i % 3]!
-        })),
-        ...planets.map((x, i) => {
-          const y = 610 + 41 * Math.sin(i * 7), r = 60 + 13 * (i % 3)
-          const path = new Path2D()
-          path.arc(x, y, r, 0, 2 * Math.PI)
-          return h.group("planet" + i, {},
-            h.path("globe", { path, fill: colors[i % 3]! }),
-            h.group("surface", { mask: path },
-              ...Array.from({ length: 9 }, (_, j) => h.rect("band" + j, {
-                x: x - r, y: y - r + j * r / 4.5, width: r * 2, height: 4 + (j % 3) * 2, fill: "#ffffff39"
-              })),
-              h.circle("shadow", { x: x + r * .64, y: y + r * .42, radius: r * 1.25, fill: "#18064555" })),
-            h.circle("moon", { x: x + 124 * Math.cos(phase), y: y - 92 * Math.sin(phase), radius: 13, fill: "#fff1c2" }))
-        }))]
-  }
-})
+const Scaled = Canvas.configure({ resolution: scale })
+export const SkyView = Scaled.node(Display, { size: [800, 400] }, Effect.fnUntraced(function*(h, display) {
+  const mode = yield* display.mode
+  chosen = mode
+  // What the previous draw of this surface cost is what the adaptive resolution answers to.
+  spent = h.cost
+  if (mode === "auto") auto.sample(h.cost)
+  const phase = h.lerp(display.sky, sky => sky.phase) ?? 0
+  const { camera, visible } = region(yield* display.position)
+  const drawn = (yield* display.heavy) ? stars : visible
+  return [h.rect("space", { x: 0, y: 0, width: 800, height: 400, fill: "#13183b" }),
+    h.camera("sky", camera,
+      ...drawn.map(({ x, y, radius }, i) => h.circle("s" + i, {
+        x, y, radius: radius * (.85 + .15 * Math.sin(i + phase * 2)), fill: ["#eaebff", "#e6b7ff", "#6cbdf2"][i % 3]!
+      })),
+      ...planets.map((x, i) => {
+        const y = 610 + 41 * Math.sin(i * 7), r = 60 + 13 * (i % 3)
+        const path = new Path2D()
+        path.arc(x, y, r, 0, 2 * Math.PI)
+        return h.group("planet" + i, {},
+          h.path("globe", { path, fill: colors[i % 3]! }),
+          h.group("surface", { mask: path },
+            ...Array.from({ length: 9 }, (_, j) => h.rect("band" + j, {
+              x: x - r, y: y - r + j * r / 4.5, width: r * 2, height: 4 + (j % 3) * 2, fill: "#ffffff39"
+            })),
+            h.circle("shadow", { x: x + r * .64, y: y + r * .42, radius: r * 1.25, fill: "#18064555" })),
+          h.circle("moon", { x: x + 124 * Math.cos(phase), y: y - 92 * Math.sin(phase), radius: 13, fill: "#fff1c2" }))
+      }))]
+}))
 
 /** The overview stays sharp when adaptive quality reduces the main view's resolution. */
-export const OverView = Canvas.scene(DisplayLogic).make({
-  size: [900, 64],
-  view(h, m) {
-    const phase = h.get(Survey) ?? 0
-    return [
-      h.rect("space", { x: 0, y: 0, width: 900, height: 64, fill: "#13183b" }),
-      h.rect("track", { x: 0, y: 31, width: 900, height: 2, fill: "#424770" }),
-      ...planets.map((x, i) => h.group("planet" + i, {},
-        h.circle("globe", { x: x / 4, y: 32, radius: 10 + i % 3, fill: colors[i % 3]! }),
-        h.circle("moon", {
-          x: x / 4 + 24 * Math.cos(phase), y: 32 - 18 * Math.sin(phase), radius: 3, fill: "#fff1c2"
-        })
-      )),
-      h.paint("window", ctx => {
-        ctx.strokeStyle = "#a4f2cb"
-        ctx.lineWidth = 3
-        ctx.strokeRect((m.position - 400) / 4 + 2, 2, 196, 60)
+export const OverView = Canvas.node(Display, { size: [900, 64] }, Effect.fnUntraced(function*(h, display) {
+  const phase = h.lerp(display.sky, sky => sky.phase) ?? 0, position = yield* display.position
+  return [
+    h.rect("space", { x: 0, y: 0, width: 900, height: 64, fill: "#13183b" }),
+    h.rect("track", { x: 0, y: 31, width: 900, height: 2, fill: "#424770" }),
+    ...planets.map((x, i) => h.group("planet" + i, {},
+      h.circle("globe", { x: x / 4, y: 32, radius: 10 + i % 3, fill: colors[i % 3]! }),
+      h.circle("moon", {
+        x: x / 4 + 24 * Math.cos(phase), y: 32 - 18 * Math.sin(phase), radius: 3, fill: "#fff1c2"
       })
-    ]
-  }
-})
+    )),
+    h.paint("window", ctx => {
+      ctx.strokeStyle = "#a4f2cb"
+      ctx.lineWidth = 3
+      ctx.strokeRect((position - 400) / 4 + 2, 2, 196, 60)
+    })
+  ]
+}))
 
-export const StarCensus = Browser.scene(DisplayLogic).make({
-  view(h, m) {
-    const resolution = scale()
-    const option = (value: string, label: string) =>
-      h.option.attrs({ value }).selected(m.mode === value).children(label)
-    return h.div.children(
-      h.header(
-        h.h1("Star Census"),
-        h.output(
-          `${Math.round(800 * resolution)} × ${Math.round(400 * resolution)} · ` +
-          `${m.heavy ? stars.length : region(m.position).visible.length}/${stars.length} stars · ` +
-          `${spent.toFixed(1)} ms`
-        )
+export const StarCensus = Browser.node(Display, Effect.fnUntraced(function*(h, display) {
+  const position = yield* display.position, mode = yield* display.mode, heavy = yield* display.heavy
+  const resolution = scale()
+  const option = (value: string, label: string) =>
+    h.option.attrs({ value }).selected(mode === value).children(label)
+  return h.div.children(
+    h.header(
+      h.h1("Star Census"),
+      h.output(
+        `${Math.round(800 * resolution)} × ${Math.round(400 * resolution)} · ` +
+        `${heavy ? stars.length : region(position).visible.length}/${stars.length} stars · ` +
+        `${spent.toFixed(1)} ms`
+      )
+    ),
+    h.viewport(SkyView, { label: "A sky of stars with striped planets" }),
+    h.viewport(OverView, { label: "Planet overview and visible window" }),
+    h.nav(
+      h.label("Pan ", h.input.attrs({ type: "range", min: "400", max: "3200", value: String(position) })
+        .on("input", ({ value }) => Controls.Pan({ position: Number(value) }))),
+      h.select.attrs({ "aria-label": "Resolution" }).on("change", ({ value }) => Controls.Mode({ mode: value })).children(
+        option("auto", "Adaptive"), option("1", "High"), option(".75", "Medium"), option(".5", "Low")
       ),
-      h.viewport(SkyView, { label: "A sky of stars with striped planets" }),
-      h.viewport(OverView, { label: "Planet overview and visible window" }),
-      h.nav(
-        h.label("Pan ", h.input.attrs({ type: "range", min: "400", max: "3200", value: String(m.position) })
-          .on("input", ({ value }) => Controls.Pan({ position: Number(value) }))),
-        h.select.attrs({ "aria-label": "Resolution" }).on("change", ({ value }) => Controls.Mode({ mode: value })).children(
-          option("auto", "Adaptive"), option("1", "High"), option(".75", "Medium"), option(".5", "Low")
-        ),
-        h.button.attrs({ type: "button" }).on("click", Controls.Load)
-          .children(m.heavy ? "Cull offscreen stars" : "Draw every star")
-      ),
-      h.aside(support)
-    )
-  }
-})
+      h.button.attrs({ type: "button" }).on("click", Controls.Load)
+        .children(heavy ? "Cull offscreen stars" : "Draw every star")
+    ),
+    h.aside(support)
+  )
+}))
 
-/** What this browser can do, read once before the tree is mounted. */
+/** What this browser can do, read once before the page is mounted. */
 let support = ""
 
 const play = Effect.gen(function*() {

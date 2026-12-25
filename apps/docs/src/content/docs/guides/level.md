@@ -63,8 +63,7 @@ class Caves extends Node.Service<Caves>()("Caves", {
     yield* Node.connect(Node.told(Announced), ({ change }) =>
       state.update(now => Region.schedule(now, change)))
     yield* Node.process(Effect.gen(function*() {
-      const now = yield* state.get
-      const next = Region.activate(now, now.tick + 1)
+      const next = Region.activate(yield* state.get, yield* Node.tick)
       yield* state.set(next.state)
       yield* sections.free(({ id }) => next.exited.some(chunk => chunk.id === id))
       for (const { id, value } of next.entered) yield* sections.spawn({ id, plan: value })

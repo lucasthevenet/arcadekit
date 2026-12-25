@@ -174,16 +174,43 @@ describe("a page", () => {
       expect(seen).toEqual([points, points, points, points])
     }))))
 
-  it("shows a node deep inside a session at the tick of that session, now and before", () =>
+  it("hears a signal it looked for on behalf of a member that joined while it played", () =>
+    Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+      class Door extends Node.Service<Door>()("Door", { make: () => Effect.succeed({}) }) {}
+      class Hall extends Node.Service<Hall>()("Hall", {
+        make: Effect.fnUntraced(function*() {
+          const heard = yield* Node.state(0)
+          const doors = yield* Node.group("Doors", Door, () =>
+            Node.connect(Node.pressed(Pad.Go), () => heard.update(n => n + 1)))
+          yield* Node.connect(Node.pressed(Pad.Boost), () => doors.spawn())
+          yield* Node.connect(Node.pressed(Pad.Dismiss), () => doors.free())
+          return { heard: heard.get }
+        })
+      }) {}
+      const story = yield* Story.run(Browser.node(Hall, h => h.div()), { actions: [Pad] })
+      const heard = story.read(hall => hall.heard)
+      yield* story.press(0, Pad.Go)
+      expect(yield* heard).toBe(0)
+      yield* story.press(0, Pad.Boost)
+      yield* story.press(0, Pad.Go)
+      expect(yield* heard).toBe(1)
+      // The handler ends with the member it was for.
+      yield* story.press(0, Pad.Dismiss)
+      yield* story.press(0, Pad.Go)
+      expect(yield* heard).toBe(1)
+    }))))
+
+  it("shows a node deep inside a session at the tick of that session, and sends its clicks there", () =>
     Effect.runPromise(Effect.scoped(Effect.gen(function*() {
       const player = Player.Id.make("0")
       const counted = Effect.gen(function*() {
-        const n = yield* Node.state(0), held = yield* Node.state(false)
+        const n = yield* Node.state(0), held = yield* Node.state(false), trim = yield* Node.state(0)
         yield* Node.process(Effect.gen(function*() {
           yield* n.update(n => n + 1)
           yield* held.set((yield* Node.input(Pad, player)).Go)
         }))
-        return { n: n.get, held: held.get }
+        yield* Node.connect(Node.pressed(Pad.Trim, player), ({ by }) => trim.update(n => n + by))
+        return { n: n.get, held: held.get, trim: trim.get }
       })
       class Leaf extends Node.Service<Leaf>()("Leaf", { make: () => counted }) {}
       class Mid extends Node.Service<Mid>()("Mid", { make: () => Effect.tap(counted, Leaf.add("Leaf")) }) {}
@@ -207,5 +234,8 @@ describe("a page", () => {
       for (const type of [Root, Mid, Leaf]) {
         expect(yield* story.look(type, node => Effect.all([node.n, node.held]))).toEqual([7, true])
       }
+      yield* story.click(Leaf, Pad.Trim({ by: 2 }))
+      yield* story.tick()
+      expect(yield* story.look(Leaf, leaf => leaf.trim)).toBe(2)
     }))))
 })

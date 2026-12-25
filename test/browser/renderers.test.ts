@@ -159,6 +159,52 @@ it.live("all GPU hosts paint two nodes of one class in tree order on the surface
     }
   }).pipe(Effect.provide(services)))
 
+it.live.each(["Pixi", "Three"] as const)("%s keeps the objects of one view while another comes and goes before it", name =>
+  Effect.gen(function*() {
+    let shadows = true, twice = false
+    let children: readonly object[] = []
+    const size = [48, 48] as const
+    const screens = {
+      Pixi: () => {
+        const { node } = Pixi.configure({ beforeRender: stage => { children = [...stage.children] } })
+        const shadow = node(Tile, (h, { x }) => h.rect("tile", { x, y: 4, width: 24, height: 44, fill: 0x222222 }))
+        const tile = node(Tile, (h, { x }) => h.rect("tile", { x, y: 0, width: 24, height: 44, fill: 0x0088ff }))
+        return node(Pair, { size }, h =>
+          [...(shadows ? h.nodes(shadow) : []), ...h.nodes(tile), ...(twice ? h.nodes(tile) : [])])
+      },
+      Three: () => {
+        const { node } = Three.configure({ beforeRender: scene => { children = [...scene.children] } })
+        const shadow = node(Tile, (h, { x }) => h.plane("tile", { position: [x, -4, -1], color: 0x222222 }))
+        const tile = node(Tile, (h, { x }) => h.plane("tile", { position: [x, 0, 0], color: 0x0088ff }))
+        return node(Pair, { size }, h =>
+          [...(shadows ? h.nodes(shadow) : []), ...h.nodes(tile), ...(twice ? h.nodes(tile) : [])])
+      }
+    }
+    const handle = yield* Browser.attach(screens[name](), yield* stage)
+    const drawn = () => {
+      present(handle)
+      return children
+    }
+    yield* presentUntil(handle, () => children.length === 4)
+    const [under, , right, left] = children
+    shadows = false
+    const alone = drawn()
+    expect(alone.length).toBe(2)
+    expect(alone[0]).toBe(right)
+    expect(alone[1]).toBe(left)
+    shadows = true
+    const back = drawn()
+    expect(back[0]).not.toBe(under)
+    expect(back[2]).toBe(right)
+    expect(back[3]).toBe(left)
+    // The same view once more draws the same two nodes again, with objects of their own.
+    twice = true
+    const [, , first, second, third, fourth] = drawn()
+    expect(first).toBe(right)
+    expect(second).toBe(left)
+    expect(new Set([first, second, third, fourth]).size).toBe(4)
+  }).pipe(Effect.scoped, Effect.provide(services)))
+
 it.live("a child can switch from Three to Canvas without replacing its parallel overview", () =>
   Effect.gen(function*() {
     let starts = 0

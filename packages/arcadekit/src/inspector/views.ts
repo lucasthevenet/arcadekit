@@ -193,11 +193,10 @@ export function views(doc: Document, render: () => void, select: (tick: number) 
     return shown
   }
 
-  /** What a node holds. A value of `Node.state` has no name, so it goes by the place it was declared at. */
+  /** What a node holds. A state goes by the name the node offers it under. */
   function holds(frame: Frame, it: Inspected, root: boolean): readonly HTMLElement[] {
     const { path, pose, props, state } = it, was = frame.before(it.id), link = frame.link(path)
-    const shown = state.map((value, at) =>
-      tree(state.length === 1 ? "State" : "State " + at, value, was?.state[at], true))
+    const shown = state.map(({ name, value }, at) => tree(name, value, was?.state[at]?.value, true))
     if (pose !== undefined) shown.push(tree("Pose", pose, was?.pose, true))
     if (!record(props) || Object.keys(props).length) shown.push(tree("Props", props))
     if (link) shown.push(tree("Link", link))

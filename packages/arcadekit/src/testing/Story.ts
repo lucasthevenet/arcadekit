@@ -19,7 +19,6 @@ import { type Options as StationOptions, stations } from "../internal/kernel/sta
 import type { Kind } from "../internal/node/tree.js"
 import { type Options as PageOptions, page as open } from "../internal/page/page.js"
 import type { Painting, SurfaceView, Timing } from "../internal/page/paint.js"
-import type { Showing } from "../internal/page/screen.js"
 import { type Drawable, type Frame as Shown, nameOf, type Offered } from "../internal/page/views.js"
 import type * as Player from "../Player.js"
 import { Id as PlayerId } from "../Player.js"
@@ -243,7 +242,6 @@ const padState = (button: number): GamepadState => ({
   buttons: Array.from({ length: button + 1 }, (_, at) => ({ pressed: at === button, value: at === button ? 1 : 0 }))
 })
 
-type RootOf<V> = V extends Showing<infer T> ? Offered<T> : never
 type Running<V, E, PR> = StationOptions & Pick<PageOptions<E, PR>, "policies" | "record"> & Browser.PropsOf<V>
 
 /**
@@ -254,7 +252,7 @@ type Running<V, E, PR> = StationOptions & Pick<PageOptions<E, PR>, "policies" | 
  */
 export function run<const V extends Browser.Root<unknown>, E = never, PR = never>(
   view: V, ...given: {} extends Browser.PropsOf<V> ? [options?: Running<V, E, PR>] : [options: Running<V, E, PR>]
-): Effect.Effect<Local<RootOf<V>, E, PR>, never, Exclude<Browser.Needs<V>, InScope<"Bindings"> | Painting | Scope.Scope> | Scope.Scope> {
+): Effect.Effect<Local<Browser.RootOf<V>, E, PR>, never, Exclude<Browser.Needs<V>, InScope<"Bindings"> | Painting | Scope.Scope> | Scope.Scope> {
   return Effect.gen(function*() {
     const options = (given[0] ?? {}) as StationOptions & PageOptions<E, PR> & { readonly props?: unknown }
     const actions = sampled(options.actions), saved = yield* (yield* BindingStore).load
@@ -322,7 +320,7 @@ export function run<const V extends Browser.Root<unknown>, E = never, PR = never
         if (!Number.isSafeInteger(ticks) || ticks < 1) throw new RangeError("Expected a positive number of ticks")
         return Effect.forEach(Array.from({ length: ticks }), () => step, { discard: true })
       },
-      read: <A>(what: (page: unknown) => A | Effect.Effect<A, never, any>) => Effect.sync(() => tree.read<A>(page.root, what as never)),
+      read: what => Effect.sync(() => page.read(what)),
       look: (type, what) => Effect.sync(() => {
         const found = first(type)
         return found && found.tree.read(found.live, what as never)

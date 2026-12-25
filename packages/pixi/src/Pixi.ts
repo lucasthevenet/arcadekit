@@ -61,8 +61,10 @@ export interface Draw {
   readonly text: (key: string, value: string, props?: Text) => Node
   readonly sprite: (key: string, image: Image, props?: Sprite) => Node
   readonly container: {
-    (key: string, ...children: Node[]): Node
-    (key: string, props: Transform, ...children: Node[]): Node
+    <const C extends readonly Renderer.Child<Node>[]>(key: string, ...children: C): Renderer.Parent<Node, C[number]>
+    <const C extends readonly Renderer.Child<Node>[]>(
+      key: string, props: Transform, ...children: C
+    ): Renderer.Parent<Node, C[number]>
   }
   /** Reuse native particles by index. Write all changing fields each frame. */
   readonly batch: (key: string, image: Image, count: number, write: Write, props?: Transform) => Node
@@ -266,26 +268,18 @@ export function configure(settings: Settings = {}): Builder {
       }
       const stage = new P.Container()
       const acquire = textures(settings.scaleMode ?? "linear")
-      function layer(id: number) {
-        const root = new P.Container({ label: String(id) })
-        const graph = Retained.tree<Node, P.Container>(root, node => item(node, acquire), place)
-        return { root, update: graph.update, destroy() { graph.destroy(); root.destroy() } }
-      }
-      const panels = Retained.layers<Node, ReturnType<typeof layer>>(layer)
+      const tree = Retained.tree<Node, P.Container>(stage, node => item(node, acquire), place)
       return {
         setRatio: (next, [width, height]) => renderer.resize(width, height, next),
         resize: ([width, height]) => renderer.resize(width, height),
-        present(batches) {
-          panels.sync(batches, (panel, batch, index) => {
-            place(stage, panel.root, index)
-            panel.update(batch.nodes)
-          })
+        present(nodes) {
+          tree.update(nodes)
           settings.beforeRender?.(stage, renderer)
           renderer.render(stage)
         },
-        reset: panels.clear,
+        reset: tree.destroy,
         destroy() {
-          panels.clear()
+          tree.destroy()
           stage.destroy()
           close()
         }
@@ -296,7 +290,27 @@ export function configure(settings: Settings = {}): Builder {
 
 const defaults = configure()
 /**
- * Say how one class of nodes looks. Give the result to `h.nodes` in the view of the game.
+ * Say how one class of nodes looks. A view with a `size` has a canvas of its own, which the page shows. Any other one is
+ * drawn on the canvas of such a view, with `h.nodes`.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Node, Node2D } from "arcadekit"
+ * import { Pixi } from "@arcadekit/pixi"
+ *
+ * class Buoy extends Node.Service<Buoy>()("Buoy", {
+ *   make: () => Node2D.place({ x: 90, y: 100 })
+ * }) {}
+ * class Bay extends Node.Service<Bay>()("Bay", {
+ *   make: Effect.fnUntraced(function*() {
+ *     yield* Buoy.add("Buoy")
+ *   })
+ * }) {}
+ *
+ * const BuoyView = Pixi.node(Buoy, h => h.circle("float", { radius: 12, fill: 0xeb796f }))
+ * export const BayView = Pixi.node(Bay, { size: [320, 180] }, h => h.nodes(BuoyView))
+ * ```
  *
  * @category Constructors
  * @since 1.0.0-alpha.3

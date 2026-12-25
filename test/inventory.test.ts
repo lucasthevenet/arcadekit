@@ -1,16 +1,12 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Effect, Option, Result, Schema } from "effect"
-import { Input, Player, Scene, Session } from "arcadekit"
+import { Input, Node, Player, Session } from "arcadekit"
 import { Component, Prefab, Query, World } from "arcadekit/ecs"
 import { Crafting, Inventory } from "arcadekit/inventory"
 import { Save } from "arcadekit/save"
 import { Story } from "arcadekit/testing"
-import { coins, type Model, Moonbrew, MoonbrewLogic, Satchel, Shop } from "./fixtures/inventory/inventory.ts"
-
-/** The shop's bag as one session predicts it now. */
-const read = (game: { readonly state: { readonly nodes: readonly { readonly path: string; readonly model: unknown }[] } }) =>
-  (game.state.nodes.find(node => node.path === "Moonbrew")!.model as Model).bag
+import { coins, MoonbrewGame, Satchel, Shop } from "./fixtures/inventory/inventory.ts"
 
 const items = { Clay: { stack: 4 }, Cup: { stack: 2 }, Mold: { stack: 1 }, Glass: { stack: 3 } }
 const Bag = Inventory.define({ name: "Bag", slots: 4, items })
@@ -151,30 +147,31 @@ it.effect("ECS owners and durable profiles preserve exact slots on restore", () 
   const owner = Prefab.make("Owner", { backpack })
   const query = Query.make({ read: { backpack } })
   const initial = ok(Bag.move(Bag.initial({ Clay: 3 }), 0, 3, 2))
-  const Market = Scene.simulation({
-    name: "Market", model: Schema.Int, world: World.define({ components: [backpack] })
-  })
-  const MarketLogic = Market.logic({
-    init({ world }) {
-      world.spawn(owner, { backpack: initial })
-      world.spawn(owner, { backpack: Bag.initial() })
-      return 0
-    },
-    step($) {
-      const rows = $.world.rows(query)
-      const a = rows[0]!, b = rows[1]!
-      const next = ok(Bag.transfer(a.backpack, b.backpack, { Clay: 1 }))
-      return $.write(world => {
-        world.set(a.entity, backpack, next.source)
-        world.set(b.entity, backpack, next.target)
-      }).set($.model + 1)
-    }
-  })
-  const story = yield* Story.simulate(MarketLogic)
+  const Stalls = World.define({ components: [backpack] })
+  class Market extends Node.Service<Market>()("Market", {
+    make: Effect.fnUntraced(function*() {
+      const stalls = yield* World.add("Stalls", Stalls, world => {
+        world.spawn(owner, { backpack: initial })
+        world.spawn(owner, { backpack: Bag.initial() })
+      })
+      const owners = Effect.map(stalls.view, world => world.rows(query))
+      yield* Node.process(Effect.gen(function*() {
+        const [a, b] = yield* owners
+        const next = ok(Bag.transfer(a!.backpack, b!.backpack, { Clay: 1 }))
+        yield* stalls.change(world => {
+          world.set(a!.entity, backpack, next.source)
+          world.set(b!.entity, backpack, next.target)
+        })
+      }))
+      return { owners }
+    })
+  }) {}
+  const Game = Node.simulation(Market)
+  const story = yield* Story.simulate(Game)
   const start = story.checkpoint()
-  const restored = yield* Story.simulate(MarketLogic)
+  const restored = yield* Story.simulate(Game)
   restored.restore(start)
-  assert.deepEqual(restored.world(Market)!.rows(query)[0]!.backpack, initial)
+  assert.deepEqual(restored.read(market => market.owners)[0]!.backpack, initial)
   restored.tick()
   story.tick()
   assert.equal(restored.checkpoint(), story.checkpoint())
@@ -223,7 +220,7 @@ const me = Player.Id.make("first")
 const rival = Player.Id.make("second")
 
 it.effect("the same order cannot consume or pay twice, including twice in one tick", () => Effect.gen(function*() {
-  const story = yield* Story.simulate(MoonbrewLogic, { roster: [me] })
+  const story = yield* Story.simulate(MoonbrewGame, { roster: [me] })
   const brew = Shop.Brew({ recipe: "Rose" }), deliver = Shop.Deliver({ recipe: "Rose" })
   for (const inputs of [[brew, brew], [deliver, deliver], [brew]]) {
     for (const input of inputs) story.raise(me, input)
@@ -231,7 +228,7 @@ it.effect("the same order cannot consume or pay twice, including twice in one ti
   }
   assert.deepEqual(story.emitted.map(fact => fact.tag),
     ["Brewed", "AlreadyBrewed", "Delivered", "Blocked", "AlreadyBrewed"])
-  const shop = story.model(Moonbrew)!
+  const shop = story.read(moonbrew => moonbrew.stock)
   assert.equal(coins(shop), 15)
   assert.equal(Satchel.count(shop.bag, "Moonleaf"), 1)
   assert.equal(Satchel.count(shop.delivered, "Rose"), 1)
@@ -241,7 +238,7 @@ it.effect("a late brew rolls back a competing one without spending the shared st
   const empty: Input.Frame = { actions: {}, groups: [], messages: [] }
   const roster = [me, rival]
   const open = () =>
-    Session.run(Session.online(MoonbrewLogic, { room: "shop", seats: 2 }), { role: "client", authority: me })
+    Session.run(Session.online(MoonbrewGame, { room: "shop", seats: 2 }), { role: "client", authority: me })
 
   /** The frame each apprentice sends on tick 1, as it looks once it has crossed a network. */
   const asked = (player: Player.Id, recipe: "Rose" | "Dew") => Effect.gen(function*() {
@@ -259,12 +256,14 @@ it.effect("a late brew rolls back a competing one without spending the shared st
   clean.line.advance()
   yield* clean.confirm(1)
 
+  const bag = (game: typeof late) => game.read(shop => shop.stock).bag
+
   // The rival's brew lands first and is predicted on its own, then the frame that beats it to the stock arrives.
   const late = yield* open()
   late.line.enroll(1, roster)
   late.line.submit(1, rival, theirs)
   late.line.advance()
-  assert.equal(Satchel.count(read(late), "Dew"), 1)
+  assert.equal(Satchel.count(bag(late), "Dew"), 1)
   late.line.submit(1, me, mine)
   yield* late.confirm(1)
 
@@ -272,7 +271,7 @@ it.effect("a late brew rolls back a competing one without spending the shared st
   assert.equal(late.checkpoint(), clean.checkpoint())
   // The first slot of the roster is served first, so the Rose takes the Moonleaf and the Dew goes short.
   assert.deepEqual(late.heard.map(fact => fact.tag), ["Brewed", "Blocked"])
-  assert.equal(Satchel.count(read(late), "Moonleaf"), 1)
-  assert.equal(Satchel.count(read(late), "Dew"), 0)
-  assert.equal(Satchel.count(read(late), "Rose"), 1)
+  assert.equal(Satchel.count(bag(late), "Moonleaf"), 1)
+  assert.equal(Satchel.count(bag(late), "Dew"), 0)
+  assert.equal(Satchel.count(bag(late), "Rose"), 1)
 }))

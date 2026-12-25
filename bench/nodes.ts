@@ -6,7 +6,6 @@ import { performance } from "node:perf_hooks"
 import { Context, Effect } from "effect"
 import { Node, Node2D } from "arcadekit"
 import { load, save } from "../packages/arcadekit/dist/internal/kernel/checkpoint.js"
-import { recordOf } from "../packages/arcadekit/dist/internal/kernel/contract.js"
 import { program } from "../packages/arcadekit/dist/internal/kernel/program.js"
 
 class Health extends Node.Service<Health>()("Health", {
@@ -56,7 +55,7 @@ function measure(runs: number, run: (i: number) => void) {
 
 console.log("nodes  tick ms  8-tick rollback ms  save ms  load ms")
 for (const units of [30, 100, 300, 1000]) {
-  const game = program(recordOf(Game)!, { services: Context.empty(), props: { units } as never })
+  const game = program(Game, { services: Context.empty(), props: { units } })
   let state = game.start([])
   const commits = [state]
   const tick = measure(120, () => { commits.push(state = game.tick(state, quiet)) })

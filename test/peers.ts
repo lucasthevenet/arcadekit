@@ -1,5 +1,5 @@
 /**
- * A peer that corrects itself by rollback, for the conformance suite.
+ * A peer that corrects itself by rollback, for the tests of the node kernel.
  */
 import { neutral } from "../packages/arcadekit/src/input/frame.js"
 import type { Program } from "../packages/arcadekit/src/internal/kernel/program.js"
@@ -18,7 +18,7 @@ export interface Peer {
  * A peer that knows its own frames at once and everything else `delay` ticks late, and corrects itself by rollback.
  *
  * It is a thin driver over the real `timeline`: submit what is known, settle what has arrived, predict the rest. The
- * conformance checks therefore exercise the rollback the package ships, not a second copy of it.
+ * tests therefore exercise the rollback the package ships, not a second copy of it.
  */
 export function peer(
   simulation: Program, start: State, truth: readonly Input[], own: string, delay: number

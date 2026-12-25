@@ -40,7 +40,7 @@ class Radio extends Node.Service<Radio>()("Radio", {
 
     const lookups = yield* Node.group("Lookups", Lookup, ({ answered }) => Node.connect(answered, weather.set))
     yield* Node.connect(Node.pressed(Dial.Tune), Effect.fnUntraced(function*({ data }) {
-      yield* lookups.free(() => true)
+      yield* lookups.free()
       yield* weather.set("Tuning…")
       yield* lookups.spawn({ route: data.route })
     }))
@@ -83,7 +83,7 @@ A player can tune again before the first answer is there. A request that is a no
 
 | Rule | What the handler does |
 | --- | --- |
-| The newest wins | `lookups.free(() => true)`, then `spawn`. A slow old answer can never overwrite a fast new one |
+| The newest wins | `lookups.free()`, then `spawn`. A slow old answer can never overwrite a fast new one |
 | Ignore a new one while one runs | Look at `lookups.all` first, and `spawn` only when it is empty |
 | Let them all run | Only `spawn` |
 | One per thing | `lookups.free(it => it.route === route)`, then `spawn` |

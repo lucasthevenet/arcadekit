@@ -86,13 +86,12 @@ interface Row<B> {
   readonly impulse: Record<string, number>
 }
 
-interface Part<B, P, M> {
+interface Part<B, M> {
   readonly definition: () => B
   readonly velocity: (State<M> & { readonly at: number }) | undefined
   readonly impulse: (State<M> & { readonly at: number }) | undefined
   readonly entered: Channel
   readonly exited: Channel
-  readonly "~pose"?: P
 }
 
 export interface Options<Settings, B, V, P, S, M, F, Id> {
@@ -115,7 +114,7 @@ export function bodies<Settings, B extends { readonly kind: string }, V extends 
   const { dimension, engine, schema, space, still, flat, pose: posed } = options
   const key = `Physics${dimension}D`
   const definitions = jsonOf(schema)
-  type BodyPart = Part<B, P, M>
+  type BodyPart = Part<B, M>
   type Frame = Physics.Frame<V, F, S>
   type Solving = Server & Measured & { settings: Settings }
 

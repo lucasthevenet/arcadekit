@@ -2,7 +2,7 @@ import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
 import type * as Scope from "effect/Scope"
 import * as V from "vgpu"
-import { Renderer, Retained } from "arcadekit/browser"
+import { Renderer } from "arcadekit/browser"
 import type { Settings } from "./Vgpu.js"
 import type { FrameContext, Node } from "./nodes.js"
 import { quads } from "./quads.js"
@@ -10,7 +10,7 @@ import { isResource, type Holder, type Store, type Use } from "./resources.js"
 import type { Shared, sharing } from "./shared.js"
 import { stopwatch } from "./stopwatch.js"
 
-/** What the host asks for: a logical size, and the pixel ratio of the display once a panel fills its element. */
+/** What the host asks for: a logical size, and the pixel ratio of the display once a view fills its element. */
 interface Extent {
   readonly size: Renderer.Size
   readonly display?: number
@@ -51,8 +51,8 @@ function bindings({ set }: Extract<Custom, { _tag: "Effect" | "Draw" }>, use: Us
   return Object.fromEntries(values.map(([name, value]) => [name, isResource(value) ? use(value) : value]))
 }
 
-/** A program, and the hold on a resource, belong to one key in one scene. Quad data can span adjacent scenes. */
-function panel(gpu: V.Gpu, resources: Store, pool: ReturnType<typeof quads>) {
+/** What the keys of one canvas have made: a program each, and the hold on the resources it uses. */
+function programs(gpu: V.Gpu, resources: Store, pool: ReturnType<typeof quads>) {
   const slots = new Map<string, Slot>()
 
   function slotOf(node: Custom) {
@@ -139,12 +139,12 @@ function surface(
   })
   const pool = quads(gpu, resources, settings.scaleMode ?? "linear", colorSpace ?? "srgb")
   const watch = stopwatch(gpu)
-  const layers = Retained.layers<Node, ReturnType<typeof panel>>(() => panel(gpu, resources, pool))
+  const drawing = programs(gpu, resources, pool)
   let made = initial
   const own = {
     lost,
-    present(batches: readonly Renderer.Batch<Node>[], extent: Extent) {
-      // A lost device takes its surfaces with it. The panel draws again once the next device is here.
+    present(nodes: readonly Node[], extent: Extent) {
+      // A lost device takes its surfaces with it. It draws again once the next device is here.
       if (target.disposed) return
       const { size } = extent
       const next = ratioOf(gpu, extent, settings)
@@ -154,13 +154,13 @@ function surface(
         target.resize(physical(size))
       }
       settings.beforeRender?.(gpu, target)
-      pool.begin(size, batches)
+      pool.begin(size, nodes)
       // vgpu refuses a frame inside the callback of another, and a resource may need one of its own while it is made.
       const frame = V.frame(gpu)
       try {
-        layers.sync(batches, (layer, { nodes }) => layer.prepare(nodes, { frame, gpu, surface: target }))
+        drawing.prepare(nodes, { frame, gpu, surface: target })
         frame.pass(target, pass => {
-          layers.sync(batches, (layer, { nodes }) => layer.paint(nodes, pass))
+          drawing.paint(nodes, pass)
           pool.flush(pass)
         })
         // Queue the single upload before the frame is submitted.
@@ -177,7 +177,7 @@ function surface(
     destroy() {
       surfaces.delete(own)
       try {
-        layers.clear()
+        drawing.destroy()
         pool.destroy()
       } finally {
         watch.destroy()
@@ -211,9 +211,9 @@ export function open(
       yield* Effect.uninterruptible(connect)
     })).pipe(Effect.catch(cause => Effect.sync(() => { failure = { cause } }))), { startImmediately: true })
     const device: Renderer.Device<Node> = {
-      present(batches) {
+      present(nodes) {
         if (failure) throw failure.cause
-        current.present(batches, extent)
+        current.present(nodes, extent)
       },
       resize(size, display) { extent = { size, display } },
       gpuCost: () => current.gpuCost()

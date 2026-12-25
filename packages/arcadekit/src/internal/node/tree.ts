@@ -144,6 +144,8 @@ export class Live {
   last: Saved | undefined
   cells: unknown[] = []
   readonly codecs: (Codec | undefined)[] = []
+  /** What reads each cell of `Node.state`. A tool finds the name of a cell by it, in what the node offers. */
+  readonly reads: unknown[] = []
   children: Live[] = []
   place: Place | undefined
   readonly processes: Run[] = []
@@ -223,6 +225,16 @@ export const within = <A>(node: Live, effect: () => Run<A>): Run<A | void> => Ef
     })
   )
 })
+
+/** A node that is saved with its props says so when it is made, not when the match is first saved. */
+function onlyData(kind: Kind, props: unknown) {
+  for (const [name, value] of Object.entries(Object(props))) {
+    if (Effect.isEffect(value) || typeof value === "function") {
+      throw new TypeError(`"${name}" of ${kind.key} is ${typeof value === "function" ? "a function" : "an Effect"}. ` +
+        "The members of a group are saved with their props, so pass data, and ask a node above for what changes")
+    }
+  }
+}
 
 /** Name the node something went wrong in. The innermost one wins. */
 function blame(node: Live, cause: Cause.Cause<never>) {
@@ -397,9 +409,12 @@ export class Tree {
     return Effect.suspend(() => {
       if (this.reading) throw new TypeError("A view cannot add nodes")
       if (!this.busy) return Effect.sync(() => this.now(this.mount(kind, name, props, parent)))
+      // Only a node that is saved with its props needs them to be data. A `make` may hand one child another one.
+      const saved = !parent || parent.join !== undefined
+      if (saved && !this.page && !kind.props) onlyData(kind, props)
       const node = new Live(
-        this, kind, name, this.page ? props : freeze(props), parent, this.next++,
-        !parent || parent.join ? Object.freeze({ tick: this.tick, random: this.random }) : undefined
+        this, kind, name, this.page || !saved ? props : freeze(props), parent, this.next++,
+        saved ? Object.freeze({ tick: this.tick, random: this.random }) : undefined
       )
       if (parent) {
         parent.children.push(node)
@@ -517,7 +532,9 @@ export class Tree {
     const before = this.roster, { roster, timer } = beat
     if (before.join("\n") !== roster.join("\n")) this.roster = roster
     const gone = before.filter(player => !roster.includes(player)), came = roster.filter(player => !before.includes(player))
-    const routing = this.routing = route(this, beat.frames, this.spent, this.globals)
+    // The frame of somebody who is not in the match says nothing, so it must not leave a held button in the commit either.
+    const frames = Object.fromEntries(roster.flatMap(player => beat.frames[player] ? [[player, beat.frames[player]]] : []))
+    const routing = this.routing = route(this, frames, this.spent, this.globals)
     this.spent = routing.spent
     try {
       this.now(Effect.gen({ self: this }, function*() {

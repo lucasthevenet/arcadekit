@@ -54,7 +54,7 @@ import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import type * as Schema from "effect/Schema"
 import type * as Scope from "effect/Scope"
-import type { Action, Button, Choice, Control, DataOf, Group as Actions, Pressable, Values } from "./input/actions.js"
+import type { Action, Button, Choice, DataOf, Group as Actions, Pressable, Values } from "./input/actions.js"
 import { jsonOf } from "./internal/json.js"
 import { type Game, gameOf, type InScope } from "./internal/kernel/game.js"
 import { cellOf, type Ref, refOf, type Signal, signalOf, type State } from "./internal/node/cell.js"
@@ -123,6 +123,9 @@ export interface Announces<in out Tag extends string> {
 export interface Accepts<in out Tag extends string> {
   readonly "~arcadekit/Node/Accepts": (_: Tag) => Tag
 }
+// A handler may choose between several of them, and then it asks for each one.
+type EachListens<Id extends string> = Id extends string ? Listens<Id> : never
+type EachAnnounces<Tag extends string> = Tag extends string ? Announces<Tag> : never
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Node classes
@@ -286,6 +289,14 @@ export const connect = <A, R, R2 = never>(
  */
 export const process = <R>(effect: Effect.Effect<unknown, never, R>): Effect.Effect<void, never, Making | Deferred<R>> =>
   Effect.map(Making, node => void node.processes.push(Effect.asVoid(effect))) as never
+
+/**
+ * The number of this tick. The first one is 1. A page counts its own.
+ *
+ * @category Time
+ * @since 1.0.0-alpha.3
+ */
+export const tick: Effect.Effect<number, never, Current> = Effect.map(Current, node => node.tree.tick)
 
 /** Seconds one tick stands for. */
 export const delta: Effect.Effect<number, never, Current> = Effect.map(Current, node => node.tree.dt)
@@ -498,8 +509,7 @@ export const input = <const G extends Actions>(
   })) as Values<G>
 }) as never
 
-type Pressed<Id extends string, C extends Control> =
-  C extends Choice ? DataOf<Action<Id, C>> : C extends Button ? void : never
+type Pressed<Id extends string, C extends Button | Choice> = C extends Choice ? DataOf<Action<Id, C>> : void
 
 /**
  * A player presses this button, or makes this choice. A choice brings its data. Without a player it is anybody, and the
@@ -509,11 +519,11 @@ type Pressed<Id extends string, C extends Control> =
  * listens to anybody hears it once, as the first of them. So a menu moves by one item. Name a player to hear that one.
  */
 export const pressed: {
-  <Id extends string, C extends Control>(
+  <Id extends string, C extends Button | Choice>(
     action: Action<Id, C>, player: PlayerId
-  ): Effect.Effect<Signal<Pressed<Id, C>>, never, Current | Listens<Id>>
-  <Id extends string, C extends Control>(action: Action<Id, C>): Effect.Effect<
-    Signal<{ readonly player: PlayerId; readonly data: Pressed<Id, C> }>, never, Current | Listens<Id>
+  ): Effect.Effect<Signal<Pressed<Id, C>>, never, Current | EachListens<Id>>
+  <Id extends string, C extends Button | Choice>(action: Action<Id, C>): Effect.Effect<
+    Signal<{ readonly player: PlayerId; readonly data: Pressed<Id, C> }>, never, Current | EachListens<Id>
   >
 } = ((action: Action, player = "") => from(`${action.id}/${player}`)) as never
 
@@ -566,7 +576,7 @@ export const told = <T extends string, A extends { readonly _tag: T }>(
  */
 export const announce = <T extends string>(
   message: { readonly _tag: T }
-): Effect.Effect<void, never, Current | Announces<T>> => Effect.map(Current, node => {
+): Effect.Effect<void, never, Current | EachAnnounces<T>> => Effect.map(Current, node => {
   const { beat } = rest(node)
   if (!beat) throw new TypeError("A game announces something only while it ticks")
   beat.announce(message)
@@ -630,8 +640,11 @@ export type Asks<G extends readonly Actions[]> = {
   readonly [I in keyof G]: { readonly [K in keyof G[I]]: G[I][K] extends Action<infer Id> ? Later<Listens<Id>> : never }[keyof G[I]]
 }[number]
 
+/** What `Message.authority` declares. */
+type FromAuthority = Message.Any & { readonly source: "authority" }
+
 export interface SimulationOptions<
-  Shape, Model, G extends readonly Actions[], E extends readonly Message.Any[], A extends readonly Message.Any[]
+  Shape, Model, G extends readonly Actions[], E extends readonly Message.Any[], A extends readonly FromAuthority[]
 > {
   /** Every group of actions a node of this game reads. */
   readonly input?: G
@@ -668,7 +681,7 @@ export interface Simulated<Shape, Props, Model, Sent, Heard> {
 export function simulation<
   Self, Offered, Shape extends Offered, Props, R, Id extends string, Model = undefined,
   const G extends readonly Actions[] = readonly [], const E extends readonly Message.Any[] = readonly [],
-  const A extends readonly Message.Any[] = readonly []
+  const A extends readonly FromAuthority[] = readonly []
 >(
   type: Class<Self, Offered, Props, R, Id, Shape>, options: SimulationOptions<Shape, Model, G, E, A> = {}
 ): Game<

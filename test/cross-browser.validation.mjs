@@ -3,7 +3,7 @@ import { build } from "esbuild"
 import { Effect } from "effect"
 
 import { Replay, Snapshot } from "arcadekit/replay"
-import { RinkLogic } from "./fixtures/rink/rink.ts"
+import { RinkGame } from "./fixtures/rink/rink.ts"
 import { tabletop } from "./production.browser.ts"
 import { matrix } from "./production/matrix.mjs"
 
@@ -24,7 +24,7 @@ matrix({
     assert.equal(saved, 1)
     await page.reload()
     const stack = await page.evaluate(() => checks.saves.restore())
-    assert.deepEqual(stack, { scenes: ["WindRelay", "Race", "PauseMenu"], held: true })
+    assert.deepEqual(stack, { screens: ["Racing", "PauseMenu"], held: true })
     const conflict = await page.evaluate(() => checks.saves.compete())
     assert.deepEqual(conflict, ["2", "Conflict"])
     await page.reload()
@@ -33,9 +33,9 @@ matrix({
 
     const recording = await page.evaluate(() => checks.record())
     const tape = await Effect.runPromise(Replay.decode(recording.json))
-    const end = await Effect.runPromise(Replay.verify(RinkLogic, tape))
+    const end = await Effect.runPromise(Replay.verify(RinkGame, tape))
     assert.equal(end.checkpoint, recording.checkpoint)
-    assert.ok(end.state.nodes[0].model.x >= 180)
+    assert.ok(end.read(rink => rink.x) >= 180)
     const board = await page.evaluate(() => checks.tabletop())
     assert.deepEqual(board, expected)
     return {

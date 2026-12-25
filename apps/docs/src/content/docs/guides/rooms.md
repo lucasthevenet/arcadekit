@@ -27,14 +27,14 @@ Keep a list of open lobbies for each game mode. Match a player to the oldest lob
 
 ## Match handoff and recovery
 
-Open the host in the room's scope. Keep the seats there too, so disconnecting a socket leaves its seat available for the same player. This two-player room uses `TrackLogic` from [Multiplayer prediction and rollback](/guides/multiplayer/).
+Open the host in the room's scope. Keep the seats there too, so disconnecting a socket leaves its seat available for the same player. This two-player room uses `TrackGame` from [Multiplayer prediction and rollback](/guides/multiplayer/).
 
 ```ts
 import { Session } from "arcadekit"
 import { SessionHost } from "arcadekit/server"
 
 const startRoom = (room: string) => Effect.gen(function*() {
-  const host = yield* SessionHost.host(Session.online(TrackLogic, { room, seats: 2 }), {
+  const host = yield* SessionHost.host(Session.online(TrackGame, { room, seats: 2 }), {
     match: room, signature: "race/1", dt: 1 / 30, authority: "server"
   })
   const first = yield* host.admit({ player: "0" })

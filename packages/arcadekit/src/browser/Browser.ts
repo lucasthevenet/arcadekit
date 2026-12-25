@@ -20,7 +20,7 @@ import type { Kind } from "../internal/node/tree.js"
 import { type Commits, type Options as PageOptions, page as open, type Page } from "../internal/page/page.js"
 import { type Failure, painting, Painting, type Timing } from "../internal/page/paint.js"
 import { type HtmlView, htmlViews, type Labelled, type Props, type Raised, type Showing } from "../internal/page/screen.js"
-import type { Frame } from "../internal/page/views.js"
+import type { Frame, Offered } from "../internal/page/views.js"
 import type { Asset } from "../assets/index.js"
 import * as Node from "../Node.js"
 import * as Session from "../Session.js"
@@ -33,6 +33,9 @@ export type { HtmlHelper, HtmlView, Labelled } from "../internal/page/screen.js"
 /**
  * Say how one class of nodes looks, in HTML. The view gets what the node offers and can ask for the nodes above it. A
  * click presses a button, makes a choice, or runs an Effect in the node, as any handler of it does.
+ *
+ * An Effect that the node offers, or that a method of it gives, may need a service of the program, such as one that it
+ * forks. The view then asks the program for that service as well. Any other Effect has to find its service in `make`.
  *
  * @example
  * ```ts
@@ -103,6 +106,8 @@ export function game<S extends Shape, R, R2>(
 export interface Root<out R = never> extends HtmlView<R>, Showing<unknown> {}
 /** What the program provides for a page: the services its nodes and its views ask for. */
 export type Needs<V> = V extends Showing<infer T> & HtmlView<infer R> ? unknown extends T ? R : R | Node.Paged<T> : never
+/** What the node of a page offers. */
+export type RootOf<V> = V extends Showing<infer T> ? Offered<T> : never
 /** The props of a page, optional when all of them are. */
 export type PropsOf<V> = V extends Showing<infer T>
   ? T extends Node.Class<any, any, infer Props, any, any, any> ? {} extends Props ? { readonly props?: Props } : { readonly props: Props }
@@ -176,8 +181,10 @@ export interface Clock {
 }
 
 /** A mounted page. A test ticks it by hand; `run` ticks it on animation frames. */
-export interface Handle<E = never, PR = never> {
+export interface Handle<E = never, PR = never, out Shape = unknown> {
   readonly page: Page<E, PR>
+  /** Ask the node of the page something, as of the last tick. */
+  readonly read: <A>(what: (page: Shape) => A | Effect.Effect<A, never, any>) => A
   /** Stop, step and resume the clock, and watch what each display frame cost. */
   readonly clock: Clock
   /** One beat: sample the devices, run the page, redraw. */
@@ -202,7 +209,7 @@ export interface Handle<E = never, PR = never> {
  */
 export function attach<V extends Root<unknown>, E = never, PR = never>(
   view: V, element: Element, ...given: Given<V, Options<E, PR>>
-): Effect.Effect<Handle<E, PR>, never, Exclude<Needs<V>, Hosted> | Scope.Scope> {
+): Effect.Effect<Handle<E, PR, RootOf<V>>, never, Exclude<Needs<V>, Hosted> | Scope.Scope> {
   const options = (given[0] ?? {}) as Options<E, PR> & { readonly props?: unknown }
   return reported(Effect.gen(function*() {
     const store = yield* BindingStore
@@ -295,6 +302,7 @@ export function attach<V extends Root<unknown>, E = never, PR = never>(
     yield* Effect.orDie(tick)
     return {
       page,
+      read: page.read,
       clock: {
         hz: (options.clock ?? sixty).hz,
         get paused() { return paused },
@@ -339,7 +347,7 @@ export function attach<V extends Root<unknown>, E = never, PR = never>(
         return surfaces.failure
       }
     }
-  })) as Effect.Effect<Handle<E, PR>, never, Exclude<Needs<V>, Hosted> | Scope.Scope>
+  })) as Effect.Effect<Handle<E, PR, RootOf<V>>, never, Exclude<Needs<V>, Hosted> | Scope.Scope>
 }
 
 /**

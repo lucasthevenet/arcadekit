@@ -83,9 +83,9 @@ export interface Draw {
     key: string, options: V.DrawOptions, set?: Bindings | ((use: Use) => Bindings), call?: Call
   ) => Node
   /**
-   * Run compute and offscreen passes of your own. `run` is called each time the panel is drawn, and not when the view
-   * runs only to say which children it places. Every `h.frame` runs before the canvas is drawn, in paint order, so it
-   * can come after the nodes that show its result. The node keeps the resources it has used until it goes away.
+   * Run compute and offscreen passes of your own. `run` is called each time the canvas is drawn, and not when a test
+   * paints the view. Every `h.frame` runs before the canvas is drawn, in paint order, so it can come after the shapes
+   * that show its result. It keeps the resources it has used until the view stops returning it.
    */
   readonly frame: (key: string, run: (context: FrameContext) => void) => Node
 }

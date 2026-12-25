@@ -73,7 +73,7 @@ export function hold<V, W>(
     }
 
     node.parts.set(worldKey, plan)
-    node.cells.push(within(tx => { if (setup) edit(tx, setup) }, world.begin(undefined, { services, dt: tree.dt })))
+    node.cells.push(within(tx => { if (setup) edit(tx, setup) }, world.begin()))
     node.codecs.push({ encode: world.encode, decode: world.decode })
     node.processes.push(Effect.sync(() => {
       const beat = rest(node).beat!, input: Record<string, number> = {}

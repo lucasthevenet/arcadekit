@@ -98,7 +98,7 @@ export interface Definition<N extends string, T extends Targets, R extends strin
   readonly schema: ValueCodec<State<N, T, R, G>, State<N, T, R, G, "Encoded">>
   /** Resource pools and charges start full unless the caller overrides a pool. */
   readonly initial: (resources?: [R] extends [never] ? never : Partial<Values<R>>) => State<N, T, R, G>
-  /** Checks casting rules. The scene checks the target against the world. */
+  /** Checks casting rules. The game checks the target itself. */
   readonly status: (state: State<N, T, R, G>, id: Id<T>) => Status<Id<T>, R, G>
   readonly cast: (state: State<N, T, R, G>, request: Request<T>) =>
     Result.Result<State<N, T, R, G>, CastFailure<Id<T>, R, G>>

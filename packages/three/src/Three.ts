@@ -11,12 +11,15 @@ export type { Clip } from "./clips.js"
 export { gltf, type Model } from "./gltf.js"
 
 export interface Settings extends WebGL.Options {
-  /** Final color image for the surface or each camera bound to its source panel. */
+  /** Final color image for the surface, or for the camera bound to its source panel. */
   readonly graph?: RenderGraph.Color
   readonly shadows?: boolean
   /** Caller-owned environment map for physical materials. */
   readonly environment?: T.Texture
-  /** Runs once per visible panel, after reconciliation and before presentation. */
+  /**
+   * Runs before each frame, after reconciliation: once for what is in no layer, and once for every `h.layer`. The name of
+   * the scene is the key of its layer.
+   */
   readonly beforeRender?: (scene: T.Scene, camera: T.Camera, renderer: T.WebGLRenderer) => void
 }
 
@@ -34,7 +37,7 @@ export interface Transform {
 }
 
 export interface Camera extends Transform {
-  /** Run the configured graph at this panel’s position in the draw order. */
+  /** Run the configured graph on what this camera draws. */
   readonly panel?: RenderGraph.Panel
   readonly projection?: "perspective" | "orthographic"
   readonly fov?: number
@@ -93,13 +96,22 @@ export type Node = { readonly key: string } & (
   | { readonly _tag: "Instances"; readonly props: Transform; readonly geometry: T.BufferGeometry; readonly material: Material
       readonly count: number; readonly write: Write }
   | { readonly _tag: "Model"; readonly props: ModelProps; readonly model: Model }
+  | { readonly _tag: "Layer"; readonly children: readonly Node[] }
 )
 
 export interface Draw {
   readonly group: {
-    (key: string, ...children: Node[]): Node
-    (key: string, props: Transform, ...children: Node[]): Node
+    <const C extends readonly Renderer.Child<Node>[]>(key: string, ...children: C): Renderer.Parent<Node, C[number]>
+    <const C extends readonly Renderer.Child<Node>[]>(
+      key: string, props: Transform, ...children: C
+    ): Renderer.Parent<Node, C[number]>
   }
+  /**
+   * Draw a picture of its own over what comes before it in the list, such as a HUD or a weapon in the hand. It has its own
+   * camera, lights and depth, so nothing below it can cover it. A layer has to be at the top level of a drawing. What is in
+   * no layer is one picture as well, and lies below all of them.
+   */
+  readonly layer: <const C extends readonly Renderer.Child<Node>[]>(key: string, ...children: C) => Renderer.Parent<Node, C[number]>
   readonly camera: (key: string, props?: Camera) => Node
   readonly ambientLight: (key: string, props?: Light) => Node
   readonly directionalLight: (key: string, props?: Light) => Node
@@ -119,6 +131,8 @@ const draw: Draw = {
     const [props, children] = "_tag" in first ? [{}, [first, ...rest]] : [first, rest]
     return { _tag: "Group", key, props, children }
   },
+  // What the children need is only in their types.
+  layer: (key, ...children) => ({ _tag: "Layer", key, children }) as never,
   camera: (key, props = {}) => ({ _tag: "Camera", key, props }),
   ambientLight: (key, props = {}) => ({ _tag: "Ambient", key, props }),
   directionalLight: (key, props = {}) => ({ _tag: "Directional", key, props }),
@@ -216,7 +230,7 @@ function item(node: Node, view: Viewport): Retained.Item<Node, T.Object3D> {
       compatible = next => next._tag === "Camera" && (next.props.projection === "orthographic") === ortho
       update = next => {
         if (next._tag !== "Camera") return
-        if (view.camera) throw new TypeError("Expected one camera per panel")
+        if (view.camera) throw new TypeError("Expected one camera per layer. Put what another camera draws in an h.layer")
         project(camera, next.props, view.aspect)
         view.camera = camera
         view.panel = next.props.panel
@@ -337,12 +351,21 @@ function item(node: Node, view: Viewport): Retained.Item<Node, T.Object3D> {
       })
       break
     }
+    case "Layer":
+      throw new TypeError(
+        `The layer ${node.key} is in a group, in another layer or in the view of a placed node. `
+        + "Return it at the top level of a view with a canvas"
+      )
+    default: {
+      const never: never = node
+      throw new TypeError(`Unknown node ${JSON.stringify(never)}`)
+    }
   }
   object.name = node.key
   return {
     object, ...(compatible && { compatible }),
     update(next) {
-      transform(object, next.props)
+      if (next._tag !== "Layer") transform(object, next.props)
       update?.(next)
     },
     destroy() {
@@ -358,10 +381,13 @@ interface View {
   readonly effect: ReturnType<typeof Passes.open> | undefined
 }
 
-function layer(id: number, plan: ReturnType<typeof Passes.plan> | undefined) {
+type Plan = ReturnType<typeof Passes.plan> | undefined
+
+/** What one camera draws: one layer, or everything that is in none. */
+function picture(name: string, plan: Plan) {
   let effect: View["effect"]
   const scene = new T.Scene()
-  scene.name = String(id)
+  scene.name = name
   const fallback = new T.PerspectiveCamera()
   const view: Viewport = { camera: undefined, panel: undefined, aspect: 1 }
   const graph = Retained.tree<Node, T.Object3D>(scene, node => item(node, view), place)
@@ -382,6 +408,41 @@ function layer(id: number, plan: ReturnType<typeof Passes.plan> | undefined) {
     destroy() {
       effect?.dispose()
       graph.destroy()
+    }
+  }
+}
+
+/** The pictures of one canvas, from the bottom to the top. A layer keeps its objects for as long as its key is there. */
+function pictures(plan: Plan) {
+  /** What is in no layer has no name. */
+  const live = new Map<string | undefined, ReturnType<typeof picture>>()
+  return {
+    update(nodes: readonly Node[], aspect: number): View[] {
+      const drawn = new Map<string | undefined, readonly Node[]>()
+      const loose = nodes.filter(node => node._tag !== "Layer")
+      if (loose.length > 0) drawn.set(undefined, loose)
+      for (const node of nodes) {
+        if (node._tag !== "Layer") continue
+        if (drawn.has(node.key)) throw new TypeError(`Duplicate render key ${node.key}`)
+        drawn.set(node.key, node.children)
+      }
+      for (const [key, one] of live) {
+        if (drawn.has(key)) continue
+        live.delete(key)
+        one.destroy()
+      }
+      return Array.from(drawn, ([key, children]) => {
+        let one = live.get(key)
+        if (!one) {
+          one = picture(key ?? "", plan)
+          live.set(key, one)
+        }
+        return one.update(children, aspect)
+      })
+    },
+    clear() {
+      for (const one of live.values()) one.destroy()
+      live.clear()
     }
   }
 }
@@ -420,7 +481,7 @@ export function configure(settings: Settings = {}): Builder {
         draw.group(key, { position: [x, y, z], quaternion: [q.x, q.y, q.z, q.w] }, ...nodes)
     },
     open: (canvas, size, fade) => WebGL.open<Node>("Three.js", canvas, size, fade, settings, async ratio => {
-      const panels = Retained.layers<Node, ReturnType<typeof layer>>(id => layer(id, plan))
+      const layers = pictures(plan)
       let current = size
       let surface: ReturnType<typeof Passes.open> | undefined
       function fit(device: T.WebGLRenderer) {
@@ -448,7 +509,7 @@ export function configure(settings: Settings = {}): Builder {
       // Retire the old context's buffer listeners even on shared, caller-owned geometries.
       // Disposing those listeners after restoration would delete obsolete GL handles.
       function clear() {
-        panels.clear()
+        layers.clear()
         surface?.dispose()
         surface = undefined
         device?.dispose()
@@ -463,15 +524,13 @@ export function configure(settings: Settings = {}): Builder {
           current = size
           if (device) fit(device)
         },
-        present(batches, _focus, time) {
+        present(nodes, _foreground, time) {
           const renderer = device ??= create()
-          const views: View[] = []
-          panels.sync(batches, (panel, batch) => {
-            const view = panel.update(batch.nodes, current[0] / current[1])
-            if (settings.environment) view.scene.environment = settings.environment
-            settings.beforeRender?.(view.scene, view.camera, renderer)
-            views.push(view)
-          })
+          const views = layers.update(nodes, current[0] / current[1])
+          for (const { scene, camera } of views) {
+            if (settings.environment) scene.environment = settings.environment
+            settings.beforeRender?.(scene, camera, renderer)
+          }
           const render = () => views.forEach((view, index) => {
             if (index > 0) renderer.clearDepth()
             if (view.effect) view.effect.render(renderer, time / 1000, view)
@@ -489,7 +548,27 @@ export function configure(settings: Settings = {}): Builder {
 
 const defaults = configure()
 /**
- * Say how one class of nodes looks. Give the result to `h.nodes` in the view of the game.
+ * Say how one class of nodes looks. A view with a `size` has a canvas of its own, which the page shows. Any other one is
+ * drawn on the canvas of such a view, with `h.nodes`.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Node, Node3D } from "arcadekit"
+ * import { Three } from "@arcadekit/three"
+ *
+ * class Buoy extends Node.Service<Buoy>()("Buoy", {
+ *   make: () => Node3D.place({ x: 0, y: 1, z: 0 })
+ * }) {}
+ * class Bay extends Node.Service<Bay>()("Bay", {
+ *   make: Effect.fnUntraced(function*() {
+ *     yield* Buoy.add("Buoy")
+ *   })
+ * }) {}
+ *
+ * const BuoyView = Three.node(Buoy, h => h.sphere("float", { scale: 0.5, color: 0xeb796f }))
+ * export const BayView = Three.node(Bay, { size: [320, 180] }, h => h.nodes(BuoyView))
+ * ```
  *
  * @category Constructors
  * @since 1.0.0-alpha.3

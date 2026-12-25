@@ -90,7 +90,11 @@ describe("a checkpoint", () => {
     "no nodes": state => { Object.assign(state.tree, { root: null }) },
     "another root": state => { state.tree.root.type = "Bored" },
     "a child of another class": state => { clerk(state).type = "Tally" },
-    "a child the game does not add": state => { state.tree.root.children.push({ ...clerk(state), id: 9, name: "Boss" }) },
+    "a child the game does not add": state => {
+      const id = Number(state.tree["next"])
+      state.tree["next"] = id + 1
+      state.tree.root.children.push({ ...clerk(state), id, name: "Boss" })
+    },
     "a child twice": state => { state.tree.root.children.push(clerk(state)) },
     "a group member twice": state => { group(state).children.push(first(state)) },
     "group members in another order": state => { group(state).children.reverse() },

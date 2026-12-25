@@ -20,11 +20,11 @@ button:focus-visible{outline:3px solid #fff4b6;outline-offset:4px}
 button:enabled:hover{filter:brightness(1.11)}
 button:disabled{cursor:default}
 article{border-radius:24px;overflow:hidden;background:#172b46;box-shadow:0 0 0 1px #66809761,0 18px 48px #0003}
-#scene{aspect-ratio:1080/448;position:relative;overflow:hidden;background:#263e71}
+#bay{aspect-ratio:1080/448;position:relative;overflow:hidden;background:#263e71}
 .ocean{width:100%;position:absolute;top:50%;transform:translateY(-50%);aspect-ratio:1080/448}
 .harbor{width:100%;display:block;overflow:visible}
 #ship{transition:transform 1.6s cubic-bezier(.2,.6,.22,1)}
-#scene[data-node^="village"] .heading{transform:scaleX(-1)}
+#bay[data-node^="village"] .heading{transform:scaleX(-1)}
 .bob{animation:bob 3.2s ease-in-out infinite;transform-box:fill-box;transform-origin:center}
 #B .bob,.star:nth-child(3n){animation-delay:-1.3s}
 #C .bob{animation-delay:-.5s}
@@ -77,7 +77,7 @@ kbd{display:grid;place-content:center;min-width:24px;height:23px;border-radius:6
 kbd:nth-of-type(3){margin-left:12px}
 @media(max-width:850px){
   .panel{grid-template-columns:108px 1fr;gap:15px 18px;padding:23px}
-  #scene{aspect-ratio:1080/500}
+  #bay{aspect-ratio:1080/500}
   .keys{display:none}
   footer{justify-content:center;text-align:center}
   .lamp span{width:27px;height:27px;font-size:14px}
@@ -95,7 +95,7 @@ kbd:nth-of-type(3){margin-left:12px}
   #reset{width:39px}
   #reset svg{width:20px}
   article{border-radius:19px}
-  #scene{aspect-ratio:1080/638}
+  #bay{aspect-ratio:1080/638}
   .lamp{top:82%;width:13%;transform:translate(-50%,-59%)}
   #B{top:92%}
   .lamp span{width:25px;height:25px;font-size:13px}
@@ -118,7 +118,7 @@ kbd:nth-of-type(3){margin-left:12px}
   h1{font-size:23px}
   .panel{padding:15px;grid-template-columns:57px 1fr}
   .status{padding:9px 12px;font-size:14px}
-  #scene{aspect-ratio:1080/736}
+  #bay{aspect-ratio:1080/736}
   #B{top:95%}
   #chart{gap:3px}
   .medals{padding:0 7px}

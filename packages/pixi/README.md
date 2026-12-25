@@ -7,12 +7,24 @@ import { Pixi } from "@arcadekit/pixi"
 import { Effect } from "effect"
 import { Browser } from "arcadekit/browser"
 
-const RinkView = Pixi.scene(RinkLogic).make({
-  size: [320, 180],
-  view: h => h.circle("skater", { x: h.lerp(m => m.x), y: 90, radius: 8, fill: 0x52dfc4 })
-})
+const RinkView = Pixi.node(Rink, { size: [320, 180] }, h =>
+  h.circle("skater", { x: h.lerp(rink => rink.x), y: 90, radius: 8, fill: 0x52dfc4 }))
 
-const run = Effect.scoped(Browser.run(Browser.game(RinkView), element, { actions: [Pad] }))
+const run = Effect.scoped(Browser.run(Browser.game(RinkGame, RinkView), element, { actions: [Pad] }))
 ```
 
-A view receives `(h, model)`. Return drawing nodes and child placements together in paint order, and `null` to skip a node. To draw a tree on one surface, draw each child the logic selected with `h.children.track(Track)`, where `Track` is `Pixi.scene(TrackLogic).make({ view })`. Children inherit the root's `size` and paint in placement order. `size: "fill"` follows the element instead, for a [full window](https://arcadekit.dev/guides/renderers/#fill-the-window). `Browser.game` opens one simulation and plays it. A game with menus has a `Scene.local` root of its own. See [Compose scenes](https://arcadekit.dev/guides/composition/). Stable sibling keys retain containers, graphics, sprites, text and particle batches. PixiJS 8.23 users with `exactOptionalPropertyTypes` may need `skipLibCheck` for its bitmap font declarations.
+Use `Rink`, `RinkGame` and `Pad` from [A first node](https://arcadekit.dev/guides/first-node/).
+
+A view receives `(h, node)`, where `node` is what `make` of the node returned. It can be an `Effect.fnUntraced` function to read state with `yield*`. Return one shape, an array in paint order, or `null` to draw nothing. A view without a `size` is drawn on the canvas of another one, with `h.nodes`:
+
+```ts
+const BuoyView = Pixi.node(Buoy, h => h.circle("float", { radius: 12, fill: 0xeb796f }))
+const BayView = Pixi.node(Bay, { size: [320, 180] }, h => [
+  h.rect("water", { width: 320, height: 180, fill: 0x2f96a0 }),
+  ...h.nodes(BuoyView)
+])
+```
+
+`h.nodes` draws every buoy below the bay in tree order, each around its own origin and where its `Node2D` pose is. Give a view its bitmaps with `assets`, as in `{ size: [320, 180], assets: { car: Asset.texture("/car.png") } }`, and draw `h.assets.car`. Nothing is drawn before they are loaded. `size: "fill"` follows the element instead, for a [full window](https://arcadekit.dev/guides/renderers/#fill-the-window). `Browser.game` makes a page of one game. For menus and HTML controls, [put HTML around the canvas](https://arcadekit.dev/guides/first-node/#put-html-around-the-canvas). See [Draw a game of many nodes](https://arcadekit.dev/guides/renderers/#draw-a-game-of-many-nodes).
+
+Shapes that keep their key and kind keep their containers, graphics, sprites, text and particle batches. PixiJS 8.23 users with `exactOptionalPropertyTypes` may need `skipLibCheck` for its bitmap font declarations.

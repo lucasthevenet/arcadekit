@@ -45,6 +45,7 @@ export interface LocalOptions {
 export interface OnlineOptions {
   /** The room to join. */
   readonly room: string
+  /** On a page, the players at this machine. On a host, the members the match starts with. One by default. */
   readonly seats?: number
 }
 

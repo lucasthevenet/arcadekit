@@ -20,7 +20,7 @@ browserTest("input", async open => {
   await page.waitForFunction(() =>
     document.getElementById("coral").textContent === "01" && document.getElementById("mint").textContent === "01")
 
-  // One click hands each seat the other one's keys, which is two bindings of the built-in scene.
+  // One click hands each seat the other one's keys, which is two bindings of the node above the page.
   await page.getByRole("button", { name: "Swap keys" }).click()
   await page.waitForFunction(() => document.getElementById("left").textContent === "ArrowLeft/ArrowRight")
   assert.equal(await page.locator("#right").textContent(), "A/D")

@@ -31,7 +31,7 @@ class Health extends Node.Service<Health>()("Health", {
 }) {}
 ```
 
-`Node.state` holds a value. It is saved, rolled back and replayed, and you write no code for that. Do not keep anything in a plain variable: a rollback cannot put it back.
+`Node.state` holds a value. It is saved, rolled back and replayed, and you write no code for that. Do not keep anything in a plain variable: a rollback cannot put it back. The [inspector](/guides/inspector/) shows a state under the name that `make` returns it as, so this one is `points`.
 
 `Node.signal` is how a node says that something happened. `Health` does not know who listens. `damage` is a method, which the owner of the health calls.
 
@@ -147,6 +147,7 @@ A game that lacks something does not compile. Put a `Turret` in a tree without a
 | `cars.all` | Every member, in the order they joined |
 | `cars.find(car => car.player === player)` | The first member whose props pass, as an `Option` |
 | `cars.free(car => car.player === player)` | Ends every member whose props pass |
+| `cars.free()` | Ends every member |
 | `Node.group("Cars", Car, (car, props) => ...)` | Runs for each member that joins, to [connect to its signals](/guides/messages/#listen-to-a-signal) |
 
 A member that is spawned during a tick is there at once. Its own `Node.process` runs from the next tick on.

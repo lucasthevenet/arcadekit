@@ -148,7 +148,8 @@ describe("an ECS world in a node", () => {
 
   it("is corrected when a late frame contradicts what was predicted", () =>
     Effect.runSync(Effect.scoped(Effect.gen(function*() {
-      const session = yield* Session.run(Session.online(Game, { room: "track", seats: 2 }), { role: "client", authority: "0" })
+      const peer = Session.run(Session.online(Game, { room: "track", seats: 2 }), { role: "client", authority: "0" })
+      const session = yield* peer, prompt = yield* peer
       const push = (value: number): Input.Frame => ({ actions: { [Pad.Push.id]: value }, groups: [], messages: [] })
       // The client predicts four ticks of its own pushing while the authority's frames are still in flight.
       for (let at = 1; at <= 4; at++) {
@@ -157,13 +158,17 @@ describe("an ECS world in a node", () => {
       }
       const predicted = session.read(track => track.at)[0]!
       // The truth: the authority pushed too, so every mover travelled further than this peer guessed.
-      for (let at = 1; at <= 4; at++) {
-        session.line.enroll(at, ["0", "1"])
-        session.line.submit(at, "0", push(1))
-        session.line.submit(at, "1", push(1))
+      for (const { line, confirm } of [session, prompt]) {
+        for (let at = 1; at <= 4; at++) {
+          line.enroll(at, ["0", "1"])
+          line.submit(at, "0", push(1))
+          line.submit(at, "1", push(1))
+        }
+        yield* confirm(4)
       }
-      yield* session.confirm(4)
       expect(session.confirmed.game.read(track => track.at)[0]).toBeGreaterThan(predicted)
+      // It ends exactly where a peer is that never had to guess.
+      expect(session.checkpoint()).toBe(prompt.checkpoint())
       // The first correction runs the tail again, so only tick 1 was ever mispredicted.
       expect(session.progress().mispredicted).toBe(1)
       expect(session.progress().rollbacks).toBeGreaterThan(0)

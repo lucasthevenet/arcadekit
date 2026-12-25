@@ -10,6 +10,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { Input, Node, Session } from "arcadekit"
 import { Collisions, Profiler } from "arcadekit/inspector"
 import { track } from "../packages/arcadekit/dist/inspector/tracking.js"
+import { inspected } from "../packages/arcadekit/dist/internal/node/look.js"
 import { CouriersGame, Orders } from "./fixtures/couriers/couriers.ts"
 
 const run = <A, E>(effect: Effect.Effect<A, E>) => Effect.runSync(effect as Effect.Effect<A, never>)
@@ -361,5 +362,23 @@ describe("a game without a world", () => {
     expect(entry.ms).toBeNull()
     expect(entry.memory).toMatchObject({ nodes: 1, entities: 0 })
     log.close()
+  }))
+})
+
+describe("what a node holds", () => {
+  class Turret extends Node.Service<Turret>()("Turret", {
+    make: Effect.fnUntraced(function*() {
+      const angle = yield* Node.state(30), ammo = yield* Node.state(5), hidden = yield* Node.state("x")
+      yield* Node.timer("1 second")
+      yield* Node.process(hidden.set("y"))
+      return { heading: angle.get, ammo }
+    })
+  }) {}
+  it.effect("goes by the name the node offers it under", () => Effect.gen(function*() {
+    const game = yield* Session.run(Session.local(Node.simulation(Turret)))
+    sail(game, 1)
+    expect(inspected(game.state.game.tree)[0]!.state).toEqual([
+      { name: "heading", value: 30 }, { name: "ammo", value: 5 }, { name: "State 2", value: "y" }, { name: "Timer", value: null }
+    ])
   }))
 })

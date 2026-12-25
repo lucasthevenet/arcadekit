@@ -6,7 +6,7 @@ import { Browser } from "arcadekit/browser"
 import { Pixi } from "@arcadekit/pixi"
 import { Three } from "@arcadekit/three"
 import { Art } from "./fixtures/assets/assets.ts"
-import { Pad, Rink, RinkGame } from "./fixtures/inspector/rink.ts"
+import { Pad, Rink, RinkGame } from "./fixtures/rink/rink.ts"
 import { present, presentUntil, services, stage } from "./surfaces.ts"
 import { model, triangle } from "./triangle.ts"
 
@@ -188,7 +188,7 @@ export function run(name: "Pixi" | "Three") {
       if (name === "Pixi") {
         let children: readonly P.Container[] = [], nodes: readonly Pixi.Node[] = []
         let h: Pixi.Draw | undefined
-        const keyed = Pixi.configure({ beforeRender(stage) { children = stage.children[0]?.children ?? [] } })
+        const keyed = Pixi.configure({ beforeRender(stage) { children = stage.children } })
           .node(Rink, { size }, draw => { h = draw; return nodes })
         const handle = yield* Browser.attach(Browser.game(RinkGame, keyed), element)
         yield* presentUntil(handle, () => h !== undefined)

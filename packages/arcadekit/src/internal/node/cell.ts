@@ -22,9 +22,11 @@ export function cellOf<A>(node: Live, initial: A, codec?: Codec): State<A> & { r
     touch(node)
     node.cells[at] = kept(value)
   }
+  const get = Effect.sync(() => node.cells[at] as A)
+  node.reads[at] = get
   return {
     at,
-    get: Effect.sync(() => node.cells[at] as A),
+    get,
     set: value => Effect.sync(() => put(value)),
     update: change => Effect.sync(() => put(change(node.cells[at] as A)))
   }

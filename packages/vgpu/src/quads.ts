@@ -44,7 +44,7 @@ function upload(gpu: V.Gpu, image: Image, colorSpace: PredefinedColorSpace) {
 
 /**
  * One growing instance buffer for the entire mount. Adjacent rows with the same image share a draw. The textures are in
- * the store, so panels that draw one image upload it once.
+ * the store, so canvases that draw one image upload it once.
  */
 export function quads(
   gpu: V.Gpu, resources: Store, filter: "nearest" | "linear", colorSpace: PredefinedColorSpace
@@ -58,9 +58,9 @@ export function quads(
   let count = 0
   let first = 0
 
-  function begin(size: Renderer.Size, batches: readonly Renderer.Batch<Node>[]) {
+  function begin(size: Renderer.Size, nodes: readonly Node[]) {
     let required = 0
-    for (const batch of batches) for (const node of batch.nodes) {
+    for (const node of nodes) {
       if (node._tag === "Effect" || node._tag === "Draw" || node._tag === "Frame") continue
       required += node._tag === "Batch" ? node.count : 1
     }

@@ -4,21 +4,35 @@
  */
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
+import type * as Scope from "effect/Scope"
 import { Component, type View as UiView } from "effect/ui"
 import type { Html } from "effect/ui/html"
 import type { Pressable } from "../../input/actions.js"
-import type { Current } from "../node/tree.js"
+import type { Accepts, Announces, Later, Listens, OnPage } from "../../Node.js"
+import type { Current, Making, Wiring } from "../node/tree.js"
 import { placeOf } from "../node/look.js"
 import {
-  type AnyMatch, type Around, type Drawable, find, type Frame, nameOf, type NeedsOf, type Needing, type Offered, placed, rootOf,
-  settledOf, type Spot
+  type AnyMatch, type Around, type Drawable, draw, find, type Frame, nameOf, type NeedsOf, type Needing, type Offered, placed,
+  rootOf, settledOf, type Spot
 } from "./views.js"
 
-/** What a click does: press a button, make a choice, or run something in the node of the view. */
-export type Doing = Pressable | Effect.Effect<unknown, never, Current | { readonly "~arcadekit/Node": string } | OnPage>
-interface OnPage {
-  readonly "~arcadekit/Node/OnPage": "Only a page can do this"
-}
+type Above = { readonly "~arcadekit/Node": string }
+/** What no click can give: a place to declare state, a scope, and what only a game lists. */
+type Refused = Making | Wiring | Scope.Scope | Listens<any> | Announces<any> | Accepts<any>
+type NeedOf<A> = A extends Effect.Effect<any, any, infer R> ? unknown extends R ? never : R : never
+type EachNeed<A> = A extends (...args: never) => infer B ? NeedOf<B> : NeedOf<A>
+/** What the Effects that a node offers, and those its methods give, need beside what every node of a page has. */
+export type Extra<Shape> = Beside<{ readonly [K in keyof Shape]: EachNeed<Shape[K]> }[keyof Shape]>
+type Beside<R> = R extends Current | Above | OnPage | Refused ? never
+  : R extends Later<infer A> ? [A] extends [OnPage | Refused] ? never : R : R
+/** The part of it that the program has to provide. The nodes above are there already. */
+export type ServicesOf<R> = R extends Later<infer A> ? A extends Above ? never : A : R
+
+/**
+ * What a click does: press a button, make a choice, or run something in the node of the view. An Effect of the node may
+ * need a service of the program, which the view then asks for. An Effect from elsewhere has to find its service in `make`.
+ */
+export type Doing<Shape = unknown> = Pressable | Effect.Effect<unknown, never, Current | Above | OnPage | Extra<Shape>>
 
 /** What a view asked for, on its way to its node. */
 export const Raised = Schema.TaggedStruct("@arcadekit/raised", {
@@ -61,7 +75,7 @@ export interface Labelled {
 type Child<R> = UiView.Child<never, R>
 
 /** What an HTML view is given: the elements of the page, and what is around its node. */
-export type HtmlHelper<Shape = unknown> = UiView.WithTags<Doing, {}, Html.Elements> & Around<Shape> & {
+export type HtmlHelper<Shape = unknown> = UiView.WithTags<Doing<Shape>, {}, Html.Elements> & Around<Shape> & {
   /** A node elsewhere captures everything, so what this view raises is dropped. */
   readonly inert: boolean
   /** Show the nearest nodes below this one that have a view in this list, each where it stands in the tree. */
@@ -93,14 +107,15 @@ function mounts() {
   }
 }
 
+type Drawn<Shape> = UiView.Content<Doing<Shape>, any>
 /** What an HTML view needs beside nodes: what its mounted elements ask of the program. */
 type HtmlNeeds<A> = A extends Effect.Effect<infer B, any, any> ? UiView.Requirements<B> : UiView.Requirements<A>
 
 /** Build the constructor of HTML views from the component of a host. */
 export function htmlViews(define: Component.Define<Html.Elements>) {
-  return <const T extends Drawable, A extends UiView.Content<Doing, any> | Effect.Effect<UiView.Content<Doing, any>, never, any>>(
+  return <const T extends Drawable, A extends Drawn<Offered<T>> | Effect.Effect<Drawn<Offered<T>>, never, any>>(
     type: T, view: (h: HtmlHelper<Offered<T>>, node: Offered<T>) => A
-  ): HtmlView<HtmlNeeds<A>> & Showing<T> => {
+  ): HtmlView<HtmlNeeds<A> | ServicesOf<Extra<Offered<T>>>> & Showing<T> => {
     const control = define({
       name: type.key, model: Schema.Struct({}), props: Props, message: Schema.Unknown as Schema.Codec<Raised>, events: Raised
     }).logic({
@@ -128,10 +143,10 @@ export function htmlViews(define: Component.Define<Html.Elements>) {
           viewport: (one: HtmlView<unknown>, options?: Labelled) => show(one, spot, path, options),
           session(match: AnyMatch, one: HtmlView<unknown>, options?: Labelled) {
             const inner = placeOf(match["~arcadekit/Match"]), root = rootOf(frame, inner)
-            return root ? show(one, root, join(inner, one.type), options) : null
+            return root ? show(one, root, join(inner, one.type), options) : h.text("")
           }
         })) as HtmlHelper
-        return found.tree.read(found.live, shape => view(helper as never, shape)) as UiView.Content<Raised, never>
+        return draw(() => found.tree.read(found.live, shape => view(helper as never, shape))) as UiView.Content<Raised, never>
       }
     })
     return Object.freeze({ type: type.key, kind: type, component }) as never

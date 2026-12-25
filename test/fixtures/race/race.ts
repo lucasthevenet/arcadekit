@@ -1,5 +1,6 @@
-import { Schema } from "effect"
-import { Input, Message, Scene } from "arcadekit"
+/** A short race: one metre a tick, a hundred to go, and two boosts to save time with. */
+import { Effect, Schema } from "effect"
+import { Input, Message, Node } from "arcadekit"
 
 export const Pad = Input.actions("Race", { Boost: Input.button([Input.key("Space")]) })
 
@@ -18,45 +19,34 @@ export class Finished extends Message.make("Finished", {
   ticks: Schema.Int
 }) {}
 
-export const Race = Scene.simulation({
-  name: "Race",
-  props: Schema.Struct({ runId: Schema.String }),
-  model: Schema.Struct({
-    ticks: Schema.Int, distance: Schema.Int, charges: Schema.Int,
-    readyAt: Schema.Int, finished: Schema.Boolean
-  }),
-  input: Pad,
-  emits: [Boosted, CoolingDown, Empty, RaceOver, Finished],
-  // What a HUD or another scene may read.
-  shares: ({ model }) => ({ distance: model.distance, charges: model.charges }),
-  invariants: {
-    ValidCharges: ({ model }) => model.charges >= 0 && model.charges <= 2,
-    ValidDistance: ({ model }) => model.distance >= 0 && model.distance <= 100,
-    FinishAtLine: ({ model }) => model.finished === (model.distance === 100)
-  }
-})
+const line = 100, cooldown = 30
 
-export const RaceLogic = Race.logic({
-  init: () => ({ ticks: 0, distance: 0, charges: 2, readyAt: 0, finished: false }),
+export class Race extends Node.Service<Race>()("Race", {
+  make: Effect.fnUntraced(function*({ runId }: { readonly runId: string }) {
+    const race = yield* Node.state({ ticks: 0, distance: 0, charges: 2, readyAt: 0, finished: false })
 
-  on: {
-    Boost: $ => {
-      const { charges, finished, readyAt } = $.model
-      // Input is handled before the step, so this is the tick that is about to run.
-      const tick = $.model.ticks + 1
-      if (finished) return $.emit(new RaceOver())
-      if (charges === 0) return $.emit(new Empty())
-      if (tick < readyAt) return $.emit(new CoolingDown({ remaining: readyAt - tick }))
-      return $.evolve({ charges: n => n - 1, readyAt: tick + 30, distance: n => n + 12 })
-        .emit(new Boosted({ readyAt: tick + 30 }))
-    }
-  },
+    yield* Node.connect(Node.pressed(Pad.Boost), Effect.fnUntraced(function*() {
+      const { ticks, distance, charges, finished, readyAt } = yield* race.get
+      // Input is heard before the race moves on, so this is the tick that is about to run.
+      const tick = ticks + 1
+      if (finished) return yield* Node.announce(new RaceOver())
+      // Several players may press in one tick, and that is one boost.
+      if (readyAt === tick + cooldown) return
+      if (charges === 0) return yield* Node.announce(new Empty())
+      if (tick < readyAt) return yield* Node.announce(new CoolingDown({ remaining: readyAt - tick }))
+      yield* race.update(now => ({ ...now, charges: charges - 1, readyAt: tick + cooldown, distance: distance + 12 }))
+      yield* Node.announce(new Boosted({ readyAt: tick + cooldown }))
+    }))
 
-  step: $ => {
-    if ($.model.finished) return $
-    const ticks = $.model.ticks + 1
-    if ($.model.distance + 1 >= 100)
-      return $.evolve({ ticks, distance: 100, finished: true }).emit(new Finished({ runId: $.props.runId, ticks }))
-    return $.evolve({ ticks, distance: n => n + 1 })
-  }
-})
+    yield* Node.process(Effect.gen(function*() {
+      const now = yield* race.get
+      if (now.finished) return
+      const ticks = now.ticks + 1, distance = Math.min(line, now.distance + 1), finished = distance === line
+      yield* race.set({ ...now, ticks, distance, finished })
+      if (finished) yield* Node.announce(new Finished({ runId, ticks }))
+    }))
+    return { now: race.get }
+  })
+}) {}
+
+export const RaceGame = Node.simulation(Race, { input: [Pad], emits: [Boosted, CoolingDown, Empty, RaceOver, Finished] })

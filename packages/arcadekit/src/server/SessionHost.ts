@@ -64,9 +64,9 @@ export interface Options<E = never, R = never, G = Game> extends Omit<OpenOption
    */
   readonly pause?: { readonly seconds: number }
   /**
-   * Project the committed tree per member instead of broadcasting it. Every peer of this host then receives
+   * Project the committed game per member instead of broadcasting its input. Every peer of this host then receives
    * snapshots and deltas of the view its own member may know, and none of them is ever given the checkpoint, the
-   * seed or another member's private model. Their inputs still arrive as ordinary frames, through the same seats.
+   * seed or what is private to another member. Their inputs still arrive as ordinary frames, through the same seats.
    */
   readonly replication?: Projector<NoInfer<G>>
 }
@@ -220,7 +220,7 @@ export function host<E = never, R = never, S extends Shape = Shape, R2 = never>(
     }
     /** Without the option nobody has any time to pause, so nothing ever holds. */
     const holding = pauses(allowance, rate, window)
-    // A projection belongs to the game it was written for: pointed at another tree it would read the wrong nodes.
+    // A projection belongs to the game it was written for: pointed at another game it would read the wrong nodes.
     if (replication !== undefined && replication.game !== child.game) {
       throw new TypeError("The projection belongs to another game")
     }
@@ -231,7 +231,7 @@ export function host<E = never, R = never, S extends Shape = Shape, R2 = never>(
     const own = session.confirmed.roster
     /**
      * Members admitted beyond the match's own, in the order they were admitted, each with the newest tick that had run
-     * by then. The scene that a commit up to there has for the member is that of whoever was it before.
+     * by then. What a commit up to there holds of the member is that of whoever was it before.
      */
     const extra = new Map<string, number>()
     /** Admitted members whose seat closed since the last tick. */
@@ -359,7 +359,7 @@ export function host<E = never, R = never, S extends Shape = Shape, R2 = never>(
         }
         attached.push(peer)
         // A projected peer is told nothing of the simulation itself: its first packet is its own first view, which
-        // the next confirmed tick sends. Only a peer that runs the tree is given the checkpoint and the seed.
+        // the next confirmed tick sends. Only a peer that runs the game is given the checkpoint and the seed.
         if (peer.publisher === undefined) {
           yield* connection.send(wire.start(match, {
             seed: session.confirmed.seed,
@@ -450,7 +450,7 @@ export function host<E = never, R = never, S extends Shape = Shape, R2 = never>(
             }
             // A member admitted or released since the last tick joins or leaves the roster from this tick on.
             // One whose seat closed is out for a tick even if it was handed out again meanwhile, so that whoever took it
-            // starts with a scene of their own instead of the last player's.
+            // starts afresh instead of going on as the last player.
             const now = roster().filter(player => !leaving.has(player))
             leaving.clear()
             if (now.join() !== enrolled) {
@@ -631,7 +631,7 @@ export function join<E = never, R = never, S extends Shape = Shape, R2 = never>(
     /** Commits that arrived since the caller last ran a tick. */
     let unattended = 0
 
-    // Everything the room has already said is applied before the tree runs. A link that ended is a failure only after
+    // Everything the room has already said is applied before the game runs. A link that ended is a failure only after
     // what it delivered has been applied, because a confirmed tick stays confirmed.
     const settle = Effect.gen(function*() {
       while (inbox.length > 0) {

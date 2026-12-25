@@ -65,12 +65,6 @@ export interface Frame {
   readonly announce: (message: { readonly _tag: string }) => void
 }
 
-/** What a new world can learn from the program that opens it. */
-export interface Opening {
-  readonly services: Context.Context<never>
-  readonly dt: number
-}
-
 export interface Transaction<V, W> {
   readonly reader: V
   readonly writer: W
@@ -90,8 +84,8 @@ export interface Plan<V = unknown, W = unknown> {
     readonly sends: (type: Message.Any) => boolean
     /** The ids of the actions the systems read. It throws when the game does not list what a system reads or emits. */
     readonly actions: (lists: { readonly actions: Names; readonly emits: Names } | undefined) => readonly string[]
-    /** `opening` is for a world that starts from nothing. */
-    readonly begin: (previous?: unknown, opening?: Opening) => Transaction<V, W>
+    /** Without a previous commit the world starts from nothing. */
+    readonly begin: (previous?: unknown) => Transaction<V, W>
     readonly encode: (view: unknown) => unknown
     readonly decode: (data: unknown, services: Context.Context<never>) => V
     readonly metrics?: (view: unknown) => {

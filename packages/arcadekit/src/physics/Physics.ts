@@ -12,14 +12,12 @@ export const entityRef = Schema.Struct({
   generation: Schema.Int.check(Schema.isGreaterThan(0))
 })
 
-/** Stable, portable references. Resolve against the scene world for live handles. */
+/** Stable, portable references. Resolve them against the world for live handles. */
 export class Contact extends Message.make("Contact", {
   phase: Schema.Literals(["begin", "stay", "end"]),
   a: entityRef, b: entityRef, sensor: Schema.Boolean,
   substep: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
-}) {
-  static readonly source = "engine"
-}
+}) {}
 
 export interface Filter {
   readonly groups?: number

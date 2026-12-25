@@ -40,7 +40,7 @@ const request = { request: Spells.request }
 class Started extends Message.make("Started", request) {}
 class Interrupted extends Message.make("Interrupted") {}
 class Pulsed extends Message.make("Pulsed", { pulse: Spells.pulse }) {}
-class Blocked extends Message.make("Blocked", { reason: Spells.failure }) {}
+export class Blocked extends Message.make("Blocked", { reason: Spells.failure }) {}
 class InvalidTarget extends Message.make("InvalidTarget") {}
 
 /**
@@ -173,6 +173,6 @@ export class Skykeeper extends Node.Service<Skykeeper>()("Skykeeper", {
   make: Effect.fnUntraced(function*() {
     const visits = yield* Node.group("Visits", Visit)
     yield* visits.spawn()
-    yield* Node.connect(Node.pressed(Controls.Restart), () => Effect.andThen(visits.free(() => true), visits.spawn()))
+    yield* Node.connect(Node.pressed(Controls.Restart), () => Effect.andThen(visits.free(), visits.spawn()))
   })
 }) {}

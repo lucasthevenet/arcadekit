@@ -58,30 +58,35 @@ export interface Draw {
   readonly paint: (key: string, paint: (ctx: CanvasRenderingContext2D) => void) => Node
   readonly path: (key: string, props: Path) => Node
   readonly batch: (key: string, props: Batch) => Node
-  readonly group: (key: string, props: Group, ...children: readonly Node[]) => Node
+  readonly group: <const C extends readonly Renderer.Child<Node>[]>(
+    key: string, props: Group, ...children: C
+  ) => Renderer.Parent<Node, C[number]>
   readonly sprite: (key: string, props: Sprites.Sprite) => Node
   readonly nineSlice: (key: string, props: Sprites.Slice) => Node
   readonly tilemap: (key: string, props: Sprites.Tilemap) => Node
   readonly bitmapText: (key: string, props: Sprites.BitmapText) => Node
   readonly parallax: (key: string, props: Sprites.Backdrop) => Node
-  readonly camera: (key: string, camera: Camera2D.Camera, ...children: readonly Node[]) => Node
+  readonly camera: <const C extends readonly Renderer.Child<Node>[]>(
+    key: string, camera: Camera2D.Camera, ...children: C
+  ) => Renderer.Parent<Node, C[number]>
   readonly circle: (key: string, props: Circle) => Node
   readonly rect: (key: string, props: Rect) => Node
   readonly image: (key: string, props: Image) => Node
   readonly text: (key: string, props: Text) => Node
 }
 
+/** What the children need is only in their types, so a shape around them is made like any other. */
 export const draw: Draw = {
   paint: (key, paint) => ({ _tag: "Paint", key, paint }),
   path: (key, props) => ({ ...props, key, _tag: "Path" }),
   batch: (key, props) => ({ ...props, key, _tag: "Batch" }),
-  group: (key, props, ...children) => ({ ...props, key, _tag: "Group", children }),
+  group: (key, props, ...children) => ({ ...props, key, _tag: "Group", children }) as never,
   sprite: (key, props) => ({ ...props, key, _tag: "Sprite" }),
   nineSlice: (key, props) => ({ ...props, key, _tag: "NineSlice" }),
   tilemap: (key, props) => ({ ...props, key, _tag: "Tilemap" }),
   bitmapText: (key, props) => ({ ...props, key, _tag: "BitmapText" }),
   parallax: (key, props) => ({ ...props, key, _tag: "Parallax" }),
-  camera: (key, camera, ...children) => ({ _tag: "Camera", key, camera, children }),
+  camera: (key, camera, ...children) => ({ _tag: "Camera", key, camera, children }) as never,
   circle: (key: string, props: Circle): Node => ({ ...props, key, _tag: "Circle" }),
   rect: (key: string, props: Rect): Node => ({ ...props, key, _tag: "Rect" }),
   image: (key: string, props: Image): Node => ({ ...props, key, _tag: "Image" }),
@@ -89,7 +94,8 @@ export const draw: Draw = {
 }
 
 /**
- * Set the backing pixel ratio independently of the screen’s logical coordinates. A panel drawn inside another inherits its surface.
+ * Set the backing pixel ratio independently of the screen’s logical coordinates. A view without a size has that of the
+ * surface it is drawn on.
  *
  * @example
  * ```ts
@@ -127,22 +133,21 @@ export function configure(options: Renderer.Resolution = {}) {
           [width, height] = size
           display = ratio
         },
-        present(batches, id, time) {
-          // Keep the outgoing scene before a new buffer loses it.
-          if (presented !== undefined && presented !== id) fade.capture(time)
-          presented = id
+        present(nodes, foreground, time) {
+          // Keep the outgoing picture before a new buffer loses it.
+          if (presented !== undefined && presented !== foreground) fade.capture(time)
+          presented = foreground
           const [across, down] = buffer()
           // Setting either one clears the canvas and its state, even to the value it has.
           if (canvas.width !== across) canvas.width = across
           if (canvas.height !== down) canvas.height = down
           ctx.clearRect(0, 0, across, down)
-          if (across === width && down === height) {
-            for (const batch of batches) drawNodes(ctx, batch.nodes)
-          } else {
+          if (across === width && down === height) drawNodes(ctx, nodes)
+          else {
             ctx.save()
             try {
               ctx.scale(across / width, down / height)
-              for (const batch of batches) drawNodes(ctx, batch.nodes)
+              drawNodes(ctx, nodes)
             } finally { ctx.restore() }
           }
           fade.blend(ctx, time)
@@ -153,7 +158,33 @@ export function configure(options: Renderer.Resolution = {}) {
   })
 }
 
-export const { node } = configure()
+/**
+ * Say how one class of nodes looks. A view with a `size` has a canvas of its own, which the page shows. Any other one is
+ * drawn on the canvas of such a view, with `h.nodes`.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Node, Node2D } from "arcadekit"
+ * import { Canvas } from "arcadekit/browser"
+ *
+ * class Buoy extends Node.Service<Buoy>()("Buoy", {
+ *   make: () => Node2D.place({ x: 90, y: 100 })
+ * }) {}
+ * class Bay extends Node.Service<Bay>()("Bay", {
+ *   make: Effect.fnUntraced(function*() {
+ *     yield* Buoy.add("Buoy")
+ *   })
+ * }) {}
+ *
+ * const BuoyView = Canvas.node(Buoy, h => h.circle("float", { x: 0, y: 0, radius: 12, fill: "tomato" }))
+ * export const BayView = Canvas.node(Bay, { size: [320, 180] }, h => h.nodes(BuoyView))
+ * ```
+ *
+ * @category Constructors
+ * @since 1.0.0-alpha.3
+ */
+export const node = configure().node
 
 /** Clip and map one world view, preserving the enclosing transform. */
 export function withCamera(ctx: CanvasRenderingContext2D, camera: Camera2D.Camera, paint: () => undefined) {

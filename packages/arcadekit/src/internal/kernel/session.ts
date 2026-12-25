@@ -122,7 +122,7 @@ export interface Running<E = never, R = never, out S extends Shape = Shape> {
    */
   readonly watch: (open: (() => Probe | undefined) | undefined) => void
   /**
-   * Stop or start the clock of a local session, which is how a tree pauses a game only this machine plays. A match that
+   * Stop or start the clock of a local session, which is how a page pauses a game only this machine plays. A match that
    * others share stands still when its host pauses it. Its clients ask for that with `SessionHost.Client.freeze`.
    */
   readonly freeze: (frozen: boolean) => void

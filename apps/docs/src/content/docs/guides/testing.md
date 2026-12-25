@@ -1,128 +1,130 @@
 ---
-title: "Test a scene"
+title: "Test a game"
 topics: [testing]
 ---
 
-`Story.simulate` runs a simulation without a browser. It is an Effect that opens a story, so write the test with `it.effect` from `@effect/vitest`. The story itself is synchronous. Time moves only when the test says so.
+`Story.simulate` runs a game without a browser. It is an Effect that opens a story, so write the test with `it.effect` from `@effect/vitest`. The story itself is synchronous. Time moves only when the test says so.
 
-Consider a race that advances one unit per tick. A boost adds twelve units, costs one charge and starts a thirty-tick cooldown. The race starts with two charges.
+Consider a race that advances one unit per tick. A boost adds twelve units, costs one of two charges and then loads for half a second.
 
 ```ts
-import { Schema } from "effect"
-import { Input, Message, Scene } from "arcadekit"
+import { Effect, Schema } from "effect"
+import { Input, Message, Node } from "arcadekit"
 
 const Pad = Input.actions("Race", { Boost: Input.button([Input.key("Space")]) })
 class Boosted extends Message.make("Boosted") {}
 class CoolingDown extends Message.make("CoolingDown") {}
 class Finished extends Message.make("Finished", { runId: Schema.String, ticks: Schema.Int }) {}
 
-const Race = Scene.simulation({
-  name: "Race",
+class Race extends Node.Service<Race>()("Race", {
   props: Schema.Struct({ runId: Schema.String }),
-  model: Schema.Struct({
-    distance: Schema.Int, ticks: Schema.Int, charges: Schema.Int, readyAt: Schema.Int
-  }),
-  input: Pad,
-  emits: [Boosted, CoolingDown, Finished]
-})
-const RaceLogic = Race.logic({
-  init: () => ({ distance: 0, ticks: 0, charges: 2, readyAt: 0 }),
-  on: {
-    Boost: $ => {
-      if ($.model.distance >= 100 || $.model.charges === 0) return $
-      if ($.tick < $.model.readyAt) return $.emit(new CoolingDown())
-      return $.evolve({
-        distance: n => Math.min(99, n + 12), charges: n => n - 1, readyAt: $.tick + 30
-      }).emit(new Boosted())
-    }
-  },
-  step: $ => {
-    if ($.model.distance === 100) return $
-    const distance = $.model.distance + 1
-    const ticks = $.model.ticks + 1
-    const next = $.evolve({ distance, ticks })
-    return distance === 100 ? next.emit(new Finished({ runId: $.props.runId, ticks })) : next
-  }
-})
+  make: Effect.fnUntraced(function*({ runId }: { readonly runId: string }) {
+    const distance = yield* Node.state(0), charges = yield* Node.state(2)
+    const loading = yield* Node.timer("500 millis")
+    const finished = Effect.map(distance.get, distance => distance === 100)
+
+    yield* Node.connect(Node.pressed(Pad.Boost), Effect.fnUntraced(function*() {
+      if ((yield* finished) || (yield* charges.get) === 0) return
+      if ((yield* loading.left) > 0) return yield* Node.announce(new CoolingDown())
+      yield* distance.update(n => Math.min(99, n + 12))
+      yield* charges.update(n => n - 1)
+      yield* loading.start()
+      yield* Node.announce(new Boosted())
+    }))
+    yield* Node.process(Effect.gen(function*() {
+      if (yield* finished) return
+      yield* distance.update(n => n + 1)
+      if (yield* finished) yield* Node.announce(new Finished({ runId, ticks: yield* Node.tick }))
+    }))
+
+    return { distance: distance.get, charges: charges.get }
+  })
+}) {}
+const RaceGame = Node.simulation(Race, { input: [Pad], emits: [Boosted, CoolingDown, Finished] })
 ```
 
 Press Boost twice in quick succession. The second press should leave the last charge available and explain why the boost failed.
 
 ```ts
 import { expect, it } from "@effect/vitest"
-import { Effect } from "effect"
 import { Player } from "arcadekit"
 import { Story } from "arcadekit/testing"
 
 const you = Player.Id.make("you")
 
-it.effect("boosts once, then waits for the cooldown", () => Effect.gen(function*() {
-  const story = yield* Story.simulate(RaceLogic, { props: { runId: "test" }, roster: [you] })
+it.effect("boosts once, then waits until it is loaded", () => Effect.gen(function*() {
+  const story = yield* Story.simulate(RaceGame, { props: { runId: "test" }, roster: [you] })
+  const now = () => story.read(race => Effect.all({ distance: race.distance, charges: race.charges }))
   story.press(you, Pad.Boost)
-  expect(story.model(Race)).toMatchObject({ distance: 14, charges: 1 })
+  expect(now()).toEqual({ distance: 14, charges: 1 })
   story.press(you, Pad.Boost)
-  expect(story.model(Race)).toMatchObject({ distance: 16, charges: 1 })
-  expect(story.emitted.map(message => message.tag)).toEqual(["Boosted", "CoolingDown"])
+  expect(now()).toEqual({ distance: 16, charges: 1 })
+  expect(story.emitted.map(({ tag }) => tag)).toEqual(["Boosted", "CoolingDown"])
 }))
 ```
 
 | Method | What it does |
 | --- | --- |
 | `tick(n)` | Advance. One tick by default. |
+| `read(root => …)` | Ask the root node something, as of the last tick. The answer may be a value or an Effect. |
 | `hold(player, action, value)` | Hold a control until it is set again. An axis takes a number and a button takes `true` or `false`. |
 | `press(player, input)` | Hold a button for one tick and release it for one, so time moves by two. A choice such as `Draw.Play({ card })` takes one tick. |
 | `raise(player, input)` | Put a press or a choice into the next tick without running it. Use it when several players act on the same tick. |
-| `submit(Scene, message)` | Send a [`Message.authority`](/guides/messages/#ask-a-service) on the next tick, as a policy would. |
-| `model(Scene, key)`, `world(Scene, key)` | Read the last commit. Leave out the key for a scene that has none. The result is `undefined` when the scene does not exist. |
-| `emitted` | Every message the scenes emitted so far, in order, with its `scene`, `key`, `tag` and `body`. |
-| `checkpoint()`, `restore(json)` | Save the state and go back to it. |
+| `submit(message)` | Tell the game a [`Message.authority`](/guides/messages/#ask-a-service) on the next tick, as a policy would. |
+| `roster(members)` | Set who plays from the next tick on, to test somebody who joins or leaves. |
+| `emitted` | Every message the game announced so far, in order, as `{ tag, message }`. |
+| `checkpoint()`, `restore(json)` | Save the match and go back to it. |
+| `paint(View)` | What a renderer's view draws now, as data. |
 
-`props`, `roster` and `seed` start the simulation. There are two players, `"0"` and `"1"`, when you leave out `roster`. A scene with [physics](/guides/physics2d/) needs its solver, so end the test with `.pipe(Effect.provide(Rapier2D.layer))`.
+`props`, `roster` and `seed` start the game. There are two players, `"0"` and `"1"`, when you leave out `roster`. A game that asks for a service, such as the solver of [physics](/guides/physics2d/), needs it in the test too. End the test with `.pipe(Effect.provide(Rapier2D.layer))`.
 
-## Test one scene of a tree
+The test reads what the root returns from `make`. If a rule deep in the tree is hard to reach from there, [test that node by itself](/guides/nodes/#test-one-node-by-itself) instead of adding answers to the root that only a test uses.
 
-A scene that reads others needs them in scope. `Story.stub` gives each a fixed value, so the scene runs without its parents and siblings.
+## Test a whole page
 
-```ts
-class Ring extends Message.make("Ring") {}
-
-const Tide = Scene.simulation({
-  name: "Tide",
-  model: Schema.Struct({ height: Schema.Finite }),
-  shares: ({ model }) => model.height
-})
-const Bell = Scene.simulation({ name: "Bell", accepts: [Ring], shares: () => null })
-
-const Buoy = Scene.simulation({ name: "Buoy" })
-const BuoyLogic = Buoy.logic({
-  uses: [Tide, Bell],
-  step: $ => $.get(Tide) > 3 ? $.send(Bell, new Ring()) : $
-})
-
-it.effect("rings the bell at high tide", () => Effect.gen(function*() {
-  const story = yield* Story.scene(BuoyLogic, { stubs: [Story.stub(Tide, 4), Story.stub(Bell, null)] })
-  story.tick()
-  expect(story.sent.map(message => message.tag)).toEqual(["Ring"])
-}))
-```
-
-Forget a stub and the test does not compile. A keyed scene takes a `Map` from key to value.
-
-## Test the whole application
-
-`Story.run` takes the root view. Menus, bindings, sessions and services all run. Nothing is painted. Here, `GameView` is your root view and `Keys` binds Enter to start the race and P to pause it.
+`Story.run` takes the view of a page. Menus, bindings, matches and services all run. Nothing is painted.
 
 ```ts
-const paused = Effect.scoped(Effect.gen(function*() {
-  const story = yield* Story.run(GameView, { actions: [Keys] })
-  yield* story.tap(0, Input.key("Enter"))
+import { Session } from "arcadekit"
+import { Browser } from "arcadekit/browser"
+
+const Keys = Input.actions("Keys", { Pause: Input.button([Input.key("KeyP")]) })
+
+class Screen extends Node.Service<Screen>()("Screen", {
+  make: Effect.fnUntraced(function*() {
+    const paused = yield* Node.state(false)
+    yield* Node.connect(Node.pressed(Keys.Pause), () => paused.update(now => !now))
+    const race = Session.local(RaceGame, { props: { runId: "today" } })
+    return { match: yield* Session.add("Match", race, { frozen: paused.get }), paused: paused.get }
+  })
+}) {}
+const ScreenView = Browser.node(Screen, h => h.main(h.button.on("click", Keys.Pause).children("Pause")))
+
+it.effect("stands still while it is paused", () => Effect.scoped(Effect.gen(function*() {
+  const story = yield* Story.run(ScreenView, { actions: [Pad, Keys] })
+  yield* story.tick(10)
   yield* story.tap(0, Input.key("KeyP"))
-  const before = (yield* story.model(Race))!.ticks
+  const before = yield* story.look(Race, race => race.distance)
   yield* story.tick(60)
-  return [before, (yield* story.model(Race))!.ticks]
-}))
+  expect(yield* story.look(Race, race => race.distance)).toBe(before)
+
+  yield* story.click(Screen, Keys.Pause)
+  yield* story.tick(60)
+  expect(yield* story.look(Race, race => race.distance)).toBeGreaterThan(before!)
+})))
 ```
 
-`tap(seat, source)` presses a physical key or pad button, so it goes through the player's bindings. `press` and `hold` drive an action whatever it is bound to. `click(Scene, input)` presses a button or makes a choice as a click in that scene's view would, on the next tick. `send(Scene, message)` tells a local scene something it accepts, as an effect of its own would. Provide test Layers around the Effect. Work a scene starts with `$.run` runs beside the tree, so give it a turn with `yield* Effect.yieldNow` before checking what it did.
+Every method returns an Effect here, because a node of a page may start work that waits.
+
+| Method | What it does |
+| --- | --- |
+| `tick(n)`, `now` | Advance the page, and how many ticks it has run. |
+| `read(page => …)` | Ask the root node of the page. |
+| `look(Class, node => …)` | Ask the first node of a class, on the page or in a match. The result is `undefined` when there is none. |
+| `hold(seat, action, value)`, `press(seat, input)` | Drive an action, whatever it is bound to. Seats count from zero. |
+| `tap(seat, source)` | Press a physical key or pad button, so it goes through the player's bindings. |
+| `click(Class, input)` | Do what a click in the view of that node would. Give a button, a choice, or a function that takes the node and returns what to do, such as `hud => hud.close`. |
+
+Provide test layers around the Effect. Work that a node starts with `Node.fork` runs beside the page. If it has to wait for something, give it a turn with `yield* Effect.yieldNow` before you check what it did.
 
 [Advanced testing](/guides/advanced/) covers generated play, devices, networks and leaks.

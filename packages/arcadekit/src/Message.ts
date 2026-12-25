@@ -1,7 +1,7 @@
 import { declaration, type Declaration, type Fields, type Named } from "./internal/protocol.js"
 
 export interface Any extends Named {
-  readonly source?: "engine" | "authority"
+  readonly source?: "authority"
 }
 
 /**

@@ -5,7 +5,7 @@ import { Browser } from "arcadekit/browser"
 import { Inspector } from "arcadekit/inspector"
 import { Replay } from "arcadekit/replay"
 import { CouriersGame, Orders } from "./fixtures/couriers/couriers.ts"
-import { Pad, RinkGame, RinkView } from "./fixtures/inspector/rink.ts"
+import { Pad, RinkGame, RinkView } from "./fixtures/rink/rink.ts"
 import { services } from "./surfaces.ts"
 
 /** The page's animation frames, turned by hand. The overlay still receives real DOM input and interval callbacks. */

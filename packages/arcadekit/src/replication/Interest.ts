@@ -10,7 +10,7 @@ export interface Radius {
   readonly exit?: number
 }
 
-/** Build a per-viewer 2D circle or 3D sphere. Use the same units as the scene. */
+/** Build a per-viewer 2D circle or 3D sphere. Use the same units as the game. */
 export function radius(origin: Point, options: number | Radius) {
   const enter = typeof options === "number" ? options : options.enter
   const exit = typeof options === "number" ? options : options.exit ?? enter

@@ -3,27 +3,27 @@ import { Effect } from "effect"
 import { Browser } from "arcadekit/browser"
 import { Replay } from "arcadekit/replay"
 import { Rapier2D } from "@arcadekit/rapier/2d"
-import { LandingLogic } from "./fixtures/landing/landing.ts"
+import { LandingGame } from "./fixtures/landing/landing.ts"
 import { Pad, RinkView } from "./fixtures/rink/rink.ts"
 import { services, stage } from "./surfaces.ts"
 
 export function verify(json: string) {
   return Effect.runPromise(Effect.gen(function*() {
-    const end = yield* Replay.verify(LandingLogic, yield* Replay.decode(json))
-    return { hash: end.hash, model: end.state.nodes[0]!.model }
+    const end = yield* Replay.verify(LandingGame, yield* Replay.decode(json))
+    return { hash: end.hash, model: end.state.model }
   }).pipe(Effect.provide(Rapier2D.layer)))
 }
 
 export function record() {
   return Effect.runPromise(Effect.gen(function*() {
     const element = yield* stage
-    const handle = yield* Browser.attach(Browser.game(RinkView), element, { actions: [Pad], record: true })
+    const handle = yield* Browser.attach(RinkView, element, { actions: [Pad], record: true })
     yield* Effect.forkScoped(Browser.drive(handle, element))
     element.dispatchEvent(new KeyboardEvent("keydown", { code: "ArrowRight", bubbles: true }))
-    while (handle.shell.state.tick < 12) {
+    const session = [...handle.page.sessions.values()][0]!.running!
+    while (session.confirmed.tick < 12) {
       yield* Effect.promise(() => new Promise<number>(resolve => requestAnimationFrame(resolve)))
     }
-    const session = [...handle.shell.sessions.values()][0]!
     return { json: Replay.encode(session.recording()!), checkpoint: session.checkpoint() }
   }).pipe(Effect.scoped, Effect.provide(services), Effect.timeout("5 seconds")))
 }

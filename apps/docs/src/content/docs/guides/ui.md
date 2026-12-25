@@ -74,9 +74,9 @@ The page adds one HUD for each player at this machine.
 ```ts
 class Page extends Node.Service<Page>()("Page", {
   make: Effect.fnUntraced(function*() {
-    const players = yield* Node.players
-    const match = yield* Session.add("Match", Session.local(RaceGame, { seats: players.length }))
-    yield* Effect.forEach(players, player => Hud.add(`Hud ${player}`, { match, player }))
+    const match = yield* Session.add("Match", Session.local(RaceGame, { seats: 2 }))
+    const huds = yield* Node.group("Huds", Hud)
+    yield* Node.connect(Node.joined, player => huds.spawn({ match, player }))
   })
 }) {}
 
@@ -86,7 +86,7 @@ export const play = (element: Element) =>
   Effect.runFork(Effect.scoped(Browser.run(PageView, element, { actions: [Pad, Keys], seats: 2 })))
 ```
 
-`Node.players` on a page are the players who sit at this machine. In an online match `match.seats` says which member of the match each of them plays, once the room has answered.
+`Node.joined` and `Node.players` on a page are about the players who sit at this machine. They join on the first tick, so do not ask for them in the `make` of the page itself. In an online match `match.seats` says which member of the match each of them plays, once the room has answered.
 
 - **`match.read` gives what is confirmed.** In an online match a score that is shown is never taken back. Use `match.predicted` for a value that has to keep up with [what the player sees](/guides/multiplayer/#show-what-is-confirmed-or-predicted), such as a speed.
 - **Offer what the HUD needs.** The runner returns `hud` with two values. The rest of the race can change without touching the HUD.

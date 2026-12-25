@@ -7,12 +7,11 @@ A render graph turns a camera image or a whole surface into a new color image. C
 
 ## Outline a world and leave the HUD alone
 
-Bind a panel to the camera of the world. Draw the HUD in HTML around the canvas, so the outline applies only to the world.
+Bind a panel to the camera of the world, and draw the HUD in an `h.layer`. A layer is a picture with a camera, lights and depth of its own, over everything before it in the list. The outline then applies only to the world.
 
 ```ts
 import { Effect } from "effect"
 import { Node } from "arcadekit"
-import { Browser } from "arcadekit/browser"
 import { RenderGraph, Three } from "@arcadekit/three"
 
 class Mill extends Node.Service<Mill>()("Mill", {
@@ -34,21 +33,23 @@ const graph = RenderGraph.shader({
   }`
 })
 
-const World = Three.configure({ graph }).node(Mill, { size: [640, 360] }, h => [
-  h.camera("eye", { fov: 50, panel: world }),
-  h.plane("back", { scale: 4, color: 0x51dfcc }),
-  h.box("sail", { position: [0, 0, 1], rotation: [0, 0, h.lerp(mill => mill.angle)], color: 0x51dfcc })
-])
-
-const Screen = Browser.node(Mill, Effect.fnUntraced(function*(h, mill) {
-  const turns = Math.floor((yield* mill.angle) / (2 * Math.PI))
-  return h.div(h.viewport(World, { label: "A turning sail" }), h.output(`${turns} turns`))
-}))
+export const MillView = Three.configure({ graph }).node(Mill, { size: [640, 360] }, h => {
+  const angle = h.lerp(mill => mill.angle), turned = angle / (2 * Math.PI) % 1
+  return [
+    h.camera("eye", { fov: 50, panel: world }),
+    h.directionalLight("sun", { position: [0, 0, 5], intensity: 3 }),
+    h.plane("back", { scale: 4, color: 0x51dfcc, lit: true }),
+    h.box("sail", { position: [0, 0, 1], rotation: [0, 0, angle], color: 0x51dfcc, lit: true }),
+    h.layer("hud",
+      h.camera("flat", { projection: "orthographic", height: 360 }),
+      h.plane("turn", { position: [0, 150, 0], scale: [200 * turned, 6, 1], color: 0xff7755 }))
+  ]
+})
 ```
 
-The plane and box have the same color. The shader uses `fwidth` to find sharp changes in depth between nearby pixels. Adjust the threshold to suit the camera’s clip planes. It runs after the world is drawn, while its depth is available.
+The plane and box have the same color. The shader uses `fwidth` to find sharp changes in depth between nearby pixels. Adjust the threshold to suit the camera’s clip planes. It runs after the world is drawn, while its depth is available, and before the HUD clears the depth and draws with its own camera. The sun lights the world alone. The bar needs no light, because it is not `lit`.
 
-A panel is a shared description. If two canvases show it, each gets an independent camera, targets and graph execution. A canvas has one camera. A camera without a matching panel draws normally, and its passes are skipped.
+A panel is a shared description. If the cameras of two layers or of two canvases are bound to it, each gets targets and a graph execution of its own. A camera without a matching panel draws normally, and its passes are skipped. See [the rules of a layer](/guides/renderers/#put-a-hud-or-a-weapon-over-a-3d-world).
 
 ## Write a shader
 
@@ -92,7 +93,7 @@ Pass `scale` for a fraction of the drawing buffer dimensions or `hdr: true` for 
 
 ## Process the whole surface
 
-Use `RenderGraph.surface()` for a color effect that includes the `background`. It runs once, after everything is drawn, and needs no panel on the camera. It has no camera or depth image.
+Use `RenderGraph.surface()` for a color effect that includes the `background`. It runs once, after the world and every layer are drawn, and needs no panel on the camera. It has no camera or depth image.
 
 ```ts
 import { RenderGraph, Three } from "@arcadekit/three"

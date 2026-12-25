@@ -13,14 +13,8 @@ import { Vgpu } from "@arcadekit/vgpu"
 interface Surfaced {
   readonly size: Size
   readonly adapter: { readonly draw: Vgpu.Draw }
-  readonly open: (canvas: HTMLCanvasElement, size: Size, host: Scope.Scope) => Effect.Effect<
-    {
-      readonly present: (nodes: readonly Vgpu.Node[], id: number, behind: number, time: number) => void
-      readonly resize: (size: Size, ratio: number) => void
-      readonly gpuCost: () => number | undefined
-    },
-    unknown, Scope.Scope
-  >
+  readonly open: (canvas: HTMLCanvasElement, size: Size, host: Scope.Scope) =>
+    Effect.Effect<Required<Renderer.Device<Vgpu.Node>>, unknown, Scope.Scope>
 }
 type Size = readonly [number, number]
 /** Open the surface in the scope of the caller, on a host that closes with it. */
@@ -80,21 +74,21 @@ it.live("vgpu batches use one stable instance buffer across frames, resolutions 
       out.alpha = 0.5
       writes++
     })
-    device.present([a, b], 1, 0, 0)
+    device.present([a, b], 0, 0)
     assert.ok(s.configured)
     const info = getMockGPUDeviceInstrumentation(s.gpu.gpu)
     const buffers = () => info.createBufferDescriptors.filter(desc => desc.usage & 32).length
     assert.equal(buffers(), 1)
     assert.equal(info.calls.createRenderPipeline, 1)
     s.scale(2)
-    device.present([b, a], 1, 0, 20)
+    device.present([b, a], 0, 20)
     assert.deepEqual(s.surface.size, [64, 48])
     assert.equal(writes, 60)
     assert.equal(buffers(), 1)
     assert.equal(info.calls.createRenderPipeline, 1)
     assert.throws(() => h.batch("bad", null, -1, () => {}), RangeError)
-    assert.throws(() => device.present([a, a], 1, 0, 30), /Duplicate render key/)
-    device.present([], 1, 0, 40)
+    assert.throws(() => device.present([a, a], 0, 30), /Duplicate render key/)
+    device.present([], 0, 40)
   }))
   assert.ok(s.surface.disposed && s.gpu.disposed && !s.configured)
 }))
@@ -105,7 +99,7 @@ it.live("vgpu follows an element past the largest texture with fewer pixels", ()
     const device = yield* open(paint(s.settings), s.canvas)
     const at = (size: Size, ratio: number) => {
       device.resize(size, ratio)
-      device.present([], 1, 0, 0)
+      device.present([], 0, 0)
       return s.surface.size
     }
     assert.deepEqual(at([100.5, 50], 2), [201, 100])
@@ -144,14 +138,14 @@ it.live("vgpu surfaces share one device, which stays until the host closes", () 
     const host = yield* Effect.scope
     yield* Effect.scoped(Effect.gen(function*() {
       const open = [first, second].map(({ canvas }) => view.open(canvas, view.size, host))
-      for (const device of yield* Effect.all(open, { concurrency: "unbounded" })) device.present([], 1, 0, 0)
+      for (const device of yield* Effect.all(open, { concurrency: "unbounded" })) device.present([], 0, 0)
       assert.ok(first.configured && second.configured)
     }))
     assert.ok(!first.configured && !second.configured)
     assert.deepEqual([...devices].map(gpu => gpu.disposed), [false])
     yield* Effect.scoped(Effect.gen(function*() {
       const device = yield* view.open(first.canvas, view.size, host)
-      device.present([], 1, 0, 0)
+      device.present([], 0, 0)
     }))
   }))
   assert.equal(requested, 1)
@@ -177,7 +171,7 @@ it.live("vgpu asks again for a device after it could not open one", () => Effect
     assert.ok(error instanceof Renderer.Unavailable)
     broken = false
     const device = yield* open(view, s.canvas)
-    device.present([], 1, 0, 0)
+    device.present([], 0, 0)
     assert.ok(s.configured)
   }))
 }))
@@ -204,7 +198,7 @@ it.live("vgpu draws nothing between the loss of a device and the next one", () =
   const thing = Vgpu.resource(gpu => (made.push(gpu), gpu), gpu => { released.push(gpu) })
   yield* Effect.scoped(Effect.gen(function*() {
     const device = yield* open(paint({ ...s.settings, init: { adapter } }), s.canvas)
-    const frame = () => device.present([h.frame("one", ({ use }) => { use(thing) })], 1, 0, 0)
+    const frame = () => device.present([h.frame("one", ({ use }) => { use(thing) })], 0, 0)
     frame()
     const first = s.gpu
     lose()
@@ -231,7 +225,7 @@ it.live("vgpu opens a surface at any moment around the loss of the shared device
     yield* view.open(first.canvas, view.size, host)
     const visit = Effect.scoped(Effect.gen(function*() {
       const device = yield* view.open(second.canvas, view.size, host)
-      device.present([], 1, 0, 0)
+      device.present([], 0, 0)
       return second.configured
     }))
     for (let turns = 0; turns < 8; turns++) {
@@ -250,11 +244,11 @@ it.live("vgpu reports a device it could not replace with the next frame", () => 
   const { adapter, lose } = losable(Effect.fail(new Error("unplugged")))
   yield* Effect.scoped(Effect.gen(function*() {
     const device = yield* open(paint({ ...s.settings, init: { adapter } }), s.canvas)
-    device.present([], 1, 0, 0)
+    device.present([], 0, 0)
     lose()
     yield* Effect.promise(() => s.gpu.lost)
     yield* Effect.sleep("20 millis")
-    assert.throws(() => device.present([], 1, 0, 0), Renderer.Unavailable)
+    assert.throws(() => device.present([], 0, 0), Renderer.Unavailable)
   }))
 }))
 
@@ -279,7 +273,7 @@ it.live("vgpu skips a timestamp that runs backwards, and asks the queue once the
     const init: InitOptions = { adapter, requiredFeatures: ["timestamp-query"] }
     const device = yield* open(paint({ ...s.settings, init }), s.canvas)
     const measured = Effect.suspend(() => {
-      device.present([], 1, 0, 0)
+      device.present([], 0, 0)
       return Effect.map(Effect.sleep("5 millis"), () => device.gpuCost())
     })
     assert.equal(device.gpuCost(), undefined)
@@ -304,10 +298,10 @@ it.live("vgpu goes on measuring after a frame it could not submit", () => Effect
     queue.onSubmittedWorkDone = () => idle
   })
   const device = yield* open(paint({ ...s.settings, init: { adapter } }), s.canvas)
-  assert.throws(() => device.present([], 1, 0, 0), /full/)
+  assert.throws(() => device.present([], 0, 0), /full/)
   yield* Effect.sleep("5 millis")
   broken = false
-  device.present([], 1, 0, 0)
+  device.present([], 0, 0)
   yield* Effect.sleep("60 millis")
   assert.ok(device.gpuCost()! > 10)
 }).pipe(Effect.scoped))
@@ -324,7 +318,7 @@ it.live("vgpu gives a node what it used until the node changes, and nothing afte
     const device = yield* open(paint(s.settings), s.canvas)
     const releasedBy = (...nodes: readonly Vgpu.Node[]) => {
       released.length = 0
-      device.present(nodes, 1, 0, 0)
+      device.present(nodes, 0, 0)
       return [...released]
     }
     const idle = h.frame("one", () => {})
@@ -351,8 +345,8 @@ it.live("vgpu reports what a frame callback throws, and goes on with the next fr
     const mine = new Error("mine")
     for (const node of [
       h.frame("one", () => { throw mine }), h.frame("one", ({ frame }) => { frame.submit(); throw mine })
-    ]) assert.throws(() => device.present([node], 1, 0, 0), error => error === mine)
-    device.present([h.frame("one", () => {})], 1, 0, 0)
+    ]) assert.throws(() => device.present([node], 0, 0), error => error === mine)
+    device.present([h.frame("one", () => {})], 0, 0)
   }))
 }))
 
@@ -364,10 +358,10 @@ it.live("vgpu disposes the device although a resource throws when it is released
   const both = h.frame("one", ({ use }) => { use(bad); use(good) })
   const host = yield* Scope.make()
   const device = yield* Scope.provide(open(paint(s.settings), s.canvas), host)
-  device.present([both], 1, 0, 0)
-  assert.throws(() => device.present([], 1, 0, 0), /stuck/)
+  device.present([both], 0, 0)
+  assert.throws(() => device.present([], 0, 0), /stuck/)
   assert.deepEqual(released, ["good"])
-  device.present([both], 1, 0, 0)
+  device.present([both], 0, 0)
   const exit = yield* Effect.exit(Scope.close(host, Exit.void))
   assert.deepEqual(released, ["good", "good"])
   assert.ok(s.gpu.disposed && !s.configured)

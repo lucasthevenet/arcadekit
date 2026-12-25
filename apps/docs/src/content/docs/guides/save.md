@@ -3,65 +3,66 @@ title: "Save and resume a match"
 topics: [save]
 ---
 
-A checkpoint stores a session as a JSON string. It contains the tick, seed, roster and each scene's model, timers, random state and world. Pass it back as `resume` to continue from the next tick.
+A checkpoint stores a match as a JSON string. It contains the tick, the seed, the players, every node with its states and timers, the random numbers and each [world](/guides/ecs/). Pass it back as `resume` to go on from the next tick.
 
-Every value is written with its schema, so a model or a world can hold a `bigint`, `Infinity` or a class. Saving throws when the schema has no JSON form for a value, such as `Infinity` in a `Schema.Unknown`.
+A state that holds something JSON cannot, such as a `bigint` or a class, needs a schema: `Node.state(0n, { schema: Schema.BigInt })`. The props of a node in a [group](/guides/nodes/#add-and-remove-nodes-while-the-game-runs) are saved too, and take a schema with `props`. Saving throws when there is no JSON form for a value.
 
-The menus around a session are local scenes and are not in the checkpoint. Store any data they need alongside it. Here a local scene saves the [race simulation](/guides/testing/) every 600 ticks and passes the saved checkpoint to `RaceLogic` on the next launch.
+The page around a match is not in the checkpoint. Store any data it needs beside it. Here a node of the page saves the [race](/guides/testing/) every ten seconds, and starts from the saved checkpoint on the next launch.
 
 ```ts
-import { Effect, Schema } from "effect"
-import { Message, Scene, Session } from "arcadekit"
+import { Effect, Option, Schema } from "effect"
+import { Node, Session } from "arcadekit"
 import { Save } from "arcadekit/save"
 
 const Run = Save.define("run", { version: 1, schema: Schema.String })
 
-class Stored extends Message.make("Stored", { revision: Schema.Int }) {}
-class Failed extends Message.make("Failed", { why: Schema.String }) {}
-
-const Game = Scene.local({
-  name: "Game",
-  props: Schema.Struct({ checkpoint: Schema.NullOr(Schema.String), revision: Schema.Int }),
-  model: Schema.Struct({ revision: Schema.Int, why: Schema.String }),
-  accepts: [Stored, Failed]
-})
-
-const GameLogic = Game.logic({
-  init: $ => ({ revision: $.props.revision, why: "" }),
-  children: ({ props }) => ({
-    race: Session.local(RaceLogic, {
-      props: { runId: "practice" },
-      ...(props.checkpoint !== null && { resume: props.checkpoint })
-    })
-  }),
-  on: {
-    Stored: ($, { revision }) => $.evolve({ revision }),
-    Failed: ($, { why }) => $.evolve({ why })
-  },
-  // Every ten seconds.
-  step: $ => {
-    const value = $.tick % 600 === 0 ? $.checkpoint("race") : undefined
-    if (value === undefined) return $
-    return $.run(Effect.match(Run.write({ slot: "one", value, expectedRevision: $.model.revision }), {
-      onSuccess: revision => new Stored({ revision }),
-      onFailure: error => new Failed({ why: error._tag })
+class Game extends Node.Service<Game>()("Game", {
+  make: Effect.fnUntraced(function*({ saved }: {
+    readonly saved: { readonly value: string; readonly revision: number } | undefined
+  }) {
+    const revision = yield* Node.state(saved?.revision ?? 0), problem = yield* Node.state("")
+    const match = yield* Session.add("Match", Session.local(RaceGame, {
+      props: { runId: "practice" }, ...(saved && { resume: saved.value })
     }))
-  }
-})
+    const write = Effect.fnUntraced(function*(value: string) {
+      yield* revision.set(yield* Run.write({ slot: "one", value, expectedRevision: yield* revision.get }))
+    }, Effect.catch(error => problem.set(error._tag)))
+
+    yield* Node.every("10 seconds", Effect.gen(function*() {
+      const checkpoint = yield* match.checkpoint
+      if (Option.isSome(checkpoint)) yield* Node.fork(write(checkpoint.value))
+    }))
+    return { match, problem: problem.get }
+  })
+}) {}
 ```
 
-`$.checkpoint("race")` takes the name from `children` and reads the last confirmed tick. It returns `undefined` while that session is not open. `$.run` writes outside the tick, so a slow disk never holds up the game.
+`match.checkpoint` is the last confirmed tick, or nothing while the match is not open. `Node.fork` writes beside the page, so a slow disk never holds up the game.
 
-A headless session has the same two ends. Open it with `const session = yield* Session.run(child)`. `session.checkpoint()` returns the string, and `Session.local(logic, { resume })` starts from it.
+Read the save before the page starts, and give it to the root node as a prop. `RaceView` is your view of the race.
 
-- `resume` is read once, when the session opens. Give the child a new `key` to load another save into a running tree.
-- The seed, the roster and the tick come from the checkpoint. `init` does not run.
-- Props are not in the checkpoint. Pass the ones the session was saved with, because the first scene may select its children from them.
+```ts
+import { Browser } from "arcadekit/browser"
+import { IndexedDB } from "arcadekit/save"
+
+const GameView = Browser.node(Game, (h, { match }) => h.main(h.session(match, RaceView)))
+
+export const start = (element: Element) => Effect.gen(function*() {
+  const saved = Option.getOrUndefined(yield* Run.read("one"))
+  return yield* Browser.run(GameView, element, { actions: [Pad], props: { saved } })
+}).pipe(Effect.scoped, Effect.provide(IndexedDB.layer("race-run")))
+```
+
+A match without a page has the same two ends. Open it with `const session = yield* Session.run(match)`. `session.checkpoint()` returns the string, and `Session.local(RaceGame, { resume })` starts from it.
+
+- `resume` is read once, when the match opens. To load another save, free the node that holds the match and spawn another.
+- The seed, the players and the tick come from the checkpoint. Every node is made again and then gets its saved states and timers.
+- The props of the game are not in the checkpoint. Pass the ones the match was saved with, because `make` uses them again.
 - Input that waits for the next tick and a policy that still waits for its answer are not in a checkpoint. Let them finish before you save if you need them.
-- A checkpoint this logic cannot continue from is refused whole. The session stays closed, and the view reads why from `h.links.race`, whose `status` is `"rejected"`. Headless, `Session.run` fails with `InvalidCheckpoint`.
-- A checkpoint belongs to one build. Changing a model, a scene's name or its children makes older ones unreadable. Store progress that must outlive a release as described below, and only load checkpoints you trust.
+- A checkpoint this game cannot go on from is refused whole. The match stays closed, and `match.link` has the status `"rejected"` and the reason. Without a page, `Session.run` fails with `InvalidCheckpoint`.
+- A checkpoint belongs to one build. Another state, another name or another child makes older ones unreadable. Store progress that must outlive a release as described below, and only load checkpoints you trust.
 
-This is checkpoint format 5. Earlier saves need the version of ArcadeKit that made them.
+This is checkpoint format 6. Earlier saves need the version of ArcadeKit that made them.
 
 ## Store progress across releases
 

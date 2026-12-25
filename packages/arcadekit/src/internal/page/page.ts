@@ -54,6 +54,8 @@ export interface Page<E = never, R = never> {
   readonly tick: number
   readonly seats: readonly Seat<PlayerId>[]
   readonly sessions: ReadonlyMap<string, Held<E, R>>
+  /** Ask the root something, as of the last beat. */
+  readonly read: <A>(what: (root: never) => A | Effect.Effect<A, never, any>) => A
   /** One beat from the raw frame of each station. */
   readonly beat: (raw: Readonly<Record<string, Frame>>) => Effect.Effect<void, TickFailed | E, Scope.Scope | R>
   /** Do what a view asked for, unless something in front of that view holds everything back. */
@@ -190,6 +192,7 @@ export function page<E = never, R = never>(
   return {
     tree, root, bindings, seats: stations, sessions: matches.byPath,
     get tick() { return tick },
+    read: what => tree.read(root, what as never) as never,
     beat,
     raise({ source, node: id, doing }) {
       const match = matches.byPath.get(source), node = source === "" ? tree.byId.get(id) : match?.node

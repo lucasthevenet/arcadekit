@@ -1,14 +1,14 @@
 /**
  * Sessions, the rollback timeline and recordings.
  *
- * The conformance suite already drives the timeline through `peer`. These checks are about what sits around it: the
+ * `node-kernel.test.ts` already drives the timeline through `peer`. These checks are about what sits around it: the
  * session values, the confirm path for policies, and a recording that replays without the policy.
  */
 import { Effect, Schema } from "effect"
 import { describe, expect, it } from "@effect/vitest"
-import { Input, Message, Player, Policy, Scene, Session } from "arcadekit"
+import { Input, Message, Node, Player, Policy, Session } from "arcadekit"
 import { Replay } from "arcadekit/replay"
-import { Boat, Course, Race, RaceLogic, Sail, Scoreboard } from "./fixtures/harbor/index.ts"
+import { RaceGame, Sail } from "./fixtures/harbor/index.ts"
 
 const run = <A, E>(effect: Effect.Effect<A, E>) => Effect.runSync(effect as Effect.Effect<A, never>)
 
@@ -19,168 +19,176 @@ class Crate extends Schema.Class<Crate>("Crate")({ id: Schema.String, weight: Sc
   }
 }
 const Dock = Input.actions("Dock", { Stow: Input.choice({ crates: Schema.Array(Crate) }) })
-const Hold = Scene.simulation({
-  name: "Hold", model: Schema.Struct({ weight: Schema.Int, heavy: Schema.Int }), input: Dock
-})
-const HoldLogic = Hold.logic({
-  init: () => ({ weight: 0, heavy: 0 }),
-  on: {
-    Stow: ($, { crates }) =>
-      $.evolve({
-        weight: weight => weight + crates.reduce((total, crate) => total + crate.weight, 0),
-        heavy: count => count + crates.filter(crate => crate.heavy).length
-      })
-  }
-})
+class Hold extends Node.Service<Hold>()("Hold", {
+  make: Effect.fnUntraced(function*() {
+    const weight = yield* Node.state(0), heavy = yield* Node.state(0)
+    yield* Node.connect(Node.pressed(Dock.Stow), ({ data: { crates } }) => Effect.all([
+      weight.update(weight => weight + crates.reduce((total, crate) => total + crate.weight, 0)),
+      heavy.update(count => count + crates.filter(crate => crate.heavy).length)
+    ]))
+    return { cargo: Effect.all({ weight: weight.get, heavy: heavy.get }) }
+  })
+}) {}
+const Holds = Node.simulation(Hold, { input: [Dock] })
 
 const sail = (session: Session.Running, ticks: number) => {
   for (let i = 0; i < ticks; i++) run(session.tick())
 }
+const race = (options: { readonly seats: number; readonly seed?: number; readonly frozen?: boolean }) =>
+  Session.local(RaceGame, { ...options, props: { laps: 1 } })
 
-describe("kernel sessions", () => {
+describe("sessions", () => {
   it.effect("runs a local session headless and records every confirmed tick", () => Effect.gen(function*() {
-    const game = yield* Session.run(Session.local(RaceLogic, { seats: 2, seed: 7, props: { laps: 1 } }), { record: true })
+    const game = yield* Session.run(race({ seats: 2, seed: 7 }), { record: true })
     expect(game.plan).toMatchObject({ mode: "local", seats: 2, seed: 7, frozen: false })
     sail(game, 200)
 
     // A local session confirms every tick at once, so nothing is ever predicted.
     expect(game.progress()).toMatchObject({ confirmed: 200, predicted: 200, rollbacks: 0, mispredicted: 0 })
     expect(game.state.roster).toEqual(["0", "1"])
-    expect(game.state.nodes.map(node => node.path)).toContain("Race/Boat:0")
+    expect(game.read(race => race.fleet).map(boat => boat.player)).toEqual(["0", "1"])
+    // The countdown is over, and the boats may sail.
+    expect(game.read(race => race.phase)).toBe("Racing")
     const tape = game.recording()!
-    expect(tape.format).toBe(10)
+    expect(tape.format).toBe(11)
     expect(tape.ticks).toHaveLength(200)
     expect(tape.roster).toEqual([{ at: 1, members: ["0", "1"] }])
   }))
 
   it.effect("gives the root its props in the session and in its replay", () => Effect.gen(function*() {
-    const Drift = Scene.simulation({
-      name: "Drift", model: Schema.Struct({ x: Schema.Int }), props: Schema.Struct({ speed: Schema.Int })
-    })
-    const DriftLogic = Drift.logic({ init: () => ({ x: 0 }), step: $ => $.evolve({ x: x => x + $.props.speed }) })
-    const game = yield* Session.run(Session.local(DriftLogic, { props: { speed: 3 } }), { record: true })
+    class Drift extends Node.Service<Drift>()("Drift", {
+      make: Effect.fnUntraced(function*({ speed }: { readonly speed: number }) {
+        const x = yield* Node.state(0)
+        yield* Node.process(x.update(x => x + speed))
+        return { x: x.get }
+      })
+    }) {}
+    const Drifts = Node.simulation(Drift)
+    const game = yield* Session.run(Session.local(Drifts, { props: { speed: 3 } }), { record: true })
     sail(game, 10)
-    expect(game.confirmed.nodes[0]!.model).toEqual({ x: 30 })
-    // The recording carries the props, so a replay needs nothing but the logic.
-    const again = yield* Replay.run(DriftLogic, yield* Replay.decode(Replay.encode(game.recording()!)))
-    expect(again.state).toEqual(game.confirmed)
+    expect(game.confirmed.game.read(drift => drift.x)).toBe(30)
+    // The recording carries the props, so a replay needs nothing but the game.
+    const again = yield* Replay.run(Drifts, yield* Replay.decode(Replay.encode(game.recording()!)))
+    expect(again.checkpoint).toEqual(game.checkpoint())
   }))
 
   it.effect("replays a recording with props that JSON cannot hold as they are", () => Effect.gen(function*() {
-    const Vault = Scene.simulation({
-      name: "Vault",
-      model: Schema.Struct({ coins: Schema.String, full: Schema.Boolean }),
-      props: Schema.Struct({ rate: Schema.BigInt, space: Schema.Number })
-    })
-    const VaultLogic = Vault.logic({
-      init: () => ({ coins: "0", full: false }),
-      step: $ => {
-        const coins = BigInt($.model.coins) + $.props.rate
-        return $.set({ coins: String(coins), full: Number(coins) >= $.props.space })
-      }
-    })
-    const game = yield* Session.run(Session.local(VaultLogic, { props: { rate: 3n, space: Infinity } }), { record: true })
+    class Vault extends Node.Service<Vault>()("Vault", {
+      props: Schema.Struct({ rate: Schema.BigInt, space: Schema.Number }),
+      make: Effect.fnUntraced(function*({ rate, space }) {
+        const coins = yield* Node.state("0"), full = yield* Node.state(false)
+        yield* Node.process(Effect.gen(function*() {
+          const now = BigInt(yield* coins.get) + rate
+          yield* coins.set(String(now))
+          yield* full.set(Number(now) >= space)
+        }))
+        return { held: Effect.all({ coins: coins.get, full: full.get }) }
+      })
+    }) {}
+    const Vaults = Node.simulation(Vault)
+    const game = yield* Session.run(Session.local(Vaults, { props: { rate: 3n, space: Infinity } }), { record: true })
     sail(game, 10)
     const tape = game.recording()!
     expect(tape.props).toEqual({ rate: "3", space: "Infinity" })
     // It replays as the session hands it out, and after a trip through a file.
     for (const read of [tape, yield* Replay.decode(Replay.encode(tape))]) {
-      const again = yield* Replay.verify(VaultLogic, read)
-      expect(again.state).toEqual(game.confirmed)
-      expect(again.model(Vault)).toEqual({ coins: "30", full: false })
+      const again = yield* Replay.verify(Vaults, read)
+      expect(again.checkpoint).toEqual(game.checkpoint())
+      expect(again.read(vault => vault.held)).toEqual({ coins: "30", full: false })
     }
 
-    // Props that do not fit the scene are a fault of the recording. Those of another scene are not looked at.
-    const damaged = yield* Effect.flip(Replay.run(VaultLogic, { ...tape, props: { rate: "many", space: 1 } }))
+    // Props that do not fit the game are a fault of the recording. Those of another game are not looked at.
+    const damaged = yield* Effect.flip(Replay.run(Vaults, { ...tape, props: { rate: "many", space: 1 } }))
     expect(damaged).toBeInstanceOf(Replay.InvalidReplay)
-    const foreign = yield* Effect.flip(Replay.run(VaultLogic, { ...tape, scene: "Bank", props: {} }))
+    const foreign = yield* Effect.flip(Replay.run(Vaults, { ...tape, game: "Bank", props: {} }))
     expect(String((foreign as Replay.InvalidReplay).cause)).toContain("Expected Bank, found Vault")
   }))
 
-  it.effect("replays a recording of a model that JSON cannot hold as it is, from any anchor", () => Effect.gen(function*() {
-    const Purse = Scene.simulation({ name: "Purse", model: Schema.Struct({ coins: Schema.BigInt, space: Schema.Number }) })
-    const PurseLogic = Purse.logic({
-      init: () => ({ coins: 0n, space: Infinity }), step: $ => $.evolve({ coins: coins => coins + 2n })
-    })
-    const game = yield* Session.run(Session.local(PurseLogic, {}), { record: true, checkpointInterval: 4 })
+  it.effect("replays a recording of state that JSON cannot hold as it is, from any anchor", () => Effect.gen(function*() {
+    class Purse extends Node.Service<Purse>()("Purse", {
+      make: Effect.fnUntraced(function*() {
+        const coins = yield* Node.state(0n, { schema: Schema.BigInt })
+        const space = yield* Node.state(Infinity, { schema: Schema.Number })
+        yield* Node.process(coins.update(coins => coins + 2n))
+        return { held: Effect.all({ coins: coins.get, space: space.get }) }
+      })
+    }) {}
+    const Purses = Node.simulation(Purse)
+    const game = yield* Session.run(Session.local(Purses), { record: true, checkpointInterval: 4 })
     sail(game, 10)
     const tape = yield* Replay.decode(Replay.encode(game.recording()!))
-    expect((yield* Replay.verify(PurseLogic, tape)).state).toEqual(game.confirmed)
-    expect((yield* Replay.run(PurseLogic, tape, { at: 9, seek: true })).model(Purse)).toEqual({ coins: 18n, space: Infinity })
+    expect((yield* Replay.verify(Purses, tape)).checkpoint).toEqual(game.checkpoint())
+    expect((yield* Replay.run(Purses, tape, { at: 9, seek: true })).read(purse => purse.held))
+      .toEqual({ coins: 18n, space: Infinity })
   }))
 
   it.effect("a frozen local session does not advance", () => Effect.gen(function*() {
-    const game = yield* Session.run(Session.local(RaceLogic, { seats: 1, frozen: true, props: { laps: 1 } }))
+    const game = yield* Session.run(race({ seats: 1, frozen: true }))
     sail(game, 5)
     expect(game.state.tick).toBe(0)
   }))
 
   it.effect("raising the seat count admits a player and lowering it lets one leave", () => Effect.gen(function*() {
-    const game = yield* Session.run(Session.local(RaceLogic, { seats: 1, props: { laps: 1 } }))
+    const game = yield* Session.run(race({ seats: 1 }))
+    const fleet = () => game.read(race => race.fleet).map(boat => boat.player)
     sail(game, 2)
-    expect(game.state.nodes.filter(node => node.path.startsWith("Race/Boat")).map(node => node.path))
-      .toEqual(["Race/Boat:0"])
-
+    expect(fleet()).toEqual(["0"])
     game.seat(2)
     yield* game.tick()
-    const joined = game.state.nodes.find(node => node.path === "Race/Boat:1")
-    expect(joined?.mounted).toBe(game.state.tick)
-
+    expect(fleet()).toEqual(["0", "1"])
     game.seat(1)
     yield* game.tick()
-    expect(game.state.nodes.some(node => node.path === "Race/Boat:1")).toBe(false)
+    expect(fleet()).toEqual(["0"])
   }))
 
   it.effect("only a local session owns its clock and its seats", () => Effect.gen(function*() {
-    const online = yield* Session.run(Session.online(RaceLogic, { room: "harbor", seats: 2, props: { laps: 1 } }))
+    const online = yield* Session.run(Session.online(RaceGame, { room: "harbor", seats: 2, props: { laps: 1 } }))
     expect(online.plan).toMatchObject({ mode: "online", room: "harbor", frozen: false })
     expect(() => online.seat(3)).toThrow(/local session/)
   }))
 
   it.effect("replays a recording and a serialized checkpoint back to the same commit", () => Effect.gen(function*() {
-    const game = yield* Session.run(Session.local(RaceLogic, { seats: 2, seed: 7, props: { laps: 1 } }), {
-      record: true, checkpointInterval: 20
-    })
+    const game = yield* Session.run(race({ seats: 2, seed: 7 }), { record: true, checkpointInterval: 20 })
     sail(game, 120)
     const tape = yield* Replay.decode(Replay.encode(game.recording()!))
 
-    const whole = yield* Replay.run(RaceLogic, tape)
-    expect(whole.state).toEqual(game.confirmed)
+    const whole = yield* Replay.run(RaceGame, tape)
+    expect(whole.checkpoint).toEqual(game.checkpoint())
     expect(whole.diverged).toEqual([])
 
     // The same tick reached from the newest anchor at or before it, without re-running everything in front.
-    const sought = yield* Replay.run(RaceLogic, tape, { at: 95, seek: true })
-    const straight = yield* Replay.run(RaceLogic, tape, { at: 95 })
+    const sought = yield* Replay.run(RaceGame, tape, { at: 95, seek: true })
+    const straight = yield* Replay.run(RaceGame, tape, { at: 95 })
     expect(sought.checkpoint).toEqual(straight.checkpoint)
     expect(sought.hash).toEqual(straight.hash)
   }))
 
   it.effect("carries a choice whose data has a schema of its own through a recording", () => Effect.gen(function*() {
-    const game = yield* Session.run(Session.local(HoldLogic, { seats: 1 }), { record: true })
+    const game = yield* Session.run(Session.local(Holds, { seats: 1 }), { record: true })
     const crates = [new Crate({ id: "a", weight: 3 }), new Crate({ id: "b", weight: 4 })]
     game.press("0", Dock.Stow({ crates }))
     sail(game, 2)
-    expect(game.model(Hold)).toEqual({ weight: 7, heavy: 1 })
+    expect(game.read(hold => hold.cargo)).toEqual({ weight: 7, heavy: 1 })
 
     // The data left as JSON in the tape, so a replay only reaches the same commit if the kernel reads it back.
     const tape = yield* Replay.decode(Replay.encode(game.recording()!))
-    const again = yield* Replay.run(HoldLogic, tape)
-    expect(again.state).toEqual(game.confirmed)
+    const again = yield* Replay.run(Holds, tape)
+    expect(again.checkpoint).toEqual(game.checkpoint())
     expect(again.diverged).toEqual([])
   }))
 
   it.effect("records which axis a wheel turned beside how far", () => Effect.gen(function*() {
-    const game = yield* Session.run(Session.local(RaceLogic, { props: { laps: 1 } }), { record: true })
+    const game = yield* Session.run(race({ seats: 1 }), { record: true })
     const turn: Input.Frame = { ...Input.neutral, actions: { [Sail.Steer.id]: 0.5 }, turned: { [Sail.Steer.id]: 0 } }
     yield* game.tick({ "0": turn })
     const tape = yield* Replay.decode(Replay.encode(game.recording()!))
     expect(tape.ticks[0]!.frames["0"]).toEqual(turn)
-    expect((yield* Replay.run(RaceLogic, tape)).state).toEqual(game.confirmed)
+    expect((yield* Replay.run(RaceGame, tape)).checkpoint).toEqual(game.checkpoint())
   }))
 
   it.effect("drops a choice whose data does not fit its schema and goes on with the tick", () => Effect.gen(function*() {
     const peer = Player.Id.make("1")
-    const game = yield* Session.run(Session.online(HoldLogic, { room: "hold", seats: 2 }), {
+    const game = yield* Session.run(Session.online(Holds, { room: "hold", seats: 2 }), {
       role: "authority", authority: Player.Id.make("0"), confirmationDelay: 2
     })
     game.line.enroll(1, [Player.Id.make("0"), peer])
@@ -193,20 +201,18 @@ describe("kernel sessions", () => {
       yield* game.confirm(tick)
     }
     expect(game.progress()).toMatchObject({ confirmed: 3 })
-    expect(game.model(Hold)).toEqual({ weight: 0, heavy: 0 })
+    expect(game.read(hold => hold.cargo)).toEqual({ weight: 0, heavy: 0 })
 
-    // Data the scene can read is still heard, in the same frame as the picks it drops.
+    // Data the game can read is still heard, in the same frame as the picks it drops.
     game.press(peer, Dock.Stow({ crates: [new Crate({ id: "a", weight: 2 })] }))
     yield* game.tick(frames)
-    expect(game.model(Hold)).toEqual({ weight: 2, heavy: 0 })
+    expect(game.read(hold => hold.cargo)).toEqual({ weight: 2, heavy: 0 })
   }))
 
-  it.effect("rejects a recording that belongs to another scene", () => Effect.gen(function*() {
-    const game = yield* Session.run(Session.local(RaceLogic, { seats: 1, props: { laps: 1 } }), { record: true })
+  it.effect("rejects a recording that belongs to another game", () => Effect.gen(function*() {
+    const game = yield* Session.run(race({ seats: 1 }), { record: true })
     sail(game, 2)
-    const tape = game.recording()!
-    const result = yield* Effect.result(Replay.run(ScoreLogic, tape))
-    expect(result._tag).toBe("Failure")
+    expect(yield* Effect.flip(Replay.run(Scores, game.recording()!))).toBeInstanceOf(Replay.InvalidReplay)
   }))
 })
 
@@ -215,161 +221,151 @@ describe("kernel sessions", () => {
 class Scored extends Message.make("Scored", { points: Schema.Int }) {}
 class Awarded extends Message.authority("Awarded", { total: Schema.Int }) {}
 
-const Score = Scene.simulation({
-  name: "Score",
-  model: Schema.Struct({ points: Schema.Int, awarded: Schema.Int }),
-  accepts: [Awarded],
-  emits: [Scored]
-})
-
-const ScoreLogic = Score.logic({
-  init: () => ({ points: 0, awarded: 0 }),
-  on: { Awarded: ($, { total }) => $.evolve({ awarded: total }) },
-  step: $ => $.tick === 3 ? $.evolve({ points: 5 }).emit(new Scored({ points: 5 })) : $
-})
+/** Scores on its third tick, and is told what that is worth. */
+class Score extends Node.Service<Score>()("Score", {
+  make: Effect.fnUntraced(function*() {
+    const points = yield* Node.state(0), awarded = yield* Node.state(0)
+    yield* Node.connect(Node.told(Awarded), ({ total }) => awarded.set(total))
+    yield* Node.after("0.05 seconds", Effect.andThen(points.set(5), Node.announce(new Scored({ points: 5 }))))
+    return { tally: Effect.all({ points: points.get, awarded: awarded.get }) }
+  })
+}) {}
+const Scores = Node.simulation(Score, { accepts: [Awarded], emits: [Scored] })
 
 describe("the confirm path", () => {
   const award = (log: number[]) =>
-    Policy.onConfirmed(Score, Scored).make(({ message, tick }) => {
+    Policy.onConfirmed(Scores, Scored, ({ message, tick }) => {
       log.push(tick)
-      return Effect.succeed([Policy.submit(Score, new Awarded({ total: message.points * 2 }))])
+      return Effect.succeed([new Awarded({ total: message.points * 2 })])
     })
 
   it.effect("submits a policy result as a Message.authority on the next tick", () => Effect.gen(function*() {
     const log: number[] = []
-    const game = yield* Session.run(Session.local(ScoreLogic, { seats: 1 }), { policies: [award(log)], record: true })
+    const game = yield* Session.run(Session.local(Scores, { seats: 1 }), { policies: [award(log)], record: true })
     sail(game, 3)
     expect(log).toEqual([3])
     // The result is an input, so it lands on the tick after the message it answers, never inside it.
-    expect(game.state.nodes[0]!.model).toEqual({ points: 5, awarded: 0 })
+    expect(game.read(score => score.tally)).toEqual({ points: 5, awarded: 0 })
     yield* game.tick()
-    expect(game.state.nodes[0]!.model).toEqual({ points: 5, awarded: 10 })
+    expect(game.read(score => score.tally)).toEqual({ points: 5, awarded: 10 })
   }))
 
   it.effect("records the result as an input and replays it without running the policy", () => Effect.gen(function*() {
     const log: number[] = []
-    const game = yield* Session.run(Session.local(ScoreLogic, { seats: 1 }), { policies: [award(log)], record: true })
+    const game = yield* Session.run(Session.local(Scores, { seats: 1 }), { policies: [award(log)], record: true })
     sail(game, 6)
     const tape = yield* Replay.decode(Replay.encode(game.recording()!))
 
     expect(tape.authority).toBe("0")
     const carried = tape.ticks.flatMap(entry => Object.values(entry.frames).flatMap(frame => frame.messages))
-    expect(carried).toHaveLength(1)
-    expect(carried[0]).toMatchObject({ to: "Score", tag: "Awarded" })
+    expect(carried).toEqual([{ tag: "Awarded", body: { _tag: "Awarded", total: 10 } }])
 
-    const replayed = yield* Replay.run(ScoreLogic, tape)
-    expect(replayed.state).toEqual(game.confirmed)
+    const replayed = yield* Replay.run(Scores, tape)
+    expect(replayed.checkpoint).toEqual(game.checkpoint())
     expect(replayed.diverged).toEqual([])
     // Nothing added to the log, so the replay never asked the policy again.
     expect(log).toEqual([3])
   }))
 
   it.effect("drops an authority message that arrives from an ordinary player", () => Effect.gen(function*() {
-    const game = yield* Session.run(Session.local(ScoreLogic, { seats: 2 }))
+    const game = yield* Session.run(Session.local(Scores, { seats: 2 }))
     sail(game, 1)
-    const forged = { to: "Score", tag: "Awarded", body: { _tag: "Awarded", total: 99 } }
+    const forged = { tag: "Awarded", body: { _tag: "Awarded", total: 99 } }
     yield* game.tick({ "1": { ...Input.neutral, messages: [forged] } })
-    expect(game.state.nodes[0]!.model).toEqual({ points: 0, awarded: 0 })
-  }))
-})
-
-describe("harbor on a session", () => {
-  it.effect("sails a whole race and keeps the scoreboard", () => Effect.gen(function*() {
-    const game = yield* Session.run(Session.local(RaceLogic, { seats: 2, seed: 7, props: { laps: 1 } }), { record: true })
-    const model = (name: string) => game.state.nodes.find(node => node.path.endsWith(name))?.model as
-      Readonly<Record<string, unknown>> | undefined
-    sail(game, 181)
-    expect(model("Race")).toEqual({ phase: "Racing" })
-    expect(model(Course.name)).toBeDefined()
-    expect(model(`${Boat.name}:0`)).toBeDefined()
-    expect(model(Scoreboard.name)).toBeDefined()
-    expect(Race.name).toBe("Race")
+    expect(game.read(score => score.tally)).toEqual({ points: 0, awarded: 0 })
   }))
 })
 
 // Rules of the timeline that only a session shows: what a prediction repeats, and what a recording carries ----------
 
 const Pad = Input.actions("Taps", { Go: Input.button([Input.key("Space")]) })
-const Taps = Scene.simulation({
-  name: "Taps",
-  model: Schema.Struct({ taps: Schema.Int, down: Schema.Int }),
-  input: Pad
-})
-const TapsLogic = Taps.logic({
-  init: () => ({ taps: 0, down: 0 }),
-  on: { Go: $ => $.evolve({ taps: n => n + 1 }) },
-  step: $ => $.input.Go ? $.evolve({ down: n => n + 1 }) : $
-})
+/** Counts the presses of everybody, and the ticks somebody held the button for. */
+class Taps extends Node.Service<Taps>()("Taps", {
+  make: Effect.fnUntraced(function*() {
+    const taps = yield* Node.state(0), down = yield* Node.state(0)
+    yield* Node.connect(Node.pressed(Pad.Go), () => taps.update(n => n + 1))
+    yield* Node.process(Effect.gen(function*() {
+      const held = yield* Effect.forEach(yield* Node.players, player => Node.input(Pad, player))
+      if (held.some(({ Go }) => Go)) yield* down.update(n => n + 1)
+    }))
+    return { count: Effect.all({ taps: taps.get, down: down.get }) }
+  })
+}) {}
+const Tapping = Node.simulation(Taps, { input: [Pad] })
+const alone = Session.run(Session.online(Tapping, { room: "taps", seats: 1 }), { role: "client" })
+const pressed: Input.Frame = { actions: { "Taps.Go": { held: true, pressed: true } }, groups: [], messages: [] }
 
 describe("prediction", () => {
   it.effect("repeats a held button and never its press", () => Effect.gen(function*() {
-    const game = yield* Session.run(Session.online(TapsLogic, { room: "taps", seats: 1 }), { role: "client" })
-    const held: Input.Frame = {
-      actions: { "Taps.Go": { held: true, pressed: true } }, groups: [], messages: []
-    }
-    game.line.submit(1, "0", held)
+    const game = yield* alone
+    game.line.submit(1, "0", pressed)
     for (let at = 0; at < 6; at++) game.line.advance()
 
     // One real frame, five predicted: the press counts once and the button stays down for all six.
     expect(game.progress()).toMatchObject({ confirmed: 0, predicted: 6 })
-    expect(game.state.nodes[0]!.model).toEqual({ taps: 1, down: 6 })
+    expect(game.read(taps => taps.count)).toEqual({ taps: 1, down: 6 })
   }))
 
   it.effect("makes up nothing for a member another machine plays", () => Effect.gen(function*() {
-    const game = yield* Session.run(Session.online(TapsLogic, { room: "taps", seats: 2 }), { role: "client" })
+    const game = yield* Session.run(Session.online(Tapping, { room: "taps", seats: 2 }), { role: "client" })
     // Only the authority may act for somebody else. Here it would still count beside the frame that member sent.
     game.press("1", Pad.Go)
     yield* game.tick({ "0": Input.neutral })
     game.line.submit(1, "1", Input.neutral)
     yield* game.confirm(1)
-    expect(game.confirmed.nodes[0]!.model).toEqual({ taps: 0, down: 0 })
+    expect(game.confirmed.game.read(taps => taps.count)).toEqual({ taps: 0, down: 0 })
   }))
 })
 
 describe("the timeline", () => {
   it.effect("corrects a tick that arrives after it was predicted", () => Effect.gen(function*() {
-    const game = yield* Session.run(Session.online(TapsLogic, { room: "taps", seats: 1 }), { role: "client" })
+    const game = yield* alone
     const idle: Input.Frame = {
       actions: { "Taps.Go": { held: false, pressed: false } }, groups: [], messages: []
     }
     game.line.submit(1, "0", idle)
     for (let at = 0; at < 3; at++) game.line.advance()
-    expect(game.state.nodes[0]!.model).toEqual({ taps: 0, down: 0 })
+    expect(game.read(taps => taps.count)).toEqual({ taps: 0, down: 0 })
 
     // The real frame for tick 2 lands after tick 3 was guessed, so the timeline re-runs from tick 2.
-    game.line.submit(2, "0", {
-      actions: { "Taps.Go": { held: true, pressed: true } }, groups: [], messages: []
-    })
+    game.line.submit(2, "0", pressed)
     game.line.advance()
-    expect(game.state.nodes[0]!.model).toEqual({ taps: 1, down: 3 })
+    expect(game.read(taps => taps.count)).toEqual({ taps: 1, down: 3 })
   }))
 
   it.effect("re-runs the predictions that rested on a confirmed tick", () => Effect.gen(function*() {
-    const game = yield* Session.run(Session.online(TapsLogic, { room: "taps", seats: 1 }), { role: "client" })
+    const game = yield* alone
     for (let at = 0; at < 3; at++) game.line.advance()
-    expect(game.state.nodes[0]!.model).toEqual({ taps: 0, down: 0 })
+    expect(game.read(taps => taps.count)).toEqual({ taps: 0, down: 0 })
 
     // The authority confirms tick 1 with a press the guess missed, so ticks 2 and 3 run again on top of it.
-    game.line.submit(1, "0", {
-      actions: { "Taps.Go": { held: true, pressed: true } }, groups: [], messages: []
-    })
+    game.line.submit(1, "0", pressed)
     game.line.settle(1)
-    expect(game.confirmed.nodes[0]!.model).toEqual({ taps: 1, down: 1 })
-    expect(game.state.nodes[0]!.model).toEqual({ taps: 1, down: 3 })
+    expect(game.confirmed.game.read(taps => taps.count)).toEqual({ taps: 1, down: 1 })
+    expect(game.read(taps => taps.count)).toEqual({ taps: 1, down: 3 })
     expect(game.progress()).toMatchObject({ rollbacks: 1, mispredicted: 1 })
   }))
 
   it.effect("tells a corrected tick from its guess by values that JSON does not hold", () => Effect.gen(function*() {
-    const Purse = Scene.simulation({
-      name: "Purse", model: Schema.Struct({ coins: Schema.BigInt, space: Schema.NullOr(Schema.Number) }), input: Pad
-    })
-    const after = (on: Partial<{ coins: bigint; space: number }>) => Effect.gen(function*() {
-      const PurseLogic = Purse.logic({ init: () => ({ coins: 0n, space: null }), on: { Go: $ => $.evolve(on) } })
-      const game = yield* Session.run(Session.online(PurseLogic, { room: "purse", seats: 1 }), { role: "client" })
+    interface Held {
+      readonly coins: bigint
+      readonly space: number | null
+    }
+    const after = (on: Partial<Held>) => Effect.gen(function*() {
+      class Purse extends Node.Service<Purse>()("Purse", {
+        make: Effect.fnUntraced(function*() {
+          const schema = Schema.Struct({ coins: Schema.BigInt, space: Schema.NullOr(Schema.Number) })
+          const held = yield* Node.state<Held>({ coins: 0n, space: null }, { schema })
+          yield* Node.connect(Node.pressed(Pad.Go), () => held.update(held => ({ ...held, ...on })))
+          return { held: held.get }
+        })
+      }) {}
+      const Purses = Node.simulation(Purse, { input: [Pad] })
+      const game = yield* Session.run(Session.online(Purses, { room: "purse", seats: 1 }), { role: "client" })
       game.line.advance()
-      game.line.submit(1, "0", { actions: { "Taps.Go": { held: true, pressed: true } }, groups: [], messages: [] })
+      game.line.submit(1, "0", pressed)
       game.line.settle(1)
-      return [game.confirmed.nodes[0]!.model, game.progress().mispredicted]
+      return [game.confirmed.game.read(purse => purse.held), game.progress().mispredicted]
     })
     expect(yield* after({ coins: 1n })).toEqual([{ coins: 1n, space: null }, 1])
     expect(yield* after({ space: Infinity })).toEqual([{ coins: 0n, space: Infinity }, 1])
@@ -377,7 +373,7 @@ describe("the timeline", () => {
   }))
 
   it.effect("tells how deep the latest correction went, and where it started", () => Effect.gen(function*() {
-    const game = yield* Session.run(Session.online(TapsLogic, { room: "taps", seats: 1 }), { role: "client" })
+    const game = yield* alone
     const down: Input.Frame = { actions: { "Taps.Go": { held: true, pressed: false } }, groups: [], messages: [] }
     for (let at = 0; at < 12; at++) game.line.advance()
     for (let tick = 1; tick <= 4; tick++) game.line.submit(tick, "0", Input.neutral)
@@ -412,7 +408,7 @@ describe("the timeline", () => {
   }))
 
   it.effect("keeps a guess that says what the frame says, and records the frame", () => Effect.gen(function*() {
-    const game = yield* Session.run(Session.online(TapsLogic, { room: "taps", seats: 1 }), { role: "client" })
+    const game = yield* alone
     // The page has a button for Go and no device drives it, so only the frame of the click names it.
     const click = Input.raise(Input.neutral, Pad.Go)
     game.line.submit(1, "0", click)
@@ -430,25 +426,25 @@ describe("the timeline", () => {
     game.line.submit(4, "0", click)
     game.line.advance()
     expect(game.progress()).toMatchObject({ rollbacks: 1 })
-    expect(game.state.nodes[0]!.model).toEqual({ taps: 2, down: 2 })
+    expect(game.read(taps => taps.count)).toEqual({ taps: 2, down: 2 })
   }))
 
   it.effect("counts a late choice beside the same choice made in time", () => Effect.gen(function*() {
-    const game = yield* Session.run(Session.online(HoldLogic, { room: "hold", seats: 1 }), { role: "client" })
+    const game = yield* Session.run(Session.online(Holds, { room: "hold", seats: 1 }), { role: "client" })
     const stow = Input.raise(Input.neutral, Dock.Stow({ crates: [new Crate({ id: "a", weight: 3 })] }))
     // The first came too late for its own tick and happens in tick 1. The frame of tick 1 then brings the second.
     game.line.add(1, "0", stow)
     game.line.advance()
-    expect(game.model(Hold)).toEqual({ weight: 3, heavy: 0 })
+    expect(game.read(hold => hold.cargo)).toEqual({ weight: 3, heavy: 0 })
     game.line.submit(1, "0", stow)
     game.line.settle(1)
-    expect(game.model(Hold)).toEqual({ weight: 6, heavy: 0 })
+    expect(game.read(hold => hold.cargo)).toEqual({ weight: 6, heavy: 0 })
   }))
 })
 
 describe("a recording", () => {
   it.effect("carries the roster changes a replay needs", () => Effect.gen(function*() {
-    const game = yield* Session.run(Session.local(RaceLogic, { seats: 1, seed: 3, props: { laps: 1 } }), { record: true })
+    const game = yield* Session.run(race({ seats: 1, seed: 3 }), { record: true })
     sail(game, 3)
     game.seat(2)
     sail(game, 3)
@@ -461,10 +457,10 @@ describe("a recording", () => {
       { at: 4, members: ["0", "1"] },
       { at: 7, members: ["0"] }
     ])
-    const replayed = yield* Replay.run(RaceLogic, tape)
-    expect(replayed.state).toEqual(game.confirmed)
+    const replayed = yield* Replay.run(RaceGame, tape)
+    expect(replayed.checkpoint).toEqual(game.checkpoint())
     expect(replayed.diverged).toEqual([])
     // The seat that came and went only shows while it was held, so the replay is read there too.
-    expect((yield* Replay.run(RaceLogic, tape, { at: 6 })).state.roster).toEqual(["0", "1"])
+    expect((yield* Replay.run(RaceGame, tape, { at: 6 })).state.roster).toEqual(["0", "1"])
   }))
 })

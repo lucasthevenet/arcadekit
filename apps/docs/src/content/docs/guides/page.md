@@ -34,14 +34,13 @@ class Finished extends Message.make("Finished", { ticks: Schema.Int }) {}
 
 class Race extends Node.Service<Race>()("Race", {
   make: Effect.fnUntraced(function*() {
-    const distance = yield* Node.state(0), ticks = yield* Node.state(0)
+    const distance = yield* Node.state(0)
     const over = Effect.map(distance.get, distance => distance >= 100)
     yield* Node.connect(Node.pressed(Pad.Boost), () => distance.update(n => n + 12))
     yield* Node.process(Effect.gen(function*() {
       if (yield* over) return
       yield* distance.update(n => n + 1)
-      yield* ticks.update(n => n + 1)
-      if (yield* over) yield* Node.announce(new Finished({ ticks: yield* ticks.get }))
+      if (yield* over) yield* Node.announce(new Finished({ ticks: yield* Node.tick }))
     }))
     return { distance: distance.get }
   })
@@ -242,13 +241,15 @@ export class Loading extends Node.Service<Loading>()("Loading", {
 }) {}
 ```
 
+Take a service in `make`, as in `const courses = yield* Courses`, when the node offers an Effect that a button runs. The Effect then has all it needs, wherever a view uses it.
+
 If the player leaves the screen while the file loads, the node ends, the load is interrupted and no race starts.
 
 Provide the service where the page runs, as in `Browser.run(...).pipe(Effect.provide(layer))`. A program that lacks one does not compile. An Effect that fails in `Node.fork` is logged and changes nothing else, so handle a failure the player should see. [Commands](/guides/commands/) covers requests that replace or wait for each other.
 
 ## Draw the page and the match on one canvas
 
-`h.session` works in a view of a renderer too. The page can then draw around and over the match on the same canvas. What comes first in the list is at the back.
+`h.session` works in every view of a renderer too. The page can then draw around and over the match on the same canvas. What comes first in the list is at the back.
 
 ```ts
 const Banner = Canvas.node(PauseMenu, h => h.text("paused", {
@@ -265,7 +266,18 @@ export const Framed = Canvas.node(Run, { size: [480, 160] }, (h, { match }) => [
 ])
 ```
 
-A canvas can also stay while the node at its back is replaced, such as a canvas of the whole page that draws the title and then the race. Set `crossfadeMs: 150` beside `size` to blend the old picture into the new one. Only Canvas 2D can do this. The other renderers fail with `Renderer.Unavailable`.
+The view does not need a canvas of its own. When one canvas shows the whole page, the node that holds the match draws it there. Two such nodes, such as two boards side by side, each draw their own match where their `Node2D` place is.
+
+```ts
+const TitleLayer = Canvas.node(Title, h => h.text("title", {
+  x: 24, y: 64, font: "bold 32px sans-serif", fill: "#fff", value: "Relay"
+}))
+const RunLayer = Canvas.node(Run, (h, { match }) => h.session(match, RunnerLayer))
+
+export const WholePage = Canvas.node(AppScene, { size: [480, 160] }, h => h.nodes(TitleLayer, RunLayer, Banner))
+```
+
+Such a canvas stays while the node at its back is replaced, first the title and then the race. Set `crossfadeMs: 150` beside `size` to blend the old picture into the new one. Only Canvas 2D can do this. The other renderers fail with `Renderer.Unavailable`.
 
 ## Test the whole page
 

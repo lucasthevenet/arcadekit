@@ -6,7 +6,7 @@ import { Ability } from "arcadekit/abilities"
 import { Component, Entity, Prefab, Query, World } from "arcadekit/ecs"
 import { Save } from "arcadekit/save"
 import { Story } from "arcadekit/testing"
-import { Keeper, SkybloomGame } from "./fixtures/abilities/abilities.ts"
+import { Blocked, Keeper, SkybloomGame } from "./fixtures/abilities/abilities.ts"
 
 const Kit = Ability.define({
   name: "Flight",
@@ -260,8 +260,7 @@ it.effect("restarting a partly completed channel awards light only for new growt
     assert.equal(spells.resources.light, trees.reduce((total, tree) => total + tree.growth, 0))
     const fresh = story.emitted.slice(seen)
     seen = story.emitted.length
-    return fresh.map(fact =>
-      fact.tag === "Blocked" ? (fact.message as { readonly reason: { readonly _tag: string } }).reason._tag : fact.tag)
+    return fresh.map(({ tag, message }) => message instanceof Blocked ? message.reason._tag : tag)
   }
   const garden = () => story.read(sky => sky.garden)
   assert.deepEqual(step(beam, rain, rain), ["InvalidTarget", "Started", "Busy", "Pulsed"])

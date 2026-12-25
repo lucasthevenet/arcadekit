@@ -260,28 +260,30 @@ it("forgets who listened once they are gone, however often the game goes back", 
 it("tells listeners in the order in which nodes joined, also after going back", () => {
   const log: number[] = []
   const Ear = Node.Service<{ readonly Ear: true }>()("Ear", {
-    make: Effect.fnUntraced(function*() {
+    make: Effect.fnUntraced(function*({ stays }: { readonly stays: boolean }) {
       const { node } = yield* Node.self
       yield* Node.connect(Effect.map(Hall, hall => hall.bell), () => Effect.sync(() => log.push(node)))
+      if (!stays) yield* Node.after("200 millis", Node.free)
     })
   })
   class Hall extends Node.Contract<Hall, { readonly bell: Node.Signal<void> }>()("Hall") {}
   const Game = Node.simulation(Node.implement(Hall, {
     make: Effect.fnUntraced(function*() {
       const bell = yield* Node.signal(), ears = yield* Node.group("Ears", Ear)
-      yield* Node.after("100 millis", ears.spawn())
-      yield* Node.after("50 millis", ears.spawn())
+      yield* Node.after("100 millis", ears.spawn({ stays: true }))
+      yield* Node.after("50 millis", ears.spawn({ stays: false }))
       yield* Node.every("200 millis", bell.emit())
       return { bell }
     })
   }))
   const game = open(Game, Context.empty()), quiet = { roster: [], frames: {} }
-  const commits = play(game, game.start([]), Array.from({ length: 12 }, () => quiet))
-  const first = log.splice(0)
-  expect(first).toHaveLength(2)
-  game.tick(commits[1]!, quiet)
+  const commits = play(game, game.start([]), Array.from({ length: 24 }, () => quiet))
+  const [first, second, ...later] = log.splice(0)
+  expect(first).toBeLessThan(second!)
+  expect(later).toEqual([second])
+  // The one that joined first has gone by now, so it is made again and connects after the other.
   game.tick(commits[11]!, quiet)
-  expect(log).toEqual(first)
+  expect(log).toEqual([first, second])
 })
 
 it("ends a node and everything below it at once", () => Effect.runPromise(Effect.gen(function*() {
@@ -299,21 +301,27 @@ it("ends a node and everything below it at once", () => Effect.runPromise(Effect
       return { me: yield* Node.self, heard: heard.get }
     })
   })
+  const Look = Node.Service<{ readonly Look: true }>()("Look", {
+    make: ({ look }: { readonly look: Effect.Effect<void, never, Node.Current> }) => Node.process(look)
+  })
   const Field = only("Field", Effect.fnUntraced(function*() {
     const bombs = yield* Node.group("Bombs", Bomb), found = yield* Node.state<readonly boolean[]>([])
     const target = yield* Node.state<Node.Ref | null>(null)
     yield* Node.after("1 millis", Effect.flatMap(bombs.spawn(), bomb => target.set(bomb.me)))
-    yield* Node.process(Effect.gen(function*() {
+    const look = Effect.gen(function*() {
       const ref = yield* target.get
       const health = ref ? yield* Node.part(ref, Health) : Option.none()
       yield* found.update(before => [...before, Option.isSome(health)])
-    }))
+    })
+    // The bomb ends between these two, in the same tick.
+    yield* Node.process(look)
+    yield* Look.add("Look", { look })
     return Effect.all({ found: found.get, left: Effect.map(bombs.all, it => it.length) })
   }))
   const Game = Node.simulation(Field)
   const story = yield* Story.simulate(Game)
   story.tick(3)
-  expect(story.read(all => all)).toEqual({ found: [true, false, false], left: 0 })
+  expect(story.read(all => all)).toEqual({ found: [true, false, false, false, false, false], left: 0 })
   expect(after).toEqual([])
 })))
 
@@ -358,16 +366,30 @@ const failing = (handler: Effect.Effect<unknown>) => Effect.runPromise(Effect.ge
 }))
 
 it("names the node that fails", async () => {
-  expect(await failing(Effect.die(new Error("no fuel")))).toContain("Game/Child: no fuel")
-  expect(await failing(Effect.sleep("1 second"))).toContain("Game/Child: A node cannot wait")
-  expect(await failing(Effect.promise(() => Promise.resolve()))).toContain("Game/Child: A node cannot wait")
+  expect(await failing(Effect.die(new Error("no fuel")))).toBe("Game/Child: no fuel")
+  expect(await failing(Effect.sleep("1 second"))).toMatch(/^Game\/Child: A node cannot wait/)
+  expect(await failing(Effect.promise(() => Promise.resolve()))).toMatch(/^Game\/Child: A node cannot wait/)
+  // A child tells the root, and there the root fails.
+  const Bell = Node.Service<{ readonly Bell: true }>()("Bell", {
+    make: Effect.fnUntraced(function*() {
+      const rung = yield* Node.signal()
+      yield* Node.process(rung.emit())
+      return { rung }
+    })
+  })
+  const story = await Effect.runPromise(Story.simulate(Node.simulation(only("Hall", Effect.fnUntraced(function*() {
+    const bell = yield* Bell.add("Bell")
+    yield* Node.connect(bell.rung, () => Effect.die(new Error("too loud")))
+  })))))
+  expect(() => story.tick()).toThrow(/^Hall: too loud$/)
 })
 
 it("finishes a long tick in one piece", () => Effect.runPromise(Effect.gen(function*() {
   const Busy = only("Busy", Effect.fnUntraced(function*() {
-    const count = yield* Node.state(0)
+    const count = yield* Node.state(0), step = yield* Node.signal()
+    yield* Node.connect(step, () => count.update(n => n + 1))
     yield* Node.process(Effect.gen(function*() {
-      for (let i = 0; i < 20_000; i++) yield* count.update(n => n + 1)
+      for (let i = 0; i < 20_000; i++) yield* step.emit()
       yield* Effect.yieldNow
       yield* count.update(n => n + 1)
     }))
@@ -414,3 +436,31 @@ it("saves values JSON does not hold when they have a schema", () => Effect.runPr
 })))
 
 it("is typed by what a node is under", () => expect(Match.key).toBe("Match"))
+
+it("a node knows the number of the tick, and the first is 1", () => Effect.runPromise(Effect.gen(function*() {
+  class Counter extends Node.Service<Counter>()("Counter", {
+    make: Effect.fnUntraced(function*() {
+      const seen = yield* Node.state<readonly number[]>([])
+      yield* Node.process(Effect.flatMap(Node.tick, tick => seen.update(ticks => [...ticks, tick])))
+      return seen.get
+    })
+  }) {}
+  const story = yield* Story.simulate(Node.simulation(Counter))
+  story.tick(3)
+  expect(story.read(seen => seen)).toEqual([1, 2, 3])
+})))
+
+it("refuses a member that could not be saved when it spawns", () => Effect.runPromise(Effect.gen(function*() {
+  class Balloon extends Node.Service<Balloon>()("Balloon", {
+    make: ({ lift }: { readonly lift: Effect.Effect<number> }) => Effect.succeed({ lift })
+  }) {}
+  const grouped = only("Sky", () => Effect.flatMap(Node.state(1), at =>
+    Effect.flatMap(Node.group("Balloons", Balloon), all => all.spawn({ lift: at.get }))))
+  expect(String(yield* Effect.exit(Effect.suspend(() => Story.simulate(Node.simulation(grouped))))))
+    .toContain('"lift" of Balloon is an Effect')
+  // A child that is always there is made again by `make`, so it may be handed one.
+  const child = yield* Story.simulate(Node.simulation(
+    only("Sky", () => Effect.flatMap(Node.state(1), at => Balloon.add("One", { lift: at.get })))
+  ))
+  child.restore(child.checkpoint())
+})))

@@ -39,8 +39,7 @@ export async function tabs(page) {
 }
 
 /**
- * `keyboard` also checks that Tab still reaches the page's buttons. A page that leaves `swallow` at its default keeps
- * Tab from the browser, so only the examples that name their own keys ask for it.
+ * `keyboard` also checks that Tab still reaches the page's buttons, so only the examples that have buttons ask for it.
  */
 export function browserTest(name, check, { keyboard = false } = {}) {
   let html

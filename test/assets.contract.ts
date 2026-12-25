@@ -2,6 +2,7 @@ import { Effect, type Scope } from "effect"
 import { Node, Session } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Browser, Canvas, type Renderer } from "arcadekit/browser"
+import { Camera2D } from "arcadekit/camera"
 import { Art, Garage, Sprint, SprintGame } from "./fixtures/assets/assets.ts"
 
 type Check<T extends true> = T
@@ -66,6 +67,49 @@ const plain = Browser.run(Browser.node(Shed, (h, { match }) => h.main(h.session(
 /** What a node loads reaches the page too, however deep the node is. */
 const loading = Browser.run(Browser.node(Garage, h => h.main()), at, {})
 
+/** What a view draws needs its store however the view is written: with a yield, in a group, and in a list with other shapes. */
+const size = [480, 160] as const
+const sky = { x: 0, y: 0, width: 480, height: 160, fill: "teal" }
+const yields = Canvas.node(Sprint, { size }, Effect.fnUntraced(function*(h) {
+  return [h.rect("sky", sky), ...h.nodes(flag, badge)]
+}))
+const sometimes = Canvas.node(Sprint, { size }, Effect.fnUntraced(function*(h) { return h.tick > 60 ? h.nodes(badge) : null }))
+const grouped = Canvas.node(Sprint, { size }, h => h.group("all", {}, h.rect("sky", sky), ...h.nodes(badge)))
+const deep = Canvas.node(Sprint, { size }, Effect.fnUntraced(function*(h) {
+  const inside = [h.rect("sky", sky), h.group("cars", {}, ...h.nodes(badge))]
+  return [h.camera("eye", Camera2D.make({ viewport: sky, center: sky }), h.group("world", {}, ...inside)), h.rect("bar", sky)]
+}))
+/** The same shapes without a view that loads. */
+const free = Canvas.node(Sprint, { size }, Effect.fnUntraced(function*(h) {
+  const inside = [h.rect("sky", sky), h.group("flags", {}, ...h.nodes(flag))]
+  return [h.group("world", {}, ...inside), h.rect("bar", sky)]
+}))
+/** A node of the page draws the match it holds, on the canvas of a view above it. */
+const Held = Canvas.node(Shed, (h, { match }) => h.session(match, badge))
+const HeldYields = Canvas.node(Shed, Effect.fnUntraced(function*(h, { match }) {
+  return [h.rect("floor", sky), h.group("game", {}, ...h.session(match, deep))]
+}))
+const HeldFree = Canvas.node(Shed, Effect.fnUntraced(function*(h, { match }) {
+  // @ts-expect-error the list of what is below belongs to the view with the canvas
+  void h.nodes
+  return [h.rect("floor", sky), ...h.session(match, free)]
+}))
+class Street extends Node.Service<Street>()("Street", { make: () => Shed.add("Shed") }) {}
+const above = Canvas.node(Street, { size }, h => h.nodes(Held))
+const aboveYields = Canvas.node(Street, { size }, Effect.fnUntraced(function*(h) {
+  return [h.rect("sky", sky), ...h.nodes(HeldFree, HeldYields)]
+}))
+const aboveFree = Canvas.node(Street, { size }, Effect.fnUntraced(function*(h) { return h.nodes(HeldFree) }))
+const Html = Browser.node(Shed, Effect.fnUntraced(function*(h, { match }) {
+  const inside = [h.span("Dry"), h.session(match, yields)]
+  return h.main("Shed", h.div(...inside))
+}))
+const HtmlAbove = Browser.node(Street, Effect.fnUntraced(function*(h) { return h.main(h.h1("Street"), h.div(...h.nodes(Html))) }))
+// @ts-expect-error a list of plain shapes has no room for what they need
+Canvas.node(Sprint, { size }, h => { const all: Canvas.Node[] = [...h.nodes(badge)]; return all })
+Canvas.node(Sprint, { size }, h => { const all: Canvas.Node[] = [...h.nodes(flag)]; return all })
+type Asks<V> = Asset.Store extends Browser.Needs<V> ? true : false
+
 export type Checks = [
   Check<Equal<Effect.Error<typeof tree>, Asset.LoadError | Renderer.Unavailable>>,
   Check<Asset.Store extends Effect.Services<typeof tree> ? true : false>,
@@ -75,6 +119,10 @@ export type Checks = [
   Check<Asset.Store extends Effect.Services<typeof plain> ? false : true>,
   Check<Asset.Store extends Effect.Services<typeof filled> ? false : true>,
   Check<Asset.Store extends Effect.Services<typeof loading> ? true : false>,
+  Check<Asks<typeof yields>>, Check<Asks<typeof sometimes>>, Check<Asks<typeof grouped>>, Check<Asks<typeof deep>>,
+  Check<Equal<Asks<typeof free>, false>>,
+  Check<Asks<typeof above>>, Check<Asks<typeof aboveYields>>, Check<Equal<Asks<typeof aboveFree>, false>>,
+  Check<Asks<typeof Html>>, Check<Asks<typeof HtmlAbove>>,
   Check<Equal<Effect.Services<typeof acquire>, Scope.Scope | Asset.Store>>,
   Check<Equal<Effect.Error<typeof acquire>, Asset.LoadError>>,
   Check<Equal<Effect.Success<typeof acquire>["speed"], number>>,

@@ -69,6 +69,8 @@ export function stations({ listening, changed, rebind }: Bound, options: Options
   const count = options.seats ?? 1
   const own = sampled(options.actions)
   let bindings = changed()
+  /** Seats whose last press answered a rebind. It does nothing else, though its binding counts from now on. */
+  const answered = new Set<number>()
   const seats = Array.from({ length: count }, (_, seat) =>
     sampler({
       actions: own,
@@ -88,7 +90,7 @@ export function stations({ listening, changed, rebind }: Bound, options: Options
       const frames: Record<string, Frame> = {}
       for (const [seat, station] of seats.entries()) {
         const frame = station.sample(pads)
-        frames[String(seat)] = waiting?.seat === seat ? neutral : frame
+        frames[String(seat)] = answered.delete(seat) || waiting?.seat === seat ? neutral : frame
       }
       return frames
     },
@@ -101,6 +103,7 @@ export function stations({ listening, changed, rebind }: Bound, options: Options
     tap(seat, source) {
       const waiting = listening()
       if (!waiting || waiting.seat !== seat) return false
+      answered.add(seat)
       rebind(seat, { action: waiting.action, sources: [source as Source], seat })
       return true
     }

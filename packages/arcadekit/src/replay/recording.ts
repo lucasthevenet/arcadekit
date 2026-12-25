@@ -221,7 +221,7 @@ export interface RunOptions {
 }
 
 /**
- * Replay a recording over the kernel's tick. The logic and the recording are all it needs.
+ * Replay a recording over the kernel's tick. The game and the recording are all it needs.
  *
  * @category Replay
  * @since 1.0.0-alpha.3
@@ -276,7 +276,7 @@ export function over(
 }
 
 /**
- * Replay a recording from the logic alone. A simulation starts no effects, so only the solver of its physics is left
+ * Replay a recording from the game alone. A simulation starts no effects, so only the solver of its physics is left
  * to provide.
  *
  * @category Replay
@@ -322,8 +322,8 @@ function parted(tick: number, expected: string, actual: string): Diverged | unde
 }
 
 /**
- * Replay a whole recording and hold it to every anchor it carries. Fails with `Diverged` at the first anchor the logic
- * no longer reaches, which names the scene and the field. Record with `checkpointInterval: 1` to learn the exact tick.
+ * Replay a whole recording and hold it to every anchor it carries. Fails with `Diverged` at the first anchor the game
+ * no longer reaches, which names the node and the field. Record with `checkpointInterval: 1` to learn the exact tick.
  *
  * @category Replay
  * @since 1.0.0-alpha.3
@@ -345,7 +345,7 @@ export function verify<S extends Shape, R>(
 
 /**
  * Compare two recordings in tick order: where they start, then who was in the match and what each player did. Anchors
- * both carry are compared too, so two runs of changed logic under the same input also part.
+ * both carry are compared too, so two runs of a changed game under the same input also part.
  *
  * @category Replay
  * @since 1.0.0-alpha.3

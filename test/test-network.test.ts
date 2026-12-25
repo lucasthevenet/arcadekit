@@ -208,7 +208,7 @@ it.effect("replica views converge despite loss, jitter, duplication and a tempor
   Effect.gen(function*() {
     const link = yield* TestNetwork.pair({ seed: 3, latency: 3, jitter: 3, loss: 0.2, duplicate: 0.25, reorder: true })
     const session = yield* Session.run(Session.local(Game, { seats: 1 }))
-    const publisher = survey.bind(session.program, signature).open(room, Player.Id.make("0"))
+    const publisher = survey.bind(signature).open(room, Player.Id.make("0"))
     const receiver = Replica.receiver(Chart, { player: "0", match: room, signature, history: 2 })
     const truth = [session.confirmed]
     let stale = 0, resync = 0
