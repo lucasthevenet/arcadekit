@@ -225,6 +225,9 @@ export class Turn extends Step implements Turn_ {
   get world() {
     return this.call.world()
   }
+  get roster() {
+    return this.call.roster
+  }
   input(action: string) {
     return this.call.value(this.call.live, action)
   }

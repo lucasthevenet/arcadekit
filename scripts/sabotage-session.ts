@@ -164,6 +164,10 @@ const rules: readonly Sabotage[] = [
   { rule: "a recording may seat one member twice", breaks: "is refused in a recording", file: "replay/recording.ts",
     edits: [["Schema.Array(Schema.String).check(Schema.isUnique())", "Schema.Array(Schema.String)"]] },
 
+  { rule: "every seat of a scene reads the strongest value instead of its own", breaks: "reach one step side by side",
+    file: "internal/kernel/contract.ts",
+    edits: [["this.#turn.inputOf(player, id)", "this.#turn.input(id)"]] },
+
   // The session around them
   { rule: "a policy result is never submitted", breaks: "submits a policy result as a Message.authority",
     file: "internal/kernel/session.ts",

@@ -278,6 +278,43 @@ A blend starts from what the last tick **showed**, not from what a rollback late
 
 A teleport is blended like any other movement. Read `get` instead of `lerp` for a tick in which a thing should jump.
 
+## Resolve every player in one scene
+
+Some rules need the controls of all players at the same moment. In a fighting game, two punches in one tick must both land. Leave out the key, so that all members share one scene, and read `$.seats` in `step`.
+
+```ts
+const Fists = Input.actions("Fists", {
+  Punch: Input.button([Input.key("KeyF")]),
+  Guard: Input.button([Input.key("KeyG")])
+})
+const Duel = Scene.simulation({
+  name: "Duel", input: Fists,
+  model: Schema.Struct({
+    fighters: Schema.Array(Schema.Struct({ health: Schema.Int, punching: Schema.Boolean }))
+  })
+})
+const DuelLogic = Duel.logic({
+  init: () => ({ fighters: [0, 1].map(() => ({ health: 10, punching: false })) }),
+  step: $ => $.evolve({
+    fighters: before => before.map(({ health }, slot) => {
+      const mine = $.seats[slot]?.input, theirs = $.seats[1 - slot]?.input
+      // A held punch lands once, in the tick it starts.
+      const hit = theirs?.Punch && !before[1 - slot]?.punching && !mine?.Guard
+      return { health: hit ? health - 1 : health, punching: mine?.Punch ?? false }
+    })
+  })
+})
+const duel = Session.online(DuelLogic, { room: "practice", seats: 2 })
+```
+
+`$.seats` has one entry for each member, in slot order: `{ slot, player, input }`. `input` has the same names as `$.input`, with the values of that member alone. In this scene `$.input` holds the strongest value that any member gave, so it cannot tell who punched.
+
+- **A member who sends nothing** has an entry with neutral values: 0 for an axis and `false` for a button. So does an opening member who dropped out, and a control reads neutral while another scene captures it from that member.
+- **A member who left the roster** has no entry, and the members after them move up one slot. In an online match only a member [admitted later](#membership-changes) can leave. When members can leave, keep state by `player` and not by `slot`.
+- **A choice** is not in `input`. Handle it in `on`, where `$.player` is the member who made it.
+
+Keep one scene per `Player.Id` when each player has rules and state of their own, such as a car in a race. A scene of its own appears when its player joins and goes when they leave, and it cannot read another player's controls by mistake.
+
 ## Define the rules
 
 - `seats` is the number of members the match starts with. `maxPlayers` lets the room admit more. See [membership](#membership-changes).

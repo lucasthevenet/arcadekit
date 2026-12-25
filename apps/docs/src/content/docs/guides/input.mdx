@@ -265,7 +265,7 @@ export const Pilot = Input.actions("Pilot", {
 })
 ```
 
-`Session.local(logic, { seats: 2 })` puts both seats into the simulation. Each seat becomes one player of its roster. A scene keyed by `Player.Id` reads its own player's controls in `$.input`, so most games never look up another player's input. The option `pads: { 0: 0, 1: 1 }` pairs seats with gamepads. An unpaired seat reads every gamepad.
+`Session.local(logic, { seats: 2 })` puts both seats into the simulation. Each seat becomes one player of its roster. A scene keyed by `Player.Id` reads its own player's controls in `$.input`, so most games never look up another player's input. A scene that all players share reads the controls of each one from `$.seats`. See [Resolve every player in one scene](/guides/multiplayer/#resolve-every-player-in-one-scene). The option `pads: { 0: 0, 1: 1 }` pairs seats with gamepads. An unpaired seat reads every gamepad.
 
 In a view, `h.seats` lists each seat and the player it controls.
 
