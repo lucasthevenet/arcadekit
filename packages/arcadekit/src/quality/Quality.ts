@@ -20,7 +20,10 @@ export interface Options {
   readonly initial?: number
 }
 
-/** Feed measured render costs. Require extra headroom before moving back up. */
+/**
+ * Feed measured render costs, such as `h.cost` in the view of a renderer panel. Require extra headroom before moving
+ * back up. A cost of zero says that nothing was drawn, as in the run of a view that belongs to a commit, so it is skipped.
+ */
 export function adaptive(options: Options = {}) {
   const scales = [...options.scales ?? [.5, .625, .75, .875, 1]]
   const { budgetMs = 1000 / 60, window = 30, initial = scales.length - 1 } = options
@@ -30,6 +33,7 @@ export function adaptive(options: Options = {}) {
   let index = initial, cost = 0, count = 0
   function sample(ms: number) {
     if (!Number.isFinite(ms) || ms < 0) throw new RangeError("Invalid frame cost")
+    if (ms === 0) return false
     // A single stall such as tab resumption cannot dominate a normal sampling window.
     cost += Math.min(ms, budgetMs * 3)
     if (++count < window) return false

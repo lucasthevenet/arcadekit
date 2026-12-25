@@ -130,6 +130,34 @@ describe("an ECS world in a kernel simulation scene", () => {
     expect(resumed.state.nodes.map(node => node.path)).toEqual(later.nodes.map(node => node.path))
   }))
 
+  it.effect("saves what JSON cannot hold as it is, in its components and its resources", () => Effect.gen(function*() {
+    const Purse = Component.value("Purse", Schema.Struct({ coins: Schema.BigInt, limit: Schema.NullOr(Schema.Number) }))
+    const Bank = Resource.make("Bank", Schema.Struct({ coins: Schema.BigInt, rate: Schema.Number }), () => ({ coins: 5n, rate: Infinity }))
+    const Holder = Prefab.make("Holder", { purse: Purse })
+    const holders = Query.make({ read: { purse: Purse } })
+    const Pay = System.define("Pay", { phase: Phase.commit, write: { bank: Bank } })
+      .make($ => { $.resources.bank = { ...$.resources.bank, coins: $.resources.bank.coins + 1n } })
+    const Town = Scene.simulation({
+      name: "Town", world: World.define({ components: [Purse], resources: [Bank], systems: [Pay] })
+    })
+    const TownLogic = Town.logic({
+      init: ({ world }) => {
+        world.spawn(Holder, { purse: { coins: 3n, limit: Infinity } })
+        world.spawn(Holder, { purse: { coins: 4n, limit: null } })
+        return {}
+      }
+    })
+    const story = yield* Story.simulate(TownLogic), resumed = yield* Story.simulate(TownLogic)
+    story.tick(2)
+    const checkpoint = story.checkpoint()
+    resumed.tick(5)
+    resumed.restore(checkpoint)
+    expect(resumed.checkpoint()).toBe(checkpoint)
+    const world = resumed.world(Town)!
+    expect(world.resource(Bank)).toEqual({ coins: 7n, rate: Infinity })
+    expect(world.rows(holders).map(row => row.purse)).toEqual([{ coins: 3n, limit: Infinity }, { coins: 4n, limit: null }])
+  }))
+
   it("corrects a predicted world when a late frame contradicts it", () =>
     Effect.runSync(Effect.scoped(Effect.gen(function*() {
       const session = yield* Session.run(Session.online(FieldLogic, { room: "track", seats: 2 }), {

@@ -29,7 +29,8 @@ export function crossfade(canvas: HTMLCanvasElement, duration: number) {
         ctx.fillStyle = "black"
         ctx.fillRect(0, 0, canvas.width, canvas.height)
         ctx.globalCompositeOperation = "lighter"
-        ctx.drawImage(from, 0, 0)
+        // The canvas may have changed its size since, so the outgoing scene covers what it is now.
+        ctx.drawImage(from, 0, 0, canvas.width, canvas.height)
       } finally {
         ctx.restore()
       }

@@ -150,7 +150,7 @@ const OverlayLogic = Overlay.logic({
 
 `captures: "all"` takes every control. List actions or groups to take only those. An action declared `global: true`, such as a screenshot, reaches everyone and cannot be captured.
 
-This menu blocks the controls and lets the race run on behind it, which is the only choice in a match other people are playing. To stop a solo game as well, keep the open flag where the session is selected and pass `frozen` to `Session.local`.
+This menu blocks the controls and lets the race run on behind it. To stop the race as well, keep the open flag where the session is selected and pass it as `frozen`. `Session.local` stops at once. `Session.online` asks the room to [pause the match for everybody](/guides/multiplayer/#pause-a-match-together).
 
 ## Place scenes that only a view needs
 
@@ -196,6 +196,8 @@ const play = (element: Element) => Effect.scoped(Browser.run(AppView, element, {
 `h.children.race(RaceView)` draws a child the logic selected and draws nothing while there is none. Not drawing a child leaves it running. For a list, `h.children.boats.each(BoatView)` draws every boat and `h.children.boats(BoatView, { key })` draws one. `h.place(OverlayView)` creates a local scene that lives while the view keeps placing it. In an online session it starts and stops with what the session has confirmed. A view can only place local scenes, so a drawing can never change what a simulation contains.
 
 A view reads the scenes its logic lists in `uses`. It can list more of its own with `make({ uses: [Camera], view })`. The view of a simulation may read a local scene this way, for example to draw from the angle this player chose. The simulation still knows nothing about it. `h.get(Camera)` may be `undefined`, because nothing promises that the camera is mounted.
+
+A renderer draws between two ticks, so its view can also blend what it reads. `h.lerp(Camera, c => c.angle)` gives the number between the last tick and this one, and `h.lerp(Boat, key, b => b.x)` does it for one member of a collection. An HTML view is drawn once per tick and has no `h.lerp`.
 
 Define views outside `view` when they hold a renderer, so the canvas survives from one commit to the next. Keep `view` pure. A headless run also calls it, to learn which scenes it places.
 

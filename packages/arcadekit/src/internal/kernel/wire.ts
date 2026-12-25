@@ -1,5 +1,5 @@
 /**
- * What two peers of a session exchange: frames, roster changes and authority messages.
+ * What two peers of a session exchange: frames, roster changes, authority messages and pauses.
  *
  * Every packet carries the wire version as a literal, and a decoder rejects another number before it reads anything
  * else, so a client of another release cannot half-understand this one.
@@ -33,6 +33,12 @@ const commit = Schema.TaggedStruct("Commit", {
   heard: Schema.optionalKey(Schema.Record(Schema.String, horizon)),
   hash: Schema.optionalKey(digest)
 })
+/** A pause that holds: the tick every machine runs on to and waits at, who asked, and the whole seconds they have left. */
+const hold = Schema.Struct({ at: tick, by: text, left: tick })
+/** What holds now, on its way to every peer. */
+const pause = Schema.TaggedStruct("Pause", { ...header, pause: Schema.NullOr(hold) })
+/** Whether one member wants the match to stand still. The newest `order` of a link counts, so a late ask does nothing. */
+const ask = Schema.TaggedStruct("Ask", { ...header, order: tick, frozen: Schema.Boolean })
 /** What a joining peer needs before its first tick. */
 const start = Schema.TaggedStruct("Start", {
   ...header,
@@ -47,15 +53,21 @@ const start = Schema.TaggedStruct("Start", {
   rate: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThan(0))),
   /** The member this packet is addressed to, or null for a spectator. */
   player: Schema.NullOr(Schema.String),
+  /** The pause that holds as the peer joins. It could predict past it before the next packet arrives. */
+  pause: Schema.optionalKey(hold),
   digest
 })
 
 const readInput = Schema.decodeUnknownSync(input, strict)
 const readCommit = Schema.decodeUnknownSync(commit, strict)
+const readPause = Schema.decodeUnknownSync(pause, strict)
+const readAsk = Schema.decodeUnknownSync(ask, strict)
 const readStart = Schema.decodeUnknownSync(start, strict)
 const readFrame = Schema.decodeUnknownSync(FrameCodec, strict)
 
 export type Input = typeof input.Type
+export type Hold = typeof hold.Type
+export type Ask = Omit<typeof ask.Type, keyof typeof header | "_tag">
 export type Commit = Omit<typeof commit.Type, keyof typeof header | "_tag" | "tick">
 export type Start =
   Omit<typeof start.Type, keyof typeof header | "_tag" | "digest" | "scene" | "maxPrediction" | "rate">
@@ -72,6 +84,9 @@ function bounded(packet: string, limit: number) {
   if (packet.length > limit) throw new RangeError("Packet too large")
   return packet
 }
+
+/** Whether a packet says it is of this kind, from its first characters alone. The decoder of that kind has the last word. */
+const says = (packet: string, tag: "Ask" | "Pause") => packet.startsWith(`{"_tag":"${tag}"`)
 
 export interface ProtocolOptions {
   /** The root contract's name. A peer running another scene is rejected at the first packet. */
@@ -103,8 +118,8 @@ export function sessionProtocol(options: ProtocolOptions) {
   }
 
   const writeInput = (match: string, player: string, at: number, frame: Frame) =>
-    // A frame is written with `JSON.stringify` and read with the codec, as a recording is: what the authority sends
-    // carries a declared class, which only its contract's codec knows how to encode.
+    // A frame holds JSON already, so it needs no codec to be written, as in a recording: `Policy.submit` encodes what
+    // the authority sends, and a choice encodes its data when it is made.
     bounded(JSON.stringify({
       _tag: "Input", version: wireFormat, match, signature, tick: at, player, frame
     }), maxInput)
@@ -142,6 +157,26 @@ export function sessionProtocol(options: ProtocolOptions) {
         ...(data.heard && { heard: data.heard }),
         ...(data.hash !== undefined && { hash: data.hash })
       })
+    },
+    ask(match: string, { order, frozen }: Ask) {
+      return JSON.stringify({ _tag: "Ask", version: wireFormat, match, signature, order, frozen })
+    },
+    /** Read an ask, or answer `undefined` for a packet of another kind. */
+    receiveAsk(match: string, packet: string): Ask | undefined {
+      if (!says(packet, "Ask")) return undefined
+      const data = readAsk(JSON.parse(bounded(packet, maxInput)))
+      guard(data, match)
+      return freeze({ order: data.order, frozen: data.frozen })
+    },
+    pause(match: string, pause: Hold | undefined) {
+      return JSON.stringify({ _tag: "Pause", version: wireFormat, match, signature, pause: pause ?? null })
+    },
+    /** Read what holds now, or answer `undefined` for a packet of another kind. */
+    receivePause(match: string, packet: string): { readonly pause: Hold | undefined } | undefined {
+      if (!says(packet, "Pause")) return undefined
+      const data = readPause(JSON.parse(bounded(packet, maxInput)))
+      guard(data, match)
+      return freeze({ pause: data.pause ?? undefined })
     },
     start(match: string, payload: Start) {
       const body = { match, signature, scene, maxPrediction, rate: dt, ...payload }

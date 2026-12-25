@@ -269,6 +269,64 @@ test("a zoned axis follows a finger dragged across its own half", () => {
   assert.equal(drag(0.9).sample()[0]!.actions["Lane.Yours"], undefined)
 })
 
+const Stick = Input.actions("Stick", {
+  Pushed: Input.axis([Input.pointer("x", { zone: left, hover: false })]),
+  Followed: Input.axis([Input.pointer("x", { zone: left })])
+})
+const mouse = (type: Input.Pointer["type"], x: number, buttons = 0): Input.Pointer =>
+  ({ type, id: 1, device: "mouse", x, y: 0.5, buttons })
+
+test("a zoned axis without hover waits for a press and follows it until it lifts", () => {
+  const seats = TestDevices.seats({ actions: [Stick] })
+  const read = () => {
+    const [frame] = seats.sample()
+    return [Input.read(frame!, Stick.Pushed), Input.read(frame!, Stick.Followed)]
+  }
+  seats.pointer(mouse("move", 0.125))
+  assert.deepEqual(read(), [0, -0.5])
+  seats.pointer(mouse("down", 0.125, 1))
+  assert.deepEqual(read(), [-0.5, -0.5])
+  seats.pointer(mouse("move", 0.375, 1))
+  assert.deepEqual(read(), [0.5, 0.5])
+  seats.pointer(mouse("move", 0.9, 1))
+  assert.deepEqual(read(), [1, 1])
+  seats.pointer(mouse("move", 0.375, 1)).sample()
+  seats.pointer(mouse("up", 0.375))
+  assert.deepEqual(read(), [0, 0.5])
+  seats.pointer(mouse("move", 0.9)).pointer(mouse("down", 0.9, 1)).pointer(mouse("move", 0.125, 1))
+  assert.deepEqual(read(), [0, 0])
+  seats.pointer(mouse("up", 0.9))
+  seats.touch(2, "down", 0.375, 0.5)
+  assert.deepEqual(read(), [0.5, 0.5])
+  seats.touch(2, "up", 0.375, 0.5)
+  assert.deepEqual(read(), [0, 0])
+})
+
+test("a tap inside one tick moves an axis without hover once", () => {
+  const seats = TestDevices.seats({ actions: [Stick] })
+  const pushed = () => Input.read(seats.sample()[0]!, Stick.Pushed)
+  seats.pointer(mouse("move", 0.125)).pointer(mouse("down", 0.125, 1)).pointer(mouse("up", 0.125))
+  assert.deepEqual([pushed(), pushed()], [-0.5, 0])
+  seats.touch(2, "down", 0.375, 0.5).touch(2, "up", 0.375, 0.5)
+  assert.deepEqual([pushed(), pushed()], [0.5, 0])
+})
+
+test("a saved binding still ignores a resting mouse", () => {
+  const binding = Input.bind(Stick.Followed, Input.pointer("x", { zone: left, hover: false }))
+  const text = JSON.stringify(Schema.encodeSync(Input.Binding)(binding))
+  const loaded = Schema.decodeUnknownSync(Input.Binding)(JSON.parse(text))
+  const seat = Input.sampler({ actions: [Stick], bindings: [loaded] })
+  seat.pointer(mouse("move", 0.125))
+  assert.equal(Input.read(seat.sample(), Stick.Followed), 0)
+  seat.pointer(mouse("down", 0.125, 1))
+  assert.equal(Input.read(seat.sample(), Stick.Followed), -0.5)
+})
+
+test("a pointer without a zone cannot ignore hovering", () => {
+  assert.throws(() => Input.pointer("x", { hover: false }), TypeError)
+  assert.throws(() => Input.pointer("x", { surface: true, hover: false }), TypeError)
+})
+
 test("a gamepad button held through a lost focus has to be let go before it presses again", () => {
   const Jump = Input.actions("Jump", { Up: Input.button([Input.pad("South")]), Walk: Input.axis([Input.padAxis("LeftX")]) })
   const seats = TestDevices.seats({ actions: [Jump] })
@@ -309,7 +367,7 @@ test("every physical source a seat can be bound to round trips through the bindi
   const sources: readonly Input.Source[] = [
     Input.key("Space"), Input.pad("South"), Input.press({ device: "touch", zone: left }),
     Input.keys("KeyA", "KeyD"), Input.padAxis("LeftX"), Input.padAxis("LeftY", { deadZone: 0.15, curve: 2 }),
-    Input.pointer("x", { zone: right }),
+    Input.pointer("x", { zone: right }), { _tag: "Pointer", axis: "y", zone: right, hover: false },
     Input.wheel("y")
   ]
   for (const source of sources) {

@@ -7,6 +7,7 @@
 import * as Schema from "effect/Schema"
 import { InvalidCheckpoint, MissingEngine } from "../errors.js"
 import { checkpoint as checkpointFormat } from "../formats.js"
+import { jsonOf } from "../json.js"
 import type { Program } from "./program.js"
 import { byText, type Node, type Record_, type State, type Timer } from "./records.js"
 import type { Plan as WorldPlan } from "../world.js"
@@ -53,9 +54,8 @@ const codecFor = (scene: Record_, tag: string) => scene.codecs?.messages?.[tag]
 /** Carry a node through its codecs. The kernel never looks at a model, a timer's body or a world. */
 const through = (scene: Record_, own: Node, way: "encode" | "decode", world: (plan: WorldPlan, value: unknown) => unknown): Node => {
   const model = scene.codecs?.model
-  const move = <A>(codec: Schema.ConstraintCodec<unknown, unknown> | undefined, value: A) =>
-    codec === undefined ? value
-      : way === "encode" ? Schema.encodeUnknownSync(codec, strict)(value) : Schema.decodeUnknownSync(codec, strict)(value)
+  const move = (codec: Schema.ConstraintCodec<unknown, unknown> | undefined, value: unknown) =>
+    codec === undefined ? value : jsonOf(codec)[way](value)
   return {
     ...own,
     ...(scene.world !== undefined && own.world !== undefined && { world: world(scene.world, own.world) }),

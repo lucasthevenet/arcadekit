@@ -65,7 +65,7 @@ A page writes none of this. Its tree selects the session and a layer supplies th
 
 ## Join from a scene tree
 
-`Session.online` places a simulation under a local scene. Menus, settings and the end screen stay in local scenes around it and never reach the network. Selecting the child joins the room. Deselecting it, or changing its key, leaves the room.
+`Session.online` places a simulation under a local scene. Menus, settings and the end screen stay in local scenes around it and never reach the network. Selecting the child joins the room, and deselecting it leaves the room. A child that names another `room` leaves the old one and joins the new one. A child with a new `key` joins the same room again.
 
 ```ts
 const Door = Input.actions("Door", { Enter: Input.button([Input.key("Enter")]) })
@@ -87,7 +87,75 @@ const Room = Layer.succeed(Session.Transport)(Session.Transport.of({
 
 The room answers with the connection and the member this machine plays. It decides the member after it has authenticated the caller. A `member` of `null` watches the match.
 
-The room answers between ticks. Until then the simulation is not mounted, `$.get(Track)` is `undefined`, and `h.links.race.status` is `"connecting"` in a view. The status becomes `"live"` when the match runs. It becomes `"lost"` when the link ends and `"desynced"` when this machine disagrees with the authority about a confirmed tick. `reason` says why. Nothing retries by itself. Deselect the child and select it again to join afresh.
+The room answers between ticks. Until then the simulation is not mounted, `$.get(Track)` is `undefined`, and `h.links.race.status` is `"connecting"` in a view. The status becomes `"live"` when the match runs. It becomes `"lost"` when the link ends and `"desynced"` when this machine disagrees with the authority about a confirmed tick. `reason` says why. Nothing retries by itself. Give the child another `key`, or deselect it and select it again, to join afresh.
+
+## Open a match for its first player
+
+A server can open a match when the first player arrives. It then has to know which match to open. `join` is also told the `scene` the child selects and the `props` it gives that scene. `scene` is a name. `props` is JSON, encoded with the schema of the scene. Send both over the new link, and let the server answer with the member:
+
+```ts
+const Course = Schema.Struct({ map: Schema.Literals(["harbor", "reef"]) })
+const Rally = Scene.simulation({
+  name: "Rally", props: Course, model: Schema.Struct({ map: Schema.String })
+})
+const RallyLogic = Rally.logic({ init: ({ props }) => ({ map: props.map }) })
+
+const RallyRoom = Layer.succeed(Session.Transport)(Session.Transport.of({
+  join: (room, { scene, props }) => Effect.gen(function*() {
+    const connection = yield* Transport.connect("wss://example.com/" + room)
+    yield* connection.send(JSON.stringify({ scene, props }))
+    return { connection, member: yield* connection.receive, signature: "rally/1" }
+  })
+}))
+```
+
+Both come from a client, and a client can send anything. The server must validate them before it uses them. Decode them with a schema that names only the scenes and the props this server allows:
+
+```ts
+import { Scope, Semaphore } from "effect"
+
+/** What a page may ask for. Nothing else decodes. */
+const Wanted = Schema.fromJsonString(Schema.toCodecJson(
+  Schema.Struct({ scene: Schema.Literal("Rally"), props: Course })
+))
+
+const rallies = Effect.gen(function*() {
+  const server = yield* Effect.scope
+  // One page at a time, so two pages that arrive together share a match.
+  const turn = yield* Semaphore.make(1)
+  const matches = new Map<string, SessionHost.Host>()
+
+  const open = (room: string, props: typeof Course.Type) => Effect.gen(function*() {
+    const running = matches.get(room)
+    if (running) return running
+    const host = yield* SessionHost.host(
+      Session.online(RallyLogic, { room, seats: 2, props }), { match: room, signature: "rally/1" }
+    )
+    matches.set(room, host)
+    yield* Effect.forkScoped(SessionHost.pace(host))
+    return host
+  }).pipe(Scope.provide(server), turn.withPermit)
+
+  /** Run this for each authenticated socket, in a scope that lives as long as the socket. */
+  const enter = (room: string, connection: Transport.Connection) => Effect.gen(function*() {
+    const wanted = yield* Schema.decodeUnknownEffect(Wanted)(yield* connection.receive)
+    const host = yield* open(room, wanted.props)
+    const seat = yield* host.admit()
+    yield* connection.send(seat.player)
+    yield* seat.serve(connection)
+  }).pipe(Effect.onError(() => connection.close))
+
+  return { enter }
+})
+```
+
+- **The host's props win.** Every machine plays a match with the props its host opened it with. A player who asks for `reef` and arrives in a match on `harbor` plays on `harbor`. Show the map from the model of the match, not from what the page asked for.
+- **A schema checks the form only.** Check the rest yourself, such as whether this player owns the map.
+- **A refused page** sees its link become `lost`.
+- **A replica** asks with the name of its view and `{}`, because a view has no props.
+- **A match stays open** in this example until the server stops. A real server also closes the ones that everybody has left.
+
+A transport for matches that are already open ignores both fields, as `Room` does above.
 
 ## Show what is confirmed or predicted
 
@@ -150,6 +218,103 @@ const YardView = Browser.scene(YardLogic).make({
 
 `Session.local` predicts nothing. Both states are the same there, so one set of scenes and views plays offline and online.
 
+## Move smoothly between two ticks
+
+A display often draws more frames than the match runs ticks. In a view that a renderer draws, every read has a `lerp` beside it, which gives one number between the last tick and this one. Name the scene the way `get` does. Without a scene it reads the model of the view's own scene.
+
+| Who draws | What it sees by itself | The other state |
+| --- | --- | --- |
+| The view of a local scene | `h.lerp(Sprint, s => s.x)` | `h.predicted.lerp(Sprint, s => s.x)` |
+| The view of a scene in the match | `h.lerp(m => m.x)`, `h.lerp(Other, o => o.x)` | `h.confirmed.lerp(m => m.x)`, `h.confirmed.lerp(Other, o => o.x)` |
+
+One member of a collection takes its key: `h.lerp(Boat, player, b => b.x)`. The result is `undefined` wherever `get` is.
+
+```ts
+import { Canvas } from "arcadekit/browser"
+
+const Sprint = Scene.simulation({
+  name: "Sprint",
+  input: { Dash: Pad.Dash },
+  model: Schema.Struct({ x: Schema.Finite }),
+  shares: ({ model }) => ({ x: model.x })
+})
+const SprintLogic = Sprint.logic({
+  init: () => ({ x: 0 }),
+  on: { Dash: $ => $.evolve({ x: x => x + 6 }) }
+})
+const SprintView = Canvas.scene(SprintLogic).make({
+  view: h => h.circle("runner", {
+    x: h.lerp(m => m.x), y: 90, radius: 8, fill: "#137c72"
+  })
+})
+
+const Stand = Scene.local({ name: "Stand" })
+const StandLogic = Stand.logic({
+  uses: [Scene.optional(Sprint)],
+  children: () => ({
+    sprint: Session.online(SprintLogic, { room: "practice", seats: 2 })
+  })
+})
+// The label belongs to the page and stays above the runner.
+const StandView = Canvas.scene(StandLogic).make({
+  size: [320, 180],
+  view: h => {
+    const x = h.predicted.lerp(Sprint, s => s.x)
+    return [
+      h.children.sprint(SprintView),
+      x === undefined ? null : h.text("name", {
+        x, y: 70, font: "14px sans-serif", value: "Team A", fill: "#137c72"
+      })
+    ]
+  }
+})
+```
+
+A blend starts from what the last tick **showed**, not from what a rollback later made of that tick:
+
+- **After a correction** the picture glides once, over one tick, from where the player saw a thing to where it really is. It does not jump back first.
+- **When the match skips a tick**, because it waits for the room, is paused or is `frozen`, it shows the same state twice and stands still.
+- **A scene that has just appeared** is drawn where it is. That is also true of a new match in the place of an old one.
+
+A teleport is blended like any other movement. Read `get` instead of `lerp` for a tick in which a thing should jump.
+
+## Resolve every player in one scene
+
+Some rules need the controls of all players at the same moment. In a fighting game, two punches in one tick must both land. Leave out the key, so that all members share one scene, and read `$.seats` in `step`.
+
+```ts
+const Fists = Input.actions("Fists", {
+  Punch: Input.button([Input.key("KeyF")]),
+  Guard: Input.button([Input.key("KeyG")])
+})
+const Duel = Scene.simulation({
+  name: "Duel", input: Fists,
+  model: Schema.Struct({
+    fighters: Schema.Array(Schema.Struct({ health: Schema.Int, punching: Schema.Boolean }))
+  })
+})
+const DuelLogic = Duel.logic({
+  init: () => ({ fighters: [0, 1].map(() => ({ health: 10, punching: false })) }),
+  step: $ => $.evolve({
+    fighters: before => before.map(({ health }, slot) => {
+      const mine = $.seats[slot]?.input, theirs = $.seats[1 - slot]?.input
+      // A held punch lands once, in the tick it starts.
+      const hit = theirs?.Punch && !before[1 - slot]?.punching && !mine?.Guard
+      return { health: hit ? health - 1 : health, punching: mine?.Punch ?? false }
+    })
+  })
+})
+const duel = Session.online(DuelLogic, { room: "practice", seats: 2 })
+```
+
+`$.seats` has one entry for each member, in slot order: `{ slot, player, input }`. `input` has the same names as `$.input`, with the values of that member alone. In this scene `$.input` holds the strongest value that any member gave, so it cannot tell who punched.
+
+- **A member who sends nothing** has an entry with neutral values: 0 for an axis and `false` for a button. So does an opening member who dropped out, and a control reads neutral while another scene captures it from that member.
+- **A member who left the roster** has no entry, and the members after them move up one slot. In an online match only a member [admitted later](#membership-changes) can leave. When members can leave, keep state by `player` and not by `slot`.
+- **A choice** is not in `input`. Handle it in `on`, where `$.player` is the member who made it.
+
+Keep one scene per `Player.Id` when each player has rules and state of their own, such as a car in a race. A scene of its own appears when its player joins and goes when they leave, and it cannot read another player's controls by mistake.
+
 ## Define the rules
 
 - `seats` is the number of members the match starts with. `maxPlayers` lets the room admit more. See [membership](#membership-changes).
@@ -183,7 +348,16 @@ The browser host and [`SessionHost.pace`](/guides/server/) do this for you. Do i
 2. Call `client.advance(frame)` once per tick with the frame sampled from the device. It applies what the host confirmed. Then it predicts zero, one or two ticks to hold the measured lead. The frame of a skipped tick is folded into the next one, so no press and no turn of the wheel is lost. A doubled tick repeats what is held and neither of those.
 3. Draw `client.session.model(Scene)`. It reads the prediction. `Session.at(client.session.confirmed)` reads the commit every machine agrees on, for the score and the result.
 
-`client.tick(frame)` always runs one tick and leaves the pace to you. `client.settle` only applies what has arrived. `session.progress()` reports the confirmed and the predicted tick, the rollbacks, the number of ticks a correction changed, and the members whose frames are missing.
+`client.tick(frame)` always runs one tick and leaves the pace to you. `client.settle` only applies what has arrived.
+
+`session.progress()` reports how the prediction is doing:
+
+- `confirmed` and `predicted` are the newest tick of each state.
+- `rollbacks` counts the corrections since the session started, and `mispredicted` the confirmed ticks that a correction changed.
+- `corrected` is the latest correction. `tick` is the first tick it ran again. `depth` is how many ticks it ran again, up to the newest predicted one. A frame for tick 5 that contradicts the prediction when tick 12 is the newest gives `{ tick: 5, depth: 8 }`. It is `undefined` until the first correction.
+- `missing` lists the members whose frame for the newest tick has not arrived.
+
+A player feels a deep correction more than several shallow ones, so show `corrected.depth` in a network display. The totals hide it. It stays until the next correction, so compare `rollbacks` with the last value you read to see whether there was a new one.
 
 ## Hold a measured lead
 
@@ -206,7 +380,74 @@ The lead never exceeds `maxPrediction`, 12 ticks by default. When a round trip t
 - Presses, choices and turns of the wheel still happen, later than the player made them.
 - When confirmations stop arriving, the client predicts to the end of its window and waits there.
 
-Raise `maxPrediction` on the host and on every client to give the player more room. The values must be equal. A larger window also lets one correction re-run more ticks.
+Raise `maxPrediction` on the host and on every client to give the player more room. A larger window also lets one correction re-run more ticks. In a scene tree the room tells the client, next to the signature:
+
+```ts
+/** What both ends must agree on. */
+const far = { signature: "race/1", maxPrediction: 24 }
+
+// On the server
+const open = (room: string) =>
+  SessionHost.host(Session.online(TrackLogic, { room, seats: 2 }), { match: room, ...far })
+
+// In the page
+const FarRoom = Layer.succeed(Session.Transport)(Session.Transport.of({
+  join: room => Effect.map(Transport.connect("wss://example.com/" + room), connection => ({
+    connection, member: "0", ...far
+  }))
+}))
+```
+
+`SessionHost.join` takes the same option. The values must be equal. A client with another one is refused, and its link is `lost` with a reason such as `Expected maxPrediction 12, not 24`: its own value, then the one of the host.
+
+## Pause a match together
+
+`frozen` on `Session.online` asks the room to pause the match for everybody. It is live, like `frozen` on `Session.local`, so one flag in the tree can pause a game offline and online. The host decides, and it allows no pause unless you give it one:
+
+```ts
+/** On the server. Each member may use 30 seconds over the whole match. */
+const pausable = SessionHost.host(Session.online(TrackLogic, { room: "practice", seats: 2 }), {
+  match: "practice", signature: "race/1", pause: { seconds: 30 }
+})
+
+// In the page
+const Menu = Input.actions("Menu", { Pause: Input.button([Input.key("Escape")]) })
+const Table = Scene.local({
+  name: "Table", model: Schema.Struct({ open: Schema.Boolean }), input: Menu
+})
+const TableLogic = Table.logic({
+  init: () => ({ open: false }),
+  on: { Pause: $ => $.evolve({ open: open => !open }) },
+  children: ({ model }) => ({
+    race: Session.online(TrackLogic, { room: "practice", seats: 2, frozen: model.open })
+  })
+})
+const TableView = Browser.scene(TableLogic).make({
+  view: (h, { open }) => {
+    const paused = h.links.race?.paused
+    return h.main(
+      h.p.attr("role", "status").children(
+        paused ? `Player ${paused.by} paused the match` : open ? "The match goes on" : ""
+      ),
+      paused && h.p(`${paused.left} seconds left`)
+    )
+  }
+})
+```
+
+`h.links.race.paused` is set on every machine while the match is paused, and `status` stays `"live"`. `by` is the member the match waits for. `left` is the number of whole seconds until the match goes on without them. A player whose request had no effect sees their own menu and no `paused`, so tell them that the match goes on.
+
+- **Every machine stops at the same tick.** The host names a tick one prediction window ahead, and everybody plays on to it. With the default window at 60 ticks a second, the match stops about 0.2 seconds after the request reaches the host. No rollback is needed to stop or to go on, and every client keeps its lead.
+- **The simulation does not notice.** Timers, `$.tick`, systems and physics stand still. A recording holds no trace of the pause.
+- **What a player does during the pause is dropped.** It does not happen when the match goes on.
+- **The allowance belongs to the member.** It runs from the moment the host announces the pause, so a player who pauses again and again uses it up as well. A new connection does not refill it. When it is used up, the match goes on and further requests have no effect.
+- **A player who leaves pauses nothing.** When the link of the player who paused closes, the match goes on.
+- **Two players can ask at once.** When the first one lets go, the match stays paused for the other and uses the other's allowance.
+- **A lost request is repeated.** A client asks again until the host's answer matches what the player wants. A spectator cannot ask. Nor can a member the server plays itself through `advance(frames)`, because only a link carries a request.
+
+A client you drive by hand calls `client.freeze(true)` and `client.freeze(false)`, and reads `client.paused`. The request leaves with the next `client.advance`. `host.paused` says the same on the server.
+
+Write the pause into the rules instead when the rules decide about it, such as a timeout that a team may call twice. The match then ticks on, so every `step`, timer, cooldown and system has to check for the pause itself.
 
 ## Transport and recovery
 

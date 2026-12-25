@@ -37,20 +37,41 @@ const rules: readonly Sabotage[] = [
   // A replicated peer: what it sends, and what the tree is given of what it hears
   { rule: "a peer skips the ticks between its first view and its lead",
     breaks: "sends a frame for every tick after its first view", file: "replication/peer.ts",
-    edits: [["          sent = Math.max(sent + 1, view!.tick + 1)", "          sent = Math.max(sent + 1, view!.tick + lead)"]] },
+    edits: [["          const tick = Math.max(sent + 1, view!.tick + 1)", "          const tick = Math.max(sent + 1, view!.tick + lead)"]] },
   { rule: "a held peer forgets what the held ticks would have sent",
     breaks: "reaches a shared scene once, and is not lost while the peer holds", file: "replication/peer.ts",
     edits: [["            carried = next\n", "            void next\n"]] },
   { rule: "a tick without news moves the last step again", breaks: "holds still on a tick that brought no news",
     file: "internal/kernel/local.ts",
-    edits: [["        shown.before = shown.view\n", "        if (shown.view !== shown.peer.latest()) shown.before = shown.view\n"]] },
+    edits: [["      earlier = latest\n",
+      "      const news = [...replicas.values()].some(({ peer, view }) => peer.latest() !== view)\n" +
+        "      if (news || replicas.size === 0) earlier = latest\n"]] },
   { rule: "a replicated child asks the room for a station even when it wants none",
     breaks: "asks the room for no station", file: "internal/kernel/local.ts",
-    edits: [["      const given = yield* transport.join(room, { seats: child.session.seats })",
-      "      const given = yield* transport.join(room, { seats: count })"]] },
+    edits: [["      const given = yield* transport.join(room, asked(child, child.session.seats))",
+      "      const given = yield* transport.join(room, asked(child, count))"]] },
   { rule: "a replicated node holds no station, so this machine's controls reach nothing",
     breaks: "shows the chart its member was sent", file: "internal/kernel/local.ts",
     edits: [["seats: shown.peer.player === null ? [] : [{ seat: talking.get(path) ?? 0, player: shown.peer.player }]", "seats: []"]] },
+
+  // What a tree asks its room for, and what it takes from the answer
+  { rule: "a child that names another room stays in the old one", breaks: "leaves the old room and joins the new one",
+    file: "internal/kernel/contract.ts",
+    edits: [["        ...(child.session?.room !== undefined && { room: child.session.room })\n", ""]] },
+  { rule: "a room named like a path takes the place of what is on that path", breaks: "tells two children apart by their rooms",
+    file: "internal/kernel/program.ts", edits: [["room.replace(/[%/@]/g, encodeURIComponent)", "room"]] },
+  { rule: "a new match is drawn as moving on from the last one in its room",
+    breaks: "starts afresh in a room it comes back to", file: "internal/kernel/local.ts",
+    edits: [["      sessions: new Map([...sessions.keys(), ...replicas.keys()].map(path => [path, newest(path)!]))",
+      "      sessions: new Map([...latest.sessions, ...[...sessions.keys(), ...replicas.keys()]\n" +
+        "        .map(path => [path, newest(path)!] as const)])"]] },
+  { rule: "a room is given the props as the page holds them", breaks: "is the name of the scene, and its props",
+    file: "internal/kernel/local.ts",
+    edits: [["Schema.encodeUnknownSync(Schema.toCodecJson(props))(session.props)",
+      "Schema.encodeUnknownSync(Schema.toType(props))(session.props) as never"]] },
+  { rule: "a page predicts twelve ticks whatever its room says", breaks: "is how far the page predicts",
+    file: "internal/kernel/local.ts",
+    edits: [["        ...(given.maxPrediction !== undefined && { maxPrediction: given.maxPrediction }),\n", ""]] },
 
   // Views
   { rule: "inertness is decided by place instead of by having a view", breaks: "rebinds one seat",
@@ -97,7 +118,7 @@ const rules: readonly Sabotage[] = [
     edits: [["      ...(at.state !== at.confirmed && { predicted: nodesOf(running, at.state) }),\n", ""]] },
   { rule: "a view inside a session takes its prediction for confirmed",
     breaks: "draws a scene of the session as it is predicted", file: "internal/kernel/local.ts",
-    edits: [["model: behind.find(live)?.node.model", "model: live.node.model"]] },
+    edits: [["model: agreed?.node.model", "model: live.node.model"]] },
   { rule: "a handler that asks for the prediction is told what is confirmed", breaks: "shows a local scene what is confirmed",
     file: "internal/kernel/program.ts",
     edits: [["const predicted = (live: Live) => predicting(trees, () => live, model)",
@@ -299,6 +320,20 @@ const rules: readonly Sabotage[] = [
     file: "internal/kernel/local.ts",
     edits: [["if (running?.plan.mode === \"local\") running.freeze(child.session.frozen)",
       "if (running?.plan.mode === \"local\") running.freeze(running.plan.frozen)"]] },
+  { rule: "a tree cannot pause a match that others share", breaks: "pauses an online one for everybody",
+    file: "internal/kernel/local.ts",
+    edits: [["        else (clients.get(path) ?? replicas.get(path)?.peer)?.freeze(child.session.frozen)\n", ""]] },
+  { rule: "a tree cannot pause a replicated match", breaks: "pauses a replicated one for everybody",
+    file: "internal/kernel/local.ts",
+    edits: [["(clients.get(path) ?? replicas.get(path)?.peer)?.freeze", "clients.get(path)?.freeze"]] },
+  { rule: "the link of an online session says nothing of a pause", breaks: "pauses an online one for everybody",
+    file: "internal/kernel/local.ts", edits: [["          tell(path, client.paused)\n", ""]] },
+  { rule: "the link of a replicated session says nothing of a pause", breaks: "pauses a replicated one for everybody",
+    file: "internal/kernel/local.ts", edits: [["        else tell(path, shown.peer.paused)\n", ""]] },
+  { rule: "a link says that the match is paused after it went on", breaks: "pauses an online one for everybody",
+    file: "internal/kernel/local.ts", edits: [["if (paused !== told) links.set", "if (paused && paused !== told) links.set"]] },
+  { rule: "a replicated peer plays on while the match stands still", breaks: "pauses a replicated one for everybody",
+    file: "replication/peer.ts", edits: [["          if (tick > pause.at) {", "          if (tick > Infinity) {"]] },
   // A machine plays one member of a room, whoever else the roster holds.
   { rule: "a view inside an online session takes the whole roster for its own stations",
     breaks: "shows a view inside the match the one station this machine plays",
@@ -340,8 +375,8 @@ const rules: readonly Sabotage[] = [
     edits: [["if (grabbed.has(event.pointerId) && !event.composedPath()", "if (grabbed.size < 0 && !event.composedPath()"]] },
   { rule: "a missing renderer is a bug of the game", breaks: "a renderer the machine does not have", page: true,
     file: "internal/kernel/paint.ts",
-    edits: [["yield* Effect.mapError(panel.open(canvas), cause =>\n          cause instanceof Unavailable ? cause : new Unavailable({ backend: name, cause }))",
-      "yield* panel.open(canvas)"]] },
+    edits: [["yield* Effect.mapError(panel.open(canvas, sized()), cause =>\n          cause instanceof Unavailable ? cause : new Unavailable({ backend: name, cause }))",
+      "yield* panel.open(canvas, sized())"]] },
   { rule: "each draws the first child only", breaks: "two placements of one scene hear only their own player", page: true,
     file: "internal/kernel/screen.ts", edits: [["found.map(one => show(", "found.slice(0, 1).map(one => show("]] },
   { rule: "a frame draws the commit before its own tick", breaks: "a frame draws the commit its own tick just made",
@@ -351,12 +386,12 @@ const rules: readonly Sabotage[] = [
 
 const suites = [
   "test/harbor-local.test.ts", "test/scene-local.test.ts", "test/scene-kernel.test.ts",
-  "test/scene-online.test.ts", "test/scene-memory.test.ts", "test/scene-link.test.ts",
+  "test/scene-online.test.ts", "test/scene-memory.test.ts", "test/scene-link.test.ts", "test/scene-joining.test.ts",
   "test/scene-seats.test.ts",
   "test/scene-policy.test.ts", "test/scene-feeds.test.ts", "test/scene-save.test.ts",
   "test/scene-paint.test.ts", "test/scene-audio.test.ts", "test/scene-replica.test.ts",
   "test/scene-confirmed.test.ts", "test/scene-steering.test.ts",
-  "test/timers.test.ts", "test/actions.test.ts"
+  "test/timers.test.ts", "test/actions.test.ts", "test/scene-pause.test.ts"
 ]
 
 const pages = ["test/browser/input.test.ts", "test/browser/scene-renderers.test.ts"]

@@ -9,6 +9,7 @@ import * as Schema from "effect/Schema"
 import type * as Scope from "effect/Scope"
 import type * as Stream from "effect/Stream"
 import type * as Command from "../../commands/Command.js"
+import type { Seated } from "../../ecs/System.js"
 import {
   type Action, type Buttons, type Captures, type Choices, type DataOf, type Group, type Pressable, type Values
 } from "../../input/actions.js"
@@ -16,6 +17,7 @@ import type * as Message from "../../Message.js"
 import type * as World from "../world.js"
 import { sync } from "../data.js"
 import { pressable } from "../input.js"
+import { jsonOf } from "../json.js"
 import { Id as PlayerId } from "../../Player.js"
 import type { Child as Selection_, Model, Record_, Transition as Change, Turn } from "./records.js"
 import { DraftOf, draftOf } from "./turn.js"
@@ -213,6 +215,55 @@ type OtherState<S extends Shape, U> = S["tier"] extends "local" ? Predicting<U> 
 export type Reading<S extends Shape, U, Also> = ReadingOf<S, U | { readonly [I in keyof Also]: Optional<Also[I]> }>
 type ReadingOf<S extends Shape, U> = Reader<U> & OtherState<S, U>
 
+/** A scene with a key, which stands for many. A read of it names one member. */
+type Collection = Contract<Shape & { readonly key: {} }>
+
+/** Blend one number of a model. Without a scene before it, `read` is given the model of the view's own scene. */
+interface LerpOwn<S extends Shape, A> {
+  (read: (model: S["model"]) => number): A
+}
+
+/** Blend one number of what a scene shares, read as `get` beside it reads that scene. */
+interface LerpUsed<U> {
+  <C extends Exclude<Readable<Used<U>>, Collection>>(scene: C, read: (shared: ShapeIn<C>["shares"]) => number):
+    C extends Mandatory<U> ? number : number | undefined
+  <C extends Extract<Readable<Used<U>>, Collection>>(
+    scene: C, key: ShapeIn<C>["key"], read: (shared: ShapeIn<C>["shares"]) => number
+  ): number | undefined
+}
+
+/** The same for the state of a session that this view does not read by itself. */
+interface LerpSession<U> {
+  <C extends Exclude<Extract<Readable<Used<U>>, Visible<"simulation">>, Collection>>(
+    scene: C, read: (shared: ShapeIn<C>["shares"]) => number
+  ): number | undefined
+  <C extends Extract<Readable<Used<U>>, Visible<"simulation"> & Collection>>(
+    scene: C, key: ShapeIn<C>["key"], read: (shared: ShapeIn<C>["shares"]) => number
+  ): number | undefined
+}
+
+/**
+ * `lerp` beside every read of a view that is drawn between two ticks, which is a renderer's. An HTML view is drawn once
+ * per commit and has nothing to blend.
+ */
+export type Blending<S extends Shape, U, Also> =
+  BlendingOf<S, U | { readonly [I in keyof Also]: Optional<Also[I]> }>
+type BlendingOf<S extends Shape, U> = {
+  /**
+   * One number at `alpha` between the previous tick and this one, for smooth motion on any display.
+   *
+   * `h.lerp(m => m.x)` reads this scene's model. `h.lerp(Duel, m => m.x)` reads what a scene in `uses` shares, as
+   * `h.get(Duel)` does, and `h.lerp(Boat, key, m => m.x)` one member of a collection. It is `undefined` where `get` is.
+   *
+   * The previous model is the one this read gave at the last tick, **as it was shown then**. A rollback does not
+   * rewrite it, so a correction is one glide from what the player saw to what is right. When a session runs no tick,
+   * the two are the same and the scene stands still. A scene that was not there is shown where it is.
+   */
+  readonly lerp: LerpOwn<S, number> & LerpUsed<U>
+} & (S["tier"] extends "local"
+  ? { readonly predicted: { readonly lerp: LerpSession<U> } }
+  : { readonly confirmed: { readonly lerp: LerpOwn<S, number | undefined> & LerpSession<U> } })
+
 /** What one scene may send another. From outside, only a player's input reaches a simulation. */
 type Sendable<From extends Tier, C> = From extends "local"
   ? ShapeIn<C>["tier"] extends "local" ? ShapeIn<C>["accepts"]
@@ -306,6 +357,11 @@ interface Own<S extends Shape> extends Common<S> {
   readonly dt: number
   /** The value of each action after routing. Neutral while a scene elsewhere captures it. */
   readonly input: Values<S["input"]>
+  /**
+   * Every member of the roster in slot order, with what `input` holds for that member alone. In a local scene the
+   * members are the seats of this machine.
+   */
+  readonly seats: readonly Seated<Values<S["input"]>>[]
 }
 
 /** `$`: read-only state plus the transitions. Returning `$` itself keeps the model. */
@@ -501,6 +557,20 @@ interface Implemented {
 export const compiledOf = (contract: unknown): Compiled | undefined => (contract as Partial<Carrier>)[Held]
 export const recordOf = (logic: unknown): Record_ | undefined => (logic as Partial<Implemented>)[Rules]
 
+const propsOf = (logic: AnyLogic) => compiledOf(logic.contract)?.options.props
+
+/** The props of a scene as JSON, which is how they leave this machine. Without a schema they stay as they are. */
+export function encodeProps(logic: AnyLogic, props: Model): Schema.Json {
+  const schema = propsOf(logic)
+  return schema ? jsonOf(schema).encode(props) : props as Schema.Json
+}
+
+/** What `encodeProps` wrote, as the scene reads it. */
+export function decodeProps(logic: AnyLogic, props: Schema.Json): Model {
+  const schema = propsOf(logic)
+  return (schema ? jsonOf(schema).decode(props) : props) as Model
+}
+
 const idsOf = (group: Group | undefined) => Object.freeze({ ...group }) as Readonly<Record<string, Action>>
 
 const capturedIds = (captures: Captures | undefined): "all" | readonly string[] | undefined => {
@@ -531,7 +601,7 @@ const decoderOf = (messages: readonly Message.Any[] | undefined) => {
     if (made === undefined || body instanceof (made as unknown as new (...args: never[]) => unknown)) return body
     let read = readers.get(tag)
     if (read === undefined) {
-      read = Schema.decodeUnknownSync(made)
+      read = jsonOf(made, "ignore").decode
       readers.set(tag, read)
     }
     return read(body)
@@ -615,6 +685,7 @@ class Handled extends Facade {
   readonly #turn: Turn
   readonly #ids: Compiled["ids"]
   #input: Readonly<Record<string, unknown>> | undefined
+  #seats: readonly Seated<Readonly<Record<string, unknown>>>[] | undefined
   constructor(turn: Turn, compiled: Compiled) {
     super(turn, compiled)
     this.#turn = turn
@@ -663,16 +734,22 @@ class Handled extends Facade {
       all: (scene: { readonly name: string }) => all(scene.name)
     }
   }
-  get input() {
-    if (this.#input) return this.#input
-    const input: Record<string, unknown> = {}
+  #values(read: (action: string) => number) {
+    const values: Record<string, unknown> = {}
     for (const name of Object.keys(this.#ids)) {
       const { id, control } = this.#ids[name]!
       if (control._tag === "Choice") continue
-      const value = this.#turn.input(id)
-      input[name] = control._tag === "Axis" ? value : value !== 0
+      const value = read(id)
+      values[name] = control._tag === "Axis" ? value : value !== 0
     }
-    return this.#input = input
+    return values
+  }
+  get input() {
+    return this.#input ??= this.#values(id => this.#turn.input(id))
+  }
+  get seats() {
+    return this.#seats ??= this.#turn.roster.map((player, slot) =>
+      ({ slot, player: player as PlayerId, input: this.#values(id => this.#turn.inputOf(player, id)) }))
   }
 }
 
@@ -711,7 +788,7 @@ function picked(selected: Readonly<Record<string, unknown>>): readonly Selection
         readonly key?: unknown
         readonly props?: Model
         readonly mount?: string
-        readonly session?: unknown
+        readonly session?: { readonly room?: string | undefined }
       } | false | null
       if (!child || child.logic === undefined) continue
       const scene = recordOf(child.logic)
@@ -723,7 +800,8 @@ function picked(selected: Readonly<Record<string, unknown>>): readonly Selection
         ...(child.key !== undefined && { key: String(child.key) }),
         ...(child.props !== undefined && { props: child.props }),
         // The whole child, because only a host that opens the session needs its logic and its plan.
-        ...(child.mount === "session" && { session: child })
+        ...(child.mount === "session" && { session: child }),
+        ...(child.session?.room !== undefined && { room: child.session.room })
       })
     }
   }

@@ -62,8 +62,11 @@ const play = (element: Element) => Effect.scoped(Browser.run(Browser.game(Rink),
 | `padAxis("LeftX", { deadZone, curve })` | A gamepad stick. |
 | `pointer("x")` | A mouse or pen over the mounted element. The left or top edge is −1 and the center is 0. |
 | `pointer("x", { zone })` | The same inside one region, given as `{ x, y, width, height }` in fractions from the top left. A finger that is down in the region moves it too. |
+| `pointer("x", { zone, hover: false })` | The same, but 0 until a finger or a mouse or pen button goes down in the region. It follows that pointer until it lifts. Use it for [a stick on the screen](#put-a-stick-on-the-screen). |
 | `pointer("x", { surface: true })` | The position on the canvas under the pointer. It is 0 while the pointer is over the page around it. |
 | `wheel("y")` | The notches turned since the last tick, one at most. |
+
+A view turns a position on the canvas into its own units with `h.size`, as in `(h.input.X + 1) / 2 * h.size[0]`. That also holds for a panel that [fills its element](/guides/renderers/#fill-the-window).
 
 A wheel says how far it turned. Every other source says where the axis is. Add up a wheel axis in `step`, as in `zoom: zoom => zoom + $.input.Zoom`. An online session counts every notch once, whether it skips a tick or [runs two for one sample](/guides/multiplayer/#drive-the-two-clocks).
 
@@ -159,6 +162,59 @@ Move the stick toward the center. Inside the shaded dead zone, `Steer` stays at 
 <Analog />
 
 The value leaves the dead zone from zero, and full deflection stays full. The host shapes the stick when it samples the device, before the strongest source is chosen. A drifting stick therefore never beats a key.
+
+## Put a stick on the screen
+
+An on-screen stick is two axes over one zone. Give both `hover: false`, and draw the knob from the values they read.
+
+```ts
+import { Schema } from "effect"
+import { Input, Scene } from "arcadekit"
+import { Canvas } from "arcadekit/browser"
+import { Vec2 } from "arcadekit/math"
+
+const base = { x: 60, y: 130, radius: 36 }
+/** The square around the base, in fractions of a canvas of 320 by 180. */
+const zone = {
+  x: (base.x - base.radius) / 320, y: (base.y - base.radius) / 180,
+  width: 2 * base.radius / 320, height: 2 * base.radius / 180
+}
+
+const Stick = Input.actions("Stick", {
+  X: Input.axis([Input.keys("KeyA", "KeyD"), Input.pointer("x", { zone, hover: false })]),
+  Y: Input.axis([Input.keys("KeyW", "KeyS"), Input.pointer("y", { zone, hover: false })])
+})
+
+/** The corners of the square are farther away than the rim of the stick. */
+const tilt = ({ X, Y }: { readonly X: number; readonly Y: number }) => {
+  const stick = Vec2.make(X, Y)
+  return Vec2.scale(stick, 1 / Math.max(1, Vec2.length(stick)))
+}
+
+const Walker = Scene.simulation({ name: "Walker", input: Stick, model: Schema.Struct({ at: Vec2.schema }) })
+const WalkerLogic = Walker.logic({
+  init: () => ({ at: Vec2.make(160, 90) }),
+  step: $ => $.evolve({ at: at => Vec2.add(at, Vec2.scale(tilt($.input), 60 * $.dt)) })
+})
+
+const WalkerView = Canvas.scene(WalkerLogic).make({
+  size: [320, 180],
+  view: (h, { at }) => {
+    const knob = Vec2.add(base, Vec2.scale(tilt(h.input), base.radius))
+    return [
+      h.circle("walker", { x: at.x, y: at.y, radius: 8, fill: "teal" }),
+      h.circle("base", { ...base, fill: "lightgray" }),
+      h.circle("knob", { x: knob.x, y: knob.y, radius: 14, fill: "gray" })
+    ]
+  }
+})
+```
+
+A stick turns hover off because a mouse that only rests over it must not move the character, and a paddle leaves it on because it follows the mouse without a press.
+
+- A press belongs to the zone it began in. A thumb may slide off the stick and still steers. One that slides onto it does not.
+- The knob returns to the center when the thumb lifts.
+- A zone is a region of the mounted element. Let the canvas cover that element, or the stick is not where the player sees it.
 
 ## Turn a stick by the camera
 
@@ -263,7 +319,7 @@ export const Pilot = Input.actions("Pilot", {
 })
 ```
 
-`Session.local(logic, { seats: 2 })` puts both seats into the simulation. Each seat becomes one player of its roster. A scene keyed by `Player.Id` reads its own player's controls in `$.input`, so most games never look up another player's input. The option `pads: { 0: 0, 1: 1 }` pairs seats with gamepads. An unpaired seat reads every gamepad.
+`Session.local(logic, { seats: 2 })` puts both seats into the simulation. Each seat becomes one player of its roster. A scene keyed by `Player.Id` reads its own player's controls in `$.input`, so most games never look up another player's input. A scene that all players share reads the controls of each one from `$.seats`. See [Resolve every player in one scene](/guides/multiplayer/#resolve-every-player-in-one-scene). The option `pads: { 0: 0, 1: 1 }` pairs seats with gamepads. An unpaired seat reads every gamepad.
 
 In a view, `h.seats` lists each seat and the player it controls.
 

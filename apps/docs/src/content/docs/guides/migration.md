@@ -5,7 +5,7 @@ topics: [core, browser, server]
 
 This release replaces the scene runtime. A game is now one tree of scenes. A scene is a **simulation**, which every machine runs and agrees on, or **local**, which exists on one machine. [Compose scenes](/guides/composition/) explains the two.
 
-Every game needs edits. Saves, recordings and network packets from earlier versions are refused, so finish running matches and drop old recordings before you deploy. Checkpoints use format 5, recordings use format 10 and peers speak wire version 9.
+Every game needs edits. Saves, recordings and network packets from earlier versions are refused, so finish running matches and drop old recordings before you deploy. Checkpoints use format 5, recordings use format 10 and peers speak wire version 10.
 
 The tables list the names from the main branch before this change. Where the published `1.0.0-alpha.2` used another name, [the last section](#names-only-alpha-2-had) has it.
 
@@ -81,10 +81,11 @@ A press used to submit a message. Now it is input, like everything a player does
 | `Input.vector()` | Two axes. Clamp the pair in the scene when diagonals must not be faster. |
 | `onPress`, `triggers` on a view | `on: { Turn: $ => ... }` on the logic |
 | `Input.mouse()`, `Input.touch()` | `Input.press({ device: "mouse" })`, `Input.press({ device: "touch" })` |
+| `Input.touchAxis(axis, zone)` for a stick on the screen | `Input.pointer(axis, { zone, hover: false })`, which a resting mouse does not move |
 | `Input.any(a, b)`, `Input.strongest(a, b)` | List both sources |
 | `Input.analog(source, options)` | `deadZone` and `curve` on `Input.padAxis` |
 | `Input.touch(zone)`, `Input.touchAxis(axis, zone)` | `zone` on `Input.press` and `Input.pointer`, in fractions of the mounted element |
-| `$.inputOf(id)`, `$.player.input` | A scene keyed by `Player.Id` reads its own player in `$.input`. A system lists its controls in `actions` and reads each player's from `seats`. |
+| `$.inputOf(id)`, `$.player.input` | A scene keyed by `Player.Id` reads its own player in `$.input`. A scene that all players share reads each player's from `$.seats`. A system lists its controls in `actions` and reads each player's from `seats`. |
 | Profile selection and patches | `Input.Bindings`, a local scene you read and message. See [rebinding](/guides/input/#rebind-controls). |
 
 ## Views

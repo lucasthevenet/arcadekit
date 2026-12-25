@@ -15,7 +15,7 @@ const RinkView = Vgpu.configure({ background: 0x20233f }).scene(RinkLogic).make(
 const run = Effect.scoped(Browser.run(Browser.game(RinkView), element, { actions: [Pad] }))
 ```
 
-A view receives `(h, model)`. Return drawing nodes and child placements together in paint order, and `null` to skip a node. To draw a tree on one surface, draw each child the logic selected with `h.children.track(Track)`, where `Track` is `Vgpu.scene(TrackLogic).make({ view })`. Children inherit the root's `size` and paint in placement order. `Browser.game` opens one simulation and plays it. A game with menus has a `Scene.local` root of its own. See [Compose scenes](https://arcadekit.dev/guides/composition/). The adapter submits a single vgpu frame with the visible panels in order. Each panel has its own set of unique keys.
+A view receives `(h, model)`. Return drawing nodes and child placements together in paint order, and `null` to skip a node. To draw a tree on one surface, draw each child the logic selected with `h.children.track(Track)`, where `Track` is `Vgpu.scene(TrackLogic).make({ view })`. Children inherit the root's `size` and paint in placement order. `size: "fill"` follows the element instead, for a [full window](https://arcadekit.dev/guides/renderers/#fill-the-window). `Browser.game` opens one simulation and plays it. A game with menus has a `Scene.local` root of its own. See [Compose scenes](https://arcadekit.dev/guides/composition/). The adapter submits a single vgpu frame with the visible panels in order. Each panel has its own set of unique keys.
 
 - `h.rect`, `h.circle` and `h.sprite` use logical pixels. Circles use their center. Rectangles and sprites use their top-left corner, with rotation in radians about their center. Use `withAssets` to load bitmaps and `frame: [x, y, width, height]` for an atlas region.
 - `h.batch(key, image, count, write)` writes into a reusable instance buffer. Pass `null` for colored rectangles. Each callback receives a reset scratch row and its index. Set `x`, `y`, `width`, `height`, `tint`, `alpha` and `rotation` directly. Do not hold onto the row.
@@ -42,5 +42,16 @@ const RinkView = Vgpu.scene(RinkLogic).make({
 ```
 
 `Vgpu.configure` accepts `init` options for vgpu, `background`, `pixelRatio`, `antialias`, `scaleMode`, `onError` and `beforeRender(gpu, surface)`. The adapter requests a fresh device on loss and rebuilds from the latest frame and leased images. Recreate any caller-owned GPU resources for a new device. Closing the scope disposes the surface, pipelines, textures, buffer and device.
+
+Three more settings describe the canvas itself. Shapes, sprites, effects and custom draws work with any combination of them.
+
+```ts
+const vivid = Vgpu.configure({ format: "rgba16float", colorSpace: "display-p3" })
+const overlay = Vgpu.configure({ alphaMode: "premultiplied" })
+```
+
+- `format` is the pixel format, by default the one the browser prefers. `"rgba16float"` keeps values that 8 bits would round or clamp.
+- `colorSpace` is `"srgb"` or `"display-p3"`. Fills, tints, the background and shader output are numbers in that space. Images are converted to it and keep their colors.
+- `alphaMode: "premultiplied"` without a `background` lets the page show through wherever nothing is drawn. The canvas is otherwise cleared to the background, which is opaque.
 
 If startup fails, `Browser.run` fails with the `Renderer.Unavailable` of the panel. You can choose another adapter explicitly. Use a fresh canvas when switching context types. TypeScript projects using NodeNext or exact optional properties may need `skipLibCheck` for vgpu 0.6 and wgpu-matrix.
