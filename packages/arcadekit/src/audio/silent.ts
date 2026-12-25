@@ -59,12 +59,13 @@ export function makeSilent(settings: SilentSettings = {}) {
         const last = Effect.gen(function*() {
           let left = durationMs
           while (true) {
-            const [since, pace] = [clock.currentTimeMillisUnsafe(), rate]
+            const since = yield* Clock.currentTimeMillis
+            const pace = rate
             const over = yield* Effect.raceFirst(
               Effect.as(Effect.sleep(left / pace), true), Effect.as(Deferred.await(changed), false)
             )
             if (over) return
-            left = Math.max(0, left - (clock.currentTimeMillisUnsafe() - since) * pace)
+            left = Math.max(0, left - ((yield* Clock.currentTimeMillis) - since) * pace)
           }
         })
         return Effect.succeed({

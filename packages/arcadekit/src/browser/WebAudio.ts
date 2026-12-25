@@ -58,6 +58,16 @@ interface Faded<T extends AudioNode> {
   readonly fade: ReturnType<typeof fader>
 }
 
+/**
+ * Puts a node between two others while they play. The old path goes last, because a source that leads nowhere stands
+ * still, and a loop would stay behind the others from then on.
+ */
+function insert(from: AudioNode, node: AudioNode, to: AudioNode) {
+  node.connect(to)
+  from.connect(node)
+  from.disconnect(to)
+}
+
 /** Open at first. At half the sample rate it changes nothing, so it can join a sound that is playing. */
 function lowpass(ctx: AudioContext) {
   const node = ctx.createBiquadFilter()
@@ -157,10 +167,8 @@ function device(ctx: AudioContext) {
       if (!filter) {
         item.filter = filter = lowpass(ctx)
         const { node } = filter
-        node.connect(parent(name))
-        for (const send of item.sends.values()) node.connect(send.node)
-        item.gain.node.disconnect()
-        item.gain.node.connect(node)
+        insert(item.gain.node, node, parent(name))
+        for (const send of item.sends.values()) insert(item.gain.node, node, send.node)
         item.output = node
       }
       filter.fade(frequency, ms)
@@ -224,9 +232,7 @@ function device(ctx: AudioContext) {
             if (!panner) {
               panner = ctx.createPanner()
               nodes.push(panner)
-              pan.disconnect()
-              pan.connect(panner)
-              panner.connect(output)
+              insert(pan, panner, output)
             }
             move(ctx, panner, position)
           }
@@ -240,9 +246,7 @@ function device(ctx: AudioContext) {
               if (!filter) {
                 filter = lowpass(ctx)
                 nodes.push(filter.node)
-                filter.node.connect(gain)
-                source.disconnect()
-                source.connect(filter.node)
+                insert(source, filter.node, gain)
               }
               filter.fade(frequency, ms)
             }
@@ -271,12 +275,13 @@ function device(ctx: AudioContext) {
           audio.crossOrigin = "anonymous"
           audio.preload = "none"
           audio.loop = options.loop
-          audio.playbackRate = options.rate
           audio.src = media.url
+          // An element cannot glide, and browsers refuse speeds beyond these. A new source sets the speed back to 1.
+          const rate = (value: number) => { audio.playbackRate = Math.min(16, Math.max(1 / 16, value)) }
+          rate(options.rate)
           return {
             ...controls(ctx.createMediaElementSource(audio)),
-            // An element cannot glide, and browsers refuse speeds beyond these.
-            rate: value => { audio.playbackRate = Math.min(16, Math.max(1 / 16, value)) },
+            rate,
             start: ended => Effect.tryPromise({
               try: async () => {
                 audio.onended = ended

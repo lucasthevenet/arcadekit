@@ -72,7 +72,7 @@ export interface Options {
   readonly priority?: number
   readonly pan?: number
   readonly rate?: number
-  /** Cutoff of a low-pass filter in hertz. A voice has none until this or `voice.lowpass` asks for one. */
+  /** Cutoff of a low-pass filter in hertz, at least 10. A voice has none until this or `voice.lowpass` asks for one. */
   readonly lowpass?: number
   readonly position?: Position
 }
@@ -124,9 +124,9 @@ export interface Voice {
   readonly awaitEnd: Effect.Effect<End>
   readonly stop: Effect.Effect<void>
   readonly fade: (gain: number, ms: number) => Effect.Effect<void>
-  /** Glide to another speed, where 1 is the recorded one. The pitch follows. A stream changes at once and keeps its pitch. */
+  /** Glide to another speed above 0, where 1 is the recorded one. The pitch follows. A stream changes at once and keeps its pitch. */
   readonly rate: (value: number, ms: number) => Effect.Effect<void>
-  /** Glide the cutoff of a low-pass filter to a frequency in hertz. 20000 lets everything through. */
+  /** Glide the cutoff of a low-pass filter to a frequency in hertz, at least 10. 20000 lets everything through. */
   readonly lowpass: (hertz: number, ms: number) => Effect.Effect<void>
   readonly pan: (value: number) => Effect.Effect<void>
   readonly spatial: (position: Position) => Effect.Effect<void>

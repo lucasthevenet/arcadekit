@@ -27,12 +27,15 @@ function limit(value: number) {
   return value
 }
 
-function number(value: number, name: string, min = 0, max = Infinity) {
+/** The largest 32-bit float. A device keeps its values as such and refuses larger ones. */
+const largest = 2 ** 128 - 2 ** 104
+
+function number(value: number, name: string, min = 0, max = largest) {
   if (!Number.isFinite(value) || value < min || value > max) throw new RangeError(`Invalid audio ${name}`)
   return value
 }
 
-const speed = (value: number) => number(value, "rate", Number.MIN_VALUE)
+const speed = (value: number) => number(value, "rate", 1e-6)
 const cutoff = (value: number) => number(value, "frequency", 10)
 
 function point(p: Position) {

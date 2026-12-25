@@ -77,7 +77,7 @@ it.live("voice controls, spatial listener and scope cleanup reach the driver exa
   }), { trace: event => log.push(event) })
 }, 4000)
 
-it.live("a voice has a filter only when asked for one, and a speed or cutoff out of range is refused", () => {
+it.live("a driver gets a cutoff to start with only when the options have one, and values out of range are refused", () => {
   const log: Audio.Trace[] = []
   return withAudio(Effect.gen(function*() {
     const voice = yield* Audio.play(sound, loop)
@@ -87,6 +87,8 @@ it.live("a voice has a filter only when asked for one, and a speed or cutoff out
     assert.equal(played[1]!.lowpass, 400)
     const wrong = [
       voice.rate(0, 10), voice.rate(-1, 10), voice.rate(Infinity, 10), voice.rate(1, -1),
+      // Too large and too small for the 32 bits of a device.
+      voice.rate(1e39, 10), voice.rate(1e-46, 10), voice.fade(1e39, 10),
       voice.lowpass(0, 10), voice.lowpass(NaN, 10), voice.lowpass(500, -1), Audio.play(sound, { lowpass: 0 })
     ]
     for (const action of wrong) {
@@ -98,7 +100,7 @@ it.live("a voice has a filter only when asked for one, and a speed or cutoff out
   }), { trace: event => log.push(event) })
 }, 4000)
 
-it.effect("without a device a one-shot ends sooner or later when its speed changes", () =>
+it.effect("without a device a one-shot ends earlier or later as its speed changes", () =>
   Effect.gen(function*() {
     const voice = yield* Audio.play(sound)
     // 400 ms pass at normal speed and 200 ms at half of it. The 500 ms that are left take 250 ms at double speed.

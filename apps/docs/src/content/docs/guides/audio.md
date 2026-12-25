@@ -130,12 +130,12 @@ export const wind = Effect.gen(function*() {
 
 Every change starts from the current value, so you can call it for every frame. With about 100 ms the sound follows without steps.
 
-- `voice.rate` changes speed and pitch together. 2 is an octave higher and twice as fast. A stream changes at once and keeps its pitch, and its speed stays between 1/16 and 16.
-- `voice.lowpass` takes a cutoff in hertz. A voice has no filter until the first call or the option `lowpass`, and 20000 lets everything through. Use the option when a sound starts muffled, because a call after `play` comes a moment too late.
+- `voice.rate` changes speed and pitch together. 2 is an octave higher and twice as fast, and the speed must be above 0. A stream changes at once and keeps its pitch, and its speed stays between 1/16 and 16.
+- `voice.lowpass` takes a cutoff in hertz, at least 10. A voice has no filter until the first call or the option `lowpass`, and 20000 lets everything through. Use the option when a sound starts muffled, because a call after `play` can come a moment too late.
 
 To muffle many sounds at once, use the filter of their bus.
 
-`Audio.silent({ trace })` reports these calls as `Rate` and `Filter` events. A one-shot ends sooner or later when its speed changes.
+`Audio.silent({ trace })` reports these calls as `Rate` and `Filter` events. A new speed counts at once there, whatever `ms` is. A one-shot then ends earlier when it plays faster and later when it plays slower.
 
 ## Put effects on a bus
 
