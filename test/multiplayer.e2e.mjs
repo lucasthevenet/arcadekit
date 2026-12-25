@@ -187,6 +187,15 @@ peers("a WebRTC link carries text both ways and delivers all it was given before
   })
 })
 
+peers("a WebRTC link opens although each browser breaks its first connection", async ({ pages: { host, guest } }) => {
+  for (const page of [host, guest]) await page.evaluate(() => checks.breakNextConnection())
+  const [sent, received] = await Promise.all([
+    host.evaluate(() => checks.sender(1_000, 200)), guest.evaluate(() => checks.receiver(200))
+  ])
+  assert.equal(sent.heard, "from the guest")
+  assert.equal(received.heard, "from the host")
+})
+
 peers("a WebRTC link refuses a string it cannot read", async ({ pages: { guest } }) => {
   for (const text of ["", "not base64!", btoa("not a description")]) {
     assert.deepEqual(await guest.evaluate(text => checks.unreadable(text), text), {

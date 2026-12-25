@@ -249,9 +249,10 @@ function peerSocket(pc: RTCPeerConnection, role: Role): WebSocketLike {
 const signalling = <A>(step: () => Promise<A>) =>
   Effect.tryPromise({ try: step, catch: cause => new Failure({ reason: "open", cause }) })
 
-function describe(pc: RTCPeerConnection, gatherTimeoutMs = 1_000) {
+const describe = (pc: RTCPeerConnection) => signalling(() => pc.setLocalDescription())
+
+function gather(pc: RTCPeerConnection, gatherTimeoutMs = 1_000) {
   return Effect.gen(function*() {
-    yield* signalling(() => pc.setLocalDescription())
     // A browser may never report that it is done, so the wait is bounded.
     yield* Effect.callback<void>(resume => {
       const check = () => { if (pc.iceGatheringState === "complete") resume(Effect.void) }
@@ -268,6 +269,7 @@ const learn = (pc: RTCPeerConnection, type: "offer" | "answer", text: string) =>
 
 function peer<E, R>(
   role: Role, options: PeerOptions,
+  begin: (pc: RTCPeerConnection) => Effect.Effect<void, Failure>,
   prepare: (pc: RTCPeerConnection) => Effect.Effect<Effect.Effect<void, Failure | E, R>, Failure | E, R>
 ): Effect.Effect<Connection, Failure | E, R | Scope.Scope> {
   return Effect.acquireRelease(
@@ -279,12 +281,17 @@ function peer<E, R>(
       catch: cause => new Failure({ reason: "open", cause })
     }),
     ({ socket }) => Effect.sync(() => socket.close())
-  ).pipe(Effect.flatMap(({ pc, socket }) => Effect.gen(function*() {
-    const letOtherEndSend = yield* prepare(pc)
-    const listen = webSocket(socket, { maxPacketBytes: 262_144, ...options })
-    const [connection] = yield* Effect.all([listen, letOtherEndSend], { concurrency: "unbounded" })
-    return connection
-  }).pipe(Effect.onError(() => Effect.sync(() => socket.close())))))
+  ).pipe(
+    Effect.tap(({ pc, socket }) => Effect.onError(begin(pc), () => Effect.sync(() => socket.close()))),
+    // Now and then Chromium makes a connection that refuses every description. Only another connection helps.
+    Effect.retry({ times: 2 }),
+    Effect.flatMap(({ pc, socket }) => Effect.gen(function*() {
+      const letOtherEndSend = yield* prepare(pc)
+      const listen = webSocket(socket, { maxPacketBytes: 262_144, ...options })
+      const [connection] = yield* Effect.all([listen, letOtherEndSend], { concurrency: "unbounded" })
+      return connection
+    }).pipe(Effect.onError(() => Effect.sync(() => socket.close()))))
+  )
 }
 
 /**
@@ -300,7 +307,7 @@ function peer<E, R>(
 export function invite<E = never, R = never>(
   exchange: (invite: string) => Effect.Effect<string, E, R>, options: PeerOptions = {}
 ): Effect.Effect<Connection, Failure | E, R | Scope.Scope> {
-  return peer("host", options, pc => describe(pc, options.gatherTimeoutMs).pipe(
+  return peer("host", options, describe, pc => gather(pc, options.gatherTimeoutMs).pipe(
     Effect.flatMap(exchange),
     Effect.map(answer => learn(pc, "answer", answer))
   ))
@@ -317,10 +324,11 @@ export function invite<E = never, R = never>(
 export function accept<E = never, R = never>(
   invite: string, reply: (answer: string) => Effect.Effect<void, E, R>, options: PeerOptions = {}
 ): Effect.Effect<Connection, Failure | E, R | Scope.Scope> {
-  return peer("guest", options, pc => learn(pc, "offer", invite).pipe(
-    Effect.andThen(describe(pc, options.gatherTimeoutMs)),
-    Effect.map(reply)
-  ))
+  return peer(
+    "guest", options,
+    pc => Effect.andThen(learn(pc, "offer", invite), describe(pc)),
+    pc => Effect.map(gather(pc, options.gatherTimeoutMs), reply)
+  )
 }
 
 /** What a `MessagePort` of any runtime offers. A worker and its host each hold one end. */

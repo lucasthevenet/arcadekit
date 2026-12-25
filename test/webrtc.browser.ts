@@ -68,6 +68,20 @@ export const sender = (limit: number, count: number) => run(Effect.gen(function*
   return { heard, refused: refused.reason }
 }))
 
+/** Break the next connection of this page the way Chromium does now and then. */
+export function breakNextConnection() {
+  const Working = RTCPeerConnection
+  globalThis.RTCPeerConnection = class extends Working {
+    constructor(configuration?: RTCConfiguration) {
+      super(configuration)
+      globalThis.RTCPeerConnection = Working
+    }
+    override setLocalDescription(): Promise<void> {
+      return Promise.reject(new DOMException("Fingerprint provided but no identity available.", "OperationError"))
+    }
+  }
+}
+
 const endedWithoutReading = (link: Transport.Connection) =>
   Effect.flip(Effect.forever(Effect.andThen(link.send("still here"), Effect.sleep(10))))
 
