@@ -1,13 +1,14 @@
 /**
  * The ECS world of a kernel simulation scene.
  *
- * A world stays inside its scene: `shares` never sees it, and no other scene can read it. It is part of the node, so
- * it is checkpointed, rolled back, replayed and fingerprinted with the model beside it. One transaction covers one
+ * A world belongs to one scene, and it is part of that scene's node: it is checkpointed, rolled back, replayed and
+ * fingerprinted with the model beside it. A scene below may live in it as one entity, whose parts it alone writes. One transaction covers one
  * tick of one node; the writer a handler gets is revoked when that handler returns, so nothing escapes its turn.
  */
 import type * as Context from "effect/Context"
-import type { Frame as WorldFrame, Plan as WorldPlan, Transaction } from "../world.js"
-import { draw, hash } from "./records.js"
+import type { Ref } from "../../ecs/Entity.js"
+import type { Frame as WorldFrame, Parts, Plan as WorldPlan, Residents, Transaction } from "../world.js"
+import { draw, hash, type Live, type Node } from "./records.js"
 
 export type { WorldFrame }
 
@@ -19,6 +20,8 @@ export interface Ground {
   readonly write: (change: (world: never) => undefined) => void
   /** Run this world's systems in phase order, around what the scene handles in round 0 and its `step`. */
   readonly round: (frame: WorldFrame, handlers: () => void, step: () => void) => void
+  /** What the kernel does for the scenes that live here. */
+  readonly residents: Residents
   /** The world as the commit stores it on the node. */
   readonly finish: () => unknown
   readonly revoke: () => void
@@ -37,6 +40,7 @@ function around<V, W>(transaction: Transaction<V, W>): Ground {
       }
     },
     round: (frame, handlers, step) => transaction.execute(frame, handlers, step),
+    residents: transaction.residents,
     finish() {
       open = false
       return transaction.finish()
@@ -89,3 +93,45 @@ export function streams(seed: number, path: string, tick: number) {
     return made
   }
 }
+
+const names = new WeakMap<Parts, new (read: (name: string) => unknown) => object>()
+
+/**
+ * The parts of one entity as an object with a getter for each, so a handler pays only for those it reads. The class is
+ * made once per scene.
+ */
+export function partsOf(parts: Parts, read: (name: string) => unknown): object {
+  let made = names.get(parts)
+  if (made === undefined) {
+    const source = Symbol("read")
+    made = class {
+      declare readonly [source]: (name: string) => unknown
+      constructor(read: (name: string) => unknown) {
+        Object.defineProperty(this, source, { value: read })
+      }
+    }
+    for (const name of Object.keys(parts)) {
+      Object.defineProperty(made.prototype, name, {
+        enumerable: true,
+        get(this: { readonly [source]: (name: string) => unknown }) { return this[source](name) }
+      })
+    }
+    names.set(parts, made)
+  }
+  return new made(read)
+}
+
+/** The nearest scene above whose world a scene lives in. The types ask for one, so only untyped code finds none. */
+export function hostOf(scene: Live["scene"], parent: Live | undefined): Live | undefined {
+  if (scene.within === undefined) return undefined
+  for (let at = parent; at; at = at.parent) if (at.scene.world === scene.within) return at
+  throw new TypeError(`${scene.name} lives in a world that no scene above it owns`)
+}
+
+/** The parts of a scene at the commit its host is in. The commit may still be moving entities, so nothing is read yet. */
+export const settledParts = ({ parts, within }: Live["scene"], node: Node, host: Live): object =>
+  partsOf(parts!, name => within!["~arcadekit/World"].part(host.node.world, node.entity!, parts![name]!))
+
+/** Whether two references name one entity. */
+export const sameEntity = (a: Ref | undefined, b: Ref) =>
+  a !== undefined && a.index === b.index && a.generation === b.generation

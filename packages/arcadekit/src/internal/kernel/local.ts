@@ -59,7 +59,7 @@ interface Reply {
 /** What one host tick put on the screen, for the views drawn between it and the next one. */
 interface Shown {
   /** The local scenes, by path. */
-  readonly local: ReadonlyMap<string, Pick<Live, "node" | "props">>
+  readonly local: ReadonlyMap<string, Pick<Live, "node" | "props" | "parts">>
   /** Both commits of each session, by the path of its node. */
   readonly sessions: ReadonlyMap<string, Inside>
 }
@@ -691,7 +691,7 @@ export function shell<E = never, R = never>(
     /** What a scene shared then. */
     const was = (predicted: boolean) => (target: Live) => {
       const found = stood(predicted, target)
-      return found && sharing({ scene: target.scene, props: found.props }, found.node.model)
+      return found && sharing({ scene: target.scene, props: found.props, parts: found.parts }, found.node.model)
     }
     return order.flatMap((live): Taken[] => {
       if (live.session !== undefined) return [] // A session stands for the simulation grafted onto it.
@@ -710,7 +710,8 @@ export function shell<E = never, R = never>(
         mounted: live.node.mounted,
         tick: live.remote?.tick ?? shown.tick,
         model: live.node.model,
-        ...(previous && { previous: previous.node.model }),
+        ...(previous && { previous: previous.node.model, previousParts: previous.parts }),
+        ...(live.parts !== undefined && { parts: live.parts }),
         ...(live.node.world !== undefined && { world: live.node.world }),
         props: live.props,
         seats: (live.seats ?? stations) as Taken["seats"],
@@ -728,7 +729,8 @@ export function shell<E = never, R = never>(
           : {
             ...predicted,
             confirmed: {
-              ...confirmed, model: agreed?.node.model, ...(agreedBefore && { previous: agreedBefore.node.model })
+              ...confirmed, model: agreed?.node.model, parts: agreed?.parts,
+              ...(agreedBefore && { previous: agreedBefore.node.model, previousParts: agreedBefore.parts })
             }
           }),
         ...(slot !== undefined && { slot }),
@@ -785,5 +787,6 @@ const foreign = (live: Live & { readonly node: Node }, tick: number): Foreign =>
   tick,
   within: live.node.path,
   under: live.parent?.node.path,
-  ...(live.slot !== undefined && { slot: live.slot })
+  ...(live.slot !== undefined && { slot: live.slot }),
+  ...(live.parts !== undefined && { parts: live.parts })
 })

@@ -7,7 +7,7 @@ import type * as System from "../../ecs/System.js"
 import { freeze } from "../../internal/data.js"
 import { MissingEngine } from "../../internal/errors.js"
 import {
-  type ContactSource, type Geometry, type Load, PhysicsContacts, PhysicsDebug, PhysicsLoad, PhysicsServices
+  type ContactSource, type Geometry, type Heard, type Load, PhysicsContacts, PhysicsDebug, PhysicsLoad, PhysicsServices
 } from "../../internal/world.js"
 import * as Physics from "../Physics.js"
 
@@ -153,7 +153,12 @@ export function frames<Settings, B, Rows, V, P, S, const N extends string, Id>({
 export function withContacts<S extends System.System>(system: S, resource: Resource.Any, type: typeof Physics.Contact): S {
   const source: ContactSource = Object.freeze({
     resource, type,
-    read: (frame: unknown) => (frame as { readonly contacts: readonly Physics.Contact[] }).contacts.map(contact => new type(contact))
+    read: (frame: unknown) => (frame as { readonly contacts: readonly Physics.Contact[] }).contacts.map(contact => new type(contact)),
+    // A scene in the world is always the first of the two, so it need not find out which one it is.
+    sides(message: { readonly _tag: string }): readonly Heard[] {
+      const contact = message as Physics.Contact
+      return [[contact.a, () => contact], [contact.b, () => new type({ ...contact, a: contact.b, b: contact.a })]]
+    }
   })
   return Object.freeze({ ...system, spec: Object.freeze({ ...system.spec, [PhysicsContacts]: source }) })
 }

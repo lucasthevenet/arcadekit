@@ -19,7 +19,7 @@ const rules: readonly Sabotage[] = [
     file: "internal/kernel/program.ts",
     edits: [["      settled = new Map(order.map(live => [live, desk.get(live)!.model]))\n", ""]] },
   { rule: "inboxes are not sorted", breaks: "an inbox is sorted", file: "internal/kernel/program.ts",
-    edits: [["sent.toSorted((a, b) => order.indexOf(a.sender) - order.indexOf(b.sender))", "sent"]] },
+    edits: [["sent.toSorted((a, b) => rank.get(a.sender)! - rank.get(b.sender)!)", "sent"]] },
   { rule: "no round limit", breaks: "64 rounds settle", file: "internal/kernel/records.ts",
     edits: [["export const MaxRounds = 64", "export const MaxRounds = Infinity"]] },
   { rule: "a round limit of 63", breaks: "64 rounds settle", file: "internal/kernel/records.ts",
@@ -324,7 +324,7 @@ const rules: readonly Sabotage[] = [
   // An ECS world inside a simulation scene
   { rule: "a world is not carried through its codec in a checkpoint",
     breaks: "saves, restores and replays the world with its node", file: "internal/kernel/checkpoint.ts",
-    edits: [["\"encode\", saveWorld)", "\"encode\", (plan, world) => world ?? saveWorld(plan, world))"]] },
+    edits: [["\"encode\", saveWorld, props", "\"encode\", (plan, world) => world ?? saveWorld(plan, world), props"]] },
   { rule: "a world writes what JSON does not hold as plain JSON", breaks: "saves what JSON cannot hold as it is",
     file: "ecs/internal/storage.ts",
     edits: [["  ...jsonOf(data.schema)", "  ...jsonOf(data.schema),\n  encode: Schema.encodeUnknownSync(data.schema, strict)"]] },
@@ -337,8 +337,28 @@ const rules: readonly Sabotage[] = [
       "      if (state.nodes.length >= 0) return textOf(state)"]] },
   { rule: "a world's systems all run after the step",
     breaks: "runs its systems in round 0, around the messages and the step", file: "internal/kernel/program.ts",
-    edits: [["      if (soil !== undefined) return soil.round(worldFrame(live), () => outside(live), step)\n      outside(live)\n      step()\n",
-      "      outside(live)\n      step()\n      soil?.round(worldFrame(live), () => {}, () => {})\n"]] },
+    edits: [["      if (soil !== undefined) {\n", "      if (soil !== undefined && !residents.has(live)) {\n        outside(live)\n        step()\n        return soil.round(worldFrame(live), () => {}, () => {})\n      }\n      if (soil !== undefined) {\n"]] },
+
+  // Scenes that live in the world of a scene above them, and collections
+  { rule: "a resident puts straight into the world", breaks: "puts before the systems and shares",
+    file: "internal/kernel/program.ts", edits: [
+      ["live.host === undefined || placed === undefined ? live.parts : placed.get(live) ?? partsIn(live)",
+        "live.host === undefined ? live.parts : partsIn(live)"]
+    ] },
+  { rule: "a resident that leaves keeps its entity", breaks: "fires a shell that damages",
+    file: "internal/kernel/program.ts", edits: [["if (host) at(host).leave.push(live.node.entity!)", "void host"]] },
+  { rule: "an entity that is gone is not missed", breaks: "stops the tick when somebody else ends its entity",
+    file: "internal/kernel/program.ts", edits: [["if (missing !== undefined) {", "if (missing === \"\") {"]] },
+  { rule: "two scenes may live at one entity", breaks: "restores a checkpoint in the middle of a volley",
+    file: "internal/kernel/program.ts", edits: [["if (claimed.has(entity.index)) {", "if (claimed.has(-1)) {"]] },
+  { rule: "a contact is told from the other side", breaks: "fires a shell that damages",
+    file: "physics/internal/frames.ts", edits: [["a: contact.b, b: contact.a", "a: contact.a, b: contact.b"]] },
+  { rule: "births are not sorted by who asked", breaks: "gives the same bytes when scenes are visited in reverse",
+    file: "internal/kernel/program.ts", edits: [["grouped(ordered(births), birth", "grouped(births, birth"]] },
+  { rule: "a collection that closes keeps its members", breaks: "belongs to the scene that holds it",
+    file: "internal/kernel/program.ts", edits: [["live.filter(one => names.includes(one.slot))", "live"]] },
+  { rule: "any scene may end itself", breaks: "ends only what was spawned",
+    file: "internal/kernel/program.ts", edits: [["if (!spawnedIn(live)) {", "if (!spawnedIn(live) && live.node.path === \"\") {"]] },
   { rule: "a delay that is no number of ticks is taken", breaks: "refuses a delay that is not a whole number of ticks",
     file: "internal/kernel/records.ts",
     edits: [["  if (!Number.isSafeInteger(ticks) || ticks < 1 ||", "  if (ticks < -Infinity ||"]] },
@@ -360,7 +380,7 @@ const rules: readonly Sabotage[] = [
 
 /** The conformance half of `scene-kernel` that runs the shipped kernel, and the suites only the shipped kernel has. */
 const groups = ["scene invariants", "scene rounds", "scene checkpoint"]
-const whole = ["scene-timers.test.ts", "actions.test.ts", "devices.test.ts"]
+const whole = ["scene-timers.test.ts", "actions.test.ts", "devices.test.ts", "scene-residents.test.ts"]
 
 sabotage({
   name: "kernel",
@@ -368,7 +388,7 @@ sabotage({
   suites: [
     "test/scene-kernel.test.ts", "test/scene-world.test.ts", "test/scene-timers.test.ts", "test/actions.test.ts",
     "test/devices.test.ts", "test/scene-invariants.test.ts", "test/scene-rounds.test.ts",
-    "test/scene-checkpoint.test.ts", "test/scene-paint.test.ts"
+    "test/scene-checkpoint.test.ts", "test/scene-paint.test.ts", "test/scene-residents.test.ts"
   ],
   keep: (file, { title, ancestorTitles }) =>
     whole.some(name => file.endsWith(name)) || title.startsWith("a panel drawn inside another reads that surface's size") ||

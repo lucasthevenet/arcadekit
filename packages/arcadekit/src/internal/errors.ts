@@ -41,7 +41,7 @@ export class InvariantViolation extends Data.TaggedError("InvariantViolation")<{
 export class InvalidState extends Data.TaggedError("InvalidState")<{
   readonly scene: string
   readonly tick: number
-  readonly part: "model" | "props"
+  readonly part: "model" | "props" | "parts"
   readonly cause: unknown
 }> {
   override get message() {

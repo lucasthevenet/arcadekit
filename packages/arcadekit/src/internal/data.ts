@@ -49,3 +49,14 @@ export function sync(value: unknown) {
     throw new TypeError("Simulation handlers must be synchronous")
   }
 }
+
+/** Values by what `of` answers for each. Groups and their members keep the order of the values. */
+export function grouped<K, V>(values: Iterable<V>, of: (value: V) => K): ReadonlyMap<K, readonly V[]> {
+  const groups = new Map<K, V[]>()
+  for (const value of values) {
+    const key = of(value), known = groups.get(key)
+    if (known) known.push(value)
+    else groups.set(key, [value])
+  }
+  return groups
+}

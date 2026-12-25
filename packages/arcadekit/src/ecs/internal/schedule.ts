@@ -178,5 +178,5 @@ function run(system: System.System, draft: Draft, frame: Frame) {
   }
   for (const { deliver, value } of outputs) deliver(value)
   const source = producer(system)
-  if (source) frame.engine(source.type, () => source.read(draft.store.resources.get(source.resource)))
+  if (source) frame.engine(source.type, () => source.read(draft.store.resources.get(source.resource)), source.sides)
 }

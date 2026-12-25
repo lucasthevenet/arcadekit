@@ -20,7 +20,7 @@
  * })
  * ```
  */
-export { child, local, optional, simulation } from "./internal/kernel/contract.js"
+export { child, local, many, optional, simulation } from "./internal/kernel/contract.js"
 export type {
   AnyContract, AnyLogic, Closed, Context, Contract, Dependency, InScope, Logic, Options, Optional, Picks, Placement,
   Provides, Reader, RequirementsOf, ServicesOf, SessionReader, Shape, ShapeOf, ShapeOfLogic, Step, Tier

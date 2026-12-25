@@ -4,6 +4,7 @@
  * Handlers run on every scene on every tick, and most use one or two of the things `$` offers. So the links of a
  * transition are instances of one class, and a run allocates only what its handler touched.
  */
+import type { Ref } from "../../ecs/Entity.js"
 import type { Pressable } from "../../input/actions.js"
 import {
   byText, draw, dueIn, type Fact, type Live, type Model, placeOf, type Reads, type Record_, type Timer, type Transition,
@@ -16,6 +17,12 @@ export interface Mail {
   readonly run: NonNullable<Record_["step"]>
   readonly from: string | null
   readonly body: unknown
+}
+
+export interface Birth {
+  readonly holder: Live
+  readonly slot: string
+  readonly props: Model
 }
 
 export interface Draft {
@@ -31,6 +38,12 @@ export interface Draft {
   readonly presses: readonly Pressable[]
   /** Simulation tier only: edits of this scene's ECS world, applied once the transition is accepted. */
   readonly writes: readonly ((world: never) => undefined)[]
+  /** Simulation tier only: the parts this handler has put, by name. */
+  readonly put: Readonly<Record<string, unknown>>
+  /** Simulation tier only: members to add to a collection at this tick's commit, by the scene that holds it. */
+  readonly spawns: readonly Birth[]
+  /** Simulation tier only: this scene ends at this tick's commit. */
+  readonly freed: boolean
   /** How many transitions this one was built from. The handler keeps one chain, so the last link counts them all. */
   readonly depth: number
 }
@@ -39,10 +52,12 @@ export const DraftOf = Symbol.for("arcadekit/kernel/Draft")
 export const draftOf = (value: unknown) => (value as { readonly [DraftOf]?: Draft } | null)?.[DraftOf]
 
 const none: readonly never[] = Object.freeze([])
+const nothing = Object.freeze({})
 
 /** The transition a handler starts from: this node as it stands, with nothing sent yet. */
 export const blank = (model: unknown, timers: readonly Timer[]): Draft => ({
-  model, timers, mail: none, facts: none, effects: none, feeds: none, presses: none, writes: none, depth: 0
+  model, timers, mail: none, facts: none, effects: none, feeds: none, presses: none, writes: none, put: nothing, spawns: none,
+  freed: false, depth: 0
 })
 
 /** The children of a node. A session node stands for the simulation inside it, so its own children answer in its place. */
@@ -62,8 +77,8 @@ function lookup(reader: Live, name: string): readonly Live[] {
 }
 
 /** What a scene shows the others: its `shares`, the only public projection of its model and props, or its model. */
-export const sharing = ({ scene, props }: Pick<Live, "scene" | "props">, model: unknown) =>
-  scene.shares ? scene.shares({ model, props }) : model
+export const sharing = ({ scene, props, parts }: Pick<Live, "scene" | "props" | "parts">, model: unknown) =>
+  scene.shares ? scene.shares({ model, props, ...(parts !== undefined && { parts }) }) : model
 
 /**
  * The reads of one node. It is looked for at each read, because most views and handlers read nothing. `was` reads a
@@ -93,14 +108,20 @@ export interface Call {
   readonly tick: number
   readonly dt: number
   readonly roster: readonly string[]
-  /** This tier's own nodes, which are the ones that can hear what a scene emits. */
-  readonly here: readonly Live[]
+  /** This tier's own nodes that handle one message of a scene, by the name of the scene and the message. */
+  readonly listeners: (on: string) => readonly Live[]
   readonly body: unknown
   readonly from: string | null
   readonly player: string | null
   /** The node's stream, which a draw advances. */
   readonly own: { random: number }
   readonly world: () => unknown
+  /** What the entity of this node holds, with what its handlers have put in this tick. */
+  readonly parts: (put: Draft["put"]) => unknown
+  /** The scene that lives at an entity of the world this node can see. */
+  readonly living: (entity: Ref) => Live | undefined
+  /** The nearest collection a scene is spawned into. */
+  readonly holding: (scene: string) => Omit<Birth, "props"> | undefined
   /** What a read of one scene answers, as of the start of this round. */
   readonly read: (target: Live) => unknown
   /** The reads of one node in the tree the player is shown. */
@@ -148,9 +169,9 @@ class Step implements Transition {
     return this.next({ model })
   }
   emit(tag: string, body: unknown = null) {
-    const { live, here } = this.call, { facts, mail } = this.draft
+    const { live, listeners } = this.call, { facts, mail } = this.draft
     const { name } = live.scene, on = `${name}.${tag}`
-    const heard = here.flatMap((to): Mail[] => {
+    const heard = listeners(on).flatMap((to): Mail[] => {
       const run = to.scene.on?.[on]
       const hears = run && to.scene.uses?.includes(name) && lookup(to, name).includes(live)
       return hears ? [{ to, label: on, run, from: live.node.key, body }] : []
@@ -191,6 +212,33 @@ class Step implements Transition {
   write(change: (world: never) => undefined) {
     return this.next({ writes: [...this.draft.writes, change] })
   }
+  get parts() {
+    return this.call.parts(this.draft.put)
+  }
+  put(patch: Readonly<Record<string, unknown>>) {
+    const { scene } = this.call.live, before = this.parts as Readonly<Record<string, unknown>>
+    const put: Record<string, unknown> = { ...this.draft.put }
+    for (const [name, change] of Object.entries(patch)) {
+      if (scene.parts === undefined || !Object.hasOwn(scene.parts, name)) throw new TypeError(`${scene.name} has no part ${name}`)
+      put[name] = typeof change === "function" ? (change as (value: unknown) => unknown)(before[name]) : change
+    }
+    return this.next({ put })
+  }
+  tell(entity: Ref, tag: string, body: unknown) {
+    const { mail } = this.draft
+    const to = this.call.living(entity), run = to?.scene.update?.[tag], codec = to?.scene.codecs?.messages?.[tag]
+    // Whoever tells an entity something does not know which scene that is, so two messages of one name are told apart.
+    const known = run && body instanceof (codec as unknown as new (...args: never[]) => unknown)
+    return this.next(to && known ? { mail: [...mail, { to, label: tag, run, from: null, body }] } : {})
+  }
+  spawn(scene: string, props: Model = {}) {
+    const found = this.call.holding(scene)
+    // As with `send`: a scene that may be missing is an optional dependency, and nothing reaches it while it is.
+    return this.next(found ? { spawns: [...this.draft.spawns, { ...found, props }] } : {})
+  }
+  free() {
+    return this.next({ freed: true })
+  }
 }
 
 export class Turn extends Step implements Turn_ {
@@ -224,6 +272,9 @@ export class Turn extends Step implements Turn_ {
   }
   get world() {
     return this.call.world()
+  }
+  get entity() {
+    return this.call.live.node.entity
   }
   get roster() {
     return this.call.roster

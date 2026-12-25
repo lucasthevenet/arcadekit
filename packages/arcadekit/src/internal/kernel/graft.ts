@@ -26,6 +26,7 @@ export function graft(session: Live, nodes: readonly Foreign[], seats?: readonly
     const live: Live = {
       node: { ...foreign.node, path: shownAt(session.node.path, foreign) }, scene: foreign.scene, props: foreign.props,
       parent, owner: foreign.owner, children: [], ...(foreign.slot !== undefined && { slot: foreign.slot }),
+      ...(foreign.parts !== undefined && { parts: foreign.parts }),
       ...(seats && { seats }), remote: { at: session.node.path, within: foreign.within, tick: foreign.tick }
     }
     parent.children.push(live)

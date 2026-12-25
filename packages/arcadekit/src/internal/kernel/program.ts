@@ -5,8 +5,9 @@
  * model in `test/scene-kernel-model`, so the semantics cannot drift.
  */
 import type * as Context from "effect/Context"
+import type { Ref } from "../../ecs/Entity.js"
 import type { Id as PlayerId } from "../../Player.js"
-import { freeze } from "../data.js"
+import { freeze, grouped } from "../data.js"
 import { InvalidCheckpoint, InvalidState, InvariantViolation } from "../errors.js"
 import { neutral } from "../../input/frame.js"
 import { isChosen, isPress } from "../input.js"
@@ -14,13 +15,15 @@ import { textOf } from "../json.js"
 import { received, route, strongest } from "./routing.js"
 import { foresee, type Foreseen, graft, seatsIn, shownAt } from "./graft.js"
 import {
-  byText, type Child, draw, dueIn, type Fact, type Foreign, type Frame, hash, type Input, type Inside, type Link, type Live,
+  byText, type Child, draw, dueIn, type Fact, type Foreign, type Frame, hash, inOrder, type Input, type Inside, type Link, type Live,
   MaxRounds, type Measured, type Model, type Node, type Note, type OtherState, type Placement, type Probe, type Reads,
   type Record_, sameSource, type Seat, type Sight, type Source, type State, type Timer
 } from "./records.js"
 import { sightOf } from "./sights.js"
-import { blank, type Call, draftOf, type Mail, readsOf, sharing, Turn } from "./turn.js"
-import { type Ground, grounds, initial, saveWorld, streams, type WorldFrame } from "./world.js"
+import { type Birth, blank, type Call, draftOf, type Mail, readsOf, sharing, Turn } from "./turn.js"
+import {
+  type Ground, grounds, hostOf, initial, partsOf, sameEntity, saveWorld, settledParts, streams, type WorldFrame
+} from "./world.js"
 
 /** What a view reads when the commit asks it for its children. */
 type Reading = Reads & OtherState
@@ -80,13 +83,68 @@ const pathOf = (parent: string, { scene, key, room }: Child) => {
 }
 
 function once(children: readonly Picked[]) {
-  const twice = children.find((child, i) => children.findIndex(other => other.path === child.path) !== i)
-  if (twice) throw new Error(`${twice.path} is selected twice`)
+  const paths = new Set<string>()
+  for (const { path } of children) {
+    if (paths.has(path)) throw new Error(`${path} is selected twice`)
+    paths.add(path)
+  }
   return children
 }
 
+/** The props of a child that was given none. */
+const bare: Model = Object.freeze({})
+
+/** What each node of a commit selects. `children` is pure, so one answer serves the commit and the tick after it. */
+const answers = new WeakMap<Node, Pick<Live, "scene" | "props"> & {
+  readonly roster: readonly string[]
+  readonly children: readonly Child[]
+}>()
+
+/** The children a logic selects, before the members of its collections are filled in. */
+export function selected({ scene, props, node }: Pick<Live, "node" | "scene" | "props">, roster: readonly string[]) {
+  const known = answers.get(node)
+  if (known?.scene === scene && known.props === props && known.roster === roster) return known.children
+  const { model, key } = node
+  const children = (scene.children?.({ model, props, key, roster }) ?? []).filter((child): child is Child => child !== false)
+  answers.set(node, { scene, props, roster, children })
+  return children
+}
+
+/**
+ * Open and close the collections of a node as its logic selects them. One that opens has the members it starts with.
+ * One that closes is gone with its members, also when it opens again later.
+ */
+function opened(node: Node, children: readonly Child[]): Node {
+  const collections = children.filter(child => child.many), before = node.spawned
+  if (collections.length === 0 && before === undefined) return node
+  const { next, open, live } = before ?? { next: 1, open: [], live: [] }
+  const names = collections.map(({ name }) => name!)
+  if (names.length === open.length && names.every((name, i) => name === open[i])) return node
+  const fresh = collections.filter(({ name }) => !open.includes(name!))
+    .flatMap(({ name, start = [] }) => start.map(props => ({ slot: name!, props })))
+  const made: Node = {
+    ...node,
+    spawned: {
+      next: next + fresh.length,
+      open: names,
+      live: [...live.filter(one => names.includes(one.slot)), ...fresh.map(({ slot, props }, i) => ({ slot, key: next + i, props }))]
+    }
+  }
+  answers.set(made, answers.get(node)!)
+  return made
+}
+
+/** A collection stands for the members that were spawned into it, oldest first. */
+const members = ({ many, start: _start, ...child }: Child, { spawned }: Node): readonly Child[] =>
+  many === undefined ? [child] : (spawned?.live ?? []).flatMap(({ slot, key, props }) =>
+    slot === child.name ? [{ ...child, key: String(key), props }] : [])
+
+/** Whether a node is a member that a handler spawned. */
+const spawnedIn = ({ parent, slot, node }: Live) =>
+  parent?.node.spawned?.live.some(one => one.slot === slot && String(one.key) === node.key) === true
+
 /** What a node is in one commit, as far as asking its logic and its view for children goes. */
-interface Asked extends Pick<Live, "node" | "scene" | "props"> {
+interface Asked extends Pick<Live, "node" | "scene" | "props" | "parts"> {
   /** The tick of that commit. A session counts its own. */
   readonly tick: number
 }
@@ -111,8 +169,7 @@ function select(
   asked: Asked, at: Place, roster: readonly string[], reads: (path: string) => Reading, views: Views,
   ahead?: (named: readonly Picked[]) => void
 ): readonly Picked[] {
-  const { scene, props, node: { model, key } } = asked
-  const named = (scene.children?.({ model, props, key, roster }) ?? []).filter((child): child is Child => child !== false)
+  const named = selected(asked, roster).flatMap(child => members(child, asked.node))
   // A logic's own children never depend on the view, so they can be there before the view is asked and reads them.
   if (at.view) ahead?.(named.map(child => ({ ...child, path: pathOf(at.path, child) })))
   // A view may place a child on how a session stands with its room, so the links of this commit come with the reads.
@@ -189,9 +246,9 @@ export function program(root: Record_, {
   function sight(
     find: (path: string) => Live | undefined, model: (live: Live) => unknown, trees?: () => Foreseen
   ) {
-    return (path: string, inside?: Pick<Live, "node">): Reading => {
+    return (path: string, inside?: Pick<Live, "node" | "parts">): Reading => {
       const reads = readsOf(() => find(path), target => sharing(target, model(target)))
-      if (inside) return { ...reads, confirmed: { ...reads, model: inside.node.model } }
+      if (inside) return { ...reads, confirmed: { ...reads, model: inside.node.model, parts: inside.parts } }
       return { ...reads, predicted: trees ? predicting(trees, () => find(path), model) : reads }
     }
   }
@@ -200,10 +257,10 @@ export function program(root: Record_, {
 
   /** What one view draws and places. `alpha` is 1 there, so `h.lerp` reads the model of the commit it is given. */
   const placement = (
-    { node, props, tick }: Asked, { path, view, surface, seats }: Place, reads: Reading,
+    { node, props, tick, parts }: Asked, { path, view, surface, seats }: Place, reads: Reading,
     links: ReadonlyMap<string, Link>, routed: (path: string, action: string) => number
   ) => view?.place({
-    model: node.model, props, key: node.key, tick, seats, world: node.world, links, ...(surface && { surface }),
+    model: node.model, props, key: node.key, tick, seats, world: node.world, parts, links, ...(surface && { surface }),
     measured: panel => measured?.(path, panel), input: action => routed(path, action), ...reads
   })
 
@@ -259,7 +316,7 @@ export function program(root: Record_, {
       if (!entered) return
       const { node, next } = entered
       if (child.session === undefined) {
-        const self = { node, scene: child.scene, props: child.props ?? {}, tick }
+        const self = { node, scene: child.scene, props: child.props ?? bare, tick }
         for (const picked of select(self, at, roster, reads, views, named => visitor.ahead?.(named, next))) {
           step(picked, { path: picked.path, view: picked.view, surface: picked.surface, seats: at.seats }, next)
         }
@@ -303,9 +360,11 @@ export function program(root: Record_, {
 
   /** A node of this tier in its place, under the parent it was selected by. */
   const liveOf = (child: Picked, node: Node, at: Place, parent: Live | undefined): Live => {
-    const { scene, props = {} } = child
+    const { scene, props = bare } = child
+    const host = hostOf(scene, parent)
     const live: Live = {
       node, scene, props, parent, owner: scene.owned ? node.key : parent?.owner ?? null, children: [],
+      ...(host && { host, parts: settledParts(scene, node, host) }),
       ...(child.name !== undefined && { slot: child.name }), ...(at.view && { view: at.view }),
       ...(at.seats.length > 0 && { seats: at.seats }),
       ...(child.session !== undefined && { session: child.session }),
@@ -323,7 +382,7 @@ export function program(root: Record_, {
    * replaces what its session nodes show, for a commit whose sessions have moved on.
    */
   function revive(
-    state: State, restore?: (scene: Record_, node: Node) => Node, show?: ProgramOptions["inside"]
+    state: State, restore?: (scene: Record_, node: Node, props: Model) => Node, show?: ProgramOptions["inside"]
   ): readonly Live[] {
     if (restore === undefined && derived.of === state) return derived.order
     const order: Live[] = []
@@ -348,7 +407,7 @@ export function program(root: Record_, {
           throw new InvalidCheckpoint({ cause: new TypeError(`expected ${path}, found ${own?.path}`) })
         }
         taken++
-        const node = restore ? restore(scene, own) : own
+        const node = restore ? restore(scene, own, child.props ?? bare) : own
         const live = liveOf(child, node, at, parent)
         order.push(live)
         return { node, next: live }
@@ -357,6 +416,7 @@ export function program(root: Record_, {
         const live: Live = {
           node: { ...foreign.node, path: at.path }, scene: foreign.scene, props: foreign.props, parent,
           owner: foreign.owner, children: [], ...(foreign.slot !== undefined && { slot: foreign.slot }),
+          ...(foreign.parts !== undefined && { parts: foreign.parts }),
           ...(at.view && { view: at.view }), seats: at.seats,
           // Only the simulation's root has the session node above it. Every deeper node takes the session of its parent.
           remote: { at: parent.remote?.at ?? parent.node.path, within: foreign.within, tick: foreign.tick },
@@ -394,12 +454,43 @@ export function program(root: Record_, {
     }
     fit("model", node.model, last?.node.model)
     fit("props", props, last && alike(last.props, props) ? props : undefined)
-    if (scene.invariants === undefined) return
+    // The commit still moves entities in and out of the worlds, so those scenes are asked when it is done.
+    if (scene.world === undefined && scene.within === undefined) rules(scene, node, props, at)
+  }
+
+  /** Ask a scene whether one commit of it keeps its own rules. */
+  function rules(scene: Record_, node: Node, props: Model, at: number, parts?: unknown) {
     const { model, world } = node
-    for (const [rule, holds] of Object.entries(scene.invariants)) {
-      if (holds({ model, props, world }) !== true) throw new InvariantViolation({ scene: node.path, tick: at, rule })
+    for (const [rule, holds] of Object.entries(scene.invariants ?? {})) {
+      if (holds({ model, props, world, parts }) !== true) throw new InvariantViolation({ scene: node.path, tick: at, rule })
     }
   }
+
+  /**
+   * Hold every world of a commit to the scenes that live in it: each has an entity of its own with all of its parts.
+   * Then ask those scenes, and the ones that own the worlds, for their rules.
+   */
+  function inhabited(order: readonly Live[], at: number) {
+    const taken = new Map<Live, Set<number>>()
+    for (const { scene, node, props, host, parts } of order) {
+      if (host !== undefined) {
+        const entity = node.entity!, claimed = taken.get(host) ?? new Set()
+        const [missing] = scene.within!["~arcadekit/World"].lost(host.node.world, entity, scene.parts!)
+        if (missing !== undefined) {
+          throw new Error(`${node.path} lost its ${missing}. Only the scene that lives at an entity may end it`)
+        }
+        if (claimed.has(entity.index)) {
+          throw new Error(`${node.path} lives at the entity of another scene`)
+        }
+        taken.set(host, claimed.add(entity.index))
+      }
+      if (scene.world !== undefined || scene.within !== undefined) rules(scene, node, props, at, parts)
+    }
+  }
+
+  /** What the handlers of one tick change of a node. */
+  type Changing = Pick<Node, "model" | "timers" | "random" | "world" | "spawned">
+  type Desk = { -readonly [K in keyof Changing]: Changing[K] }
 
   /** What the commit needs of the node above: its last life, the seat that opened it and who owns it. */
   interface Above {
@@ -416,7 +507,7 @@ export function program(root: Record_, {
   function commit(
     state: Pick<State, "tick" | "seed" | "roster" | "spent">,
     before: ReadonlyMap<string, Live>,
-    desk: ReadonlyMap<Live, Pick<Node, "model" | "timers" | "random" | "world">>,
+    desk: ReadonlyMap<Live, Desk>,
     changed: ReadonlyMap<Live, string>,
     shown: ReadonlyMap<string, Live> = new Map(),
     routed: (path: string, action: string) => number = () => 0,
@@ -425,13 +516,20 @@ export function program(root: Record_, {
     const nodes: Node[] = []
     const order: Live[] = []
     const record = new Map<string, Placement | undefined>()
+    /** The nodes of the last commit that go on, with what they are in this one. */
+    const stays = new Map<Live, Live>()
+    /** What the entity of each new scene starts with. */
+    const arrivals = new Map<Node, unknown>()
     /** Nodes this commit mounts, made once whether a view above them asks first or the walk reaches them first. */
     const born = new Map<string, { readonly node: Node; readonly next: Above }>()
     const make = (child: Picked, parent: Above | undefined) => {
       const known = born.get(child.path)
       if (known) return known
       const { path, scene, key = null, props = {} } = child
-      const found = before.get(path), live = found?.scene === scene ? found : undefined
+      const host = hostOf(scene, parent?.now)
+      const found = before.get(path)
+      // A world that starts anew has none of its entities, so the scenes that lived there start anew as well.
+      const live = found?.scene === scene && (host === undefined || stays.get(found.host!) === host) ? found : undefined
       const owner = scene.owned ? key : parent?.owner ?? null
       let node: Node
       if (live) node = { ...live.node, ...desk.get(live)! }
@@ -460,10 +558,13 @@ export function program(root: Record_, {
         let world: unknown
         if (scene.world === undefined) fill(undefined)
         else world = initial(scene.world, writer => void fill(writer))
+        const values = scene.place?.({ key, props, model, random: stream })
+        // `random` is read last, because everything above may draw from it.
         node = {
           path, key, mounted: state.tick, opener, model, timers, random,
           ...(scene.world !== undefined && { world })
         }
+        if (host !== undefined) arrivals.set(node, values)
       }
       const at: Live = live ?? {
         node, scene, props, parent: parent?.at, owner, children: [],
@@ -513,11 +614,18 @@ export function program(root: Record_, {
       own(child, at, parent) {
         const made = make(child, parent)
         judge(child.scene, made.node, child.props ?? {}, state.tick, made.next.live)
-        nodes.push(made.node)
-        if (tier === "local") return made
-        const now = liveOf(child, made.node, at, parent?.now)
+        if (tier === "local") {
+          nodes.push(made.node)
+          return made
+        }
+        const placed = { ...child, props: child.props ?? bare }
+        const node = opened(made.node, selected({ scene: child.scene, node: made.node, props: placed.props }, state.roster))
+        if (arrivals.has(made.node)) arrivals.set(node, arrivals.get(made.node))
+        const now = liveOf(placed, node, at, parent?.now)
+        nodes.push(node)
         order.push(now)
-        return { node: made.node, next: { ...made.next, now } }
+        if (made.next.live) stays.set(made.next.live, now)
+        return { node, next: { ...made.next, now } }
       },
       ahead,
       // A simulation node is the session's own; the local tier only hangs the children of its view on it.
@@ -526,11 +634,50 @@ export function program(root: Record_, {
         return { live, at: live, opener: null, owner }
       }
     })
+    if (tier !== "local") {
+      settle(order, before, stays, arrivals)
+      inhabited(order, state.tick)
+    }
     const next = { ...state, nodes }
     placements = { of: next, at: record }
     // The next tick would ask every parent again and be told the same: a simulation has no view and no clock but this.
     if (tier !== "local") derived = { of: next, order }
     return next
+  }
+
+  /**
+   * Move the entities of the scenes that came and went. A node owns its entity: it enters the world of its host in the
+   * commit that mounts it, and leaves in the one that does not select it any more.
+   */
+  function settle(
+    order: readonly Live[], before: ReadonlyMap<string, Live>, stays: ReadonlyMap<Live, Live>,
+    arrivals: ReadonlyMap<Node, unknown>
+  ) {
+    const moves = new Map<Live, { readonly leave: Ref[]; readonly enter: Live[] }>()
+    const at = (host: Live) => {
+      const known = moves.get(host) ?? { leave: [], enter: [] }
+      moves.set(host, known)
+      return known
+    }
+    for (const live of before.values()) {
+      const host = live.host && !stays.has(live) ? stays.get(live.host) : undefined
+      if (host) at(host).leave.push(live.node.entity!)
+    }
+    for (const live of order) if (live.host && arrivals.has(live.node)) at(live.host).enter.push(live)
+    for (const [host, { leave, enter }] of moves) {
+      const ground = grounds(host.scene.world!, host.node.world)
+      try {
+        const { residents } = ground
+        for (const entity of leave) residents.leave(entity)
+        for (const { node, scene } of enter) {
+          // These nodes are of the commit being made, so nobody has read them yet.
+          Object.assign(node, { entity: residents.enter(scene.name, scene.parts!, arrivals.get(node)) } satisfies Partial<Node>)
+        }
+        Object.assign(host.node, { world: ground.finish() } satisfies Partial<Node>)
+      } finally {
+        ground.revoke()
+      }
+    }
   }
 
   function tick(state: State, input: Input, probe: Probe = {}): State {
@@ -548,9 +695,9 @@ export function program(root: Record_, {
     const here = order.filter(live => live.remote === undefined)
     const { hears, listens, spent } = route(here, state.spent, input, globals)
     const desk = new Map(order.map(live => {
-      const { model, timers, random } = live.node
-      return [live, { model, timers, random, world: live.node.world }]
-    }))
+      const { model, timers, random, world, spawned } = live.node
+      return [live, { model, timers, random, ...(world !== undefined && { world }), ...(spawned && { spawned }) }] as const
+    }) satisfies readonly (readonly [Live, Desk])[] as readonly (readonly [Live, Desk])[])
     /** One open ECS transaction per node that declares a world. The commit closes them all. */
     const worlds = new Map<Live, Ground>()
     const ground = (live: Live) => {
@@ -559,6 +706,68 @@ export function program(root: Record_, {
       const made = grounds(live.scene.world, live.node.world)
       worlds.set(live, made)
       return made
+    }
+    /** The scenes that live in the world of another, in the order this tick visits them. */
+    const residents = grouped((probe.reverse ? here.toReversed() : here).filter(live => live.host), live => live.host!)
+    /**
+     * The parts that residents have put and the world does not hold yet. They go in together, once every resident had
+     * its turn, so none of them sees a world that another has half moved.
+     */
+    const pending = new Map<Live, Readonly<Record<string, unknown>>>()
+    const partsIn = (live: Live, put: Readonly<Record<string, unknown>> = {}) => {
+      const { parts } = live.scene, soil = ground(live.host!)!, held = { ...pending.get(live), ...put }
+      return partsOf(parts!, name =>
+        Object.hasOwn(held, name) ? held[name] : soil.residents.read(live.node.entity!, parts![name]!))
+    }
+    const move = (host: Live) => {
+      for (const live of residents.get(host) ?? []) {
+        for (const [name, value] of Object.entries(pending.get(live) ?? {})) {
+          ground(host)!.residents.put(live.node.entity!, live.scene.parts![name]!, value)
+        }
+        pending.delete(live)
+      }
+    }
+    /** What reads see of the parts of each resident after round 0. In round 0 they see the last commit. */
+    let placed: Map<Live, unknown> | undefined
+    /** Hold on to the parts as this round found them, before anything moves them. */
+    const hold = (moving: readonly Live[]) => {
+      for (const live of moving) {
+        if (placed === undefined || placed.has(live)) continue
+        const parts = partsIn(live) as Readonly<Record<string, unknown>>
+        placed.set(live, Object.freeze(Object.fromEntries(Object.keys(live.scene.parts!).map(name => [name, parts[name]]))))
+      }
+    }
+    const partsAt = (live: Live) =>
+      live.host === undefined || placed === undefined ? live.parts : placed.get(live) ?? partsIn(live)
+    const births: (Birth & { readonly sender: Live })[] = []
+    const freed = new Set<Live>()
+    /** A scene above this one, or this one, whose logic keeps a collection of the named scene. */
+    const holding = (from: Live) => (name: string) => {
+      for (let holder: Live | undefined = from; holder; holder = holder.parent) {
+        const found = selected(holder, state.roster).filter(child => child.scene.name === name)
+        const slot = found.find(child => child.many)?.name
+        if (slot !== undefined) return { holder, slot }
+        if (found.length > 0) {
+          throw new TypeError(`${holder.scene.name} selects ${name} with Scene.child. Hold it with Scene.many to spawn it`)
+        }
+      }
+      return undefined
+    }
+    /** The scenes that handle one message of a scene, found once per tick however many of them send it. */
+    const heard = new Map<string, readonly Live[]>()
+    const listeners = (on: string) => {
+      const found = heard.get(on) ?? here.filter(({ scene }) => scene.on?.[on] !== undefined)
+      heard.set(on, found)
+      return found
+    }
+    const homes = new Map<Live, ReadonlyMap<number, Live>>()
+    const living = (world: Live | undefined, entity: Ref) => {
+      const all = world && residents.get(world)
+      if (!all) return undefined
+      const home = homes.get(world) ?? new Map(all.map(live => [live.node.entity!.index, live]))
+      homes.set(world, home)
+      const found = home.get(entity.index)
+      return sameEntity(found?.node.entity, entity) ? found : undefined
     }
     const changed = new Map<Live, string>()
     /** What reads see. Replaced only between rounds. */
@@ -571,10 +780,17 @@ export function program(root: Record_, {
     /** Whose frames bring messages: any seat's to a local scene, and to a simulation those of its authority alone. */
     const speakers = tier === "local" ? roster : authority === undefined ? [] : [authority]
     /** By the sender's place in the tree. The sort is stable, so what one sender did stays in call order. */
-    const ordered = <A extends { readonly sender: Live }>(sent: readonly A[]) =>
-      sent.toSorted((a, b) => order.indexOf(a.sender) - order.indexOf(b.sender))
+    let ranks: ReadonlyMap<Live, number> | undefined
+    const ordered = <A extends { readonly sender: Live }>(sent: readonly A[]) => {
+      if (sent.length < 2) return sent
+      const rank = ranks ??= new Map(order.map((live, i) => [live, i]))
+      return sent.toSorted((a, b) => rank.get(a.sender)! - rank.get(b.sender)!)
+    }
     const model = (live: Live) => settled.get(live)
-    const read = (target: Live) => sharing(target, model(target))
+    const read = (target: Live) => {
+      const { scene, props } = target, parts = partsAt(target)
+      return sharing({ scene, props, ...(parts !== undefined && { parts }) }, model(target))
+    }
     let foreseen: Foreseen | undefined
     /** What the player is shown, beside the tree this tick runs. It is built when something asks for it. */
     const trees = () => foreseen ??= foresee(order, path => inside?.(path))
@@ -594,11 +810,15 @@ export function program(root: Record_, {
       const { cause = null, player = null, from = null, body = null } = given
       // The same body runs again when a rollback repeats this tick.
       if (tier !== "local") freeze(body)
-      const soil = ground(live)
+      const soil = ground(live), abode = soil ? live : live.host
       const start = blank(own.model, own.timers)
       const call: Call = {
-        live, tick: now, dt, roster, here, body, from, player, own, world: () => soil?.view(), read, predicted,
-        value, valueOf, checkpointOf, built: 0
+        live, tick: now, dt, roster, listeners, body, from, player, own, read, predicted, value, valueOf, checkpointOf,
+        world: () => abode && ground(abode)?.view(),
+        parts: put => live.host && partsIn(live, put),
+        living: entity => living(abode, entity),
+        holding: holding(live),
+        built: 0
       }
       const returned = handler(new Turn(start, call))
       const end = draftOf(returned) ?? { ...start, model: returned }
@@ -608,7 +828,28 @@ export function program(root: Record_, {
       if (end.writes.length > 0 && soil === undefined) {
         throw new TypeError(`${live.scene.name} has no world to write`)
       }
+      if (end.writes.length > 0) hold(residents.get(live) ?? [])
       for (const change of end.writes) soil!.write(change)
+      const put = Object.entries(end.put)
+      if (put.length > 0) {
+        hold([live])
+        const { residents } = ground(live.host!)!
+        const fit = ([name, value]: readonly [string, unknown]) => {
+          try {
+            return [name, freeze(residents.fit(live.scene.parts![name]!, value))]
+          } catch (cause) {
+            throw new InvalidState({ scene: live.node.path, tick: now, part: "parts", cause })
+          }
+        }
+        pending.set(live, { ...pending.get(live), ...Object.fromEntries(put.map(fit)) })
+      }
+      births.push(...end.spawns.map(birth => ({ ...birth, sender: live })))
+      if (end.freed) {
+        if (!spawnedIn(live)) {
+          throw new TypeError(`${live.scene.name} was not spawned, so it cannot free itself. The scene that selects it decides`)
+        }
+        freed.add(live)
+      }
       if (cause !== null && end.model !== own.model) changed.set(live, cause)
       if (end.model !== own.model) {
         // Later handlers and other scenes read this before the commit judges it.
@@ -636,11 +877,23 @@ export function program(root: Record_, {
       for (const raised of end.presses) probe.pressed?.(raised, seat)
     }
 
-    /** What reaches a scene from outside the tick, then its step. A scene with an ECS world runs its systems between. */
+    /**
+     * What reaches a scene from outside the tick, then its step. A scene with an ECS world runs its systems between.
+     * The scenes that live there have both of theirs before the systems, so what they put moves them in this tick.
+     */
     function first(live: Live) {
       const soil = ground(live)
       const step = () => run(live, "step", live.scene.step)
-      if (soil !== undefined) return soil.round(worldFrame(live), () => outside(live), step)
+      if (soil !== undefined) {
+        return soil.round(worldFrame(live), () => {
+          outside(live)
+          for (const resident of residents.get(live) ?? []) {
+            outside(resident)
+            run(resident, "step", resident.scene.step)
+          }
+          move(live)
+        }, step)
+      }
       outside(live)
       step()
     }
@@ -666,8 +919,16 @@ export function program(root: Record_, {
         }, { for: stream }),
         input: Object.fromEntries(actions.map(action => [action, strongest(hears, input, live, action)])),
         seats,
-        engine: (type, read) => {
-          for (const message of read()) run(live, type.tag, scene.update?.[type.tag], { body: message })
+        engine: (type, read, sides) => {
+          for (const message of read()) {
+            run(live, type.tag, scene.update?.[type.tag], { body: message })
+            if (!residents.has(live)) continue
+            for (const [entity, own] of sides(message)) {
+              const to = living(live, entity), handler = to?.scene.update?.[type.tag]
+              if (to && handler) run(to, type.tag, handler, { body: own() })
+            }
+          }
+          move(live)
         },
         send: message => run(live, message._tag, scene.update?.[message._tag], { body: message }),
         record: message => run(live, "system", $ => $.emit(message._tag, message))
@@ -732,17 +993,34 @@ export function program(root: Record_, {
       // Nothing sent and nothing told: there is no round to read in, and the commit reads the desk.
       if (outbox.length === 0 && facts.length === 0) return outbox
       settled = new Map(order.map(live => [live, desk.get(live)!.model]))
+      for (const host of residents.keys()) move(host)
+      placed = new Map()
       const inbox = ordered(outbox)
       emitted.push(...ordered(facts).map(({ sender: _sender, ...fact }) => fact))
       outbox = []
       facts = []
       return inbox
     }
-    for (const live of visited) first(live)
+    for (const live of visited) if (live.host === undefined) first(live)
     for (let round = 1, inbox = turn(); inbox.length > 0; round++, inbox = turn()) {
       if (round > MaxRounds) throw new Error(`TickFailed: scenes still answer each other after ${MaxRounds} rounds`)
       for (const { sender, to, label } of inbox) probe.mail?.(round, sender.node.path, to.node.path, label)
-      for (const live of visited) for (const mail of inbox) if (mail.to === live) run(live, mail.label, mail.run, mail)
+      // A resident reads the world, so it follows the scenes that write one.
+      const turns = residents.size === 0 ? visited : visited.toSorted((a, b) => Number(!!a.host) - Number(!!b.host))
+      const letters = grouped(inbox, mail => mail.to)
+      for (const live of turns) for (const mail of letters.get(live) ?? []) run(live, mail.label, mail.run, mail)
+    }
+    for (const host of residents.keys()) move(host)
+    for (const [holder, gone] of grouped(freed, live => live.parent!)) {
+      const own = desk.get(holder)!, keys = new Set(gone.map(({ node }) => node.key))
+      // The keys of all collections of a node come from one count, so a key alone names a member.
+      own.spawned = { ...own.spawned!, live: own.spawned!.live.filter(({ key }) => !keys.has(String(key))) }
+    }
+    for (const [holder, born] of grouped(ordered(births), birth => birth.holder)) {
+      const own = desk.get(holder)!, { next, open, live } = own.spawned!
+      own.spawned = {
+        next: next + born.length, open, live: [...live, ...born.map(({ slot, props }, i) => ({ slot, key: next + i, props }))]
+      }
     }
     // Every world closes before the commit reads it, so a node is saved with the world its handlers left behind.
     for (const [live, open] of worlds) {
@@ -775,7 +1053,9 @@ export function program(root: Record_, {
     services,
     /** Hold every node of a state that came from outside to the rules its scene declared. */
     judge: (state: State) => {
-      for (const { scene, node, props } of revive(state)) judge(scene, node, props, state.tick)
+      const order = revive(state)
+      for (const { scene, node, props } of order) judge(scene, node, props, state.tick)
+      inhabited(order, state.tick)
     },
     /** Every node of a committed state, in tree order, with its logic and place. */
     nodes: revive,
@@ -786,9 +1066,9 @@ export function program(root: Record_, {
     compare(state: State): string {
       if (!state.nodes.some(node => node.world !== undefined)) return textOf(state)
       const nodes = revive(state).map(({ node, scene }) =>
-        node.world === undefined || scene.world === undefined
+        inOrder(node.world === undefined || scene.world === undefined
           ? node
-          : { ...node, world: saveWorld(scene.world, node.world) })
+          : { ...node, world: saveWorld(scene.world, node.world) }))
       return textOf({ ...state, nodes })
     },
     /** The name every path starts with. */
