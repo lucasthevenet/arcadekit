@@ -28,7 +28,7 @@ import type { State } from "../internal/kernel/records.js"
 import type { Child, OpenOptions, Running } from "../internal/kernel/session.js"
 import { declare, defaultWindow, open } from "../internal/kernel/session.js"
 import { sessionProtocol, type Wire } from "../internal/kernel/wire.js"
-import { recordOf, type AnyLogic, type ServicesOf } from "../internal/kernel/contract.js"
+import { decodeProps, encodeProps, recordOf, type AnyLogic, type ServicesOf } from "../internal/kernel/contract.js"
 import type { Publisher } from "../replication/model.js"
 import type { Transport as Rooms } from "../Session.js"
 import type { Projector } from "../replication/session.js"
@@ -332,7 +332,7 @@ export function host<E = never, R = never, L extends AnyLogic = AnyLogic>(
         if (peer.publisher === undefined) {
           yield* connection.send(wire.start(match, {
             seed: session.confirmed.seed,
-            props: child.session.props as never,
+            props: encodeProps(child.logic, child.session.props),
             checkpoint: session.checkpoint(),
             roster: session.confirmed.roster,
             authority,
@@ -544,7 +544,9 @@ export function join<E = never, R = never, L extends AnyLogic = AnyLogic>(
     })
     const start = wire.receiveStart(match, first, player)
     const session = open<E, R>(
-      declare(logic, "online", { room: match, seats: start.roster.length, props: start.props as never }),
+      declare(logic, "online", {
+        room: match, seats: start.roster.length, props: decodeProps(logic, start.props)
+      }),
       yield* Effect.context<never>(),
       {
         ...rest, role: "client", checkpoint: start.checkpoint, maxPrediction: window,

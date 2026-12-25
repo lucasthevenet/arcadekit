@@ -10,6 +10,7 @@ import { freeze } from "../data.js"
 import { InvalidCheckpoint, InvalidState, InvariantViolation } from "../errors.js"
 import { neutral } from "../../input/frame.js"
 import { isChosen, isPress } from "../input.js"
+import { textOf } from "../json.js"
 import { received, route, strongest } from "./routing.js"
 import { foresee, type Foreseen, graft, seatsIn, shownAt } from "./graft.js"
 import {
@@ -783,12 +784,12 @@ export function program(root: Record_, {
      * plan's codec: without that a rollback could not tell a corrected world from the one it predicted.
      */
     compare(state: State): string {
-      if (!state.nodes.some(node => node.world !== undefined)) return JSON.stringify(state)
+      if (!state.nodes.some(node => node.world !== undefined)) return textOf(state)
       const nodes = revive(state).map(({ node, scene }) =>
         node.world === undefined || scene.world === undefined
           ? node
           : { ...node, world: saveWorld(scene.world, node.world) })
-      return JSON.stringify({ ...state, nodes })
+      return textOf({ ...state, nodes })
     },
     /** The name every path starts with. */
     name: root.name,

@@ -1,6 +1,8 @@
 import * as Effect from "effect/Effect"
+import type * as Schema from "effect/Schema"
 import type * as Message from "./Message.js"
 import type * as Scene from "./Scene.js"
+import { jsonOf } from "./internal/json.js"
 import { compiledOf } from "./internal/kernel/contract.js"
 
 /** A `Message.authority` addressed at one scene of the session. It enters the next frame as an ordinary input. */
@@ -8,6 +10,8 @@ export interface Submission {
   readonly scene: string
   readonly key: string | undefined
   readonly message: { readonly _tag: string }
+  /** The message as JSON, encoded with its schema. This is what enters the frame, so every machine reads the same. */
+  readonly body: Schema.Json
 }
 
 /** What a policy of a session sees. A simulation has no services, so the message is the whole context. */
@@ -28,7 +32,7 @@ export interface Authority<E = never, R = never> {
 
 /**
  * Address a `Message.authority` at a scene of the session. Returning it from a policy submits it, so the result is
- * recorded and replayed and a replay never runs the policy.
+ * recorded and replayed and a replay never runs the policy. A message that has no JSON form in its schema throws here.
  *
  * @category Constructors
  * @since 1.0.0-alpha.3
@@ -39,13 +43,15 @@ export function submit<S extends Scene.Shape>(
   ...key: S["key"] extends undefined ? [] : [key: S["key"]]
 ): Submission {
   const { _tag: tag } = message as { readonly _tag: string }
-  if (compiledOf(scene)?.accepts[tag]?.source !== "authority") {
+  const declared = compiledOf(scene)?.accepts[tag]
+  if (declared?.source !== "authority") {
     throw new TypeError(`${scene.name} does not list ${tag} in accepts as a Message.authority`)
   }
   return Object.freeze({
     scene: scene.name,
     key: key[0] === undefined ? undefined : String(key[0]),
-    message: message as { readonly _tag: string }
+    message: message as { readonly _tag: string },
+    body: jsonOf(declared, "ignore").encode(message)
   })
 }
 

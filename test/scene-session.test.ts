@@ -66,6 +66,49 @@ describe("kernel sessions", () => {
     expect(again.state).toEqual(game.confirmed)
   }))
 
+  it.effect("replays a recording with props that JSON cannot hold as they are", () => Effect.gen(function*() {
+    const Vault = Scene.simulation({
+      name: "Vault",
+      model: Schema.Struct({ coins: Schema.String, full: Schema.Boolean }),
+      props: Schema.Struct({ rate: Schema.BigInt, space: Schema.Number })
+    })
+    const VaultLogic = Vault.logic({
+      init: () => ({ coins: "0", full: false }),
+      step: $ => {
+        const coins = BigInt($.model.coins) + $.props.rate
+        return $.set({ coins: String(coins), full: Number(coins) >= $.props.space })
+      }
+    })
+    const game = yield* Session.run(Session.local(VaultLogic, { props: { rate: 3n, space: Infinity } }), { record: true })
+    sail(game, 10)
+    const tape = game.recording()!
+    expect(tape.props).toEqual({ rate: "3", space: "Infinity" })
+    // It replays as the session hands it out, and after a trip through a file.
+    for (const read of [tape, yield* Replay.decode(Replay.encode(tape))]) {
+      const again = yield* Replay.verify(VaultLogic, read)
+      expect(again.state).toEqual(game.confirmed)
+      expect(again.model(Vault)).toEqual({ coins: "30", full: false })
+    }
+
+    // Props that do not fit the scene are a fault of the recording. Those of another scene are not looked at.
+    const damaged = yield* Effect.flip(Replay.run(VaultLogic, { ...tape, props: { rate: "many", space: 1 } }))
+    expect(damaged).toBeInstanceOf(Replay.InvalidReplay)
+    const foreign = yield* Effect.flip(Replay.run(VaultLogic, { ...tape, scene: "Bank", props: {} }))
+    expect(String((foreign as Replay.InvalidReplay).cause)).toContain("Expected Bank, found Vault")
+  }))
+
+  it.effect("replays a recording of a model that JSON cannot hold as it is, from any anchor", () => Effect.gen(function*() {
+    const Purse = Scene.simulation({ name: "Purse", model: Schema.Struct({ coins: Schema.BigInt, space: Schema.Number }) })
+    const PurseLogic = Purse.logic({
+      init: () => ({ coins: 0n, space: Infinity }), step: $ => $.evolve({ coins: coins => coins + 2n })
+    })
+    const game = yield* Session.run(Session.local(PurseLogic, {}), { record: true, checkpointInterval: 4 })
+    sail(game, 10)
+    const tape = yield* Replay.decode(Replay.encode(game.recording()!))
+    expect((yield* Replay.verify(PurseLogic, tape)).state).toEqual(game.confirmed)
+    expect((yield* Replay.run(PurseLogic, tape, { at: 9, seek: true })).model(Purse)).toEqual({ coins: 18n, space: Infinity })
+  }))
+
   it.effect("a frozen local session does not advance", () => Effect.gen(function*() {
     const game = yield* Session.run(Session.local(RaceLogic, { seats: 1, frozen: true, props: { laps: 1 } }))
     sail(game, 5)
@@ -314,6 +357,23 @@ describe("the timeline", () => {
     expect(game.confirmed.nodes[0]!.model).toEqual({ taps: 1, down: 1 })
     expect(game.state.nodes[0]!.model).toEqual({ taps: 1, down: 3 })
     expect(game.progress()).toMatchObject({ rollbacks: 1, mispredicted: 1 })
+  }))
+
+  it.effect("tells a corrected tick from its guess by values that JSON does not hold", () => Effect.gen(function*() {
+    const Purse = Scene.simulation({
+      name: "Purse", model: Schema.Struct({ coins: Schema.BigInt, space: Schema.NullOr(Schema.Number) }), input: Pad
+    })
+    const after = (on: Partial<{ coins: bigint; space: number }>) => Effect.gen(function*() {
+      const PurseLogic = Purse.logic({ init: () => ({ coins: 0n, space: null }), on: { Go: $ => $.evolve(on) } })
+      const game = yield* Session.run(Session.online(PurseLogic, { room: "purse", seats: 1 }), { role: "client" })
+      game.line.advance()
+      game.line.submit(1, "0", { actions: { "Taps.Go": { held: true, pressed: true } }, groups: [], messages: [] })
+      game.line.settle(1)
+      return [game.confirmed.nodes[0]!.model, game.progress().mispredicted]
+    })
+    expect(yield* after({ coins: 1n })).toEqual([{ coins: 1n, space: null }, 1])
+    expect(yield* after({ space: Infinity })).toEqual([{ coins: 0n, space: Infinity }, 1])
+    expect(yield* after({})).toEqual([{ coins: 0n, space: null }, 0])
   }))
 
   it.effect("tells how deep the latest correction went, and where it started", () => Effect.gen(function*() {
