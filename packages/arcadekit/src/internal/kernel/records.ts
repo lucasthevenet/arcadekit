@@ -305,6 +305,20 @@ export interface Timer {
   readonly body?: unknown
 }
 
+/**
+ * A pause of a match that several machines share. Everybody stands still until the member lets go, leaves or has no
+ * time left.
+ *
+ * @category Sessions
+ * @since 1.0.0-alpha.3
+ */
+export interface Paused {
+  /** The member who asked for it. */
+  readonly by: string
+  /** Whole seconds until the match goes on without them. */
+  readonly left: number
+}
+
 /** How a session child of one node stands with the room it joined. */
 export interface Link {
   /** The room an online session joined. A local session has none. */
@@ -319,6 +333,8 @@ export interface Link {
   readonly member: string | null
   /** Why the link is no longer live. */
   readonly reason?: string
+  /** The pause a member asked the room for, from the moment the room announces it. The link stays `live`. */
+  readonly paused?: Paused
 }
 
 export interface Node {

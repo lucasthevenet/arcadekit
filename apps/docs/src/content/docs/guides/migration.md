@@ -5,7 +5,7 @@ topics: [core, browser, server]
 
 This release replaces the scene runtime. A game is now one tree of scenes. A scene is a **simulation**, which every machine runs and agrees on, or **local**, which exists on one machine. [Compose scenes](/guides/composition/) explains the two.
 
-Every game needs edits. Saves, recordings and network packets from earlier versions are refused, so finish running matches and drop old recordings before you deploy. Checkpoints use format 5, recordings use format 10 and peers speak wire version 9.
+Every game needs edits. Saves, recordings and network packets from earlier versions are refused, so finish running matches and drop old recordings before you deploy. Checkpoints use format 5, recordings use format 10 and peers speak wire version 10.
 
 The tables list the names from the main branch before this change. Where the published `1.0.0-alpha.2` used another name, [the last section](#names-only-alpha-2-had) has it.
 

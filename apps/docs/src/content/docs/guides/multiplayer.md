@@ -273,7 +273,7 @@ const StandView = Canvas.scene(StandLogic).make({
 A blend starts from what the last tick **showed**, not from what a rollback later made of that tick:
 
 - **After a correction** the picture glides once, over one tick, from where the player saw a thing to where it really is. It does not jump back first.
-- **When the match skips a tick**, because it waits for the room or is `frozen`, it shows the same state twice and stands still.
+- **When the match skips a tick**, because it waits for the room, is paused or is `frozen`, it shows the same state twice and stands still.
 - **A scene that has just appeared** is drawn where it is. That is also true of a new match in the place of an old one.
 
 A teleport is blended like any other movement. Read `get` instead of `lerp` for a tick in which a thing should jump.
@@ -399,6 +399,55 @@ const FarRoom = Layer.succeed(Session.Transport)(Session.Transport.of({
 ```
 
 `SessionHost.join` takes the same option. The values must be equal. A client with another one is refused, and its link is `lost` with a reason such as `Expected maxPrediction 12, not 24`: its own value, then the one of the host.
+
+## Pause a match together
+
+`frozen` on `Session.online` asks the room to pause the match for everybody. It is live, like `frozen` on `Session.local`, so one flag in the tree can pause a game offline and online. The host decides, and it allows no pause unless you give it one:
+
+```ts
+/** On the server. Each member may use 30 seconds over the whole match. */
+const pausable = SessionHost.host(Session.online(TrackLogic, { room: "practice", seats: 2 }), {
+  match: "practice", signature: "race/1", pause: { seconds: 30 }
+})
+
+// In the page
+const Menu = Input.actions("Menu", { Pause: Input.button([Input.key("Escape")]) })
+const Table = Scene.local({
+  name: "Table", model: Schema.Struct({ open: Schema.Boolean }), input: Menu
+})
+const TableLogic = Table.logic({
+  init: () => ({ open: false }),
+  on: { Pause: $ => $.evolve({ open: open => !open }) },
+  children: ({ model }) => ({
+    race: Session.online(TrackLogic, { room: "practice", seats: 2, frozen: model.open })
+  })
+})
+const TableView = Browser.scene(TableLogic).make({
+  view: (h, { open }) => {
+    const paused = h.links.race?.paused
+    return h.main(
+      h.p.attr("role", "status").children(
+        paused ? `Player ${paused.by} paused the match` : open ? "The match goes on" : ""
+      ),
+      paused && h.p(`${paused.left} seconds left`)
+    )
+  }
+})
+```
+
+`h.links.race.paused` is set on every machine while the match is paused, and `status` stays `"live"`. `by` is the member the match waits for. `left` is the number of whole seconds until the match goes on without them. A player whose request had no effect sees their own menu and no `paused`, so tell them that the match goes on.
+
+- **Every machine stops at the same tick.** The host names a tick one prediction window ahead, and everybody plays on to it. With the default window at 60 ticks a second, the match stops about 0.2 seconds after the request reaches the host. No rollback is needed to stop or to go on, and every client keeps its lead.
+- **The simulation does not notice.** Timers, `$.tick`, systems and physics stand still. A recording holds no trace of the pause.
+- **What a player does during the pause is dropped.** It does not happen when the match goes on.
+- **The allowance belongs to the member.** It runs from the moment the host announces the pause, so a player who pauses again and again uses it up as well. A new connection does not refill it. When it is used up, the match goes on and further requests have no effect.
+- **A player who leaves pauses nothing.** When the link of the player who paused closes, the match goes on.
+- **Two players can ask at once.** When the first one lets go, the match stays paused for the other and uses the other's allowance.
+- **A lost request is repeated.** A client asks again until the host's answer matches what the player wants. A spectator cannot ask. Nor can a member the server plays itself through `advance(frames)`, because only a link carries a request.
+
+A client you drive by hand calls `client.freeze(true)` and `client.freeze(false)`, and reads `client.paused`. The request leaves with the next `client.advance`. `host.paused` says the same on the server.
+
+Write the pause into the rules instead when the rules decide about it, such as a timeout that a team may call twice. The match then ticks on, so every `step`, timer, cooldown and system has to check for the pause itself.
 
 ## Transport and recovery
 
