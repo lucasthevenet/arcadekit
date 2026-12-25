@@ -104,6 +104,7 @@ describe("scene checkpoint", () => {
     "a bigint far inside": [Schema.Record(Schema.String, Schema.Array(Schema.BigInt)), { a: [1n, 2n] }, { a: ["1", "2"] }],
     "an Infinity": [Schema.Number, -Infinity, "-Infinity"],
     "an Infinity where null fits too": [Schema.NullOr(Schema.Number), Infinity, "Infinity"],
+    "an undefined that has to be there": [Schema.UndefinedOr(Schema.Int), undefined, null],
     // What JSON holds is saved and read as it always was, also where the form of a bigint or an undefined looks the same.
     "a null where undefined fits too": [Schema.NullOr(Schema.UndefinedOr(Schema.Int)), null, null],
     "a text that could be a bigint": [Schema.Union([Schema.BigInt, Schema.String]), "3", "3"],
@@ -119,6 +120,16 @@ describe("scene checkpoint", () => {
     story.restore(text)
     expect(story.model(Safe)).toEqual({ held: value })
     expect(story.checkpoint()).toBe(text)
+  }))
+
+  it.effect("refuses a bigint that would come back as text, and a text that would come back as a bigint", () => Effect.gen(function*() {
+    const Either = Schema.Union([Schema.BigInt, Schema.String])
+    const Pair = Scene.simulation({ name: "Pair", model: Schema.Struct({ one: Either, other: Either }) })
+    const Beside = Scene.simulation({ name: "Beside", model: Schema.Struct({ one: Either, other: Schema.BigInt }) })
+    const pair = yield* Story.simulate(Pair.logic({ init: () => ({ one: 3n, other: "gold" }) }), { roster: [you] })
+    expect(() => pair.checkpoint()).toThrow(/same form in JSON/)
+    const beside = yield* Story.simulate(Beside.logic({ init: () => ({ one: "3", other: 1n }) }), { roster: [you] })
+    expect(() => beside.checkpoint()).toThrow(/same form in JSON/)
   }))
 
   it.effect("leaves an undefined field out, also beside a bigint and where null fits too", () => Effect.gen(function*() {

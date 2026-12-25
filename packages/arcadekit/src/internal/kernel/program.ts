@@ -12,6 +12,7 @@ import { neutral } from "../../input/frame.js"
 import { isChosen, isPress } from "../input.js"
 import { received, route, strongest } from "./routing.js"
 import { foresee, type Foreseen, graft, seatsIn, shownAt } from "./graft.js"
+import { textOf } from "./json.js"
 import {
   byText, type Child, draw, dueIn, type Fact, type Foreign, type Frame, hash, type Input, type Inside, type Link, type Live,
   MaxRounds, type Measured, type Model, type Node, type Note, type OtherState, type Placement, type Probe, type Reads,
@@ -32,10 +33,6 @@ interface Place {
   readonly surface: readonly [number, number] | undefined
   readonly seats: readonly Seat[]
 }
-
-/** Lets `JSON.stringify` tell apart what JSON does not hold. It fails on a bigint and writes Infinity as null. */
-const apart = (_: string, value: unknown) =>
-  typeof value === "bigint" || typeof value === "number" && !Number.isFinite(value) ? `${typeof value} ${value}` : value
 
 /** Whether two sets of props hold the same values, since a parent builds a new object on every commit. */
 const alike = (a: Model, b: Model) => {
@@ -787,12 +784,12 @@ export function program(root: Record_, {
      * plan's codec: without that a rollback could not tell a corrected world from the one it predicted.
      */
     compare(state: State): string {
-      if (!state.nodes.some(node => node.world !== undefined)) return JSON.stringify(state, apart)
+      if (!state.nodes.some(node => node.world !== undefined)) return textOf(state)
       const nodes = revive(state).map(({ node, scene }) =>
         node.world === undefined || scene.world === undefined
           ? node
           : { ...node, world: saveWorld(scene.world, node.world) })
-      return JSON.stringify({ ...state, nodes }, apart)
+      return textOf({ ...state, nodes })
     },
     /** The name every path starts with. */
     name: root.name,
