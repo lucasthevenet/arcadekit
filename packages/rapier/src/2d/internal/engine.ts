@@ -15,6 +15,7 @@ export async function start(): Promise<{ readonly solver: Physics2D.Solver; read
     load: bytes => R.World.restoreSnapshot(bytes),
     queue: () => new R.EventQueue(true),
     step: (world, queue) => world.step(queue),
+    lines: ({ world }) => world.debugRender().vertices,
     synchronize, publish, queries
   })
 }

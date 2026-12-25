@@ -39,7 +39,10 @@ export interface Manifold<V> {
   /** World-space contact normal directed from the first body towards the second. */
   readonly normal: V
   readonly points: readonly V[]
-  /** Sum of the normal impulses for this manifold in the final substep. */
+  /**
+   * Sum of the normal impulses for this manifold in the final substep. It is 0 on a height field and where several parts
+   * of a compound shape touch, because Rapier does not tell the impulse there.
+   */
   readonly impulse: number
 }
 

@@ -48,6 +48,25 @@ frame.overlap(Shape.sphere(1), Body.pose(Vec3.zero))
 frame.raycast(Vec3.zero, Vec2.unitX, 3)
 // @ts-expect-error no nested compound shapes
 Shape.compound([{ shape: Shape.compound([{ shape: Shape.sphere(1) }]) }])
+declare const flat: boolean
+const hills = Shape.heightfield({ width: 64, depth: 48, columns: 32, rows: 24, height: (x, z) => x * z / 100 })
+Body.fixed({ shape: hills, friction: 1 })
+Body.fixed({ shape: flat ? Shape.box(9, 1, 9) : hills })
+Body.fixed({ shape: Shape.box(9, 1, 9), sensor: flat })
+// @ts-expect-error a sensor cannot be a height field
+Body.fixed({ shape: hills, sensor: true })
+// @ts-expect-error hills do not fall
+Body.dynamic({ shape: hills })
+// @ts-expect-error hills do not move
+Body.kinematic({ shape: hills })
+// @ts-expect-error a height field cannot be a part
+Shape.compound([{ shape: hills }])
+// @ts-expect-error a query takes no height field
+frame.overlap(hills, Vec3.zero)
+// @ts-expect-error a sweep takes no height field
+frame.castShape(hills, Vec3.zero, Vec3.unitX, 1)
+// @ts-expect-error the heights come from a function
+Shape.heightfield({ width: 64, depth: 64, columns: 1, rows: 1, height: [0, 1, 2, 3] })
 // @ts-expect-error only a quaternion defines a rotation
 Body.at(block, { ...Vec3.zero, rotation: Vec3.unitY })
 // @ts-expect-error a box needs depth

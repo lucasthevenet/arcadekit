@@ -40,6 +40,7 @@ export interface Native<
   }
   readonly publish: (world: W, links: readonly Binding<B>[], rows: Rows) => void
   readonly queries: (read: () => Live<W, B>) => Physics.Queries<V, P, S>
+  readonly lines: (live: Live<W, B>) => Float32Array
 }
 
 /** Open one solver for all the worlds of a program. `close` frees what it holds in WASM memory. */
@@ -116,7 +117,7 @@ export function open<
       restore(_settings, snapshot) {
         const live = () => read(snapshot)
         live()
-        return { ...native.queries(live), lines: () => live().world.debugRender().vertices }
+        return { ...native.queries(live), lines: () => native.lines(live()) }
       }
     },
     close() {

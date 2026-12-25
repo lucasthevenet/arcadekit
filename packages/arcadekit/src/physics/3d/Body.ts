@@ -1,3 +1,4 @@
+import * as Schema from "effect/Schema"
 import * as Component from "../../ecs/Component.js"
 import * as Field from "../../ecs/Field.js"
 import * as Prefab from "../../ecs/Prefab.js"
@@ -7,9 +8,18 @@ import * as Vec3 from "../../math/Vec3.js"
 import * as Shape from "./Shape.js"
 import * as Joint from "./Joint.js"
 
-export const schema = bodySchema(Shape.schema, Joint.schema)
+export const schema = bodySchema(Shape.fixedSchema, Joint.schema).check(
+  Schema.makeFilter(({ kind, shape, sensor }) =>
+    shape.kind !== "heightfield" || (kind === "fixed" && !sensor) || "Only a fixed body that is no sensor can be a height field")
+)
 export type Definition = typeof schema.Type
-export type Options = Omit<Definition, "kind">
+type Common = Omit<Definition, "kind" | "shape">
+export type Options = Common & { readonly shape: Shape.Shape }
+/** A fixed body can also be a height field, unless it is a sensor. */
+export type FixedOptions = Options | (Omit<Common, "sensor"> & {
+  readonly shape: Shape.Shape | Shape.Heightfield
+  readonly sensor?: false
+})
 
 const make = builders(schema)
 /**
@@ -28,12 +38,12 @@ const make = builders(schema)
  */
 export const dynamic: (options: Options) => Definition = make.dynamic
 /**
- * Create stationary geometry such as a floor or a wall. Other bodies collide with it without moving it.
+ * Create stationary geometry such as a floor, a wall or hills. Other bodies collide with it without moving it.
  *
  * @category Constructors
  * @since 1.0.0-alpha.0
  */
-export const fixed: (options: Options) => Definition = make.fixed
+export const fixed: (options: FixedOptions) => Definition = make.fixed
 /**
  * Create a velocity-controlled body for moving platforms. Setting its pose directly teleports it.
  *

@@ -4,10 +4,11 @@ import { Quat, Vec3 } from "arcadekit/math"
 import { Body, Groups, type Joint, type Physics3D, type Shape } from "arcadekit/physics/3d"
 import { reconcile, type Binding as Link } from "../../internal/bodies.js"
 import { connect } from "../../internal/joints.js"
+import { aside, heightfield } from "./heightfield.js"
 
 export type Binding = Link<Body.Definition>
 
-export function geometry(shape: Shape.Shape): R.Shape {
+export function geometry(shape: Shape.Shape | Shape.Heightfield): R.Shape {
   switch (shape.kind) {
     case "sphere": return new R.Ball(shape.radius)
     case "box": return new R.Cuboid(shape.width / 2, shape.height / 2, shape.depth / 2)
@@ -19,8 +20,16 @@ export function geometry(shape: Shape.Shape): R.Shape {
       shape.parts.map(p => p.position ?? Vec3.zero),
       shape.parts.map(p => p.rotation ?? Quat.identity)
     )
+    case "heightfield": return heightfield(shape)
+    default: {
+      const never: never = shape
+      return never
+    }
   }
 }
+
+export const isField = ({ shape }: Body.Definition) => shape.kind === "heightfield"
+export const hasParts = (config: Body.Definition) => config.shape.kind === "compound" || isField(config)
 
 const angular = (v: Body.Motion) => ({ x: v.angularX, y: v.angularY, z: v.angularZ })
 
@@ -36,7 +45,8 @@ function create(world: R.World, { entity, body: config, pose, velocity }: Physic
   }
   if (config.lockRotation) desc.lockRotations()
   const rb = world.createRigidBody(desc)
-  const collider = world.createCollider(new R.ColliderDesc(geometry(config.shape))
+  const { x, y, z } = isField(config) ? aside : Vec3.zero
+  const collider = world.createCollider(new R.ColliderDesc(geometry(config.shape)).setTranslation(x, y, z)
     .setDensity(config.density ?? 1).setSensor(config.sensor ?? false)
     .setRestitution(config.restitution ?? 0).setFriction(config.friction ?? 0.5)
     .setCollisionGroups(config.groups ?? Groups.all)
