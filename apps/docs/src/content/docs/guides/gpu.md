@@ -146,7 +146,7 @@ No list has a size to declare. Its memory doubles when it is full and goes back 
 
 ## Light a place with many lamps
 
-`sum` adds up what the rows of a list do at a point, and looks only at those whose `reach` covers it. A thousand lamps cost what the few cost that shine there:
+`sum` adds up what the rows of a list do at a point, wherever their `reach` covers it. It looks only at rows nearby, so a thousand lamps cost about what the few cost that shine there:
 
 ```ts
 const town = Gpu.given({
@@ -167,7 +167,7 @@ const houses = Gpu.thing({
 
 ## Use images
 
-`Gpu.image()` in `given` takes a texture from `h.assets`, or pixels that the game has made. In a list it needs a `size`, and each row has its own: `skin: Gpu.image({ size: [256, 256] })` is read as `${each.skin}(${mesh.uv})`. Rows that give the same object share it. Pass `pixels: true` for pixel art, `tiles: true` to repeat an image, and `numbers: true` for heights and normals.
+`Gpu.image()` in `given` takes a texture from `h.assets`, or pixels that the game has made. In a list it needs a `size`, and each row has its own: `skin: Gpu.image({ size: [256, 256] })` is read as `${each.skin}(${mesh.uv})`. Rows that give the same one share it. An image of the game is another one when its array is, so make a new array to change it. Pass `pixels: true` for pixel art, `tiles: true` to repeat an image, and `numbers: true` for heights and normals.
 
 `blend: "over"` lets through what is behind, and `color` then returns a `vec4f` whose last number is how much it covers. Rows are painted far to near. `"add"` shines and `"multiply"` darkens. `holes` cuts a leaf out of a square, in its shadow too.
 

@@ -29,7 +29,7 @@ const picture = Gpu.picture({
 `yield* Gpu.load(picture)` compiles its shaders. In a view, `h.show("yard", loaded.with(({ screen }) => ({ camera, sun, crates: model.crates })))` hands over what there is now.
 
 - A list has no size to declare. Its memory grows when it is full and goes back when it is mostly empty.
-- Rows, meshes and images go up when their object is another one than before. A picture in which nothing has changed is not painted.
+- A row goes up when its thing is another object than before, and a mesh or an image when its arrays are. A picture in which nothing has changed is not painted.
 - `Gpu.wgsl` takes numbers, images and functions in `${}`. A name that does not exist is a type error, and a shader that the browser refuses makes `load` fail with the line in your file.
 - `Gpu.configure({ background, pixelRatio, resolution, onError })` makes a builder. All of its panels and pictures share one device.
 
