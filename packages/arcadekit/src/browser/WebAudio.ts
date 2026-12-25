@@ -11,16 +11,35 @@ export interface Settings extends Audio.Settings {
   readonly latencyHint?: AudioContextLatencyCategory | number
 }
 
-function ramp(ctx: AudioContext, param: AudioParam, value: number, ms: number) {
-  const now = ctx.currentTime
-  if (typeof param.cancelAndHoldAtTime === "function") param.cancelAndHoldAtTime(now)
-  else {
-    const current = param.value
-    param.cancelScheduledValues(now)
-    param.setValueAtTime(current, now)
+/** Fades one parameter, each time from where it is at that moment. */
+function fader(ctx: AudioContext, param: AudioParam, curve: "linear" | "exponential" = "linear") {
+  // Remember the last fade, because `param.value` lags behind changes the device has not rendered yet.
+  let from = param.value
+  let to = from
+  let start = 0
+  let end = 0
+  const ramp = (value: number, at: number) => curve === "linear"
+    ? param.linearRampToValueAtTime(value, at)
+    : param.exponentialRampToValueAtTime(value, at)
+  return (value: number, ms: number) => {
+    const now = ctx.currentTime
+    if (now < end) {
+      const done = (now - start) / (end - start)
+      from = curve === "linear" ? from + (to - from) * done : from * (to / from) ** done
+      // End the running fade here with a ramp. After a set, Chromium can play the fade's first value for one sample.
+      ramp(from, now)
+      param.cancelScheduledValues(end)
+    } else {
+      from = to
+      // A ramp counts from the event before it. Without one at this moment that is the last change, and the ramp jumps.
+      param.setValueAtTime(from, now)
+    }
+    to = value
+    start = now
+    end = now + ms / 1000
+    if (ms === 0) param.setValueAtTime(value, now)
+    else ramp(value, end)
   }
-  if (ms === 0) param.setValueAtTime(value, now)
-  else param.linearRampToValueAtTime(value, now + ms / 1000)
 }
 
 function move(ctx: AudioContext, node: AudioListener | PannerNode, point: Audio.Position) {
@@ -34,19 +53,36 @@ function move(ctx: AudioContext, node: AudioListener | PannerNode, point: Audio.
 const deviceError = (cause: unknown) => new Audio.AudioError({ reason: "device", cause })
 const playbackError = (cause: unknown) => new Audio.AudioError({ reason: "play", cause })
 
+interface Faded<T extends AudioNode> {
+  readonly node: T
+  readonly fade: ReturnType<typeof fader>
+}
+
+/** input (compressor, reverb) -> gain -> low-pass filter -> master and sends. Without effects all of it is `gain`. */
+interface Bus {
+  readonly gain: Faded<GainNode>
+  readonly sends: Map<string, Faded<GainNode>>
+  input: AudioNode
+  output: AudioNode
+  convolver?: ConvolverNode
+  filter?: Faded<BiquadFilterNode>
+}
+
 function device(ctx: AudioContext) {
-  const buses = new Map<string, GainNode>()
+  const buses = new Map<string, Bus>()
   // Retain decoded samples only while the corresponding cache value is reachable.
   const samples = new WeakMap<Asset.Sound, Promise<AudioBuffer>>()
 
-  function bus(name: string): GainNode {
-    let output = buses.get(name)
-    if (!output) {
-      output = ctx.createGain()
-      output.connect(name === "master" ? ctx.destination : bus("master"))
-      buses.set(name, output)
+  const parent = (name: string) => name === "master" ? ctx.destination : bus("master").input
+  function bus(name: string): Bus {
+    let item = buses.get(name)
+    if (!item) {
+      const node = ctx.createGain()
+      node.connect(parent(name))
+      item = { gain: { node, fade: fader(ctx, node.gain) }, sends: new Map(), input: node, output: node }
+      buses.set(name, item)
     }
-    return output
+    return item
   }
   function decode(data: Asset.Sound) {
     return Effect.tryPromise({
@@ -66,10 +102,84 @@ function device(ctx: AudioContext) {
 
   const driver: Audio.Driver = {
     state: () => ctx.state,
+    nextStart: () => {
+      // The device renders `baseLatency` ahead at once. Stay beyond that, with time left for every call of `start`.
+      const time = ctx.currentTime + ctx.baseLatency + 0.05
+      // A start between two samples would make the browser interpolate the whole sound.
+      return Math.ceil(time * ctx.sampleRate) / ctx.sampleRate
+    },
     unlock: Effect.tryPromise({ try: () => ctx.resume(), catch: deviceError }),
     suspend: Effect.tryPromise({ try: () => ctx.suspend(), catch: deviceError }),
     listener: position => move(ctx, ctx.listener, position),
-    gain: (name, value, ms) => ramp(ctx, bus(name).gain, value, ms),
+    gain: (name, value, ms) => bus(name).gain.fade(value, ms),
+    effects: (name, { compressor, reverb }) => {
+      const item = bus(name)
+      if (reverb) {
+        const entry = ctx.createGain()
+        const convolver = ctx.createConvolver()
+        // Otherwise the input turns mono when a sound ends, and the echo of whatever is on the right ends with it.
+        convolver.channelCount = 2
+        convolver.channelCountMode = "explicit"
+        const wet = ctx.createGain()
+        const dry = ctx.createGain()
+        wet.gain.value = reverb.wet
+        dry.gain.value = reverb.dry
+        entry.connect(convolver).connect(wet).connect(item.gain.node)
+        entry.connect(dry).connect(item.gain.node)
+        item.convolver = convolver
+        item.input = entry
+      }
+      if (compressor) {
+        const node = ctx.createDynamicsCompressor()
+        node.threshold.value = compressor.threshold
+        node.knee.value = compressor.knee
+        node.ratio.value = compressor.ratio
+        node.attack.value = compressor.attackMs / 1000
+        node.release.value = compressor.releaseMs / 1000
+        node.connect(item.input)
+        item.input = node
+      }
+    },
+    lowpass: (name, frequency, ms) => {
+      const item = bus(name)
+      const highest = ctx.sampleRate / 2
+      let { filter } = item
+      if (!filter) {
+        const node = ctx.createBiquadFilter()
+        node.type = "lowpass"
+        // At half the sample rate it changes nothing, so it can join a bus that is playing.
+        node.frequency.value = highest
+        node.connect(parent(name))
+        for (const send of item.sends.values()) node.connect(send.node)
+        item.gain.node.disconnect()
+        item.gain.node.connect(node)
+        item.output = node
+        // The ear hears pitch by ratio. A linear ramp would do all of the muffling in its last moments.
+        item.filter = filter = { node, fade: fader(ctx, node.frequency, "exponential") }
+      }
+      filter.fade(Math.min(frequency, highest), ms)
+    },
+    send: (name, to, value, ms) => {
+      const item = bus(name)
+      let send = item.sends.get(to)
+      if (!send) {
+        const node = ctx.createGain()
+        node.gain.value = 0
+        node.connect(bus(to).input)
+        item.output.connect(node)
+        send = { node, fade: fader(ctx, node.gain) }
+        item.sends.set(to, send)
+      }
+      send.fade(value, ms)
+    },
+    impulse: (name, data) => Effect.flatMap(decode(data), buffer => Effect.try({
+      try: () => {
+        const { convolver } = bus(name)
+        if (convolver && !convolver.buffer) convolver.buffer = buffer
+      },
+      // A convolver takes one, two or four channels.
+      catch: cause => new Audio.AudioError({ reason: "decode", cause })
+    })),
     prepare: data => Effect.asVoid(decode(data)),
     channel: (media, options) => Effect.gen(function*() {
       const buffer = media.kind === "sound" ? yield* decode(media) : undefined
@@ -101,7 +211,7 @@ function device(ctx: AudioContext) {
           gain.gain.value = options.gain
           pan.pan.value = options.pan
           gain.connect(pan)
-          const output = bus(options.bus)
+          const output = bus(options.bus).input
           pan.connect(output)
           let panner: PannerNode | undefined
           const spatial = (position: Audio.Position) => {
@@ -116,7 +226,7 @@ function device(ctx: AudioContext) {
           }
           if (options.position) spatial(options.position)
           const controls: Audio.Controls = {
-            gain: (value, ms) => ramp(ctx, gain.gain, value, ms),
+            gain: fader(ctx, gain.gain),
             pan: value => { pan.pan.value = value },
             spatial
           }
@@ -129,10 +239,10 @@ function device(ctx: AudioContext) {
             source.connect(gain)
             return {
               ...controls,
-              start: ended => Effect.try({
+              start: (ended, at) => Effect.try({
                 try: () => {
                   source.onended = ended
-                  source.start()
+                  source.start(at)
                 },
                 catch: playbackError
               })
@@ -167,7 +277,7 @@ function device(ctx: AudioContext) {
   return {
     driver,
     disconnect: () => {
-      for (const node of buses.values()) node.disconnect()
+      for (const { output } of buses.values()) output.disconnect()
       buses.clear()
     }
   }

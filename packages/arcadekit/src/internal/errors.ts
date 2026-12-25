@@ -5,7 +5,10 @@ export class Unavailable extends Data.TaggedError("RendererUnavailable")<{
   readonly backend: string
   readonly cause: unknown
 }> {
-  override get message() { return `Unable to initialize ${this.backend}` }
+  override get message() {
+    const why = this.cause instanceof Error ? this.cause.message : typeof this.cause === "string" ? this.cause : ""
+    return `Unable to initialize ${this.backend}${why && `: ${why}`}`
+  }
 }
 
 export class InvalidCheckpoint extends Data.TaggedError("InvalidCheckpoint")<{ readonly cause: unknown }> {

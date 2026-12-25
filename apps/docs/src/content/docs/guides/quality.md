@@ -20,7 +20,7 @@ const RinkView = Canvas.configure({ resolution: quality.resolution }).scene(Rink
 
 The view draws the rink of [A first scene](/guides/scene/#draw-the-same-scene). Give each surface a controller of its own.
 
-The controller averages the cost of `window` draws. An average above the budget lowers the scale, and sustained headroom raises it. `Canvas`, `Pixi`, `Three` and `Vgpu` multiply `pixelRatio` by the current `resolution()`. Keep the CSS size fixed. Camera and simulation coordinates remain logical and resizing the Canvas drawing buffer ends an active fade. `Quality.presets` exposes low, medium and high defaults for scale, antialiasing, particles and shadows. Apply those choices when configuring a view.
+The controller averages the cost of `window` draws. An average above the budget lowers the scale, and sustained headroom raises it. `Canvas`, `Pixi`, `Three` and `Vgpu` multiply `pixelRatio` by the current `resolution()`. Keep the CSS size fixed, or let the panel [fill its element](/guides/renderers/#fill-the-window), where the page decides it. Camera and simulation coordinates remain logical, and an active crossfade goes on at the new resolution. `Quality.presets` exposes low, medium and high defaults for scale, antialiasing, particles and shadows. Apply those choices when configuring a view.
 
 ## Where the cost comes from
 

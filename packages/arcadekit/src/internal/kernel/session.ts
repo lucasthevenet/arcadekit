@@ -17,7 +17,7 @@ import { recorder, type Recording } from "../../replay/recording.js"
 import { freeze } from "../data.js"
 import { PolicyBusy, TickFailed } from "../errors.js"
 import { Id as PlayerId } from "../../Player.js"
-import { type AnyLogic, compiledOf, type Contract, recordOf, type Shape } from "./contract.js"
+import { type AnyLogic, compiledOf, type Contract, encodeProps, recordOf, type Shape } from "./contract.js"
 import { load, save } from "./checkpoint.js"
 import { program, type Program } from "./program.js"
 import { type Reads, reads } from "./reading.js"
@@ -177,7 +177,9 @@ export function open<E = never, R = never>(
   /** What the authority sends in its next frame. */
   let notes: readonly Note[] = []
   const tape = keep
-    ? recorder(game, start, { props: plan.props, checkpointInterval, ...(authority !== undefined && { authority }) })
+    ? recorder(game, start, {
+      props: () => encodeProps(child.logic, plan.props), checkpointInterval, ...(authority !== undefined && { authority })
+    })
     : undefined
   const confirmations: { readonly tick: number; readonly facts: readonly Fact[] }[] = []
   let watching: (() => Probe | undefined) | undefined
@@ -221,10 +223,10 @@ export function open<E = never, R = never>(
       : { ...full, messages: [...full.messages, ...notes] as Frame["messages"] }
   }
 
-  const post = ({ scene, key, message }: Policy.Submission) => {
+  const post = ({ scene, key, message, body }: Policy.Submission) => {
     const to = nodeAt(line.predicted, scene, key)?.path
     // A scene that is gone is told nothing.
-    if (to !== undefined) notes = [...notes, { to, tag: message._tag, body: message }]
+    if (to !== undefined) notes = [...notes, { to, tag: message._tag, body }]
   }
 
   /** What a policy has still to handle, in tick order. One worker at a time takes them, so answers keep that order. */

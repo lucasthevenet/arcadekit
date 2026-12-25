@@ -1,6 +1,7 @@
 import { Effect, Schema } from "effect"
 import { describe, expect, it } from "@effect/vitest"
 import { Input, Message, Player, Scene, Session } from "arcadekit"
+import { Replay } from "arcadekit/replay"
 import { Story } from "arcadekit/testing"
 
 /** The result of a policy, which only the session authority may submit. Every peer replays it from the recording. */
@@ -48,6 +49,36 @@ describe("Message.authority", () => {
     }
     expect(game.state.tick).toBe(6)
     expect(game.model(Judge)).toEqual({ ok: false })
+  }))
+
+  it.effect("is recorded with its schema, so a replay hears what the match heard", () => Effect.gen(function*() {
+    class Paid extends Message.authority("Paid", { coins: Schema.BigInt, limit: Schema.Number, lap: Schema.NumberFromString }) {}
+    const Bank = Scene.simulation({
+      name: "Bank", accepts: [Paid],
+      model: Schema.Struct({ coins: Schema.BigInt, limit: Schema.Number, lap: Schema.Int })
+    })
+    const BankLogic = Bank.logic({
+      init: () => ({ coins: 0n, limit: 0, lap: 0 }), on: { Paid: ($, { coins, limit, lap }) => $.set({ coins, limit, lap }) }
+    })
+    const game = yield* Session.run(Session.local(BankLogic, {}), { record: true, checkpointInterval: 1 })
+    game.submit(Bank, new Paid({ coins: 3n, limit: Infinity, lap: 2 }))
+    yield* game.tick()
+    expect(game.model(Bank)).toEqual({ coins: 3n, limit: Infinity, lap: 2 })
+    const tape = yield* Replay.decode(Replay.encode(game.recording()!))
+    expect((yield* Replay.verify(BankLogic, tape)).model(Bank)).toEqual({ coins: 3n, limit: Infinity, lap: 2 })
+  }))
+
+  it.effect("is refused where it is sent when no other machine could read it", () => Effect.gen(function*() {
+    class Told extends Message.authority("Told", { what: Schema.Union([Schema.BigInt, Schema.String]) }) {}
+    const Ear = Scene.simulation({ name: "Ear", accepts: [Told], model: Schema.Struct({ heard: Schema.String }) })
+    const EarLogic = Ear.logic({
+      init: () => ({ heard: "" }), on: { Told: ($, { what }) => $.set({ heard: `${typeof what} ${what}` }) }
+    })
+    const game = yield* Session.run(Session.local(EarLogic, {}))
+    expect(() => game.submit(Ear, new Told({ what: 3n }))).toThrow(/same form in JSON/)
+    game.submit(Ear, new Told({ what: "3" }))
+    yield* game.tick()
+    expect(game.model(Ear)).toEqual({ heard: "string 3" })
   }))
 
   it.effect("lets no machine but the authority send one", () => Effect.gen(function*() {

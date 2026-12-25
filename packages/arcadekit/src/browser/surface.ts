@@ -6,6 +6,7 @@
  * knows about seats.
  */
 import type { Pointer, Receiver } from "../input/Devices.js"
+import { picture } from "../internal/canvas.js"
 
 export interface Options {
   /** Keys arrive wherever the focus is. Pass an element to take them only while it holds the focus. */
@@ -60,6 +61,7 @@ export function surface({ element, win }: Target, seats: Seats, options: Options
   const inside = () => options.focused !== true || element.contains(doc.activeElement) || doc.activeElement === element
   const clear = () => {
     grabbed.clear()
+    resting.clear()
     each(reader => reader.clear())
   }
 
@@ -85,40 +87,52 @@ export function surface({ element, win }: Target, seats: Seats, options: Options
    * canvas and is heard wherever it goes, so a drag that ends outside the game still ends.
    */
   const grabbed = new Map<number, HTMLCanvasElement | null>()
-  const painted = (event: PointerEvent) => {
-    const canvas = grabbed.has(event.pointerId) ? grabbed.get(event.pointerId)! : canvasAt(event.target)
+  /** The last event of each pointer that is down or rests here, which says where it is until it moves again. */
+  const resting = new Map<number, PointerEvent>()
+  const painted = (event: PointerEvent, target: EventTarget | null) => {
+    const canvas = grabbed.has(event.pointerId) ? grabbed.get(event.pointerId)! : canvasAt(target)
     if (canvas === null) return undefined
     const rect = canvas.getBoundingClientRect()
     if (!rect.width || !rect.height) return undefined
+    const { left, top, size, outer } = picture(canvas)
+    if (!(size[0] > 0 && size[1] > 0)) return undefined
     return {
-      x: (event.clientX - rect.left) / rect.width,
-      y: (event.clientY - rect.top) / rect.height
+      x: ((event.clientX - rect.left) / rect.width * outer[0] - left) / size[0],
+      y: ((event.clientY - rect.top) / rect.height * outer[1] - top) / size[1]
     }
+  }
+  const deviceOf = ({ pointerType }: PointerEvent): Pointer["device"] =>
+    pointerType === "mouse" ? "mouse" : pointerType === "pen" ? "pen" : "touch"
+  const send = (event: PointerEvent, type: Pointer["type"], target: EventTarget | null, dx: number, dy: number) => {
+    const rect = element.getBoundingClientRect()
+    const on = painted(event, target)
+    if (type === "up" || type === "cancel") grabbed.delete(event.pointerId)
+    const sample: Pointer = {
+      id: event.pointerId,
+      type,
+      device: deviceOf(event),
+      buttons: event.buttons,
+      x: rect.width ? (event.clientX - rect.left) / rect.width : 0.5,
+      y: rect.height ? (event.clientY - rect.top) / rect.height : 0.5,
+      dx,
+      dy,
+      ...(on && { on })
+    }
+    each(reader => reader.pointer(sample))
   }
   const pointer = (event: PointerEvent) => {
     if (event.type === "pointerdown") {
       if (!inside()) return
       if (!grabbed.has(event.pointerId)) grabbed.set(event.pointerId, canvasAt(event.target))
     } else if (!grabbed.has(event.pointerId) && !inside()) return
-    const rect = element.getBoundingClientRect()
-    const on = painted(event)
     const type = event.type === "pointerdown"
       ? "down"
       : event.type === "pointermove" ? "move" : event.type === "pointerup" ? "up" : "cancel"
-    if (type === "up" || type === "cancel") grabbed.delete(event.pointerId)
-    const device = event.pointerType === "mouse" ? "mouse" : event.pointerType === "pen" ? "pen" : "touch"
-    const sample: Pointer = {
-      id: event.pointerId,
-      type,
-      device,
-      buttons: event.buttons,
-      x: rect.width ? (event.clientX - rect.left) / rect.width : 0.5,
-      y: rect.height ? (event.clientY - rect.top) / rect.height : 0.5,
-      dx: event.movementX,
-      dy: event.movementY,
-      ...(on && { on })
-    }
-    each(reader => reader.pointer(sample))
+    // Any number of pointers can be down, but only the last one that moved rests.
+    for (const [id, last] of resting) if (id === event.pointerId || last.buttons === 0) resting.delete(id)
+    // A finger that lifts is nowhere, while a mouse stays where its button was let go.
+    if (type !== "cancel" && !(type === "up" && deviceOf(event) === "touch")) resting.set(event.pointerId, event)
+    send(event, type, event.target, event.movementX, event.movementY)
   }
 
   doc.addEventListener("pointerdown", event => { clicked = control(event.target) }, { signal, capture: true })
@@ -143,6 +157,13 @@ export function surface({ element, win }: Target, seats: Seats, options: Options
     listen(reader: Receiver) {
       readers.add(reader)
       return () => void readers.delete(reader)
+    },
+    /** Say again where every pointer is, after a canvas changed its size under them. */
+    refresh() {
+      const root = element.getRootNode() as Document | ShadowRoot
+      for (const event of resting.values()) {
+        send(event, "move", root.elementFromPoint(event.clientX, event.clientY), 0, 0)
+      }
     },
     clear,
     close: () => listeners.abort()

@@ -225,7 +225,9 @@ it.effect("a late announcement rolls a predicted section back and replays to the
     for (let tick = 106; tick <= 134; tick++) game.line.submit(tick, dispatch, Input.neutral)
     for (let tick = 105; tick <= 134; tick++) game.line.submit(tick, driver, Input.neutral)
     yield* game.confirm(134)
-    assert.deepEqual(game.progress(), { confirmed: 134, predicted: 134, rollbacks: 1, mispredicted: 1, missing: [] })
+    assert.deepEqual(game.progress(), {
+      confirmed: 134, predicted: 134, rollbacks: 1, mispredicted: 1, corrected: { tick: 105, depth: 30 }, missing: []
+    })
     assert.deepEqual(game.model(Alpine)!.regions.active.map(c => c.id), ["1"])
 
     // The recording carries the announced plans, so a replay never needs the editor files.
