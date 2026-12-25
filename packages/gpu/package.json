@@ -31,7 +31,6 @@
     "effect": "^4.2.1"
   },
   "devDependencies": {
-    "@webgpu/types": "0.1.74",
     "arcadekit": "workspace:*",
     "effect": "4.2.1"
   }

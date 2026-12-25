@@ -1,220 +1,179 @@
-import type { MeshData, Pixels } from "./types.js"
-import type { ListNode } from "./declare.js"
-import { numbersOf } from "./declare.js"
-import { type Cell, type Datum, type Layout, layoutOf, pack } from "./kinds.js"
-import type { Album, Store } from "./memory.js"
-import { Room, rows as rowUsage } from "./memory.js"
+import type { MeshData } from "./types.js"
+import { cast, type ImageNode, type ListNode } from "./declare.js"
+import { pack, present, type Values } from "./kinds.js"
+import { Album, Room, type Store, usage } from "./memory.js"
 
-type Given = { readonly [name: string]: unknown }
+type Id = string | number
+interface Row {
+  thing: unknown
+  /** What it is known by: the `id` of the thing, or else its place in the list. */
+  readonly id: Id | undefined
+  readonly place: number
+  /** What `from` has made of it, if meshes or images are in it. */
+  gives: Values | undefined
+  /** The last round in which the view gave it. */
+  round: number
+}
 
-/**
- * One list as the card holds it: a row for every thing the view gives, in a buffer that grows and shrinks.
- *
- * A thing keeps its place by its `id`, or by where it stands in the list. `from` runs only when a thing is another
- * object than it was, and what it gives goes up only when its bytes differ.
- */
+/** The rows of a list on the card, one for each thing that the view gives. When one goes, the last one takes its place. */
 export class Rows {
-  readonly layout: Layout
+  /** The picture in which a row last became another. */
+  changed = 0
   readonly room: Room
-  /** Goes up when the rows are no longer what they were, so whatever reads them knows to look again. */
-  version = 0
-  /** Which slots changed in the newest picture. */
-  readonly changed: number[] = []
-
-  private readonly cells: readonly Cell[]
-  private readonly images: readonly string[]
-  private readonly meshes: readonly string[]
-  private cpu = new ArrayBuffer(0)
-  private floats = new Float32Array(0)
+  /** The numbers of all rows, as they are on the card. */
+  floats = new Float32Array(0)
+  readonly albums: ReadonlyMap<string, Album>
   private words = new Uint32Array(0)
-  private readonly scratch: Uint32Array
-  private things: unknown[] = []
-  private ids: (string | number)[] = []
-  private slots = new Map<string | number, number>()
-  /** What `from` gave for a slot, kept while the list holds a mesh or an image. */
-  private gave: (Given | undefined)[] = []
-  private stamps: number[] = []
-  private stamp = 0
+  /** Its fields with something that is not a number. */
+  private readonly things: readonly string[]
+  private readonly wide: number
+  private readonly fresh: Float32Array
+  private readonly freshWords: Uint32Array
+  private readonly rows: Row[] = []
+  private readonly named = new Map<Id, number>()
+  private readonly placed = new Map<number, number>()
+  /** Rows that are not on the card yet. */
+  private readonly waiting: number[] = []
+  private round = 0
   private last: readonly unknown[] | null | undefined
 
-  constructor(
-    private readonly store: Store,
-    readonly name: string,
-    private readonly list: ListNode,
-    private readonly album: { readonly [field: string]: Album }
-  ) {
-    this.layout = layoutOf(numbersOf(list))
-    this.images = Object.keys(list.fields).filter(name => {
-      const field = list.fields[name]
-      return typeof field === "object" && field.kind === "image"
-    })
-    this.meshes = Object.keys(list.fields).filter(name => {
-      const field = list.fields[name]
-      return typeof field === "object" && field.kind === "mesh"
-    })
-    const images = new Set(this.images)
-    this.cells = this.layout.cells.filter(cell => !images.has(cell.name))
-    this.scratch = new Uint32Array(this.layout.stride >> 2)
-    this.room = new Room(store, `the list ${JSON.stringify(name)}`, rowUsage())
+  constructor(store: Store, private readonly list: ListNode) {
+    const what = `The list ${JSON.stringify(list.name)}`, { layout, fields } = list
+    this.room = new Room(store, what, usage.rows)
+    this.wide = layout.stride / 4
+    this.things = Object.entries(fields).filter(([, field]) => typeof field === "object").map(([name]) => name)
+    this.fresh = new Float32Array(this.wide)
+    this.freshWords = new Uint32Array(this.fresh.buffer)
+    this.albums = new Map(Object.entries(cast<Record<string, ImageNode | string>>(fields)).flatMap(([name, field]) =>
+      typeof field === "object" && field.kind === "image"
+        ? [[name, new Album(store, `The image ${JSON.stringify(name)} of ${JSON.stringify(list.name)}`, field.size!, field.options)]] : []))
   }
 
-  get count() {
-    return this.things.length
+  get count() { return this.rows.length }
+  mesh(row: number, field: string) { return cast<MeshData | null>(this.rows[row]!.gives![field]) }
+
+  give(things: readonly unknown[] | null, now: number) {
+    if (things !== this.last || !things) this.sort(things ?? [], now)
+    this.last = things
+    this.send()
   }
 
-  /** The mesh a slot gives, if the list has one. */
-  meshAt(field: string, slot: number): MeshData | null {
-    const given = this.gave[slot]?.[field]
-    return given === undefined || given === null ? null : (given as MeshData)
-  }
-
-  private widen(slots: number) {
-    const need = slots * this.layout.stride
-    if (this.cpu.byteLength >= need) return
-    const next = new ArrayBuffer(Math.max(need, this.cpu.byteLength * 2))
-    new Uint8Array(next).set(new Uint8Array(this.cpu))
-    this.cpu = next
-    this.floats = new Float32Array(next)
-    this.words = new Uint32Array(next)
-  }
-
-  private set(slot: number, thing: unknown) {
-    const { stride } = this.layout
-    this.widen(slot + 1)
-    const given: Given = this.list.from(thing as never)
-    const at = (slot * stride) >> 2
-    this.scratch.set(this.words.subarray(at, at + this.scratch.length))
-    pack(this.cells, this.floats, this.words, slot * stride, given as { readonly [name: string]: Datum })
-    for (const field of this.images) {
-      const was = this.gave[slot]?.[field]
-      const now = given[field]
-      const album = this.album[field]!
-      if (now !== was) {
-        if (was !== undefined && was !== null) album.drop(was as Pixels)
-      }
-      const layer = now === undefined || now === null ? 0 : album.use(now as Pixels)
-      if (now !== was && was !== undefined && was !== null) album.drop(now as Pixels)
-      this.words[at + (this.layout.where[field]! >> 2)] = layer
+  private sort(things: readonly unknown[], now: number) {
+    const round = ++this.round, { rows } = this
+    for (let place = 0; place < things.length; place++) {
+      const thing = things[place], known = rows[place]
+      // Most things are where they were.
+      const at = known && known.thing === thing && (known.id !== undefined || known.place === place) ? place : this.put(thing, place, now)
+      const row = rows[at]!
+      if (row.round === round) throw new TypeError(`Two things of the list ${JSON.stringify(this.list.name)} have the id ${JSON.stringify(row.id)}`)
+      row.round = round
     }
-    this.things[slot] = thing
-    if (this.images.length || this.meshes.length) this.gave[slot] = given
-    let same = true
-    for (let i = 0; i < this.scratch.length && same; i++) same = this.scratch[i] === this.words[at + i]
-    if (!same) this.changed.push(slot)
+    for (let at = rows.length - 1; at >= 0; at--) if (rows[at]!.round !== round) this.remove(at, now)
   }
 
-  /** Take what the view gives and leave the card holding exactly that. */
-  give(things: readonly unknown[] | null) {
-    this.changed.length = 0
-    const list = things ?? []
-    if (list !== this.last) {
-      const stamp = ++this.stamp
-      const was = this.things.length
-      for (let i = 0; i < list.length; i++) {
-        const thing = list[i]
-        const id = idOf(thing)
-        let slot: number
-        if (this.things[i] === thing) slot = i
-        else if (id !== undefined && this.ids[i] === id) {
-          slot = i
-          this.set(i, thing)
-        } else {
-          const key = id ?? i
-          let known = this.slots.get(key)
-          if (known === undefined) {
-            known = this.things.length
-            this.slots.set(key, known)
-            this.ids[known] = key
-          }
-          slot = known
-          if (this.things[slot] !== thing) this.set(slot, thing)
+  /** Find or make the row of a thing, and give its number. */
+  private put(thing: unknown, place: number, now: number) {
+    const { rows, named, placed } = this, id = idOf(thing), near = rows[place]
+    const at = near && near.id === id && (id !== undefined || near.place === place) ? place
+      : (id === undefined ? placed.get(place) : named.get(id)) ?? rows.length
+    const row = rows[at]
+    if (row?.thing === thing) return at
+    try {
+      const gives = this.write(at, row, thing, now)
+      if (row) {
+        row.thing = thing
+        row.gives = gives
+        return at
+      }
+      rows.push({ thing, id, place, gives, round: 0 })
+    } catch (cause) {
+      const says = cause instanceof Error ? cause.message : String(cause)
+      throw new TypeError(`Row ${place} of the list ${JSON.stringify(this.list.name)}: ${says}`, { cause })
+    }
+    if (id === undefined) placed.set(place, at)
+    else named.set(id, at)
+    return at
+  }
+
+  private write(at: number, row: Row | undefined, thing: unknown, now: number) {
+    const { list: { layout, from }, wide, fresh, freshWords, things } = this
+    const gives = cast<Values>(from(cast(thing))), start = at * wide
+    if (this.floats.length < start + wide) this.resize(Math.max(start + wide, this.floats.length * 2))
+    if (this.albums.size) {
+      for (const { name, at, write } of layout.cells) {
+        const value = present(gives, name), album = this.albums.get(name)
+        if (!album) {
+          write(fresh, freshWords, at, value)
+          continue
         }
-        this.stamps[slot] = stamp
+        freshWords[at] = album.use(cast(value))
+        if (row) album.drop(cast(row.gives![name]))
       }
-      // Whatever the view no longer gives makes room for what comes after it.
-      for (let slot = 0; slot < this.things.length; slot++) {
-        while (slot < this.things.length && this.stamps[slot] !== stamp) {
-          const last = this.things.length - 1
-          this.slots.delete(this.ids[slot]!)
-          this.release(slot)
-          if (slot !== last) {
-            const { stride } = this.layout
-            new Uint8Array(this.cpu).copyWithin(slot * stride, last * stride, (last + 1) * stride)
-            this.things[slot] = this.things[last]
-            this.ids[slot] = this.ids[last]!
-            this.gave[slot] = this.gave[last]
-            this.stamps[slot] = this.stamps[last]!
-            this.slots.set(this.ids[slot]!, slot)
-            this.changed.push(slot)
-          }
-          this.things.length = this.ids.length = this.stamps.length = last
-          if (this.gave.length) this.gave.length = last
-        }
+    } else pack(layout.cells, fresh, freshWords, gives)
+    const { words } = this
+    let other = !row
+    for (let i = 0; i < wide; i++) {
+      if (words[start + i] === freshWords[i]) continue
+      words[start + i] = freshWords[i]!
+      other = true
+    }
+    if (other) this.waiting.push(at)
+    if (other || things.some(name => row!.gives![name] !== gives[name])) this.changed = now
+    return things.length ? gives : undefined
+  }
+
+  private remove(at: number, now: number) {
+    const { rows, wide } = this, row = rows[at]!, last = rows.pop()!
+    for (const [name, album] of this.albums) album.drop(cast(row.gives![name]))
+    if (row.id === undefined) this.placed.delete(row.place)
+    else this.named.delete(row.id)
+    if (row !== last) {
+      rows[at] = last
+      if (last.id === undefined) this.placed.set(last.place, at)
+      else this.named.set(last.id, at)
+      this.words.copyWithin(at * wide, rows.length * wide, (rows.length + 1) * wide)
+      this.waiting.push(at)
+    }
+    this.changed = now
+  }
+
+  private resize(numbers: number) {
+    const words = new Uint32Array(numbers)
+    words.set(this.words.subarray(0, Math.min(numbers, this.words.length)))
+    this.words = words
+    this.floats = new Float32Array(words.buffer)
+  }
+
+  /** What has changed goes to the card. Rows that are close together go in one piece. */
+  private send() {
+    const { room, wide, count } = this, waiting = this.waiting
+    if (room.fit(Math.max(count, 1) * wide * 4) || waiting.length > count / 2) room.write(this.words, 0, count * wide)
+    else if (waiting.length) {
+      const sorted = Uint32Array.from(waiting).sort()
+      for (let i = 0; i < sorted.length && sorted[i]! < count;) {
+        const from = sorted[i]!
+        let to = from
+        while (++i < sorted.length && sorted[i]! <= to + 4 && sorted[i]! < count) to = sorted[i]!
+        room.write(this.words, from * wide, (to - from + 1) * wide)
       }
-      this.last = things
-      if (this.changed.length || was !== this.things.length) this.version++
     }
-    this.upload()
+    waiting.length = 0
   }
 
-  /** Let go of the images a slot held. */
-  private release(slot: number) {
-    const given = this.gave[slot]
-    if (!given) return
-    for (const field of this.images) {
-      const held = given[field]
-      if (held !== undefined && held !== null) this.album[field]!.drop(held as Pixels)
+  rest() {
+    if (this.room.rest()) {
+      this.resize(this.count * this.wide)
+      this.room.write(this.words)
     }
+    for (const album of this.albums.values()) album.rest()
   }
-
-  private upload() {
-    const n = this.things.length
-    const { stride } = this.layout
-    if (this.room.fit(n * stride)) {
-      if (n) this.room.write(new Uint8Array(this.cpu, 0, n * stride))
-      return
-    }
-    if (!this.changed.length) return
-    let slots = this.changed
-    let sorted = true
-    for (let i = 0; i < slots.length && sorted; i++) sorted = slots[i]! < n && (!i || slots[i]! > slots[i - 1]!)
-    if (!sorted) slots = slots.filter(slot => slot < n).sort((a, b) => a - b)
-    if (slots.length > n / 2) {
-      if (n) this.room.write(new Uint8Array(this.cpu, 0, n * stride))
-      return
-    }
-    // Rows that lie close together go up together, because one write of a few more bytes beats two writes.
-    for (let i = 0; i < slots.length;) {
-      let j = i
-      while (j + 1 < slots.length && slots[j + 1]! - slots[j]! <= 4) j++
-      this.room.write(new Uint8Array(this.cpu, slots[i]! * stride, (slots[j]! - slots[i]! + 1) * stride), slots[i]! * stride)
-      i = j + 1
-    }
-  }
-
-  /** The numbers of every row, for the processor's own work. */
-  get buffer() {
-    return this.floats
-  }
-
   destroy() {
-    for (let slot = 0; slot < this.things.length; slot++) this.release(slot)
     this.room.destroy()
-    this.things = []
-    this.ids = []
-    this.gave = []
-    this.stamps = []
-    this.slots.clear()
-    this.last = undefined
-    this.cpu = new ArrayBuffer(0)
-    this.floats = new Float32Array(0)
-    this.words = new Uint32Array(0)
-    void this.store
+    for (const album of this.albums.values()) album.destroy()
   }
 }
 
-const idOf = (thing: unknown): string | number | undefined => {
-  if (thing === null || typeof thing !== "object") return undefined
-  const id = (thing as { readonly id?: unknown }).id
+function idOf(thing: unknown) {
+  const id = typeof thing === "object" && thing !== null && "id" in thing ? thing.id : undefined
   return typeof id === "string" || typeof id === "number" ? id : undefined
 }

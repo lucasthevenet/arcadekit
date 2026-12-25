@@ -1,0 +1,366 @@
+import type { Look, MeshData, Pixels, Size } from "./types.js"
+import { cellsOf } from "./cells.js"
+import { cast, type EyeNode, type GivenNode, type ImageNode, type ListNode, type SourceNode, type ThingNode } from "./declare.js"
+import type { Card, Ready } from "./device.js"
+import { View } from "./eyes.js"
+import { Blur } from "./glow.js"
+import { cellOf, present, type Values } from "./kinds.js"
+import { Poster, Room, type Store, type Target, target, usage } from "./memory.js"
+import type { Plan, Step } from "./plan.js"
+import { Rows } from "./rows.js"
+import { Copies, Group, type Link, newest, Sight } from "./sets.js"
+import type { Binds, Place } from "./wgsl.js"
+
+/** What lies still for so many pictures moves to the map of what stands still. */
+const patience = 30
+
+function sizeOf(size: number | Size = 1, screen: Size): Size {
+  if (typeof size !== "number") return size
+  return [Math.max(1, Math.round(screen[0] * size)), Math.max(1, Math.round(screen[1] * size))]
+}
+const same = (a: Size, b: Size) => a[0] === b[0] && a[1] === b[1]
+
+function memo<K, V>(map: Map<K, V>, key: K, make: () => V) {
+  let value = map.get(key)
+  if (value === undefined) map.set(key, value = make())
+  return value
+}
+
+/** The numbers of `given`, with the picture in which each last changed. */
+class Numbers {
+  readonly buffer: GPUBuffer
+  private readonly changes = new Map<string, number>()
+  private readonly words: Uint32Array
+  private readonly fresh: Uint32Array
+  private readonly freshFloats: Float32Array
+
+  constructor(private readonly store: Store, private readonly given: GivenNode) {
+    const { stride } = given.layout
+    this.buffer = store.device.createBuffer({ label: "The numbers of the view", size: stride, usage: usage.rows })
+    this.words = new Uint32Array(stride / 4)
+    this.fresh = new Uint32Array(stride / 4)
+    this.freshFloats = new Float32Array(this.fresh.buffer)
+  }
+  take(data: Values, now: number) {
+    const { fresh, freshFloats, words } = this
+    let changed = false
+    for (const { cell: { at, size, member, write }, of, key, counts } of this.given.numbers) {
+      const value = present(data, of)
+      if (counts) fresh[at] = cast<readonly unknown[] | null>(value)?.length ?? 0
+      else write(freshFloats, fresh, at, key === undefined ? value : present(value, key))
+      for (let i = at; i < at + size; i++) {
+        if (fresh[i] === words[i]) continue
+        this.changes.set(member, now)
+        changed = true
+      }
+    }
+    if (!changed) return
+    words.set(fresh)
+    this.store.device.queue.writeBuffer(this.buffer, 0, words)
+  }
+  changed(members: Iterable<string>) {
+    let most = 0
+    for (const member of members) most = Math.max(most, this.changes.get(member) ?? 0)
+    return most
+  }
+}
+
+/** Which rows of a list reach where. */
+class Cells {
+  readonly room: Room
+  private words = new Uint32Array(0)
+  private made = -1
+
+  constructor(store: Store, private readonly list: ListNode, readonly rows: Rows) {
+    this.room = new Room(store, `The cells of ${JSON.stringify(list.name)}`, usage.rows)
+  }
+  update(now: number) {
+    const { rows, list: { layout } } = this
+    if (this.made >= rows.changed) return
+    this.made = now
+    this.words = cellsOf(rows.floats, rows.count, layout.stride / 4, cellOf(layout, "at")!.at, cellOf(layout, "reach")!.at)
+    this.room.fit(this.words.byteLength)
+    this.room.write(this.words)
+  }
+  rest() { if (this.room.rest()) this.room.write(this.words) }
+}
+
+/** Something that is painted in a picture. */
+interface Stage {
+  /** The picture in which it was last painted. */
+  readonly changed: number
+  readonly view: GPUTextureView
+  readonly size: Size
+  /** Find out whether it has to be painted, and get all ready for that. */
+  readonly prepare: (now: number, screen: Size) => void
+  readonly culls: readonly Sight[]
+  readonly paint: () => void
+  readonly rest?: () => void
+  readonly destroy: () => void
+}
+
+/** A part of what an eye sees, with an image of its own. */
+interface Part { target: Target | undefined; members: readonly Sight[]; paint: boolean }
+
+class Seen implements Stage {
+  changed = -1
+  culls: readonly Sight[] = []
+  /** A map has one part for what stands still and one for what moves. Everything else has one. */
+  readonly parts: readonly Part[]
+
+  constructor(
+    private readonly store: Store, private readonly eye: EyeNode, private readonly look: View,
+    private readonly sights: readonly Sight[], private readonly map: boolean
+  ) {
+    this.parts = Array.from({ length: map ? 2 : 1 }, () => ({ target: undefined, members: [], paint: false }))
+  }
+  get view() { return this.parts[0]!.target!.view }
+  get size() { return this.look.size }
+
+  prepare(now: number) {
+    const { look, sights, changed: before, eye, map, store } = this, { size } = look
+    this.culls = []
+    const moved = look.changed > before
+    const changes = sights.map(sight => sight.changed)
+    if (!moved && !changes.some(change => change > before)) return
+    this.changed = now
+    this.culls = this.parts.flatMap((part, i) => {
+      // What has not changed since the first picture stands still from the start.
+      const members = map ? sights.filter((_, k) => (changes[k]! <= 1 || now - changes[k]! >= patience) === (i === 0)) : sights
+      // Nobody reads more than one pixel of a map that nothing is in.
+      const room: Size = map && !members.length ? [1, 1] : size
+      part.paint = !part.target || !same(part.target.size, room) || members.length > 0 && moved ||
+        members.length !== part.members.length || members.some((one, k) => one !== part.members[k] || one.changed > before)
+      part.members = members
+      if (!part.paint) return []
+      if (!part.target || !same(part.target.size, room)) {
+        if (part.target) store.later(part.target)
+        part.target = undefined
+        const paper = map ? "map" : eye.options.edges === "hard" ? "hard" : "smooth"
+        part.target = target(store, `What ${JSON.stringify(eye.name)} sees`, room, paper)
+      }
+      return members.filter(sight => sight.prepare(look))
+    })
+  }
+  paint() {
+    for (const part of this.parts) {
+      if (!part.paint) continue
+      part.paint = false
+      const pass = this.store.encoder.beginRenderPass(part.target!.pass), bundles = part.members.flatMap(sight => sight.drawn())
+      if (bundles.length) pass.executeBundles(bundles)
+      pass.end()
+    }
+  }
+  rest() { for (const sight of this.sights) sight.rest() }
+  destroy() {
+    for (const { target } of this.parts) target?.destroy()
+    for (const sight of this.sights) sight.destroy()
+  }
+}
+
+class Painted implements Stage {
+  changed = -1
+  readonly culls = []
+  private target: Target | undefined
+  private readonly settings: GPUBuffer
+  private readonly links: readonly Link[]
+  private readonly group: Group
+  private readonly pipeline: GPURenderPipeline
+  private due = false
+
+  constructor(
+    private readonly store: Store, private readonly step: Extract<Step, { readonly kind: "paint" }>, ready: Ready,
+    links: (binds: Binds, own: Link["resource"]) => readonly Link[]
+  ) {
+    const { layout, pipeline } = ready.get(step.draw)!
+    this.settings = store.device.createBuffer({ label: step.draw.what, size: 16, usage: usage.settings })
+    this.links = links(step.draw.binds, () => this.settings)
+    this.group = new Group(store, layout, this.links)
+    this.pipeline = pipeline
+  }
+  get view() { return this.target!.view }
+  get size() { return this.target!.size }
+
+  prepare(now: number, screen: Size) {
+    const { store, step: { draw, paint } } = this, size = sizeOf(paint.options.size, screen)
+    const other = !this.target || !same(this.target.size, size)
+    if (!other && newest(this.links) <= this.changed) return
+    this.changed = now
+    this.due = true
+    if (!other) return
+    if (this.target) store.later(this.target)
+    this.target = undefined
+    this.target = target(store, draw.what, size, "flat")
+    store.device.queue.writeBuffer(this.settings, 0, new Float32Array([...size, 0, 0]))
+  }
+  paint() {
+    if (!this.due) return
+    this.due = false
+    const pass = this.store.encoder.beginRenderPass(this.target!.pass)
+    pass.setPipeline(this.pipeline)
+    pass.setBindGroup(0, this.group.get())
+    pass.draw(3)
+    pass.end()
+  }
+  destroy() {
+    this.target?.destroy()
+    this.settings.destroy()
+  }
+}
+
+class Blurred implements Stage {
+  changed = -1
+  readonly culls = []
+  private blur: Blur | undefined
+  private due = false
+
+  constructor(private readonly card: Card, private readonly from: Stage) {}
+  size: Size = [0, 0]
+  get view() { return this.blur!.view }
+
+  prepare(now: number) {
+    const { from, card } = this, { size } = from
+    if (from.changed <= this.changed) return
+    this.changed = now
+    this.due = true
+    if (this.blur && same(size, this.size)) return
+    if (this.blur) card.store.later(this.blur)
+    this.blur = undefined
+    this.blur = new Blur(card.store, card.glow, size)
+    this.size = size
+  }
+  paint() {
+    if (this.due) this.blur!.paint(this.from.view)
+    this.due = false
+  }
+  destroy() { this.blur?.destroy() }
+}
+
+/** One picture that a node shows, with all that it holds on the card. It makes the next one out of what the view gives. */
+export class Frame {
+  /** The picture that is being made. */
+  private now = 0
+  private readonly numbers: Numbers
+  private readonly rows = new Map<ListNode, Rows>()
+  private readonly cells = new Map<ListNode, Cells>()
+  private readonly posters = new Map<ImageNode, Poster>()
+  private readonly views = new Map<EyeNode, View>()
+  private readonly copies = new Map<ThingNode, Copies>()
+  private readonly stages = new Map<SourceNode, Stage>()
+
+  constructor(private readonly card: Card, private readonly plan: Plan, ready: Ready) {
+    const { store } = card, { given, steps } = plan
+    this.numbers = new Numbers(store, given)
+    for (const eye of given.eyes) this.views.set(eye, new View(store, eye.name))
+    for (const step of steps) {
+      switch (step.kind) {
+        case "eye": {
+          const { eye, map, draws } = step
+          const sights = draws.map(draw => new Sight(
+            store, card.cull, eye, map ? "map" : eye.options.edges === "hard" ? "hard" : "smooth", ready.get(draw)!,
+            memo(this.copies, draw.thing, () => this.copiesOf(draw.thing)), draw.binds, this.links
+          ))
+          this.stages.set(eye, new Seen(store, eye, this.views.get(eye)!, sights, map))
+          break
+        }
+        case "paint":
+          this.stages.set(step.paint, new Painted(store, step, ready, this.links))
+          break
+        case "blur":
+          this.stages.set(step.blur, new Blurred(card, this.stages.get(step.blur.of)!))
+          break
+        default: {
+          const never: never = step
+          throw new TypeError(`Unknown step ${JSON.stringify(never)}`)
+        }
+      }
+    }
+  }
+
+  private rowsOf(list: ListNode) { return memo(this.rows, list, () => new Rows(this.card.store, list)) }
+  private copiesOf(thing: ThingNode) {
+    return new Copies(this.card.store, this.card.meshes(thing.shape.corners), thing, thing.each && this.rowsOf(thing.each))
+  }
+  private readonly links = (binds: Binds, own: Link["resource"]) => Array.from(binds.all.values(), ({ place }): Link =>
+    place.of === "own" ? { resource: own, changed: () => 0 } : this.link(place, binds))
+
+  /** Where on this card a shader finds what it reads. */
+  private link(place: Exclude<Place, { readonly of: "own" }>, binds: Binds): Link {
+    switch (place.of) {
+      case "world":
+        return { resource: () => this.numbers.buffer, changed: () => this.numbers.changed(binds.numbers) }
+      case "rows": {
+        const rows = this.rowsOf(place.list)
+        return { resource: () => rows.room.buffer, changed: () => rows.changed }
+      }
+      case "cells": {
+        const { list } = place, cells = memo(this.cells, list, () => new Cells(this.card.store, list, this.rowsOf(list)))
+        return { resource: () => cells.room.buffer, changed: () => cells.rows.changed }
+      }
+      case "images": {
+        const rows = this.rowsOf(place.list), album = rows.albums.get(place.field)!
+        return { resource: () => album.view, changed: () => rows.changed }
+      }
+      case "image": {
+        const { image } = place, what = `The image ${JSON.stringify(this.plan.given.names.get(image))}`
+        const poster = memo(this.posters, image, () => new Poster(this.card.store, what, image.options))
+        return { resource: () => poster.view!, changed: () => poster.changed }
+      }
+      case "look": {
+        const view = this.views.get(place.eye)!
+        return { resource: () => view.buffer, changed: () => view.changed }
+      }
+      case "still":
+      case "moving": {
+        const seen = this.stages.get(place.eye)
+        if (!(seen instanceof Seen)) throw new TypeError(`The eye ${JSON.stringify(place.eye.name)} has no map`)
+        const part = seen.parts[place.of === "still" ? 0 : 1]!
+        return { resource: () => part.target!.view, changed: () => seen.changed }
+      }
+      case "source": {
+        const stage = this.stages.get(place.source)!
+        return { resource: () => stage.view, changed: () => stage.changed }
+      }
+      case "sampler": {
+        const sampler = this.card.store.sampler(place.how)
+        return { resource: () => sampler, changed: () => 0 }
+      }
+      default: {
+        const never: never = place
+        throw new TypeError(`Unknown place ${JSON.stringify(never)}`)
+      }
+    }
+  }
+
+  /** What the panel shows, and the picture in which that was last painted. */
+  get shown(): Pick<Stage, "view" | "size" | "changed"> { return this.stages.get(this.plan.show)! }
+  /** Whether that shows as squares when it is painted larger. */
+  get hard() { return this.plan.show.kind === "eye" && this.plan.show.options.edges === "hard" }
+
+  /** Take what the view gives and find out what has to be painted. */
+  prepare(data: Values, screen: Size) {
+    const now = ++this.now, { given } = this.plan
+    this.numbers.take(data, now)
+    for (const [list, rows] of this.rows) rows.give(cast(present(data, list.name)), now)
+    for (const cells of this.cells.values()) cells.update(now)
+    for (const [image, poster] of this.posters) poster.show(cast<Pixels>(present(data, given.names.get(image)!)), now)
+    for (const [eye, view] of this.views) view.look(cast<Look | null>(present(data, eye.name)), sizeOf(eye.options.size, screen), now)
+    for (const [{ shape }, copies] of this.copies) {
+      copies.update(shape.from === "code" ? shape.data : shape.from === "view" ? cast<MeshData | null>(present(data, shape.name)) : null, now)
+    }
+    for (const stage of this.stages.values()) stage.prepare(now, screen)
+  }
+  /** Things of which the card has to find out first what an eye sees. */
+  get culls() { return Array.from(this.stages.values()).flatMap(stage => stage.culls) }
+  paint() { for (const stage of this.stages.values()) stage.paint() }
+
+  /** After each picture. Room that has not been needed for long is given back. */
+  rest() {
+    for (const held of [this.rows, this.cells, this.copies, this.stages]) for (const one of held.values()) one.rest?.()
+  }
+  destroy() {
+    for (const held of [this.stages, this.rows, this.posters, this.views, this.copies]) for (const one of held.values()) one.destroy()
+    for (const { room } of this.cells.values()) room.destroy()
+    this.numbers.buffer.destroy()
+  }
+}

@@ -1,124 +1,122 @@
 import type { Group, Kind, Kinds } from "./types.js"
 
-/** Anything the view may hand over for a number of some kind. */
-export type Datum = Kinds[Kind]
-/** Vec2, Vec3 and Quat of `arcadekit/math` all read as this. */
-interface Vector {
-  readonly x: number
-  readonly y: number
-  readonly z?: number
-  readonly w?: number
-}
+type Vector = ArrayLike<number> | { readonly x: number; readonly y: number; readonly z?: number; readonly w?: number }
+/** Puts a value into its place. Both arrays are the same bytes, and `at` counts in numbers. */
+type Write<T> = (floats: Float32Array, words: Uint32Array, at: number, value: T) => void
+/** Values by name. They come from the view, whose types have checked them. */
+export type Values = Readonly<Record<string, never>>
 
-const up = (n: number, by: number) => Math.ceil(n / by) * by
-const channel = (c: number) => c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
-/** sRGB to linear light, for every byte a color can have. */
-const curve = Float32Array.from({ length: 256 }, (_, i) => channel(i / 255))
-const rgb = (value: number | `#${string}`) => typeof value === "string" ? Number.parseInt(value.slice(1), 16) : value
-
-/** The numbers of a vector, however the view spells it. */
-function coords(value: Datum): ArrayLike<number> {
-  if (typeof value === "number") return [value]
-  if (typeof value === "string") return [0]
-  if (Array.isArray(value) || value instanceof Float32Array) return value
-  const vector: Vector = value
-  return [vector.x, vector.y, vector.z ?? 0, vector.w ?? 0]
+const curve = Float32Array.from({ length: 256 }, (_, i) => {
+  const c = i / 255
+  return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
+})
+function rgb(value: Kinds["color"]) {
+  const n = typeof value === "number" ? value : /^#[0-9a-f]{6}$/i.test(value) ? Number.parseInt(value.slice(1), 16) : -1
+  if (!(n >= 0 && n <= 0xffffff)) throw new TypeError(`${JSON.stringify(value)} is no color. Write 0xffd166 or "#ffd166"`)
+  return n
 }
-
-type Write = (floats: Float32Array, words: Uint32Array, at: number, value: Datum) => void
-const floats = (count: number): Write => (f, _w, at, value) => {
-  const from = coords(value)
-  for (let i = 0; i < count; i++) f[at + i] = from[i] ?? 0
-}
-const words = (count: number): Write => (_f, w, at, value) => {
-  const from = coords(value)
-  for (let i = 0; i < count; i++) w[at + i] = from[i] ?? 0
-}
-const color: Write = (f, _w, at, value) => {
-  if (typeof value !== "number" && typeof value !== "string") return floats(3)(f, _w, at, value)
+export function linear(value: Kinds["color"]) {
   const n = rgb(value)
-  f[at] = curve[(n >>> 16) & 255]!
-  f[at + 1] = curve[(n >>> 8) & 255]!
-  f[at + 2] = curve[n & 255]!
+  return [curve[n >> 16]!, curve[(n >> 8) & 255]!, curve[n & 255]!] as const
 }
 
-export interface KindInfo {
-  /** What it is called in WGSL. */
+const one: Write<number> = (floats, _, at, value) => { floats[at] = value }
+const whole: Write<number> = (_, words, at, value) => { words[at] = value }
+const several = (count: number): Write<Vector> => (floats, _, at, value) => {
+  if ("length" in value) {
+    for (let i = 0; i < count; i++) floats[at + i] = value[i]!
+    return
+  }
+  floats[at] = value.x
+  floats[at + 1] = value.y
+  if (count > 2) floats[at + 2] = value.z!
+  if (count > 3) floats[at + 3] = value.w!
+}
+const wholes: Write<ArrayLike<number>> = (_, words, at, value) => words.set(value, at)
+const light: Write<Kinds["color"]> = (floats, _, at, value) => {
+  const n = rgb(value)
+  floats[at] = curve[n >> 16]!
+  floats[at + 1] = curve[(n >> 8) & 255]!
+  floats[at + 2] = curve[n & 255]!
+}
+
+export interface KindInfo<T> {
   readonly wgsl: string
   readonly align: number
   readonly size: number
-  readonly write: Write
+  /** How many numbers a mesh has for it at each corner, and how the card reads them there. */
+  readonly numbers: number
+  readonly vertex: GPUVertexFormat | undefined
+  readonly write: Write<T>
+}
+const kind = <T>(
+  wgsl: string, align: number, size: number, numbers: number, vertex: GPUVertexFormat | undefined, write: Write<T>
+): KindInfo<T> => ({ wgsl, align, size, numbers, vertex, write })
+
+export const kinds: { readonly [K in Kind]: KindInfo<Kinds[K]> } = {
+  f32: kind("f32", 4, 4, 1, "float32", one),
+  angle: kind("f32", 4, 4, 1, "float32", one),
+  i32: kind("i32", 4, 4, 1, "sint32", whole),
+  u32: kind("u32", 4, 4, 1, "uint32", whole),
+  vec2f: kind("vec2f", 8, 8, 2, "float32x2", several(2)),
+  vec3f: kind("vec3f", 16, 12, 3, "float32x3", several(3)),
+  vec4f: kind("vec4f", 16, 16, 4, "float32x4", several(4)),
+  quat: kind("vec4f", 16, 16, 4, "float32x4", several(4)),
+  color: kind("vec3f", 16, 12, 1, "float32x3", light),
+  vec2u: kind("vec2u", 8, 8, 2, "uint32x2", wholes),
+  vec4u: kind("vec4u", 16, 16, 4, "uint32x4", wholes),
+  mat4x4f: kind("mat4x4f", 16, 64, 16, undefined, several(16))
 }
 
-/** Every kind, with the alignment and size that WGSL gives it. */
-export const kinds: { readonly [K in Kind]: KindInfo } = {
-  f32: { wgsl: "f32", align: 4, size: 4, write: floats(1) },
-  i32: { wgsl: "i32", align: 4, size: 4, write: (_f, w, at, v) => { w[at] = (coords(v)[0] ?? 0) | 0 } },
-  u32: { wgsl: "u32", align: 4, size: 4, write: words(1) },
-  angle: { wgsl: "f32", align: 4, size: 4, write: floats(1) },
-  vec2f: { wgsl: "vec2f", align: 8, size: 8, write: floats(2) },
-  vec3f: { wgsl: "vec3f", align: 16, size: 12, write: floats(3) },
-  vec4f: { wgsl: "vec4f", align: 16, size: 16, write: floats(4) },
-  vec2u: { wgsl: "vec2u", align: 8, size: 8, write: words(2) },
-  vec4u: { wgsl: "vec4u", align: 16, size: 16, write: words(4) },
-  mat4x4f: { wgsl: "mat4x4f", align: 16, size: 64, write: floats(16) },
-  color: { wgsl: "vec3f", align: 16, size: 12, write: color },
-  quat: { wgsl: "vec4f", align: 16, size: 16, write: floats(4) }
-}
-
-/** Linear light for a color as the view spells it, for the processor's own sums. */
-export function linear(value: number | `#${string}`): readonly [number, number, number] {
-  const n = rgb(value)
-  return [curve[(n >>> 16) & 255]!, curve[(n >>> 8) & 255]!, curve[n & 255]!]
-}
+/** A name for WGSL that is no word of the language and meets no other: what is left of `name`, and a number of its own. */
+export const tidy = (name: string, own: number) => `${name.replace(/\W/g, "_").replace(/^[^a-z]+/i, "")}_${own}`
 
 export interface Cell {
   readonly name: string
-  /** Where it sits, counted in numbers. */
+  /** What the struct calls it. */
+  readonly member: string
+  readonly kind: Kind
+  /** Where it is and how long, counted in numbers. */
   readonly at: number
-  readonly write: Write
+  readonly size: number
+  readonly write: Write<never>
 }
-
-/** Where every field of a group sits, and how wide one is altogether. */
+/** Where WGSL has each field of a struct. */
 export interface Layout {
-  readonly fields: Group
-  /** Byte offset of each field. */
-  readonly where: { readonly [name: string]: number }
-  readonly stride: number
-  /** The members of the WGSL struct. */
-  readonly text: string
   readonly cells: readonly Cell[]
+  /** Bytes from one to the next. */
+  readonly stride: number
+  readonly text: string
 }
 
-/** A struct with no members is no struct, so an empty group keeps one number nobody reads. */
-export const empty = "none_: u32"
+const up = (n: number, by: number) => Math.ceil(n / by) * by
 
 export function layoutOf(fields: Group): Layout {
-  const where: Record<string, number> = {}
-  let at = 0
-  let most = 4
-  for (const [name, kind] of Object.entries(fields)) {
-    const { align, size } = kinds[kind]
-    at = up(at, align)
-    where[name] = at
-    at += size
+  let end = 0, most = 4
+  const cells = Object.entries(fields).map(([name, kind], i): Cell => {
+    const { align, size, write } = kinds[kind]
+    const at = up(end, align)
+    end = at + size
     most = Math.max(most, align)
-  }
-  const members = Object.entries(fields).map(([name, kind]) => `${name}: ${kinds[kind].wgsl}`)
+    return { name, member: tidy(name, i), kind, at: at / 4, size: size / 4, write }
+  })
   return {
-    fields,
-    where,
-    stride: Math.max(up(at, most), 4),
-    text: members.join(", ") || empty,
-    cells: Object.entries(fields).map(([name, kind]) => ({ name, at: where[name]! >> 2, write: kinds[kind].write }))
+    cells,
+    stride: Math.max(up(end, most), 4),
+    // WGSL has no empty structs.
+    text: cells.map(({ member, kind }) => `${member}: ${kinds[kind].wgsl}`).join(", ") || "none_: u32"
   }
 }
 
-/** Write the named numbers of one row at `base` bytes into a buffer. */
-export function pack(
-  cells: readonly Cell[], floats: Float32Array, words: Uint32Array, base: number,
-  row: { readonly [name: string]: Datum }
-) {
-  const at = base >> 2
-  for (const cell of cells) cell.write(floats, words, at + cell.at, row[cell.name]!)
+export const cellOf = (layout: Layout, name: string) => layout.cells.find(cell => cell.name === name)
+
+/** What the view gives for a name. */
+export function present(values: Values, name: string) {
+  const value = values[name]
+  if (value === undefined) throw new TypeError(`${JSON.stringify(name)} is missing`)
+  return value
+}
+
+export function pack(cells: readonly Cell[], floats: Float32Array, words: Uint32Array, values: Values, base = 0) {
+  for (const { name, at, write } of cells) write(floats, words, base + at, present(values, name))
 }

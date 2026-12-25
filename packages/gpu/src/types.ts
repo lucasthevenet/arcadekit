@@ -127,7 +127,10 @@ export interface Hole { readonly [hole]: true }
 export interface Value<K extends Kind = Kind> extends Hole { readonly [declared]: K }
 type Values<F> = { readonly [K in keyof F]: F[K] extends Kind ? Value<F[K]> : never }
 
-/** As in `${image}(uv)`, which gives a `vec4f`. `[0, 0]` is the upper left and `[1, 1]` the lower right. */
+/**
+ * As in `${image}(uv)`, which gives a `vec4f`. `[0, 0]` is the upper left and `[1, 1]` the lower right. Read it before an
+ * `if` and not inside, or a pixel at the edge of what the `if` lets through may get a color from too far away.
+ */
 export interface Image extends Hole {
   /** `(vec2u)`, one pixel as it is. */
   readonly pixel: Hole
@@ -184,7 +187,10 @@ interface InShader<L, S, C> {
   readonly each: RowHandle<FieldsOf<L>>
   /** What this corner has. */
   readonly mesh: Values<CornersOf<L, S>>
-  /** Which way it faces in the world, of length 1: as the mesh says or else its triangles, until `corner` sets it. */
+  /**
+   * Which way it faces in the world, of length 1: as the mesh says or else its triangles, until `corner` sets it. A corner
+   * knows no triangle, so in `corner` it is 0 if the mesh has none.
+   */
   readonly normal: Value<"vec3f">
   /** Where in the world the one is who looks, be it a camera or a sun. */
   readonly eye: Value<"vec3f">

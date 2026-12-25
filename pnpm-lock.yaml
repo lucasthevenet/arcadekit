@@ -198,9 +198,6 @@ importers:
 
   packages/gpu:
     devDependencies:
-      '@webgpu/types':
-        specifier: 0.1.74
-        version: 0.1.74
       arcadekit:
         specifier: workspace:*
         version: link:../arcadekit

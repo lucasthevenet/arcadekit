@@ -6,13 +6,17 @@ import type {
   ImageOptions, InSum, Lights, List, ListField, Loaded, Mesh, MeshData, MeshField, Node, PaintOptions, Picture,
   PictureOptions, Row, Shapes, Size, Thing, ThingOptions, Three, Usual, Wgsl
 } from "./types.js"
+import * as Declare from "./declare.js"
+import { builder } from "./panel.js"
+import * as Made from "./shapes.js"
+import * as Shader from "./wgsl.js"
+
+const { cast } = Declare
 
 export type {
   Bitmap, Data, Declared, Draw, Eye, Field, Fields, Given, Hole, Image, Kind, Kinds, List, Loaded, Look, Mesh, MeshData,
   Moment, Node, Picture, Pixels, Row, Shot, Size, Sun, Thing, Value, Wgsl
 } from "./types.js"
-
-const todo = (): never => { throw new Error("Not written yet") }
 
 /**
  * Declare all that the view hands over: numbers, lists, images, meshes and eyes. Nothing else of the game can get into a
@@ -20,6 +24,8 @@ const todo = (): never => { throw new Error("Not written yet") }
  *
  * @example
  * ```ts
+ * import { Gpu } from "@arcadekit/gpu"
+ *
  * const world = Gpu.given({
  *   camera: Gpu.eye(),
  *   sun: Gpu.eye({ size: [2048, 2048] }),
@@ -30,24 +36,28 @@ const todo = (): never => { throw new Error("Not written yet") }
  * @category Constructors
  * @since 1.0.0-alpha.2
  */
-export function given<const D extends Declared>(declared: D): Given<D> { return todo() }
+export function given<const D extends Declared>(declared: D): Given<D> { return cast(Declare.given(declared)) }
 
 /**
  * Rows, one for each thing of the game. The view gives the things as the model has them, and `from` turns one into a
  * row. It runs when a thing is another object than before, so it may use nothing but that thing. A thing with an `id` is
  * known by it, and any other by its place in the list.
  */
-export function list<const F extends Fields>(fields: F): ListField<F, Row<F>>
+export function list<const F extends Fields>(fields: F): ListField<F, Row<F> & { readonly id?: string | number }>
 export function list<const F extends Fields, T>(fields: F, from: (thing: T) => Row<NoInfer<F>>): ListField<F, T>
-export function list(fields: Fields, from?: (thing: never) => Row<Fields>): ListField { return todo() }
+export function list(fields: Fields, from?: (thing: never) => Row<Fields>): ListField {
+  return cast(Declare.list(fields, from))
+}
 
 /** Who looks. What an eye sees is an image. One that something asks for light with `lit` is a map of shadows instead. */
-export function eye(options: EyeOptions = {}): EyeField { return todo() }
+export function eye(options: EyeOptions = {}): EyeField { return cast({ kind: "eye", options }) }
 
 /** An image. In a list every row has its own, and one of another size is scaled to `size`. */
 export function image(options?: ImageOptions): ImageField<false>
 export function image(options: ImageOptions & { readonly size: Size }): ImageField<true>
-export function image(options: ImageOptions & { readonly size?: Size } = {}): ImageField { return todo() }
+export function image(options: ImageOptions & { readonly size?: Size } = {}): ImageField {
+  return cast({ kind: "image", options, size: options.size })
+}
 
 /**
  * A mesh by what each corner has, at least a `position`, from which the renderer also knows how large it is. Give its
@@ -55,12 +65,14 @@ export function image(options: ImageOptions & { readonly size?: Size } = {}): Im
  */
 export function mesh<const C extends Corners>(corners: C): MeshField<C>
 export function mesh<const C extends Corners>(corners: C, data: MeshData<NoInfer<C>>): Mesh<C>
-export function mesh(corners: Corners, data?: object): MeshField | Mesh { return todo() }
+export function mesh(corners: Corners, data?: object): MeshField | Mesh {
+  return cast(Declare.mesh(corners, cast(data)))
+}
 
-export function box(size: number | Three = 1): Mesh<Usual> { return todo() }
-export function ball(radius = 0.5): Mesh<Usual> { return todo() }
+export function box(size: number | Three = 1): Mesh<Usual> { return cast(Made.box(size)) }
+export function ball(radius = 0.5): Mesh<Usual> { return cast(Made.ball(radius)) }
 /** One by one, upright around the middle, and cut into `columns` and `rows`. */
-export function square(columns = 1, rows = 1): Mesh<Usual> { return todo() }
+export function square(columns = 1, rows = 1): Mesh<Usual> { return cast(Made.square(columns, rows)) }
 
 /**
  * A piece of a shader in WGSL: an expression, or statements that end in a `return`. What comes from TypeScript stands in
@@ -69,7 +81,9 @@ export function square(columns = 1, rows = 1): Mesh<Usual> { return todo() }
  * A piece that starts with `fn` is a function. Put it in the `${}` of another piece to call it. What differs from thing
  * to thing belongs into a field.
  */
-export function wgsl(code: TemplateStringsArray, ...holes: readonly Hole[]): Wgsl { return todo() }
+export function wgsl(code: TemplateStringsArray, ...holes: readonly Hole[]): Wgsl {
+  return cast(Shader.piece(code.raw, holes, new Error().stack))
+}
 
 /**
  * A number, or two to four, that stays as it is for as long as the picture is loaded. A plain number in `${}` is refused,
@@ -77,17 +91,21 @@ export function wgsl(code: TemplateStringsArray, ...holes: readonly Hole[]): Wgs
  */
 export function constant(
   value: number | readonly [number, number] | readonly [number, number, number] | readonly [number, number, number, number]
-): Hole { return todo() }
+): Hole { return cast(Shader.constant(value)) }
 
 /**
- * Add up what `body` gives, a `vec3f`, for every row whose `reach` covers a point, and never look at the others. So a
- * thousand lamps cost what the few cost that shine there. Call it as `${light}(point)`, with what `takes` names after it.
+ * Add up what `body` gives, a `vec3f`, for every row whose `reach` covers a point. It looks only at rows nearby, so a
+ * thousand lamps cost about what the few cost that shine there. Call it as `${light}(point)`, with what `takes` names after
+ * it.
  */
 export function sum<F extends Lights>(list: List<F>, body: (use: InSum<F, {}>) => Wgsl): Hole
 export function sum<F extends Lights, const P extends Group>(
   list: List<F>, takes: P & { readonly each?: never; readonly at?: never }, body: (use: InSum<F, P>) => Wgsl
 ): Hole
-export function sum(...args: readonly unknown[]): Hole { return todo() }
+export function sum(list: List, takes: Group | Body, body?: Body): Hole {
+  return cast(typeof takes === "function" ? Declare.sum(cast(list), {}, takes) : Declare.sum(cast(list), takes, body!))
+}
+type Body = (use: never) => Wgsl
 
 /**
  * What the rows of a list look like. The renderer puts the mesh where `at`, `turn` and `size` say, leaves out what an eye
@@ -96,16 +114,18 @@ export function sum(...args: readonly unknown[]): Hole { return todo() }
 export function thing<
   L extends List | undefined = undefined, const S extends Shapes<L> = Mesh, const C extends Group = {},
   const B extends Blend | undefined = undefined
->(options: ThingOptions<L, S, C, B>): Thing { return todo() }
+>(options: ThingOptions<L, S, C, B>): Thing { return cast(Declare.thing(cast(options))) }
 
 /** An image out of a shader that runs for each pixel. Fog, a sky, a lens, or a whole world. */
-export function paint(options: PaintOptions): Image { return todo() }
+export function paint(options: PaintOptions): Image { return cast(Declare.paint(options)) }
 
 /** Soft light around whatever is brighter than 1, and all of it brought down to what a screen can show. */
-export function glow(image: Image, strength = 1): Image { return todo() }
+export function glow(image: Image, strength = 1): Image { return cast(Declare.glow(cast(image), strength)) }
 
 /** Say which eye sees which things, and which image goes to the screen. */
-export function picture<const D extends Declared>(options: PictureOptions<D>): Picture<Given<D>> { return todo() }
+export function picture<const D extends Declared>(options: PictureOptions<D>): Picture<Given<D>> {
+  return cast(Declare.picture(cast(options)))
+}
 
 export interface Settings extends Renderer.Resolution {
   /** What shows where a picture covers nothing. Defaults to black. */
@@ -135,7 +155,7 @@ export interface Builder extends Renderer.Builder<Draw, Node> {
  * @category Constructors
  * @since 1.0.0-alpha.2
  */
-export function configure(settings: Settings = {}): Builder { return todo() }
+export function configure(settings: Settings = {}): Builder { return builder(settings) }
 
 const defaults = configure()
 /**
