@@ -8,7 +8,7 @@
 
 Replace the scene runtime with one tree of scenes. Every game needs edits. [The upgrade guide](https://arcadekit.dev/guides/migration/) lists each old name beside its replacement.
 
-Saves, recordings and packets from earlier versions are refused. Checkpoints use format 5, recordings use format 10 and peers speak wire version 9. Upgrade all peers together.
+Saves, recordings and packets from earlier versions are refused. Checkpoints use format 5, recordings use format 10 and peers speak wire version 10. Upgrade all peers together.
 
 **Scenes.** Declare a scene as `Scene.simulation` when every machine must agree on it and as `Scene.local` when one machine owns it. A local scene selects a simulation with `Session.local`, `Session.online` or `Session.replica`. The logic's `children` chooses which scenes exist. A scene lists others in `uses` to read what they share, send them messages and hear what they emit. A tree that lacks a scene somebody uses does not type check. `invariants` and `shares` belong to the contract.
 

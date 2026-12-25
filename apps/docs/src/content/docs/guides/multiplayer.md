@@ -273,7 +273,7 @@ const StandView = Canvas.scene(StandLogic).make({
 A blend starts from what the last tick **showed**, not from what a rollback later made of that tick:
 
 - **After a correction** the picture glides once, over one tick, from where the player saw a thing to where it really is. It does not jump back first.
-- **When the match skips a tick**, because it waits for the room or is `frozen`, it shows the same state twice and stands still.
+- **When the match skips a tick**, because it waits for the room, is paused or is `frozen`, it shows the same state twice and stands still.
 - **A scene that has just appeared** is drawn where it is. That is also true of a new match in the place of an old one.
 
 A teleport is blended like any other movement. Read `get` instead of `lerp` for a tick in which a thing should jump.
@@ -400,15 +400,64 @@ const FarRoom = Layer.succeed(Session.Transport)(Session.Transport.of({
 
 `SessionHost.join` takes the same option. The values must be equal. A client with another one is refused, and its link is `lost` with a reason such as `Expected maxPrediction 12, not 24`: its own value, then the one of the host.
 
+## Pause a match together
+
+`frozen` on `Session.online` asks the room to pause the match for everybody. It is live, like `frozen` on `Session.local`, so one flag in the tree can pause a game offline and online. The host decides, and it allows no pause unless you give it one:
+
+```ts
+/** On the server. Each member may use 30 seconds over the whole match. */
+const pausable = SessionHost.host(Session.online(TrackLogic, { room: "practice", seats: 2 }), {
+  match: "practice", signature: "race/1", pause: { seconds: 30 }
+})
+
+// In the page
+const Menu = Input.actions("Menu", { Pause: Input.button([Input.key("Escape")]) })
+const Table = Scene.local({
+  name: "Table", model: Schema.Struct({ open: Schema.Boolean }), input: Menu
+})
+const TableLogic = Table.logic({
+  init: () => ({ open: false }),
+  on: { Pause: $ => $.evolve({ open: open => !open }) },
+  children: ({ model }) => ({
+    race: Session.online(TrackLogic, { room: "practice", seats: 2, frozen: model.open })
+  })
+})
+const TableView = Browser.scene(TableLogic).make({
+  view: (h, { open }) => {
+    const paused = h.links.race?.paused
+    return h.main(
+      h.p.attr("role", "status").children(
+        paused ? `Player ${paused.by} paused the match` : open ? "The match goes on" : ""
+      ),
+      paused && h.p(`${paused.left} seconds left`)
+    )
+  }
+})
+```
+
+`h.links.race.paused` is set on every machine while the match is paused, and `status` stays `"live"`. `by` is the member the match waits for. `left` is the number of whole seconds until the match goes on without them. A player whose request had no effect sees their own menu and no `paused`, so tell them that the match goes on.
+
+- **Every machine stops at the same tick.** The host names a tick one prediction window ahead, and everybody plays on to it. With the default window at 60 ticks a second, the match stops about 0.2 seconds after the request reaches the host. No rollback is needed to stop or to go on, and every client keeps its lead.
+- **The simulation does not notice.** Timers, `$.tick`, systems and physics stand still. A recording holds no trace of the pause.
+- **What a player does during the pause is dropped.** It does not happen when the match goes on.
+- **The allowance belongs to the member.** It runs from the moment the host announces the pause, so a player who pauses again and again uses it up as well. A new connection does not refill it. When it is used up, the match goes on and further requests have no effect.
+- **A player who leaves pauses nothing.** When the link of the player who paused closes, the match goes on.
+- **Two players can ask at once.** When the first one lets go, the match stays paused for the other and uses the other's allowance.
+- **A lost request is repeated.** A client asks again until the host's answer matches what the player wants. A spectator cannot ask. Nor can a member the server plays itself through `advance(frames)`, because only a link carries a request.
+
+A client you drive by hand calls `client.freeze(true)` and `client.freeze(false)`, and reads `client.paused`. The request leaves with the next `client.advance`. `host.paused` says the same on the server.
+
+Write the pause into the rules instead when the rules decide about it, such as a timeout that a team may call twice. The match then ticks on, so every `step`, timer, cooldown and system has to check for the pause itself.
+
 ## Transport and recovery
 
 - Authenticate the caller before you call `host.admit`. The host drops a frame that names another member. It ignores every message in a client's frame, and a choice that no scene of that member lists or whose data does not fit.
-- Commits from host to client need an ordered, reliable transport. Frames from client to host may arrive out of order or more than once. A frame that never arrives is gone, with the presses in it. A WebSocket satisfies both directions.
+- Commits from host to client need an ordered, reliable transport. Frames from client to host may arrive out of order or more than once. A frame that never arrives is gone, with the presses in it. A WebSocket satisfies both directions. So does a [direct link between two browsers](#connect-two-browsers-without-a-server), which has a channel for each.
 - A frame can take 65,536 characters. A host gives up a peer that sends too many packets between two ticks or whose link falls too far behind. The [limits](/guides/server/#bound-network-work) are listed with the server.
 - The host fingerprints the state every `checkpointInterval` ticks, 60 by default, and the client compares. A difference stops the client, and its link reports `desynced`. Join again to recover. A fingerprint detects drift. It does not authenticate anybody.
 - To reconnect, open a new connection and serve it on the same [seat](/guides/server/). The start packet carries the current checkpoint.
 
-Run `pnpm run test:multiplayer` for a Node host and two Chromium clients exchanging delayed, duplicated and reordered frames over HTTP.
+Run `pnpm run test:multiplayer` for a Node host and two Chromium clients exchanging delayed, duplicated and reordered frames over HTTP. It also plays a match between two Chromium pages over WebRTC, without a server.
 
 ### Share an ordered connection
 
@@ -426,6 +475,96 @@ Each direction allows 1 MiB of UTF-8 per framed packet, 64 pending packets or 2 
 ### Keep private notices outside gameplay
 
 For chat, use the `social` route for posts and incoming messages. Derive the author from the authenticated connection and check membership before delivery. Keep the panel in a separate, unrecorded local session. Every rollback peer receives the gameplay state, and recording a local panel can capture its model, commands and messages.
+
+## Connect two browsers without a server
+
+Two players can play over a direct WebRTC link. One of the two pages hosts the match and plays in it. That page opens the link with `Transport.invite`. The other page joins with `Transport.accept`.
+
+### Carry two strings between the pages
+
+Two pages cannot find each other by themselves. The hosting page makes an invite, and the joining page answers with a reply. Each is one line of text. Your game carries both, through its own server, in a chat message, or by copy and paste. Arcadekit contacts no service for this.
+
+In this example, `post` is the part your game supplies:
+
+```ts
+/** Carries text to the other page and back. */
+interface Post {
+  readonly send: (text: string) => Effect.Effect<void>
+  readonly receive: Effect.Effect<string>
+}
+declare const post: Post
+
+const duel = { signature: "race/1" }
+const link = { iceServers: [{ urls: "stun:stun.example.com:3478" }] }
+
+/** For the page that hosts. It plays member "0". */
+const HostRoom = Layer.succeed(Session.Transport)(Session.Transport.of({
+  join: room => Effect.gen(function*() {
+    const host = yield* SessionHost.host(
+      Session.online(TrackLogic, { room, seats: 2 }), { match: room, ...duel }
+    )
+    const [here, there] = yield* Transport.pair()
+    yield* host.serve("0", there)
+    const guest = yield* Transport.invite(
+      invite => Effect.andThen(post.send(invite), post.receive), link
+    )
+    yield* host.serve("1", guest)
+    yield* Effect.forkScoped(SessionHost.pace(host))
+    return { connection: here, member: "0", ...duel }
+  })
+}))
+
+/** For the page that joins. It plays member "1". */
+const GuestRoom = Layer.succeed(Session.Transport)(Session.Transport.of({
+  join: () => Effect.gen(function*() {
+    const invite = yield* post.receive
+    const connection = yield* Transport.accept(invite, post.send, link)
+    return { connection, member: "1", ...duel }
+  })
+}))
+```
+
+Give each page its layer. Both pages select the same `Session.online` child with the same `room`, so the rest of the game does not know which page hosts.
+
+- **Waiting for the reply** has no time limit. The link of the hosting page stays `connecting` until the reply arrives.
+- **After the reply is sent**, the joining page waits `openTimeoutMs`, 10 seconds by default. When a person has to paste the reply, pass a longer time, such as `300_000`.
+- **One invite connects one page.** Call `Transport.invite` again for another guest, or for a guest who comes back.
+- **Whoever answers the invite joins the match.** Send it only to the player it is for.
+- **Each player can learn the other's IP address.** A direct link cannot hide it.
+
+### Give the pages a way through their routers
+
+Without `iceServers`, the pages usually find each other only on the same network. Between two homes, each page needs a STUN server to learn its public address. Arcadekit has no default, so name one you run or may use.
+
+Some networks allow no direct link at all. A TURN server relays the packets there. Arcadekit does not provide one. If you have one, add it to `iceServers` with its `username` and `credential`. If the pages find no way through, the link is `lost`.
+
+### What a hosting player could cheat with
+
+The authority runs in the browser of one of the players, and that player can change the code in it. The guest cannot check what the host does. A hosting player could:
+
+- **Change, delay or drop the guest's input.** The host decides which input belongs to each tick. The guest sees a correction, the same as on a slow link.
+- **Wait for the guest's input** for a tick before choosing their own.
+- **Choose the start.** The host sends the seed and the first state of the match.
+- **Invent the answers of policies.** Every `Message.authority` comes from the host, such as a reward or a card that a service dealt.
+- **Report any result** to your server.
+- **Pause for as long as they like.** If you allow [pauses](#pause-a-match-together), the host counts the seconds each player has left.
+- **End the match** when they are about to lose.
+
+A host also has an advantage without cheating. Their own input takes no trip over the network, so it is confirmed sooner.
+
+The guest's page still applies the rules itself to the input the host confirms. A host whose state no longer follows from that input makes the link `desynced`, unless their changed code hides it.
+
+Every player of a rollback match can read its whole state, whoever hosts. [Replication](/guides/replication/) hides state from the guest, but never from the host.
+
+Use a direct link for matches between friends. Run the host on [your own server](/guides/server/) for rankings, prizes and matches between strangers.
+
+### When a page leaves or is hidden
+
+- **The host leaves.** The match ends, and the guest's link becomes `lost`. If the host leaves the match or closes the page, that happens at once. If their browser crashes or their network fails, it takes longer, about 17 seconds in Chromium.
+- **The guest leaves.** The match goes on, and the guest's member plays neutral.
+- **The host hides the page.** Browsers slow the timers of a hidden page. In Chromium a match at 60 ticks a second falls to about 5, for both players. Ask the hosting player to keep the page in front.
+
+A packet can take 256 KiB. The first one holds the whole state of the match, so a very large world cannot start over a direct link.
 
 ## Membership changes
 

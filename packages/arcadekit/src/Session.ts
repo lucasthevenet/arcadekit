@@ -15,6 +15,7 @@ export {
   Desync, InvalidCheckpoint, InvalidState, InvariantViolation, PolicyBusy, TickFailed, WindowExceeded
 } from "./internal/errors.js"
 export type { Plan, Child, OpenOptions } from "./internal/kernel/session.js"
+export type { Paused } from "./internal/kernel/records.js"
 export type { Reads } from "./internal/kernel/reading.js"
 
 type Root = Scene.Shape & { readonly tier: "simulation" }
@@ -65,7 +66,7 @@ export interface LocalOptions extends Submission {
   /** Seat n plays roster slot n. The option is live: raising it admits a player, lowering it lets one leave. */
   readonly seats?: number
   readonly seed?: number
-  /** Stop the clock. Only a local session has this: nobody may stop a simulation others share. */
+  /** Stop the clock. The option is live. A match that others share asks its room instead: see `OnlineOptions`. */
   readonly frozen?: boolean
   /**
    * A checkpoint to resume from instead of running `init`. The seed, the roster and the tick come from it,
@@ -79,6 +80,12 @@ export interface OnlineOptions extends Submission {
   /** The room to join. Another room is another session: the tree leaves this one and joins that, as under a new `key`. */
   readonly room: string
   readonly seats?: number
+  /**
+   * Ask the room to pause the match for everybody, for as long as this is true. The option is live, so a menu that opens
+   * pauses the match and one that closes lets it go on. The host decides: it has to allow a pause, and it gives each
+   * member a limited time. `h.links` says who holds the match in `paused`. A spectator pauses nothing.
+   */
+  readonly frozen?: boolean
 }
 
 /**
@@ -134,7 +141,7 @@ export interface Asked {
  * @since 1.0.0-alpha.3
  */
 export interface Joined {
-  /** A reliable, ordered link to whoever hosts the match. */
+  /** A reliable link to whoever hosts the match. What the host sends has to arrive in order. */
   readonly connection: Connection
   /** The roster member this machine plays, or `null` to watch the match without a station in it. */
   readonly member: string | null
@@ -195,6 +202,8 @@ export interface ReplicaOptions extends Submission {
    * confirms those ticks. Eight by default. A slower link wants more.
    */
   readonly lead?: number
+  /** Ask the room to pause the match for everybody, as `frozen` of `Session.online` does. */
+  readonly frozen?: boolean
   /** Tells two children of one parent in one room apart. Changing it closes the link and asks the room again. */
   readonly key?: string | number
 }

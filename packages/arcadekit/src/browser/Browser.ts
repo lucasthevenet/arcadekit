@@ -5,7 +5,7 @@
  */
 import * as Cause from "effect/Cause"
 import * as Effect from "effect/Effect"
-import type * as Scope from "effect/Scope"
+import * as Scope from "effect/Scope"
 import { BrowserHost as HtmlHost, Html } from "effect/ui/html"
 import type { ButtonSource } from "../input/actions.js"
 import { Devices } from "../input/Devices.js"
@@ -173,8 +173,10 @@ export function attach<S extends Shape, U, B, R, R2, E = never, PR = never>(
   return reported(Effect.gen(function*() {
     const store = yield* BindingStore
     const saved = yield* store.load
+    // Older than the page below, so it closes after every surface on it.
+    const shared = yield* Scope.fork(yield* Effect.scope)
     // The browser says nothing to a pointer that rests while the canvas under it changes its size.
-    const surfaces = painting(() => keys.refresh())
+    const surfaces = painting(() => keys.refresh(), shared)
     const actions = sampled(options.actions)
     const tree = shell<E, PR>(screen as AnyScreen, yield* Effect.context<never>(), {
       ...options,

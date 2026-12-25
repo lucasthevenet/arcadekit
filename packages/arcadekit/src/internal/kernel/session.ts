@@ -33,7 +33,10 @@ export interface Plan {
   /** Stations on this machine. Seat n plays roster slot n. Live on a local session. */
   readonly seats: number
   readonly seed: number
-  /** Stop the clock. Only a local session may: nobody stops a simulation others share. */
+  /**
+   * Stop the clock. A local session stops its own at once. Any other asks its room to pause the match for everybody,
+   * and the host decides. Live.
+   */
   readonly frozen: boolean
   /** Online only: the room this session joins. */
   readonly room: string | undefined
@@ -130,13 +133,22 @@ export interface Running<E = never, R = never> extends Reads {
    * tool may watch a session at a time.
    */
   readonly watch: (open: (() => Probe | undefined) | undefined) => void
-  /** Stop or start the clock of a local session, which is how a tree pauses a game only this machine plays. */
+  /**
+   * Stop or start the clock of a local session, which is how a tree pauses a game only this machine plays. A match that
+   * others share stands still when its host pauses it. Its clients ask for that with `SessionHost.Client.freeze`.
+   */
   readonly freeze: (frozen: boolean) => void
   /**
    * One tick from this machine's frames. The policies of the ticks it confirms run in `home`, beside the ticks that
    * follow, and one that fails stops the next tick. Without a `home` this tick waits for them, which suits a test.
    */
   readonly tick: (frames?: Readonly<Record<string, Frame>>, home?: Scope.Scope) => Effect.Effect<State, TickFailed | E, R>
+  /**
+   * One beat of the authority's clock in which no tick runs, because the match is paused. It confirms the ticks that
+   * have run just as `tick` does, and every beat counts towards the grace a late frame is given. What was pressed is
+   * dropped.
+   */
+  readonly rest: (home?: Scope.Scope) => Effect.Effect<State, TickFailed | E, R>
   /** Declare every frame up to a tick final. A host calls this when the authority says so. */
   readonly confirm: (through: number, home?: Scope.Scope) => Effect.Effect<State, TickFailed | E, R>
   readonly checkpoint: () => string
@@ -168,7 +180,10 @@ export function open<E = never, R = never>(
   })
 
   let seats = plan.seats
-  let frozen = plan.frozen
+  // Only a local session stops by itself. The clock of a match that others share is its host's.
+  let frozen = plan.mode === "local" && plan.frozen
+  /** Beats of the authority's clock since the last tick ran. */
+  let rested = 0
   const anchor = options.checkpoint ?? plan.resume
   const start = anchor === undefined ? game.start(seatIds(seats), plan.seed) : load(game, anchor)
   const heard: Fact[] = []
@@ -201,7 +216,8 @@ export function open<E = never, R = never>(
   /**
    * How far the authority may confirm: every tick whose frames are all in, and then, once the tail has filled the
    * grace, the ticks behind it anyway. A member who stalled or left is predicted for those, exactly as the old
-   * `Multiplayer` host predicted a player whose packet never came, so one silent peer cannot stop the match.
+   * `Multiplayer` host predicted a player whose packet never came, so one silent peer cannot stop the match. While the
+   * match rests the tail does not grow, so each beat counts in its place.
    */
   function complete() {
     const { confirmed, predicted } = line.progress()
@@ -212,7 +228,7 @@ export function open<E = never, R = never>(
       if (!line.confirmed.roster.every(player => heard.includes(player))) break
       through = next
     }
-    return Math.max(through, predicted - grace)
+    return Math.max(through, Math.min(predicted, predicted - grace + rested))
   }
 
   /** One member's frame with what was pressed for it, and with what the authority sends when it is the authority. */
@@ -270,6 +286,17 @@ export function open<E = never, R = never>(
     broken !== undefined ? Effect.failCause(broken)
       : waiting.length >= policyLimit ? Effect.fail(new TickFailed({ tick, cause: new PolicyBusy() }))
       : undefined
+
+  const confirm = (through: number, home?: Scope.Scope) => Effect.suspend<State, TickFailed | E, R>(() => {
+    const stop = blocked(through)
+    if (stop) return stop
+    try {
+      line.settle(through)
+    } catch (cause) {
+      return cause instanceof TickFailed ? Effect.fail(cause) : Effect.fail(new TickFailed({ tick: through, cause }))
+    }
+    return Effect.as(settled(home), line.confirmed)
+  })
 
   return {
     plan,
@@ -331,6 +358,7 @@ export function open<E = never, R = never>(
           if (local) line.settle(next)
           else {
             line.advance()
+            rested = 0
             // The authority owes every peer a confirmation as soon as a tick's frames are all in.
             if (role === "authority") line.settle(complete())
           }
@@ -340,18 +368,12 @@ export function open<E = never, R = never>(
         return Effect.as(settled(home), line.predicted)
       })
     },
-    confirm(through, home) {
-      return Effect.suspend<State, TickFailed | E, R>(() => {
-        const stop = blocked(through)
-        if (stop) return stop
-        try {
-          line.settle(through)
-        } catch (cause) {
-          return cause instanceof TickFailed ? Effect.fail(cause) : Effect.fail(new TickFailed({ tick: through, cause }))
-        }
-        return Effect.as(settled(home), line.confirmed)
-      })
-    },
+    rest: home => Effect.suspend(() => {
+      rested++
+      pressed.clear()
+      return confirm(complete(), home)
+    }),
+    confirm,
     checkpoint: () => save(game, line.confirmed),
     recording: () => tape?.snapshot()
   }

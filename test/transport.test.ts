@@ -66,6 +66,18 @@ it.live("socket ingress bounds count and UTF-8 bytes, rejects binary and wakes w
     assert.equal((yield* Effect.flip(Fiber.join(reader))).reason, "closed")
   }), 5000)
 
+it.live("a socket that the other end closes still delivers what had arrived", () =>
+  Effect.gen(function*() {
+    const socket = new SocketStub()
+    const link = yield* Transport.webSocket(socket)
+    socket.emit("message", "one")
+    socket.emit("message", "two")
+    socket.close()
+    assert.equal(yield* link.receive, "one")
+    assert.equal(yield* link.receive, "two")
+    assert.equal((yield* Effect.flip(link.receive)).reason, "closed")
+  }), 5000)
+
 it.effect("WebSocket writes wait for native buffer space, bound concurrency and time out without a late write", () =>
   Effect.gen(function*() {
     const socket = new SocketStub()

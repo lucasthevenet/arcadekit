@@ -119,9 +119,9 @@ describe("a kernel session over the wire", () => {
 
   it("rejects a packet of the old protocol and of another match", () => {
     const packet = wire.input(match, "0", 1, Input.neutral)
-    expect(JSON.parse(packet).version).toBe(9)
+    expect(JSON.parse(packet).version).toBe(10)
     expect(() => wire.receiveInput("other", packet)).toThrow(/Wrong protocol or match/)
-    const old = JSON.stringify({ ...JSON.parse(packet), version: 8 })
+    const old = JSON.stringify({ ...JSON.parse(packet), version: 9 })
     expect(() => wire.receiveInput(match, old)).toThrow()
   })
 

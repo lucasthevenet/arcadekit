@@ -1,7 +1,10 @@
 import * as Data from "effect/Data"
 import type * as Effect from "effect/Effect"
 
-/** One reader and one writer, in parallel. Each successful send accepts one ordered text packet. */
+/**
+ * One reader and one writer, in parallel. Each successful send accepts one text packet. Packets arrive in order, except
+ * those from the guest of a WebRTC link.
+ */
 export interface Connection {
   readonly receive: Effect.Effect<string, Failure>
   readonly send: (packet: string) => Effect.Effect<void, Failure>
